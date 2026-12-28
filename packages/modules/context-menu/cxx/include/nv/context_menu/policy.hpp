@@ -17,6 +17,9 @@ namespace nv::context_menu {
 [[nodiscard]] inline constexpr float policy_item_height_px() noexcept {
   return static_cast<float>(NV_CONTEXT_MENU_ITEM_HEIGHT_PX);
 }
+[[nodiscard]] inline constexpr float policy_touch_item_height_px() noexcept {
+  return static_cast<float>(NV_CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX);
+}
 [[nodiscard]] inline constexpr float policy_separator_height_px() noexcept {
   return static_cast<float>(NV_CONTEXT_MENU_SEPARATOR_HEIGHT_PX);
 }
@@ -58,6 +61,9 @@ namespace nv::context_menu {
 }
 [[nodiscard]] inline constexpr host::Rgba policy_separator_rgba(bool is_dark = false) noexcept {
   return host::Rgba{static_cast<uint32_t>(is_dark ? NV_CONTEXT_MENU_DARK_SEPARATOR_RGBA : NV_CONTEXT_MENU_SEPARATOR_RGBA)};
+}
+[[nodiscard]] inline constexpr host::Rgba policy_backdrop_rgba(bool is_dark = false) noexcept {
+  return host::Rgba{static_cast<uint32_t>(is_dark ? NV_CONTEXT_MENU_DARK_BACKDROP_RGBA : NV_CONTEXT_MENU_BACKDROP_RGBA)};
 }
 [[nodiscard]] inline constexpr float policy_disabled_alpha() noexcept {
   return static_cast<float>(NV_CONTEXT_MENU_DISABLED_ALPHA_PCT) / 100.0f;

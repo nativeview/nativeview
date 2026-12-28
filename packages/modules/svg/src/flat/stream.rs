@@ -8,12 +8,13 @@ use nativeview_abi::ColorRgba;
 use crate::desc::{
     op_payload_words, GRADIENT_SLOT_FILL, OP_BEGIN_LINEAR_GRADIENT, OP_BEGIN_RADIAL_GRADIENT,
     OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_POP_CLIP,
-    OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO, OP_STROKE_DASH_OFFSET,
-    OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD, PAINT_FILL_GRADIENT, PAINT_STROKE_GRADIENT,
+    OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO, OP_SET_LAYER_MORPHOLOGY,
+    OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD, PAINT_FILL_GRADIENT,
+    PAINT_STROKE_GRADIENT,
 };
 use crate::gradient::{
-    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, RadialGradient,
-    SpreadMethod, StrokeDash,
+    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, MorphologyEffect,
+    MorphologyOperator, RadialGradient, SpreadMethod, StrokeDash,
 };
 use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, VectorShape};
 
@@ -224,6 +225,43 @@ impl Iterator for SvgOpIter<'_> {
                 },
             },
             OP_POP_CLIP => SvgStreamOp::PopClip,
+            OP_SET_LAYER_MORPHOLOGY => {
+                let morph_op = MorphologyOperator::from_u32(a[0]);
+                let rx = f(1);
+                let ry = f(2);
+                let shadow_spread = f(3);
+                let morphology = (rx > 0.0 || ry > 0.0).then_some(MorphologyEffect {
+                    operator: morph_op,
+                    rx,
+                    ry,
+                });
+                // Validated streams guarantee `OP_PUSH_LAYER` immediately follows.
+                let next_tag = *self.words.get(end)?;
+                if next_tag != OP_PUSH_LAYER {
+                    return None;
+                }
+                let lp = end + 1;
+                let lend = lp + op_payload_words(OP_PUSH_LAYER)?;
+                let la = self.words.get(lp..lend)?;
+                let lf = |i: usize| f32::from_bits(la[i]);
+                let color = ColorRgba::from_u32(la[5]);
+                let drop_shadow = (color.a > 0).then_some(DropShadow {
+                    dx: lf(2),
+                    dy: lf(3),
+                    sigma: lf(4),
+                    color,
+                });
+                self.pos = lend;
+                return Some(SvgStreamOp::PushLayer {
+                    effect: LayerEffect {
+                        opacity: lf(0),
+                        blur_sigma: lf(1),
+                        drop_shadow,
+                        morphology,
+                        shadow_spread,
+                    },
+                });
+            }
             OP_PUSH_LAYER => {
                 let color = ColorRgba::from_u32(a[5]);
                 let drop_shadow = (color.a > 0).then_some(DropShadow {
@@ -237,6 +275,8 @@ impl Iterator for SvgOpIter<'_> {
                         opacity: f(0),
                         blur_sigma: f(1),
                         drop_shadow,
+                        morphology: None,
+                        shadow_spread: 0.0,
                     },
                 }
             }

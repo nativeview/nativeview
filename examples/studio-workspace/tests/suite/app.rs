@@ -19,7 +19,7 @@ use nativeview_studio_workspace_app::state::StudioConfig;
 use nativeview_studio_workspace_app::theme::{XRayPalette, studio_radius, studio_theme};
 use nativeview_studio_workspace_app::ui::store::{DomainMask, DomainValues};
 use nativeview_studio_workspace_app::{
-    AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, MAX_HISTORY,
+    AccentTheme, ActiveView, ChannelKind, StudioCornerRadius, DensityMode, MAX_HISTORY,
     SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION,
     WorkspaceState,
 };
@@ -150,7 +150,7 @@ fn studio_live_self_patching_xray_and_deterministic_time_travel() {
     let pill_radius = format!(
         "border-radius:{}px",
         studio_radius(&StudioConfig {
-            radius: CornerRadiusMode::Pill,
+            radius: StudioCornerRadius::Pill,
             ..WorkspaceState::default().current.studio
         })
         .lg
@@ -430,7 +430,7 @@ fn history_is_bounded_and_nv_app_snapshot_restore_roundtrips_cleanly() {
     assert!(tree.contains("4.6 KB/s | 7.2x | 0.8ms"));
 
     let mut s2 = WorkspaceState::default();
-    s2.set_radius(CornerRadiusMode::Pill);
+    s2.set_radius(StudioCornerRadius::Pill);
     s2.set_density(DensityMode::Compact);
     s2.toggle_xray();
     s2.send_quick_reply(ChannelKind::Engineering, "Checking roundtrip");

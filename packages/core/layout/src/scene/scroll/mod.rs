@@ -311,14 +311,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         (vx + ox, vy + oy)
     }
 
-    /// Raw scroll offset plus active rubber-band overscroll (used by sticky positioning).
-    #[inline]
-    pub(crate) fn compositor_scroll_offset(&self, id: NodeId) -> (f32, f32) {
-        let (sx, sy) = self.scroll.get(id);
-        let (ox, oy) = self.scroll_physics.overscroll(id);
-        (sx + ox, sy + oy)
-    }
-
     /// Replaces this surface's active [`ScrollPhysicsEngine`], clearing any pending undrained
     /// snap settlements from the previous engine.
     #[inline]
@@ -501,7 +493,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_scene_axis_snap(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            cascade,
             is_rtl,
             node_id,
             axis,
@@ -521,7 +513,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_scene_active_snap_index(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            cascade,
             is_rtl,
             node_id,
             ox,

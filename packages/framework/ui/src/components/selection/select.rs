@@ -6,12 +6,12 @@
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback, LocalSignal, ReadSignal};
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AnyView, AriaProps, For, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, TextProp, View,
+    AnyView, AriaProps, For, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
+    Text, TextProp, View, component,
 };
 
 #[cfg(feature = "select")]
@@ -19,18 +19,17 @@ use crate::components::native_select::NativeSelect;
 use crate::presentation::PresentationPolicy;
 
 use crate::components::form_view::use_choice_form_value;
+use crate::components::interactive::InteractionProps;
+use crate::components::listbox::{ListOption, listbox_popover_mod};
+use crate::components::select_state::{SelectAction, SelectState, enabled_index_of};
+use crate::components::tooltip::{
+    TooltipTriggerContext, apply_tooltip_disabled_pointer_events, use_tooltip_trigger,
+};
 #[cfg(feature = "select")]
 use crate::parts::select_leaf_presentation;
-use crate::parts::{field_base_id, field_root, hidden_input_view, FieldText};
-use crate::components::interactive::InteractionProps;
-use crate::components::listbox::{listbox_popover_mod, ListOption};
-use crate::components::select_state::{enabled_index_of, SelectAction, SelectState};
-use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, use_tooltip_trigger,
-    TooltipTriggerContext,
-};
+use crate::parts::{FieldText, field_base_id, field_root, hidden_input_view};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, SelectRecipe, SelectRecipeProps, SelectSlots,
+    SelectRecipe, SelectRecipeProps, SelectSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 
 /// Accessible single-select dropdown.
@@ -77,36 +76,55 @@ pub fn Select(
         None => SelectRecipe.resolve_slots(props),
     };
     let field_text = move || {
-        FieldText::new(&field_base_id("nv-select", id, test_id), label_copy, a11y_copy)
-            .with_messages(helper_copy, error_copy)
+        FieldText::new(
+            &field_base_id("nv-select", id, test_id),
+            label_copy,
+            a11y_copy,
+        )
+        .with_messages(helper_copy, error_copy)
     };
     let chrome = {
         let slots = slots.clone();
         // `drawn`: the root carries the control's base test id (a native leaf carries it itself).
         move |field: &FieldText, control: AnyView, with: ModifierList, drawn: bool| {
-            let SelectSlots { root, label, helper, error, .. } = slots.clone();
+            let SelectSlots {
+                root,
+                label,
+                helper,
+                error,
+                ..
+            } = slots.clone();
             let base = SelectRecipeProps::default;
             field_root(
                 "select",
-                move || merge_slot_and_class(resolve_select(&base()).root, root.clone(), class_copy.get()),
+                move || {
+                    merge_slot_and_class(
+                        resolve_select(&base()).root,
+                        root.clone(),
+                        class_copy.get(),
+                    )
+                },
                 nv_style_copy,
             )
             .test_id(drawn.then(|| field.base_id().to_owned()))
             .with(with)
-                .child(field.label_view(
-                    "select-label",
-                    move || {
-                        let props = SelectRecipeProps { disabled: disabled_copy.get(), ..base() };
-                        resolve_select(&props).label.merge(label.clone())
-                    },
-                    None,
-                ))
-                .child(control)
-                .child(field.message_view(
-                    ["select-error", "select-helper"],
-                    move || resolve_select(&base()).error.merge(error.clone()),
-                    move || resolve_select(&base()).helper.merge(helper.clone()),
-                ))
+            .child(field.label_view(
+                "select-label",
+                move || {
+                    let props = SelectRecipeProps {
+                        disabled: disabled_copy.get(),
+                        ..base()
+                    };
+                    resolve_select(&props).label.merge(label.clone())
+                },
+                None,
+            ))
+            .child(control)
+            .child(field.message_view(
+                ["select-error", "select-helper"],
+                move || resolve_select(&base()).error.merge(error.clone()),
+                move || resolve_select(&base()).helper.merge(helper.clone()),
+            ))
         }
     };
 
@@ -140,7 +158,12 @@ pub fn Select(
             if let Some(cb) = on_change {
                 native = native.on_change(cb);
             }
-            chrome(&field, AnyView::new(native.build()), ModifierList::new(), false)
+            chrome(
+                &field,
+                AnyView::new(native.build()),
+                ModifierList::new(),
+                false,
+            )
         }
     };
 
@@ -161,7 +184,13 @@ pub fn Select(
         let field = field_text();
 
         let state = LocalSignal::new(SelectState::new());
-        use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
+        use_choice_form_value(
+            name.clone(),
+            value_copy,
+            options_copy,
+            disabled_copy,
+            on_change,
+        );
 
         let base_id = field.base_id().to_owned();
         let trigger_id = untrack(|| id.get())
@@ -189,8 +218,13 @@ pub fn Select(
         let base_id_active = base_id.clone();
         let listbox_id_ctrl = listbox_id.clone();
         let merged_desc = field.described_by(Some(aria_desc_copy), tip_ctx);
+        let mut focus_mods = nativeview_view::ModifierList::new();
+        if let Some(focus) = crate::parts::form_focus_target(name.as_deref()) {
+            focus_mods.push(focus);
+        }
 
         let trigger_node = Node::new()
+            .with(focus_mods)
             .debug_id(trigger_id.clone())
             .test_id(trigger_id.clone())
             .data_slot("select-trigger")
@@ -235,10 +269,21 @@ pub fn Select(
                 resolve_select(&props).trigger.merge(slot_trigger.clone())
             })
             .style(move || {
-                apply_tooltip_disabled_pointer_events(TypedStyle::new(), disabled_copy.get(), tip_ctx)
+                apply_tooltip_disabled_pointer_events(
+                    TypedStyle::new(),
+                    disabled_copy.get(),
+                    tip_ctx,
+                )
             })
-            .on_focus(move |_| {
-                TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+            .on_focus({
+                let target = Some(trigger_id.clone());
+                move |_| {
+                    TooltipTriggerContext::notify_focus_target(
+                        tip_ctx,
+                        untrack(|| disabled_copy.get()),
+                        target.clone(),
+                    );
+                }
             })
             .on_blur(move |_| {
                 TooltipTriggerContext::notify_blur(tip_ctx);
@@ -287,8 +332,9 @@ pub fn Select(
                 Text(move || {
                     let cur = value_copy.get();
                     let selected_label = cur.as_deref().and_then(|v| {
-                        options_copy
-                            .with(|opts| opts.iter().find(|o| o.value == v).map(|o| o.label.clone()))
+                        options_copy.with(|opts| {
+                            opts.iter().find(|o| o.value == v).map(|o| o.label.clone())
+                        })
                     });
                     selected_label
                         .map(Cow::Owned)
@@ -345,7 +391,8 @@ pub fn Select(
 
                 let options_list = For::new(
                     Prop::Derived(Box::new(move || {
-                        options_copy.with(|opts| opts.iter().cloned().enumerate().collect::<Vec<_>>())
+                        options_copy
+                            .with(|opts| opts.iter().cloned().enumerate().collect::<Vec<_>>())
                     })),
                     |(_, opt)| opt.value.clone(),
                     move |row: ReadSignal<(usize, ListOption)>| {
@@ -420,8 +467,8 @@ pub fn Select(
                                 Text(move || row.with(|(_, o)| o.label.clone()))
                                     .data_slot("select-option-label")
                                     .class(move || {
-                                        let is_sel =
-                                            value_copy.get().as_deref() == Some(opt_val_sel2.as_str());
+                                        let is_sel = value_copy.get().as_deref()
+                                            == Some(opt_val_sel2.as_str());
                                         let hl = options_copy
                                             .with(|opts| state.with(|s| s.highlighted(opts)));
                                         let props = SelectRecipeProps {
@@ -436,9 +483,8 @@ pub fn Select(
                                 move || value_copy.get().as_deref() == Some(opt_val_sel3.as_str()),
                                 move || {
                                     let si_ind = si_row.clone();
-                                    Text("\u{2713}")
-                                        .data_slot("select-indicator")
-                                        .class(move || {
+                                    Text("\u{2713}").data_slot("select-indicator").class(
+                                        move || {
                                             let hl = options_copy
                                                 .with(|opts| state.with(|s| s.highlighted(opts)));
                                             let props = SelectRecipeProps {
@@ -446,10 +492,9 @@ pub fn Select(
                                                 highlighted: hl == Some(idx_get()),
                                                 ..SelectRecipeProps::default()
                                             };
-                                            resolve_select(&props)
-                                                .indicator
-                                                .merge(si_ind.clone())
-                                        })
+                                            resolve_select(&props).indicator.merge(si_ind.clone())
+                                        },
+                                    )
                                 },
                             ))
                     },
@@ -460,13 +505,11 @@ pub fn Select(
                     .test_id(lbid)
                     .data_slot("select-popover")
                     .with(listbox_popover_mod(tid, || true))
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::ListBox)
-                            .labelled_by(OptTextProp::Derived(Box::new(move || {
-                                label_copy.get().map(|_| Cow::Owned(lid.clone()))
-                            }))),
-                    )
+                    .aria(AriaProps::new().role(AriaRole::ListBox).labelled_by(
+                        OptTextProp::Derived(Box::new(move || {
+                            label_copy.get().map(|_| Cow::Owned(lid.clone()))
+                        })),
+                    ))
                     .class(move || {
                         resolve_select(&SelectRecipeProps::default())
                             .popover

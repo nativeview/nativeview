@@ -16,6 +16,7 @@ import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'scene_builder_suite.dart';
 import 'shown_width_suite.dart';
+import 'sticky_suite.dart';
 import 'table_scene_suite.dart';
 import 'text_suite.dart';
 import 'validation_cache_suite.dart';
@@ -45,5 +46,6 @@ Check runAll() {
   runDirectBatch(c);
   runHostEnvironment(c);
   runShownWidth(c);
+  runSticky(c);
   return c;
 }

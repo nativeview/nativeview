@@ -10,17 +10,18 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_context_menu::{
-    read_context_menu_deferred, read_context_menu_spec, AccessoryAlignment, AccessoryEdge,
-    AccessoryLocation, AccessoryTransition, ContextMenu as ContextMenuTable, ContextMenuDeferred,
-    ContextMenuEventBufExt, ContextMenuItem, ContextMenuSpec, MenuAction, MenuActionAttributes,
-    MenuElementSize, MenuItemState, PreviewCommitStyle, PreviewConfig, PreviewSize,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    ContextMenu as ContextMenuTable, ContextMenuDeferred, ContextMenuEventBufExt, ContextMenuItem,
+    ContextMenuSpec, MenuAction, MenuActionAttributes, MenuElementSize, MenuItemState,
+    PreviewCommitStyle, PreviewConfig, PreviewSize, read_context_menu_deferred,
+    read_context_menu_spec,
 };
 use nativeview_reactive::LocalSignal;
-use nativeview_tables::tables::{
-    Accessibility, AriaTriState, DebugId, Interaction, Layout, Overlay, OverlayFlags,
-    OverlayLayer, PointerEvents, Position, Visual,
-};
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{
+    Accessibility, AriaTriState, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
+    PointerEvents, Position, Visual,
+};
 use nativeview_view::{
     AnyView, ChildrenFn, ModifierList, ReactiveSurface, Show, Text, TypedEventModifier,
 };
@@ -178,7 +179,10 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
             .build();
         // The host declares its `nv.context_menu` presenter (AppKit/UIKit, Compose, ...).
         let _ = dismiss_cb_cell;
-        TraitScope::new(TraitOverrides::new().with::<RealizedTables>(host_menu_presenter()), menu)
+        TraitScope::new(
+            TraitOverrides::new().with::<RealizedTables>(host_menu_presenter()),
+            menu,
+        )
     });
 
     let mut headless = HeadlessBackend::new();
@@ -211,7 +215,7 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
     assert_eq!(acc0.offset_y, -12.0);
     assert!(acc0.interactive);
     assert_eq!(acc0.transition, AccessoryTransition::Slide);
-    assert_eq!(acc0.transition_delay_ms, 90);
+    assert_eq!(acc0.transition_delay_ms, nativeview_context_menu::AccessoryDelayMs(90));
     let acc1 = accessories.get(1).unwrap();
     assert_eq!(acc1.location, AccessoryLocation::Menu);
     assert_eq!(acc1.edge, AccessoryEdge::Bottom);
@@ -219,11 +223,22 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
     assert_eq!(acc1.offset_y, 8.0);
     assert!(!acc1.interactive);
     assert_eq!(acc1.transition, AccessoryTransition::Fade);
-    assert_eq!(acc1.transition_delay_ms, 160);
-    for (name, nid) in [("preview", pv_node), ("acc0", acc0.node_id), ("acc1", acc1.node_id)] {
+    assert_eq!(acc1.transition_delay_ms, nativeview_context_menu::AccessoryDelayMs(160));
+    for (name, nid) in [
+        ("preview", pv_node),
+        ("acc0", acc0.node_id),
+        ("acc1", acc1.node_id),
+    ] {
         let lay = surface.store().try_row::<Layout>(nid).expect(name);
-        assert_eq!(lay.position(), Position::Absolute, "{name} must be absolute");
-        assert!(lay.inset_left().value() <= -9_999.0, "{name} must be off-screen");
+        assert_eq!(
+            lay.position(),
+            Position::Absolute,
+            "{name} must be absolute"
+        );
+        assert!(
+            lay.inset_left().value() <= -9_999.0,
+            "{name} must be off-screen"
+        );
         let vis = surface.store().try_row::<Visual>(nid).expect(name);
         assert_eq!(vis.opacity(), 0.0, "{name} must have opacity 0");
         let inter = surface.store().try_row::<Interaction>(nid).expect(name);
@@ -237,7 +252,10 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
             .try_row::<DebugId>(n)
             .is_some_and(|d| d.slot() == "context-menu-deferred")
     });
-    assert!(!has_phantom_deferred, "Native mode must not mount phantom deferred node");
+    assert!(
+        !has_phantom_deferred,
+        "Native mode must not mount phantom deferred node"
+    );
 
     let mut batch = EventBatchBuf::new();
     batch.push_context_menu_will_open(SurfaceId::ROOT, trigger, TimestampUs(1));
@@ -251,11 +269,22 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
     assert_eq!(*actions.borrow(), vec![2]);
     assert_eq!(*deferred_reqs.borrow(), vec![77]);
     assert_eq!(*open_log.borrow(), vec![true]);
-    assert_eq!(*lifecycle.borrow(), vec!["will_open", "did_open", "preview_commit"]);
-    assert!(surface.store().find_by_test_id("should-not-mount-in-native").is_none());
+    assert_eq!(
+        *lifecycle.borrow(),
+        vec!["will_open", "did_open", "preview_commit"]
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("should-not-mount-in-native")
+            .is_none()
+    );
 
     // Monotonic revision strictly > base_deferred.revision (5).
-    let updated_row = surface.store().try_row::<ContextMenuTable>(trigger).unwrap();
+    let updated_row = surface
+        .store()
+        .try_row::<ContextMenuTable>(trigger)
+        .unwrap();
     let def_view = read_context_menu_deferred(surface.store(), updated_row.deferred_resolution())
         .expect("nv.res.context_menu_deferred populated");
     assert!(
@@ -272,7 +301,10 @@ fn native_mode_attaches_nv_context_menu_offscreen_previews_and_monotonic_deferre
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(3), &mut headless).unwrap();
     assert_eq!(*open_log.borrow(), vec![true, false]);
-    let after_close = surface.store().try_row::<ContextMenuTable>(trigger).unwrap();
+    let after_close = surface
+        .store()
+        .try_row::<ContextMenuTable>(trigger)
+        .unwrap();
     let def_after = read_context_menu_deferred(surface.store(), after_close.deferred_resolution());
     assert!(def_after.is_none_or(|v| v.find(77).is_none()));
 }
@@ -388,9 +420,7 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
                                                 Item::builder()
                                                     .test_id("sub-copy")
                                                     .on_select(move |()| {
-                                                        picked_sub
-                                                            .borrow_mut()
-                                                            .push("copy_link")
+                                                        picked_sub.borrow_mut().push("copy_link")
                                                     })
                                                     .children(AnyView::new(Text("Copy Link")))
                                                     .build(),
@@ -416,7 +446,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.commit_to(FrameId(1), &mut headless).unwrap();
 
     // P1 #1: Deferred must NOT eagerly trigger on_request while menu is closed!
-    assert_eq!(deferred_calls.get(), 0, "Deferred must wait until Custom menu opens");
+    assert_eq!(
+        deferred_calls.get(),
+        0,
+        "Deferred must wait until Custom menu opens"
+    );
 
     // Open at pointer (128, 74).
     let trigger = surface.store().find_by_test_id("cm-trigger").unwrap();
@@ -424,12 +458,19 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     batch.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(10), 128.0, 74.0);
     surface.dispatch_events(batch.as_validated());
     surface.commit_to(FrameId(2), &mut headless).unwrap();
-    assert_eq!(deferred_calls.get(), 1, "Deferred triggers reactively on open");
+    assert_eq!(
+        deferred_calls.get(),
+        1,
+        "Deferred triggers reactively on open"
+    );
 
     let content = surface.store().find_by_test_id("cm-content").unwrap();
     let ov = surface.store().try_row::<Overlay>(content).unwrap();
     assert_eq!(ov.layer(), OverlayLayer::Menu);
-    assert!(ov.options().contains(OverlayFlags::CLOSE_ON_ESCAPE | OverlayFlags::LIGHT_DISMISS));
+    assert!(
+        ov.options()
+            .contains(OverlayFlags::CLOSE_ON_ESCAPE | OverlayFlags::LIGHT_DISMISS)
+    );
     assert_eq!(ov.return_focus_id(), "cm-trigger");
 
     // P0 #1: Web top-layer HtmlSemantics::popover = Auto.
@@ -444,7 +485,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     // P1 #6: SubTrigger respects explicit id.
     let sub_trigger = surface.store().find_by_test_id("sub-trigger").unwrap();
     assert_eq!(
-        surface.store().try_row::<DebugId>(sub_trigger).unwrap().id(),
+        surface
+            .store()
+            .try_row::<DebugId>(sub_trigger)
+            .unwrap()
+            .id(),
         "explicit-sub-trigger"
     );
 
@@ -463,7 +508,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.dispatch_events(keys.as_validated());
     surface.commit_to(FrameId(3), &mut headless).unwrap();
     assert!(surface.store().find_by_test_id("cm-content").is_some());
-    assert_eq!(host_keys.get(), 1, "with modifier on persistent host must fire on 1st open");
+    assert_eq!(
+        host_keys.get(),
+        1,
+        "with modifier on persistent host must fire on 1st open"
+    );
 
     // P1 #2: Reactive attributes toggle enables item-dynamic in-place without reordering!
     surface.run_in_runtime(|| {
@@ -546,7 +595,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.commit_to(FrameId(7), &mut headless).unwrap();
     let sub_content = surface.store().find_by_test_id("sub-content").unwrap();
     assert_eq!(
-        surface.store().try_row::<Layout>(sub_content).unwrap().position(),
+        surface
+            .store()
+            .try_row::<Layout>(sub_content)
+            .unwrap()
+            .position(),
         Position::Absolute,
         "SubContent must be positioned absolutely beside SubTrigger"
     );
@@ -573,7 +626,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.dispatch_events(keys.as_validated());
     surface.commit_to(FrameId(8), &mut headless).unwrap();
     assert!(surface.store().find_by_test_id("sub-content").is_none());
-    assert_eq!(host_keys.get(), 2, "with modifier must survive close + reopen");
+    assert_eq!(
+        host_keys.get(),
+        2,
+        "with modifier must survive close + reopen"
+    );
 
     // Canonical close via `"close"` custom event closes Content and clears stale anchor_point.
     let mut close_ev = EventBatchBuf::new();
@@ -589,7 +646,11 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.commit_to(FrameId(10), &mut headless).unwrap();
     let chk = surface.store().find_by_test_id("item-check").unwrap();
     assert_eq!(
-        surface.store().try_row::<Accessibility>(chk).unwrap().checked(),
+        surface
+            .store()
+            .try_row::<Accessibility>(chk)
+            .unwrap()
+            .checked(),
         Some(AriaTriState::False)
     );
 }

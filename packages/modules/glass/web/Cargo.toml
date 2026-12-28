@@ -32,6 +32,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
+nativeview-test-support = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 
 [lints]

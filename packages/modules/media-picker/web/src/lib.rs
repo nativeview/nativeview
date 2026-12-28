@@ -145,7 +145,7 @@ impl WebTableSystem for MediaPickerWebSystem {
     ) {
         if let Some(row) = store.try_row::<MediaPicker>(node) {
             let mut id_buf = [0u8; 10];
-            let id_str = format_u32_ascii(row.picker_id(), &mut id_buf);
+            let id_str = format_u32_ascii(row.picker_id().0, &mut id_buf);
             write_attr(MEDIA_PICKER_ID_ATTR, id_str, out);
             write_attr(
                 MEDIA_PICKER_INTERACTIVE_ATTR,
@@ -166,7 +166,7 @@ impl WebTableSystem for MediaPickerWebSystem {
             return;
         };
         let mut id_buf = [0u8; 10];
-        ctx.set_attr(node, MEDIA_PICKER_ID_ATTR, format_u32_ascii(row.picker_id(), &mut id_buf));
+        ctx.set_attr(node, MEDIA_PICKER_ID_ATTR, format_u32_ascii(row.picker_id().0, &mut id_buf));
         ctx.set_attr(node, MEDIA_PICKER_INTERACTIVE_ATTR, if row.interactive() { "true" } else { "false" });
         let mut rad_buf = [0u8; 16];
         ctx.set_attr(node, MEDIA_PICKER_RADIUS_ATTR, format_radius_tenths(row.border_radius_dp(), &mut rad_buf));

@@ -91,16 +91,25 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
+```swift title="Swift (iOS/macOS via NativeViewApple; watchOS via NativeViewWatchOS)"
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
-// Or import NativeViewSliderSwiftUI and call registry.register(NvSliderOverlayComponent()).
+// Or import NativeViewSliderWatchOS and call registry.register(NvSliderOverlayComponent()).
 // NativeViewSliderApple also provides NvSliderDisplayView for standalone display.
 
 let controller = try NvSurfaceController(
     dylibPath: "/path/to/libmy_app.dylib",
     components: NvStandardComponents.makeRegistry()
 )
+#else
+import NativeViewApple
+
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "SliderDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
+)
+#endif
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose or Android Views)"
@@ -164,7 +173,7 @@ export {};
 | **Skia** (`nativeview-slider-skia`) | `SliderSkiaSystem` (`skia-safe` rail, fill, thumb) | **Paint-only leaf**; pointer drag, APG keyboard navigation, and AccessKit `setnumericvalue` are handled by the runtime / `NativeSlider` layer | Supports vertical layout, horizontal-only RTL mirroring, `tint`, and `disabled` via `save_layer_alpha_f`; defers when visual children exist |
 | **macOS (AppKit)** (`nv::slider_apple`) | `NSSlider` (`NvMacSlider`) | `NSSliderRole`, VoiceOver adjustable actions emit `Change` + `Commit` | Uses `NSSlider.vertical` natively |
 | **iOS (UIKit)** (`nv::slider_apple`) | `UISlider` (`NvIosSlider` inside `NvIosSliderContainer`) | `UIAccessibilityTraitAdjustable`; VoiceOver increment/decrement emit `Change` + `Commit` | Rotates inner `UISlider` `-90°` inside a non-transformed container; forces `Commit` on touch-up for iOS fluid sliders where `tracking` can read `NO` during drags |
-| **SwiftUI** (`NativeViewSliderSwiftUI`) | SwiftUI `Slider` (`NvSliderOverlayComponent`) | Binding `set` → `Change`, `onEditingChanged(false)` → `Commit`; tvOS falls back to `ProgressView` | `.rotationEffect(.degrees(-90))` with forced LTR |
+| **SwiftUI** (`NativeViewSliderWatchOS`) | SwiftUI `Slider` (`NvSliderOverlayComponent`) | Binding `set` → `Change`, `onEditingChanged(false)` → `Commit`; tvOS falls back to `ProgressView` | `.rotationEffect(.degrees(-90))` with forced LTR |
 | **Android (Views)** (`io.github.nativeview.modules.slider`) | `android.widget.SeekBar` (`NvSliderAndroidComponent`) | `onProgressChanged` → `Change`, `onStopTrackingTouch` (and non-touch user key/TalkBack steps) → `Commit`; `setKeyProgressIncrement` | `SliderHostView` rotates `SeekBar` `-90°` and remaps touch coordinates; horizontal-only RTL mirroring |
 | **Android (Jetpack Compose)** (`NvSliderComposeComponent`) | Material 3 `Slider` | `onValueChange` → `Change`, `onValueChangeFinished` → `Commit`; semantics expose `progressBarRangeInfo` and `setProgress` | Custom `.layout` before `.graphicsLayer(rotationZ = -90f)` with forced LTR so hit-testing spans the full vertical track |
 | **Windows (Win32 / Direct2D)** (`nv::slider_windows`) | Win32 `TRACKBAR_CLASSW` (`msctls_trackbar32`) + Direct2D fallback painter | `WM_HSCROLL` / `WM_VSCROLL` → `Change`, `TB_ENDTRACK` → `Commit`; accessibility action dispatches `Change` + `Commit` | Native `TBS_VERT` with inverted trackbar position and remapped <Kbd keys="Home" />/<Kbd keys="End" /> to match APG; horizontal-only `WS_EX_LAYOUTRTL` |
@@ -479,7 +488,7 @@ auto win_slider = nv::slider_windows::make_slider_component();
 
 - **Android Views**: register `NvSliderAndroidComponent` (`io.github.nativeview.modules.slider`).
 - **Jetpack Compose**: register `NvSliderComposeComponent` (`io.github.nativeview.modules.slider.compose`).
-- **SwiftUI**: register `NvSliderOverlayComponent` (`NativeViewSliderSwiftUI`).
+- **SwiftUI**: register `NvSliderOverlayComponent` (`NativeViewSliderWatchOS`).
 - **Flutter**: register `NvSliderFlutterOverlay` (and optionally `NvSliderTablePainter`) from `package:nativeview_slider_flutter/nativeview_slider_flutter.dart`.
 
   </Tab>

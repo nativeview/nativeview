@@ -1,11 +1,12 @@
 //! Typed vector shape geometry and paint enums (`StrokeCap`, `StrokeJoin`, `FillRule`,
 //! `VectorPathCmd`, `Paint`, `VectorShape`).
 
+use core::mem::size_of;
 use std::sync::Arc;
 
 use nativeview_abi::ColorRgba;
 
-use crate::gradient::{Gradient, LayerEffect, StrokeDash};
+use crate::gradient::{Gradient, GradientStop, LayerEffect, StrokeDash};
 
 /// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
 #[repr(u8)]
@@ -79,20 +80,9 @@ impl FillRule {
     }
 }
 
-/// Typed vector path segment command in `SvgPicture` viewBox coordinate space.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum VectorPathCmd {
-    /// Moves the current point to `(x, y)` without drawing (`M`).
-    MoveTo(f32, f32),
-    /// Draws a straight line segment to `(x, y)` (`L`).
-    LineTo(f32, f32),
-    /// Draws a quadratic Bézier curve with control point `(cx, cy)` to `(x, y)` (`Q`).
-    QuadTo(f32, f32, f32, f32),
-    /// Draws a cubic Bézier curve with control points `(c1x, c1y)` and `(c2x, c2y)` to `(x, y)` (`C`).
-    CubicTo(f32, f32, f32, f32, f32, f32),
-    /// Closes the current subpath back to its initial point (`Z`).
-    Close,
-}
+/// Typed vector path segment command in `SvgPicture` viewBox coordinate space, unified onto
+/// [`nativeview_abi::svg_path::SvgPathCmd`].
+pub use nativeview_abi::svg_path::SvgPathCmd as VectorPathCmd;
 
 /// What one fill or stroke paints with. A node `tint` is CSS `color` for the picture: it reaches
 /// only `currentColor` paints, never fixed colors.
@@ -329,6 +319,28 @@ impl VectorShape {
     pub fn effective_colors(&self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
         effective_colors(self.fill, self.stroke, tint)
     }
+
+    /// Estimated heap bytes owned by this shape's variable-length buffers (path commands,
+    /// gradient stops, and stroke dash pairs), excluding `size_of::<VectorShape>()`.
+    pub(crate) fn extra_heap_bytes(&self) -> usize {
+        let path_bytes = self.path.len().saturating_mul(size_of::<VectorPathCmd>());
+        let fill_grad_bytes = self
+            .fill_gradient
+            .as_ref()
+            .map_or(0, |g| g.stops().len().saturating_mul(size_of::<GradientStop>()));
+        let stroke_grad_bytes = self
+            .stroke_gradient
+            .as_ref()
+            .map_or(0, |g| g.stops().len().saturating_mul(size_of::<GradientStop>()));
+        let dash_bytes = self
+            .stroke_dash
+            .as_ref()
+            .map_or(0, |d| d.pairs.len().saturating_mul(size_of::<(f32, f32)>()));
+        path_bytes
+            .saturating_add(fill_grad_bytes)
+            .saturating_add(stroke_grad_bytes)
+            .saturating_add(dash_bytes)
+    }
 }
 
 /// One node in an [`crate::SvgPicture`] scene tree: a painted shape, a clipped group, or an
@@ -353,6 +365,27 @@ pub enum SvgItem {
         /// Child items composited inside this layer.
         children: Arc<[SvgItem]>,
     },
+}
+
+/// Estimated heap bytes owned by a slice of [`SvgItem`]s and all nested children/buffers.
+pub(crate) fn items_estimated_heap_bytes(items: &[SvgItem]) -> usize {
+    let mut total = items.len().saturating_mul(size_of::<SvgItem>());
+    for item in items {
+        match item {
+            SvgItem::Shape(s) => {
+                total = total.saturating_add(s.extra_heap_bytes());
+            }
+            SvgItem::Clip { path, children, .. } => {
+                total = total
+                    .saturating_add(path.len().saturating_mul(size_of::<VectorPathCmd>()))
+                    .saturating_add(items_estimated_heap_bytes(children));
+            }
+            SvgItem::Layer { children, .. } => {
+                total = total.saturating_add(items_estimated_heap_bytes(children));
+            }
+        }
+    }
+    total
 }
 
 #[inline]

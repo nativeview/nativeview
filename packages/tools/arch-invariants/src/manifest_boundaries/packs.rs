@@ -631,18 +631,13 @@ pub fn validate_flutter_pack(
             push_sync(out, FLUTTER_PAINTERS, pkg, format!("Imported `{pkg}` in painters.dart is missing from pubspec.yaml"));
         }
     }
-    let declared_stems: BTreeSet<String> = component_pkgs
-        .iter()
-        .map(|p| normalize_stem(p.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(p)))
-        .collect();
-    for stem in &registered_painters {
-        if !declared_stems.contains(stem) {
-            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter painter stem `{stem}` has no `nativeview_*_flutter` dependency in pubspec.yaml"));
-        }
-    }
-    for stem in &registered_overlays {
-        if !declared_stems.contains(stem) {
-            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter overlay stem `{stem}` has no `nativeview_*_flutter` dependency in pubspec.yaml"));
+    let declared_stems: BTreeSet<String> = component_pkgs.iter()
+        .map(|p| normalize_stem(p.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(p))).collect();
+    for (kind, stems) in [("painter", &registered_painters), ("overlay", &registered_overlays)] {
+        for stem in stems {
+            if !declared_stems.contains(stem) {
+                push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter {kind} stem `{stem}` has no `nativeview_*_flutter` dependency in pubspec.yaml"));
+            }
         }
     }
 }

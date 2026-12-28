@@ -421,7 +421,7 @@ impl MutationQueue {
             owner_tag: idempotency_key,
             table: table.clone(),
             id: record_id.clone(),
-            kind: kind.to_overlay_kind(),
+            kind: kind.clone(),
         });
         self.queue.push(QueuedMutation {
             id,

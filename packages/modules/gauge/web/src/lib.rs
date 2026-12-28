@@ -19,10 +19,28 @@ const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 /// Static `@layer nv-base` class for linear `<meter>` gauges (strictly below `@layer nv-s`).
 const LINEAR_BASE_CLASS: &str = "nv-gauge-lin";
 const LINEAR_BASE_CSS: &str = "display:block;height:8px;margin:0;vertical-align:middle;border:0;background:color-mix(in srgb,var(--nv-gauge-tint,currentColor) 20%,transparent);border-radius:9999px;overflow:hidden;";
-const RING_SVG_RULE: (&str, &str) = (
-    "nv-gauge-ring-svg",
-    "svg.nv-gauge-ring{display:block;}",
-);
+const RING_SVG_RULES: [(&str, &str); 5] = [
+    (
+        "nv-gauge-ring-svg",
+        "svg.nv-gauge-ring{display:block;}",
+    ),
+    (
+        "nv-gauge-ring-fc-root",
+        "@media (forced-colors:active){svg.nv-gauge-ring{forced-color-adjust:none;color:CanvasText;}}",
+    ),
+    (
+        "nv-gauge-ring-fc-track",
+        "@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-track{stroke:CanvasText;stroke-opacity:1;stroke-width:1.5;}}",
+    ),
+    (
+        "nv-gauge-ring-fc-arc",
+        "@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-arc{stroke:Highlight;stroke-width:4;}}",
+    ),
+    (
+        "nv-gauge-ring-fc-label",
+        "@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-label{fill:CanvasText;}}",
+    ),
+];
 const LINEAR_PSEUDO_RULES: [(&str, &str); 11] = [
     (
         "nv-gauge-wk-inner",
@@ -143,18 +161,18 @@ impl GaugeWebSystem {
         );
         let _ = write!(
             out,
-            "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
+            "<circle class=\"nv-gauge-track\" cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
         );
         if frac > 0.0 {
             let _ = write!(
                 out,
-                "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
+                "<circle class=\"nv-gauge-arc\" cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nv-gauge-tint,currentColor)\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
             );
         }
         let vt = row.value_text();
         if !vt.is_empty() {
             out.push_str(
-                "<text x=\"18\" y=\"18\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"9\" fill=\"currentColor\">",
+                "<text class=\"nv-gauge-label\" x=\"18\" y=\"18\" text-anchor=\"middle\" dominant-baseline=\"central\" font-size=\"9\" fill=\"currentColor\">",
             );
             push_text_escaped(vt, out);
             out.push_str("</text>");
@@ -260,7 +278,9 @@ impl WebTableSystem for GaugeWebSystem {
                 out.push_at_rule(key, css);
             }
         } else {
-            out.push_at_rule(RING_SVG_RULE.0, RING_SVG_RULE.1);
+            for (key, css) in RING_SVG_RULES {
+                out.push_at_rule(key, css);
+            }
         }
         let mut decls = String::new();
         Self::write_tint_css(row.tint(), &mut decls);
@@ -522,6 +542,31 @@ mod tests {
         assert!(
             ssr.style_css.contains("@media (forced-colors:active){meter.nv-gauge-lin{border:1px solid CanvasText;background:Canvas;forced-color-adjust:none;}}"),
             "{}",
+            ssr.style_css
+        );
+        assert!(
+            ssr.html.contains("class=\"nv-gauge-track\"") && ssr.html.contains("class=\"nv-gauge-arc\""),
+            "circular ring must classify track & arc for forced-colors shape/ink contrast: {}",
+            ssr.html
+        );
+        assert!(
+            ssr.style_css.contains("@media (forced-colors:active){svg.nv-gauge-ring{forced-color-adjust:none;color:CanvasText;}}"),
+            "circular ring must opt into forced-colors system ink: {}",
+            ssr.style_css
+        );
+        assert!(
+            ssr.style_css.contains("@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-track{stroke:CanvasText;stroke-opacity:1;stroke-width:1.5;}}"),
+            "circular ring track must use distinct thin CanvasText ring: {}",
+            ssr.style_css
+        );
+        assert!(
+            ssr.style_css.contains("@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-arc{stroke:Highlight;stroke-width:4;}}"),
+            "circular ring value arc must use bold Highlight stroke: {}",
+            ssr.style_css
+        );
+        assert!(
+            ssr.style_css.contains("@media (forced-colors:active){svg.nv-gauge-ring .nv-gauge-label{fill:CanvasText;}}"),
+            "circular ring center label must use CanvasText ink: {}",
             ssr.style_css
         );
 

@@ -14,18 +14,11 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.datetext.DateTextCanvasPainter
 import io.github.nativeview.modules.datetext.DateTextModel
 import kotlinx.coroutines.delay
-
-private fun argbToPackedRgba(argb: Int): Int {
-    val a = (argb ushr 24) and 0xFF
-    val r = (argb ushr 16) and 0xFF
-    val g = (argb ushr 8) and 0xFF
-    val b = argb and 0xFF
-    return (a shl 24) or (b shl 16) or (g shl 8) or r
-}
 
 /**
  * Standalone Jetpack Compose live date/countdown/timer component (zero NativeView scene or
@@ -82,7 +75,7 @@ fun NvDateText(
         formatted.isNotEmpty() -> formatted
         else -> ""
     }
-    val colorRgba = argbToPackedRgba(color.toArgb())
+    val colorRgba = Rgba.fromArgb(color.toArgb())
     val semanticModifier = if (a11yLabel.isNotEmpty()) {
         modifier.semantics { contentDescription = a11yLabel }
     } else {

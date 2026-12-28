@@ -139,6 +139,7 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 BadgeVariant::Warning,
                 BadgeVariant::Danger,
                 BadgeVariant::Hairline,
+                BadgeVariant::Glass,
             ] {
                 control(format!("{name} Badge::{v:?}@{sn}"), badge_colors(&t, v), on);
                 control(format!("{name} Badge::{v:?}(subtle)@{sn}"), badge_subtle_colors(&t, v), on);
@@ -207,7 +208,13 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
             rep.non_text(&format!("{name} accent_indicator/{sn}"), accent_indicator(&t), bg, bar.non_text);
             rep.non_text(&format!("{name} error_indicator/{sn}"), error_indicator(&t), bg, bar.non_text);
         }
-        for v in [ToastVariant::Info, ToastVariant::Success, ToastVariant::Warning, ToastVariant::Danger] {
+        for v in [
+            ToastVariant::Info,
+            ToastVariant::Success,
+            ToastVariant::Warning,
+            ToastVariant::Danger,
+            ToastVariant::Loading,
+        ] {
             let edge = toast_tone(&t, v).text;
             rep.non_text(&format!("{name} Toast::{v:?} edge/overlay"), edge, s.overlay, bar.non_text);
         }

@@ -26,10 +26,8 @@ use nativeview_abi_macros::{NvAbi, ReprEnum};
 use crate::id::NodeId;
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
-    AbiCallbackDescriptor,
-    AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor,
-    NvAliasSchema, NvEnumSchema,
-    NvStructSchema, NvVtableSchema,
+    AbiCallbackDescriptor, AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor,
+    AbiVtableDescriptor, NvAliasSchema, NvEnumSchema, NvStructSchema, NvVtableSchema,
 };
 
 pub use compositor_anim::{
@@ -58,8 +56,13 @@ pub use focus::{
 /// Every [`crate::policy::PolicyHome::Core`] policy family: rendered with the core ABI files
 /// (`nativeview_codegen::generate_all_abi_files`), so harnesses that materialize the host runtimes
 /// get them without a hand-kept list.
-pub const CORE_POLICIES: &[&crate::policy::Policy] = &[&GESTURE_POLICY, &VIEW_PREALLOC_POLICY];
+pub const CORE_POLICIES: &[&crate::policy::Policy] = &[
+    &crate::display_corners::DISPLAY_CORNERS_POLICY,
+    &GESTURE_POLICY,
+    &VIEW_PREALLOC_POLICY,
+];
 
+pub use crate::display_corners::DISPLAY_CORNERS_POLICY;
 pub use gesture::{
     NvGestureSettings, DOUBLE_TAP_MS, GESTURE_POLICY, LONG_PRESS_MS, MAX_ACTIVE_POINTERS,
     MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, TOUCH_SLOP_DP,
@@ -95,8 +98,14 @@ pub use launch::{
 };
 pub use scene_view::NvSceneView;
 pub use paragraph::{
-    NvFontSetting, NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount,
-    ParagraphRunIndex, TextRunFlags,
+    NvFontSetting, NvParagraphSpan, NvPlaceholderLayout, NvTextParagraphView, NvTextRun,
+    ParagraphRunCount, ParagraphRunIndex, TextRunFlags, NV_BASE_DIR_AUTO, NV_BASE_DIR_LTR,
+    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
+    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
+    NV_PARAGRAPH_FLAG_MULTI_STYLE, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
+    NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
+    NV_TEXT_RUN_FLAG_PLACEHOLDER, NV_TEXT_WRAP_BALANCE, NV_TEXT_WRAP_NOWRAP, NV_TEXT_WRAP_PRETTY,
+    NV_TEXT_WRAP_WRAP,
 };
 pub use tick::*;
 pub use vtable::{
@@ -144,16 +153,18 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_FLAG_NATIVE: u16 = 1 << 4;
     /// Every defined `NvOverlayItem::flags` bit; readers reject any other bit.
     pub const NV_OVERLAY_FLAG_MASK: u16 = 0x1F;
-    /// `NvOverlayItem::layer`: anchored or manual popover.
+    /// `NvOverlayItem::layer`: anchored/manual popover, modal, hint, menu, or toast (above modals).
     pub const NV_OVERLAY_LAYER_POPOVER: u8 = 0;
     /// `NvOverlayItem::layer`: modal dialog / sheet.
     pub const NV_OVERLAY_LAYER_MODAL: u8 = 1;
-    /// `NvOverlayItem::layer`: hover/focus-triggered hint (tooltips, hover cards; `popover="hint"`).
+    /// `NvOverlayItem::layer`: hover/focus-triggered hint (`popover="hint"`).
     pub const NV_OVERLAY_LAYER_HINT: u8 = 2;
     /// `NvOverlayItem::layer`: menu / listbox.
     pub const NV_OVERLAY_LAYER_MENU: u8 = 3;
-    /// Largest valid `NvOverlayItem::layer`; readers reject anything above it.
-    pub const NV_OVERLAY_LAYER_MAX: u8 = 3;
+    /// `NvOverlayItem::layer`: interactive notification toast hoisted above modals.
+    pub const NV_OVERLAY_LAYER_TOAST: u8 = 4;
+    /// Largest valid `NvOverlayItem::layer`.
+    pub const NV_OVERLAY_LAYER_MAX: u8 = 4;
     /// Largest valid `NvOverlayItem::placement` (`0..=11`, matching `OverlayPlacement`);
     /// readers reject anything above it.
     pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
@@ -185,37 +196,10 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_COLOR_SCHEME_LIGHT: u8 = 1;
     /// `color_scheme` scene fact: the app is dark (light status-bar icons, `ColorScheme::Dark`).
     pub const NV_COLOR_SCHEME_DARK: u8 = 2;
-    /// Sentinel value in `NvSceneView::node_to_paragraph` meaning the node is not a paragraph root.
-    #[nativeview_abi(hex)]
-    pub const NV_PARAGRAPH_NONE: u32 = u32::MAX;
     /// Flag bit in `NvNodeRow::flags` indicating an allocated live node slot (`nativeview_store::LIVE`).
     pub const NV_NODE_ROW_FLAG_LIVE: u8 = 1 << 0;
     /// Flag bit in `NvNodeRow::flags` indicating an inline run/container inside a paragraph root (`nativeview_store::INLINE`).
     pub const NV_NODE_ROW_FLAG_INLINE: u8 = 1 << 1;
-    /// `NvParagraphSpan::flags`: text slice lives zero-copy in `NvSceneView::text_slab`.
-    pub const NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
-    /// `NvParagraphSpan::flags`: at least one run has `INTERACTIVE` (gates per-run hit-testing).
-    pub const NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
-    /// `NvParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
-    pub const NV_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
-    /// `NvTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role inside its paragraph.
-    pub const NV_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
-    /// `NvTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
-    pub const NV_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
-    /// `NvTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
-    pub const NV_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
-    /// `NvParagraphSpan::base_direction`: infer base direction from strong BiDi characters.
-    pub const NV_BASE_DIR_AUTO: u8 = 0;
-    /// `NvParagraphSpan::base_direction`: force left-to-right base direction.
-    pub const NV_BASE_DIR_LTR: u8 = 1;
-    /// `NvParagraphSpan::base_direction`: force right-to-left base direction.
-    pub const NV_BASE_DIR_RTL: u8 = 2;
-    /// `NvTextRun::line_height_unit`: absolute line height in points.
-    pub const NV_LINE_HEIGHT_POINTS: u8 = 0;
-    /// `NvTextRun::line_height_unit`: multiplier × 100 of `font_size`.
-    pub const NV_LINE_HEIGHT_PERCENT: u8 = 1;
-    /// `NvTextRun::line_height_unit`: `normal` (the font's own line height).
-    pub const NV_LINE_HEIGHT_AUTO: u8 = 2;
     /// Flag bit in `measure_surface`: pure sizing pass; never mutates committed viewport/rects or publishes.
     pub const NV_MEASURE_FLAG_DRY_RUN: u32 = 1 << 0;
     /// Flag bit in `measure_surface`: intrinsic/unconstrained sizing pass.
@@ -262,16 +246,19 @@ nativeview_abi_macros::abi_callbacks! {
         out_height: *mut f32,
     );
 
-    /// Optional native per-run glyph hit-tester; owner thread; given content-box local `(local_x,
-    /// local_y)` inside a paragraph of width `box_width`, returns the hit run's owning `NodeId`
-    /// (`NodeId::NULL` = 0 when clicking trailing whitespace / no glyph hit).
+    /// Optional native per-run glyph hit-tester; owner thread; returns hit run `NodeId` (`0` on miss).
     pub type NvRuntimeHitTestParagraphFn = unsafe extern "C" fn(
-        ctx: *mut c_void,
-        paragraph: *const NvTextParagraphView,
-        box_width: f32,
-        local_x: f32,
-        local_y: f32,
+        ctx: *mut c_void, paragraph: *const NvTextParagraphView, box_width: f32, local_x: f32, local_y: f32,
     ) -> NodeId;
+
+    /// Optional native inline placeholder layout callback; owner thread; measures `paragraph` at
+    /// `max_width` (`INFINITY` = unconstrained), writes up to `out_cap` boxes into `out_places`
+    /// (`*out_count` written), and stores paragraph size in `out_width` / `out_height`.
+    pub type NvRuntimeLayoutParagraphPlaceholdersFn = unsafe extern "C" fn(
+        ctx: *mut c_void, paragraph: *const NvTextParagraphView, max_width: f32,
+        out_places: *mut NvPlaceholderLayout, out_cap: u32, out_count: *mut u32,
+        out_width: *mut f32, out_height: *mut f32,
+    );
 
     /// Intrinsic-size-invalidated callback; owner thread, invoked outside internal locks after
     /// layout-affecting commits.
@@ -566,6 +553,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     focus::FOCUS_CONSTS,
     input::INPUT_CONSTS,
     leaf_measure::LEAF_MEASURE_CONSTS,
+    paragraph::PARAGRAPH_CONSTS,
     tick::TICK_CONSTS,
     wm::WM_CONSTS,
 ]);
@@ -594,6 +582,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvTextRun as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvParagraphSpan as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTextParagraphView as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvPlaceholderLayout as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvLeafMeasureInput as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),

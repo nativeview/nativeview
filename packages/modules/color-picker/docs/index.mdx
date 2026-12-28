@@ -58,15 +58,13 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewColorPickerSwiftUI and call registry.register(NvColorPickerOverlayComponent()).
+```swift title="Swift (iOS/macOS via NativeViewApple)"
+import NativeViewApple
 // NativeViewColorPickerApple also exports NvColorPickerDisplayView and NvColorPickerModel.
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "ColorPickerDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
 )
 ```
 

@@ -23,8 +23,24 @@ final class ChartRenderCache {
         final Path linePath = new Path();
         final Path areaPath = new Path();
         final RectF rectF = new RectF();
+        final RectF innerRectF = new RectF();
+        float[] cubicX = new float[0];
+        float[] cubicY = new float[0];
+        float[] cubicH = new float[0];
+        float[] cubicSl = new float[0];
+        float[] cubicM = new float[0];
         private float dashDensity = 1f;
         private DashPathEffect dashEffect = DEFAULT_DASH;
+
+        void ensureCubicScratch(int n) {
+            if (cubicX.length < n) {
+                cubicX = new float[n];
+                cubicY = new float[n];
+                cubicH = new float[n];
+                cubicSl = new float[n];
+                cubicM = new float[n];
+            }
+        }
 
         DashPathEffect dashEffect(float d) {
             if (d == 1f) return DEFAULT_DASH;
@@ -42,6 +58,7 @@ final class ChartRenderCache {
     final boolean hasLegend, horizBars;
     final int categories;
     final ChartLayout.Axis axis;
+    final ChartLayout.Axis axis2;
     final List<ChartLayout.BarRect> bars;
     final ChartLayout.Treemap treemap;
     final List<ChartLayout.HeatmapCellRect> heatmap;
@@ -54,7 +71,7 @@ final class ChartRenderCache {
 
     private ChartRenderCache(
             ChartModel.Spec spec, float width, float height, float density, ChartLayout.Rect plot,
-            boolean hasLegend, boolean horizBars, int categories, ChartLayout.Axis axis,
+            boolean hasLegend, boolean horizBars, int categories, ChartLayout.Axis axis, ChartLayout.Axis axis2,
             List<ChartLayout.BarRect> bars, ChartLayout.Treemap treemap,
             List<ChartLayout.HeatmapCellRect> heatmap, int[] xTickIndices, int[] hmXTickIndices,
             int hmRows, int hmCols, float hmCellW, float hmCellH, float hmGap,
@@ -63,7 +80,7 @@ final class ChartRenderCache {
             String[] heatmapXLabels, String[] heatmapYLabels, String[] heatmapCellLabels) {
         this.spec = spec; this.width = width; this.height = height; this.density = density;
         this.plot = plot; this.hasLegend = hasLegend; this.horizBars = horizBars;
-        this.categories = categories; this.axis = axis; this.bars = bars;
+        this.categories = categories; this.axis = axis; this.axis2 = axis2; this.bars = bars;
         this.treemap = treemap; this.heatmap = heatmap;
         this.xTickIndices = xTickIndices; this.hmXTickIndices = hmXTickIndices;
         this.hmRows = hmRows; this.hmCols = hmCols;
@@ -80,12 +97,20 @@ final class ChartRenderCache {
     static ChartRenderCache compute(ChartModel.Spec spec, float width, float height, float d) {
         final ChartLayout.Rect plot = ChartLayout.computePlotRect(spec, width, height, d);
         final boolean isCart = ChartLayout.isCartesian(spec);
-        final boolean hasLegend = spec.showLegend && !spec.series.isEmpty() && isCart;
+        final boolean isPolar = spec.kind == ChartModel.Kind.PIE || spec.kind == ChartModel.Kind.DONUT;
+        final boolean hasLegend = spec.showLegend && !spec.series.isEmpty() && (isCart || isPolar);
         final boolean horizBars = ChartLayout.isHorizontalBar(spec);
         final int cats = ChartLayout.categoryCount(spec);
 
         final String[] legendLabels;
-        if (hasLegend) {
+        if (hasLegend && isPolar) {
+            final List<ChartModel.DataPoint> pts = spec.series.get(0).points;
+            legendLabels = new String[pts.size()];
+            for (int i = 0; i < pts.size(); i++) {
+                final String lbl = pts.get(i).label;
+                legendLabels[i] = !lbl.isEmpty() ? lbl : (i < spec.xLabels.size() ? spec.xLabels.get(i) : "");
+            }
+        } else if (hasLegend) {
             legendLabels = new String[spec.series.size()];
             for (int i = 0; i < spec.series.size(); i++) {
                 legendLabels[i] = spec.series.get(i).name;
@@ -95,6 +120,7 @@ final class ChartRenderCache {
         }
 
         ChartLayout.Axis axis = null;
+        ChartLayout.Axis axis2 = null;
         List<ChartLayout.BarRect> bars = Collections.emptyList();
         ChartLayout.Treemap treemap = null;
         List<ChartLayout.HeatmapCellRect> heatmap = Collections.emptyList();
@@ -156,9 +182,14 @@ final class ChartRenderCache {
                 }
             }
         } else {
-            axis = ChartLayout.computeValueAxis(spec, 5);
-            if (spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR) {
-                bars = ChartLayout.computeBars(spec, plot, axis, d);
+            axis = ChartLayout.computeValueAxisFor(spec, false, 5);
+            if (spec.hasSecondaryYAxis()) {
+                axis2 = ChartLayout.computeValueAxisFor(spec, true, 5);
+            }
+            if (spec.kind == ChartModel.Kind.BAR
+                    || spec.kind == ChartModel.Kind.STACKED_BAR
+                    || spec.kind == ChartModel.Kind.COMPOSED) {
+                bars = ChartLayout.computeBars(spec, plot, axis, axis2, d);
             }
             if (horizBars && !spec.xLabels.isEmpty()) {
                 final int n = Math.min(cats, spec.xLabels.size());
@@ -172,7 +203,7 @@ final class ChartRenderCache {
         }
 
         return new ChartRenderCache(
-                spec, width, height, d, plot, hasLegend, horizBars, cats, axis, bars, treemap, heatmap,
+                spec, width, height, d, plot, hasLegend, horizBars, cats, axis, axis2, bars, treemap, heatmap,
                 xTicks, hmXTicks, hmRows, hmCols, hmCellW, hmCellH, hmGap,
                 legendLabels, horizBarLabels, tmGroupLabels, tmTileLabels, tmTileDetails,
                 hmXLabels, hmYLabels, hmCellLabels);

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use nativeview_cli::manifest::NvManifest;
 
-use crate::build::pipeline::{resolved_out_dir, BuildTarget};
+use crate::build::pipeline::{BuildTarget, resolved_out_dir};
 use crate::build::web_bundle;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 use crate::static_http;
@@ -167,7 +167,11 @@ pub(crate) fn web_asset_watch_paths(
     }
     // The app's `asset://` files are staged into `<pwa>/assets/`: edits there rebuild too.
     let assets_dir = app.manifest_dir.join(nativeview_resources::APP_ASSET_DIR);
-    let mut files: Vec<PathBuf> = assets_dir.is_dir().then_some(assets_dir).into_iter().collect();
+    let mut files: Vec<PathBuf> = assets_dir
+        .is_dir()
+        .then_some(assets_dir)
+        .into_iter()
+        .collect();
     if manifest.web.root != "." {
         let web_dir = app.manifest_dir.join(&manifest.web.root);
         if web_dir.is_dir() && !files.contains(&web_dir) {
@@ -200,7 +204,10 @@ pub(crate) fn web_asset_watch_paths(
 pub(crate) fn format_standalone_web_url(host: &str, port: u16) -> String {
     let trimmed = host.trim();
     if trimmed.is_empty()
-        || matches!(trimmed, "127.0.0.1" | "0.0.0.0" | "::" | "::1" | "localhost")
+        || matches!(
+            trimmed,
+            "127.0.0.1" | "0.0.0.0" | "::" | "::1" | "localhost"
+        )
     {
         format!("http://localhost:{port}/")
     } else if trimmed.contains(':') && !trimmed.starts_with('[') {
@@ -227,15 +234,25 @@ pub(crate) fn start_dev_web_server(
 ) -> Result<Option<StartedDevWebServer>, String> {
     match topology {
         DevWebTopology::Disabled => Ok(None),
-        DevWebTopology::WorkspaceWebShell { web_shell_dir, app_assets_dir, .. } => {
+        DevWebTopology::WorkspaceWebShell {
+            web_shell_dir,
+            app_assets_dir,
+            ..
+        } => {
             let web_bind = ws_bind_addr(host, web_port_req);
             let listener = TcpListener::bind(&web_bind)
                 .map_err(|e| format!("failed to bind web-shell HTTP {web_bind}: {e}"))?;
-            let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(web_port_req);
+            let actual_port = listener
+                .local_addr()
+                .map(|a| a.port())
+                .unwrap_or(web_port_req);
             let redirect: static_http::Redirect =
                 Arc::new(move |target, req_host| web_dev_redirect(target, req_host, ws_port));
             let serve_root = web_shell_dir.clone();
-            let mounts = vec![(format!("/{}/", nativeview_resources::APP_ASSET_DIR), app_assets_dir.clone())];
+            let mounts = vec![(
+                format!("/{}/", nativeview_resources::APP_ASSET_DIR),
+                app_assets_dir.clone(),
+            )];
             std::thread::spawn(move || {
                 static_http::serve_mounted(listener, serve_root, mounts, web_lock, Some(redirect));
             });
@@ -245,11 +262,16 @@ pub(crate) fn start_dev_web_server(
                 banner_detail: "dev bundle, rebuilt on save; pass --no-web to skip",
             }))
         }
-        DevWebTopology::StandaloneApp { pwa_dir, web_index, .. } => {
+        DevWebTopology::StandaloneApp {
+            pwa_dir, web_index, ..
+        } => {
             let web_bind = ws_bind_addr(host, web_port_req);
             let listener = TcpListener::bind(&web_bind)
                 .map_err(|e| format!("failed to bind standalone web HTTP {web_bind}: {e}"))?;
-            let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(web_port_req);
+            let actual_port = listener
+                .local_addr()
+                .map(|a| a.port())
+                .unwrap_or(web_port_req);
             let redirect = static_http::custom_index_redirect(web_index);
             let serve_root = pwa_dir.clone();
             std::thread::spawn(move || {
@@ -315,7 +337,9 @@ pub(crate) fn rebuild_dev_web(
             web_shell::publish_staged_bundle(staged, web_out_dir)?;
             Ok(Some(hash))
         }
-        DevWebTopology::StandaloneApp { out_dir, web_index, .. } => {
+        DevWebTopology::StandaloneApp {
+            out_dir, web_index, ..
+        } => {
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
                 web_bundle::prepare_web_app_toolchain_logged(app, sdk_root, Some(&sink))
             })?;

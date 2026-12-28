@@ -69,7 +69,8 @@ fn copy_markdown_button(state: DocsState, page: CompiledPage) -> impl View {
     let copied =
         move || state.signals.copied_code_key().with(|k| k.as_deref() == Some(COPY_MARKDOWN_KEY));
     let copied_tip = copied;
-    Tooltip::new(move || if copied_tip() { "Copied" } else { "Copy page as Markdown" })
+    Tooltip::new()
+        .content(move || if copied_tip() { "Copied" } else { "Copy page as Markdown" })
         .test_id("docs-copy-markdown-tooltip")
         .children(CopyMarkdownIconButton::new(state, page))
 }
@@ -137,7 +138,10 @@ fn CopyMarkdownIconButton(state: DocsState, page: CompiledPage) -> impl View {
 
 /// Quiet icon+text link to the module crate's API reference, shown once the API index has the crate.
 fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<> {
-    let (krate, route) = (module.crate_name(), state.config().docs_route_for_content(&module.api_route()));
+    let (krate, route) = (
+        module.crate_name(),
+        state.with_untracked(|s| s.localized_route_for_content(&module.api_route())),
+    );
     let indexed = move || {
         let _ = state.signals.api_index_rev().get();
         state.with_untracked(|s| s.api_index.crate_by_name(&krate).is_some())
@@ -169,7 +173,7 @@ fn api_reference_link(state: DocsState, module: &PageModule) -> impl View + use<
 
 /// Quiet icon+text link to the full API reference (`/docs/api`) on the Modules Hub index.
 fn all_crates_api_link(state: DocsState) -> impl View + use<> {
-    let route = state.config().docs_route_for_content("/api");
+    let route = state.with_untracked(|s| s.localized_route_for_content("/api"));
     Node::new()
         .test_id("docs-all-crates-api-link")
         .group()
@@ -400,6 +404,11 @@ fn collect_inline_plain_text(inlines: &[nativeview_mdx::Inline], out: &mut Strin
             Inline::Strong(xs)
             | Inline::Emphasis(xs)
             | Inline::Strikethrough(xs)
+            | Inline::Underline(xs)
+            | Inline::Highlight(xs)
+            | Inline::Kbd(xs)
+            | Inline::Subscript(xs)
+            | Inline::Superscript(xs)
             | Inline::Link { text: xs, .. } => collect_inline_plain_text(xs, out),
             _ => {}
         }

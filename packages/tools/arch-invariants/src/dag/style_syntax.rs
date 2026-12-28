@@ -41,6 +41,8 @@ pub const ALLOWED_STYLE_SYNTAX_CONSUMERS: &[&str] = &[
     "nativeview-style-macros",
     "nativeview-view-macros",
     "nativeview-cli",
+    // The editor and CLI share this tooling-only source analyzer.
+    "nativeview-lsp",
     "nativeview-xtask",
     "nativeview-arch-invariants",
 ];

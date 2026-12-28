@@ -22,6 +22,7 @@ async function main(): Promise<void> {
     text: 'Cross-platform native UI',
     url: 'https://nativeview.dev/docs',
     filePaths: [],
+    attachment: null,
     subject: 'NativeView',
   });
   // #endregion quickstart

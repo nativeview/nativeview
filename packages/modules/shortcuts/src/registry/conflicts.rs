@@ -12,15 +12,15 @@ pub struct ShortcutConflict {
     /// Standard-style chord label (e.g. `"Ctrl+K"`).
     pub standard_label: String,
     /// Winning binding id (higher dispatch precedence).
-    pub winner_binding_id: u32,
+    pub winner_binding_id: ShortcutId,
     /// Winning scope id.
-    pub winner_scope_id: u32,
+    pub winner_scope_id: ShortcutScopeId,
     /// Winning scope priority.
     pub winner_priority: i16,
     /// Shadowed binding id.
-    pub shadowed_binding_id: u32,
+    pub shadowed_binding_id: ShortcutId,
     /// Shadowed scope id.
-    pub shadowed_scope_id: u32,
+    pub shadowed_scope_id: ShortcutScopeId,
     /// Shadowed scope priority.
     pub shadowed_priority: i16,
     /// True when both bindings belong to the exact same scope.
@@ -103,11 +103,11 @@ pub fn detect_shortcut_conflicts(reg: &ShortcutRegistry) -> Vec<ShortcutConflict
                     conflicts.push(ShortcutConflict {
                         apple_label,
                         standard_label,
-                        winner_binding_id: win_id.0,
-                        winner_scope_id: win_scope.0,
+                        winner_binding_id: win_id,
+                        winner_scope_id: win_scope,
                         winner_priority: win_prio,
-                        shadowed_binding_id: bid.0,
-                        shadowed_scope_id: scope_id.0,
+                        shadowed_binding_id: bid,
+                        shadowed_scope_id: scope_id,
                         shadowed_priority: priority,
                         same_scope: win_scope == scope_id,
                     });

@@ -44,6 +44,52 @@ class AndroidShareHostTest {
     }
 
     @Test
+    fun privateAttachmentExposesOnlyReadAccessAndUsesTheRequestedMetadata() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val data = byteArrayOf(0, -1, 42)
+        val uri = Uri.parse(AttachmentProvider.stage(activity, "résumé.pdf", "application/pdf",
+            java.nio.ByteBuffer.wrap(data)))
+        val resolver = activity.contentResolver
+        assertEquals("content", uri.scheme)
+        assertEquals("application/pdf", resolver.getType(uri))
+        resolver.query(uri, null, null, null, null)!!.use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("résumé.pdf", cursor.getString(0))
+            assertEquals(3L, cursor.getLong(1))
+        }
+        assertTrue(resolver.openInputStream(uri)!!.use { it.readBytes().contentEquals(data) })
+        assertTrue(runCatching { resolver.openFileDescriptor(uri, "w")?.close() }.isFailure)
+        assertTrue(runCatching {
+            AttachmentProvider.stage(activity, "../bad", "text/plain", java.nio.ByteBuffer.wrap(data))
+        }.isFailure)
+    }
+
+    @Test
+    fun rejectedAttachmentsDoNotLeaveCacheFiles() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val host = NativeShareHost(activity)
+        val cache = java.io.File(activity.cacheDir, "nv-share")
+        fun entries() = cache.list()?.toSet().orEmpty()
+        val before = entries()
+        fun stage(name: String, url: String? = null, paths: List<String> = emptyList()) =
+            host.stageAttachment(null, null, url, paths, null, name, "text/plain", java.nio.ByteBuffer.wrap(byteArrayOf(42)))
+        assertTrue(runCatching { stage("file.txt", "javascript:alert(1)") }.isFailure)
+        assertTrue(runCatching { stage("file.txt", paths = List(16) { "content://test/$it" }) }.isFailure)
+        // Malformed attachment names must throw IllegalArgumentException (INVALID_ARG) BEFORE chooser probe.
+        for (badName in listOf("CON .txt", "COM0", "LPT0.txt", "COM\u00b9.pdf", "LPT\u00b2 .bin", "COM\u00b3")) {
+            val err = runCatching { stage(badName) }.exceptionOrNull()
+            assertTrue("expected IllegalArgumentException for $badName, got $err", err is IllegalArgumentException)
+        }
+        registerChooserAndSendTargets(activity)
+        assertTrue(runCatching { stage("CON .txt") }.isFailure)
+        assertEquals(before, entries())
+        val uri = stage("file.txt")
+        assertEquals(before.size + 1, entries().size)
+        host.discardAttachment(uri)
+        assertEquals(before, entries())
+    }
+
+    @Test
     fun canShareReflectsResolvedSendActivity() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val host = AndroidShareHost(activity, activity = activity, mainExecutor = directExecutor)

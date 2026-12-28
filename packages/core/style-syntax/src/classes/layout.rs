@@ -112,13 +112,17 @@ pub(crate) fn try_parse_layout(
         return Ok(Some(UtilityDecl::AspectRatio(ratio)));
     }
 
-    // 5. Z-index (`z-*`, `-z-*`)
+    // 5. Z-index (`z-*`, `-z-*`) & Flex/Grid item visual order (`order-*`, `-order-*`)
     let (negative, unsigned) = match raw.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, raw),
     };
     if let Some(rest) = unsigned.strip_prefix("z-") {
         return Ok(Some(UtilityDecl::ZIndex(parse_z_index(rest, negative, raw, span)?)));
+    }
+    if let Some(rest) = unsigned.strip_prefix("order-") {
+        let ord = parse_order(rest, negative, raw, span)?;
+        return Ok(Some(UtilityDecl::Order(ord)));
     }
 
     // 6. Inset (`inset-*`, `inset-x-*`, `inset-y-*`, `top-*`, `right-*`, `bottom-*`, `left-*`, `start-*`, `end-*`)
@@ -203,6 +207,8 @@ fn match_static_layout_keyword(raw: &str) -> Option<UtilityDecl> {
         // Display
         "flex" => UtilityDecl::Display(DisplayKind::Flex),
         "inline-flex" => UtilityDecl::Display(DisplayKind::InlineFlex),
+        "inline-block" => UtilityDecl::Display(DisplayKind::InlineBlock),
+        "inline" => UtilityDecl::Display(DisplayKind::Inline),
         "grid" => UtilityDecl::Display(DisplayKind::Grid),
         "block" => UtilityDecl::Display(DisplayKind::Block),
         "contents" => UtilityDecl::Display(DisplayKind::Contents),
@@ -261,6 +267,41 @@ fn match_static_layout_keyword(raw: &str) -> Option<UtilityDecl> {
         _ => return None,
     };
     Some(d)
+}
+
+fn parse_order(
+    rest: &str,
+    negative: bool,
+    full: &str,
+    span: ByteSpan,
+) -> Result<i32, StyleSyntaxError> {
+    if !negative {
+        match rest {
+            "first" => return Ok(-9999),
+            "last" => return Ok(9999),
+            "none" => return Ok(0),
+            _ => {}
+        }
+    }
+    let parsed = if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.trim().parse::<i32>().ok()
+    } else {
+        parse_strict_non_neg_i32(rest)
+    };
+    if let Some(n) = parsed {
+        let signed = if negative {
+            n.checked_neg().ok_or_else(|| {
+                StyleSyntaxError::new(span, format!("order integer overflow in `{full}`"))
+            })?
+        } else {
+            n
+        };
+        return Ok(signed);
+    }
+    Err(StyleSyntaxError::new(
+        span,
+        format!("invalid order `{rest}` in `{full}` (expected integer, `first`, `last`, or `none`)"),
+    ))
 }
 
 fn parse_z_index(

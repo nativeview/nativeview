@@ -18,6 +18,8 @@ import android.os.Build;
 public final class PictureEffects {
     /** Maximum 1D Gaussian half-kernel radius in pixels (matches {@code nv::svg::filter::kMaxBlurRadius}). */
     public static final int MAX_BLUR_RADIUS = 64;
+    /** Maximum morphological / spread radius in pixels (matches {@code nv::svg::filter::kMaxMorphRadius}). */
+    public static final int MAX_MORPH_RADIUS = 128;
 
     /** Maximum blur/shadow standard deviation in pixels (matches {@code nv::svg::filter::kMaxBlurSigma}). */
     public static final float MAX_BLUR_SIGMA = 256f;
@@ -322,25 +324,28 @@ public final class PictureEffects {
         final double scale = Float.isFinite(absScale) && absScale > 0f ? Math.abs((double) absScale) : 0.0;
         final double blurSigma = spec.hasBlur() ? clampSigmaPx(spec.blurSigma, scale) : 0.0;
         final double shadowSigma = spec.hasShadow() ? clampSigmaPx(spec.shadowSigma, scale) : 0.0;
-        final double sigmaPad = (blurSigma + shadowSigma) * 3.0;
-        final double dxAbs = spec.hasShadow() && Float.isFinite(spec.shadowDx)
-                ? Math.abs((double) spec.shadowDx * scale)
-                : 0.0;
-        final double dyAbs = spec.hasShadow() && Float.isFinite(spec.shadowDy)
-                ? Math.abs((double) spec.shadowDy * scale)
-                : 0.0;
-        final double rawPadX = Math.ceil(sigmaPad + dxAbs);
-        final double rawPadY = Math.ceil(sigmaPad + dyAbs);
+        final double morphX = spec.hasMorphology() ? clampMorphPx(spec.morphRx, scale) : 0.0;
+        final double morphY = spec.hasMorphology() ? clampMorphPx(spec.morphRy, scale) : 0.0;
+        final double spreadPad = (spec.hasShadow() && Float.isFinite(spec.shadowSpread) && spec.shadowSpread > 0f)
+                ? clampMorphPx(spec.shadowSpread, scale) : 0.0;
+        final double sigmaPad = (blurSigma + shadowSigma) * 3.0 + spreadPad;
+        final double dxAbs = spec.hasShadow() && Float.isFinite(spec.shadowDx) ? Math.abs((double) spec.shadowDx * scale) : 0.0;
+        final double dyAbs = spec.hasShadow() && Float.isFinite(spec.shadowDy) ? Math.abs((double) spec.shadowDy * scale) : 0.0;
+        final double rawPadX = Math.ceil(sigmaPad + morphX + dxAbs);
+        final double rawPadY = Math.ceil(sigmaPad + morphY + dyAbs);
         final int padX = (int) (Double.isFinite(rawPadX) ? Math.max(0.0, Math.min(maxPadX, rawPadX)) : maxPadX);
         final int padY = (int) (Double.isFinite(rawPadY) ? Math.max(0.0, Math.min(maxPadY, rawPadY)) : maxPadY);
         return new LayerBounds(activeW + 2 * padX, activeH + 2 * padY, padX, padY);
     }
 
+    public static float clampMorphPx(float radius, double scale) {
+        if (!Float.isFinite(radius) || radius <= 0f || !Double.isFinite(scale) || scale <= 0.0) return 0f;
+        final double scaled = (double) radius * scale;
+        return Double.isFinite(scaled) ? (float) Math.max(0.0, Math.min(MAX_MORPH_RADIUS, scaled)) : MAX_MORPH_RADIUS;
+    }
+
     /**
-     * Applies {@code spec}'s Gaussian blur and/or drop-shadow filters to {@code offscreen} (mutating
-     * {@code offscreen} in place for blur and returning either {@code offscreen} or a newly allocated
-     * composited {@link Bitmap} when a drop shadow is applied). Callers must recycle the returned
-     * bitmap and {@code offscreen} (when distinct).
+     * Applies {@code spec}'s morphology, Gaussian blur, and/or drop-shadow filters to {@code offscreen}.
      */
     public static Bitmap applyLayerFilters(
             Bitmap offscreen,
@@ -348,6 +353,10 @@ public final class PictureEffects {
             float scaleX,
             float scaleY) {
         final double absScale = Float.isFinite(scaleY) ? Math.abs((double) scaleY) : 0.0;
+        final double absScaleX = Float.isFinite(scaleX) ? Math.abs((double) scaleX) : absScale;
+        if (spec.hasMorphology()) {
+            morphBitmapInPlace(offscreen, spec.morphOp, clampMorphPx(spec.morphRx, absScaleX), clampMorphPx(spec.morphRy, absScale));
+        }
         if (spec.hasBlur()) {
             blurBitmapInPlace(offscreen, clampSigmaPx(spec.blurSigma, absScale));
         }
@@ -355,20 +364,88 @@ public final class PictureEffects {
             final double maxShift = (double) MAX_LAYER_DIM * 2.0;
             final double rawDx = (double) spec.shadowDx * (double) scaleX;
             final double rawDy = (double) spec.shadowDy * (double) scaleY;
-            final float dxPx = Double.isFinite(rawDx)
-                    ? (float) Math.max(-maxShift, Math.min(maxShift, rawDx))
-                    : 0f;
-            final float dyPx = Double.isFinite(rawDy)
-                    ? (float) Math.max(-maxShift, Math.min(maxShift, rawDy))
-                    : 0f;
-            return compositeDropShadow(
-                    offscreen,
-                    dxPx,
-                    dyPx,
-                    clampSigmaPx(spec.shadowSigma, absScale),
-                    spec.shadowArgb);
+            final float dxPx = Double.isFinite(rawDx) ? (float) Math.max(-maxShift, Math.min(maxShift, rawDx)) : 0f;
+            final float dyPx = Double.isFinite(rawDy) ? (float) Math.max(-maxShift, Math.min(maxShift, rawDy)) : 0f;
+            final float spreadPx = Math.copySign(clampMorphPx(Math.abs(spec.shadowSpread), absScale), spec.shadowSpread);
+            return compositeDropShadow(offscreen, dxPx, dyPx, clampSigmaPx(spec.shadowSigma, absScale), spec.shadowArgb, spreadPx);
         }
         return offscreen;
+    }
+
+    private static void morphChannel1D(int[] src, int[] dst, int len, int stride, int off0, int shift, int r, boolean dilate, int[] q) {
+        int head = 0, tail = 0;
+        for (int p = 0, lim = Math.min(r, len); p < lim; p++) {
+            final int v = (src[off0 + p * stride] >>> shift) & 0xFF;
+            if (dilate) { while (tail > head && ((src[off0 + q[tail - 1] * stride] >>> shift) & 0xFF) <= v) tail--; }
+            else { while (tail > head && ((src[off0 + q[tail - 1] * stride] >>> shift) & 0xFF) >= v) tail--; }
+            q[tail++] = p;
+        }
+        for (int i = 0; i < len; i++) {
+            if (i + r < len) {
+                final int v = (src[off0 + (i + r) * stride] >>> shift) & 0xFF;
+                if (dilate) { while (tail > head && ((src[off0 + q[tail - 1] * stride] >>> shift) & 0xFF) <= v) tail--; }
+                else { while (tail > head && ((src[off0 + q[tail - 1] * stride] >>> shift) & 0xFF) >= v) tail--; }
+                q[tail++] = i + r;
+            }
+            while (head < tail && q[head] + r < i) head++;
+            final int outV = (!dilate && (i < r || i + r >= len)) ? 0 : ((src[off0 + q[head] * stride] >>> shift) & 0xFF);
+            dst[off0 + i * stride] |= (outV << shift);
+        }
+    }
+
+    private static void morphFloat1D(float[] src, float[] dst, int len, int stride, int off0, int r, boolean dilate, int[] q) {
+        int head = 0, tail = 0;
+        for (int p = 0, lim = Math.min(r, len); p < lim; p++) {
+            final float v = src[off0 + p * stride];
+            if (dilate) { while (tail > head && src[off0 + q[tail - 1] * stride] <= v) tail--; }
+            else { while (tail > head && src[off0 + q[tail - 1] * stride] >= v) tail--; }
+            q[tail++] = p;
+        }
+        for (int i = 0; i < len; i++) {
+            if (i + r < len) {
+                final float v = src[off0 + (i + r) * stride];
+                if (dilate) { while (tail > head && src[off0 + q[tail - 1] * stride] <= v) tail--; }
+                else { while (tail > head && src[off0 + q[tail - 1] * stride] >= v) tail--; }
+                q[tail++] = i + r;
+            }
+            while (head < tail && q[head] + r < i) head++;
+            dst[off0 + i * stride] = (!dilate && (i < r || i + r >= len)) ? 0f : src[off0 + q[head] * stride];
+        }
+    }
+
+    /** O(W * H) separable 2-pass morphological erode ({@code morphOp == 0}) or dilate ({@code morphOp == 1}) on ARGB_8888. */
+    public static void morphBitmapInPlace(Bitmap bitmap, int morphOp, float rxPx, float ryPx) {
+        final int w = bitmap.getWidth(), h = bitmap.getHeight();
+        final int rx = Math.max(0, Math.min(MAX_MORPH_RADIUS, Math.round(Float.isFinite(rxPx) ? Math.max(0f, rxPx) : 0f)));
+        final int ry = Math.max(0, Math.min(MAX_MORPH_RADIUS, Math.round(Float.isFinite(ryPx) ? Math.max(0f, ryPx) : 0f)));
+        if (w <= 0 || h <= 0 || (rx == 0 && ry == 0)) return;
+        final boolean dilate = morphOp == 1;
+        final int count = w * h;
+        final int[] px = new int[count], tmp = new int[count], q = new int[Math.max(w, h)];
+        bitmap.getPixels(px, 0, w, 0, 0, w, h);
+        for (int i = 0; i < count; i++) {
+            final int c = px[i], a = (c >>> 24) & 0xFF;
+            px[i] = (a << 24) | (((((c >>> 16) & 0xFF) * a + 127) / 255) << 16)
+                    | (((((c >>> 8) & 0xFF) * a + 127) / 255) << 8) | (((c & 0xFF) * a + 127) / 255);
+        }
+        if (rx > 0) {
+            for (int y = 0; y < h; y++) {
+                final int row = y * w;
+                for (int sh = 0; sh < 32; sh += 8) morphChannel1D(px, tmp, w, 1, row, sh, rx, dilate, q);
+            }
+        } else { System.arraycopy(px, 0, tmp, 0, count); }
+        final int[] out = ry > 0 ? new int[count] : tmp;
+        if (ry > 0) {
+            for (int x = 0; x < w; x++) for (int sh = 0; sh < 32; sh += 8) morphChannel1D(tmp, out, h, w, x, sh, ry, dilate, q);
+        }
+        for (int i = 0; i < count; i++) {
+            final int c = out[i], a = (c >>> 24) & 0xFF;
+            if (a == 0) { px[i] = 0; continue; }
+            final int r = Math.min(a, (c >>> 16) & 0xFF), g = Math.min(a, (c >>> 8) & 0xFF), b = Math.min(a, c & 0xFF);
+            px[i] = (a << 24) | (clampByte((r * 255 + (a >> 1)) / a) << 16)
+                    | (clampByte((g * 255 + (a >> 1)) / a) << 8) | clampByte((b * 255 + (a >> 1)) / a);
+        }
+        bitmap.setPixels(px, 0, w, 0, 0, w, h);
     }
 
     private static int buildGaussianKernel(float sigmaPx, float[] out) {
@@ -399,6 +476,7 @@ public final class PictureEffects {
         final int w = bitmap.getWidth();
         final int h = bitmap.getHeight();
         if (w <= 0 || h <= 0) return;
+
         final float[] kernel = new float[2 * MAX_BLUR_RADIUS + 1];
         final int rad = buildGaussianKernel(sigmaPx, kernel);
         if (rad <= 0) return;
@@ -437,72 +515,62 @@ public final class PictureEffects {
 
         // Vertical pass: alpha-weighted float -> straight ARGB.
         for (int y = 0; y < h; y++) {
-            final int rowOff = y * w;
-            final int kMin = Math.max(-rad, -y);
-            final int kMax = Math.min(rad, h - 1 - y);
+            final int rowOff = y * w, kMin = Math.max(-rad, -y), kMax = Math.min(rad, h - 1 - y);
             for (int x = 0; x < w; x++) {
                 float a = 0f, ra = 0f, ga = 0f, ba = 0f;
                 for (int k = kMin; k <= kMax; k++) {
                     final float kw = kernel[k + rad];
                     final int base = ((y + k) * w + x) * 4;
-                    a += tmp[base] * kw;
-                    ra += tmp[base + 1] * kw;
-                    ga += tmp[base + 2] * kw;
-                    ba += tmp[base + 3] * kw;
+                    a += tmp[base] * kw; ra += tmp[base + 1] * kw; ga += tmp[base + 2] * kw; ba += tmp[base + 3] * kw;
                 }
                 final int a8 = clampByte(Math.round(a * 255f));
-                if (a8 == 0) {
-                    pixels[rowOff + x] = 0;
-                } else {
+                if (a8 == 0) { pixels[rowOff + x] = 0; } else {
                     final float invA = 1f / a;
-                    final int r8 = clampByte(Math.round(ra * invA));
-                    final int g8 = clampByte(Math.round(ga * invA));
-                    final int b8 = clampByte(Math.round(ba * invA));
-                    pixels[rowOff + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+                    pixels[rowOff + x] = (a8 << 24) | (clampByte(Math.round(ra * invA)) << 16)
+                            | (clampByte(Math.round(ga * invA)) << 8) | clampByte(Math.round(ba * invA));
                 }
             }
         }
-
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h);
     }
 
     /** Renders an offset, Gaussian-blurred drop shadow from {@code src} alpha and composites {@code src} over it. */
-    public static Bitmap compositeDropShadow(
-            Bitmap src,
-            float dxPx,
-            float dyPx,
-            float sigmaPx,
-            int shadowArgb) {
-        final int w = src.getWidth();
-        final int h = src.getHeight();
-        final int count = w * h;
+    public static Bitmap compositeDropShadow(Bitmap src, float dxPx, float dyPx, float sigmaPx, int shadowArgb) {
+        return compositeDropShadow(src, dxPx, dyPx, sigmaPx, shadowArgb, 0f);
+    }
+
+    /** Renders an offset, optionally spread and Gaussian-blurred drop shadow and composites {@code src} over it. */
+    public static Bitmap compositeDropShadow(Bitmap src, float dxPx, float dyPx, float sigmaPx, int shadowArgb, float spreadPx) {
+        final int w = src.getWidth(), h = src.getHeight(), count = w * h;
         final int[] srcPixels = new int[count];
         src.getPixels(srcPixels, 0, w, 0, 0, w, h);
         final float[] alpha = new float[count];
-
-        // Shift source alpha by (+dxPx, +dyPx) using bilinear sampling.
         if (Float.isFinite(dxPx) && Float.isFinite(dyPx)) {
-            final float wf = w;
-            final float hf = h;
+            final float wf = w, hf = h;
             for (int y = 0; y < h; y++) {
                 final float sy = y - dyPx;
                 if (!Float.isFinite(sy) || sy < -1f || sy >= hf) continue;
-                final int y0 = (int) Math.floor(sy);
+                final int y0 = (int) Math.floor(sy), rowOff = y * w;
                 final float fy = sy - y0;
-                final int rowOff = y * w;
                 for (int x = 0; x < w; x++) {
                     final float sx = x - dxPx;
                     if (!Float.isFinite(sx) || sx < -1f || sx >= wf) continue;
                     final int x0 = (int) Math.floor(sx);
                     final float fx = sx - x0;
-                    final float a00 = sampleAlpha(srcPixels, w, h, x0, y0);
-                    final float a10 = sampleAlpha(srcPixels, w, h, x0 + 1, y0);
-                    final float a01 = sampleAlpha(srcPixels, w, h, x0, y0 + 1);
-                    final float a11 = sampleAlpha(srcPixels, w, h, x0 + 1, y0 + 1);
-                    final float top = a00 + (a10 - a00) * fx;
-                    final float bot = a01 + (a11 - a01) * fx;
+                    final float top = sampleAlpha(srcPixels, w, h, x0, y0) + (sampleAlpha(srcPixels, w, h, x0 + 1, y0) - sampleAlpha(srcPixels, w, h, x0, y0)) * fx;
+                    final float bot = sampleAlpha(srcPixels, w, h, x0, y0 + 1) + (sampleAlpha(srcPixels, w, h, x0 + 1, y0 + 1) - sampleAlpha(srcPixels, w, h, x0, y0 + 1)) * fx;
                     alpha[rowOff + x] = top + (bot - top) * fy;
                 }
+            }
+        }
+        if (Float.isFinite(spreadPx) && spreadPx != 0f) {
+            final int sr = Math.max(0, Math.min(MAX_MORPH_RADIUS, Math.round(Math.abs(spreadPx))));
+            if (sr > 0) {
+                final boolean dil = spreadPx > 0f;
+                final float[] stmp = new float[count];
+                final int[] q = new int[Math.max(w, h)];
+                for (int y = 0; y < h; y++) morphFloat1D(alpha, stmp, w, 1, y * w, sr, dil, q);
+                for (int x = 0; x < w; x++) morphFloat1D(stmp, alpha, h, w, x, sr, dil, q);
             }
         }
 

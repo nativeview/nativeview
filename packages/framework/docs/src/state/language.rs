@@ -4,25 +4,9 @@
 use crate::state::DocsAppState;
 use crate::theme::{BytePref, PrefCell};
 
-/// The SDK language the reader writes their app in.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Rust)]
-pub enum DocsLanguage {
-    /// Rust (`view!`, the crates themselves).
-    #[default]
-    Rust = 0,
-    /// Swift (SwiftPM, SwiftUI / AppKit / UIKit hosts).
-    Swift = 1,
-    /// Kotlin (Gradle, Jetpack Compose / Android Views hosts).
-    Kotlin = 2,
-    /// Dart (pub, Flutter host).
-    Dart = 3,
-    /// C++ (CMake, GTK4 / Qt 6 / Windows hosts).
-    Cpp = 4,
-    /// TypeScript (npm, Web and React Native hosts).
-    TypeScript = 5,
-}
+/// The SDK language the reader writes their app in, unified directly onto
+/// [`nativeview_mdx::ApiLanguage`].
+pub type DocsLanguage = nativeview_mdx::ApiLanguage;
 
 /// A host-shared [`DocsLanguage`] preference.
 pub type DocsLanguageCell = PrefCell<DocsLanguage>;
@@ -36,47 +20,20 @@ impl BytePref for DocsLanguage {
     }
 }
 
-impl DocsLanguage {
-    /// Stable token for persistence, test ids, and `/sdks/<token>` routes.
-    pub const fn as_str(self) -> &'static str {
-        self.to_api().as_str()
-    }
+/// The language of the `/sdks/<token>` content route (`None` elsewhere, including `/sdks`).
+pub fn docs_language_for_sdk_route(content_route: &str) -> Option<DocsLanguage> {
+    let token = content_route
+        .trim_end_matches('/')
+        .strip_prefix(SDKS_ROUTE)?
+        .strip_prefix('/')?;
+    DocsLanguage::ALL.into_iter().find(|l| l.as_str() == token)
+}
 
-    /// Visible label.
-    pub const fn label(self) -> &'static str {
-        self.to_api().label()
-    }
-
-    /// The language a code fence tag (`rust`, `kt`, `c++`, `tsx`, …) or an `sdk=<token>` value
-    /// names, case-insensitively.
-    pub fn parse(tag: &str) -> Option<Self> {
-        nativeview_mdx::ApiLanguage::parse(tag).map(Self::from_api)
-    }
-
-    /// The language of the `/sdks/<token>` content route (`None` elsewhere, including `/sdks`).
-    pub fn for_sdk_route(content_route: &str) -> Option<Self> {
-        let token = content_route.trim_end_matches('/').strip_prefix(SDKS_ROUTE)?.strip_prefix('/')?;
-        Self::ALL.into_iter().find(|l| l.as_str() == token)
-    }
-
-    /// Content route of this language's SDK page (`/sdks/swift`); Rust's is the `/sdks` overview.
-    pub fn sdk_route(self) -> String {
-        match self {
-            Self::Rust => SDKS_ROUTE.to_owned(),
-            other => format!("{SDKS_ROUTE}/{}", other.as_str()),
-        }
-    }
-
-    /// Corresponding [`nativeview_mdx::ApiLanguage`] discriminant.
-    #[must_use]
-    pub const fn to_api(self) -> nativeview_mdx::ApiLanguage {
-        nativeview_mdx::ApiLanguage::ALL[self.as_u8() as usize]
-    }
-
-    /// Converts an [`nativeview_mdx::ApiLanguage`] back to [`DocsLanguage`].
-    #[must_use]
-    pub const fn from_api(lang: nativeview_mdx::ApiLanguage) -> Self {
-        Self::from_u8(lang as u8)
+/// Content route of `language`'s SDK page (`/sdks/swift`); Rust's is the `/sdks` overview.
+pub fn docs_language_sdk_route(language: DocsLanguage) -> String {
+    match language {
+        DocsLanguage::Rust => SDKS_ROUTE.to_owned(),
+        other => format!("{SDKS_ROUTE}/{}", other.as_str()),
     }
 }
 
@@ -89,9 +46,12 @@ impl DocsAppState {
         self.language.get()
     }
 
-    /// Sets the reader's SDK language.
+    /// Sets the reader's SDK language and invalidates any in-flight async entity search results.
     pub fn set_language(&mut self, language: DocsLanguage) {
-        self.language.set(language);
+        if self.language.get() != language {
+            self.language.set(language);
+            self.invalidate_async_entity_search();
+        }
     }
 
     /// Builder that attaches a host-shared [`DocsLanguageCell`] so surface rebuilds (and the
@@ -107,10 +67,10 @@ impl DocsAppState {
     pub(crate) fn adopt_sdk_route_language(&mut self) {
         let route_language = self
             .config
-            .content_route_for(self.active_route.as_str())
-            .and_then(|r| DocsLanguage::for_sdk_route(&r));
+            .unlocalized_content_route(self.active_route.as_str())
+            .and_then(|r| docs_language_for_sdk_route(&r));
         if let Some(language) = route_language {
-            self.language.set(language);
+            self.set_language(language);
         }
     }
 }
@@ -134,13 +94,13 @@ mod tests {
 
     #[test]
     fn sdk_routes_round_trip() {
-        assert_eq!(DocsLanguage::for_sdk_route("/sdks/swift"), Some(DocsLanguage::Swift));
-        assert_eq!(DocsLanguage::for_sdk_route("/sdks/cpp/"), Some(DocsLanguage::Cpp));
-        assert_eq!(DocsLanguage::for_sdk_route("/sdks"), None);
-        assert_eq!(DocsLanguage::for_sdk_route("/sdksx/swift"), None);
-        assert_eq!(DocsLanguage::for_sdk_route("/guides/swift"), None);
+        assert_eq!(docs_language_for_sdk_route("/sdks/swift"), Some(DocsLanguage::Swift));
+        assert_eq!(docs_language_for_sdk_route("/sdks/cpp/"), Some(DocsLanguage::Cpp));
+        assert_eq!(docs_language_for_sdk_route("/sdks"), None);
+        assert_eq!(docs_language_for_sdk_route("/sdksx/swift"), None);
+        assert_eq!(docs_language_for_sdk_route("/guides/swift"), None);
         for language in DocsLanguage::ALL.into_iter().filter(|l| *l != DocsLanguage::Rust) {
-            assert_eq!(DocsLanguage::for_sdk_route(&language.sdk_route()), Some(language));
+            assert_eq!(docs_language_for_sdk_route(&docs_language_sdk_route(language)), Some(language));
         }
     }
 }

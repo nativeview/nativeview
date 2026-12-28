@@ -56,13 +56,24 @@ function makeHeatmapSpec(): ChartSpec {
     showGrid: false,
     showAxes: false,
     showLegend: false,
+    showBarLabels: false,
+    showCrosshair: false,
     yScale: AxisScale.Linear,
     yFormat: AxisFormat.Auto,
+    y2Scale: AxisScale.Linear,
+    y2Format: AxisFormat.Auto,
     weighting: TreemapWeighting.Sqrt,
     yMin: null,
     yMax: null,
+    y2Min: null,
+    y2Max: null,
+    innerRadiusRatio: 0,
+    paddingAngle: 0,
+    centerMetric: '',
+    centerLabel: '',
     xTitle: '',
     yTitle: '',
+    y2Title: '',
     xLabels: ['Mon', 'Tue'],
     yLabels: ['API', 'DB'],
     series: [],
@@ -291,4 +302,10 @@ test('createNvChart produces a zero-dep React component syncing props to NvChart
   // Direct syncNvChartElement clears SVG when spec becomes null
   syncNvChartElement(hostEl, { client: mockClient, spec: null });
   assert.equal(hostEl.innerHTML, '');
+
+  // StackedBar uses kebab-case 'stacked-bar' matching Rust ChartKind::as_str().
+  const sb = makeHeatmapSpec();
+  sb.kind = ChartKind.StackedBar;
+  hostEl.spec = sb;
+  assert.equal(hostEl.getAttribute('data-nv-chart-kind'), 'stacked-bar');
 });

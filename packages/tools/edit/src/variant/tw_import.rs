@@ -22,15 +22,23 @@ pub(crate) fn plan_recipe_and_tw_imports(
     let src = lex.src;
     let uses_nativeview_crate = src.contains("nativeview::");
     let inline_mod = enclosing_inline_mod(lex, comp_item_start);
-    let (scope_start, scope_end) = inline_mod.map_or((0, lex.len()), |(open, close)| (open + 1, close));
+    let (scope_start, scope_end) =
+        inline_mod.map_or((0, lex.len()), |(open, close)| (open + 1, close));
     let scope_indent = if let Some((open, _)) = inline_mod {
         format!("{}    ", line_indent(src, lex.tokens[open].start))
     } else {
         String::new()
     };
 
-    let keep_tw_for_children =
-        remove_tw && child_mod_uses_super_tw(project, def_path, lex, scope_start, scope_end, inline_mod.is_none());
+    let keep_tw_for_children = remove_tw
+        && child_mod_uses_super_tw(
+            project,
+            def_path,
+            lex,
+            scope_start,
+            scope_end,
+            inline_mod.is_none(),
+        );
     let remove_tw = remove_tw && !keep_tw_for_children;
 
     let mut has_recipe = false;
@@ -90,7 +98,9 @@ pub(crate) fn plan_recipe_and_tw_imports(
 
     if remove_tw {
         for u in &use_stmts {
-            let Some(after) = u.after_style_prefix else { continue };
+            let Some(after) = u.after_style_prefix else {
+                continue;
+            };
             if lex.is_ident(u.start_tok, "use")
                 && after + 1 == u.semi_tok
                 && lex.is_ident(after, "tw")
@@ -115,9 +125,14 @@ pub(crate) fn plan_recipe_and_tw_imports(
                             "recipe",
                         ));
                         recipe_added = true;
-                    } else if let Some(rem) =
-                        remove_item_from_use_group(lex, u.start_tok, u.semi_tok, after, close, tw_tok)
-                    {
+                    } else if let Some(rem) = remove_item_from_use_group(
+                        lex,
+                        u.start_tok,
+                        u.semi_tok,
+                        after,
+                        close,
+                        tw_tok,
+                    ) {
                         changes.push(rem);
                     }
                     break;
@@ -129,10 +144,15 @@ pub(crate) fn plan_recipe_and_tw_imports(
     if !recipe_added {
         let mut inserted = false;
         for u in &use_stmts {
-            let Some(after) = u.after_style_prefix else { continue };
+            let Some(after) = u.after_style_prefix else {
+                continue;
+            };
             if after < u.semi_tok && lex.is_punct(after, b'{') && after + 1 < lex.close(after) {
                 let pos = lex.tokens[after + 1].start;
-                if !changes.iter().any(|c| c.range.start <= pos && pos <= c.range.end) {
+                if !changes
+                    .iter()
+                    .any(|c| c.range.start <= pos && pos <= c.range.end)
+                {
                     changes.push(Change::new(pos..pos, "recipe, "));
                     inserted = true;
                     break;
@@ -141,13 +161,18 @@ pub(crate) fn plan_recipe_and_tw_imports(
         }
         if !inserted {
             for u in &use_stmts {
-                let Some(after) = u.after_style_prefix else { continue };
+                let Some(after) = u.after_style_prefix else {
+                    continue;
+                };
                 if after + 1 == u.semi_tok
                     && let Some(id) = lex.ident(after)
                 {
                     let s = lex.tokens[after].start;
                     let e = lex.tokens[after].end;
-                    if !changes.iter().any(|c| !(c.range.end < s || e < c.range.start)) {
+                    if !changes
+                        .iter()
+                        .any(|c| !(c.range.end < s || e < c.range.start))
+                    {
                         changes.push(Change::new(s..e, format!("{{recipe, {id}}}")));
                         inserted = true;
                         break;
@@ -171,13 +196,19 @@ pub(crate) fn plan_recipe_and_tw_imports(
                     let insert_at = after_brace + nl.len();
                     changes.push(Change::new(insert_at..insert_at, import_line));
                 } else {
-                    changes.push(Change::new(after_brace..after_brace, format!("{nl}{import_line}")));
+                    changes.push(Change::new(
+                        after_brace..after_brace,
+                        format!("{nl}{import_line}"),
+                    ));
                 }
             } else {
                 let mut at = 0usize;
                 for line in src.split_inclusive('\n') {
                     let trimmed = line.trim_start();
-                    if trimmed.starts_with("//!") || trimmed.starts_with("#![") || trimmed.is_empty() {
+                    if trimmed.starts_with("//!")
+                        || trimmed.starts_with("#![")
+                        || trimmed.is_empty()
+                    {
                         at += line.len();
                     } else {
                         break;
@@ -196,10 +227,7 @@ fn enclosing_inline_mod(lex: &Lex<'_>, offset: usize) -> Option<(usize, usize)> 
     let mut best: Option<(usize, usize)> = None;
     let mut i = 0usize;
     while i + 2 < lex.len() {
-        if lex.is_ident(i, "mod")
-            && lex.ident(i + 1).is_some()
-            && lex.is_punct(i + 2, b'{')
-        {
+        if lex.is_ident(i, "mod") && lex.ident(i + 1).is_some() && lex.is_punct(i + 2, b'{') {
             let open = i + 2;
             let close = lex.close(open);
             if offset > lex.tokens[open].start && offset < lex.tokens[close].end {
@@ -262,7 +290,9 @@ fn scope_imports_super_tw(lex: &Lex<'_>, start: usize, end: usize) -> bool {
                 semi = lex.step_over(semi);
             }
             let slice = &lex.src[lex.tokens[i].start..lex.tokens[semi.min(end - 1)].end];
-            if slice.contains("super::") && (slice.contains('*') || slice_mentions_ident(lex, i + 1, semi, "tw")) {
+            if slice.contains("super::")
+                && (slice.contains('*') || slice_mentions_ident(lex, i + 1, semi, "tw"))
+            {
                 return true;
             }
             i = semi + 1;
@@ -282,7 +312,9 @@ fn slice_mentions_ident(lex: &Lex<'_>, start: usize, end: usize, name: &str) -> 
 }
 
 fn external_child_mod_uses_super_tw(project: &Project, def_path: &Path, mod_name: &str) -> bool {
-    let Some(parent_dir) = def_path.parent() else { return false };
+    let Some(parent_dir) = def_path.parent() else {
+        return false;
+    };
     let stem = def_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let is_mod_root = matches!(stem, "lib" | "main" | "mod");
     let mut candidates = Vec::new();
@@ -312,7 +344,9 @@ pub(crate) fn file_has_remaining_tw_macro(lex: &Lex<'_>, replaced_spans: &[ByteS
     while i + 1 < lex.len() {
         if lex.is_ident(i, "tw") && lex.is_punct(i + 1, b'!') {
             let off = lex.tokens[i].start;
-            let inside_replaced = replaced_spans.iter().any(|sp| off >= sp.start && off < sp.end);
+            let inside_replaced = replaced_spans
+                .iter()
+                .any(|sp| off >= sp.start && off < sp.end);
             if !inside_replaced {
                 return true;
             }
@@ -322,7 +356,12 @@ pub(crate) fn file_has_remaining_tw_macro(lex: &Lex<'_>, replaced_spans: &[ByteS
     false
 }
 
-fn find_direct_ident_in_group(lex: &Lex<'_>, start: usize, end: usize, name: &str) -> Option<usize> {
+fn find_direct_ident_in_group(
+    lex: &Lex<'_>,
+    start: usize,
+    end: usize,
+    name: &str,
+) -> Option<usize> {
     let mut i = start;
     while i < end {
         if matches!(lex.punct_byte(i), Some(b'{' | b'(' | b'[')) {
@@ -375,7 +414,10 @@ fn remove_item_from_use_group(
         }
         Some(Change::new(lex.tokens[item_tok].start..end_off, ""))
     } else if item_tok > open_brace + 1 && lex.is_punct(item_tok - 1, b',') {
-        Some(Change::new(lex.tokens[item_tok - 1].start..lex.tokens[item_tok].end, ""))
+        Some(Change::new(
+            lex.tokens[item_tok - 1].start..lex.tokens[item_tok].end,
+            "",
+        ))
     } else {
         None
     }

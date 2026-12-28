@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use bytes::Bytes;
 
@@ -125,6 +125,22 @@ impl core::fmt::Debug for RpcDevToolsRecorder {
     }
 }
 
+impl nativeview_abi::RevDequeState for RecorderState {
+    type Entry = RpcTraceEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<RpcTraceEntry>, &mut u64) {
+        (&mut self.entries, &mut self.revision)
+    }
+}
+
+impl nativeview_abi::NetFaultState for RecorderState {
+    fn offline_and_rev_mut(&mut self) -> (&mut bool, &mut u64) {
+        (&mut self.fault.offline, &mut self.revision)
+    }
+    fn force_status_and_rev_mut(&mut self) -> (&mut Option<u16>, &mut u64) {
+        (&mut self.fault.force_status, &mut self.revision)
+    }
+}
+
 impl RpcDevToolsRecorder {
     /// Creates a new recorder with [`DEFAULT_RPC_RECORDER_CAPACITY`] (`256`) slots.
     #[must_use]
@@ -209,20 +225,12 @@ impl RpcDevToolsRecorder {
     /// Returns a snapshot of all recorded RPC calls in chronological order (oldest first).
     #[must_use]
     pub fn entries(&self) -> Vec<RpcTraceEntry> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.state).entries)
     }
 
     /// Clears all recorded RPC entries.
     pub fn clear(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.entries.clear();
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.state);
     }
 
     /// Returns a copy of the active [`RpcFaultConfig`].
@@ -239,9 +247,7 @@ impl RpcDevToolsRecorder {
 
     /// Enables or disables offline simulation.
     pub fn set_offline(&self, offline: bool) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.offline = offline;
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::set_offline_mutex(&self.state, offline);
     }
 
     /// Returns the active forced HTTP status override, if any.
@@ -252,9 +258,7 @@ impl RpcDevToolsRecorder {
 
     /// Sets or clears a forced HTTP status override (`100..=599`).
     pub fn set_force_status(&self, status: Option<u16>) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.force_status = status.filter(|&c| (100..=599).contains(&c));
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::set_force_status_mutex(&self.state, status);
     }
 
     /// Returns whether the one-shot `fail_next` fault is armed.
@@ -458,22 +462,10 @@ impl<T: Transport> Transport for DevToolsRpcTransport<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn now_epoch_ms() -> u64 {
-    0
-}
+use nativeview_abi::now_epoch_ms;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn elapsed_ms(started: Instant) -> u32 {
-    u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
-}
+use nativeview_abi::elapsed_ms_u32 as elapsed_ms;
 
 #[cfg(target_arch = "wasm32")]
 fn elapsed_ms() -> u32 {

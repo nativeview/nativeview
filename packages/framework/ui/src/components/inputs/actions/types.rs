@@ -6,9 +6,9 @@ use nativeview_view::{Modifier, ModifierFn};
 
 #[cfg(feature = "button")]
 pub use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, PressableValue};
-pub use nativeview_primitives::{is_activation_key, PressActivationKeys};
 #[cfg(feature = "checkbox")]
 pub use nativeview_primitives::is_space_key;
+pub use nativeview_primitives::{PressActivationKeys, is_activation_key};
 
 /// Press haptic prop type re-exported directly from `nativeview-primitives` so `nativeview-ui`
 /// and `nativeview-primitives` always share the exact same type under Cargo feature unification.
@@ -114,8 +114,10 @@ pub enum BadgeVariant {
     /// Whisper-quiet editorial hairline badge (1px hairline border, ultra-subtle surface tint,
     /// muted ink text, and clean tracking).
     Hairline,
+    /// Translucent frosted/tinted glass badge for dark hero, image, or shader surfaces.
+    Glass,
 }
 
 nativeview_abi::impl_variant_cases!(
-    BadgeVariant => Neutral, Accent, Success, Warning, Danger, Hairline
+    BadgeVariant => Neutral, Accent, Success, Warning, Danger, Hairline, Glass
 );

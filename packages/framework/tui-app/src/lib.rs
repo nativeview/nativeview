@@ -27,6 +27,12 @@
 //! assert_eq!(frame.text.trim_end(), "Hello, terminal");
 //! # Ok::<(), String>(())
 //! ```
+//!
+//! ## Screen readers
+//!
+//! Run `nativeview-tui-shell --screen-reader` or set `NV_TUI_SCREEN_READER=1` to append plain text to the terminal. The first frame lists exposed labels and roles in document order. Later frames announce changed lines, focus and live regions. Normal keyboard navigation still works. Terminal queries, mouse reporting, clipboard escapes and screen switching stay off.
+//!
+//! `TERM=dumb` selects this mode automatically. Set `NV_TUI_SCREEN_READER=0` to use the grid. In an embedded app, set `TuiAppOptions.screen_reader` to `ScreenReaderMode::Linear`, `Grid` or `Auto`. Headless snapshots use the grid by default. Explicit linear snapshots return a transcript and no SVG.
 
 mod clipboard;
 mod dispatch;
@@ -46,6 +52,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_tui::{ScreenMode, TuiBackend};
 use nativeview_view::View;
 
+pub use nativeview_backend_tui::ScreenReaderMode;
 pub use session::TuiSnapshot;
 
 /// Where the app to show comes from.
@@ -87,6 +94,8 @@ pub struct TuiAppOptions {
     pub color_scheme: Option<ColorScheme>,
     /// The whole screen, or rows within the scrollback.
     pub screen_mode: ScreenMode,
+    /// Interactive output mode. Headless snapshots use linear text only when explicitly selected.
+    pub screen_reader: ScreenReaderMode,
     /// The `nv dev` server to take hot reloads from.
     pub ws_url: Option<String>,
     /// Launch props of an app library.

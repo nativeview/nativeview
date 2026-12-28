@@ -10,6 +10,8 @@ use nativeview_tables::tables::{
     Transform as TransformTable, Visual,
 };
 
+use super::ResolvedOverlay;
+
 mod band;
 mod build;
 mod spatial;
@@ -55,7 +57,8 @@ pub(crate) const BUCKET_NONE: u8 = u8::MAX;
 const LAYOUT_STACKING_WORDS: u32 =
     Layout::DISPLAY.word_mask()
         | Layout::POSITION.word_mask()
-        | Layout::CONTAINER_TYPE.word_mask();
+        | Layout::CONTAINER_TYPE.word_mask()
+        | Layout::ORDER.word_mask();
 
 /// Word mask of every `Visual` field read by [`StackingPlan::build`] / `StyleCascade::stacking_style`.
 const VISUAL_STACKING_WORDS: u32 =
@@ -198,6 +201,9 @@ pub struct StackingPlan {
     pub(crate) scope_extents: Vec<band::ScopeExtentScratch>,
     pub(crate) extent_stack: Vec<ScopeIdx>,
     pub(crate) extent_order: Vec<ScopeIdx>,
+    /// Scratch buffers for stably sorting Flex/Grid children by CSS `order` (0 steady-state allocs).
+    pub(crate) order_scratch: Vec<(i32, u32, DfsFrame)>,
+    pub(crate) contents_scratch: Vec<(NodeId, bool, u32, u16)>,
 }
 
 impl StackingPlan {
@@ -228,6 +234,8 @@ impl StackingPlan {
         self.scope_extents.clear();
         self.extent_stack.clear();
         self.extent_order.clear();
+        self.order_scratch.clear();
+        self.contents_scratch.clear();
     }
 
     /// Returns `true` when neither a document root scope nor any top-layer scope exists.
@@ -438,6 +446,33 @@ impl StackingPlan {
             }
         }
         self.scopes[scope.index()].neg_end = neg_end;
+    }
+
+    /// Rebuilds the entire stacking tree and clip/scroll graph in-place with **0 steady-state
+    /// heap allocations** once capacity is warm.
+    ///
+    /// `promoted` lists visible nodes promoted into the top layer at paint time
+    /// (`OVERRIDE_TOP_LAYER_PROMOTE`), back to front: each paints as its own top-layer scope
+    /// above every open overlay, escaping ancestor clips and stacking contexts.
+    pub fn build<S: StackingStyleSource>(
+        &mut self,
+        store: &NodeStore,
+        open_overlays: &[ResolvedOverlay],
+        promoted: &[NodeId],
+        style: &S,
+    ) {
+        self.build_inner(store, NodeId::ROOT, open_overlays, promoted, style);
+    }
+
+    /// Rebuilds the stacking tree rooted at an arbitrary live subtree node `root` (with no
+    /// top-layer overlays or promoted nodes), used for painting detached/hoisted subtrees.
+    pub fn build_from_root<S: StackingStyleSource>(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        style: &S,
+    ) {
+        self.build_inner(store, root, &[], &[], style);
     }
 
     #[inline]

@@ -27,9 +27,10 @@
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_slider::policy::{
-    slider_fill_color, slider_fluid_expanded_thickness, slider_fluid_rest_thickness,
-    slider_max_rendered_ticks, slider_rail_thickness, slider_thumb_border_color,
-    slider_thumb_color, slider_thumb_diameter, slider_tick_diameter, slider_track_color,
+    slider_dark_thumb_border_color, slider_dark_track_color, slider_fill_color,
+    slider_fluid_expanded_thickness, slider_fluid_rest_thickness, slider_max_rendered_ticks,
+    slider_rail_thickness, slider_thumb_border_color, slider_thumb_color, slider_thumb_diameter,
+    slider_tick_diameter, slider_track_color,
 };
 use nativeview_slider::{
     Slider, SliderStyle, slider_fill_span, slider_fraction, slider_neutral_fraction,
@@ -201,7 +202,7 @@ fn paint_fluid(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
 fn paint_default(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
     let thumb_color = slider_thumb_color();
     let thumb_border = if c.is_dark {
-        Rgba::rgb(0x47, 0x55, 0x69)
+        slider_dark_thumb_border_color()
     } else {
         slider_thumb_border_color()
     };
@@ -446,15 +447,10 @@ fn paint_default(canvas: &Canvas, paint: &mut Paint, c: &SliderPaintContext) {
     }
 }
 
-impl SkiaTableSystem for SliderSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for SliderSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Slider::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -470,6 +466,13 @@ impl SkiaTableSystem for SliderSkiaSystem {
             Layout::slot(),
             Accessibility::slot(),
         ])
+    }
+}
+
+impl SkiaTableSystem for SliderSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -538,7 +541,7 @@ impl SkiaTableSystem for SliderSkiaSystem {
             .is_some_and(|a| a.pressed() == Some(AriaTriState::True));
         let accent = row.tint().unwrap_or_else(slider_fill_color);
         let track_color = if is_dark {
-            Rgba::rgb(0x33, 0x41, 0x55)
+            slider_dark_track_color()
         } else {
             slider_track_color()
         };

@@ -26,12 +26,12 @@ use serde_json::json;
 
 pub use super::sigv4::{format_amz_date, sign_aws_sigv4, AwsSigV4Headers, AwsSigV4Params};
 
-/// Domain separation prefix for NVE native release manifests (`latest.json`).
+/// Domain separation prefix for NativeView native release manifests (`latest.json`).
 ///
 /// Must match `nativeview_updater::crypto::NATIVE_MANIFEST_DOMAIN` byte-for-byte.
 pub const NATIVE_MANIFEST_DOMAIN: &[u8] = b"nativeview-release-manifest-v1\0";
 
-/// Domain separation prefix for NVE signed WASM + asset OTA manifests (`ota-manifest.json`).
+/// Domain separation prefix for NativeView signed WASM + asset OTA manifests (`ota-manifest.json`).
 ///
 /// Must match `nativeview_updater::crypto::OTA_MANIFEST_DOMAIN` byte-for-byte.
 pub const OTA_MANIFEST_DOMAIN: &[u8] = b"nativeview-ota-manifest-v1\0";

@@ -128,7 +128,7 @@ fn animated_shader_registers_time_varying_while_static_and_paused_stay_idle() {
     {
         let mut tx = store.tx();
         tx.edit::<Shader>(node)
-            .shader_flags(SHADER_FLAG_ANIMATE | SHADER_FLAG_PAUSED);
+            .shader_flags(nativeview_shader::ShaderFlags(SHADER_FLAG_ANIMATE | SHADER_FLAG_PAUSED));
         tx.commit_into(&mut c2);
     }
     backend.commit(&store, &c2).expect("commit pause");
@@ -143,7 +143,7 @@ fn animated_shader_registers_time_varying_while_static_and_paused_stay_idle() {
     let mut c3 = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.edit::<Shader>(node).shader_flags(SHADER_FLAG_ANIMATE);
+        tx.edit::<Shader>(node).shader_flags(nativeview_shader::ShaderFlags(SHADER_FLAG_ANIMATE));
         tx.commit_into(&mut c3);
     }
     fixed_backend.commit(&store, &c3).expect("fixed commit");

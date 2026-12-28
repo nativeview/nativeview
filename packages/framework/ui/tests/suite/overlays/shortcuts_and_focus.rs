@@ -315,3 +315,258 @@ fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
         "Button Enter/Space activation must call stop_propagation so enclosing shortcuts do not fire"
     );
 }
+
+static CHORD_HITS: AtomicUsize = AtomicUsize::new(0);
+static PASSIVE_ENTER_HITS: AtomicUsize = AtomicUsize::new(0);
+
+#[component]
+fn GovernanceShortcutsInner() -> impl View {
+    use nativeview_ui::shortcuts::{
+        use_active_shortcuts, use_held_modifiers, use_shortcut_with, ShortcutRegistration,
+    };
+    let held = use_held_modifiers();
+    let active = use_active_shortcuts();
+
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Enter),
+        move || {
+            PASSIVE_ENTER_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    use_shortcut_with(
+        ShortcutRegistration::new(
+            ShortcutSpec::logical_char(ModFlags::EMPTY, 'g')
+                .then(ShortcutSpec::logical_char(ModFlags::EMPTY, 'p')),
+        )
+        .group("Nav")
+        .label("Go to Projects"),
+        move || {
+            CHORD_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+
+    nativeview_view::Node::new()
+        .test_id("gov-root")
+        .child(view! {
+            Button(test_id: "passive-btn") { "No-handler button" }
+        })
+        .child(
+            nativeview_view::Text(move || {
+                format!("held:{}|active:{}", held.get().bits(), active.get().len())
+            })
+            .test_id("gov-status"),
+        )
+}
+
+#[test]
+fn shortcut_provider_protects_focused_button_tracks_held_modifiers_and_resolves_chords() {
+    nativeview_tables::tables::register_core_tables();
+    CHORD_HITS.store(0, Ordering::Relaxed);
+    PASSIVE_ENTER_HITS.store(0, Ordering::Relaxed);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        view! {
+            ThemeProvider(theme: Theme::default()) {
+                ShortcutProvider(platform: PlatformKeyStyle::Apple) {
+                    GovernanceShortcutsInner()
+                }
+            }
+        }
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let btn_id = surface
+        .store()
+        .find_by_test_id("passive-btn")
+        .expect("passive-btn mounted");
+    let status_id = surface
+        .store()
+        .find_by_test_id("gov-status")
+        .expect("gov-status mounted");
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        "held:0|active:2"
+    );
+
+    // 1. Focused Button WITHOUT a KeyDown stop_propagation listener (e.g. Web native <button>)
+    //    must STILL keep Enter from firing the page-wide `use_shortcut(Enter, ...)`.
+    let mut batch = EventBatchBuf::with_capacity(1, 32);
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: btn_id,
+        timestamp: TimestampUs(1_000),
+        key: "Enter",
+        code: "Enter",
+        flags: EventFlags::EMPTY,
+        key_code: 13,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(
+        PASSIVE_ENTER_HITS.load(Ordering::Relaxed),
+        0,
+        "page-wide Enter shortcut must not steal Enter from a focused Button even without KeyDown stop_propagation"
+    );
+
+    // 2. Unfocused (ROOT) Enter DOES fire the page-wide shortcut.
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(2_000),
+        key: "Enter",
+        code: "Enter",
+        flags: EventFlags::EMPTY,
+        key_code: 13,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(PASSIVE_ENTER_HITS.load(Ordering::Relaxed), 1);
+
+    // 3. Held modifier Meta updates reactive `use_held_modifiers()` and Blur clears it cleanly.
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(3_000),
+        key: "Meta",
+        code: "MetaLeft",
+        flags: EventFlags::MOD_META,
+        key_code: 91,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    let _ = surface.reconcile(FrameId(2));
+    let expected_meta = (ModFlags::META | ModFlags::PRIMARY).bits();
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        format!("held:{expected_meta}|active:2")
+    );
+
+    // Inner sibling Blur must NOT clear held modifiers (only provider/ROOT blur or `window_blur` does).
+    batch.clear();
+    batch.push_blur(SurfaceId::ROOT, btn_id, TimestampUs(3_500));
+    let _ = surface.dispatch_events(batch.as_validated());
+    let _ = surface.reconcile(FrameId(3));
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        format!("held:{expected_meta}|active:2"),
+        "moving focus between sibling controls must not clear held modifiers"
+    );
+
+    // Real surface/window blur (`window_blur` custom event) clears held modifiers & pending chords.
+    batch.clear();
+    batch.push_custom_with_flags(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(4_000),
+        "window_blur",
+        &[],
+        EventFlags::EMPTY,
+    );
+    let _ = surface.dispatch_events(batch.as_validated());
+    let _ = surface.reconcile(FrameId(4));
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        "held:0|active:2",
+        "window_blur must clear held modifiers"
+    );
+
+    // KeyDown + KeyUp on ROOT also updates and clears held modifiers via `global_key_targets`.
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(4_500),
+        key: "Alt",
+        code: "AltLeft",
+        flags: EventFlags::MOD_ALT,
+        key_code: 18,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    let _ = surface.reconcile(FrameId(5));
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        format!("held:{}|active:2", ModFlags::ALT.bits())
+    );
+    batch.clear();
+    batch.push_key_up(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(4_600),
+        key: "Alt",
+        code: "AltLeft",
+        flags: EventFlags::EMPTY,
+        key_code: 18,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    let _ = surface.reconcile(FrameId(6));
+    assert_eq!(
+        surface.store().row::<nativeview_tables::tables::TextContent>(status_id).text(),
+        "held:0|active:2",
+        "KeyUp on ROOT must reach global_key_targets and clear released modifiers"
+    );
+
+    // 4. Multi-key chord `g` then `p` fires through ShortcutProvider; `window_blur` resets pending chord.
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(10_000),
+        key: "g",
+        code: "KeyG",
+        flags: EventFlags::EMPTY,
+        key_code: 71,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(CHORD_HITS.load(Ordering::Relaxed), 0);
+
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(100_000),
+        key: "p",
+        code: "KeyP",
+        flags: EventFlags::EMPTY,
+        key_code: 80,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(CHORD_HITS.load(Ordering::Relaxed), 1);
+
+    // Pending `g` cancelled by `window_blur` -> subsequent `p` does not fire chord.
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(200_000),
+        key: "g",
+        code: "KeyG",
+        flags: EventFlags::EMPTY,
+        key_code: 71,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    batch.clear();
+    batch.push_custom_with_flags(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(205_000),
+        "window_blur",
+        &[],
+        EventFlags::EMPTY,
+    );
+    let _ = surface.dispatch_events(batch.as_validated());
+    batch.clear();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(210_000),
+        key: "p",
+        code: "KeyP",
+        flags: EventFlags::EMPTY,
+        key_code: 80,
+    });
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(
+        CHORD_HITS.load(Ordering::Relaxed),
+        1,
+        "window_blur must reset pending chord"
+    );
+}

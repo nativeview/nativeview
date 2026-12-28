@@ -9,6 +9,7 @@ if(NOT TARGET nv_backend_windows)
   add_library(nv_backend_windows STATIC
     VisualTree.cpp
     VisualTreeDamage.cpp
+    VisualTreeStacking.cpp
     PaintFrame.cpp
     Host.cpp
     Overlay.cpp

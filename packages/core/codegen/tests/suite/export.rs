@@ -22,7 +22,7 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(dart_s.contains("_canvas?.sendCommand('set_count'"));
     assert_balanced_delimiters("nv_counter_card.generated.dart", dart_s);
 
-    // 2. SwiftUI (matches live NvSurfaceRepresentable: zero stale `backend:` arg)
+    // 2. SwiftUI (`NvAppleSurfaceRepresentable` on Apple OSes, `NvSurfaceRepresentable` on watchOS)
     let sw = export_swiftui(&file, view).expect("export_swiftui");
     assert_eq!(sw.swift_view.relative_path, "NvCounterCardView.generated.swift");
     let swift = &sw.swift_view.content;
@@ -32,7 +32,12 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(swift.contains("import NativeViewHost\nimport NativeViewHostAbi\n"));
     assert!(swift.contains("public struct CounterBadge: NvDirectEncodable, Sendable, Equatable"));
     assert!(swift.contains("public struct NvCounterCardDirectProps: NvDirectEncodable, Equatable, Sendable"));
+    assert!(swift.contains("public func encodeBin(into w: inout BinWriter) throws(BinError)"));
     assert!(swift.contains("public struct NvCounterCardView: View"));
+    assert!(swift.contains("NvAppleSurfaceRepresentable("));
+    assert!(swift.contains("propsBytes: makePropsBytes(),"));
+    assert!(swift.contains("onEventBytes: handleEventBytes,"));
+    assert!(swift.contains("dispatchNvCustomEvent(\"set_count\", payloadBytes: _nvArgs)"));
     assert!(swift.contains("NvSurfaceRepresentable("));
     assert!(!swift.contains("backend:"));
     assert!(swift.contains("vtableSymbol: \"nv_get_interface_counter_card\""));
@@ -74,7 +79,7 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert_balanced_delimiters("nv-counter-card.generated.d.ts", &web.types_dts.content);
     assert_balanced_delimiters("NvCounterCard.generated.tsx", &web.react_tsx.content);
 
-    // 5. Nitro UI (`margelo/nitro-ui` 0.3.0 bare module)
+    // 5. Nitro UI (`margelo/nitro-ui` 0.6.1 bare module)
     let nitro = export_nitro_ui(&file, view).expect("export_nitro_ui");
     assert_eq!(nitro.files().len(), 5);
     assert_eq!(nitro.nitro_spec_ts.relative_path, "src/specs/NativeNvCounterCard.nitro.ts");
@@ -106,7 +111,10 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("final class HybridNativeNvCounterCard: HybridNativeNvCounterCardSpec"));
     assert!(nswift.contains("typealias AllowedChildrenType = Never"));
     assert!(nswift.contains("let view: UIView"));
-    assert!(nswift.contains("let layoutNode = LayoutNode()"));
+    assert!(nswift.contains("let layoutNode: LayoutNode"));
+    assert!(nswift.contains("self.layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in"));
+    assert!(nswift.contains("surface.measureNvSurface(withMinWidth: minW, minHeight: minH, maxWidth: maxW, maxHeight: maxH, outSize: &measured)"));
+    assert!(nswift.contains("NLSize(width: outW, height: outH)"));
     assert!(nswift.contains("weak var parentReference: (any HybridViewSpec)?"));
     assert!(nswift.contains("func dispose() {"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
@@ -115,8 +123,9 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("internal import NativeViewAppleHost"));
     assert!(nswift.contains("override init() throws"));
     assert!(nswift.contains("try super.init()"));
-    assert!(nswift.contains("NLMarkDirty(self.layoutNode.ref)"));
-    assert!(!nswift.contains("layoutNode.markDirty()"));
+    assert!(nswift.contains("self?.invalidateLayout()"));
+    assert!(nswift.contains("layoutNode.markDirty()"));
+    assert!(!nswift.contains("NLMarkDirty("));
     assert!(nswift.contains("(any Callback<"));
     assert!(nswift.contains(".callAndForget("));
     assert!(nswift.contains("attachNvInterface(nv_export_interface_nv_counter_card(), surfaceId: surface.nvSurfaceId)"));
@@ -133,10 +142,18 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(!nkt.contains("import com.margelo.nitro.ui."));
     assert!(nkt.contains("import com.margelo.nitro.core.Callback"));
     assert!(nkt.contains("import com.margelo.nitro.core.callAndForget"));
+    assert!(nkt.contains("import com.margelo.nitro.renderer.LayoutNode"));
+    assert!(nkt.contains("import io.github.nativeview.host.generated.NvRuntimeAbi"));
     assert!(nkt.contains("class HybridNativeNvCounterCard private constructor("));
     assert!(nkt.contains("override val nativeState: ViewState"));
     assert!(nkt.contains("ViewOperations by nativeState"));
+    assert!(nkt.contains("val measureOut = FloatArray(4)"));
+    assert!(nkt.contains("LayoutNode.Measure { width, widthMode, height, heightMode ->"));
+    assert!(nkt.contains("view.measureSurface(minW, minH, maxW, maxH, flags, measureOut) == NvRuntimeAbi.STATUS_OK"));
+    assert!(nkt.contains("LayoutNode.measuredSize(outW, outH)"));
+    assert!(nkt.contains("ViewState(view, measure)"));
     assert!(nkt.contains("nativeState.bind(this)"));
+    assert!(nkt.contains("nativeState.invalidateLayout()"));
     assert!(nkt.contains("nativeState.layoutNode.markDirty()"));
     assert!(nkt.contains("CounterVariant.SOLID"));
     assert!(nkt.contains("Callback<(payload: "));

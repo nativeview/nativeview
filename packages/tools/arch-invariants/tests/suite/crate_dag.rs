@@ -459,7 +459,7 @@ fn cross_file_enums_converters_and_match_tables() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Cross-file duplicate enums, redundant NV->NV converters, discriminant matches, core str tables",
-        56,
+        54,
         &violations,
     );
 }
@@ -628,7 +628,7 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Zero bare primitive domain fields in core/{abi,engine,tables,codec} & modules/<cap>",
-        58,
+        57,
         &v_1b1d,
     );
 }

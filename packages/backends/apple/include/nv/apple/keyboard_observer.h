@@ -30,6 +30,9 @@ class WindowRecordSlot {
     return YES;
   }
 
+  /// Drops the last deduplicated record so the next sample always republishes.
+  void reset() noexcept { last_.reset(); }
+
  private:
   std::optional<Record> last_;
 };
@@ -41,6 +44,11 @@ bool keyboard_is_docked(CGRect keyboard_on_screen, CGRect screen_bounds) noexcep
 /// Insets of a view whose bottom a docked keyboard covers (both rects in view coordinates; an empty
 /// `keyboard` is a hidden one).
 NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double animation_duration_s) noexcept;
+
+#if TARGET_OS_OSX
+/// Physical corner radii of `view` inside its hosting `NSWindow` (masked to window-flush edges).
+NvDisplayCornerRadii mac_display_corners(NSView *_Nullable view) noexcept;
+#endif
 
 }  // namespace nv::apple
 
@@ -64,6 +72,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// while `view` has none yet. Returns `YES` when a new report was delivered to the host.
 - (BOOL)pushDisplayCutoutForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets;
 
+/// Reports `view`'s physical display corner radii (masked to screen-flush edges).
+/// Returns `YES` when a new payload was delivered to the host.
+- (BOOL)pushDisplayCornersForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets;
+
 /// Syncs interactive drag-to-dismiss height from `view.keyboardLayoutGuide.layoutFrame` (iOS 15+).
 - (void)syncInteractiveKeyboardLayoutGuide;
 
@@ -74,6 +86,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Starts/stops lightweight `CADisplayLink` per-frame tracking during an interactive scroll drag.
 - (void)beginInteractiveTracking;
 - (void)endInteractiveTracking;
+
+/// Resets deduplicated inset/keyboard caches for Fabric view recycling and resamples current
+/// keyboard occlusion when attached to a window so a still-open keyboard reapplies resize mode.
+- (void)resetForRecycle;
 
 /// Removes all notification observers and stops any active display link. Safe to call repeatedly.
 - (void)invalidate;

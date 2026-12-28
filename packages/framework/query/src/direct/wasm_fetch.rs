@@ -87,12 +87,8 @@ pub(super) fn start_rpc(
 }
 
 pub(super) fn cancel_rpc(request_id: u64) {
-    let cb = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id));
     // SAFETY: Imported JS `nv_query_fetch.cancel_fetch` aborts any in-flight `AbortController`.
-    unsafe { cancel_fetch(request_id) };
-    if let Some(done) = cb {
-        done(Err(NvModStatus::Cancelled));
-    }
+    nativeview_abi::cancel_local_inflight(&INFLIGHT, request_id, |id| unsafe { cancel_fetch(id) });
 }
 
 /// Completes an in-flight WASM `nv_query_fetch` RPC call with either `status == 0` and a wire

@@ -14,14 +14,14 @@ use crate::build::host_cache::HostShell;
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
 use super::control::WatchTrigger;
+#[cfg(unix)]
+use super::shutdown::SavedCookedStty;
+use super::shutdown::{DevShutdownCoordinator, emit_tui_terminal_reset};
 use super::skia::{
     resolve_desktop_shell_binary, run_desktop_shell_subprocess, spawn_and_wait_shell,
     spawn_and_wait_shell_with_shutdown, wait_for_skia_launch_ready,
 };
-use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
-#[cfg(unix)]
-use super::shutdown::SavedCookedStty;
-use super::tty::{plan_tui_handoff, DevLogSink, TuiHandoffMode};
+use super::tty::{DevLogSink, TuiHandoffMode, plan_tui_handoff};
 
 /// Shared paths, logging sink, WebSocket URL, and shutdown coordinator for a `nv dev` TUI session.
 pub(crate) struct TuiSessionConfig<'a> {
@@ -201,7 +201,10 @@ where
     }
     drop(watch_guard);
     drop(_log_guard);
-    println!("[dev] TUI host exited (daemon logs: {})", cfg.log_path.display());
+    println!(
+        "[dev] TUI host exited (daemon logs: {})",
+        cfg.log_path.display()
+    );
     res
 }
 
@@ -218,7 +221,12 @@ pub(crate) fn run_tui_dev_session_with_mode(
             Ok(TuiHandoffMode::InteractiveTty)
         }
         TuiHandoffMode::HeadlessSnapshot => {
-            render_headless_tui_snapshot(shell_bin, cfg.dylib_path, cfg.screenshot_path, cfg.dev_log)?;
+            render_headless_tui_snapshot(
+                shell_bin,
+                cfg.dylib_path,
+                cfg.screenshot_path,
+                cfg.dev_log,
+            )?;
             Ok(TuiHandoffMode::HeadlessSnapshot)
         }
     }
@@ -324,7 +332,11 @@ where
             )?,
         };
         if cfg.initial_ok {
-            let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let live_dylib = cfg
+                .dylib_path
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             let session = TuiSessionConfig {
                 dylib_path: &live_dylib,
                 ws_url: cfg.ws_url,
@@ -357,7 +369,11 @@ where
                 Err(err.to_owned())
             };
         }
-        let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let live_dylib = cfg
+            .dylib_path
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let session = TuiSessionConfig {
             dylib_path: &live_dylib,
             ws_url: cfg.ws_url,
@@ -391,7 +407,11 @@ where
             Err(err.to_owned())
         };
     }
-    let live_dylib = cfg.dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let live_dylib = cfg
+        .dylib_path
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let res = run_desktop_shell_subprocess(
         cfg.shell,
         cfg.app,

@@ -38,7 +38,22 @@ pub use sliver::{
 };
 pub use sticky::sticky_specs_from_indices;
 
-use nativeview_reactive::{LocalSignal, untrack};
+use nativeview_reactive::{LocalSignal, StoredValue, untrack};
+
+/// Engine hook for dispatching `ScrollEvent::Prepare` speculative overscan rects.
+pub(crate) trait PrepareRectEngine<S> {
+    fn prepare_rect(&mut self, signals: S, x: f32, y: f32, width: f32, height: f32, now_ms: u64);
+}
+
+#[inline]
+pub(crate) fn dispatch_prepare_rect<E: PrepareRectEngine<S> + 'static, S: Copy>(
+    engine: StoredValue<E>,
+    signals: S,
+    rect: [f32; 4],
+    now_ms: u64,
+) {
+    engine.with_mut(|eng| eng.prepare_rect(signals, rect[0], rect[1], rect[2], rect[3], now_ms));
+}
 
 /// Filters an optional `f32` dimension to strictly positive, finite values.
 #[inline]

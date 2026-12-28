@@ -74,6 +74,7 @@ pub mod conversation;
 #[cfg(feature = "editing")]
 pub mod editing;
 pub mod hints;
+pub mod rect;
 pub mod region;
 pub mod selection;
 pub mod spans;
@@ -88,7 +89,7 @@ pub use controlled::{ControlledText, TEXT_INPUT_CONTROLLED_POLICY, TEXT_INPUT_MA
 pub use conversation::{
     ConversationContext, ConversationContextView, ConversationEntriesIter, ConversationEntry,
     ConversationEntryRef, ConversationFlags, ConversationKind, ConversationParticipant,
-    ConversationParticipantRef, ConversationParticipantsIter, ConversationStrIter,
+    ConversationParticipantRef, ConversationParticipantsIter, ConversationStrIter, UnixTimestampMs,
     MAX_TEXT_INPUT_CONVERSATION_ENTRIES, MAX_TEXT_INPUT_CONVERSATION_IDS,
     MAX_TEXT_INPUT_CONVERSATION_ID_BYTES, MAX_TEXT_INPUT_CONVERSATION_PARTICIPANTS,
     MAX_TEXT_INPUT_CONVERSATION_TEXT_BYTES, MAX_TEXT_INPUT_CONVERSATION_WORDS,
@@ -99,13 +100,26 @@ pub use conversation::{
     TEXT_INPUT_CONVERSATION_POLICY,
 };
 pub use hints::{AutofillHint, InputKind, InputMode};
+pub use rect::{
+    decode_selection_rect_payload, encode_selection_rect_payload, TextRectQuery, TextSelectionRect,
+};
 pub use region::{
     RegionCommand, RegionSelection, TextCommand, TextPlace, TextRegion, TextRegionEvent,
     TextRegionEventBufExt, TextRegionRef, TextRegionValue, region_fields, region_of,
 };
+
+/// Returns `true` when `region` has a [`TextRegion`] table marked read-only.
+#[inline]
+pub fn is_region_read_only(store: &NodeStore, region: NodeId) -> bool {
+    store
+        .try_row::<TextRegion>(region)
+        .is_some_and(|row| row.read_only())
+}
 pub use selection::{
     decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
     utf8_byte_to_utf16_offset, TextSelection, TEXT_INPUT_EVENT_SELECTION_PRESENT,
+    TEXT_INPUT_RECT_FLAG_CLIPPED, TEXT_INPUT_RECT_FLAG_COMPOSING, TEXT_INPUT_RECT_FLAG_PRESENT,
+    TEXT_INPUT_RECT_FLAG_RANGE, TEXT_INPUT_RECT_FLAG_RTL, TEXT_INPUT_RECT_QUERY_LIVE,
 };
 pub use spans::{
     clamp_span_to_text, painted_spans, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansIter,
@@ -143,6 +157,9 @@ pub enum TextInputEvent {
     CompositionEnd = 4,
     /// Caret position or text selection range changed (`payload[0..2] = [anchor_utf8, focus_utf8]`).
     SelectionChange = 5,
+    /// Caret or selection bounding rectangle in surface logical coordinates
+    /// (`payload[0..6] = [x_bits, y_bits, w_bits, h_bits, flags, query_gen]`).
+    SelectionRect = 6,
 }
 
 /// Text input field (`nv.text_input`).
@@ -249,6 +266,18 @@ pub struct TextInput {
     /// `<input>`s.
     #[effect(realize)]
     pub rich: bool,
+    /// Start UTF-8 byte offset for an explicit [`TextInputEvent::SelectionRect`] query
+    /// (`TEXT_INPUT_RECT_QUERY_LIVE` = live active caret/selection).
+    #[effect(paint)]
+    pub rect_query_start: u32,
+    /// End UTF-8 byte offset for an explicit [`TextInputEvent::SelectionRect`] query.
+    #[effect(paint)]
+    pub rect_query_end: u32,
+    /// Explicit caret/selection bounding-rect query generation counter (`0` = no explicit query;
+    /// bump to command the host to answer with [`TextInputEvent::SelectionRect`] echoing this
+    /// generation in `payload[5]`).
+    #[effect(paint)]
+    pub rect_query_gen: u32,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -289,6 +318,14 @@ pub trait TextInputEventBufExt {
         node: NodeId,
         timestamp: TimestampUs,
         selection: TextSelection,
+    );
+    /// Appends a [`TextInputEvent::SelectionRect`] record carrying `rect`.
+    fn push_selection_rect(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        rect: TextSelectionRect,
     );
     /// Appends a [`TextInputEvent::Submit`] record carrying the submitted `text`.
     fn push_submit(
@@ -367,6 +404,28 @@ impl TextInputEventBufExt for EventBatchBuf {
     }
 
     #[inline]
+    fn push_selection_rect(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        rect: TextSelectionRect,
+    ) {
+        self.push_event(
+            nativeview_abi::TableEventInput {
+                table: TextInput::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: encode_selection_rect_payload(rect),
+            },
+            TextInputEvent::SelectionRect,
+            &[],
+        );
+    }
+
+    #[inline]
     fn push_submit(
         &mut self,
         surface: SurfaceId,
@@ -404,6 +463,15 @@ pub fn text_input_selection(ev: &ValidatedEvent<'_>) -> Option<TextSelection> {
         TextInputEvent::SelectionChange | TextInputEvent::Change => {
             decode_selection_payload(&ev.payload())
         }
+        _ => None,
+    }
+}
+
+/// Decodes a [`TextSelectionRect`] carried on a [`TextInputEvent::SelectionRect`] event.
+#[inline(always)]
+pub fn text_input_selection_rect(ev: &ValidatedEvent<'_>) -> Option<TextSelectionRect> {
+    match text_input_event(ev)? {
+        TextInputEvent::SelectionRect => decode_selection_rect_payload(&ev.payload()),
         _ => None,
     }
 }
@@ -492,18 +560,20 @@ pub fn effective_conversation_context<'a>(
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 21);
+const _: () = assert!(TextInput::DESC.words() == 24);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 20);
+const _: () = assert!(TextInput::DESC.fields.len() == 23);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );
 const _: () = assert!(core::mem::size_of::<TextInputEvent>() == 1);
-const _: () = assert!(TextInputEvent::COUNT == 6);
+const _: () = assert!(TextInputEvent::COUNT == 7);
 const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rect_tests;
 
 #[cfg(doctest)]
 mod mdx_doctests {

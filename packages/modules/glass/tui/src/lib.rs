@@ -118,7 +118,7 @@ impl TuiTableSystem for GlassTuiSystem {
             return false;
         }
 
-        let interactive = (row.glass_flags() & GLASS_FLAG_INTERACTIVE) != 0;
+        let interactive = row.glass_flags().contains(GLASS_FLAG_INTERACTIVE);
         let optics = variant.resolve_optics(row.refraction(), row.specular(), interactive);
         let tint = variant.effective_tint(row.tint()).map(rgba_to_color);
 

@@ -105,6 +105,10 @@ impl Browser for MockBrowser {
         self.calls().badges.push(label);
         Ok(())
     }
+    fn set_app_progress(&self, _progress: nativeview_app_scene::AppProgress) -> Result<(), NvModStatus> {
+        Ok(())
+    }
+
     fn request_app_quit(&self) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
     }
@@ -193,6 +197,7 @@ fn ssr_headless_reports_all_false_capabilities_and_unsupported_without_panics() 
 
     assert_eq!(scene.set_app_presence(AppPresence::Standard), Err(NvModStatus::Unsupported));
     assert_eq!(scene.set_app_badge(Some("3".into())), Err(NvModStatus::Unsupported));
+    scene.set_app_progress(nativeview_app_scene::AppProgress::Error(255)).unwrap();
     assert_eq!(scene.badge(), None, "a rejected badge is not recorded");
     assert_eq!(scene.request_app_quit(), Err(NvModStatus::Unsupported));
     assert_eq!(

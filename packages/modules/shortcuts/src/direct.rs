@@ -5,61 +5,14 @@
 use nativeview_abi::NvModStatus;
 
 use crate::spec::{
-    KeyTrigger as WireKeyTrigger, NamedShortcutKey as WireNamedShortcutKey,
-    PhysicalKeyCode as WirePhysicalKeyCode, PlatformKeyStyle as WirePlatformKeyStyle,
+    KeyTrigger as WireKeyTrigger, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle,
     ShortcutConflict as WireShortcutConflict, ShortcutInput as WireShortcutInput,
-    ShortcutInputPolicy as WireShortcutInputPolicy, ShortcutSpec as WireShortcutSpec,
-    ShortcutsHybrid,
+    ShortcutSpec as WireShortcutSpec, ShortcutsHybrid,
 };
 use crate::{
-    detect_shortcut_conflicts, KeyTrigger, ModFlags, NamedShortcutKey, PhysicalKeyCode,
-    PlatformKeyStyle, ShortcutId, ShortcutInput, ShortcutInputPolicy, ShortcutRegistry,
-    ShortcutScopeId, ShortcutSpec,
+    detect_shortcut_conflicts, KeyTrigger, ModFlags, ShortcutId, ShortcutInput,
+    ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
 };
-
-#[inline]
-const fn from_wire_platform(style: WirePlatformKeyStyle) -> PlatformKeyStyle {
-    match style {
-        WirePlatformKeyStyle::Apple => PlatformKeyStyle::Apple,
-        WirePlatformKeyStyle::Standard => PlatformKeyStyle::Standard,
-    }
-}
-
-#[inline]
-const fn to_wire_platform(style: PlatformKeyStyle) -> WirePlatformKeyStyle {
-    match style {
-        PlatformKeyStyle::Apple => WirePlatformKeyStyle::Apple,
-        PlatformKeyStyle::Standard => WirePlatformKeyStyle::Standard,
-    }
-}
-
-#[inline]
-const fn from_wire_input_policy(policy: WireShortcutInputPolicy) -> ShortcutInputPolicy {
-    match policy {
-        WireShortcutInputPolicy::BlockInTextInput => ShortcutInputPolicy::BlockInTextInput,
-        WireShortcutInputPolicy::AllowInTextInput => ShortcutInputPolicy::AllowInTextInput,
-    }
-}
-
-#[inline]
-const fn from_wire_physical(code: WirePhysicalKeyCode) -> Option<PhysicalKeyCode> {
-    PhysicalKeyCode::try_from_u8(code as u8)
-}
-
-#[inline]
-const fn to_wire_physical(code: PhysicalKeyCode) -> Option<WirePhysicalKeyCode> {
-    WirePhysicalKeyCode::try_from_u32(code.as_u8() as u32)
-}
-
-#[inline]
-const fn from_wire_named(key: WireNamedShortcutKey) -> Option<NamedShortcutKey> {
-    NamedShortcutKey::try_from_u8(key as u8)
-}
-
-#[inline]
-const fn to_wire_named(key: NamedShortcutKey) -> Option<WireNamedShortcutKey> {
-    WireNamedShortcutKey::try_from_u32(key.as_u8() as u32)
-}
 
 fn from_wire_spec(spec: &WireShortcutSpec) -> Result<ShortcutSpec, NvModStatus> {
     if !ModFlags::is_valid_bits(spec.mods) {
@@ -67,21 +20,18 @@ fn from_wire_spec(spec: &WireShortcutSpec) -> Result<ShortcutSpec, NvModStatus> 
     }
     let mods = ModFlags::from_bits_truncate(spec.mods);
     let trigger = match spec.trigger {
-        WireKeyTrigger::Physical(code) => {
-            KeyTrigger::Physical(from_wire_physical(code).ok_or(NvModStatus::InvalidArg)?)
-        }
+        WireKeyTrigger::Physical(code) => KeyTrigger::Physical(code),
         WireKeyTrigger::LogicalChar(cp) => {
             let ch = char::from_u32(cp).ok_or(NvModStatus::InvalidArg)?;
             KeyTrigger::LogicalChar(ch)
         }
-        WireKeyTrigger::Named(key) => {
-            KeyTrigger::Named(from_wire_named(key).ok_or(NvModStatus::InvalidArg)?)
-        }
+        WireKeyTrigger::Named(key) => KeyTrigger::Named(key),
     };
     Ok(ShortcutSpec {
         mods,
         trigger,
-        input_policy: from_wire_input_policy(spec.input_policy),
+        input_policy: spec.input_policy,
+        control_policy: spec.control_policy,
         prevent_default: spec.prevent_default,
         allow_repeat: spec.allow_repeat,
     })
@@ -179,7 +129,7 @@ impl ShortcutsHybrid for DirectShortcutsEngine {
     fn resolve(
         &mut self,
         input: WireShortcutInput,
-        platform: WirePlatformKeyStyle,
+        platform: PlatformKeyStyle,
     ) -> Option<u32> {
         let borrowed = ShortcutInput {
             key: input.key.as_str(),
@@ -190,22 +140,23 @@ impl ShortcutsHybrid for DirectShortcutsEngine {
             alt: input.alt,
             repeat: input.repeat,
             in_text_input: input.in_text_input,
+            in_interactive_control: input.in_interactive_control,
             is_composing: input.is_composing,
             key_code: input.key_code,
         };
         self.registry
-            .resolve(&borrowed, from_wire_platform(platform))
+            .resolve(&borrowed, platform)
             .map(|id| id.0)
     }
 
     fn format_hint(
         &mut self,
         spec: WireShortcutSpec,
-        platform: WirePlatformKeyStyle,
+        platform: PlatformKeyStyle,
     ) -> Result<String, NvModStatus> {
         let native = from_wire_spec(&spec)?;
         let mut out = String::new();
-        native.format_into(from_wire_platform(platform), &mut out);
+        native.format_into(platform, &mut out);
         Ok(out)
     }
 
@@ -221,11 +172,11 @@ impl ShortcutsHybrid for DirectShortcutsEngine {
             .map(|c| WireShortcutConflict {
                 apple_label: c.apple_label,
                 standard_label: c.standard_label,
-                winner_binding_id: c.winner_binding_id,
-                winner_scope_id: c.winner_scope_id,
+                winner_binding_id: c.winner_binding_id.0,
+                winner_scope_id: c.winner_scope_id.0,
                 winner_priority: i32::from(c.winner_priority),
-                shadowed_binding_id: c.shadowed_binding_id,
-                shadowed_scope_id: c.shadowed_scope_id,
+                shadowed_binding_id: c.shadowed_binding_id.0,
+                shadowed_scope_id: c.shadowed_scope_id.0,
                 shadowed_priority: i32::from(c.shadowed_priority),
                 same_scope: c.same_scope,
             })
@@ -237,17 +188,17 @@ impl ShortcutsHybrid for DirectShortcutsEngine {
         &mut self,
         platform: &str,
         user_agent: &str,
-    ) -> WirePlatformKeyStyle {
-        to_wire_platform(PlatformKeyStyle::from_browser_strings(platform, user_agent))
+    ) -> PlatformKeyStyle {
+        PlatformKeyStyle::from_browser_strings(platform, user_agent)
     }
 
     #[inline]
-    fn parse_physical_code(&mut self, code: &str) -> Option<WirePhysicalKeyCode> {
-        PhysicalKeyCode::from_code_str(code).and_then(to_wire_physical)
+    fn parse_physical_code(&mut self, code: &str) -> Option<PhysicalKeyCode> {
+        PhysicalKeyCode::from_code_str(code)
     }
 
     #[inline]
-    fn parse_named_key(&mut self, key: &str) -> Option<WireNamedShortcutKey> {
-        NamedShortcutKey::from_key_str(key).and_then(to_wire_named)
+    fn parse_named_key(&mut self, key: &str) -> Option<NamedShortcutKey> {
+        NamedShortcutKey::from_key_str(key)
     }
 }

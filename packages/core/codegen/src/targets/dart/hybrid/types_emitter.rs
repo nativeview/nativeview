@@ -9,23 +9,12 @@ use crate::schema::hybrid::{
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 
+use super::defaults::{
+    dart_default_value, dart_is_const_expr, dart_struct_is_const, dart_type_has_default,
+};
 use super::direct::codec::{emit_dart_wire_read, emit_dart_wire_write};
-use super::type_helpers::{dart_default_value, dart_type};
+use super::type_helpers::{dart_type, dart_type_non_nullable};
 use super::{emit_dart_bin_read, emit_dart_bin_write, named_params};
-
-fn dart_type_supports_bin(ty: &HybridType, spec: &HybridFileSpec) -> bool {
-    match ty {
-        HybridType::TaggedEnum(_) | HybridType::Box(_) => false,
-        HybridType::Handle(name) => !spec.is_serializable_handle(name),
-        HybridType::Optional(inner) | HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
-            dart_type_supports_bin(inner, spec)
-        }
-        HybridType::Struct(name) => spec
-            .find_struct(name)
-            .is_some_and(|s| s.fields.iter().all(|f| dart_type_supports_bin(&f.ty, spec))),
-        _ => true,
-    }
-}
 
 pub(super) fn emit_dart_handle(
     out: &mut CodeWriter,
@@ -136,7 +125,8 @@ pub(super) fn emit_dart_tagged_enum(
                     for (i, ty) in tys.iter().enumerate() {
                         writeln!(out, "  final {} v{i};", dart_type(ty));
                     }
-                    let params: Vec<String> = (0..tys.len()).map(|i| format!("this.v{i}")).collect();
+                    let params: Vec<String> =
+                        (0..tys.len()).map(|i| format!("this.v{i}")).collect();
                     writeln!(out, "  const {sub}({});", params.join(", "));
                 }
                 if has_direct {
@@ -155,7 +145,10 @@ pub(super) fn emit_dart_tagged_enum(
                 let fspecs: Vec<(String, &HybridType)> = if tys.len() == 1 {
                     vec![("value".to_owned(), &tys[0])]
                 } else {
-                    tys.iter().enumerate().map(|(i, t)| (format!("v{i}"), t)).collect()
+                    tys.iter()
+                        .enumerate()
+                        .map(|(i, t)| (format!("v{i}"), t))
+                        .collect()
                 };
                 emit_dart_variant_equality(out, &sub, &fspecs);
             }
@@ -194,7 +187,13 @@ pub(super) fn emit_dart_tagged_enum(
         }
         writeln!(out, "}}");
         writeln!(out);
-        api.push_member(name, &sub, GeneratedApiKind::Variant, vsig, v.doc.as_deref());
+        api.push_member(
+            name,
+            &sub,
+            GeneratedApiKind::Variant,
+            vsig,
+            v.doc.as_deref(),
+        );
     }
 }
 
@@ -228,7 +227,11 @@ fn emit_dart_variant_equality(out: &mut CodeWriter, cls: &str, fields: &[(String
     writeln!(out, "  @override");
     match hash_parts.len() {
         0 => writeln!(out, "  int get hashCode => runtimeType.hashCode;"),
-        1 => writeln!(out, "  int get hashCode => Object.hash(runtimeType, {});", hash_parts[0]),
+        1 => writeln!(
+            out,
+            "  int get hashCode => Object.hash(runtimeType, {});",
+            hash_parts[0]
+        ),
         _ => writeln!(
             out,
             "  int get hashCode => Object.hashAll(<Object?>[runtimeType, {}]);",
@@ -248,7 +251,11 @@ pub(super) fn emit_dart_enum(out: &mut CodeWriter, api: &mut GeneratedApi, e: &H
     );
     for (idx, v) in e.variants.iter().enumerate() {
         let vname = dart_ident(&v.name);
-        let sep = if idx + 1 == e.variants.len() { ";" } else { "," };
+        let sep = if idx + 1 == e.variants.len() {
+            ";"
+        } else {
+            ","
+        };
         write_triple_slash_doc(out, "  ", v.doc.as_deref());
         writeln!(out, "  {vname}({}){sep}", v.value);
         api.push_member(
@@ -267,7 +274,13 @@ pub(super) fn emit_dart_enum(out: &mut CodeWriter, api: &mut GeneratedApi, e: &H
         e.name
     );
     for v in &e.variants {
-        writeln!(out, "    {} => {}.{},", v.value, e.name, dart_ident(&v.name));
+        writeln!(
+            out,
+            "    {} => {}.{},",
+            v.value,
+            e.name,
+            dart_ident(&v.name)
+        );
     }
     writeln!(
         out,
@@ -307,23 +320,45 @@ pub(super) fn emit_dart_struct(
         );
     }
     writeln!(out);
+    let is_const = dart_struct_is_const(s, spec);
+    let const_kw = if is_const { "const " } else { "" };
     let (open, close) = named_params(s.fields.is_empty());
-    write!(out, "  const {}({open}", s.name);
+    write!(out, "  {const_kw}{}({open}", s.name);
+    let mut non_const_inits: Vec<String> = Vec::new();
     for f in &s.fields {
         let fname = dart_ident(&f.name);
-        if matches!(f.ty, crate::schema::hybrid::HybridType::Optional(_)) {
+        if matches!(f.ty, HybridType::Optional(_)) {
             write!(out, "this.{fname}, ");
-        } else {
+        } else if !dart_type_has_default(&f.ty, spec) {
             write!(out, "required this.{fname}, ");
+        } else if dart_is_const_expr(&f.ty, None, spec) {
+            let def = dart_default_value(&f.ty, None, spec);
+            if def == "null" {
+                write!(out, "this.{fname}, ");
+            } else {
+                write!(out, "this.{fname} = {def}, ");
+            }
+        } else {
+            write!(out, "{}? {fname}, ", dart_type_non_nullable(&f.ty));
+            let def = dart_default_value(&f.ty, None, spec);
+            non_const_inits.push(format!("{fname} = {fname} ?? {def}"));
         }
     }
-    writeln!(out, "{close});");
+    if non_const_inits.is_empty() {
+        writeln!(out, "{close});");
+    } else {
+        writeln!(out, "{close}) : {};", non_const_inits.join(", "));
+    }
 
-    let supports_bin = s.fields.iter().all(|f| dart_type_supports_bin(&f.ty, spec));
+    let supports_bin = crate::targets::struct_supports_bin_codec(s, spec);
     if supports_bin {
         writeln!(out);
         writeln!(out, "  void encodeBin(BinWriter _nvW) {{");
-        writeln!(out, "    final _nvMark = _nvW.beginMap({});", s.fields.len());
+        writeln!(
+            out,
+            "    final _nvMark = _nvW.beginMap({});",
+            s.fields.len()
+        );
         for f in &s.fields {
             let fname = dart_ident(&f.name);
             let key_lit = escape_dart_single_quoted_string(&f.name);
@@ -357,17 +392,21 @@ pub(super) fn emit_dart_struct(
         writeln!(out, "        }}");
         writeln!(out, "      }}");
         writeln!(out, "    }});");
-        writeln!(out, "    return {}(", s.name);
-        for (idx, (f, def)) in s.fields.iter().zip(&defaults).enumerate() {
-            let fname = dart_ident(&f.name);
-            let fallback = if def == "null" {
-                String::new()
-            } else {
-                format!(" ?? {def}")
-            };
-            writeln!(out, "      {fname}: _nvF{idx}{fallback},");
+        if s.fields.is_empty() && is_const {
+            writeln!(out, "    return const {}();", s.name);
+        } else {
+            writeln!(out, "    return {}(", s.name);
+            for (idx, (f, def)) in s.fields.iter().zip(&defaults).enumerate() {
+                let fname = dart_ident(&f.name);
+                let fallback = if def == "null" {
+                    String::new()
+                } else {
+                    format!(" ?? {def}")
+                };
+                writeln!(out, "      {fname}: _nvF{idx}{fallback},");
+            }
+            writeln!(out, "    );");
         }
-        writeln!(out, "    );");
         writeln!(out, "  }}");
     }
     if spec_has_direct_modules(spec) {
@@ -384,12 +423,16 @@ pub(super) fn emit_dart_struct(
             writeln!(out, "    late final {} _nvF{idx};", dart_type(&f.ty));
             emit_dart_wire_read(out, "    ", "_nvR", &format!("_nvF{idx}"), &f.ty, spec);
         }
-        writeln!(out, "    return {}(", s.name);
-        for (idx, f) in s.fields.iter().enumerate() {
-            let fname = dart_ident(&f.name);
-            writeln!(out, "      {fname}: _nvF{idx},");
+        if s.fields.is_empty() && is_const {
+            writeln!(out, "    return const {}();", s.name);
+        } else {
+            writeln!(out, "    return {}(", s.name);
+            for (idx, f) in s.fields.iter().enumerate() {
+                let fname = dart_ident(&f.name);
+                writeln!(out, "      {fname}: _nvF{idx},");
+            }
+            writeln!(out, "    );");
         }
-        writeln!(out, "    );");
         writeln!(out, "  }}");
     }
     writeln!(out, "}}");

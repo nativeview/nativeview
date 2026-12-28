@@ -91,9 +91,34 @@ final class NvMeasuredParagraph {
   }
 }
 
+/// Paragraph-content-local placement of one inline embedded widget placeholder (`WidgetSpan` /
+/// `Display::InlineBlock` / `Display::InlineFlex`) returned by [NvParagraphPlaceholderLayout].
+final class NvPlaceholderBox {
+  const NvPlaceholderBox({
+    required this.nodeId,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  });
+
+  final int nodeId;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+}
+
 /// Host paragraph measurer: the content-box size of [paragraph] laid out within [maxWidth]
 /// (`double.infinity` when unconstrained). Return `null` to report an empty `0 x 0` box.
 typedef NvParagraphMeasurer = NvLeafMeasureSize? Function(NvMeasuredParagraph paragraph, double maxWidth);
+
+/// Host inline placeholder layout callback: measures [paragraph] at [maxWidth] and returns its
+/// `(size, boxes)` where every box is paragraph-content-local matching the painted `U+FFFC` hole.
+typedef NvParagraphPlaceholderLayout = (NvLeafMeasureSize, List<NvPlaceholderBox>)? Function(
+  NvMeasuredParagraph paragraph,
+  double maxWidth,
+);
 
 /// Host per-run glyph hit-tester: the raw `NodeId` of the run under paragraph-local
 /// ([localX], [localY]) inside a paragraph laid out at [boxWidth], or `0` for no glyph.

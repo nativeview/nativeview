@@ -60,15 +60,7 @@ pub struct SmokeReport {
 }
 
 /// Counts how many RGBA pixels differ between two equal-sized frames.
-#[must_use]
-pub fn diff_pixel_count(a: &[u8], b: &[u8]) -> usize {
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+pub use nativeview_abi::diff_rgba_pixel_count as diff_pixel_count;
 
 /// Runs headless CPU-Skia verification asserting:
 /// 1. Non-uniform rendering across all 4 interactive presets on both `comparison-stage` and

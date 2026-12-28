@@ -1,0 +1,40 @@
+---
+title: "Get started"
+type: how-to
+description: "Connect your app to motion sensors and test deterministically without hardware."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-sensors` to your app dependencies. In a browser build, also add `nativeview-sensors-web`.
+
+## Connect to a host
+
+Use `DirectSensorsClient` in a running application and check `capabilities()` before starting high-frequency streams.
+
+<LangTabs>
+
+```rust file=../examples/motion.rs region=stream
+```
+
+```swift file=../examples/swift/main.swift region=stream
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=stream
+```
+
+```dart file=../examples/dart/main.dart region=stream
+```
+
+```cpp file=../examples/cpp/main.cpp region=stream
+```
+
+```typescript file=../examples/typescript/main.ts region=stream
+```
+
+</LangTabs>
+
+## Test without hardware
+
+Use `MemorySensors` to push deterministic accelerometer, attitude quaternion, and pedometer samples and verify power cleanup on drop.

@@ -14,8 +14,8 @@ use nativeview_blocks::blocks::{
     SidebarShell,
 };
 use nativeview_blocks::effects::{
-    format_ticker_value, pill_indicator_bounds, AnimatedTabsPill, BentoGrid, BentoTile, Marquee,
-    MarqueeController, NumberTicker, NumberTickerSpring, PillTab, ShimmerButton, SpotlightCard,
+    format_ticker_value, AnimatedTabsPill, BentoGrid, BentoTile, Marquee, MarqueeController,
+    NumberTicker, NumberTickerSpring, PillTab, ShimmerButton, SpotlightCard,
 };
 use nativeview_blocks::hooks::{
     use_debounce, use_media_query, use_media_query_for_width, use_prefers_reduced_motion,
@@ -184,7 +184,9 @@ fn all_themes_and_effects_mount_cleanly_over_real_nativeview_ui() {
     assert_mounts(|| {
         AnyView::new(
             Marquee::builder()
-                .items(vec![AnyView::new(Text("Item A")), AnyView::new(Text("Item B"))])
+                .children(ChildrenFn::new(|| {
+                    AnyView::new((Text("Item A"), Text("Item B")))
+                }))
                 .build(),
         )
     });
@@ -241,10 +243,19 @@ fn hooks_and_controllers_satisfy_copy_and_zero_allocation_contracts() {
     let _guard = rt.enter();
     let debounced = use_debounce(0u32, 200);
     let width = LocalSignal::new(1024.0f32);
-    let marquee = MarqueeController::new(60.0, 500.0);
+    let marquee = MarqueeController::new(60.0);
+    marquee.set_measured_width(500.0);
     let _ = use_size_class();
     let _ = use_prefers_reduced_motion();
     let _ = use_media_query(MediaBreakpoint::Md);
+    // Warm up runtime devtools/flush scratch buffers across all 5 signals before steady-state measurement.
+    debounced.push(2, 0);
+    assert!(debounced.flush_if_ready(200));
+    debounced.push(0, 0);
+    assert!(debounced.flush_if_ready(200));
+    marquee.advance(0.05, false);
+    marquee.reset();
+    rt.flush();
 
     let (_, hook_stats) = measure_allocs(|| {
         debounced.push(1, 100);
@@ -254,6 +265,8 @@ fn hooks_and_controllers_satisfy_copy_and_zero_allocation_contracts() {
         assert!(use_media_query_for_width(width, MediaBreakpoint::Xl));
         marquee.advance(0.1, false);
         assert!(marquee.offset_px() > 0.0);
+        let _ = black_box(marquee.translate_x(false, false, false));
+        let _ = black_box(marquee.translate_x(true, false, false));
     });
     assert_eq!(hook_stats.allocs, 0, "steady-state hook/controller ticks must allocate 0 bytes");
     drop(_guard);
@@ -277,9 +290,8 @@ fn marquee_and_number_ticker_caller_driven_ticks_advance_once_without_cycle_ampl
             .children(AnyView::new(
                 Marquee::builder()
                     .speed_px_per_sec(48.0)
-                    .loop_width_px(600.0)
                     .tick_dt_s(Some(local_dt))
-                    .items(vec![AnyView::new(Text("Item A"))])
+                    .children(ChildrenFn::new(|| AnyView::new(Text("Item A"))))
                     .build(),
             ))
             .build()
@@ -834,7 +846,9 @@ fn invalid_controlled_tab_value_stays_keyboard_reachable_and_nan_ticker_recovers
 }
 
 #[test]
-fn pricing_helpers_number_ticker_formatting_and_rtl_pill_bounds_are_zero_alloc() {
+fn pricing_helpers_number_ticker_formatting_and_glide_track_are_zero_alloc() {
+    use nativeview_ui::{GlidePhase, GlideTrackState};
+
     assert_eq!(format_ticker_value(-0.0, 0), "0");
     assert_eq!(format_ticker_value(-0.0001, 2), "0.00");
     assert_eq!(format_ticker_value(1e-10, 10), "0.0000000001");
@@ -845,14 +859,10 @@ fn pricing_helpers_number_ticker_formatting_and_rtl_pill_bounds_are_zero_alloc()
     assert_eq!(format_see_all_features(1), "See 1 feature");
     assert_eq!(format_see_all_features(10), "See all 10 features");
 
-    assert_eq!(pill_indicator_bounds(0, 2, false), (0.0, 50.0));
-    assert_eq!(pill_indicator_bounds(1, 2, false), (50.0, 50.0));
-    assert_eq!(pill_indicator_bounds(0, 2, true), (50.0, 50.0));
-    assert_eq!(pill_indicator_bounds(1, 2, true), (0.0, 50.0));
-    assert_eq!(pill_indicator_bounds(99, 0, false), (0.0, 100.0));
-
     let cycles = pro_pricing_cycles();
     let features = pro_pricing_features();
+    let mut track = GlideTrackState::new().with_initial(Some("monthly"));
+    let _ = track.update(Some("yearly"), 16.0, false);
 
     let (_, stats) = measure_allocs(|| {
         let yearly = resolve_active_cycle(&cycles, "yearly").expect("yearly");
@@ -862,11 +872,344 @@ fn pricing_helpers_number_ticker_formatting_and_rtl_pill_bounds_are_zero_alloc()
         let (vis, more) = partition_features(&features, 4);
         assert_eq!(vis.len(), 4);
         assert_eq!(more.len(), 6);
-        let bounds = pill_indicator_bounds(1, 2, true);
-        black_box(bounds);
+        let snap = track.update(Some("monthly"), 32.0, false);
+        assert_eq!(snap.phase, GlidePhase::Gliding);
+        black_box(snap.visible);
     });
     assert_eq!(
         stats.allocs, 0,
-        "pricing lookup, feature partitioning, and pill geometry must allocate 0 bytes"
+        "pricing lookup, feature partitioning, and glide track update must allocate 0 bytes"
+    );
+}
+
+#[test]
+fn animated_tabs_pill_uses_anchor_glide_and_supports_hover_glide() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_tables::tables::{DebugId, Responsive, Visual};
+    use nativeview_ui::glide_anchor_name;
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                AnimatedTabsPill::builder()
+                    .default_value("monthly")
+                    .hover_glide(true)
+                    .triggers(vec![
+                        PillTab::new("monthly", "Monthly"),
+                        PillTab::new("yearly", "Yearly").badge("Save $60"),
+                    ])
+                    .build(),
+            ))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).expect("commit 1");
+
+    let active_ind = surface
+        .store()
+        .live_nodes()
+        .find(|&id| {
+            surface
+                .store()
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.slot() == "tabs-active-indicator")
+        })
+        .expect("active pill indicator from shared TabList");
+    let hover_ind = surface
+        .store()
+        .live_nodes()
+        .find(|&id| {
+            surface
+                .store()
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.slot() == "tabs-hover-indicator")
+        })
+        .expect("hover pill indicator from shared TabList");
+
+    assert_eq!(
+        surface.store().row::<Responsive>(active_ind).anchor_target(),
+        glide_anchor_name("monthly")
+    );
+    assert!(surface.store().row::<Visual>(hover_ind).opacity().abs() < 1e-3);
+
+    let yearly_tab = find_tab_with_text(&surface, "Yearly");
+    let mut batch = EventBatchBuf::new();
+    batch.push_pointer(nativeview_abi::PointerEventInput {
+        pointer_type: nativeview_abi::NV_POINTER_TYPE_MOUSE,
+        flags: nativeview_abi::EventFlags::NO_BUBBLE,
+        ..nativeview_abi::PointerEventInput::at(
+            SurfaceId::ROOT,
+            yearly_tab,
+            TimestampUs(16_000),
+            InteractionEvent::PointerEnter,
+            100.0,
+            10.0,
+        )
+    });
+    surface.dispatch_events(batch.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).expect("commit 2");
+    assert_eq!(
+        surface.store().row::<Responsive>(hover_ind).anchor_target(),
+        glide_anchor_name("yearly")
+    );
+    assert!((surface.store().row::<Visual>(hover_ind).opacity() - 1.0).abs() < 1e-3);
+
+    press_node(&mut surface, yearly_tab, 32_000);
+    surface.commit_to(FrameId(3), &mut headless).expect("commit 3");
+    assert_eq!(
+        surface.store().row::<Responsive>(active_ind).anchor_target(),
+        glide_anchor_name("yearly")
+    );
+}
+
+#[test]
+fn marquee_measured_dual_track_wraps_dynamically_supports_rtl_hover_pause_and_reduced_motion() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{
+        EventFlags, InteractionEvent, LayoutEventInput, PointerEventInput, NV_POINTER_TYPE_MOUSE,
+    };
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::tables::{Accessibility, DebugId, PointerEvents, Transform};
+    use nativeview_tables::LayoutDirection;
+
+    // 1. Controller unit checks: pre-measure reverse parking, dynamic measured width wrap,
+    //    resize re-wrap, all 4 LTR/RTL × forward/reverse quadrants, and reduced_motion reset.
+    {
+        let rt = ReactiveRuntime::new();
+        let _guard = rt.enter();
+        let ctrl = MarqueeController::new(100.0);
+
+        // Before layout measures a positive span, reverse mode stays parked at 0.0 (no stride snap).
+        ctrl.advance(0.5, false);
+        assert_eq!(ctrl.translate_x(false, true, false), 0.0);
+        assert_eq!(ctrl.translate_x(true, true, false), 0.0);
+        ctrl.reset();
+
+        ctrl.set_measured_width(240.0);
+        assert!((ctrl.measured_width_px() - 240.0).abs() < 1e-4);
+
+        // Advance 2.5 s at 100 px/s -> 250 px wraps modulo measured 240 px to 10 px (NOT 600 px).
+        ctrl.advance(2.5, false);
+        assert!((ctrl.offset_px() - 10.0).abs() < 1e-3, "got {}", ctrl.offset_px());
+
+        // LTR forward (-10), LTR reverse (10 - 240 = -230), RTL forward (+10), RTL reverse (240 - 10 = +230).
+        assert!((ctrl.translate_x(false, false, false) - (-10.0)).abs() < 1e-3);
+        assert!((ctrl.translate_x(false, true, false) - (-230.0)).abs() < 1e-3);
+        assert!((ctrl.translate_x(true, false, false) - 10.0).abs() < 1e-3);
+        assert!((ctrl.translate_x(true, true, false) - 230.0).abs() < 1e-3);
+        assert_eq!(ctrl.translate_x(false, false, true), 0.0);
+        assert_eq!(ctrl.translate_x(true, true, true), 0.0);
+
+        // Dynamic shrink re-wraps current offset cleanly without jumping out of bounds.
+        ctrl.advance(1.8, false); // offset = 190.0
+        ctrl.set_measured_width(120.0);
+        assert!((ctrl.offset_px() - 70.0).abs() < 1e-3, "expected 70.0 after shrink, got {}", ctrl.offset_px());
+
+        // Paused advance is a no-op; reduced_motion advance resets offset_px to 0.0.
+        ctrl.set_paused(true);
+        ctrl.advance(0.5, false);
+        assert!((ctrl.offset_px() - 70.0).abs() < 1e-3);
+        ctrl.set_paused(false);
+        ctrl.advance(0.5, true);
+        assert_eq!(ctrl.offset_px(), 0.0);
+    }
+
+    // 2. Live surface: real layout measurement via `use_node_rect`, dual-track `aria-hidden` +
+    //    `inert` + `pointer-events: none` clone, RTL direction positive translate_x, hover
+    //    pause/resume, and reactive `reduced_motion` toggle unmounting clone & resetting offset.
+    let dt_slot: Rc<Cell<Option<LocalSignal<f32>>>> = Rc::new(Cell::new(None));
+    let rm_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+    let dt_cap = Rc::clone(&dt_slot);
+    let rm_cap = Rc::clone(&rm_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let local_dt = LocalSignal::new(0.0f32);
+        let local_rm = LocalSignal::new(false);
+        dt_cap.set(Some(local_dt));
+        rm_cap.set(Some(local_rm));
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                ScopedTheme::with_env(move || {
+                    let mut env = nativeview_style::StyleEnv::default();
+                    env.reduced_motion = local_rm.get();
+                    env
+                })
+                .children(AnyView::new(
+                    Marquee::builder()
+                        .speed_px_per_sec(100.0)
+                        .gap_px(20.0)
+                        .direction(Some(LayoutDirection::Rtl))
+                        .tick_dt_s(Some(local_dt))
+                        .children(ChildrenFn::new(|| {
+                            AnyView::new(
+                                Node::new()
+                                    .style(TypedStyle::new().width_px(180.0).height_px(24.0))
+                                    .child(Text("Logo")),
+                            )
+                        }))
+                        .build(),
+                )),
+            ))
+            .build()
+    });
+
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).expect("commit 1");
+
+    let find_slot = |s: &ReactiveSurface, slot: &str| {
+        s.store().live_nodes().find(|&id| {
+            s.store()
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.slot() == slot)
+        })
+    };
+
+    let root = find_slot(&surface, "marquee").expect("marquee root");
+    let strip = find_slot(&surface, "marquee-strip").expect("marquee strip");
+    let primary = find_slot(&surface, "marquee-track").expect("primary track");
+    let clone = find_slot(&surface, "marquee-track-clone").expect("clone track mounted");
+
+    // Feed real Taffy-computed track rect (180 px item + 20 px trailing seam gap = 200 px)
+    // through `LayoutEventInput` so `use_node_rect` populates `measured_width_px`.
+    let rect = headless.layout_of(primary).expect("primary track laid out");
+    assert!(
+        (rect.width - 200.0).abs() < 1.0,
+        "expected 180px item + 20px trailing gap = 200px, got {}",
+        rect.width
+    );
+    let mut init_batch = EventBatchBuf::with_capacity(8, 0);
+    init_batch.push_layout(LayoutEventInput {
+        surface: SurfaceId::ROOT,
+        node: primary,
+        timestamp: TimestampUs::ZERO,
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    });
+    surface.dispatch_events(init_batch.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).expect("commit 2");
+    assert!(
+        surface
+            .store()
+            .try_row::<Accessibility>(clone)
+            .is_some_and(|a| a.hidden()),
+        "clone track must be aria-hidden so assistive tech reads items once"
+    );
+    let clone_interaction = surface
+        .store()
+        .try_row::<Interaction>(clone)
+        .expect("clone interaction row");
+    assert!(
+        clone_interaction.inert(),
+        "clone track must be inert so focus_query skips cloned focusable children"
+    );
+    assert_eq!(
+        clone_interaction.pointer_events(),
+        Some(PointerEvents::None),
+        "clone track must disable pointer events so cloned children cannot be clicked"
+    );
+
+    // Tick 2.15 s at 100 px/s -> 215 px wraps modulo measured 200 px to +15 px in RTL.
+    let dt = dt_slot.get().expect("dt signal");
+    let rm = rm_slot.get().expect("rm signal");
+    surface.runtime().run(|| dt.set(2.15));
+    surface.commit_to(FrameId(3), &mut headless).expect("commit 3");
+    let tx_rtl = surface
+        .store()
+        .try_row::<Transform>(strip)
+        .expect("strip transform")
+        .translate_x();
+    assert!(
+        (tx_rtl - 15.0).abs() < 1.0,
+        "RTL measured 200px track after 215px advance must wrap to +15px, got {tx_rtl}"
+    );
+
+    // PointerEnter pauses advance; PointerLeave resumes it.
+    let mut enter_batch = EventBatchBuf::new();
+    enter_batch.push_pointer(PointerEventInput {
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::NO_BUBBLE,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            root,
+            TimestampUs(16_000),
+            InteractionEvent::PointerEnter,
+            10.0,
+            10.0,
+        )
+    });
+    surface.dispatch_events(enter_batch.as_validated());
+    surface.runtime().run(|| dt.set(0.5));
+    surface.commit_to(FrameId(4), &mut headless).expect("commit 4");
+    let tx_paused = surface
+        .store()
+        .try_row::<Transform>(strip)
+        .expect("strip transform")
+        .translate_x();
+    assert!((tx_paused - tx_rtl).abs() < 1e-3, "hover pause must freeze marquee");
+
+    let mut leave_batch = EventBatchBuf::new();
+    leave_batch.push_pointer(PointerEventInput {
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::NO_BUBBLE,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            root,
+            TimestampUs(32_000),
+            InteractionEvent::PointerLeave,
+            10.0,
+            10.0,
+        )
+    });
+    surface.dispatch_events(leave_batch.as_validated());
+    surface.runtime().run(|| dt.set(0.25));
+    surface.commit_to(FrameId(5), &mut headless).expect("commit 5");
+    let tx_resumed = surface
+        .store()
+        .try_row::<Transform>(strip)
+        .expect("strip transform")
+        .translate_x();
+    assert!(
+        (tx_resumed - (tx_rtl + 25.0)).abs() < 1.0,
+        "pointer leave must resume marquee by +25px, got {tx_resumed}"
+    );
+
+    // Enabling `reduced_motion` unmounts the clone track and resets offset/translation to 0.0.
+    surface.runtime().run(|| rm.set(true));
+    surface.commit_to(FrameId(6), &mut headless).expect("commit 6");
+    assert!(
+        find_slot(&surface, "marquee-track-clone").is_none(),
+        "reduced_motion must unmount the clone track on the live surface"
+    );
+    let tx_reduced = surface
+        .store()
+        .try_row::<Transform>(strip)
+        .map_or(0.0, |t| t.translate_x());
+    assert!(
+        tx_reduced.abs() < 1e-3,
+        "reduced_motion must reset strip translate_x to 0.0, got {tx_reduced}"
+    );
+
+    // Disabling `reduced_motion` remounts the clone track and resumes cleanly from 0.0.
+    surface.runtime().run(|| rm.set(false));
+    surface.commit_to(FrameId(7), &mut headless).expect("commit 7");
+    assert!(
+        find_slot(&surface, "marquee-track-clone").is_some(),
+        "disabling reduced_motion must remount the clone track"
+    );
+    surface.runtime().run(|| dt.set(0.1));
+    surface.commit_to(FrameId(8), &mut headless).expect("commit 8");
+    let tx_after_rm = surface
+        .store()
+        .try_row::<Transform>(strip)
+        .expect("strip transform")
+        .translate_x();
+    assert!(
+        (tx_after_rm - 10.0).abs() < 1.0,
+        "after reduced_motion reset, a 0.1s tick at 100px/s must resume from 0.0 to +10px, got {tx_after_rm}"
     );
 }

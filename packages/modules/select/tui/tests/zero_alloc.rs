@@ -6,7 +6,7 @@ use std::hint::black_box;
 use nativeview_backend_tui::{CellTextMeasurer, TuiBackend};
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size};
-use nativeview_select::{Select, SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{Select, SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_select_tui::SelectTuiMeasureHook;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{Accessibility, AriaTriState, FlexDirection, Layout};
@@ -34,7 +34,7 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
                 SelectOptionItem::new("de", "Germany"),
                 SelectOptionItem::new("jp", "Japan"),
             ])),
-            selected_index: 1,
+            selected_index: SelectIndex(1),
             placeholder: "Country".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -53,7 +53,7 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
                 SelectOptionItem::new("c", "Gamma"),
                 SelectOptionItem::new("d", "Delta"),
             ])),
-            selected_index: 2,
+            selected_index: SelectIndex(2),
             placeholder: "Letter".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -75,7 +75,7 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
     // Pre-warm an incremental selection update so ChangeSet & scratch buffers are warm.
     {
         let mut tx = store.tx();
-        tx.edit::<Select>(open).selected_index(1);
+        tx.edit::<Select>(open).selected_index(SelectIndex(1));
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("warm delta");
@@ -90,7 +90,8 @@ fn steady_state_select_tui_paint_is_zero_alloc() {
         for i in 0..32 {
             {
                 let mut tx = store.tx();
-                tx.edit::<Select>(open).selected_index(if i % 2 == 0 { 2 } else { 1 });
+                tx.edit::<Select>(open)
+                    .selected_index(SelectIndex(if i % 2 == 0 { 2 } else { 1 }));
                 tx.commit_into(&mut changes);
             }
             let ctx = LeafMeasureContext {

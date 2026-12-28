@@ -305,69 +305,6 @@ fn draw_text(
     }
 }
 
-fn save_rgba_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
-    let mut raw = Vec::with_capacity((w * 4 + 1) as usize * h as usize);
-    for row in 0..h as usize {
-        raw.push(0);
-        let start = row * (w as usize) * 4;
-        raw.extend_from_slice(&rgba[start..start + (w as usize) * 4]);
-    }
-    let zlib = zlib_store(&raw);
-    let mut out = Vec::with_capacity(zlib.len() + 64);
-    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&w.to_be_bytes());
-    ihdr.extend_from_slice(&h.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
-    write_png_chunk(&mut out, b"IHDR", &ihdr);
-    write_png_chunk(&mut out, b"IDAT", &zlib);
-    write_png_chunk(&mut out, b"IEND", &[]);
-    fs::write(path, out).expect("write png");
-}
-
-fn zlib_store(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 16);
-    out.extend_from_slice(&[0x78, 0x01]);
-    let mut s1 = 1u32;
-    let mut s2 = 0u32;
-    for &b in data {
-        s1 = (s1 + u32::from(b)) % 65521;
-        s2 = (s2 + s1) % 65521;
-    }
-    let mut chunks = data.chunks(65535).peekable();
-    if chunks.peek().is_none() {
-        out.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(chunk) = chunks.next() {
-        let last = u8::from(chunks.peek().is_none());
-        let len = chunk.len() as u16;
-        out.push(last);
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes());
-        out.extend_from_slice(chunk);
-    }
-    out.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
-    out
-}
-
-fn write_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(kind);
-    out.extend_from_slice(payload);
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in kind.iter().chain(payload.iter()) {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if (crc & 1) != 0 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    out.extend_from_slice(&(!crc).to_be_bytes());
-}
-
 fn main() {
     let sig_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("catalog/signature");
     let out_dir = PathBuf::from("/tmp/signature_sheets");
@@ -532,7 +469,11 @@ fn main() {
         }
 
         let out_path = out_dir.join(format!("sheet_0{}.png", sheet_idx + 1));
-        save_rgba_png(&out_path, sheet_w as u32, sheet_h as u32, &rgba);
+        fs::write(
+            &out_path,
+            nativeview_test_support::golden::encode_rgba_png(sheet_w as u32, sheet_h as u32, &rgba),
+        )
+        .expect("write png");
         println!("Wrote {}", out_path.display());
     }
 

@@ -16,7 +16,10 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+    to_skia_color,
+};
 use nativeview_select::policy::{
     select_bg_color, select_border_color, select_chevron_gap, select_chevron_size, select_corner_radius,
     select_font_size,
@@ -28,21 +31,16 @@ use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Select`] (`nv.select`) controls via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SelectSkiaSystem;
 
-impl SkiaTableSystem for SelectSkiaSystem {
+impl CompositorTableSystem for SelectSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Select::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -58,6 +56,13 @@ impl SkiaTableSystem for SelectSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for SelectSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -204,12 +209,12 @@ impl SkiaTableSystem for SelectSkiaSystem {
             canvas.draw_line(p1, p2, &paint);
         }
 
-        let selected_label = (row.selected_index() >= 0).then(|| {
+        let selected_label = row.selected_index().as_usize().and_then(|idx| {
             read_select_options(store, row.options())
-                .and_then(|v| v.get(row.selected_index() as usize))
+                .and_then(|v| v.get(idx))
                 .map(|o| o.label)
         });
-        let (display_text, is_placeholder) = match selected_label.flatten() {
+        let (display_text, is_placeholder) = match selected_label {
             Some(lbl) => (lbl, false),
             None => (row.placeholder(), true),
         };

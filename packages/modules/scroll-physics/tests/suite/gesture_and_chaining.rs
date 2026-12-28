@@ -524,3 +524,120 @@ fn physics_pool_bounds_entries_and_unphased_smooth_pixels_never_leak_dragging() 
         );
     }
 }
+
+#[test]
+fn nested_inner_scroller_rubber_bands_mid_gesture_instead_of_yanking_parent() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (outer, inner) = {
+        let mut tx = store.tx();
+        let outer = tx.create();
+        let inner = tx.create();
+        let leaf = tx.create();
+        let tail = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(300.0));
+        tx.edit::<Layout>(outer)
+            .width(Length::points(300.0))
+            .height(Length::points(300.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(outer)
+            .axes(ScrollAxes::Vertical)
+            .bounce(true)
+            .overscroll_behavior_y(OverscrollBehavior::Auto);
+        tx.edit::<Layout>(inner)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0)
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(inner)
+            .axes(ScrollAxes::Vertical)
+            .bounce(true)
+            .overscroll_behavior_y(OverscrollBehavior::Contain);
+        tx.edit::<Layout>(leaf)
+            .width(Length::points(300.0))
+            .height(Length::points(1200.0))
+            .flex_shrink(0.0);
+        tx.edit::<Layout>(tail)
+            .width(Length::points(300.0))
+            .height(Length::points(1200.0))
+            .flex_shrink(0.0);
+        tx.set_children(inner, &[leaf]);
+        tx.set_children(outer, &[inner, tail]);
+        tx.set_children(NodeId::ROOT, &[outer]);
+        tx.commit_into(&mut changes);
+        (outer, inner)
+    };
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 300.0, height: 300.0, scale_factor: 1.0 });
+    scene.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 200.0);
+    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 20.0);
+
+    // Drag inner past its top boundary in one continuous gesture: inner must rubber-band locally
+    // instead of immediately yanking `outer` mid-drag.
+    let _ = scene.apply_scroll_chain(
+        &store,
+        inner,
+        0.0,
+        -10.0,
+        ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Started, timestamp_ms: 10 },
+    );
+    let _ = scene.apply_scroll_chain(
+        &store,
+        inner,
+        0.0,
+        -60.0,
+        ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Moved, timestamp_ms: 26 },
+    );
+    assert_eq!(scene.scroll_offset(inner).1, 0.0);
+    assert!(scene.scroll_overscroll(inner).1 < -5.0, "inner must rubber-band at edge");
+    assert!((scene.scroll_offset(outer).1 - 200.0).abs() < 1e-3, "outer must not move mid-gesture");
+
+    // Release and let inner spring back to rest.
+    let _ = scene.apply_scroll_chain(
+        &store,
+        inner,
+        0.0,
+        0.0,
+        ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Ended, timestamp_ms: 40 },
+    );
+    for _ in 0..180 {
+        let (active, _) = scene.step_scroll_physics(&store, 1.0 / 60.0);
+        if !active {
+            break;
+        }
+    }
+    assert!(scene.scroll_overscroll(inner).1.abs() < 1e-3);
+
+    // Switch `inner` to `OverscrollBehavior::Auto`: overscroll past `inner`'s boundary chains
+    // cleanly into `outer`!
+    {
+        let mut ch = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Scroll>(inner).overscroll_behavior_y(OverscrollBehavior::Auto);
+            tx.commit_into(&mut ch);
+        }
+        scene.commit_frame(&store, &ch);
+    }
+    let _ = scene.apply_scroll_chain(
+        &store,
+        inner,
+        0.0,
+        -40.0,
+        ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Started, timestamp_ms: 500 },
+    );
+    assert!((scene.scroll_offset(outer).1 - 160.0).abs() < 1e-3, "Auto overscroll at boundary chains to outer");
+    let _ = scene.apply_scroll_chain(
+        &store,
+        inner,
+        0.0,
+        0.0,
+        ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Ended, timestamp_ms: 520 },
+    );
+}

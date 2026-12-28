@@ -44,7 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 @class NvWebViewAppleRegistryObj;
 @class NvWebViewAppleSession;
 
-@interface NvWebViewAppleProxy : NSObject <WKNavigationDelegate, WKScriptMessageHandler>
+@interface NvWebViewAppleProxy : NSObject <WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate>
 @property (nonatomic, weak, nullable) NvWebViewAppleSession *session;
 @property (nonatomic, weak, nullable) NvWebViewAppleRegistryObj *registry;
 @end
@@ -63,7 +63,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, weak, nullable) NvWvView *mountedContainer;
 @property (nonatomic, copy, nullable) NSString *lastRequestedUrl;
 @property (nonatomic, assign) BOOL cleanedUp;
+@property (nonatomic, assign) BOOL isGuestRoute;
+@property (nonatomic, assign) BOOL guestRulesPending;
+@property (nonatomic, strong, nullable) NSURL *pendingUrl;
+@property (nonatomic, copy, nullable) NSString *pendingHtml;
+@property (nonatomic, strong, nullable) NSURL *pendingHtmlBaseUrl;
 - (BOOL)matchesSurfaceId:(uint32_t)sid reloadGen:(uint32_t)gen;
+- (void)flushPendingLoad;
 - (void)teardown;
 @end
 
@@ -106,6 +112,9 @@ NSString * _Nullable nv_wv_nsstring(const char * _Nullable utf8, size_t len);
 
 __attribute__((visibility("hidden")))
 NSString * _Nullable nv_wv_trimmed_safe_url(const char * _Nullable utf8, size_t len);
+
+__attribute__((visibility("hidden")))
+bool nv_wv_is_allowed_guest_url(NSURL * _Nullable url, NSString * _Nullable url_str);
 
 __attribute__((visibility("hidden")))
 NSString *nv_wv_stringify_js_result(id _Nullable result);

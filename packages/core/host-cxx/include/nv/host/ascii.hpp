@@ -50,6 +50,16 @@ namespace nv::host {
   return s;
 }
 
+/// `s` without leading and trailing space, tab, CR, or LF (excluding `\f`).
+[[nodiscard]] constexpr std::string_view ascii_trim_line_ws(std::string_view s) noexcept {
+  auto is_line_ws = [](char c) constexpr noexcept {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+  };
+  while (!s.empty() && is_line_ws(s.front())) s.remove_prefix(1u);
+  while (!s.empty() && is_line_ws(s.back())) s.remove_suffix(1u);
+  return s;
+}
+
 /// `s` without leading U+0020 SPACE only (URL values, where other whitespace is a control
 /// character the caller rejects).
 [[nodiscard]] constexpr std::string_view ascii_trim_leading_spaces(std::string_view s) noexcept {

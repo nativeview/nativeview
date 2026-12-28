@@ -241,11 +241,7 @@ fn semantic_text_size_variant(step: SemanticTextSize) -> &'static str {
 }
 
 fn format_css_hex(c: ColorRgba) -> String {
-    if c.a == 255 {
-        format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-    } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
-    }
+    c.hex_css().to_string()
 }
 
 fn format_f32(v: f32) -> String {

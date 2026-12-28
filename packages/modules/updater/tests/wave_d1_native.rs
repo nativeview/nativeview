@@ -181,7 +181,7 @@ fn p0_a_linux_install_dir_materialization_verification_layout_and_appimage_prefe
         "https://updates.example.com/latest.json",
         vec![TrustedPublicKey {
             key_id: "k1".into(),
-            public_key: pub_bytes,
+            public_key: pub_bytes.into(),
         }],
         Arc::new(StaticFetcher(env.into_bytes())),
     )

@@ -327,9 +327,8 @@ impl MutationQueue {
         let mut remapped: std::collections::BTreeMap<MutationId, MutationId> =
             std::collections::BTreeMap::new();
         for m in &mut outbox.queue {
-            let ov_kind = m.kind.to_overlay_kind();
             if let Some(existing_id) =
-                cache.find_overlay_by_owner_tag(m.idempotency_key, &m.table, &m.record_id, &ov_kind)
+                cache.find_overlay_by_owner_tag(m.idempotency_key, &m.table, &m.record_id, &m.kind)
             {
                 if existing_id != m.id {
                     used_ids.insert(existing_id);
@@ -369,7 +368,7 @@ impl MutationQueue {
                 owner_tag: m.idempotency_key,
                 table: m.table.clone(),
                 id: m.record_id.clone(),
-                kind: m.kind.to_overlay_kind(),
+                kind: m.kind.clone(),
             });
         }
         Ok(Some((outbox, lease)))

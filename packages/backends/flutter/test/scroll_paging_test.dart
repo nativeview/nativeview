@@ -5,8 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter/src/scroll_paging.dart';
 
-import 'src/support.dart';
-
 /// Pure-Dart test controller driving the real [NvScrollPagingCoordinator] and [NvCanvasView]
 /// through [SceneBuilder] scenes (zero native `.dylib` dependency).
 final class _PagingTestController extends ChangeNotifier implements NvCanvasController {

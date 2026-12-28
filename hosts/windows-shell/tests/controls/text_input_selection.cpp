@@ -10,12 +10,14 @@
 #include <nv/windows/host_window.hpp>
 
 #if NV_MOD_TEXT_INPUT
+#include <nv/text_input/rect.hpp>
 #include <nv/text_input/spans.hpp>
 #include <nv/text_input/state.hpp>
 #include <nv/text_input/windows/component.hpp>
 #include <richedit.h>
 #endif
 
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -222,6 +224,114 @@ void test_rejected_edit_selection_gen_and_control_recreation() {
   NV_CHECK(edit_sel(single) == std::make_pair(DWORD{0}, DWORD{5}));
   NV_CHECK(count(app, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == sel_changes);
 }
+
+void test_selection_rect_end_of_text_clusters() {
+  constexpr uint32_t kLine = 30u;
+  ScriptedApp app;
+  app.w.create(1u);
+  sized(app.w, 1u, 320.0f, 160.0f);
+  app.w.create(kLine);
+  sized(app.w, kLine, 260.0f, 40.0f);
+  events(app.w, kLine, {NV_TEXT_INPUT_EVENT_SELECTION_RECT});
+  const uint32_t kids[] = {kLine};
+  app.w.set_children(1u, kids);
+
+  NvWinHostWindow window(WinHostWindowOptions{.title = "ti-sel-rect", .width = 320, .height = 160, .quit_on_destroy = false});
+  std::string error;
+  NV_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  ::ShowWindow(window.hwnd(), SW_SHOW);
+  nv::host_modules::register_component_plugins(window.host());
+  NV_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  pump_win_messages();
+
+  const auto last_rect = [&](uint32_t want_gen) -> std::optional<ti::TextSelectionRect> {
+    std::optional<ti::TextSelectionRect> found;
+    for (const h::testing::RecordedEvent& rec : app.events) {
+      if (rec.ev.table == NV_TABLE_TEXT_INPUT_KEY && rec.ev.node == kLine &&
+          rec.ev.event == NV_TEXT_INPUT_EVENT_SELECTION_RECT) {
+        std::array<uint32_t, 6> p{};
+        for (size_t i = 0u; i < 6u; ++i) p[i] = rec.ev.payload[i];
+        if (const auto r = ti::decode_selection_rect_payload(p); r && r->query_gen == want_gen) found = r;
+      }
+    }
+    return found;
+  };
+
+  // 1) Exact native Uniscribe UTF-16 cluster boundary indices (including empty input, decomposed
+  //    Hangul Jamo, Japanese combining dakuten `U+3099`, non-emoji ZWJ, US flag emoji, Indic
+  //    Devanagari conjunct/matra, and forced `SCRIPT_ITEM` buffer growth past initial cap 16).
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(L"", 0u) == 0u);
+  const std::wstring w_hangul = L"a\u1100\u1161\u11A8";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_hangul.data(), w_hangul.size()) == 1u);
+  const std::wstring w_dakuten = L"a\u304B\u3099";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_dakuten.data(), w_dakuten.size()) == 1u);
+  const std::wstring w_zwj_plain = L"a\u200D" L"b";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_zwj_plain.data(), w_zwj_plain.size()) == 2u);
+  const std::wstring w_flag = L"a\U0001F1FA\U0001F1F8";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_flag.data(), w_flag.size()) == 1u);
+  const std::wstring w_two_flags = L"\U0001F1FA\U0001F1F8\U0001F1EC\U0001F1E7";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_two_flags.data(), w_two_flags.size()) == 4u);
+  const std::wstring w_conjunct = L"a\u0915\u094D\u0937";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_conjunct.data(), w_conjunct.size()) == 1u);
+  const std::wstring w_matra = L"a\u0915\u093F";
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(w_matra.data(), w_matra.size()) == 1u);
+  std::wstring many_runs;
+  for (int i = 0; i < 6; ++i) many_runs += L"ab\u05D0\u0627\u0915\u4E2D";
+  many_runs += L"a\u304B\u3099";  // > 24 alternating script runs forces `ScriptItemize` cap growth
+  NV_CHECK(nv::text_input_windows::win32_final_cluster_start(many_runs.data(), many_runs.size()) == many_runs.size() - 2u);
+
+  // 2) Live unfocused plain `EDIT` end-of-text queries compared directly against focused native
+  //    caret position (`GetCaretPos`).
+  const std::string_view samples[] = {
+      "a\xE1\x84\x80\xE1\x85\xA1\xE1\x86\xA8",  // decomposed Hangul Jamo
+      "a\xE3\x81\x8B\xE3\x82\x99",              // Japanese combining dakuten U+3099
+      "a\xE2\x80\x8D" "b",                      // non-emoji ZWJ
+      "a\xF0\x9F\x87\xBA\xF0\x9F\x87\xB8",      // US flag emoji
+      "a\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  // Devanagari conjunct क्ष
+      "a\xE0\xA4\x95\xE0\xA4\xBF",              // Devanagari vowel sign कि
+  };
+  uint32_t vgen = 1u, qgen = 1u;
+  for (const std::string_view text : samples) {
+    app.events.clear();
+    (void)app.w.set_str(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, text);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE_GEN, ++vgen);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_START, 1u);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_END, 1u);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_GEN, ++qgen);
+    sync(window);
+    const auto mid_rect = last_rect(qgen);
+    NV_CHECK(mid_rect.has_value() && !mid_rect->is_range);
+
+    app.events.clear();
+    const auto end_u8 = static_cast<uint32_t>(text.size());
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_START, end_u8);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_END, end_u8);
+    app.w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_RECT_QUERY_GEN, ++qgen);
+    sync(window);
+    const auto end_rect = last_rect(qgen);
+    NV_CHECK(end_rect.has_value() && !end_rect->is_range);
+    NV_CHECK(end_rect->x > mid_rect->x);
+
+    HWND edit = nv::text_input_windows::control_for_node(window.host().visual_tree(), kLine);
+    NV_CHECK(edit != nullptr);
+    ::SetFocus(edit);
+    NV_CHECK(::GetFocus() == edit);
+    const int len16 = ::GetWindowTextLengthW(edit);
+    ::SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(len16), static_cast<LPARAM>(len16));
+    pump_win_messages();
+    POINT caret_pt{};
+    NV_CHECK(::GetCaretPos(&caret_pt) != FALSE);
+    HWND parent = ::GetParent(edit);
+    NV_CHECK(parent != nullptr);
+    ::MapWindowPoints(edit, parent, &caret_pt, 1);
+    const float scale = static_cast<float>(::GetDpiForWindow(edit)) / 96.0f;
+    const float focused_x = static_cast<float>(caret_pt.x) / std::max(0.25f, scale);
+    NV_CHECK(std::abs(end_rect->x - focused_x) <= 2.0f);
+    ::SetFocus(nullptr);
+  }
+  window.close();
+  pump_win_messages();
+}
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -230,5 +340,6 @@ void nv_test_win_text_input_selection() {
 #if NV_MOD_TEXT_INPUT
   test_edit_and_richedit_selection_round_trips();
   test_rejected_edit_selection_gen_and_control_recreation();
+  test_selection_rect_end_of_text_clusters();
 #endif
 }

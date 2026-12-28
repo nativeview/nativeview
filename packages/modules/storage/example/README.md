@@ -32,7 +32,7 @@ cargo test --manifest-path packages/modules/storage/example/Cargo.toml
 ```bash
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
   cargo test --manifest-path packages/modules/storage/example/Cargo.toml \
-  --target wasm32-unknown-unknown --features web --test wasm_browser
+  --target wasm32-unknown-unknown --features web --test wasm_browser --test wasm_browser_extended
 ```
 
 ## Build Web Bundle

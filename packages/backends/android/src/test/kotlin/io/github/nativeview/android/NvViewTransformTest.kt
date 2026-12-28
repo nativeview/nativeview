@@ -2,8 +2,10 @@ package io.github.nativeview.android
 
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import io.github.nativeview.android.internal.NvBoxViews
+import io.github.nativeview.android.internal.NvTransformMatrix
 import io.github.nativeview.android.internal.NvViewTransform
 import io.github.nativeview.host.PackedTable
 import io.github.nativeview.host.Transform2D
@@ -49,12 +51,14 @@ class NvViewTransformTest {
 
     private fun TestScene.transform(
         t: PackedTable, index: Int,
-        tx: Float = 0f, ty: Float = 0f, sx: Float = 1f, sy: Float = 1f, deg: Float = 0f, ox: Float = 0.5f, oy: Float = 0.5f,
+        tx: Float = 0f, ty: Float = 0f, sx: Float = 1f, sy: Float = 1f, deg: Float = 0f,
+        ox: Float = 0.5f, oy: Float = 0.5f, pox: Float = 0.5f, poy: Float = 0.5f,
     ) {
         set(t, index, NvTables.Transform.TRANSLATE_X, tx).set(t, index, NvTables.Transform.TRANSLATE_Y, ty)
         set(t, index, NvTables.Transform.SCALE_X, sx).set(t, index, NvTables.Transform.SCALE_Y, sy)
         set(t, index, NvTables.Transform.ROTATE_DEG, deg)
         set(t, index, NvTables.Transform.ORIGIN_X, ox).set(t, index, NvTables.Transform.ORIGIN_Y, oy)
+        set(t, index, NvTables.Transform.PERSPECTIVE_ORIGIN_X, pox).set(t, index, NvTables.Transform.PERSPECTIVE_ORIGIN_Y, poy)
     }
 
     @Test
@@ -250,5 +254,347 @@ class NvViewTransformTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals(1, frontClicks)
         assertEquals(1, backClicks)
+    }
+
+    @Test
+    fun translateZUnderStagePerspectiveOriginScalesThroughMatrixMatchesHitTestingAndClearsOnRemoval() {
+        val zOnly = Transform2D().apply { translateZ = 200f }
+        assertFalse("translateZ without perspective needs no matrix", NvTransformMatrix.isNeeded(zOnly, 0f))
+        assertTrue("translateZ with inherited perspective needs matrix", NvTransformMatrix.isNeeded(zOnly, 800f))
+        assertEquals(800f / 600f, NvTransformMatrix.purePerspectiveScale(zOnly, 800f), 1e-5f)
+        // Unified near-eye cutoff across perspectiveZScale, purePerspectiveScale, and resolve.
+        val nearEye = Transform2D().apply { translateZ = 800f - 800f * 0.5e-6f }
+        assertEquals(0f, NvTransformMatrix.perspectiveZScale(nearEye.translateZ, 800f), 1e-6f)
+        assertEquals(0f, NvTransformMatrix.purePerspectiveScale(nearEye, 800f), 1e-6f)
+
+        // Stage (0,0,360,200) with custom perspective_origin=(0.25, 0.5) => stage origin (90, 100).
+        // Nested preserve-3d wrapper (node 4) wraps off-center child (node 5 at 150,60 80x80, translateZ=+200).
+        // Child-local stage origin = (90-150, 100-60) = (-60, 40). s = 4/3 => x' in [150 + (-60 + 4/3*60), ...] = [170, 276.67].
+        val s1 = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 360f, 200f)
+            .node(3, 2, 0f, 0f, 360f, 200f) // stage: perspective 800, origin (0.25, 0.5)
+            .node(4, 3, 0f, 0f, 360f, 200f) // nested preserve-3d wrapper
+            .node(5, 4, 150f, 60f, 80f, 80f) // off-center child with translateZ = +200
+            .node(6, 3, 220f, 60f, 80f, 80f) // direct child with translateZ = -800
+        val t1 = s1.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        s1.transform(t1, 3); s1.transform(t1, 4); s1.transform(t1, 5); s1.transform(t1, 6)
+        s1.set(t1, 3, NvTables.Transform.PERSPECTIVE, 800f)
+            .set(t1, 3, NvTables.Transform.PERSPECTIVE_ORIGIN_X, 0.25f)
+            .set(t1, 3, NvTables.Transform.PERSPECTIVE_ORIGIN_Y, 0.5f)
+        s1.set(t1, 4, NvTables.Transform.TRANSFORM_STYLE, NvTables.Values.TransformStyle.PRESERVE3D)
+        s1.set(t1, 5, NvTables.Transform.TRANSLATE_Z, 200f)
+        s1.set(t1, 6, NvTables.Transform.TRANSLATE_Z, -800f)
+        renderer.apply(s1.reader(), host)
+
+        val nestedChild = renderer.viewOf(s1.id(5))!!
+        val nestedMat = nestedChild.animationMatrix
+        assertNotNull("off-center child through preserve-3d routes through NvTransformMatrix", nestedMat)
+        // Renderer uses density=2f: 80x80 dp box is 160x160 px; local stage origin (-60, 40) dp = (-120, 80) px.
+        // Under s=4/3: x=0px -> 40px, x=160px -> 253.333px, y=80px -> 80px.
+        val pt = floatArrayOf(0f, 80f, 160f, 80f)
+        nestedMat!!.mapPoints(pt)
+        assertEquals(40f, pt[0], 0.05f)
+        assertEquals(80f, pt[1], 0.05f)
+        assertEquals(253.333f, pt[2], 0.05f)
+
+        // Behind-eye projective unprojection rejection matching Rust mat4.rs:264-272:
+        // Steep rotateY=85deg under tight perspective=100dp on a 200x100 box puts local x=-200 behind eye (w_fwd <= 0).
+        val tilted = Transform2D().apply { rotateY = 85f; perspective = 100f }
+        val tiltMat = NvTransformMatrix().resolve(tilted, 0f, false, 0f, 0f, 200f, 100f, 1f)
+        val tiltInv = android.graphics.Matrix()
+        assertTrue(tiltMat.invert(tiltInv))
+        val tiltFwd = FloatArray(9)
+        tiltMat.getValues(tiltFwd)
+        // Screen point far to the side that algebraically inverts to a behind-eye plane point (w_fwd <= 0):
+        val behindScreen = floatArrayOf(-300f, 50f)
+        tiltMat.mapPoints(behindScreen)
+        val outBehind = FloatArray(2)
+        // Verify a forward point whose w_fwd < 0 is rejected by unprojectPoint while center (w_fwd = 1) succeeds.
+        assertTrue(NvTransformMatrix.unprojectPoint(tiltFwd, tiltInv, 100f, 50f, outBehind))
+        val wBehind = tiltFwd[android.graphics.Matrix.MPERSP_0] * (-300f) +
+            tiltFwd[android.graphics.Matrix.MPERSP_1] * 50f + tiltFwd[android.graphics.Matrix.MPERSP_2]
+        assertTrue("test point must actually lie behind the eye (w_fwd=$wBehind)", wBehind <= 0f)
+        assertFalse(
+            "behind-eye projective point must be rejected",
+            NvTransformMatrix.unprojectPoint(tiltFwd, tiltInv, behindScreen[0], behindScreen[1], outBehind),
+        )
+
+        val far = renderer.viewOf(s1.id(6))!!
+        assertNotNull(far.animationMatrix)
+
+        // Delta frame removing stage perspective (800 -> 0) with ONLY stage node 3 dirty:
+        // clean descendants (nodes 5 and 6) MUST clear their perspective matrices!
+        val s2 = TestScene(frameId = 2L)
+            .node(2, 1, 0f, 0f, 360f, 200f)
+            .node(3, 2, 0f, 0f, 360f, 200f)
+            .node(4, 3, 0f, 0f, 360f, 200f)
+            .node(5, 4, 150f, 60f, 80f, 80f)
+            .node(6, 3, 220f, 60f, 80f, 80f)
+        val t2 = s2.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        s2.transform(t2, 3); s2.transform(t2, 4); s2.transform(t2, 5); s2.transform(t2, 6)
+        s2.set(t2, 3, NvTables.Transform.PERSPECTIVE, 0f)
+        s2.set(t2, 4, NvTables.Transform.TRANSFORM_STYLE, NvTables.Values.TransformStyle.PRESERVE3D)
+        s2.set(t2, 5, NvTables.Transform.TRANSLATE_Z, 200f)
+        s2.set(t2, 6, NvTables.Transform.TRANSLATE_Z, -800f)
+        s2.dirty = intArrayOf(3)
+        renderer.apply(s2.reader(), host)
+        assertNull("removing stage perspective clears nested preserve-3d child matrix", nestedChild.animationMatrix)
+        assertNull("removing stage perspective clears direct child matrix", far.animationMatrix)
+
+        // Hit-testing on BoxFrameLayout must match painted stage-perspective-origin geometry!
+        // Stage width 360, origin (180, 100); nearBtn at (60, 60, 80x80) => local stage origin (120, 40) => painted x in [20, 126.7].
+        // farBtn at (220, 60, 80x80) => local stage origin (-40, 40) => painted x in [200, 240].
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val stage = NvBoxViews.BoxFrameLayout(activity)
+        val nearBtn = NvBoxViews.BoxFrameLayout(activity)
+        val farBtn = NvBoxViews.BoxFrameLayout(activity)
+        var nearClicks = 0
+        var farClicks = 0
+        nearBtn.setOnClickListener { nearClicks++ }
+        farBtn.setOnClickListener { farClicks++ }
+        stage.addView(nearBtn, FrameLayout.LayoutParams(80, 80).apply { leftMargin = 60; topMargin = 60 })
+        stage.addView(farBtn, FrameLayout.LayoutParams(80, 80).apply { leftMargin = 220; topMargin = 60 })
+        activity.setContentView(stage, FrameLayout.LayoutParams(360, 200))
+        stage.measure(
+            View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY),
+        )
+        stage.layout(0, 0, 360, 200)
+
+        NvViewTransform.apply(nearBtn, Transform2D().apply { translateZ = 200f }, 80, 80, 1f, 800f, true, 120f, 40f, false, null)
+        NvViewTransform.apply(farBtn, Transform2D().apply { translateZ = -800f }, 80, 80, 1f, 800f, true, -40f, 40f, false, null)
+
+        fun tap(x: Float, y: Float) {
+            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, x, y, 0)
+            stage.dispatchTouchEvent(down)
+            stage.dispatchTouchEvent(up)
+            down.recycle(); up.recycle()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+
+        // Painted nearBtn spans x=20..126.7 (shifted left toward stage origin 180):
+        tap(30f, 100f)
+        assertEquals("enlarged left band inside 20..126.7 hits nearBtn", 1, nearClicks)
+        tap(134f, 100f)
+        assertEquals("right layout band outside 20..126.7 misses nearBtn", 1, nearClicks)
+        // Painted farBtn spans x=200..240 (pulled left toward stage origin 180):
+        tap(210f, 100f)
+        assertEquals("pulled-left painted band 200..240 hits farBtn", 1, farClicks)
+        tap(260f, 100f)
+        assertEquals("right layout band outside 200..240 misses farBtn", 1, farClicks)
+        // Behind/at eye (translateZ >= perspective) -> zero scale, unhittable.
+        NvViewTransform.apply(farBtn, Transform2D().apply { translateZ = 800f }, 80, 80, 1f, 800f, true, -40f, 40f, false, null)
+        tap(210f, 100f)
+        assertEquals(1, farClicks)
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun api28ProjectsTranslateZScaleEvenWhenCombinedWithRotateY() {
+        val v = FrameLayout(RuntimeEnvironment.getApplication())
+        val tf = Transform2D().apply { translateZ = 200f; rotateY = 20f }
+        NvViewTransform.apply(v, tf, 80, 80, 1f, 800f, true, 120f, 40f, false, null)
+        assertEquals(800f / 600f, v.scaleX, 1e-4f)
+        assertEquals(800f / 600f, v.scaleY, 1e-4f)
+        assertEquals(20f, v.rotationY, 1e-4f)
+        // Stage-origin shift: (4/3 - 1) * (40 - 120) = -26.67.
+        assertEquals(-26.667f, v.translationX, 0.05f)
+    }
+
+    @Test
+    fun shearedMatrixTouchDispatchPointerNoneAndNativePointerHitTesting() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val stage = NvBoxViews.BoxFrameLayout(activity)
+        val sheared = NvBoxViews.BoxFrameLayout(activity)
+        val btn = NvBoxViews.BoxFrameLayout(activity)
+        var clicks = 0
+        val received = mutableListOf<Pair<Float, Float>>()
+        btn.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) received.add(ev.x to ev.y)
+            false
+        }
+        btn.setOnClickListener { clicks++ }
+        // sheared at (100, 100), 60x20; btn fills (0, 0, 60, 20) inside sheared.
+        // S(2, 1) * R(90deg) about (0, 0): M = [0 -2 0; 1 0 0], so (lx, ly) -> (-2*ly, lx).
+        // Painted rect in stage: x in [60, 100], y in [100, 160].
+        // Stale layout rect in stage: x in [100, 160], y in [100, 120].
+        sheared.addView(btn, FrameLayout.LayoutParams(60, 20))
+        stage.addView(sheared, FrameLayout.LayoutParams(60, 20).apply { leftMargin = 100; topMargin = 100 })
+        activity.setContentView(stage, FrameLayout.LayoutParams(320, 240))
+        stage.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+        )
+        stage.layout(0, 0, 320, 240)
+
+        val shearTf = Transform2D().set(0f, 0f, 2f, 1f, 90f, 0f, 0f)
+        NvViewTransform.apply(sheared, shearTf, 60, 20, 1f)
+        assertNotNull("sheared S*R uses animationMatrix", sheared.animationMatrix)
+
+        fun tap(x: Float, y: Float) {
+            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, x, y, 0)
+            stage.dispatchTouchEvent(down)
+            stage.dispatchTouchEvent(up)
+            down.recycle(); up.recycle()
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+
+        // Painted point (80, 130) => relative to (100,100) is (-20, 30) => local (30, 10) inside 60x20!
+        tap(80f, 130f)
+        assertEquals("sheared painted hit clicks btn", 1, clicks)
+        assertEquals(1, received.size)
+        assertEquals(30f, received[0].first, 0.25f)
+        assertEquals(10f, received[0].second, 0.25f)
+
+        // Stale untransformed layout box (130, 110) must MISS!
+        tap(130f, 110f)
+        assertEquals("stale layout box misses", 1, clicks)
+
+        // dispatchPointerNoneGroup routes full DOWN -> MOVE -> UP (and CANCEL) through sheared inverse matrix.
+        val movedLocal = mutableListOf<Pair<Float, Float>>()
+        var noneClicks = 0
+        val dragChild = NvBoxViews.BoxFrameLayout(activity).apply {
+            setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_MOVE) movedLocal.add(ev.x to ev.y)
+                false
+            }
+            setOnClickListener { noneClicks++ }
+        }
+        sheared.removeAllViews()
+        sheared.addView(dragChild, FrameLayout.LayoutParams(60, 20))
+        stage.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+        )
+        stage.layout(0, 0, 320, 240)
+        val downNone = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 80f, 130f, 0)
+        val moveNone = MotionEvent.obtain(0L, 5L, MotionEvent.ACTION_MOVE, 84f, 135f, 0)
+        val upNone = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, 84f, 135f, 0)
+        assertTrue("pointer-events:none group hits sheared painted DOWN", NvBoxViews.dispatchPointerNoneGroup(stage, downNone))
+        assertTrue("pointer-events:none group forwards sheared MOVE", NvBoxViews.dispatchPointerNoneGroup(stage, moveNone))
+        assertTrue("pointer-events:none group forwards sheared UP", NvBoxViews.dispatchPointerNoneGroup(stage, upNone))
+        downNone.recycle(); moveNone.recycle(); upNone.recycle()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals("pointer-events:none full DOWN->MOVE->UP triggers click", 1, noneClicks)
+        assertEquals(1, movedLocal.size)
+        // Painted (84, 135) relative to (100, 100) is (-16, 35) -> local (35, 8) under M = [0 -2; 1 0].
+        assertEquals(35f, movedLocal[0].first, 0.25f)
+        assertEquals(8f, movedLocal[0].second, 0.25f)
+        // Stale untransformed layout box misses, and subsequent MOVE without DOWN returns false.
+        val downMiss = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 130f, 110f, 0)
+        assertFalse("pointer-events:none group misses stale layout box", NvBoxViews.dispatchPointerNoneGroup(stage, downMiss))
+        downMiss.recycle()
+        val strayMove = MotionEvent.obtain(0L, 15L, MotionEvent.ACTION_MOVE, 80f, 130f, 0)
+        assertFalse("pointer-events:none stray MOVE after UP returns false", NvBoxViews.dispatchPointerNoneGroup(stage, strayMove))
+        strayMove.recycle()
+
+        // NvComponentSync.ownsNativePointerAt follows sheared S*R ancestor transforms too.
+        val compRoot = FrameLayout(activity)
+        val compRenderer = NvSceneRenderer(activity, compRoot, 1f)
+        val compKey = io.github.nativeview.host.Key64.of("nv.test.sheared_native")
+        compRenderer.components().register(object : NvAndroidNativeViewComponent {
+            override fun tableKey() = compKey
+            override fun ownsNativePointer(view: View, subtag: Int) = true
+            override fun mount(
+                context: android.content.Context,
+                nodeId: Int,
+                subtag: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                surface: io.github.nativeview.host.FrameHost,
+                density: Float,
+            ): View = View(context)
+            override fun sync(
+                view: View,
+                nodeId: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                surface: io.github.nativeview.host.FrameHost,
+                density: Float,
+                full: Boolean,
+            ) {}
+            override fun unmount(view: View, nodeId: Int) {}
+            override fun clear() {}
+        })
+        val cs = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 240f)
+            .node(3, 2, 100f, 100f, 60f, 20f)
+            .node(4, 3, 100f, 100f, 60f, 20f)
+        val ct = cs.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+        cs.transform(ct, 3, sx = 2f, sy = 1f, deg = 90f, ox = 0f, oy = 0f)
+        val compTab = cs.table(compKey, 1)
+        cs.set(compTab, 4, io.github.nativeview.host.FieldSpec(0, 0, 1, io.github.nativeview.host.FieldKind.U32), 1)
+            .primary(4, 1)
+        compRenderer.apply(cs.reader(), host)
+        compRoot.measure(
+            View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+        )
+        compRoot.layout(0, 0, 320, 240)
+        val contentLayer = compRoot.getChildAt(0) as android.view.ViewGroup
+        val overlayLayer = compRoot.getChildAt(1) as android.view.ViewGroup
+        assertTrue(
+            "ownsNativePointerAt hits painted sheared native control",
+            NvComponentSync.ownsNativePointerAt(compRenderer, overlayLayer, contentLayer, 80f, 130f),
+        )
+        assertFalse(
+            "ownsNativePointerAt misses stale untransformed layout box",
+            NvComponentSync.ownsNativePointerAt(compRenderer, overlayLayer, contentLayer, 130f, 110f),
+        )
+    }
+
+    @Test
+    fun crossParentZIndexPromotionRespectsStackingContextAndClipBoundaries() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val zRoot = FrameLayout(activity)
+        val zRenderer = NvSceneRenderer(activity, zRoot, 1f)
+        // Root(1) -> TabBar(2, isolate) -> [Tab0(3) -> Label0(4, z=1), Tab1(5) -> [Pill(6, tx=-100), Label1(7, z=1)]],
+        // ScWrap(8, opacity=0.5) -> Trapped(9, z=5), ClipWrap(10, overflow=hidden) -> Clipped(11, z=3).
+        fun buildScene(frameId: Long, label0Z: Int?): TestScene {
+            val s = TestScene(capacity = 14, frameId = frameId)
+                .node(2, 1, 20f, 20f, 200f, 40f)
+                .node(3, 2, 20f, 20f, 100f, 40f)
+                .node(4, 3, 30f, 25f, 80f, 30f)
+                .node(5, 2, 120f, 20f, 100f, 40f)
+                .node(6, 5, 120f, 20f, 100f, 40f)
+                .node(7, 5, 130f, 25f, 80f, 30f)
+                .node(8, 1, 20f, 80f, 80f, 40f)
+                .node(9, 8, 30f, 85f, 60f, 30f)
+                .node(10, 1, 120f, 80f, 80f, 40f)
+                .node(11, 10, 130f, 85f, 60f, 30f)
+            val v = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(v, 2, NvTables.Visual.ISOLATION, NvTables.Values.Isolation.ISOLATE)
+            if (label0Z != null) s.set(v, 4, NvTables.Visual.Z_INDEX, label0Z)
+            s.set(v, 7, NvTables.Visual.Z_INDEX, 1)
+            s.set(v, 8, NvTables.Visual.OPACITY, 0.5f)
+            s.set(v, 9, NvTables.Visual.Z_INDEX, 5)
+            s.set(v, 10, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
+            s.set(v, 11, NvTables.Visual.Z_INDEX, 3)
+            val t = s.table(NvTables.Transform.KEY, NvTables.Transform.WORDS)
+            s.transform(t, 6, tx = -100f)
+            return s
+        }
+        val s1 = buildScene(1L, 1)
+        zRenderer.apply(s1.reader(), host)
+        val tabBar = zRenderer.viewOf(s1.id(2)) as ViewGroup
+        val tab0 = zRenderer.viewOf(s1.id(3)) as ViewGroup
+        val label0 = zRenderer.viewOf(s1.id(4))!!
+        val tab1 = zRenderer.viewOf(s1.id(5))!!
+        val label1 = zRenderer.viewOf(s1.id(7))!!
+        val scWrap = zRenderer.viewOf(s1.id(8))!!
+        val trapped = zRenderer.viewOf(s1.id(9))!!
+        val clipWrap = zRenderer.viewOf(s1.id(10))!!
+        val clipped = zRenderer.viewOf(s1.id(11))!!
+        assertEquals("Label0 promoted into TabBar", tabBar, label0.parent)
+        assertEquals("Label1 promoted into TabBar", tabBar, label1.parent)
+        assertEquals("Real SC traps z=5", scWrap, trapped.parent)
+        assertEquals("Overflow clip stops promotion", clipWrap, clipped.parent)
+        assertTrue(tabBar.indexOfChild(label0) > tabBar.indexOfChild(tab1))
+        assertTrue(tabBar.indexOfChild(label1) > tabBar.indexOfChild(label0))
+        // Un-promoting: clearing Label0's z_index restores it to Tab0.
+        zRenderer.apply(buildScene(2L, null).reader(), host)
+        assertEquals("Label0 un-promoted back to Tab0", tab0, label0.parent)
     }
 }

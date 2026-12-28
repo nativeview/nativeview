@@ -318,7 +318,7 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
 
     @Override
     public void pushLayer(SvgPicture.LayerSpec spec) {
-        if (!spec.hasBlur() && !spec.hasShadow()) {
+        if (!spec.hasBlur() && !spec.hasShadow() && !spec.hasMorphology()) {
             if (spec.hasOpacity()) {
                 activeCanvas.saveLayerAlpha(null, Math.round(spec.opacity * 255f));
             } else {

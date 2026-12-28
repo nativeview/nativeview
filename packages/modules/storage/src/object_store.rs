@@ -114,33 +114,28 @@ pub fn prefix_upper_bound(prefix: &[u8]) -> Option<Vec<u8>> {
     Some(upper)
 }
 
-/// Encodes `(store, key)` as `<store>\0<key>` for single-WAL atomic multi-store storage.
-/// Validated store names never contain `\0`, so encoding is injective and order-preserving.
-fn encode_composite_key(store: &str, key: &[u8]) -> Result<Vec<u8>, StorageError> {
+fn encode_composite(store: &str, suffix: &[u8], kind: &str) -> Result<Vec<u8>, StorageError> {
     validate_namespace(store)?;
-    validate_key(key)?;
-    let total = store.len().saturating_add(1).saturating_add(key.len());
+    let total = store.len().saturating_add(1).saturating_add(suffix.len());
     if total > MAX_KEY_LEN {
-        return Err(StorageError::InvalidArg(format!("composite object store key exceeds MAX_KEY_LEN ({MAX_KEY_LEN})")));
+        return Err(StorageError::InvalidArg(format!("{kind} exceeds MAX_KEY_LEN ({MAX_KEY_LEN})")));
     }
     let mut out = Vec::with_capacity(total);
     out.extend_from_slice(store.as_bytes());
     out.push(0);
-    out.extend_from_slice(key);
+    out.extend_from_slice(suffix);
     Ok(out)
 }
 
+/// Encodes `(store, key)` as `<store>\0<key>` for single-WAL atomic multi-store storage.
+/// Validated store names never contain `\0`, so encoding is injective and order-preserving.
+fn encode_composite_key(store: &str, key: &[u8]) -> Result<Vec<u8>, StorageError> {
+    validate_key(key)?;
+    encode_composite(store, key, "composite object store key")
+}
+
 fn encode_composite_prefix(store: &str, prefix: &[u8]) -> Result<Vec<u8>, StorageError> {
-    validate_namespace(store)?;
-    let total = store.len().saturating_add(1).saturating_add(prefix.len());
-    if total > MAX_KEY_LEN {
-        return Err(StorageError::InvalidArg(format!("composite prefix exceeds MAX_KEY_LEN ({MAX_KEY_LEN})")));
-    }
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(store.as_bytes());
-    out.push(0);
-    out.extend_from_slice(prefix);
-    Ok(out)
+    encode_composite(store, prefix, "composite prefix")
 }
 
 fn store_exclusive_upper(store: &str) -> Vec<u8> {
@@ -212,6 +207,27 @@ fn decode_opt_utf8(res: Result<Option<Vec<u8>>, StorageError>) -> Result<Option<
             .map_err(|err| StorageError::Corrupt(format!("invalid UTF-8 string value: {err}"))),
         None => Ok(None),
     }
+}
+
+fn scan_store_range(
+    store: &str,
+    start: Option<&[u8]>,
+    end: Option<&[u8]>,
+    limit: u32,
+    scan: impl FnOnce(&[u8], &[u8], u32) -> Result<Vec<StorageEntry>, StorageError>,
+) -> Result<Vec<StorageEntry>, StorageError> {
+    validate_namespace(store)?;
+    if !validate_range_bounds(start, end)? || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let lo = encode_composite_prefix(store, start.unwrap_or(b""))?;
+    let hi = match end {
+        Some(e) => encode_composite_prefix(store, e)?,
+        None => store_exclusive_upper(store),
+    };
+    let strip_len = store.len() + 1;
+    let hits = scan(&lo, &hi, limit)?;
+    Ok(hits.into_iter().map(|e| strip_store_prefix(strip_len, e)).collect())
 }
 
 fn validate_range_bounds(start: Option<&[u8]>, end: Option<&[u8]>) -> Result<bool, StorageError> {
@@ -350,19 +366,9 @@ impl AsyncObjectStore for DurableObjectStore<SharedWalDb> {
     }
 
     fn get_range<'a>(&'a self, store: &'a str, start: Option<&'a [u8]>, end: Option<&'a [u8]>, limit: u32) -> StorageFuture<'a, Result<Vec<StorageEntry>, StorageError>> {
-        StorageFuture::ready((|| {
-            validate_namespace(store)?;
-            let non_empty = validate_range_bounds(start, end)?;
-            if !non_empty || limit == 0 { return Ok(Vec::new()); }
-            let lo = encode_composite_prefix(store, start.unwrap_or(b""))?;
-            let hi = match end {
-                Some(e) => encode_composite_prefix(store, e)?,
-                None => store_exclusive_upper(store),
-            };
-            let strip_len = store.len() + 1;
-            let hits = self.backend.lock().scan_range(Some(&lo), Some(&hi), limit);
-            Ok(hits.into_iter().map(|e| strip_store_prefix(strip_len, e)).collect())
-        })())
+        StorageFuture::ready(scan_store_range(store, start, end, limit, |lo, hi, lim| {
+            Ok(self.backend.lock().scan_range(Some(lo), Some(hi), lim))
+        }))
     }
 
     fn commit_batch<'a>(&'a self, store: &'a str, ops: &'a [StorageWriteOp]) -> StorageFuture<'a, Result<(), StorageError>> {
@@ -422,19 +428,9 @@ impl<B: StorageBackend> AsyncObjectStore for DurableObjectStore<B> {
     }
 
     fn get_range<'a>(&'a self, store: &'a str, start: Option<&'a [u8]>, end: Option<&'a [u8]>, limit: u32) -> StorageFuture<'a, Result<Vec<StorageEntry>, StorageError>> {
-        StorageFuture::ready((|| {
-            validate_namespace(store)?;
-            let non_empty = validate_range_bounds(start, end)?;
-            if !non_empty || limit == 0 { return Ok(Vec::new()); }
-            let lo = encode_composite_prefix(store, start.unwrap_or(b""))?;
-            let hi = match end {
-                Some(e) => encode_composite_prefix(store, e)?,
-                None => store_exclusive_upper(store),
-            };
-            let strip_len = store.len() + 1;
-            let hits = self.backend.scan_range(&self.db_name, Some(&lo), Some(&hi), limit)?;
-            Ok(hits.into_iter().map(|e| strip_store_prefix(strip_len, e)).collect())
-        })())
+        StorageFuture::ready(scan_store_range(store, start, end, limit, |lo, hi, lim| {
+            self.backend.scan_range(&self.db_name, Some(lo), Some(hi), lim)
+        }))
     }
 
     fn commit_batch<'a>(&'a self, store: &'a str, ops: &'a [StorageWriteOp]) -> StorageFuture<'a, Result<(), StorageError>> {
@@ -463,8 +459,7 @@ impl MemoryObjectStoreState {
         self.stores.values().flat_map(|m| m.iter()).map(|(k, v)| k.len() + v.len()).sum()
     }
     fn check_available(&self) -> Result<(), StorageError> {
-        if let Some(reason) = &self.unavailable { return Err(StorageError::Unavailable(reason.clone())); }
-        Ok(())
+        crate::check_storage_available(&self.unavailable)
     }
 }
 

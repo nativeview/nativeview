@@ -1,0 +1,135 @@
+---
+title: "GraphiQL in a view"
+description: "Embed an interactive GraphiQL explorer inside a NativeView web app using a custom element and reactive attributes."
+type: how-to
+order: 16
+---
+
+# GraphiQL in a view
+
+Embed an interactive GraphiQL query explorer inside a NativeView web view without giving up reactive state or layout control. You define a lightweight browser custom element that mounts GraphiQL and drive its endpoint, default query, and theme from Rust.
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Browser Rust targets">
+`nativeview-web-element` renders custom HTML tags on Web and server-rendered targets authored in Rust. For embedded web content on native desktop and mobile hosts, use [WebView](/modules/webview).
+</Callout>
+
+</LangOnly>
+
+## Define the custom element
+
+Create a custom element named `nv-graphiql-host` in your host page or JavaScript bundle. Keep GraphiQL's React root inside a child container owned by the custom element so NativeView never overwrites GraphiQL's internal DOM nodes during reactive updates.
+
+```html title="web/index.html"
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>API Explorer</title>
+  <link rel="stylesheet" href="https://esm.sh/graphiql@3/graphiql.min.css" />
+</head>
+<body>
+  <div id="nv-root"></div>
+  <script type="module">
+    import React from "https://esm.sh/react@18";
+    import { createRoot } from "https://esm.sh/react-dom@18/client";
+    import { GraphiQL } from "https://esm.sh/graphiql@3";
+    import { createGraphiQLFetcher } from "https://esm.sh/@graphiql/toolkit@0.11";
+
+    class NvGraphiqlHost extends HTMLElement {
+      static get observedAttributes() {
+        return ["endpoint", "default-query", "theme", "auth-token"];
+      }
+
+      connectedCallback() {
+        this._mount = document.createElement("div");
+        this._mount.style.width = "100%";
+        this._mount.style.height = "100%";
+        this.replaceChildren(this._mount);
+        this._root = createRoot(this._mount);
+        this._renderExplorer();
+      }
+
+      attributeChangedCallback() {
+        this._renderExplorer();
+      }
+
+      disconnectedCallback() {
+        this._root?.unmount();
+        this._root = null;
+      }
+
+      _renderExplorer() {
+        if (!this._root) return;
+        const url = this.getAttribute("endpoint") || "/graphql";
+        const defaultQuery = this.getAttribute("default-query") || "{ __typename }";
+        const token = this.getAttribute("auth-token");
+        const headers = token ? { Authorization: token } : {};
+
+        this.dataset.theme = this.getAttribute("theme") || "light";
+        const fetcher = createGraphiQLFetcher({ url, headers });
+        this._root.render(React.createElement(GraphiQL, { fetcher, defaultQuery }));
+      }
+    }
+
+    if (!customElements.get("nv-graphiql-host")) {
+      customElements.define("nv-graphiql-host", NvGraphiqlHost);
+    }
+
+    import init from "./pkg/my_app.js";
+    init();
+  </script>
+</body>
+</html>
+```
+
+Bundle React and GraphiQL with your preferred JavaScript bundler in production so assets are version-pinned and served from your own origin.
+
+## Mount the explorer from Rust
+
+Add `nativeview-web-element` to your app crate. Attach a `WebElement` row to a sized container node using `table_effect`. Whenever the endpoint, query, token, or active theme changes, NativeView diffs only the changed attributes on the live custom element.
+
+<LangOnly lang="rust">
+
+```toml title="Cargo.toml"
+[dependencies]
+nativeview-web-element = "=0.2.0"
+nativeview-web-element-web = { version = "=0.2.0", optional = true }
+```
+
+```rust title="Reactive GraphiQL custom element host" file=../../../examples/nativeview-docs-site/snippets/graphiql_interop.rs region=graphiql_component
+```
+
+</LangOnly>
+
+Keep `Node` childless when attaching a custom element that manages its own subtree. That prevents NativeView from reconciling child elements inside GraphiQL's React root.
+
+## Register the web element system
+
+Register `WebElementWebSystem` on your web backend so server rendering and browser mounting emit `<nv-graphiql-host>` instead of a default container element.
+
+<LangOnly lang="rust">
+
+```rust title="Register WebElementWebSystem for SSR and browser hydration" file=../../../examples/nativeview-docs-site/snippets/graphiql_interop.rs region=graphiql_web_system
+```
+
+</LangOnly>
+
+Pass `register_explorer_web_systems` to `mount_reactive_app_with` inside your browser entrypoint. You can combine it with `register_default_web_systems` in the same registrar callback.
+
+## Sync theme and headers
+
+Attribute updates on `WebElementAttrs` pass through NativeView's HTML sanitizer automatically. Follow three rules when passing runtime configuration into GraphiQL:
+
+| Attribute | Guideline |
+| :--- | :--- |
+| `endpoint` | Use an `https:` or relative URL; unsafe schemes such as `javascript:` are stripped. |
+| `theme` | Derive `"dark"` or `"light"` from `use_theme().is_dark()` so GraphiQL follows theme switches. |
+| `auth-token` | Avoid placing long-lived secrets in SSR HTML; populate tokens only after browser sign-in or use cookie sessions. |
+
+Do not pass event handlers, inline styles, or class attributes inside `WebElementAttrs`. Use `TypedStyle` for layout dimensions and `.classes(...)` for external CSS hooks.
+
+## Handle non-web targets
+
+Non-web hosts ignore `WebElement` rows, so `GraphiqlExplorer` compiles on iOS, Android, macOS, Windows, and Linux without conditional attributes. To present an interactive GraphQL tool inside a native desktop or mobile app, render a [WebView](/modules/webview) pointed at your hosted explorer URL when running outside the browser.

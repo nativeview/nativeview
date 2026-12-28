@@ -23,7 +23,7 @@ mod native {
         let mut children = Vec::with_capacity(16);
         for i in 1..=16u32 {
             let n = tx.create();
-            tx.edit::<GpuSurface>(n).surface_id(i).frame_rev(1);
+            tx.edit::<GpuSurface>(n).surface_id(nativeview_gpu_canvas::GpuSurfaceId(i)).frame_rev(1);
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);

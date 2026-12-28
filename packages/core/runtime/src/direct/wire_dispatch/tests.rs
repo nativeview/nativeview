@@ -12,7 +12,8 @@ use nativeview_abi::{
 };
 
 use super::{
-    DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
+    DirectCallId, DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher,
+    DirectWireSink,
 };
 use crate::direct::DirectEventHub;
 
@@ -265,7 +266,7 @@ pub(super) fn dispatcher(config: DirectWireDispatchConfig) -> (DirectWireDispatc
 }
 
 pub(super) fn tag(group: u64, call_id: u64) -> DirectCallTag {
-    DirectCallTag { group, call_id }
+    DirectCallTag { group, call_id: DirectCallId(call_id) }
 }
 
 pub(super) const OK: i32 = 0;

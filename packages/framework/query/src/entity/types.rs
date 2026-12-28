@@ -2,7 +2,7 @@
 //! non-mutating optimistic overlays, global monotonic mutation IDs, and stable subscription IDs.
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::{MutationId, Shared};
 
@@ -164,16 +164,69 @@ pub enum RealtimeRowPatch {
     },
 }
 
-/// Kind of non-mutating optimistic overlay layered on top of server truth.
+/// Operation performed by a queued outbox mutation or optimistic relational entity overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OverlayKind {
-    /// Optimistically inserts a new row (often with a `tmp:` ID).
-    Insert(FieldMap),
-    /// Optimistically patches fields on an existing (or optimistically inserted) row.
-    Patch(FieldPatch),
-    /// Optimistically deletes a row.
+pub enum MutationKind {
+    /// Inserts a new row (typically with a `tmp:` ID before server commit).
+    Insert {
+        /// Complete initial field map.
+        fields: FieldMap,
+    },
+    /// Applies a sparse field-level patch to an existing (or pending inserted) row.
+    Patch {
+        /// Sparse field operations.
+        patch: FieldPatch,
+    },
+    /// Deletes an existing (or pending inserted) row.
     Delete,
 }
+
+impl MutationKind {
+    /// Collects all temporary (`tmp:...`) foreign-key references inside this mutation's payload.
+    pub fn collect_temp_refs(&self, out: &mut BTreeSet<EntityId>) {
+        match self {
+            Self::Insert { fields } => {
+                for val in fields.values() {
+                    val.collect_temp_refs(out);
+                }
+            }
+            Self::Patch { patch } => {
+                for op in patch.values() {
+                    op.collect_temp_refs(out);
+                }
+            }
+            Self::Delete => {}
+        }
+    }
+
+    /// Rewrites matching temporary foreign-key references in place.
+    pub fn rewrite_temp_id(&mut self, tmp_id: &EntityId, server_id: &EntityId) -> bool {
+        match self {
+            Self::Insert { fields } => {
+                let mut changed = false;
+                for v in fields.values_mut() {
+                    if v.rewrite_temp_id(tmp_id, server_id) {
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            Self::Patch { patch } => {
+                let mut changed = false;
+                for op in patch.values_mut() {
+                    if op.rewrite_temp_id(tmp_id, server_id) {
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            Self::Delete => false,
+        }
+    }
+}
+
+/// Kind of non-mutating optimistic overlay layered on top of server truth.
+pub type OverlayKind = MutationKind;
 
 /// Ordered non-mutating optimistic overlay owned by a queued mutation.
 #[derive(Debug, Clone, PartialEq, Eq)]

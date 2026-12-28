@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use nativeview_crdt::{History, PeerId};
 
-use super::convert::map_status;
 use crate::client::SyncClient;
 use crate::error::SyncError;
 use crate::handles::{RoomId, SeededKeyBuildHasher, StateKey, SyncSlotId};
@@ -79,7 +78,7 @@ impl RoomEntry {
             PeerRole::ReadOnly => RoomAccess::ReadOnly,
             PeerRole::CrdtPeer | PeerRole::ThinClient => RoomAccess::ReadWrite,
         };
-        (map_status(self.client.status()), access)
+        (self.client.status(), access)
     }
 
     pub(super) fn drain_dirty_key_names(&mut self) -> Vec<String> {

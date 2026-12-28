@@ -68,7 +68,7 @@ struct CheckBadge: View {
             .frame(width: 24, height: 24)
     }
 }
-// Scene adapter: register NvSvgPaintComponent() from NativeViewSvgSwiftUI.
+// Scene adapter: register NvSvgPaintComponent() from NativeViewSvgWatchOS.
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose & Android Views)"
@@ -107,9 +107,9 @@ Widget buildCheckBadge(String svgMarkup) => NvSvg.markup(
 ```
 
 ```cpp title="C++20 (standalone SvgWidget / SvgView)"
-#include <nv/svg/gtk/svg_widget.hpp>
-// Qt 6:    #include <nv/svg/qt/svg_widget.hpp>      (nv::svg_qt::SvgWidget)
-// Windows: #include <nv/svg/windows/svg_view.hpp>   (nv::svg_windows::SvgView)
+#include <nv/svg/gtk/widget.hpp>
+// Qt 6:    #include <nv/svg/qt/widget.hpp>      (nv::svg_qt::SvgWidget)
+// Windows: #include <nv/svg/windows/view.hpp>   (nv::svg_windows::SvgView)
 // Shared:  #include <nv/svg/player.hpp>             (nv::svg_cxx::SvgPicturePlayer)
 
 void bind_icon(nv::svg_gtk::SvgWidget& widget, std::span<const uint8_t> picture_bytes) {
@@ -160,7 +160,7 @@ Every host replays the same canonical flat word stream (`SVG_PICTURE_CODEC_DESC`
 | :--- | :--- | :--- | :--- |
 | **Skia Desktop** | `nativeview-svg-skia` (`SvgSkiaSystem`) | `skia-safe` `Picture` + `SvgCache` | Records resolution-independent `Picture`s in viewBox space; auto-registers `SvgCache::global()` with `MemoryPressureHub`. |
 | **Web & SSR** | `@nativeview/svg`, `nativeview-svg-web` (`SvgWebSystem`) | Standalone Light-DOM `<nv-svg>` + React `NvSvg` + `SvgClient` (`Canvas2D`); Rust WASM inline `<svg>` DOM + `--nv-svg-tint` | Standalone `@nativeview/svg` renders compiled `nv.res.svg_picture` bytes on Canvas2D; WASM scene adapter updates tint via CSS variable without rewriting `<svg>` inner HTML. |
-| **macOS & iOS** | `NativeViewSvgApple` / `NativeViewSvgDirect` / `NativeViewSvgAppleCore` / `NativeViewSvgSwiftUI` | CoreGraphics + CoreImage filters (`NvSvg`, `SvgClient`, `NvSvgPictureRenderer`, `NvSvgPathView`) | Standalone SwiftUI `NvSvg` view and `SvgClient` share the CoreGraphics renderer with the AppKit/UIKit and SwiftUI scene adapters. |
+| **Apple (macOS, iOS & watchOS)** | `NativeViewSvgApple` / `NativeViewSvgDirect` / `NativeViewSvgAppleCore` / `NativeViewSvgWatchOS` | CoreGraphics + CoreImage filters (`NvSvg`, `SvgClient`, `NvSvgPictureRenderer`, `NvSvgPathView`) | Standalone SwiftUI `NvSvg` view and `SvgClient` share the CoreGraphics renderer with the AppKit/UIKit (`NativeViewApple`) and watchOS SwiftUI (`NativeViewSvgWatchOS`) scene adapters. |
 | **Android Views** | `io.github.nativeview.modules.svg` (`NvSvgView`, `NvSvgAndroidComponent`) | `android.graphics.Path` & `Canvas` | Standalone `NvSvgView` and scene adapter share `EVEN_ODD` / `WINDING` fills, gradients, dashes, clips, and offscreen filter layers. |
 | **Jetpack Compose** | `io.github.nativeview.modules.svg.compose` (`NvSvg`, `NvSvgComposeComponent`) | Compose `DrawScope` (`NvSvgPainter`) | Standalone `@Composable fun NvSvg` (bytes or `SvgClient`-compiled markup) and thin `NvSvgComposeComponent` scene adapter share `NvSvgPainter`. |
 | **Windows** | `nv::svg_windows` (`SvgView`, `make_svg_paint_component`) | Direct2D 1.1 (`ID2D1PathGeometry` + D2D effects) | Standalone `nv::svg_windows::SvgView` backed by `nv::svg_cxx::SvgPicturePlayer` and Direct2D geometry, gradients, dashes, clips, and effects. |

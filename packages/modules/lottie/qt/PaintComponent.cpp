@@ -1,4 +1,4 @@
-#include <nv/lottie/qt/lottie_widget.hpp>
+#include <nv/lottie/qt/widget.hpp>
 #include <nv/lottie/qt/paint_component.hpp>
 
 namespace nv::lottie_qt {

@@ -4,7 +4,6 @@ mod layout;
 mod visual;
 
 use crate::css::{Keyword, WriteCss};
-use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
@@ -15,22 +14,15 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 use crate::css::borders::{
-    load_box_borders, write_box_borders_sides_css, write_combined_box_shadow_css,
+    has_custom_dash_border, load_box_borders, write_box_borders_sides_css,
+    write_combined_box_shadow_css,
 };
-use crate::css::box_shape::{BoxShapeWebTier, classify_box_shape_web, node_border_shape, scalar_squircle};
+use crate::css::box_shape::{
+    BoxShapeWebTier, classify_box_shape_web, node_border_shape_for, scalar_squircle_for,
+};
+use crate::css::paint::concentric_needs_shape_chrome;
 use nativeview_tables::BoxShapeRes;
 use visual::{emit_border_decls, emit_visual_decls};
-
-fn write_grid_line_css(g: GridLine, out: &mut String) {
-    match g {
-        GridLine::Auto => out.push_str("auto"),
-        GridLine::Line(n) => write_i64(out, i64::from(n)),
-        GridLine::Span(n) => {
-            out.push_str("span ");
-            write_u64(out, u64::from(n.max(1)));
-        }
-    }
-}
 
 /// Base-style facts of the node a state/conditional patch applies to.
 #[derive(Clone, Copy, Default)]
@@ -40,14 +32,21 @@ pub(crate) struct PatchNodeCtx<'a> {
     pub(crate) naming: crate::css::CssClassNaming,
     /// Horizontal padding composes with the inline-start inset (see `layout::emit_layout_decls`).
     pub(crate) composed_hpad: bool,
-    /// The base `Visual::border_shape` is [`BoxShapeWebTier::CustomHybrid`]: its border color
-    /// lives in [`BORDER_COLOR_VAR`] behind a transparent rectangular border.
+    /// The base border color lives in [`BORDER_COLOR_VAR`] (`CustomHybrid` shape, concentric
+    /// continuous/shaped corners, or custom `DashPattern` border), so patches recolor the var
+    /// instead of emitting concrete `border-color:` that would double-stroke SVG chrome.
+    pub(crate) var_border_color: bool,
+    /// The base has an authored [`BoxShapeWebTier::CustomHybrid`] `Visual::border_shape` that owns
+    /// its corner geometry (never `true` for scalar squircles, concentric corners, or plain custom
+    /// dash borders), so scalar `border_radius` patches are suppressed.
+    pub(crate) shape_owns_radius: bool,
+    /// The base has a [`BoxShapeWebTier::CustomHybrid`] `node_border_shape` (authored or scalar
+    /// squircle) whose SVG chrome tracks `--nv-bs-bg` and `--nv-bs-vx`/`--nv-bs-vy`.
     pub(crate) custom_border_shape: bool,
+    /// The base node has a custom `DashPattern` border stroked by SVG chrome.
+    pub(crate) custom_dash: bool,
     /// The base has an explicit `Visual::clip_path`, which a patched shape never clears.
     pub(crate) clip_path: bool,
-    /// The base's custom shape is the squircle of a scalar `CornerCurve::Continuous` radius, so
-    /// a patched `border_radius` still writes `border-radius`.
-    pub(crate) scalar_squircle: bool,
     /// The rule applies while the node itself has focus: a ring it draws replaces the browser's.
     pub(crate) focused: bool,
 }
@@ -55,19 +54,31 @@ pub(crate) struct PatchNodeCtx<'a> {
 impl<'a> PatchNodeCtx<'a> {
     pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool, naming: crate::css::CssClassNaming, systems: &'a crate::WebTableRegistry) -> Self {
         let vis = store.try_row::<Visual>(id);
+        let box_shape_used = nativeview_tables::usage::box_shape_used();
+        let authored_custom = box_shape_used
+            && vis.is_some_and(|v| {
+                !v.border_shape().is_none()
+                    && node_border_shape_for(store, Some(id), v)
+                        .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid)
+            });
+        let scalar_custom =
+            box_shape_used && vis.and_then(|v| scalar_squircle_for(store, Some(id), v)).is_some();
+        let concentric_custom = nativeview_tables::usage::concentric_corners_used()
+            && vis.is_some_and(concentric_needs_shape_chrome);
+        let custom_dash = nativeview_tables::usage::box_borders_used()
+            && vis.is_some_and(|v| {
+                has_custom_dash_border(v, load_box_borders(store, v.box_borders()).as_ref())
+            });
         Self {
             systems: Some(systems),
             node_id: Some(id),
             naming,
             composed_hpad,
-            custom_border_shape: nativeview_tables::usage::box_shape_used()
-                && vis
-                    .and_then(|v| node_border_shape(store, v))
-                    .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid),
-            clip_path: nativeview_tables::usage::box_shape_used()
-                && vis.is_some_and(|v| !v.clip_path().is_none()),
-            scalar_squircle: nativeview_tables::usage::box_shape_used()
-                && vis.and_then(scalar_squircle).is_some(),
+            var_border_color: authored_custom || scalar_custom || concentric_custom || custom_dash,
+            shape_owns_radius: authored_custom,
+            custom_border_shape: authored_custom || scalar_custom,
+            custom_dash,
+            clip_path: box_shape_used && vis.is_some_and(|v| !v.clip_path().is_none()),
             focused: false,
         }
     }
@@ -146,32 +157,47 @@ fn emit_row_patch_decls(
         };
         layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, calc_tables, out);
     }
-    // The shape in effect while the patch applies: the patched one, else the base's.
-    // The shape in effect while the patch applies: the patched one, else the base's. A scalar
-    // squircle follows the patched radius, an authored shape owns its corner radii.
-    let (custom_border_shape, shape_owns_radius) = if nativeview_tables::usage::box_shape_used() {
+    // Border-color routing and corner-radius ownership while the patch applies. Scalar squircles,
+    // concentric corners, and plain custom-dash borders keep `border-radius` patchable while
+    // routing `border-color` through `--nv-bs-bc`; only authored `CustomHybrid` `border_shape`
+    // owns corner radii.
+    let (var_color, shape_owns_radius, custom_border_shape) = if nativeview_tables::usage::box_shape_used()
+        || nativeview_tables::usage::box_borders_used()
+        || nativeview_tables::usage::concentric_corners_used()
+    {
         match t.border_shape_id {
-            Some(rid) => {
+            Some(rid) if nativeview_tables::usage::box_shape_used() => {
                 let custom = store
                     .filter(|_| !rid.is_none())
                     .and_then(|s| s.resource::<BoxShapeRes>(rid))
                     .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid);
-                (custom, custom)
+                ((custom && node.var_border_color) || node.custom_dash, custom, custom)
             }
-            None => (node.custom_border_shape, node.custom_border_shape && !node.scalar_squircle),
+            _ => (node.var_border_color, node.shape_owns_radius, node.custom_border_shape),
         }
     } else {
-        (false, false)
+        (false, false, false)
     };
     if t.has_v || t.bg_sem.is_some() || t.border_sem.is_some() || t.outline_sem.is_some() {
-        emit_border_decls(
+        emit_border_decls(t.vw, t.vm, t.border_sem, var_color, out);
+        let defer_radius = t.has_v
+            && super::paint::patch_owns_continuous_radius(
+                t.vw,
+                t.vm,
+                t.border_shape_id.is_some(),
+                shape_owns_radius,
+                store,
+                node,
+            );
+        emit_visual_decls(
             t.vw,
             t.vm,
-            t.border_sem,
-            custom_border_shape && node.custom_border_shape,
+            t.bg_sem,
+            t.outline_sem,
+            shape_owns_radius || defer_radius,
+            custom_border_shape,
             out,
         );
-        emit_visual_decls(t.vw, t.vm, t.bg_sem, t.outline_sem, shape_owns_radius, out);
     }
 
     if nativeview_tables::usage::background_fill_used()
@@ -180,6 +206,12 @@ fn emit_row_patch_decls(
         && let Some(fill) = store.resource::<BackgroundFillRes>(bg_id)
     {
         crate::css::write_background_decl(&fill, true, out);
+        if custom_border_shape {
+            out.push_str(crate::css::box_shape::BG_COLOR_VAR);
+            out.push(':');
+            fill.write_css(out);
+            out.push(';');
+        }
     }
     super::paint::write_patch_corner_and_clip_css(
         t.has_v.then_some((t.vw, t.vm)),
@@ -264,10 +296,10 @@ fn emit_row_patch_decls(
                 let s = GridItem::COLUMN_START.get(t.giw);
                 let e = GridItem::COLUMN_END.get(t.giw);
                 out.push_str("grid-column:");
-                write_grid_line_css(s, out);
+                s.write_css(out);
                 if e != GridLine::Auto {
                     out.push('/');
-                    write_grid_line_css(e, out);
+                    e.write_css(out);
                 }
                 out.push(';');
             }
@@ -275,10 +307,10 @@ fn emit_row_patch_decls(
                 let s = GridItem::ROW_START.get(t.giw);
                 let e = GridItem::ROW_END.get(t.giw);
                 out.push_str("grid-row:");
-                write_grid_line_css(s, out);
+                s.write_css(out);
                 if e != GridLine::Auto {
                     out.push('/');
-                    write_grid_line_css(e, out);
+                    e.write_css(out);
                 }
                 out.push(';');
             }
@@ -312,6 +344,7 @@ fn emit_row_patch_decls(
             bb,
             base_style,
             store.is_some_and(|s| s.tokens().has_any_palette()),
+            node.custom_dash || bb.dash.is_some(),
             out,
         );
     }

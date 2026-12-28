@@ -2,11 +2,9 @@
 
 pub mod connection_bar;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod ws_codec;
+pub mod ws;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod ws_transport;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod ws_url;
+pub use ws::{codec as ws_codec, transport as ws_transport, url as ws_url};
 
 use std::collections::BTreeSet;
 use std::rc::Rc;

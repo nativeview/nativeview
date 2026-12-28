@@ -10,6 +10,10 @@
 
 use crate::utc_components;
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AbbrLen(u8);
+
 /// Resolved UTC offset, DST flag, and inline short timezone abbreviation (0 heap allocations).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedOffset {
@@ -18,7 +22,7 @@ pub struct ResolvedOffset {
     /// `true` when daylight saving time is active at the evaluated instant.
     pub is_dst: bool,
     abbr: [u8; 8],
-    abbr_len: u8,
+    abbr_len: AbbrLen,
 }
 
 /// Returns `true` when `s` is a non-canonical numeric offset label (`GMT+2`, `GMT+10:30`,
@@ -48,30 +52,20 @@ impl ResolvedOffset {
         let mut abbr = [0u8; 8];
         let bytes = s.as_bytes();
         if bytes.len() > 8 {
-            return Self {
-                offset_seconds,
-                is_dst,
-                abbr,
-                abbr_len: 0,
-            };
+            return Self { offset_seconds, is_dst, abbr, abbr_len: AbbrLen(0) };
         }
         let mut i = 0;
         while i < bytes.len() {
             abbr[i] = bytes[i];
             i += 1;
         }
-        Self {
-            offset_seconds,
-            is_dst,
-            abbr,
-            abbr_len: bytes.len() as u8,
-        }
+        Self { offset_seconds, is_dst, abbr, abbr_len: AbbrLen(bytes.len() as u8) }
     }
 
     /// Returns the short abbreviation (`"UTC"`, `"CEST"`, `"EDT"`, ...), if present.
     #[inline]
     pub fn abbr_str(&self) -> &str {
-        core::str::from_utf8(&self.abbr[..usize::from(self.abbr_len)]).unwrap_or("")
+        core::str::from_utf8(&self.abbr[..usize::from(self.abbr_len.0)]).unwrap_or("")
     }
 
     /// Writes `±HH:MM` (or `±HH:MM:SS` when sub-minute offsets exist) into `out`.

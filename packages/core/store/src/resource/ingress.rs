@@ -67,6 +67,15 @@ pub trait FlatResource: 'static {
     fn validated_words_with_hash(&self) -> Option<PrevalidatedWords<'_, Self>> {
         None
     }
+
+    /// Optional retainable shared byte buffer (`Arc<[u8]>`) carried alongside flat words on
+    /// in-process insertion so consumers (e.g. off-thread decode workers) receive the exact caller
+    /// buffer with zero extra copy. Released automatically on refcount zero, live overwrite, or
+    /// [`crate::NodeStore`] drop.
+    #[inline]
+    fn shared_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+        None
+    }
 }
 
 /// Zero-cost proof wrapper guaranteeing `words` passed `R::validate(words)` at ingress.

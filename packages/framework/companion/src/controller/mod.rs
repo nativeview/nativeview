@@ -275,6 +275,22 @@ impl CompanionController {
                 self.connect_pair(&raw_uri, &parsed.token, info)
             }
             CompanionUri::OpenUrl { target } => self.start_network_load(target, false),
+            CompanionUri::OpenRoute { route } => {
+                let primary = {
+                    let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.primary.clone()
+                };
+                if let Some(rt) = primary {
+                    let entry = [nativeview_abi::NvMapEntry::new(
+                        "route",
+                        nativeview_abi::NvValue::str(nativeview_abi::NvStrSlice::from_str(&route)),
+                    )];
+                    // SAFETY: `entry` and its `NvStrSlice` pointers stay valid for this synchronous call.
+                    let props = unsafe { nativeview_abi::NvPropsRef::from_slice(&entry) };
+                    let _ = rt.set_props(props);
+                }
+                Ok(())
+            }
         }
     }
 

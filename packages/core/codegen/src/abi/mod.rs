@@ -20,8 +20,8 @@ pub mod shared_values;
 pub mod spell;
 pub mod tables;
 pub mod top_layer_vectors;
-pub mod wire_protocol;
 mod validate;
+pub mod wire_protocol;
 
 pub use flat_op::{FlatOpModule, generate_flat_op_codec_files};
 pub use flat_record::generate_flat_record_files;
@@ -30,7 +30,6 @@ pub use shared_values::{
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,
 };
 
-
 use askama::Template;
 use nativeview_abi::schema::{AbiFileDescriptor, core_abi_descriptor, runtime_abi_descriptor};
 use nativeview_abi::table::{TableDesc, ValueSetDesc};
@@ -38,10 +37,12 @@ use nativeview_codec::FlatRecordDesc;
 
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
-use model::{AbiModel, HashVector, ModuleAbiModel, RuntimeAbiModel, hash_vectors};
-use tables::{TableModel, merge_shared_value_sets, tables_model, value_sets, value_sets_with_core};
 use jni_frame::JniFrameModel;
-use spell::{c, dart, swift, ts};
+use model::{AbiModel, HashVector, ModuleAbiModel, RuntimeAbiModel, hash_vectors};
+use spell::{c, dart, ts};
+use tables::{TableModel, merge_shared_value_sets, tables_model, value_sets, value_sets_with_core};
+pub(crate) use tables::templates::JavaTables;
+use tables::templates::{CTables, DartTables, SwiftTables, TsTables};
 
 const CORE: AbiFileDescriptor = core_abi_descriptor();
 const RUNTIME: AbiFileDescriptor = runtime_abi_descriptor();
@@ -147,7 +148,9 @@ pub fn abi_model() -> Result<AbiModel<'static>, CodegenError> {
 }
 
 /// The runtime ABI model on top of `base` (`abi_model()`).
-pub fn runtime_abi_model(base: &AbiModel<'static>) -> Result<RuntimeAbiModel<'static>, CodegenError> {
+pub fn runtime_abi_model(
+    base: &AbiModel<'static>,
+) -> Result<RuntimeAbiModel<'static>, CodegenError> {
     RuntimeAbiModel::new(&RUNTIME, base)
 }
 
@@ -209,7 +212,15 @@ pub fn generate_module_java_abi_file(
 ) -> Result<GeneratedFile, CodegenError> {
     let m = ModuleAbiModel::new(desc, &abi_model()?)?;
     let has_u64_const = m.consts().any(|k| k.ty == "u64");
-    render(&JavaModuleAbi { package, class, has_u64_const, m: &m }, relative_path)
+    render(
+        &JavaModuleAbi {
+            package,
+            class,
+            has_u64_const,
+            m: &m,
+        },
+        relative_path,
+    )
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].
@@ -234,10 +245,16 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let jni = JniFrameModel::new();
     let mut files = vec![
         render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?,
-        render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
+        render(
+            &CRuntimeAbi { m: &runtime },
+            C_RUNTIME_ABI_HEADER.to_owned(),
+        )?,
         render(&CWireC11, C_WIRE_C11_CXX_HEADER.to_owned())?,
         render(
-            &SwiftAbiConsts { m: &m, rt: &runtime },
+            &SwiftAbiConsts {
+                m: &m,
+                rt: &runtime,
+            },
             format!("{SWIFT}/Sources/NativeViewHost/NvAbiConsts.generated.swift"),
         )?,
         render(
@@ -257,12 +274,18 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             format!("{CXX}/include/nv/generated/nv_jni_frame.generated.hpp"),
         )?,
         render(
-            &CxxJavaContract { rt: &runtime, jni: &jni },
+            &CxxJavaContract {
+                rt: &runtime,
+                jni: &jni,
+            },
             format!("{CXX}/include/nv/generated/nv_java_contract.generated.hpp"),
         )?,
         wire_protocol::generate_hot_patch_cxx_header()?,
         render(
-            &DartAbiConst { m: &m, rt: &runtime },
+            &DartAbiConst {
+                m: &m,
+                rt: &runtime,
+            },
             format!("{DART}/lib/src/generated/nv_abi_const.generated.dart"),
         )?,
         render(
@@ -274,124 +297,15 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             format!("{DART}/lib/src/generated/nv_runtime_abi.generated.dart"),
         )?,
         render(
-            &TsAbi { m: &m, rt: &runtime },
+            &TsAbi {
+                m: &m,
+                rt: &runtime,
+            },
             format!("{TS}/src/generated/nv_abi.generated.ts"),
         )?,
     ];
     files.extend(scene_facts::generate_scene_fact_files()?);
     Ok(files)
-}
-
-/// The C11 / C++20 table header: the core one (`module: None`, adds `NV_TABLE_COUNT` /
-/// `NV_TABLE_LIST`) or a capability module's (`NV_<MODULE>_TABLES_GENERATED_H`).
-#[derive(Template)]
-#[template(path = "c/nv/generated/tables.h", escape = "none")]
-struct CTables<'a> {
-    tables: &'a [TableModel<'a>],
-    value_sets: &'a [&'static ValueSetDesc],
-    guard: String,
-    table_word: &'a str,
-    core: bool,
-}
-
-impl<'a> CTables<'a> {
-    fn new(
-        tables: &'a [TableModel<'a>],
-        value_sets: &'a [&'static ValueSetDesc],
-        module: Option<&str>,
-    ) -> Self {
-        let guard = match module {
-            Some(m) => format!("NV_{}_TABLES_GENERATED_H", spell::screaming(m)),
-            None => "NV_TABLES_GENERATED_H".to_owned(),
-        };
-        let table_word = if module.is_some() { "<nv/host/table_word.h>" } else { "\"../host/table_word.h\"" };
-        Self { tables, value_sets, guard, table_word, core: module.is_none() }
-    }
-
-    fn uses_nonfinite_float(&self) -> bool {
-        self.tables.iter().flat_map(|t| &t.fields).any(|f| {
-            matches!(f.default, tables::DefaultVal::F32(v) if !v.is_finite())
-                || matches!(f.default, tables::DefaultVal::F64(v) if !v.is_finite())
-        })
-    }
-}
-
-/// Swift table mirror: field specs plus one `Nv<Set>` enum (variants) or namespace (flags) per
-/// value set (or nested under `Values` for per-module mirrors).
-#[derive(Template)]
-#[template(path = "swift/Tables.swift", escape = "none")]
-struct SwiftTables<'a> {
-    namespace: &'a str,
-    core: bool,
-    import_host: bool,
-    nest_value_sets: bool,
-    tables: &'a [TableModel<'a>],
-    value_sets: &'a [&'static ValueSetDesc],
-}
-
-/// Java word-table mirror (`NvTables`, `NvModuleTables`, or per-module `Nv<Mod>Tables`): field
-/// specs, default rows, `Info` / `all()`, and one `Values.<Set>` class per value set.
-#[derive(Template)]
-#[template(path = "java/NvTables.java", escape = "none")]
-pub(crate) struct JavaTables<'a> {
-    pub(crate) package: &'a str,
-    pub(crate) class: &'a str,
-    pub(crate) doc: &'a str,
-    pub(crate) tables: &'a [TableModel<'a>],
-    pub(crate) value_sets: &'a [&'static ValueSetDesc],
-}
-
-/// Dart word-table mirror: field specs plus one `Nv<Set>` constant class per value set.
-#[derive(Template)]
-#[template(path = "dart/tables.dart", escape = "none")]
-struct DartTables<'a> {
-    core: bool,
-    namespace: &'a str,
-    list_name: &'a str,
-    tables: &'a [TableModel<'a>],
-    value_sets: &'a [&'static ValueSetDesc],
-}
-
-impl DartTables<'_> {
-    fn uses_kind(&self, k: nativeview_abi::table::FieldKind) -> bool {
-        self.tables.iter().flat_map(|t| &t.fields).any(|f| f.desc.kind == k)
-    }
-
-    fn uses_rgba(&self) -> bool {
-        self.uses_kind(nativeview_abi::table::FieldKind::Color)
-    }
-
-    fn uses_length(&self) -> bool {
-        self.uses_kind(nativeview_abi::table::FieldKind::Length)
-    }
-
-    fn uses_grid_line(&self) -> bool {
-        self.uses_kind(nativeview_abi::table::FieldKind::GridLine)
-    }
-}
-
-/// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
-#[derive(Template)]
-#[template(path = "ts/tables.ts", escape = "none")]
-struct TsTables<'a> {
-    core: bool,
-    list_name: &'a str,
-    tables: &'a [TableModel<'a>],
-    value_sets: &'a [&'static ValueSetDesc],
-}
-
-impl TsTables<'_> {
-    fn uses_kind(&self, k: nativeview_abi::table::FieldKind) -> bool {
-        self.tables.iter().flat_map(|t| &t.fields).any(|f| f.desc.kind == k)
-    }
-
-    fn uses_length(&self) -> bool {
-        self.uses_kind(nativeview_abi::table::FieldKind::Length)
-    }
-
-    fn uses_grid_line(&self) -> bool {
-        self.uses_kind(nativeview_abi::table::FieldKind::GridLine)
-    }
 }
 
 /// Field specs, keys, schema hashes, and named field values of `tables` for every host runtime.
@@ -579,7 +493,6 @@ pub fn generate_ts_module_table_file(
     )
 }
 
-
 /// The golden XXH64 vectors for every host runtime's test suite.
 pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let v = hash_vectors();
@@ -618,6 +531,9 @@ pub fn generate_all_abi_files(
     files.extend(generate_flat_record_files(records)?);
     files.extend(generate_hash_vector_files()?);
     files.push(wire_protocol::generate_hot_patch_vector_file()?);
-    files.extend(policy::generate_policy_files(nativeview_abi::runtime::CORE_POLICIES, &[])?);
+    files.extend(policy::generate_policy_files(
+        nativeview_abi::runtime::CORE_POLICIES,
+        &[],
+    )?);
     Ok(files)
 }

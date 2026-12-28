@@ -62,6 +62,7 @@ struct AxisLayout {
 struct BarRect {
   float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
   ColorSlot color_slot = ColorSlot::Series0;
+  uint16_t series_idx = 0u, point_idx = 0u;
 };
 
 [[nodiscard]] inline uint32_t with_alpha_scale(uint32_t rgba, float scale) noexcept {
@@ -71,12 +72,6 @@ struct BarRect {
   const uint8_t a = static_cast<uint8_t>((rgba >> 24u) & 0xFFu);
   const float scaled = std::clamp(std::round(static_cast<float>(a) * scale), 0.0f, 255.0f);
   return pack_rgba(r, g, b, static_cast<uint8_t>(scaled));
-}
-
-[[nodiscard]] inline size_t category_count(const ChartSpecModelView& spec) noexcept {
-  size_t m = spec.x_labels.size();
-  for (const ChartSeriesView& s : spec.series) m = std::max(m, s.points.size());
-  return m;
 }
 
 [[nodiscard]] inline double nice_number(double range, bool round) noexcept {
@@ -149,8 +144,11 @@ struct BarRect {
                       std::nullopt};
   }
   const bool is_cart = spec.kind == ChartKind::Bar || spec.kind == ChartKind::StackedBar ||
-                       spec.kind == ChartKind::Line || spec.kind == ChartKind::Area;
-  const bool has_legend = spec.show_legend && !spec.series.empty() && is_cart;
+                       spec.kind == ChartKind::Line || spec.kind == ChartKind::Area ||
+                       spec.kind == ChartKind::Composed;
+  const bool has_y2 = is_cart && spec.has_secondary_y_axis();
+  const bool has_legend = spec.show_legend && !spec.series.empty() &&
+                          (is_cart || spec.kind == ChartKind::Pie || spec.kind == ChartKind::Donut);
   const bool has_y_title_top = !spec.y_title.empty() &&
                                ((spec.kind == ChartKind::Heatmap) || (is_cart && spec.show_axes));
   const float top = has_legend ? 28.0f : (has_y_title_top ? 22.0f : 12.0f);
@@ -158,6 +156,8 @@ struct BarRect {
   float left = 10.0f, right = 16.0f, bottom = 10.0f;
   if (spec.kind == ChartKind::Treemap) {
     left = right = bottom = 4.0f;
+  } else if (spec.kind == ChartKind::Pie || spec.kind == ChartKind::Donut) {
+    left = right = bottom = 12.0f;
   } else if (spec.kind == ChartKind::Heatmap) {
     left = spec.y_labels.empty() ? 12.0f : 72.0f;
     right = 12.0f;
@@ -168,47 +168,75 @@ struct BarRect {
     bottom = spec.show_axes ? (!spec.x_title.empty() ? 40.0f : 26.0f) : 10.0f;
   } else {
     left = spec.show_axes ? 54.0f : 10.0f;
-    right = 16.0f;
+    right = (spec.show_axes && has_y2) ? 54.0f : 16.0f;
     bottom = spec.show_axes ? (!spec.x_title.empty() ? 40.0f : 28.0f) : 10.0f;
   }
   return ChartFrame{w, h, PlotRect{left, top, std::max(1.0f, w - left - right), std::max(1.0f, h - top - bottom)},
                     legend_y};
 }
 
-inline void compute_value_axis_into(const ChartSpecModelView& spec, size_t max_ticks, AxisLayout& out) {
+inline void compute_value_axis_for_into(const ChartSpecModelView& spec, bool secondary, size_t max_ticks,
+                                        AxisLayout& out) {
   out.ticks.clear();
-  const bool is_log = spec.y_scale == AxisScale::Log10;
+  const AxisScale scale = secondary ? spec.y2_scale : spec.y_scale;
+  const AxisFormat fmt = secondary ? spec.y2_format : spec.y_format;
+  const auto& opt_min = secondary ? spec.y2_min : spec.y_min;
+  const auto& opt_max = secondary ? spec.y2_max : spec.y_max;
+  const uint32_t ref_axis = secondary ? kAxisY2 : kAxisY;
+  const bool is_log = scale == AxisScale::Log10;
   float dlo = std::numeric_limits<float>::infinity();
   float dhi = -std::numeric_limits<float>::infinity();
-  if (spec.kind == ChartKind::StackedBar) {
+  const bool is_composed = spec.kind == ChartKind::Composed;
+  const auto matches_axis = [is_composed, secondary](const ChartSeriesView& s) {
+    return is_composed ? (s.secondary_axis == secondary) : !secondary;
+  };
+  const bool has_stacked =
+      (spec.kind == ChartKind::StackedBar && !secondary) ||
+      (is_composed &&
+       std::any_of(spec.series.begin(), spec.series.end(), [secondary](const ChartSeriesView& s) {
+         return s.secondary_axis == secondary && s.is_stacked_bar_in_composed();
+       }));
+  if (has_stacked) {
     const size_t cats = category_count(spec);
     for (size_t ci = 0u; ci < cats; ++ci) {
-      float pos = 0.0f, neg = 0.0f;
+      float pos = 0.0f, neg = 0.0f, min_pos = std::numeric_limits<float>::infinity();
+      bool any_s = false;
       for (const ChartSeriesView& s : spec.series) {
+        if (!matches_axis(s)) continue;
+        if (is_composed && !s.is_stacked_bar_in_composed()) continue;
         if (ci < s.points.size() && std::isfinite(s.points[ci].y)) {
-          if (s.points[ci].y >= 0.0f) pos += s.points[ci].y;
-          else if (!is_log) neg += s.points[ci].y;
+          any_s = true;
+          if (s.points[ci].y > 0.0f) { min_pos = std::min(min_pos, s.points[ci].y); pos += s.points[ci].y; }
+          else if (s.points[ci].y < 0.0f && !is_log) neg += s.points[ci].y;
         }
       }
-      if (is_log) {
-        if (pos > 0.0f) { dlo = std::min(dlo, pos); dhi = std::max(dhi, pos); }
-      } else {
-        dlo = std::min(dlo, neg);
-        dhi = std::max(dhi, pos);
-      }
-    }
-  } else {
-    for (const ChartSeriesView& s : spec.series) {
-      for (const ChartPointView& pt : s.points) {
-        if (std::isfinite(pt.y) && (!is_log || pt.y > 0.0f)) {
-          dlo = std::min(dlo, pt.y);
-          dhi = std::max(dhi, pt.y);
+      if (any_s) {
+        if (is_log) {
+          if (pos > 0.0f) {
+            dlo = std::min(dlo, std::isfinite(min_pos) ? (min_pos * 0.5f) : (pos * 0.5f));
+            dhi = std::max(dhi, pos);
+          }
+        } else {
+          dlo = std::min(dlo, neg);
+          dhi = std::max(dhi, pos);
         }
       }
     }
   }
+  for (const ChartSeriesView& s : spec.series) {
+    if (!matches_axis(s)) continue;
+    if (spec.kind == ChartKind::StackedBar || (is_composed && s.is_stacked_bar_in_composed())) {
+      continue;
+    }
+    for (const ChartPointView& pt : s.points) {
+      if (std::isfinite(pt.y) && (!is_log || pt.y > 0.0f)) {
+        dlo = std::min(dlo, pt.y);
+        dhi = std::max(dhi, pt.y);
+      }
+    }
+  }
   for (const ChartReferenceLineView& r : spec.reference_lines) {
-    if (r.axis == kAxisY && std::isfinite(r.value) && (!is_log || r.value > 0.0f)) {
+    if (r.axis == ref_axis && std::isfinite(r.value) && (!is_log || r.value > 0.0f)) {
       dlo = std::min(dlo, r.value);
       dhi = std::max(dhi, r.value);
     }
@@ -219,10 +247,10 @@ inline void compute_value_axis_into(const ChartSpecModelView& spec, size_t max_t
   }
 
   const size_t target = std::clamp(max_ticks, size_t{2u}, size_t{12u});
-  const bool has_y_min = spec.y_min && std::isfinite(*spec.y_min);
-  const bool has_y_max = spec.y_max && std::isfinite(*spec.y_max);
-  double lo = has_y_min ? static_cast<double>(*spec.y_min) : static_cast<double>(dlo);
-  double hi = has_y_max ? static_cast<double>(*spec.y_max) : static_cast<double>(dhi);
+  const bool has_y_min = opt_min && std::isfinite(*opt_min);
+  const bool has_y_max = opt_max && std::isfinite(*opt_max);
+  double lo = has_y_min ? static_cast<double>(*opt_min) : static_cast<double>(dlo);
+  double hi = has_y_max ? static_cast<double>(*opt_max) : static_cast<double>(dhi);
   if (hi < lo) std::swap(lo, hi);
 
   if (is_log) {
@@ -240,14 +268,14 @@ inline void compute_value_axis_into(const ChartSpecModelView& spec, size_t max_t
       const double val = std::pow(10.0, e);
       out.ticks.push_back(AxisTick{static_cast<float>(val),
                                    static_cast<float>(std::clamp(static_cast<double>(e - exp_lo) / span, 0.0, 1.0)),
-                                   format_axis_value(val, spec.y_format)});
+                                   format_axis_value(val, fmt)});
     }
     return;
   }
 
   if (!has_y_min && lo > 0.0) lo = 0.0;
   if (std::abs(hi - lo) < 1e-9) {
-    if (hi == 0.0) hi = spec.y_format == AxisFormat::Percent ? 100.0 : 1.0;
+    if (hi == 0.0) hi = fmt == AxisFormat::Percent ? 100.0 : 1.0;
     else { const double pad = std::abs(hi) * 0.2; lo -= pad; hi += pad; }
   }
   const double nice_range = nice_number(hi - lo, false);
@@ -262,17 +290,60 @@ inline void compute_value_axis_into(const ChartSpecModelView& spec, size_t max_t
   const int64_t e_idx = static_cast<int64_t>(std::floor(nice_max / step));
   const int64_t count = e_idx - s_idx + 1;
   if (count <= 1 || count > 48) {
-    out.ticks.push_back({out.min, 0.0f, format_axis_value(nice_min, spec.y_format)});
-    out.ticks.push_back({out.max, 1.0f, format_axis_value(nice_max, spec.y_format)});
+    out.ticks.push_back({out.min, 0.0f, format_axis_value(nice_min, fmt)});
+    out.ticks.push_back({out.max, 1.0f, format_axis_value(nice_max, fmt)});
   } else {
     const int64_t stride = count > 12 ? std::max<int64_t>(1, (count - 1) / 11) : 1;
     for (int64_t i = s_idx; i <= e_idx; i += stride) {
       double val = static_cast<double>(i) * step;
       if (std::abs(val) < step * 1e-6) val = 0.0;
       const float pos = static_cast<float>(std::clamp((val - nice_min) / span, 0.0, 1.0));
-      out.ticks.push_back({static_cast<float>(val), pos, format_axis_value(val, spec.y_format)});
+      out.ticks.push_back({static_cast<float>(val), pos, format_axis_value(val, fmt)});
     }
   }
+}
+
+/// Computes Fritsch–Carlson monotone cubic tangents into reusable scratch buffers `h`, `d`, `m`
+/// (size `n - 1`, `n - 1`, `n`), guaranteeing zero overshoot and zero steady-state allocations.
+template <class GetX, class GetY>
+inline void compute_monotone_tangents(size_t n, GetX get_x, GetY get_y, std::vector<float>& h,
+                                      std::vector<float>& d, std::vector<float>& m) {
+  if (n < 3u) return;
+  const size_t segs = n - 1u;
+  h.resize(segs);
+  d.resize(segs);
+  m.assign(n, 0.0f);
+  for (size_t i = 0u; i < segs; ++i) {
+    const float dx = get_x(i + 1u) - get_x(i), dy = get_y(i + 1u) - get_y(i);
+    h[i] = dx;
+    d[i] = (std::abs(dx) > 1e-6f && std::isfinite(dx) && std::isfinite(dy)) ? (dy / dx) : 0.0f;
+  }
+  m[0] = d[0];
+  m[n - 1u] = d[segs - 1u];
+  for (size_t i = 1u; i < segs; ++i) {
+    if (d[i - 1u] == 0.0f || d[i] == 0.0f || (d[i - 1u] > 0.0f) != (d[i] > 0.0f)) {
+      m[i] = 0.0f;
+    } else {
+      const float w1 = 2.0f * h[i] + h[i - 1u], w2 = h[i] + 2.0f * h[i - 1u];
+      const float den = w1 / d[i - 1u] + w2 / d[i];
+      m[i] = std::abs(den) > 1e-9f ? ((w1 + w2) / den) : 0.0f;
+    }
+  }
+  for (size_t i = 0u; i < segs; ++i) {
+    if (std::abs(d[i]) <= 1e-9f) { m[i] = m[i + 1u] = 0.0f; continue; }
+    const float a = m[i] / d[i], b = m[i + 1u] / d[i];
+    if (a < 0.0f || b < 0.0f) { m[i] = m[i + 1u] = 0.0f; continue; }
+    const float sq = a * a + b * b;
+    if (sq > 9.0f) {
+      const float tau = 3.0f / std::sqrt(sq);
+      m[i] = tau * a * d[i];
+      m[i + 1u] = tau * b * d[i];
+    }
+  }
+}
+
+inline void compute_value_axis_into(const ChartSpecModelView& spec, size_t max_ticks, AxisLayout& out) {
+  compute_value_axis_for_into(spec, false, max_ticks, out);
 }
 
 [[nodiscard]] inline AxisLayout compute_value_axis(const ChartSpecModelView& spec, size_t max_ticks = 5u) {
@@ -307,48 +378,69 @@ namespace detail {
 }  // namespace detail
 
 inline void compute_bar_rects_into(const ChartSpecModelView& spec, const PlotRect& plot, const AxisLayout& axis,
-                                   std::vector<BarRect>& out) {
+                                   std::vector<BarRect>& out, const AxisLayout* axis2 = nullptr) {
   out.clear();
   const size_t cats = category_count(spec);
   const size_t ns = spec.series.size();
   if (cats == 0u || ns == 0u || plot.w <= 0.0f || plot.h <= 0.0f) return;
   if (out.capacity() < cats * ns) out.reserve(cats * ns);
   const bool stacked = spec.kind == ChartKind::StackedBar;
-  const bool is_log = axis.scale == AxisScale::Log10;
+  const bool composed = spec.kind == ChartKind::Composed;
+  bool has_l_stack = false, has_r_stack = false;
+  size_t grouped_count = 0u;
+  for (size_t si = 0u; si < ns; ++si) {
+    const ChartSeriesView& s = spec.series[si];
+    if (composed) {
+      if (!s.is_bar_in_composed()) continue;
+      if (s.is_stacked_bar_in_composed()) {
+        if (s.secondary_axis) has_r_stack = true; else has_l_stack = true;
+      } else {
+        ++grouped_count;
+      }
+    } else if (!stacked) {
+      ++grouped_count;
+    }
+  }
+  const size_t bar_lanes = stacked ? 1u : (grouped_count + (has_l_stack ? 1u : 0u) + (has_r_stack ? 1u : 0u));
+  if (bar_lanes == 0u) return;
 
-  const auto emit_interval = [&](float v_base, float v_tip, float cross_pos, float cross_len, float min_thick,
-                                 ColorSlot slot) {
+  const auto emit_interval = [&](const AxisLayout& ax, float v_base, float v_tip, float cross_pos, float cross_len,
+                                 float min_thick, ColorSlot slot, size_t si, size_t ci) {
+    const bool is_log = ax.scale == AxisScale::Log10;
     const float lo_v = std::min(v_base, v_tip);
     const float hi_v = std::max(v_base, v_tip);
     if (is_log) {
-      if (v_tip <= 0.0f || v_tip < axis.min || v_base >= axis.max) return;
-    } else if (hi_v <= axis.min || lo_v >= axis.max) {
+      if (v_tip <= 0.0f || v_tip < ax.min || v_base >= ax.max) return;
+    } else if (hi_v <= ax.min || lo_v >= ax.max) {
       return;
     }
-    const float f0 = axis.map(v_base);
-    const float f1 = axis.map(v_tip);
+    const float f0 = ax.map(v_base);
+    const float f1 = ax.map(v_tip);
     float s = 0.0f, l = 0.0f;
-    if (spec.horizontal) {
+    if (spec.horizontal && !composed) {
       if (detail::clamp_bar_span(plot.x + f0 * plot.w, plot.x + f1 * plot.w, plot.x, plot.w, min_thick, s, l)) {
-        out.push_back({s, cross_pos, l, cross_len, slot});
+        out.push_back({s, cross_pos, l, cross_len, slot, static_cast<uint16_t>(si), static_cast<uint16_t>(ci)});
       }
     } else {
       if (detail::clamp_bar_span(plot.bottom() - f0 * plot.h, plot.bottom() - f1 * plot.h, plot.y, plot.h, min_thick,
                                  s, l)) {
-        out.push_back({cross_pos, s, cross_len, l, slot});
+        out.push_back({cross_pos, s, cross_len, l, slot, static_cast<uint16_t>(si), static_cast<uint16_t>(ci)});
       }
     }
   };
 
-  const float slot_len = (spec.horizontal ? plot.h : plot.w) / static_cast<float>(cats);
-  const float pad = std::clamp(slot_len * 0.16f, 2.0f, spec.horizontal ? 10.0f : 12.0f);
+  const bool horiz = spec.horizontal && !composed;
+  const float slot_len = (horiz ? plot.h : plot.w) / static_cast<float>(cats);
+  const float pad = std::clamp(slot_len * 0.16f, 2.0f, horiz ? 10.0f : 12.0f);
   const float avail = std::max(2.0f, slot_len - pad * 2.0f);
-  const float cross_origin = spec.horizontal ? plot.y : plot.x;
+  const float cross_origin = horiz ? plot.y : plot.x;
   for (size_t ci = 0u; ci < cats; ++ci) {
     const float base_cross = cross_origin + static_cast<float>(ci) * slot_len + pad;
     if (stacked) {
       float pos = 0.0f, neg = 0.0f;
-      for (const ChartSeriesView& s : spec.series) {
+      const bool is_log = axis.scale == AxisScale::Log10;
+      for (size_t si = 0u; si < ns; ++si) {
+        const ChartSeriesView& s = spec.series[si];
         if (ci >= s.points.size() || !std::isfinite(s.points[ci].y)) continue;
         const float yv = s.points[ci].y;
         if (yv == 0.0f || (is_log && yv <= 0.0f)) continue;
@@ -356,18 +448,58 @@ inline void compute_bar_rects_into(const ChartSpecModelView& spec, const PlotRec
         const float v1 = is_log ? (pos + yv) : (yv > 0.0f ? (pos + yv) : neg);
         if (yv > 0.0f) pos += yv;
         else neg += yv;
-        emit_interval(v0, v1, base_cross, avail, 1.0f, s.color_slot);
+        const ColorSlot slot = s.points[ci].color_slot.value_or(s.color_slot);
+        emit_interval(axis, v0, v1, base_cross, avail, 1.0f, slot, si, ci);
       }
     } else {
-      const float gap = ns > 1u ? 2.0f : 0.0f;
-      const float b_cross = std::max(2.0f, (avail - gap * static_cast<float>(ns - 1u)) / static_cast<float>(ns));
+      const float gap = bar_lanes > 1u ? 2.0f : 0.0f;
+      const float b_cross =
+          std::max(2.0f, (avail - gap * static_cast<float>(bar_lanes - 1u)) / static_cast<float>(bar_lanes));
+      size_t lane = 0u;
+      if (has_l_stack) {
+        const float l_pos = base_cross + static_cast<float>(lane++) * (b_cross + gap);
+        float pos = 0.0f, neg = 0.0f;
+        const bool is_log = axis.scale == AxisScale::Log10;
+        for (size_t si = 0u; si < ns; ++si) {
+          const ChartSeriesView& s = spec.series[si];
+          if (!s.is_stacked_bar_in_composed() || s.secondary_axis || ci >= s.points.size() || !std::isfinite(s.points[ci].y)) continue;
+          const float yv = s.points[ci].y;
+          if (yv == 0.0f || (is_log && yv <= 0.0f)) continue;
+          const float v0 = is_log ? (pos > 0.0f ? pos : axis.min) : (yv > 0.0f ? pos : (neg + yv));
+          const float v1 = is_log ? (pos + yv) : (yv > 0.0f ? (pos + yv) : neg);
+          if (yv > 0.0f) pos += yv; else neg += yv;
+          emit_interval(axis, v0, v1, l_pos, b_cross, 1.0f, s.points[ci].color_slot.value_or(s.color_slot), si, ci);
+        }
+      }
+      if (has_r_stack) {
+        const float r_pos = base_cross + static_cast<float>(lane++) * (b_cross + gap);
+        const AxisLayout& ax = axis2 != nullptr ? *axis2 : axis;
+        float pos = 0.0f, neg = 0.0f;
+        const bool is_log = ax.scale == AxisScale::Log10;
+        for (size_t si = 0u; si < ns; ++si) {
+          const ChartSeriesView& s = spec.series[si];
+          if (!s.is_stacked_bar_in_composed() || !s.secondary_axis || ci >= s.points.size() || !std::isfinite(s.points[ci].y)) continue;
+          const float yv = s.points[ci].y;
+          if (yv == 0.0f || (is_log && yv <= 0.0f)) continue;
+          const float v0 = is_log ? (pos > 0.0f ? pos : ax.min) : (yv > 0.0f ? pos : (neg + yv));
+          const float v1 = is_log ? (pos + yv) : (yv > 0.0f ? (pos + yv) : neg);
+          if (yv > 0.0f) pos += yv; else neg += yv;
+          emit_interval(ax, v0, v1, r_pos, b_cross, 1.0f, s.points[ci].color_slot.value_or(s.color_slot), si, ci);
+        }
+      }
       for (size_t si = 0u; si < ns; ++si) {
         const ChartSeriesView& s = spec.series[si];
+        if (composed && (!s.is_bar_in_composed() || s.is_stacked_bar_in_composed())) continue;
+        const size_t my_lane = lane++;
         if (ci >= s.points.size() || !std::isfinite(s.points[ci].y)) continue;
+        const AxisLayout& ax = (s.secondary_axis && axis2 != nullptr) ? *axis2 : axis;
+        const bool is_log = ax.scale == AxisScale::Log10;
         const float yv = s.points[ci].y;
         if (yv == 0.0f || (is_log && yv <= 0.0f)) continue;
-        const float v_base = is_log ? axis.min : 0.0f;
-        emit_interval(v_base, yv, base_cross + static_cast<float>(si) * (b_cross + gap), b_cross, 3.0f, s.color_slot);
+        const float v_base = is_log ? ax.min : 0.0f;
+        const ColorSlot slot = s.points[ci].color_slot.value_or(s.color_slot);
+        emit_interval(ax, v_base, yv, base_cross + static_cast<float>(my_lane) * (b_cross + gap), b_cross, 3.0f, slot,
+                      si, ci);
       }
     }
   }

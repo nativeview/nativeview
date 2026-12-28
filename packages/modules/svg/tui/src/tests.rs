@@ -155,6 +155,7 @@ fn even_odd_fill_cuts_hole_and_gradients_clips_layers_render() {
                     opacity: 0.8,
                     blur_sigma: 0.0,
                     drop_shadow: None,
+                    ..LayerEffect::default()
                 },
                 children: Arc::from([SvgItem::Shape(VectorShape {
                     path: Arc::from([
@@ -308,6 +309,7 @@ fn measure_hook_resolves_updated_cell_metrics_and_blur_and_scope_overflow_work()
                 opacity: 1.0,
                 blur_sigma: 2.0,
                 drop_shadow: None,
+                ..LayerEffect::default()
             },
             children: Arc::from([SvgItem::Shape(VectorShape {
                 path: Arc::from([

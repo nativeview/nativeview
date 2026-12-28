@@ -21,7 +21,7 @@ use crate::spec::{
     RouteSnapshot, RouterHandle, RouterHybrid,
 };
 use crate::stack::{
-    NavigationAction as CoreNavAction, NavigationError, RouterState,
+    NavigationError, RouterState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,32 +291,16 @@ impl DirectRouterEngine {
     fn run_transition(
         &self,
         router: RouterHandle,
-        op: impl FnOnce(&mut RouterEntry) -> Result<CoreNavAction, NvModStatus>,
+        op: impl FnOnce(&mut RouterEntry) -> Result<NavigationAction, NvModStatus>,
     ) -> Result<RouteSnapshot, NvModStatus> {
         let (action, snap) = {
             let mut inner = self.lock_inner();
             let entry = inner.routers.get_mut(&router.raw()).ok_or(NvModStatus::NullHandle)?;
-            let core_action = op(entry)?;
-            (map_nav_action_from_core(core_action), entry.snapshot())
+            let action = op(entry)?;
+            (action, entry.snapshot())
         };
         let _ = push_router_route_changed(router.raw(), action, snap.clone());
         Ok(snap)
-    }
-}
-
-#[inline]
-const fn map_nav_action_from_core(a: CoreNavAction) -> NavigationAction {
-    match NavigationAction::try_from_u32(a.as_u8() as u32) {
-        Some(v) => v,
-        None => NavigationAction::Snapshot,
-    }
-}
-
-#[inline]
-const fn map_nav_action_to_core(a: NavigationAction) -> CoreNavAction {
-    match CoreNavAction::try_from_u8(a as u8) {
-        Some(v) => v,
-        None => CoreNavAction::Snapshot,
     }
 }
 
@@ -452,7 +436,7 @@ impl RouterHybrid for DirectRouterEngine {
         let outcome = entry.state.guards().evaluate(
             Some(entry.state.current_route()),
             candidate,
-            CoreNavAction::Push,
+            NavigationAction::Push,
         );
         match outcome {
             crate::guard::GuardOutcome::Allowed(r) => Ok(NavigationCheckResult {
@@ -571,7 +555,7 @@ impl RouterHybrid for DirectRouterEngine {
 
     fn encode_nav_packet(&mut self, packet: NavPacket) -> Result<Vec<u8>, NvModStatus> {
         let core_pkt = CoreNavPacket {
-            action: map_nav_action_to_core(packet.action),
+            action: packet.action,
             can_go_back: packet.can_go_back,
             can_go_forward: packet.can_go_forward,
             is_modal: packet.is_modal,
@@ -586,7 +570,7 @@ impl RouterHybrid for DirectRouterEngine {
     fn decode_nav_packet(&mut self, bytes: &[u8]) -> Result<NavPacket, NvModStatus> {
         let core_pkt = decode_nav_packet(bytes).map_err(|_| NvModStatus::Codec)?;
         Ok(NavPacket {
-            action: map_nav_action_from_core(core_pkt.action),
+            action: core_pkt.action,
             can_go_back: core_pkt.can_go_back,
             can_go_forward: core_pkt.can_go_forward,
             is_modal: core_pkt.is_modal,

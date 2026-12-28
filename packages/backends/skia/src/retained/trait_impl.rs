@@ -38,6 +38,74 @@ pub(crate) fn rasterize_onto(
     }
 }
 
+impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Renders `origin_rect` of the retained [`CompositorScene`] (including plugins) through
+    /// `filter` (subtree isolation and/or node exclusion masks) onto a single CPU raster surface
+    /// and reads back straight-alpha `RGBA8888` bytes directly into an owned `Vec<u8>`.
+    pub fn rasterize_filtered_rgba_with_store(
+        &self,
+        store: &NodeStore,
+        filter: nativeview_compositor::ReplayFilter<'_>,
+        origin_rect: LayoutRect,
+        width: u32,
+        height: u32,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+    ) -> Result<Vec<u8>, crate::GpuSurfaceError> {
+        let byte_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| {
+                crate::GpuSurfaceError::SurfaceCreationFailed(format!(
+                    "filtered raster dimensions overflow: {width}x{height}"
+                ))
+            })?;
+        let w_i32 = i32::try_from(width).map_err(|_| {
+            crate::GpuSurfaceError::SurfaceCreationFailed(format!("width exceeds i32: {width}"))
+        })?;
+        let h_i32 = i32::try_from(height).map_err(|_| {
+            crate::GpuSurfaceError::SurfaceCreationFailed(format!("height exceeds i32: {height}"))
+        })?;
+        let mut sk_surface = skia_safe::surfaces::raster_n32_premul((w_i32, h_i32)).ok_or_else(
+            || {
+                crate::GpuSurfaceError::SurfaceCreationFailed(format!(
+                    "raster_n32_premul returned None for {width}x{height}"
+                ))
+            },
+        )?;
+        let renderer = crate::SkiaCanvasRenderer::with_text_engine(Arc::clone(&self.text_engine));
+        sk_surface.canvas().clear(crate::to_skia_color(clear_color));
+        {
+            let mut caches = renderer.caches.borrow_mut();
+            crate::retained::replay::skia::paint_scene_onto_skia_target_filtered(
+                &self.scene,
+                sk_surface.canvas(),
+                renderer.font_mgr(),
+                &self.text_engine,
+                &mut caches,
+                scale_factor,
+                origin_rect,
+                filter,
+                Some((store, &self.table_registry)),
+            );
+        }
+        let info = skia_safe::ImageInfo::new(
+            (w_i32, h_i32),
+            skia_safe::ColorType::RGBA8888,
+            skia_safe::AlphaType::Unpremul,
+            None,
+        );
+        let row_bytes = (width as usize) * 4;
+        let mut out = vec![0u8; byte_len];
+        if !sk_surface.read_pixels(&info, &mut out, row_bytes, (0, 0)) {
+            return Err(crate::GpuSurfaceError::ReadbackFailed(format!(
+                "skia_safe::Surface::read_pixels failed for {width}x{height}"
+            )));
+        }
+        Ok(out)
+    }
+}
+
 impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
     fn name(&self) -> &'static str {
         "skia"
@@ -59,7 +127,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let vp_dirty = self.viewport_dirty;
         self.viewport_dirty = false;
         let t_mount = Instant::now();
-        let (mut stats, outcome) = self.layout_tree.commit_with(
+        let (mut stats, outcome) = self.layout_tree.commit_scene_with(
             store,
             changes,
             &mut FrameCommitHooks(&mut self.frame_hooks),
@@ -143,6 +211,11 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.layout_tree.layout_of(node_id)
     }
 
+    #[inline]
+    fn host_text_measurer(&self) -> Option<nativeview_engine::HostTextMeasurer> {
+        self.layout_tree.host_text_measurer()
+    }
+
     fn reset(&mut self) {
         self.layout_tree.reset();
         self.display_list.ops.clear();
@@ -155,5 +228,52 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.plugin_epochs.clear();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, SurfaceId, TimestampUs};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{register_core_tables, Layout, Visibility, Visual};
+
+    use crate::SkiaBackend;
+
+    #[test]
+    fn skia_commit_never_leaks_pending_events_across_repeated_visibility_transitions() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut ch = ChangeSet::default();
+        let card = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT).width(Length::points(200.0)).height(Length::points(200.0));
+            let c = tx.create();
+            tx.edit::<Layout>(c)
+                .width(Length::points(50.0))
+                .height(Length::points(50.0))
+                .listeners(EventSet::one(LayoutEvent::Visibility));
+            tx.set_children(NodeId::ROOT, &[c]);
+            tx.commit_into(&mut ch);
+            c
+        };
+        let mut backend = SkiaBackend::new();
+        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 200.0, height: 200.0, scale_factor: 1.0 });
+        backend.commit(&store, &ch).expect("commit 1");
+        assert!(backend.layout_tree_mut().pending_events_mut().is_empty(), "commit_scene_with must not queue pending_events");
+        let mut out = EventBatchBuf::new();
+        backend.push_changed_layout_events(&store, &ch, SurfaceId::ROOT, TimestampUs(1), &mut out);
+        assert_eq!(out.as_validated().get(0).and_then(|e| e.is_visible()), Some(true));
+
+        for i in 0..8u64 {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(card).visibility(if i % 2 == 0 { Visibility::Hidden } else { Visibility::Visible });
+            tx.commit_into(&mut ch);
+            backend.commit(&store, &ch).expect("toggle commit");
+            out.clear();
+            backend.push_changed_layout_events(&store, &ch, SurfaceId::ROOT, TimestampUs(i + 2), &mut out);
+            assert_eq!(out.as_validated().get(0).and_then(|e| e.is_visible()), Some(i % 2 == 1));
+            assert!(backend.layout_tree_mut().pending_events_mut().is_empty(), "pending_events must stay empty/bounded");
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! Binary framing (`NV_DEVTOOLS`) roundtrip tests for [`DevToolsRequest`] and [`DevToolsResponse`].
 
+use crate::LayoutRect;
 use crate::devtools::types::{
     BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo,
     TreeSnapshot, WarningEntry, WireFieldSnapshot, WireTableSnapshot, WireValue,
@@ -11,7 +12,6 @@ use crate::devtools::{
     DEVTOOLS_WIRE_VERSION, DevToolsDecodeError, SourceAnswer, SourceChange, SourceEdit,
     SourcePlace, SourcePlacement, SourceQuestion, SourceRequest, SourceValue,
 };
-use crate::LayoutRect;
 
 fn place(line: u32, code: Option<&str>) -> SourcePlace {
     SourcePlace {
@@ -31,9 +31,19 @@ fn place(line: u32, code: Option<&str>) -> SourcePlace {
 #[test]
 fn devtools_protocol_roundtrips_requests_and_responses() {
     let reqs = vec![
-        DevToolsRequest::GetTree { root: Some(12), max_depth: 8 },
-        DevToolsRequest::GetNodeDetail { node_id: 5, include_defaults: true },
-        DevToolsRequest::HitTest { x: 120.5, y: 84.25, select: true },
+        DevToolsRequest::GetTree {
+            root: Some(12),
+            max_depth: 8,
+        },
+        DevToolsRequest::GetNodeDetail {
+            node_id: 5,
+            include_defaults: true,
+        },
+        DevToolsRequest::HitTest {
+            x: 120.5,
+            y: 84.25,
+            select: true,
+        },
         DevToolsRequest::GetWarnings,
         DevToolsRequest::SetOverlay {
             flags: Some(0x1F),
@@ -58,11 +68,18 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
             place: place(3, None),
-            change: SourceChange::Argument { index: 0, value: "8.0".into() },
+            change: SourceChange::Argument {
+                index: 0,
+                value: "8.0".into(),
+            },
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Read(vec![
-            SourceQuestion { place: place(3, None), input: None, component: None },
+            SourceQuestion {
+                place: place(3, None),
+                input: None,
+                component: None,
+            },
             SourceQuestion {
                 place: place(4, None),
                 input: Some("title".into()),
@@ -71,24 +88,31 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         ])),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
             place: place(3, None),
-            change: SourceChange::Type { input: Some("title".into()), text: "Prices".into() },
+            change: SourceChange::Type {
+                input: Some("title".into()),
+                text: "Prices".into(),
+            },
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
             place: place(9, None),
-            change: SourceChange::AddVariant { name: "Compact".into() },
+            change: SourceChange::AddVariant {
+                name: "Compact".into(),
+            },
             component: Some(place(1, None)),
         })),
         DevToolsRequest::Source(SourceRequest::Undo),
         DevToolsRequest::Source(SourceRequest::Open(place(8, None))),
-        DevToolsRequest::Source(SourceRequest::Component(ComponentQuery::Name("Card".into()))),
+        DevToolsRequest::Source(SourceRequest::Component(ComponentQuery::Name(
+            "Card".into(),
+        ))),
         DevToolsRequest::Source(SourceRequest::ListComponents),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            place: place(4, None),
+            place: place(5, None),
             change: SourceChange::Insert {
                 placement: SourcePlacement::Before,
                 tag: "Text".into(),
-                props: vec![("class".into(), ""text-sm"".into())],
+                props: vec![("class".into(), "\"text-sm\"".into())],
                 text: Some("Hello".into()),
             },
             component: None,
@@ -97,8 +121,8 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             place: place(5, None),
             change: SourceChange::Insert {
                 placement: SourcePlacement::InsideAt(2),
-                tag: "Button".into(),
-                props: vec![("label".into(), ""Save"".into())],
+                tag: "Node".into(),
+                props: vec![],
                 text: None,
             },
             component: None,
@@ -109,7 +133,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            place: place(7, None),
+            place: place(6, None),
             change: SourceChange::Move {
                 target: place(10, None),
                 placement: SourcePlacement::InsideFirst,
@@ -117,26 +141,29 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            place: place(8, None),
+            place: place(7, None),
             change: SourceChange::Wrap {
-                tag: "Node".into(),
-                props: vec![("class".into(), ""flex-col gap-2"".into())],
+                tag: "Card".into(),
+                props: vec![("class".into(), "\"p-4\"".into())],
             },
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            place: place(9, None),
+            place: place(7, None),
             change: SourceChange::Unwrap { force: true },
             component: None,
         })),
         DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
-            place: place(11, None),
+            place: place(8, None),
             change: SourceChange::ExtractComponent {
-                name: "SummaryCard".into(),
+                name: "HeroHeader".into(),
             },
             component: None,
         })),
-        DevToolsRequest::SetForcedPseudo { node_id: 4, pseudo_mask: 0x05 },
+        DevToolsRequest::SetForcedPseudo {
+            node_id: 4,
+            pseudo_mask: 0x05,
+        },
         DevToolsRequest::SetComponentPage(ComponentPageRequest::Open {
             node_id: Some(7),
             defined: Some(place(1, None)),
@@ -164,12 +191,12 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             viewport_h: 720.0,
             scale_factor: 2.0,
             total_live_nodes: 3,
-            overlay_flags: 0x09,
+            overlay_flags: crate::devtools::OverlayFlags(0x09),
             selected_node: Some(2),
             hovered_node: None,
             nodes: vec![TreeNodeInfo {
-                node_id: 2,
-                parent_id: 1,
+                node_id: nativeview_abi::NodeId::from_raw_or_null(2),
+                parent_id: nativeview_abi::NodeId::from_raw_or_null(1),
                 depth: 1,
                 child_count: 0,
                 primary_table: "nv.text".into(),
@@ -177,29 +204,46 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
                 test_id: Some("title".into()),
                 text_preview: Some("Hello".into()),
                 place: Some(place(42, Some("Text(title)"))),
-                rect: Some(LayoutRect { x: 10.0, y: 20.0, width: 100.0, height: 24.0 }),
+                component_used: Some(place(12, Some("Header()"))),
+                rect: Some(LayoutRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 100.0,
+                    height: 24.0,
+                }),
                 warnings: 0x02,
                 dirty_commits: 4,
                 has_overrides: true,
             }],
         }),
         DevToolsResponse::NodeDetail(NodeDetailInfo {
-            node_id: 2,
-            parent_id: 1,
+            node_id: nativeview_abi::NodeId::from_raw_or_null(2),
+            parent_id: nativeview_abi::NodeId::from_raw_or_null(1),
             children: vec![3, 4],
             primary_table: "container".into(),
             test_id: Some("card".into()),
             components: vec![
-                ComponentUse { name: "App".into(), ..ComponentUse::default() },
+                ComponentUse {
+                    name: "App".into(),
+                    ..ComponentUse::default()
+                },
                 ComponentUse {
                     name: "Card".into(),
                     defined: Some(place(3, None)),
                     used: Some(place(9, Some("Card(title: \"Hi\")"))),
-                    inputs: vec![("title".into(), place(9, None)), ("on_press".into(), place(10, None))],
+                    inputs: vec![
+                        ("title".into(), place(9, None)),
+                        ("on_press".into(), place(10, None)),
+                    ],
                 },
             ],
             place: Some(place(5, None)),
-            rect: Some(LayoutRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 }),
+            rect: Some(LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 320.0,
+                height: 180.0,
+            }),
             box_edges: Some(BoxEdgesWire {
                 margin: [4.0, 8.0, 4.0, 8.0],
                 border: [1.0, 1.0, 1.0, 1.0],
@@ -209,7 +253,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             }),
             warnings: 0,
             stacking_reasons: 1,
-            z_index: Some(10),
+            z_index: Some(nativeview_abi::ZIndex(10)),
             dirty_commits: 2,
             paint_reemits: 1,
             layout_commits: 1,
@@ -237,12 +281,15 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
         DevToolsResponse::HitTest(HitTestResult {
             hit_node: Some(2),
             ancestors: vec![1, 2],
-            components: vec![ComponentUse { name: "App".into(), ..ComponentUse::default() }],
+            components: vec![ComponentUse {
+                name: "App".into(),
+                ..ComponentUse::default()
+            }],
             place: Some(place(5, None)),
             rect: None,
         }),
         DevToolsResponse::Warnings(vec![WarningEntry {
-            node_id: 2,
+            node_id: nativeview_abi::NodeId::from_raw_or_null(2),
             primary_table: "container".into(),
             component: None,
             test_id: None,
@@ -266,7 +313,7 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
                     file: None,
                     props: vec![ComponentCatalogProp {
                         name: "class".into(),
-                        ty: "StyleSpec".into(),
+                        ty: "&str".into(),
                         required: false,
                     }],
                 },
@@ -329,8 +376,14 @@ fn devtools_protocol_roundtrips_requests_and_responses() {
             }],
             shared: vec![place(15, Some("TypedStyle::new().gap(4.0)"))],
         }),
-        DevToolsResponse::Ack { ok: true, message: "applied".into() },
-        DevToolsResponse::Error { code: 404, message: "missing".into() },
+        DevToolsResponse::Ack {
+            ok: true,
+            message: "applied".into(),
+        },
+        DevToolsResponse::Error {
+            code: 404,
+            message: "missing".into(),
+        },
     ];
     for resp in &resps {
         let bytes = resp.to_bytes().unwrap();
@@ -361,6 +414,7 @@ fn devtools_wire_version_8_roundtrips_all_placements_and_rejects_v7() {
         let mut bytes = req.to_bytes().unwrap();
         assert_eq!(DevToolsRequest::from_bytes(&bytes).unwrap(), req);
 
+        // Downgrading wire version byte (offset 16, immediately after 16-byte magic) to v7 must fail.
         bytes[16] = 7;
         assert_eq!(
             DevToolsRequest::from_bytes(&bytes),

@@ -4,7 +4,7 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 pub(crate) use nativeview_engine::semantics::{is_semantic_inline_node, walk_inline_descendants};
-use nativeview_tables::tables::{Accessibility, TextContent};
+use nativeview_tables::tables::{Accessibility, Interaction, TextContent};
 use nativeview_text_input::TextInput;
 
 use crate::geometry::{is_node_excluded, is_node_visibility_hidden, A11yGeometryProvider};
@@ -32,13 +32,15 @@ pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
         && !a11y.is_some_and(|a| !a.label().is_empty())
 }
 
-/// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`)
-/// inline descendant whose text must be omitted from the paragraph's accessible name.
+/// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`),
+/// `Accessibility::until_found`, or `Interaction::inert` inline descendant whose text must be
+/// omitted from the paragraph's accessible name.
 pub(crate) fn has_a11y_hidden_inline_descendant(store: &NodeStore, id: NodeId) -> bool {
     walk_inline_descendants(store, id, false, |cur| {
         store
             .try_row::<Accessibility>(cur)
-            .is_some_and(|a| a.hidden())
+            .is_some_and(|a| a.hidden() || a.until_found())
+            || store.try_row::<Interaction>(cur).is_some_and(|i| i.inert())
     })
 }
 
@@ -174,6 +176,79 @@ pub(crate) fn append_hidden_ref_text_into(
     }
 }
 
+#[inline]
+fn borrowed_inline_or_paragraph_text<'a>(
+    store: &'a NodeStore,
+    geo: &'a dyn A11yGeometryProvider,
+    id: NodeId,
+) -> Option<&'a str> {
+    if store.is_inline_context_root(id) {
+        if !has_a11y_hidden_inline_descendant(store, id)
+            && !walk_inline_descendants(store, id, true, |c| is_node_visibility_hidden(store, geo, c))
+            && let Some(txt) = geo.paragraph_text(id)
+            && !txt.is_empty()
+        {
+            return Some(txt);
+        }
+        if store.children(id).is_empty() {
+            return store
+                .try_row::<TextContent>(id)
+                .map(|t| t.text())
+                .filter(|t| !t.is_empty());
+        }
+        return None;
+    }
+    if store.is_inline(id) {
+        if store.children(id).is_empty() {
+            return store
+                .try_row::<TextContent>(id)
+                .map(|t| t.text())
+                .filter(|t| !t.is_empty());
+        }
+        return None;
+    }
+    store
+        .try_row::<TextContent>(id)
+        .map(|t| t.text())
+        .filter(|t| !t.is_empty())
+}
+
+/// Resolves accessible text for `id` (compiled paragraph text, inline `TextContent`, or W3C
+/// AccName 1.2 computed name via `compute_accessible_name_into` when `compute_name == true`),
+/// reusing caller-owned `scratch` with zero allocations once warm.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_accessible_text_into<'a>(
+    store: &'a NodeStore,
+    geo: &'a dyn A11yGeometryProvider,
+    id: NodeId,
+    compute_name: bool,
+    stack: &mut Vec<(NodeId, usize)>,
+    scratch: &mut nativeview_engine::semantics::SemanticScratch,
+    out: &'a mut String,
+) -> Option<&'a str> {
+    out.clear();
+    if !is_node_excluded(store, geo, id) && !is_node_visibility_hidden(store, geo, id) {
+        if let Some(txt) = borrowed_inline_or_paragraph_text(store, geo, id) {
+            return Some(txt);
+        }
+        if (store.is_inline_context_root(id) || store.is_inline(id))
+            && !store.children(id).is_empty()
+        {
+            collect_inline_text_into(store, geo, id, stack, out);
+        }
+    }
+    if out.is_empty() && compute_name {
+        nativeview_engine::semantics::compute_accessible_name_into(
+            store,
+            &nativeview_engine::semantics::StaticSemanticOracle,
+            id,
+            scratch,
+            out,
+        );
+    }
+    (!out.is_empty()).then_some(out.as_str())
+}
+
 /// Resolves space-separated IDREFs against `hidden_id_map` and concatenates their accessible text
 /// into `out`, returning `Some(out.as_str())` when non-empty.
 pub(crate) fn collect_hidden_idrefs_text_into<'a>(
@@ -193,43 +268,4 @@ pub(crate) fn collect_hidden_idrefs_text_into<'a>(
         }
     }
     (!out.is_empty()).then_some(out.as_str())
-}
-
-/// Resolves the text content for a paragraph root or semantic inline node without heap-allocating
-/// intermediate buffers once `stack` and `scratch_text` are warm. Returns `None` immediately for
-/// excluded (`display: none`, `Accessibility::hidden`, hidden `TextInput`) nodes.
-pub(crate) fn resolve_inline_or_paragraph_text_into<'a>(
-    store: &'a NodeStore,
-    geo: &'a dyn A11yGeometryProvider,
-    id: NodeId,
-    stack: &mut Vec<(NodeId, usize)>,
-    scratch_text: &'a mut String,
-) -> Option<&'a str> {
-    if is_node_excluded(store, geo, id) || is_node_visibility_hidden(store, geo, id) {
-        return None;
-    }
-    if store.is_inline_context_root(id) {
-        if !has_a11y_hidden_inline_descendant(store, id)
-            && !walk_inline_descendants(store, id, true, |c| is_node_visibility_hidden(store, geo, c))
-            && let Some(txt) = geo.paragraph_text(id)
-        {
-            return (!txt.is_empty()).then_some(txt);
-        }
-        if store.children(id).is_empty() {
-            let txt = store.try_row::<TextContent>(id)?.text();
-            return (!txt.is_empty()).then_some(txt);
-        }
-        collect_inline_text_into(store, geo, id, stack, scratch_text);
-        return (!scratch_text.is_empty()).then_some(scratch_text.as_str());
-    }
-    if store.is_inline(id) {
-        if store.children(id).is_empty() {
-            let txt = store.try_row::<TextContent>(id)?.text();
-            return (!txt.is_empty()).then_some(txt);
-        }
-        collect_inline_text_into(store, geo, id, stack, scratch_text);
-        return (!scratch_text.is_empty()).then_some(scratch_text.as_str());
-    }
-    let txt = store.try_row::<TextContent>(id)?.text();
-    (!txt.is_empty()).then_some(txt)
 }

@@ -9,8 +9,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{retained_picture_bytes, to_skia_color};
 use nativeview_svg::{
     Affine2D, FillRule, LayerEffect, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
-    MAX_SVG_SCOPE_DEPTH, OpenGradientBuilder, Paint as SvgPaint, PathGradients, SpreadMethod, StrokeCap,
-    StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
+    MAX_SVG_SCOPE_DEPTH, MorphologyOperator, OpenGradientBuilder, Paint as SvgPaint, PathGradients,
+    SpreadMethod, StrokeCap, StrokeJoin, SvgOpVisitor, SvgPictureView, SvgStreamOp,
 };
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::gradient::{self, Colors as GradientColors, Gradient, Interpolation};
@@ -63,6 +63,10 @@ fn compute_recording_bounds(picture: SvgPictureView<'_>) -> Option<Rect> {
                 } else {
                     0.0
                 };
+                let (morph_x, morph_y) = match effect.morphology {
+                    Some(m) if m.is_active() => (m.rx.max(0.0), m.ry.max(0.0)),
+                    _ => (0.0, 0.0),
+                };
                 let (sh_x, sh_y) = match effect.drop_shadow {
                     Some(sh) if sh.color.a > 0 => {
                         let s = if sh.sigma.is_finite() && sh.sigma > 0.0 {
@@ -70,14 +74,19 @@ fn compute_recording_bounds(picture: SvgPictureView<'_>) -> Option<Rect> {
                         } else {
                             0.0
                         };
+                        let sp = if effect.shadow_spread.is_finite() && effect.shadow_spread > 0.0 {
+                            effect.shadow_spread
+                        } else {
+                            0.0
+                        };
                         let dx = if sh.dx.is_finite() { sh.dx.abs() } else { 0.0 };
                         let dy = if sh.dy.is_finite() { sh.dy.abs() } else { 0.0 };
-                        (dx + s, dy + s)
+                        (dx + s + sp, dy + s + sp)
                     }
                     _ => (0.0, 0.0),
                 };
-                let px = blur_pad + sh_x;
-                let py = blur_pad + sh_y;
+                let px = blur_pad + morph_x + sh_x;
+                let py = blur_pad + morph_y + sh_y;
                 if depth < MAX_SVG_SCOPE_DEPTH {
                     pad_stack[depth] = (px, py);
                     depth += 1;
@@ -250,16 +259,25 @@ enum ResolvedGradient {
 }
 
 fn build_layer_image_filter(effect: LayerEffect) -> Option<ImageFilter> {
-    let blur = if effect.blur_sigma.is_finite() && effect.blur_sigma > 0.0 {
-        image_filters::blur(
+    let mut cur: Option<ImageFilter> = None;
+    if let Some(m) = effect.morphology
+        && m.is_active()
+    {
+        let rx = if m.rx.is_finite() { m.rx.max(0.0) } else { 0.0 };
+        let ry = if m.ry.is_finite() { m.ry.max(0.0) } else { 0.0 };
+        cur = match m.operator {
+            MorphologyOperator::Dilate => image_filters::dilate((rx, ry), cur, None),
+            MorphologyOperator::Erode => image_filters::erode((rx, ry), cur, None),
+        };
+    }
+    if effect.blur_sigma.is_finite() && effect.blur_sigma > 0.0 {
+        cur = image_filters::blur(
             (effect.blur_sigma, effect.blur_sigma),
             TileMode::Decal,
+            cur,
             None,
-            None,
-        )
-    } else {
-        None
-    };
+        );
+    }
     if let Some(sh) = effect.drop_shadow
         && sh.color.a > 0
     {
@@ -270,16 +288,34 @@ fn build_layer_image_filter(effect: LayerEffect) -> Option<ImageFilter> {
         };
         let dx = if sh.dx.is_finite() { sh.dx } else { 0.0 };
         let dy = if sh.dy.is_finite() { sh.dy } else { 0.0 };
-        image_filters::drop_shadow(
-            (dx, dy),
-            (sigma, sigma),
-            Color4f::from(to_skia_color(sh.color)),
-            None,
-            blur,
-            None,
-        )
+        if effect.shadow_spread.is_finite() && effect.shadow_spread != 0.0 {
+            let sp = effect.shadow_spread.abs();
+            let morphed = if effect.shadow_spread > 0.0 {
+                image_filters::dilate((sp, sp), cur.clone(), None)
+            } else {
+                image_filters::erode((sp, sp), cur.clone(), None)
+            };
+            let shadow_only = image_filters::drop_shadow_only(
+                (dx, dy),
+                (sigma, sigma),
+                Color4f::from(to_skia_color(sh.color)),
+                None,
+                morphed,
+                None,
+            );
+            image_filters::merge([shadow_only, cur], None)
+        } else {
+            image_filters::drop_shadow(
+                (dx, dy),
+                (sigma, sigma),
+                Color4f::from(to_skia_color(sh.color)),
+                None,
+                cur,
+                None,
+            )
+        }
     } else {
-        blur
+        cur
     }
 }
 

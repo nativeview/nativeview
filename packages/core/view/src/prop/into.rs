@@ -424,13 +424,17 @@ impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertPropMarker<S>
     }
 }
 
+#[inline]
+fn convert_read_signal<T: PropConvertFrom<S>, S: Clone + 'static>(sig: ReadSignal<S>) -> Prop<T> {
+    Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+}
+
 impl<T: PropConvertFrom<S>, S: FlatStateOwned + Clone> IntoProp<T, ConvertSignalMarker<S>>
     for Signal<S>
 {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        let sig = self.read_only();
-        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+        convert_read_signal(self.read_only())
     }
 }
 
@@ -439,8 +443,7 @@ impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertLocalSignalMa
 {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        let sig = self.read_only();
-        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+        convert_read_signal(self.read_only())
     }
 }
 
@@ -449,15 +452,14 @@ impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertReadSignalMar
 {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        Prop::Derived(Box::new(move || T::prop_convert_from(self.get())))
+        convert_read_signal(self)
     }
 }
 
 impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertMemoMarker<S>> for Memo<S> {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        let sig = self.read_only();
-        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+        convert_read_signal(self.read_only())
     }
 }
 
@@ -466,8 +468,7 @@ impl<T: PropConvertFrom<S>, S: Clone + 'static> IntoProp<T, ConvertFieldSignalMa
 {
     #[inline]
     fn into_prop(self) -> Prop<T> {
-        let sig = self.read_only();
-        Prop::Derived(Box::new(move || T::prop_convert_from(sig.get())))
+        convert_read_signal(self.read_only())
     }
 }
 

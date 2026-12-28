@@ -73,7 +73,7 @@ pub mod ffi {
         /// Whether stale or errored entries are returned by `on_reconnect`.
         pub refetch_on_reconnect: bool,
         /// Whether this query is enabled for automatic fetching and focus/reconnect refetches
-        /// (`None` defaults to `true`).
+        /// (defaults to `true` when omitted).
         pub enabled: Option<bool>,
     }
 

@@ -13,6 +13,7 @@ use crate::state::{
     DevToolsState, DevToolsTab, OVERLAY_BOX_MODEL, OVERLAY_PAINT_FLASHES, OVERLAY_PICKER,
     OVERLAY_STACKING, OVERLAY_WARNINGS,
 };
+use crate::structure::actions::guarded_chip;
 
 fn chip_button(
     test_id: &'static str,
@@ -20,29 +21,16 @@ fn chip_button(
     active: impl Fn() -> bool + 'static,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
     on_press: impl Fn() + 'static,
-) -> impl View {
-    let text = label.into();
-    let active_fg = active;
-    Node::new()
-        .test_id(test_id)
-        .style(move || {
-            let p = pal();
-            let is_on = active_fg();
-            TypedStyle::new()
-                .cursor(CursorKind::Pointer)
-                .padding_xy(7.0, 3.0)
-                .border_radius(5.0)
-                .border_width(1.0)
-                .border_color(if is_on { p.accent } else { p.border })
-                .bg(if is_on { p.accent } else { p.bg_elevated })
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .text_color(if is_on { p.accent_fg } else { p.text })
-                .font_size(11.0)
-                .font_weight(if is_on { 600 } else { 500 })
-        })
-        .on_press(move |_| on_press())
-        .child(Text(text))
+) -> AnyView {
+    nativeview_view::devtools::kit::dt_chip_padded(
+        test_id,
+        label,
+        active,
+        move || pal().to_dt_palette(),
+        7.0,
+        3.0,
+        on_press,
+    )
 }
 
 fn flag_chip(
@@ -85,6 +73,11 @@ pub(crate) fn toolbar_view(
     let s_tab_w_cnt = state.clone();
     let s_plugins = state.clone();
     let s_plugin_tab = state.clone();
+    let s_src_hist = state.clone();
+    let s_undo_en = state.clone();
+    let s_undo_go = state.clone();
+    let s_redo_en = state.clone();
+    let s_redo_go = state.clone();
     let s_refresh = state.clone();
     let s_right = state.clone();
     let s_right_on = state.clone();
@@ -148,10 +141,7 @@ pub(crate) fn toolbar_view(
                         })
                         .on_press(move |_| s_tab_el.active_tab.set(DevToolsTab::Elements))
                         .child(Text(move || {
-                            let count = s_tab_el_cnt
-                                .tree
-                                .get()
-                                .map_or(0, |t| t.total_live_nodes);
+                            let count = s_tab_el_cnt.tree.get().map_or(0, |t| t.total_live_nodes);
                             format!("Elements ({count})")
                         })),
                 )
@@ -207,7 +197,11 @@ pub(crate) fn toolbar_view(
                                     p.text
                                 })
                                 .font_size(11.0)
-                                .font_weight(if active || has_err || has_warn { 600 } else { 500 })
+                                .font_weight(if active || has_err || has_warn {
+                                    600
+                                } else {
+                                    500
+                                })
                         })
                         .on_press(move |_| {
                             s_tab_a.active_tab.set(DevToolsTab::A11y);
@@ -311,16 +305,8 @@ pub(crate) fn toolbar_view(
                                         p_pal.bg_elevated
                                     })
                                     .border_width(1.0)
-                                    .border_color(if active {
-                                        p_pal.accent
-                                    } else {
-                                        p_pal.border
-                                    })
-                                    .text_color(if active {
-                                        p_pal.accent_fg
-                                    } else {
-                                        p_pal.text
-                                    })
+                                    .border_color(if active { p_pal.accent } else { p_pal.border })
+                                    .text_color(if active { p_pal.accent_fg } else { p_pal.text })
                                     .font_size(11.0)
                                     .font_weight(if active { 600 } else { 500 })
                             })
@@ -340,10 +326,70 @@ pub(crate) fn toolbar_view(
                         .align_items(FlexAlign::Center)
                         .gap(3.0),
                 )
-                .child(flag_chip(state.clone(), pal, "nv-dt-flag-box", "Box", OVERLAY_BOX_MODEL))
-                .child(flag_chip(state.clone(), pal, "nv-dt-flag-flash", "Flash", OVERLAY_PAINT_FLASHES))
-                .child(flag_chip(state.clone(), pal, "nv-dt-flag-stack", "Stack", OVERLAY_STACKING))
-                .child(flag_chip(state.clone(), pal, "nv-dt-flag-warn", "Warn", OVERLAY_WARNINGS))
+                .child(flag_chip(
+                    state.clone(),
+                    pal,
+                    "nv-dt-flag-box",
+                    "Box",
+                    OVERLAY_BOX_MODEL,
+                ))
+                .child(flag_chip(
+                    state.clone(),
+                    pal,
+                    "nv-dt-flag-flash",
+                    "Flash",
+                    OVERLAY_PAINT_FLASHES,
+                ))
+                .child(flag_chip(
+                    state.clone(),
+                    pal,
+                    "nv-dt-flag-stack",
+                    "Stack",
+                    OVERLAY_STACKING,
+                ))
+                .child(flag_chip(
+                    state.clone(),
+                    pal,
+                    "nv-dt-flag-warn",
+                    "Warn",
+                    OVERLAY_WARNINGS,
+                ))
+                .child(Show::new(
+                    move || s_src_hist.has_source(),
+                    move || {
+                        let u_en = s_undo_en.clone();
+                        let u_go = s_undo_go.clone();
+                        let r_en = s_redo_en.clone();
+                        let r_go = s_redo_go.clone();
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .align_items(FlexAlign::Center)
+                                    .gap(3.0),
+                            )
+                            .child(guarded_chip(
+                                "nv-dt-undo",
+                                "Undo",
+                                "Undo source edit",
+                                false,
+                                (7.0, 3.0, 5.0, 11.0),
+                                move || u_en.source_steps().0,
+                                pal,
+                                move || u_go.undo_source(),
+                            ))
+                            .child(guarded_chip(
+                                "nv-dt-redo",
+                                "Redo",
+                                "Redo source edit",
+                                false,
+                                (7.0, 3.0, 5.0, 11.0),
+                                move || r_en.source_steps().1,
+                                pal,
+                                move || r_go.redo_source(),
+                            ))
+                    },
+                ))
                 .child(chip_button(
                     "nv-dt-refresh",
                     "Refresh",

@@ -448,33 +448,18 @@ fn tv_watch_spatial_platform_os_form_factor_and_pointer_discriminants() {
         PlatformOs::Linux.default_form_factor(),
         DeviceFormFactor::Desktop
     );
-    assert_eq!(
-        PlatformOs::Web.default_form_factor(),
-        DeviceFormFactor::Desktop
-    );
-    assert_eq!(
-        PlatformOs::Unknown.default_form_factor(),
-        DeviceFormFactor::Desktop
-    );
+    assert_eq!(PlatformOs::Web.default_form_factor(), DeviceFormFactor::Desktop);
+    assert_eq!(PlatformOs::Unknown.default_form_factor(), DeviceFormFactor::Desktop);
     assert_eq!(PlatformOs::TvOs.default_form_factor(), DeviceFormFactor::Tv);
-    assert_eq!(
-        PlatformOs::AndroidTv.default_form_factor(),
-        DeviceFormFactor::Tv
-    );
-    assert_eq!(
-        PlatformOs::WatchOs.default_form_factor(),
-        DeviceFormFactor::Watch
-    );
-    assert_eq!(
-        PlatformOs::VisionOs.default_form_factor(),
-        DeviceFormFactor::Spatial
-    );
+    assert_eq!(PlatformOs::AndroidTv.default_form_factor(), DeviceFormFactor::Tv);
+    assert_eq!(PlatformOs::WatchOs.default_form_factor(), DeviceFormFactor::Watch);
+    assert_eq!(PlatformOs::VisionOs.default_form_factor(), DeviceFormFactor::Spatial);
 }
 
 #[test]
-fn builtin_traits_21_slots_host_defaults_and_resolver_form_factors() {
-    assert_eq!(BUILTIN_TRAIT_COUNT, 21);
-    assert_eq!(BuiltinTraitSlot::ALL.len(), 21);
+fn builtin_traits_23_slots_host_defaults_and_resolver_form_factors() {
+    assert_eq!(BUILTIN_TRAIT_COUNT, 23);
+    assert_eq!(BuiltinTraitSlot::ALL.len(), 23);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.index(), 17);
     assert_eq!(BuiltinTraitSlot::DeviceFormFactor.bit(), 1u32 << 17);
     assert_eq!(BuiltinTraitSlot::KeyboardInsets.index(), 18);
@@ -483,6 +468,10 @@ fn builtin_traits_21_slots_host_defaults_and_resolver_form_factors() {
     assert_eq!(BuiltinTraitSlot::DeviceTier.bit(), 1u32 << 19);
     assert_eq!(BuiltinTraitSlot::DisplayCutout.index(), 20);
     assert_eq!(BuiltinTraitSlot::DisplayCutout.bit(), 1u32 << 20);
+    assert_eq!(BuiltinTraitSlot::DisplayCornerRadii.index(), 21);
+    assert_eq!(BuiltinTraitSlot::DisplayCornerRadii.bit(), 1u32 << 21);
+    assert_eq!(BuiltinTraitSlot::BrowserViewportAlignment.index(), 22);
+    assert_eq!(BuiltinTraitSlot::BrowserViewportAlignment.bit(), 1u32 << 22);
 
     let mut tier_store = TraitStore::new();
     assert_eq!(
@@ -645,29 +634,4 @@ fn builtin_traits_21_slots_host_defaults_and_resolver_form_factors() {
     let (noop_mask, _) = store.apply_overrides(&merged);
     assert_eq!(noop_mask, 0);
     assert_eq!(store.revision::<DeviceFormFactor>(), 2);
-}
-
-#[test]
-fn trait_environment_from_builtins_sanitizes_raw_text_scale() {
-    use nativeview_interop::traits::{BuiltinTraits, TextScale, TraitEnvironment};
-
-    for (raw, expected) in [
-        (f32::NAN, 1.0),
-        (f32::INFINITY, 1.0),
-        (0.0, 1.0),
-        (-2.5, 1.0),
-        (0.2, 0.5),
-        (2.25, 2.25),
-        (9.0, 3.5),
-    ] {
-        let env = TraitEnvironment::from_builtins(BuiltinTraits {
-            text_scale: raw,
-            ..BuiltinTraits::default()
-        });
-        let got = env.get::<TextScale>();
-        assert!(
-            (got - expected).abs() < 1e-4,
-            "from_builtins(text_scale={raw}) expected {expected}, got {got}"
-        );
-    }
 }

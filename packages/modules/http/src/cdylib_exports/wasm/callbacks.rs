@@ -1,13 +1,9 @@
-//! Exports through which the host page answers calls and reports events.
+//! Exports through which the host page answers calls.
 
 use nativeview_abi::NvModStatus;
 use nativeview_abi::codec::{ByteReader, NvDecode};
 
-use crate::spec::{
-    HttpResponse, HttpResponseHead, HttpTransactionMetrics, TransferInfo, TransferProgress,
-    TransferStateEvent, push_http_response_head, push_http_stream_chunk, push_http_stream_closed,
-    push_http_transfer_progress, push_http_transfer_state,
-};
+use crate::spec::{HttpResponse, TransferInfo};
 
 use super::{INFLIGHT, INFLIGHT_PAUSE, INFLIGHT_WRITE, LAST_TRANSFERS, RESUME_URL};
 
@@ -73,83 +69,6 @@ pub unsafe extern "C" fn nv_http_wasm_pause_complete(
     done(Ok((has_token != 0).then(|| {
         unsafe { raw_slice(token_ptr, token_len) }.to_vec()
     })));
-}
-
-/// Emits `response_head` for `stream_id` from wire-encoded `HttpResponseHead`.
-/// # Safety
-/// When `head_len > 0`, `head_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_response_head(
-    stream_id: u64,
-    head_ptr: *const u8,
-    head_len: usize,
-) -> i32 {
-    match HttpResponseHead::decode_exact(unsafe { raw_slice(head_ptr, head_len) }) {
-        Ok(head) => push_http_response_head(stream_id, head).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
-}
-
-/// Emits `stream_chunk` for `stream_id` directly from linear memory.
-/// # Safety
-/// When `chunk_len > 0`, `chunk_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_stream_chunk(
-    stream_id: u64,
-    chunk_ptr: *const u8,
-    chunk_len: usize,
-    eof: u32,
-) -> i32 {
-    push_http_stream_chunk(
-        stream_id,
-        unsafe { raw_slice(chunk_ptr, chunk_len) },
-        eof != 0,
-    )
-    .as_i32()
-}
-
-/// Emits `stream_closed` for `stream_id` with optional wire-encoded `HttpTransactionMetrics`.
-/// # Safety
-/// When `metrics_len > 0`, `metrics_ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_stream_closed(
-    stream_id: u64,
-    status: i32,
-    has_metrics: u32,
-    metrics_ptr: *const u8,
-    metrics_len: usize,
-) -> i32 {
-    let metrics = if has_metrics == 0 {
-        None
-    } else {
-        match HttpTransactionMetrics::decode_exact(unsafe { raw_slice(metrics_ptr, metrics_len) }) {
-            Ok(m) => Some(m),
-            Err(_) => return NvModStatus::Codec.as_i32(),
-        }
-    };
-    push_http_stream_closed(stream_id, NvModStatus::from_i32(status), metrics).as_i32()
-}
-
-/// Emits `transfer_progress` from wire-encoded `TransferProgress`.
-/// # Safety
-/// When `len > 0`, `ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_transfer_progress(ptr: *const u8, len: usize) -> i32 {
-    match TransferProgress::decode_exact(unsafe { raw_slice(ptr, len) }) {
-        Ok(p) => push_http_transfer_progress(p).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
-}
-
-/// Emits `transfer_state` from wire-encoded `TransferStateEvent`.
-/// # Safety
-/// When `len > 0`, `ptr` must point to valid linear-memory bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_http_wasm_emit_transfer_state(ptr: *const u8, len: usize) -> i32 {
-    match TransferStateEvent::decode_exact(unsafe { raw_slice(ptr, len) }) {
-        Ok(ev) => push_http_transfer_state(ev).as_i32(),
-        Err(_) => NvModStatus::Codec.as_i32(),
-    }
 }
 
 /// Supplies the URL of a resume token during synchronous `resume_url`.

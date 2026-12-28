@@ -15,6 +15,13 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
+# Composable `view!` video player surface and familiar controls overlay (`VideoPlayerView`).
+view = [
+    "dep:nativeview-reactive",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
+]
 # Opt-in runtime DevTools plugin (`ViewDevToolsPlugin` + `NV02` surface, node inspector, headless actions).
 devtools = [
     "dep:nativeview-engine",

@@ -36,7 +36,12 @@ impl YogaLayoutEngine {
     /// Re-attaches [`nativeview_layout::TopLayerIndex::hoisted`] onto `root`, detaching transitioning
     /// overlays from their old Yoga parent before re-attaching them to satisfy Yoga's
     /// `getOwner() == nullptr` rule. Runs only when the hoisted set changed (`overlays_dirty`).
-    pub(crate) fn reconcile_hoisted_overlays(&mut self, store: &NodeStore, root: NodeId) {
+    pub(crate) fn reconcile_hoisted_overlays(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        env: &nativeview_layout::DisplayEnv<'_>,
+    ) {
         if self.dry_run || !self.overlays_dirty {
             return;
         }
@@ -96,7 +101,7 @@ impl YogaLayoutEngine {
         // Step 2: Resync old non-root DOM parents first (removes newly-hoisted overlays from them).
         for &p in &parents_to_resync {
             if p != root && store.is_live(p) {
-                self.sync_children_of(store, p, 0);
+                self.sync_children_of_with_env(store, p, 0, env);
             }
         }
         self.overlay_resync_scratch = parents_to_resync;
@@ -105,7 +110,7 @@ impl YogaLayoutEngine {
         self.hoisted_overlays = next_hoisted;
         self.overlay_hoist_scratch = prev_hoisted;
         if store.is_live(root) {
-            self.sync_children_of(store, root, 0);
+            self.sync_children_of_with_env(store, root, 0, env);
         }
         self.layout_dirty = true;
     }

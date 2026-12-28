@@ -20,22 +20,40 @@ export class {{ r.name }}View {
   /** Longest accepted list. */
   static readonly MAX_{{ self.screaming(l.name) }}S = {{ l.max }};
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+  /** Largest accepted slice count. */
+  static readonly MAX_{{ self.screaming(ws.name) }}S = {{ ws.max }};
+  /** Largest accepted word length of one slice. */
+  static readonly MAX_{{ self.screaming(ws.name) }}_WORDS = {{ ws.max_slice_words }};
+{%- endif %}
 
 {%- for (ty, name) in self.ts_members() %}
   readonly {{ name }}: {{ ty }};
 {%- endfor %}
-{%- if r.list.is_some() %}
+{%- if self.needs_view() %}
   private readonly view: DataView;
+{%- endif %}
+{%- if r.list.is_some() %}
   private readonly items: number;
+{%- endif %}
+{%- if r.slices.is_some() %}
+  private readonly raw: Uint8Array;
+  private readonly slicesTable: number;
 {%- endif %}
 
   private constructor({{ self.ts_params() }}) {
 {%- for (_, name) in self.ts_members() %}
     this.{{ name }} = {{ name }};
 {%- endfor %}
-{%- if r.list.is_some() %}
+{%- if self.needs_view() %}
     this.view = view;
+{%- endif %}
+{%- if r.list.is_some() %}
     this.items = items;
+{%- endif %}
+{%- if r.slices.is_some() %}
+    this.raw = raw;
+    this.slicesTable = slicesTable;
 {%- endif %}
   }
 
@@ -61,6 +79,9 @@ export class {{ r.name }}View {
 {%- endif %}
 {%- if r.list.is_some() %}
     let items = 0;
+{%- endif %}
+{%- if r.slices.is_some() %}
+    let slicesTable = 0;
 {%- endif %}
 {%- for s in r.shapes %}
 {%- if r.header.is_some() %}
@@ -117,6 +138,11 @@ export class {{ r.name }}View {
 {%- endif %}
       {{ t.camel }} = decodeUtf8Strict(bytes.subarray({{ s.after + 4 }}, end));
 {%- endif %}
+{%- else if s.has_slices %}
+{%- if let Some(ws) = r.slices %}
+      slicesTable = {{ s.after / 4 }};
+      if (!valid{{ ws.pascal }}s(view, size, slicesTable, {{ ws.count.camel }})) return null;
+{%- endif %}
 {%- else %}
       if (size !== {{ s.after }}) return null;
 {%- endif %}
@@ -147,6 +173,18 @@ export class {{ r.name }}View {
 {%- endif %}
   }
 {%- endfor %}
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+  /** Sub-slice `i` bytes (empty when `i` is out of range or no integer). */
+  {{ ws.camel }}Bytes(i: number): Uint8Array {
+    if (!(Number.isInteger(i) && i >= 0 && i < this.{{ ws.count.camel }})) return new Uint8Array(0);
+    const startWord = i === 0
+      ? this.slicesTable + this.{{ ws.count.camel }}
+      : this.view.getUint32((this.slicesTable + i - 1) * 4, true);
+    const endWord = this.view.getUint32((this.slicesTable + i) * 4, true);
+    return this.raw.subarray(startWord * 4, endWord * 4);
+  }
 {%- endif %}
 }
 {%- if let Some(l) = r.list %}
@@ -183,5 +221,21 @@ function valid{{ l.pascal }}s(view: DataView, size: number, at: number, count: n
   void view;
 {%- endif %}
   return true;
+}
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+/** Whether `count` word-slices whose end table starts at word `tableWords` end the record. */
+function valid{{ ws.pascal }}s(view: DataView, size: number, tableWords: number, count: number): boolean {
+  const totalWords = size >>> 2;
+  const dataStart = tableWords + count;
+  if (dataStart > totalWords) return false;
+  let prev = dataStart;
+  for (let i = 0; i < count; i++) {
+    const end = view.getUint32((tableWords + i) * 4, true);
+    if (end <= prev || end > totalWords || end - prev > {{ ws.max_slice_words }}) return false;
+    prev = end;
+  }
+  return prev === totalWords;
 }
 {%- endif %}

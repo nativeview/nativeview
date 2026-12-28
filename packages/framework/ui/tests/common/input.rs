@@ -33,9 +33,23 @@ impl UiHarness {
     }
 
     pub fn push_keydown(&mut self, batch: &mut EventBatchBuf, tid: &str, key: &str, shift: bool) {
+        self.push_keydown_with(batch, tid, key, EventFlags::from_modifiers(false, false, shift, false, false));
+    }
+
+    /// Dispatches a `KeyDown` carrying explicit `flags` (modifier chords, IME composition), renders
+    /// once, and returns whether any listener handled it (ignored chords may legitimately not be).
+    pub fn keydown_with(&mut self, tid: &str, key: &str, flags: EventFlags) -> bool {
+        let mut batch = EventBatchBuf::new();
+        self.push_keydown_with(&mut batch, tid, key, flags);
+        let handled = self.dispatch_events(batch.as_validated());
+        self.render();
+        handled
+    }
+
+    pub fn push_keydown_with(&mut self, batch: &mut EventBatchBuf, tid: &str, key: &str, flags: EventFlags) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
-        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key, code: "", flags: EventFlags::from_modifiers(false, false, shift, false, false), key_code: 0 });
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: id, timestamp: ts, key, code: "", flags, key_code: 0 });
     }
 
     /// Dispatches a host `Custom { name }` event; bridged native `<dialog>` `close` /

@@ -46,11 +46,24 @@ impl Scene2DTarget for GpuScene2D {
     }
 }
 
+/// Computes the quadratic Bezier control point midway between `p0` and `p2` offset
+/// perpendicularly by `bend`.
+#[inline]
+#[must_use]
+pub fn curved_control(p0: [f32; 2], p2: [f32; 2], bend: f32) -> [f32; 2] {
+    let dx = p2[0] - p0[0];
+    let dy = p2[1] - p0[1];
+    let mid_x = 0.5 * (p0[0] + p2[0]);
+    let mid_y = 0.5 * (p0[1] + p2[1]);
+    [mid_x - dy * bend, mid_y + dx * bend]
+}
+
 /// Optional adapter bridging `nativeview-graph-layout` into any [`Scene2DTarget`].
 #[cfg(feature = "graph-layout")]
 pub mod graph_layout {
     use nativeview_graph_layout::{Bundle, FocusLayout, Forest, Graph, OverviewLayout};
 
+    pub use super::curved_control;
     use super::Scene2DTarget;
     use crate::labels::{LabelAnchor, LabelInstance};
     use crate::primitives::{CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId};
@@ -382,13 +395,5 @@ pub mod graph_layout {
                 target.add_label(lbl);
             }
         }
-    }
-
-    fn curved_control(p0: [f32; 2], p2: [f32; 2], bend: f32) -> [f32; 2] {
-        let dx = p2[0] - p0[0];
-        let dy = p2[1] - p0[1];
-        let mid_x = 0.5 * (p0[0] + p2[0]);
-        let mid_y = 0.5 * (p0[1] + p2[1]);
-        [mid_x - dy * bend, mid_y + dx * bend]
     }
 }

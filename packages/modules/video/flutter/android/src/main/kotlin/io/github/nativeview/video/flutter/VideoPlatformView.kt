@@ -9,17 +9,14 @@ import android.widget.FrameLayout
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
+import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.video.SurfaceSizing
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 
 /**
- * Flutter [PlatformView] hosting a [SurfaceView] whose bounds are computed via single-source
- * [SurfaceSizing.computeSurfaceSize] while forwarding [SurfaceHolder.Callback] events
- * to [NvVideoFlutterPlugin].
- *
- * Presentation metadata (`controlsEnabled`, `posterUri`, `sampling`) is recorded on the view for
- * synchronization while transport controls and poster chrome are rendered by the Flutter/NV
- * overlay UI layer.
+ * Flutter [PlatformView] hosting a clipped [SurfaceView] whose bounds and framing are computed
+ * via single-source [SurfaceSizing.computeFramedLayout] while forwarding [SurfaceHolder.Callback]
+ * events to [NvVideoFlutterPlugin].
  */
 internal class VideoPlatformView(
     context: Context,
@@ -29,12 +26,40 @@ internal class VideoPlatformView(
     initialPosterUri: String,
     initialSampling: Int,
     private val plugin: NvVideoFlutterPlugin,
+    initialPositionX: Float = 0.5f,
+    initialPositionY: Float = 0.5f,
+    initialViewX: Float = 0f,
+    initialViewY: Float = 0f,
+    initialViewW: Float = 1f,
+    initialViewH: Float = 1f,
+    initialPip: Boolean = false,
+    initialPipRequestGen: Int = 0,
 ) : PlatformView {
 
     val surfaceView: SurfaceView = SurfaceView(context)
+    private val clipContainer: FrameLayout = FrameLayout(context).apply {
+        clipChildren = true
+        clipToPadding = true
+    }
     var fitMode: Int = normalizeFit(initialFit)
         private set
+    var positionX: Float = initialPositionX
+        private set
+    var positionY: Float = initialPositionY
+        private set
+    var viewX: Float = initialViewX
+        private set
+    var viewY: Float = initialViewY
+        private set
+    var viewW: Float = initialViewW
+        private set
+    var viewH: Float = initialViewH
+        private set
     var controlsEnabled: Boolean = initialControls
+        private set
+    var pipEnabled: Boolean = initialPip
+        private set
+    var pipRequestGen: Int = initialPipRequestGen
         private set
     var posterUri: String = initialPosterUri
         private set
@@ -75,12 +100,20 @@ internal class VideoPlatformView(
     init {
         container.clipChildren = true
         container.clipToPadding = true
-        container.addView(
+        clipContainer.addView(
             surfaceView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER,
+                Gravity.TOP or Gravity.START,
+            ),
+        )
+        container.addView(
+            clipContainer,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.TOP or Gravity.START,
             ),
         )
         surfaceView.holder.addCallback(holderCallback)
@@ -88,6 +121,11 @@ internal class VideoPlatformView(
     }
 
     override fun getView(): View = container
+
+    fun currentFraming(): MediaFitPlacement.Framing = MediaFitPlacement.Framing(
+        SurfaceSizing.videoFitToImageFit(fitMode),
+        positionX, positionY, viewX, viewY, viewW, viewH,
+    )
 
     fun updateFit(mode: Int) {
         val next = normalizeFit(mode)
@@ -105,10 +143,31 @@ internal class VideoPlatformView(
         relayoutSurface()
     }
 
-    fun updatePresentation(controls: Boolean, poster: String, samplingValue: Int) {
+    fun updatePresentation(
+        controls: Boolean,
+        poster: String,
+        samplingValue: Int,
+        posX: Float = positionX,
+        posY: Float = positionY,
+        vx: Float = viewX,
+        vy: Float = viewY,
+        vw: Float = viewW,
+        vh: Float = viewH,
+        pip: Boolean = pipEnabled,
+    ) {
+        val framingChanged = positionX != posX || positionY != posY ||
+            viewX != vx || viewY != vy || viewW != vw || viewH != vh
         controlsEnabled = controls
         posterUri = poster
         sampling = samplingValue
+        positionX = posX
+        positionY = posY
+        viewX = vx
+        viewY = vy
+        viewW = vw
+        viewH = vh
+        pipEnabled = pip
+        if (framingChanged) relayoutSurface()
     }
 
     override fun dispose() {
@@ -137,27 +196,41 @@ internal class VideoPlatformView(
         val availW = (containerW - padL - padR).coerceAtLeast(0)
         val availH = (containerH - padT - padB).coerceAtLeast(0)
         if (availW == 0 || availH == 0) {
-            surfaceView.layout(padL, padT, padL, padT)
+            clipContainer.layout(padL, padT, padL, padT)
+            surfaceView.layout(0, 0, 0, 0)
             return
         }
-        val (targetW, targetH) = SurfaceSizing.computeSurfaceSize(
-            availW,
-            availH,
-            videoWidth,
-            videoHeight,
-            fitMode,
+        val layout = SurfaceSizing.computeFramedLayout(
+            availW, availH, videoWidth, videoHeight, currentFraming(),
         )
-        val dx = padL + (availW - targetW) / 2
-        val dy = padT + (availH - targetH) / 2
+        if (layout.empty) {
+            clipContainer.layout(padL, padT, padL, padT)
+            surfaceView.layout(0, 0, 0, 0)
+            return
+        }
+        val cx = padL + layout.clipLeft
+        val cy = padT + layout.clipTop
+        clipContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(layout.clipWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(layout.clipHeight, View.MeasureSpec.EXACTLY),
+        )
+        clipContainer.layout(cx, cy, cx + layout.clipWidth, cy + layout.clipHeight)
+        val ix = layout.imageLeft - layout.clipLeft
+        val iy = layout.imageTop - layout.clipTop
         surfaceView.measure(
-            View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(layout.imageWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(layout.imageHeight, View.MeasureSpec.EXACTLY),
         )
-        surfaceView.layout(dx, dy, dx + targetW, dy + targetH)
+        surfaceView.layout(ix, iy, ix + layout.imageWidth, iy + layout.imageHeight)
     }
 
     private fun normalizeFit(raw: Int): Int = when (raw) {
-        VideoResizeMode.CONTAIN, VideoResizeMode.COVER, VideoResizeMode.FILL -> raw
+        VideoResizeMode.CONTAIN,
+        VideoResizeMode.COVER,
+        VideoResizeMode.FILL,
+        VideoResizeMode.NONE,
+        VideoResizeMode.SCALE_DOWN,
+        -> raw
         else -> VideoResizeMode.CONTAIN
     }
 }
@@ -175,6 +248,17 @@ internal class VideoPlatformViewFactory(
         val controls = (params["controls"] as? Boolean) ?: true
         val posterUri = (params["posterUri"] as? String) ?: ""
         val sampling = (params["sampling"] as? Number)?.toInt() ?: 0
-        return VideoPlatformView(context, sessionId, fit, controls, posterUri, sampling, plugin)
+        val posX = (params["positionX"] as? Number)?.toFloat() ?: 0.5f
+        val posY = (params["positionY"] as? Number)?.toFloat() ?: 0.5f
+        val vx = (params["viewX"] as? Number)?.toFloat() ?: 0f
+        val vy = (params["viewY"] as? Number)?.toFloat() ?: 0f
+        val vw = (params["viewW"] as? Number)?.toFloat() ?: 1f
+        val vh = (params["viewH"] as? Number)?.toFloat() ?: 1f
+        val pip = (params["pip"] as? Boolean) ?: false
+        val pipGen = (params["pipRequestGen"] as? Number)?.toInt() ?: 0
+        return VideoPlatformView(
+            context, sessionId, fit, controls, posterUri, sampling, plugin,
+            posX, posY, vx, vy, vw, vh, pip, pipGen,
+        )
     }
 }

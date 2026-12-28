@@ -78,16 +78,21 @@
 pub mod api_view;
 pub mod config;
 pub mod hooks;
+#[cfg(feature = "compile")]
+pub mod llms;
+pub mod locale;
 pub mod primitives;
 pub mod registry;
 pub mod render;
 pub mod route;
 pub mod scroll_spy;
 pub mod search_helpers;
+pub mod search_provider;
 pub mod shell;
 pub mod state;
 pub mod theme;
 pub mod tokens;
+pub mod walkthrough;
 
 use std::sync::Arc;
 
@@ -105,10 +110,27 @@ use nativeview_view::{component, ReactiveSurface, View};
 pub use config::{normalize_base_path, DocsNavSection, DocsSiteConfig};
 pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
 #[cfg(feature = "compile")]
+pub use llms::{
+    LLMS_FULL_TXT, LLMS_TXT, LlmsBundle, LlmsEmitSummary, LlmsExtraLink, LlmsExtraSection,
+    LlmsOptions, canonical_html_url, markdown_alternate_link_tag, markdown_url_for,
+    nav_ordered_pages, out_path_for,
+};
+pub use locale::{
+    DocsLocaleConfig, DocsUiStrings, apply_locale_prefix, filter_nav_for_locale,
+    resolve_localized_page, strip_locale_prefix,
+};
+#[cfg(feature = "compile")]
 pub use registry::default_component_registry;
 pub use registry::{
-    CustomPageRegistry, CustomPageRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry,
-    PlaygroundRenderer,
+    CustomPageRegistry, CustomPageRenderer, DocsComponentContext, DocsComponentRegistry,
+    DocsComponentRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
+};
+pub use search_provider::{
+    AsyncSearchProvider, DocsSearchContext, DocsSearchEntity, IntentRule, IntentSynonymIndex,
+};
+pub use walkthrough::{
+    SpotlightPlacement, SpotlightRect, WalkthroughDriver, WalkthroughHandle, WalkthroughLocator,
+    WalkthroughOverlay, WalkthroughStep, use_walkthrough,
 };
 pub use primitives::{
     demo_action, demo_choice, demo_range, demo_toggle, module_zoom_key, page_module, parse_lang_only_list,
@@ -134,13 +156,14 @@ pub use scroll_spy::{
 };
 pub use search_helpers::{active_heading_for_scroll, search_match_segments};
 pub use shell::{
-    Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, DocsTocMobile, DocsWorkbench,
-    PageFooter, SearchModal,
+    Breadcrumbs, DocsNavbar, DocsShell, DocsShellOptions, DocsSidebar, DocsToc, DocsTocMobile,
+    DocsWorkbench, PageFooter, SearchModal,
 };
 pub use state::{
-    api_page_title, category_key, is_api_content_route, navigate_to, navigate_to_target,
-    use_docs_state, DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle,
-    DocsViewport, SearchIndexSource, SidebarDisclosure, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
+    api_crate_for_public_route, api_page_title, category_key, docs_language_for_sdk_route,
+    docs_language_sdk_route, is_api_content_route, navigate_to, navigate_to_target, use_docs_state,
+    DocsAppState, DocsLanguage, DocsLanguageCell, DocsState, DocsStateHandle, DocsViewport,
+    SearchIndexSource, SidebarDisclosure, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
     callout_tone, docs_theme, docs_theme_config, snapshot_appearance, syntax_color,
@@ -208,6 +231,38 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
 
     RouterProvider::new(initial_route, |_route: &DocsRoute| ())
         .child((RouterRouteSync::new(docs_state), DocsShell::new()))
+}
+
+/// Embeddable documentation view designed to mount cleanly inside an existing application's
+/// `ThemeProvider`, `FocusScopeProvider`, `ShortcutProvider`, and router without claiming root
+/// providers or installing a second `RouterProvider<DocsRoute>`.
+#[component]
+pub fn EmbeddedDocsView(
+    /// Initial documentation state for the embedded docs instance.
+    initial: DocsAppState,
+    /// Controls which shell providers and chrome are mounted (defaults to [`DocsShellOptions::embedded`]).
+    #[prop(default = DocsShellOptions::embedded())]
+    options: DocsShellOptions,
+) -> impl View {
+    let state_handle = initial.config.state_handle.clone();
+    if let Some(highlighter) = initial.config.code_highlighter.clone() {
+        render::code_block::provide_ambient_code_highlighter(Some(highlighter), false);
+    }
+    let (docs_state, shared_sig) = DocsState::mount_from(initial);
+    provide_context(docs_state);
+    nativeview_motion::projection::LayoutGroup::provide(ZOOM_LAYOUT_GROUP);
+    let zoom_handoff = ZoomHandoff::new();
+    provide_context(zoom_handoff);
+    create_effect(move || zoom_handoff.retain_for(&docs_state.active_route()));
+    nativeview_markdown::provide_markdown_host_context(DocsMarkdownHost::context(docs_state));
+    let bind_token = state_handle.bind(shared_sig);
+    on_cleanup(move || {
+        state_handle.unbind_if_same(bind_token);
+    });
+    hooks::use_sync_docs_state_handle(docs_state);
+    scroll_spy::use_copy_reset_timer(docs_state);
+
+    DocsShell::new().options(options)
 }
 
 /// Create a mounted [`ReactiveSurface`] for a compiled documentation site at the root route `"/"`.

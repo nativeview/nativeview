@@ -29,6 +29,18 @@ nativeview_abi::nv_policy! {
     /// Distinguishes an explicit `(0, 0)` caret report from a zero-filled `[0; 6]` payload
     /// (no selection reported).
     pub const TEXT_INPUT_EVENT_SELECTION_PRESENT: u32 = 1;
+    /// Bit 0 of `TextInputEvent::SelectionRect` `payload[4]` flags: rect payload is populated.
+    pub const TEXT_INPUT_RECT_FLAG_PRESENT: u32 = 1;
+    /// Bit 1 of `TextInputEvent::SelectionRect` `payload[4]` flags: rect encloses a non-collapsed range.
+    pub const TEXT_INPUT_RECT_FLAG_RANGE: u32 = 2;
+    /// Bit 2 of `TextInputEvent::SelectionRect` `payload[4]` flags: rect is clipped by the field viewport.
+    pub const TEXT_INPUT_RECT_FLAG_CLIPPED: u32 = 4;
+    /// Bit 3 of `TextInputEvent::SelectionRect` `payload[4]` flags: caret/selection line reads right-to-left.
+    pub const TEXT_INPUT_RECT_FLAG_RTL: u32 = 8;
+    /// Bit 4 of `TextInputEvent::SelectionRect` `payload[4]` flags: active IME composition preedit.
+    pub const TEXT_INPUT_RECT_FLAG_COMPOSING: u32 = 16;
+    /// Sentinel value for `TextInput::rect_query_start` meaning "query the live active caret/selection".
+    pub const TEXT_INPUT_RECT_QUERY_LIVE: u64 = 0xFFFF_FFFF;
 }
 
 /// Directional UTF-8 byte selection range inside a `TextInput` buffer.

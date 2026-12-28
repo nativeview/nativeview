@@ -12,6 +12,6 @@ if(NOT TARGET nv_lottie_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_lottie_gtk ALIAS nv::lottie_gtk TOOLKIT GTK
-    SOURCES LottieWidget.cpp PaintComponent.cpp LIBS nv::lottie_cxx
+    SOURCES Widget.cpp PaintComponent.cpp LIBS nv::lottie_cxx
   )
 endif()

@@ -12,13 +12,7 @@ use nativeview_gpu_canvas::{
 type RectSpec = (u32, &'static str, [f32; 2], [f32; 2], u32);
 type NodeSpec = (u32, &'static str, [f32; 2], f32, u32, i32);
 
-fn curved_ctrl(p0: [f32; 2], p2: [f32; 2], bend: f32) -> [f32; 2] {
-    let dx = p2[0] - p0[0];
-    let dy = p2[1] - p0[1];
-    let mx = 0.5 * (p0[0] + p2[0]);
-    let my = 0.5 * (p0[1] + p2[1]);
-    [mx - dy * bend, my + dx * bend]
-}
+use nativeview_gpu_canvas::curved_control as curved_ctrl;
 
 pub(crate) fn populate_cluster_network(
     scene: &mut GpuScene2D,

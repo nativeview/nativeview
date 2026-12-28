@@ -88,6 +88,8 @@ impl PendingStylePatch {
             || other.patch.get_semantic_color(Typography::COLOR).is_some();
         let other_radius = other.patch.get_prop(Visual::BORDER_RADIUS);
         let other_curve = other.patch.get_prop(Visual::CORNER_CURVE);
+        let other_concentric = other.patch.get_prop(Visual::CORNER_RADIUS_MODE)
+            == Some(nativeview_tables::tables::CornerRadiusMode::Concentric);
 
         self.patch.merge(&other.patch);
 
@@ -101,6 +103,9 @@ impl PendingStylePatch {
         }
         if let Some(ref v) = other.border_shape {
             self.border_shape = Some(v.clone());
+            self.shape_edits.clear();
+        } else if other_concentric {
+            self.border_shape = None;
             self.shape_edits.clear();
         } else {
             if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape

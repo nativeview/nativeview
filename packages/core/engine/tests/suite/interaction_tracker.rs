@@ -66,13 +66,13 @@ fn hover_press_drag_off_focus_disabled_and_unmount() {
     assert_eq!(t.blur(), &[n20]);
     assert_eq!(t.set_focus(Some(n20), FocusModality::Keyboard), &[n20]);
 
-    // 5. Disabled clears active, focus and capture; rejects new press / focus; keeps hover.
+    // 5. Disabled clears active, focus and capture; rejects new press / focus; suppresses hover.
     let _ = t.pointer_move_with(MOUSE, Some(n20), leaf);
     let _ = down(&mut t, MOUSE, n20);
     t.pointers_mut().capture_now(MOUSE, n20, true).unwrap();
     assert_eq!(t.set_disabled_slice(n20, true), &[n20]);
     assert_eq!((t.active(), t.focused(), t.captured()), (None, None, None));
-    assert_eq!(t.state(n20), InteractionState::HOVER | InteractionState::DISABLED);
+    assert_eq!(t.state(n20), InteractionState::DISABLED);
     let _ = t.pointer_up_with(MOUSE, Some(n20), leaf);
     let _ = down(&mut t, MOUSE, n20);
     assert_eq!(t.active(), None, "a disabled node cannot become active");
@@ -335,4 +335,43 @@ fn focus_within_clears_and_reports_dirty_on_disable_remove_and_prune() {
     assert_eq!(t.state(panel), InteractionState::NONE);
     assert_eq!(t.state(root), InteractionState::NONE);
     assert_eq!(t.state(btn), InteractionState::NONE);
+}
+
+#[test]
+fn disabled_ancestor_suppresses_active_on_descendant_press_and_mid_press_disable() {
+    let (root, panel, btn) = (NodeId::new(1, 0), NodeId::new(2, 0), NodeId::new(3, 0));
+    let parent = move |n: NodeId| match n.index() {
+        3 => Some(panel),
+        2 => Some(root),
+        _ => None,
+    };
+
+    let mut t = InteractionTracker::new();
+
+    // 1. Pressing a child inside an already-disabled ancestor must NOT mark child ACTIVE or HOVER.
+    let _ = t.set_disabled_slice(panel, true);
+    let _ = t.pointer_move_with(MOUSE, Some(btn), parent);
+    assert!(!t.state(btn).contains(InteractionState::HOVER));
+    assert_eq!(
+        t.pointer_down_with(MOUSE, [0.0, 0.0], TimestampUs(1), Some(btn), parent),
+        Ok(true)
+    );
+    assert_eq!(t.active(), None);
+    assert!(!t.state(btn).contains(InteractionState::ACTIVE));
+    assert!(!t.state(panel).contains(InteractionState::ACTIVE));
+    let _ = t.pointer_up_with(MOUSE, Some(btn), parent);
+    let _ = t.set_disabled_slice(panel, false);
+
+    // 2. Disabling an ancestor mid-press clears ACTIVE on the pressed descendant and ancestors.
+    let _ = t.pointer_move_with(MOUSE, Some(btn), parent);
+    assert_eq!(
+        t.pointer_down_with(MOUSE, [0.0, 0.0], TimestampUs(2), Some(btn), parent),
+        Ok(true)
+    );
+    assert!(t.state(btn).contains(InteractionState::ACTIVE));
+    let dirty = t.set_disabled_slice(panel, true);
+    assert!(dirty.contains(&btn));
+    assert_eq!(t.active(), None);
+    assert!(!t.state(btn).contains(InteractionState::ACTIVE));
+    assert!(!t.state(panel).contains(InteractionState::ACTIVE));
 }

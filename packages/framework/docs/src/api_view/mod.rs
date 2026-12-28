@@ -107,14 +107,15 @@ pub fn ApiPageView() -> impl View {
 
     Match::new(
         move || {
-            let route = state.active_content_route().unwrap_or_default();
+            let route = state.active_unlocalized_content_route().unwrap_or_default();
             let rev = state.signals.api_index_rev().get();
             let language = state.language();
-            (route, rev, language)
+            let locale = state.locale();
+            (route, rev, language, locale)
         },
-        move |(content_route, _, language): &(String, u64, DocsLanguage)| {
+        move |(content_route, _, language, _): &(String, u64, DocsLanguage, String)| {
             let index = state.with_untracked(|s| Arc::clone(&s.api_index));
-            let api_lang = language.to_api();
+            let api_lang = *language;
             match index.lookup_route_in(content_route, api_lang) {
                 Some(ApiRouteMatch::Index) => AnyView::new(ApiIndexView::new(index, *language)),
                 Some(ApiRouteMatch::Crate { crate_idx, .. }) => {
@@ -158,7 +159,7 @@ pub fn ApiPageView() -> impl View {
 fn ApiIndexView(index: Arc<ApiIndex>, language: DocsLanguage) -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let api_lang = language.to_api();
+    let api_lang = language;
     let lang_label = language.label();
 
     let mut available_cards: Vec<AnyView> = Vec::new();
@@ -169,7 +170,7 @@ fn ApiIndexView(index: Arc<ApiIndex>, language: DocsLanguage) -> impl View {
         let item_count = index.items_for_crate_in(crate_idx, api_lang).count();
         items_in_lang += item_count;
         let available = item_count > 0;
-        let target = config.docs_route_for_content(&krate.route());
+        let target = state.with_untracked(|s| s.localized_route_for_content(&krate.route()));
         let href = config.resolve_href(target.as_str());
         let tid = format!("docs-api-crate-{}", krate.name);
         let anchor_id = format!("crate-{}", krate.name);
@@ -437,7 +438,7 @@ fn ApiIndexView(index: Arc<ApiIndex>, language: DocsLanguage) -> impl View {
 fn ApiNotFoundView(route: String, index_empty: bool) -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let api_root = config.docs_route_for_content("/api");
+    let api_root = state.with_untracked(|s| s.localized_route_for_content("/api"));
     let href = config.resolve_href(api_root.as_str());
     let msg = if index_empty {
         "Loading API reference index…".to_owned()

@@ -7,6 +7,7 @@ mod app_files;
 pub mod box_shape;
 mod hooks;
 mod host;
+pub(crate) mod paragraph_hooks;
 pub use host::{
     nv_runtime_owned_complete_trampoline, nv_runtime_owned_event_trampoline,
     nv_runtime_release_buf, NvOwnedCompleteCtx, NvOwnedEventCtx,
@@ -60,6 +61,7 @@ fn runtime_catch_unwind<T>(op: &'static str, fallback: T, f: impl FnOnce() -> T)
 }
 
 /// Host-owned opaque context pointer handed back to host callbacks (wake, text measurement).
+#[derive(Clone, Copy)]
 struct SendPtr(*mut c_void);
 
 impl SendPtr {
@@ -551,7 +553,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     destroy: rt_destroy,
     set_wake_callback: rt_set_wake_callback,
     set_viewport: rt_set_viewport,
-    set_paragraph_measurer: hooks::rt_set_paragraph_measurer,
+    set_paragraph_measurer: paragraph_hooks::rt_set_paragraph_measurer,
     attach_app_interface: rt_attach_app_interface,
     load_app_module: app_files::rt_load_app_module,
     set_props: hooks::rt_set_props,
@@ -611,6 +613,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     cancel_host_request: host::rt_cancel_host_request,
     frame0_key: app_files::rt_frame0_key,
     set_host_event_callback: host::rt_set_host_event_callback,
+    set_paragraph_placeholder_measurer: paragraph_hooks::rt_set_paragraph_placeholder_measurer,
 };
 
 /// Direct C ABI export for advertising host compositor animation offload capabilities

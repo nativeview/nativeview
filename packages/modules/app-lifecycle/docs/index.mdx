@@ -1,0 +1,55 @@
+---
+title: "App lifecycle"
+type: how-to
+description: "Observe foreground and background state, page transitions, unsaved-work guards, and OS background tasks."
+order: 0
+---
+
+# App lifecycle
+
+Read whether your app is in the foreground, react to hide and show transitions, register unsaved-work guards, and schedule OS background work. Probe `capabilities()` first. A method the platform cannot honor returns `false` or `Unsupported`.
+
+## Observe visibility
+
+Subscribe to state changes for the five lifecycle states. Pair that with page transitions when you need hide and show. On the Web, those transitions include the back/forward cache persisted flag.
+
+<LangTabs>
+
+```rust file=../examples/lifecycle.rs region=state
+```
+
+```swift file=../examples/swift/main.swift region=state
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=state
+```
+
+```dart file=../examples/dart/main.dart region=state
+```
+
+```cpp file=../examples/cpp/main.cpp region=state
+```
+
+```typescript file=../examples/typescript/main.ts region=state
+```
+
+</LangTabs>
+
+## Guard unsaved work
+
+Register an unload guard while the user has unsaved edits, and drop it as soon as the work is saved. The host attaches the unload listener only while at least one guard is active, so a clean page can still enter the back/forward cache. Dropping the guard unregisters it.
+
+## Schedule background work
+
+On iOS, tvOS, and visionOS, list permitted identifiers in the Info.plist key for background tasks. The Apple host reads that list at launch and registers each identifier. A failed register call is not treated as registered. Android uses WorkManager. Web and desktop hosts report background tasks as unsupported and return `false`.
+
+## Check platform support
+
+| Platform | Visibility | Page transitions | Unload guards | Background tasks |
+| :--- | :--- | :--- | :--- | :--- |
+| Web | Visibility, focus, and freeze | Hide and show with persisted | Unload prompt while a guard is held | No |
+| iOS | Application active and background notices | Mapped from those notices | Reported in the snapshot | Background task scheduler |
+| macOS | Application active, hide, terminate | Mapped from those notices | Termination veto from guard state | No |
+| Android | Process lifecycle owner | Mapped from start and stop | Not a system close prompt | WorkManager |
+| Linux | Screen saver lock through D-Bus | Hide and show on lock | Snapshot only | No |
+| Windows | Session lock and power suspend | Hide and show on those events | End-session query and shutdown block | No |

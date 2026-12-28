@@ -7,18 +7,16 @@ use std::sync::Arc;
 
 use nativeview_abi::HostServiceId;
 use nativeview_app::{DirectHostHandle, use_direct_event, use_direct_host};
-use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nativeview_clipboard::{ClipboardService, DirectClipboardClient};
 use nativeview_desktop_menu::{
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
+    ContextMenuRequest, DesktopMenuCapabilities, DesktopMenuEvent,
     DesktopMenuService, DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 use nativeview_haptics::{
-    DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, NotificationHaptic,
+    DirectHapticsClient, HapticsService, ImpactStyle, NotificationHaptic,
 };
 use nativeview_host_services::{ServiceError, ServiceSlots};
-use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingService, NV_MOD_LINKING_SERVICE_ID,
     validate_linking_url,
@@ -28,8 +26,7 @@ use nativeview_reactive::create_effect;
 use nativeview_reactive::{ScopeId, provide_context_in_scope};
 pub use nativeview_router::{LaunchUrlSync, drain_pending_urls, take_pending_url};
 #[cfg(feature = "secure-store")]
-use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend, SecureStoreService};
-use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreService};
 use nativeview_system_env::{
     DirectSystemEnvClient, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvService, ThemeSnapshot,

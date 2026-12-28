@@ -207,7 +207,7 @@ where
     let (restored_from_dev_reload, active_dev_gen) = if let Some(ref url) = ws_url
         && let Ok(Some(storage)) = window.session_storage()
     {
-        let key = crate::session::hot_reload::reload_state_storage_key(url, surface_id, mount_id);
+        let key = crate::session::hot_reload::reload_state_slot_key(url, surface_id, mount_id);
         let raw = storage.get_item(&key).ok().flatten();
         // Always remove the one-shot reload payload (including on `?reset`) so stale state never lingers.
         let _ = storage.remove_item(&key);
@@ -281,6 +281,7 @@ where
         }
     };
     session_val.replace_backend_with_viewport(backend, viewport);
+    session_val.backend_mut().sync_browser_media_env(&window);
     if let Some(pre_boot) = hooks.on_pre_boot_session.take() {
         pre_boot(&mut session_val, should_hydrate);
     }

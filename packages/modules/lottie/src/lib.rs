@@ -13,6 +13,7 @@
 pub mod builder;
 pub mod direct;
 pub mod eval;
+pub mod flags;
 pub mod format;
 pub mod parser;
 pub mod policy;
@@ -55,8 +56,8 @@ pub use runtime_service::{
     wire_to_direct_lottie_service, LottieRuntimeServiceHandle, LottieRuntimeServiceOps,
 };
 pub use types::{
-    LottieConfig, LottieEvent, LottieFit, LottieLoopMode, LottiePlaybackState, LottiePlaybackStep,
-    LottieSpec, LOTTIE_INHERIT_TEXT_COLOR_BIT, LOTTIE_MIRROR_DIRECTIONAL_BIT,
+    LottieConfig, LottieEvent, LottieFit, LottieFlags, LottieLoopMode, LottiePlaybackState,
+    LottiePlaybackStep, LottieSpec, LOTTIE_INHERIT_TEXT_COLOR_BIT, LOTTIE_MIRROR_DIRECTIONAL_BIT,
     LOTTIE_REDUCED_MOTION_BIT,
 };
 #[cfg(feature = "view")]
@@ -89,7 +90,7 @@ pub struct Lottie {
     /// Bitflags (`LOTTIE_REDUCED_MOTION_BIT`, `LOTTIE_MIRROR_DIRECTIONAL_BIT`,
     /// `LOTTIE_INHERIT_TEXT_COLOR_BIT`).
     #[effect(paint)]
-    pub lottie_flags: u8,
+    pub lottie_flags: LottieFlags,
     /// Playback speed multiplier (`< 0.0` plays in reverse; `0.0` pauses).
     #[effect(paint)]
     #[default(1.0)]
@@ -130,7 +131,7 @@ pub fn read_lottie_config(store: &NodeStore, node: NodeId) -> Option<LottieConfi
         row.playing(),
         row.loop_mode(),
         row.fit(),
-        row.lottie_flags(),
+        row.lottie_flags().bits(),
         row.speed(),
         row.progress(),
         row.start_frame(),
@@ -170,7 +171,7 @@ pub fn read_lottie_node<'a>(
         row.playing(),
         row.loop_mode(),
         row.fit(),
-        row.lottie_flags(),
+        row.lottie_flags().bits(),
         row.speed(),
         row.progress(),
         row.start_frame(),
@@ -207,7 +208,7 @@ pub fn read_lottie_node_with_slots<'a>(
         row.playing(),
         row.loop_mode(),
         row.fit(),
-        row.lottie_flags(),
+        row.lottie_flags().bits(),
         row.speed(),
         row.progress(),
         row.start_frame(),

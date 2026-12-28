@@ -16,7 +16,7 @@ use crate::jsast::{self, BinOp, Expr, Stmt};
 mod aggregate;
 mod call;
 mod cast;
-mod cfg;
+pub(crate) mod cfg;
 mod const_decode;
 mod expr;
 mod intrinsics;
@@ -158,10 +158,7 @@ impl<'a> LowerCx<'a> {
     }
 
     pub(super) fn fresh_temp_name(&self) -> String {
-        let mut temps = self.temps.borrow_mut();
-        let name = format!("$t{}", temps.len());
-        temps.push(name.clone());
-        name
+        crate::base::alloc_temp_name(&self.temps)
     }
 
     pub(super) fn local_info(&self, idx: u32) -> &IrLocal {

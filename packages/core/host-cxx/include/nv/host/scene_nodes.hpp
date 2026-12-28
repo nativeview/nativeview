@@ -18,14 +18,17 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "../generated/nv_abi.generated.h"
 #include "../generated/nv_mask_image.generated.hpp"
 #include "../generated/nv_runtime_abi.generated.h"
 #include "../generated/nv_tables.generated.h"
+#include "accname.hpp"
 #include "bound_table.hpp"
 #include "box_borders.hpp"
+#include "list_semantics.hpp"
 #include "runtime_session.hpp"
 #include "text_style.hpp"
 #include "transform.hpp"
@@ -45,7 +48,7 @@ enum class NodeKind : uint8_t { View, Text, Scroll };
 /// Listener bit of one per-table event in its table's `EventSet` word (`1u << event_id`).
 [[nodiscard]] constexpr uint32_t event_set_bit(NvInteractionEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL) ? (uint32_t{1} << id) : 0u;
+  return id <= static_cast<uint32_t>(NV_INTERACTION_EVENT_PASTE) ? (uint32_t{1} << id) : 0u;
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NvScrollEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
@@ -53,7 +56,7 @@ enum class NodeKind : uint8_t { View, Text, Scroll };
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NvLayoutEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NV_LAYOUT_EVENT_RESIZE) ? (uint32_t{1} << id) : 0u;
+  return id <= static_cast<uint32_t>(NV_LAYOUT_EVENT_VISIBILITY) ? (uint32_t{1} << id) : 0u;
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NvDragDropEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
@@ -100,20 +103,15 @@ struct VisualStyle {
 
 struct ScrollData {
   uint32_t events = 0u;  // `NV_SCROLL_EVENT_SET_*` bits
-  uint8_t axes = NV_SCROLL_AXES_VERTICAL;
-  uint8_t scrollbars = NV_SCROLLBARS_AUTO;
-  uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
-  uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t axes = NV_SCROLL_AXES_VERTICAL, scrollbars = NV_SCROLLBARS_AUTO;
+  uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO, overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
   uint8_t overflow_anchor = NV_OVERFLOW_ANCHOR_AUTO;
-  bool paging = false;
-  bool bounce = false;
+  bool paging = false, bounce = false;
   uint8_t keyboard_dismiss_mode = NV_KEYBOARD_DISMISS_MODE_NONE;
-  float requested_x = NAN;  // programmatic target, NaN = unchanged
-  float requested_y = NAN;
+  float requested_x = NAN, requested_y = NAN;  // programmatic target, NaN = unchanged
   uint32_t requested_seq = 0u;
   float fading_edge_length = 0.0f;
-  uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
-  uint8_t scroll_snap_strictness = NV_SCROLL_SNAP_STRICTNESS_PROXIMITY;
+  uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE, scroll_snap_strictness = NV_SCROLL_SNAP_STRICTNESS_PROXIMITY;
   float scroll_padding_top = 0.0f, scroll_padding_right = 0.0f, scroll_padding_bottom = 0.0f, scroll_padding_left = 0.0f;
 };
 
@@ -131,11 +129,9 @@ struct HitOutset {
 struct InteractionData {
   uint32_t events = 0u;  // `NV_INTERACTION_EVENT_SET_*` bits
   uint8_t cursor = 0u;
-  bool disabled = false;
-  bool focusable = false;
+  bool disabled = false, focusable = false;
   std::optional<int16_t> tab_index;
-  bool captures_text_keys = false;
-  bool keep_focus_on_press = false;  // a pointer press on it leaves focus where it is (Tab still lands)
+  bool captures_text_keys = false, keep_focus_on_press = false, inert = false;
   HitOutset hit_outset{};
 };
 
@@ -153,29 +149,15 @@ struct AccessibilityData {
   std::optional<uint8_t> role;  // `NV_ARIA_ROLE_*` when set
   uint8_t level = 0u;
   bool hidden = false;
-  std::optional<uint8_t> checked;   // `NV_ARIA_TRI_STATE_*` when set
-  std::optional<uint8_t> selected;  // `NV_ARIA_TRI_STATE_*` when set
-  std::optional<uint8_t> expanded;  // `NV_ARIA_TRI_STATE_*` when set
-  std::optional<uint8_t> pressed;   // `NV_ARIA_TRI_STATE_*` when set
-  std::string_view label;
-  std::string_view hint;
-  std::string_view value_text;
-  float value_now = NAN;
-  float value_min = NAN;
-  float value_max = NAN;
+  std::optional<uint8_t> checked, selected, expanded, pressed;  // `NV_ARIA_TRI_STATE_*` when set
+  std::string_view label, hint, value_text;
+  float value_now = NAN, value_min = NAN, value_max = NAN;
   bool modal = false;
-  std::optional<uint8_t> live;          // `NV_ARIA_LIVE_*` when set
-  std::optional<uint8_t> orientation;   // `NV_ARIA_ORIENTATION_*` when set
-  std::optional<uint8_t> autocomplete;  // `NV_ARIA_AUTO_COMPLETE_*` when set
-  std::optional<uint8_t> has_popup;     // `NV_ARIA_HAS_POPUP_*` when set
-  std::optional<uint8_t> current;       // `NV_ARIA_CURRENT_*` when set
-  bool invalid = false;
-  bool multiselectable = false;
-  bool busy = false;
-  bool multiline = false;
-  bool read_only = false;
-  bool required = false;
+  std::optional<uint8_t> live, orientation, autocomplete, has_popup, current;
+  bool invalid = false, multiselectable = false, busy = false, multiline = false, read_only = false, required = false, until_found = false;
+  std::string_view key_shortcuts;
   uint32_t relations = 0u;  // `ResourceId` (`nv.res.aria_relations`), 0 = none
+  uint32_t pos_in_set = 0u, set_size = 0u, list_item_count = 0u;
 };
 
 struct DebugIdData {
@@ -285,41 +267,62 @@ struct NodeData : NodeGeometry {
 /// Raw accessible name of `node` (even if hidden — used for `aria-labelledby`/`aria-describedby` targets).
 [[nodiscard]] inline std::string_view raw_accessible_label(const NodeData& node) noexcept {
   if (!node.a11y.label.empty()) return node.a11y.label;
-  return (node.kind == NodeKind::Text || node.paragraph.has_value()) ? node.full_text : std::string_view{};
+  if (node.kind == NodeKind::Text || node.paragraph.has_value()) return node.full_text;
+  return {};
 }
 
-/// Accessible name of `node`: skips hidden (`display: none`, `aria-hidden`, `visibility: hidden`) and
-/// non-conflicting decorative (`role="presentation"`) nodes.
+/// Accessible name of `node`: skips hidden (`display: none`, `aria-hidden`, `visibility: hidden`,
+/// `inert`, `until-found`) and non-conflicting decorative (`role="presentation"`) nodes.
 [[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
-  if (node.display_none || node.visibility_hidden || node.a11y.hidden || is_effective_presentation(node)) return {};
+  if (node.display_none || node.visibility_hidden || node.a11y.hidden || node.a11y.until_found ||
+      node.interaction.inert || is_effective_presentation(node)) return {};
   return raw_accessible_label(node);
+}
+
+/// Registry of `table_flags::STACKING_CONTEXT` keys (`nv.glass` default) bound once per scene.
+struct StackingContextTableRegistry {
+  static constexpr size_t kMaxKeys = 16u;
+  Key64 keys[kMaxKeys] = {Key64::of("nv.glass")};
+  size_t count = 1u;
+  static StackingContextTableRegistry& instance() noexcept { static StackingContextTableRegistry r; return r; }
+  void add(Key64 key) noexcept {
+    for (size_t i = 0u; i < count; ++i) if (keys[i] == key) return;
+    if (count < kMaxKeys) keys[count++] = key;
+  }
+};
+inline void register_stacking_context_table(Key64 key) noexcept { StackingContextTableRegistry::instance().add(key); }
+inline void register_stacking_context_table(const NvTableDesc& desc) noexcept {
+  if ((desc.flags & uint16_t{1u << 5u}) != 0u) StackingContextTableRegistry::instance().add(Key64{desc.key});
 }
 
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
-  BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop,
-      debug_id, overlay, transform;
-
+  BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop, debug_id, overlay, transform;
+  uint32_t stacking_context_slots[4]{};
   void bind(const SceneReader& scene) {
-    layout.bind(scene, NV_TABLE_LAYOUT_DESC);
-    visual.bind(scene, NV_TABLE_VISUAL_DESC);
-    typography.bind(scene, NV_TABLE_TYPOGRAPHY_DESC);
-    text.bind(scene, NV_TABLE_TEXT_DESC);
-    scroll.bind(scene, NV_TABLE_SCROLL_DESC);
-    accessibility.bind(scene, NV_TABLE_ACCESSIBILITY_DESC);
-    interaction.bind(scene, NV_TABLE_INTERACTION_DESC);
-    drag_drop.bind(scene, NV_TABLE_DRAG_DROP_DESC);
-    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
-    overlay.bind(scene, NV_TABLE_OVERLAY_DESC);
+    layout.bind(scene, NV_TABLE_LAYOUT_DESC); visual.bind(scene, NV_TABLE_VISUAL_DESC);
+    typography.bind(scene, NV_TABLE_TYPOGRAPHY_DESC); text.bind(scene, NV_TABLE_TEXT_DESC);
+    scroll.bind(scene, NV_TABLE_SCROLL_DESC); accessibility.bind(scene, NV_TABLE_ACCESSIBILITY_DESC);
+    interaction.bind(scene, NV_TABLE_INTERACTION_DESC); drag_drop.bind(scene, NV_TABLE_DRAG_DROP_DESC);
+    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC); overlay.bind(scene, NV_TABLE_OVERLAY_DESC);
     transform.bind(scene, NV_TABLE_TRANSFORM_DESC);
+    stacking_context_slots[0] = stacking_context_slots[1] = stacking_context_slots[2] = stacking_context_slots[3] = 0u;
+    const auto& reg = StackingContextTableRegistry::instance();
+    for (size_t i = 0u; i < reg.count; ++i) {
+      if (const auto t = scene.find_table(reg.keys[i]); t.has_value()) mark_stacking_context_slot(static_cast<uint8_t>(t->slot()));
+    }
   }
-
+  void mark_stacking_context_slot(uint8_t slot) noexcept {
+    if (slot < 128u) stacking_context_slots[slot >> 5u] |= (uint32_t{1} << (slot & 31u));
+  }
+  [[nodiscard]] bool has_stacking_context_table(const NvNodeRow& row) const noexcept {
+    return ((row.table_set[0] & stacking_context_slots[0]) | (row.table_set[1] & stacking_context_slots[1]) |
+            (row.table_set[2] & stacking_context_slots[2]) | (row.table_set[3] & stacking_context_slots[3])) != 0u;
+  }
   [[nodiscard]] NodeKind kind_of(const NvNodeRow& row, uint32_t index) const noexcept {
     const auto is = [p = row.primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(p); };
     if (is(text)) return NodeKind::Text;
-    if (row.primary_slot == NV_PRIMARY_SLOT_NONE) {
-      if (scroll.row_of(index, row)) return NodeKind::Scroll;
-    }
+    if (row.primary_slot == NV_PRIMARY_SLOT_NONE && scroll.row_of(index, row)) return NodeKind::Scroll;
     return NodeKind::View;
   }
 };
@@ -426,7 +429,7 @@ struct SceneTables {
   // Bounded: a malformed parent cycle cannot spin.
   for (uint32_t hops = 0u; parent != 0u && hops < scene.node_capacity(); ++hops) {
     const uint32_t p = node_index(parent);
-    const NvNodeRow* prow = is_display_contents(scene, p) ? scene.row(p) : nullptr;
+    const NvNodeRow* prow = (is_display_contents(scene, p) || scene.is_inline(p)) ? scene.row(p) : nullptr;
     if (prow == nullptr) return parent;
     parent = prow->parent;
   }
@@ -517,13 +520,10 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.visibility_hidden = effective_visibility_hidden(scene, t.visual, index);
   n.pointer_events_none = effective_pointer_events_none(scene, t.interaction, index);
   n.is_rtl = effective_is_rtl(scene, t.layout, index);
-  n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND),
-                         v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
-                         extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)),
-                         extent(v.f32(NV_TABLE_VISUAL_BORDER_RADIUS)),
+  n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND), v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
+                         extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)), extent(v.f32(NV_TABLE_VISUAL_BORDER_RADIUS)),
                          std::clamp(finite_or(v.f32(NV_TABLE_VISUAL_OPACITY), 1.0f), 0.0f, 1.0f),
-                         v.i32(NV_TABLE_VISUAL_Z_INDEX),
-                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_X)),
+                         v.i32(NV_TABLE_VISUAL_Z_INDEX), static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_X)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OVERFLOW_Y)),
                          n.display_none ? static_cast<uint8_t>(NV_VISIBILITY_HIDDEN)
                                         : static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_VISIBILITY)),
@@ -533,64 +533,60 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_OUTLINE_STYLE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_MIX_BLEND_MODE)),
                          static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_ISOLATION)),
-                         v.boolean(NV_TABLE_VISUAL_CORNERS_LOGICAL),
-                         v.bits(NV_TABLE_VISUAL_BOX_BORDERS), v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
-                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL), v.bits(NV_TABLE_VISUAL_CLIP_PATH),
-                         v.bits(NV_TABLE_VISUAL_BORDER_SHAPE), v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR),
-                         extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
-                         finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f),
-                         v.bits(NV_TABLE_VISUAL_FILTER), v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER),
-                         v.bits(NV_TABLE_VISUAL_MASK_IMAGE)};
+                         v.boolean(NV_TABLE_VISUAL_CORNERS_LOGICAL), v.bits(NV_TABLE_VISUAL_BOX_BORDERS),
+                         v.bits(NV_TABLE_VISUAL_BOX_SHADOWS), v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
+                         v.bits(NV_TABLE_VISUAL_CLIP_PATH), v.bits(NV_TABLE_VISUAL_BORDER_SHAPE),
+                         v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR), extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
+                         finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f), v.bits(NV_TABLE_VISUAL_FILTER),
+                         v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER), v.bits(NV_TABLE_VISUAL_MASK_IMAGE)};
   if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX);
-    n.interaction = InteractionData{r.events(NV_TABLE_INTERACTION_EVENTS_WORD),
-                                    static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_CURSOR)),
-                                    r.boolean(NV_TABLE_INTERACTION_DISABLED),
-                                    r.boolean(NV_TABLE_INTERACTION_FOCUSABLE),
-                                    tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
-                                    r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS),
-                                    r.boolean(NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS),
-                                    HitOutset{static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_TOP)),
-                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT)),
-                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM)),
-                                              static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_LEFT))}};
+    n.interaction = InteractionData{
+        r.events(NV_TABLE_INTERACTION_EVENTS_WORD), static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_CURSOR)),
+        r.boolean(NV_TABLE_INTERACTION_DISABLED), r.boolean(NV_TABLE_INTERACTION_FOCUSABLE),
+        tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
+        r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS), r.boolean(NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS),
+        r.boolean(NV_TABLE_INTERACTION_INERT),
+        HitOutset{static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_TOP)),
+                  static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_RIGHT)),
+                  static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_BOTTOM)),
+                  static_cast<uint8_t>(r.bits(NV_TABLE_INTERACTION_HIT_OUTSET_LEFT))}};
   }
   if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
-    n.drag_drop = DragDropData{r.events(NV_TABLE_DRAG_DROP_EVENTS_WORD),
-                               r.boolean(NV_TABLE_DRAG_DROP_DRAGGABLE),
+    n.drag_drop = DragDropData{r.events(NV_TABLE_DRAG_DROP_EVENTS_WORD), r.boolean(NV_TABLE_DRAG_DROP_DRAGGABLE),
                                static_cast<uint8_t>(r.bits(NV_TABLE_DRAG_DROP_ACCEPT)),
                                static_cast<uint8_t>(r.bits(NV_TABLE_DRAG_DROP_DROP_EFFECT)),
-                               r.str(NV_TABLE_DRAG_DROP_DRAG_MIME, scene),
-                               r.str(NV_TABLE_DRAG_DROP_DRAG_DATA, scene)};
+                               r.str(NV_TABLE_DRAG_DROP_DRAG_MIME, scene), r.str(NV_TABLE_DRAG_DROP_DRAG_DATA, scene)};
   }
   if (const RowRef r = t.accessibility.at(index, *row); r.present()) {
-    n.a11y = AccessibilityData{true,
-                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ROLE),
+    n.a11y = AccessibilityData{true, detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ROLE),
                                static_cast<uint8_t>(r.opt_u32(NV_TABLE_ACCESSIBILITY_LEVEL).value_or(0u)),
                                r.boolean(NV_TABLE_ACCESSIBILITY_HIDDEN),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_CHECKED),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_SELECTED),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_EXPANDED),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_PRESSED),
-                               r.str(NV_TABLE_ACCESSIBILITY_LABEL, scene),
-                               r.str(NV_TABLE_ACCESSIBILITY_HINT, scene),
+                               r.str(NV_TABLE_ACCESSIBILITY_LABEL, scene), r.str(NV_TABLE_ACCESSIBILITY_HINT, scene),
                                r.str(NV_TABLE_ACCESSIBILITY_VALUE_TEXT, scene),
                                detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_NOW),
                                detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_MIN),
                                detail::opt_finite_or_nan(r, NV_TABLE_ACCESSIBILITY_VALUE_MAX),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_MODAL),
-                               detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_LIVE),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_MODAL), detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_LIVE),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_ORIENTATION),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_AUTOCOMPLETE),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_HAS_POPUP),
                                detail::opt_u8(r, NV_TABLE_ACCESSIBILITY_CURRENT),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_INVALID),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_MULTISELECTABLE),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_BUSY),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_MULTILINE),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_READ_ONLY),
-                               r.boolean(NV_TABLE_ACCESSIBILITY_REQUIRED),
-                               r.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)};
+                               r.boolean(NV_TABLE_ACCESSIBILITY_INVALID), r.boolean(NV_TABLE_ACCESSIBILITY_MULTISELECTABLE),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_BUSY), r.boolean(NV_TABLE_ACCESSIBILITY_MULTILINE),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_READ_ONLY), r.boolean(NV_TABLE_ACCESSIBILITY_REQUIRED),
+                               r.boolean(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND),
+                               r.str(NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, scene), r.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)};
+    if (n.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_LIST_ITEM)) {
+      const ListSetPosition lp = list_item_set_position(scene, t.accessibility, index);
+      n.a11y.pos_in_set = lp.pos_in_set; n.a11y.set_size = lp.set_size;
+    } else if (n.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_LIST)) {
+      n.a11y.list_item_count = list_item_count(scene, t.accessibility, index);
+    }
   }
   return n;
 }
@@ -614,19 +610,16 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
 
   if (const RowRef r = t.scroll.at(index, *row); r.present()) {
     n.has_scroll = true;
-    n.scroll = ScrollData{r.events(NV_TABLE_SCROLL_EVENTS_WORD),
-                          static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_AXES)),
+    n.scroll = ScrollData{r.events(NV_TABLE_SCROLL_EVENTS_WORD), static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_AXES)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLLBARS)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_X)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERSCROLL_BEHAVIOR_Y)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_OVERFLOW_ANCHOR)),
-                          r.boolean(NV_TABLE_SCROLL_PAGING),
-                          r.boolean(NV_TABLE_SCROLL_BOUNCE),
+                          r.boolean(NV_TABLE_SCROLL_PAGING), r.boolean(NV_TABLE_SCROLL_BOUNCE),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_KEYBOARD_DISMISS_MODE)),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_X),
                           detail::opt_finite_or_nan(r, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y),
-                          r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ),
-                          extent(r.f32(NV_TABLE_SCROLL_FADING_EDGE_LENGTH)),
+                          r.bits(NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ), extent(r.f32(NV_TABLE_SCROLL_FADING_EDGE_LENGTH)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLL_SNAP_AXIS)),
                           static_cast<uint8_t>(r.bits(NV_TABLE_SCROLL_SCROLL_SNAP_STRICTNESS)),
                           static_cast<float>(r.bits(NV_TABLE_SCROLL_SCROLL_PADDING_TOP)),

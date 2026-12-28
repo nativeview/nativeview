@@ -1,8 +1,39 @@
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/component_host.h>
+#import <nv/apple/component_view_base.h>
+#import <nv/apple/surface.h>
+
+#include <nv/host/environment.hpp>
+#include <nv/host/private_api.h>
 
 #include <algorithm>
 #include <cmath>
+
+extern "C" bool nv_apple_keyboard_guide_sync_eval(float guide_height, float safe_area_bottom,
+                                                  float current_height, bool interactive_guide_active,
+                                                  bool needs_initial_sync,
+                                                  bool *out_next_interactive_active,
+                                                  float *out_effective_height) {
+  const float h = (std::isfinite(guide_height) && guide_height > 0.0f) ? guide_height : 0.0f;
+  const float sa = (std::isfinite(safe_area_bottom) && safe_area_bottom > 0.0f) ? safe_area_bottom : 0.0f;
+  const bool raised = h > sa + 1.0f;
+  bool next_active = interactive_guide_active;
+  float eff_h = h;
+  if (raised) {
+    next_active = true;
+  } else {
+    if (!interactive_guide_active && !needs_initial_sync) {
+      if (out_next_interactive_active != nullptr) *out_next_interactive_active = false;
+      if (out_effective_height != nullptr) *out_effective_height = 0.0f;
+      return false;
+    }
+    next_active = false;
+    eff_h = 0.0f;
+  }
+  if (out_next_interactive_active != nullptr) *out_next_interactive_active = next_active;
+  if (out_effective_height != nullptr) *out_effective_height = eff_h;
+  return needs_initial_sync || std::fabs(eff_h - current_height) > 0.01f;
+}
 
 namespace nv::apple {
 
@@ -15,7 +46,8 @@ bool push_window_record(NvAppleComponentHost *host, uint32_t event_id, const voi
 
 bool keyboard_is_docked(CGRect keyboard_on_screen, CGRect screen_bounds) noexcept {
   // A docked keyboard spans the screen, also when the app has only a part of it (Split View).
-  return CGRectGetWidth(keyboard_on_screen) >= CGRectGetWidth(screen_bounds) * 0.75 &&
+  const CGFloat minWidthRatio = static_cast<CGFloat>(NV_KEYBOARD_DOCK_MIN_WIDTH_PCT) / 100.0;
+  return CGRectGetWidth(keyboard_on_screen) >= CGRectGetWidth(screen_bounds) * minWidthRatio &&
          CGRectGetMaxY(keyboard_on_screen) >= CGRectGetMaxY(screen_bounds) - 2.0;
 }
 
@@ -34,6 +66,32 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
   }
   return out;
 }
+
+#if TARGET_OS_OSX
+NvDisplayCornerRadii mac_display_corners(NSView *view) noexcept {
+  NSWindow *win = view != nil ? view.window : nil;
+  if (win == nil) return NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u};
+  const NSWindowStyleMask mask = win.styleMask;
+  const bool isFullScreen = (mask & NSWindowStyleMaskFullScreen) != 0u;
+  const bool hasChrome =
+      mask != NSWindowStyleMaskBorderless &&
+      (mask & (NSWindowStyleMaskTitled | NSWindowStyleMaskHUDWindow)) != 0u;
+  const CGFloat layerR = win.contentView.superview.layer.cornerRadius;
+  int osMajor = 10;
+  if (@available(macOS 26.0, *)) osMajor = 26;
+  else if (@available(macOS 11.0, *)) osMajor = 11;
+  const NvDisplayCornerRadii winCorners = nv::host::infer_macos_window_display_corners(
+      isFullScreen, !hasChrome, hasChrome, static_cast<float>(layerR), osMajor);
+  const NSRect viewInWin = [view convertRect:view.bounds toView:nil];
+  const NSSize winSize = win.frame.size;
+  const float topY = static_cast<float>(winSize.height - NSMaxY(viewInWin));
+  return nv::host::mask_display_corners_for_surface(
+      winCorners,
+      static_cast<float>(winSize.width), static_cast<float>(winSize.height),
+      static_cast<float>(NSMinX(viewInWin)), topY,
+      static_cast<float>(NSWidth(viewInWin)), static_cast<float>(NSHeight(viewInWin)));
+}
+#endif
 
 }  // namespace nv::apple
 
@@ -72,22 +130,36 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
   __weak UIView *_view;
   CADisplayLink *_displayLink;
   CFTimeInterval _trackingDeadline;
-  bool _showInFlight, _hideInFlight, _interactiveGuideActive, _interactiveDragActive;
+  bool _showInFlight, _hideInFlight, _interactiveGuideActive, _interactiveDragActive, _needsInitialKeyboardSync;
   /// Height the runtime knows (`0`: hidden, also before the first notification).
   float _keyboardHeight;
+  /// `true` when `Info.plist` `NVKeyboardMode` is `"resize"` (shrinks host surface height above IME).
+  bool _resizeMode;
   nv::apple::WindowRecordSlot<NvKeyboardInsets> _keyboard;
 #endif
   __weak NvAppleComponentHost *_host;
   bool _invalidated;
   nv::apple::WindowRecordSlot<NvSafeAreaInsets> _safeArea;
   nv::apple::WindowRecordSlot<NvDisplayCutoutReport> _cutout;
+  nv::apple::WindowRecordSlot<NvDisplayCornerRadii> _displayCorners;
 }
+
+#if !TARGET_OS_TV
+static bool nv_ios_keyboard_mode_is_resize(void) {
+  id raw = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NVKeyboardMode"];
+  if (![raw isKindOfClass:[NSString class]]) return false;
+  NSString *trimmed = [[(NSString *)raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+      lowercaseString];
+  return [trimmed isEqualToString:@"resize"];
+}
+#endif
 
 - (instancetype)initWithView:(UIView *)view host:(NvAppleComponentHost *)host {
   if ((self = [super init])) {
     _host = host;
 #if !TARGET_OS_TV
     _view = view;
+    _resizeMode = nv_ios_keyboard_mode_is_resize();
     if (@available(iOS 15.0, *)) view.keyboardLayoutGuide.followsUndockedKeyboard = NO;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     for (NSNotificationName n in @[
@@ -107,11 +179,40 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
 
 - (void)dealloc { [self invalidate]; }
 
+- (void)resetForRecycle {
+  if (_invalidated) return;
+#if !TARGET_OS_TV
+  [self _stopDisplayLink];
+  _showInFlight = false;
+  _hideInFlight = false;
+  _interactiveGuideActive = false;
+  _interactiveDragActive = false;
+  _needsInitialKeyboardSync = true;
+  _keyboardHeight = 0.0f;
+  _keyboard.reset();
+#endif
+  _safeArea.reset();
+  _cutout.reset();
+  _displayCorners.reset();
+#if !TARGET_OS_TV
+  UIView *view = _view;
+  if (view != nil && view.window != nil) {
+    [self _followKeyboardLayoutGuideOf:view];
+  }
+#endif
+}
+
 - (void)invalidate {
   if (_invalidated) return;
   _invalidated = true;
 #if !TARGET_OS_TV
   [self _stopDisplayLink];
+  if (_resizeMode) {
+    UIView *view = _view;
+    if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
+      [(NvAppleComponentViewBase *)view nvResetKeyboardResizeInsetSilently];
+    }
+  }
 #endif
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
@@ -149,27 +250,58 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
   }
 }
 
-- (void)_pushKeyboard:(const NvKeyboardInsets &)insets {
-  if (_keyboard.push(_host, NV_EVENT_WINDOW_KEYBOARD_INSETS, insets)) _keyboardHeight = insets.height;
+- (void)_pushKeyboard:(const NvKeyboardInsets &)rawInsets {
+  NvKeyboardInsets insets = rawInsets;
+  const bool visible = (insets.flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u && insets.height > 0.5f;
+  if (_resizeMode && visible) {
+    insets.flags |= NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE;
+  }
+  if (_keyboard.push(_host, NV_EVENT_WINDOW_KEYBOARD_INSETS, insets)) {
+    _keyboardHeight = insets.height;
+    if (_resizeMode) {
+      UIView *view = _view;
+      if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
+        ((NvAppleComponentViewBase *)view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
+      } else if (view != nil && _host != nil) {
+        const CGSize sz = view.bounds.size;
+        if (sz.width > 0.0 && sz.height > 0.0) {
+          const float effH = visible ? std::max(1.0f, static_cast<float>(sz.height) - insets.height)
+                                     : static_cast<float>(sz.height);
+          const CGFloat scale = view.contentScaleFactor > 0.0 ? view.contentScaleFactor : 1.0;
+          [_host updateSurfaceWidth:static_cast<float>(sz.width) height:effH scaleFactor:static_cast<float>(scale)];
+        }
+      }
+    }
+  } else if (_resizeMode) {
+    UIView *view = _view;
+    if ([view isKindOfClass:[NvAppleComponentViewBase class]]) {
+      ((NvAppleComponentViewBase *)view).nvKeyboardResizeInset = visible ? insets.height : 0.0;
+    }
+  }
 }
 
 /// Follows the finger while it drags the keyboard: the guide tracks its frame, no notification
 /// does. At rest the guide sits on the home indicator, which is no keyboard.
 - (void)_followKeyboardLayoutGuideOf:(UIView *)view {
   // A running animation already announced where the keyboard ends and how long it takes; only a
-  // finger that takes hold of it says something new.
-  if ((_showInFlight || _hideInFlight) && !_interactiveDragActive) return;
+  // finger that takes hold of it — or the first canonical sample after recycle — says something new.
+  if ((_showInFlight || _hideInFlight) && !_interactiveDragActive && !_needsInitialKeyboardSync) return;
   if (@available(iOS 15.0, *)) {
     NvKeyboardInsets insets = nv::apple::keyboard_insets(view.bounds, view.keyboardLayoutGuide.layoutFrame, 0.0);
-    const bool raised = insets.height > static_cast<float>(view.safeAreaInsets.bottom) + 1.0f;
-    if (raised) {
-      _interactiveGuideActive = true;
-    } else {
-      if (!_interactiveGuideActive) return;
-      _interactiveGuideActive = false;
-      insets = nv::apple::keyboard_insets(view.bounds, CGRectNull, 0.0);
+    bool nextInteractive = _interactiveGuideActive;
+    float effHeight = insets.height;
+    const bool shouldPush = nv_apple_keyboard_guide_sync_eval(
+        insets.height, static_cast<float>(view.safeAreaInsets.bottom), _keyboardHeight,
+        _interactiveGuideActive, _needsInitialKeyboardSync, &nextInteractive, &effHeight);
+    _interactiveGuideActive = nextInteractive;
+    _needsInitialKeyboardSync = false;
+    if (shouldPush) {
+      if (effHeight <= 0.0f) insets = nv::apple::keyboard_insets(view.bounds, CGRectNull, 0.0);
+      [self _pushKeyboard:insets];
     }
-    if (std::fabs(insets.height - _keyboardHeight) > 0.01f) [self _pushKeyboard:insets];
+  } else if (_needsInitialKeyboardSync) {
+    _needsInitialKeyboardSync = false;
+    [self _pushKeyboard:nv::apple::keyboard_insets(view.bounds, CGRectNull, 0.0)];
   }
 }
 
@@ -179,6 +311,7 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
 - (void)_processNotification:(NSNotification *)note isHide:(bool)isHide {
   UIView *view = _view;
   if (view == nil || view.window == nil) return;
+  _needsInitialKeyboardSync = false;
   NSDictionary *info = note.userInfo;
   if (NSNumber *isLocal = info[UIKeyboardIsLocalUserInfoKey]; isLocal != nil && !isLocal.boolValue) return;
   NSNumber *durNum = info[UIKeyboardAnimationDurationUserInfoKey];
@@ -186,7 +319,7 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
   const CGRect screenEnd = isHide ? CGRectNull : [info[UIKeyboardFrameEndUserInfoKey] CGRectValue];
   const bool hidden = CGRectIsEmpty(screenEnd) || !nv::apple::keyboard_is_docked(screenEnd, view.window.screen.bounds);
   const CGRect inView =
-      hidden ? CGRectNull : [view convertRect:[view.window convertRect:screenEnd fromWindow:nil] fromView:view.window];
+      hidden ? CGRectNull : [view convertRect:screenEnd fromCoordinateSpace:view.window.screen.coordinateSpace];
   NSNotificationName name = note.name;
   const bool isWill = [name isEqualToString:UIKeyboardWillShowNotification] ||
                       [name isEqualToString:UIKeyboardWillHideNotification] ||
@@ -195,12 +328,18 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
                      [name isEqualToString:UIKeyboardDidHideNotification] ||
                      [name isEqualToString:UIKeyboardDidChangeFrameNotification];
   _hideInFlight = hidden && isWill;
-  if (hidden) { _showInFlight = false; _interactiveGuideActive = false; }
-  else if ([name isEqualToString:UIKeyboardWillShowNotification]) { _showInFlight = true; _interactiveGuideActive = false; }
-  else if ([name isEqualToString:UIKeyboardDidShowNotification] || [name isEqualToString:UIKeyboardDidChangeFrameNotification]) { _showInFlight = false; }
-  if (isWill && durSec > 0.0) {
-    [self _startDisplayLinkForDuration:durSec];
-  } else if (isDid && !_interactiveDragActive) {
+  if (hidden) {
+    _showInFlight = false;
+    _interactiveGuideActive = false;
+  } else if ([name isEqualToString:UIKeyboardWillShowNotification] ||
+             [name isEqualToString:UIKeyboardWillChangeFrameNotification]) {
+    _showInFlight = true;
+    _interactiveGuideActive = false;
+  } else if ([name isEqualToString:UIKeyboardDidShowNotification] ||
+             [name isEqualToString:UIKeyboardDidChangeFrameNotification]) {
+    _showInFlight = false;
+  }
+  if (isDid && !_interactiveDragActive) {
     [self _stopDisplayLink];
   }
   [self _pushKeyboard:nv::apple::keyboard_insets(view.bounds, inView, durSec)];
@@ -283,6 +422,56 @@ NvKeyboardInsets keyboard_insets(CGRect view_bounds, CGRect keyboard, double ani
   if (orientation == UIInterfaceOrientationLandscapeRight) report.landscape_edge = NV_DISPLAY_CUTOUT_EDGE_LEFT;
 #endif
   return _cutout.push(_host, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, report);
+}
+
+- (BOOL)pushDisplayCornersForView:(UIView *)view safeAreaInsets:(UIEdgeInsets)insets {
+  if (view == nil) return NO;
+#if TARGET_OS_TV || TARGET_OS_VISION
+  (void)insets;
+  return _displayCorners.push(_host, NV_EVENT_WINDOW_DISPLAY_CORNERS, NvDisplayCornerRadii{});
+#else
+  UIWindow *win = view.window;
+  UIScreen *screen = win.screen;
+  if (win == nil || screen == nil) return NO;
+  float radius = 0.0f;
+#if NV_ALLOW_PRIVATE_APIS
+  if (nv_private_apis_allowed()) {
+    @try {
+      id val = [screen valueForKey:@"_displayCornerRadius"];
+      if ([val isKindOfClass:[NSNumber class]]) {
+        const float r = [val floatValue];
+        if (std::isfinite(r) && r > 0.0f) radius = r;
+      }
+    } @catch (NSException *) {
+    }
+  }
+#endif
+  NvDisplayCornerRadii screenCorners{};
+  if (radius > 0.0f) {
+    screenCorners = NvDisplayCornerRadii{radius, radius, radius, radius, 1u};
+  } else {
+    const CGSize sz = screen.bounds.size;
+    const UIEdgeInsets sa = win.safeAreaInsets;
+    const CGFloat top = sa.top > 0.0 ? sa.top : insets.top;
+    const CGFloat left = sa.left > 0.0 ? sa.left : insets.left;
+    const CGFloat right = sa.right > 0.0 ? sa.right : insets.right;
+    const float notchInset = static_cast<float>(std::max(top, std::max(left, right)));
+    const float safeBottom = static_cast<float>(sa.bottom > 0.0 ? sa.bottom : insets.bottom);
+    screenCorners = nv::host::infer_apple_display_corners(
+        static_cast<float>(sz.width), static_cast<float>(sz.height),
+        static_cast<float>(screen.scale), notchInset,
+        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad, safeBottom);
+  }
+  const CGRect rectInScreen = [view convertRect:view.bounds toCoordinateSpace:screen.coordinateSpace];
+  const CGRect screenBounds = screen.bounds;
+  const NvDisplayCornerRadii masked = nv::host::mask_display_corners_for_surface(
+      screenCorners,
+      static_cast<float>(screenBounds.size.width), static_cast<float>(screenBounds.size.height),
+      static_cast<float>(rectInScreen.origin.x - screenBounds.origin.x),
+      static_cast<float>(rectInScreen.origin.y - screenBounds.origin.y),
+      static_cast<float>(rectInScreen.size.width), static_cast<float>(rectInScreen.size.height));
+  return _displayCorners.push(_host, NV_EVENT_WINDOW_DISPLAY_CORNERS, masked);
+#endif
 }
 
 @end

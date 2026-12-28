@@ -151,6 +151,38 @@ public extension NvTypographyEngine {
         let decorationStyle: NvTextDecorationStyle
         let letterSpacing: CGFloat
         let baselineShift: CGFloat
+        var placeholderSize: CGSize? = nil
+        var placeholderAlign: UInt8 = 0
+    }
+
+    private final class InlinePlaceholderMetrics {
+        let w: CGFloat; let asc: CGFloat; let desc: CGFloat
+        init(size: CGSize, align: UInt8) {
+            w = max(0, size.width)
+            let h = max(0, size.height)
+            switch align {
+            case 2: asc = h * 0.65; desc = h - asc
+            case 3, 4, 7: asc = h * 0.80; desc = h - asc
+            case 1, 5, 6: asc = h * 0.85; desc = h - asc
+            default: asc = h; desc = 0
+            }
+        }
+    }
+
+    internal static func makePlaceholderDelegate(size: CGSize, align: UInt8) -> CTRunDelegate? {
+        let box = Unmanaged.passRetained(InlinePlaceholderMetrics(size: size, align: align)).toOpaque()
+        var cb = CTRunDelegateCallbacks(
+            version: kCTRunDelegateCurrentVersion,
+            dealloc: { Unmanaged<InlinePlaceholderMetrics>.fromOpaque($0).release() },
+            getAscent: { Unmanaged<InlinePlaceholderMetrics>.fromOpaque($0).takeUnretainedValue().asc },
+            getDescent: { Unmanaged<InlinePlaceholderMetrics>.fromOpaque($0).takeUnretainedValue().desc },
+            getWidth: { Unmanaged<InlinePlaceholderMetrics>.fromOpaque($0).takeUnretainedValue().w }
+        )
+        guard let del = CTRunDelegateCreate(&cb, box) else {
+            Unmanaged<InlinePlaceholderMetrics>.fromOpaque(box).release()
+            return nil
+        }
+        return del
     }
 
     /// Draws a multi-run paragraph through CoreText with full per-run `TextDecorationStyle`
@@ -162,6 +194,8 @@ public extension NvTypographyEngine {
         guard !runs.isEmpty, rect.width > 0, rect.height > 0 else { return }
         let decoKey = NSAttributedString.Key("nv.swiftui.deco")
         let bgKey = NSAttributedString.Key("nv.swiftui.bg")
+        let shiftKey = NSAttributedString.Key("nv.swiftui.shift")
+        let phKey = NSAttributedString.Key("nv.swiftui.placeholder")
         let full = NSMutableAttributedString()
         let pStyle = NSMutableParagraphStyle()
         pStyle.alignment = switch align {
@@ -173,13 +207,22 @@ public extension NvTypographyEngine {
         default: .natural
         }
         for run in runs where !run.text.isEmpty {
+            if let phSize = run.placeholderSize {
+                var attrs: [NSAttributedString.Key: Any] = [.paragraphStyle: pStyle, phKey: true]
+                if let del = Self.makePlaceholderDelegate(size: phSize, align: run.placeholderAlign) {
+                    attrs[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = del
+                }
+                full.append(NSAttributedString(string: "\u{FFFC}", attributes: attrs))
+                continue
+            }
             var attrs: [NSAttributedString.Key: Any] = [
                 NSAttributedString.Key(kCTFontAttributeName as String): run.font,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): run.color,
                 .paragraphStyle: pStyle,
             ]
             if run.letterSpacing != 0 { attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = run.letterSpacing }
-            if run.baselineShift != 0 { attrs[NSAttributedString.Key(kCTBaselineOffsetAttributeName as String)] = run.baselineShift }
+            // Paint-only shift (never kCTBaselineOffsetAttributeName) so line height stays unshifted.
+            if run.baselineShift != 0 { attrs[shiftKey] = run.baselineShift }
             if let bg = run.background { attrs[bgKey] = bg }
             if run.decoration != 0 {
                 attrs[decoKey] = (run.decoration << 8) | run.decorationStyle.rawValue
@@ -227,8 +270,22 @@ public extension NvTypographyEngine {
                     cg.fill(CGRect(x: min(x0, x1), y: oy - desc, width: abs(x1 - x0), height: asc + desc))
                 }
             }
-            cg.textPosition = CGPoint(x: ox, y: oy)
-            CTLineDraw(line, cg)
+            let hasSpecial = glyphRuns.contains {
+                let a = CTRunGetAttributes($0) as NSDictionary
+                return a[shiftKey] != nil || a[phKey] != nil
+            }
+            if !hasSpecial {
+                cg.textPosition = CGPoint(x: ox, y: oy)
+                CTLineDraw(line, cg)
+            } else {
+                for gr in glyphRuns {
+                    let a = CTRunGetAttributes(gr) as NSDictionary
+                    if a[phKey] != nil { continue }
+                    let sh = (a[shiftKey] as? CGFloat) ?? 0
+                    cg.textPosition = CGPoint(x: ox, y: oy + sh)
+                    CTRunDraw(gr, cg, CFRange(location: 0, length: 0))
+                }
+            }
             for gr in glyphRuns {
                 let attrs = CTRunGetAttributes(gr) as NSDictionary
                 guard let packed = attrs[decoKey] as? UInt32 else { continue }
@@ -288,27 +345,54 @@ public final class NvCoreTextMeasurer: NvTextMeasuring {
         engine.font(size: size, weight: weight, italic: italic, family: family)
     }
 
-    private struct RunUtf16Range { let start: Int; let end: Int; let nodeId: UInt32; let hidden: Bool }
+    private struct RunUtf16Range { let start: Int; let end: Int; let nodeId: UInt32; let hidden: Bool; let isPh: Bool; let pw: Float; let ph: Float }
 
     private func buildAttributed(_ paragraph: NvTextParagraphView) -> (NSMutableAttributedString, [RunUtf16Range]) {
         let attributed = NSMutableAttributedString()
         var ranges: [RunUtf16Range] = []
         guard let textPtr = paragraph.text.ptr, paragraph.text.len > 0 else { return (attributed, ranges) }
         if paragraph.run_count > 0, let runsPtr = paragraph.runs {
+            let pStyle = NSMutableParagraphStyle()
+            let rtl = paragraph.base_direction == UInt8(NV_BASE_DIR_RTL)
+            pStyle.baseWritingDirection = rtl ? .rightToLeft
+                : paragraph.base_direction == UInt8(NV_BASE_DIR_LTR) ? .leftToRight : .natural
+            pStyle.alignment = switch NvTextAlign(rawValue: UInt32(paragraph.text_align)) ?? .start {
+            case .center: .center
+            case .right: .right
+            case .left: .left
+            case .end: rtl ? .left : .right
+            case .justify: .justified
+            default: .natural
+            }
             let runs = UnsafeBufferPointer(start: runsPtr, count: Int(paragraph.run_count))
             ranges.reserveCapacity(runs.count)
             for run in runs {
-                let start = Int(run.text_off), len = Int(run.text_len)
-                guard len > 0, start + len <= paragraph.text.len else { continue }
-                let piece = String(decoding: UnsafeBufferPointer(start: textPtr.advanced(by: start), count: len), as: UTF8.self)
-                let spec = NvTypographySpec(paragraph: paragraph, run: run)
                 let u16Start = attributed.length
-                if let built = engine.attributedString(text: piece, spec: spec, color: nil, forMinContent: false) {
-                    attributed.append(built.attributed as NSAttributedString)
+                let isPh = (UInt32(run.run_flags) & 1) != 0
+                let pw: Float = isPh && run.font_size.isFinite && run.font_size > 0 ? run.font_size : 0
+                let ph: Float = isPh && run.line_height.isFinite && run.line_height > 0 ? run.line_height : 0
+                if isPh {
+                    var attrs: [NSAttributedString.Key: Any] = [
+                        NSAttributedString.Key(kCTParagraphStyleAttributeName as String): pStyle
+                    ]
+                    if let del = NvTypographyEngine.makePlaceholderDelegate(size: CGSize(width: CGFloat(pw), height: CGFloat(ph)), align: run.line_height_unit) {
+                        attrs[NSAttributedString.Key(kCTRunDelegateAttributeName as String)] = del
+                    }
+                    attributed.append(NSAttributedString(string: "\u{FFFC}", attributes: attrs))
+                } else {
+                    let start = Int(run.text_off), len = Int(run.text_len)
+                    guard len > 0, start + len <= paragraph.text.len else { continue }
+                    let piece = String(decoding: UnsafeBufferPointer(start: textPtr.advanced(by: start), count: len), as: UTF8.self)
+                    var spec = NvTypographySpec(paragraph: paragraph, run: run)
+                    spec.baselineShift = 0
+                    if let built = engine.attributedString(text: piece, spec: spec, color: nil, forMinContent: false) {
+                        attributed.append(built.attributed as NSAttributedString)
+                    }
                 }
                 ranges.append(RunUtf16Range(
                     start: u16Start, end: attributed.length, nodeId: run.node_id,
-                    hidden: (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0
+                    hidden: (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0,
+                    isPh: isPh, pw: pw, ph: ph
                 ))
             }
         }
@@ -321,6 +405,56 @@ public final class NvCoreTextMeasurer: NvTextMeasuring {
             nv_apple_text_ct_measure_paragraph(ptr, Float(maxWidth), &w, &h)
         }
         return CGSize(width: CGFloat(w), height: CGFloat(h))
+    }
+
+    public func layoutPlaceholders(paragraph: NvTextParagraphView, maxWidth: CGFloat) -> (size: CGSize, boxes: [NvPlaceholderBox])? {
+        let wrap = NvTextWrap.resolve(
+            whiteSpace: NvWhiteSpace(rawValue: UInt32(paragraph.white_space)) ?? .normal,
+            wordBreak: NvWordBreak(rawValue: UInt32(paragraph.word_break)) ?? .normal,
+            overflowWrap: NvOverflowWrap(rawValue: UInt32(paragraph.overflow_wrap)) ?? .normal
+        )
+        let (attributed, ranges) = buildAttributed(paragraph)
+        guard attributed.length > 0 else { return (CGSize.zero, []) }
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+        var constraintW: CGFloat = wrap != .none && maxWidth.isFinite && maxWidth > 0 ? maxWidth : .greatestFiniteMagnitude
+        if wrap != .none && maxWidth == 0 {
+            constraintW = max(measure(paragraph: paragraph, maxWidth: 0).width, 1)
+        }
+        let suggested = nv_apple_text_ct_suggest_size(attributed as CFAttributedString, constraintW, paragraph.max_lines)
+        let frameW = max(constraintW < 1e6 ? constraintW : ceil(suggested.width), 1)
+        let frameH = max(ceil(suggested.height) + 4, 1)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), CGPath(rect: CGRect(x: 0, y: 0, width: frameW, height: frameH), transform: nil), nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else {
+            return (CGSize(width: ceil(suggested.width), height: ceil(suggested.height)), [])
+        }
+        let visibleCount = paragraph.max_lines > 0 ? min(lines.count, Int(paragraph.max_lines)) : lines.count
+        var origins = [CGPoint](repeating: .zero, count: visibleCount)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: visibleCount), &origins)
+        var boxes: [NvPlaceholderBox] = []
+        for r in ranges where r.isPh {
+            for i in 0..<visibleCount {
+                let lr = CTLineGetStringRange(lines[i])
+                guard r.start >= lr.location && r.start < lr.location + lr.length else { continue }
+                for gr in (CTLineGetGlyphRuns(lines[i]) as? [CTRun] ?? []) {
+                    let gc = CTRunGetGlyphCount(gr)
+                    let grr = CTRunGetStringRange(gr)
+                    guard gc > 0, r.start >= grr.location, r.start < grr.location + grr.length else { continue }
+                    var indices = [CFIndex](repeating: 0, count: gc)
+                    CTRunGetStringIndices(gr, CFRange(location: 0, length: gc), &indices)
+                    guard let gi = indices.firstIndex(of: r.start) else { continue }
+                    var pos = CGPoint.zero
+                    CTRunGetPositions(gr, CFRange(location: gi, length: 1), &pos)
+                    var asc: CGFloat = CGFloat(r.ph), desc: CGFloat = 0
+                    CTRunGetTypographicBounds(gr, CFRange(location: gi, length: 1), &asc, &desc, nil)
+                    let x = origins[i].x + pos.x
+                    let y = (frameH - origins[i].y) - asc
+                    boxes.append(NvPlaceholderBox(nodeId: r.nodeId, x: Float(x), y: Float(y), width: r.pw, height: r.ph))
+                    break
+                }
+                break
+            }
+        }
+        return (CGSize(width: ceil(suggested.width), height: ceil(suggested.height)), boxes)
     }
 
     public func hitTest(paragraph: NvTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32 {

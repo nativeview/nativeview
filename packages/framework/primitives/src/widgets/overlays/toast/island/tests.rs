@@ -1,9 +1,18 @@
+use nativeview_abi::DisplayCutout;
+use nativeview_interop::SafeAreaInsets;
+
 use super::*;
 
 #[test]
 fn resolves_dynamic_island_notch_punch_hole_and_none() {
     let di = DisplayCutout::dynamic_island(393.0);
-    let di_geom = resolve_island_geometry(di, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0), 393.0, 340.0, 56.0);
+    let di_geom = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        340.0,
+        56.0,
+    );
     assert_eq!(di_geom.anchor, IslandToastAnchor::DynamicIsland);
     assert_eq!(di_geom.collapsed.width, 126.0);
     assert_eq!(di_geom.collapsed.height, 37.0);
@@ -11,12 +20,24 @@ fn resolves_dynamic_island_notch_punch_hole_and_none() {
     assert!(di_geom.content_top_inset >= 37.0);
 
     let notch = DisplayCutout::macbook_notch(1280.0);
-    let notch_geom = resolve_island_geometry(notch, SafeAreaInsets::new(37.0, 0.0, 0.0, 0.0), 1280.0, 340.0, 56.0);
+    let notch_geom = resolve_island_geometry(
+        notch,
+        SafeAreaInsets::new(37.0, 0.0, 0.0, 0.0),
+        1280.0,
+        340.0,
+        56.0,
+    );
     assert_eq!(notch_geom.anchor, IslandToastAnchor::TopNotch);
     assert!(notch_geom.expanded.y >= 37.0 + CUTOUT_AVOIDANCE_MARGIN_PT);
 
     let ph = DisplayCutout::android_punch_hole(412.0);
-    let ph_geom = resolve_island_geometry(ph, SafeAreaInsets::new(24.0, 0.0, 0.0, 0.0), 412.0, 340.0, 56.0);
+    let ph_geom = resolve_island_geometry(
+        ph,
+        SafeAreaInsets::new(24.0, 0.0, 0.0, 0.0),
+        412.0,
+        340.0,
+        56.0,
+    );
     assert_eq!(ph_geom.anchor, IslandToastAnchor::FloatingAvoidingCutout);
     let ph_rect = ph.rects()[0];
     assert!(
@@ -30,7 +51,13 @@ fn resolves_dynamic_island_notch_punch_hole_and_none() {
         "floating toast must not collide with Android punch-hole rect"
     );
 
-    let none_geom = resolve_island_geometry(DisplayCutout::NONE, SafeAreaInsets::ZERO, 1280.0, 340.0, 56.0);
+    let none_geom = resolve_island_geometry(
+        DisplayCutout::NONE,
+        SafeAreaInsets::ZERO,
+        1280.0,
+        340.0,
+        56.0,
+    );
     assert_eq!(none_geom.anchor, IslandToastAnchor::FloatingTopCenter);
     assert!((none_geom.expanded.x - (1280.0 - 340.0) * 0.5).abs() < 0.01);
 }
@@ -38,8 +65,20 @@ fn resolves_dynamic_island_notch_punch_hole_and_none() {
 #[test]
 fn spring_morph_mid_flight_retargeting_and_swipe_up_dismiss() {
     let di = DisplayCutout::dynamic_island(393.0);
-    let geom1 = resolve_island_geometry(di, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0), 393.0, 320.0, 52.0);
-    let geom2 = resolve_island_geometry(di, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0), 393.0, 356.0, 82.0);
+    let geom1 = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        320.0,
+        52.0,
+    );
+    let geom2 = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        356.0,
+        82.0,
+    );
 
     let mut phys = IslandToastPhysics::new();
     phys.present(1, geom1, true);
@@ -86,7 +125,13 @@ fn spring_morph_mid_flight_retargeting_and_swipe_up_dismiss() {
 #[test]
 fn reduced_motion_crossfades_in_place_without_morphing_geometry() {
     let di = DisplayCutout::dynamic_island(393.0);
-    let geom = resolve_island_geometry(di, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0), 393.0, 340.0, 60.0);
+    let geom = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        340.0,
+        60.0,
+    );
 
     let mut phys = IslandToastPhysics::new();
     phys.set_reduced_motion(true);
@@ -104,11 +149,68 @@ fn reduced_motion_crossfades_in_place_without_morphing_geometry() {
     assert!((phys.frame().opacity - 1.0).abs() < 0.02);
 
     phys.dismiss(0.0, true);
-    assert_eq!(phys.frame().width, geom.expanded.width, "reduced motion must not shrink geometry");
+    assert_eq!(
+        phys.frame().width,
+        geom.expanded.width,
+        "reduced motion must not shrink geometry"
+    );
     for _ in 0..90 {
         if !phys.step(1.0 / 60.0) {
             break;
         }
     }
     assert_eq!(phys.phase(), IslandToastPhase::Hidden);
+}
+
+#[test]
+fn reduced_motion_sub_threshold_or_cancelled_drag_snaps_back_to_rest() {
+    let di = DisplayCutout::dynamic_island(393.0);
+    let geom = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        340.0,
+        60.0,
+    );
+    let mut phys = IslandToastPhysics::new();
+    phys.set_reduced_motion(true);
+    phys.present(1, geom, true);
+    let settle = |phys: &mut IslandToastPhysics| {
+        for _ in 0..90 {
+            if !phys.step(1.0 / 60.0) {
+                break;
+            }
+        }
+    };
+    settle(&mut phys);
+    assert_eq!(phys.phase(), IslandToastPhase::Open);
+    let rest_y = phys.frame().y;
+
+    // Slow sub-threshold upward drag, then release: no dismissal and no residual offset.
+    phys.begin_drag(80.0, 0);
+    phys.update_drag(-12.0, 68.0, 400);
+    assert!((phys.frame().y - (rest_y - 12.0)).abs() < 0.01);
+    assert!(!phys.end_drag());
+    assert_eq!(
+        phys.frame().y,
+        rest_y,
+        "released drag snaps to rest under reduced motion"
+    );
+    settle(&mut phys);
+    assert_eq!(phys.phase(), IslandToastPhase::Open);
+    assert_eq!(phys.frame().y, rest_y);
+
+    // Downward rubber-band pull, then pointer cancel.
+    phys.begin_drag(80.0, 1000);
+    phys.update_drag(40.0, 120.0, 1100);
+    assert!(phys.frame().y > rest_y);
+    phys.cancel_drag();
+    assert_eq!(
+        phys.frame().y,
+        rest_y,
+        "cancelled drag snaps to rest under reduced motion"
+    );
+    settle(&mut phys);
+    assert_eq!(phys.phase(), IslandToastPhase::Open);
+    assert_eq!(phys.frame().y, rest_y);
 }

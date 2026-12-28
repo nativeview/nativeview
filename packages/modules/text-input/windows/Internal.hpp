@@ -8,6 +8,7 @@
 
 #include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
+#include <nv/text_input/rect.hpp>
 #include <nv/text_input/state.hpp>
 #include <nv/win_child_hwnd.hpp>
 
@@ -39,9 +40,13 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
     nv::text_input::TextInputSnapshot snap;
     nv::text_input::ControlledText control;
     nv::text_input::ControlledSelection selection;
+    nv::text_input::ControlledSelectionRect selection_rect;
     AppliedWinSpans spans;
     bool composing = false;
     bool pending_change_after_compose = false;
+    uint16_t suppress_char_scan_code = 0u;
+    bool listens_selection_rect = false;
+    float last_scale = 1.0f;
 #if defined(_WIN32)
     HWND hwnd = nullptr;
     HFONT font = nullptr;
@@ -136,6 +141,8 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   void composition_cancelled(Field& f);
   bool dispatch_a11y_change(uint32_t node_id, Field& f, const std::string& text, uint32_t caret_u8);
   void maybe_emit_selection_change(uint32_t id, HWND control);
+  void maybe_emit_selection_rect(uint32_t id, HWND control, uint32_t qstart, uint32_t qend, uint32_t qgen);
+  void emit_live_selection_rect(uint32_t id, HWND control);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);
   bool on_notify(LPARAM lparam);
@@ -159,6 +166,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
 
 #if defined(_WIN32)
 std::string read_control_text_win32(HWND control);
+std::wstring to_control_text(std::string_view utf8);
 #endif
 
 }  // namespace nv::text_input_windows

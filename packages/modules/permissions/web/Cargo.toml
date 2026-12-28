@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-permissions-web"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Browser provider for nativeview-permissions"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-permissions.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-hybrid-web.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "dispatch"
+harness = false

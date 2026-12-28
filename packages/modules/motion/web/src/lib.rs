@@ -22,9 +22,8 @@
 //!   `Pause` sets `animation-play-state:paused`; `FadeOnly` switches to an opacity-only `@keyframes`;
 //!   `Keep` plays unchanged).
 //!
-//! Keyframe animations and scroll-driven animations both use the CSS `animation-*` properties. On a
-//! node that has both, the rule registered last wins and the other one does not play; put them on
-//! separate nodes (for example a wrapper and its child).
+//! Timed and scroll-driven tracks on one node share aligned animation lists. Without
+//! CSS timeline support, the scroll slots are disabled while timed tracks still run.
 //!
 //! ```rust
 //! use nativeview_motion::{EasingCurve, SpringSpec, TransitionProperty, TransitionSpec};
@@ -105,6 +104,7 @@ pub mod presence;
 pub mod projection;
 mod scroll_anim;
 mod transition;
+mod transform;
 pub mod waapi_value;
 #[cfg(target_arch = "wasm32")]
 mod waapi_dom;
@@ -133,16 +133,18 @@ const MAX_CACHED_RULES: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ScrollAnimCacheKey {
+    timed: usize,
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 7]>,
+    authored_tf: Option<[u32; 11]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct AnimationCacheKey {
+    scroll: Box<[bool]>,
     naming: u8,
     words: Box<[u32]>,
-    authored_tf: Option<[u32; 7]>,
+    authored_tf: Option<[u32; 11]>,
 }
 
 #[inline]
@@ -159,16 +161,32 @@ fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
 }
 
 #[inline]
-fn transform_key(tf: &Transform2D) -> [u32; 7] {
+fn transform_key(tf: &Transform2D) -> [u32; 11] {
     [
         canonical_f32_bits(tf.translate_x),
         canonical_f32_bits(tf.translate_y),
-        canonical_f32_bits(tf.scale_x),
-        canonical_f32_bits(tf.scale_y),
+        canonical_f32_bits(if tf.scale_x.is_finite() { tf.scale_x } else { 1.0 }),
+        canonical_f32_bits(if tf.scale_y.is_finite() { tf.scale_y } else { 1.0 }),
         canonical_f32_bits(tf.rotate_deg),
         canonical_f32_bits(tf.skew_x),
         canonical_f32_bits(tf.skew_y),
+        canonical_f32_bits(tf.rotate_x),
+        canonical_f32_bits(tf.rotate_y),
+        canonical_f32_bits(tf.translate_z),
+        canonical_f32_bits(tf.perspective),
     ]
+}
+
+fn write_scroll_names(out: &mut String, instant: &[bool], reduced: bool) {
+    out.push_str("animation-name:");
+    for (i, &snap) in instant.iter().enumerate() {
+        if i > 0 { out.push(','); }
+        if reduced && snap {
+            out.push_str("none");
+        } else {
+            out.push_str(&format!("var(--nv-scroll-name-{i},none)"));
+        }
+    }
 }
 
 /// Memoizes `compile` under `key` in `cache`, resetting it past [`MAX_CACHED_RULES`].
@@ -211,12 +229,44 @@ impl MotionWebSystem {
         Self::default()
     }
 
+    fn compile_cached_scroll(
+        &self, store: &NodeStore, node: Option<NodeId>, naming: CssClassNaming, timed: usize,
+    ) -> Option<Arc<CompiledScrollAnimationRule>> {
+        let node = node?;
+        let row = store.try_row::<Motion>(node)?;
+        let scroll_specs = store.resource::<ScrollAnimations>(row.scroll_animations())?;
+        let authored_tf = if has_transform_track(scroll_specs) {
+            authored_transform(store, node)
+        } else {
+            None
+        };
+        let key = ScrollAnimCacheKey {
+            timed,
+            naming: naming_tag(naming),
+            words: scroll_specs.words().into(),
+            authored_tf: authored_tf.as_ref().map(transform_key),
+        };
+        memoized(&self.compiled_scroll, key, || {
+            scroll_anim::compile_with_timed_slots(scroll_specs, authored_tf, naming, timed).map(Arc::new)
+        })
+    }
+
+    fn patch_animations(
+        &self, store: &NodeStore, node: Option<NodeId>, naming: CssClassNaming,
+        anims: nativeview_motion::AnimationsView<'_>,
+    ) -> Option<Arc<CompiledAnimationRule>> {
+        let scroll = self.compile_cached_scroll(store, node, naming, anims.len());
+        let instant = scroll.as_ref().map_or(&[][..], |r| r.instant.as_slice());
+        self.compile_cached_animations(store, node, naming, anims, instant)
+    }
+
     fn compile_cached_animations(
         &self,
         store: &NodeStore,
         node: Option<NodeId>,
         naming: CssClassNaming,
         anims: nativeview_motion::AnimationsView<'_>,
+        scroll: &[bool],
     ) -> Option<Arc<CompiledAnimationRule>> {
         let uses_tf = anims.iter().any(|a| {
             MotionChannel::ALL
@@ -230,12 +280,13 @@ impl MotionWebSystem {
         }
         .unwrap_or(Transform2D::IDENTITY);
         let key = AnimationCacheKey {
+            scroll: scroll.into(),
             naming: naming_tag(naming),
             words: anims.words().into(),
             authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
         };
         memoized(&self.compiled_animations, key, || {
-            compile_animations(anims, authored_tf, naming).map(Arc::new)
+            keyframes::compile_with_scroll(anims, authored_tf, naming, scroll).map(Arc::new)
         })
     }
 
@@ -287,12 +338,24 @@ impl WebTableSystem for MotionWebSystem {
             }
         }
         if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS) {
-            if rid.is_none() {
-                out.push_str("animation:none;");
-            } else if let Some(anims) = store.resource::<Animations>(rid)
-                && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
+            let anims = store.resource::<Animations>(rid);
+            let scroll = self.compile_cached_scroll(store, node, naming, anims.map_or(0, |a| a.len()));
+            let instant = scroll.as_ref().map_or(&[][..], |r| r.instant.as_slice());
+            if let Some(anims) = anims
+                && let Some(rule) = self.compile_cached_animations(store, node, naming, anims, instant)
             {
                 out.push_str(&rule.decls);
+            } else {
+                out.push_str("animation:none;");
+                if !instant.is_empty() {
+                    write_scroll_names(out, instant, false);
+                    out.push_str(";animation-duration:var(--nv-scroll-duration,0ms);animation-fill-mode:both;animation-timing-function:linear;");
+                }
+            }
+            if let Some(scroll) = scroll {
+                // The state shorthand resets timeline and range, and its number of
+                // timed slots may differ from the base rule.
+                out.push_str(&scroll.timelines);
             }
         }
     }
@@ -312,13 +375,18 @@ impl WebTableSystem for MotionWebSystem {
         {
             out.push_str(&rm_decls);
         }
-        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
-            && !rid.is_none()
-            && let Some(anims) = store.resource::<Animations>(rid)
-            && let Some(rule) = self.compile_cached_animations(store, node, naming, anims)
-            && let Some(ref rm) = rule.reduced_motion_rule
-        {
-            out.push_str(&rm.decls);
+        if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS) {
+            if rid.is_none() {
+                if let Some(scroll) = self.compile_cached_scroll(store, node, naming, 0) {
+                    write_scroll_names(out, &scroll.instant, true);
+                    out.push_str("!important;");
+                }
+            } else if let Some(anims) = store.resource::<Animations>(rid)
+                && let Some(rule) = self.patch_animations(store, node, naming, anims)
+                && let Some(ref rm) = rule.reduced_motion_rule
+            {
+                out.push_str(&rm.decls);
+            }
         }
     }
 
@@ -332,7 +400,7 @@ impl WebTableSystem for MotionWebSystem {
         if let Some(rid) = patch.get_res_id(Motion::ANIMATIONS)
             && !rid.is_none()
             && let Some(anims) = store.resource::<Animations>(rid)
-            && let Some(rule) = self.compile_cached_animations(store, Some(node), out.class_naming(), anims)
+            && let Some(rule) = self.patch_animations(store, Some(node), out.class_naming(), anims)
         {
             for (name, body) in &rule.keyframes {
                 out.push_keyframes(name.clone(), body.clone());
@@ -347,11 +415,13 @@ impl WebTableSystem for MotionWebSystem {
         changes: &nativeview_store::ChangeSet,
         live: &HashMap<NodeId, web_sys::Element>,
     ) {
+        self.presence.before_live_commit(store, changes, live);
         projection::before_live_commit(&self.projection, store, changes, live);
     }
 
     #[cfg(target_arch = "wasm32")]
     fn after_live_commit(&self, store: &NodeStore, live: &HashMap<NodeId, web_sys::Element>) {
+        waapi_value::sync_authored(self.projection.id(), store, live);
         projection::after_live_commit(&self.projection, store, live);
     }
 
@@ -359,18 +429,31 @@ impl WebTableSystem for MotionWebSystem {
         self.presence.commit_node(ctx, store, node);
     }
 
-    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+    fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
         self.presence.remove_node(node);
+        #[cfg(target_arch = "wasm32")]
+        waapi_value::remove_node(self.projection.id(), node, ctx.live_element);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = ctx;
     }
 
     fn reset(&self) {
         self.presence.reset();
+        #[cfg(target_arch = "wasm32")]
+        waapi_value::reset_surface(self.projection.id());
         self.projection.reset();
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, _store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.presence.sync_connected(node, el);
+    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        self.presence.sync_connected(node, el, |name| {
+            let Some(specs) = store.try_row::<Motion>(node).and_then(|row| store.resource::<Animations>(row.animations()))
+            else { return false };
+            [CssClassNaming::Readable, CssClassNaming::Compact].into_iter().any(|naming| {
+                self.compile_cached_animations(store, Some(node), naming, specs, &[])
+                    .is_some_and(|rule| rule.keyframes.iter().any(|(key, _)| key == name))
+            })
+        });
     }
 
     fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
@@ -416,39 +499,27 @@ impl WebTableSystem for MotionWebSystem {
                 }
             }
         }
-        if let Some(scroll_specs) = store.resource::<ScrollAnimations>(row.scroll_animations()) {
-            let authored_tf = if has_transform_track(scroll_specs) {
-                authored_transform(store, node)
-            } else {
-                None
-            };
-            let key = ScrollAnimCacheKey {
-                naming: naming_tag(naming),
-                words: scroll_specs.words().into(),
-                authored_tf: authored_tf.as_ref().map(transform_key),
-            };
-            let rule = memoized(&self.compiled_scroll, key, || {
-                compile_scroll_animations_for_transform(scroll_specs, authored_tf, naming).map(Arc::new)
-            });
-            if let Some(rule) = rule {
-                for &(prop_key, prop_css) in &rule.properties {
-                    out.push_at_rule(prop_key, prop_css);
-                }
-                for (name, body) in &rule.keyframes {
-                    out.push_keyframes(name.clone(), body.clone());
-                }
-                out.push_supports_class_rule(
-                    rule.class_name.clone(),
-                    rule.supports_condition,
-                    rule.decls.clone(),
-                );
-                if let Some(ref rm) = rule.reduced_motion_rule {
-                    out.push_media_rule(rm.clone());
-                }
+        let animations = store.resource::<Animations>(row.animations());
+        let scroll = self.compile_cached_scroll(store, Some(node), naming, animations.map_or(0, |a| a.len()));
+        if let Some(rule) = &scroll {
+            for &(prop_key, prop_css) in &rule.properties {
+                out.push_at_rule(prop_key, prop_css);
+            }
+            for (name, body) in &rule.keyframes {
+                out.push_keyframes(name.clone(), body.clone());
+            }
+            out.push_supports_class_rule(
+                rule.class_name.clone(),
+                rule.supports_condition,
+                rule.decls.clone(),
+            );
+            if let Some(ref rm) = rule.reduced_motion_rule {
+                out.push_media_rule(rm.clone());
             }
         }
-        if let Some(anims) = store.resource::<Animations>(row.animations())
-            && let Some(rule) = self.compile_cached_animations(store, Some(node), naming, anims)
+        let instant = scroll.as_ref().map_or(&[][..], |r| r.instant.as_slice());
+        if let Some(anims) = animations
+            && let Some(rule) = self.compile_cached_animations(store, Some(node), naming, anims, instant)
         {
             for (name, body) in &rule.keyframes {
                 out.push_keyframes(name.clone(), body.clone());

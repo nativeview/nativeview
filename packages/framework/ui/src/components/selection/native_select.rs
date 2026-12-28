@@ -5,10 +5,10 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, untrack};
-pub use nativeview_select::{
-    Select as SelectTable, SelectEvent, SelectOptionItem, SelectOptions, SelectValue,
-};
 use nativeview_select::decode_select_index;
+pub use nativeview_select::{
+    Select as SelectTable, SelectEvent, SelectIndex, SelectOptionItem, SelectOptions, SelectValue,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Interaction};
 use nativeview_view::{
@@ -19,7 +19,7 @@ use nativeview_view::{
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::listbox::{
-    first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
+    ListOption, first_enabled_index, last_enabled_index, step_enabled_index,
 };
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
@@ -50,6 +50,8 @@ pub fn NativeSelect(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let options_copy = options.into_copy();
     let value_copy = value.into_copy();
     let placeholder_copy = placeholder.into_copy();
@@ -84,8 +86,11 @@ pub fn NativeSelect(
         SelectValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index,
-            placeholder: placeholder_copy.get().map(Cow::into_owned).unwrap_or_default(),
+            selected_index: SelectIndex(selected_index),
+            placeholder: placeholder_copy
+                .get()
+                .map(Cow::into_owned)
+                .unwrap_or_default(),
             disabled: disabled_copy.get(),
             label: a11y_copy.get().map(Cow::into_owned).unwrap_or_default(),
             tint: tint_copy.get().map(nativeview_store::Rgba::from),
@@ -101,20 +106,29 @@ pub fn NativeSelect(
                 value_copy.get().unwrap_or(Cow::Borrowed(""))
             }
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            let matched = untrack(|| {
-                options_copy.with(|opts| {
-                    opts.iter()
-                        .find(|o| !o.disabled && o.value == draft)
-                        .map(|o| o.value.clone())
-                })
-            });
-            if let Some(v) = matched
-                && let Some(handler) = on_change
-            {
-                let _ = handler.try_call(v);
-            }
-        });
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                let matched = untrack(|| {
+                    options_copy.with(|opts| {
+                        opts.iter()
+                            .find(|o| !o.disabled && o.value == draft)
+                            .map(|o| o.value.clone())
+                    })
+                });
+                if let Some(v) = matched
+                    && let Some(handler) = on_change
+                {
+                    let _ = handler.try_call(v);
+                }
+            },
+        );
+        if let Some(target_reg) = crate::parts::form_focus_target(Some(&field_name)) {
+            mods.push(target_reg);
+        }
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -165,11 +179,14 @@ pub fn NativeSelect(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }
@@ -225,23 +242,17 @@ pub fn NativeSelect(
                                     .as_deref()
                                     .and_then(|v| opts.iter().position(|o| o.value == v));
                                 let next_idx = match key {
-                                    "ArrowDown" => step_enabled_index(
-                                        opts.len(),
-                                        cur_idx,
-                                        true,
-                                        false,
-                                        |i| opts[i].disabled,
-                                    ),
-                                    "ArrowUp" => step_enabled_index(
-                                        opts.len(),
-                                        cur_idx,
-                                        false,
-                                        false,
-                                        |i| opts[i].disabled,
-                                    ),
-                                    "Home" => {
-                                        first_enabled_index(opts.len(), |i| opts[i].disabled)
+                                    "ArrowDown" => {
+                                        step_enabled_index(opts.len(), cur_idx, true, false, |i| {
+                                            opts[i].disabled
+                                        })
                                     }
+                                    "ArrowUp" => {
+                                        step_enabled_index(opts.len(), cur_idx, false, false, |i| {
+                                            opts[i].disabled
+                                        })
+                                    }
+                                    "Home" => first_enabled_index(opts.len(), |i| opts[i].disabled),
                                     "End" => last_enabled_index(opts.len(), |i| opts[i].disabled),
                                     _ => None,
                                 }?;

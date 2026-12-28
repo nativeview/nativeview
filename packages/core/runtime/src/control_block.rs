@@ -46,6 +46,7 @@ pub(crate) struct SurfaceRuntimeCore {
     pub(crate) destroyed: AtomicBool,
     pub(crate) owner_torn_down: AtomicBool,
     pub(crate) cached_surface_token: AtomicU64,
+    pub(crate) paragraph_hooks: crate::c_api::paragraph_hooks::HostParagraphHookState,
     pub(crate) inner: UnsafeCell<RuntimeInner>,
 }
 

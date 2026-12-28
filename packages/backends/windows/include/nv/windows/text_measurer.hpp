@@ -11,6 +11,7 @@
 #error "NvWinTextMeasurer.hpp is Windows-only"
 #endif
 
+#include <nv/windows/placeholder_inline_object.hpp>
 #include <nv/windows/visual_tree.hpp>
 
 #include <nv/host/font_family.hpp>
@@ -89,9 +90,11 @@ class DirectWriteTextMeasurer {
     return layout;
   }
 
-  /// Applies per-run typography overrides (`i >= 1`) onto a multi-run `IDWriteTextLayout`.
+  /// Applies per-run typography overrides and inline widget placeholders onto a `IDWriteTextLayout`.
   void apply_paragraph_runs(IDWriteTextLayout* layout, const NvTextParagraphView& para) const {
-    if (layout == nullptr || para.run_count <= 1u || para.runs == nullptr) return;
+    if (layout == nullptr || para.run_count == 0u || para.runs == nullptr) return;
+    if (para.run_count <= 1u && (para.flags & host::kParagraphFlagHasPlaceholders) == 0u &&
+        (para.runs[0].run_flags & host::kTextRunFlagPlaceholder) == 0u) return;
     IDWriteTextLayout1* l1 = nullptr;
     (void)layout->QueryInterface(__uuidof(IDWriteTextLayout1), reinterpret_cast<void**>(&l1));
     IDWriteTextLayout4* l4 = nullptr;
@@ -101,7 +104,11 @@ class DirectWriteTextMeasurer {
       const NvTextRun& run = para.runs[i];
       const std::wstring piece = host::utf8_to_wstring_lossy(host::run_text_view(para, run));
       const UINT32 len = static_cast<UINT32>(piece.size());
-      if (i > 0u && len > 0u) {
+      if (len > 0u && (run.run_flags & host::kTextRunFlagPlaceholder) != 0u) {
+        auto* obj = new NvPlaceholderInlineObject(run.font_size, run.line_height, run.line_height_unit);
+        (void)layout->SetInlineObject(obj, DWRITE_TEXT_RANGE{u16_pos, len});
+        obj->Release();
+      } else if (i > 0u && len > 0u) {
         const DWRITE_TEXT_RANGE range{u16_pos, len};
         const std::wstring fam = resolve_family(host::run_font_family_view(para, run));
         (void)layout->SetFontFamilyName(fam.c_str(), range);
@@ -125,7 +132,7 @@ class DirectWriteTextMeasurer {
     if (l1 != nullptr) l1->Release();
   }
 
-  /// Applies owned per-run typography overrides (`WinTextRun`) onto a painted `IDWriteTextLayout`.
+  /// Applies owned per-run typography overrides (`WinTextRun`) and placeholders onto a painted `IDWriteTextLayout`.
   void apply_owned_runs(IDWriteTextLayout* layout, std::string_view text, std::span<const WinTextRun> runs) const {
     if (layout == nullptr || runs.empty()) return;
     IDWriteTextLayout1* l1 = nullptr;
@@ -137,7 +144,11 @@ class DirectWriteTextMeasurer {
       if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > text.size()) continue;
       const std::wstring piece = host::utf8_to_wstring_lossy(text.substr(run.text_off, run.text_len));
       const UINT32 len = static_cast<UINT32>(piece.size());
-      if (len > 0u) {
+      if (len > 0u && (run.flags & host::kTextRunFlagPlaceholder) != 0u) {
+        auto* obj = new NvPlaceholderInlineObject(run.font_size, run.line_height, run.line_height_unit);
+        (void)layout->SetInlineObject(obj, DWRITE_TEXT_RANGE{u16_pos, len});
+        obj->Release();
+      } else if (len > 0u) {
         const DWRITE_TEXT_RANGE range{u16_pos, len};
         const std::wstring fam = resolve_family(run.font_family);
         (void)layout->SetFontFamilyName(fam.c_str(), range);
@@ -161,14 +172,22 @@ class DirectWriteTextMeasurer {
     if (l1 != nullptr) l1->Release();
   }
 
-  /// Measured size in DIPs of an attributed paragraph (`NvRuntimeMeasureParagraphFn` contract;
-  /// `max_width` INFINITY = unconstrained).
-  [[nodiscard]] NvIntrinsicSize measure_paragraph(const NvTextParagraphView& para, float max_width) const {
+  static const NvTextRun& first_text_run(const NvTextParagraphView& para, const NvTextRun& fallback) noexcept {
+    if (para.run_count > 0u && para.runs != nullptr) {
+      for (uint32_t i = 0u; i < para.run_count; ++i) {
+        if ((para.runs[i].run_flags & host::kTextRunFlagPlaceholder) == 0u) return para.runs[i];
+      }
+    }
+    return fallback;
+  }
+
+  [[nodiscard]] IDWriteTextLayout* create_measured_layout(const NvTextParagraphView& para, float max_width,
+                                                          float& resolved_max_w) const {
     const std::string_view text = host::str_view(para.text);
-    if (text.empty()) return NvIntrinsicSize{0.0f, 0.0f};
+    resolved_max_w = max_width;
+    if (text.empty()) return nullptr;
     const NvTextRun fallback = host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
-    const NvTextRun& first = (para.run_count > 0u && para.runs != nullptr) ? para.runs[0] : fallback;
-    const TextPaint paint = TextPaint::from(para, first);
+    const TextPaint paint = TextPaint::from(para, first_text_run(para, fallback));
     const host::TextWrap wrap = paint.wrap();
     const bool min_content = max_width == 0.0f && wrap != host::TextWrap::None;
     const host::TextWrap probe_wrap = min_content ? host::min_content_wrap(wrap) : wrap;
@@ -178,23 +197,32 @@ class DirectWriteTextMeasurer {
       probe.word_break = NV_WORD_BREAK_NORMAL;
     }
     IDWriteTextLayout* layout = create_layout(text, probe, min_content ? kNarrowest : max_width, 0.0f);
-    if (layout == nullptr) return NvIntrinsicSize{0.0f, 0.0f};
+    if (layout == nullptr) return nullptr;
     apply_paragraph_runs(layout, para);
     FLOAT min_width = 0.0f;
     if (min_content && probe_wrap == host::TextWrap::Word && SUCCEEDED(layout->DetermineMinWidth(&min_width)) &&
         min_width > 0.0f) {
       layout->Release();
-      max_width = std::ceil(min_width);
-      layout = create_layout(text, probe, max_width, 0.0f);
-      if (layout == nullptr) return NvIntrinsicSize{0.0f, 0.0f};
+      resolved_max_w = std::ceil(min_width);
+      layout = create_layout(text, probe, resolved_max_w, 0.0f);
+      if (layout == nullptr) return nullptr;
       apply_paragraph_runs(layout, para);
     }
+    return layout;
+  }
+
+  /// Measured size in DIPs of an attributed paragraph (`NvRuntimeMeasureParagraphFn` contract;
+  /// `max_width` INFINITY = unconstrained).
+  [[nodiscard]] NvIntrinsicSize measure_paragraph(const NvTextParagraphView& para, float max_width) const {
+    float resolved_max_w = max_width;
+    IDWriteTextLayout* layout = create_measured_layout(para, max_width, resolved_max_w);
+    if (layout == nullptr) return NvIntrinsicSize{0.0f, 0.0f};
     DWRITE_TEXT_METRICS m{};
     const HRESULT hr = layout->GetMetrics(&m);
     layout->Release();
     if (FAILED(hr)) return NvIntrinsicSize{0.0f, 0.0f};
     float w = std::ceil(std::max(m.width, m.widthIncludingTrailingWhitespace));
-    if (std::isfinite(max_width) && max_width > 0.0f) w = std::min(w, max_width);
+    if (std::isfinite(resolved_max_w) && resolved_max_w > 0.0f) w = std::min(w, resolved_max_w);
     return NvIntrinsicSize{std::isfinite(w) ? w : 0.0f, std::isfinite(m.height) ? std::ceil(m.height) : 0.0f};
   }
 
@@ -206,7 +234,8 @@ class DirectWriteTextMeasurer {
         x < 0.0f || y < 0.0f) {
       return 0u;
     }
-    const TextPaint paint = TextPaint::from(para, para.runs[0]);
+    const NvTextRun fallback = host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
+    const TextPaint paint = TextPaint::from(para, first_text_run(para, fallback));
     const float w = (paint.wrap() != host::TextWrap::None && std::isfinite(box_width) && box_width > 0.0f) ? box_width
                                                                                                            : 0.0f;
     IDWriteTextLayout* layout = create_layout(text, paint, w, 0.0f);
@@ -241,6 +270,73 @@ class DirectWriteTextMeasurer {
   static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y) {
     if (para == nullptr) return 0u;
     return static_cast<const DirectWriteTextMeasurer*>(ctx)->hit_test_paragraph(*para, box_width, x, y);
+  }
+
+  /// DirectWrite inline placeholder layout (`NvRuntimeLayoutParagraphPlaceholdersFn` contract).
+  void layout_paragraph_placeholders(const NvTextParagraphView& para, float max_width,
+                                     NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                     uint32_t* out_count, float* out_width, float* out_height) const {
+    if (out_count != nullptr) *out_count = 0u;
+    if (out_width != nullptr) *out_width = 0.0f;
+    if (out_height != nullptr) *out_height = 0.0f;
+    float resolved_max_w = max_width;
+    IDWriteTextLayout* layout = create_measured_layout(para, max_width, resolved_max_w);
+    if (layout == nullptr) return;
+    DWRITE_TEXT_METRICS m{};
+    if (SUCCEEDED(layout->GetMetrics(&m))) {
+      float w = std::ceil(std::max(m.width, m.widthIncludingTrailingWhitespace));
+      if (std::isfinite(resolved_max_w) && resolved_max_w > 0.0f) w = std::min(w, resolved_max_w);
+      if (out_width != nullptr) *out_width = std::isfinite(w) ? w : 0.0f;
+      if (out_height != nullptr) *out_height = std::isfinite(m.height) ? std::ceil(m.height) : 0.0f;
+    }
+    std::vector<DWRITE_LINE_METRICS> lines;
+    if (m.lineCount > 0u) {
+      lines.resize(m.lineCount);
+      UINT32 actual_lines = 0u;
+      if (FAILED(layout->GetLineMetrics(lines.data(), m.lineCount, &actual_lines))) {
+        lines.clear();
+      } else {
+        lines.resize(std::min<UINT32>(actual_lines, m.lineCount));
+      }
+    }
+    uint32_t written = 0u;
+    UINT32 u16_pos = 0u;
+    for (uint32_t i = 0u; i < para.run_count && para.runs != nullptr; ++i) {
+      const NvTextRun& run = para.runs[i];
+      const bool is_ph = (run.run_flags & host::kTextRunFlagPlaceholder) != 0u;
+      const UINT32 len = is_ph ? 1u : static_cast<UINT32>(host::utf8_to_wstring_lossy(host::run_text_view(para, run)).size());
+      if (is_ph && out_places != nullptr && written < out_cap) {
+        FLOAT px = 0.0f, py = 0.0f;
+        DWRITE_HIT_TEST_METRICS hm{};
+        if (SUCCEEDED(layout->HitTestTextPosition(u16_pos, FALSE, &px, &py, &hm))) {
+          const float pw = (std::isfinite(run.font_size) && run.font_size > 0.0f) ? run.font_size : 0.0f;
+          const float ph = (std::isfinite(run.line_height) && run.line_height > 0.0f) ? run.line_height : 0.0f;
+          float top_y = hm.top;
+          UINT32 line_start = 0u;
+          float line_y = 0.0f;
+          for (const DWRITE_LINE_METRICS& lm : lines) {
+            if (u16_pos >= line_start && u16_pos < line_start + lm.length) {
+              top_y = line_y + lm.baseline - NvPlaceholderInlineObject::compute_baseline(ph, run.line_height_unit);
+              break;
+            }
+            line_start += lm.length;
+            line_y += lm.height;
+          }
+          out_places[written++] = NvPlaceholderLayout{run.node_id, hm.left, top_y, pw, ph};
+        }
+      }
+      u16_pos += len;
+    }
+    if (out_count != nullptr) *out_count = written;
+    layout->Release();
+  }
+
+  static void layout_placeholders_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
+                                             NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                             uint32_t* out_count, float* out_width, float* out_height) {
+    if (para == nullptr) return;
+    static_cast<const DirectWriteTextMeasurer*>(ctx)->layout_paragraph_placeholders(
+        *para, max_width, out_places, out_cap, out_count, out_width, out_height);
   }
 
   /// First installed family of the CSS list `list` (unquoted generics, ASCII case-insensitive,

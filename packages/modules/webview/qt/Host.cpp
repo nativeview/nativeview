@@ -11,6 +11,7 @@
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
 #include "Bridge.hpp"
 #include "Page.hpp"
+#include "Proxy.hpp"
 
 #include <QDir>
 #include <QLayout>
@@ -50,8 +51,15 @@ struct QtWebViewSession {
   QPointer<QWidget> container;
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   bool owns_profile = true;
+  bool proxy_ready = true;
+  bool has_pending_html = false;
+  std::string pending_url;
+  std::string pending_html;
+  std::optional<std::string> pending_base_url;
   QPointer<QWebEngineProfile> profile;
   QPointer<QWebEngineView> view;
+  QPointer<detail::GuestRequests> guest_requests;
+  std::shared_ptr<detail::ProxyLease> proxy_lease;
 #endif
 };
 
@@ -73,6 +81,15 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
     if (!s) return;
     evals_.cancel_for_session(s->session_id);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+    // Lock the guest interceptor closed before stopping or releasing the process-wide proxy lease.
+    if (!s->guest_requests.isNull()) {
+      s->guest_requests->close();
+      s->guest_requests.clear();
+    }
+    s->proxy_ready = false;
+    s->pending_url.clear();
+    s->pending_html.clear();
+    s->has_pending_html = false;
     QWebEngineProfile* prof = s->profile.data();
     const bool owns_prof = s->owns_profile;
     s->profile.clear();
@@ -89,6 +106,7 @@ class QtWebViewRegistry : public std::enable_shared_from_this<QtWebViewRegistry>
     } else if (owns_prof && prof != nullptr) {
       prof->deleteLater();
     }
+    s->proxy_lease.reset();
 #endif
     s->container.clear();
     s->attached = false;
@@ -262,16 +280,31 @@ hy::WebViewCapabilities QtWebViewHost::capabilities(NvSurfaceToken) {
 }
 
 uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewConfig& config) {
-  const std::string initial_url = wv::validate_config_or_throw(config);
+  std::optional<wv::Proxy> proxy;
+  const std::string initial_url = wv::validate_config_or_throw(config, &proxy);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   auto s = std::make_shared<QtWebViewSession>();
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
   s->ephemeral = config.ephemeral;
-  s->data_partition = config.dataPartition;
+  s->data_partition = proxy ? std::optional(proxy->partition) : config.dataPartition;
   s->last_url = initial_url;
 
+  std::weak_ptr<QtWebViewSession> weak_s = s;
+  std::weak_ptr<QtWebViewRegistry> weak_reg = registry_;
+  auto on_preempt = [weak_reg, weak_s]() {
+    auto reg = weak_reg.lock();
+    auto sess = weak_s.lock();
+    if (!reg || !sess) return;
+    if (auto taken = reg->sessions_.take_for_surface(NvSurfaceToken{0u, 0u}, sess->session_id)) {
+      reg->teardown_session(taken);
+    } else {
+      reg->teardown_session(sess);
+    }
+  };
+  auto lease = std::make_shared<detail::ProxyLease>(proxy, proxy ? std::function<void()>(on_preempt)
+                                                                 : std::function<void()>());
   auto* view = new QWebEngineView();
   QWebEngineProfile* profile = nullptr;
   std::shared_ptr<QtWebViewRegistry::PartitionProfileState> shared_state;
@@ -308,12 +341,18 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
     }
   }
   s->owns_profile = owns_profile;
+  s->proxy_lease = std::move(lease);
+  s->proxy_ready = !proxy.has_value();
   view->setPage(page);
   if (QWebEngineSettings* settings = page->settings()) {
     settings->setAttribute(QWebEngineSettings::JavascriptEnabled, config.javascriptEnabled);
+    if (proxy) {
+      settings->setAttribute(QWebEngineSettings::WebRTCPublicInterfacesOnly, true);
+      settings->setAttribute(QWebEngineSettings::ScreenCaptureEnabled, false);
+    }
   }
+  if (proxy && config.javascriptEnabled) detail::install_webrtc_disable_script(page);
 
-  std::weak_ptr<QtWebViewSession> weak_s = s;
   auto* channel = new QWebChannel(page);
   auto* bridge = new NvWebBridge(
       [weak_s](const QString& body) {
@@ -336,29 +375,31 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
 
   QObject::connect(page, &QWebEnginePage::loadStarted, view, [weak_s, view]() {
     auto sess = weak_s.lock();
-    if (!sess) return;
+    if (!sess || !sess->proxy_ready) return;
+    const QString u = view->url().toString();
+    if (u == QLatin1String(detail::kProxyProbeUrl)) return;
     sess->is_loading = true;
     auto reg = sess->registry.lock();
     if (!reg) return;
     const NvDirectEventSink sink = reg->sink();
     if (sink.emit_fn == nullptr || sess->owner.surface_id == 0u) return;
-    const QString u = view->url().toString();
     const std::string url = u.isEmpty() ? sess->last_url : u.toStdString();
     (void)hy::WebViewHostRegistration::pushLoadStart(sink, sess->owner, sess->session_id, url);
   });
 
   QObject::connect(page, &QWebEnginePage::loadProgress, view, [weak_s](int pct) {
-    if (auto sess = weak_s.lock()) {
+    if (auto sess = weak_s.lock(); sess && sess->proxy_ready) {
       sess->progress_bps = static_cast<uint32_t>(std::clamp(pct, 0, 100) * 100);
     }
   });
 
   QObject::connect(page, &QWebEnginePage::loadFinished, view, [weak_s, view](bool ok) {
     auto sess = weak_s.lock();
-    if (!sess) return;
+    if (!sess || !sess->proxy_ready) return;
+    const QString u = view->url().toString();
+    if (u == QLatin1String(detail::kProxyProbeUrl)) return;
     sess->is_loading = false;
     sess->progress_bps = ok ? 10000u : 0u;
-    const QString u = view->url().toString();
     const std::string url = u.isEmpty() ? sess->last_url : u.toStdString();
     if (!url.empty()) sess->last_url = url;
     auto reg = sess->registry.lock();
@@ -380,7 +421,43 @@ uint32_t QtWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewC
   s->profile = profile;
   s->view = view;
   const uint32_t sid = registry_->sessions_.insert(surface, s);
-  view->setUrl(QUrl(QString::fromStdString(initial_url)));
+  if (proxy) {
+    s->pending_url = initial_url;
+    s->guest_requests = detail::configure_proxy(
+        page, *proxy,
+        [weak_s]() {
+          auto sess = weak_s.lock();
+          if (!sess || sess->view.isNull()) return;
+          sess->proxy_ready = true;
+          auto* p = static_cast<detail::PolicyWebEnginePage*>(sess->view->page());
+          if (sess->has_pending_html) {
+            const std::string html = std::move(sess->pending_html);
+            const auto base = std::move(sess->pending_base_url);
+            sess->has_pending_html = false;
+            sess->pending_html.clear();
+            sess->pending_base_url.reset();
+            detail::load_html_coordinated(sess->view, p, sess->guest_requests, html, base);
+          } else if (!sess->pending_url.empty()) {
+            const std::string target = std::move(sess->pending_url);
+            sess->pending_url.clear();
+            detail::load_url_coordinated(sess->view, p, sess->guest_requests, target);
+          }
+        },
+        [weak_s]() {
+          auto sess = weak_s.lock();
+          if (!sess) return;
+          auto reg = sess->registry.lock();
+          if (!reg) return;
+          const NvDirectEventSink sink = reg->sink();
+          if (sink.emit_fn != nullptr && sess->owner.surface_id != 0u) {
+            (void)hy::WebViewHostRegistration::pushError(
+                sink, sess->owner, sess->session_id, NV_MOD_UNSUPPORTED,
+                "QWebEngineView guest proxy confirmation timed out");
+          }
+        });
+  } else {
+    view->setUrl(QUrl(QString::fromStdString(initial_url)));
+  }
   return sid;
 #else
   (void)surface;
@@ -399,11 +476,16 @@ void QtWebViewHost::navigate(NvSurfaceToken surface, uint32_t sessionId, std::st
   auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
   s->last_url = clean;
+  if (!s->proxy_ready) {
+    s->has_pending_html = false;
+    s->pending_html.clear();
+    s->pending_base_url.reset();
+    s->pending_url = clean;
+    return;
+  }
   if (!s->view.isNull()) {
-    if (auto* page = static_cast<detail::PolicyWebEnginePage*>(s->view->page())) {
-      page->clearPendingHtmlLoad();
-    }
-    s->view->setUrl(QUrl(QString::fromStdString(clean)));
+    detail::load_url_coordinated(
+        s->view, static_cast<detail::PolicyWebEnginePage*>(s->view->page()), s->guest_requests, clean);
   }
 #endif
 }
@@ -413,19 +495,19 @@ void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::st
   const auto clean_base = wv::validate_base_url_or_throw(baseUrl);
   auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
+  detail::validate_guest_base_url_or_throw(s->guest_requests != nullptr, clean_base);
   s->last_url = clean_base.value_or("about:blank");
+  if (!s->proxy_ready) {
+    s->pending_url.clear();
+    s->has_pending_html = true;
+    s->pending_html.assign(html.data(), html.size());
+    s->pending_base_url = clean_base;
+    return;
+  }
   if (!s->view.isNull()) {
-    const QString qhtml = QString::fromUtf8(html.data(), static_cast<qsizetype>(html.size()));
-    const QUrl qbase = clean_base ? QUrl(QString::fromStdString(*clean_base))
-                                  : QUrl(QStringLiteral("about:blank"));
-    if (auto* page = static_cast<detail::PolicyWebEnginePage*>(s->view->page())) {
-      if (!clean_base.has_value()) {
-        page->allowNextHtmlLoad();
-      } else {
-        page->clearPendingHtmlLoad();
-      }
-    }
-    s->view->setHtml(qhtml, qbase);
+    detail::load_html_coordinated(
+        s->view, static_cast<detail::PolicyWebEnginePage*>(s->view->page()), s->guest_requests, html,
+        clean_base);
   }
 #else
   (void)html;
@@ -435,7 +517,7 @@ void QtWebViewHost::loadHtml(NvSurfaceToken surface, uint32_t sessionId, std::st
 void QtWebViewHost::reload(NvSurfaceToken surface, uint32_t sessionId) {
   auto s = registry_->sessions_.require(surface, sessionId);
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-  if (!s->view.isNull()) s->view->reload();
+  if (s->proxy_ready && !s->view.isNull()) s->view->reload();
 #endif
 }
 
@@ -453,7 +535,8 @@ void QtWebViewHost::goBack(NvSurfaceToken surface, uint32_t sessionId) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-  if (!s->view.isNull() && s->view->history() != nullptr && s->view->history()->canGoBack()) {
+  if (s->proxy_ready && !s->view.isNull() && s->view->history() != nullptr &&
+      s->view->history()->canGoBack()) {
     s->view->back();
   }
 #endif
@@ -465,7 +548,8 @@ void QtWebViewHost::goForward(NvSurfaceToken surface, uint32_t sessionId) {
     throw nv::host::DirectError(NV_MOD_PERMISSION_DENIED, "back/forward navigation disabled");
   }
 #if defined(NV_HAS_QT_WEBENGINE) && NV_HAS_QT_WEBENGINE
-  if (!s->view.isNull() && s->view->history() != nullptr && s->view->history()->canGoForward()) {
+  if (s->proxy_ready && !s->view.isNull() && s->view->history() != nullptr &&
+      s->view->history()->canGoForward()) {
     s->view->forward();
   }
 #endif

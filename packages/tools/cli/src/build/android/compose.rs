@@ -148,8 +148,11 @@ pub(crate) fn render_compose_build_gradle(
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     has_camera: bool,
-) -> String {
+) -> Result<String, String> {
     let app_id = escape_kotlin_str(android_id);
+    let version_code = manifest
+        .resolved_android_version_code(info)
+        .map_err(|e| e.to_string())?;
     let version_name = escape_kotlin_str(&info.package_version);
     let min_sdk = manifest.android.min_sdk;
     let target_sdk = manifest.android.target_sdk;
@@ -171,7 +174,7 @@ pub(crate) fn render_compose_build_gradle(
         deps.push_str("    implementation(\"io.github.nativeview:camera\")\n");
     }
 
-    format!(
+    Ok(format!(
         "plugins {{\n\
          \x20   id(\"com.android.application\") version \"8.8.2\"\n\
          \x20   id(\"org.jetbrains.kotlin.android\") version \"2.1.10\"\n\
@@ -186,7 +189,7 @@ pub(crate) fn render_compose_build_gradle(
          \x20       applicationId = \"{app_id}\"\n\
          \x20       minSdk = {min_sdk}\n\
          \x20       targetSdk = {target_sdk}\n\
-         \x20       versionCode = 1\n\
+         \x20       versionCode = {version_code}\n\
          \x20       versionName = \"{version_name}\"\n\
          \x20       ndk {{\n\
          \x20           abiFilters += listOf({abi_list})\n\
@@ -206,8 +209,23 @@ pub(crate) fn render_compose_build_gradle(
          \x20   }}\n\
          \n\
          \x20   buildTypes {{\n\
+         \x20       getByName(\"debug\") {{\n\
+         \x20           if (System.getenv(\"NV_GRADLE_DISABLE_SIGNING\") == \"1\") {{\n\
+         \x20               signingConfig = null\n\
+         \x20           }}\n\
+         \x20       }}\n\
          \x20       getByName(\"release\") {{\n\
-         \x20           signingConfig = signingConfigs.findByName(\"release\") ?: signingConfigs.getByName(\"debug\")\n\
+         \x20           isMinifyEnabled = true\n\
+         \x20           isShrinkResources = true\n\
+         \x20           proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n\
+         \x20           ndk {{\n\
+         \x20               debugSymbolLevel = \"FULL\"\n\
+         \x20           }}\n\
+         \x20           if (System.getenv(\"NV_GRADLE_DISABLE_SIGNING\") == \"1\") {{\n\
+         \x20               signingConfig = null\n\
+         \x20           }} else {{\n\
+         \x20               signingConfigs.findByName(\"release\")?.let {{ signingConfig = it }}\n\
+         \x20           }}\n\
          \x20       }}\n\
          \x20   }}\n\
          \n\
@@ -234,7 +252,7 @@ pub(crate) fn render_compose_build_gradle(
          \n\
          dependencies {{\n\
          {deps}}}\n"
-    )
+    ))
 }
 
 /// Renders `gradle.properties` for the synthesized Compose application.
@@ -368,31 +386,20 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
          {camera_on_create}\
          \x20       intent?.let {{ applySurfaceIntentMetadata(it) }}\n\
          \x20       super.onCreate(savedInstanceState)\n\
-         \x20       intent?.let {{ applySurfaceKeyProp(it) }}\n\
          \x20   }}\n\
          \n\
          \x20   override fun onNewIntent(intent: Intent) {{\n\
          \x20       super.onNewIntent(intent)\n\
          \x20       applySurfaceIntentMetadata(intent)\n\
-         \x20       applySurfaceKeyProp(intent)\n\
          \x20   }}\n\
+         \n\
+         \x20   override fun initialSurfaceKey(source: Intent): String? =\n\
+         \x20       source.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.trim()\n\
          \n\
          \x20   private fun applySurfaceIntentMetadata(source: Intent) {{\n\
          \x20       val surfaceTitle = source.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_TITLE)\n\
          \x20       if (!surfaceTitle.isNullOrBlank()) {{\n\
          \x20           title = surfaceTitle\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         \n\
-         \x20   private fun applySurfaceKeyProp(source: Intent) {{\n\
-         \x20       val surfaceKey = source.getStringExtra(AndroidAppSceneHost.EXTRA_NV_SURFACE_KEY)?.trim()\n\
-         \x20       if (!surfaceKey.isNullOrEmpty()) {{\n\
-         \x20           controller?.setProps {{ w ->\n\
-         \x20               val mark = w.beginMap(1)\n\
-         \x20               w.writeMapKey(\"surface_key\")\n\
-         \x20               w.writeStr(surfaceKey)\n\
-         \x20               w.end(mark)\n\
-         \x20           }}\n\
          \x20       }}\n\
          \x20   }}\n\
          {camera_lifecycle}}}\n"
@@ -421,20 +428,22 @@ fn remove_stale_kotlin_files(kotlin_root: &Path, keep: &Path) -> Result<(), Stri
     Ok(())
 }
 
-/// Synthesizes or updates the cached Gradle Compose project on disk (preserving mtimes on unchanged files).
-pub(crate) fn synthesize_compose_project(
+/// Shared Gradle project writer used by both standard Compose apps and Android Companion so both
+/// always stage `proguard-rules.pro`, `gradle.properties`, `local.properties`, resources, and
+/// stale-free Kotlin sources identically.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_compose_gradle_inputs(
     project_dir: &Path,
     manifest_dir: &Path,
-    sdk_root: &Path,
     android_sdk_root: &Path,
     manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    host_modules: &[String],
+    android_id: &str,
+    settings_gradle_src: &str,
+    build_gradle_src: &str,
+    manifest_xml_src: &str,
+    main_activity_src: &str,
 ) -> Result<SynthesizedComposeProject, String> {
-    let has_camera = host_modules.iter().any(|m| m == "camera");
-    let android_id = manifest.resolved_android_id(info).map_err(|e| e.to_string())?;
     let compile_sdk = manifest.android.target_sdk.max(36);
-
     let settings_gradle = project_dir.join("settings.gradle.kts");
     let build_gradle = project_dir.join("build.gradle.kts");
     let gradle_properties = project_dir.join("gradle.properties");
@@ -448,26 +457,21 @@ pub(crate) fn synthesize_compose_project(
     let main_activity_kt = pkg_dir.join("MainActivity.kt");
     let jni_arm64_dir = project_dir.join("src/main/jniLibs/arm64-v8a");
 
+    write_if_changed(&settings_gradle, settings_gradle_src)?;
+    write_if_changed(&build_gradle, build_gradle_src)?;
     write_if_changed(
-        &settings_gradle,
-        &render_compose_settings_gradle(sdk_root, &info.lib_name, has_camera)?,
-    )?;
-    write_if_changed(
-        &build_gradle,
-        &render_compose_build_gradle(&android_id, manifest, info, has_camera),
+        &project_dir.join("proguard-rules.pro"),
+        crate::build::hygiene::r8_rules::render_compose_proguard_rules(),
     )?;
     write_if_changed(&gradle_properties, &render_compose_gradle_properties(compile_sdk))?;
     write_if_changed(
         &local_properties,
         &format!("sdk.dir={}\n", escape_properties_path(android_sdk_root)),
     )?;
-    let emitted_manifest_xml = manifest
-        .emit_android_manifest_xml_for(info, AndroidShell::Compose)
-        .map_err(|e| e.to_string())?;
-    write_if_changed(&manifest_xml, &emitted_manifest_xml)?;
+    write_if_changed(&manifest_xml, manifest_xml_src)?;
     sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
     remove_stale_kotlin_files(&kotlin_root, &main_activity_kt)?;
-    write_if_changed(&main_activity_kt, &render_compose_main_activity(&android_id, has_camera))?;
+    write_if_changed(&main_activity_kt, main_activity_src)?;
     fs::create_dir_all(&jni_arm64_dir)
         .map_err(|e| format!("failed to create '{}': {e}", jni_arm64_dir.display()))?;
 
@@ -481,4 +485,35 @@ pub(crate) fn synthesize_compose_project(
         main_activity_kt,
         jni_arm64_dir,
     })
+}
+
+/// Synthesizes or updates the cached Gradle Compose project on disk (preserving mtimes on unchanged files).
+pub(crate) fn synthesize_compose_project(
+    project_dir: &Path,
+    manifest_dir: &Path,
+    sdk_root: &Path,
+    android_sdk_root: &Path,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+    host_modules: &[String],
+) -> Result<SynthesizedComposeProject, String> {
+    let has_camera = host_modules.iter().any(|m| m == "camera");
+    let android_id = manifest.resolved_android_id(info).map_err(|e| e.to_string())?;
+    let settings_src = render_compose_settings_gradle(sdk_root, &info.lib_name, has_camera)?;
+    let build_src = render_compose_build_gradle(&android_id, manifest, info, has_camera)?;
+    let manifest_src = manifest
+        .emit_android_manifest_xml_for(info, AndroidShell::Compose)
+        .map_err(|e| e.to_string())?;
+    let main_kt = render_compose_main_activity(&android_id, has_camera);
+    write_compose_gradle_inputs(
+        project_dir,
+        manifest_dir,
+        android_sdk_root,
+        manifest,
+        &android_id,
+        &settings_src,
+        &build_src,
+        &manifest_src,
+        &main_kt,
+    )
 }

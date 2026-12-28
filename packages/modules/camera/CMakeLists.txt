@@ -37,6 +37,8 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
     PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}/apple/include"
       "${CMAKE_CURRENT_SOURCE_DIR}/apple/Sources/NativeViewCameraAppleCore/include"
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../media-fit/cxx/include"
   )
   target_compile_options(nv_camera_apple_core PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_camera_apple_core PUBLIC

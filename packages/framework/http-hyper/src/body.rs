@@ -84,6 +84,9 @@ pub enum HttpBody {
     Full(Full<Bytes>),
     /// Incremental streaming response backed by a bounded [`tokio::sync::mpsc`] channel.
     Stream(ChannelBody),
+    /// Runtime-independent HTTP handler stream.
+    #[cfg(feature = "server")]
+    Routed(nativeview_server::ResponseBody),
 }
 
 impl Default for HttpBody {
@@ -128,6 +131,48 @@ impl From<ChannelBody> for HttpBody {
     }
 }
 
+#[cfg(feature = "server")]
+impl From<nativeview_server::ResponseBody> for HttpBody {
+    fn from(body: nativeview_server::ResponseBody) -> Self {
+        match body {
+            nativeview_server::ResponseBody::Full(b) => Self::full(b),
+            other => Self::Routed(other),
+        }
+    }
+}
+
+#[cfg(feature = "server")]
+impl From<HttpBody> for nativeview_server::ResponseBody {
+    fn from(body: HttpBody) -> Self {
+        match body {
+            HttpBody::Routed(body) => body,
+            HttpBody::Stream(mut channel) => Self::stream(move |cx| channel.rx.poll_recv(cx)),
+            HttpBody::Full(mut full) => {
+                let mut cx = Context::from_waker(std::task::Waker::noop());
+                // `http_body_util::Full<Bytes>` has `Error = Infallible`, never yields trailers,
+                // and returns either `Ready(Some(Ok(Frame::data(bytes))))` or `Ready(None)`.
+                match Pin::new(&mut full).poll_frame(&mut cx) {
+                    Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
+                        Ok(bytes) => Self::Full(bytes),
+                        Err(non_data) => {
+                            debug_assert!(
+                                non_data.is_trailers(),
+                                "Full<Bytes> yielded unexpected non-data frame"
+                            );
+                            Self::default()
+                        }
+                    },
+                    Poll::Ready(None) => Self::default(),
+                    Poll::Pending => {
+                        debug_assert!(false, "Full<Bytes> must never return Poll::Pending");
+                        Self::default()
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Body for HttpBody {
     type Data = Bytes;
     type Error = Infallible;
@@ -139,6 +184,10 @@ impl Body for HttpBody {
         match self.get_mut() {
             Self::Full(full) => Pin::new(full).poll_frame(cx),
             Self::Stream(stream) => Pin::new(stream).poll_frame(cx),
+            #[cfg(feature = "server")]
+            Self::Routed(stream) => stream
+                .poll_chunk(cx)
+                .map(|item| item.map(|b| Ok(Frame::data(b)))),
         }
     }
 
@@ -147,6 +196,10 @@ impl Body for HttpBody {
         match self {
             Self::Full(full) => full.is_end_stream(),
             Self::Stream(stream) => stream.is_end_stream(),
+            #[cfg(feature = "server")]
+            Self::Routed(stream) => {
+                matches!(stream,nativeview_server::ResponseBody::Full(b) if b.is_empty())
+            }
         }
     }
 
@@ -155,6 +208,8 @@ impl Body for HttpBody {
         match self {
             Self::Full(full) => full.size_hint(),
             Self::Stream(stream) => stream.size_hint(),
+            #[cfg(feature = "server")]
+            Self::Routed(_) => SizeHint::default(),
         }
     }
 }
@@ -181,7 +236,11 @@ impl core::fmt::Display for BodyReadError {
         match self {
             Self::TooLarge { limit } => write!(f, "HTTP body exceeded limit of {limit} bytes"),
             Self::Timeout { timeout } => {
-                write!(f, "HTTP body read timed out after {}ms", timeout.as_millis())
+                write!(
+                    f,
+                    "HTTP body read timed out after {}ms",
+                    timeout.as_millis()
+                )
             }
             Self::Stream(msg) => write!(f, "HTTP body stream error: {msg}"),
         }

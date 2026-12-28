@@ -579,6 +579,7 @@ public final class SvgModel {
         @Override public void onStrokeDashOffset(float offset) { activeGradientSlot = -1; }
         @Override public void onPushClip(int evenOdd) { pending.clear(); resetPendingPaint(); }
         @Override public void onPopClip() { resetPendingPaint(); }
+        @Override public void onSetLayerMorphology(int morphOp, float rx, float ry, float shadowSpread) { activeGradientSlot = -1; }
         @Override public void onPushLayer(float o, float b, float dx, float dy, float s, int c) { resetPendingPaint(); }
         @Override public void onPopLayer() { resetPendingPaint(); }
 

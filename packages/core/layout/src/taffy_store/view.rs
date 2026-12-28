@@ -39,6 +39,28 @@ use super::responsive::sync::NodeStyleFlags;
 use super::responsive::text::{MeasureParagraphs, ResponsiveTextEnv};
 use super::style::{DEFAULT_LAYOUT_WORDS, LayoutSource, StyleView, StyleViewFlags};
 
+/// Retained outer dimensions and pre-ellipsis logical origin per inline embedded widget slot.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::taffy_store) struct PlaceholderBoxMeta {
+    pub(in crate::taffy_store) outer_w: f32,
+    pub(in crate::taffy_store) outer_h: f32,
+    pub(in crate::taffy_store) logical_x: f32,
+    pub(in crate::taffy_store) logical_y: f32,
+}
+impl Default for PlaceholderBoxMeta {
+    #[inline]
+    fn default() -> Self { Self { outer_w: 0.0, outer_h: 0.0, logical_x: f32::NAN, logical_y: f32::NAN } }
+}
+
+/// Retained per-depth scratch buffers for inline embedded widget paragraph layout.
+#[derive(Default)]
+pub(in crate::taffy_store) struct PlaceholderScratch {
+    pub(in crate::taffy_store) ids: Vec<NodeId>,
+    pub(in crate::taffy_store) metrics: Vec<(NodeId, f32, f32, f32, f32)>,
+    pub(in crate::taffy_store) placements: Vec<crate::PlaceholderLayout>,
+    pub(in crate::taffy_store) patched_runs: Vec<nativeview_abi::NvTextRun>,
+}
+
 pub(super) struct LayoutView<'s> {
     pub(super) store: &'s NodeStore,
     pub(super) root_index: u32,
@@ -46,7 +68,6 @@ pub(super) struct LayoutView<'s> {
     pub(super) dry_run: bool,
     pub(super) viewport: (f32, f32),
     pub(super) media_env: MediaEnv,
-    /// [`super::responsive::MediaBreakpoints::signature`] of `media_env` (`0` without responsive nodes).
     pub(super) media_signature: u64,
     pub(super) responsive_node_count: u32,
     pub(super) container_node_count: u32,
@@ -55,29 +76,22 @@ pub(super) struct LayoutView<'s> {
     pub(super) resolved_text: &'s [ResolvedTextStyle],
     pub(super) subtree_has_responsive: &'s [u8],
     pub(super) has_responsive_typo: &'s [bool],
-    /// Per node: [`NodeStyleFlags`] (out-of-flow candidacy for `@container` scope lookup).
     pub(super) style_flags: &'s [NodeStyleFlags],
     pub(super) paragraphs: &'s ParagraphStore,
     pub(super) caches: &'s mut [Cache],
     pub(super) cached_env_hash: &'s mut [u64],
     pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
-    /// Resolved collision fallbacks per anchored node (`None` in dry runs).
     pub(super) anchor_fallbacks: Option<&'s GenSlots<ResolvedAnchorFallback>>,
-    /// Committed relayout-boundary records (`None` in dry runs).
     pub(super) boundary_records: Option<&'s mut GenSlots<BoundaryRecord>>,
-    /// The innermost container whose children are being laid out (saved/restored on the call
-    /// stack as containers are entered).
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
-    /// Dense memo slot per node (`u32::MAX` = none) into `resp_memo`.
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
-    /// Per responsive node: independent `RefCell<RespMemo>` slots so parent and child (and
-    /// repeated shared reads of the same node) can hold live `Ref` borrows concurrently.
     pub(super) resp_memo: &'s [RefCell<RespMemo>],
-    /// Monotonic per-pass epoch mixed into `RespMemo` keys for O(1) pass reset.
     pub(super) resp_pass_gen: u64,
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
+    pub(super) placeholder_meta: Option<&'s mut [PlaceholderBoxMeta]>,
+    pub(super) placeholder_scratch: Option<&'s mut Vec<PlaceholderScratch>>,
     pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,
     pub(super) hoisted: Option<&'s mut NodeLists>,
     pub(super) box_children: &'s BoxChildren,
@@ -279,16 +293,16 @@ impl<'s> LayoutView<'s> {
             .unwrap_or(Size::ZERO)
     }
 
-    pub(super) fn measure(
+    pub(super) fn measure_with_baseline(
         &self,
         n: taffy::NodeId,
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
         parent_width: Option<f32>,
-    ) -> Size<f32> {
+    ) -> (Size<f32>, Option<f32>) {
         let id = self.id_of(n);
         let Some(para_view) = self.paragraphs.layout_paragraph_view(self.store, id) else {
-            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
+            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width), None);
         };
         let is_resp = self.responsive_node_count > 0
             && self.has_responsive_typo.get(ix(n)).copied().unwrap_or(false);
@@ -298,6 +312,7 @@ impl<'s> LayoutView<'s> {
         let scratch_guard = is_resp.then(|| {
             let mut scratch = self.measure_paragraphs.borrow_mut();
             if scratch.needs_compile(id, self.responsive_cache_key(id)) {
+                scratch.store.invalidate_marker_memo();
                 let parent = self.store.parent(id);
                 let lookup = |nid: NodeId| self.scope_seen_by(nid);
                 scratch.store.recompile_paragraph(
@@ -325,7 +340,7 @@ impl<'s> LayoutView<'s> {
             .unwrap_or(para_view);
         if active_view.text.len == 0 || active_view.run_count == 0 {
             drop(scratch_guard);
-            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
+            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width), None);
         }
         // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
         // transferred size wins until wrapped text needs more. A width transferred from a known
@@ -345,17 +360,10 @@ impl<'s> LayoutView<'s> {
             .as_deref()
             .and_then(|s| s.store.layout_hash(id))
             .or_else(|| self.paragraphs.layout_hash(id));
-        let (mw, mh) = self
-            .measurer
-            .measure_paragraph_keyed(&active_view, max_width, layout_hash);
+        let (mw, mh, fb) = self.measurer.measure_paragraph_with_baseline(&active_view, max_width, layout_hash);
         drop(scratch_guard);
-        let safe_w = clamp_non_neg(mw);
-        let safe_h = clamp_non_neg(mh);
-        let floor = ratio.unwrap_or(Size::ZERO);
-        Size {
-            width: known.width.map_or(safe_w.max(floor.width), clamp_non_neg),
-            height: known.height.map_or(safe_h.max(floor.height), clamp_non_neg),
-        }
+        let (safe_w, safe_h, floor) = (clamp_non_neg(mw), clamp_non_neg(mh), ratio.unwrap_or(Size::ZERO));
+        (Size { width: known.width.map_or(safe_w.max(floor.width), clamp_non_neg), height: known.height.map_or(safe_h.max(floor.height), clamp_non_neg) }, fb)
     }
 
     /// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex

@@ -6,7 +6,8 @@ use nativeview_backend_tui::{
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size};
 use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, FrameSourceId, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
@@ -32,7 +33,7 @@ fn make_rgba_lease(session_id: u32, w: u32, h: u32, rgba: Vec<u8>) -> ExternalFr
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,
@@ -63,7 +64,7 @@ fn build_video_scene(
             .width(Length::points(f32::from(cols) * 8.0))
             .height(Length::points(f32::from(rows) * 16.0));
         tx.edit::<VideoPlayer>(node)
-            .session_id(session_id)
+            .session_id(nativeview_video::VideoSessionId(session_id))
             .fit(fit)
             .controls(controls)
             .poster_uri("https://cdn.example.com/poster.png")
@@ -222,7 +223,7 @@ fn shared_hub_rotation_demul_stage_bounds_and_commitless_play_wake() {
             transfer: Default::default(),
             rotation_deg: 90,
             mirrored: false,
-            source_id: 7,
+            source_id: FrameSourceId(7),
             timestamp_ns: 0,
             frame_seq: 2,
             planes,

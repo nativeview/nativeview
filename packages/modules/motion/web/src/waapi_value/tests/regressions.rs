@@ -132,3 +132,94 @@ fn unbound_timeout_delay_ms_scales_and_clamps_safely() {
     assert_eq!(unbound_timeout_delay_ms(100.0, 0.0, -2.0), Some(1_000_000));
     assert_eq!(unbound_timeout_delay_ms(1e15, 0.0, 0.0), Some(i32::MAX));
 }
+
+#[test]
+fn steps_hold_until_the_jump_for_all_css_positions() {
+    use nativeview_physics::StepPosition::*;
+    for pos in [JumpStart, JumpEnd, JumpNone, JumpBoth] {
+        let active = with_timing(10.0, 1000, EasingCurve::steps(7, pos)).start(-2.0, 0.0, FULL);
+        let plan = compile_waapi_track(&active, &ValueChain::default());
+        for i in 0..7 {
+            for p in [0.0001, 0.5, 0.9999] {
+                let t = (i as f32 + p) / 7.0;
+                assert_eq!(play(&plan, f64::from(t) * 1000.0), active.eval_at(t).0);
+            }
+        }
+        assert_eq!(play(&plan, 1000.0), 10.0);
+    }
+}
+
+#[test]
+fn eased_crossings_preserve_subframe_peaks_even_on_reverse_runs() {
+    let curve = ScalarMapping::interpolate(&[0.342, 0.343, 0.344], &[0.0, 1.0, 0.0], Extrapolation::Clamp);
+    let chain = ValueChain::default().then(ChainOp::Scalar(curve));
+    for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
+        let active = with_timing(to, 1000, EasingCurve::EaseInOut).start(from, 0.0, FULL);
+        let plan = compile_waapi_track(&active, &chain);
+        let frames = &plan.tracks[0].keyframes;
+        assert!(frames.iter().any(|k| scalar(k.value) > 0.999));
+        assert_chain_tracks_native(&active, &chain, 1.0, 0.002, &[]);
+    }
+}
+
+#[test]
+fn retain_bound_nodes_prunes_removed_and_reset_bindings_cleanly() {
+    use nativeview_motion::{MotionChannel, MotionValues};
+    use nativeview_store::NodeId;
+    let values = MotionValues::new();
+    let a = NodeId::new(1, 0);
+    let b = NodeId::new(2, 0);
+    let x = values.create(10.0);
+    let y = values.create(20.0);
+    values.bind(a, MotionChannel::TranslateX, x);
+    values.bind(b, MotionChannel::TranslateY, y);
+    values.with_arena(|arena| arena.retain_bound_nodes(|n| n != a));
+    assert!(values.with_arena_ref(|arena| arena.bindings_of(a).is_empty()));
+    assert_eq!(values.with_arena_ref(|arena| arena.bindings_of(b).len()), 1);
+    values.with_arena(|arena| arena.retain_bound_nodes(|_| false));
+    assert!(values.with_arena_ref(|arena| arena.bindings().is_empty()));
+    values.close();
+}
+
+#[test]
+fn retain_bound_nodes_notifies_observer_with_active_animation_for_unbound_timer_handoff() {
+    use std::sync::{Arc, Mutex};
+    use nativeview_motion::value::{MotionChannel, MotionValueArena, MotionValueId, MotionValueObserver};
+    use nativeview_motion::MotionValues;
+    use nativeview_store::NodeId;
+
+    type ReleaseEvent = (NodeId, MotionChannel, bool, bool);
+    struct Probe(Arc<Mutex<Vec<ReleaseEvent>>>);
+    impl MotionValueObserver for Probe {
+        fn trajectory_changed(&mut self, _arena: &MotionValueArena, _id: MotionValueId) {}
+        fn binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, ch: MotionChannel, bound: bool) {
+            let active = arena.ids().into_iter().any(|id| arena.animation(id).is_some_and(|a| !a.is_finished()));
+            self.0.lock().unwrap().push((node, ch, bound, active));
+        }
+    }
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let values = MotionValues::new();
+    values.with_arena(|a| a.set_observer(Box::new(Probe(Arc::clone(&log)))));
+    let node = NodeId::new(7, 0);
+    let mv = values.create(0.0);
+    values.bind(node, MotionChannel::TranslateX, mv);
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_c = Arc::clone(&done);
+    mv.animate_with_on_complete(with_timing(100.0, 200, EasingCurve::Linear), move |ok| {
+        if ok { done_c.store(true, std::sync::atomic::Ordering::SeqCst); }
+    });
+    log.lock().unwrap().clear();
+    // Removing the last bound node releases the binding while the finite animation is still active.
+    values.with_arena(|a| a.retain_bound_nodes(|n| n != node));
+    let events = log.lock().unwrap().clone();
+    assert_eq!(events, vec![(node, MotionChannel::TranslateX, false, true)]);
+    // Completing the animation afterwards still fires on_complete(true).
+    values.with_arena(|a| {
+        let id = a.ids().next().unwrap();
+        let serial = a.animation_serial(id);
+        a.finish_presented(id, serial);
+    });
+    assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+    values.close();
+}

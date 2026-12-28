@@ -35,7 +35,7 @@ fn every_kind_round_trips() {
         }),
         GestureEvent::LongPress(LongPressEvent {
             common: common(NvGesturePhase::Active, 1),
-            duration_ms: 512,
+            duration_ms: nativeview_abi::DurationMs(512),
             pointer_type: PointerType::Touch,
         }),
         GestureEvent::Pan(PanEvent {

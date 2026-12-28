@@ -8,7 +8,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(NV_ENABLE_COMPANION "Build nv_gtk_shell in Companion Shell mode" OFF)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;glass;lottie;particles;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;glass;lottie;particles;gpu-canvas;shader;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -207,13 +207,18 @@ nv_set_desktop_warnings(nv_gtk_reconcile_alloc_test)
 target_link_libraries(nv_gtk_reconcile_alloc_test PRIVATE nv::backend_gtk nv::host_test_support)
 add_test(NAME gtk_reconcile_alloc_test COMMAND nv_gtk_reconcile_alloc_test)
 
+add_executable(nv_gtk_filters_test tests/rendering/filters.cpp)
+nv_set_desktop_warnings(nv_gtk_filters_test)
+target_link_libraries(nv_gtk_filters_test PRIVATE nv::backend_gtk nv::host_test_support)
+add_test(NAME gtk_filters_test COMMAND nv_gtk_filters_test)
+
 add_executable(nv_gtk_screenshot_hot_reload_test tests/screenshot_hot_reload.cpp)
 nv_set_desktop_warnings(nv_gtk_screenshot_hot_reload_test)
 nv_use_app_module_fixtures(nv_gtk_screenshot_hot_reload_test nv_gtk_fixture)
 target_link_libraries(nv_gtk_screenshot_hot_reload_test PRIVATE nv::backend_gtk nv::host_test_support)
 add_test(NAME gtk_screenshot_hot_reload_test COMMAND nv_gtk_screenshot_hot_reload_test)
 
-nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gpu_canvas_host nv_gpu_canvas_gtk nv_gtk_gpu_surface_test nv_gtk_pack_conformance_test nv_gtk_reconcile_alloc_test nv_gtk_screenshot_hot_reload_test)
+nv_host_sanitize(nv_backend_gtk nv_gtk_shell nv_gtk_shell_test nv_gtk_backend_consumer_check nv_native_component_gtk nv_gtk_native_component_test nv_gpu_canvas_host nv_gpu_canvas_gtk nv_gtk_gpu_surface_test nv_gtk_pack_conformance_test nv_gtk_reconcile_alloc_test nv_gtk_filters_test nv_gtk_screenshot_hot_reload_test)
 if(TARGET nv_companion_gtk)
   nv_host_sanitize(nv_companion_gtk)
 endif()

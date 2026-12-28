@@ -10,8 +10,17 @@ pub mod spec {
         pub scale: u32,
     }
 
+    #[nv_hybrid_tagged_enum]
+    pub enum ProbeInput {
+        Clear,
+        Value(u8),
+        Range(i32, i32),
+        Named { config_name: String, enabled: bool },
+    }
+
     #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true, web_config = "ProbeConfig", contract = "crate::ProbeRules")]
     pub trait ProbeSpec {
+        fn submit(&self, input: ProbeInput) -> Result<(), NvModStatus>;
         fn keep_bytes(&self, data: &[u8]) -> Result<(), NvModStatus>;
         fn kept_sum(&self) -> Result<u32, NvModStatus>;
         fn volume(&self, v: f32) -> Result<f32, NvModStatus>;

@@ -59,3 +59,12 @@ pub(crate) fn place_child(parent: &web_sys::Element, child: &web_sys::Element, b
 pub(crate) fn retag_element(old: &web_sys::Element, fresh: &web_sys::Element) -> bool {
     retag_element_with(can_move(), old, fresh)
 }
+
+/// Returns `true` when `el` is an `OverlayLayer::Toast` viewport currently portaled inside a live
+/// `:modal` `<dialog>` (stamped with [`crate::document_host::PORTALED_TOAST_ATTR`]).
+pub(crate) fn is_portaled_toast_in_modal(el: &web_sys::Element) -> bool {
+    crate::document_host::is_portaled_toast(el)
+        && el
+            .parent_element()
+            .is_some_and(|p| p.is_connected() && p.matches(":modal").unwrap_or(false))
+}

@@ -174,6 +174,14 @@ impl<'a> WebSystemCommitCtx<'a> {
         self.is_retagged
     }
 
+    /// Whether this commit is adopting an existing server-rendered element.
+    pub fn is_hydrating(&self, _node: NodeId) -> bool {
+        #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+        { !self.is_retagged && self.dom_shadow.is_hydrating(_node) }
+        #[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
+        { false }
+    }
+
     /// Returns `true` when this node is an adopted SSR form control still awaiting 3-way
     /// hydration reconciliation (plugins must preserve the user's pre-hydration DOM value).
     #[inline]
@@ -339,6 +347,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             if should_write_inner_html(self.is_retagged, mirror, ssr_hash, &html) {
                 self.dom_shadow.write_inner_html(node, el, &html);
                 self.dom_shadow.invalidate_text(node);
+                self.reappend_decorations(node, el);
             }
             if ssr_hash.is_some() {
                 let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
@@ -394,10 +403,22 @@ impl<'a> WebSystemCommitCtx<'a> {
                 el.set_inner_html("");
                 self.dom_shadow.invalidate_text(node);
                 self.dom_shadow.released_children.push(node);
+                self.reappend_decorations(node, el);
             }
             if ssr {
                 let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
                 self.dom_shadow.claim_ssr_inner(node);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn reappend_decorations(&self, node: NodeId, el: &web_sys::Element) {
+        if let Some(d) = self.slot_data.get(node) {
+            for deco in &d.decorations {
+                if let Some(ref deco_el) = deco.element {
+                    let _ = el.append_child(deco_el);
+                }
             }
         }
     }

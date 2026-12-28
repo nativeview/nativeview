@@ -207,17 +207,7 @@ pub fn compute_placement_scaled(
 }
 
 /// Platform-agnostic resolved resampling mode for raster/GPU backends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResolvedSampling {
-    /// Nearest-neighbor point sampling.
-    Nearest,
-    /// Bilinear texture filtering.
-    Linear,
-    /// Linear filtering with mipmap blending for minification.
-    Trilinear,
-    /// High-quality bicubic resampling for magnification.
-    Cubic,
-}
+pub use crate::spec::ResolvedSampling;
 
 /// Resolves a semantic [`ImageSampling`] intent into a concrete sampling mode given whether the
 /// draw is an exact 1:1 pixel copy (`is_exact`) or downscaling (`is_minifying`).

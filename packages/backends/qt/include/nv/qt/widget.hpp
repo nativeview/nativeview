@@ -42,6 +42,8 @@ class NvQtWidget : public QWidget, public SemanticsCarrier {
   [[nodiscard]] QWidget* nativeWidgetForNodeId(uint32_t nodeId) const;
   /// Packed node id of a mounted widget (`0` when it is not a node view).
   [[nodiscard]] uint32_t nodeIdForNativeWidget(const QWidget* widget) const;
+  /// Deepest visible node under `surfacePos` (honoring `nv.transform`, clipping, and top layers).
+  [[nodiscard]] uint32_t hitTestNode(QPointF surfacePos) const;
   [[nodiscard]] std::optional<NodeSemantics> accessibilityInfoForNodeId(uint32_t nodeId) const;
   /// True while a native component plugin on `nodeId` has an active IME preedit composition.
   [[nodiscard]] bool isComposingNode(uint32_t nodeId) const noexcept;
@@ -74,9 +76,11 @@ class NvQtWidget : public QWidget, public SemanticsCarrier {
 
  private:
   void syncDevicePixelRatio();
-#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
-  void bindTopLevelWindowScreen();
+  void syncDisplayCorners();
+  void bindTopLevelWindow();
   QPointer<QWindow> bound_window_;
+  QMetaObject::Connection window_state_conn_;
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
   QMetaObject::Connection screen_conn_;
 #endif
   std::unique_ptr<Impl> impl_;

@@ -6,7 +6,7 @@ use nativeview_mdx::{
     Block, CalloutKind, CardItem, ComponentNode, IslandTrigger, PropValue, StepItem, TabItem,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Display;
+use nativeview_tables::tables::{Display, VerticalAlign};
 use nativeview_ui::use_theme;
 use nativeview_view::{component, AnyView, Node, Text, View};
 use nativeview_web_html::SemanticElement;
@@ -316,6 +316,7 @@ pub fn InlineComponentView(
                         let (bg, border, _) = resolve_colors(&tone);
                         TypedStyle::new()
                             .display(Display::InlineFlex)
+                            .vertical_align(VerticalAlign::Middle)
                             .align_items(FlexAlign::Center)
                             .padding_xy(7.0, 2.0)
                             .radius(999.0)
@@ -342,6 +343,7 @@ pub fn InlineComponentView(
                         let theme = use_theme();
                         TypedStyle::new()
                             .display(Display::InlineFlex)
+                            .vertical_align(VerticalAlign::Middle)
                             .align_items(FlexAlign::Center)
                             .padding_xy(6.0, 1.0)
                             .radius(4.0)

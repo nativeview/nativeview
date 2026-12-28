@@ -4,22 +4,25 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{HostServiceId, NvModStatus, SurfaceId, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{HostServiceId, InterfaceId, NvModStatus, SurfaceId, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
 use nativeview_guest_wasm::policy::{
     lookup_module_policy, Capability, OriginId, OriginPolicyConfig, OriginPolicyProxy,
     PermissionDecision, PermissionStore, PolicyTier, PostReplyAction, ProxyAction,
-    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA, SVC_CHARTS, SVC_CLIPBOARD,
-    SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_GESTURES, SVC_GPU_CANVAS,
-    SVC_GRAPH_LAYOUT, SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_MATH, SVC_MDX,
-    SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS, SVC_QUERY, SVC_ROUTER,
-    SVC_SECURE_STORE, SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SYNC, SVC_SYSTEM_ENV,
-    SVC_TV, SVC_VAULT, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
+    ORIGIN_POLICY_TABLE, SVC_AI, SVC_APP_LIFECYCLE, SVC_APP_SCENE, SVC_ASSETS, SVC_AUDIO,
+    SVC_BIOMETRICS, SVC_CAMERA, SVC_CHARTS, SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT,
+    SVC_DRAG_OUT, SVC_FILESYSTEM, SVC_FONTS, SVC_GESTURES, SVC_GPU_CANVAS, SVC_GRAPH_LAYOUT,
+    SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING, SVC_LOCATION, SVC_LOTTIE, SVC_MATH,
+    SVC_MDX, SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NETWORK, SVC_NOTIFICATIONS,
+    SVC_PERMISSIONS, SVC_PRINT, SVC_QUERY, SVC_ROUTER, SVC_SECURE_STORE, SVC_SENSORS, SVC_SHARE,
+    SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SVG, SVC_SYNC, SVC_SYSTEM_ENV, SVC_TV, SVC_UPDATER,
+    SVC_VAULT, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 use nativeview_http::HttpRequest;
 use nativeview_storage::spec::{
     NV_MOD_STORAGE_METHOD_DELETE, NV_MOD_STORAGE_METHOD_GET, NV_MOD_STORAGE_METHOD_PUT,
 };
+use nv_runtime::direct::wire_dispatch::DirectCallPolicy;
 
 fn make_proxy(origin: &str, perms: Arc<PermissionStore>) -> OriginPolicyProxy {
     let mut cfg = OriginPolicyConfig::new(origin);
@@ -43,7 +46,23 @@ fn origin_id_is_128_bit_sha256_hex_and_collision_resistant() {
 
 #[test]
 fn policy_table_covers_all_direct_modules_and_denies_unknown() {
-    assert_eq!(ORIGIN_POLICY_TABLE.len(), 38);
+    assert_eq!(ORIGIN_POLICY_TABLE.len(), 52);
+    for denied in [SVC_AUDIO, SVC_FONTS, SVC_APP_LIFECYCLE, SVC_DRAG_OUT, SVC_LOCATION, SVC_PRINT, SVC_SENSORS] {
+        assert_eq!(lookup_module_policy(denied).map(|e| e.tier), Some(PolicyTier::Denied));
+    }
+    assert_eq!(
+        lookup_module_policy(nativeview_guest_wasm::policy::SVC_WEBSOCKET).map(|e| e.tier),
+        Some(PolicyTier::Denied)
+    );
+    assert_eq!(
+        lookup_module_policy(SVC_UPDATER).map(|e| e.tier),
+        Some(PolicyTier::Denied)
+    );
+    assert_eq!(lookup_module_policy(SVC_BIOMETRICS).map(|e| e.tier), Some(PolicyTier::Denied));
+    assert_eq!(lookup_module_policy(SVC_PERMISSIONS).map(|e| e.tier), Some(PolicyTier::Denied));
+    assert_eq!(lookup_module_policy(SVC_NETWORK).map(|e| e.tier), Some(PolicyTier::Restricted));
+    assert_eq!(lookup_module_policy(SVC_LOTTIE).map(|e| e.tier), Some(PolicyTier::Restricted));
+    assert_eq!(lookup_module_policy(SVC_SVG).map(|e| e.tier), Some(PolicyTier::Restricted));
     let mut unique = std::collections::BTreeSet::new();
     for entry in ORIGIN_POLICY_TABLE {
         assert!(
@@ -354,14 +373,19 @@ fn linking_clipboard_share_web_auth_and_app_scene_policies() {
         _ => panic!("expected rewritten web-auth Forward"),
     }
 
-    // AppScene: title (9) for own SurfaceId & list_displays (14) allowed; request_app_quit (4) & set_app_presence (2) denied.
+    use nativeview_app_scene as scene;
     let mut title_req = ByteWriter::new();
     title_req.put_u32(SurfaceId::new(1, 0).raw()).unwrap();
     title_req.put_str("Docs").unwrap();
-    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 9, &title_req.into_bytes()), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 14, &[]), ProxyAction::Forward { .. }));
-    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 2, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
-    assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, 4, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    let title = title_req.into_bytes();
+    for (m, r) in [(scene::METHOD_SET_SURFACE_TITLE, title.as_slice()), (scene::METHOD_CAPABILITIES, &[][..]), (scene::METHOD_LIST_DISPLAYS, &[][..])] {
+        assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, m, r), ProxyAction::Forward { .. }));
+        assert_eq!(proxy.admit(InterfaceId(SVC_APP_SCENE), m, r), Ok(()));
+    }
+    for m in [scene::METHOD_SET_APP_PRESENCE, scene::METHOD_SET_APP_BADGE, scene::METHOD_SET_APP_PROGRESS, scene::METHOD_REQUEST_APP_QUIT, scene::METHOD_FOCUS_SURFACE, scene::METHOD_RESPOND_CLOSE_REQUEST] {
+        assert!(matches!(proxy.evaluate_call(SVC_APP_SCENE, m, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+        assert_eq!(proxy.admit(InterfaceId(SVC_APP_SCENE), m, &[]), Err(NvModStatus::PermissionDenied));
+    }
 }
 
 #[test]
@@ -438,7 +462,10 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
             let _ = r.read_bool().unwrap();
             let _ = Option::<String>::decode(&mut r).unwrap();
             let part = Option::<String>::decode(&mut r).unwrap();
-            assert_eq!(part.as_deref(), Some(proxy.origin_id().as_hex()));
+            let route = part.unwrap();
+            assert!(route.starts_with("http://") && route.contains("@127.0.0.1:"));
+            assert!(route.ends_with(proxy.origin_id().as_hex()));
+            assert!(r.read_bool().unwrap(), "the guest owns an isolated network store");
             post_reply
         }
         _ => panic!("expected rewritten webview create_session"),
@@ -485,7 +512,22 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     assert!(proxy.filter_event(HostServiceId(SVC_CAMERA), 2, 0, &42u32.to_le_bytes()).is_some());
 
     // --- Video & Media Picker ---
-    let _ = proxy.apply_post_reply(&PostReplyAction::RecordVideoSession, 0, &3u32.to_le_bytes());
+    let empty = nativeview_video::VideoPlayerConfig {
+        source_uri: String::new(),
+        autoplay: false,
+        muted: false,
+        looping: false,
+        allow_background_audio: false,
+        volume: 1.0,
+        playback_rate: 1.0,
+        progress_interval_ms: 0,
+    }
+    .encode_to_vec()
+    .unwrap();
+    let ProxyAction::Forward { post_reply, .. } = proxy.evaluate_call(SVC_VIDEO, 2, &empty) else {
+        panic!("a player without a source");
+    };
+    let _ = proxy.apply_post_reply(&post_reply, 0, &3u32.to_le_bytes());
     let mut bad_vid = ByteWriter::new();
     bad_vid.put_u32(3).unwrap();
     bad_vid.put_str("file:///etc/passwd").unwrap();
@@ -520,4 +562,86 @@ fn notifications_webview_camera_video_media_picker_http_and_event_filtering() {
     assert!(proxy.filter_event(HostServiceId(SVC_WIDGETS), 1, 0, &[]).is_none());
     assert!(proxy.filter_event(HostServiceId(SVC_SYSTEM_ENV), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &[]).is_some());
     assert!(proxy.filter_event(HostServiceId(SVC_WEBVIEW), 1, NV_DIRECT_EVENT_FLAG_RETAINED, &7u32.to_le_bytes()).is_none());
+}
+
+#[test]
+fn biometrics_permissions_network_lottie_and_svg_policies() {
+    let proxy = make_proxy("https://nativeview.org", Arc::new(PermissionStore::in_memory()));
+
+    // Biometrics & permissions are host-owned and denied on every method/event.
+    for method in [
+        nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_PROBE, nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_AUTHENTICATE,
+        nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_CREATE_PASSKEY, nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_AUTHENTICATE_PASSKEY,
+        nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_IS_CONDITIONAL_MEDIATION_AVAILABLE, nativeview_biometrics::NV_MOD_BIOMETRICS_METHOD_ABORT,
+    ] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_BIOMETRICS), method, &[]), Err(NvModStatus::PermissionDenied));
+        assert!(matches!(proxy.evaluate_call(SVC_BIOMETRICS, method, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    }
+    for method in [
+        nativeview_permissions::NV_MOD_PERMISSIONS_METHOD_CHECK,
+        nativeview_permissions::NV_MOD_PERMISSIONS_METHOD_REQUEST,
+        nativeview_permissions::NV_MOD_PERMISSIONS_METHOD_OPEN_APP_SETTINGS,
+    ] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_PERMISSIONS), method, &[]), Err(NvModStatus::PermissionDenied));
+        assert!(matches!(proxy.evaluate_call(SVC_PERMISSIONS, method, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    }
+    for flags in [0, NV_DIRECT_EVENT_FLAG_RETAINED] {
+        assert!(proxy.filter_event(HostServiceId(SVC_PERMISSIONS), nativeview_permissions::NV_MOD_PERMISSIONS_EVENT_CHANGED, flags, &[0, 1]).is_none());
+    }
+
+    // Network: only empty-arg `status` and validated retained `changed` snapshots pass.
+    let net_status = nativeview_network::NV_MOD_NETWORK_METHOD_STATUS;
+    assert_eq!(proxy.admit(InterfaceId(SVC_NETWORK), net_status, &[]), Ok(()));
+    assert!(matches!(proxy.evaluate_call(SVC_NETWORK, net_status, &[]), ProxyAction::Forward { .. }));
+    assert!(matches!(proxy.evaluate_call(SVC_NETWORK, net_status, &[0]), ProxyAction::Deny(NvModStatus::Codec)));
+    for bad_method in [0, net_status + 1] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_NETWORK), bad_method, &[]), Err(NvModStatus::PermissionDenied));
+        assert!(matches!(proxy.evaluate_call(SVC_NETWORK, bad_method, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    }
+    let valid_snapshot = nativeview_network::NetworkStatus {
+        online: true, link: nativeview_network::InterfaceType::Wifi, metered: false, constrained: false, expensive: false,
+    }.encode_to_vec().unwrap();
+    let net_ev = nativeview_network::NV_MOD_NETWORK_EVENT_CHANGED;
+    assert_eq!(
+        proxy.filter_event(HostServiceId(SVC_NETWORK), net_ev, NV_DIRECT_EVENT_FLAG_RETAINED, &valid_snapshot).as_deref(),
+        Some(valid_snapshot.as_slice())
+    );
+    assert!(proxy.filter_event(HostServiceId(SVC_NETWORK), net_ev, 0, &valid_snapshot).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_NETWORK), net_ev, NV_DIRECT_EVENT_FLAG_RETAINED | 2, &valid_snapshot).is_none());
+    assert!(proxy.filter_event(HostServiceId(SVC_NETWORK), net_ev + 1, NV_DIRECT_EVENT_FLAG_RETAINED, &valid_snapshot).is_none());
+    let mut trailing = valid_snapshot.clone();
+    trailing.push(0);
+    let bad_payloads: [&[u8]; 4] = [&valid_snapshot[..4], &trailing, &[2, 1, 0, 0, 0], &[1, 6, 0, 0, 0]];
+    for bad_payload in bad_payloads {
+        assert!(proxy.filter_event(HostServiceId(SVC_NETWORK), net_ev, NV_DIRECT_EVENT_FLAG_RETAINED, bad_payload).is_none());
+    }
+
+    // Lottie & SVG: only their 4 stateless compile/inspect/validate methods pass; all else denied.
+    for method in [
+        nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_PARSE_JSON, nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_PARSE_JSON_BYTES,
+        nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_INSPECT_ASSET, nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_VALIDATE_ASSET,
+    ] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_LOTTIE), method, &[]), Ok(()));
+        assert!(matches!(proxy.evaluate_call(SVC_LOTTIE, method, &[]), ProxyAction::Forward { .. }));
+    }
+    for bad in [0, 99] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_LOTTIE), bad, &[]), Err(NvModStatus::PermissionDenied));
+        assert!(matches!(proxy.evaluate_call(SVC_LOTTIE, bad, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    }
+    assert!(proxy.filter_event(HostServiceId(SVC_LOTTIE), 1, 0, &[]).is_none());
+
+    for method in [
+        nativeview_svg::spec::NV_MOD_SVG_METHOD_PARSE_MARKUP,
+        nativeview_svg::spec::NV_MOD_SVG_METHOD_PARSE_MARKUP_BYTES,
+        nativeview_svg::spec::NV_MOD_SVG_METHOD_INSPECT_PICTURE,
+        nativeview_svg::spec::NV_MOD_SVG_METHOD_VALIDATE_PICTURE,
+    ] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_SVG), method, &[]), Ok(()));
+        assert!(matches!(proxy.evaluate_call(SVC_SVG, method, &[]), ProxyAction::Forward { .. }));
+    }
+    for bad in [0, 99] {
+        assert_eq!(proxy.admit(InterfaceId(SVC_SVG), bad, &[]), Err(NvModStatus::PermissionDenied));
+        assert!(matches!(proxy.evaluate_call(SVC_SVG, bad, &[]), ProxyAction::Deny(NvModStatus::PermissionDenied)));
+    }
+    assert!(proxy.filter_event(HostServiceId(SVC_SVG), 1, 0, &[]).is_none());
 }

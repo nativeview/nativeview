@@ -235,6 +235,22 @@ pub struct FlatRecordStr {
     pub policy: Option<FlatStrPolicy>,
 }
 
+/// Trailing table of counted `u32` sub-slices with monotonic end-word indices immediately after
+/// the fixed fields (`end_words[0..count]`), followed by the concatenated sub-slice words.
+///
+/// For slice `i` (`0..count`): `start = (i == 0) ? (after + count) : end_words[i - 1]`,
+/// `end = end_words[i]`, with `start < end <= words.len()`, `end - start <= max_slice_words`, and
+/// `end_words[count - 1] == words.len()` (or `words.len() == after` when `count == 0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlatRecordWordSlices {
+    /// `snake_case` singular accessor name (e.g. `"cutout_shape"`).
+    pub name: &'static str,
+    /// Fixed `U32` field holding the slice count; its range bounds the table.
+    pub count: &'static str,
+    /// Largest accepted word length of a single sub-slice (`>= 1`).
+    pub max_slice_words: u32,
+}
+
 /// The variable-length part of a shape.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FlatRecordTail {
@@ -244,6 +260,8 @@ pub enum FlatRecordTail {
     List(FlatRecordList),
     /// A string.
     Str(FlatRecordStr),
+    /// A counted table of word-aligned sub-slices with monotonic end-word indices.
+    WordSlices(FlatRecordWordSlices),
 }
 
 /// One variant of a record.

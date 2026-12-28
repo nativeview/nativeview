@@ -100,6 +100,10 @@ struct NvVideoAppleRegistryOpaque {
 - (void)emitErrorForSession:(NvVideoAppleSession *)session
                        code:(int32_t)code
                     message:(NSString *)message;
+- (void)emitPipChangedForSession:(NvVideoAppleSession *)session
+                          active:(BOOL)active
+                        rejected:(BOOL)rejected
+                      requestGen:(uint32_t)requestGen;
 - (void)closeAllSessionsOnMain;
 @end
 

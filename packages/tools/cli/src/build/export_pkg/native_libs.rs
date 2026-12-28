@@ -51,35 +51,25 @@ pub(super) struct DynamicFrameworkCrate<'a> {
 }
 
 fn sanitize_min_ios(min_ios: &str) -> String {
-    min_ios
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect()
+    min_ios.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
 /// Cargo `--target-dir` scoped by `min_ios` so Cargo build caches never mix different
 /// `IPHONEOS_DEPLOYMENT_TARGET` values across `rn-pkg` (`16.0`) and `nitro-ui-pkg` (`16.0` or custom).
 pub(super) fn ios_xcf_target_dir(target_dir: &Path, min_ios: &str) -> PathBuf {
-    target_dir
-        .join("nv-hosts")
-        .join(format!("xcf-target-ios-{}", sanitize_min_ios(min_ios)))
+    target_dir.join("nv-hosts").join(format!("xcf-target-ios-{}", sanitize_min_ios(min_ios)))
 }
 
 /// Staging directory for assembling per-slice `<FrameworkName>.framework` bundles before
 /// `xcodebuild -create-xcframework`.
-pub(super) fn ios_xcf_staging_dir(
-    target_dir: &Path,
-    framework_name: &str,
-    min_ios: &str,
-) -> PathBuf {
-    target_dir
-        .join("nv-hosts")
-        .join("xcf-staging")
-        .join(format!("{framework_name}_ios{}", sanitize_min_ios(min_ios)))
+pub(super) fn ios_xcf_staging_dir(target_dir: &Path, framework_name: &str, min_ios: &str) -> PathBuf {
+    target_dir.join("nv-hosts").join("xcf-staging").join(format!("{framework_name}_ios{}", sanitize_min_ios(min_ios)))
 }
 
 /// Linker flags setting the Mach-O dynamic framework install name to
-/// `@rpath/<FrameworkName>.framework/<FrameworkName>` (plus `-C strip=debuginfo` on release builds).
+/// `@rpath/<FrameworkName>.framework/<FrameworkName>`.
+/// On release builds, explicitly requests `-C debuginfo=2 -C strip=none` so usable DWARF survives
+/// linking for `dsymutil` extraction before post-extraction `strip -x`.
 pub(crate) fn ios_dynamic_framework_rustc_args(framework_name: &str, release: bool) -> Vec<String> {
     let mut args = vec![
         "-C".to_owned(),
@@ -87,7 +77,9 @@ pub(crate) fn ios_dynamic_framework_rustc_args(framework_name: &str, release: bo
     ];
     if release {
         args.push("-C".to_owned());
-        args.push("strip=debuginfo".to_owned());
+        args.push("debuginfo=2".to_owned());
+        args.push("-C".to_owned());
+        args.push("strip=none".to_owned());
     }
     args
 }
@@ -275,18 +267,10 @@ pub(super) fn ios_cdylib_spec(
 
 pub(crate) fn has_rust_target_installed(triple: &str, workspace_root: &Path) -> bool {
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let Ok(out) = Command::new(rustc)
-        .current_dir(workspace_root)
-        .args(["--print", "sysroot"])
-        .output()
-    else {
+    let Ok(out) = Command::new(rustc).current_dir(workspace_root).args(["--print", "sysroot"]).output() else {
         return false;
     };
-    if !out.status.success() {
-        return false;
-    }
-    let sysroot = String::from_utf8_lossy(&out.stdout);
-    Path::new(sysroot.trim()).join("lib/rustlib").join(triple).is_dir()
+    out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).join("lib/rustlib").join(triple).is_dir()
 }
 
 /// Wraps one iOS dynamic binary (`dylib_path`) into `<slice_dir>/<framework_name>.framework/` with
@@ -416,20 +400,13 @@ pub(super) fn build_ios_dynamic_xcframework(spec: &IosXcframeworkBuild<'_>) -> R
     xcf_args.extend(["-output".to_owned(), spec.xcf_out.display().to_string()]);
     println!("==> Bundling {}...", spec.xcf_out.display());
     run_checked("xcodebuild", &xcf_args)?;
+    crate::build::hygiene::xcframework_abi::validate_xcframework_swift_abi_stability(spec.xcf_out)?;
     Ok(spec.xcf_out.to_path_buf())
 }
 
-pub(super) fn android_host_cache_dir(
-    target_dir: &Path,
-    abi: AndroidAbi,
-    release: bool,
-    modules: &[String],
-) -> PathBuf {
+pub(super) fn android_host_cache_dir(target_dir: &Path, abi: AndroidAbi, release: bool, modules: &[String]) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
-    let key = modules_cache_key(modules);
-    target_dir
-        .join("nv-hosts")
-        .join(format!("android-{}-{profile}-{key}", abi.jni_dir()))
+    target_dir.join("nv-hosts").join(format!("android-{}-{profile}-{}", abi.jni_dir(), modules_cache_key(modules)))
 }
 
 pub(super) fn android_cmake_configure_args(cfg: &AndroidCmakeConfig<'_>) -> Vec<String> {
@@ -589,15 +566,11 @@ fn build_component_android_so(
         env: env_map,
         expected_suffix: ".so".to_owned(),
     };
-    let app_so = if build.release {
-        build_artifact_with_rustc_args(&spec, &["-C".to_owned(), "strip=debuginfo".to_owned()])?
-    } else {
-        build_artifact(&spec)?
-    };
-    let dst = build.out_dir
-        .join("android/src/main/jniLibs")
-        .join(abi.jni_dir())
-        .join(format!("lib{}.so", build.ctx.crate_lib_stem));
+    let mut rustc_args = if build.release { vec!["-C".to_owned(), "strip=debuginfo".to_owned()] } else { Vec::new() };
+    crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut rustc_args, abi.rust_triple());
+    let app_so = if rustc_args.is_empty() { build_artifact(&spec)? } else { build_artifact_with_rustc_args(&spec, &rustc_args)? };
+    crate::build::hygiene::elf_align::verify_android_so_list_16kb([(abi.jni_dir(), app_so.as_path())])?;
+    let dst = build.out_dir.join("android/src/main/jniLibs").join(abi.jni_dir()).join(format!("lib{}.so", build.ctx.crate_lib_stem));
     copy_file_ensuring_parent(&app_so, &dst)?;
     Ok(dst)
 }
@@ -610,9 +583,11 @@ pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Resu
     let rt_lib = build_artifact(&android_runtime_spec_for_target(
         cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), profile, !cfg.release, env_map.clone(),
     ))?;
+    let mut img_args = android_image_cabi_rustc_args();
+    crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut img_args, cfg.abi.rust_triple());
     let image_so = build_artifact_with_rustc_args(
         &android_image_cabi_spec_for_target(cfg.sdk_root.path(), cfg.target_dir, cfg.abi.rust_triple(), profile, env_map),
-        &android_image_cabi_rustc_args(),
+        &img_args,
     )?;
 
     let source_dir = cfg.sdk_root.path().join(ANDROID_JNI_CMAKE_DIR);
@@ -636,9 +611,11 @@ pub(super) fn build_kit_android_shell_so(cfg: &KitAndroidShellBuild<'_>) -> Resu
     run_checked("cmake", &bld_args)?;
 
     let shell_so = locate_cmake_shell_binary(&build_dir, "libnv_android_shell", profile, ".so")
-        .ok_or_else(|| {
-            format!("built Android shell library libnv_android_shell.so not found under '{}'", build_dir.display())
-        })?;
+        .ok_or_else(|| format!("built Android shell library libnv_android_shell.so not found under '{}'", build_dir.display()))?;
+    crate::build::hygiene::elf_align::verify_android_so_list_16kb([
+        (cfg.abi.jni_dir(), shell_so.as_path()),
+        (cfg.abi.jni_dir(), image_so.as_path()),
+    ])?;
     let jni_dir = cfg.kit_dir.join("android/src/main/jniLibs").join(cfg.abi.jni_dir());
     stage_kit_android_jni_libs(&shell_so, &image_so, &jni_dir)
 }

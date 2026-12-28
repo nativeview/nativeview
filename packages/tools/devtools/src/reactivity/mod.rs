@@ -170,7 +170,7 @@ pub const fn signal_kind_label(kind: u8) -> &'static str {
 
 /// Derives a concise bound-node preview for an effect from the latest [`TreeSnapshot`].
 pub fn bound_node_preview(tree: Option<&TreeSnapshot>, node_id: u32) -> Option<String> {
-    let n = tree?.nodes.iter().find(|n| n.node_id == node_id)?;
+    let n = tree?.nodes.iter().find(|n| n.node_id.raw() == node_id)?;
     if let Some(ref txt) = n.text_preview {
         return Some(format!("<{}> {:?}", n.primary_table, txt));
     }

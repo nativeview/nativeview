@@ -15,4 +15,4 @@ pub use flight::{FlightLaunch, FlightPoint, FlightSlot, TargetFlightPool, Target
 #[cfg(feature = "view")]
 pub use flight::{target_flight_overlay, use_target_flight};
 pub use stagger::{stagger, StaggerFrom, StaggerSpec};
-pub use timeline::{Timeline, TimelineSegment};
+pub use timeline::{Timeline, TimelineSegment, TimelineValue};

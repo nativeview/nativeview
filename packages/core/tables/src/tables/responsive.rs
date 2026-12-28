@@ -71,7 +71,7 @@ impl Responsive {
         let env = (q.flags as u32)
             | ((q.color_scheme as u32) << 8)
             | ((q.pointer as u32) << 16)
-            | ((q.extra_flags as u32) << 24);
+            | ((q.extra_flags.raw() as u32) << 24);
         (widths, env)
     }
 
@@ -85,9 +85,9 @@ impl Responsive {
             flags: (env & 0xFF) as u8,
             color_scheme: ((env >> 8) & 0xFF) as u8,
             pointer: ((env >> 16) & 0xFF) as u8,
-            extra_flags: ((env >> 24) & 0xFF) as u8,
+            extra_flags: crate::media::MediaExtraFlags(((env >> 24) & 0xFF) as u8),
         };
-        if q.flags == 0 && q.color_scheme == 0 && q.pointer == 0 && q.extra_flags == 0 {
+        if q.flags == 0 && q.color_scheme == 0 && q.pointer == 0 && q.extra_flags.raw() == 0 {
             None
         } else {
             Some(q)

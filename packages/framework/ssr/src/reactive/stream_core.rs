@@ -7,7 +7,7 @@ use core::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use bytes::Bytes;
-use http::StatusCode;
+use http::Response;
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{
     push_attr_escaped,
@@ -64,14 +64,6 @@ pub(crate) fn flush_reactive_until_quiescent(
             .map_err(|err| SsrError::Render(err.to_string()))?;
     }
     Ok(())
-}
-
-const fn to_ssr_hydration_mode(mode: WebHydrationMode) -> SsrHydrationMode {
-    match mode {
-        WebHydrationMode::Full => SsrHydrationMode::Full,
-        WebHydrationMode::IslandsOnly => SsrHydrationMode::IslandsOnly,
-        WebHydrationMode::Static => SsrHydrationMode::Static,
-    }
 }
 
 fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
@@ -177,6 +169,7 @@ pub(crate) fn render_fast_path_html(
     }
 
     let doc_opts = SsrDocumentOptions {
+        head: page.head.clone(),
         title: page.title.clone(),
         description: page.description.clone(),
         favicon: page.favicon.clone(),
@@ -185,8 +178,14 @@ pub(crate) fn render_fast_path_html(
         head_extra: (!head_extra.is_empty()).then_some(head_extra),
         body_scripts: Some(body_scripts),
         enable_event_replay: false,
-        hydration_mode: to_ssr_hydration_mode(page.hydration_mode),
+        hydration_mode: match page.hydration_mode {
+            WebHydrationMode::Full => SsrHydrationMode::Full,
+            WebHydrationMode::IslandsOnly => SsrHydrationMode::IslandsOnly,
+            WebHydrationMode::Static => SsrHydrationMode::Static,
+        },
         style_nonce: page.style_nonce.clone(),
+        soft_navigation: page.ssr_soft_navigation(),
+        disable_speculation_rules: page.disable_speculation_rules(),
         ..SsrDocumentOptions::default()
     };
 
@@ -200,6 +199,7 @@ fn prepare_streaming_session(
     initial_state_snapshot: &[u8],
 ) -> Result<(StreamingSsrSession, Bytes), SsrError> {
     let mut doc_opts = StreamingDocumentOptions::from_streaming_shell(&page.title, shell_out);
+    doc_opts.head = page.head.clone();
     doc_opts.lang = page.lang.clone();
     doc_opts.description = page.description.clone();
     doc_opts.favicon = page.favicon.clone();
@@ -268,19 +268,14 @@ pub(crate) struct ReadySlotChunk {
 /// Outcome of the pre-headers Frame-1 SSR pass: either a complete Light-DOM document or a live
 /// streaming session with suspended Declarative Shadow DOM slots.
 pub(crate) enum PreparedSsr {
-    FastPath {
-        status: StatusCode,
-        link_header: Option<String>,
-        body: Bytes,
-    },
+    FastPath { response: Response<()>, body: Bytes },
     Streaming(Box<SsrStreamState>),
 }
 
 /// Live runtime-agnostic streaming SSR session driving a `!Send` [`ReactiveSurface`] and optional
 /// [`ErasedQueryClient`] `<QuerySuspense>` hydration stream.
 pub(crate) struct SsrStreamState {
-    status: StatusCode,
-    link_header: Option<String>,
+    pub(crate) response: Response<()>,
     surface: ReactiveSurface,
     backend: WebBackend,
     frame_id: u64,
@@ -304,7 +299,10 @@ impl PreparedSsr {
         F: FnOnce() -> ReactiveSurface,
     {
         if let Some(body) = page.shell()? {
-            return Ok(Self::FastPath { status: page.status, link_header: page.early_hints_link.clone(), body });
+            let control = crate::ResponseControl::new(page.response.clone());
+            let response = page.commit_response(&control, false)?;
+            let body = if crate::response::bodyless(response.status()) { Bytes::new() } else { body };
+            return Ok(Self::FastPath { response, body });
         }
         register_web_html_tables();
         let mut surface = build_surface();
@@ -315,6 +313,7 @@ impl PreparedSsr {
             provide_context_in_scope(ScopeId::ROOT, boundary_tracker.clone());
         });
 
+        let control = page.install_response(&surface);
         let mut backend = (page.web_backend)();
         let mut frame_id: u64 = 1;
         flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
@@ -325,6 +324,10 @@ impl PreparedSsr {
 
         let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
         let has_unresolved_boundary = surface.run_in_runtime(|| suspense_registry.has_pending());
+        let response = page.commit_response(&control, !shell_out.pending_slots.is_empty())?;
+        if crate::response::bodyless(response.status()) {
+            return Ok(Self::FastPath { response, body: Bytes::new() });
+        }
         if shell_out.pending_slots.is_empty() {
             if has_unresolved_boundary {
                 return Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(
@@ -336,8 +339,7 @@ impl PreparedSsr {
             let html =
                 render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot);
             return Ok(Self::FastPath {
-                status: page.status,
-                link_header: page.early_hints_link.clone(),
+                response,
                 body: Bytes::from(html),
             });
         }
@@ -348,8 +350,7 @@ impl PreparedSsr {
         let pending_slots = core::mem::take(&mut shell_out.pending_slots);
 
         Ok(Self::Streaming(Box::new(SsrStreamState {
-            status: page.status,
-            link_header: page.early_hints_link.clone(),
+            response,
             surface,
             backend,
             frame_id,
@@ -374,7 +375,10 @@ impl PreparedSsr {
         F: FnOnce(ErasedQueryClient) -> ReactiveSurface,
     {
         if let Some(body) = page.shell()? {
-            return Ok(Self::FastPath { status: page.status, link_header: page.early_hints_link.clone(), body });
+            let control = crate::ResponseControl::new(page.response.clone());
+            let response = page.commit_response(&control, false)?;
+            let body = if crate::response::bodyless(response.status()) { Bytes::new() } else { body };
+            return Ok(Self::FastPath { response, body });
         }
         register_web_html_tables();
         let registry = SsrBoundaryRegistry::new();
@@ -383,13 +387,19 @@ impl PreparedSsr {
             provide_context_in_scope(ScopeId::ROOT, registry.clone());
         });
 
+        let control = page.install_response(&surface);
         let mut backend = (page.web_backend)();
         let mut frame_id: u64 = 1;
         flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
 
         let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
         let has_unresolved_boundary = registry.boundaries().iter().any(|e| e.is_pending());
-        if shell_out.pending_slots.is_empty() && !has_unresolved_boundary {
+        let streaming = !shell_out.pending_slots.is_empty() || has_unresolved_boundary;
+        let response = page.commit_response(&control, streaming)?;
+        if crate::response::bodyless(response.status()) {
+            return Ok(Self::FastPath { response, body: Bytes::new() });
+        }
+        if !streaming {
             let dehydrated = client.dehydrate_bytes()?;
             let state_snapshot = surface.dump_all_state();
             let html = render_fast_path_html(
@@ -400,8 +410,7 @@ impl PreparedSsr {
                 &state_snapshot,
             );
             return Ok(Self::FastPath {
-                status: page.status,
-                link_header: page.early_hints_link.clone(),
+                response,
                 body: Bytes::from(html),
             });
         }
@@ -425,8 +434,7 @@ impl PreparedSsr {
         let pending_slots = core::mem::take(&mut shell_out.pending_slots);
 
         Ok(Self::Streaming(Box::new(SsrStreamState {
-            status: page.status,
-            link_header: page.early_hints_link.clone(),
+            response,
             surface,
             backend,
             frame_id,
@@ -447,16 +455,6 @@ impl PreparedSsr {
 }
 
 impl SsrStreamState {
-    #[inline]
-    pub(crate) fn status(&self) -> StatusCode {
-        self.status
-    }
-
-    #[inline]
-    pub(crate) fn link_header(&self) -> Option<&str> {
-        self.link_header.as_deref()
-    }
-
     #[inline]
     pub(crate) fn take_initial_bytes(&mut self) -> Bytes {
         self.initial_bytes.take().unwrap_or_default()

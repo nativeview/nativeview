@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_shadows.dart';
 import 'scene_style.dart';
 import 'scene_transform_3d.dart';
 import 'scene_tree.dart' show NvSceneResources;
@@ -127,7 +128,7 @@ Path? nvBoxShapePath(NvBoxShapeResolver? resolver, Uint8List bytes, Rect rect, {
   if (resolver == null || !nvBoxShapeBytesActive(bytes) || !(rect.width > 0.0) || !(rect.height > 0.0)) {
     return null;
   }
-  final p = Path()..fillType = PathFillType.evenOdd;
+  final p = Path()..fillType = nvBoxShapeIsNonZero(bytes) ? PathFillType.nonZero : PathFillType.evenOdd;
   final ok = resolver.resolve(
     bytes, rect.left, rect.top, rect.width, rect.height, insetPx,
     moveTo: p.moveTo, lineTo: p.lineTo, cubicTo: p.cubicTo, close: p.close,
@@ -220,12 +221,6 @@ final class NvSceneEffectsPainter {
   /// never retained by a layer, so one instance is rebuilt per shadow.
   final Path _scratch = Path();
 
-  Path _evenOddRectMinus(Rect outer, Path hole) => _scratch
-    ..reset()
-    ..fillType = PathFillType.evenOdd
-    ..addRect(outer)
-    ..addPath(hole, Offset.zero);
-
   void paintFadingEdgeMask(
     Canvas canvas,
     Rect rect, {
@@ -249,72 +244,25 @@ final class NvSceneEffectsPainter {
     RRect rrect,
     double radius,
     NvBoxShadowsView shadows, {
+    bool continuous = false,
     Path? shapePath,
     Uint8List? shapeBytes,
     NvBoxShapeResolver? boxShapes,
-  }) {
-    if (shapePath != null && shapeBytes != null && boxShapes != null) {
-      for (var i = shadows.shadowCount - 1; i >= 0; i--) {
-        if (shadows.shadowInset(i)) continue;
-        final rgba = shadows.shadowColor(i);
-        if ((rgba >>> 24) == 0) continue;
-        final blur = shadows.shadowBlurRadius(i);
-        final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-        final shadowPath = shapes.resolve(
-          boxShapes,
-          shapeBytes,
-          rect.shift(Offset(shadows.shadowOffsetX(i), shadows.shadowOffsetY(i))),
-          insetPx: -shadows.shadowSpreadRadius(i),
-        );
-        if (shadowPath == null) continue;
-        final reach = sigma * 3.0 + 2.0;
-        final outerClip = shadowPath.getBounds().inflate(reach).expandToInclude(rect);
-        canvas.save();
-        canvas.clipPath(_evenOddRectMinus(outerClip, shapePath));
-        _shadow
-          ..color = nvColor(rgba)
-          ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
-        canvas.drawPath(shadowPath, _shadow);
-        _shadow.maskFilter = null;
-        canvas.restore();
-      }
-      return;
-    }
-    for (var i = shadows.shadowCount - 1; i >= 0; i--) {
-      if (shadows.shadowInset(i)) continue;
-      final rgba = shadows.shadowColor(i);
-      if ((rgba >>> 24) == 0) continue;
-      final sh = nvBoxShadowShape(
-        offsetX: shadows.shadowOffsetX(i),
-        offsetY: shadows.shadowOffsetY(i),
-        spreadRadius: shadows.shadowSpreadRadius(i),
-        inset: false,
-        width: rect.width,
-        height: rect.height,
-        radius: radius,
+  }) =>
+      nvPaintOuterShadows(
+        canvas,
+        rect,
+        rrect,
+        radius,
+        shadows,
+        shadowPaint: _shadow,
+        scratch: _scratch,
+        shapes: shapes,
+        continuous: continuous,
+        shapePath: shapePath,
+        shapeBytes: shapeBytes,
+        boxShapes: boxShapes,
       );
-      if (sh.width <= 0 || sh.height <= 0) continue;
-      final blur = shadows.shadowBlurRadius(i);
-      final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-      final shapeRect = Rect.fromLTWH(rect.left + sh.x, rect.top + sh.y, sh.width, sh.height);
-      final sr = math.min(sh.radius, math.min(sh.width, sh.height) * 0.5);
-      final shapeRRect = RRect.fromRectAndRadius(shapeRect, Radius.circular(sr));
-      final reach = sigma * 3.0 + 2.0;
-      final outerClip = shapeRect.inflate(reach).expandToInclude(rect);
-      final outside = Path()
-        ..fillType = PathFillType.evenOdd
-        ..addRect(outerClip)
-        ..addRRect(rrect);
-      canvas.save();
-      canvas.clipPath(outside);
-      _shadow
-        ..color = nvColor(rgba)
-        ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
-      canvas.drawRRect(shapeRRect, _shadow);
-      _shadow.maskFilter = null;
-      canvas.restore();
-    }
-  }
 
   void paintBackgroundFill(Canvas canvas, Rect rect, RRect rrect, NvBackgroundFillView fill, Paint solid, {Path? continuousPath}) {
     void drawShape(Paint p) => continuousPath != null ? canvas.drawPath(continuousPath, p) : canvas.drawRRect(rrect, p);
@@ -421,107 +369,25 @@ final class NvSceneEffectsPainter {
     double radius,
     double borderWidth,
     NvBoxShadowsView shadows, {
+    bool continuous = false,
     Path? innerShapePath,
     Uint8List? shapeBytes,
     NvBoxShapeResolver? boxShapes,
-  }) {
-    final bw = borderWidth.isFinite ? math.max(0.0, borderWidth) : 0.0;
-    if (innerShapePath != null && shapeBytes != null && boxShapes != null) {
-      for (var i = shadows.shadowCount - 1; i >= 0; i--) {
-        if (!shadows.shadowInset(i)) continue;
-        final rgba = shadows.shadowColor(i);
-        if ((rgba >>> 24) == 0) continue;
-        final blur = shadows.shadowBlurRadius(i);
-        final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-        final holePath = shapes.resolve(
-          boxShapes,
-          shapeBytes,
-          rect.shift(Offset(shadows.shadowOffsetX(i), shadows.shadowOffsetY(i))),
-          insetPx: bw + shadows.shadowSpreadRadius(i),
-        );
-        canvas.save();
-        canvas.clipPath(innerShapePath);
-        if (holePath == null) {
-          _shadow
-            ..color = nvColor(rgba)
-            ..maskFilter = null;
-          canvas.drawPath(innerShapePath, _shadow);
-        } else {
-          final outset = sigma * 4.0 + 4.0;
-          final outerRect = rect.expandToInclude(holePath.getBounds()).inflate(outset);
-          _shadow
-            ..color = nvColor(rgba)
-            ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
-          canvas.drawPath(_evenOddRectMinus(outerRect, holePath), _shadow);
-          _shadow.maskFilter = null;
-        }
-        canvas.restore();
-      }
-      return;
-    }
-    final innerW = rect.width - 2.0 * bw, innerH = rect.height - 2.0 * bw;
-    if (innerW <= 0 || innerH <= 0) return;
-    final innerRect = Rect.fromLTWH(rect.left + bw, rect.top + bw, innerW, innerH);
-    final safeR = radius.isFinite ? math.max(0.0, radius) : 0.0;
-    final innerR = math.max(0.0, safeR - bw).clamp(0.0, math.min(innerW, innerH) * 0.5).toDouble();
-    final paddingRRect = RRect.fromRectAndRadius(innerRect, Radius.circular(innerR));
-
-    for (var i = shadows.shadowCount - 1; i >= 0; i--) {
-      if (!shadows.shadowInset(i)) continue;
-      final rgba = shadows.shadowColor(i);
-      if ((rgba >>> 24) == 0) continue;
-      final blur = shadows.shadowBlurRadius(i);
-      final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-      final margin = sigma > 0 ? sigma * 4.0 + 2.0 : 1.0;
-      final sh = nvBoxShadowShape(
-        offsetX: shadows.shadowOffsetX(i),
-        offsetY: shadows.shadowOffsetY(i),
-        spreadRadius: shadows.shadowSpreadRadius(i),
-        inset: true,
-        width: innerW,
-        height: innerH,
-        radius: innerR,
+  }) =>
+      nvPaintInsetShadows(
+        canvas,
+        rect,
+        radius,
+        borderWidth,
+        shadows,
+        shadowPaint: _shadow,
+        scratch: _scratch,
+        shapes: shapes,
+        continuous: continuous,
+        innerShapePath: innerShapePath,
+        shapeBytes: shapeBytes,
+        boxShapes: boxShapes,
       );
-      if (sh.width <= 0 || sh.height <= 0) {
-        _shadow
-          ..color = nvColor(rgba)
-          ..maskFilter = null;
-        canvas.drawRRect(paddingRRect, _shadow);
-        continue;
-      }
-      final holeRect = Rect.fromLTWH(innerRect.left + sh.x, innerRect.top + sh.y, sh.width, sh.height);
-      if (holeRect.left >= innerRect.right + margin ||
-          holeRect.right <= innerRect.left - margin ||
-          holeRect.top >= innerRect.bottom + margin ||
-          holeRect.bottom <= innerRect.top - margin) {
-        _shadow
-          ..color = nvColor(rgba)
-          ..maskFilter = null;
-        canvas.drawRRect(paddingRRect, _shadow);
-        continue;
-      }
-      final holeR = math.min(sh.radius, math.min(sh.width, sh.height) * 0.5);
-      final cover = math.min(
-        math.min(innerRect.left - holeRect.left, innerRect.top - holeRect.top),
-        math.min(holeRect.right - innerRect.right, holeRect.bottom - innerRect.bottom),
-      );
-      if (cover >= margin && holeR <= innerR + cover + 1e-4) continue;
-      final outset = sigma * 4.0 + 4.0;
-      final outerRect = innerRect.expandToInclude(holeRect).inflate(outset);
-      canvas.save();
-      canvas.clipRRect(paddingRRect);
-      _shadow
-        ..color = nvColor(rgba)
-        ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
-      canvas.drawDRRect(
-        RRect.fromRectXY(outerRect, 0, 0),
-        RRect.fromRectAndRadius(holeRect, Radius.circular(holeR)),
-        _shadow,
-      );
-      _shadow.maskFilter = null;
-      canvas.restore();
-    }
-  }
 
   /// Concave-safe inner border: clip to [outerPath] and stroke at `2 * borderWidth` with round join.
   void paintBorderShapeInnerBorder(Canvas canvas, Path outerPath, Paint borderPaint, double bw, int bc) {
@@ -601,11 +467,38 @@ ui.ImageFilter _directionalBlur(double sigma, double angleDeg, ui.TileMode tile)
   );
 }
 
-/// The `ui.ImageFilter` of the `Visual` filter list in resource column [col] (`VisualTable.filter`
-/// or `VisualTable.backdropFilter`) of [row]: blur (`TileMode.decal` for content,
-/// `TileMode.clamp` for backdrops), `ColorFilter.matrix`, dilate / erode and directional blur
-/// stages composed in order. Drop-shadow stages have no Flutter image filter and are skipped. `null` without an effect.
-ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int row, FieldSpec col) {
+/// A single lowered CSS/NV `drop-shadow` stage (`dx`, `dy`, `sigma`, `spread`, `color`).
+final class NvDropShadowStage {
+  const NvDropShadowStage({required this.dx, required this.dy, required this.sigma, required this.spread, required this.color});
+  final double dx, dy, sigma, spread;
+  final Color color;
+}
+
+/// Decoded filter chain split at `drop-shadow` stages (single-pass `fastFilter` when shadow-free;
+/// double-silhouette `ImageFilter.compose` + offset + optional spread when shadows are present).
+final class NvFilterChain {
+  const NvFilterChain({this.fastFilter, this.segments = const []});
+  final ui.ImageFilter? fastFilter;
+  final List<({ui.ImageFilter? filter, NvDropShadowStage? shadow})> segments;
+  bool get isEmpty => fastFilter == null && segments.isEmpty;
+}
+
+ui.ImageFilter _composeFilter(ui.ImageFilter outer, ui.ImageFilter? inner) =>
+    inner == null ? outer : ui.ImageFilter.compose(outer: outer, inner: inner);
+
+/// Builds the `ui.ImageFilter` turning a layer's silhouette into [s]'s drop shadow.
+ui.ImageFilter nvBuildDropShadowImageFilter(NvDropShadowStage s, [ui.ImageFilter? inner]) {
+  ui.ImageFilter? f = inner;
+  if (s.spread > 0.0) { f = _composeFilter(ui.ImageFilter.dilate(radiusX: s.spread, radiusY: s.spread), f); }
+  else if (s.spread < 0.0) { f = _composeFilter(ui.ImageFilter.erode(radiusX: -s.spread, radiusY: -s.spread), f); }
+  f = _composeFilter(ui.ColorFilter.mode(s.color, BlendMode.srcIn), f);
+  if (s.sigma > 0.0) { f = _composeFilter(ui.ImageFilter.blur(sigmaX: s.sigma, sigmaY: s.sigma, tileMode: ui.TileMode.decal), f); }
+  if (s.dx != 0.0 || s.dy != 0.0) { f = _composeFilter(ui.ImageFilter.matrix(Matrix4.translationValues(s.dx, s.dy, 0.0).storage), f); }
+  return f;
+}
+
+/// Decodes `Visual` filter column [col] into a full [NvFilterChain] (all 5 stages incl. drop shadow).
+NvFilterChain? nvVisualFilterChain(NvSceneResources? res, TableReader v, int row, FieldSpec col) {
   if (res == null) return null;
   final id = v.resource(row, col);
   if (id == 0) return null;
@@ -613,31 +506,120 @@ ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int ro
   final stages = bytes == null ? null : NvFilterListView.tryDecode(bytes);
   if (stages == null || stages.stageCount == 0) return null;
   final tile = col == VisualTable.backdropFilter ? ui.TileMode.clamp : ui.TileMode.decal;
-  ui.ImageFilter? chain;
+  var hasDropShadow = false;
   for (var i = 0; i < stages.stageCount; i++) {
-    final ui.ImageFilter? stage = switch (stages.stageKind(i)) {
-      nvFilterStageBlur when stages.stageF(i, 0) > 0 =>
-        ui.ImageFilter.blur(sigmaX: stages.stageF(i, 0), sigmaY: stages.stageF(i, 0), tileMode: tile),
-      // Flutter's bias column is in 0..255.
-      nvFilterStageMatrix => ui.ColorFilter.matrix(List<double>.generate(20, (k) => stages.stageF(i, k) * (k % 5 == 4 ? 255.0 : 1.0))),
-      nvFilterStageMorphology => stages.stageF(i, 0) == 0
-          ? ui.ImageFilter.dilate(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2))
-          : ui.ImageFilter.erode(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2)),
-      nvFilterStageDirectionalBlur => _directionalBlur(stages.stageF(i, 0), stages.stageF(i, 1), tile),
-      _ => null,
-    };
-    if (stage == null) continue;
-    chain = chain == null ? stage : ui.ImageFilter.compose(outer: stage, inner: chain);
+    if (stages.stageKind(i) == nvFilterStageDropShadow) { hasDropShadow = true; break; }
   }
-  return chain;
+  ui.ImageFilter? stageFilter(int i) => switch (stages.stageKind(i)) {
+        nvFilterStageBlur when stages.stageF(i, 0) > 0 =>
+          ui.ImageFilter.blur(sigmaX: stages.stageF(i, 0), sigmaY: stages.stageF(i, 0), tileMode: tile),
+        nvFilterStageMatrix => ui.ColorFilter.matrix(List<double>.generate(20, (k) => stages.stageF(i, k) * (k % 5 == 4 ? 255.0 : 1.0))),
+        nvFilterStageMorphology => stages.stageF(i, 0) == 0
+            ? ui.ImageFilter.dilate(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2))
+            : ui.ImageFilter.erode(radiusX: stages.stageF(i, 1), radiusY: stages.stageF(i, 2)),
+        nvFilterStageDirectionalBlur => _directionalBlur(stages.stageF(i, 0), stages.stageF(i, 1), tile),
+        _ => null,
+      };
+  if (!hasDropShadow) {
+    ui.ImageFilter? chain;
+    for (var i = 0; i < stages.stageCount; i++) { if (stageFilter(i) case final st?) chain = _composeFilter(st, chain); }
+    return chain == null ? null : NvFilterChain(fastFilter: chain);
+  }
+  final segments = <({ui.ImageFilter? filter, NvDropShadowStage? shadow})>[];
+  ui.ImageFilter? acc;
+  for (var i = 0; i < stages.stageCount; i++) {
+    if (stages.stageKind(i) == nvFilterStageDropShadow) {
+      final col32 = stages.stageColor(i);
+      if ((col32 >>> 24) == 0) continue;
+      segments.add((
+        filter: acc,
+        shadow: NvDropShadowStage(
+          dx: stages.stageF(i, 0), dy: stages.stageF(i, 1), sigma: stages.stageF(i, 2), spread: stages.stageF(i, 3), color: nvColor(col32),
+        ),
+      ));
+      acc = null;
+    } else if (stageFilter(i) case final st?) {
+      acc = _composeFilter(st, acc);
+    }
+  }
+  if (acc != null) segments.add((filter: acc, shadow: null));
+  return segments.isEmpty ? null : NvFilterChain(segments: segments);
 }
 
-/// Paints the `Visual.backdropFilter` of [row] behind [rrect]: a `BackdropFilterLayer` clipped to
-/// the rounded box. Needs the layer tree ([pc]); a plain `Canvas` cannot sample the backdrop.
-void nvPaintBackdropFilter(PaintingContext? pc, NvSceneResources? res, TableReader v, int row, RRect rrect) {
+/// Single-pass `ui.ImageFilter` of [col] (composes all stages including drop-shadow stages).
+ui.ImageFilter? nvVisualImageFilter(NvSceneResources? res, TableReader v, int row, FieldSpec col) {
+  final chain = nvVisualFilterChain(res, v, row, col);
+  if (chain == null) return null;
+  if (chain.fastFilter != null) return chain.fastFilter;
+  ui.ImageFilter? acc;
+  for (final seg in chain.segments) {
+    if (seg.filter != null) acc = _composeFilter(seg.filter!, acc);
+    if (seg.shadow != null) acc = nvBuildDropShadowImageFilter(seg.shadow!, acc);
+  }
+  return acc;
+}
+
+/// Paints [paintContent] inside [pc] with [chain] (double-silhouette for drop shadows).
+void nvPushFilterChainLayer(PaintingContext pc, NvFilterChain? chain, PaintingContextCallback paintContent) {
+  if (chain == null || chain.isEmpty) { paintContent(pc, Offset.zero); return; }
+  if (chain.fastFilter case final fast?) { pc.pushLayer(ImageFilterLayer(imageFilter: fast), paintContent, Offset.zero); return; }
+  void runAt(PaintingContext c, int idx) {
+    if (idx < 0) { paintContent(c, Offset.zero); return; }
+    final seg = chain.segments[idx];
+    void paintInner(PaintingContext cc, Offset _) {
+      if (seg.filter case final f?) {
+        cc.pushLayer(ImageFilterLayer(imageFilter: f), (ccc, _) => runAt(ccc, idx - 1), Offset.zero);
+      } else {
+        runAt(cc, idx - 1);
+      }
+    }
+    if (seg.shadow case final sh?) {
+      c.pushLayer(ImageFilterLayer(imageFilter: nvBuildDropShadowImageFilter(sh)), paintInner, Offset.zero);
+    }
+    paintInner(c, Offset.zero);
+  }
+  runAt(pc, chain.segments.length - 1);
+}
+
+/// Paints [paintContent] onto raw [canvas] with [chain] (double-silhouette for drop shadows).
+void nvPaintFilterChainCanvas(Canvas canvas, Paint filterPaint, NvFilterChain? chain, VoidCallback paintContent) {
+  if (chain == null || chain.isEmpty) { paintContent(); return; }
+  void saveWith(ui.ImageFilter f, VoidCallback body) {
+    filterPaint.imageFilter = f; canvas.saveLayer(null, filterPaint); filterPaint.imageFilter = null; body(); canvas.restore();
+  }
+  if (chain.fastFilter case final fast?) { saveWith(fast, paintContent); return; }
+  void runAt(int idx) {
+    if (idx < 0) { paintContent(); return; }
+    final seg = chain.segments[idx];
+    void paintInner() {
+      if (seg.filter case final f?) { saveWith(f, () => runAt(idx - 1)); } else { runAt(idx - 1); }
+    }
+    if (seg.shadow case final sh?) saveWith(nvBuildDropShadowImageFilter(sh), paintInner);
+    paintInner();
+  }
+  runAt(chain.segments.length - 1);
+}
+
+/// Paints `Visual.backdropFilter` of [row] behind [rrect] (or [shapePath]).
+void nvPaintBackdropFilter(PaintingContext? pc, NvSceneResources? res, TableReader v, int row, RRect rrect, {Path? shapePath}) {
   if (pc == null) return;
-  final filter = nvVisualImageFilter(res, v, row, VisualTable.backdropFilter);
-  if (filter == null) return;
-  pc.pushClipRRect(true, Offset.zero, rrect.outerRect, rrect,
-      (c, o) => c.pushLayer(BackdropFilterLayer(filter: filter), (_, __) {}, o));
+  final chain = nvVisualFilterChain(res, v, row, VisualTable.backdropFilter);
+  if (chain == null || chain.isEmpty) return;
+  void paintLayers(PaintingContext c, Offset o) {
+    if (chain.fastFilter case final fast?) {
+      c.pushLayer(BackdropFilterLayer(filter: fast), (_, __) {}, o);
+      return;
+    }
+    for (final seg in chain.segments) {
+      if (seg.filter case final f?) c.pushLayer(BackdropFilterLayer(filter: f), (_, __) {}, o);
+      if (seg.shadow case final sh?) {
+        c.pushLayer(BackdropFilterLayer(filter: nvBuildDropShadowImageFilter(sh), blendMode: BlendMode.dstOver), (_, __) {}, o);
+      }
+    }
+  }
+  if (shapePath != null) {
+    pc.pushClipPath(true, Offset.zero, rrect.outerRect, shapePath, paintLayers);
+  } else {
+    pc.pushClipRRect(true, Offset.zero, rrect.outerRect, rrect, paintLayers);
+  }
 }

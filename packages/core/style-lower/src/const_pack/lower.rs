@@ -73,6 +73,7 @@ pub(super) fn lower_const_utility(
             ZIndexValue::Auto => quote! { #target.z_index(::core::option::Option::None) },
             ZIndexValue::Int(v) => quote! { #target.z_index(::core::option::Option::Some(#v)) },
         },
+        UtilityDecl::Order(v) => quote! { #target.order(#v) },
         UtilityDecl::FlexDirection(d) => {
             let fd = match d {
                 FlexDir::Row => quote! { #ms::FlexDirection::Row },
@@ -251,6 +252,11 @@ pub(super) fn lower_const_utility(
             let px = const_radius_px(*r);
             quote! { #target.border_radius(#px) }
         }
+        UtilityDecl::CornerRadiusConcentric(None) => quote! { #target.rounded_concentric() },
+        UtilityDecl::CornerRadiusConcentric(Some(len)) => {
+            let px = const_css_length_px(*len);
+            quote! { #target.rounded_concentric_min(#px) }
+        }
         UtilityDecl::CornerCurve(c) => match c {
             CornerCurveKind::Squircle => {
                 quote! { #target.corner_curve(#ms::CornerCurve::Continuous) }
@@ -326,6 +332,10 @@ pub(super) fn lower_const_utility(
         UtilityDecl::WhiteSpace(ws) => {
             let w = white_space_tokens(*ws);
             quote! { #target.white_space(#w) }
+        }
+        UtilityDecl::TextWrap(tw) => {
+            let ident = syn::Ident::new(&format!("{tw:?}"), span);
+            quote! { #target.text_wrap(#ms::TextWrap::#ident) }
         }
         UtilityDecl::WordBreak(wb) => {
             let w = word_break_tokens(*wb);

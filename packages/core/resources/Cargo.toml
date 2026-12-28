@@ -14,6 +14,11 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Host-only zero-dep `proc_macro` token and pack-baking builders shared by vector/icon proc-macros.
+proc-macro = []
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
@@ -21,6 +26,9 @@ nativeview-store = { workspace = true }
 # `O_NONBLOCK | O_NOFOLLOW` asset opens (a FIFO swapped in after a check must not block).
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

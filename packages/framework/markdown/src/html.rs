@@ -26,6 +26,27 @@ pub fn html_semantic(element: SemanticElement) -> AnyModifier {
     }
 }
 
+/// Attaches `<details>` semantic metadata and reactively drives `HtmlSemantics::open` on
+/// `web-dom` builds so SSR and live DOM keep the `open` attribute in sync with disclosure state.
+/// On non-`web-dom` targets (native / WASM guest), attaches zero effects and never evaluates
+/// `open`.
+#[inline]
+pub fn html_details_open<M>(open: impl IntoProp<bool, M>) -> AnyModifier {
+    #[cfg(feature = "web-dom")]
+    {
+        AnyModifier::new(table_effect(open, |tx, node, is_open| {
+            tx.edit::<HtmlSemantics>(node)
+                .element(Some(SemanticElement::Details))
+                .open(*is_open);
+        }))
+    }
+    #[cfg(not(feature = "web-dom"))]
+    {
+        let _ = open;
+        AnyModifier::new(())
+    }
+}
+
 /// Attaches static `data-*` attribute pairs (`HtmlDataAttrs`) to a node on `web-dom` builds.
 /// On non-`web-dom` targets (native / WASM guest), this is a no-op with zero wire overhead.
 /// Prefer [`html_data_attrs_static`] or [`html_data_attrs_with`] to avoid allocating `pairs`
@@ -162,6 +183,26 @@ pub(crate) fn on_enter(node: Node, activate: impl Fn() + 'static) -> Node {
             && !ev.alt()
             && !ev.shift()
         {
+            cx.stop_propagation();
+            activate();
+        }
+    })
+}
+
+/// Activates `activate` on an unmodified, non-repeating `Enter` or `Space` `KeyDown` of a
+/// focused button-like node (such as `<summary>`), stopping propagation. Web `<summary>`
+/// synthesizes a click on `Enter`/`Space` natively, so the listener is only attached on non-Web
+/// hosts.
+#[inline]
+pub(crate) fn on_activate(node: Node, activate: impl Fn() + 'static) -> Node {
+    if nativeview_style::PlatformKind::runtime().is_web() {
+        return node;
+    }
+    node.on_event::<Interaction>(nativeview_abi::InteractionEvent::KeyDown, move |cx| {
+        if cx.target() != cx.current_target() {
+            return;
+        }
+        if nativeview_ui::parts::is_activation_key(cx.event()) {
             cx.stop_propagation();
             activate();
         }

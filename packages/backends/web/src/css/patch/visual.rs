@@ -3,10 +3,10 @@
 use nativeview_abi::num::write_i64;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{prop_written, SemanticColorSlot, Word};
-use nativeview_tables::tables::{BorderStyle, Isolation, Visual};
+use nativeview_tables::tables::{BorderStyle, CornerRadiusMode, Isolation, Overflow, Visual};
 
 use crate::css::borders::border_style_keyword;
-use crate::css::box_shape::BORDER_COLOR_VAR;
+use crate::css::box_shape::{BG_COLOR_VAR, BORDER_COLOR_VAR};
 use crate::css::tokens::write_semantic_color_var;
 use crate::css::{canonical_f32, write_compact_num, Keyword, WriteCss};
 
@@ -108,6 +108,7 @@ pub(super) fn emit_visual_decls(
     vm: &[u32],
     bg_sem: Option<SemanticColorSlot>,
     outline_sem: Option<SemanticColorSlot>,
+    shape_owns_radius: bool,
     custom_border_shape: bool,
     out: &mut String,
 ) {
@@ -115,15 +116,40 @@ pub(super) fn emit_visual_decls(
         out.push_str("background-color:");
         let _ = write_semantic_color_var(slot, out);
         out.push(';');
+        if custom_border_shape {
+            out.push_str(BG_COLOR_VAR);
+            out.push(':');
+            let _ = write_semantic_color_var(slot, out);
+            out.push(';');
+        }
     } else if prop_written(vm, Visual::BACKGROUND) {
+        let color = ColorRgba::from(Visual::BACKGROUND.get(vw));
         out.push_str("background-color:");
-        ColorRgba::from(Visual::BACKGROUND.get(vw)).write_css(out);
+        color.write_css(out);
         out.push(';');
+        if custom_border_shape {
+            out.push_str(BG_COLOR_VAR);
+            out.push(':');
+            color.write_css(out);
+            out.push(';');
+        }
     }
-    if !custom_border_shape && prop_written(vm, Visual::BORDER_RADIUS) {
-        out.push_str("border-radius:");
-        crate::css::write_px(canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0), out);
-        out.push(';');
+    if !shape_owns_radius {
+        let concentric = nativeview_tables::usage::concentric_corners_used()
+            && prop_written(vm, Visual::CORNER_RADIUS_MODE)
+            && Visual::CORNER_RADIUS_MODE.get(vw) == CornerRadiusMode::Concentric;
+        if concentric {
+            let min_r = if prop_written(vm, Visual::BORDER_RADIUS) {
+                Visual::BORDER_RADIUS.get(vw)
+            } else {
+                0.0
+            };
+            crate::css::paint::write_concentric_radius_decl(None, None, min_r, out);
+        } else if prop_written(vm, Visual::BORDER_RADIUS) {
+            out.push_str("border-radius:");
+            crate::css::write_px(canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0), out);
+            out.push(';');
+        }
     }
     let has_ow = prop_written(vm, Visual::OUTLINE_WIDTH);
     let o_style = prop_written(vm, Visual::OUTLINE_STYLE).then(|| Visual::OUTLINE_STYLE.get(vw));
@@ -239,5 +265,21 @@ pub(super) fn emit_visual_decls(
             out.push(';');
         }
         (false, false) => {}
+    }
+    if custom_border_shape {
+        if has_ox {
+            out.push_str(if Visual::OVERFLOW_X.get(vw) == Overflow::Visible {
+                "--nv-bs-vx: ;"
+            } else {
+                "--nv-bs-vx:initial;"
+            });
+        }
+        if has_oy {
+            out.push_str(if Visual::OVERFLOW_Y.get(vw) == Overflow::Visible {
+                "--nv-bs-vy: ;"
+            } else {
+                "--nv-bs-vy:initial;"
+            });
+        }
     }
 }

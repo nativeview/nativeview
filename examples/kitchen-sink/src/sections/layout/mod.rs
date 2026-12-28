@@ -3,6 +3,7 @@
 
 pub mod observer;
 pub mod scroll_snap;
+pub mod sidebar_glide;
 
 use nativeview_abi::{FlexAlign, FlexJustify, KeyboardInsetFlags};
 use nativeview_reactive::LocalSignal;
@@ -11,9 +12,9 @@ use nativeview_tables::tables::Display;
 use nativeview_tables::{ContainerQuery, FlexWrap, StylePatchExt};
 use nativeview_ui::{
     effective_bottom_inset, use_keyboard_insets, use_theme, Accordion, AccordionItem, Badge,
-    BadgeVariant, Button, ButtonSize, ButtonVariant, Collapsible, Input, KeyboardAvoidingView,
-    KeyboardInsets, Orientation, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger,
-    TabsRoot,
+    BadgeVariant, Button, ButtonSize, ButtonVariant, Collapsible, GlideFit, Input,
+    KeyboardAvoidingView, KeyboardInsets, Orientation, ScaledRow, SplitBound, SplitPane, TabList,
+    TabPanel, TabTrigger, TabsRoot,
 };
 use nativeview_view::{component, use_node_rect, use_node_ref, view, AnyView, ChildrenFn, View};
 
@@ -21,6 +22,7 @@ use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
 use observer::LayoutObserverShowcase;
 use scroll_snap::ScrollSnapShowcase;
+use sidebar_glide::SidebarGlideShowcase;
 use crate::sections::virtualization::VirtualizationShowcase;
 use crate::sections::{
     caption_muted_style, ui_bold_style, ui_muted_style, ui_secondary_style, ui_text_style,
@@ -90,7 +92,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     style: caption_muted_style,
                 )
             }
-            // Container-adaptive summary row: accents border >= 320px and stacks below 300px.
+            // Container-adaptive accent card (>= 320px pane content width).
             Node(
                 test_id: "ks-cq-badge",
                 style: move || {
@@ -105,25 +107,30 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         })
                 },
             ) {
-                ScaledRow(test_id: "ks-cq-row", stack_below_width: 299u16) {
-                    Text(
-                        "Container Layout",
-                        test_id: "ks-cq-row-label",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.caption.size)
-                                .line_height_ratio(theme.typography.caption.line_height)
-                                .font_weight(600)
-                                .color(theme.text.primary)
-                        },
-                    )
-                    Text(
-                        "Adapts to pane width",
-                        test_id: "ks-cq-row-value",
-                        style: caption_muted_style,
-                    )
-                }
+                Text(
+                    "Wide pane (>= 320px) accents this card",
+                    style: caption_muted_style,
+                )
+            }
+            // Direct child of `ks-cq-pane`: queries the pane's content width (stacks below 300px).
+            ScaledRow(test_id: "ks-cq-row", stack_below_width: 299u16) {
+                Text(
+                    "Container Layout",
+                    test_id: "ks-cq-row-label",
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.caption.size)
+                            .line_height_ratio(theme.typography.caption.line_height)
+                            .font_weight(600)
+                            .color(theme.text.primary)
+                    },
+                )
+                Text(
+                    "Adapts to pane width",
+                    test_id: "ks-cq-row-value",
+                    style: caption_muted_style,
+                )
             }
             // Compact size-container indicator bar (zero vertical padding so height queries match exact bounds).
             Node(
@@ -213,7 +220,11 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                         handle.update(|st| st.active_tab = next);
                     },
                 ) {
-                    TabList {
+                    TabList(
+                        gliding: true,
+                        hover_glide: true,
+                        indicator_fit: GlideFit::Fill,
+                    ) {
                         TabTrigger(value: "architecture") {
                             Text(move || copy("Architecture", pseudo()))
                         }
@@ -244,6 +255,9 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+
+            // Gliding Sidebar & Hover Indicator Showcase
+            SidebarGlideShowcase(pseudo: pseudo)
 
             // Accordion & Collapsible Disclosure Showcase
             DemoStage(

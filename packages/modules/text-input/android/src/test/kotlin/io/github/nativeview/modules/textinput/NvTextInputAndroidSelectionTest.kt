@@ -378,4 +378,69 @@ class NvTextInputAndroidSelectionTest {
             assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
         }
     }
+
+    @Test
+    fun selectionRectSubtractsAncestorScrollOffset() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val scroller = android.widget.ScrollView(ctx)
+        val content = FrameLayout(ctx).apply { minimumHeight = 300 }
+        val edit = NvEditText(ctx)
+        edit.setText("hello world")
+        edit.setSelection(5)
+        content.addView(edit, FrameLayout.LayoutParams(240, 40).apply { leftMargin = 10; topMargin = 40 })
+        scroller.addView(content, FrameLayout.LayoutParams(300, 300))
+        val wSpec = android.view.View.MeasureSpec.makeMeasureSpec(300, android.view.View.MeasureSpec.EXACTLY)
+        val hSpec = android.view.View.MeasureSpec.makeMeasureSpec(100, android.view.View.MeasureSpec.EXACTLY)
+        scroller.measure(wSpec, hSpec)
+        scroller.layout(0, 0, 300, 100)
+        edit.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(240, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(40, android.view.View.MeasureSpec.EXACTLY),
+        )
+        edit.layout(10, 40, 250, 80)
+        val outBefore = IntArray(6)
+        assertTrue(NvTextInputSelectionRect.measureEditText(edit, 1f, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, false, 0, outBefore))
+        val yBefore = java.lang.Float.intBitsToFloat(outBefore[1])
+        scroller.scrollTo(0, 25)
+        assertEquals(25, scroller.scrollY)
+        val outAfter = IntArray(6)
+        assertTrue(NvTextInputSelectionRect.measureEditText(edit, 1f, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, false, 0, outAfter))
+        val yAfter = java.lang.Float.intBitsToFloat(outAfter[1])
+        assertEquals(yBefore - 25f, yAfter, 0.5f)
+    }
+
+    @Test
+    fun selectionRectSoftWrapLineEndDoesNotSnapToNextLineStart() {
+        val text = "hello world!"
+        val paint = android.text.TextPaint()
+        val ltrDirs = android.text.StaticLayout.Builder.obtain(text, 0, text.length, paint, 60).build().getLineDirections(0)
+        // Two soft-wrapped 6-char lines [0, 6) and [6, 12) at 10px/char; getPrimaryHorizontal(6) returns 0f (line 1 start).
+        val layout = object : android.text.Layout(text, paint, 60, Alignment.ALIGN_NORMAL, 1f, 0f) {
+            override fun getLineCount(): Int = 2
+            override fun getLineTop(line: Int): Int = line * 20
+            override fun getLineDescent(line: Int): Int = 4
+            override fun getLineStart(line: Int): Int = when (line) { 0 -> 0; 1 -> 6; else -> 12 }
+            override fun getParagraphDirection(line: Int): Int = DIR_LEFT_TO_RIGHT
+            override fun getLineContainsTab(line: Int): Boolean = false
+            override fun getLineDirections(line: Int): Directions = ltrDirs
+            override fun getTopPadding(): Int = 0
+            override fun getBottomPadding(): Int = 0
+            override fun getEllipsisStart(line: Int): Int = 0
+            override fun getEllipsisCount(line: Int): Int = 0
+            override fun getLineLeft(line: Int): Float = 0f
+            override fun getLineRight(line: Int): Float = 60f
+            override fun getPrimaryHorizontal(offset: Int): Float = ((offset % 6) * 10).toFloat()
+            override fun getSecondaryHorizontal(offset: Int): Float = getPrimaryHorizontal(offset)
+        }
+        val out = IntArray(6)
+        NvTextInputSelectionRect.measureLayout(layout, text.length, 0f, 0f, 100f, 60f, 0f, 0f, 1f, 2, 6, false, 7, out)
+        val rx = java.lang.Float.intBitsToFloat(out[0])
+        val ry = java.lang.Float.intBitsToFloat(out[1])
+        val rw = java.lang.Float.intBitsToFloat(out[2])
+        val rh = java.lang.Float.intBitsToFloat(out[3])
+        assertEquals(20f, rx, 0.5f)
+        assertEquals(0f, ry, 0.5f)
+        assertEquals(40f, rw, 0.5f)
+        assertEquals(20f, rh, 0.5f)
+    }
 }

@@ -40,7 +40,7 @@ impl CompositorScene {
         nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
-        if !self.initialized || nodes.is_empty() {
+        if !self.initialized || (nodes.is_empty() && env.layout_scene.changed_concentric().is_empty()) {
             return;
         }
         let mut damage = DamageRegion::empty();
@@ -51,6 +51,9 @@ impl CompositorScene {
             {
                 self.enqueue_dirty_with_divide_children(env.store, target);
             }
+        }
+        for &id in env.layout_scene.changed_concentric() {
+            if env.store.is_connected(id) { self.enqueue_dirty(id); }
         }
         if self.has_display_none_transition(env) {
             self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
@@ -105,6 +108,7 @@ impl CompositorScene {
             .iter()
             .copied()
             .chain(plugin_dirty_nodes.iter().copied())
+            .chain(env.layout_scene.changed_concentric().iter().copied())
         {
             if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)

@@ -42,6 +42,7 @@ final class NvEditText extends EditText {
     private Runnable onCommitReady;
     private CompositionListener onComposition;
     private SelectionListener onSelectionChange;
+    private Runnable onScrollChange;
     private int batchDepth;
     private int textChangeDepth;
     private boolean pendingCommit;
@@ -123,6 +124,10 @@ final class NvEditText extends EditText {
         this.onSelectionChange = onSelectionChange;
     }
 
+    void setOnScrollChange(Runnable onScrollChange) {
+        this.onScrollChange = onScrollChange;
+    }
+
     void clearPendingCommit() {
         pendingCommit = false;
     }
@@ -157,6 +162,7 @@ final class NvEditText extends EditText {
         onCommitReady = null;
         onComposition = null;
         onSelectionChange = null;
+        onScrollChange = null;
         setOnEditorActionListener(null);
         setOnFocusChangeListener(null);
     }
@@ -203,6 +209,14 @@ final class NvEditText extends EditText {
             syncCompositionState(getText());
             flushPendingCommit();
             if (textChangeDepth == 0) flushPendingSelection();
+        }
+    }
+
+    @Override
+    protected void onScrollChanged(int horiz, int vert, int oldHoriz, int oldVert) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert);
+        if (onScrollChange != null && (horiz != oldHoriz || vert != oldVert)) {
+            onScrollChange.run();
         }
     }
 

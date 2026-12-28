@@ -18,7 +18,7 @@ use nativeview_cli::manifest::{
 use super::artwork::{Artwork, Image};
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
 use crate::cargo_env::{
-    build_artifact_with_log_sink, AppContext, BuildProfile, LogLineSink, NvSdkRoot,
+    build_artifact_with_cargo_args_logged, AppContext, BuildProfile, LogLineSink, NvSdkRoot,
 };
 use crate::web_shell::{self, WebShellToolchain};
 
@@ -332,12 +332,29 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
     let mut bindings_opt = None;
     let mut bindgen_target_opt = None;
     if web_engine != WebEngine::Js {
+        let build_std_args = fallback::resolve_wasm_build_std_args(
+            manifest.web.optimize_std,
+            profile,
+            &app.manifest_dir,
+            log_sink,
+        )?;
+        let std_note = if build_std_args.is_empty() {
+            ""
+        } else {
+            ", -Zbuild-std=std,panic_abort, optimize_for_size"
+        };
         emit_web_info(
             log_sink,
-            &format!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name),
+            &format!(
+                "==> Building '{}' for {WASM_TARGET} (--features web{std_note})...",
+                app.package_name
+            ),
         );
-        let wasm_path =
-            build_artifact_with_log_sink(&app_wasm_spec(app, profile, extra_features), log_sink)?;
+        let wasm_path = build_artifact_with_cargo_args_logged(
+            &app_wasm_spec(app, profile, extra_features),
+            &build_std_args,
+            log_sink,
+        )?;
 
         raw_bindgen_guard = if is_release {
             let raw_dir = out_dir.join(format!(".bindgen.staging-{pid}-{seq}"));
@@ -431,6 +448,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
                 app,
                 pwa_guard.path(),
                 profile,
+                manifest.web.optimize_std.resolve_js_std(true),
                 extra_features,
                 true,
                 true,
@@ -604,46 +622,10 @@ pub(crate) fn build_web_app(
     publish_staged_web_app(staged, out_dir)
 }
 
-/// Serves a built Web PWA bundle over `127.0.0.1:<http_port>`, redirecting `/` to
-/// `/{manifest.web.index}` when a non-default index filename is configured.
-pub(crate) fn serve_web_bundle(
-    pwa_dir: PathBuf,
-    extension_dir: Option<PathBuf>,
-    index: &str,
-    http_port: u16,
-) -> Result<(), String> {
-    use std::net::TcpListener;
-    use std::sync::{Arc, RwLock};
+mod serve;
 
-    let listener = TcpListener::bind(("127.0.0.1", http_port))
-        .map_err(|e| format!("failed to bind http://127.0.0.1:{http_port}: {e}"))?;
-    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(http_port);
-    println!("==> Serving {} at http://localhost:{bound_port}/", pwa_dir.display());
-    if let Some(ext) = extension_dir {
-        println!("    Extension (MV3): {}", ext.display());
-    }
-    let redirect = crate::static_http::custom_index_redirect(index);
-    crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
-    Ok(())
-}
-
-fn inject_bundle_hash_script(html: &str, hash: &str) -> String {
-    let cleaned = if let Some(start) = html.find("<script data-nv-bundle-hash>")
-        && let Some(end_rel) = html[start..].find("</script>")
-    {
-        format!("{}{}", &html[..start], &html[start + end_rel + "</script>".len()..])
-    } else {
-        html.to_owned()
-    };
-    let tag = format!("<script data-nv-bundle-hash>window.__nvBundleHash=\"{hash}\";</script>");
-    let bytes = cleaned.as_bytes();
-    let find_tag = |needle: &[u8]| bytes.windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle));
-    if let Some(pos) = find_tag(b"</head>").or_else(|| find_tag(b"</body>")) {
-        format!("{}{tag}{}", &cleaned[..pos], &cleaned[pos..])
-    } else {
-        format!("{tag}{cleaned}")
-    }
-}
+pub(crate) use serve::serve_web_bundle;
+use serve::inject_bundle_hash_script;
 
 #[cfg(test)]
 mod tests;

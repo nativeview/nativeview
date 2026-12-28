@@ -331,6 +331,9 @@ impl TxCore<'_> {
         }
         let s = &mut *self.store;
         s.tokens.remove_node(id);
+        if let Some(vis) = s.visibility_observers.as_deref_mut() {
+            vis.remove_node(id);
+        }
         #[cfg(feature = "origins")]
         s.origins.remove(id);
         let row = s.nodes[index];

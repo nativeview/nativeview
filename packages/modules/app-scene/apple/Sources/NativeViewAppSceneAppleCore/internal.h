@@ -19,6 +19,9 @@
 #endif
 
 #ifdef NV_APP_SCENE_APPLE_RUST_BUILD
+#define NvAsDockIndicator NvAsRustDockIndicator
+#define NvAsDockOverlay NvAsRustDockOverlay
+#define nv_as_apple_clear_overlay nv_as_apple_rs_clear_overlay
 #define NvAsAppleDisplayObserver NvAsAppleRustDisplayObserver
 #define NvAsAppleCoreState NvAsAppleRustCoreState
 #define NvAsAppleFlyoutPanel NvAsAppleRustFlyoutPanel
@@ -32,6 +35,7 @@
 
 #if TARGET_OS_OSX
 
+@class NvAsDockOverlay;
 @class NvAsAppleCoreState;
 @class NvAsAppleDisplayObserver;
 
@@ -45,6 +49,9 @@
   pthread_t cb_thread;
   uint64_t presence_gen;
   uint64_t badge_gen;
+  BOOL progressScheduled, progressDirty;
+  uint8_t progressVisible, progressBusy, progressFailed, progressPaused, progressPercent;
+  NvAsDockOverlay* progressOverlay;
   NvAsAppleCallbacks callbacks;
   NvAsAppleDisplayObserver* displayObserver;
 }
@@ -57,6 +64,7 @@
                           y:(float)y;
 @end
 
+void nv_as_apple_clear_overlay(NvAsAppleCoreState* state);
 BOOL nv_as_run_on_main_sync(void (^block)(void));
 double nv_as_primary_height_main(void);
 NSVisualEffectMaterial nv_as_vfx_material(uint8_t material);

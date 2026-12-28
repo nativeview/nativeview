@@ -300,3 +300,75 @@ fn motion_web_never_schedules_animation_frames() {
         assert!(!src.contains(concat!("requestAnimation", "Frame")), "{file}");
     }
 }
+
+#[test]
+fn timed_and_scroll_tracks_share_one_aligned_animation_list() {
+    use nativeview_motion::{write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource};
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    tx.edit::<Motion>(n).animations(Some(&Animations::new([AnimationSpec::pulse(), AnimationSpec::spin()])));
+    write_scroll_animations(&mut tx, n, &[ScrollAnimationSpec::from_to(
+        ScrollDrivenProperty::TranslateY, ScrollTimelineSource::nearest_scroll(false), 0.0, 40.0,
+    )]);
+    tx.commit_into(&mut changes);
+    use nativeview_backend_web::WebTableSystem;
+    let system = MotionWebSystem::new();
+    let mut patch = nativeview_store::RowPatch::new();
+    patch.set_res_id(Motion::ANIMATIONS, store.row::<Motion>(n).animations());
+    let mut encoded = Vec::new();
+    assert!(patch.write_words(&mut encoded));
+    let view = nativeview_store::RowPatchView::from_words(&encoded).unwrap();
+    let mut state = String::new();
+    system.write_patch_css(&store, Some(n), R, view, &mut state);
+    assert!(state.contains("animation-timeline:auto,auto,scroll("), "{state}");
+    assert!(state.contains("var(--nv-scroll-name-0,none)"), "{state}");
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).unwrap();
+    let css = web.render_ssr(&store).style_css;
+    assert!(css.contains("animation-timeline:auto,auto,scroll("), "{css}");
+    assert!(css.contains(",var(--nv-scroll-name-0,none)"), "{css}");
+    assert!(css.contains("--nv-scroll-name-0:"), "{css}");
+    assert!(css.contains("animation-name:"), "{css}");
+}
+
+#[test]
+fn mixed_spring_fallback_is_valid_without_custom_property_substitution() {
+    let spring = EasingCurve::Spring(SpringSpec::bouncy());
+    let w = words(&[AnimationSpec::new("spring", 320, [KeyframeStep::at(1.0).opacity(1.0)]).easing(spring)]);
+    let timed = nativeview_motion::AnimationsView::from_words(&w).unwrap();
+    let rule = crate::keyframes::compile_with_scroll(timed, Transform2D::IDENTITY, R, &[true, false]).unwrap();
+    let shorthands: Vec<_> = rule.decls.split(';').filter(|s| s.starts_with("animation:")).collect();
+    assert_eq!(shorthands.len(), 2);
+    assert!(shorthands[0].contains("cubic-bezier("));
+    assert!(shorthands[1].contains("linear("));
+    assert!(shorthands.iter().all(|s| !s.contains("var(")));
+    assert!(rule.decls.contains("animation-duration:320ms,var(--nv-scroll-duration,0ms),var(--nv-scroll-duration,0ms);"));
+}
+
+#[test]
+fn clearing_a_timed_state_retains_only_the_opted_in_scroll_tracks_under_reduction() {
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_motion::{write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource};
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    let track = |prop| ScrollAnimationSpec::from_to(prop, ScrollTimelineSource::nearest_scroll(false), 0.0, 1.0);
+    write_scroll_animations(&mut tx, n, &[
+        track(ScrollDrivenProperty::TranslateY).reduced_motion_instant(true),
+        track(ScrollDrivenProperty::Opacity).reduced_motion_instant(false),
+    ]);
+    tx.commit_into(&mut ChangeSet::default());
+    let mut patch = nativeview_store::RowPatch::new();
+    patch.set_res_id(Motion::ANIMATIONS, nativeview_store::ResourceId::NONE);
+    let mut encoded = Vec::new();
+    assert!(patch.write_words(&mut encoded));
+    let view = nativeview_store::RowPatchView::from_words(&encoded).unwrap();
+    let mut decls = String::new();
+    MotionWebSystem::new().write_patch_reduced_anim_css(&store, Some(n), R, view, &mut decls);
+    assert_eq!(decls, "animation-name:none,var(--nv-scroll-name-1,none)!important;");
+}

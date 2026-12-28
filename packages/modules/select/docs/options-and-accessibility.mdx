@@ -30,8 +30,8 @@ Reading committed options with `read_select_options` returns a `SelectOptionsVie
 
 ```rust
 use nativeview_select::{
-    MAX_SELECT_OPTIONS, MAX_SELECT_STR_BYTES, Select, SelectOptionItem, SelectOptionRef,
-    SelectOptions, SelectValue, read_select_options,
+    MAX_SELECT_OPTIONS, MAX_SELECT_STR_BYTES, Select, SelectIndex, SelectOptionItem,
+    SelectOptionRef, SelectOptions, SelectValue, read_select_options,
 };
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
 
@@ -54,7 +54,7 @@ fn main() {
     SelectValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: "Size".to_owned(),
         disabled: false,
         label: "Shirt size".to_owned(),

@@ -2,35 +2,7 @@
 //! `NumberFormatOptions`), ISO-4217 [`Currency`] metadata, [`LocaleMetadata`] /
 //! [`MeasurementSystem`], and CLDR `-u-nu-*` numbering-system digit mapping.
 
-/// Display style for [`NumberFormatOptions`].
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum NumberStyle {
-    /// Standard decimal formatting (`1,234.56`).
-    #[default]
-    Decimal = 0,
-    /// Percentage formatting (multiplies by 100 and appends locale percent sign, e.g. `0.256` -> `26%`).
-    Percent = 1,
-    /// Scientific notation (`1.23456E4`).
-    Scientific = 2,
-}
-
-/// Rounding strategy for fractional number formatting.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum RoundingMode {
-    /// Ties round away from zero (default, e.g. `999.995` -> `1,000.00`).
-    #[default]
-    HalfAwayFromZero = 0,
-    /// Ties round to the nearest even digit (banker's rounding).
-    HalfEven = 1,
-    /// Rounds toward negative infinity (`-1.2` -> `-2`, `1.2` -> `1`).
-    Floor = 2,
-    /// Rounds toward positive infinity (`1.2` -> `2`, `-1.2` -> `-1`).
-    Ceiling = 3,
-    /// Truncates fractional digits toward zero (`1.9` -> `1`, `-1.9` -> `-1`).
-    Truncate = 4,
-}
+pub use crate::spec::{MeasurementSystem, NumberStyle, RoundingMode};
 
 /// Formatting options for decimal, percentage, and scientific numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,19 +60,6 @@ impl NumberFormatOptions {
         self.rounding_mode = rounding_mode;
         self
     }
-}
-
-/// Locale measurement system convention (`Metric`, `Uk`, `Us`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum MeasurementSystem {
-    /// International System of Units (meters, kilograms, Celsius).
-    #[default]
-    Metric = 0,
-    /// UK imperial/metric hybrid convention.
-    Uk = 1,
-    /// US customary units (miles, pounds, Fahrenheit).
-    Us = 2,
 }
 
 /// Resolved locale formatting & regional metadata (populated via `CFLocaleGetValue`

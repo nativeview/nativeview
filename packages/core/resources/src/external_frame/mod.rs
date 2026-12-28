@@ -13,7 +13,7 @@ mod sync;
 pub use cpu_decode::{
     extract_transformed_rgba8, with_decoded_cpu_frame, CpuPixelLayout, DecodedCpuFrame,
 };
-pub use lease::{CpuFrameDesc, CpuPlanesGuard, ExternalFrameLease};
+pub use lease::{CpuFrameDesc, CpuPlanesGuard, ExternalFrameLease, FrameSourceId};
 pub use nativeview_abi::external_frame::{
     ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,
     FramePixelFormat, FrameTransfer, NvFrameMapCpuFn, NvFramePlane, NvFrameReleaseFn,
@@ -31,7 +31,7 @@ pub use sync::{
 
 /// Horizontal mirror policy for external-texture presentation.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nativeview_abi::ReprEnum)]
 pub enum ExternalMirrorMode {
     /// Follow the frame's own `NV_FRAME_FLAG_MIRRORED` flag.
     #[default]

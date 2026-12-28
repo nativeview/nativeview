@@ -107,6 +107,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Resumes idle preallocation after a memory-pressure drain/pause.
 - (void)resumePreallocAfterMemoryPressure;
 /// Forwards OS memory pressure or backgrounding to all registered component plugins.
+- (void)setReducedMotion:(BOOL)reduced;
 - (void)notifyMemoryPressure:(NvMemoryPressureLevel)level;
 /// Forces the next `syncFromScene:` to run a full pass (re-evaluating plugin tags without
 /// re-dispatching already delivered frame commands).

@@ -4,7 +4,8 @@ use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_segmented_control::{
-    SegmentOptionItem, SegmentedControlValue, SegmentedOptions, segmented_control_event_index,
+    SegmentIndex, SegmentOptionItem, SegmentedControlValue, SegmentedOptions,
+    segmented_control_event_index,
 };
 use nativeview_store::{ChangeSet, Length};
 use nativeview_tables::tables::{Direction, Display, Layout, TextContent};
@@ -39,7 +40,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "LTR".to_owned(),
         tint: None,
@@ -49,7 +50,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "RTL".to_owned(),
         tint: Some(Rgba::rgb(0, 180, 0)),
@@ -65,7 +66,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 1,
+        selected_index: SegmentIndex(1),
         disabled: false,
         label: "Tinted".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),
@@ -75,7 +76,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: true,
         label: "Disabled".to_owned(),
         tint: Some(Rgba::rgb(0, 200, 0)),
@@ -85,7 +86,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: String::new(),
         tint: None,
@@ -96,7 +97,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: String::new(),
         tint: None,
@@ -243,7 +244,7 @@ fn segmented_control_skia_paints_light_dark_rtl_disabled_zero_alloc_and_dispatch
     SegmentedControlValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 1,
+        selected_index: SegmentIndex(1),
         disabled: false,
         label: "Period".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),

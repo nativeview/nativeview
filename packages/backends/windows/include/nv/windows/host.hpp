@@ -2,6 +2,7 @@
 
 #include <nv/windows/visual_tree.hpp>
 
+#include <nv/host/detail/host_dispatch.hpp>
 #include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
@@ -44,6 +45,7 @@ struct KeyResult {
   bool handled = false;
   bool dispatched = false;
   bool changed = false;
+  bool default_prevented = false;
   uint32_t focused_node = 0u;  // active focused node after handling (e.g. Tab traversal)
 };
 
@@ -112,6 +114,53 @@ class NvWinHost {
   void push_host_environment() const {
     (void)host::push_host_environment(*session_, config_.host_toolkit, tree_.components().table_keys());
   }
+  /// Pushes deduplicated `NV_EVENT_WINDOW_DISPLAY_CORNERS` (`NV_SERVICE_WINDOW`) to the runtime.
+  bool set_display_corners(NvDisplayCornerRadii corners) noexcept {
+    return session_ && host::push_display_corners(*session_, corners, &last_display_corners_);
+  }
+  /// Pushes deduplicated `NV_EVENT_WINDOW_KEYBOARD_INSETS` (`NV_SERVICE_WINDOW`) to the runtime
+  /// and scrolls the focused field into view when an overlaying touch keyboard grows.
+  bool push_keyboard_insets(float height_dips, uint16_t animation_duration_ms, uint16_t flags) {
+    const auto alive = alive_;
+    const auto session = session_;
+    if (!session) return false;
+    const float h = (std::isfinite(height_dips) && height_dips > 0.0f) ? height_dips : 0.0f;
+    uint16_t clean_flags = static_cast<uint16_t>(flags & 0x0007u);
+    if (h <= 0.0f) clean_flags = static_cast<uint16_t>(clean_flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    if (has_keyboard_insets_ && last_keyboard_height_ == h && last_keyboard_flags_ == clean_flags &&
+        (animation_duration_ms == 0u || last_keyboard_duration_ == animation_duration_ms)) {
+      return false;
+    }
+    uint8_t payload[8];
+    uint32_t h_bits = 0u;
+    std::memcpy(&h_bits, &h, 4u);
+    for (int i = 0; i < 4; ++i) payload[i] = static_cast<uint8_t>((h_bits >> (8 * i)) & 0xFFu);
+    payload[4] = static_cast<uint8_t>(animation_duration_ms & 0xFFu);
+    payload[5] = static_cast<uint8_t>((animation_duration_ms >> 8u) & 0xFFu);
+    payload[6] = static_cast<uint8_t>(clean_flags & 0xFFu);
+    payload[7] = static_cast<uint8_t>((clean_flags >> 8u) & 0xFFu);
+    if (session->push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+                                 std::span<const uint8_t>(payload, sizeof(payload))) != NV_RUNTIME_OK) {
+      return false;
+    }
+    if (!alive->load(std::memory_order_acquire)) return true;
+    has_keyboard_insets_ = true;
+    last_keyboard_height_ = h;
+    last_keyboard_duration_ = animation_duration_ms;
+    last_keyboard_flags_ = clean_flags;
+    if ((clean_flags & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u &&
+        (clean_flags & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u && h > 0.5f && focused_ != 0u) {
+      (void)reveal_above_keyboard(focused_, h);
+      if (!alive->load(std::memory_order_acquire)) return true;
+    }
+    (void)pump();
+    return true;
+  }
+#if defined(_WIN32)
+  /// Queries DWM corner preference, maximized/fullscreen state, and client-in-window bounds on
+  /// `hwnd`, then pushes masked display corner radii to the runtime.
+  bool sync_window_display_corners(HWND hwnd) noexcept;
+#endif
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
   bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
   bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);
@@ -122,13 +171,10 @@ class NvWinHost {
     return register_native_view_component(std::move(component));
   }
   bool register_component(WinComponentBundle bundle) {
-    const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
-    return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
+    return register_win_component_bundle(*this, std::move(bundle));
   }
   bool register_component(std::vector<WinComponentBundle> bundles) {
-    bool ok = false;
-    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
-    return ok;
+    return host::register_component_bundles(*this, std::move(bundles));
   }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and visual tree.
@@ -163,6 +209,9 @@ class NvWinHost {
   [[nodiscard]] bool is_node_disabled(uint32_t node_id) const noexcept;
   /// Scrolls ancestor scroll container(s) minimally so `node_id` is inside each viewport.
   bool scroll_into_view(uint32_t node_id);
+  /// Scrolls vertical ancestors of `node_id` so it clears an overlaying keyboard of height
+  /// `keyboard_height_dips` (plus 8 DIP margin), leaving horizontal scroll offsets untouched.
+  bool reveal_above_keyboard(uint32_t node_id, float keyboard_height_dips);
   /// Scrolls the innermost scroll container under `(x, y)` that can still move by `(dx, dy)`
   /// (chaining outwards at its edges); `true` when one moved.
   bool wheel_at(float x, float y, float dx, float dy, uint64_t timestamp_us = 0u);
@@ -185,6 +234,14 @@ class NvWinHost {
     if (alive->load(std::memory_order_acquire)) sync_views();
     return changed;
   }
+  friend struct host::HostDispatchAccess;
+
+  /// Dispatches one arbitrary table event and returns delivery success (`NV_RUNTIME_OK`), even when
+  /// the handler records the event without mutating the scene.
+  bool dispatch_table_event_ok(uint64_t table, uint32_t node_id, uint32_t event_id,
+                               std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
+    return host::HostDispatchAccess::dispatch_ok(*this, table, node_id, event_id, flags, words);
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u, std::array<uint32_t, 6> words = {});
@@ -192,6 +249,12 @@ class NvWinHost {
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
+  bool dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                       uint32_t flags = 0u, uint32_t key_code = 0u, uint32_t* out_disposition = nullptr);
+  bool dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                         std::optional<std::string_view> html = std::nullopt,
+                         std::span<const host::PasteFileSpan> files = {}, bool truncated = false, uint32_t flags = 0u,
+                         uint32_t* out_disposition = nullptr);
   /// Moves logical focus to `node_id` (0 clears focus), emitting `Blur`/`Focus` transitions.
   bool set_focused_node(uint32_t node_id);
   /// Advances focus in tab order (positive `tab_index` ascending, then scene DFS; modal-scoped).
@@ -272,14 +335,17 @@ class NvWinHost {
     if (draining_pending_scrolls_ || pending_scrolls_.empty()) return;
     draining_pending_scrolls_ = true;
     const auto alive = alive_;
-    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains && !pending_scrolls_.empty(); ++drain) {
+    for (int drain = 0; drain < host::PendingScrollQueue::kMaxDrains; ++drain) {
+      if (pending_scrolls_.empty()) break;
       pending_scrolls_.take_into(pending_scroll_scratch_);
-      for (const host::PendingScroll& s : pending_scroll_scratch_) {
-        if (!alive->load(std::memory_order_acquire)) return;
+      for (size_t i = 0u, n = pending_scroll_scratch_.size(); i < n; ++i) {
+        const host::PendingScroll s = pending_scroll_scratch_[i];
         const WinNodeVisual* v = tree_.find(s.node_id);
         if (v == nullptr || !v->scrollable() || is_node_disabled(s.node_id)) continue;
         (void)dispatch_scroll(s.node_id, s.x, s.y);
+        if (!alive->load(std::memory_order_acquire)) return;
       }
+      if (!alive->load(std::memory_order_acquire)) return;
     }
     if (!alive->load(std::memory_order_acquire)) return;
     pending_scrolls_.clear();
@@ -298,7 +364,7 @@ class NvWinHost {
 #if defined(_WIN32)
   DirectWriteTextMeasurer measurer_;
 #endif
-  std::unique_ptr<host::HostSession> session_;
+  std::shared_ptr<host::HostSession> session_;
   host::LeafMeasurerBinder leaf_measurers_;
   NvWinVisualTree tree_;
   ChangeCallback on_change_;
@@ -321,6 +387,11 @@ class NvWinHost {
   std::vector<host::PendingScroll> pending_scroll_scratch_;
   uint64_t last_notified_revision_ = 0u;
   uint64_t sync_post_count_ = 0u;
+  NvDisplayCornerRadii last_display_corners_{};
+  bool has_keyboard_insets_ = false;
+  float last_keyboard_height_ = 0.0f;
+  uint16_t last_keyboard_duration_ = 0u;
+  uint16_t last_keyboard_flags_ = 0u;
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops

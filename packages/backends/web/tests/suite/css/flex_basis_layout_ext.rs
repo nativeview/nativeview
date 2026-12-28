@@ -515,3 +515,41 @@ fn style_patch_ext_single_side_padding_stays_lean_for_physical_and_composes_for_
     assert!(css.contains("--nv-pl:24px;--nv-pil:1;padding-left:calc("), "{css}");
     assert!(css.contains("{--nv-pl:12px;--nv-pr:12px;--nv-pil:0;}"), "{css}");
 }
+
+#[test]
+fn layout_order_and_typography_text_wrap_emit_base_and_patch_css() {
+    use nativeview_backend_web::css::patch::write_row_patch_view_decls;
+    use nativeview_backend_web::write_store_node_css;
+    use nativeview_store::{FlatResource, RowPatch, RowPatchView};
+    use nativeview_tables::tables::{TextWrap, Typography};
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n1 = tx.create();
+    tx.edit::<Layout>(n1).order(-2);
+    tx.edit::<Typography>(n1).text_wrap(TextWrap::Balance);
+    let n2 = tx.create();
+    tx.edit::<Layout>(n2).order(0);
+    tx.edit::<Typography>(n2).text_wrap(TextWrap::Pretty);
+    tx.set_children(NodeId::ROOT, &[n1, n2]);
+    tx.commit_into(&mut nativeview_store::ChangeSet::default());
+
+    let mut css = String::new();
+    write_store_node_css(&store, n1, false, &mut css);
+    assert!(css.contains("order:-2;"), "got: {css}");
+    assert!(css.contains("text-wrap:balance;"), "got: {css}");
+
+    css.clear();
+    write_store_node_css(&store, n2, false, &mut css);
+    assert!(!css.contains("order:"), "default order:0 emits nothing: {css}");
+    assert!(css.contains("text-wrap:pretty;"), "got: {css}");
+
+    let mut patch = RowPatch::new();
+    patch.set(Layout::ORDER, 5).set(Typography::TEXT_WRAP, TextWrap::NoWrap);
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    css.clear();
+    write_row_patch_view_decls(RowPatchView::from_words(&words).unwrap(), None, &mut css);
+    assert!(css.contains("order:5;"), "patch order: {css}");
+    assert!(css.contains("text-wrap:nowrap;"), "patch text-wrap: {css}");
+}

@@ -311,7 +311,7 @@ fn p1_store_provider_independent_ota_version_and_authenticated_assets_and_hotswa
         ota_endpoints: vec!["https://updates.example.com/ota.json".into()],
         pubkeys: vec![TrustedPublicKey {
             key_id: "k1".into(),
-            public_key: pub_bytes,
+            public_key: pub_bytes.into(),
         }],
         data_dir: Some(tmp.path().join("ota01")),
         ..UpdaterRuntimeConfig::default()
@@ -362,7 +362,7 @@ fn p1_store_provider_independent_ota_version_and_authenticated_assets_and_hotswa
     oenv.push('}');
     let key = TrustedPublicKey {
         key_id: "k1".into(),
-        public_key: npub,
+        public_key: npub.into(),
     };
     let router = UpdaterRouter::builder()
         .with_target_platform("macos-arm64")

@@ -2,6 +2,7 @@
 title: "Haptics"
 description: "Cross-platform tactile haptic feedback for Native View Engine: declarative node triggers, imperative playback, batching, and headless test recording."
 order: 0
+stage: module-haptics
 ---
 
 # Haptics (`nativeview-haptics`)
@@ -10,7 +11,7 @@ order: 0
 
 <LangOnly lang="rust">
 
-Use **declarative haptics** (`NodeHapticExt` / `Haptic`) for UI controls so feedback fires immediately before event handlers with zero steady-state allocations, or **imperative haptics** (`HapticsBackend` / `DirectHapticsClient`) when feedback is driven by application state such as form validation or background completion.
+Use **declarative haptics** (`NodeHapticExt` / `Haptic`) for UI controls so feedback fires immediately before event handlers. Use **imperative haptics** (`use_haptics()` in views, or `HapticsBackend` / `DirectHapticsClient`) when feedback is driven by gestures, animations, or application state such as form validation or background completion.
 
 </LangOnly>
 
@@ -72,9 +73,9 @@ The Rust example above uses `MemoryHaptics` for deterministic local runs and tes
 ## Key Capabilities
 
 - **Semantic feedback styles** — five impact intensities (`Light`, `Medium`, `Heavy`, `Soft`, `Rigid`), three notifications (`Success`, `Warning`, `Error`), selection ticks, and semantic interactions (`ToggleOn`, `ToggleOff`, `LongPress`).
-- **Declarative node triggers** — attach `.haptic(...)`, `.haptic_down(...)`, `.haptic_long_press(...)`, and `.haptic_snap(...)` to `view!` nodes. All four triggers pack into one sparse `Haptic` table word (nodes without haptics pay zero bytes).
-- **Pre-dispatch & generator warm-up** — declarative triggers fire before app callbacks (even if a handler panics), respect disabled subtrees, and automatically call `prepare` on `PointerDown` on native targets to reduce first-tap latency.
-- **Batched playback** — queue multiple haptic operations into a single `HapticsBatch` call across Direct-FFI or wire transports.
+- **Declarative node triggers** — attach press, press-down, long-press, and scroll-snap triggers directly to `view!` nodes with `.haptic(...)` and its sibling modifiers. Nodes without haptics carry no extra memory.
+- **Pre-dispatch & generator warm-up** — declarative triggers fire before app callbacks, respect disabled subtrees, and warm native generators via `prepare` on `PointerDown` to reduce first-tap latency.
+- **Batched playback** — queue multiple haptic operations into a single `HapticsBatch` call.
 - **Deterministic headless testing** — `MemoryHaptics` records every call (`RecordedHaptic`) in invocation order with no hardware required.
 
 ## Supported Platforms

@@ -39,7 +39,7 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
     static final int SUBTAG_CONTAINER = 1;
     static final int SUBTAG_SEEKBAR_VERTICAL = 2;
     static final int SUBTAG_FLUID = 3;
-    private static final int DARK_FLUID_TRACK_ARGB = Color.argb(0x38, 0xFF, 0xFF, 0xFF);
+    private static final int DARK_FLUID_CAPSULE_ARGB = Color.argb(0x38, 0xFF, 0xFF, 0xFF);
 
     @Override
     public Key64 tableKey() {
@@ -420,7 +420,7 @@ public final class NvSliderAndroidComponent extends NvStatefulViewComponent<NvSl
         final int trackArgb = Rgba.a(visBg) > 0
                 ? Rgba.toArgb(visBg)
                 : (st.fluidView != null && dark
-                        ? DARK_FLUID_TRACK_ARGB
+                        ? DARK_FLUID_CAPSULE_ARGB
                         : Rgba.toArgb((int) NvSliderPolicy.SLIDER_TRACK_RGBA));
 
         if (st.fluidView != null) {

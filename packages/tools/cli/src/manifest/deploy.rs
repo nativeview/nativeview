@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 
-use super::validate::{validate_env_var_name, validate_non_empty_label, validate_rel_asset_path};
+use super::validate::{opt_env, opt_label, validate_non_empty_label, validate_rel_asset_path};
 use super::ManifestError;
 
 /// Default git tag prefix for GitHub Releases (`"v"`).
@@ -328,14 +328,6 @@ struct RawMicrosoftStoreDeploySection {
     flight_id_env: Option<String>,
     commit: Option<bool>,
     rollout_fraction: Option<f64>,
-}
-
-fn opt_env(field: &'static str, v: Option<String>) -> Result<Option<String>, ManifestError> {
-    v.as_deref().map(|s| validate_env_var_name(field, s)).transpose()
-}
-
-fn opt_label(field: &'static str, v: Option<String>) -> Result<Option<String>, ManifestError> {
-    v.as_deref().map(|s| validate_non_empty_label(field, s)).transpose()
 }
 
 fn validate_github_repo(raw: &str) -> Result<String, ManifestError> {

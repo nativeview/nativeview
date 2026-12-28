@@ -7,28 +7,30 @@
 //! nothing per frame. The relative demand becomes an absolute deadline against the session's
 //! latest clock time, so it stays exact between frames.
 
+use nativeview_abi::TimestampMs;
+
 use super::TickDemand;
 
 /// See the module docs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameDeadline {
     /// Clock time the app's next tick is due (`None`: idle).
-    due_ms: Option<u64>,
+    due_ms: Option<TimestampMs>,
     /// The session's latest clock time (the time the app was last asked at).
-    now_ms: u64,
+    now_ms: TimestampMs,
 }
 
 impl FrameDeadline {
     /// The latest clock time given to [`Self::set_now`] or [`Self::run_due`].
     #[inline]
     pub fn now_ms(&self) -> u64 {
-        self.now_ms
+        self.now_ms.raw()
     }
 
     /// Advances the clock to `now_ms` (never backwards).
     #[inline]
     pub fn set_now(&mut self, now_ms: u64) {
-        self.now_ms = self.now_ms.max(now_ms);
+        self.now_ms = TimestampMs(self.now_ms.raw().max(now_ms));
     }
 
     /// Records the app's `demand` at the current clock time. Returns `true` when the deadline
@@ -37,7 +39,7 @@ impl FrameDeadline {
         let due = match demand.normalize() {
             TickDemand::Idle => None,
             TickDemand::NextFrame => Some(self.now_ms),
-            TickDemand::AfterMs(ms) => Some(self.now_ms.saturating_add(u64::from(ms))),
+            TickDemand::AfterMs(ms) => Some(TimestampMs(self.now_ms.raw().saturating_add(u64::from(ms)))),
         };
         let changed = due.is_some() && due != self.due_ms;
         self.due_ms = due;
@@ -48,7 +50,7 @@ impl FrameDeadline {
     /// after a dispatched batch; see [`Self::schedule`].
     #[inline]
     pub fn ask(&mut self, demand_at: impl FnOnce(u64) -> TickDemand) -> bool {
-        let demand = demand_at(self.now_ms);
+        let demand = demand_at(self.now_ms.raw());
         self.schedule(demand)
     }
 
@@ -61,7 +63,7 @@ impl FrameDeadline {
     /// Whether the app's tick is due at `now_ms`.
     #[inline]
     pub fn is_due(&self, now_ms: u64) -> bool {
-        self.due_ms.is_some_and(|due| now_ms >= due)
+        self.due_ms.is_some_and(|due| now_ms >= due.raw())
     }
 
     /// Whether any tick is scheduled.
@@ -75,7 +77,7 @@ impl FrameDeadline {
         match self.due_ms {
             None => TickDemand::Idle,
             Some(due) => {
-                TickDemand::AfterMs(due.saturating_sub(now_ms).min(u64::from(u32::MAX)) as u32).normalize()
+                TickDemand::AfterMs(due.raw().saturating_sub(now_ms).min(u64::from(u32::MAX)) as u32).normalize()
             }
         }
     }

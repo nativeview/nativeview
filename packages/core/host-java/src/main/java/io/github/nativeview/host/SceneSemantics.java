@@ -19,59 +19,65 @@ public final class SceneSemantics {
 
     /** The frame's standard core tables ({@code null} when not published), re-bound per frame. */
     public static final class Tables {
-        public TableReader layout;
-        public TableReader visual;
-        public TableReader typography;
-        public TableReader text;
-        public TableReader scroll;
-        public TableReader interaction;
-        public TableReader accessibility;
-        public TableReader debugId;
-        public TableReader overlay;
-        public TableReader transform;
-        public TableReader sharedTransition;
+        public TableReader layout, visual, typography, text, scroll, interaction, accessibility, debugId, overlay, transform, sharedTransition;
+        public long stackingContextMaskLo, stackingContextMaskHi;
+        int[] compositorAnimNodeIds;
+        byte[] compositorAnimProps;
+        int compositorAnimCount;
 
         public Tables bind(SceneReader s) {
-            layout = s.findTable(NvTables.Layout.KEY);
-            visual = s.findTable(NvTables.Visual.KEY);
-            typography = s.findTable(NvTables.Typography.KEY);
-            text = s.findTable(NvTables.Text.KEY);
-            scroll = s.findTable(NvTables.Scroll.KEY);
-            interaction = s.findTable(NvTables.Interaction.KEY);
-            accessibility = s.findTable(NvTables.Accessibility.KEY);
-            debugId = s.findTable(NvTables.DebugId.KEY);
-            overlay = s.findTable(NvTables.Overlay.KEY);
-            transform = s.findTable(NvTables.Transform.KEY);
+            layout = s.findTable(NvTables.Layout.KEY); visual = s.findTable(NvTables.Visual.KEY);
+            typography = s.findTable(NvTables.Typography.KEY); text = s.findTable(NvTables.Text.KEY);
+            scroll = s.findTable(NvTables.Scroll.KEY); interaction = s.findTable(NvTables.Interaction.KEY);
+            accessibility = s.findTable(NvTables.Accessibility.KEY); debugId = s.findTable(NvTables.DebugId.KEY);
+            overlay = s.findTable(NvTables.Overlay.KEY); transform = s.findTable(NvTables.Transform.KEY);
             sharedTransition = s.findTable(NvTables.SharedTransition.KEY);
+            SceneStacking.bindStackingContextTables(s, this);
+            compositorAnimCount = 0;
             return this;
         }
+        public void markStackingContextSlot(int slot) {
+            if (slot >= 0 && slot < 64) stackingContextMaskLo |= (1L << slot);
+            else if (slot >= 64 && slot < 128) stackingContextMaskHi |= (1L << (slot - 64));
+        }
+        public void addCompositorAnimation(int nodeId, int property) {
+            if (compositorAnimNodeIds == null || compositorAnimCount == compositorAnimNodeIds.length) {
+                final int next = compositorAnimNodeIds == null ? 8 : compositorAnimNodeIds.length * 2;
+                compositorAnimNodeIds = compositorAnimNodeIds == null ? new int[next] : java.util.Arrays.copyOf(compositorAnimNodeIds, next);
+                compositorAnimProps = compositorAnimProps == null ? new byte[next] : java.util.Arrays.copyOf(compositorAnimProps, next);
+            }
+            compositorAnimNodeIds[compositorAnimCount] = nodeId;
+            compositorAnimProps[compositorAnimCount++] = (byte) property;
+        }
     }
 
-    /**
-     * True when node {@code index} is effectively {@code display: none}: the runtime's
-     * {@code box_kinds} fact (the full cascade incl. {@code show_on}, {@code @media},
-     * {@code @container}, state rules, a closed {@code nv.overlay}), never the raw
-     * {@code nv.layout.display} base row.
-     */
-    public static boolean displayNone(SceneReader s, int index) {
-        return index >= 0 && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_NONE;
-    }
+    /** True when {@code index} is effectively {@code display: none} (from {@code box_kinds}). */
+    public static boolean displayNone(SceneReader s, int index) { return index >= 0 && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_NONE; }
 
-    /** True when node {@code index} is effectively {@code display: contents} (box-less wrapper). */
-    public static boolean displayContents(SceneReader s, int index) {
-        return index > ROOT_INDEX && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_CONTENTS;
-    }
+    /** True when {@code index} is effectively {@code display: contents} (box-less wrapper). */
+    public static boolean displayContents(SceneReader s, int index) { return index > ROOT_INDEX && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_CONTENTS; }
 
-    /** Nearest box-generating ancestor index of {@code index}, skipping {@code display: contents} wrappers. */
+    /** Nearest box-generating ancestor index of {@code index}, skipping {@code display: contents} and inline wrappers. */
     public static int boxParentIndex(SceneReader s, int index) {
         final int cap = s.nodeCapacity();
-        int p = s.parent(index);
-        int cur = p == 0 ? 0 : s.resolve(p);
-        for (int steps = 0; cur > ROOT_INDEX && displayContents(s, cur) && steps < cap; steps++) {
-            p = s.parent(cur);
-            cur = p == 0 ? 0 : s.resolve(p);
+        int p = s.parent(index), cur = p == 0 ? 0 : s.resolve(p);
+        for (int steps = 0; cur > ROOT_INDEX && (displayContents(s, cur) || s.isInline(cur)) && steps < cap; steps++) {
+            p = s.parent(cur); cur = p == 0 ? 0 : s.resolve(p);
         }
         return cur;
+    }
+
+    /** True when {@code index} has any live non-inline, non-hoisted box descendant. */
+    public static boolean hasBoxChildren(SceneReader s, int index) { return hasBoxChildrenDepth(s, index, 0); }
+
+    private static boolean hasBoxChildrenDepth(SceneReader s, int index, int depth) {
+        if (s == null || index <= 0 || depth >= s.nodeCapacity()) return false;
+        for (int k = 0, n = s.childCount(index); k < n; k++) {
+            final int c = s.resolve(s.childId(index, k));
+            if (c <= 0 || !s.isLive(c) || isHoisted(s, c)) continue;
+            if ((s.isInline(c) || displayContents(s, c)) ? hasBoxChildrenDepth(s, c, depth + 1) : true) return true;
+        }
+        return false;
     }
 
     /** True when {@code index} carries an {@code nv.overlay} table row. */
@@ -298,15 +304,23 @@ public final class SceneSemantics {
         return false;
     }
 
-    /** True when any live ancestor of {@code index} carries {@code Accessibility.HIDDEN}. */
+    /** True when any live ancestor of {@code index} carries {@code Accessibility.HIDDEN},
+     * {@code Accessibility.UNTIL_FOUND}, or {@code Interaction.INERT}. */
     public static boolean hasHiddenA11yAncestor(SceneReader s, Tables t, int index) {
-        if (s == null || t == null || t.accessibility == null || index <= ROOT_INDEX) return false;
+        if (s == null || t == null || index <= ROOT_INDEX) return false;
         int p = s.parent(index);
         for (int steps = 0; p != 0 && steps < s.nodeCapacity(); steps++) {
             final int i = s.resolve(p);
             if (i <= 0) break;
-            final int r = s.rowOf(t.accessibility, i);
-            if (r >= 0 && t.accessibility.bool(r, NvTables.Accessibility.HIDDEN)) return true;
+            if (t.accessibility != null) {
+                final int r = s.rowOf(t.accessibility, i);
+                if (r >= 0 && (t.accessibility.bool(r, NvTables.Accessibility.HIDDEN)
+                        || t.accessibility.bool(r, NvTables.Accessibility.UNTIL_FOUND))) return true;
+            }
+            if (t.interaction != null) {
+                final int ir = s.rowOf(t.interaction, i);
+                if (ir >= 0 && t.interaction.bool(ir, NvTables.Interaction.INERT)) return true;
+            }
             if (i == ROOT_INDEX) break;
             p = s.parent(i);
         }

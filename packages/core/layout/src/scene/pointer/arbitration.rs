@@ -277,6 +277,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             // The host lost the taken-over contact's end: drop it before the new contact.
             self.cancel_arenas(store, p.key, p.timestamp);
             let _ = self.interaction.pointers_mut().end(p.key);
+        } else if self.scrub_trigger.is_some()
+            && self.interaction.scrub().owns(p.key)
+            && p.phase != InteractionEvent::PointerDown
+        {
+            let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);
+            let em = Emit::sample(store, ev, p.key, primary, extra_emit, truncated);
+            self.drive_secondary_held_scrub(store, &em, out, p, r);
+            return;
         }
         let em = Emit::sample(store, ev, p.key, true, extra_emit, truncated);
         if self.apply_sample(store, &em, out, p, r) {

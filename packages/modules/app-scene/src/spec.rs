@@ -1,5 +1,20 @@
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "app_scene")]
 pub mod ffi {
+    /// Progress of one app-wide operation. Percentages above 100 display as 100.
+    #[nv_hybrid_tagged_enum]
+    pub enum AppProgress {
+        /// Remove the indicator, including any error or paused state.
+        Clear,
+        /// Running, with a known percentage.
+        Normal(u8),
+        /// The operation failed at this percentage.
+        Error(u8),
+        /// Running, with an unknown total.
+        Indeterminate,
+        /// Paused at this percentage.
+        Warning(u8),
+    }
+
     /// How the app appears in the Dock, taskbar and app switcher, and whether it keeps running
     /// with no visible scene.
     #[repr(u8)]
@@ -395,6 +410,9 @@ pub mod ffi {
         /// Sets the app badge (Dock, taskbar, launcher, Home Screen or extension icon) to `label`,
         /// e.g. `"3"`. Omit (null/absent) to clear it. At most 64 bytes, no control characters.
         fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus>;
+        /// Updates the Dock, taskbar, launcher or terminal indicator. Use `Clear` on
+        /// completion. Hosts without an app progress indicator accept this as a no-op.
+        fn set_app_progress(&self, progress: AppProgress) -> Result<(), NvModStatus>;
         /// Asks the app to quit.
         fn request_app_quit(&self) -> Result<(), NvModStatus>;
 

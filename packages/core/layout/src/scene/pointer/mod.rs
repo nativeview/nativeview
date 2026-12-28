@@ -273,19 +273,21 @@ impl PointerProbe {
             && phase == InteractionEvent::PointerMove
             && key.kind == PointerType::Mouse
             && (ev.pointer_buttons() & 1) == 0;
+        let held_scrub = scene.scrub_trigger.is_some() && scene.interaction.scrub().owns(key);
         if phase != InteractionEvent::PointerDown
             && ((owns_scrollbar && !uncaptured_mouse_release)
-                || scene.gestures.get(key).is_some_and(|a| a.taken_over()))
+                || scene.gestures.get(key).is_some_and(|a| a.taken_over())
+                || held_scrub)
         {
             // On hovering scrollbar drag release, resolve `hit` so `:hover` re-syncs immediately.
             if owns_scrollbar && phase == InteractionEvent::PointerUp && probe.button == 0 && key.kind.hovers() {
                 probe.hit = hit.hit_interaction(store, x, y);
             }
-            // A long press that opened a menu scrubs it with the same contact.
-            if scene.scrub_trigger.is_some() && scene.interaction.scrub().owns(key) {
+            // A long press or secondary button-down that opened a menu scrubs it with the same contact.
+            if held_scrub {
                 probe.hit = hit.hit_interaction(store, x, y);
             }
-            // An overlay scrollbar drag or core gesture owns the contact: no capture or top-layer press.
+            // An overlay scrollbar drag, core gesture, or held menu scrub owns the contact.
             return Some(probe);
         }
         let tracker = &scene.interaction;
@@ -304,7 +306,10 @@ impl PointerProbe {
         let down = phase == InteractionEvent::PointerDown;
         let primary = begins && tracker.pointers().would_be_primary(key);
         let modal = down && scene.topmost_modal().is_some();
-        let need_painted = primary || modal || (down && scene.gesture_engine.is_some());
+        let secondary_ctx = probe.button == 2
+            && scene.menu_trigger.is_some()
+            && (down || (!scene.context_menu_on_secondary_down && phase == InteractionEvent::PointerUp));
+        let need_painted = primary || modal || secondary_ctx || (down && scene.gesture_engine.is_some());
         // One combined walk serves both `hit` and `painted` (focus, top layer, gesture engine).
         let painted = if hits && need_painted {
             let (p, h) = hit.hit_painted_and_interaction(store, x, y);
@@ -341,10 +346,15 @@ impl PointerProbe {
                     |id, base| hit.resolve_rect(id, base),
                 );
             }
-        } else if modal {
-            // A second contact or another button behind a modal is barred too (no light dismiss:
-            // only the primary press dismisses).
-            probe.press = Some(scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)));
+        } else {
+            if secondary_ctx {
+                probe.painted = painted;
+            }
+            if modal {
+                // A second contact or another button behind a modal is barred too (no light dismiss:
+                // only the primary press dismisses).
+                probe.press = Some(scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)));
+            }
         }
         if down && scene.gesture_engine.is_some() {
             probe.engine_painted = painted;

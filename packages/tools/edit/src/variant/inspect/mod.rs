@@ -15,8 +15,8 @@ use super::extend::find_component_recipe;
 use super::mod_paths::{
     crate_name_of, file_module_segments, module_match_rank, resolve_qualifier_paths,
 };
-use super::recipe_parse::{parse_recipes, ParsedRecipe};
-use super::{generated_enum_name, SharedStyle};
+use super::recipe_parse::{ParsedRecipe, parse_recipes};
+use super::{SharedStyle, generated_enum_name};
 use crate::change::display_position;
 use crate::edit::EditError;
 use crate::project::Project;
@@ -99,7 +99,9 @@ impl Project {
             }
         }
         match matches.len() {
-            0 => Err(EditError::Variant(format!("no `#[component]` named `{name}` found in project"))),
+            0 => Err(EditError::Variant(format!(
+                "no `#[component]` named `{name}` found in project"
+            ))),
             1 => Ok(matches.remove(0)),
             n => Err(EditError::Variant(format!(
                 "found {n} components named `{name}`; specify `FILE:LINE:COLUMN` to disambiguate"
@@ -197,8 +199,13 @@ fn summarize_recipe(
 
     if depth < 4
         && let Some(target_path) = recipe.override_for.as_deref().or(recipe.extends.as_deref())
-        && let Some(inherited) =
-            resolve_target_recipe(project, recipe_path, target_path, library_sources, depth + 1)
+        && let Some(inherited) = resolve_target_recipe(
+            project,
+            recipe_path,
+            target_path,
+            library_sources,
+            depth + 1,
+        )
     {
         slots = inherited.slots;
         axes = inherited.axes;
@@ -220,9 +227,11 @@ fn summarize_recipe(
     }
 
     let recipe_lex_tables = recipe_path.and_then(|rp| {
-        project
-            .document(rp)
-            .and_then(|d| LexTables::tokenize(d.text()).ok().map(|t| (rp, d.text(), t)))
+        project.document(rp).and_then(|d| {
+            LexTables::tokenize(d.text())
+                .ok()
+                .map(|t| (rp, d.text(), t))
+        })
     });
 
     if let Some(ref vs) = recipe.variants_section {
@@ -344,7 +353,9 @@ fn resolve_target_recipe(
         if !doc.text().contains(target_name) {
             continue;
         }
-        let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+        let Ok(tables) = LexTables::tokenize(doc.text()) else {
+            continue;
+        };
         let lex = tables.lex(doc.text());
         let cand_crate = crate_name_of(path);
         let cand_mods = file_module_segments(path);
@@ -395,11 +406,19 @@ fn resolve_target_recipe(
         if !src.contains(target_name) {
             continue;
         }
-        let Ok(tables) = LexTables::tokenize(src) else { continue };
+        let Ok(tables) = LexTables::tokenize(src) else {
+            continue;
+        };
         let lex = tables.lex(src);
         for rec in parse_recipes(&lex) {
             if rec.name == target_name {
-                return Some(summarize_recipe(project, None, &rec, library_sources, depth));
+                return Some(summarize_recipe(
+                    project,
+                    None,
+                    &rec,
+                    library_sources,
+                    depth,
+                ));
             }
         }
     }

@@ -134,20 +134,6 @@ pub(super) fn check_kotlin_supported(spec: &HybridFileSpec) -> Result<(), Codege
     Ok(())
 }
 
-pub(super) fn kotlin_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
-    match ty {
-        HybridType::TaggedEnum(_) => false,
-        HybridType::Handle(name) => !spec.is_serializable_handle(name),
-        HybridType::Box(inner) | HybridType::FixedArray { elem: inner, .. } => {
-            kotlin_type_has_default(inner, spec)
-        }
-        HybridType::Struct(name) => spec
-            .find_struct(name)
-            .is_some_and(|s| s.fields.iter().all(|f| kotlin_type_has_default(&f.ty, spec))),
-        _ => true,
-    }
-}
-
 /// A `const val` initializer of an enum/u32/i32 discriminant as a Kotlin `Int`.
 pub(super) fn kotlin_int_literal(bits: u32) -> String {
     match bits.cast_signed() {

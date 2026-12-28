@@ -16,8 +16,7 @@ use super::compose::{
     parse_pack_include_builds, render_compose_settings_gradle, standard_android_pack_builds, synthesize_compose_project,
 };
 use super::run::{
-    android_am_start_args, android_launch_component, extract_pair_token, extract_pair_ws_port,
-    parse_adb_devices_output, posix_shell_quote, validate_am_start_output,
+    android_launch_component, parse_adb_devices_output, validate_am_start_output,
 };
 use super::tools::{
     compare_version_names, detect_android_sdk_root_from, find_bundled_sdk_ninja, jdk_tool,
@@ -408,7 +407,8 @@ android = "compose"
     assert!(!base_settings.contains("io.github.nativeview:camera"));
 
     let base_gradle =
-        render_compose_build_gradle("io.github.nativeview.appscene.demo", &base_manifest, &base_info, false);
+        render_compose_build_gradle("io.github.nativeview.appscene.demo", &base_manifest, &base_info, false)
+            .expect("render base compose gradle");
     assert!(base_gradle.contains("id(\"com.android.application\") version \"8.8.2\""));
     assert!(base_gradle.contains("id(\"org.jetbrains.kotlin.android\") version \"2.1.10\""));
     assert!(base_gradle.contains("applicationId = \"io.github.nativeview.appscene.demo\""));
@@ -421,7 +421,7 @@ android = "compose"
     assert!(base_kt.contains("intent?.let"));
     assert!(base_kt.contains("EXTRA_NV_SURFACE_KEY"));
     assert!(base_kt.contains("EXTRA_NV_SURFACE_TITLE"));
-    assert!(base_kt.contains("controller?.setProps"));
+    assert!(base_kt.contains("override fun initialSurfaceKey"));
     assert!(!base_kt.contains("CameraHostBridge"));
 
     let cam_manifest = NvManifest::parse_toml(
@@ -568,6 +568,7 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            signing: crate::build::SigningCliArgs { sign_mode: Some("disabled".into()), ..Default::default() },
             ..Default::default()
         },
         &root,
@@ -579,85 +580,10 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     assert!(compose_run.contains("io.github.nativeview:nativeview-standard-android, io.github.nativeview:camera"));
     assert!(compose_run.contains("assembleRelease --no-daemon"));
     assert!(!compose_run.contains("-PnvSkipCodegen"));
-    assert!(compose_run.contains("nativeview_camera_demo-release.apk"));
+    assert!(compose_run.contains("nativeview_camera_demo-release-unsigned.apk"));
     assert!(compose_run.contains("adb -s emulator-5554 install -r"));
     assert!(
         compose_run
             .contains("adb -s emulator-5554 shell am start -W -n io.github.nativeview.camera.demo/.MainActivity")
     );
-}
-
-#[test]
-fn android_pair_only_plans_and_adb_reverse_am_start_helpers() {
-    assert_eq!(
-        extract_pair_ws_port(
-            "nv://pair?host=127.0.0.1&quic=8091&wss=8092&token=secret123&w=393&h=852"
-        ),
-        Some(8092)
-    );
-    assert_eq!(extract_pair_ws_port("nv://pair?host=127.0.0.1:9443&token=t"), Some(9443));
-    assert_eq!(
-        extract_pair_ws_port("nv://pair?endpoint=ws://127.0.0.1:8765/nativeview-wire&token=t"),
-        Some(8765)
-    );
-    assert_eq!(extract_pair_ws_port("wss://[::1]:8099/nativeview-wire"), Some(8099));
-    assert_eq!(extract_pair_ws_port("nv://pair?host=127.0.0.1"), None);
-
-    assert_eq!(
-        extract_pair_token("nv://pair?host=127.0.0.1&wss=8092&token=nv_tok_42&w=393"),
-        Some("nv_tok_42".to_owned())
-    );
-    assert_eq!(extract_pair_token("ws://127.0.0.1:8092"), None);
-    assert_eq!(posix_shell_quote("a&b'c"), "'a&b'\\''c'");
-
-    let pair_uri = "nv://pair?host=127.0.0.1&quic=8091&wss=8092&token=tok_xyz";
-    let am_args = android_am_start_args(
-        "emulator-5554",
-        "io.github.nativeview.demo/io.github.nativeview.android.NvMainActivity",
-        Some(pair_uri),
-    );
-    assert!(am_args.contains(&"--es".to_owned()));
-    assert!(am_args.contains(&"pair_connect".to_owned()));
-    assert!(am_args.contains(&format!("'{pair_uri}'")));
-    assert!(am_args.contains(&"pair_token".to_owned()));
-    assert!(am_args.contains(&"'tok_xyz'".to_owned()));
-
-    let root = cargo_env::find_workspace_root();
-    let scene_dir = root.join("packages/modules/app-scene/example");
-
-    let pair_build = run_build_command(
-        AppBuildOptions {
-            app_path: Some(scene_dir.clone()),
-            target: Some("android".into()),
-            shell: Some("view".into()),
-            sdk_root: Some(root.clone()),
-            pair_only: true,
-            dry_run: true,
-            ..Default::default()
-        },
-        &root,
-    )
-    .expect("android --pair-only build dry-run");
-    assert!(pair_build.contains("skip --pair-only (no embedded Android app cdylib)"));
-    assert!(!pair_build.contains("libnv_app.so"));
-
-    let pair_run = run_run_command(
-        AppRunOptions {
-            app_path: Some(scene_dir),
-            target: Some("android".into()),
-            shell: Some("compose".into()),
-            sdk_root: Some(root.clone()),
-            device: Some("emulator-5554".into()),
-            pair_uri: Some(pair_uri.to_owned()),
-            dry_run: true,
-            ..Default::default()
-        },
-        &root,
-    )
-    .expect("android --pair-uri run dry-run");
-    assert!(pair_run.contains("skip --pair-only (no embedded Android app cdylib)"));
-    assert!(!pair_run.contains("libnv_app.so"));
-    assert!(pair_run.contains("adb -s emulator-5554 reverse tcp:8092 tcp:8092"));
-    assert!(pair_run.contains("--es pair_connect"));
-    assert!(pair_run.contains("--es pair_token 'tok_xyz'"));
 }

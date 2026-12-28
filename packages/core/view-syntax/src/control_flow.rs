@@ -1,15 +1,13 @@
 //! Control-flow (`if` / `if let` / `else`, `match`, `for ... key ...`) parsing methods on
 //! [`ViewParser`].
 
-use crate::ast::{
-    ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm, MatchNode, ViewBlock,
-};
+use crate::SyntaxError;
+use crate::ast::{ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm, MatchNode, ViewBlock};
 use crate::lexer::ByteSpan;
 use crate::parser::ViewParser;
 use crate::scanner::{
-    find_binding_eq, find_fat_arrow, find_head_body_brace, token_can_end_expr, HeadKind,
+    HeadKind, find_binding_eq, find_fat_arrow, find_head_body_brace, token_can_end_expr,
 };
-use crate::SyntaxError;
 
 impl<'a> ViewParser<'a> {
     pub(crate) fn parse_if(
@@ -55,8 +53,7 @@ impl<'a> ViewParser<'a> {
             }
             if pos < end && self.lex.is_punct(pos, b'{') {
                 let close = self.lex.close(pos);
-                let espan =
-                    ByteSpan::new(self.lex.tokens[pos].end, self.lex.tokens[close].start);
+                let espan = ByteSpan::new(self.lex.tokens[pos].end, self.lex.tokens[close].start);
                 else_branch = Some(self.parse_block_range(pos + 1, close, espan)?);
                 pos = close + 1;
                 break;

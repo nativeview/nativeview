@@ -187,6 +187,9 @@ pub(crate) fn write_core_ssr_attrs(
         if inter.disabled() {
             out.push_str(" disabled aria-disabled=\"true\"");
         }
+        if inter.inert() {
+            out.push_str(" inert");
+        }
         if inter.autofocus() && !inter.disabled() {
             out.push_str(" autofocus");
         }
@@ -221,6 +224,11 @@ pub(crate) fn write_core_ssr_attrs(
         write_attr("dir", dir, out);
     }
     if store
+        .try_row::<nativeview_tables::tables::Accessibility>(id)
+        .is_some_and(|a| a.until_found())
+    {
+        write_attr("hidden", "until-found", out);
+    } else if store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
         && !nativeview_tables::interaction::style_rules_of(store, id)

@@ -8,6 +8,8 @@ mod release;
 #[cfg(test)]
 mod early_hints_tests;
 #[cfg(test)]
+mod spa_tests;
+#[cfg(test)]
 mod tests;
 
 use std::fs;
@@ -73,7 +75,27 @@ pub(crate) fn serve(
     rebuild_lock: Arc<RwLock<()>>,
     redirect: Option<Redirect>,
 ) {
-    serve_with_mode(listener, root, Vec::new(), rebuild_lock, redirect, ServeMode::Dev);
+    serve_with_options(listener, root, Vec::new(), rebuild_lock, redirect, ServeMode::Dev, None);
+}
+
+/// Serves a built SPA `root` on `listener` in dev mode, falling back to `spa_fallback` for
+/// extensionless client-side routes without a physical file on disk.
+pub(crate) fn serve_spa(
+    listener: TcpListener,
+    root: PathBuf,
+    rebuild_lock: Arc<RwLock<()>>,
+    redirect: Option<Redirect>,
+    spa_fallback: Option<PathBuf>,
+) {
+    serve_with_options(
+        listener,
+        root,
+        Vec::new(),
+        rebuild_lock,
+        redirect,
+        ServeMode::Dev,
+        spa_fallback,
+    );
 }
 
 /// `nv serve <dir> [--release]`: serves `dir` on `bind:port` until interrupted.
@@ -115,6 +137,18 @@ pub(crate) fn serve_with_mode(
     redirect: Option<Redirect>,
     mode: ServeMode,
 ) {
+    serve_with_options(listener, root, mounts, rebuild_lock, redirect, mode, None);
+}
+
+fn serve_with_options(
+    listener: TcpListener,
+    root: PathBuf,
+    mounts: Vec<Mount>,
+    rebuild_lock: Arc<RwLock<()>>,
+    redirect: Option<Redirect>,
+    mode: ServeMode,
+    spa_fallback: Option<PathBuf>,
+) {
     let mounts = Arc::new(mounts);
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else { continue };
@@ -122,8 +156,17 @@ pub(crate) fn serve_with_mode(
         let mounts = Arc::clone(&mounts);
         let lock = Arc::clone(&rebuild_lock);
         let redirect = redirect.clone();
+        let spa_fallback = spa_fallback.clone();
         thread::spawn(move || {
-            let _ = handle_connection(stream, &root, &mounts, &lock, redirect.as_deref(), mode);
+            let _ = handle_connection(
+                stream,
+                &root,
+                &mounts,
+                &lock,
+                redirect.as_deref(),
+                mode,
+                spa_fallback.as_deref(),
+            );
         });
     }
 }
@@ -152,6 +195,7 @@ pub(crate) fn handle_connection(
     rebuild_lock: &RwLock<()>,
     redirect: Option<&RedirectFn>,
     mode: ServeMode,
+    spa_fallback: Option<&Path>,
 ) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -216,7 +260,17 @@ pub(crate) fn handle_connection(
 
     let path_only = target.split('?').next().unwrap_or("/");
     let _read_guard = rebuild_lock.read();
-    let (status, file_path) = resolve_request(root, mounts, path_only);
+    let (mut status, mut file_path) = resolve_request(root, mounts, path_only);
+    let mut used_spa_fallback = false;
+    if status == "404 Not Found"
+        && let Some(entry) = spa_fallback
+        && entry.is_file()
+        && !is_static_asset_path(path_only)
+    {
+        status = "200 OK";
+        file_path = Some(entry.to_path_buf());
+        used_spa_fallback = true;
+    }
 
     if mode == ServeMode::Release {
         return write_release_response(
@@ -232,8 +286,15 @@ pub(crate) fn handle_connection(
     }
 
     match file_path.and_then(|p| fs::read(&p).ok().map(|body| (p, body))) {
-        Some((resolved, body)) => {
+        Some((resolved, mut body)) => {
             let mime = mime_type_for(&resolved);
+            if used_spa_fallback
+                && mime.starts_with("text/html")
+                && let Ok(html) = std::str::from_utf8(&body)
+            {
+                let base_href = spa_base_href(root, &resolved);
+                body = ensure_html_base_href(html, &base_href).into_bytes();
+            }
             let header = format_response_headers(status, mime, body.len());
             stream.write_all(header.as_bytes())?;
             if !is_head {
@@ -293,6 +354,70 @@ pub(crate) fn resolve_static_file(root: &Path, req_path: &str) -> (&'static str,
         return ("404 Not Found", Some(fallback_404));
     }
     ("404 Not Found", None)
+}
+
+fn is_static_asset_path(req_path: &str) -> bool {
+    let last_seg = req_path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let Some((_, ext)) = last_seg.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "js" | "mjs" | "cjs" | "css" | "wasm" | "json" | "map" | "png" | "jpg" | "jpeg"
+            | "gif" | "svg" | "webp" | "avif" | "ico" | "woff" | "woff2" | "ttf" | "otf"
+            | "txt" | "xml" | "md" | "pdf" | "mp4" | "webm" | "mp3" | "wav" | "br" | "gz"
+            | "nv-idx" | "nv-api" | "nv-page"
+    )
+}
+
+/// Computes the root-relative URL directory (e.g. `"/"` or `"/app/"`) for an SPA entry HTML file
+/// under `root`.
+fn spa_base_href(root: &Path, entry: &Path) -> String {
+    let rel_dir = entry
+        .parent()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .map(|rel| {
+            rel.components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(seg) => seg.to_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default();
+    if rel_dir.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{rel_dir}/")
+    }
+}
+
+/// Ensures an HTML document establishes a `<base href="...">` element so relative `./pkg/...` and
+/// `./assets/...` imports still resolve against the app root when served on nested client-side
+/// SPA routes such as `/docs/modules/camera`. Preserves any existing `<base ...>` tag verbatim.
+pub(crate) fn ensure_html_base_href(html: &str, base_href: &str) -> String {
+    let bytes = html.as_bytes();
+    if bytes.windows(6).any(|w| {
+        w[..5].eq_ignore_ascii_case(b"<base")
+            && matches!(w[5], b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')
+    }) {
+        return html.to_owned();
+    }
+    let tag = format!("<base href=\"{base_href}\">");
+    if let Some(head_start) = bytes.windows(5).position(|w| w.eq_ignore_ascii_case(b"<head"))
+        && let Some(gt_rel) = html[head_start..].find('>')
+    {
+        let insert_at = head_start + gt_rel + 1;
+        return format!("{}{tag}{}", &html[..insert_at], &html[insert_at..]);
+    }
+    if let Some(dt_start) = bytes.windows(9).position(|w| w.eq_ignore_ascii_case(b"<!doctype"))
+        && let Some(gt_rel) = html[dt_start..].find('>')
+    {
+        let insert_at = dt_start + gt_rel + 1;
+        return format!("{}{tag}{}", &html[..insert_at], &html[insert_at..]);
+    }
+    format!("{tag}{html}")
 }
 
 pub(crate) fn format_response_headers(status: &str, mime: &str, content_len: usize) -> String {

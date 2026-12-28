@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Xxh64Hasher};
 use nativeview_engine::LayoutRect;
+use nativeview_layout::{
+    SelectionHandleGeometry, TextHighlightKind, resolve_highlight_color, selection_handle_color,
+};
 use nativeview_tables::tables::TextDecorationStyle;
 use skia_safe::{
     Canvas, ClipOp, FontMgr, Paint, PaintCap, PaintStyle, Path, PathBuilder, PathEffect, Rect,
@@ -39,14 +42,15 @@ pub(crate) struct CachedDecorStroke {
     pub(crate) geom: CachedDecorGeom,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CachedParagraphBlobs {
-    pub(crate) paint_hash: u64,
+    pub(crate) layout_hash: u64,
     pub(crate) width_bits: u32,
     pub(crate) bg_rects: Vec<(LayoutRect, ColorRgba)>,
     pub(crate) color_blobs: Vec<(ColorRgba, TextBlob)>,
     pub(crate) decor_strokes: Vec<CachedDecorStroke>,
     pub(crate) focus_rects: Vec<LayoutRect>,
+    pub(crate) highlight_layout: std::sync::OnceLock<nativeview_layout::TextLayout>,
 }
 
 fn build_cached_decor_stroke(stroke: TextDecorStroke) -> CachedDecorStroke {
@@ -90,9 +94,9 @@ fn build_cached_decor_stroke(stroke: TextDecorStroke) -> CachedDecorStroke {
 }
 
 #[inline]
-fn paragraph_cache_key(paint_hash: u64, width_bits: u32) -> u64 {
+fn paragraph_cache_key(layout_hash: u64, width_bits: u32) -> u64 {
     let mut h = Xxh64Hasher::new(0x5042_4C4F);
-    h.update_u64(paint_hash);
+    h.update_u64(layout_hash);
     h.update_u32(width_bits);
     h.digest()
 }
@@ -139,7 +143,7 @@ fn build_cached_paragraph_blobs(
                     axes: run_axes,
                 },
                 &glyphs[i..j],
-                |g| (g.glyph_id, g.x, g.y),
+                |g| (g.glyph_id.raw(), g.x, g.y),
             )?;
             i = j;
         }
@@ -151,10 +155,12 @@ fn build_cached_paragraph_blobs(
         .map(build_cached_decor_stroke)
         .collect();
     Some(CachedParagraphBlobs {
-        paint_hash: para.paint_hash, width_bits,
-        bg_rects: std::mem::take(&mut shaped.bg_rects), color_blobs,
+        layout_hash: para.layout_hash, width_bits,
+        bg_rects: std::mem::take(&mut shaped.bg_rects),
+        color_blobs,
         decor_strokes,
         focus_rects: std::mem::take(&mut shaped.focus_rects),
+        highlight_layout: std::sync::OnceLock::new(),
     })
 }
 
@@ -168,9 +174,9 @@ impl super::renderer_cache::SkiaRendererCaches {
     ) -> Option<Arc<CachedParagraphBlobs>> {
         if para.text.is_empty() || para.runs.is_empty() { return None; }
         let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
-        let key = paragraph_cache_key(para.paint_hash, width_bits);
+        let key = paragraph_cache_key(para.layout_hash, width_bits);
         if let Some(entry) = self.paragraph_blobs.get_mut(&key)
-            && entry.paint_hash == para.paint_hash
+            && entry.layout_hash == para.layout_hash
             && entry.width_bits == width_bits
         {
             self.stats.text_blob_hits = self.stats.text_blob_hits.saturating_add(1);
@@ -211,11 +217,51 @@ pub(crate) fn paint_paragraph_cached(
     para: &SceneParagraph,
 ) {
     if para.text.is_empty() || para.runs.is_empty() || !rect_is_valid(rect) { return; }
+    caches.sync_font_epoch(text_engine.font_epoch());
+    let width_bits = canonical_f32((rect.width * 4.0).round() * 0.25).to_bits();
     let cached = text_engine.has_system_fonts()
         .then(|| caches.get_or_build_paragraph_blobs(font_mgr, text_engine, para, rect.width)).flatten();
     let Some(cached) = cached else {
         let r0 = &para.runs[0];
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
+        canvas.save();
+        canvas.clip_rect(Rect::from_xywh(rect.x, rect.y, rect.width, rect.height), ClipOp::Intersect, true);
+        if para.highlights.is_empty() {
+            caches.para_shaped_scratch.handles.clear();
+        } else {
+            let key = paragraph_cache_key(para.layout_hash, width_bits);
+            if let Some(layout) = caches.fallback_highlight_layouts.get_mut(&key) {
+                paint_highlights_with_layout(
+                    canvas,
+                    &mut paints.fill,
+                    rect,
+                    para,
+                    layout,
+                    &mut caches.highlight_rects_scratch,
+                    &mut caches.para_shaped_scratch.handles,
+                );
+            } else {
+                let tl = text_engine.paragraph_text_layout(para, rect.width);
+                let need = tl.lines.len().saturating_mul(2).max(32);
+                if caches.highlight_rects_scratch.capacity() < need {
+                    caches.highlight_rects_scratch.reserve(need - caches.highlight_rects_scratch.len());
+                }
+                // Paint directly using `&tl` before inserting so oversized entries rejected by
+                // SlabLru still render visible highlights faithfully.
+                paint_highlights_with_layout(
+                    canvas,
+                    &mut paints.fill,
+                    rect,
+                    para,
+                    &tl,
+                    &mut caches.highlight_rects_scratch,
+                    &mut caches.para_shaped_scratch.handles,
+                );
+                let est = 128 + tl.lines.len() * 40 + tl.clusters.len() * 32;
+                caches.fallback_highlight_layouts.insert(key, tl, est);
+            }
+        }
+        canvas.restore();
         draw_bitmap_text_skia(
             canvas,
             &mut paints.text,
@@ -228,6 +274,7 @@ pub(crate) fn paint_paragraph_cached(
                 color: ColorRgba::from_u32(r0.color),
             },
         );
+        draw_selection_handles(canvas, rect, &caches.para_shaped_scratch.handles, &mut paints.fill);
         return;
     };
     canvas.save();
@@ -239,6 +286,33 @@ pub(crate) fn paint_paragraph_cached(
         }
     };
     draw_rects(&cached.bg_rects, &mut paints.fill);
+    if para.highlights.is_empty() {
+        caches.para_shaped_scratch.handles.clear();
+    } else {
+        let mut newly_built = false;
+        let layout = cached.highlight_layout.get_or_init(|| {
+            newly_built = true;
+            text_engine.paragraph_text_layout(para, rect.width)
+        });
+        if newly_built {
+            let need = layout.lines.len().saturating_mul(2).max(32);
+            if caches.highlight_rects_scratch.capacity() < need {
+                caches.highlight_rects_scratch.reserve(need - caches.highlight_rects_scratch.len());
+            }
+            if caches.para_shaped_scratch.handles.capacity() < 8 {
+                caches.para_shaped_scratch.handles.reserve(8 - caches.para_shaped_scratch.handles.len());
+            }
+        }
+        paint_highlights_with_layout(
+            canvas,
+            &mut paints.fill,
+            rect,
+            para,
+            layout,
+            &mut caches.highlight_rects_scratch,
+            &mut caches.para_shaped_scratch.handles,
+        );
+    }
     for (color, blob) in &cached.color_blobs {
         paints.text.set_color(to_skia_color(*color));
         canvas.draw_text_blob(blob, (rect.x, rect.y), &paints.text);
@@ -267,6 +341,61 @@ pub(crate) fn paint_paragraph_cached(
         );
         draw_decor_strokes(canvas, rect, &cached.decor_strokes, &mut paints.fill);
         canvas.restore();
+    }
+    draw_selection_handles(canvas, rect, &caches.para_shaped_scratch.handles, &mut paints.fill);
+}
+
+fn paint_highlights_with_layout(
+    canvas: &Canvas,
+    paint: &mut Paint,
+    rect: LayoutRect,
+    para: &SceneParagraph,
+    layout: &nativeview_layout::TextLayout,
+    rects: &mut Vec<nativeview_layout::CaretRect>,
+    handles: &mut Vec<(SelectionHandleGeometry, ColorRgba)>,
+) {
+    handles.clear();
+    for pass in [TextHighlightKind::FindPassive, TextHighlightKind::FindActive, TextHighlightKind::Selection] {
+        for &hl in &para.highlights {
+            if hl.kind != pass || hl.start_byte >= hl.end_byte { continue; }
+            let dark = para.dark_scheme;
+            let (start_handle, end_handle) = layout.selection_geometry_into(
+                &para.text,
+                hl.start_byte as usize..hl.end_byte as usize,
+                hl.show_start_handle(),
+                hl.show_end_handle(),
+                rects,
+            );
+            paint.set_style(PaintStyle::Fill);
+            paint.set_color(to_skia_color(resolve_highlight_color(hl.kind, hl.color, dark)));
+            for r in rects.iter() {
+                if r.width > 0.0 && r.height > 0.0 {
+                    canvas.draw_rect(Rect::from_xywh(rect.x + r.x, rect.y + r.y, r.width, r.height), paint);
+                }
+            }
+            let hcol = selection_handle_color(dark);
+            if let Some(h) = start_handle { handles.push((h, hcol)); }
+            if let Some(h) = end_handle { handles.push((h, hcol)); }
+        }
+    }
+}
+
+fn draw_selection_handles(
+    canvas: &Canvas,
+    origin: LayoutRect,
+    handles: &[(SelectionHandleGeometry, ColorRgba)],
+    paint: &mut Paint,
+) {
+    if handles.is_empty() { return; }
+    paint.set_style(PaintStyle::Fill);
+    paint.set_path_effect(None);
+    for &(h, col) in handles {
+        let x = origin.x + h.x;
+        let top = origin.y + h.top_y;
+        let height = (h.bottom_y - h.top_y).max(1.0);
+        paint.set_color(to_skia_color(col));
+        canvas.draw_rect(Rect::from_xywh(x - h.stem_width * 0.5, top, h.stem_width, height), paint);
+        canvas.draw_circle((origin.x + h.knob_cx, origin.y + h.knob_cy), h.knob_radius, paint);
     }
 }
 

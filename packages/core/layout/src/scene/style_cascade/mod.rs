@@ -16,15 +16,15 @@ use nativeview_store::{
     ScalarField, Word,
 };
 use nativeview_tables::interaction::{style_rules_of, InteractionState};
-use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
+use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_engine::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
-use nativeview_tables::tables::ListStylePosition;
+use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
-    BlendMode, BorderStyle, BoxBorders, ContainerType, Direction, Display, Interaction, Isolation,
-    Layout, LayoutRef, Overflow, Position, Scroll, Transform as TransformTable, Visibility, Visual,
-    is_closed_overlay,
+    BlendMode, BorderStyle, BoxBorders, ContainerType, CornerCurve, CornerRadiusMode,
+    CornerShapeKind, Direction, Display, Interaction, Isolation, Layout, Overflow,
+    Position, Scroll, ScrollSnapAlign, ScrollSnapStop, Transform as TransformTable, Visibility,
+    Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -66,6 +66,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         let mut style = StackingStyle {
             display: Display::None,
             position: Position::Static,
+            order: store.try_row::<Layout>(id).map_or(0, |l| l.order()),
             z_index: visual.and_then(|v| v.z_index()),
             opacity: visual.map_or(1.0, |v| v.opacity()),
             isolation: visual.map_or(Isolation::Auto, |v| v.isolation()),
@@ -75,15 +76,23 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             overflow_x: visual.map(|v| v.overflow_x()),
             overflow_y: visual.map(|v| v.overflow_y()),
             has_clip_path: visual.is_some_and(|v| !v.clip_path().is_none()),
-            has_border_shape: visual.is_some_and(|v| !v.border_shape().is_none()),
+            has_border_shape: false,
             has_filter: false,
             has_mask_image: visual.is_some_and(|v| !v.mask_image().is_none()),
         };
+        let mut shape_id = visual.map_or(ResourceId::NONE, |v| v.border_shape());
+        let mut radius = visual.map_or(0.0, |v| v.border_radius());
+        let mut corner_shape = visual.map_or(CornerShapeKind::Round, |v| v.corner_shape());
+        let mut corner_curve = visual.map_or(CornerCurve::Circular, |v| v.corner_curve());
+        let mut corners_logical = visual.is_some_and(|v| v.corners_logical());
+        let mut corner_radius_mode =
+            visual.map_or(CornerRadiusMode::Explicit, |v| v.corner_radius_mode());
         let mut filter = visual.is_some_and(|v| !v.filter().is_none());
         let mut backdrop = visual.is_some_and(|v| !v.backdrop_filter().is_none());
         let mut tf_words = [0u32; nativeview_tables::tables::TRANSFORM_WORDS];
         let mut tf_patched = false;
         let effective = self.fold_box(store, id, |_, pv| {
+            if let Some(o) = pv.get_prop(Layout::ORDER) { style.order = o; }
             if let Some(z) = pv.get_prop(Visual::Z_INDEX) { style.z_index = z; }
             if let Some(o) = pv.get_prop(Visual::OPACITY) { style.opacity = o; }
             if let Some(i) = pv.get_prop(Visual::ISOLATION) { style.isolation = i; }
@@ -92,7 +101,29 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) { style.overflow_x = Some(x); }
             if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { style.overflow_y = Some(y); }
             if let Some(rid) = pv.get_res_id(Visual::CLIP_PATH) { style.has_clip_path = !rid.is_none(); }
-            if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { style.has_border_shape = !rid.is_none(); }
+            if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { shape_id = rid; }
+            if let Some(r) = pv.get_prop(Visual::BORDER_RADIUS) { radius = r; }
+            if let Some(cc) = pv.get_prop(Visual::CORNER_CURVE) {
+                corner_curve = cc;
+                if pv.get_prop(Visual::CORNER_SHAPE).is_none() {
+                    corner_shape = match cc {
+                        CornerCurve::Circular => CornerShapeKind::Round,
+                        CornerCurve::Continuous => CornerShapeKind::Squircle,
+                    };
+                }
+            }
+            if let Some(cs) = pv.get_prop(Visual::CORNER_SHAPE) {
+                corner_shape = cs;
+                if pv.get_prop(Visual::CORNER_CURVE).is_none() {
+                    corner_curve = if cs == CornerShapeKind::Squircle {
+                        CornerCurve::Continuous
+                    } else {
+                        CornerCurve::Circular
+                    };
+                }
+            }
+            if let Some(cl) = pv.get_prop(Visual::CORNERS_LOGICAL) { corners_logical = cl; }
+            if let Some(m) = pv.get_prop(Visual::CORNER_RADIUS_MODE) { corner_radius_mode = m; }
             if let Some(rid) = pv.get_res_id(Visual::FILTER) { filter = !rid.is_none(); }
             if let Some(rid) = pv.get_res_id(Visual::BACKDROP_FILTER) { backdrop = !rid.is_none(); }
             if let Some(rid) = pv.get_res_id(Visual::MASK_IMAGE) { style.has_mask_image = !rid.is_none(); }
@@ -104,6 +135,14 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
                 pv.apply_table::<TransformTable>(&mut tf_words);
             }
         });
+        let _ = (corner_curve, corners_logical);
+        let has_concentric = corner_radius_mode == CornerRadiusMode::Concentric
+            && self.responsive.resolved_concentric(id).is_some();
+        let has_shape_res = !shape_id.is_none()
+            && store.resource::<BoxShapeRes>(shape_id).is_some_and(|v| !v.is_none());
+        let has_composed_scalar =
+            corner_shape != CornerShapeKind::Round && radius.is_finite() && radius > 0.0;
+        style.has_border_shape = has_concentric || has_shape_res || has_composed_scalar;
         style.has_filter = filter || backdrop;
         if tf_patched {
             style.transform = transform_from_words(store, &tf_words);
@@ -140,6 +179,48 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     #[inline]
     pub fn effective_box(&self, store: &NodeStore, id: NodeId) -> EffectiveBox {
         self.fold_box(store, id, |_, _| {})
+    }
+
+    /// Effective CSS `order` of `id` through `base -> @media -> @container -> state`.
+    #[inline]
+    pub fn order_of(&self, store: &NodeStore, id: NodeId) -> i32 {
+        let mut order = store.try_row::<Layout>(id).map_or(0, |l| l.order());
+        self.visit(store, id, |_, pv| {
+            if let Some(o) = pv.get_prop(Layout::ORDER) {
+                order = o;
+            }
+        });
+        order
+    }
+
+    /// Effective `(scroll-snap-align, scroll-snap-stop)` of `id` through the cascade (0 allocs).
+    #[inline]
+    pub fn scroll_snap_item(&self, store: &NodeStore, id: NodeId) -> (ScrollSnapAlign, ScrollSnapStop) {
+        let words = store.words(id, Layout::slot()).unwrap_or(Layout::DESC.defaults);
+        let (mut align, mut stop) = (Layout::SCROLL_SNAP_ALIGN.get(words), Layout::SCROLL_SNAP_STOP.get(words));
+        self.visit(store, id, |_, pv| {
+            if let Some(a) = pv.get_prop(Layout::SCROLL_SNAP_ALIGN) { align = a; }
+            if let Some(s) = pv.get_prop(Layout::SCROLL_SNAP_STOP) { stop = s; }
+        });
+        (align, stop)
+    }
+
+    /// Zero-visit upper bound: `true` if `id` sets non-zero `order` or `display: contents` in its
+    /// base `Layout` row or any `StyleRules` patch (so stacking skips flattening with 1 visit/node).
+    #[inline]
+    pub(crate) fn may_have_order_or_contents(store: &NodeStore, id: NodeId) -> bool {
+        if let Some(words) = store.words(id, Layout::slot())
+            && (Layout::ORDER.get(words) != 0 || Layout::DISPLAY.get(words) == Display::Contents)
+        {
+            return true;
+        }
+        style_rules_of(store, id).is_some_and(|r| {
+            r.summary_mask().contains(RuleSummaryMask::AFFECTS_BOX)
+                && r.iter().any(|rv| {
+                    rv.patch.get_prop(Layout::ORDER).is_some()
+                        || rv.patch.get_prop(Layout::DISPLAY) == Some(Display::Contents)
+                })
+        })
     }
 
     /// The one box fold: [`Self::effective_box`]'s ordering, also handing every visited patch to
@@ -325,6 +406,37 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         (!rid.is_none()).then_some(rid)
     }
 
+    /// Resolves the CSS containing-block content-box width for `id` (walking up through inline
+    /// wrappers and `display: contents`, subtracting each box ancestor's horizontal padding +
+    /// border insets top-down, falling back to `fallback_w` for root). Zero heap allocations.
+    #[inline]
+    pub fn containing_block_content_width(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        fallback_w: f32,
+        outer_width_of: impl Fn(NodeId) -> Option<f32>,
+    ) -> f32 {
+        let mut chain = [NodeId::NULL; crate::MAX_TREE_DEPTH];
+        let mut len = 0usize;
+        let mut cur = store.parent(id);
+        while let Some(p) = cur.filter(|&p| store.is_live(p)) {
+            if len >= chain.len() { break; }
+            if !store.is_inline(p) && self.display(store, p) != Display::Contents {
+                chain[len] = p;
+                len += 1;
+            }
+            cur = store.parent(p).filter(|&gp| gp != p);
+        }
+        let mut cb_w = if fallback_w.is_finite() && fallback_w >= 0.0 { fallback_w } else { 0.0 };
+        for &p in chain[..len].iter().rev() {
+            let outer_w = outer_width_of(p).filter(|w| w.is_finite() && *w >= 0.0).unwrap_or(cb_w);
+            let (pl, _, pr, _) = self.paragraph_content_insets(store, p, cb_w);
+            cb_w = (outer_w - pl - pr).max(0.0);
+        }
+        cb_w
+    }
+
     /// Returns resolved `(left, top, right, bottom)` padding + border insets for paragraph box `id`.
     #[inline]
     pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
@@ -362,6 +474,22 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         (res(add_phys(pl, ex_l)) + bl, res(pt) + bt, res(add_phys(pr, ex_r)) + br, res(pb) + bbot)
     }
 
+    /// Returns `true` when `id` carries a `Scroll` row whose effective `Scroll::scrollbars`
+    /// (after applying cascaded state/media/container patches) is not `Scrollbars::Never`.
+    #[inline]
+    pub fn shows_scrollbars(&self, store: &NodeStore, id: NodeId) -> bool {
+        let Some(sc) = store.try_row::<Scroll>(id) else {
+            return false;
+        };
+        let mut policy = sc.scrollbars();
+        self.visit(store, id, |_, pv| {
+            if let Some(p) = pv.get_prop(Scroll::SCROLLBARS) {
+                policy = p;
+            }
+        });
+        policy != nativeview_tables::tables::Scrollbars::Never
+    }
+
     /// Returns `(allow_x, allow_y)` permitted scroll axes for `id` after applying cascaded patches.
     #[inline]
     pub fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
@@ -384,6 +512,53 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
                 matches!(oy, Overflow::Scroll | Overflow::Auto),
             ),
         }
+    }
+
+    /// Returns cascaded `[top, right, bottom, left]` `scroll-padding` insets in logical pixels
+    /// for `id` (defaults to `0.0` when `Scroll` is absent or unset, overlaid with responsive/state
+    /// `RowPatch` overrides).
+    #[inline]
+    pub fn scroll_padding(&self, store: &NodeStore, id: NodeId) -> [f32; 4] {
+        let (mut t, mut r, mut b, mut l) = match store.try_row::<Scroll>(id) {
+            Some(sc) => (
+                sc.scroll_padding_top(),
+                sc.scroll_padding_right(),
+                sc.scroll_padding_bottom(),
+                sc.scroll_padding_left(),
+            ),
+            None => (0, 0, 0, 0),
+        };
+        self.visit(store, id, |_, pv| {
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_TOP) { t = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_RIGHT) { r = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_BOTTOM) { b = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_LEFT) { l = v; }
+        });
+        [f32::from(t), f32::from(r), f32::from(b), f32::from(l)]
+    }
+
+    /// Returns `true` when `id` establishes a CSS scroll container for `position: sticky`
+    /// ancestor binding (`Scroll` row permitting scrolling, or cascaded `Visual` overflow
+    /// resolving to `Overflow::Scroll | Overflow::Auto | Overflow::Hidden` on either axis).
+    /// Per CSS Positioned Layout 3 §3.5, `overflow: hidden` traps sticky positioning at `(0, 0)`
+    /// while `overflow: visible` and `overflow: clip` do not establish a scroll container.
+    #[inline]
+    pub fn is_sticky_scroll_box(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut axes = store.try_row::<Scroll>(id).map(|s| s.axes());
+        let (mut ox, mut oy) = if store.is_live(id) {
+            let v = store.row::<Visual>(id);
+            (v.overflow_x(), v.overflow_y())
+        } else {
+            (Overflow::Visible, Overflow::Visible)
+        };
+        self.visit(store, id, |_, pv| {
+            if let Some(a) = pv.get_prop(Scroll::AXES) { axes = Some(a); }
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) { ox = x; }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) { oy = y; }
+        });
+        axes.is_some_and(|a| { let (ax, ay) = a.allow(); ax || ay })
+            || matches!(ox, Overflow::Scroll | Overflow::Auto | Overflow::Hidden)
+            || matches!(oy, Overflow::Scroll | Overflow::Auto | Overflow::Hidden)
     }
 
     #[inline]
@@ -420,15 +595,11 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     pub fn is_rtl(&self, store: &NodeStore, id: NodeId) -> bool {
         let mut cur = Some(id);
         for _ in 0..crate::MAX_TREE_DEPTH {
-            let Some(node) = cur else {
-                break;
-            };
+            let Some(node) = cur else { break };
             match self.own_direction(store, node) {
                 Direction::Ltr => return false,
                 Direction::Rtl => return true,
-                Direction::Inherit => {
-                    cur = store.parent(node).filter(|&p| p != node);
-                }
+                Direction::Inherit => cur = store.parent(node).filter(|&p| p != node),
             }
         }
         false
@@ -450,16 +621,14 @@ impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> 
 
     #[inline]
     fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
-        self.patched(store, id, Visual::VISIBILITY).unwrap_or_else(|| {
-            store
-                .try_row::<Visual>(id)
-                .map_or(Visibility::Inherit, |v| v.visibility())
-        })
+        self.patched(store, id, Visual::VISIBILITY)
+            .unwrap_or_else(|| store.try_row::<Visual>(id).map_or(Visibility::Inherit, |v| v.visibility()))
     }
 
     #[inline]
     fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
         self.inert.is_some_and(|o| o.is_inert_under_modal(store, id))
+            || nativeview_engine::is_subtree_inert(store, id)
     }
 
     #[inline]
@@ -469,94 +638,5 @@ impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> 
     }
 }
 
-/// A node's effective box-generating properties ([`StyleCascade::effective_box`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EffectiveBox {
-    /// Effective CSS `display` mode.
-    pub display: Display,
-    /// Effective CSS `position` mode.
-    pub position: Position,
-    /// `Normal` whenever the node is hidden.
-    pub container_type: ContainerType,
-    /// Hidden regardless of `display` (hidden input, closed overlay, failing `show_on`).
-    pub forced_hidden: bool,
-}
-
-impl EffectiveBox {
-    pub(crate) const FORCED_HIDDEN: Self = Self {
-        display: Display::None,
-        position: Position::Static,
-        container_type: ContainerType::Normal,
-        forced_hidden: true,
-    };
-
-    #[inline]
-    pub(crate) fn from_layout(
-        store: &NodeStore,
-        id: NodeId,
-        layout: Option<LayoutRef<'_>>,
-        show_on_hidden: bool,
-    ) -> Self {
-        if show_on_hidden || is_closed_overlay(store, id) {
-            return Self::FORCED_HIDDEN;
-        }
-        let (mut display, mut position, container_type) = layout.map_or(
-            (Display::default(), Position::Static, ContainerType::Normal),
-            |l| (l.display(), l.position(), l.container_type()),
-        );
-        if is_list_marker(store, id) {
-            // `::marker`: no box without a marker; outside markers leave the item's flow.
-            let list = resolve_inherited_list_style(store, id);
-            if !list.has_marker() {
-                display = Display::None;
-            } else if list.position == ListStylePosition::Outside {
-                position = Position::Absolute;
-            }
-        }
-        Self { display, position, container_type, forced_hidden: false }
-    }
-
-    #[inline]
-    pub(crate) fn base(store: &NodeStore, id: NodeId) -> Self {
-        Self::from_layout(store, id, store.try_row::<Layout>(id), false)
-    }
-
-    /// Folds one cascaded patch (`tier == None` for state rules).
-    #[inline]
-    pub(crate) fn apply(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        tier: Option<ConditionalTier>,
-        pv: RowPatchView<'_>,
-    ) {
-        if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-            self.display = cascade_display(store, id, self.display, tier, d);
-        }
-        if let Some(p) = pv.get_prop(Layout::POSITION) {
-            self.position = p;
-        }
-        if let Some(c) = pv.get_prop(Layout::CONTAINER_TYPE) {
-            self.container_type = c;
-        }
-    }
-
-    /// Returns `true` when `self.display == Display::None`.
-    #[inline]
-    pub fn is_none(self) -> bool {
-        self.display == Display::None
-    }
-
-    /// Returns `true` when `self.display == Display::Contents`.
-    #[inline]
-    pub fn is_contents(self) -> bool {
-        self.display == Display::Contents
-    }
-
-    /// `position: absolute | fixed` on a box (not `none`, not `contents`).
-    #[inline]
-    pub fn is_out_of_flow(self) -> bool {
-        !matches!(self.display, Display::None | Display::Contents)
-            && matches!(self.position, Position::Absolute | Position::Fixed)
-    }
-}
+mod effective_box;
+pub use effective_box::EffectiveBox;

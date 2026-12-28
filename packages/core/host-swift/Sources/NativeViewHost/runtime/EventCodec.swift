@@ -109,6 +109,7 @@ public struct EventBatchReader {
         }
         try PointerValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
         try GestureValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
+        try PasteVisibilityValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
         if hasUtf8 && !Utf8.isValid(slice) {
             throw .invalidUtf8(index: index)
         }
@@ -349,6 +350,15 @@ public struct EventBatchBuilder: Sendable {
         recordWords.append((UInt64(r.bytesOffset) | (UInt64(r.bytesLen) << 32)).littleEndian)
     }
 
+    internal mutating func appendDirectArenaEvent(
+        reserveExtra: Int, writeArena: (inout [UInt8]) -> Void, makeRecord: (UInt32, UInt32) -> EventRecord
+    ) {
+        guard (try? checkRoom()) != nil, let off = UInt32(exactly: bytes.count),
+              let add = UInt32(exactly: reserveExtra), !off.addingReportingOverflow(add).overflow else { return }
+        if reserveExtra > 0 { bytes.reserveCapacity(bytes.count + reserveExtra); writeArena(&bytes) }
+        appendRecord(makeRecord(reserveExtra > 0 ? off : 0, add))
+    }
+
     public mutating func pushTableEvent(
         table: Key64, surface: UInt32, node: UInt32, timestamp: UInt64, event: UInt32,
         flags: EventFlags = [],
@@ -413,31 +423,16 @@ public struct EventBatchBuilder: Sendable {
     // MARK: typed event helpers (match Rust EventBatchBuf)
 
     public mutating func pushPress(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float) {
-        pushTableEvent(
-            table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: InteractionEventId.press.rawValue, p0: x.bitPattern, p1: y.bitPattern
-        )
+        pushTableEvent(table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp, event: InteractionEventId.press.rawValue, p0: x.bitPattern, p1: y.bitPattern)
     }
-
     public mutating func pushContextMenu(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float) {
-        pushTableEvent(
-            table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: InteractionEventId.contextMenu.rawValue, p0: x.bitPattern, p1: y.bitPattern
-        )
+        pushTableEvent(table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp, event: InteractionEventId.contextMenu.rawValue, p0: x.bitPattern, p1: y.bitPattern)
     }
-
     public mutating func pushFocus(surface: UInt32, node: UInt32, timestamp: UInt64) {
-        pushTableEvent(
-            table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: InteractionEventId.focus.rawValue
-        )
+        pushTableEvent(table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp, event: InteractionEventId.focus.rawValue)
     }
-
     public mutating func pushBlur(surface: UInt32, node: UInt32, timestamp: UInt64) {
-        pushTableEvent(
-            table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: InteractionEventId.blur.rawValue
-        )
+        pushTableEvent(table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp, event: InteractionEventId.blur.rawValue)
     }
 
     public mutating func pushKey(

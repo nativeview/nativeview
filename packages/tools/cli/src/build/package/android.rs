@@ -1,4 +1,4 @@
-//! Universal multi-ABI Android `.apk` and `.aab` (`bundleRelease`) packager for all NVE
+//! Universal multi-ABI Android `.apk` and `.aab` (`bundleRelease`) packager for all NativeView
 //! Android apps and Companion builds, honoring `[android].abis` / `--abis`,
 //! `[android.updater].distribution` (`play` vs `direct`), and release signing via Gradle +
 //! `signing/android.rs::execute_android_aab_signing`.
@@ -25,8 +25,8 @@ use crate::build::options::AppFeatureSelection;
 use crate::build::package::zip::list_zip_entry_names;
 use crate::build::package::{resolved_artifact_stem, PackageArtifact, PackageFormat};
 use crate::build::signing::android::{
-    build_android_aab_sign_commands, execute_android_aab_signing, gradle_release_signing_env,
-    ResolvedAndroidSigning,
+    apply_gradle_signing_env, build_android_aab_sign_commands, execute_android_aab_signing,
+    verify_android_aab_signature, ResolvedAndroidSigning,
 };
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
@@ -61,25 +61,33 @@ pub(crate) struct AndroidPackageOutput {
     pub signing_summary: String,
 }
 
+fn android_signing_filename_suffix(signing: &ResolvedAndroidSigning) -> &'static str {
+    match signing {
+        ResolvedAndroidSigning::Release(_) => "",
+        ResolvedAndroidSigning::Disabled => "-unsigned",
+        ResolvedAndroidSigning::Debug { .. } => "-debug",
+    }
+}
+
 /// Output `.apk` path for universal Android packaging.
-pub(crate) fn android_package_apk_path(
+pub(crate) fn android_package_apk_path_for(
     out_dir: &Path,
     stem: &str,
     version: &str,
-    debug_fallback: bool,
+    signing: &ResolvedAndroidSigning,
 ) -> PathBuf {
-    let suffix = if debug_fallback { "-debug" } else { "" };
+    let suffix = android_signing_filename_suffix(signing);
     out_dir.join(format!("{stem}-v{version}{suffix}.apk"))
 }
 
 /// Output `.aab` path for universal Android packaging.
-pub(crate) fn android_package_aab_path(
+pub(crate) fn android_package_aab_path_for(
     out_dir: &Path,
     stem: &str,
     version: &str,
-    debug_fallback: bool,
+    signing: &ResolvedAndroidSigning,
 ) -> PathBuf {
-    let suffix = if debug_fallback { "-debug" } else { "" };
+    let suffix = android_signing_filename_suffix(signing);
     out_dir.join(format!("{stem}-v{version}{suffix}.aab"))
 }
 
@@ -144,15 +152,22 @@ pub(crate) fn resolve_android_package_formats(
 
 /// Resolves the Gradle tasks (`assembleRelease`, `bundleRelease`, `assembleDebug`, `bundleDebug`)
 /// required for the requested Android package formats and signing state.
+///
+/// Explicitly unsigned release builds (`ResolvedAndroidSigning::Disabled` + `release_profile`)
+/// run the `Release` tasks (producing unsigned release artifacts) and NEVER fall back to debug.
 pub(crate) fn resolve_gradle_package_tasks(
     formats: &[PackageFormat],
-    is_release_signed: bool,
+    signing: &ResolvedAndroidSigning,
     release_profile: bool,
 ) -> Vec<&'static str> {
-    let use_release = is_release_signed || release_profile;
+    let use_release = match signing {
+        ResolvedAndroidSigning::Release(_) => true,
+        ResolvedAndroidSigning::Disabled => release_profile,
+        ResolvedAndroidSigning::Debug { .. } => false,
+    };
     let mut tasks = Vec::new();
     if formats.contains(&PackageFormat::Apk) {
-        tasks.push(if use_release && is_release_signed { "assembleRelease" } else { "assembleDebug" });
+        tasks.push(if use_release { "assembleRelease" } else { "assembleDebug" });
     }
     if formats.contains(&PackageFormat::Aab) {
         tasks.push(if use_release { "bundleRelease" } else { "bundleDebug" });
@@ -189,17 +204,20 @@ pub(crate) fn aab_has_jar_signature(aab_path: &Path) -> bool {
     };
     names.iter().any(|name| {
         let b = name.as_bytes();
-        b.len() > 9
-            && b[..9].eq_ignore_ascii_case(b"META-INF/")
-            && (b[b.len() - 4..].eq_ignore_ascii_case(b".RSA")
-                || b[b.len() - 4..].eq_ignore_ascii_case(b".DSA")
-                || b[b.len() - 3..].eq_ignore_ascii_case(b".EC"))
+        if b.len() <= 9 || !b[..9].eq_ignore_ascii_case(b"META-INF/") {
+            return false;
+        }
+        let rest = &name[9..];
+        if rest.contains('/') {
+            return false;
+        }
+        let rb = rest.as_bytes();
+        (rb.len() > 4 && (rb[rb.len() - 4..].eq_ignore_ascii_case(b".RSA") || rb[rb.len() - 4..].eq_ignore_ascii_case(b".DSA")))
+            || (rb.len() > 3 && rb[rb.len() - 3..].eq_ignore_ascii_case(b".EC"))
     })
 }
 
-/// Ensures a release `.aab` is signed and verified via `jarsigner`
-/// (`signing/android.rs::execute_android_aab_signing`) when Gradle did not embed a release
-/// signature into the bundle.
+/// Ensures a release `.aab` is signed and cryptographically verified via `jarsigner -verify -strict`.
 pub(crate) fn sign_android_aab_if_needed(
     signing: &ResolvedAndroidSigning,
     jdk: &SelectedJdk,
@@ -208,9 +226,11 @@ pub(crate) fn sign_android_aab_if_needed(
     let ResolvedAndroidSigning::Release(rel) = signing else {
         return Ok(false);
     };
-    if !aab_has_jar_signature(aab_path) {
-        let jarsigner = jdk_tool(jdk, "jarsigner");
-        let jdk_env = jdk_env_map(jdk);
+    let jarsigner = jdk_tool(jdk, "jarsigner");
+    let jdk_env = jdk_env_map(jdk);
+    if aab_has_jar_signature(aab_path) {
+        verify_android_aab_signature(&jarsigner, aab_path, &jdk_env)?;
+    } else {
         execute_android_aab_signing(rel, &jarsigner, aab_path, &jdk_env)?;
     }
     Ok(true)
@@ -242,16 +262,19 @@ pub(crate) fn execute_compose_gradle_packaging(
     }
 
     let is_release_signed = matches!(signing, ResolvedAndroidSigning::Release(_));
-    let tasks = resolve_gradle_package_tasks(formats, is_release_signed, release_profile);
+    let use_release_variant = match signing {
+        ResolvedAndroidSigning::Release(_) => true,
+        ResolvedAndroidSigning::Disabled => release_profile,
+        ResolvedAndroidSigning::Debug { .. } => false,
+    };
+    let tasks = resolve_gradle_package_tasks(formats, signing, release_profile);
     if tasks.is_empty() {
         return Err("no Android package formats requested".to_owned());
     }
 
     let mut cmd = Command::new(&gradlew);
     apply_jdk_env(&mut cmd, &toolchain.jdk);
-    for (k, v) in gradle_release_signing_env(signing) {
-        cmd.env(k, v);
-    }
+    apply_gradle_signing_env(&mut cmd, signing);
     cmd.env("ANDROID_HOME", &toolchain.sdk_root)
         .env("ANDROID_SDK_ROOT", &toolchain.sdk_root)
         .arg("-p")
@@ -260,13 +283,13 @@ pub(crate) fn execute_compose_gradle_packaging(
         .arg("--no-daemon");
     run_checked(&mut cmd, &format!("gradlew {}", tasks.join(" ")))?;
 
+    let variant = if use_release_variant { "release" } else { "debug" };
     let arch_label = abis.join("+");
     let mut artifacts = Vec::new();
 
     if formats.contains(&PackageFormat::Apk) {
-        let variant = if is_release_signed { "release" } else { "debug" };
         let built_apk = find_gradle_apk(&project_dir.join("build/outputs/apk").join(variant))?;
-        let final_apk = android_package_apk_path(out_dir, stem, version, !is_release_signed);
+        let final_apk = android_package_apk_path_for(out_dir, stem, version, signing);
         copy_file_ensuring_parent(&built_apk, &final_apk)?;
         artifacts.push(PackageArtifact::from_file(
             PackageFormat::Apk,
@@ -280,10 +303,8 @@ pub(crate) fn execute_compose_gradle_packaging(
     }
 
     if formats.contains(&PackageFormat::Aab) {
-        let use_release = is_release_signed || release_profile;
-        let variant = if use_release { "release" } else { "debug" };
         let built_aab = find_gradle_aab(&project_dir.join("build/outputs/bundle").join(variant))?;
-        let final_aab = android_package_aab_path(out_dir, stem, version, !is_release_signed);
+        let final_aab = android_package_aab_path_for(out_dir, stem, version, signing);
         copy_file_ensuring_parent(&built_aab, &final_aab)?;
         let aab_signed = sign_android_aab_if_needed(signing, &toolchain.jdk, &final_aab)?;
         artifacts.push(PackageArtifact::from_file(
@@ -297,11 +318,41 @@ pub(crate) fn execute_compose_gradle_packaging(
         )?);
     }
 
+    if use_release_variant {
+        preserve_android_release_symbol_artifacts(project_dir, out_dir, stem, version)?;
+    }
+
     Ok(artifacts)
 }
 
+/// Copies R8 ProGuard `mapping.txt` and Android native debug symbol archives into `out_dir` when
+/// produced by a Gradle release build so crash symbolication uploads remain reproducible.
+pub(crate) fn preserve_android_release_symbol_artifacts(
+    project_dir: &Path,
+    out_dir: &Path,
+    stem: &str,
+    version: &str,
+) -> Result<(), String> {
+    let mapping = project_dir.join("build/outputs/mapping/release/mapping.txt");
+    if mapping.is_file() {
+        copy_file_ensuring_parent(
+            &mapping,
+            &out_dir.join(format!("{stem}-v{version}-r8-mapping.txt")),
+        )?;
+    }
+    let symbols = project_dir
+        .join("build/outputs/native-debug-symbols/release/native-debug-symbols.zip");
+    if symbols.is_file() {
+        copy_file_ensuring_parent(
+            &symbols,
+            &out_dir.join(format!("{stem}-v{version}-native-debug-symbols.zip")),
+        )?;
+    }
+    Ok(())
+}
+
 /// Universal multi-ABI Android packager supporting `.apk` and `.aab` (`bundleRelease`) for any
-/// NVE Android application.
+/// NativeView Android application.
 pub(crate) fn package_android_app(
     spec: &AndroidPackageSpec<'_>,
 ) -> Result<AndroidPackageOutput, String> {
@@ -328,7 +379,16 @@ pub(crate) fn package_android_app(
     let app_id = spec.manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
     let stem = resolved_artifact_stem(spec.manifest, &info);
 
-    let mut effective_manifest = spec.manifest.clone();
+    let (mut effective_manifest, prune_report) =
+        crate::build::hygiene::permissions::prune_unreachable_permissions(
+            spec.manifest,
+            &spec.app.host_modules,
+            &spec.app.module_permissions,
+            spec.wire_enabled,
+        );
+    if let Some(msg) = prune_report.summary_line() {
+        println!("==> Android packaging hygiene: {msg}");
+    }
     effective_manifest.android.abis = abis.clone();
 
     let toolchain = AndroidToolchain::discover(
@@ -345,6 +405,12 @@ pub(crate) fn package_android_app(
         AndroidShell::View => &spec.app.host_modules,
         AndroidShell::Compose => &[],
     };
+    if !spec.sdk_root.is_packaged_sdk() {
+        crate::build::hygiene::r8_rules::verify_sdk_android_r8_keep_rules(
+            spec.sdk_root.path(),
+            jni_modules,
+        )?;
+    }
     let built_abis = compile_multi_abi_android_app_libs(
         spec.app,
         spec.sdk_root,
@@ -371,7 +437,9 @@ pub(crate) fn package_android_app(
                 &info,
                 &spec.app.host_modules,
             )?;
-            stage_multi_abi_jnilibs(&proj.project_dir.join("src/main/jniLibs"), &built_abis)?;
+            let jni_root = proj.project_dir.join("src/main/jniLibs");
+            stage_multi_abi_jnilibs(&jni_root, &built_abis)?;
+            crate::build::hygiene::elf_align::verify_jnilibs_dir_16kb(&jni_root)?;
             stage_assets(&AssetStageSpec {
                 manifest_dir: &spec.app.manifest_dir,
                 bundle_root: &proj.project_dir.join("src/main/assets"),
@@ -418,15 +486,16 @@ pub(crate) fn package_android_app(
                 &effective_manifest,
                 spec.out_dir,
                 spec.profile.is_release(),
+                &primary.abi,
                 &toolchain,
                 &libs,
                 spec.signing,
             )?;
-            let final_apk = android_package_apk_path(
+            let final_apk = android_package_apk_path_for(
                 spec.out_dir,
                 &stem,
                 &info.package_version,
-                !is_release_signed,
+                spec.signing,
             );
             if built_apk != final_apk {
                 copy_file_ensuring_parent(&built_apk, &final_apk)?;
@@ -442,6 +511,16 @@ pub(crate) fn package_android_app(
             )?]
         }
     };
+
+    // Enforce 16 KB ELF PT_LOAD + APK ZIP page alignment across every final merged `.apk` / `.aab`.
+    for art in &artifacts {
+        if matches!(art.format, PackageFormat::Apk | PackageFormat::Aab) {
+            crate::build::hygiene::elf_align::verify_android_archive_16kb(
+                &art.path,
+                art.format == PackageFormat::Aab,
+            )?;
+        }
+    }
 
     // Enforce Google Play manifest compliance on every final packaged `.apk` and `.aab`
     // (catching transitive Gradle/library manifest merges BEFORE upload!).
@@ -514,15 +593,15 @@ pub(crate) fn format_android_package_plan(
         signing.mode_summary(),
     );
     if shell == AndroidShell::Compose {
-        let tasks = resolve_gradle_package_tasks(&resolved_formats, is_release_signed, release_profile);
+        let tasks = resolve_gradle_package_tasks(&resolved_formats, signing, release_profile);
         out.push_str(&format!("  gradle_tasks  {}\n", tasks.join(" ")));
     }
     if resolved_formats.contains(&PackageFormat::Apk) {
-        let apk = android_package_apk_path(out_dir, &stem, &info.package_version, !is_release_signed);
+        let apk = android_package_apk_path_for(out_dir, &stem, &info.package_version, signing);
         out.push_str(&format!("  apk           {}\n", apk.display()));
     }
     if resolved_formats.contains(&PackageFormat::Aab) {
-        let aab = android_package_aab_path(out_dir, &stem, &info.package_version, !is_release_signed);
+        let aab = android_package_aab_path_for(out_dir, &stem, &info.package_version, signing);
         out.push_str(&format!("  aab           {}\n", aab.display()));
         if let ResolvedAndroidSigning::Release(rel) = signing {
             for cmd in build_android_aab_sign_commands(rel, Path::new("jarsigner"), &aab) {

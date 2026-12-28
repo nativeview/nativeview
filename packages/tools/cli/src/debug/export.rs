@@ -175,7 +175,7 @@ mod tests {
                     viewport_h: 600.0,
                     scale_factor: 1.0,
                     total_live_nodes: 0,
-                    overlay_flags: 0,
+                    overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
                     selected_node: None,
                     hovered_node: None,
                     nodes: Vec::new(),

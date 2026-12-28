@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:nativeview_host/nativeview_host.dart' show nvHexDigit;
+
 /// Outcome of [NvAssetPath.decodeRelative].
 enum NvAssetPathStatus { ok, invalidUri, invalidEncoding, pathTraversal }
 
@@ -41,13 +43,6 @@ abstract final class NvAssetPath {
     return uri.substring(start + _scheme.length, end);
   }
 
-  static int _hex(int c) {
-    if (c >= 0x30 && c <= 0x39) return c - 0x30;
-    if (c >= 0x61 && c <= 0x66) return c - 0x61 + 10;
-    if (c >= 0x41 && c <= 0x46) return c - 0x41 + 10;
-    return -1;
-  }
-
   static NvAssetPathResult _fail(NvAssetPathStatus status) => (status: status, path: null);
 
   static bool _ieq3(String s, String lower) => s.substring(0, 3).toLowerCase() == lower;
@@ -77,8 +72,8 @@ abstract final class NvAssetPath {
       int b;
       if (raw[i] == 0x25) {
         if (raw.length - i < 3) return _fail(NvAssetPathStatus.invalidUri);
-        final h = _hex(raw[i + 1]);
-        final l = _hex(raw[i + 2]);
+        final h = nvHexDigit(raw[i + 1]);
+        final l = nvHexDigit(raw[i + 2]);
         if (h < 0 || l < 0) return _fail(NvAssetPathStatus.invalidUri);
         b = (h << 4) | l;
         i += 3;

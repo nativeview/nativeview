@@ -52,6 +52,7 @@ pub(super) struct CachedJscModule {
 // `Arc<CachedJscModule>` and releases its own `JSGlobalContextRef` before dropping the `Arc`,
 // guaranteeing `group` outlives every context created in it.
 unsafe impl Send for CachedJscModule {}
+// SAFETY: All JSC calls into `cache_ctx`/`module_obj` synchronize through JSC's per-group `JSLock`.
 unsafe impl Sync for CachedJscModule {}
 
 impl Drop for CachedJscModule {
@@ -232,7 +233,9 @@ fn eval_compile_fn(ctx: JSGlobalContextRef) -> Result<JSObjectRef, GuestLoadErro
             "compile script did not evaluate to a function".into(),
         ));
     }
+    // SAFETY: `ctx` and `val` are valid JSC handles checked as an object above.
     let obj = unsafe { JSValueToObject(ctx, val, &raw mut exc) };
+    // SAFETY: `obj` is non-null when `JSObjectIsFunction` is reached and `ctx` is valid.
     if !exc.is_null() || obj.is_null() || !unsafe { JSObjectIsFunction(ctx, obj) } {
         return Err(GuestLoadError::Instantiate(
             "compile script result is not callable".into(),

@@ -34,9 +34,9 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
     BlockSource {
         name: "sidebar-shell",
         kind: "block",
-        description: "Responsive sidebar + main workspace layout block composing separator.",
+        description: "Responsive sidebar + main workspace layout block composing SidebarLayout and Sidebar.",
         rel_path: "blocks/sidebar_shell.rs",
-        registry_deps: &["separator"],
+        registry_deps: &["sidebar"],
         content: include_str!("blocks/sidebar_shell.rs"),
     },
     BlockSource {
@@ -164,7 +164,7 @@ pub const BLOCK_SOURCES: &[BlockSource] = &[
     BlockSource {
         name: "marquee",
         kind: "effect",
-        description: "Continuous timer-driven horizontal marquee strip with pause-on-hover.",
+        description: "Measured dual-track continuous horizontal marquee strip with RTL, reverse, pause-on-hover, and reduced-motion support.",
         rel_path: "effects/marquee.rs",
         registry_deps: &[],
         content: include_str!("effects/marquee.rs"),

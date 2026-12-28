@@ -85,6 +85,7 @@ void main() {
     mods: 1, // PRIMARY
     trigger: KeyTriggerPhysical(PhysicalKeyCode.keyK),
     inputPolicy: ShortcutInputPolicy.allowInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   );
@@ -102,6 +103,7 @@ void main() {
     alt: false,
     repeat: false,
     inTextInput: true,
+    inInteractiveControl: false,
     isComposing: false,
     keyCode: 0,
   );

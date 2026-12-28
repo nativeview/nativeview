@@ -13,9 +13,11 @@ pub use crate::classes::effects::{
     AnimationPreset, BorderSide, BorderStyleKind, Corner, CornerCurveKind, CursorValue, EasingKind,
     FontFamilyKind, FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue,
     RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
-    ShadowKind, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
-    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
-    TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    ScrollbarsKind, ShadowKind, StrokeWidth, TextAlignKind, TextDecorationKind,
+    TextDecorationStyleKind,
+    TextOverflowValue, TextTransformKind, TextWrapKind, TouchActionKind, TrackingValue,
+    TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind,
+    WordBreakKind,
 };
 pub use crate::classes::gradient::{
     BgConicSpec, ConicGradientStopSpec, GradientStopDecl, GradientStopSlot,
@@ -58,6 +60,8 @@ pub enum UtilityDecl {
     },
     /// Z-index (`z-*`, `-z-*`).
     ZIndex(ZIndexValue),
+    /// CSS Flex/Grid item visual & paint order (`order-*`, `-order-*`, `order-first`, `order-last`, `order-none`).
+    Order(i32),
     /// Flex direction (`flex-row`, `flex-col`, `flex-row-reverse`, `flex-col-reverse`).
     FlexDirection(FlexDir),
     /// Flex wrap (`flex-wrap`, `flex-nowrap`, `flex-wrap-reverse`).
@@ -191,6 +195,8 @@ pub enum UtilityDecl {
     DivideStyle(BorderStyleKind),
     /// Corner radius (`rounded`, `rounded-none`, `rounded-xs`..`rounded-full`, `rounded-[Npx]`).
     BorderRadius(RadiusValue),
+    /// Concentric corner radius (`rounded-concentric`, `rounded-concentric-[<len>]`).
+    CornerRadiusConcentric(Option<CssLength>),
     /// Per-corner border radius (`rounded-tl-*`, `rounded-tr-*`, `rounded-br-*`, `rounded-bl-*`).
     CornerBorderRadius {
         /// Target corner (`TopLeft`, `TopRight`, `BottomRight`, `BottomLeft`).
@@ -299,6 +305,8 @@ pub enum UtilityDecl {
         /// Overscroll mode.
         kind: OverscrollKind,
     },
+    /// Scrollbar visibility (`scrollbar-auto`, `scrollbar-always`, `scrollbar-none`).
+    Scrollbars(ScrollbarsKind),
     /// Scroll-snap container axis (`snap-none`, `snap-x`, `snap-y`, `snap-both`).
     ScrollSnapAxis(ScrollSnapAxis),
     /// Scroll-snap container strictness (`snap-mandatory`, `snap-proximity`).
@@ -410,6 +418,12 @@ pub enum UtilityDecl {
     },
     /// Validated external/asset mask URI (`mask-[url(...)]`).
     MaskUrl(String),
+    /// Arbitrary SVG `clip-path: path('<d>')` (`clip-[path('...')]`, `[clip-path:path('...')]`).
+    ClipPathSvg(String),
+    /// Clears `clip-path` to `none` (`clip-none`, `[clip-path:none]`).
+    ClipPathNone,
+    /// CSS `text-wrap` (`text-wrap`, `text-nowrap`, `text-balance`, `text-pretty`).
+    TextWrap(TextWrapKind),
     /// Visibility (`visible`, `invisible`, `collapse`).
     Visibility(VisibilityKind),
     /// Transition property set (`transition`, `transition-colors`, `transition-none`, ...).

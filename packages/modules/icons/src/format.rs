@@ -11,8 +11,12 @@
 
 use std::fmt;
 
-use nativeview_codec::{ByteReader, CodecError};
-use nativeview_hash::{Key64, Xxh64Hasher};
+use nativeview_codec::ByteReader;
+use nativeview_hash::Xxh64Hasher;
+use nativeview_resources::word_pack::{
+    parse_pack_metadata, read_pack_name_at, read_raw_index_entry_bytes, read_raw_index_entry_words,
+    WordPackHeaderLayout, WordPackIndexEntry, WordPackMeta,
+};
 
 use crate::def::IconFlags;
 
@@ -66,26 +70,7 @@ impl ByteLen {
 }
 
 /// Zero-cost `u32` word length of an `NVIP` v1 SVG picture blob.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WordLen(pub u32);
-
-impl WordLen {
-    /// Zero-word length.
-    pub const ZERO: Self = Self(0);
-
-    /// Returns the raw `u32` word count.
-    #[inline]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// Returns the word count widened to `usize`.
-    #[inline]
-    pub const fn as_usize(self) -> usize {
-        self.0 as usize
-    }
-}
+pub use nativeview_resources::word_pack::WordLen;
 
 /// Decoded `NVIP` v1 file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,37 +107,34 @@ impl IconPackHeader {
     }
 }
 
-/// Borrowed metadata decoded from an `NVIP` v1 pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IconPackInfo<'a> {
-    /// Iconify collection prefix (e.g. `"lucide"`).
-    pub prefix: &'a str,
-    /// SPDX license identifier for the collection (may be empty).
-    pub license_spdx: &'a str,
-    /// Collection author or upstream credit (may be empty).
-    pub author: &'a str,
-    /// Collection version string (may be empty).
-    pub version: &'a str,
-    /// Total number of icons in the pack.
-    pub icon_count: u32,
-    /// Whether the short-name string table is embedded.
-    pub has_names: bool,
+impl WordPackHeaderLayout for IconPackHeader {
+    #[inline]
+    fn index_offset(&self) -> u32 {
+        self.index_offset
+    }
+    #[inline]
+    fn item_count(&self) -> u32 {
+        self.icon_count
+    }
+    #[inline]
+    fn has_names(&self) -> bool {
+        IconPackHeader::has_names(self)
+    }
+    #[inline]
+    fn names_offset(&self) -> u32 {
+        self.names_offset
+    }
+    #[inline]
+    fn names_len_usize(&self) -> usize {
+        self.names_len.as_usize()
+    }
 }
 
+/// Borrowed metadata decoded from an `NVIP` v1 pack.
+pub type IconPackInfo<'a> = WordPackMeta<'a>;
+
 /// One entry in the sorted `NVIP` index table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IconIndexEntry {
-    /// Canonical `Key64("prefix:name")` lookup key.
-    pub key: Key64,
-    /// Starting `u32` word offset within the blob slab.
-    pub word_offset: u32,
-    /// Length of the icon's `SvgPicture` payload in `u32` words.
-    pub word_len: WordLen,
-    /// Per-icon rendering metadata flags.
-    pub flags: IconFlags,
-    /// Byte offset of the icon's short name inside the names section (`0` if absent).
-    pub name_offset: u32,
-}
+pub type IconIndexEntry = WordPackIndexEntry<IconFlags>;
 
 /// Why an `NVIP` binary pack failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,77 +446,25 @@ pub(crate) fn parse_metadata(
     icon_count: u32,
     has_names: bool,
 ) -> Result<IconPackInfo<'_>, IconPackError> {
-    let mut r = ByteReader::new(meta);
-    let prefix = read_meta_str(&mut r)?;
-    if !crate::is_valid_segment(prefix) {
-        return Err(IconPackError::CorruptMetadata(format!("invalid prefix {prefix:?}")));
-    }
-    let license_spdx = read_meta_str(&mut r)?;
-    let author = read_meta_str(&mut r)?;
-    let version = read_meta_str(&mut r)?;
-    Ok(IconPackInfo {
-        prefix,
-        license_spdx,
-        author,
-        version,
-        icon_count,
-        has_names,
-    })
-}
-
-fn read_meta_str<'a>(r: &mut ByteReader<'a>) -> Result<&'a str, IconPackError> {
-    r.read_str_u16(MAX_META_BYTES).map_err(map_meta_err)
-}
-
-fn map_meta_err(err: CodecError) -> IconPackError {
-    IconPackError::CorruptMetadata(err.to_string())
+    parse_pack_metadata(meta, icon_count, has_names).map_err(IconPackError::CorruptMetadata)
 }
 
 /// Decodes one `IconIndexEntry` from raw bytes at byte offset `off`.
 #[inline]
 pub(crate) fn read_index_entry_bytes(bytes: &[u8], off: usize) -> Option<IconIndexEntry> {
-    let slice = bytes.get(off..off + NVIP_INDEX_ENTRY_BYTES)?;
-    let mut r = ByteReader::new(slice);
-    let key_lo = r.read_u32().ok()?;
-    let key_hi = r.read_u32().ok()?;
-    let word_offset = r.read_u32().ok()?;
-    let word_len = r.read_u32().ok()?;
-    let flags = IconFlags(r.read_u32().ok()?);
-    let name_offset = r.read_u32().ok()?;
-    Some(IconIndexEntry {
-        key: Key64(u64::from(key_lo) | (u64::from(key_hi) << 32)),
-        word_offset,
-        word_len: WordLen(word_len),
-        flags,
-        name_offset,
-    })
+    read_raw_index_entry_bytes(bytes, off).map(IconIndexEntry::from)
 }
 
 /// Decodes one `IconIndexEntry` from aligned `u32` words at word index `word_idx`.
 #[inline]
 pub(crate) fn read_index_entry_words(words: &[u32], word_idx: usize) -> Option<IconIndexEntry> {
-    let s = words.get(word_idx..word_idx + NVIP_INDEX_ENTRY_WORDS)?;
-    Some(IconIndexEntry {
-        key: Key64(u64::from(s[0]) | (u64::from(s[1]) << 32)),
-        word_offset: s[2],
-        word_len: WordLen(s[3]),
-        flags: IconFlags(s[4]),
-        name_offset: s[5],
-    })
+    read_raw_index_entry_words(words, word_idx).map(IconIndexEntry::from)
 }
 
 /// Reads a single short name at `name_offset` inside `names_bytes`.
 #[inline]
 pub(crate) fn read_name_at(names_bytes: &[u8], name_offset: u32) -> Option<&str> {
-    let off = name_offset as usize;
-    let slice = names_bytes.get(off..)?;
-    let mut r = ByteReader::new(slice);
-    let name = r.read_str_u16(MAX_ICON_NAME_BYTES).ok()?;
-    (!name.is_empty()).then_some(name)
+    read_pack_name_at(names_bytes, name_offset)
 }
 
-/// Rounds `n` up to the next multiple of 4.
-#[inline]
-pub(crate) const fn align4(n: usize) -> usize {
-    (n + 3) & !3
-}
+pub(crate) use nativeview_resources::word_pack::align4;

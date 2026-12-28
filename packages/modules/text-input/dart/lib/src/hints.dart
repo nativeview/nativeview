@@ -30,6 +30,7 @@ int textInputEventBit(int eventId) => switch (eventId) {
   TextInputTable.eventCompositionUpdate => TextInputTable.listenerCompositionUpdate,
   TextInputTable.eventCompositionEnd => TextInputTable.listenerCompositionEnd,
   TextInputTable.eventSelectionChange => TextInputTable.listenerSelectionChange,
+  TextInputTable.eventSelectionRect => TextInputTable.listenerSelectionRect,
   _ => 0,
 };
 

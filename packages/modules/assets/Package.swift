@@ -14,6 +14,9 @@ let package = Package(
     targets: [
         .target(
             name: "NativeViewAssetsAppleCore",
+            dependencies: [
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
             path: "apple/Sources/NativeViewAssetsAppleCore",
             publicHeadersPath: "include",
             linkerSettings: [

@@ -9,16 +9,16 @@ use nativeview_reactive::{Callback, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
-    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
-    View, component, table_value,
+    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TypedEventModifier, View,
+    component, table_value,
 };
 
-use crate::components::actions::{is_space_key, ToggleAction};
-use crate::components::inputs::form_view::use_form_value;
+use crate::components::actions::{ToggleAction, is_space_key};
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
+use crate::parts::use_form_checked_value;
 
 /// Native OS tri-state checkbox primitive emitting a child-free [`LeafNode`] carrying
 /// `nv.checkbox`.
@@ -47,6 +47,8 @@ pub fn NativeCheckbox(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let checked = checked.into_copy();
     let disabled = disabled.into_copy();
     let label_copy = label.into_copy();
@@ -76,22 +78,24 @@ pub fn NativeCheckbox(
     };
 
     if let Some(field_name) = name {
-        let submitted = TextProp::Derived(Box::new(move || {
-            if checked.get().is_checked() && !disabled.get() {
-                value_copy.get().unwrap_or(Cow::Borrowed("on"))
-            } else {
-                Cow::Borrowed("")
-            }
-        }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            let restored = !draft.is_empty();
-            if let Some(handler) = on_change {
-                let _ = handler.try_call(restored);
-            }
-            if let Some(invoke) = action_invoke {
-                let _ = invoke.try_call(restored);
-            }
-        });
+        let is_checked = Prop::Derived(Box::new(move || checked.get().is_checked())).into_copy();
+        use_form_checked_value(
+            field_name.clone(),
+            is_checked,
+            disabled,
+            value_copy,
+            move |restored| {
+                if let Some(handler) = on_change {
+                    let _ = handler.try_call(restored);
+                }
+                if let Some(invoke) = action_invoke {
+                    let _ = invoke.try_call(restored);
+                }
+            },
+        );
+        if let Some(focus) = crate::parts::form_focus_target(Some(&field_name)) {
+            mods.push(focus);
+        }
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -119,8 +123,9 @@ pub fn NativeCheckbox(
     }
     mods.extend_list(with);
 
-    let a11y_label =
-        OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
+    let a11y_label = OptTextProp::Derived(Box::new(move || {
+        a11y_copy.get().or_else(|| label_copy.get())
+    }));
     let merged_desc = OptTextProp::Derived(Box::new(move || {
         merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
     }));
@@ -164,11 +169,14 @@ pub fn NativeCheckbox(
             })
             .when(
                 move || !disabled.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }

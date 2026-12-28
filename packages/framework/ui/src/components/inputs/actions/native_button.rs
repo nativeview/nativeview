@@ -5,20 +5,20 @@ use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant};
-use nativeview_reactive::{untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
-    component, table_value, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop,
-    TextProp, TypedEventModifier, View,
+    AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
+    View, component, table_value,
 };
 
 use crate::components::actions::PressAction;
-use crate::parts::{fire_press, is_activation_key, resolve_button_role, PressHapticProp};
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
+use crate::parts::{PressHapticProp, fire_press, is_activation_key, resolve_button_role};
 
 /// Native OS button primitive emitting a child-free [`LeafNode`] carrying `nv.button`.
 ///
@@ -70,6 +70,8 @@ pub fn NativeButton(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let label_copy = label.into_copy();
     let variant = variant.into_copy();
     let size = size.into_copy();
@@ -175,11 +177,14 @@ pub fn NativeButton(
             })
             .when(
                 move || !blocked.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }

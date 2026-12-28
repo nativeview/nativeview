@@ -7,6 +7,7 @@ use crate::classes::utility::{
     StrokeWidth, UtilityDecl,
 };
 use crate::css::value::parse_css_length;
+use crate::css::LengthUnit;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
@@ -164,6 +165,33 @@ fn strip_rounded_side_prefix(rest: &str) -> Option<(RoundedSideTarget, &'static 
 }
 
 pub(crate) fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    if rest == "concentric" {
+        return Ok(Some(UtilityDecl::CornerRadiusConcentric(None)));
+    }
+    if let Some(tail) = rest.strip_prefix("concentric-") {
+        if let Some(inner) = tail.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let len = parse_css_length(inner)
+                .filter(|l| {
+                    l.value >= 0.0
+                        && matches!(
+                            l.unit,
+                            LengthUnit::Px
+                                | LengthUnit::Unitless
+                                | LengthUnit::Rem
+                                | LengthUnit::Em
+                                | LengthUnit::Ch
+                        )
+                })
+                .ok_or_else(|| {
+                    StyleSyntaxError::new(
+                        span,
+                        format!("invalid concentric border radius floor `rounded-concentric-[{inner}]`"),
+                    )
+                })?;
+            return Ok(Some(UtilityDecl::CornerRadiusConcentric(Some(len))));
+        }
+        return Ok(None);
+    }
     if let Some((corner, prefix, val_str)) = strip_corner_prefix(rest) {
         return Ok(parse_radius_value(val_str, prefix, span)?
             .map(|value| UtilityDecl::CornerBorderRadius { corner, value }));

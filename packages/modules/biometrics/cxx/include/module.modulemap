@@ -1,0 +1,4 @@
+module BiometricsHybridAbi [system] {
+  header "nv/biometrics/BiometricsHybridAbi.generated.h"
+  export *
+}

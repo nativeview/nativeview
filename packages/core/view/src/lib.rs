@@ -96,7 +96,6 @@ pub mod node;
 pub mod origins;
 #[cfg(not(feature = "origins"))]
 mod origins;
-pub use origins::{provide_surroundings_wrapper, SurroundingsOverride};
 /// Put `#[origins(callers)]` on the `impl` of a trait that adds builder methods to [`Node`],
 /// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
 #[cfg(feature = "origins")]
@@ -105,6 +104,7 @@ pub use nativeview_abi_macros::origins;
 /// [`LeafNode`] or [`TextView`], so what they set leads to the call and not into the trait.
 #[cfg(not(feature = "origins"))]
 pub use nativeview_abi_macros::without_origins as origins;
+pub use origins::{SurroundingsOverride, provide_surroundings_wrapper};
 pub mod prop;
 pub mod region;
 pub mod safe_area;
@@ -119,83 +119,92 @@ pub mod view;
 /// builds without `devtools` dead-code-eliminate both the call and component name string literals.
 pub const DEVTOOLS_ENABLED: bool = cfg!(feature = "devtools");
 
-#[cfg(feature = "devtools")]
-pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 #[cfg(any(test, feature = "probe"))]
 pub use context::RenderProbe;
-pub use context::{with_mount_cx, ChildTarget, MountCx};
+pub use context::{ChildTarget, MountCx, with_mount_cx};
 pub use control::{
-    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
-    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
-    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
-    set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
-    split_export_symbol, validate_chunk_id,
-    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, Deferred, ErrorBoundary, For,
-    ForKeyed, ForKeyedRange, KeepAlive, KeepAliveSwitch, KeyedRemount, LazyCache, LazyView,
-    LoadWasmChunkFuture, Match, MatchSwitch, MemoryPressurePolicy, MountBudget,
-    ProgressiveHandle, ProgressiveMount, RetainPolicy, RetainSet, RetainSlot, Show, SplitChunk,
-    SplitChunkError, SuspendedHideMode, SuspenseBoundary, DEFAULT_MAX_HIDDEN,
-    DEFAULT_MAX_SNAPSHOTS, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN,
-    SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
+    BranchUpdate, ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, DEFAULT_MAX_HIDDEN,
+    DEFAULT_MAX_SNAPSHOTS, Deferred, ErrorBoundary, For, ForKeyed, ForKeyedRange, KeepAlive,
+    KeepAliveSwitch, KeyedRemount, LazyCache, LazyView, LoadWasmChunkFuture, MAX_CHUNK_ID_LEN,
+    Match, MatchSwitch, MemoryPressurePolicy, MountBudget, ProgressiveHandle, ProgressiveMount,
+    RetainPolicy, RetainSet, RetainSlot, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
+    SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX, Show, SplitChunk, SplitChunkError,
+    SuspendedHideMode, SuspenseBoundary, clear_split_chunk_prefetcher, clear_wasm_chunk_loader,
+    is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded,
+    prefetch_split_chunk, reset_wasm_chunk_cache, set_default_split_chunk_is_loaded,
+    set_default_split_chunk_prefetcher, set_default_wasm_chunk_loader, set_split_chunk_prefetcher,
+    set_wasm_chunk_loader, split_export_symbol, validate_chunk_id,
 };
+#[cfg(feature = "devtools")]
+pub use devtools::{ComponentFrame, ComponentId, ComponentTrace};
 pub use events::{
-    create_deferred_effect, on_dispatch_batch_end, register_frame_job, CustomEventModifier,
-    DragPayloadView, EventCx, EventListener, EventRegistry, FrameJob, FrameJobHandle, FrameRank,
-    FrameShare, FrameStep, ListenerToken, PostDispatchHookId, PostDispatchModifier,
-    RawEventModifier, TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
+    CustomEventModifier, DragPayloadView, EventCx, EventListener, EventRegistry, FrameJob,
+    FrameJobHandle, FrameRank, FrameShare, FrameStep, ListenerToken, PostDispatchHookId,
+    PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
+    ViewFrameTick, ViewInputCtx, ViewInputInterceptor, create_deferred_effect,
+    on_dispatch_batch_end, on_reconcile_end, register_frame_job,
 };
-pub use frame_loop::{use_frame_loop, FrameLoop};
+pub use frame_loop::{FrameLoop, use_frame_loop};
 pub use hooks::{
-    use_controlled_signal, use_node_rect, use_node_ref, use_root_pointer_move, ControlledSignal,
-    NodeRef,
+    ControlledSignal, NodeRef, use_controlled_signal, use_node_rect, use_node_rect_when,
+    use_node_ref, use_root_pointer_move,
+};
+pub use modifier::{
+    AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, OnVisibleModifier,
+    ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
+    TableFnModifier, WhenModifier, WhenTableModifier, merge_aria_ids, on_visible, on_visible_with,
+    table_cleanup, table_effect, table_fn, table_value,
+};
+pub use nativeview_abi::{
+    PasteFileRef, PastePayloadView, VisibilityChange, VisibilityOptions, sanitize_paste_html,
 };
 pub use nativeview_reactive::with_component_mount;
+pub use nativeview_tables::tables::AriaRole;
 pub use nativeview_tables::tables::MaintainVisibleContentPosition;
-pub use modifier::{
-    merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-    Modifier, ModifierFn, ModifierList, ScrollMemory, ScrollPosition, ScrollProps, TableCleanupModifier, TableEffectModifier,
-    TableFnModifier, WhenModifier, WhenTableModifier,
-};
 pub use node::{
     LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView, UnorderedList,
 };
 pub use prop::{
-    markers, style_markers, IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp,
-    IntoTextProp, OptProp, OptTextProp, Prop, PropConvertFrom, TextProp,
+    IntoOptProp, IntoOptTextProp, IntoProp, IntoStyleSpecProp, IntoTextProp, OptProp, OptTextProp,
+    Prop, PropConvertFrom, TextProp, markers, style_markers,
 };
 pub use region::{ChildGroupTree, CommitError, Region, RegionChild, RegionId, ReparentError};
 pub use safe_area::{
-    use_display_cutout, use_safe_area_insets, use_window_display_cutout,
-    use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
-    DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
+    BrowserViewportAlignment, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge,
+    DisplayCutoutFlags, DisplayCutoutKind, FoldableDisplayMode, NvDisplayCutoutRect,
+    SafariToolbarMode, SafeArea, SafeAreaEdges, SafeAreaInsets, ScreenOrientationKind,
+    use_browser_viewport_alignment, use_display_corner_radii, use_display_cutout,
+    use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
+    use_window_safe_area_insets,
 };
-pub use nativeview_tables::tables::AriaRole;
 pub use surface::{
-    on_memory_pressure, on_memory_pressure_in_scope, set_surface_warning_sink,
-    MemoryPressureBridge, ReactiveSurface,
+    MemoryPressureBridge, ReactiveSurface, on_memory_pressure, on_memory_pressure_in_scope,
+    set_surface_warning_sink,
 };
 pub use theme::{
-    use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
-    use_token, ScopedTheme, ThemeScope,
+    ScopedTheme, ThemeScope, use_length_token, use_style_env, use_theme_scope,
+    use_theme_style_cache, use_theme_values, use_token,
 };
 pub use traits::{PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope};
 pub use view::{
-    AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd,
-    StaticFalse, StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
+    AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticAnd, StaticFalse,
+    StaticTrue, StaticWitness, TextPropWitness, View, ViewFn, ViewWitness, WithStatic,
 };
 
 /// The macros alone: `crate::view` also names the module `view`, and a crate that re-exports this one
 /// under that name could not take the macro from the prelude.
 #[cfg(feature = "macros")]
 mod macros {
+    pub use nativeview_view_macros::{FlatState, ReactiveStore};
     #[cfg(not(feature = "origins"))]
     pub use nativeview_view_macros::{component, view};
     #[cfg(feature = "origins")]
-    pub use nativeview_view_macros::{component_with_origins as component, view_with_origins as view};
-    pub use nativeview_view_macros::{FlatState, ReactiveStore};
+    pub use nativeview_view_macros::{
+        component_with_origins as component, view_with_origins as view,
+    };
 }
 #[cfg(feature = "macros")]
-pub use macros::{component, view, FlatState, ReactiveStore};
+pub use macros::{FlatState, ReactiveStore, component, view};
 
 #[doc(hidden)]
 pub mod __macro_support {
@@ -264,20 +273,22 @@ pub mod prelude {
         KeyedRemount, LazyCache, LazyView, Match, MatchSwitch, MountBudget, ProgressiveHandle,
         ProgressiveMount, RetainPolicy, Show, SplitChunk, SplitChunkError, SuspenseBoundary,
     };
-    pub use crate::{define_split_view, lazy_split_view};
     pub use crate::events::{
-        on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
-        PostDispatchHookId, PostDispatchModifier, RawEventModifier, TypedEventModifier,
+        CustomEventModifier, DragPayloadView, EventCx, EventListener, PostDispatchHookId,
+        PostDispatchModifier, RawEventModifier, ReconcileEndModifier, TypedEventModifier,
+        on_dispatch_batch_end, on_reconcile_end,
     };
-    pub use crate::frame_loop::{use_frame_loop, FrameLoop};
+    pub use crate::frame_loop::{FrameLoop, use_frame_loop};
     pub use crate::hooks::{
-        use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef,
+        ControlledSignal, NodeRef, use_controlled_signal, use_node_rect, use_node_rect_when,
+        use_node_ref,
     };
-    pub use nativeview_reactive::with_component_mount;
-    pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
+    #[cfg(feature = "macros")]
+    pub use crate::macros::{FlatState, ReactiveStore, component, view};
     pub use crate::modifier::{
-        merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
-        Modifier, ModifierFn, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
+        AnyModifier, AriaProps, DragProps, Modifier, ModifierFn, ModifierList, ScrollProps,
+        WhenModifier, WhenTableModifier, merge_aria_ids, table_cleanup, table_effect, table_fn,
+        table_value,
     };
     pub use crate::node::{
         LeafNode, ListItem, ListMarker, Node, NodeDataExt, OrderedList, Text, TextView,
@@ -288,24 +299,34 @@ pub mod prelude {
         OptTextProp, Prop, PropConvertFrom, TextProp,
     };
     pub use crate::safe_area::{
-        use_display_cutout, use_safe_area_insets, use_window_display_cutout,
-        use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
-        DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
+        BrowserViewportAlignment, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge,
+        DisplayCutoutFlags, DisplayCutoutKind, FoldableDisplayMode, NvDisplayCutoutRect,
+        SafariToolbarMode, SafeArea, SafeAreaEdges, SafeAreaInsets, ScreenOrientationKind,
+        use_browser_viewport_alignment, use_display_corner_radii, use_display_cutout,
+        use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
+        use_window_safe_area_insets,
     };
     pub use crate::surface::{
-        on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge, ReactiveSurface,
+        MemoryPressureBridge, ReactiveSurface, on_memory_pressure, on_memory_pressure_in_scope,
     };
     pub use crate::theme::{
-        use_length_token, use_style_env, use_theme_scope, use_theme_style_cache, use_theme_values,
-        use_token, ScopedTheme, ThemeScope,
+        ScopedTheme, ThemeScope, use_length_token, use_style_env, use_theme_scope,
+        use_theme_style_cache, use_theme_values, use_token,
     };
     pub use crate::traits::{
         PlatformOnly, TraitProvider, TraitScope, TraitSwitch, TraitValueScope,
     };
     pub use crate::view::{
-        AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren,
-        StaticWitness, View, WithStatic,
+        AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticWitness, View,
+        WithStatic,
     };
-    #[cfg(feature = "macros")]
-    pub use crate::macros::{component, view, FlatState, ReactiveStore};
+    pub use crate::{define_split_view, lazy_split_view};
+    pub use nativeview_reactive::with_component_mount;
+    pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
+}
+
+/// Reads the owned [`nativeview_tables::tables::TextContent`] of the node matching `test_id`
+/// inside `surface`.
+pub fn surface_text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
+    nativeview_tables::text_of_test_id(surface.store(), test_id)
 }

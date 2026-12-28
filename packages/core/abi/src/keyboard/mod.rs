@@ -5,7 +5,7 @@
 use core::mem::size_of;
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
-use nativeview_abi_macros::NvAbi;
+use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 use crate::{
     NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
@@ -247,26 +247,61 @@ pub fn effective_bottom_inset(safe_area_bottom: f32, keyboard: KeyboardInsets) -
     safe.max(kb_height)
 }
 
+/// Minimum keyboard width as a share of the layout width for a docked keyboard. Split and
+/// floating (iPad, foldables, Windows touch) keyboards are narrower and cover no full-width band.
+pub const KEYBOARD_DOCK_MIN_WIDTH_RATIO: f32 =
+    crate::host::NV_KEYBOARD_DOCK_MIN_WIDTH_PCT as f32 / 100.0;
+
+/// Gap (logical px/dp) kept between a revealed focused field and the keyboard's top edge.
+pub const KEYBOARD_REVEAL_MARGIN_PX: f32 = crate::host::NV_KEYBOARD_REVEAL_MARGIN_PX as f32;
+
+/// Wire/manifest discriminant for [`KeyboardMode::Auto`].
+pub const NV_KEYBOARD_MODE_AUTO: u8 = KeyboardMode::Auto as u8;
+/// Wire/manifest discriminant for [`KeyboardMode::Overlay`].
+pub const NV_KEYBOARD_MODE_OVERLAY: u8 = KeyboardMode::Overlay as u8;
+/// Wire/manifest discriminant for [`KeyboardMode::Resize`].
+pub const NV_KEYBOARD_MODE_RESIZE: u8 = KeyboardMode::Resize as u8;
+
+/// Android `<meta-data android:name="...">` key carrying the app's configured [`KeyboardMode`].
+pub const ANDROID_META_KEYBOARD_MODE: &str = "nv.keyboard_mode";
+/// Apple `Info.plist` string key carrying the app's configured [`KeyboardMode`].
+pub const APPLE_PLIST_KEY_KEYBOARD_MODE: &str = "NVKeyboardMode";
+
+/// The layout-viewport y (logical px/dp) a focused field's bottom edge has to stay above while
+/// `keyboard` shows: the keyboard's top edge minus [`KEYBOARD_REVEAL_MARGIN_PX`] for an overlaying
+/// keyboard, the layout bottom minus the margin when the OS already resized the surface above it,
+/// and `None` while no keyboard shows (nothing to reveal).
+#[inline]
+pub fn keyboard_reveal_limit(layout_height: f32, keyboard: KeyboardInsets) -> Option<f32> {
+    if !keyboard.visible() || !layout_height.is_finite() || layout_height <= 0.0 {
+        return None;
+    }
+    let covered = if keyboard.os_adjusts_resize() {
+        0.0
+    } else {
+        keyboard.height
+    };
+    Some((layout_height - covered - KEYBOARD_REVEAL_MARGIN_PX).max(0.0))
+}
+
 /// How an app wants the soft keyboard to meet its surface.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvAbi, ReprEnum)]
+#[nativeview_abi(name = "NvKeyboardMode", c_prefix = "NV_KEYBOARD_MODE_")]
 pub enum KeyboardMode {
     /// The host picks: overlay where the platform reports the keyboard's exact geometry (iOS,
-    /// Chromium's VirtualKeyboard API), resize elsewhere.
+    /// Android API 30+ `WindowInsetsAnimation`, Chromium's VirtualKeyboard API), resize elsewhere.
     #[default]
-    Auto,
+    Auto = 0,
     /// The keyboard covers the bottom of the surface; [`KeyboardInsets`] report the covered height
     /// and `KeyboardAvoidingView` / [`effective_bottom_inset`] lift content above it.
-    Overlay,
+    Overlay = 1,
     /// The platform shrinks the surface above the keyboard; visible [`KeyboardInsets`] carry
     /// [`KeyboardInsetFlags::OS_ADJUSTS_RESIZE`] so content is not lifted twice.
-    Resize,
+    Resize = 2,
 }
 
 impl KeyboardMode {
-    /// Every mode.
-    pub const ALL: [Self; 3] = [Self::Auto, Self::Overlay, Self::Resize];
-
     /// The lowercase name (`auto`, `overlay`, `resize`).
     pub const fn name(self) -> &'static str {
         match self {
@@ -279,6 +314,15 @@ impl KeyboardMode {
     /// The mode named `name` (see [`Self::name`]), ASCII case-insensitive.
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// Canonical Android `android:windowSoftInputMode` attribute value for `AndroidManifest.xml`.
+    #[inline]
+    pub const fn android_soft_input_mode_attr(self) -> &'static str {
+        match self {
+            Self::Auto | Self::Overlay => "adjustNothing|stateHidden",
+            Self::Resize => "adjustResize|stateHidden",
+        }
     }
 }
 
@@ -373,5 +417,20 @@ mod tests {
         assert_eq!(KeyboardMode::from_name("RESIZE"), Some(KeyboardMode::Resize));
         assert_eq!(KeyboardMode::from_name("pan"), None);
         assert_eq!(KeyboardMode::default(), KeyboardMode::Auto);
+        for mode in KeyboardMode::ALL {
+            assert_eq!(KeyboardMode::try_from_u8(mode.as_u8()), Some(mode));
+        }
+        assert_eq!(KeyboardMode::try_from_u8(99), None);
+        assert_eq!(KeyboardMode::Auto.android_soft_input_mode_attr(), "adjustNothing|stateHidden");
+        assert_eq!(KeyboardMode::Overlay.android_soft_input_mode_attr(), "adjustNothing|stateHidden");
+        assert_eq!(KeyboardMode::Resize.android_soft_input_mode_attr(), "adjustResize|stateHidden");
+
+        let overlay = KeyboardInsets::new(300.0, 200, KeyboardInsetFlags::VISIBLE);
+        assert_eq!(keyboard_reveal_limit(800.0, overlay), Some(800.0 - 300.0 - KEYBOARD_REVEAL_MARGIN_PX));
+        let resized = KeyboardInsets::new(300.0, 200, KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::OS_ADJUSTS_RESIZE);
+        assert_eq!(keyboard_reveal_limit(500.0, resized), Some(500.0 - KEYBOARD_REVEAL_MARGIN_PX));
+        assert_eq!(keyboard_reveal_limit(800.0, KeyboardInsets::HIDDEN), None);
+        assert_eq!(keyboard_reveal_limit(200.0, overlay), Some(0.0));
+        assert_eq!(keyboard_reveal_limit(f32::NAN, overlay), None);
     }
 }

@@ -13,7 +13,9 @@ import 'video_hybrid_types.generated.dart';
 int normalizeVideoResizeMode(int fitMode) => switch (fitMode) {
       NvVideoResizeMode.contain ||
       NvVideoResizeMode.cover ||
-      NvVideoResizeMode.fill =>
+      NvVideoResizeMode.fill ||
+      NvVideoResizeMode.none ||
+      NvVideoResizeMode.scaleDown =>
         fitMode,
       _ => NvVideoResizeMode.contain,
     };
@@ -55,6 +57,7 @@ abstract interface class NvVideoPlatformCallbacks {
   void onBackendSeekComplete(int sessionId, int sourceGen);
   void onBackendVideoSizeChanged(int sessionId, int sourceGen, int width, int height);
   void onBackendError(int sessionId, int sourceGen, int code, String message);
+  void onBackendPipChanged(int sessionId, bool active, bool rejected, int requestGen);
 }
 
 /// Injectable platform video player backend (OS `MethodChannel` bridge or headless in-memory test double).
@@ -75,6 +78,14 @@ abstract interface class NvVideoPlatformBackend {
     required bool controls,
     required String posterUri,
     required int sampling,
+    double positionX = 0.5,
+    double positionY = 0.5,
+    double viewX = 0.0,
+    double viewY = 0.0,
+    double viewW = 1.0,
+    double viewH = 1.0,
+    bool pip = false,
+    int pipRequestGen = 0,
   });
   int currentPositionMs(int sessionId);
   int durationMs(int sessionId);
@@ -141,6 +152,14 @@ final class UnsupportedVideoBackend implements NvVideoPlatformBackend {
     required bool controls,
     required String posterUri,
     required int sampling,
+    double positionX = 0.5,
+    double positionY = 0.5,
+    double viewX = 0.0,
+    double viewY = 0.0,
+    double viewW = 1.0,
+    double viewH = 1.0,
+    bool pip = false,
+    int pipRequestGen = 0,
   }) {}
 
   @override

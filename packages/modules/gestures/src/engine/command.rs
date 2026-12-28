@@ -16,17 +16,7 @@ use nativeview_abi::{NodeId, SurfaceId};
 pub const MAX_PENDING_COMMANDS: usize = 16;
 
 /// A transition the app requests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandAction {
-    /// `Undetermined → Began` (the recognizer must track a contact).
-    Begin,
-    /// `Began → Active` (subject to composition and arbitration).
-    Activate,
-    /// `Began → Failed` / `Active → Cancelled`.
-    Fail,
-    /// `Active → End` (from `Began`: activates and ends at once).
-    End,
-}
+pub use crate::spec::GestureCommandAction as CommandAction;
 
 /// One requested transition of recognizer `slot` on `node`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

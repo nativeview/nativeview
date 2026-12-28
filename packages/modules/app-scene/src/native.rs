@@ -3,11 +3,41 @@
 //! - **macOS / iOS**: delegates directly to the single canonical ARC Objective-C core
 //!   (`apple/Sources/NativeViewAppSceneAppleCore/core.m`, symbols namespaced under
 //!   `NV_APP_SCENE_APPLE_RUST_BUILD=1`).
-//! - **Other targets**: honest portable fallback until their Slice 3/4/5 OS cores land.
+//! - **Windows and Linux**: use the same taskbar and launcher cores as the C++ hosts.
 
-use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_abi::NvDirectEventSink;
 
 use crate::AppSceneCapabilities;
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", nv_linux_gio))]
+struct Progress {
+    visible: u8,
+    #[cfg(not(nv_linux_gio))]
+    busy: u8,
+    failed: u8,
+    #[cfg(not(nv_linux_gio))]
+    paused: u8,
+    percent: u8,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows", nv_linux_gio))]
+impl From<crate::AppProgress> for Progress {
+    fn from(progress: crate::AppProgress) -> Self {
+        use crate::AppProgress::{Clear, Error, Indeterminate, Normal, Warning};
+        Self {
+            visible: u8::from(progress != Clear),
+            #[cfg(not(nv_linux_gio))]
+            busy: u8::from(progress == Indeterminate),
+            failed: u8::from(matches!(progress, Error(_))),
+            #[cfg(not(nv_linux_gio))]
+            paused: u8::from(matches!(progress, Warning(_))),
+            percent: match progress.clamped() {
+                Normal(n) | Warning(n) | Error(n) => n,
+                Clear | Indeterminate => 0,
+            },
+        }
+    }
+}
 
 const NULL_DIRECT_EVENT_SINK: NvDirectEventSink = NvDirectEventSink {
     sink_ctx: core::ptr::null_mut(),
@@ -31,56 +61,29 @@ mod platform {
     #[repr(C)]
     #[derive(Default)]
     struct RawCapabilities {
-        supports_multi_surface: u8,
-        supports_accessory_mode: u8,
-        supports_anchored_flyout: u8,
-        supports_status_item_anchor: u8,
-        supports_global_positioning: u8,
-        supports_sheet: u8,
-        supports_pip: u8,
-        supports_backdrop_material: u8,
-        supports_app_badge: u8,
-        reserved0: u8,
-        reserved1: u8,
-        reserved2: u8,
+        supports_multi_surface: u8, supports_accessory_mode: u8, supports_anchored_flyout: u8,
+        supports_status_item_anchor: u8, supports_global_positioning: u8, supports_sheet: u8,
+        supports_pip: u8, supports_backdrop_material: u8, supports_app_badge: u8,
+        reserved0: u8, reserved1: u8, reserved2: u8,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     struct RawDisplayInfo {
         display_id: u32,
-        bounds_x: f32,
-        bounds_y: f32,
-        bounds_width: f32,
-        bounds_height: f32,
-        work_x: f32,
-        work_y: f32,
-        work_width: f32,
-        work_height: f32,
-        scale_factor: f32,
-        is_primary: u8,
-        reserved0: u8,
-        reserved1: u8,
-        reserved2: u8,
+        bounds_x: f32, bounds_y: f32, bounds_width: f32, bounds_height: f32,
+        work_x: f32, work_y: f32, work_width: f32, work_height: f32,
+        scale_factor: f32, is_primary: u8, reserved0: u8, reserved1: u8, reserved2: u8,
     }
 
     impl RawDisplayInfo {
         fn into_display_info(self) -> DisplayInfo {
             DisplayInfo {
-                display_id: self.display_id,
-                bounds_x: self.bounds_x,
-                bounds_y: self.bounds_y,
-                bounds_width: self.bounds_width,
-                bounds_height: self.bounds_height,
-                work_x: self.work_x,
-                work_y: self.work_y,
-                work_width: self.work_width,
-                work_height: self.work_height,
-                scale_factor: self.scale_factor,
-                is_primary: self.is_primary != 0,
-                reserved0: 0,
-                reserved1: 0,
-                reserved2: 0,
+                display_id: self.display_id, bounds_x: self.bounds_x, bounds_y: self.bounds_y,
+                bounds_width: self.bounds_width, bounds_height: self.bounds_height,
+                work_x: self.work_x, work_y: self.work_y, work_width: self.work_width, work_height: self.work_height,
+                scale_factor: self.scale_factor, is_primary: self.is_primary != 0,
+                reserved0: 0, reserved1: 0, reserved2: 0,
             }
         }
     }
@@ -104,6 +107,9 @@ mod platform {
             has_promoting_window: u8,
         ) -> i32;
         fn nv_as_apple_rs_activation_policy() -> u8;
+        fn nv_as_apple_rs_set_progress(
+            core: *mut c_void, visible: u8, busy: u8, failed: u8, paused: u8, percent: u8,
+        );
         fn nv_as_apple_rs_set_badge(
             core: *mut c_void,
             has_label: u8,
@@ -253,35 +259,17 @@ mod platform {
             // SAFETY: Valid mutable pointer to POD struct.
             unsafe { nv_as_apple_rs_capabilities(&mut raw) };
             AppSceneCapabilities {
-                supports_multi_surface: raw.supports_multi_surface != 0,
-                supports_accessory_mode: raw.supports_accessory_mode != 0,
-                supports_anchored_flyout: raw.supports_anchored_flyout != 0,
-                supports_status_item_anchor: raw.supports_status_item_anchor != 0,
-                supports_global_positioning: raw.supports_global_positioning != 0,
-                supports_sheet: raw.supports_sheet != 0,
-                supports_pip: raw.supports_pip != 0,
-                supports_backdrop_material: raw.supports_backdrop_material != 0,
-                supports_app_badge: raw.supports_app_badge != 0,
-                reserved0: 0,
-                reserved1: 0,
-                reserved2: 0,
+                supports_multi_surface: raw.supports_multi_surface != 0, supports_accessory_mode: raw.supports_accessory_mode != 0,
+                supports_anchored_flyout: raw.supports_anchored_flyout != 0, supports_status_item_anchor: raw.supports_status_item_anchor != 0,
+                supports_global_positioning: raw.supports_global_positioning != 0, supports_sheet: raw.supports_sheet != 0,
+                supports_pip: raw.supports_pip != 0, supports_backdrop_material: raw.supports_backdrop_material != 0,
+                supports_app_badge: raw.supports_app_badge != 0, reserved0: 0, reserved1: 0, reserved2: 0,
             }
         }
 
-        pub fn set_app_presence(
-            &self,
-            presence: AppPresence,
-            has_promoting_window: bool,
-        ) -> Result<(), ServiceError> {
+        pub fn set_app_presence(&self, presence: AppPresence, has_promoting_window: bool) -> Result<(), ServiceError> {
             // SAFETY: `self.core` is valid (or null-safe in core).
-            let rc = unsafe {
-                nv_as_apple_rs_set_presence(
-                    self.core,
-                    presence as u8,
-                    u8::from(has_promoting_window),
-                )
-            };
-            status_to_result(rc)
+            status_to_result(unsafe { nv_as_apple_rs_set_presence(self.core, presence as u8, u8::from(has_promoting_window)) })
         }
 
         pub fn activation_policy(&self) -> u8 {
@@ -289,14 +277,16 @@ mod platform {
             unsafe { nv_as_apple_rs_activation_policy() }
         }
 
+        pub fn set_app_progress(&self, progress: crate::AppProgress) {
+            let p = super::Progress::from(progress);
+            // SAFETY: The core retains its state until the queued main-thread update completes.
+            unsafe { nv_as_apple_rs_set_progress(self.core, p.visible, p.busy, p.failed, p.paused, p.percent) };
+        }
+
         pub fn set_app_badge(&self, label: Option<&str>) -> Result<(), ServiceError> {
-            let (has, ptr, len) = match label {
-                Some(s) => (1u8, s.as_ptr(), s.len()),
-                None => (0u8, core::ptr::null(), 0usize),
-            };
+            let (has, ptr, len) = match label { Some(s) => (1u8, s.as_ptr(), s.len()), None => (0u8, core::ptr::null(), 0usize) };
             // SAFETY: `ptr` is valid for `len` bytes for the synchronous call.
-            let rc = unsafe { nv_as_apple_rs_set_badge(self.core, has, ptr, len) };
-            status_to_result(rc)
+            status_to_result(unsafe { nv_as_apple_rs_set_badge(self.core, has, ptr, len) })
         }
 
         pub fn get_app_badge(&self) -> Option<String> {
@@ -339,24 +329,10 @@ mod platform {
         ///
         /// # Safety
         /// `ns_window` must be null or a live Objective-C `NSWindow*` pointer.
-        pub unsafe fn configure_nswindow_for_flyout(
-            &self,
-            ns_window: *mut c_void,
-            material: SurfaceMaterial,
-            follow_active_space: bool,
-            is_floating_panel: bool,
-        ) {
-            if ns_window.is_null() {
-                return;
-            }
-            // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
-            unsafe {
-                nv_as_apple_rs_configure_nswindow_for_flyout(
-                    ns_window,
-                    material as u8,
-                    u8::from(follow_active_space),
-                    u8::from(is_floating_panel),
-                );
+        pub unsafe fn configure_nswindow_for_flyout(&self, ns_window: *mut c_void, material: SurfaceMaterial, follow_active_space: bool, is_floating_panel: bool) {
+            if !ns_window.is_null() {
+                // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
+                unsafe { nv_as_apple_rs_configure_nswindow_for_flyout(ns_window, material as u8, u8::from(follow_active_space), u8::from(is_floating_panel)); }
             }
         }
 
@@ -364,20 +340,10 @@ mod platform {
         ///
         /// # Safety
         /// `ns_window` must be null or a live Objective-C `NSWindow*` pointer.
-        pub unsafe fn set_nswindow_position_top_left(
-            &self,
-            ns_window: *mut c_void,
-            x: f32,
-            y: f32,
-            width: f32,
-            height: f32,
-        ) {
-            if ns_window.is_null() {
-                return;
-            }
-            // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
-            unsafe {
-                nv_as_apple_rs_set_nswindow_position_top_left(ns_window, x, y, width, height);
+        pub unsafe fn set_nswindow_position_top_left(&self, ns_window: *mut c_void, x: f32, y: f32, width: f32, height: f32) {
+            if !ns_window.is_null() {
+                // SAFETY: Caller guarantees `ns_window` is a valid `NSWindow*`.
+                unsafe { nv_as_apple_rs_set_nswindow_position_top_left(ns_window, x, y, width, height); }
             }
         }
 
@@ -386,11 +352,8 @@ mod platform {
         /// # Safety
         /// `ns_view` must be null or a live Objective-C `NSView*` pointer.
         pub unsafe fn nswindow_from_nsview(&self, ns_view: *mut c_void) -> *mut c_void {
-            if ns_view.is_null() {
-                return core::ptr::null_mut();
-            }
-            // SAFETY: Caller guarantees `ns_view` is a valid `NSView*`.
-            unsafe { nv_as_apple_rs_nswindow_from_nsview(ns_view) }
+            // SAFETY: Caller guarantees `ns_view` is null or a valid `NSView*`.
+            if ns_view.is_null() { core::ptr::null_mut() } else { unsafe { nv_as_apple_rs_nswindow_from_nsview(ns_view) } }
         }
     }
 }
@@ -404,85 +367,106 @@ mod platform {
 
     use crate::{AppPresence, AppSceneCapabilities, DisplayInfo, SurfaceMaterial};
 
+    #[cfg(target_os = "windows")]
+    unsafe extern "C" {
+        fn nv_as_win_rs_core_create() -> *mut c_void;
+        fn nv_as_win_rs_core_destroy(core: *mut c_void);
+        fn nv_as_win_rs_set_owner_hwnd(core: *mut c_void, hwnd: *mut c_void);
+        fn nv_as_win_rs_set_progress(
+            core: *mut c_void, visible: u8, busy: u8, failed: u8, paused: u8, percent: u8,
+        );
+    }
+
+    #[cfg(nv_linux_gio)]
+    unsafe extern "C" {
+        fn nv_as_linux_rs_set_progress(uri: *const std::ffi::c_char, visible: u8, failed: u8, percent: u8);
+    }
+
     #[derive(Debug)]
-    pub struct NativeAppScenePlatform;
+    pub struct NativeAppScenePlatform {
+        #[cfg(target_os = "windows")]
+        core: *mut c_void,
+        #[cfg(nv_linux_gio)]
+        active: std::sync::atomic::AtomicBool,
+    }
+
+    #[cfg(target_os = "windows")]
+    // SAFETY: The core synchronizes updates and posts work to its owning UI thread.
+    unsafe impl Send for NativeAppScenePlatform {}
+    #[cfg(target_os = "windows")]
+    // SAFETY: The core protects shared state with a critical section.
+    unsafe impl Sync for NativeAppScenePlatform {}
+
+    #[cfg(any(target_os = "windows", nv_linux_gio))]
+    impl Drop for NativeAppScenePlatform {
+        fn drop(&mut self) {
+            #[cfg(target_os = "windows")]
+            // SAFETY: Last owner. UI-thread teardown clears progress before releasing COM.
+            unsafe { nv_as_win_rs_core_destroy(self.core) };
+            #[cfg(nv_linux_gio)]
+            if *self.active.get_mut() {
+                self.set_app_progress(crate::AppProgress::Clear);
+            }
+        }
+    }
 
     impl NativeAppScenePlatform {
         pub fn new(_event_sink: NvDirectEventSink) -> Self {
-            Self
-        }
-
-        pub fn set_event_sink(&self, _sink: NvDirectEventSink) {}
-
-        pub fn capabilities(&self) -> AppSceneCapabilities {
-            AppSceneCapabilities {
-                supports_multi_surface: true,
-                supports_accessory_mode: false,
-                supports_anchored_flyout: true,
-                supports_status_item_anchor: false,
-                supports_global_positioning: true,
-                supports_sheet: false,
-                supports_pip: true,
-                supports_backdrop_material: false,
-                supports_app_badge: false,
-                reserved0: 0,
-                reserved1: 0,
-                reserved2: 0,
+            Self {
+                #[cfg(target_os = "windows")]
+                // SAFETY: The returned core is exclusively owned until Drop.
+                core: unsafe { nv_as_win_rs_core_create() },
+                #[cfg(nv_linux_gio)]
+                active: std::sync::atomic::AtomicBool::new(false),
             }
         }
 
-        pub fn set_app_presence(
-            &self,
-            _presence: AppPresence,
-            _has_promoting_window: bool,
-        ) -> Result<(), ServiceError> {
-            Ok(())
+        #[cfg(target_os = "windows")]
+        pub fn set_owner_hwnd(&self, hwnd: isize) {
+            // SAFETY: The core treats HWND as an opaque OS handle and checks it before use.
+            unsafe { nv_as_win_rs_set_owner_hwnd(self.core, hwnd as *mut c_void) };
         }
 
-        pub fn activation_policy(&self) -> u8 {
-            255
+        pub fn set_app_progress(&self, progress: crate::AppProgress) {
+            #[cfg(target_os = "windows")]
+            {
+                let p = super::Progress::from(progress);
+                // SAFETY: The core snapshots all values before returning.
+                unsafe { nv_as_win_rs_set_progress(self.core, p.visible, p.busy, p.failed, p.paused, p.percent) };
+            }
+            #[cfg(nv_linux_gio)]
+            {
+                let p = super::Progress::from(progress);
+                self.active.store(p.visible != 0, std::sync::atomic::Ordering::Release);
+                // SAFETY: A null URI selects the desktop entry of the launching application.
+                unsafe { nv_as_linux_rs_set_progress(std::ptr::null(), p.visible, p.failed, p.percent) };
+            }
+            #[cfg(not(any(target_os = "windows", nv_linux_gio)))]
+            let _ = progress;
         }
-
-        pub fn set_app_badge(&self, _label: Option<&str>) -> Result<(), ServiceError> {
-            Err(ServiceError::Unsupported)
+        pub fn set_event_sink(&self, _sink: NvDirectEventSink) {}
+        pub fn capabilities(&self) -> AppSceneCapabilities {
+            AppSceneCapabilities {
+                supports_multi_surface: true, supports_accessory_mode: false, supports_anchored_flyout: true,
+                supports_status_item_anchor: false, supports_global_positioning: true, supports_sheet: false,
+                supports_pip: true, supports_backdrop_material: false, supports_app_badge: false,
+                reserved0: 0, reserved1: 0, reserved2: 0,
+            }
         }
-
-        pub fn get_app_badge(&self) -> Option<String> {
-            None
-        }
-
-        pub fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> {
-            Ok(Vec::new())
-        }
-
+        pub fn set_app_presence(&self, _: AppPresence, _: bool) -> Result<(), ServiceError> { Ok(()) }
+        pub fn activation_policy(&self) -> u8 { 255 }
+        pub fn set_app_badge(&self, _: Option<&str>) -> Result<(), ServiceError> { Err(ServiceError::Unsupported) }
+        pub fn get_app_badge(&self) -> Option<String> { None }
+        pub fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> { Ok(Vec::new()) }
         /// # Safety
         /// No-op on non-Apple targets.
-        pub unsafe fn configure_nswindow_for_flyout(
-            &self,
-            _ns_window: *mut c_void,
-            _material: SurfaceMaterial,
-            _follow_active_space: bool,
-            _is_floating_panel: bool,
-        ) {
-        }
-
+        pub unsafe fn configure_nswindow_for_flyout(&self, _: *mut c_void, _: SurfaceMaterial, _: bool, _: bool) {}
         /// # Safety
         /// No-op on non-Apple targets.
-        pub unsafe fn set_nswindow_position_top_left(
-            &self,
-            _ns_window: *mut c_void,
-            _x: f32,
-            _y: f32,
-            _width: f32,
-            _height: f32,
-        ) {
-        }
-
+        pub unsafe fn set_nswindow_position_top_left(&self, _: *mut c_void, _: f32, _: f32, _: f32, _: f32) {}
         /// # Safety
         /// Always returns null on non-Apple targets.
-        pub unsafe fn nswindow_from_nsview(&self, _ns_view: *mut c_void) -> *mut c_void {
-            core::ptr::null_mut()
-        }
+        pub unsafe fn nswindow_from_nsview(&self, _: *mut c_void) -> *mut c_void { core::ptr::null_mut() }
     }
 }
 
@@ -500,4 +484,147 @@ impl Default for NativeAppScenePlatform {
 pub fn native_capabilities() -> AppSceneCapabilities {
     let p = NativeAppScenePlatform::new(NULL_DIRECT_EVENT_SINK);
     p.capabilities()
+}
+
+/// Maps a WinRT `InputPane.OccludedRect` (client-relative DIPs) against client `(width, height)`
+/// DIPs into canonical [`nativeview_abi::KeyboardInsets`]. Only bottom-docked bands covering at
+/// least [`nativeview_abi::keyboard::KEYBOARD_DOCK_MIN_WIDTH_RATIO`] of client width report visible
+/// occlusion, always leaving [`nativeview_abi::KeyboardInsetFlags::OS_ADJUSTS_RESIZE`] clear.
+#[must_use]
+pub fn input_pane_occluded_to_insets(
+    occluded_x: f32,
+    occluded_y: f32,
+    occluded_w: f32,
+    occluded_h: f32,
+    client_w_dips: f32,
+    client_h_dips: f32,
+) -> nativeview_abi::KeyboardInsets {
+    use nativeview_abi::keyboard::{KeyboardInsetFlags, KeyboardInsets, KEYBOARD_DOCK_MIN_WIDTH_RATIO};
+
+    if !client_w_dips.is_finite()
+        || !client_h_dips.is_finite()
+        || client_w_dips <= 0.0
+        || client_h_dips <= 0.0
+        || !occluded_x.is_finite()
+        || !occluded_y.is_finite()
+        || !occluded_w.is_finite()
+        || !occluded_h.is_finite()
+        || occluded_w <= 0.0
+        || occluded_h <= 0.0
+    {
+        return KeyboardInsets::HIDDEN;
+    }
+    let x0 = occluded_x.max(0.0);
+    let x1 = (occluded_x + occluded_w).min(client_w_dips);
+    if x1 - x0 < client_w_dips * KEYBOARD_DOCK_MIN_WIDTH_RATIO {
+        return KeyboardInsets::HIDDEN;
+    }
+    let y0 = occluded_y.max(0.0);
+    let y1 = (occluded_y + occluded_h).min(client_h_dips);
+    if y1 - y0 <= 0.5 || occluded_y + occluded_h < client_h_dips - 2.0 {
+        return KeyboardInsets::HIDDEN;
+    }
+    let bottom_inset = (client_h_dips - y0).clamp(0.0, client_h_dips);
+    if bottom_inset <= 0.5 {
+        return KeyboardInsets::HIDDEN;
+    }
+    KeyboardInsets::new(bottom_inset, 0, KeyboardInsetFlags::VISIBLE)
+}
+
+/// RAII Win32 touch-keyboard (`IInputPaneInterop::GetForWindow`) observer delegating to the
+/// single-sourced C11 core (`windows/input_pane.c`) shared with the D2D Win32 host.
+/// Intentionally `!Send` so destruction always executes on the HWND's STA owner thread.
+#[cfg(target_os = "windows")]
+mod win_input_pane {
+    use core::ffi::c_void;
+    use core::marker::PhantomData;
+
+    use nativeview_abi::KeyboardInsets;
+
+    type CallbackBox = Box<dyn Fn(KeyboardInsets) + Send + Sync>;
+
+    unsafe extern "C" {
+        fn nv_as_win_input_pane_create(
+            hwnd: *mut c_void,
+            cb: extern "C" fn(*mut c_void, KeyboardInsets),
+            ctx: *mut c_void,
+            release_ctx: extern "C" fn(*mut c_void),
+        ) -> *mut c_void;
+        fn nv_as_win_input_pane_destroy(pane: *mut c_void);
+    }
+
+    extern "C" fn trampoline(ctx: *mut c_void, insets: KeyboardInsets) {
+        if ctx.is_null() {
+            return;
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: `nv_as_win_input_pane_create` holds a refcount on `ctx` across `trampoline`
+            // and only calls `release_box` once all in-flight callbacks and the observer exit.
+            let cb = unsafe { &*(ctx as *const CallbackBox) };
+            cb(insets);
+        }));
+    }
+
+    extern "C" fn release_box(ctx: *mut c_void) {
+        if ctx.is_null() {
+            return;
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: allocated by `Box::into_raw` in `attach` and released once by refcount 0.
+            drop(unsafe { Box::from_raw(ctx as *mut CallbackBox) });
+        }));
+    }
+
+    pub struct WinInputPaneObserver {
+        raw: *mut c_void,
+        _not_send: PhantomData<*const ()>,
+    }
+
+    impl WinInputPaneObserver {
+        /// # Safety
+        /// `hwnd` must be a live Win32 `HWND` owned by the current thread until this observer drops.
+        pub unsafe fn attach<F: Fn(KeyboardInsets) + Send + Sync + 'static>(
+            hwnd: *mut c_void,
+            on_insets: F,
+        ) -> Option<Self> {
+            if hwnd.is_null() {
+                return None;
+            }
+            let boxed: Box<CallbackBox> = Box::new(Box::new(on_insets));
+            let ctx = Box::into_raw(boxed).cast::<c_void>();
+            let raw = unsafe { nv_as_win_input_pane_create(hwnd, trampoline, ctx, release_box) };
+            if raw.is_null() {
+                return None;
+            }
+            Some(Self { raw, _not_send: PhantomData })
+        }
+    }
+
+    impl Drop for WinInputPaneObserver {
+        fn drop(&mut self) {
+            if !self.raw.is_null() {
+                unsafe { nv_as_win_input_pane_destroy(self.raw) };
+                self.raw = core::ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub use win_input_pane::WinInputPaneObserver;
+
+/// Portable no-op stub for [`WinInputPaneObserver`] on non-Windows targets.
+#[cfg(not(target_os = "windows"))]
+pub struct WinInputPaneObserver(core::marker::PhantomData<*const ()>);
+
+#[cfg(not(target_os = "windows"))]
+impl WinInputPaneObserver {
+    /// # Safety
+    /// Always returns `None` on non-Windows targets.
+    pub unsafe fn attach<F>(_hwnd: *mut core::ffi::c_void, _on_insets: F) -> Option<Self>
+    where
+        F: Fn(nativeview_abi::KeyboardInsets) + Send + Sync + 'static,
+    {
+        None
+    }
 }

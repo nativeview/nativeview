@@ -1,6 +1,8 @@
 package io.github.nativeview.android.jni;
 
+import io.github.nativeview.host.BoxBorders;
 import io.github.nativeview.host.BoxShapeNative;
+import io.github.nativeview.host.ClipGeometry;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -148,6 +150,76 @@ public final class BoxShapeJniTest {
                 }
             });
             ex.eq(directJvmBytes, 0L, "direct BoxShape star resolve + containsPoint allocates 0 JVM bytes");
+        }
+
+        // Single-source `ClipGeometry.emitContinuousRRect` & `continuousRRectContainsPoint` via `nv_box_shape_resolve`:
+        // golden coordinates matching Rust `squircle.rs` within 1e-4 + 0 C++ & 0 JVM steady-state allocs.
+        final int[] sqCounts = new int[4];
+        final float[] sqMove = new float[2];
+        final float[] sqLine = new float[2];
+        final float[][] sqCubics = new float[12][6];
+        final ClipGeometry.PathSink sqSink = new ClipGeometry.PathSink() {
+            @Override public void moveTo(float x, float y) { sqMove[0] = x; sqMove[1] = y; sqCounts[0]++; }
+            @Override public void lineTo(float x, float y) {
+                if (sqCounts[1] == 0) { sqLine[0] = x; sqLine[1] = y; }
+                sqCounts[1]++;
+            }
+            @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) {
+                if (sqCounts[2] < 12) {
+                    sqCubics[sqCounts[2]][0] = c1x; sqCubics[sqCounts[2]][1] = c1y;
+                    sqCubics[sqCounts[2]][2] = c2x; sqCubics[sqCounts[2]][3] = c2y;
+                    sqCubics[sqCounts[2]][4] = x; sqCubics[sqCounts[2]][5] = y;
+                }
+                sqCounts[2]++;
+            }
+            @Override public void close() { sqCounts[3]++; }
+        };
+        ClipGeometry.emitContinuousRRect(10f, 20f, 200f, 120f, 20f, sqSink);
+        ex.that(sqCounts[0] == 1 && sqCounts[1] == 4 && sqCounts[2] == 12 && sqCounts[3] == 1,
+                "ClipGeometry.emitContinuousRRect emits 12 cubics via nv_box_shape_resolve");
+        ex.that(Math.abs(sqMove[0] - 40.57330f) < 1e-4f && Math.abs(sqMove[1] - 20f) < 1e-4f, "golden squircle moveTo");
+        ex.that(Math.abs(sqLine[0] - 179.42670f) < 1e-4f && Math.abs(sqLine[1] - 20f) < 1e-4f, "golden squircle lineTo");
+        ex.that(Math.abs(sqCubics[0][0] - 190.99283f) < 1e-4f && Math.abs(sqCubics[0][2] - 194.80157f) < 1e-4f
+                && Math.abs(sqCubics[0][4] - 199.07981f) < 1e-4f && Math.abs(sqCubics[0][5] - 22.17987f) < 1e-4f,
+                "golden squircle cubic0");
+        ex.that(Math.abs(sqCubics[1][0] - 202.84305f) < 1e-4f && Math.abs(sqCubics[1][1] - 24.09734f) < 1e-4f
+                && Math.abs(sqCubics[1][4] - 207.82013f) < 1e-4f && Math.abs(sqCubics[1][5] - 30.92019f) < 1e-4f,
+                "golden squircle cubic1");
+        ex.that(Math.abs(sqCubics[2][1] - 35.19842f) < 1e-4f && Math.abs(sqCubics[2][3] - 39.00717f) < 1e-4f
+                && Math.abs(sqCubics[2][5] - 50.57330f) < 1e-4f, "golden squircle cubic2");
+        ex.that(ClipGeometry.continuousRRectContainsPoint(10f, 20f, 200f, 120f, 20f, 110f, 80f),
+                "continuousRRect center hits");
+        ex.that(!ClipGeometry.continuousRRectContainsPoint(10f, 20f, 200f, 120f, 20f, 11f, 21f),
+                "continuousRRect sharp corner misses");
+        // Huge radius clamps to capsule; BoxBorders.rrectPerimeter measures nv_box_shape_resolve contour.
+        ex.that(ClipGeometry.continuousRRectContainsPoint(0f, 0f, 200f, 120f, Float.MAX_VALUE, 100f, 60f),
+                "JNI huge radius center hits");
+        ex.that(!ClipGeometry.continuousRRectContainsPoint(0f, 0f, 200f, 120f, Float.MAX_VALUE, 2f, 2f),
+                "JNI huge radius corner misses");
+        final float contP = BoxBorders.rrectPerimeter(120f, 80f, 16f, true);
+        final float circP = BoxBorders.rrectPerimeter(120f, 80f, 16f, false);
+        ex.that(contP > circP - 5f && contP < 400f && Math.abs(contP - circP) > 0.05f,
+                "JNI BoxBorders.rrectPerimeter uses single-sourced G2 squircle contour (" + contP + " vs " + circP + ")");
+
+        for (int i = 0; i < 64; i++) {
+            ClipGeometry.emitContinuousRRect(10f, 20f, 200f, 120f, 20f, countSink);
+            ClipGeometry.continuousRRectContainsPoint(10f, 20f, 200f, 120f, 20f, 110f, 80f);
+        }
+        final long sqCppAllocs = NativeAllocCounter.cppAllocs(() -> {
+            for (int i = 0; i < 200; i++) {
+                ClipGeometry.emitContinuousRRect(10f, 20f, 200f, 120f, 20f, countSink);
+                ClipGeometry.continuousRRectContainsPoint(10f, 20f, 200f, 120f, 20f, 110f, 80f);
+            }
+        });
+        ex.eq(sqCppAllocs, 0L, "ClipGeometry continuous rrect allocates 0 C++ heap blocks");
+        if (NativeAllocCounter.jvmSupported()) {
+            final long sqJvmBytes = NativeAllocCounter.jvmBytes(() -> {
+                for (int i = 0; i < 200; i++) {
+                    ClipGeometry.emitContinuousRRect(10f, 20f, 200f, 120f, 20f, countSink);
+                    ClipGeometry.continuousRRectContainsPoint(10f, 20f, 200f, 120f, 20f, 110f, 80f);
+                }
+            });
+            ex.eq(sqJvmBytes, 0L, "ClipGeometry continuous rrect allocates 0 JVM bytes");
         }
         ex.finish("BoxShapeJniTest");
     }

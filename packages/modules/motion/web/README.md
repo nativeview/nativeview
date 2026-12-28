@@ -34,9 +34,8 @@ frame.
   `Pause` sets `animation-play-state:paused`; `FadeOnly` switches to an opacity-only `@keyframes`;
   `Keep` plays unchanged).
 
-Keyframe animations and scroll-driven animations both use the CSS `animation-*` properties. On a
-node that has both, the rule registered last wins and the other one does not play; put them on
-separate nodes (for example a wrapper and its child).
+Timed and scroll-driven tracks on one node share aligned animation lists. Without
+CSS timeline support, the scroll slots are disabled while timed tracks still run.
 
 ```rust
 use nativeview_motion::{EasingCurve, SpringSpec, TransitionProperty, TransitionSpec};

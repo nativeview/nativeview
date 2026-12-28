@@ -22,6 +22,13 @@ final class InMemoryVideoPlayer {
   bool controls = true;
   String posterUri = '';
   int sampling = 0;
+  double positionX = 0.5;
+  double positionY = 0.5;
+  double viewX = 0.0;
+  double viewY = 0.0;
+  double viewW = 1.0;
+  double viewH = 1.0;
+  bool pip = false;
   int presentationUpdateCount = 0;
   final List<double> appliedRates = <double>[];
   final List<int> seekHistoryMs = <int>[];
@@ -152,12 +159,27 @@ base class InMemoryVideoBackend implements NvVideoPlatformBackend {
     required bool controls,
     required String posterUri,
     required int sampling,
+    double positionX = 0.5,
+    double positionY = 0.5,
+    double viewX = 0.0,
+    double viewY = 0.0,
+    double viewW = 1.0,
+    double viewH = 1.0,
+    bool pip = false,
+    int pipRequestGen = 0,
   }) {
     final p = _players[sessionId];
     if (p == null) return;
     p.controls = controls;
     p.posterUri = posterUri;
     p.sampling = sampling;
+    p.positionX = positionX;
+    p.positionY = positionY;
+    p.viewX = viewX;
+    p.viewY = viewY;
+    p.viewW = viewW;
+    p.viewH = viewH;
+    p.pip = pip;
     p.presentationUpdateCount++;
   }
 

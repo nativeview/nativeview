@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import AppSceneHybridAbi
 import CNvAbi
 import Foundation
@@ -18,7 +21,12 @@ private let testAppSceneEmitFn: NvDirectEventSinkFn = { ctx, _, serviceId, event
 }
 
 final class NativeViewAppSceneAppleTests: XCTestCase {
+    @MainActor
     func testCapabilitiesPresenceBadgeDisplaysAndSurfaceLifecycle() throws {
+        #if os(macOS)
+        // The SwiftPM runner has no NSApplicationMain to finish registration with Launch Services.
+        NSApplication.shared.finishLaunching()
+        #endif
         let captured = CapturedAppSceneEvents()
         let sink = NvDirectEventSink(
             sink_ctx: Unmanaged.passUnretained(captured).toOpaque(),

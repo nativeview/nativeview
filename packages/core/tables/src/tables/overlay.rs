@@ -33,6 +33,9 @@ pub enum OverlayLayer {
     Hint = 2,
     /// Context or dropdown menu layer.
     Menu = 3,
+    /// Interactive toast viewport hoisted above open [`Self::Modal`] overlays so notifications
+    /// remain visible and clickable while modal dialogs or sheets are open.
+    Toast = 4,
 }
 
 /// Per-node top-layer state resolved once per commit by `nativeview_layout::TopLayerIndex` (dense,
@@ -72,7 +75,8 @@ const _: () = {
     assert!(OverlayLayer::Modal as u8 == nativeview_abi::NvOverlayLayer::MODAL.raw());
     assert!(OverlayLayer::Hint as u8 == nativeview_abi::NvOverlayLayer::HINT.raw());
     assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MENU.raw());
-    assert!(OverlayLayer::Menu as u8 == nativeview_abi::NvOverlayLayer::MAX.raw());
+    assert!(OverlayLayer::Toast as u8 == nativeview_abi::NvOverlayLayer::TOAST.raw());
+    assert!(OverlayLayer::Toast as u8 == nativeview_abi::NvOverlayLayer::MAX.raw());
 };
 
 /// Primary side relative to an anchor rectangle (also used for physical safe-area edges).
@@ -489,7 +493,7 @@ impl ResolvedAnchorFallback {
 #[derive(NvTable)]
 #[nv_table(name = "nv.overlay", storage = "sparse", flags = "publish | out_of_flow")]
 pub struct Overlay {
-    /// Semantic top-layer tier (`Popover`, `Modal`, `Hint`, or `Menu`).
+    /// Semantic top-layer tier (`Popover`, `Modal`, `Hint`, `Menu`, or `Toast`).
     #[effect(realize, layout, paint)]
     pub layer: OverlayLayer,
     /// Anchor node `DebugId::id` or scoped `Responsive::anchor_name` (`""` = unanchored / viewport-centered modal).

@@ -300,3 +300,61 @@ fn yoga_overlay_open_close_structural_and_display_toggle_frames_are_zero_alloc()
     assert_eq!(yoga.hoist_reconcile_count(), reattach + 1);
     assert!(yoga.top_layer().hoisted().is_empty());
 }
+
+
+#[test]
+fn warmed_yoga_clamped_and_nested_placeholder_relayout_allocates_zero_bytes() {
+    use nativeview_layout::LaidOutScene;
+    use nativeview_tables::tables::{
+        core_realization_order, register_core_tables, Display, TextAlign, TextOverflow,
+    };
+    if !require_yoga_or_skip() {
+        return;
+    }
+    register_core_tables();
+    let vp = Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 };
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let mut yoga = LaidOutScene::new(YogaLayoutEngine::new().expect("yoga"));
+    yoga.set_viewport(vp);
+
+    let (outer_w, badge) = {
+        let mut tx = store.tx();
+        let [outer_p, outer_w, inner_p, prefix, badge, tail] = [(); 6].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[outer_p]);
+        tx.set_children(outer_p, &[outer_w, tail]);
+        tx.set_children(outer_w, &[inner_p]);
+        tx.set_children(inner_p, &[prefix, badge]);
+        tx.edit::<Layout>(outer_p).width(Length::points(220.0));
+        tx.edit::<Typography>(outer_p)
+            .font_size(16.0)
+            .text_align(TextAlign::Center)
+            .max_lines(core::num::NonZeroU16::new(1))
+            .text_overflow(TextOverflow::Ellipsis);
+        tx.edit::<TextContent>(outer_p).text("");
+        tx.edit::<Layout>(outer_w).display(Display::InlineBlock).width(Length::points(90.0)).height(Length::points(24.0));
+        tx.edit::<Layout>(inner_p).width(Length::points(90.0));
+        tx.edit::<Typography>(inner_p).font_size(14.0);
+        tx.edit::<TextContent>(inner_p).text("");
+        tx.edit::<TextContent>(prefix).text("Key ");
+        tx.edit::<Layout>(badge).display(Display::InlineBlock).width(Length::points(26.0)).height(Length::points(18.0));
+        tx.edit::<TextContent>(tail).text(" very long trailing content that triggers outer ellipsis");
+        tx.commit_into(&mut changes);
+        (outer_w, badge)
+    };
+    // Warm all scratch buffers (prelayout, rect collection, ellipsis reconciliation, nested layout,
+    // and both SpanPool text size classes crossed between 90px and 102px).
+    for w in [90.0f32, 92.0, 94.0, 102.0, 90.0] {
+        { let mut tx = store.tx(); tx.edit::<Layout>(outer_w).width(Length::points(w)); tx.commit_into(&mut changes); }
+        yoga.commit_frame(&store, &changes);
+    }
+    for i in 0..4u32 {
+        { let mut tx = store.tx(); tx.edit::<Layout>(outer_w).width(Length::points(96.0 + (i as f32) * 2.0)); tx.commit_into(&mut changes); }
+        let (_, allocs) = count_allocs(|| {
+            yoga.commit_frame(&store, &changes);
+        });
+        assert_eq!(allocs, 0, "warmed clamped + nested Yoga placeholder relayout frame {i} allocated {allocs} times");
+    }
+    assert!(yoga.layout_of(badge).is_some_and(|r| r.width > 0.0));
+}

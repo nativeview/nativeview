@@ -19,6 +19,7 @@ struct ChartNodeState {
   std::optional<ChartSpecModelView> decoded;  // Borrows `std::string_view`s from `spec_bytes`; reset BEFORE mutating!
   ChartPalette palette = kDefaultDarkPalette;
   std::optional<ChartSelection> selected;
+  std::optional<ChartSelection> hovered;
 
   ChartNodeState() = default;
   ChartNodeState(const ChartNodeState &) = delete;
@@ -111,8 +112,9 @@ class ChartsPaintComponent final : public nv::apple::PaintComponent {
         st.palette_id = data.palette;
       }
 
-      if (st.selected != data.selected) {
+      if (st.selected != data.selected || st.hovered != data.hovered) {
         st.selected = data.selected;
+        st.hovered = data.hovered;
         changed = true;
       }
 
@@ -127,7 +129,7 @@ class ChartsPaintComponent final : public nv::apple::PaintComponent {
     const auto it = nodes_.find(paint.node_id);
     if (it == nodes_.end() || !it->second.decoded.has_value()) return;
     (void)render_chart_model(paint.ctx, paint.bounds, *it->second.decoded, it->second.palette,
-                             scratch_, paint.corner_radius, it->second.selected);
+                             scratch_, paint.corner_radius, it->second.selected, it->second.hovered);
   }
 
   void clear() noexcept override { nodes_.clear(); }
@@ -153,14 +155,15 @@ class ChartsPaintComponent final : public nv::apple::PaintComponent {
 
 bool render_chart_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const uint8_t> spec_bytes,
                                const ChartPalette &palette, CGFloat corner_radius,
-                               std::optional<ChartSelection> selected) noexcept {
+                               std::optional<ChartSelection> selected,
+                               std::optional<ChartSelection> hovered) noexcept {
   if (ctx == nullptr) return false;
   try {
     const auto decoded = decode_spec_view(spec_bytes);
     if (!decoded.has_value()) return false;
     ChartRenderScratch scratch;
     scratch.reserve_for(*decoded);
-    return render_chart_model(ctx, bounds, *decoded, palette, scratch, corner_radius, selected);
+    return render_chart_model(ctx, bounds, *decoded, palette, scratch, corner_radius, selected, hovered);
   } catch (...) {
     return false;
   }

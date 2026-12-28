@@ -18,7 +18,8 @@ use nativeview_view::{
 };
 
 use super::presets::{EnterExitPreset, PresetMotion};
-use super::resource::update_presence_motion;
+use super::resource::{read_presence_motion, update_presence_motion};
+use crate::StaggerSpec;
 use super::state::{EntryCx, EntryShared, ExitPresetFn, RootSnapshot};
 use crate::table::{write_animations, write_starting_pose};
 
@@ -63,6 +64,8 @@ type Render<K> = Box<dyn Fn(usize, &K) -> AnyView>;
 /// ```
 pub struct Presence<K: 'static> {
     mode: PresenceMode,
+    variants: Option<(EnterExitPreset, EnterExitPreset)>,
+    stagger: StaggerSpec,
     read_keys: ReadKeys<K>,
     render: Render<K>,
 }
@@ -77,6 +80,8 @@ impl Presence<bool> {
         let when = when.into_prop();
         Self {
             mode,
+            variants: None,
+            stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| {
                 if when.get() {
                     out.push(true);
@@ -88,9 +93,11 @@ impl Presence<bool> {
 
     /// Also mounts `fallback()` while `when` is `false` (the two exit and enter like any keys).
     pub fn fallback<V: View + 'static>(self, fallback: impl Fn() -> V + 'static) -> Self {
-        let Self { mode, mut read_keys, render } = self;
+        let Self { mode, mut read_keys, render, variants, stagger } = self;
         Self {
             mode,
+            variants,
+            stagger,
             read_keys: Box::new(move |out| {
                 read_keys(out);
                 if out.is_empty() {
@@ -103,6 +110,21 @@ impl Presence<bool> {
 }
 
 impl<K: Eq + Hash + Clone + 'static> Presence<K> {
+    /// Default entry and exit presets for each child root. A root's own modifier
+    /// overrides that direction without replacing the other default.
+    #[must_use]
+    pub fn variants(mut self, enter: impl Into<EnterExitPreset>, exit: impl Into<EnterExitPreset>) -> Self {
+        self.variants = Some((enter.into(), exit.into()));
+        self
+    }
+
+    /// Offsets entry and exit presets by each unique child's index at mount.
+    #[must_use]
+    pub fn stagger_children(mut self, spec: StaggerSpec) -> Self {
+        self.stagger = spec;
+        self
+    }
+
     /// Mounts `render(&key)`; a new key exits the previous child and enters a new one.
     pub fn match_key<M, V: View + 'static>(
         mode: PresenceMode,
@@ -112,6 +134,8 @@ impl<K: Eq + Hash + Clone + 'static> Presence<K> {
         let key = key.into_prop();
         Self {
             mode,
+            variants: None,
+            stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| key.with(|k| out.push(k.clone()))),
             render: Box::new(move |_, k| AnyView::new(render(k))),
         }
@@ -132,6 +156,8 @@ impl<K: Eq + Hash + Clone + 'static> Presence<K> {
         let mut seen = HashSet::default();
         Self {
             mode,
+            variants: None,
+            stagger: StaggerSpec::default(),
             read_keys: Box::new(move |out| {
                 let mut buf = cur.borrow_mut();
                 buf.clear();
@@ -164,6 +190,8 @@ struct Entry<K> {
 }
 
 struct Core<K: 'static> {
+    variants: Option<(EnterExitPreset, EnterExitPreset)>,
+    stagger: StaggerSpec,
     mode: PresenceMode,
     token_palette: Option<nativeview_store::TokenPaletteId>,
     region: RegionId,
@@ -235,22 +263,37 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
             self.index.extend(self.entries.iter().map(|e| (e.key.clone(), ())));
             for (i, key) in keys.iter().enumerate() {
                 if !self.index.contains_key(key) {
-                    self.mount(cx, i, key, render);
+                    self.mount(cx, i, keys.len(), key, render);
                 }
             }
         }
         self.reorder(cx, keys);
     }
 
-    fn mount(&mut self, cx: &mut MountCx<'_>, i: usize, key: &K, render: &dyn Fn(usize, &K) -> AnyView) {
+    fn mount(&mut self, cx: &mut MountCx<'_>, i: usize, count: usize, key: &K, render: &dyn Fn(usize, &K) -> AnyView) {
         let Some(scope) = create_child_scope(self.scope) else {
             return;
         };
         let region = cx.regions_mut().create_detached_group(self.region);
-        let shared = EntryShared::new(self.notify.clone());
+        let shared = EntryShared::new(self.notify.clone(), self.stagger.delay_for(i, count));
         provide_context_in_scope(scope, EntryCx(Rc::clone(&shared)));
         let palette = self.token_palette;
         in_scope(scope, || render(i, key).mount(cx, &mut ChildTarget::region(region, palette)));
+        if let Some((enter, exit)) = &self.variants {
+            self.nodes.clear();
+            cx.collect_region_nodes(region, &mut self.nodes);
+            in_scope(scope, || {
+                for &node in &self.nodes {
+                    let (keyframes, has_exit) = shared.registered(node);
+                    if !keyframes && read_presence_motion(cx.tx.store(), node).is_none_or(|p| p.enter.is_none()) {
+                        entering_modifier(enter.clone()).apply(cx, node);
+                    }
+                    if !has_exit {
+                        exiting_modifier(exit.clone()).apply(cx, node);
+                    }
+                }
+            });
+        }
         self.entries.push(Entry { key: key.clone(), scope, region, shared, rects: Vec::new(), roots: Vec::new(), anchor: None });
         let i = self.entries.len() - 1;
         self.observe_roots(cx, i);
@@ -381,6 +424,8 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
         });
         let core = Rc::new(RefCell::new(Core {
             mode: self.mode,
+            variants: self.variants,
+            stagger: self.stagger,
             token_palette,
             region,
             scope,
@@ -442,7 +487,12 @@ pub fn exiting_with_modifier(build: impl Fn() -> Option<EnterExitPreset> + 'stat
 impl Modifier for PresenceModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         // The presence child entry this node reports to (exits and keyframe entries only).
-        let entry = match self.0 {
+        let kind = match (try_use_context::<EntryCx>(), self.0) {
+            (Some(EntryCx(e)), PresenceMotionKind::Enter(p)) => PresenceMotionKind::Enter(e.delayed(p)),
+            (Some(EntryCx(e)), PresenceMotionKind::Exit(p)) => PresenceMotionKind::Exit(e.delayed(p)),
+            (_, kind) => kind,
+        };
+        let entry = match kind {
             PresenceMotionKind::Enter(preset) => match &preset.motion {
                 PresetMotion::Pose(pose) => {
                     write_starting_pose(&mut cx.tx, node, Some(*pose));

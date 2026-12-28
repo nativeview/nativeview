@@ -20,37 +20,37 @@ recipe! {
         variants: {
             variant: crate::ButtonVariant {
                 Primary => {
-                    root: "bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80",
+                    root: "bg-primary border-primary hc:border-2",
                     label: "text-primary-foreground",
                     icon: "text-primary-foreground",
                     spinner: "text-primary-foreground",
                 },
                 Destructive => {
-                    root: "bg-destructive border-destructive hc:border-2 hover:bg-destructive/90 active:bg-destructive/80",
+                    root: "bg-destructive border-destructive hc:border-2",
                     label: "text-destructive-foreground",
                     icon: "text-destructive-foreground",
                     spinner: "text-destructive-foreground",
                 },
                 Secondary => {
-                    root: "bg-secondary border-border hover:bg-accent active:bg-accent/80",
+                    root: "bg-secondary border-border",
                     label: "text-secondary-foreground",
                     icon: "text-secondary-foreground",
                     spinner: "text-secondary-foreground",
                 },
                 Outline => {
-                    root: "bg-surface border-border hc:border-2 hover:bg-accent active:bg-accent/80",
+                    root: "bg-surface border-border hc:border-2",
                     label: "text-foreground",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
                 Ghost => {
-                    root: "bg-transparent border-transparent hover:bg-accent active:bg-accent/80",
+                    root: "bg-transparent border-transparent",
                     label: "text-foreground",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
                 Glass => {
-                    root: "bg-transparent border-transparent rounded-full hover:bg-accent/35 active:bg-accent/55",
+                    root: "bg-transparent border-transparent rounded-full",
                     label: "text-foreground",
                     icon: "text-foreground",
                     spinner: "text-foreground",
@@ -94,25 +94,15 @@ recipe! {
             },
         },
         compound_variants: [
-            {
-                when: { skin: Shadcn, terminal: false },
-                styles: {
-                    root: "rounded-md shadow-xs",
-                },
-            },
-            {
-                when: { skin: Editorial, terminal: false },
-                styles: {
-                    root: "rounded-xs",
-                    label: "tracking-wide",
-                },
-            },
-            {
-                when: { skin: Soft, terminal: false },
-                styles: {
-                    root: "rounded-full",
-                },
-            },
+            { when: { variant: Primary, disabled: false, loading: false }, styles: { root: "hover:bg-primary/90 active:bg-primary/80" } },
+            { when: { variant: Destructive, disabled: false, loading: false }, styles: { root: "hover:bg-destructive/90 active:bg-destructive/80" } },
+            { when: { variant: Secondary, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Outline, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Ghost, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Glass, disabled: false, loading: false }, styles: { root: "hover:bg-accent/35 active:bg-accent/55" } },
+            { when: { skin: Shadcn, terminal: false }, styles: { root: "rounded-md shadow-xs" } },
+            { when: { skin: Editorial, terminal: false }, styles: { root: "rounded-xs", label: "tracking-wide" } },
+            { when: { skin: Soft, terminal: false }, styles: { root: "rounded-full" } },
         ],
         default_variants: {
             variant: Primary,
@@ -138,32 +128,32 @@ recipe! {
         variants: {
             variant: crate::ButtonVariant {
                 Primary => {
-                    root: "bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80",
+                    root: "bg-primary border-primary hc:border-2",
                     icon: "text-primary-foreground",
                     spinner: "text-primary-foreground",
                 },
                 Destructive => {
-                    root: "bg-destructive border-destructive hc:border-2 hover:bg-destructive/90 active:bg-destructive/80",
+                    root: "bg-destructive border-destructive hc:border-2",
                     icon: "text-destructive-foreground",
                     spinner: "text-destructive-foreground",
                 },
                 Secondary => {
-                    root: "bg-secondary border-border hover:bg-accent active:bg-accent/80",
+                    root: "bg-secondary border-border",
                     icon: "text-secondary-foreground",
                     spinner: "text-secondary-foreground",
                 },
                 Outline => {
-                    root: "bg-surface border-border hc:border-2 hover:bg-accent active:bg-accent/80",
+                    root: "bg-surface border-border hc:border-2",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
                 Ghost => {
-                    root: "bg-transparent border-transparent hover:bg-accent active:bg-accent/80",
+                    root: "bg-transparent border-transparent",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
                 Glass => {
-                    root: "bg-transparent border-transparent hc:border-2 hc:border-border rounded-full hover:bg-accent/35 active:bg-accent/55",
+                    root: "bg-transparent border-transparent hc:border-2 hc:border-border rounded-full",
                     icon: "text-foreground",
                     spinner: "text-foreground",
                 },
@@ -206,24 +196,15 @@ recipe! {
             },
         },
         compound_variants: [
-            {
-                when: { skin: Shadcn, terminal: false },
-                styles: {
-                    root: "rounded-md shadow-xs",
-                },
-            },
-            {
-                when: { skin: Editorial, terminal: false },
-                styles: {
-                    root: "rounded-xs",
-                },
-            },
-            {
-                when: { skin: Soft, terminal: false },
-                styles: {
-                    root: "rounded-full",
-                },
-            },
+            { when: { variant: Primary, disabled: false, loading: false }, styles: { root: "hover:bg-primary/90 active:bg-primary/80" } },
+            { when: { variant: Destructive, disabled: false, loading: false }, styles: { root: "hover:bg-destructive/90 active:bg-destructive/80" } },
+            { when: { variant: Secondary, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Outline, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Ghost, disabled: false, loading: false }, styles: { root: "hover:bg-accent active:bg-accent/80" } },
+            { when: { variant: Glass, disabled: false, loading: false }, styles: { root: "hover:bg-accent/35 active:bg-accent/55" } },
+            { when: { skin: Shadcn, terminal: false }, styles: { root: "rounded-md shadow-xs" } },
+            { when: { skin: Editorial, terminal: false }, styles: { root: "rounded-xs" } },
+            { when: { skin: Soft, terminal: false }, styles: { root: "rounded-full" } },
         ],
         default_variants: {
             variant: Ghost,
@@ -241,7 +222,7 @@ recipe! {
     pub struct BadgeRecipe {
         slots: { root, label },
         base: {
-            root: "flex flex-row items-center justify-center max-w-full min-w-0 px-2 py-1 border rounded-full",
+            root: "flex flex-row items-center justify-center gap-1.5 max-w-full min-w-0 px-2 py-1 border rounded-full",
             label: "shrink min-w-0 text-xs font-semibold text-center",
         },
         variants: {
@@ -269,6 +250,10 @@ recipe! {
                 Hairline => {
                     root: "bg-subtle border-border rounded-sm",
                     label: "text-muted-foreground font-medium tracking-[0.8px]",
+                },
+                Glass => {
+                    root: "bg-popover/65 border-border/65 backdrop-blur-md hc:bg-popover hc:border-2 hc:border-border",
+                    label: "text-foreground",
                 },
             },
             subtle: bool {
@@ -313,6 +298,13 @@ recipe! {
                 styles: {
                     root: "bg-destructive-subtle border-border",
                     label: "text-destructive-text",
+                },
+            },
+            {
+                when: { variant: Glass, subtle: true },
+                styles: {
+                    root: "bg-popover/45 border-border/50",
+                    label: "text-foreground",
                 },
             },
             {
@@ -383,7 +375,7 @@ recipe! {
             {
                 when: { skin: Soft, terminal: false },
                 styles: {
-                    root: "rounded-2xl p-5",
+                    root: "rounded-2xl p-5 corner-squircle",
                 },
             },
         ],
@@ -496,8 +488,8 @@ recipe! {
         slots: { root, list, trigger, trigger_label, panel },
         base: {
             root: "flex flex-col gap-2 w-full",
-            list: "flex flex-row flex-wrap w-full min-w-0 gap-1 p-1 rounded-md bg-subtle border border-border",
-            trigger: "flex flex-row items-center justify-center min-w-0 min-h-8 px-3 py-2 rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            list: "flex flex-row flex-wrap w-full min-w-0 gap-1 p-1 rounded-lg bg-subtle border border-border",
+            trigger: "flex flex-row items-center justify-center min-w-0 min-h-8 px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-sm font-medium text-center text-muted-foreground",
             panel: "flex flex-col w-full min-w-0 p-3 gap-2 rounded-md bg-surface text-surface-foreground border border-border",
         },
@@ -525,81 +517,29 @@ recipe! {
                     trigger_label: "text-foreground",
                 },
             },
+            floating_pill: bool {
+                true => {
+                    list: "w-auto p-1.5 gap-1 rounded-full bg-popover/65 border-border/60 shadow-md hc:bg-popover hc:border-2 hc:border-border",
+                    trigger: "rounded-concentric border-transparent bg-transparent hover:bg-accent/40",
+                    trigger_label: "text-muted-foreground",
+                },
+            },
         },
+        compound_variants: [
+            {
+                when: { floating_pill: true, selected: true },
+                styles: {
+                    trigger: "rounded-concentric bg-surface/85 border-border/60 hc:bg-surface hc:border-border",
+                    trigger_label: "font-semibold text-foreground",
+                },
+            },
+        ],
         default_variants: {
             selected: false,
             disabled: false,
             vertical: false,
             glass: false,
-        },
-    }
-}
-
-recipe! {
-    /// Multi-part slot recipe for `Switch`.
-    pub struct SwitchRecipe {
-        slots: { root, track, thumb, label },
-        base: {
-            root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            track: "w-11 min-h-6 p-[3px] shrink-0 flex flex-row items-center justify-start rounded-full border bg-border-strong border-border-strong",
-            thumb: "w-[18px] min-h-[18px] rounded-full border-2 bg-surface border-surface",
-            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
-        },
-        variants: {
-            checked: bool {
-                true => {
-                    track: "justify-end bg-primary border-primary",
-                    thumb: "bg-primary-foreground border-primary-foreground",
-                },
-            },
-            disabled: bool {
-                true => {
-                    root: "cursor-not-allowed",
-                    track: "opacity-50",
-                    label: "opacity-50",
-                },
-            },
-        },
-        default_variants: {
-            checked: false,
-            disabled: false,
-        },
-    }
-}
-
-recipe! {
-    /// Multi-part slot recipe for `Checkbox`.
-    pub struct CheckboxRecipe {
-        slots: { root, box_el, indicator, label },
-        base: {
-            root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            box_el: "min-w-5 min-h-5 shrink-0 flex flex-row items-center justify-center rounded-sm border hc:border-2 bg-surface border-border-strong",
-            indicator: "text-sm font-bold leading-none text-center text-primary-foreground",
-            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
-        },
-        variants: {
-            checked: bool {
-                true => {
-                    box_el: "bg-primary border-primary",
-                },
-            },
-            indeterminate: bool {
-                true => {
-                    box_el: "bg-primary border-primary",
-                },
-            },
-            disabled: bool {
-                true => {
-                    root: "cursor-not-allowed",
-                    box_el: "opacity-50",
-                    label: "opacity-50",
-                },
-            },
-        },
-        default_variants: {
-            checked: false,
-            indeterminate: false,
-            disabled: false,
+            floating_pill: false,
         },
     }
 }
@@ -620,7 +560,3 @@ pub type InputSlots = InputRecipeSlots;
 pub type DialogSlots = DialogRecipeSlots;
 /// Concise alias for [`TabsRecipeSlots`] used on `TabsRoot` `slots:`.
 pub type TabsSlots = TabsRecipeSlots;
-/// Concise alias for [`SwitchRecipeSlots`] used on `Switch` `slots:`.
-pub type SwitchSlots = SwitchRecipeSlots;
-/// Concise alias for [`CheckboxRecipeSlots`] used on `Checkbox` `slots:`.
-pub type CheckboxSlots = CheckboxRecipeSlots;

@@ -9,7 +9,8 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**"]
+links = "nv_media_fit"
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**", "/cxx/include/**"]
 
 [package.metadata.docs.rs]
 all-features = true

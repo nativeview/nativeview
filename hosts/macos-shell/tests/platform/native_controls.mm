@@ -164,14 +164,14 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   log_native_fitting_sizes();
 
   NSWindow *window = [[NSWindow alloc]
-      initWithContentRect:NSMakeRect(0, 0, 1280, 2500)
+      initWithContentRect:NSMakeRect(0, 0, 1280, 4500)
                 styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)
                   backing:NSBackingStoreBuffered
                     defer:NO];
   window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 
   RCTNvMacComponentView *root =
-      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 2500)];
+      [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 4500)];
   [root registerTablePlugin:nv::svg::apple::make_svg_paint_component()];
   [root registerTablePlugin:nv::image::apple::make_image_view_component()];
   [root registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];

@@ -81,6 +81,15 @@ const int nvDefaultTextColor = 0xFF000000;
 Color nvColor(int packed) =>
     Color.fromARGB((packed >>> 24) & 0xFF, packed & 0xFF, (packed >>> 8) & 0xFF, (packed >>> 16) & 0xFF);
 
+/// Packs a Flutter [Color] into a little-endian `r | g << 8 | b << 16 | a << 24` word.
+int nvPackFlutterColorRgba(Color c) {
+  final r = (c.r * 255.0).round().clamp(0, 255);
+  final g = (c.g * 255.0).round().clamp(0, 255);
+  final b = (c.b * 255.0).round().clamp(0, 255);
+  final a = (c.a * 255.0).round().clamp(0, 255);
+  return r | (g << 8) | (b << 16) | (a << 24);
+}
+
 /// Flutter [FontWeight] nearest to CSS numeric [weight] (clamped to `100..900`).
 FontWeight nvFontWeight(int weight) => FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1];
 

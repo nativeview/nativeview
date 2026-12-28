@@ -7,7 +7,7 @@ use accesskit::{ActionRequest, Node, NodeId as AccessKitNodeId, TreeId, TreeInfo
 use nativeview_abi::table::effect;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::list_marker::is_counted_list_item;
+use nativeview_tables::tables::list_marker::is_counted_list_item_with;
 use nativeview_tables::tables::{Accessibility, DebugId, Layout, Position, Scroll};
 
 use crate::action::{
@@ -71,6 +71,7 @@ pub struct AccessKitTreeBridge {
     rel_buf: Vec<AccessKitNodeId>,
     inline_walk_stack: Vec<(NodeId, usize)>,
     inline_text_buf: String,
+    semantic_scratch: nativeview_engine::semantics::SemanticScratch,
     last_focus_store: Option<NodeId>,
     last_focus_a11y: Option<AccessKitNodeId>,
     last_scale: f32,
@@ -97,6 +98,7 @@ impl AccessKitTreeBridge {
             walk_stack: Vec::new(), reachable_order: Vec::new(), dirty_list: Vec::new(),
             child_buf: Vec::new(), visible_child_ids: Vec::new(), rel_buf: Vec::new(),
             inline_walk_stack: Vec::new(), inline_text_buf: String::new(),
+            semantic_scratch: nativeview_engine::semantics::SemanticScratch::new(),
             last_focus_store: None, last_focus_a11y: None, last_scale: 1.0,
             last_window_title: String::new(), last_sync_nodes_built: 0,
         }
@@ -344,7 +346,8 @@ impl AccessKitTreeBridge {
         self.collect_visible_children(store, geo, id);
         let built = build_a11y_node(
             store, geo, self.epoch, id, window_title, scale, &self.id_map, &self.hidden_id_map,
-            &self.child_buf, &mut self.rel_buf, &mut self.inline_walk_stack, &mut self.inline_text_buf,
+            &self.child_buf, &mut self.rel_buf, &mut self.inline_walk_stack, &mut self.semantic_scratch,
+            &mut self.inline_text_buf,
         );
         self.last_sync_nodes_built += 1;
         let idx = id.index();
@@ -515,9 +518,9 @@ impl AccessKitTreeBridge {
                 {
                     structural_bail = true;
                 }
-            } else {
-                bridge.push_dirty_unique(id, mark);
-            }
+            } else if id != NodeId::ROOT && bridge.is_tracked_live(id) == is_subtree_excluded(store, geo, id) {
+                structural_bail = true;
+            } else { bridge.push_dirty_unique(id, mark); }
         };
 
         for_each_a11y_dirty_node(changes, |id| queue_dirty(self, id));
@@ -526,21 +529,13 @@ impl AccessKitTreeBridge {
             let role_bit = 1u32 << Accessibility::ROLE.word();
             for (&id, _) in a11y.nodes.iter().zip(&a11y.masks).filter(|&(_, &m)| m & role_bit != 0) {
                 let siblings = store.parent(id).map_or(&[][..], |p| store.children(p));
-                siblings.iter().filter(|&&c| is_counted_list_item(store, c)).for_each(|&c| self.push_dirty_unique(c, mark));
+                siblings.iter().filter(|&&c| is_counted_list_item_with(store, c, |n| geo.is_display_none(store, n))).for_each(|&c| self.push_dirty_unique(c, mark));
             }
         }
-        for &id in extra_dirty {
-            queue_dirty(self, id);
-        }
-        for fid in [self.last_focus_store, raw_focus].into_iter().flatten() {
-            queue_dirty(self, fid);
-        }
-        if root_dirty {
-            self.push_dirty_unique(NodeId::ROOT, mark);
-        }
-        if structural_bail {
-            return None;
-        }
+        for &id in extra_dirty { queue_dirty(self, id); }
+        for fid in [self.last_focus_store, raw_focus].into_iter().flatten() { queue_dirty(self, fid); }
+        if root_dirty { self.push_dirty_unique(NodeId::ROOT, mark); }
+        if structural_bail { return None; }
 
         // A paragraph text edit can shift sibling inline link bounds even when the paragraph box
         // rect stays unchanged (`prev_rect == cur_rect`), so mark tracked semantic inline children.

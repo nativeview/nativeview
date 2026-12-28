@@ -4,11 +4,14 @@ use std::path::Path;
 use super::*;
 
 fn listed() -> impl Iterator<Item = &'static Function> {
-    [builders::OF_BOTH, builders::OF_ONE, types::CONSTANTS, types::FUNCTIONS, types::OTHERS]
-        .into_iter()
-        .flatten()
-        .copied()
-        .flatten()
+    [
+        builders::OF_BOTH, builders::OF_ONE, builders::VALIDATED,
+        types::CONSTANTS, types::FUNCTIONS, types::OTHERS,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+    .flatten()
 }
 
 #[test]

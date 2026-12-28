@@ -1,10 +1,12 @@
 //! Per-dispatch event context ([`EventCx`]) and zero-alloc borrowed [`DragPayloadView`].
 
-use nativeview_abi::{DragFileEntry, DragPayload, EventBatchBuf, ValidatedEvent};
+use nativeview_abi::{
+    DragFileEntry, DragPayload, EventBatchBuf, PastePayloadView, ValidatedEvent, VisibilityChange,
+};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::{capture, post_dispatch, EventRegistry, PostDispatchHookId};
+use super::{EventRegistry, PostDispatchHookId, capture, post_dispatch};
 
 /// Zero-alloc borrowed view over a decoded [`DragPayload`] backed by [`EventRegistry`]'s reusable
 /// scratch buffer.
@@ -170,7 +172,11 @@ impl<'a> EventCx<'a, ValidatedEvent<'_>> {
     pub fn decode_drag_payload(&mut self) -> Option<DragPayloadView<'_>> {
         if self.event.bytes().is_empty() {
             self.drag_scratch.clear();
-        } else if self.event.decode_drag_payload_into(self.drag_scratch).is_err() {
+        } else if self
+            .event
+            .decode_drag_payload_into(self.drag_scratch)
+            .is_err()
+        {
             self.drag_scratch.clear();
             return None;
         }
@@ -178,24 +184,72 @@ impl<'a> EventCx<'a, ValidatedEvent<'_>> {
             payload: self.drag_scratch,
         })
     }
+
+    /// Zero-copy, zero-allocation [`PastePayloadView`] for [`nativeview_abi::InteractionEvent::Paste`].
+    #[inline]
+    pub fn paste_payload(&self) -> Option<PastePayloadView<'_>> {
+        self.event.paste_payload()
+    }
+
+    /// Decoded [`VisibilityChange`] for [`nativeview_abi::LayoutEvent::Visibility`].
+    #[inline]
+    pub fn visibility_change(&self) -> Option<VisibilityChange> {
+        self.event.visibility_change()
+    }
+
+    /// Returns whether the node is currently visible (`Some(true/false)`) for
+    /// [`nativeview_abi::LayoutEvent::Visibility`].
+    #[inline]
+    pub fn is_visible(&self) -> Option<bool> {
+        self.event.is_visible()
+    }
+
+    /// Returns the intersection ratio (`0.0..=1.0`) for [`nativeview_abi::LayoutEvent::Visibility`].
+    #[inline]
+    pub fn intersection_ratio(&self) -> Option<f32> {
+        self.event.intersection_ratio()
+    }
 }
 
 /// Per-dispatch context passed to pre-dispatch [`super::ViewInputInterceptor`]s on [`super::EventRegistry`].
 pub struct ViewInputCtx<'a> {
     store: &'a NodeStore,
+    capture_requests: &'a mut PointerCaptureRequests,
+    captures: &'a mut capture::CaptureMirror,
     changed: bool,
 }
 
 impl<'a> ViewInputCtx<'a> {
     #[inline]
-    pub(crate) fn new(store: &'a NodeStore) -> Self {
-        Self { store, changed: false }
+    pub(crate) fn new(
+        store: &'a NodeStore,
+        capture_requests: &'a mut PointerCaptureRequests,
+        captures: &'a mut capture::CaptureMirror,
+    ) -> Self {
+        Self {
+            store,
+            capture_requests,
+            captures,
+            changed: false,
+        }
     }
 
     /// Borrows the surface's live [`NodeStore`].
     #[inline]
     pub fn store(&self) -> &NodeStore {
         self.store
+    }
+
+    /// W3C `setPointerCapture` from a pre-dispatch interceptor for the pointer carrying `ev`.
+    #[inline]
+    pub fn set_pointer_capture(&mut self, ev: &ValidatedEvent<'_>, node: NodeId) -> bool {
+        capture::request_capture_for(self.captures, self.capture_requests, ev, node, true)
+    }
+
+    /// W3C `releasePointerCapture` from a pre-dispatch interceptor for the pointer carrying `ev`.
+    #[inline]
+    pub fn release_pointer_capture(&mut self, ev: &ValidatedEvent<'_>, node: NodeId) -> bool {
+        capture::request_capture_for(self.captures, self.capture_requests, ev, node, false)
     }
 
     /// A pass-through interceptor ran app code that may have changed state (it still lets the

@@ -53,59 +53,51 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     private static let negZeroBits: UInt32 = 0x8000_0000
     private static let maxStops: UInt32 = 4096
 
-    @inline(__always)
-    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
-        UInt32(bytes[off])
-            | (UInt32(bytes[off + 1]) << 8)
-            | (UInt32(bytes[off + 2]) << 16)
-            | (UInt32(bytes[off + 3]) << 24)
-    }
-
     /// Zero-copy borrowed decoder validating an `nv.res.background_fill` buffer, returning `nil` on malformed data.
     public static func decode(_ bytes: UnsafeRawBufferPointer) -> NvBackgroundFillView? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
         let words = bytes.count / 4
-        let tag = loadU32(bytes, at: 0)
+        let tag = NvLittleEndian.loadU32(bytes, at: 0)
         switch tag {
         case 0:
             guard words == 2 else { return nil }
-            return .solid(Rgba(packed: loadU32(bytes, at: 4)))
+            return .solid(Rgba(packed: NvLittleEndian.loadU32(bytes, at: 4)))
         case 1:
             guard words >= 3 else { return nil }
-            let angle = Float(bitPattern: loadU32(bytes, at: 4))
-            let count = loadU32(bytes, at: 8)
+            let angle = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 4))
+            let count = NvLittleEndian.loadU32(bytes, at: 8)
             guard angle.isFinite, count <= maxStops, words == 3 + Int(count) * 2 else { return nil }
             var stops: [NvGradientStop] = []
             stops.reserveCapacity(min(Int(count), 16))
             for i in 0..<Int(count) {
-                let off = Float(bitPattern: loadU32(bytes, at: (3 + i * 2) * 4))
+                let off = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: (3 + i * 2) * 4))
                 guard off.isFinite else { return nil }
-                stops.append(NvGradientStop(offset: off, color: Rgba(packed: loadU32(bytes, at: (4 + i * 2) * 4))))
+                stops.append(NvGradientStop(offset: off, color: Rgba(packed: NvLittleEndian.loadU32(bytes, at: (4 + i * 2) * 4))))
             }
             return .linear(angleDeg: angle, stops: stops)
         case 2:
             guard words >= 5 else { return nil }
-            let cx = Float(bitPattern: loadU32(bytes, at: 4))
-            let cy = Float(bitPattern: loadU32(bytes, at: 8))
-            let radius = Float(bitPattern: loadU32(bytes, at: 12))
-            let count = loadU32(bytes, at: 16)
+            let cx = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 4))
+            let cy = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 8))
+            let radius = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 12))
+            let count = NvLittleEndian.loadU32(bytes, at: 16)
             guard cx.isFinite, cy.isFinite, radius.isFinite, radius >= 0,
                   count <= maxStops, words == 5 + Int(count) * 2
             else { return nil }
             var stops: [NvGradientStop] = []
             stops.reserveCapacity(min(Int(count), 16))
             for i in 0..<Int(count) {
-                let off = Float(bitPattern: loadU32(bytes, at: (5 + i * 2) * 4))
+                let off = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: (5 + i * 2) * 4))
                 guard off.isFinite else { return nil }
-                stops.append(NvGradientStop(offset: off, color: Rgba(packed: loadU32(bytes, at: (6 + i * 2) * 4))))
+                stops.append(NvGradientStop(offset: off, color: Rgba(packed: NvLittleEndian.loadU32(bytes, at: (6 + i * 2) * 4))))
             }
             return .radial(centerX: cx, centerY: cy, radius: radius, stops: stops)
         case 3:
             guard words == 6 else { return nil }
-            let spaceRaw = loadU32(bytes, at: 4)
+            let spaceRaw = NvLittleEndian.loadU32(bytes, at: 4)
             guard spaceRaw <= 4, let space = NvColorSpace(rawValue: UInt8(spaceRaw)) else { return nil }
-            let rw = loadU32(bytes, at: 8), gw = loadU32(bytes, at: 12)
-            let bw = loadU32(bytes, at: 16), aw = loadU32(bytes, at: 20)
+            let rw = NvLittleEndian.loadU32(bytes, at: 8), gw = NvLittleEndian.loadU32(bytes, at: 12)
+            let bw = NvLittleEndian.loadU32(bytes, at: 16), aw = NvLittleEndian.loadU32(bytes, at: 20)
             guard rw != negZeroBits, gw != negZeroBits, bw != negZeroBits, aw != negZeroBits else { return nil }
             let r = Float(bitPattern: rw), g = Float(bitPattern: gw)
             let b = Float(bitPattern: bw), a = Float(bitPattern: aw)
@@ -113,24 +105,24 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
             return .wideSolid(NvWideColor(r: r, g: g, b: b, a: a, space: space))
         case 4:
             guard words >= 5 else { return nil }
-            let cx = Float(bitPattern: loadU32(bytes, at: 4))
-            let cy = Float(bitPattern: loadU32(bytes, at: 8))
-            let startRad = Float(bitPattern: loadU32(bytes, at: 12))
-            let count = loadU32(bytes, at: 16)
+            let cx = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 4))
+            let cy = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 8))
+            let startRad = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: 12))
+            let count = NvLittleEndian.loadU32(bytes, at: 16)
             guard cx.isFinite, cy.isFinite, startRad.isFinite,
                   count >= 2, count <= maxStops, words == 5 + Int(count) * 2
             else { return nil }
             var prev: Float = 0
             for i in 0..<Int(count) {
-                let off = Float(bitPattern: loadU32(bytes, at: (5 + i * 2) * 4))
+                let off = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: (5 + i * 2) * 4))
                 guard off.isFinite, off >= 0, off <= 1, off >= prev else { return nil }
                 prev = off
             }
             var stops: [NvGradientStop] = []
             stops.reserveCapacity(Int(count))
             for i in 0..<Int(count) {
-                let off = Float(bitPattern: loadU32(bytes, at: (5 + i * 2) * 4))
-                stops.append(NvGradientStop(offset: off, color: Rgba(packed: loadU32(bytes, at: (6 + i * 2) * 4))))
+                let off = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: (5 + i * 2) * 4))
+                stops.append(NvGradientStop(offset: off, color: Rgba(packed: NvLittleEndian.loadU32(bytes, at: (6 + i * 2) * 4))))
             }
             return .conic(centerX: cx, centerY: cy, startAngleRad: startRad, stops: stops)
         default:
@@ -146,28 +138,20 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     public static func encodeSolid(_ rgba: Rgba) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(8)
-        func putU32(_ v: UInt32) {
-            out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
-            out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
-        }
-        putU32(0)
-        putU32(rgba.packed)
+        NvLittleEndian.appendU32(0, to: &out)
+        NvLittleEndian.appendU32(rgba.packed, to: &out)
         return out
     }
 
     public static func encodeWideSolid(_ color: NvWideColor) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(24)
-        func putU32(_ v: UInt32) {
-            out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
-            out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
-        }
-        putU32(3)
-        putU32(UInt32(color.space.rawValue))
-        putU32((color.r == 0 ? Float(0) : color.r).bitPattern)
-        putU32((color.g == 0 ? Float(0) : color.g).bitPattern)
-        putU32((color.b == 0 ? Float(0) : color.b).bitPattern)
-        putU32((color.a == 0 ? Float(0) : color.a).bitPattern)
+        NvLittleEndian.appendU32(3, to: &out)
+        NvLittleEndian.appendU32(UInt32(color.space.rawValue), to: &out)
+        NvLittleEndian.appendU32((color.r == 0 ? Float(0) : color.r).bitPattern, to: &out)
+        NvLittleEndian.appendU32((color.g == 0 ? Float(0) : color.g).bitPattern, to: &out)
+        NvLittleEndian.appendU32((color.b == 0 ? Float(0) : color.b).bitPattern, to: &out)
+        NvLittleEndian.appendU32((color.a == 0 ? Float(0) : color.a).bitPattern, to: &out)
         return out
     }
 
@@ -176,18 +160,14 @@ public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     ) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity((5 + stops.count * 2) * 4)
-        func putU32(_ v: UInt32) {
-            out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
-            out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
-        }
-        putU32(4)
-        putU32(centerX.bitPattern)
-        putU32(centerY.bitPattern)
-        putU32(startAngleRad.bitPattern)
-        putU32(UInt32(stops.count))
+        NvLittleEndian.appendU32(4, to: &out)
+        NvLittleEndian.appendU32(centerX.bitPattern, to: &out)
+        NvLittleEndian.appendU32(centerY.bitPattern, to: &out)
+        NvLittleEndian.appendU32(startAngleRad.bitPattern, to: &out)
+        NvLittleEndian.appendU32(UInt32(stops.count), to: &out)
         for s in stops {
-            putU32(s.offset.bitPattern)
-            putU32(s.color.packed)
+            NvLittleEndian.appendU32(s.offset.bitPattern, to: &out)
+            NvLittleEndian.appendU32(s.color.packed, to: &out)
         }
         return out
     }

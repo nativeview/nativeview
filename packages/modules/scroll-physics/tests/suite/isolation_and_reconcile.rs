@@ -440,7 +440,8 @@ fn momentum_chain_bails_out_when_ancestor_has_no_decay() {
         tx.edit::<Scroll>(inner)
             .axes(ScrollAxes::Vertical)
             .overscroll_behavior_y(OverscrollBehavior::Auto);
-        tx.edit::<ScrollPhysics>(inner).deceleration_per_ms(0.998);
+        tx.edit::<ScrollPhysics>(inner)
+            .deceleration_per_ms(nativeview_scroll_physics::ScrollDecelerationPerMs(0.998));
         tx.edit::<Layout>(leaf)
             .width(Length::points(300.0))
             .height(Length::points(1200.0))

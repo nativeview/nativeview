@@ -129,7 +129,7 @@ impl InspectedFixture {
             let backend = &self.backend;
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags,
+                overlay_flags: nativeview_engine::devtools::OverlayFlags(overlay_flags),
                 selected_node: selected,
                 hovered_node: hovered,
                 layout_of: &|id| backend.layout_of(id),
@@ -150,7 +150,7 @@ impl InspectedFixture {
             self.agent.handle(req, &mut ro, &ctx)
         };
         if let Some(f) = effects.overlay_flags {
-            self.overlay_flags = f;
+            self.overlay_flags = f.bits();
         }
         if let Some(sel) = effects.selected_node {
             self.selected = sel;
@@ -226,7 +226,8 @@ fn devtools_ui_isolates_store_picks_edits_switches_dock_modes_and_resets() {
             .iter()
             .find(|n| n.test_id.as_deref() == Some("demo-card"))
             .unwrap()
-            .node_id;
+            .node_id
+            .raw();
         dt_state.select_node(card_id);
         let detail = dt_state.detail.get().expect("detail loaded");
         assert_eq!(detail.components.len(), 1);
@@ -387,11 +388,11 @@ fn with_places(mut response: DevToolsResponse) -> DevToolsResponse {
     match &mut response {
         DevToolsResponse::Tree(tree) => {
             for node in &mut tree.nodes {
-                node.place = place(node.node_id);
+                node.place = place(node.node_id.raw());
             }
         }
         DevToolsResponse::NodeDetail(detail) => {
-            detail.place = place(detail.node_id);
+            detail.place = place(detail.node_id.raw());
             for (i, component) in detail.components.iter_mut().enumerate() {
                 component.used = place(100 + i as u32);
             }
@@ -435,8 +436,8 @@ fn the_inspector_shows_and_opens_the_places_in_the_source() {
     let detail = dt_app.surface().run_in_runtime(|| {
         let tree = dt_state.tree.get().unwrap();
         let card = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("demo-card")).unwrap();
-        assert_eq!(card.place.as_ref().unwrap().line, card.node_id);
-        dt_state.select_node(card.node_id);
+        assert_eq!(card.place.as_ref().unwrap().line, card.node_id.raw());
+        dt_state.select_node(card.node_id.raw());
         dt_state.detail.get().unwrap()
     });
     let _ = dt_app.surface_mut().reconcile_frame(FrameId(2));

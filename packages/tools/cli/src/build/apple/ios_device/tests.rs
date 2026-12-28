@@ -403,3 +403,212 @@ fn ios_archive_summary_includes_archive_export_ipa_and_upload() {
     assert!(summary.contains("upload:    App Store Connect (uploaded)"), "{summary}");
     assert!(summary.contains("submit:    App Store Review (submission sub-123)"), "{summary}");
 }
+
+fn synthetic_macho64(id_dylib: Option<&str>, load_dylibs: &[&str]) -> Vec<u8> {
+    let mut cmds = Vec::new();
+    let mut ncmds = 0u32;
+    let push_dylib_cmd = |cmds: &mut Vec<u8>, ncmds: &mut u32, cmd: u32, path: &str| {
+        let str_off = 24u32;
+        let raw_len = 24 + path.len() + 1;
+        let aligned = (raw_len + 7) & !7;
+        cmds.extend_from_slice(&cmd.to_le_bytes());
+        cmds.extend_from_slice(&(aligned as u32).to_le_bytes());
+        cmds.extend_from_slice(&str_off.to_le_bytes());
+        cmds.extend_from_slice(&0u32.to_le_bytes());
+        cmds.extend_from_slice(&0u32.to_le_bytes());
+        cmds.extend_from_slice(&0u32.to_le_bytes());
+        cmds.extend_from_slice(path.as_bytes());
+        cmds.resize(cmds.len() + (aligned - 24 - path.len()), 0);
+        *ncmds += 1;
+    };
+    if let Some(id) = id_dylib {
+        push_dylib_cmd(&mut cmds, &mut ncmds, 0x0D, id);
+    }
+    for &dep in load_dylibs {
+        push_dylib_cmd(&mut cmds, &mut ncmds, 0x0C, dep);
+    }
+    let mut out = Vec::with_capacity(32 + cmds.len());
+    out.extend_from_slice(&0xFEED_FACFu32.to_le_bytes()); // MH_MAGIC_64
+    out.extend_from_slice(&0x0100_000Cu32.to_le_bytes()); // CPU_TYPE_ARM64
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+    out.extend_from_slice(&ncmds.to_le_bytes());
+    out.extend_from_slice(&(cmds.len() as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&cmds);
+    out
+}
+
+#[test]
+fn ios_device_distribution_validator_enforces_staticlib_linking_and_tn2435() {
+    // 1. Link manifest with static updater + OTA guest archives and system frameworks PASSES.
+    let static_manifest = parse_ios_link_manifest(
+        "\
+OBJECT:/tmp/build/main.mm.o
+LIB:/tmp/build/libnv_runtime.a
+LIB:/tmp/build/libnativeview_updater.a
+LIB:/tmp/build/libnativeview_guest_wasm.a
+FRAMEWORK:UIKit
+FRAMEWORK:Foundation
+FRAMEWORK:Security
+",
+    );
+    assert!(validate_ios_device_link_manifest(&static_manifest).is_ok());
+    assert!(static_manifest.runtime_libs.is_empty());
+    assert_eq!(static_manifest.archive_inputs.len(), 4);
+
+    // 2. Link manifest containing a bare `.dylib` FAILS CLOSED per Apple TN2435.
+    let bad_manifest = parse_ios_link_manifest(
+        "LIB:/tmp/build/libnv_runtime.a\nSHARED_LIB:/tmp/build/libnativeview_updater.dylib\n",
+    );
+    let err = validate_ios_device_link_manifest(&bad_manifest).unwrap_err();
+    assert!(err.contains("TN2435") && err.contains("libnativeview_updater.dylib"), "{err}");
+
+    // 3. Exported iOS `.app` bundle with statically linked updater+OTA guest and valid NvApp.framework PASSES.
+    let tmp = tempfile::tempdir().unwrap();
+    let app_bundle = tmp.path().join("Demo.app");
+    fs::create_dir_all(app_bundle.join("Frameworks/NvApp.framework")).unwrap();
+    fs::write(
+        app_bundle.join("Info.plist"),
+        "<plist><dict><key>CFBundleExecutable</key><string>Demo</string></dict></plist>",
+    )
+    .unwrap();
+    fs::write(
+        app_bundle.join("Demo"),
+        synthetic_macho64(
+            None,
+            &[
+                "/System/Library/Frameworks/UIKit.framework/UIKit",
+                "/System/Library/Frameworks/Security.framework/Security",
+                "@rpath/NvApp.framework/NvApp",
+            ],
+        ),
+    )
+    .unwrap();
+    fs::write(
+        app_bundle.join("Frameworks/NvApp.framework/Info.plist"),
+        "<plist><dict><key>CFBundleExecutable</key><string>NvApp</string></dict></plist>",
+    )
+    .unwrap();
+    fs::write(
+        app_bundle.join("Frameworks/NvApp.framework/NvApp"),
+        synthetic_macho64(
+            Some("@rpath/NvApp.framework/NvApp"),
+            &["/System/Library/Frameworks/Foundation.framework/Foundation"],
+        ),
+    )
+    .unwrap();
+    validate_ios_device_bundle_distribution_eligibility(&app_bundle)
+        .expect("staticlib updater + OTA guest bundle should pass TN2435 validation");
+
+    // 4. Standalone `.dylib` inside `Frameworks/` FAILS CLOSED!
+    let stray_dylib = app_bundle.join("Frameworks/libnativeview_updater.dylib");
+    fs::write(&stray_dylib, b"stub").unwrap();
+    let dylib_err = validate_ios_device_bundle_distribution_eligibility(&app_bundle).unwrap_err();
+    assert!(dylib_err.contains("TN2435") && dylib_err.contains("libnativeview_updater.dylib"), "{dylib_err}");
+    fs::remove_file(&stray_dylib).unwrap();
+
+    // 5. Main binary with `LC_LOAD_DYLIB @rpath/libnativeview_guest_wasm.dylib` FAILS CLOSED!
+    fs::write(
+        app_bundle.join("Demo"),
+        synthetic_macho64(None, &["@rpath/libnativeview_guest_wasm.dylib"]),
+    )
+    .unwrap();
+    let lc_err = validate_ios_device_bundle_distribution_eligibility(&app_bundle).unwrap_err();
+    assert!(lc_err.contains("TN2435") && lc_err.contains("libnativeview_guest_wasm.dylib"), "{lc_err}");
+
+    // 6. Framework bundle with bad `LC_ID_DYLIB` FAILS CLOSED!
+    fs::write(
+        app_bundle.join("Demo"),
+        synthetic_macho64(None, &["@rpath/NvApp.framework/NvApp"]),
+    )
+    .unwrap();
+    fs::write(
+        app_bundle.join("Frameworks/NvApp.framework/NvApp"),
+        synthetic_macho64(Some("@rpath/NvApp.dylib"), &[]),
+    )
+    .unwrap();
+    let fw_err = validate_ios_device_bundle_distribution_eligibility(&app_bundle).unwrap_err();
+    assert!(fw_err.contains("TN2435") && fw_err.contains("LC_ID_DYLIB"), "{fw_err}");
+
+    // 7. Framework missing `LC_ID_DYLIB` FAILS CLOSED!
+    fs::write(
+        app_bundle.join("Frameworks/NvApp.framework/NvApp"),
+        synthetic_macho64(None, &[]),
+    )
+    .unwrap();
+    let missing_id_err = validate_ios_device_bundle_distribution_eligibility(&app_bundle).unwrap_err();
+    assert!(missing_id_err.contains("missing required LC_ID_DYLIB"), "{missing_id_err}");
+
+    // Restore valid framework and verify Apple Swift compatibility dylibs are allowed.
+    fs::write(
+        app_bundle.join("Frameworks/NvApp.framework/NvApp"),
+        synthetic_macho64(
+            Some("@rpath/NvApp.framework/NvApp"),
+            &["@rpath/libswift_Concurrency.dylib"],
+        ),
+    )
+    .unwrap();
+    fs::write(app_bundle.join("Frameworks/libswift_Concurrency.dylib"), b"swift").unwrap();
+    validate_ios_device_bundle_distribution_eligibility(&app_bundle)
+        .expect("Apple libswift compatibility dylib must be permitted");
+
+    // 8. Truncated/non-Mach-O main executable FAILS CLOSED!
+    fs::write(app_bundle.join("Demo"), b"not-a-macho").unwrap();
+    assert!(validate_ios_device_bundle_distribution_eligibility(&app_bundle).is_err());
+
+    // 9. Missing main executable FAILS CLOSED!
+    fs::remove_file(app_bundle.join("Demo")).unwrap();
+    assert!(validate_ios_device_bundle_distribution_eligibility(&app_bundle).is_err());
+
+    // 10. Development mode allows Xcode debug dylibs (`libMainThreadChecker.dylib`) while Distribution rejects them.
+    fs::write(
+        app_bundle.join("Demo"),
+        synthetic_macho64(None, &["@rpath/libMainThreadChecker.dylib"]),
+    )
+    .unwrap();
+    validate_ios_device_bundle(&app_bundle, IosBundleValidationMode::Development)
+        .expect("Development mode must allow Xcode debug dylibs");
+    assert!(validate_ios_device_bundle(&app_bundle, IosBundleValidationMode::Distribution).is_err());
+
+    // 11. `reconcile_ios_framework_dir` removes stale frameworks while keeping expected ones.
+    let stage = tmp.path().join("stage/Frameworks");
+    fs::create_dir_all(stage.join("Stale.framework")).unwrap();
+    fs::create_dir_all(stage.join("NvApp.framework")).unwrap();
+    let extra = reconcile_ios_framework_dir(&stage, &[], true).unwrap();
+    assert!(extra.is_empty());
+    assert!(!stage.join("Stale.framework").exists());
+    assert!(stage.join("NvApp.framework").is_dir());
+
+    // 12. Fat universal Mach-O (both FAT_MAGIC BE and FAT_CIGAM LE) validates EVERY slice independently.
+    let slice_ok = synthetic_macho64(Some("@rpath/NvApp.framework/NvApp"), &[]);
+    let slice_bad = synthetic_macho64(Some("@rpath/Wrong.dylib"), &[]);
+    let build_fat = |little_endian: bool, s1: &[u8], s2: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        let off1 = 8 + 40u32;
+        let off2 = off1 + s1.len() as u32;
+        let push_u32 = |buf: &mut Vec<u8>, v: u32| {
+            buf.extend_from_slice(&if little_endian { v.to_le_bytes() } else { v.to_be_bytes() });
+        };
+        out.extend_from_slice(&if little_endian { 0xBEBA_FECAu32 } else { 0xCAFE_BABEu32 }.to_be_bytes());
+        push_u32(&mut out, 2);
+        for (off, sz) in [(off1, s1.len() as u32), (off2, s2.len() as u32)] {
+            push_u32(&mut out, 0x0100_000C);
+            push_u32(&mut out, 0);
+            push_u32(&mut out, off);
+            push_u32(&mut out, sz);
+            push_u32(&mut out, 0);
+        }
+        out.extend_from_slice(s1);
+        out.extend_from_slice(s2);
+        out
+    };
+    for le in [false, true] {
+        let bad_fat = build_fat(le, &slice_ok, &slice_bad);
+        fs::write(app_bundle.join("Frameworks/NvApp.framework/NvApp"), &bad_fat).unwrap();
+        let err = validate_ios_device_bundle(&app_bundle, IosBundleValidationMode::Distribution)
+            .expect_err("second slice with bad LC_ID_DYLIB must fail");
+        assert!(err.contains("slice #1") && err.contains("LC_ID_DYLIB"), "le={le}: {err}");
+    }
+}

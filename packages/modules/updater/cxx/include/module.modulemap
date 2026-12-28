@@ -2,3 +2,9 @@ module CNvUpdaterPolicy [system] {
   header "nv/updater/policy.h"
   export *
 }
+
+module UpdaterHybridAbi [system] {
+  header "nv/updater/UpdaterHybridAbi.generated.h"
+  header "nv/updater/UpdaterHybridWire.generated.h"
+  export *
+}

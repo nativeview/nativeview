@@ -9,6 +9,7 @@ import '../generated/nv_abi_const.generated.dart';
 import 'hybrid.dart' show DynamicValue;
 import '../codec/key64.dart';
 import 'event.dart';
+import 'paste_codec.dart' show decodePastePayload, validatePasteAndVisibility;
 import '../scene/table_reader.dart' show f32FromBits, f32ToBits, nodeIndexMask;
 import '../codec/u64_math.dart' show isWeb, two32;
 import '../codec/utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Into, isValidUtf8, utf8EncodedLength;
@@ -30,16 +31,9 @@ const int _internalFramingMask =
 int _canonicalHandle(int raw) => (raw & nodeIndexMask) == 0 ? 0 : (raw & 0xFFFFFFFF);
 
 enum EventBatchErrorKind {
-  truncated,
-  trailingBytes,
-  invalidMagic,
-  unsupportedVersion,
-  spanOutOfBounds,
-  invalidUtf8,
-  invalidInlineKeyLen,
-  invalidSplitKeyLen,
-  invalidCustomNameLen,
-  conflictingFlags,
+  truncated, trailingBytes, invalidMagic, unsupportedVersion, spanOutOfBounds,
+  invalidUtf8, invalidInlineKeyLen, invalidSplitKeyLen, invalidCustomNameLen,
+  conflictingFlags, invalidPaste, pastePayloadTooLarge, invalidVisibility,
 }
 
 final class EventBatchException implements Exception {
@@ -217,6 +211,44 @@ final class EventBatch {
             p3 = e.trackpadPhase?.code ?? 0;
             // Trackpad samples carry no norm or extension record (Rust `validate_gesture_event`).
             flags &= ~(nvEventFlagTargetLocalNorm | nvEventFlagPointerExt);
+          case NvInteractionEvent.paste:
+            final pt = e.pasteText, ph = e.pasteHtml, pfList = e.pasteFiles;
+            final tLen = pt == null ? 0 : utf8EncodedLength(pt);
+            final hLen = ph == null ? 0 : utf8EncodedLength(ph);
+            var total = nvPasteHeaderBytes + tLen + hLen;
+            if (total > nvPasteMaxPayloadBytes) throw ArgumentError('paste payload exceeds $nvPasteMaxPayloadBytes bytes');
+            var trunc = e.pasteTruncated;
+            var kept = 0;
+            if (pfList != null) {
+              for (final f in pfList) {
+                if (kept >= nvPasteMaxFiles) { trunc = true; break; }
+                final need = nvPasteFileHeaderBytes + utf8EncodedLength(f.name) + utf8EncodedLength(f.mime) + f.bytes.length;
+                if (need > nvPasteMaxPayloadBytes - total) { trunc = true; break; }
+                total += need;
+                kept++;
+              }
+            }
+            p0 = (pt != null ? nvPasteFlagHasText : 0) | (ph != null ? nvPasteFlagHasHtml : 0) |
+                (kept > 0 ? nvPasteFlagHasFiles : 0) | (trunc ? nvPasteFlagTruncated : 0);
+            p1 = kept;
+            p2 = tLen;
+            p3 = hLen;
+            flags &= ~(nvEventFlagTargetLocalNorm | nvEventFlagRawPointer | nvEventFlagPointerExt | nvEventFlagScrub);
+            if (tLen > 0 || hLen > 0 || kept > 0) {
+              byteOff = arena.length;
+              arena..writeU32Le(nvPasteWireMagic)..writeU32Le(tLen)..writeU32Le(hLen)..writeU32Le(kept);
+              if (tLen > 0) arena.writeUtf8(pt!, tLen);
+              if (hLen > 0) arena.writeUtf8(ph!, hLen);
+              for (var fi = 0; fi < kept; fi++) {
+                final f = pfList![fi];
+                final nl = utf8EncodedLength(f.name), ml = utf8EncodedLength(f.mime);
+                arena..writeU32Le(nl)..writeU32Le(ml)..writeU32Le(f.bytes.length);
+                if (nl > 0) arena.writeUtf8(f.name, nl);
+                if (ml > 0) arena.writeUtf8(f.mime, ml);
+                if (f.bytes.isNotEmpty) arena.writeBytes(f.bytes);
+              }
+              byteLen = total;
+            }
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
@@ -360,6 +392,7 @@ final class EventBatch {
           throw EventBatchException(EventBatchErrorKind.invalidUtf8, 'event $i invalid custom name UTF-8');
         }
       }
+      validatePasteAndVisibility(i, view, base, flags, arena, off, len);
     }
   }
 
@@ -442,6 +475,9 @@ final class EventBatch {
         data = copySlices ? Uint8List.fromList(slice) : slice;
       }
 
+      String? pasteText, pasteHtml;
+      List<PasteFile>? pasteFiles;
+      var pasteTruncated = false;
       if (table == nvTableInteraction) {
         switch (NvInteractionEvent.fromCode(event)) {
           case NvInteractionEvent.press:
@@ -476,6 +512,10 @@ final class EventBatch {
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
           case NvInteractionEvent.keyUp:
+            break;
+          case NvInteractionEvent.paste:
+            final p = decodePastePayload(p0, p1, p2, p3, data);
+            pasteText = p.text; pasteHtml = p.html; pasteFiles = p.files; pasteTruncated = p.truncated;
           case null:
             break;
         }
@@ -512,6 +552,10 @@ final class EventBatch {
         name: name,
         data: data,
         value: value,
+        pasteText: pasteText,
+        pasteHtml: pasteHtml,
+        pasteFiles: pasteFiles,
+        pasteTruncated: pasteTruncated,
         p0: p0,
         p1: p1,
         p2: p2,
@@ -547,6 +591,12 @@ abstract final class _ArenaSink {
     final dst = _ensureWritable(src.length);
     dst.setRange(_len, _len + src.length, src);
     _len += src.length;
+  }
+
+  void writeU32Le(int value) {
+    final dst = _ensureWritable(4);
+    ByteData.sublistView(dst, _len, _len + 4).setUint32(0, value & 0xFFFFFFFF, Endian.little);
+    _len += 4;
   }
 
   void writePointerExt(PointerExt ext) {

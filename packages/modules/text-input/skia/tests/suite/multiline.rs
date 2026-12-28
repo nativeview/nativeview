@@ -126,7 +126,7 @@ impl Field {
 
     fn selection(&self) -> (usize, usize) {
         let focus = self.system.focus_state();
-        (focus.selection_anchor, focus.caret_byte_index)
+        (focus.selection_anchor, focus.caret_byte_index.raw())
     }
 
     fn caret(&self) -> LayoutRect {
@@ -196,7 +196,10 @@ impl Field {
     fn line_starts(&self) -> Vec<usize> {
         self.read(|text| {
             let mut out = vec![0];
-            while let Some(next) = text.next_line(*out.last().unwrap(), true, f32::MIN) {
+            while let Some(&last) = out.last() {
+                let Some(next) = text.next_line(last, true, f32::MIN) else {
+                    break;
+                };
                 out.push(next);
             }
             out
@@ -404,8 +407,9 @@ fn composed_text_wraps_with_the_line_and_the_input_method_stands_below_it() {
     let f = field("one\ntwo", Setup::default());
     f.put(7, 7);
     let line = f.caret();
+    let preedit = "にほんご";
     f.system
-        .set_ime_preedit(Some("にほんご".into()), Some((0, 0)));
+        .set_ime_preedit(Some(preedit.into()), Some((0, preedit.len())));
     let ime = f.caret();
     assert!(
         (ime.y - line.y).abs() <= 1.0 && (ime.x - line.x).abs() <= 2.0,
@@ -414,6 +418,9 @@ fn composed_text_wraps_with_the_line_and_the_input_method_stands_below_it() {
     let (caret, hit) = f.read(|text| (text.caret(7), text.hit(200.0, line.y + 2.0)));
     assert!(caret.x > ime.x + 40.0);
     assert_eq!(hit, 7);
+    f.system.set_ime_preedit(Some(preedit.into()), Some((0, 0)));
+    let start_caret = f.read(|text| text.caret(7));
+    assert!((start_caret.x - ime.x).abs() <= 2.0, "{start_caret:?} {ime:?}");
 }
 
 /// The caret stands where the painted letters end: the ink of a line reaches up to it, not past it.

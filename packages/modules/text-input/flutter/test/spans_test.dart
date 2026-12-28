@@ -39,6 +39,8 @@ final class _SpansFakeController extends ChangeNotifier implements NvCanvasContr
   @override
   ValueListenable<int> get closeRequestTarget => _closeTarget;
   @override
+  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
+  @override
   ValueListenable<int> get focusedNode => _focused;
   @override
   int get focusedNodeId => _focused.value;
@@ -76,6 +78,13 @@ final class _SpansFakeController extends ChangeNotifier implements NvCanvasContr
   @override
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
   @override
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+  @override
+  int forwardKeyDisposition(String key, String code,
+          {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) =>
+      nvInputDispositionPassThrough;
+  @override
   bool forwardKey(String key, String code,
           {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>
       false;
@@ -84,6 +93,7 @@ final class _SpansFakeController extends ChangeNotifier implements NvCanvasContr
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    interceptsBack.dispose();
     _focused.dispose();
     super.dispose();
   }

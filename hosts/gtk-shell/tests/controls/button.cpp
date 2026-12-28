@@ -93,7 +93,7 @@ void test_gtk_button_lifecycle_and_single_press() {
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 1u);
   flush(host);
   NV_CHECK(gtk_widget_get_sensitive(widget) == FALSE);
-  NV_CHECK(std::string(gtk_button_get_label(GTK_BUTTON(widget))) == "Delete...");
+  NV_CHECK(std::string(gtk_button_get_label(GTK_BUTTON(widget))) == "\xE2\x80\xA6");
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 0u);
   flush(host);
 

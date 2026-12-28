@@ -33,6 +33,10 @@ final class _RecordingCallbacks implements NvVideoPlatformCallbacks {
   @override
   void onBackendError(int sessionId, int sourceGen, int code, String message) =>
       events.add('error:$sessionId:$code:$message');
+
+  @override
+  void onBackendPipChanged(int sessionId, bool active, bool rejected, int requestGen) =>
+      events.add('pip:$sessionId:$active:$rejected:$requestGen');
 }
 
 void main() {
@@ -57,7 +61,7 @@ void main() {
 
   test('InMemoryVideoBackend, UnsupportedVideoBackend, and table metadata work without dart:ffi', () {
     expect(NvVideoTables.all, isNotEmpty);
-    expect(VideoPlayerTable.words, 6);
+    expect(VideoPlayerTable.words, 14);
     expect(normalizeVideoResizeMode(NvVideoResizeMode.cover), NvVideoResizeMode.cover);
     expect(normalizeVideoResizeMode(999), NvVideoResizeMode.contain);
     expect(VideoPlaybackState.fromRaw(VideoPlaybackState.playing.rawValue), VideoPlaybackState.playing);

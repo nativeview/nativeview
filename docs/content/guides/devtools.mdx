@@ -135,6 +135,34 @@ Select any element inside a component and press **Component Page** in the **Sour
 cargo nv debug source component KpiCard
 ```
 
+### Editing the element tree
+
+While `cargo nv dev` runs, you can rearrange and edit your `view!` tree directly from **Elements**. Structural edits update on screen right away without a rebuild and keep reactive state across moves. Selection follows the inserted, moved, wrapped, unwrapped, or extracted element automatically.
+
+- **Drag to reorder and reparent**: drag any editable tree row past 4 px to move it before, inside, or after another element in the same file. Hovering over a collapsed container expands it after a short pause, and drops onto descendants, leaf nodes, or another file are blocked visually.
+- **Action strip and context menu**: use the bar below the tree search input or right-click any row to insert, move among siblings, wrap in a `Node`, unwrap a container, extract a component, jump to source, or delete.
+- **Insert picker**: choose **+ Insert** (or press `I`) to search built-in primitives, project components, and UI library components by category. Required props are filled with sensible defaults, and you can choose **Inside**, **Before**, or **After** before pressing Enter.
+- **Extract component**: choose **Extract** to turn the selected subtree into a new PascalCase `#[component]`. The form locks while `cargo nv dev` rebuilds and keeps your draft if compilation fails.
+- **Undo, redo, and background verification**: use **Undo** and **Redo** in the toolbar to step across saved edits. Live sessions stream verification status from `cargo nv dev`: a **Verifying…** badge stays visible while the background check runs, clears once the check passes, and shows a dismissible rollback banner while refreshing the tree if a failed check reverts the edit.
+
+| Shortcut | Action |
+| --- | --- |
+| `I` | Open the Insert picker for the selected element |
+| `Alt+Up` / `Alt+Down` | Move the selected element up or down among siblings |
+| `Cmd/Ctrl+G` | Wrap the selected element in a `Node` |
+| `Cmd/Ctrl+Shift+G` | Unwrap the selected container element |
+| `Cmd/Ctrl+Alt+C` | Open the Extract component form |
+| `Backspace` / `Delete` | Remove the selected element |
+| `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` | Undo or redo the last saved source edit |
+| `Escape` | Cancel an active drag or close an open picker, menu, or draft |
+
+```bash title="Edit structure and list insertable components from the command line"
+cargo nv debug source components
+cargo nv debug source insert src/page.rs:12:9 --tag Text --at after --text "Saved"
+cargo nv debug source wrap src/page.rs:12:9 --tag Node --prop class="\"flex-col gap-2\""
+cargo nv debug source extract src/page.rs:12:9 --name SummaryCard
+```
+
 <LangOnly lang="rust">
 
 ## Writing a Runtime DevTools Plugin

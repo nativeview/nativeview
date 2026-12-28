@@ -47,13 +47,16 @@
 mod arena;
 mod binding;
 mod derived;
+mod drivers;
+pub use drivers::{ClipUncover, ProximityField};
 mod interpolate;
 mod modifiers;
 mod player;
+mod registry;
 
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{ Mutex, MutexGuard, PoisonError};
 
 use nativeview_abi::{ColorRgba, NodeId};
 
@@ -106,27 +109,12 @@ struct Shared {
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
 /// ([`MotionValueTickHook`], `MotionValueHook`, or the Web WAAPI driver).
 ///
-/// Arenas live for the rest of the process. Bindings are keyed by `NodeId`, so every surface
-/// needs its own arena (provided to its components through context and driven by that
-/// surface's hook); [`Self::global`] is the fallback for single-surface apps.
-#[derive(Clone, Copy)]
+/// Bindings are keyed by node id, so use one arena per surface. The last surface hook
+/// releases its storage. Copied handles cannot alias values on another surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MotionValues {
-    shared: &'static Shared,
+    id: u64,
 }
-
-impl std::fmt::Debug for MotionValues {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("MotionValues").field(&(self.shared as *const Shared)).finish()
-    }
-}
-
-impl PartialEq for MotionValues {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.shared, other.shared)
-    }
-}
-
-impl Eq for MotionValues {}
 
 impl Default for MotionValues {
     fn default() -> Self {
@@ -140,35 +128,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl MotionValues {
-    /// Creates a new arena (kept for the rest of the process).
-    pub fn new() -> Self {
-        let shared: &'static Shared = Box::leak(Box::new(Shared {
-            arena: Mutex::new(MotionValueArena::new()),
-            wakers: Mutex::new(Vec::new()),
-            time_scale: AtomicU32::new(1.0_f32.to_bits()),
-            time_scale_wakers: Mutex::new(Vec::new()),
-        }));
-        Self { shared }
-    }
-
-    /// The process-wide default arena.
-    pub fn global() -> Self {
-        static GLOBAL: OnceLock<MotionValues> = OnceLock::new();
-        *GLOBAL.get_or_init(Self::new)
-    }
-
     /// Runs `f` on the locked arena, then wakes the bound runtime if `f` made a frame necessary
     /// (an idle arena started animating or changed a bound value) and runs completion callbacks
     /// outside the lock. Reads never wake: a runtime with pending work is already scheduled.
     pub fn with_arena<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> R {
+        let Some(shared) = self.shared() else { return f(&mut MotionValueArena::empty()) };
         let (result, wake, mut done) = {
-            let mut arena = lock(&self.shared.arena);
+            let mut arena = lock(&shared.arena);
             let pending = |a: &MotionValueArena| a.needs_frame() || a.publish_dirty;
             let before = pending(&arena);
             let result = f(&mut arena);
             let scale_bits = arena.time_scale().to_bits();
-            if self.shared.time_scale.load(Ordering::Relaxed) != scale_bits {
-                self.shared.time_scale.store(scale_bits, Ordering::Release);
+            if shared.time_scale.load(Ordering::Relaxed) != scale_bits {
+                shared.time_scale.store(scale_bits, Ordering::Release);
             }
             let wake = !before && pending(&arena);
             let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
@@ -184,7 +156,8 @@ impl MotionValues {
     /// Runs `f` on the locked arena without waking or running callbacks.
     #[inline]
     pub fn with_arena_ref<R>(&self, f: impl FnOnce(&MotionValueArena) -> R) -> R {
-        f(&lock(&self.shared.arena))
+        let Some(shared) = self.shared() else { return f(&MotionValueArena::empty()) };
+        f(&lock(&shared.arena))
     }
 
     /// Frame driver entry, under one lock: runs `before` (e.g. pruning dead nodes), advances by
@@ -198,7 +171,8 @@ impl MotionValues {
         before: impl FnOnce(&mut MotionValueArena),
         after: impl FnOnce(&mut MotionValueArena),
     ) -> bool {
-        let mut arena = lock(&self.shared.arena);
+        let Some(shared) = self.shared() else { return false };
+        let mut arena = lock(&shared.arena);
         before(&mut arena);
         let needs = arena.tick(dt_s);
         after(&mut arena);
@@ -234,8 +208,9 @@ impl MotionValues {
     /// The waker is registered before the pending check, so a `set` racing with the bind either
     /// sees the new waker or leaves pending work this check finds: no wake is lost.
     pub(crate) fn bind_waker(&self, owner: u64, waker: DriverWaker) {
+        let Some(shared) = self.shared() else { return };
         {
-            let mut wakers = lock(&self.shared.wakers);
+            let mut wakers = lock(&shared.wakers);
             match wakers.iter_mut().find(|(o, _)| *o == owner) {
                 Some(entry) => entry.1 = waker,
                 None => wakers.push((owner, waker)),
@@ -249,19 +224,22 @@ impl MotionValues {
     /// Clears the waker bound by hook `owner` (other hooks' bindings stay). Waits for an
     /// in-flight wake, which runs under the same lock.
     pub(crate) fn unbind_waker(&self, owner: u64) {
-        lock(&self.shared.wakers).retain(|(o, _)| *o != owner);
+        let Some(shared) = self.shared() else { return };
+        lock(&shared.wakers).retain(|(o, _)| *o != owner);
     }
 
     /// Wakes every bound driver whose hook id passes `select`, under the waker lock.
     fn wake_drivers(&self, select: impl Fn(u64) -> bool) {
-        for (_, waker) in lock(&self.shared.wakers).iter().filter(|(o, _)| select(*o)) {
+        let Some(shared) = self.shared() else { return };
+        for (_, waker) in lock(&shared.wakers).iter().filter(|(o, _)| select(*o)) {
             waker.wake();
         }
     }
 
     /// Registers a linked declarative driver's waker to be woken on `time_scale` changes.
     pub(crate) fn bind_time_scale_waker(&self, owner: u64, waker: DriverWaker) {
-        let mut wakers = lock(&self.shared.time_scale_wakers);
+        let Some(shared) = self.shared() else { return };
+        let mut wakers = lock(&shared.time_scale_wakers);
         match wakers.iter_mut().find(|(o, _)| *o == owner) {
             Some(entry) => entry.1 = waker,
             None => wakers.push((owner, waker)),
@@ -270,7 +248,8 @@ impl MotionValues {
 
     /// Removes a linked declarative driver's `time_scale` waker.
     pub(crate) fn unbind_time_scale_waker(&self, owner: u64) {
-        lock(&self.shared.time_scale_wakers).retain(|(o, _)| *o != owner);
+        let Some(shared) = self.shared() else { return };
+        lock(&shared.time_scale_wakers).retain(|(o, _)| *o != owner);
     }
 
     /// Applies the user's motion preference to running and future animations.
@@ -285,7 +264,7 @@ impl MotionValues {
     /// `MotionDriver` linked to it (such as via [`install_tick_hooks`](crate::install_tick_hooks)).
     #[inline]
     pub fn time_scale(&self) -> f32 {
-        f32::from_bits(self.shared.time_scale.load(Ordering::Acquire))
+        self.shared().map_or(1.0, |s| f32::from_bits(s.time_scale.load(Ordering::Acquire)))
     }
 
     /// Sets the playback speed multiplier (`0.05..=8.0`) applied to animation ticks.
@@ -294,15 +273,16 @@ impl MotionValues {
     /// ignored. Also applies uniformly to any linked declarative motion drivers on the same
     /// surface.
     pub fn set_time_scale(&self, scale: f32) {
+        let Some(shared) = self.shared() else { return };
         let Some(clamped) = crate::clamp_time_scale(scale) else {
             return;
         };
-        let prev = self.shared.time_scale.swap(clamped.to_bits(), Ordering::AcqRel);
+        let prev = shared.time_scale.swap(clamped.to_bits(), Ordering::AcqRel);
         if prev == clamped.to_bits() {
             return;
         }
         self.with_arena(|a| a.set_time_scale(clamped));
-        for (_, waker) in lock(&self.shared.time_scale_wakers).iter() {
+        for (_, waker) in lock(&shared.time_scale_wakers).iter() {
             waker.wake();
         }
     }
@@ -326,6 +306,11 @@ impl MotionValues {
     /// Creates a source value starting at `initial` (`use_motion_value`).
     pub fn create(&self, initial: f32) -> MotionValue<f32> {
         self.handle(self.with_arena(|a| a.create(initial)))
+    }
+
+    /// A color source for [`crate::Timeline::to_color`] and color channel bindings.
+    pub fn create_color(&self, initial: ColorRgba) -> MotionValue<ColorRgba> {
+        self.handle(self.with_arena(|a| a.create_color(initial)))
     }
 
     /// Creates a value that follows `source` with spring physics (`use_spring`).
@@ -519,27 +504,14 @@ impl MotionValue<f32> {
         }
     }
 
-    /// [`Self::animate_with_on_complete`] whose callback also receives the started animation's
-    /// serial (see [`MotionValueArena::animation_serial`]), recorded under the start's lock so
-    /// even an animation that completes at once reports its own serial.
-    pub(crate) fn animate_keyed(&self, animation: MotionAnimation, on_complete: impl FnOnce(bool, u32) + Send + 'static) {
-        let serial = Arc::new(AtomicU32::new(0));
-        let started = Arc::clone(&serial);
-        let cb: CompletionCallback = Box::new(move |finished| on_complete(finished, started.load(Ordering::Relaxed)));
-        let mut cb = Some(cb);
-        self.live(|a| {
-            a.animate(self.id, animation, cb.take());
-            serial.store(a.animation_serial(self.id), Ordering::Relaxed);
-        });
-        if let Some(cb) = cb {
-            cb(false);
-        }
-    }
+}
 
-    /// Whether the value rests where animation `serial` left it: nothing animated, set, or
-    /// cancelled it since.
-    pub(crate) fn rests_after(&self, serial: u32) -> bool {
-        self.live(|a| a.animation(self.id).is_none() && a.animation_serial(self.id) == serial).unwrap_or(false)
+impl<T: MotionValueType> MotionValue<T> {
+    pub(crate) fn animate_parts(&self, parts: Vec<arena::Part>) {
+        let mut parts = parts.into_iter();
+        if let Some(first) = parts.next() {
+            self.live(|a| a.animate_parts(self.id, first, None, parts));
+        }
     }
 
     /// Stops the running animation at its current value.

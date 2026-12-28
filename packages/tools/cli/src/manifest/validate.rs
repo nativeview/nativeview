@@ -39,6 +39,17 @@ pub(crate) fn validate_env_var_name(field: &'static str, raw: &str) -> Result<St
     Ok(trimmed)
 }
 
+pub(crate) fn opt_env(field: &'static str, v: Option<String>) -> Result<Option<String>, ManifestError> {
+    v.as_deref().map(|s| validate_env_var_name(field, s)).transpose()
+}
+
+pub(crate) fn opt_label(
+    field: &'static str,
+    v: Option<String>,
+) -> Result<Option<String>, ManifestError> {
+    v.as_deref().map(|s| validate_non_empty_label(field, s)).transpose()
+}
+
 /// Validates an `http://` or `https://` URL without embedded whitespace.
 pub(crate) fn validate_http_url(field: &'static str, raw: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, raw)?;

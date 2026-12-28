@@ -8,8 +8,8 @@ use crate::id::NodeId;
 use super::{
     NV_OVERLAY_FLAG_BACKDROP_SCRIM, NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
     NV_OVERLAY_FLAG_LIGHT_DISMISS, NV_OVERLAY_FLAG_MASK, NV_OVERLAY_FLAG_MODAL,
-    NV_OVERLAY_FLAG_NATIVE, NV_OVERLAY_LAYER_MAX, NV_OVERLAY_LAYER_MENU, NV_OVERLAY_LAYER_MODAL,
-    NV_OVERLAY_LAYER_POPOVER, NV_OVERLAY_LAYER_HINT,
+    NV_OVERLAY_FLAG_NATIVE, NV_OVERLAY_LAYER_HINT, NV_OVERLAY_LAYER_MAX, NV_OVERLAY_LAYER_MENU,
+    NV_OVERLAY_LAYER_MODAL, NV_OVERLAY_LAYER_POPOVER, NV_OVERLAY_LAYER_TOAST,
 };
 
 crate::define_bitflags! {
@@ -48,6 +48,8 @@ impl NvOverlayLayer {
     pub const HINT: Self = Self(NV_OVERLAY_LAYER_HINT);
     /// Context or dropdown menu layer ([`NV_OVERLAY_LAYER_MENU`]).
     pub const MENU: Self = Self(NV_OVERLAY_LAYER_MENU);
+    /// Interactive notification toast layer hoisted above modals ([`NV_OVERLAY_LAYER_TOAST`]).
+    pub const TOAST: Self = Self(NV_OVERLAY_LAYER_TOAST);
     /// Largest valid layer discriminant ([`NV_OVERLAY_LAYER_MAX`]).
     pub const MAX: Self = Self(NV_OVERLAY_LAYER_MAX);
 

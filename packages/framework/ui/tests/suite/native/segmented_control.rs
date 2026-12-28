@@ -11,8 +11,8 @@ use nativeview_abi::{ColorRgba, EventBatchBuf, InteractionEvent, SurfaceId, Time
 use nativeview_backend_web::WebBackend;
 use nativeview_reactive::LocalSignal;
 use nativeview_segmented_control::{
-    SegmentedControl as SegmentedControlTable, SegmentedControlEvent, SegmentedControlEventBufExt,
-    read_segmented_options,
+    SegmentIndex, SegmentedControl as SegmentedControlTable, SegmentedControlEvent,
+    SegmentedControlEventBufExt, read_segmented_options,
 };
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
@@ -121,7 +121,7 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
         let row = store
             .try_row::<SegmentedControlTable>(seg_id)
             .expect("nv.segmented_control row");
-        assert_eq!(row.selected_index(), 0);
+        assert_eq!(row.selected_index(), SegmentIndex(0));
         assert_eq!(row.label(), "Time period");
         assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));
         assert!(row.listeners().contains(SegmentedControlEvent::Change));
@@ -149,7 +149,7 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
             );
         }
         let bare_row = store.try_row::<SegmentedControlTable>(bare_id).expect("bare seg");
-        assert_eq!(bare_row.selected_index(), -1);
+        assert_eq!(bare_row.selected_index(), SegmentIndex::NONE);
         assert!(!bare_row.listeners().contains(SegmentedControlEvent::Change));
 
         // > MAX_SEGMENTS options truncate cleanly to MAX_SEGMENTS instead of dropping all options.
@@ -158,7 +158,7 @@ fn native_segmented_control_handles_events_keys_pointer_disabled_web_and_skia() 
             .expect("oversized seg");
         let ov_opts = read_segmented_options(store, ov_row.options()).expect("truncated opts");
         assert_eq!(ov_opts.len(), nativeview_segmented_control::MAX_SEGMENTS);
-        assert_eq!(ov_row.selected_index(), 5);
+        assert_eq!(ov_row.selected_index(), SegmentIndex(5));
     }
 
     // SegmentedControlEvent::Change ignores already-selected (0), disabled (1), and out-of-bounds (99), accepts (2).

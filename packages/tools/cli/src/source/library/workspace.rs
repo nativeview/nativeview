@@ -8,7 +8,7 @@ use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_edit::{Patch, Project, StepOp};
 
 use crate::add::origin::base_snapshot_path;
-use crate::add::transform::{detect_ui_crate_from_cargo_toml, DEFAULT_UI_CRATE};
+use crate::add::transform::{DEFAULT_UI_CRATE, detect_ui_crate_from_cargo_toml};
 use crate::manifest::{NvManifest, UiSection};
 
 use super::{import_rewrite, is_app_rust_file};
@@ -84,7 +84,9 @@ pub(crate) fn detect_provider_app_root(
         if !is_app_rust_file(path) {
             continue;
         }
-        let Some(root) = crate_root_of_file(path) else { continue };
+        let Some(root) = crate_root_of_file(path) else {
+            continue;
+        };
         if !crate_has_provider(&sources.project, &root) {
             continue;
         }
@@ -131,7 +133,9 @@ pub(crate) fn detect_component_app_root(
         if !uses_sym {
             continue;
         }
-        let Some(root) = crate_root_of_file(path) else { continue };
+        let Some(root) = crate_root_of_file(path) else {
+            continue;
+        };
         let has_ident = exported_syms
             .iter()
             .any(|&sym| import_rewrite::token_ident_occurs(text, sym));
@@ -150,7 +154,10 @@ pub(crate) fn detect_component_app_root(
 /// 3. In multi-crate workspaces without an explicit anchor, the tracked crate containing a
 ///    `UiProvider` / `RecipeThemeProvider` / `ThemeProvider` (preferring one with
 ///    `nativeview.toml` or `src/main.rs`), never blindly the alphabetically first file.
-pub(crate) fn detect_app_root_for(sources: &Sources, anchor_file: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn detect_app_root_for(
+    sources: &Sources,
+    anchor_file: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(anchor) = anchor_file
         && let Some(root) = crate_root_of_file(anchor)
     {
@@ -164,7 +171,9 @@ pub(crate) fn detect_app_root_for(sources: &Sources, anchor_file: Option<&Path>)
         if !is_app_rust_file(path) {
             continue;
         }
-        let Some(root) = crate_root_of_file(path) else { continue };
+        let Some(root) = crate_root_of_file(path) else {
+            continue;
+        };
         let text = doc.text();
         let has_provider = text.contains("UiProvider")
             || text.contains("RecipeThemeProvider")

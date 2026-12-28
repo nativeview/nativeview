@@ -23,7 +23,9 @@ mod resource;
 #[cfg(test)]
 mod tests;
 
-pub use list::{Filter, FilterKind, FilterList};
+pub use list::{
+    Filter, FilterKind, FilterList, MAX_FILTER_BLUR_SIGMA, MAX_FILTER_MORPHOLOGY_RADIUS,
+};
 pub use lower::{FilterStage, FilterStages};
 pub use matrix::ColorMatrix;
 pub use resource::{FILTER_LIST_RECORD, FilterListRes, FilterListView};

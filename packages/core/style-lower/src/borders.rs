@@ -90,6 +90,20 @@ pub(crate) fn lower_side_border_style(
     target
 }
 
+pub(crate) fn lower_concentric_radius(
+    target: TokenStream,
+    min: Option<nativeview_style_syntax::CssLength>,
+    themed: bool,
+) -> TokenStream {
+    match min {
+        None => quote! { #target.rounded_concentric() },
+        Some(len) => {
+            let px = super::values::lower_css_length_px(len, themed);
+            quote! { #target.rounded_concentric_min(#px) }
+        }
+    }
+}
+
 pub(crate) fn lower_side_border_radius(
     target: TokenStream,
     side: RoundedSideTarget,

@@ -9,7 +9,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nativeview_accessibility::{AriaSortDirection, TableSemantics};
+    use nativeview_accessibility::{AriaSortDirection, AriaTableIndex, TableSemantics};
     use nativeview_accessibility_web::{install_accessibility_web, TableSemanticsWebSystem};
     use nativeview_backend_web::{WebBackend, WebTableSystem};
     use nativeview_engine::StoreBackend;
@@ -26,8 +26,8 @@ mod native {
                     tx.edit::<TableSemantics>(id)
                         .row_count(64)
                         .col_count(6)
-                        .row_index(i)
-                        .col_index((i % 6) + 1)
+                        .row_index(AriaTableIndex(i))
+                        .col_index(AriaTableIndex((i % 6) + 1))
                         .row_span(if i % 8 == 0 { 2 } else { 1 })
                         .col_span(if i % 10 == 0 { 2 } else { 1 })
                         .sort(if i == 1 {

@@ -414,7 +414,7 @@ void main() {
 
   test('CameraPreviewNode metadata constants match generated CameraPreviewTable', () {
     expect(CameraPreviewTable.key, Key64.of('nv.camera.preview'));
-    expect(CameraPreviewTable.words, 3);
+    expect(CameraPreviewTable.words, 9);
     expect(CameraPreviewTable.eventsWord, 0);
     for (final f in nvCameraTables.single.fields) {
       expect(f.fits(CameraPreviewTable.words), isTrue);

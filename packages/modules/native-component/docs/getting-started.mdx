@@ -26,17 +26,16 @@ pub fn EmbeddedRating() -> impl View {
 }
 ```
 
-```swift title="Swift (register factory + SwiftUI standard pack)"
+```swift title="Swift (register factory + NativeViewApple)"
 import NativeViewNativeComponentApple
-import NativeViewSwiftUI
-import NativeViewStandardSwift
+import NativeViewApple
 // Register your NvNativeComponentFactory by name, then mount the surface with
-// NvStandardComponents.makeRegistry() (or NvNativeComponentOverlayComponent()).
+// NvAppleSurfaceRepresentable on iOS/macOS.
 
 NvNativeComponentRegistry.shared.register(ratingCardFactory, forName: "RatingCard")
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "RatingCardDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
 )
 ```
 

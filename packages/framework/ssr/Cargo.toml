@@ -20,6 +20,7 @@ hyper = ["dep:nativeview-http-hyper", "dep:tokio"]
 wasip2 = ["dep:nativeview-http-wasip2"]
 
 [dependencies]
+nativeview-server = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-interop = { workspace = true, features = ["reactive"] }
@@ -61,6 +62,7 @@ harness = false
 required-features = ["hyper"]
 
 [dev-dependencies]
+sha2 = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

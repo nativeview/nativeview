@@ -161,6 +161,11 @@ assets = ["popup.js"]
     assert!(android_view.contains("android.support.customtabs.action.CustomTabsService"));
     assert!(android_view.contains("android.intent.action.SEND"));
     assert!(android_view.contains("android.intent.action.SEND_MULTIPLE"));
+    assert!(android_view.contains("android:name=\"io.github.nativeview.share.AttachmentProvider\""));
+    assert!(android_view.contains("android:authorities=\"io.github.nativeview.demo.nv.share\""));
+    assert!(android_view.contains("android:exported=\"false\""));
+    assert!(android_view.contains("android:grantUriPermissions=\"true\""));
+    assert!(!android.contains("io.github.nativeview.share.AttachmentProvider"));
 
     let mv3 = manifest.emit_web_mv3_manifest_json(&info).expect("mv3 json");
     let parsed: Value = serde_json::from_str(&mv3).expect("valid json");

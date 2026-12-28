@@ -30,11 +30,7 @@ pub struct TokenPreset {
 }
 
 fn color_to_hex(c: ColorRgba) -> String {
-    if c.a == 255 {
-        format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-    } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, c.a)
-    }
+    c.hex_css().to_string()
 }
 
 fn theme_color_tokens(theme: &Theme) -> [(&'static str, ColorRgba); 14] {
@@ -214,9 +210,7 @@ fn is_color_field(table: &str, field: &str) -> bool {
 
 fn is_spacing_field(table: &str, field: &str) -> bool {
     table == "nv.layout"
-        && (field.starts_with("padding")
-            || field.starts_with("margin")
-            || field.contains("gap"))
+        && (field.starts_with("padding") || field.starts_with("margin") || field.contains("gap"))
 }
 
 fn is_radius_field(table: &str, field: &str) -> bool {
@@ -241,8 +235,22 @@ mod tests {
 
         // Cross-polarity surface color must not mislabel under wrong theme
         let light_canvas = Theme::LIGHT.surface.canvas;
-        let light_bits = Rgba::new(light_canvas.r, light_canvas.g, light_canvas.b, light_canvas.a).to_bits();
-        assert!(match_field_token("nv.visual", "background", &WireValue::Color(light_bits), true).is_none());
+        let light_bits = Rgba::new(
+            light_canvas.r,
+            light_canvas.g,
+            light_canvas.b,
+            light_canvas.a,
+        )
+        .to_bits();
+        assert!(
+            match_field_token(
+                "nv.visual",
+                "background",
+                &WireValue::Color(light_bits),
+                true
+            )
+            .is_none()
+        );
 
         // `color_scheme` is an enum, not a color preset field
         assert!(presets_for_field("nv.visual", "color_scheme", true).is_empty());
@@ -260,6 +268,8 @@ mod tests {
         let rad = match_field_token("nv.visual", "border_radius", &WireValue::F32(8.0), true)
             .expect("radius token matched");
         assert_eq!(rad.token, "radius.md");
-        assert!(match_field_token("nv.layout", "border_radius", &WireValue::F32(8.0), true).is_none());
+        assert!(
+            match_field_token("nv.layout", "border_radius", &WireValue::F32(8.0), true).is_none()
+        );
     }
 }

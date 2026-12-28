@@ -72,11 +72,10 @@ SceneReader _buildCameraScene({
   );
 
   // Sparse CameraPreviewTable (slot 1) attached to node 1
-  final camWords = Uint32List.fromList(<int>[
-    0,
-    sessionId,
-    fit | (mirror << 2),
-  ]);
+  final camWords = Uint32List.fromList(CameraPreviewTable.defaults);
+  camWords[CameraPreviewTable.sessionId.word] = sessionId;
+  camWords[CameraPreviewTable.fit.word] =
+      (fit << CameraPreviewTable.fit.shift) | (mirror << CameraPreviewTable.mirror.shift);
   final camTable = TableReader.sparse(
     key: CameraPreviewTable.key,
     slot: 1,

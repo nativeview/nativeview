@@ -27,7 +27,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    NodeId, NvAnimKeyframe, NvLayoutRect, NvScrollContainer, NvScrollOffset, NV_COMP_ANIM_CAP_ALL,
+    NodeId, NvAnimKeyframe, NvLayoutRect, NvScrollContainer, NvScrollOffset, TimestampMs,
+    NV_COMP_ANIM_CAP_ALL,
 };
 use nativeview_engine::{FrameTickHook, ScenePublishOverrides, SlotWaker, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
@@ -67,8 +68,8 @@ pub struct DeclarativeMotionTickHook {
     last_applied_reduced: bool,
     last_applied_time_scale: f32,
     compositor_anim_caps: u32,
-    current_now_ms: Option<u64>,
-    last_step_now_ms: Option<u64>,
+    current_now_ms: Option<TimestampMs>,
+    last_step_now_ms: Option<TimestampMs>,
     keyframe_scratch: Vec<NvAnimKeyframe>,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
@@ -449,7 +450,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     #[inline]
     fn on_clock(&mut self, now_ms: u64) {
-        self.current_now_ms = Some(now_ms);
+        self.current_now_ms = Some(TimestampMs(now_ms));
     }
 
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
@@ -529,7 +530,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, now_ms: u64) -> TickDemand {
-        self.current_now_ms = Some(now_ms);
+        self.current_now_ms = Some(TimestampMs(now_ms));
         let store = tx.store();
         self.drain_commands(store);
         self.sync_pending_reduced_motion();

@@ -28,6 +28,8 @@ public final class BoxShapeNative {
     public static final byte VERB_CUBIC_TO = 2;
     /** {@code NV_PATH_VERB_CLOSE}: 0 floats. */
     public static final byte VERB_CLOSE = 3;
+    /** Wire tag for {@code BoxShape::Path} with {@code ShapeFillRule::NonZero}. */
+    public static final int TAG_PATH_NONZERO = 8;
 
     /** {@code nv_box_shape_resolve} status: invalid input or empty dimensions. */
     public static final int STATUS_INVALID = 0;
@@ -65,6 +67,10 @@ public final class BoxShapeNative {
     /** Installs a test backend ({@code null} restores direct JNI calls to {@code libnv_runtime}). */
     public static void setTestBackend(Backend backend) {
         testBackend = backend;
+    }
+
+    static boolean hasTestBackend() {
+        return testBackend != null;
     }
 
     /**
@@ -133,10 +139,11 @@ public final class BoxShapeNative {
         private ByteBuffer directCoords;
         private ByteBuffer directShape;
         private final int[] counts = new int[2];
+        private boolean inUse;
 
         /** Resolves {@code shapeBytes} at logical {@code (x, y, w, h)} with {@code insetPx} into {@code sink}. */
         public boolean resolve(
-                byte[] shapeBytes, float x, float y, float w, float h, float insetPx, PathSink sink) {
+                byte[] shapeBytes, float x, float y, float w, float h, float insetPx, ClipGeometry.PathSink sink) {
             return resolveTransformed(shapeBytes, x, y, w, h, insetPx, 0f, 0f, 1f, sink);
         }
 
@@ -145,7 +152,7 @@ public final class BoxShapeNative {
          * mutating position) at logical {@code (x, y, w, h)} with {@code insetPx} into {@code sink}.
          */
         public boolean resolve(
-                ByteBuffer shapeBuf, float x, float y, float w, float h, float insetPx, PathSink sink) {
+                ByteBuffer shapeBuf, float x, float y, float w, float h, float insetPx, ClipGeometry.PathSink sink) {
             return resolveBufferTransformed(shapeBuf, x, y, w, h, insetPx, 0f, 0f, 1f, sink);
         }
 
@@ -162,14 +169,14 @@ public final class BoxShapeNative {
                 float hPx,
                 float insetPx,
                 float density,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (!Float.isFinite(density) || !(density > 0f)) return false;
             final float inv = 1f / density;
             return resolveTransformed(
                     shapeBytes, 0f, 0f, wPx * inv, hPx * inv, insetPx * inv, oxPx, oyPx, density, sink);
         }
 
-        /** Zero-copy direct-buffer variant of {@link #resolveScaled(byte[], float, float, float, float, float, float, PathSink)}. */
+        /** Zero-copy direct-buffer variant of {@link #resolveScaled(byte[], float, float, float, float, float, float, ClipGeometry.PathSink)}. */
         public boolean resolveScaled(
                 ByteBuffer shapeBuf,
                 float oxPx,
@@ -178,7 +185,7 @@ public final class BoxShapeNative {
                 float hPx,
                 float insetPx,
                 float density,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (!Float.isFinite(density) || !(density > 0f)) return false;
             final float inv = 1f / density;
             return resolveBufferTransformed(
@@ -207,15 +214,23 @@ public final class BoxShapeNative {
                 float tx,
                 float ty,
                 float scale,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (shapeBytes == null || shapeBytes.length < 4 || sink == null) return false;
-            final Backend b = testBackend;
-            if (b != null) {
-                return resolveWithBackend(b, shapeBytes, x, y, w, h, insetPx, tx, ty, scale, sink);
+            if (inUse) {
+                return new Scratch().resolveTransformed(shapeBytes, x, y, w, h, insetPx, tx, ty, scale, sink);
             }
-            if (shapeBytes.length > 65536 * 4) return false;
-            final ByteBuffer staged = stageShapeBytes(shapeBytes);
-            return resolveDirect(staged, 0, shapeBytes.length, x, y, w, h, insetPx, tx, ty, scale, sink);
+            inUse = true;
+            try {
+                final Backend b = testBackend;
+                if (b != null) {
+                    return resolveWithBackend(b, shapeBytes, x, y, w, h, insetPx, tx, ty, scale, sink);
+                }
+                if (shapeBytes.length > 65536 * 4) return false;
+                final ByteBuffer staged = stageShapeBytes(shapeBytes);
+                return resolveDirect(staged, 0, shapeBytes.length, x, y, w, h, insetPx, tx, ty, scale, sink);
+            } finally {
+                inUse = false;
+            }
         }
 
         private boolean resolveBufferTransformed(
@@ -228,35 +243,43 @@ public final class BoxShapeNative {
                 float tx,
                 float ty,
                 float scale,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (shapeBuf == null || sink == null) return false;
             final int pos = ((Buffer) shapeBuf).position();
             final int len = ((Buffer) shapeBuf).limit() - pos;
             if (len < 4) return false;
-            final Backend b = testBackend;
-            if (b != null) {
-                final byte[] tmp = copySlice(shapeBuf, pos, len);
-                return resolveWithBackend(b, tmp, x, y, w, h, insetPx, tx, ty, scale, sink);
+            if (inUse) {
+                return new Scratch().resolveBufferTransformed(shapeBuf, x, y, w, h, insetPx, tx, ty, scale, sink);
             }
-            if (shapeBuf.isDirect()) {
-                return resolveDirect(shapeBuf, pos, len, x, y, w, h, insetPx, tx, ty, scale, sink);
+            inUse = true;
+            try {
+                final Backend b = testBackend;
+                if (b != null) {
+                    final byte[] tmp = copySlice(shapeBuf, pos, len);
+                    return resolveWithBackend(b, tmp, x, y, w, h, insetPx, tx, ty, scale, sink);
+                }
+                if (shapeBuf.isDirect()) {
+                    return resolveDirect(shapeBuf, pos, len, x, y, w, h, insetPx, tx, ty, scale, sink);
+                }
+                if (len > 65536 * 4) return false;
+                if (directShape == null || directShape.capacity() < len) {
+                    final int cap = grownCapacity(directShape == null ? 256 : directShape.capacity(), len, 65536 * 4);
+                    directShape = ByteBuffer.allocateDirect(cap).order(ByteOrder.LITTLE_ENDIAN);
+                }
+                ((Buffer) directShape).clear();
+                if (shapeBuf.hasArray()) {
+                    directShape.put(shapeBuf.array(), shapeBuf.arrayOffset() + pos, len);
+                } else {
+                    final ByteBuffer dup = shapeBuf.duplicate();
+                    ((Buffer) dup).position(pos);
+                    ((Buffer) dup).limit(pos + len);
+                    directShape.put(dup);
+                }
+                ((Buffer) directShape).flip();
+                return resolveDirect(directShape, 0, len, x, y, w, h, insetPx, tx, ty, scale, sink);
+            } finally {
+                inUse = false;
             }
-            if (len > 65536 * 4) return false;
-            if (directShape == null || directShape.capacity() < len) {
-                final int cap = grownCapacity(directShape == null ? 256 : directShape.capacity(), len, 65536 * 4);
-                directShape = ByteBuffer.allocateDirect(cap).order(ByteOrder.LITTLE_ENDIAN);
-            }
-            ((Buffer) directShape).clear();
-            if (shapeBuf.hasArray()) {
-                directShape.put(shapeBuf.array(), shapeBuf.arrayOffset() + pos, len);
-            } else {
-                final ByteBuffer dup = shapeBuf.duplicate();
-                ((Buffer) dup).position(pos);
-                ((Buffer) dup).limit(pos + len);
-                directShape.put(dup);
-            }
-            ((Buffer) directShape).flip();
-            return resolveDirect(directShape, 0, len, x, y, w, h, insetPx, tx, ty, scale, sink);
         }
 
         private boolean resolveDirect(
@@ -271,7 +294,7 @@ public final class BoxShapeNative {
                 float tx,
                 float ty,
                 float scale,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (directVerbs == null) directVerbs = ByteBuffer.allocateDirect(INITIAL_VERBS);
             if (directCoords == null) {
                 directCoords = ByteBuffer.allocateDirect(INITIAL_COORDS * 4).order(ByteOrder.nativeOrder());
@@ -368,7 +391,7 @@ public final class BoxShapeNative {
                 float tx,
                 float ty,
                 float scale,
-                PathSink sink) {
+                ClipGeometry.PathSink sink) {
             if (verbs == null) verbs = new byte[INITIAL_VERBS];
             if (coords == null) coords = new float[INITIAL_COORDS];
             int status = b.resolveBoxShape(shapeBytes, x, y, w, h, insetPx, verbs, coords, counts);
@@ -442,13 +465,13 @@ public final class BoxShapeNative {
      * steady-state allocations) and streams verbs into {@code sink}.
      */
     public static boolean resolve(
-            byte[] shapeBytes, float x, float y, float w, float h, float insetPx, PathSink sink) {
+            byte[] shapeBytes, float x, float y, float w, float h, float insetPx, ClipGeometry.PathSink sink) {
         return THREAD_SCRATCH.get().resolve(shapeBytes, x, y, w, h, insetPx, sink);
     }
 
-    /** Zero-copy direct-buffer variant of {@link #resolve(byte[], float, float, float, float, float, PathSink)}. */
+    /** Zero-copy direct-buffer variant of {@link #resolve(byte[], float, float, float, float, float, ClipGeometry.PathSink)}. */
     public static boolean resolve(
-            ByteBuffer shapeBuf, float x, float y, float w, float h, float insetPx, PathSink sink) {
+            ByteBuffer shapeBuf, float x, float y, float w, float h, float insetPx, ClipGeometry.PathSink sink) {
         return THREAD_SCRATCH.get().resolve(shapeBuf, x, y, w, h, insetPx, sink);
     }
 
@@ -464,11 +487,11 @@ public final class BoxShapeNative {
             float hPx,
             float insetPx,
             float density,
-            PathSink sink) {
+            ClipGeometry.PathSink sink) {
         return THREAD_SCRATCH.get().resolveScaled(shapeBytes, oxPx, oyPx, wPx, hPx, insetPx, density, sink);
     }
 
-    /** Zero-copy direct-buffer variant of {@link #resolveScaled(byte[], float, float, float, float, float, float, PathSink)}. */
+    /** Zero-copy direct-buffer variant of {@link #resolveScaled(byte[], float, float, float, float, float, float, ClipGeometry.PathSink)}. */
     public static boolean resolveScaled(
             ByteBuffer shapeBuf,
             float oxPx,
@@ -477,7 +500,7 @@ public final class BoxShapeNative {
             float hPx,
             float insetPx,
             float density,
-            PathSink sink) {
+            ClipGeometry.PathSink sink) {
         return THREAD_SCRATCH.get().resolveScaled(shapeBuf, oxPx, oyPx, wPx, hPx, insetPx, density, sink);
     }
 
@@ -533,6 +556,32 @@ public final class BoxShapeNative {
             }
         }
         return out;
+    }
+
+    /**
+     * Returns {@code true} when {@code shapeBytes} encodes a {@code BoxShape::Path} with the
+     * {@code NonZero} winding fill rule ({@link #TAG_PATH_NONZERO}).
+     */
+    public static boolean isNonZeroFillRule(byte[] shapeBytes) {
+        if (shapeBytes == null || shapeBytes.length < 4 || (shapeBytes.length & 3) != 0) return false;
+        final int tag = (shapeBytes[0] & 0xFF)
+                | ((shapeBytes[1] & 0xFF) << 8)
+                | ((shapeBytes[2] & 0xFF) << 16)
+                | ((shapeBytes[3] & 0xFF) << 24);
+        return tag == TAG_PATH_NONZERO;
+    }
+
+    /** Zero-copy {@link ByteBuffer} variant of {@link #isNonZeroFillRule(byte[])}. */
+    public static boolean isNonZeroFillRule(ByteBuffer shapeBuf) {
+        if (shapeBuf == null) return false;
+        final int pos = ((Buffer) shapeBuf).position();
+        final int rem = ((Buffer) shapeBuf).limit() - pos;
+        if (rem < 4 || (rem & 3) != 0) return false;
+        final int tag = (shapeBuf.get(pos) & 0xFF)
+                | ((shapeBuf.get(pos + 1) & 0xFF) << 8)
+                | ((shapeBuf.get(pos + 2) & 0xFF) << 16)
+                | ((shapeBuf.get(pos + 3) & 0xFF) << 24);
+        return tag == TAG_PATH_NONZERO;
     }
 
     /**

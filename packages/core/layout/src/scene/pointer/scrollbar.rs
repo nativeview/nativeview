@@ -13,7 +13,7 @@ use nativeview_store::NodeStore;
 
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::{
-    effective_scrollbar_content, scrollbar_thumb_drag_offset, scrollbar_thumbs, shows_scrollbars,
+    effective_scrollbar_content, scrollbar_thumb_drag_offset_rtl, scrollbar_thumbs_rtl,
     LaidOutScene,
 };
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -83,8 +83,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return None;
         }
         let mut cur = painted?;
+        if self.is_inert_under_modal(store, cur) {
+            return None;
+        }
         for _ in 0..MAX_TREE_DEPTH {
-            if shows_scrollbars(store, cur)
+            if self.style_cascade().shows_scrollbars(store, cur)
                 && let Some((rect, lx, ly)) = self.surface_point_to_local_box_with_overrides(
                     store,
                     cur,
@@ -100,17 +103,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 && let Some(raw_content) = self.scroll_content_size(store, cur)
             {
                 let axes = self.scroll_axes_allow(store, cur);
+                let is_rtl = self.style_cascade().is_rtl(store, cur);
                 let content = effective_scrollbar_content(rect, raw_content, axes);
                 let scroll = self.scroll_offset(cur);
                 let overscroll = self.scroll_overscroll(cur);
-                let (v, h) = scrollbar_thumbs(rect, scroll, content, overscroll);
+                let (v, h) = scrollbar_thumbs_rtl(rect, scroll, content, overscroll, is_rtl);
                 for (vertical, maybe_thumb) in [(true, v), (false, h)] {
                     let Some(th) = maybe_thumb else {
                         continue;
                     };
                     // Strip spans from half a thumb thickness inside the thumb to the container edge.
                     let (cross, strip_start, strip_end) = if vertical {
-                        (lx, th.x - 0.5 * th.width, rect.x + rect.width)
+                        if is_rtl {
+                            (lx, rect.x, th.x + th.width + 0.5 * th.width)
+                        } else {
+                            (lx, th.x - 0.5 * th.width, rect.x + rect.width)
+                        }
                     } else {
                         (ly, th.y - 0.5 * th.height, rect.y + rect.height)
                     };
@@ -123,12 +131,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         (lx, th.x, th.width, scroll.0)
                     };
                     let track_jump = if along < thumb_start || along > thumb_start + thumb_len {
-                        Some(scrollbar_thumb_drag_offset(
+                        Some(scrollbar_thumb_drag_offset_rtl(
                             rect,
                             content,
                             vertical,
                             start,
                             along - (thumb_start + 0.5 * thumb_len),
+                            is_rtl,
                         ))
                     } else {
                         None
@@ -187,7 +196,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         self.scrollbar_drag = None;
                         return false;
                     }
-                    if !store.is_connected(d.node) || !shows_scrollbars(store, d.node) {
+                    if !store.is_connected(d.node)
+                        || !self.style_cascade().shows_scrollbars(store, d.node)
+                    {
                         self.scrollbar_drag = None;
                         return true;
                     }
@@ -206,14 +217,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         return true;
                     };
                     let axes = self.scroll_axes_allow(store, d.node);
+                    let is_rtl = self.style_cascade().is_rtl(store, d.node);
                     let content = effective_scrollbar_content(rect, raw_content, axes);
                     let along = if d.vertical { ly } else { lx };
-                    let target = scrollbar_thumb_drag_offset(
+                    let target = scrollbar_thumb_drag_offset_rtl(
                         rect,
                         content,
                         d.vertical,
                         d.start,
                         along - d.press,
+                        is_rtl,
                     );
                     self.apply_scrollbar_axis_offset(
                         store,

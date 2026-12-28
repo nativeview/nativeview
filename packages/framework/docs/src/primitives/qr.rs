@@ -195,10 +195,28 @@ pub fn active_public_url(state: DocsState) -> Option<String> {
 /// Formats a Native View Companion deep link (`nv://open?url=<percent-encoded>`) for `public_url`.
 #[must_use]
 pub fn companion_open_url(public_url: &str) -> String {
+    percent_encode_nv_open("url", public_url)
+}
+
+/// Formats a Native View route handoff deep link (`nv://open?route=<percent-encoded>`) for `route`.
+#[must_use]
+pub fn companion_route_open_url(route: &str) -> String {
+    let trimmed = route.trim();
+    let normalized = if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    };
+    percent_encode_nv_open("route", &normalized)
+}
+
+fn percent_encode_nv_open(param: &str, value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(14 + public_url.len() * 2);
-    out.push_str("nv://open?url=");
-    for &b in public_url.as_bytes() {
+    let mut out = String::with_capacity(11 + param.len() + value.len() * 2);
+    out.push_str("nv://open?");
+    out.push_str(param);
+    out.push('=');
+    for &b in value.as_bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
             out.push(b as char);
         } else {

@@ -1,0 +1,8 @@
+name: nativeview_audio_dart
+description: NativeView Audio bindings for Dart applications.
+version: 0.2.0
+resolution: workspace
+environment:
+  sdk: ^3.6.0
+dependencies:
+  nativeview_host: ^0.2.0

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use nativeview_backend_skia::{
-    ExternalTextureBinding, ExternalTextureQuery, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
-    TextureFilter, TextureRects,
+    CompositorTableSystem, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use nativeview_camera::{camera_session_texture_id, CameraFrameHub, CAMERA_TEXTURE_ID_TAG};
 use nativeview_camera::CameraPreviewTable;
@@ -41,12 +41,21 @@ const _: () = {
     assert!(ImageSampling::High as u8 == TextureFilter::Mipmap as u8);
 };
 
-impl SkiaTableSystem for CameraSkiaSystem {
+impl CompositorTableSystem for CameraSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         CameraPreviewTable::slot()
     }
 
+    fn reset(&self) {
+        // Intentionally do NOT clear `self.hub` here: `CameraFrameHub` is shared across windows /
+        // surfaces, so resetting one window's Skia backend must never wipe sibling windows' live
+        // preview frames. Individual sessions are evicted on session close / surface teardown.
+        let _ = &self.hub;
+    }
+}
+
+impl SkiaTableSystem for CameraSkiaSystem {
     #[inline]
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
         false
@@ -66,14 +75,21 @@ impl SkiaTableSystem for CameraSkiaSystem {
         query: &mut ExternalTextureQuery<'_>,
     ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<CameraPreviewTable>(node)?;
-        let texture_id = camera_session_texture_id(row.session_id());
+        let texture_id = camera_session_texture_id(row.session_id().0);
         if !texture_id.is_valid() {
             return None;
         }
         let quarter_turns = row.orientation_lock().quarter_turns();
         let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, quarter_turns)?;
-        let fit = row.fit().to_image_fit();
-        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w as f32, eff_h as f32, fit)?;
+        let p = compute_placement(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            eff_w as f32,
+            eff_h as f32,
+            row.framing(),
+        )?;
         Some(ExternalTextureBinding {
             texture_id,
             rects: TextureRects {
@@ -84,13 +100,6 @@ impl SkiaTableSystem for CameraSkiaSystem {
             mirror: row.mirror().to_external_mirror(),
             quarter_turns,
         })
-    }
-
-    fn reset(&self) {
-        // Intentionally do NOT clear `self.hub` here: `CameraFrameHub` is shared across windows /
-        // surfaces, so resetting one window's Skia backend must never wipe sibling windows' live
-        // preview frames. Individual sessions are evicted on session close / surface teardown.
-        let _ = &self.hub;
     }
 }
 
@@ -108,7 +117,7 @@ mod tests {
     use super::*;
     use nativeview_backend_skia::ExternalMirrorMode;
     use nativeview_camera::{
-        CameraMirrorMode, CameraOrientationLock, CameraResizeMode, ImageSampling,
+        CameraMirrorMode, CameraOrientationLock, CameraResizeMode, CameraSessionId, ImageSampling,
     };
     use nativeview_store::ChangeSet;
 
@@ -121,21 +130,21 @@ mod tests {
         let portrait = tx.create();
         let auto_orient = tx.create();
         tx.set_children(NodeId::ROOT, &[unbound, bound, portrait, auto_orient]);
-        tx.edit::<CameraPreviewTable>(unbound).session_id(0);
+        tx.edit::<CameraPreviewTable>(unbound).session_id(CameraSessionId::NONE);
         tx.edit::<CameraPreviewTable>(bound)
-            .session_id(7)
+            .session_id(CameraSessionId(7))
             .fit(CameraResizeMode::Contain)
             .mirror(CameraMirrorMode::Always)
             .orientation_lock(CameraOrientationLock::LandscapeRight)
             .sampling(ImageSampling::Nearest);
         tx.edit::<CameraPreviewTable>(portrait)
-            .session_id(8)
+            .session_id(CameraSessionId(8))
             .fit(CameraResizeMode::Cover)
             .mirror(CameraMirrorMode::Never)
             .orientation_lock(CameraOrientationLock::Portrait)
             .sampling(ImageSampling::High);
         tx.edit::<CameraPreviewTable>(auto_orient)
-            .session_id(9)
+            .session_id(CameraSessionId(9))
             .fit(CameraResizeMode::Fill)
             .mirror(CameraMirrorMode::Auto)
             .orientation_lock(CameraOrientationLock::Auto);
@@ -169,5 +178,39 @@ mod tests {
         assert_eq!(b_auto.mirror, ExternalMirrorMode::Auto);
         assert_eq!(b_auto.quarter_turns, None);
         assert_eq!(b_auto.rects.dst, [0.0, 0.0, 100.0, 100.0]);
+    }
+
+    #[test]
+    fn camera_binding_honors_shared_framing_position_view_box_and_all_five_fits() {
+        use nativeview_media_fit::{Framing, ImageFit, ObjectPosition, ViewBox};
+
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let framed = tx.create();
+        let scale_down = tx.create();
+        tx.set_children(NodeId::ROOT, &[framed, scale_down]);
+        tx.edit::<CameraPreviewTable>(framed)
+            .session_id(CameraSessionId(15))
+            .framing(
+                Framing::new(ImageFit::Contain)
+                    .with_position(ObjectPosition::new(1.0, 0.0))
+                    .with_view_box(ViewBox::new(0.0, 0.0, 0.5, 1.0)),
+            );
+        tx.edit::<CameraPreviewTable>(scale_down)
+            .session_id(CameraSessionId(16))
+            .fit(CameraResizeMode::ScaleDown);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let sys = CameraSkiaSystem::new();
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
+        let mut q = ExternalTextureQuery::fixed_size(200, 100);
+        let b_framed = sys.external_texture(&store, framed, rect, &mut q).unwrap();
+        assert_eq!(b_framed.rects.src, [0.0, 0.0, 100.0, 100.0]);
+        assert_eq!(b_framed.rects.dst, [0.0, 0.0, 100.0, 100.0]);
+
+        let mut q_small = ExternalTextureQuery::fixed_size(60, 40);
+        let b_sd = sys.external_texture(&store, scale_down, rect, &mut q_small).unwrap();
+        assert_eq!(b_sd.rects.dst, [20.0, 30.0, 60.0, 40.0]);
     }
 }

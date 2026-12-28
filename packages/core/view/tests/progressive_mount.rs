@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_abi::{DurationUs, FrameId, SurfaceId};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_reactive::{current_scope_id, set_scope_activity, ScopeActivity, ScopeId, Signal};
 use nativeview_tables::tables::register_core_tables;
@@ -20,7 +20,7 @@ fn progressive_mount_spreads_items_across_frames_and_removes_spacer() {
     let budget = MountBudget {
         initial_count: 4,
         max_items_per_frame: 3,
-        frame_budget_us: 1_000_000,
+        frame_budget_us: DurationUs(1_000_000),
         eager: false,
     };
 
@@ -70,7 +70,7 @@ fn ensure_index_and_ensure_mounted_jump_synchronously() {
     let budget = MountBudget {
         initial_count: 2,
         max_items_per_frame: 2,
-        frame_budget_us: 1_000_000,
+        frame_budget_us: DurationUs(1_000_000),
         eager: false,
     };
 
@@ -120,7 +120,7 @@ fn ensure_mounted_before_mount_raises_the_first_frame_floor() {
     let budget = MountBudget {
         initial_count: 2,
         max_items_per_frame: 2,
-        frame_budget_us: 1_000_000,
+        frame_budget_us: DurationUs(1_000_000),
         eager: false,
     };
     let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(5), move || {
@@ -174,7 +174,7 @@ fn suspended_or_disposed_scope_stops_ticking_and_resumes_on_reactivate() {
     let budget = MountBudget {
         initial_count: 2,
         max_items_per_frame: 2,
-        frame_budget_us: 1_000_000,
+        frame_budget_us: DurationUs(1_000_000),
         eager: false,
     };
 

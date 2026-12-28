@@ -208,3 +208,30 @@ test('navigator.share resolves to Completed and maps AbortError/NotAllowedError 
     },
   );
 });
+
+test('file sharing preflights the precise file and preserves byte offsets, names and MIME', async () => {
+  const rt = makeRuntime();
+  const host = createShareHost(undefined, rt);
+  const attachment = { data: Uint8Array.of(1, 0, 255, 3).subarray(1, 3), name: 'résumé.pdf', mimeType: 'application/pdf' };
+  let preflight;
+  let received;
+  await withNavigator({
+    canShare: data => { preflight = data; return true; },
+    share: async data => { received = data; },
+  }, async () => {
+    await host.share({ attachment });
+    assert.equal(preflight, received);
+    const [file] = received.files;
+    assert.equal(file.name, attachment.name);
+    assert.equal(file.type, attachment.mimeType);
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), attachment.data);
+    for (const name of ['', '..', 'CON .txt', 'COM0', 'LPT0.txt', 'COM\u00b9.pdf', 'LPT\u00b2 .bin', 'COM\u00b3', 'a/b', 'a\\b', 'name.', 'NUL', 'CON.txt']) {
+      await assert.rejects(() => host.share({ attachment: { ...attachment, name } }), { code: rt.InvalidArg });
+    }
+  });
+  for (const canShare of [undefined, () => false, () => { throw Error(); }]) {
+    await withNavigator({ canShare, share: assert.fail }, async () => {
+      await assert.rejects(() => host.share({ attachment }), { code: rt.Unsupported });
+    });
+  }
+});

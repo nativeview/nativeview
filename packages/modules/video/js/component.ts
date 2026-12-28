@@ -1,15 +1,24 @@
+import { NvMediaSessionElement, parseNumAttr } from '@nativeview/host';
 import {
   VIDEO_BIND_EVENT,
   VIDEO_INITIAL_SRC_ATTR,
+  VIDEO_PIP_ATTR,
   VIDEO_SESSION_ATTR,
 } from '../web/js/host.js';
 
-export type NvVideoFit = 'contain' | 'cover' | 'fill';
+export type NvVideoFit = 'contain' | 'cover' | 'fill' | 'none' | 'scale-down';
 
 export interface NvVideoProps {
   sessionId?: number;
   fit?: NvVideoFit;
+  positionX?: number;
+  positionY?: number;
+  viewX?: number;
+  viewY?: number;
+  viewW?: number;
+  viewH?: number;
   controls?: boolean;
+  pip?: boolean;
   posterUri?: string;
   initialSrc?: string;
 }
@@ -17,59 +26,52 @@ export interface NvVideoProps {
 const OBSERVED_ATTRIBUTES = [
   'session-id',
   'fit',
+  'position-x',
+  'position-y',
+  'view-x',
+  'view-y',
+  'view-w',
+  'view-h',
   'controls',
+  'pip',
   'poster-uri',
   'initial-src',
 ] as const;
 
 function normalizeFit(value: string | null | undefined): NvVideoFit {
-  if (value === 'cover' || value === 'fill') return value;
+  if (value === 'cover' || value === 'fill' || value === 'none' || value === 'scale-down') return value;
   return 'contain';
 }
-
-const BaseHTMLElement: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
 
 /**
  * Light-DOM Custom Element `<nv-video>` mounting a native `<video playsinline>` element bound to
  * `@nativeview/video`'s `WebVideoHost` / `VideoClient` via `nvvideoplayer` events.
  */
-export class NvVideoElement extends BaseHTMLElement {
+export class NvVideoElement extends NvMediaSessionElement<NvVideoFit> {
   static readonly observedAttributes: readonly string[] = OBSERVED_ATTRIBUTES;
 
   private _video: HTMLVideoElement | null = null;
-  private _sessionId = 0;
-  private _fit: NvVideoFit = 'contain';
+  private _positionX = 0.5;
+  private _positionY = 0.5;
+  private _viewX = 0;
+  private _viewY = 0;
+  private _viewW = 1;
+  private _viewH = 1;
   private _controls = true;
+  private _pip = false;
   private _posterUri = '';
   private _initialSrc = '';
 
+  constructor() {
+    super('contain');
+  }
+
+  protected override normalizeFit(value: string | null | undefined): NvVideoFit {
+    return normalizeFit(value);
+  }
+
   get videoElement(): HTMLVideoElement | null {
     return this._video;
-  }
-
-  get sessionId(): number {
-    return this._sessionId;
-  }
-
-  set sessionId(value: number) {
-    const next = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
-    if (this._sessionId === next) return;
-    this._sessionId = next;
-    this.syncVideoElement();
-  }
-
-  get fit(): NvVideoFit {
-    return this._fit;
-  }
-
-  set fit(value: NvVideoFit) {
-    const next = normalizeFit(value);
-    if (this._fit === next) return;
-    this._fit = next;
-    this.syncVideoElement();
   }
 
   get controls(): boolean {
@@ -82,6 +84,35 @@ export class NvVideoElement extends BaseHTMLElement {
     this._controls = next;
     this.syncVideoElement();
   }
+
+  get pip(): boolean {
+    return this._pip;
+  }
+
+  set pip(value: boolean) {
+    const next = Boolean(value);
+    if (this._pip === next) return;
+    this._pip = next;
+    this.syncVideoElement();
+  }
+
+  get positionX(): number { return this._positionX; }
+  set positionX(v: number) { if (Number.isFinite(v)) { this._positionX = v; this.syncVideoElement(); } }
+
+  get positionY(): number { return this._positionY; }
+  set positionY(v: number) { if (Number.isFinite(v)) { this._positionY = v; this.syncVideoElement(); } }
+
+  get viewX(): number { return this._viewX; }
+  set viewX(v: number) { if (Number.isFinite(v)) { this._viewX = v; this.syncVideoElement(); } }
+
+  get viewY(): number { return this._viewY; }
+  set viewY(v: number) { if (Number.isFinite(v)) { this._viewY = v; this.syncVideoElement(); } }
+
+  get viewW(): number { return this._viewW; }
+  set viewW(v: number) { if (Number.isFinite(v)) { this._viewW = v; this.syncVideoElement(); } }
+
+  get viewH(): number { return this._viewH; }
+  set viewH(v: number) { if (Number.isFinite(v)) { this._viewH = v; this.syncVideoElement(); } }
 
   get posterUri(): string {
     return this._posterUri;
@@ -127,8 +158,29 @@ export class NvVideoElement extends BaseHTMLElement {
       case 'fit':
         this._fit = normalizeFit(newValue);
         break;
+      case 'position-x':
+        this._positionX = parseNumAttr(newValue, 0.5);
+        break;
+      case 'position-y':
+        this._positionY = parseNumAttr(newValue, 0.5);
+        break;
+      case 'view-x':
+        this._viewX = parseNumAttr(newValue, 0);
+        break;
+      case 'view-y':
+        this._viewY = parseNumAttr(newValue, 0);
+        break;
+      case 'view-w':
+        this._viewW = parseNumAttr(newValue, 1);
+        break;
+      case 'view-h':
+        this._viewH = parseNumAttr(newValue, 1);
+        break;
       case 'controls':
         this._controls = newValue !== null && newValue !== 'false';
+        break;
+      case 'pip':
+        this._pip = newValue !== null && newValue !== 'false';
         break;
       case 'poster-uri':
         this._posterUri = newValue ?? '';
@@ -160,15 +212,38 @@ export class NvVideoElement extends BaseHTMLElement {
     video.dispatchEvent(new Event(VIDEO_BIND_EVENT, { bubbles: true }));
   }
 
-  private syncVideoElement(): void {
+  protected override syncVideoElement(): void {
     const video = this._video;
     if (!video) return;
     video.style.objectFit = this._fit;
+    if (this._positionX !== 0.5 || this._positionY !== 0.5) {
+      video.style.objectPosition = `${Math.round(this._positionX * 1000) / 10}% ${Math.round(this._positionY * 1000) / 10}%`;
+    } else {
+      video.style.objectPosition = '';
+    }
+    const isFullVb = this._viewX === 0 && this._viewY === 0 && this._viewW === 1 && this._viewH === 1;
+    if (!isFullVb) {
+      const value = `xywh(${Math.round(this._viewX * 1000) / 10}% ${Math.round(this._viewY * 1000) / 10}% ${Math.round(Math.max(0, this._viewW) * 1000) / 10}% ${Math.round(Math.max(0, this._viewH) * 1000) / 10}%)`;
+      if (typeof video.style.setProperty === 'function') {
+        video.style.setProperty('object-view-box', value);
+      } else {
+        (video.style as unknown as Record<string, string>)['object-view-box'] = value;
+      }
+    } else if (typeof video.style.removeProperty === 'function') {
+      video.style.removeProperty('object-view-box');
+    } else {
+      delete (video.style as unknown as Record<string, string>)['object-view-box'];
+    }
     video.controls = this._controls;
     if (this._controls) {
       video.setAttribute('controls', '');
     } else {
       video.removeAttribute('controls');
+    }
+    if (this._pip) {
+      video.setAttribute(VIDEO_PIP_ATTR, '1');
+    } else {
+      video.removeAttribute(VIDEO_PIP_ATTR);
     }
     if (this._posterUri.length > 0) {
       video.setAttribute('poster', this._posterUri);

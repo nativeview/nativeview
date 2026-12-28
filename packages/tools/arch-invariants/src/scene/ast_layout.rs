@@ -222,16 +222,35 @@ pub fn scan_bare_primitive_domain_fields(
     scan_domain_fields_in_items(rel, raw, &ast.items, out);
 }
 
+fn is_hybrid_spec_mod(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "nativeview_hybrid_spec")
+    })
+}
+
+fn is_hybrid_spec_struct(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path()
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "nv_hybrid_struct")
+    })
+}
+
 fn scan_domain_fields_in_items(rel: &str, raw: &str, items: &[Item], out: &mut Vec<Violation>) {
     for item in items {
         match item {
-            Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
+            Item::Mod(m) if !is_cfg_test_attr(&m.attrs) && !is_hybrid_spec_mod(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
                     scan_domain_fields_in_items(rel, raw, sub, out);
                 }
             }
             Item::Struct(st)
                 if !is_cfg_test_attr(&st.attrs)
+                    && !is_hybrid_spec_struct(&st.attrs)
                     && matches!(st.vis, Visibility::Public(_))
                     && !has_attr_list_ident(&st.attrs, "repr", "transparent") =>
             {

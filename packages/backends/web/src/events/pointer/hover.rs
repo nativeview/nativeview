@@ -100,8 +100,16 @@ fn attach_pointerover(root: &web_sys::Element, sinks: &EventSinks, hover: &Share
         let mut ids = ids.borrow_mut();
         ids.clear();
         ids.extend(scratch.borrow().iter().map(|&(id, _)| id));
-        enter_chain(&sinks, &hover, &Sample::new(pe, -1), &ids);
+        enter_chain(&sinks, &hover, &Sample::new(pe, -1, &r), &ids);
     })
+}
+
+#[inline]
+fn can_hover_pointer_type(pointer_type: u8) -> bool {
+    matches!(
+        pointer_type,
+        nativeview_abi::NV_POINTER_TYPE_MOUSE | nativeview_abi::NV_POINTER_TYPE_PEN
+    )
 }
 
 /// The pointer of `s` is over `next` (innermost first): `PointerLeave` to what it left, bottom-up,
@@ -124,8 +132,17 @@ pub(super) fn enter_chain(sinks: &EventSinks, hover: &SharedHover, s: &Sample, n
         // Handed out for the emission: it may re-enter through the app.
         (std::mem::take(leaves), std::mem::take(enters))
     };
+    // Match CSS `@media (hover: hover)`: only primary mouse/pen pointers drive `:hover` state so
+    // touch taps/scrubs never set `:hover` or clobber mouse hover.
+    let tracker_changed = s.primary
+        && can_hover_pointer_type(s.pointer_type)
+        && sinks.interaction.borrow_mut().sync_hover_chain(next);
+    let emitted = !leaves.is_empty() || !enters.is_empty();
     emit_all(sinks, s, &leaves, &enters);
     hover.borrow_mut().scratch = (leaves, enters);
+    if !emitted && tracker_changed {
+        sinks.notify_interaction_refresh();
+    }
 }
 
 fn attach_pointerout(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> DomListenerGuard {
@@ -149,8 +166,13 @@ fn attach_pointerout(root: &web_sys::Element, sinks: &EventSinks, hover: &Shared
                 leaves.extend(prev.iter().copied().filter(|&id| st.listens::<Interaction>(id, InteractionEvent::PointerLeave)));
             });
         }
+        let tracker_changed = pe.is_primary()
+            && can_hover_pointer_type(super::pointer_type_code(pe))
+            && sinks.interaction.borrow_mut().sync_hover_chain(&[]);
         if !leaves.is_empty() {
-            emit_all(&sinks, &Sample::new(pe, -1), &leaves, &[]);
+            emit_all(&sinks, &Sample::new(pe, -1, &r), &leaves, &[]);
+        } else if tracker_changed {
+            sinks.notify_interaction_refresh();
         }
     })
 }

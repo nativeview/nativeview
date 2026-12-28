@@ -115,6 +115,13 @@ fn collect_rlibs(dir: &Path, found_abi: &mut Option<PathBuf>, dep_dirs: &mut Vec
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with('.'))
+            {
+                continue;
+            }
             collect_rlibs(&path, found_abi, dep_dirs);
         } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             if name.ends_with(".rlib") || name.ends_with(".dylib") || name.ends_with(".so") || name.ends_with(".dll") {

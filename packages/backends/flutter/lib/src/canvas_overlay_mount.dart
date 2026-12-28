@@ -30,8 +30,8 @@ extension on _NvCanvasViewState {
       },
       child: built,
     );
-    if (entry.occluders.isNotEmpty && snap.transform == null) {
-      built = ClipPath(clipper: _OccludedClipper(snap.rect, entry.occluders), child: built);
+    if (entry.occluders.isNotEmpty) {
+      built = ClipPath(clipper: _OccludedClipper(snap.rect, entry.occluders, snap.transform), child: built);
     }
     if (snap.transform case final m?) {
       final rx = snap.rect.left, ry = snap.rect.top;
@@ -54,23 +54,45 @@ extension on _NvCanvasViewState {
   }
 }
 
-/// Clips a mounted overlay widget (laid out at surface rect [rect]) out of the [occluders] the
-/// canvas paints above it; hit testing follows the clip, so presses there reach the canvas.
+/// Clips a mounted overlay widget (laid out at surface rect [rect] with optional [transform]) out
+/// of the [occluders] the canvas paints above it (including rotated, scaled, skewed, or 3D
+/// top layers); hit testing follows the clip, so presses there reach the canvas.
 final class _OccludedClipper extends CustomClipper<Path> {
-  _OccludedClipper(this.rect, this.occluders);
+  _OccludedClipper(this.rect, this.occluders, this.transform);
 
   final Rect rect;
-  final List<Rect> occluders;
+  final List<NvOverlayOccluder> occluders;
+  final NvAffine2D? transform;
 
   @override
   Path getClip(Size size) {
     final cut = Path();
+    NvAffine2D? invAffine;
+    if (transform case final m?) {
+      final det = m.a * m.d - m.b * m.c;
+      if (!det.isFinite || det.abs() < 1e-8) return Path();
+      final invA = m.d / det, invB = -m.b / det, invC = -m.c / det, invD = m.a / det;
+      invAffine = (
+        a: invA,
+        b: invB,
+        c: invC,
+        d: invD,
+        tx: -(invA * m.tx + invC * m.ty) - rect.left,
+        ty: -(invB * m.tx + invD * m.ty) - rect.top,
+      );
+    }
+    final surfaceToLocal = invAffine == null ? null : nvMatrix4FromAffine(invAffine);
     for (final o in occluders) {
-      cut.addRect(o.shift(-rect.topLeft));
+      final surfacePath = o.toSurfacePath();
+      cut.addPath(
+        surfaceToLocal != null ? surfacePath.transform(surfaceToLocal) : surfacePath.shift(-rect.topLeft),
+        Offset.zero,
+      );
     }
     return Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), cut);
   }
 
   @override
-  bool shouldReclip(_OccludedClipper old) => old.rect != rect || !listEquals(old.occluders, occluders);
+  bool shouldReclip(_OccludedClipper old) =>
+      old.rect != rect || old.transform != transform || !listEquals(old.occluders, occluders);
 }

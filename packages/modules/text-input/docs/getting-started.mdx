@@ -24,16 +24,25 @@ fn configure_email(store: &mut NodeStore, node: NodeId) {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
+```swift title="Swift (iOS/macOS via NativeViewApple; watchOS via NativeViewWatchOS)"
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
-// Or import NativeViewTextInputSwiftUI and call registry.register(NvTextInputOverlayComponent()).
-// NativeViewTextInputSwiftUI also provides NvPlatformTextInput for SwiftUI hosting.
+// Or import NativeViewTextInputWatchOS and call registry.register(NvTextInputOverlayComponent()).
+// NativeViewTextInputWatchOS also provides NvPlatformTextInput for SwiftUI hosting.
 
 let controller = try NvSurfaceController(
     dylibPath: "/path/to/libmy_app.dylib",
     components: NvStandardComponents.makeRegistry()
 )
+#else
+import NativeViewApple
+
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "TextInputDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
+)
+#endif
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose or Android Views)"

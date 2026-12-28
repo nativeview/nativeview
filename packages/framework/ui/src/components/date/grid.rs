@@ -5,12 +5,17 @@
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_i18n::{month_name, ordered_weekdays, weekday_name, CalendarDate, LocaleId, NameWidth, Weekday};
-
-use crate::components::date_picker_input::{
-    add_days, add_months_clamped, add_years_clamped, end_of_week, start_of_week, DateRange,
+use nativeview_i18n::{
+    CalendarDate, LocaleId, NameWidth, Weekday, month_name, ordered_weekdays, weekday_name,
 };
 
+use crate::components::date_picker_input::{DateRange, add_days};
+#[cfg(feature = "overlays")]
+use crate::components::date_picker_input::{
+    add_months_clamped, add_years_clamped, end_of_week, start_of_week,
+};
+
+#[cfg(feature = "overlays")]
 const MAX_DISABLED_SCAN_DAYS: i64 = 366;
 
 /// Shared, `PartialEq`-compatible custom disabled-date predicate for calendar pickers.
@@ -57,7 +62,11 @@ impl DateConstraints {
     /// Replaces `min_date` / `max_date` (keeping `disabled_predicate`); returns `true` when the
     /// bounds changed so the caller reconciles focus and selection.
     #[inline]
-    pub fn set_bounds(&mut self, min_date: Option<CalendarDate>, max_date: Option<CalendarDate>) -> bool {
+    pub fn set_bounds(
+        &mut self,
+        min_date: Option<CalendarDate>,
+        max_date: Option<CalendarDate>,
+    ) -> bool {
         let changed = self.min_date != min_date || self.max_date != max_date;
         self.min_date = min_date;
         self.max_date = max_date;
@@ -98,6 +107,7 @@ impl DateConstraints {
 
     /// Scans from `start` in `step` increments (`+1` or `-1`) for the first enabled date
     /// within `[min_date, max_date]` up to `limit` steps.
+    #[cfg(feature = "overlays")]
     pub(crate) fn find_enabled_step(
         &self,
         start: CalendarDate,
@@ -134,6 +144,7 @@ impl DateConstraints {
 
     /// Finds the nearest enabled date starting from `target`, preferring `preferred_dir`
     /// (`+1` or `-1`) before checking the opposite direction within bounds.
+    #[cfg(feature = "overlays")]
     pub(crate) fn find_nearest_enabled(
         &self,
         target: CalendarDate,
@@ -271,6 +282,7 @@ impl CalendarMonthGrid {
 }
 
 /// Shared keyboard grid navigation helper returning the next enabled focused date.
+#[cfg(feature = "overlays")]
 pub(crate) fn navigate_grid_date(
     focused: CalendarDate,
     first_dow: Weekday,

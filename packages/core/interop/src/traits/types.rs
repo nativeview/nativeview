@@ -15,6 +15,10 @@ pub use super::platform::{
     RuntimePlatformOsGuard,
 };
 pub use crate::surface::{SafeAreaEdges, SafeAreaInsets};
+pub use nativeview_abi::display_corners::{
+    infer_browser_viewport_alignment, BrowserViewportAlignment, DisplayCornerRadii,
+    FoldableDisplayMode, SafariToolbarMode, SafariViewportInput, ScreenOrientationKind,
+};
 pub use nativeview_abi::display_cutout::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
 };
@@ -29,6 +33,43 @@ pub(crate) fn f32_changed(old: f32, new: f32) -> bool {
     } else {
         old != new
     }
+}
+
+#[inline]
+pub(crate) fn opt_f32_changed(old: Option<f32>, new: Option<f32>) -> bool {
+    match (old, new) {
+        (Some(a), Some(b)) => f32_changed(a, b),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+#[inline]
+pub(crate) fn browser_alignment_changed(
+    old: &BrowserViewportAlignment,
+    new: &BrowserViewportAlignment,
+) -> bool {
+    f32_changed(old.display_corners.top_left, new.display_corners.top_left)
+        || f32_changed(old.display_corners.top_right, new.display_corners.top_right)
+        || f32_changed(old.display_corners.bottom_right, new.display_corners.bottom_right)
+        || f32_changed(old.display_corners.bottom_left, new.display_corners.bottom_left)
+        || old.display_corners.continuous != new.display_corners.continuous
+        || f32_changed(old.screen_width, new.screen_width)
+        || f32_changed(old.screen_height, new.screen_height)
+        || opt_f32_changed(old.top_inset, new.top_inset)
+        || opt_f32_changed(old.visible_bottom, new.visible_bottom)
+        || opt_f32_changed(old.large_viewport_height, new.large_viewport_height)
+        || opt_f32_changed(old.compact_expanded_bottom, new.compact_expanded_bottom)
+        || opt_f32_changed(old.toolbar_side_inset, new.toolbar_side_inset)
+        || f32_changed(old.right_rail, new.right_rail)
+        || old.toolbar_mode != new.toolbar_mode
+        || old.foldable_mode != new.foldable_mode
+        || old.is_safari != new.is_safari
+        || old.is_pwa != new.is_pwa
+        || old.is_iphone != new.is_iphone
+        || old.ios_major_version != new.ios_major_version
+        || old.landscape != new.landscape
+        || old.can_render_under_toolbar != new.can_render_under_toolbar
 }
 
 /// Physical device form factor running the active NV surface.

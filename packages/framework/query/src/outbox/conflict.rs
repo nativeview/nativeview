@@ -198,7 +198,9 @@ impl MutationQueue {
                         owner_tag: m.idempotency_key,
                         table: m.table.clone(),
                         id: m.record_id.clone(),
-                        kind: OverlayKind::Patch(merged.clone()),
+                        kind: OverlayKind::Patch {
+                            patch: merged.clone(),
+                        },
                     };
                     if let Some(u) = self.undo_stack.iter_mut().find(|e| e.source_mutation_id == id)
                     {

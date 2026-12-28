@@ -12,7 +12,7 @@ use nativeview_tables::shape::Corner;
 use nativeview_tables::tables::{AriaRole, BoxShadow, ScrollAxes};
 use nativeview_view::{view, AnyView, AriaProps, ScrollProps, View};
 
-use crate::cards::{CovePalette, HandoffMode, NavTab, WalletCard};
+use crate::cards::{CovePalette, HandoffMode, SplashNavTab, WalletCard};
 use crate::wallet_deck::stacked_wallet_deck;
 
 fn format_splash_state(state: SplashState) -> &'static str {
@@ -193,8 +193,8 @@ fn mode_button(
 }
 
 /// Renders the floating white rounded bottom navigation pill (`Home`, `Cards`, `Pay`, `Profile`).
-fn nav_pill_bar(active_nav: LocalSignal<NavTab>, dark_mode: LocalSignal<bool>) -> impl View {
-    let nav_items: Vec<AnyView> = NavTab::ALL
+fn nav_pill_bar(active_nav: LocalSignal<SplashNavTab>, dark_mode: LocalSignal<bool>) -> impl View {
+    let nav_items: Vec<AnyView> = SplashNavTab::ALL
         .into_iter()
         .map(|tab| {
             AnyView::new(view! {
@@ -255,7 +255,7 @@ pub fn home_screen(
     splash: SplashHandle,
     ready: LocalSignal<bool>,
     selected_card: LocalSignal<WalletCard>,
-    active_nav: LocalSignal<NavTab>,
+    active_nav: LocalSignal<SplashNavTab>,
     dark_mode: LocalSignal<bool>,
     handoff_mode: LocalSignal<HandoffMode>,
 ) -> impl View {

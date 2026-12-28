@@ -74,7 +74,6 @@ assert_eq!(title, Some(Some("Q4 Launch".to_owned())));
 let mut scratch = SyncPresenceTickScratch::with_capacity(64);
 let (frames, _expired) = registry.tick_presence_into(1_033, &mut scratch, |_, _, _| {}).unwrap();
 assert_eq!(frames, 0);
-Ok::<(), nativeview_sync_server::SyncServerError>(())
 ```
 
 ## Key Types & Architecture

@@ -2,97 +2,31 @@
 //! [`OutboxFailureKind`], [`OutboxError`], [`DispatchToken`], [`QueuedMutation`],
 //! [`CommitOutcome`], and [`OutboxUndoEntry`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use crate::entity::{EntityId, EntityRow, FieldMap, FieldOp, FieldPatch, OverlayKind, SnapshotStamp};
+use crate::entity::{EntityId, EntityRow, FieldMap, FieldOp, SnapshotStamp};
 use crate::persist::PersistError;
 use crate::types::MutationId;
+
+pub use crate::entity::MutationKind;
 
 /// Default upper bound on concurrently queued mutations inside one [`super::MutationQueue`].
 pub const DEFAULT_MAX_OUTBOX_LEN: usize = 1024;
 
-/// Operation performed by a queued outbox mutation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MutationKind {
-    /// Creates a new row (typically with a `tmp:` ID before server commit).
-    Insert {
-        /// Complete initial field map.
-        fields: FieldMap,
-    },
-    /// Applies a sparse field-level patch to an existing (or pending inserted) row.
-    Patch {
-        /// Sparse field operations.
-        patch: FieldPatch,
-    },
-    /// Deletes an existing (or pending inserted) row.
-    Delete,
-}
-
-impl MutationKind {
-    /// Collects all temporary (`tmp:...`) foreign-key references inside this mutation's payload.
-    pub fn collect_temp_refs(&self, out: &mut BTreeSet<EntityId>) {
-        match self {
-            Self::Insert { fields } => {
-                for val in fields.values() {
-                    val.collect_temp_refs(out);
-                }
-            }
-            Self::Patch { patch } => {
-                for op in patch.values() {
-                    op.collect_temp_refs(out);
-                }
-            }
-            Self::Delete => {}
-        }
-    }
-
-    /// Rewrites matching temporary foreign-key references in place.
-    pub fn rewrite_temp_id(&mut self, tmp_id: &EntityId, server_id: &EntityId) -> bool {
-        match self {
-            Self::Insert { fields } => {
-                let mut changed = false;
-                for v in fields.values_mut() {
-                    if v.rewrite_temp_id(tmp_id, server_id) {
-                        changed = true;
-                    }
-                }
-                changed
-            }
-            Self::Patch { patch } => {
-                let mut changed = false;
-                for op in patch.values_mut() {
-                    if op.rewrite_temp_id(tmp_id, server_id) {
-                        changed = true;
-                    }
-                }
-                changed
-            }
-            Self::Delete => false,
-        }
-    }
-
-    pub(super) fn to_overlay_kind(&self) -> OverlayKind {
-        match self {
-            Self::Insert { fields } => OverlayKind::Insert(fields.clone()),
-            Self::Patch { patch } => OverlayKind::Patch(patch.clone()),
-            Self::Delete => OverlayKind::Delete,
-        }
-    }
-}
-
 /// Execution lifecycle status of a queued mutation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum MutationStatus {
     /// Ready to dispatch once FIFO predecessors, `tmp:` dependencies, and backoff allow.
-    Pending,
+    Pending = 0,
     /// Dispatched to transport with an active [`DispatchToken`] awaiting server acknowledgement.
-    InFlight,
+    InFlight = 1,
     /// Failed with a retryable transient error; eligible for [`super::MutationQueue::retry`] or backoff.
-    Failed,
+    Failed = 2,
     /// Failed with a non-retryable terminal error (e.g. `403` / `422`); must be discarded/replaced.
-    TerminalFailed,
+    TerminalFailed = 3,
     /// Rejected by the server with a version/field conflict awaiting resolution.
-    Conflicted,
+    Conflicted = 4,
 }
 
 /// Failure classification passed to [`super::MutationQueue::mark_failed`].

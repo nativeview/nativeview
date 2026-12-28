@@ -23,7 +23,7 @@ fn scene(stage: Stage) -> (ViewFx, Log) {
             .child(
                 LeafNode::new()
                     .with(place(&id_slot(), 200.0, 0.0, 200.0, 200.0))
-                    .on_long_press(move |ev| push(&b, format!("long {}", ev.duration_ms >= 500))),
+                    .on_long_press(move |ev| push(&b, format!("long {}", ev.duration_ms.raw() >= 500))),
             )
             .child(
                 Node::new()

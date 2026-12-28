@@ -1,8 +1,101 @@
 //! Slice 3 wire types for Reactivity causality, Accessibility audit, and Animation/Frame Timeline.
 
+use nativeview_abi::NodeId;
 use serde::{Deserialize, Serialize};
 
 use crate::LayoutRect;
+
+/// Zero-cost `#[repr(transparent)]` reactive flush duration in microseconds (`#[serde(transparent)]`).
+#[repr(transparent)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct FlushDurationUs(pub u32);
+
+impl FlushDurationUs {
+    /// Zero microseconds (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw `u32` microsecond duration.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for FlushDurationUs {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for FlushDurationUs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Zero-cost `#[repr(transparent)]` elapsed timeline position in milliseconds (`#[serde(transparent)]`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TimelineMs(pub f64);
+
+impl TimelineMs {
+    /// Zero milliseconds (`0.0`).
+    pub const ZERO: Self = Self(0.0);
+
+    /// Returns the raw `f64` milliseconds value.
+    #[inline(always)]
+    pub const fn raw(self) -> f64 {
+        self.0
+    }
+}
+
+impl From<f64> for TimelineMs {
+    #[inline(always)]
+    fn from(v: f64) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for TimelineMs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Zero-cost `#[repr(transparent)]` single-frame scrub step in milliseconds (`#[serde(transparent)]`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepMs(pub f32);
+
+impl StepMs {
+    /// Zero milliseconds (`0.0`).
+    pub const ZERO: Self = Self(0.0);
+
+    /// Returns the raw `f32` milliseconds value.
+    #[inline(always)]
+    pub const fn raw(self) -> f32 {
+        self.0
+    }
+}
+
+impl From<f32> for StepMs {
+    #[inline(always)]
+    fn from(v: f32) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for StepMs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 /// Wire reference to a reactive dependency (`kind`: `0=Signal, 1=LocalSignal, 2=Trigger, 3=Memo`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,7 +192,7 @@ pub struct FlushTraceWire {
     /// True if a reactive cycle exceeded `MAX_FLUSH_PASSES`.
     pub cycle_detected: bool,
     /// Wall-clock duration in microseconds (`0` on `wasm32`).
-    pub duration_us: u32,
+    pub duration_us: FlushDurationUs,
     /// Signal/trigger writes that initiated this flush.
     pub triggered_by: Vec<ReactiveDepRefWire>,
     /// Effect indices executed during this flush.
@@ -122,7 +215,9 @@ pub struct ReactiveGraphWire {
 }
 
 /// Severity of an automated accessibility audit finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, nativeview_abi::ReprEnum,
+)]
 #[repr(u8)]
 pub enum A11ySeverity {
     /// WCAG conformance violation (e.g. missing accessible name on control, hidden focusable).
@@ -145,8 +240,8 @@ impl A11ySeverity {
 /// One live accessibility audit issue pinned to a `NodeId`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct A11yIssueWire {
-    /// Target raw `NodeId`.
-    pub node_id: u32,
+    /// Target `NodeId`.
+    pub node_id: NodeId,
     /// Finding severity (`Error` or `Warning`).
     pub severity: A11ySeverity,
     /// Stable rule code (e.g. `"MISSING_NAME"`, `"LOW_CONTRAST"`, `"SMALL_TOUCH_TARGET"`).
@@ -158,8 +253,8 @@ pub struct A11yIssueWire {
 /// Semantic Accessibility tree node projection for DevTools inspection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct A11yNodeWire {
-    /// Raw `NodeId`.
-    pub node_id: u32,
+    /// Semantic target `NodeId`.
+    pub node_id: NodeId,
     /// Semantic tree depth (`0` for root).
     pub depth: u16,
     /// Effective WAI-ARIA role string (explicit or inferred from realizing table).
@@ -199,7 +294,7 @@ pub struct TimeControlState {
     /// Playback speed multiplier (`0.1`, `0.25`, `0.5`, `1.0`, `2.0`).
     pub time_scale: f32,
     /// Cumulative scrubbed/elapsed timeline position in milliseconds.
-    pub elapsed_ms: f64,
+    pub elapsed_ms: TimelineMs,
 }
 
 impl Default for TimeControlState {
@@ -207,7 +302,7 @@ impl Default for TimeControlState {
         Self {
             paused: false,
             time_scale: 1.0,
-            elapsed_ms: 0.0,
+            elapsed_ms: TimelineMs::ZERO,
         }
     }
 }
@@ -215,8 +310,8 @@ impl Default for TimeControlState {
 /// Active animation/transition entry shown in the Timeline scrubber.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveAnimationInfo {
-    /// Target `NodeId` raw value (`0` for named/detached motion tracks).
-    pub node_id: u32,
+    /// Target `NodeId` (`NodeId::NULL` for named/detached motion tracks).
+    pub node_id: NodeId,
     /// Human-readable track/property label (e.g. `"opacity"`, `"spring:card_y"`).
     pub label: String,
     /// Normalized progress in `0.0..=1.0`.

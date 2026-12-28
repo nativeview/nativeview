@@ -134,6 +134,34 @@ pub trait RetainedEditHost: EditHostBackend {
         )
     }
 
+    /// Emits any pending host-computed geometry events (such as caret/selection bounding rects)
+    /// across registered [`EditHandler`]s into `out`. Returns `true` if any event was pushed.
+    fn sync_edit_geometry_events(
+        &self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> bool {
+        let before = out.len();
+        let focused = self.edit_focused_node();
+        let scale = self.edit_scale_factor();
+        let measurer = self.edit_text_measurer();
+        self.edit_table_registry().for_each_edit_handler(|handler| {
+            handler.sync_geometry_events(
+                store,
+                focused,
+                &|node| self.edit_visual_rect_of(store, node),
+                scale,
+                measurer,
+                surface_id,
+                timestamp,
+                out,
+            );
+        });
+        out.len() > before
+    }
+
     /// Routes a platform IME update to the focused editable control's [`EditHandler`].
     fn handle_focused_ime(
         &mut self,

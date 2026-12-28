@@ -196,17 +196,47 @@ ComPtr<ID2D1Brush> build_mask_opacity_brush(ID2D1RenderTarget* rt, const host::M
   return nullptr;
 }
 
+ID2D1Geometry* build_cutout_geometry(ID2D1Factory* factory, const Rect& r, const host::MaskImageView& m,
+                                     float outer_reach) {
+  if (factory == nullptr || r.empty() || m.tag != NV_MASK_IMAGE_TAG_CUTOUT || m.cutout_count == 0u) return nullptr;
+  const bool clip_to_box = (m.cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u;
+  const Rect outer = clip_to_box ? r : r.inflate(std::max(outer_reach, 4096.0f));
+  ComPtr<ID2D1RectangleGeometry> base_rect;
+  if (FAILED(factory->CreateRectangleGeometry(to_d2d(outer), &base_rect))) return nullptr;
+  ComPtr<ID2D1Geometry> acc = base_rect;
+  for (uint32_t i = 0u; i < m.cutout_count; ++i) {
+    ComPtr<ID2D1PathGeometry> hole;
+    hole.Attach(build_box_shape_geometry(factory, r, m.cutout_shape_bytes(i), 0.0f));
+    if (!hole) continue;
+    ComPtr<ID2D1PathGeometry> next;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(factory->CreatePathGeometry(&next)) || FAILED(next->Open(&sink))) return nullptr;
+    const HRESULT combine_hr = acc->CombineWithGeometry(hole.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get());
+    const HRESULT close_hr = sink->Close();
+    if (FAILED(combine_hr) || FAILED(close_hr)) return nullptr;
+    acc = std::move(next);
+  }
+  return acc.Detach();
+}
+
 ComPtr<ID2D1Image> apply_complex_mask_effect(ID2D1DeviceContext* dc, ID2D1Factory* factory,
                                              ID2D1SolidColorBrush* brush, D2DPaintCache& cache,
                                              ID2D1Image* content_image, const host::MaskImageView& m,
                                              const Rect& r, uint32_t depth,
                                              std::vector<ComPtr<ID2D1Effect>>& keep_alive) {
-  (void)brush;
   if (dc == nullptr || content_image == nullptr || r.empty()) return nullptr;
   ID2D1DeviceContext* mask_rec = cache.begin_recording(dc, depth);
   if (mask_rec == nullptr) return nullptr;
   bool drew_mask = false;
-  if (m.tag == NV_MASK_IMAGE_TAG_LINEAR || m.tag == NV_MASK_IMAGE_TAG_RADIAL) {
+  if (m.tag == NV_MASK_IMAGE_TAG_CUTOUT && factory != nullptr) {
+    ComPtr<ID2D1Geometry> cg;
+    cg.Attach(build_cutout_geometry(factory, r, m, 4096.0f));
+    ComPtr<ID2D1SolidColorBrush> solid;
+    if (cg && SUCCEEDED(mask_rec->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f), &solid))) {
+      mask_rec->FillGeometry(cg.Get(), solid.Get());
+      drew_mask = true;
+    }
+  } else if (m.tag == NV_MASK_IMAGE_TAG_LINEAR || m.tag == NV_MASK_IMAGE_TAG_RADIAL) {
     if (const ComPtr<ID2D1Brush> mb = build_mask_opacity_brush(mask_rec, m, r)) {
       mask_rec->FillRectangle(to_d2d(r), mb.Get());
       drew_mask = true;

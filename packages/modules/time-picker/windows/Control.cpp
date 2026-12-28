@@ -68,8 +68,8 @@ void WinTimePickerComponent::detach_native_children() noexcept {
 
 bool WinTimePickerComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32_t msg, uintptr_t,
                                                    intptr_t lparam, intptr_t* out_result) {
-  host_ = ctx.host;
-  return nv::win_child::route_notify(msg, lparam, out_result, [this](LPARAM l) { return on_notify(l); });
+  return nv::win_child::handle_parent_notify(host_, ctx, msg, lparam, out_result, this,
+                                             &WinTimePickerComponent::on_notify);
 }
 
 void WinTimePickerComponent::destroy_hwnd(Entry& e) noexcept {

@@ -57,6 +57,7 @@ import {
   sleep,
   startIssuesServer,
   startProbeServer,
+  stopChrome,
   waitFor,
   waitForEvent,
   waitUntil,
@@ -648,8 +649,7 @@ async function main() {
       `\nALL 9 LIVE CHROME FULLSTACK E2E SUITES PASSED (0 console errors, 0 CSP violations on ${Object.keys(cspCounts).join(" / ")})!`
     );
   } finally {
-    try { chrome.proc.kill("SIGKILL"); } catch {}
-    try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}
+    await stopChrome(chrome);
     try { issuesSrv.proc.kill("SIGTERM"); } catch {}
     probe.server.closeAllConnections();
     probe.server.close();

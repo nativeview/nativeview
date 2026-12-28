@@ -29,8 +29,8 @@ pub use self::table::{
 pub use self::tx::{EntityOptimisticHandle, EntityOptimisticTx};
 pub use self::types::{
     advance_mutation_id_floor, apply_field_patch, next_mutation_id, EntityChangeCallback,
-    EntityRow, EntitySubId, OptimisticOverlay, OverlayKind, RealtimeRowPatch, SnapshotStamp,
-    TableSnapshotBatch,
+    EntityRow, EntitySubId, MutationKind, OptimisticOverlay, OverlayKind, RealtimeRowPatch,
+    SnapshotStamp, TableSnapshotBatch,
 };
 pub use self::value::{
     decode_field_map, decode_field_patch, encode_field_map, encode_field_patch, Entity, EntityId,

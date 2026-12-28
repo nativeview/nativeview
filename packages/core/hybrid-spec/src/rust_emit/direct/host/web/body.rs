@@ -52,6 +52,13 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     writeln!(out, "{I}    }}");
     writeln!(out);
     emit_host_slot(out, m, pascal);
+    for te in &spec.tagged_enums {
+        if m.methods.iter().flat_map(|method| &method.params)
+            .any(|p| matches!(&p.ty, HybridType::TaggedEnum(name) if *name == te.name))
+        {
+            super::structs::emit_tagged_constructor(out, te, spec);
+        }
+    }
     for (name, dir) in module_structs(m, spec) {
         super::structs::emit_struct_converters(out, &name, dir, spec);
     }

@@ -488,4 +488,146 @@ mod tests {
         );
         assert_eq!(sys_p.controller().selection_bytes(id_p), Some((0, 0)));
     }
+
+    #[test]
+    fn selection_rect_query_and_geometry_events_cover_caret_range_and_explicit_gen() {
+        use nativeview_compositor::EditHostBackend;
+        use nativeview_text_input::{
+            text_input_selection_rect, TextInputEvent, TextRectQuery,
+        };
+
+        let (mut store, id, mut backend, sys) = make_input_scene(20, 4, |tx, id| {
+            tx.edit::<Layout>(id)
+                .width(Length::points(18.0 * 8.0))
+                .height(Length::points(3.0 * 16.0));
+            tx.edit::<TextInput>(id)
+                .multiline(true)
+                .value("hello @alice\nsecond")
+                .listen(TextInputEvent::SelectionRect);
+        });
+        backend.set_focus(&store, Some(id), FocusModality::Keyboard);
+        sys.controller().set_caret_and_selection(&store, 12, 12);
+
+        // 1. Live collapsed caret rect emitted via sync_edit_geometry_events.
+        let mut events = EventBatchBuf::new();
+        assert!(backend.sync_edit_geometry_events(&store, SurfaceId::ROOT, TimestampUs(1), &mut events));
+        let view = events.as_validated();
+        let caret = text_input_selection_rect(&view.get(0).expect("live event")).expect("live caret rect");
+        assert!(!caret.is_range);
+        assert_eq!(caret.query_gen, 0);
+        assert!(caret.width > 0.0 && caret.height > 0.0);
+
+        // Steady-state dedupe emits nothing when caret hasn't moved.
+        events.clear();
+        assert!(!backend.sync_edit_geometry_events(&store, SurfaceId::ROOT, TimestampUs(2), &mut events));
+
+        // 2. Multi-line ranged selection union spans both lines.
+        let vrect = backend.layout_of(id).expect("layout");
+        let ranged = sys
+            .controller()
+            .selection_rect(
+                &store,
+                backend.edit_text_measurer(),
+                id,
+                vrect,
+                TextRectQuery::Range { start: 6, end: 17 },
+                1.0,
+            )
+            .expect("ranged rect");
+        assert!(ranged.is_range);
+        assert!(ranged.height > caret.height, "multi-line union height must exceed single-line height");
+
+        // 3. Explicit rect_query_gen targeting '@' at byte 6 echoes query_gen=3.
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            tx.edit::<TextInput>(id)
+                .rect_query_start(6)
+                .rect_query_end(6)
+                .rect_query_gen(3);
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("commit query");
+        events.clear();
+        assert!(backend.sync_edit_geometry_events(&store, SurfaceId::ROOT, TimestampUs(3), &mut events));
+        let qv = events.as_validated();
+        let queried = text_input_selection_rect(&qv.get(0).expect("query event")).expect("queried rect");
+        assert_eq!(queried.query_gen, 3);
+        assert!(!queried.is_range);
+        assert!(queried.x < caret.x, "'@' at byte 6 must lie to the left of end of line at byte 12");
+    }
+
+    #[test]
+    fn selection_rect_matches_hardware_cursor_for_rtl_cjk_and_mid_preedit() {
+        use nativeview_compositor::EditHostBackend;
+        use nativeview_tables::tables::Direction;
+        use nativeview_text_input::TextRectQuery;
+
+        // 1. RTL field (empty caret + non-empty ranged selection): right-aligned coords and `rtl == true`.
+        let (store_rtl, id_rtl, mut backend_rtl, sys_rtl) = make_input_scene(12, 1, |tx, id| {
+            tx.edit::<Layout>(id).width(Length::points(12.0 * 8.0)).height(Length::points(16.0)).direction(Direction::Rtl);
+            tx.edit::<TextInput>(id).value("");
+        });
+        backend_rtl.set_focus(&store_rtl, Some(id_rtl), FocusModality::Keyboard);
+        backend_rtl.paint_with_store(&store_rtl);
+        let hw_rtl = backend_rtl.hardware_cursor().expect("rtl hardware cursor");
+        let rect_rtl = sys_rtl.controller().selection_rect(&store_rtl, backend_rtl.edit_text_measurer(), id_rtl, backend_rtl.layout_of(id_rtl).expect("rtl layout"), TextRectQuery::LiveSelection, 1.0).expect("rtl rect");
+        assert_eq!((rect_rtl.x / 8.0).round() as u16, hw_rtl.col);
+        assert!(rect_rtl.rtl, "empty TUI RTL caret rect must propagate rtl=true");
+
+        let (store_rtl_r, id_rtl_r, backend_rtl_r, sys_rtl_r) = make_input_scene(12, 1, |tx, id| {
+            tx.edit::<Layout>(id).width(Length::points(12.0 * 8.0)).height(Length::points(16.0)).direction(Direction::Rtl);
+            tx.edit::<TextInput>(id).value("abc");
+        });
+        let rect_rtl_range = sys_rtl_r.controller().selection_rect(&store_rtl_r, backend_rtl_r.edit_text_measurer(), id_rtl_r, backend_rtl_r.layout_of(id_rtl_r).expect("rtl range layout"), TextRectQuery::Range { start: 0, end: 3 }, 1.0).expect("rtl range rect");
+        assert!(rect_rtl_range.is_range && rect_rtl_range.rtl, "TUI RTL range must report is_range and rtl=true");
+        assert_eq!((rect_rtl_range.x / 8.0).round() as u16, 9, "3-col RTL text in 12-col box starts at col 9");
+
+        // 2. Wide CJK glyphs in a narrow single-line field: scroll & caret match hardware cursor.
+        let (store_cjk, id_cjk, mut backend_cjk, sys_cjk) = make_input_scene(6, 1, |tx, id| {
+            tx.edit::<Layout>(id).width(Length::points(6.0 * 8.0)).height(Length::points(16.0));
+            tx.edit::<TextInput>(id).value("日本語テスト");
+        });
+        backend_cjk.set_focus(&store_cjk, Some(id_cjk), FocusModality::Keyboard);
+        sys_cjk.controller().set_caret_and_selection(&store_cjk, "日本語テスト".len(), "日本語テスト".len());
+        backend_cjk.paint_with_store(&store_cjk);
+        let hw_cjk = backend_cjk.hardware_cursor().expect("cjk hardware cursor");
+        let rect_cjk = sys_cjk.controller().selection_rect(&store_cjk, backend_cjk.edit_text_measurer(), id_cjk, backend_cjk.layout_of(id_cjk).expect("cjk layout"), TextRectQuery::LiveSelection, 1.0).expect("cjk rect");
+        assert_eq!((rect_cjk.x / 8.0).round() as u16, hw_cjk.col);
+
+        // 3. Mid-preedit IME cursor (single-line + narrow multiline wrapping across right edge).
+        let (store_ime, id_ime, mut backend_ime, sys_ime) = make_input_scene(16, 1, |tx, id| {
+            tx.edit::<Layout>(id).width(Length::points(16.0 * 8.0)).height(Length::points(16.0));
+            tx.edit::<TextInput>(id).value("a");
+        });
+        backend_ime.set_focus(&store_ime, Some(id_ime), FocusModality::Keyboard);
+        sys_ime.controller().set_caret_and_selection(&store_ime, 1, 1);
+        sys_ime.controller().set_ime_preedit(Some("日本語".to_owned()), Some((3, 3)));
+        backend_ime.paint_with_store(&store_ime);
+        let hw_ime = backend_ime.hardware_cursor().expect("ime hardware cursor");
+        let rect_ime = sys_ime.controller().selection_rect(&store_ime, backend_ime.edit_text_measurer(), id_ime, backend_ime.layout_of(id_ime).expect("ime layout"), TextRectQuery::LiveSelection, 1.0).expect("ime rect");
+        assert_eq!((rect_ime.x / 8.0).round() as u16, hw_ime.col);
+        assert_eq!(hw_ime.col, 3, "'a'(1 col) + '日'(2 cols) = col 3");
+
+        let (store_ml, id_ml, mut backend_ml, sys_ml) = make_input_scene(6, 2, |tx, id| {
+            tx.edit::<Layout>(id).width(Length::points(6.0 * 8.0)).height(Length::points(2.0 * 16.0));
+            tx.edit::<TextInput>(id).multiline(true).value("abcd");
+        });
+        backend_ml.set_focus(&store_ml, Some(id_ml), FocusModality::Keyboard);
+        sys_ml.controller().set_caret_and_selection(&store_ml, 4, 4);
+        sys_ml.controller().set_ime_preedit(Some("efgh".to_owned()), Some((4, 4)));
+        backend_ml.paint_with_store(&store_ml);
+        let hw_ml = backend_ml.hardware_cursor().expect("multiline wrapped ime cursor");
+        let rect_ml = sys_ml.controller().selection_rect(&store_ml, backend_ml.edit_text_measurer(), id_ml, backend_ml.layout_of(id_ml).expect("ml layout"), TextRectQuery::LiveSelection, 1.0).expect("ml rect");
+        assert_eq!(((rect_ml.x / 8.0).round() as u16, (rect_ml.y / 16.0).round() as u16), (hw_ml.col, hw_ml.row));
+        assert_eq!((hw_ml.col, hw_ml.row), (2, 1), "4-col text + 4-col preedit wraps into row 1 col 2");
+
+        // Preedit cursor right at the exact soft-wrap boundary (byte 6 = col 0 of row 1).
+        sys_ml.controller().set_ime_preedit(Some("efgh".to_owned()), Some((2, 2)));
+        backend_ml.paint_with_store(&store_ml);
+        let hw_wrap = backend_ml.hardware_cursor().expect("wrap-boundary ime cursor");
+        let rect_wrap = sys_ml.controller().selection_rect(&store_ml, backend_ml.edit_text_measurer(), id_ml, backend_ml.layout_of(id_ml).expect("ml layout"), TextRectQuery::LiveSelection, 1.0).expect("wrap rect");
+        assert_eq!(((rect_wrap.x / 8.0).round() as u16, (rect_wrap.y / 16.0).round() as u16), (hw_wrap.col, hw_wrap.row));
+        assert_eq!((hw_wrap.col, hw_wrap.row), (0, 1), "soft-wrap boundary sits at start of wrapped row 1");
+    }
 }

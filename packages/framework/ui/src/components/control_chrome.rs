@@ -5,22 +5,22 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_interop::traits::{use_trait, Locale};
+use nativeview_abi::{Dimension, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_interop::traits::{Locale, use_trait};
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{
     AnyView, AriaProps, IntoOptTextProp, IntoProp, IntoTextProp, Node, Prop, Text,
 };
 
 use super::actions::is_activation_key;
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::{InteractionProps, with_pressable_states};
 use crate::components::roles::slider_colors;
-use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
+use crate::components::tooltip::{TooltipTriggerContext, apply_tooltip_disabled_pointer_events};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
-use crate::theme::{cached_theme_style, ui_preset_key, use_theme, Theme};
+use crate::theme::{Theme, cached_theme_style, ui_preset_key, use_theme};
 
 /// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
 pub fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
@@ -72,7 +72,11 @@ pub fn slider_track_style(
             .flex_shrink(1.0)
             .justify_content(FlexJustify::Center)
     } else {
-        TypedStyle::new().width_pct(100.0).min_width_px(0.0).min_height_px(m.hit).flex_row()
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_width_px(0.0)
+            .min_height_px(m.hit)
+            .flex_row()
     };
     let mut style = base
         .position_relative()
@@ -102,7 +106,10 @@ pub fn slider_rail_style(theme: &Theme, m: SliderMetrics, vertical: bool) -> Typ
             .translate(-m.rail * 0.5, 0.0)
             .min_width_px(m.rail)
     } else {
-        TypedStyle::new().width_pct(100.0).min_height_px(m.rail).position_relative()
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(m.rail)
+            .position_relative()
     };
     base.pointer_events_none().surface(TypedSurfaceStyle {
         background: track_c.bg,
@@ -122,19 +129,34 @@ pub fn slider_fill_style(
     vertical: bool,
     rtl: bool,
 ) -> TypedStyle {
+    let base = TypedStyle::new().position_absolute().pointer_events_none();
+    if !len_pct.is_finite() || len_pct <= 0.0 {
+        return base.display(nativeview_tables::tables::Display::None);
+    }
     let (_, _, fill) = slider_colors(theme);
     let start = Dimension::Percent(start_pct);
-    let base = TypedStyle::new().position_absolute().pointer_events_none();
     let placed = if vertical {
-        base.inset_left_px(0.0).inset_right_px(0.0).inset_bottom(start).height_pct(len_pct)
+        base.inset_left_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom(start)
+            .height_pct(len_pct)
     } else {
-        let row = base.inset_top_px(0.0).inset_bottom_px(0.0).width_pct(len_pct);
-        if rtl { row.inset_right(start) } else { row.inset_left(start) }
+        let row = base
+            .inset_top_px(0.0)
+            .inset_bottom_px(0.0)
+            .width_pct(len_pct);
+        if rtl {
+            row.inset_right(start)
+        } else {
+            row.inset_left(start)
+        }
     };
+    // Reserve a 1px border in the fill's own color so Forced Colors never collapses the fill to
+    // bare `Canvas` even before system-color overrides apply.
     placed.surface(TypedSurfaceStyle {
         background: fill,
-        border_width: 0.0,
-        border_color: ColorRgba::TRANSPARENT,
+        border_width: 1.0,
+        border_color: fill,
         border_radius: theme.radius.full,
         opacity: 1.0,
         box_shadow: None,
@@ -156,22 +178,31 @@ pub fn slider_thumb_style(
     let at = Dimension::Percent(pct);
     let base = TypedStyle::new().position_absolute();
     let placed = if vertical {
-        base.inset_left(Dimension::Percent(50.0)).inset_bottom(at).translate(-half, half)
+        base.inset_left(Dimension::Percent(50.0))
+            .inset_bottom(at)
+            .translate(-half, half)
     } else if rtl {
-        base.inset_top(Dimension::Percent(50.0)).inset_right(at).translate(half, -half)
+        base.inset_top(Dimension::Percent(50.0))
+            .inset_right(at)
+            .translate(half, -half)
     } else {
-        base.inset_top(Dimension::Percent(50.0)).inset_left(at).translate(-half, -half)
+        base.inset_top(Dimension::Percent(50.0))
+            .inset_left(at)
+            .translate(-half, -half)
     };
     apply_tooltip_disabled_pointer_events(
         with_pressable_states(
-            placed.min_width_px(m.thumb).min_height_px(m.thumb).surface(TypedSurfaceStyle {
-                background: thumb_c.bg,
-                border_width: thumb_c.border_width,
-                border_color: thumb_c.border,
-                border_radius: theme.radius.full,
-                opacity: 1.0,
-                box_shadow: theme.elevation.raised,
-            }),
+            placed
+                .min_width_px(m.thumb)
+                .min_height_px(m.thumb)
+                .surface(TypedSurfaceStyle {
+                    background: thumb_c.bg,
+                    border_width: thumb_c.border_width,
+                    border_color: thumb_c.border,
+                    border_radius: theme.radius.full,
+                    opacity: 1.0,
+                    box_shadow: theme.elevation.raised,
+                }),
             theme,
             thumb_c.bg,
             disabled,
@@ -208,7 +239,11 @@ pub fn compact_toolbar_button<I, M, A, E>(
                 .role(AriaRole::Button)
                 .label(aria_label.into_text_prop()),
         )
-        .with(InteractionProps::new().focusable(true).disabled(disabled_prop))
+        .with(
+            InteractionProps::new()
+                .focusable(true)
+                .disabled(disabled_prop),
+        )
         .on_press(move |_| {
             if enabled_copy.get() {
                 press_cb();

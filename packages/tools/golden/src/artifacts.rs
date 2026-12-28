@@ -1,7 +1,7 @@
 //! Out-of-tree golden failure artifact writer (`[INV:golden-artifacts-out-of-tree]`).
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::config::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport};
 use crate::diff::diff_rgba;
@@ -192,21 +192,7 @@ fn canonicalize_or_normalize(path: &Path) -> PathBuf {
     base
 }
 
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp);
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
+use nativeview_codec::lexical_normalize_path as lexical_normalize;
 
 /// Canonical workspace root enclosing `start`, matching the canonicalized artifact path.
 fn find_workspace_root(start: &Path) -> Option<PathBuf> {

@@ -8,7 +8,6 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use crate::error::HttpError;
-use crate::spec::HttpSchemePolicy;
 
 /// Policy governing which resolved IP addresses outbound HTTP connections may dial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,18 +31,9 @@ pub enum SsrfPolicy {
     AllowAll,
 }
 
-/// Policy governing permitted URL schemes on initial requests and every redirect hop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SchemePolicy {
-    /// Permits both `http://` and `https://` URLs.
-    #[default]
-    HttpAndHttps,
-    /// Permits only `https://` URLs (rejects `http://` on initial request and redirect downgrade).
-    HttpsOnly,
-    /// Permits `https://` for any host and plaintext `http://` strictly for loopback hosts
-    /// (`localhost`, `127.0.0.0/8`, `::1`, and `::ffff:127.0.0.0/104`).
-    HttpsOrLoopbackHttp,
-}
+/// Policy governing permitted URL schemes on initial requests and every redirect hop, unified
+/// directly onto [`crate::spec::HttpSchemePolicy`].
+pub use crate::spec::HttpSchemePolicy as SchemePolicy;
 
 /// Returns `true` when `ip` falls in any non-global IPv4 CIDR block.
 #[must_use]
@@ -274,16 +264,6 @@ pub fn validate_scheme(is_https: bool, policy: SchemePolicy) -> Result<(), HttpE
         ));
     }
     Ok(())
-}
-
-impl From<HttpSchemePolicy> for SchemePolicy {
-    fn from(policy: HttpSchemePolicy) -> Self {
-        match policy {
-            HttpSchemePolicy::HttpsOnly => Self::HttpsOnly,
-            HttpSchemePolicy::HttpAndHttps => Self::HttpAndHttps,
-            HttpSchemePolicy::HttpsOrLoopbackHttp => Self::HttpsOrLoopbackHttp,
-        }
-    }
 }
 
 /// Validates that `is_https` for `host` is allowed under `policy`.

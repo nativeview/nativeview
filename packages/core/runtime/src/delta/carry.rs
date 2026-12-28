@@ -16,6 +16,7 @@ pub(crate) struct Pass0DeltaCarry {
     pub(crate) layout_ran: bool,
     pub(crate) full_rect_scan: bool,
     pub(crate) changed_rects: Vec<NodeId>,
+    pub(crate) changed_concentric: Vec<NodeId>,
     pub(crate) para_dirty: Vec<NodeId>,
     pub(crate) para_inline_to_box: Vec<NodeId>,
     pub(crate) para_box_to_inline: Vec<NodeId>,
@@ -28,6 +29,7 @@ impl Pass0DeltaCarry {
         self.layout_ran = false;
         self.full_rect_scan = false;
         self.changed_rects.clear();
+        self.changed_concentric.clear();
         self.para_dirty.clear();
         self.para_inline_to_box.clear();
         self.para_box_to_inline.clear();
@@ -63,6 +65,11 @@ impl Pass0DeltaCarry {
                 if !self.para_box_to_inline.contains(&id) {
                     self.para_box_to_inline.push(id);
                 }
+            }
+        }
+        for &id in scene.changed_concentric() {
+            if !self.changed_concentric.contains(&id) {
+                self.changed_concentric.push(id);
             }
         }
     }

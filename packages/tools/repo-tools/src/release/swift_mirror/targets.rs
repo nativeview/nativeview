@@ -2,8 +2,8 @@
 //! Apple/Swift packages in `packages/{core,backends,framework,modules,packs}`.
 
 use super::catalog::{
-    ALL, APPLE_ONLY_LEAVES, DIRECT_MODULES, IOS_TV_VISION, MAC, NON_WATCH, OS_MODULES, QUARTZ_APPKIT_UIKIT,
-    SWIFTUI_LEAF_MODULES,
+    ALL, APPLE_ONLY_LEAVES, DIRECT_MODULES, IOS, IOS_TV_VISION, MAC, NON_WATCH, OS_MODULES,
+    QUARTZ_APPKIT_UIKIT, SWIFTUI_LEAF_MODULES,
 };
 use super::spec::{CHeaders, ClangModule, TargetSpec};
 
@@ -55,6 +55,7 @@ pub fn target_specs() -> Vec<TargetSpec> {
         target("NativeViewHostAbi", "packages/core/host-swift/Sources/NativeViewHostAbi", &["NativeViewHost", "CNvAbi"]),
         TargetSpec {
             public_headers_path: Some("include"),
+            c_defines: vec![("NV_ALLOW_PRIVATE_APIS", "0")],
             linker_frameworks: vec![
                 ("Foundation", ALL),
                 ("CoreGraphics", ALL),
@@ -77,9 +78,9 @@ pub fn target_specs() -> Vec<TargetSpec> {
                 "uikit/SurfaceView.mm",
             ],
             public_headers_path: Some("include"),
-            c_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1")],
+            c_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1"), ("NV_ALLOW_PRIVATE_APIS", "0")],
             c_header_search_paths: vec!["."],
-            cxx_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1")],
+            cxx_defines: vec![("NV_APPLE_RUNTIME_DLSYM", "1"), ("NV_ALLOW_PRIVATE_APIS", "0")],
             cxx_header_search_paths: vec!["."],
             linker_frameworks: vec![
                 ("Foundation", ALL),
@@ -205,12 +206,14 @@ fn specialized_targets() -> Vec<TargetSpec> {
         // Assets AppleCore
         TargetSpec {
             public_headers_path: Some("include"),
+            c_defines: vec![("NV_ALLOW_PRIVATE_APIS", "0")],
             linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL), ("CoreText", ALL)],
             ..target("NativeViewAssetsAppleCore", "packages/modules/assets/apple/Sources/NativeViewAssetsAppleCore", &[])
         },
         // Canvas
         TargetSpec {
             public_headers_path: Some("include"),
+            c_defines: vec![("NV_ALLOW_PRIVATE_APIS", "0")],
             linker_frameworks: vec![("Foundation", ALL), ("CoreGraphics", ALL)],
             ..target("NativeViewCanvasAppleCore", "packages/modules/canvas/apple/Sources/NativeViewCanvasAppleCore", &["CNvAbi"])
         },
@@ -396,6 +399,45 @@ fn specialized_targets() -> Vec<TargetSpec> {
                 "NativeViewWidgetsChronoExperimentalApple",
                 "packages/modules/widgets/chrono-archive/apple/Sources/NativeViewWidgetsChronoExperimentalApple",
                 &["CNvChronoInterceptor"],
+            )
+        },
+        // Updater (policy C headers + Apple host + Direct-FFI Swift client)
+        TargetSpec {
+            public_headers_path: Some("include"),
+            c_headers: Some(CHeaders {
+                include_rel: "packages/modules/updater/cxx/include".into(),
+                headers: vec![
+                    "nv/updater/nv_updater_policy.generated.h".into(),
+                    "nv/updater/policy.h".into(),
+                ],
+                extra_modules: Vec::new(),
+                abi_c: "/* Compiles CNvUpdaterPolicy headers once inside SwiftPM. */\n\
+                        #include \"nv/updater/policy.h\"\n\
+                        typedef int nv_updater_policy_abi_anchor_t;\n"
+                    .into(),
+            }),
+            ..target("CNvUpdaterPolicy", "packages/modules/updater/apple/Sources/CNvUpdaterPolicy", &[])
+        },
+        TargetSpec {
+            linker_frameworks: vec![
+                ("Foundation", ALL),
+                ("AppKit", MAC),
+                ("UIKit", IOS),
+                ("StoreKit", IOS),
+            ],
+            ..target(
+                "NativeViewUpdaterApple",
+                "packages/modules/updater/apple/Sources/NativeViewUpdaterApple",
+                &["CNvUpdaterPolicy"],
+            )
+        },
+        TargetSpec {
+            swift_defines: vec!["NV_NO_DIRECT_C_CLIENT"],
+            linker_frameworks: vec![("Foundation", ALL)],
+            ..target(
+                "NativeViewUpdaterDirect",
+                "packages/modules/updater/apple/Sources/NativeViewUpdaterDirect",
+                &["NativeViewUpdaterApple", "CNvAbi", "NativeViewHost", "NativeViewHostAbi"],
             )
         },
         // Standard pack umbrella (all 10 OS modules + all 19 WatchOS visual leaves + NvRuntime).

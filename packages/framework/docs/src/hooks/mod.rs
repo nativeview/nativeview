@@ -29,6 +29,7 @@ use crate::state::{DocsAppState, DocsLanguage, DocsViewport, SearchIndexSource};
 use crate::theme::docs_theme;
 
 pub use follow_os::use_follow_os_appearance;
+pub(crate) use follow_os::use_sync_docs_state_handle;
 pub use handle::DocsStateHandle;
 pub use signals::{DocsUiSignals, DocsUiSignalsStore};
 use selector::KeyedSelector;
@@ -59,6 +60,7 @@ impl DocsState {
         let (requested_scroll_y, requested_scroll_seq) = initial.scroll_spy.requested_scroll();
         let initial_signals = DocsUiSignalsStore::new(DocsUiSignals {
             route: FlatStr::from(initial.active_route.as_str()),
+            locale: FlatStr::from(initial.locale.as_str()),
             search_open: initial.search_open,
             search_query: FlatStr::from(initial.search_query.as_str()),
             search_selected: initial.search_selected as u32,
@@ -76,6 +78,8 @@ impl DocsState {
             tabs_rev: 0,
             sidebar_rev: initial.sidebar.rev(),
             search_index_rev: 0,
+            entity_search_rev: initial.entity_search_rev,
+            entity_search_loading: initial.entity_search_loading,
             api_index_rev: 0,
             page_rev: initial.page_rev,
             viewport_rev: 0,
@@ -115,18 +119,20 @@ impl DocsState {
     /// trait) from the backing [`SharedSignal<DocsAppState>`] inside a single [`batch`].
     pub fn sync_signals_from_shared(&self) {
         let (
-            route, search_open, search_query, search_selected, mobile_drawer_open,
+            route, locale, search_open, search_query, search_selected, mobile_drawer_open,
             copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
             text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
-            sidebar_rev, (platform_look_u8, reduced_motion, inspector_open, language_u8, sidebar_collapsed),
+            sidebar_rev,
+            (platform_look_u8, reduced_motion, inspector_open, language_u8, sidebar_collapsed),
+            (entity_search_rev, entity_search_loading),
         ) = self.with_untracked(|s| {
             let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
-                s.active_route.as_str().to_owned(), s.search_open, s.search_query.clone(),
-                s.search_selected as u32, s.mobile_drawer_open, s.copied_code_seq,
-                s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
-                s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
-                s.sidebar.rev(),
+                s.active_route.as_str().to_owned(), s.locale.clone(), s.search_open,
+                s.search_query.clone(), s.search_selected as u32, s.mobile_drawer_open,
+                s.copied_code_seq, s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(),
+                s.text_scale, s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(),
+                req_y, s.sidebar.rev(),
                 (
                     s.platform_look as u8,
                     s.reduced_motion,
@@ -134,6 +140,7 @@ impl DocsState {
                     s.language().as_u8(),
                     s.sidebar_collapsed,
                 ),
+                (s.entity_search_rev, s.entity_search_loading),
             )
         });
 
@@ -151,6 +158,11 @@ impl DocsState {
                     self.section_selector.set(next_section);
                 }
             }
+            if untrack(|| sigs.locale_signal().with_view(|cur| cur != locale.as_str())) {
+                let _ = sigs.locale_signal().set_str(&locale);
+            }
+            sigs.set_entity_search_rev(entity_search_rev);
+            sigs.set_entity_search_loading(entity_search_loading);
             sigs.set_search_open(search_open);
             if untrack(|| {
                 sigs.search_query_signal()
@@ -392,9 +404,16 @@ impl DocsState {
         self.with_untracked(|s| s.config.content_route_for(route.as_str()))
     }
 
-    /// Reactive check for whether the active route targets `/api` or `/api/*`.
+    /// Reactive unlocalized content route stripped of `docs_prefix` and any configured locale
+    /// prefix (`/docs/de/api/...` -> `/api/...`).
+    pub fn active_unlocalized_content_route(&self) -> Option<String> {
+        let route = self.active_route();
+        self.with_untracked(|s| s.config.unlocalized_content_route(route.as_str()))
+    }
+
+    /// Reactive check for whether the active route targets `/api` or `/api/*` (locale-aware).
     pub fn is_api_route(&self) -> bool {
-        self.active_content_route()
+        self.active_unlocalized_content_route()
             .is_some_and(|cr| crate::state::is_api_content_route(&cr))
     }
 

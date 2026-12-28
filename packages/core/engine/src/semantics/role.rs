@@ -5,9 +5,9 @@
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::NodeStore;
 
-use nativeview_tables::tables::{
-    Accessibility, AriaRole, Interaction, Scroll, TextContent, is_node_display_none,
-};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Scroll, TextContent};
+
+use super::{SemanticStyleOracle, StaticSemanticOracle};
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
 
@@ -29,10 +29,12 @@ pub fn is_semantic_inline_node(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
-/// Stack-buffered DFS over inline descendants of `id` (zero heap allocations for <= 64 frontier
-/// entries, spilling to a `Vec` only for deeper/wider subtrees up to depth 512).
-pub fn walk_inline_descendants(
+/// Stack-buffered DFS over inline descendants of `id` using `oracle` for display exclusion
+/// (zero heap allocations for <= 64 frontier entries, spilling to a `Vec` only for deeper/wider
+/// subtrees up to depth 512).
+pub fn walk_inline_descendants_with_oracle<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     id: NodeId,
     skip_excluded: bool,
     mut visit: impl FnMut(NodeId) -> bool,
@@ -67,7 +69,9 @@ pub fn walk_inline_descendants(
     } else {
         None
     } {
-        if depth > MAX_INLINE_WALK_DEPTH || !store.is_live(cur) || is_node_display_none(store, cur)
+        if depth > MAX_INLINE_WALK_DEPTH
+            || !store.is_live(cur)
+            || oracle.is_display_none(store, cur)
         {
             continue;
         }
@@ -88,10 +92,34 @@ pub fn walk_inline_descendants(
     false
 }
 
+/// Stack-buffered DFS over inline descendants of `id` using [`StaticSemanticOracle`].
+#[inline]
+pub fn walk_inline_descendants(
+    store: &NodeStore,
+    id: NodeId,
+    skip_excluded: bool,
+    visit: impl FnMut(NodeId) -> bool,
+) -> bool {
+    walk_inline_descendants_with_oracle(store, &StaticSemanticOracle, id, skip_excluded, visit)
+}
+
+/// Returns `true` if paragraph root `id` contains at least one live, visible semantic inline
+/// descendant under `oracle` (distinguishing [`NativeRole::Paragraph`] from plain [`AriaRole::Text`]).
+pub fn has_semantic_inline_descendant_with_oracle<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
+    walk_inline_descendants_with_oracle(store, oracle, id, true, |cur| {
+        is_semantic_inline_node(store, cur)
+    })
+}
+
 /// Returns `true` if paragraph root `id` contains at least one live, visible semantic inline
 /// descendant (distinguishing [`NativeRole::Paragraph`] from plain [`AriaRole::Text`]).
+#[inline]
 pub fn has_semantic_inline_descendant(store: &NodeStore, id: NodeId) -> bool {
-    walk_inline_descendants(store, id, true, |cur| is_semantic_inline_node(store, cur))
+    has_semantic_inline_descendant_with_oracle(store, &StaticSemanticOracle, id)
 }
 
 /// Native platform refinement of a [`ResolvedRole`] beyond its WAI-ARIA role (AccessKit / UIA /
@@ -148,12 +176,12 @@ impl ResolvedRole {
         }
     }
 
-    /// Returns `true` when W3C AccName 1.2 permits computing this role's accessible name from
-    /// descendant content.
+    /// Returns `true` when W3C AccName 1.2 permits computing an accessible name from descendant
+    /// content for `aria` (O(1), avoiding inline-subtree refinement).
     #[inline]
-    pub const fn supports_name_from_content(self) -> bool {
+    pub const fn aria_supports_name_from_content(aria: Option<AriaRole>) -> bool {
         matches!(
-            self.aria,
+            aria,
             Some(
                 AriaRole::Button
                     | AriaRole::Link
@@ -176,6 +204,13 @@ impl ResolvedRole {
                     | AriaRole::CodeBlock
             )
         )
+    }
+
+    /// Returns `true` when W3C AccName 1.2 permits computing this role's accessible name from
+    /// descendant content.
+    #[inline]
+    pub const fn supports_name_from_content(self) -> bool {
+        Self::aria_supports_name_from_content(self.aria)
     }
 }
 
@@ -203,10 +238,21 @@ pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bo
     })
 }
 
+/// Canonical single-source role resolution for `id` in `store` using `oracle` for cascaded
+/// inline display exclusion.
+#[inline]
+pub fn resolve_node_role_with_oracle<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> ResolvedRole {
+    resolve_role(store, oracle, id, true)
+}
+
 /// Canonical single-source role resolution for `id` in `store`.
 #[inline]
 pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
-    resolve_role(store, id, true)
+    resolve_role(store, &StaticSemanticOracle, id, true)
 }
 
 /// Resolves the semantic [`AriaRole`] of `id` (`None` for root `Window` and `GenericContainer`).
@@ -215,10 +261,15 @@ pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> ResolvedRole {
 /// plain text share [`AriaRole::Text`], keeping role queries O(N).
 #[inline]
 pub fn resolve_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
-    resolve_role(store, id, false).aria
+    resolve_role(store, &StaticSemanticOracle, id, false).aria
 }
 
-fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> ResolvedRole {
+fn resolve_role<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+    refine_paragraph: bool,
+) -> ResolvedRole {
     if let Some(a11y) = store.try_row::<Accessibility>(id)
         && let Some(aria_role) = a11y.role()
     {
@@ -239,7 +290,7 @@ fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> Resolv
     if store.has::<TextContent>(id) {
         if refine_paragraph
             && store.is_inline_context_root(id)
-            && has_semantic_inline_descendant(store, id)
+            && has_semantic_inline_descendant_with_oracle(store, oracle, id)
         {
             return ResolvedRole::refined(AriaRole::Text, NativeRole::Paragraph);
         }

@@ -6,6 +6,7 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_resources::external_frame::{
     with_decoded_cpu_frame, CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace,
+    FrameSourceId,
     FramePixelFormat, FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 
@@ -38,7 +39,7 @@ fn make_p010_frame(w: u32, h: u32, transfer: FrameTransfer) -> ExternalFrameLeas
             color_range: FrameColorRange::Video,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,
@@ -79,7 +80,7 @@ fn make_yuv420_frame(w: u32, h: u32, chroma_pixel_stride: u16) -> ExternalFrameL
             color_range: FrameColorRange::Video,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 2,
+            source_id: FrameSourceId(2),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,

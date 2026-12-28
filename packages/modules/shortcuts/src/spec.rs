@@ -26,6 +26,16 @@ pub mod ffi {
         AllowInTextInput = 1,
     }
 
+    /// Controls whether an unmodified `Enter`/`Space` shortcut may steal activation from a focused
+    /// interactive control (e.g. `Button`, `Link`, `Switch`, `Checkbox`).
+    #[nv_hybrid_enum]
+    pub enum ShortcutControlPolicy {
+        /// Yield unmodified `Enter`/`Space` to focused interactive controls (default).
+        BlockOnInteractiveControl = 0,
+        /// Allow shortcut to override even when an interactive control holds focus.
+        AllowOnInteractiveControl = 1,
+    }
+
     /// Canonical W3C `KeyboardEvent.code` physical key positions.
     #[nv_hybrid_enum]
     pub enum PhysicalKeyCode {
@@ -284,6 +294,8 @@ pub mod ffi {
         pub trigger: KeyTrigger,
         /// Controls whether this shortcut may fire while focus is inside an editable text control.
         pub input_policy: ShortcutInputPolicy,
+        /// Controls whether unmodified `Enter`/`Space` may fire while an interactive control holds focus.
+        pub control_policy: ShortcutControlPolicy,
         /// Whether hosts should call `preventDefault()` when this binding matches.
         pub prevent_default: bool,
         /// Whether held key-repeat events re-fire this binding.
@@ -309,6 +321,8 @@ pub mod ffi {
         pub repeat: bool,
         /// Whether focus is currently inside an editable text input.
         pub in_text_input: bool,
+        /// Whether focus is currently on an interactive activation control (button, link, etc.).
+        pub in_interactive_control: bool,
         /// Whether an IME composition session is currently active.
         pub is_composing: bool,
         /// Legacy virtual key code (`229` indicates active IME processing).

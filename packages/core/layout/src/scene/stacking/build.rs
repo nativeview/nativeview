@@ -119,9 +119,10 @@ impl StackingPlan {
     /// `promoted` lists visible nodes promoted into the top layer at paint time
     /// (`OVERRIDE_TOP_LAYER_PROMOTE`), back to front: each paints as its own top-layer scope
     /// above every open overlay, escaping ancestor clips and stacking contexts.
-    pub fn build<S: StackingStyleSource>(
+    pub(crate) fn build_inner<S: StackingStyleSource>(
         &mut self,
         store: &NodeStore,
+        root: NodeId,
         open_overlays: &[ResolvedOverlay],
         promoted: &[NodeId],
         style: &S,
@@ -147,10 +148,10 @@ impl StackingPlan {
 
         let mut next_tree_order = 0u32;
 
-        // Pass 1: Document root tree (skipping `Overlay` nodes — open ones build in Pass 2).
-        if store.is_live(NodeId::ROOT) && !style.is_display_none(store, NodeId::ROOT) {
+        // Pass 1: Root tree (skipping `Overlay` nodes — open ones build in Pass 2).
+        if store.is_live(root) && !style.is_display_none(store, root) {
             self.root =
-                self.build_subtree(store, style, NodeId::ROOT, None, promoted, &mut next_tree_order);
+                self.build_subtree(store, style, root, None, promoted, &mut next_tree_order);
         }
 
         // Pass 2: Hoisted top-layer roots in document paint order (`TopLayerIndex` already
@@ -428,11 +429,14 @@ impl StackingPlan {
                 scope_flags |= SCOPE_CLIPS | SCOPE_ALL_DESC_CLIPPED;
             }
 
-            let children = if store.is_inline_context_root(id) {
+            let is_inline_root = store.is_inline_context_root(id);
+            let inline_has_box_children = is_inline_root && store.has_box_child(id);
+            let children = if is_inline_root {
                 &[][..]
             } else {
                 store.children(id)
             };
+            let has_paint_children = !children.is_empty() || inline_has_box_children;
             let (next_sc, next_inflow) = if frame.is_root_of_pass {
                 let s = self.alloc_scope(
                     StackingScope {
@@ -484,157 +488,132 @@ impl StackingPlan {
                 );
                 (s, s)
             } else if pos != Position::Static {
-                let child_scope = if children.is_empty() && !has_scroll {
+                let child_scope = if !has_paint_children && !has_scroll {
                     ScopeIdx::NONE
                 } else {
-                    self.alloc_scope(
-                        StackingScope {
-                            node_id: id,
-                            parent_scope: frame.cur_sc,
-                            clip_scroll: cb_clip,
-                            min_descendant_clip: cb_clip,
-                            items_start: 0,
-                            items_len: ItemCount::ZERO,
-                            neg_end: 0,
-                            kind: ScopeKind::PseudoStackingContext,
-                            hidden: effective_hidden,
-                            has_transform: false,
-                            flags: scope_flags,
-                        },
-                        child_cs,
-                    )
+                    self.alloc_scope(StackingScope {
+                        node_id: id, parent_scope: frame.cur_sc, clip_scroll: cb_clip, min_descendant_clip: cb_clip,
+                        items_start: 0, items_len: ItemCount::ZERO, neg_end: 0,
+                        kind: ScopeKind::PseudoStackingContext, hidden: effective_hidden, has_transform: false, flags: scope_flags,
+                    }, child_cs)
                 };
-                self.push_item(
-                    frame.cur_sc,
-                    StackingItem {
-                        node_id: id,
-                        child_scope,
-                        clip_scroll: cb_clip,
-                        z_index: ZOrder(0),
-                        tree_order,
-                        bucket: StackingBucket::Step8,
-                        paint_phase: ItemPaintPhase::Full,
-                        hidden: effective_hidden,
-                    },
-                );
+                self.push_item(frame.cur_sc, StackingItem {
+                    node_id: id, child_scope, clip_scroll: cb_clip, z_index: ZOrder(0),
+                    tree_order, bucket: StackingBucket::Step8, paint_phase: ItemPaintPhase::Full, hidden: effective_hidden,
+                });
                 (frame.cur_sc, child_scope)
             } else {
-                let parent_is_flex_or_grid = matches!(
-                    frame.box_parent_display,
-                    Display::Flex | Display::InlineFlex | Display::Grid
-                );
+                let parent_is_flex_or_grid = matches!(frame.box_parent_display, Display::Flex | Display::InlineFlex | Display::Grid);
                 let is_atomic_inline = parent_is_flex_or_grid
-                    || matches!(
-                        display,
-                        Display::Inline | Display::InlineBlock | Display::InlineFlex
-                    );
+                    || matches!(display, Display::Inline | Display::InlineBlock | Display::InlineFlex);
                 if is_atomic_inline || has_scroll {
-                    let bucket = if is_atomic_inline {
-                        StackingBucket::InFlowInline
-                    } else {
-                        StackingBucket::InFlowBlock
-                    };
-                    let child_scope = if children.is_empty() && !has_scroll {
+                    let bucket = if is_atomic_inline { StackingBucket::InFlowInline } else { StackingBucket::InFlowBlock };
+                    let child_scope = if !has_paint_children && !has_scroll {
                         ScopeIdx::NONE
                     } else {
-                        self.alloc_scope(
-                            StackingScope {
-                                node_id: id,
-                                parent_scope: frame.cur_inflow_owner,
-                                clip_scroll: cb_clip,
-                                min_descendant_clip: cb_clip,
-                                items_start: 0,
-                                items_len: ItemCount::ZERO,
-                                neg_end: 0,
-                                kind: ScopeKind::PseudoStackingContext,
-                                hidden: effective_hidden,
-                                has_transform: false,
-                                flags: scope_flags,
-                            },
-                            child_cs,
-                        )
+                        self.alloc_scope(StackingScope {
+                            node_id: id, parent_scope: frame.cur_inflow_owner, clip_scroll: cb_clip, min_descendant_clip: cb_clip,
+                            items_start: 0, items_len: ItemCount::ZERO, neg_end: 0,
+                            kind: ScopeKind::PseudoStackingContext, hidden: effective_hidden, has_transform: false, flags: scope_flags,
+                        }, child_cs)
                     };
-                    self.push_item(
-                        frame.cur_inflow_owner,
-                        StackingItem {
-                            node_id: id,
-                            child_scope,
-                            clip_scroll: cb_clip,
-                            z_index: ZOrder(0),
-                            tree_order,
-                            bucket,
-                            paint_phase: ItemPaintPhase::Full,
-                            hidden: effective_hidden,
-                        },
-                    );
+                    self.push_item(frame.cur_inflow_owner, StackingItem {
+                        node_id: id, child_scope, clip_scroll: cb_clip, z_index: ZOrder(0),
+                        tree_order, bucket, paint_phase: ItemPaintPhase::Full, hidden: effective_hidden,
+                    });
                     (frame.cur_sc, child_scope)
                 } else if store.has::<TextContent>(id)
-                    || store
-                        .try_row::<Interaction>(id)
-                        .is_some_and(|i| i.captures_text_keys())
+                    || store.try_row::<Interaction>(id).is_some_and(|i| i.captures_text_keys())
                 {
-                    self.push_item(
-                        frame.cur_inflow_owner,
-                        StackingItem {
-                            node_id: id,
-                            child_scope: ScopeIdx::NONE,
-                            clip_scroll: cb_clip,
-                            z_index: ZOrder(0),
-                            tree_order,
-                            bucket: StackingBucket::InFlowBlock,
-                            paint_phase: ItemPaintPhase::BgOnly,
-                            hidden: effective_hidden,
-                        },
-                    );
-                    self.push_item(
-                        frame.cur_inflow_owner,
-                        StackingItem {
-                            node_id: id,
-                            child_scope: ScopeIdx::NONE,
-                            clip_scroll: cb_clip,
-                            z_index: ZOrder(0),
-                            tree_order,
-                            bucket: StackingBucket::InFlowInline,
-                            paint_phase: ItemPaintPhase::FgOnly,
-                            hidden: effective_hidden,
-                        },
-                    );
+                    self.push_item(frame.cur_inflow_owner, StackingItem {
+                        node_id: id, child_scope: ScopeIdx::NONE, clip_scroll: cb_clip, z_index: ZOrder(0),
+                        tree_order, bucket: StackingBucket::InFlowBlock, paint_phase: ItemPaintPhase::BgOnly,
+                        hidden: effective_hidden,
+                    });
+                    self.push_item(frame.cur_inflow_owner, StackingItem {
+                        node_id: id, child_scope: ScopeIdx::NONE, clip_scroll: cb_clip, z_index: ZOrder(0),
+                        tree_order, bucket: StackingBucket::InFlowInline, paint_phase: ItemPaintPhase::FgOnly,
+                        hidden: effective_hidden,
+                    });
                     (frame.cur_sc, frame.cur_inflow_owner)
                 } else {
-                    self.push_item(
-                        frame.cur_inflow_owner,
-                        StackingItem {
-                            node_id: id,
-                            child_scope: ScopeIdx::NONE,
-                            clip_scroll: cb_clip,
-                            z_index: ZOrder(0),
-                            tree_order,
-                            bucket: StackingBucket::InFlowBlock,
-                            paint_phase: ItemPaintPhase::Full,
-                            hidden: effective_hidden,
-                        },
-                    );
+                    self.push_item(frame.cur_inflow_owner, StackingItem {
+                        node_id: id, child_scope: ScopeIdx::NONE, clip_scroll: cb_clip, z_index: ZOrder(0),
+                        tree_order, bucket: StackingBucket::InFlowBlock, paint_phase: ItemPaintPhase::Full,
+                        hidden: effective_hidden,
+                    });
                     (frame.cur_sc, frame.cur_inflow_owner)
                 }
             };
 
             if !children.is_empty() {
-                for &cid in children.iter().rev() {
-                    self.dfs_stack.push(DfsFrame {
-                        id: cid,
-                        cur_sc: next_sc,
-                        cur_inflow_owner: next_inflow,
-                        box_parent_display: display,
-                        box_clip: next_box_clip,
-                        abs_clip: next_abs_clip,
-                        fixed_clip: next_fixed_clip,
-                        inherited_hidden: effective_hidden,
-                        depth: frame.depth + 1,
-                        parent_clip_order: my_ord,
-                        is_root_of_pass: false,
-                        is_top_layer_root: false,
+                let ordered_container = matches!(display, Display::Flex | Display::InlineFlex | Display::Grid);
+                let mk_frame = |cid: NodeId, inh_hidden: bool, clip_ord: u32, d: u16| DfsFrame {
+                    id: cid, cur_sc: next_sc, cur_inflow_owner: next_inflow,
+                    box_parent_display: display, box_clip: next_box_clip,
+                    abs_clip: next_abs_clip, fixed_clip: next_fixed_clip,
+                    inherited_hidden: inh_hidden, depth: d,
+                    parent_clip_order: clip_ord, is_root_of_pass: false, is_top_layer_root: false,
+                };
+                // Check cascaded `order` / `display: contents` without thrashing the 1-entry
+                // `StackingStyle` cache on siblings that need no flattening.
+                let needs_order_flatten = ordered_container
+                    && children.iter().any(|&cid| {
+                        store.is_live(cid)
+                            && !store.is_inline(cid)
+                            && style.has_order_or_contents(store, cid)
                     });
+                if needs_order_flatten {
+                    self.order_scratch.clear();
+                    self.contents_scratch.clear();
+                    self.contents_scratch.extend(
+                        children.iter().rev().map(|&cid| (cid, effective_hidden, my_ord, frame.depth + 1)),
+                    );
+                    let (mut any_ordered, mut src_idx) = (false, 0u32);
+                    while let Some((cid, inh_h, clip_ord, d)) = self.contents_scratch.pop() {
+                        if d as usize > MAX_TREE_DEPTH || !store.is_live(cid) || store.is_inline(cid)
+                            || style.is_display_none(store, cid) || store.has::<Overlay>(cid) || promoted.contains(&cid)
+                        {
+                            continue;
+                        }
+                        if style.is_display_contents(store, cid) {
+                            let c_hidden = style.visibility_hidden(store, cid, inh_h);
+                            if cid.index() < self.visited_node_gens.len() {
+                                self.visited_node_gens[cid.index()] = visited_gen_tag(cid);
+                            }
+                            let c_ord = self.clip_order.len() as u32;
+                            self.clip_order.push((cid, clip_ord, false));
+                            self.contents_scratch.extend(
+                                store.children(cid).iter().rev().map(|&gc| (gc, c_hidden, c_ord, d + 1)),
+                            );
+                        } else {
+                            let ord = style.order_of(store, cid);
+                            any_ordered |= ord != 0;
+                            self.order_scratch.push((ord, src_idx, mk_frame(cid, inh_h, clip_ord, d)));
+                            src_idx = src_idx.wrapping_add(1);
+                        }
+                    }
+                    if any_ordered && self.order_scratch.len() > 1 {
+                        self.order_scratch.sort_unstable_by_key(|&(ord, src, _)| (ord, src));
+                    }
+                    for &(_, _, child_frame) in self.order_scratch.iter().rev() {
+                        self.dfs_stack.push(child_frame);
+                    }
+                } else {
+                    for &cid in children.iter().rev() {
+                        self.dfs_stack.push(mk_frame(cid, effective_hidden, my_ord, frame.depth + 1));
+                    }
                 }
+            } else if inline_has_box_children {
+                store.for_each_box_child_rev(id, |cid| {
+                    self.dfs_stack.push(DfsFrame {
+                        id: cid, cur_sc: next_sc, cur_inflow_owner: next_inflow,
+                        box_parent_display: display, box_clip: next_box_clip,
+                        abs_clip: next_abs_clip, fixed_clip: next_fixed_clip,
+                        inherited_hidden: effective_hidden, depth: frame.depth + 1,
+                        parent_clip_order: my_ord, is_root_of_pass: false, is_top_layer_root: false,
+                    });
+                });
             }
         }
         root_scope

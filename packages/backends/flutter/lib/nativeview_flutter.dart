@@ -14,9 +14,11 @@ library;
 export 'web.dart';
 export 'package:nativeview_host/ffi.dart';
 
+export 'src/canvas_keys.dart' show nvHardwareModifiers, nvKeyFromFlutterEvent;
 export 'src/canvas_semantics.dart';
 export 'src/canvas_controller.dart';
 export 'src/canvas_view.dart';
+export 'src/display_corners.dart' show inferDisplayCornerRadii, nvDisplayCornersChannel, parsePlatformDisplayCorners;
 export 'src/paired_surface.dart';
 export 'src/leaf_probe.dart';
 export 'src/pointer_scrub.dart';

@@ -84,6 +84,9 @@ impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for ShortcutsRuntimeInterceptor {
             return Disposition::PassThrough;
         }
         let flags = ev.flags();
+        let in_interactive_control = flags.in_interactive_control()
+            || (!ev.node().is_null()
+                && nativeview_engine::is_interactive_activation_target(cx.store(), ev.node()));
         let input = ShortcutInput {
             key: ev.key(),
             code: ev.code(),
@@ -95,12 +98,13 @@ impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for ShortcutsRuntimeInterceptor {
             repeat: flags.repeat(),
             is_composing: flags.is_composing(),
             in_text_input: flags.in_text_input(),
+            in_interactive_control,
         };
-        if ActiveShortcuts::slice_matches_prevent_default(
-            self.active.rules(),
-            &input,
-            self.platform,
-        ) {
+        if input.is_ime_composition() {
+            return Disposition::PassThrough;
+        }
+        let now_ms = ev.timestamp().0 / 1_000;
+        if self.active.matches_prevent_default_at(&input, self.platform, now_ms) {
             cx.prevent_default = true;
         }
         Disposition::PassThrough

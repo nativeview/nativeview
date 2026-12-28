@@ -94,7 +94,7 @@ void test_qt_widget_button_behavior() {
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 1u);
   flush(host);
   NV_CHECK(!btn->isEnabled());
-  NV_CHECK(btn->text() == QStringLiteral("Cancel..."));
+  NV_CHECK(btn->text() == QString::fromUtf8("\xE2\x80\xA6"));
   w.set(kBtn, NV_TABLE_BUTTON_DESC, NV_TABLE_BUTTON_LOADING, 0u);
   flush(host);
 

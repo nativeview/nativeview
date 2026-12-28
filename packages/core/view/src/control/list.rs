@@ -2,11 +2,12 @@
 
 use core::hash::Hash;
 use core::marker::PhantomData;
+use core::panic::Location;
 
 use nativeview_reactive::{LocalSignal, ReadSignal, ScopeId};
 
 use super::retain::RetainPolicy;
-use super::rows::{make_retain_factory, mount_keyed, RetainFactory, RowHooks, Staged};
+use super::rows::{RetainFactory, RowHooks, Staged, make_retain_factory, mount_keyed};
 use crate::context::{ChildTarget, MountCx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::View;
@@ -42,6 +43,7 @@ pub struct For<T: 'static, K, KF, VF, V> {
     render_row: VF,
     compare_eq: Option<fn(&T, &T) -> bool>,
     retain: Option<RetainFactory<K, LocalSignal<T>>>,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> (K, V)>,
 }
 
@@ -54,6 +56,7 @@ where
     V: View + 'static,
 {
     /// Creates a keyed list updating matched rows via equality comparison (`set_if_changed`).
+    #[track_caller]
     #[inline]
     pub fn new<M>(each: impl IntoProp<Vec<T>, M>, key_fn: KF, render_row: VF) -> Self {
         Self::with_compare(each.into_prop(), key_fn, render_row, Some(|a, b| a == b))
@@ -61,13 +64,15 @@ where
 
     /// Creates a keyed list directly backed by a [`ReadSignal<Vec<T>>`] (or `Signal<Vec<T>>`),
     /// borrowing `&[T]` during reconciliation with zero `Vec<T>` cloning.
+    #[track_caller]
     #[inline]
-    pub fn from_signal(
-        each: impl Into<ReadSignal<Vec<T>>>,
-        key_fn: KF,
-        render_row: VF,
-    ) -> Self {
-        Self::with_compare(Prop::Signal(each.into()), key_fn, render_row, Some(|a, b| a == b))
+    pub fn from_signal(each: impl Into<ReadSignal<Vec<T>>>, key_fn: KF, render_row: VF) -> Self {
+        Self::with_compare(
+            Prop::Signal(each.into()),
+            key_fn,
+            render_row,
+            Some(|a, b| a == b),
+        )
     }
 }
 
@@ -79,6 +84,7 @@ where
     VF: Fn(ReadSignal<T>) -> V + 'static,
     V: View + 'static,
 {
+    #[track_caller]
     #[inline]
     fn with_compare(
         each: Prop<Vec<T>>,
@@ -92,17 +98,20 @@ where
             render_row,
             compare_eq,
             retain: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
 
     /// Creates a keyed list for `!PartialEq` item types (updates matched rows unconditionally).
+    #[track_caller]
     #[inline]
     pub fn new_uncompared<M>(each: impl IntoProp<Vec<T>, M>, key_fn: KF, render_row: VF) -> Self {
         Self::with_compare(each.into_prop(), key_fn, render_row, None)
     }
 
     /// Signal-backed variant of [`Self::new_uncompared`] borrowing `&[T]` with zero `Vec<T>` clone.
+    #[track_caller]
     #[inline]
     pub fn from_signal_uncompared(
         each: impl Into<ReadSignal<Vec<T>>>,
@@ -194,6 +203,7 @@ where
         mount_keyed(
             cx,
             target,
+            self.place,
             self.each,
             self.retain,
             move |rows, items: &[T]| {

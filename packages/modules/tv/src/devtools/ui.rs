@@ -41,10 +41,10 @@ fn render_focusable_row(
     pal: impl Fn() -> DtPalette + Copy + 'static,
 ) -> impl View {
     let p_now = pal();
-    let is_focused = focused == Some(node.node_id);
+    let is_focused = focused == Some(node.node_id.raw());
     let label = match &node.test_id {
-        Some(tid) => format!("#{} ({tid})", node.node_id),
-        None => format!("#{}", node.node_id),
+        Some(tid) => format!("#{} ({tid})", node.node_id.raw()),
+        None => format!("#{}", node.node_id.raw()),
     };
     let mut details = Vec::new();
     if let Some(ref role) = node.role {

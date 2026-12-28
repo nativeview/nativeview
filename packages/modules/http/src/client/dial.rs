@@ -23,22 +23,25 @@ impl HttpClient {
         connect_timeout: Duration,
         guard: IoGuard<'_>,
         metrics: &mut MetricsTracker,
-    ) -> Result<PooledConn, HttpError> {
+    ) -> Result<(PooledConn, Option<ProxyEndpoint>), HttpError> {
         // Handshakes are part of connecting, so a silent peer fails within that budget even when
         // the request itself has no total deadline.
         let handshake = || IoGuard {
             deadline: guard.deadline.min(Instant::now() + connect_timeout),
             ..guard
         };
-        let (tcp, remote_addr) = match proxy {
-            None => self.connect_to(
-                &parsed.host,
-                parsed.port,
-                Some(parsed),
-                connect_timeout,
-                guard,
-                metrics,
-            )?,
+        let (tcp, remote_addr, resolved_proxy) = match proxy {
+            None => {
+                let (tcp, addr) = self.connect_to(
+                    &parsed.host,
+                    parsed.port,
+                    Some(parsed),
+                    connect_timeout,
+                    guard,
+                    metrics,
+                )?;
+                (tcp, addr, None)
+            }
             Some(original) => {
                 let mut proxy = std::borrow::Cow::Borrowed(original);
                 let mut attempts = 0;
@@ -68,7 +71,7 @@ impl HttpClient {
                         proxy.to_mut().credentials = Some((c.username, c.password));
                         continue;
                     }
-                    break (tcp, addr);
+                    break (tcp, addr, Some(proxy.into_owned()));
                 }
             }
         };
@@ -77,7 +80,7 @@ impl HttpClient {
         } else {
             TransportStream::Plain(tcp)
         };
-        Ok(PooledConn::new(transport, remote_addr))
+        Ok((PooledConn::new(transport, remote_addr), resolved_proxy))
     }
 
     /// Connects to `host:port`, applying the address policies when it is the request's `target`
@@ -178,17 +181,22 @@ impl HttpClient {
         let mut tcp = tcp;
         while conn.is_handshaking() {
             guard
-                .retry(|| conn.complete_io(&mut tcp))
+                .retry(|| {
+                    conn.complete_io(&mut tcp).map_err(|io_err| {
+                        if let Some(pin_host) = super::tls::extract_pin_mismatch(&io_err) {
+                            crate::framing::wrap_http_io_err(HttpError::CertificatePinMismatch {
+                                host: pin_host,
+                            })
+                        } else {
+                            io_err
+                        }
+                    })
+                })
                 .map_err(|err| match err {
                     HttpError::Io(e) => HttpError::Io(format!("TLS handshake failed: {e}")),
                     other => other,
                 })?;
         }
-        super::tls::check_pins(
-            &self.pins,
-            host,
-            conn.peer_certificates().unwrap_or_default(),
-        )?;
         metrics.add_tls_ms(elapsed_u32(tls_start));
         Ok(TransportStream::Tls(Box::new(rustls::StreamOwned::new(
             conn, tcp,

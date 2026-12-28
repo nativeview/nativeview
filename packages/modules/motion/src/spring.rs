@@ -8,16 +8,7 @@ pub use nativeview_physics::{
     DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY, SpringPreset, SpringSpec, SpringState,
 };
 
-/// System/user motion preference driving reduced-motion snapping across springs and transitions.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub enum MotionPreference {
-    /// Full motion animations enabled.
-    #[default]
-    Full = 0,
-    /// User prefers reduced motion; transitions marked `reduced_motion_instant` snap immediately.
-    Reduce = 1,
-}
+pub use crate::spec::MotionPreference;
 
 impl MotionPreference {
     /// Converts a boolean `prefers-reduced-motion` flag into [`MotionPreference`].

@@ -1,0 +1,43 @@
+[package]
+name = "nativeview-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "NativeView utility completion, diagnostics, hover previews, and color swatches over stdio"
+keywords = ["nativeview", "gui", "lsp"]
+categories = ["development-tools", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["server"]
+server = ["dep:nativeview-abi", "dep:nativeview-style", "dep:nativeview-style-live", "dep:serde_json"]
+
+[[bin]]
+name = "nativeview-lsp"
+path = "src/main.rs"
+required-features = ["server"]
+
+[[test]]
+name = "stdio"
+path = "tests/stdio.rs"
+required-features = ["server"]
+
+[dependencies]
+nativeview-abi = { workspace = true, optional = true }
+nativeview-edit = { workspace = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-style-live = { workspace = true, optional = true, features = ["compile", "run"] }
+nativeview-style-syntax = { workspace = true }
+nativeview-view-syntax = { workspace = true }
+serde_json = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

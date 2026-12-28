@@ -276,7 +276,7 @@ pub fn QrScannerPanel(
                     move || session_id.get(),
                     |tx, node, &sid| {
                         tx.edit::<CameraPreviewTable>(node)
-                            .session_id(sid)
+                            .session_id(nativeview_camera::CameraSessionId(sid))
                             .fit(CameraResizeMode::Cover)
                             .mirror(CameraMirrorMode::Auto)
                             .orientation_lock(CameraOrientationLock::Auto);

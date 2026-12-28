@@ -14,7 +14,8 @@ Web DOM & SSR adapter for `nativeview-charts` (`WebTableSystem`).
 
 Emits CSP-safe semantic `<svg>` referencing `--nv-chart-*` CSS custom properties
 contributed through `StyleSheetCache` (zero inline `<style>` tags, 4-polarity SSR diffable),
-with discrete zero-JS hover/focus crosshair bands and keyboard-focusable treemap/heatmap tiles.
+with discrete hover/focus crosshair bands, keyboard-focusable slices/bars/tiles/cells, and
+root-delegated `ChartEvent::{Select, Hover, HoverLeave}` dispatch.
 
 ## License
 

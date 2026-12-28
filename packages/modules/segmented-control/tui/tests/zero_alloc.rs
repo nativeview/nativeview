@@ -7,7 +7,9 @@ use nativeview_engine::StoreBackend;
 use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size,
 };
-use nativeview_segmented_control::{SegmentOptionItem, SegmentedControl, SegmentedOptions};
+use nativeview_segmented_control::{
+    SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedOptions,
+};
 use nativeview_segmented_control_tui::SegmentedControlTuiMeasureHook;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{FlexDirection, Layout};
@@ -32,7 +34,7 @@ fn steady_state_segmented_control_tui_paint_is_zero_alloc() {
             SegmentOptionItem::new("month", "Month"),
         ]);
         id = tx.create();
-        tx.edit::<SegmentedControl>(id).selected_index(1);
+        tx.edit::<SegmentedControl>(id).selected_index(SegmentIndex(1));
         tx.set_resource(id, SegmentedControl::OPTIONS, Some(&opts));
         tx.set_children(NodeId::ROOT, &[id]);
         tx.commit_into(&mut changes);
@@ -50,7 +52,7 @@ fn steady_state_segmented_control_tui_paint_is_zero_alloc() {
     // Warm selection mutation so scratch buffers are at steady capacity.
     {
         let mut tx = store.tx();
-        tx.edit::<SegmentedControl>(id).selected_index(0);
+        tx.edit::<SegmentedControl>(id).selected_index(SegmentIndex(0));
         tx.commit_into(&mut changes);
     }
     backend.paint_with_store(&store);
@@ -62,7 +64,7 @@ fn steady_state_segmented_control_tui_paint_is_zero_alloc() {
             let sel = (step % 3) as i32;
             {
                 let mut tx = store.tx();
-                tx.edit::<SegmentedControl>(id).selected_index(sel);
+                tx.edit::<SegmentedControl>(id).selected_index(SegmentIndex(sel));
                 tx.commit_into(&mut changes);
             }
             let ctx = LeafMeasureContext {

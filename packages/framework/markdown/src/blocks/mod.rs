@@ -1,6 +1,7 @@
 //! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables,
 //! blockquotes, rules, code blocks, math, directives, and MDX components).
 
+mod details;
 mod list;
 mod table;
 pub(crate) mod tasks;
@@ -31,6 +32,7 @@ use crate::recipes::{ProseCx, use_prose_cx};
 use crate::view::{
     dispatch_anchor_link, dispatch_markdown_link_context, try_use_markdown_callbacks,
 };
+use details::DetailsBlockView;
 use list::ListView;
 use table::TableView;
 use tasks::task_offsets;
@@ -39,7 +41,7 @@ use tasks::task_offsets;
 fn collect_block_anchors(block: &Block, block_idx: usize, out: &mut Vec<(String, usize)>) {
     match block {
         Block::Heading { id, .. } if !id.is_empty() => out.push((id.clone(), block_idx)),
-        Block::Blockquote { blocks, .. } => {
+        Block::Blockquote { blocks, .. } | Block::Details { blocks, .. } => {
             for b in blocks {
                 collect_block_anchors(b, block_idx, out);
             }
@@ -210,6 +212,14 @@ fn BlockView(block: Block, scope_key: String, task_base: usize) -> impl View {
         Block::Component(comp) => {
             AnyView::new(ComponentBlockView::new(comp, scope_key).task_base(task_base))
         }
+        Block::Details {
+            summary,
+            blocks,
+            open,
+            ..
+        } => AnyView::new(
+            DetailsBlockView::new(summary, blocks, open, scope_key).task_base(task_base),
+        ),
     }
 }
 

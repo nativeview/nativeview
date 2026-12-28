@@ -1,4 +1,5 @@
 #import <nv/apple/docked_sheet.h>
+#import <nv/apple/private_spi_core.h>
 #import <nv/apple/sheet_anim_core.h>
 #import "SharedTransitionUtil.h"
 
@@ -15,21 +16,12 @@ using nv::apple::detail::find_presenting_vc;
 using nv::apple::detail::is_descendant_of;
 using nv::apple::detail::is_subtree_hidden;
 
-static UIView *_Nullable render_dock_snapshot(UIView *src) {
+static UIView *_Nullable make_dock_mirror(UIView *src) {
   if (src == nil || CGRectIsEmpty(src.bounds)) return nil;
-  const CGFloat prevAlpha = src.alpha;
-  src.alpha = 1.0;
-  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-  fmt.opaque = NO;
-  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:src.bounds.size format:fmt];
-  UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-    [src.layer renderInContext:ctx.CGContext];
-  }];
-  src.alpha = prevAlpha;
-  UIImageView *iv = [[UIImageView alloc] initWithImage:img];
-  iv.userInteractionEnabled = NO;
-  iv.contentMode = UIViewContentModeCenter;
-  return iv;
+  // Prefer zero-copy live `_UIPortalView` mirroring when runtime-probed SPI is enabled, with
+  // automatic public `UIGraphicsImageRenderer` snapshot fallback inside `nv_apple_make_portal_view`.
+  return nv_apple_make_portal_view(src, /*hides_source=*/false, /*matches_alpha=*/false,
+                                   /*allows_backdrop_groups=*/true);
 }
 
 @interface NvUiKitDockedSheetTransitionDelegate : NSObject <UIViewControllerTransitioningDelegate>
@@ -60,7 +52,7 @@ static UIView *_Nullable render_dock_snapshot(UIView *src) {
   }
   const CGRect resolved = self.resolveUnscaledSourceWindowFrame ? self.resolveUnscaledSourceWindowFrame() : CGRectZero;
   const CGRect sourceFrame = !CGRectIsEmpty(resolved) ? resolved : [src convertRect:src.bounds toView:nil];
-  UIView *snapshot = dismissing ? (render_dock_snapshot(src) ?: self.dockSnapshot) : render_dock_snapshot(src);
+  UIView *snapshot = dismissing ? (make_dock_mirror(src) ?: self.dockSnapshot) : make_dock_mirror(src);
   if (snapshot != nil) {
     snapshot.frame = CGRectMake(0.0, 0.0, dismissing ? vc.view.bounds.size.width : sourceFrame.size.width, sourceFrame.size.height);
     snapshot.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -76,7 +68,7 @@ static UIView *_Nullable render_dock_snapshot(UIView *src) {
   }
   __weak NvUiKitDockedSheetTransitionDelegate *weakSelf = self;
   __weak UIView *weakSnap = snapshot, *weakContent = content, *weakSrc = src;
-  return nv_apple_make_docked_sheet_animator(
+  id<UIViewControllerAnimatedTransitioning> animator = nv_apple_make_docked_sheet_animator(
       sourceFrame, dismissing,
       ^{ weakSnap.alpha = dismissing ? 1.0 : 0.0; weakContent.alpha = dismissing ? 0.0 : 1.0; },
       nil,
@@ -90,6 +82,19 @@ static UIView *_Nullable render_dock_snapshot(UIView *src) {
           weakSrc.alpha = 0.0;
         }
       });
+  if (animator == nil) {
+    [snapshot removeFromSuperview];
+    if (self.dockSnapshot == snapshot) self.dockSnapshot = nil;
+    if (content != nil) content.alpha = 1.0;
+    if (dismissing) {
+      [self restoreHiddenSource];
+    } else {
+      src.alpha = 1.0;
+      if (self.hiddenSourceView == src) self.hiddenSourceView = nil;
+    }
+    return nil;
+  }
+  return animator;
 }
 
 - (nullable id<UIViewControllerAnimatedTransitioning>)

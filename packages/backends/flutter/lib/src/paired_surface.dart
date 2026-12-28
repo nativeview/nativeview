@@ -5,6 +5,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:nativeview_host/ffi.dart';
+import 'package:nativeview_host/nativeview_host.dart' show NvDisplayCornerRadiiData;
 
 import 'canvas_controller.dart';
 import 'canvas_view.dart';
@@ -12,7 +13,7 @@ import 'scene_painter.dart';
 import 'table_overlay.dart';
 
 class NvPairedSurface extends StatefulWidget {
-  const NvPairedSurface({super.key, required this.controller, this.initialUri = 'nv://pair?host=127.0.0.1&ws=8092', this.initialToken = '', this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays})
+  const NvPairedSurface({super.key, required this.controller, this.initialUri = 'nv://pair?host=127.0.0.1&ws=8092', this.initialToken = '', this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.displayCornerRadii})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
 
   final NvCanvasController controller;
@@ -23,6 +24,7 @@ class NvPairedSurface extends StatefulWidget {
   final List<NvTablePainter>? tablePainters;
   final List<NvTableLayerPainter>? layerPainters;
   final List<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays;
+  final NvDisplayCornerRadiiData? displayCornerRadii;
 
   @override
   State<NvPairedSurface> createState() => _NvPairedSurfaceState();
@@ -129,7 +131,7 @@ class _NvPairedSurfaceState extends State<NvPairedSurface> {
           ]),
         ),
         const SizedBox(height: 8),
-        Expanded(child: NvCanvasView(controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter, tablePainters: widget.tablePainters, layerPainters: widget.layerPainters, overlays: widget.overlays)),
+        Expanded(child: NvCanvasView(controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter, tablePainters: widget.tablePainters, layerPainters: widget.layerPainters, overlays: widget.overlays, displayCornerRadii: widget.displayCornerRadii)),
       ],
     );
   }

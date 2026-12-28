@@ -1,5 +1,6 @@
 #import "HostInternal.h"
 #import <nv/apple/text_core.h>
+#import <nv/apple/text_fast_path.h>
 #import <nv/apple/text_layout.h>
 
 #import <CoreText/CoreText.h>
@@ -95,6 +96,7 @@ bool is_text_stack_prewarmed() noexcept {
   }
   [self _disarmIdlePreallocObserver];
   [NvAppleTextLayout clearSharedCache];
+  [NvAppleSingleLineLineCache clearSharedCache];
   nv_apple_text_clear_font_cache();
   (void)_session.notify_memory_pressure(level);
   [_reconciler notifyMemoryPressure:level];
@@ -194,15 +196,27 @@ bool is_text_stack_prewarmed() noexcept {
     return;
   }
   [NvAppleTextLayout clearSharedCache];
+  [NvAppleSingleLineLineCache clearSharedCache];
   nv_apple_text_clear_font_cache();
   (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                         &nv::apple::native_paragraph_hit_test, nullptr);
+  (void)_session.set_paragraph_placeholder_measurer(&nv::apple::native_paragraph_layout_placeholders, nullptr);
   [_reconciler forceResync];
   const uint64_t syncBefore = _syncGeneration;
   [self renderFrame];
   if (_syncGeneration == syncBefore && _reconciler.mountedViewCount > 0u) {
     [self syncNativeViewsFromHost];
   }
+}
+
+- (void)_syncReducedMotion {
+#if TARGET_OS_OSX
+  const BOOL reduced = [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+#else
+  const BOOL reduced = UIAccessibilityIsReduceMotionEnabled();
+#endif
+  [_reconciler setReducedMotion:reduced];
+  (void)_session.set_reduced_motion(reduced);
 }
 
 - (void)_installMemoryPressureObservers {
@@ -230,7 +244,7 @@ bool is_text_stack_prewarmed() noexcept {
     dispatch_resume(source);
     _memoryPressureSource = source;
   }
-  (void)_session.set_reduced_motion([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? true : false);
+  [self _syncReducedMotion];
   _reduceMotionObserver = [[[NSWorkspace sharedWorkspace] notificationCenter]
       addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                   object:nil
@@ -239,13 +253,12 @@ bool is_text_stack_prewarmed() noexcept {
                 (void)note;
                 NvAppleComponentHost *strongSelf = weakSelf;
                 if (strongSelf != nil && !strongSelf->_tornDown) {
-                  (void)strongSelf->_session.set_reduced_motion(
-                      [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? true : false);
+                  [strongSelf _syncReducedMotion];
                 }
               }];
 #else
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-  (void)_session.set_reduced_motion(UIAccessibilityIsReduceMotionEnabled() ? true : false);
+  [self _syncReducedMotion];
   _reduceMotionObserver = [center addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification
                                               object:nil
                                                queue:[NSOperationQueue mainQueue]
@@ -253,8 +266,7 @@ bool is_text_stack_prewarmed() noexcept {
                                             (void)note;
                                             NvAppleComponentHost *strongSelf = weakSelf;
                                             if (strongSelf != nil && !strongSelf->_tornDown) {
-                                              (void)strongSelf->_session.set_reduced_motion(
-                                                  UIAccessibilityIsReduceMotionEnabled() ? true : false);
+                                              [strongSelf _syncReducedMotion];
                                             }
                                           }];
   _memoryWarningObserver = [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification

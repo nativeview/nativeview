@@ -6,8 +6,8 @@
 
 pub use crate::overlay_corridor::{
     point_in_buffered_safe_polygon, point_in_safe_polygon, CorridorConfig, CorridorDecision,
-    HoverCorridor, PointerSample, DEFAULT_CORRIDOR_BUFFER_PX, DEFAULT_CORRIDOR_DWELL_MS,
-    DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
+    CorridorPointerId, HoverCorridor, PointerSample, DEFAULT_CORRIDOR_BUFFER_PX,
+    DEFAULT_CORRIDOR_DWELL_MS, DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
 };
 pub use nativeview_tables::tables::{
     Alignment, AnchorFallbackKind, AnchorFlags, AnchorPlacement, AnchorSizeMatch,

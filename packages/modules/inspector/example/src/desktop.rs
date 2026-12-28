@@ -283,29 +283,9 @@ pub struct SmokeReport {
     pub active_flashes_after_churn: usize,
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return 0;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_zero as count_diff_pixels;
 
-fn text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
-    let id = surface
-        .store()
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id '{test_id}'"))?;
-    let row = surface
-        .store()
-        .try_row::<TextContent>(id)
-        .ok_or_else(|| format!("missing TextContent for '{test_id}'"))?;
-    Ok(row.text().to_owned())
-}
+use nativeview_view::surface_text_of as text_of;
 
 fn render_with_optional_inspector(
     backend: &SkiaBackend,
@@ -528,16 +508,13 @@ pub fn run_headless_smoke(screenshot: Option<&Path>) -> Result<SmokeReport, Stri
             host_bridge,
         )
         .map_err(|e| format!("DesktopWindowHost screenshot setup failed: {e}"))?;
-        host.session_mut()
-            .set_debug_overlay_flags_bits(DEFAULT_INSPECTOR_FLAGS.bits());
-        let pin_id = host
-            .session()
-            .store()
-            .find_by_test_id(SampleTarget::BoxCard.test_id());
-        host.session_mut().debug_overlay_set_node(pin_id);
+        let session = host.session_mut().map_err(|e| format!("DesktopWindowHost session: {e}"))?;
+        session.set_debug_overlay_flags_bits(DEFAULT_INSPECTOR_FLAGS.bits());
+        let pin_id = session.store().find_by_test_id(SampleTarget::BoxCard.test_id());
+        session.debug_overlay_set_node(pin_id);
         // Trigger one churn frame so ONLY mutated cards/telemetry flash while box-model bands,
         // SC z=4 badge, !CLIP warning badge, tooltip, and HUD pill render crisply.
-        if let Some(churn_btn) = host.session().store().find_by_test_id("action-churn") {
+        if let Some(churn_btn) = session.store().find_by_test_id("action-churn") {
             let mut batch = nativeview_abi::EventBatchBuf::new();
             batch.push_press(
                 SurfaceId::ROOT,
@@ -546,13 +523,10 @@ pub fn run_headless_smoke(screenshot: Option<&Path>) -> Result<SmokeReport, Stri
                 0.0,
                 0.0,
             );
-            let _ = host
-                .session_mut()
-                .app_mut()
-                .dispatch_events(batch.as_validated());
-            let _ = host.session_mut().ingest_frame();
+            let _ = session.app_mut().dispatch_events(batch.as_validated());
+            let _ = session.ingest_frame();
         }
-        host.session_mut()
+        session
             .write_screenshot(path)
             .map_err(|e| format!("write screenshot {}: {e}", path.display()))?;
     }
@@ -611,36 +585,37 @@ mod tests {
         .expect("host init");
 
         fn read_flags<A: DesktopApp>(h: &DesktopWindowHost<A>) -> String {
-            let id = h.session().store().find_by_test_id("telemetry-flags").expect("flags node");
-            h.session().store().try_row::<TextContent>(id).expect("text").text().to_owned()
+            let store = h.session().expect("session").store();
+            let id = store.find_by_test_id("telemetry-flags").expect("flags node");
+            store.try_row::<TextContent>(id).expect("text").text().to_owned()
         }
         fn pump<A: DesktopApp>(h: &mut DesktopWindowHost<A>) {
-            while h.session_mut().app_mut().poll_async_work() {
-                h.session_mut().ingest_frame().expect("ingest");
+            let s = h.session_mut().expect("session");
+            while s.app_mut().poll_async_work() {
+                s.ingest_frame().expect("ingest");
             }
         }
 
         // 1. F12 flip disables inspector -> UI telemetry-flags syncs to NONE.
-        let _ = host.session_mut().flip_debug_overlay();
+        let _ = host.session_mut().expect("session").flip_debug_overlay();
         pump(&mut host);
         assert!(read_flags(&host).contains("NONE"), "got {}", read_flags(&host));
 
         // 2. F12 flip re-enables InspectorFlags::ALL (includes PICKER_MODE) -> UI syncs to PICK.
-        let _ = host.session_mut().flip_debug_overlay();
+        let _ = host.session_mut().expect("session").flip_debug_overlay();
         pump(&mut host);
         assert!(read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
 
         // 3. Escape exits PICKER_MODE -> UI syncs immediately.
-        assert!(host.session_mut().debug_overlay_escape());
+        assert!(host.session_mut().expect("session").debug_overlay_escape());
         pump(&mut host);
         assert!(!read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
 
         // 4. Re-enter PICKER_MODE and pin a node -> exits PICKER_MODE and syncs UI.
-        host.session_mut()
-            .set_debug_overlay_flags_bits(InspectorFlags::ALL.bits());
+        host.session_mut().expect("session").set_debug_overlay_flags_bits(InspectorFlags::ALL.bits());
         pump(&mut host);
         assert!(read_flags(&host).contains("PICK"));
-        let _ = host.session_mut().debug_overlay_pin_at(160.0, 260.0);
+        let _ = host.session_mut().expect("session").debug_overlay_pin_at(160.0, 260.0);
         pump(&mut host);
         assert!(!read_flags(&host).contains("PICK"), "got {}", read_flags(&host));
     }

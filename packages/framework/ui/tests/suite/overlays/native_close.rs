@@ -9,7 +9,7 @@ use common::UiHarness;
 use nativeview_abi::{EventBatchBuf, InteractionEvent};
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_ui::prelude::*;
-use nativeview_view::{component, view, Node, Show, Text, View};
+use nativeview_view::{component, view, AnyView, Node, Show, Text, View};
 
 #[component]
 fn OverlayCloseApp() -> impl View {
@@ -541,9 +541,20 @@ fn DialogUnmountDropBody() -> impl View {
         Dialog::builder()
             .open(true)
             .test_id("drop-dlg")
-            .focusable_ids(vec!["dlg-first".into(), "dlg-second".into()])
             .previous_focus(move || with_prev.get().then_some("launcher-btn"))
-            .children(ChildrenFn::new(|| Text("Mounted while open")))
+            .children(ChildrenFn::new(|| {
+                (
+                    Text("Mounted while open"),
+                    nativeview_ui::Button::builder()
+                        .id("dlg-first")
+                        .children(AnyView::new(Text("First")))
+                        .build(),
+                    nativeview_ui::Button::builder()
+                        .id("dlg-second")
+                        .children(AnyView::new(Text("Second")))
+                        .build(),
+                )
+            }))
             .build()
     });
     let unmount_btn = Node::new()
@@ -655,7 +666,6 @@ fn DialogVetoBody() -> impl View {
                 .keep_mounted(true)
                 .test_id("vdlg")
                 .close_label("X")
-                .focusable_ids(vec!["f1".into(), "f2".into(), "f3".into()])
                 .previous_focus("opener")
                 .on_open_change(move |next: bool| {
                     if !next {
@@ -668,7 +678,23 @@ fn DialogVetoBody() -> impl View {
                 .on_focus_change(move |f: Option<String>| {
                     focus_log.with_mut(|v| v.push(f.unwrap_or_else(|| "none".into())));
                 })
-                .children(ChildrenFn::new(|| Text("body")))
+                .children(ChildrenFn::new(|| {
+                    (
+                        Text("body"),
+                        nativeview_ui::Button::builder()
+                            .id("f1")
+                            .children(AnyView::new(Text("F1")))
+                            .build(),
+                        nativeview_ui::Button::builder()
+                            .id("f2")
+                            .children(AnyView::new(Text("F2")))
+                            .build(),
+                        nativeview_ui::Button::builder()
+                            .id("f3")
+                            .children(AnyView::new(Text("F3")))
+                            .build(),
+                    )
+                }))
                 .build(),
             allow_btn,
             log_txt,

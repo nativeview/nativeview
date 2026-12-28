@@ -4,11 +4,11 @@ use core::time::Duration;
 use crate::links::split_rfc8288_link_entries;
 
 use http::StatusCode;
-use nativeview_backend_web::{SsrIslandMode, WebBackend};
+use nativeview_backend_web::{SsrPartitionMode, WebBackend};
 use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
-    SpeculationPolicy, WebBootPlan, WebHydrationMode,
+    SoftNavigationPolicy, SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 use nativeview_web_delivery::font::FontPreload;
 use nativeview_web_delivery::manifest::{
@@ -147,6 +147,10 @@ impl StreamPlan {
 /// Per-request HTML document, CSP nonce, asset preloading, and status options for SSR renders.
 #[derive(Debug, Clone)]
 pub struct SsrPageOptions {
+    /// Escaped document head metadata and root attributes.
+    pub head: crate::DocumentHead,
+    /// Initial response edits cloned per render.
+    pub response: nativeview_server::ResponseEdits,
     /// Builds the per-request [`WebBackend`] on the `LocalSet` worker (where `!Send` backends
     /// live). Register the app's `WebTableSystem` plugins here (e.g. semantic HTML, canvas) so
     /// streaming SSR emits the same tags as the client.
@@ -196,10 +200,12 @@ pub struct SsrPageOptions {
     /// [`WebHydrationMode::IslandsOnly`] or [`WebHydrationMode::Static`] skips parent app preloads
     /// and disables parent `#app` event replay automatically.
     pub hydration_mode: WebHydrationMode,
-    /// Automatic island partitioning mode for SSR HTML emission (defaults to [`SsrIslandMode::Full`]).
-    /// Setting [`SsrIslandMode::Auto`] strips hydration markers from static outer subtrees and
-    /// marks only minimal interactive island roots; [`SsrIslandMode::Static`] emits pure static HTML.
-    pub island_mode: SsrIslandMode,
+    /// Progressive client-side soft-navigation policy (defaults to [`SoftNavigationPolicy::Auto`]).
+    pub soft_navigation: SoftNavigationPolicy,
+    /// Automatic boundary partitioning mode for SSR HTML emission (defaults to [`SsrPartitionMode::Full`]).
+    /// Setting [`SsrPartitionMode::Auto`] strips hydration markers from static outer subtrees and
+    /// marks only minimal interactive roots; [`SsrPartitionMode::Static`] emits pure static HTML.
+    pub island_mode: SsrPartitionMode,
     /// Optional server-side [`DeviceTier`] from HTTP Client Hints.
     pub device_tier: Option<DeviceTier>,
     /// Optional caller-configured [`AdaptiveBootPolicy`] preserved across `boot_plan` updates.
@@ -225,6 +231,8 @@ impl SsrPageOptions {
     #[inline]
     pub fn new(title: impl Into<String>, web_backend: fn() -> WebBackend) -> Self {
         Self {
+            head: Default::default(),
+            response: Default::default(),
             web_backend,
             title: title.into(),
             lang: None,
@@ -245,7 +253,8 @@ impl SsrPageOptions {
             async_boot_src: None,
             enable_event_replay: false,
             hydration_mode: WebHydrationMode::Full,
-            island_mode: SsrIslandMode::Full,
+            soft_navigation: SoftNavigationPolicy::Auto,
+            island_mode: SsrPartitionMode::Full,
             device_tier: None,
             adaptive_boot: None,
             status: StatusCode::OK,
@@ -306,11 +315,11 @@ impl SsrPageOptions {
     }
 
     /// Configures automatic island boundary discovery and static-stripped SSR HTML emission.
-    /// Selecting [`SsrIslandMode::Static`] also sets `hydration_mode` to [`WebHydrationMode::Static`].
-    pub fn with_island_mode(mut self, mode: SsrIslandMode) -> Self {
+    /// Selecting [`SsrPartitionMode::Static`] also sets `hydration_mode` to [`WebHydrationMode::Static`].
+    pub fn with_island_mode(mut self, mode: SsrPartitionMode) -> Self {
         self.generated = None;
         self.island_mode = mode;
-        if mode == SsrIslandMode::Static {
+        if mode == SsrPartitionMode::Static {
             return self.with_hydration_mode(WebHydrationMode::Static);
         }
         self
@@ -428,6 +437,7 @@ impl SsrPageOptions {
     pub fn with_boot_plan(mut self, mut plan: WebBootPlan) -> Self {
         self.generated = None;
         self.hydration_mode = plan.hydration_mode;
+        self.soft_navigation = plan.soft_navigation;
         if let Some(tier) = plan.device_tier {
             self.device_tier = Some(tier);
         } else if let Some(tier) = self.device_tier {
@@ -569,6 +579,7 @@ impl SsrPageOptions {
             }
             plan.speculation = prev.speculation;
             plan.hydration_mode = prev.hydration_mode;
+            plan.soft_navigation = prev.soft_navigation;
             plan.favicon = prev.favicon;
             plan.adaptive_boot = prev.adaptive_boot;
             if let Some(tier) = prev.device_tier.or(self.device_tier) {
@@ -576,6 +587,7 @@ impl SsrPageOptions {
             }
         } else {
             plan.hydration_mode = self.hydration_mode;
+            plan.soft_navigation = self.soft_navigation;
             plan.favicon = self.favicon.clone();
             if let Some(tier) = self.device_tier {
                 plan.apply_device_tier(tier);

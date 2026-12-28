@@ -3,6 +3,7 @@
 use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NvCodec, SliceWriter};
 
 use crate::frame::NvWireError;
+use crate::session::WireSessionId;
 
 /// Default wire schema version negotiated during `Hello` / `HelloAck`.
 pub const DEFAULT_WIRE_SCHEMA_VERSION: u16 = 2;
@@ -174,7 +175,7 @@ impl NvWireHello {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvWireHelloAck {
     /// Non-zero server-assigned session identifier.
-    pub session_id: u32,
+    pub session_id: WireSessionId,
     /// Negotiated wire schema version.
     pub schema_version: u16,
     /// Bitmask of `NV_WIRE_CAP_*` capabilities supported by the server.
@@ -187,7 +188,7 @@ impl NvWireHelloAck {
 
     #[inline]
     fn write_to_sink<S: ByteSink>(&self, w: &mut S) -> Result<(), CodecError> {
-        w.put_u32(self.session_id)?;
+        w.put_u32(self.session_id.0)?;
         w.put_u16(self.schema_version)?;
         w.put_zeroes(2)?;
         w.put_u32(self.server_capabilities)
@@ -216,7 +217,7 @@ impl NvWireHelloAck {
             });
         }
         let mut r = ByteReader::new(bytes);
-        let session_id = r.read_u32()?;
+        let session_id = WireSessionId(r.read_u32()?);
         let schema_version = r.read_u16()?;
         r.expect_zero(2)?;
         let server_capabilities = r.read_u32()?;

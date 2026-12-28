@@ -326,7 +326,7 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
    - **Fix:** Flip `@nativeview/host` to public, replace the relative import in `@nativeview/web` with `"dependencies": { "@nativeview/host": "0.1.0" }`, and add `tsconfig.build.json` with **`"rewriteRelativeImportExtensions": true`** to emit clean ESM `.js` + `.d.ts` into `dist/` for **all 4 core/kit packages** (`@nativeview/host`, `@nativeview/web`, `@nativeview/rn`, `@nativeview/nitro-ui`).
 2. **React Native kit (`@nativeview/rn`) autolinking, podspec & iOS min version:**
    - **CocoaPods skips `prepare_command` on `:path` pods** (such as `node_modules/@nativeview/rn`). Never rely on `prepare_command`! Instead, `NativeViewReactNative.podspec` invokes a lightweight Ruby helper during podspec evaluation that checks `$NV_SDK_ROOT` / `~/.cache/nativeview/sdk/v0.1.0/` first and downloads + SHA-256-verifies `NvRuntime.xcframework.zip` on cache miss (plus an optional `postinstall` prefetch script).
-   - Rewrite `HEADER_SEARCH_PATHS` from `../../hosts/rn-kit/ios/...` to `$(PODS_TARGET_SRCROOT)/ios/...`, bump `s.platforms = { :ios => "16.0" }` (aligned with `NvRuntime.xcframework` and `NativeViewSwiftUI`), add `hosts/rn-kit/react-native.config.js` for RN CLI autolinking, and replace `../../..` in `hosts/rn-kit/android/build.gradle` with Maven Central dependencies (`io.github.nativeview:nativeview-{host-java,backend-android,android-runtime}:0.1.0`).
+   - Rewrite `HEADER_SEARCH_PATHS` from `../../hosts/rn-kit/ios/...` to `$(PODS_TARGET_SRCROOT)/ios/...`, bump `s.platforms = { :ios => "16.0" }` (aligned with `NvRuntime.xcframework` and `NativeViewApple`), add `hosts/rn-kit/react-native.config.js` for RN CLI autolinking, and replace `../../..` in `hosts/rn-kit/android/build.gradle` with Maven Central dependencies (`io.github.nativeview:nativeview-{host-java,backend-android,android-runtime}:0.1.0`).
 3. **Nitro UI kit (`@nativeview/nitro-ui`) SwiftPM & Gradle script plugin:**
    - Downgrade `hosts/nitro-ui-kit/Package.swift` from `// swift-tools-version: 6.4` to **`// swift-tools-version: 6.0`**, stamping `.binaryTarget(name: "NvRuntime", url: ".../NvRuntime.xcframework.zip", checksum: "<sha256>")` at pack time and staging `ios/nv-host/` inside the published tarball.
    - `hosts/nitro-ui-kit/android/build.gradle` is applied via `apply from:` onto Nitro UI's `:runtime` library project (not a standalone Gradle subproject). Replace unconditional `../../..` `java.srcDir` reaches with:
@@ -419,7 +419,8 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
 | | `NativeViewHost` | `packages/core/host-swift` | Pure Swift `SceneReader`, `XXH64`, `NvBinValue`, `WireCodec` |
 | | `NativeViewHostAbi` | `packages/core/host-swift` | `NvRuntime` FFI wrappers, `WindowManagerHost`, `DirectHybridHost` (depends on `CNvAbi` + `NvRuntime`) |
 | | `NativeViewAppleCore` | `packages/backends/apple` | ARC ObjC CoreText, Frame-0, shared Apple surface core |
-| | `NativeViewSwiftUI` | `packages/backends/swiftui` | Module-free SwiftUI `NvSurfaceRepresentable` backend |
+| | `NativeViewApple` | `packages/backends/apple` | SwiftUI `NvAppleSurfaceRepresentable` wrapper over UIKit / AppKit (`iOS`/`macOS`/`tvOS`/`visionOS`) |
+| | `NativeViewWatchOS` | `packages/backends/watchos` | Pure SwiftUI `NvSurfaceRepresentable` backend (`watchOS`) |
 | **Wave 1 Modules (27)** | `NativeViewAppSceneApple` | `packages/modules/app-scene` | Direct-FFI `0x001A` (macOS/iOS/SwiftUI) |
 | | `NativeViewAppleImageCore` | `packages/modules/image/apple` | ARC ObjC ImageIO decoder & cache core (M6) |
 | | `NativeViewCameraApple` | `packages/modules/camera` | Direct-FFI `0x0019` Swift surface |
@@ -432,7 +433,7 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
 | | `NativeViewGaugeApple` | `packages/modules/gauge` | Native SwiftUI `Gauge` leaf |
 | | `NativeViewHapticsApple` | `packages/modules/haptics` | CoreHaptics / `UIImpactFeedbackGenerator` + batching |
 | | `NativeViewImageApple` | `packages/modules/image/apple` | Swift image table mirror & placement helpers (M6) |
-| | `NativeViewImageSwiftUI` | `packages/modules/image/swiftui` | SwiftUI image component leaf (M6) |
+| | `NativeViewImageWatchOS` | `packages/modules/image/watchos` | SwiftUI image component leaf (M6) |
 | | `NativeViewLinkingApple` | `packages/modules/linking` | URL open & deep-link queue |
 | | `NativeViewLinkingTables` | `packages/modules/linking` | Runtime-free linking table constants shared with WidgetKit `.appex` |
 | | `NativeViewMediaFit` | `packages/modules/media-fit/apple` | Shared aspect-ratio & sampling placement math (M5/M6) |
@@ -440,10 +441,10 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
 | | `NativeViewSecureStoreApple` | `packages/modules/secure-store` | Apple Keychain (`SecItem*`) |
 | | `NativeViewSvgApple` | `packages/modules/svg` | Swift SVG picture helpers |
 | | `NativeViewSvgAppleCore` | `packages/modules/svg/apple` | CoreGraphics SVG path renderer |
-| | `NativeViewSvgSwiftUI` | `packages/modules/svg/swiftui` | Slot-indexed `NvSvgPaintComponent` |
+| | `NativeViewSvgWatchOS` | `packages/modules/svg/watchos` | Slot-indexed `NvSvgPaintComponent` |
 | | `NativeViewSystemEnvApple` | `packages/modules/system-env` | Theme, Dynamic Type, locale, reduced motion |
 | | `NativeViewTextInputApple` | `packages/modules/text-input/apple` | Swift text-input table mirror & hints (M6) |
-| | `NativeViewTextInputSwiftUI` | `packages/modules/text-input/swiftui` | SwiftUI text-input component leaf (M6) |
+| | `NativeViewTextInputWatchOS` | `packages/modules/text-input/watchos` | SwiftUI text-input component leaf (M6) |
 | | `NativeViewToggleApple` | `packages/modules/toggle` | Native SwiftUI `Toggle` leaf |
 | | `NativeViewWidgetsHostApple` | `packages/modules/widgets` | Host app WidgetKit/ActivityKit bridge (`0x001D`) |
 | | `NativeViewWidgetsProviderApple` | `packages/modules/widgets` | `.appex` TimelineProvider + SwiftUI widget renderer |

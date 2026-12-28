@@ -4,9 +4,10 @@
 use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
 use nativeview_tables::shape::Corner;
-use nativeview_tables::tables::{BorderStyle, BoxBorders, CornerCurve, CornerShapeKind, Visual};
+use nativeview_tables::tables::{
+    BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, DashPattern, Visual,
+};
 
-use crate::builders::borders::semantic_slot;
 use crate::tokens::SemanticColor;
 
 use super::shape::ShapeEdit;
@@ -47,11 +48,48 @@ impl PendingStylePatch {
         self.corner_shape_kind(CornerShapeKind::Square)
     }
 
+    /// Stages `Visual::corner_radius_mode` (`Explicit` vs `Concentric`).
+    #[inline]
+    pub fn corner_radius_mode(mut self, mode: CornerRadiusMode) -> Self {
+        if mode == CornerRadiusMode::Concentric {
+            nativeview_tables::usage::CONCENTRIC_CORNERS.mark();
+        }
+        self.patch.set(Visual::CORNER_RADIUS_MODE, mode);
+        self
+    }
+
+    /// Stages concentric corner radius propagation with a `0.0` minimum floor.
+    #[inline]
+    pub fn rounded_concentric(mut self) -> Self {
+        self.patch.set(Visual::BORDER_RADIUS, 0.0f32);
+        self.border_shape = None;
+        self.shape_edits.clear();
+        self.corner_radius_mode(CornerRadiusMode::Concentric)
+    }
+
+    /// Stages concentric corner radius propagation with minimum per-corner floor `min_radius`.
+    #[inline]
+    pub fn rounded_concentric_min(mut self, min_radius: f32) -> Self {
+        let floor = if min_radius.is_finite() { min_radius.max(0.0) } else { 0.0 };
+        self.patch.set(Visual::BORDER_RADIUS, floor);
+        self.border_shape = None;
+        self.shape_edits.clear();
+        self.corner_radius_mode(CornerRadiusMode::Concentric)
+    }
+
+    /// Stages custom dashed border geometry (`on`, `off`, `cap`, `align`) on `Visual::box_borders`.
+    #[inline]
+    pub fn border_dash(mut self, pattern: DashPattern) -> Self {
+        self.box_borders_mut().set_dash(pattern);
+        self
+    }
+
     // --- Per-corner / per-side / logical border radii ---
 
     fn stage_side_radius(mut self, corner_mask: u8, radius: f32, logical: bool) -> Self {
         let r = crate::TypedStyle::sanitize(radius).max(0.0);
         self.patch.set(Visual::CORNERS_LOGICAL, logical);
+        self.patch.set(Visual::CORNER_RADIUS_MODE, CornerRadiusMode::Explicit);
         self.edit_shape(ShapeEdit::SideRadius(corner_mask, r))
     }
 
@@ -132,11 +170,7 @@ impl PendingStylePatch {
     /// Stages per-side border color for side `idx`.
     #[inline]
     pub fn border_side_color(mut self, idx: usize, color: ColorRgba, logical_inline: bool) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_color(idx, Rgba::from(color));
+        crate::builders::borders::set_box_side_color(self.box_borders_mut(), idx, color, logical_inline);
         self
     }
 
@@ -150,11 +184,14 @@ impl PendingStylePatch {
         alpha: Option<f32>,
         logical_inline: bool,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_color_semantic(idx, Rgba::from(fallback), semantic_slot(role, alpha));
+        crate::builders::borders::set_box_side_color_semantic(
+            self.box_borders_mut(),
+            idx,
+            fallback,
+            role,
+            alpha,
+            logical_inline,
+        );
         self
     }
 
@@ -166,11 +203,7 @@ impl PendingStylePatch {
         style: BorderStyle,
         logical_inline: bool,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_style(idx, style);
+        crate::builders::borders::set_box_side_style(self.box_borders_mut(), idx, style, logical_inline);
         self
     }
 
@@ -223,9 +256,7 @@ impl PendingStylePatch {
     /// Stages a semantic color binding on decoupled focus ring color.
     #[inline]
     pub fn bind_ring_color_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
-        let bb = self.box_borders_mut();
-        let fallback = bb.ring_color;
-        bb.set_ring_color_semantic(fallback, semantic_slot(role, alpha));
+        crate::builders::borders::bind_box_ring_color_semantic(self.box_borders_mut(), role, alpha);
         self
     }
 
@@ -251,9 +282,7 @@ impl PendingStylePatch {
         role: SemanticColor,
         alpha: Option<f32>,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        let fallback = bb.ring_offset_color;
-        bb.set_ring_offset_color_semantic(fallback, semantic_slot(role, alpha));
+        crate::builders::borders::bind_box_ring_offset_color_semantic(self.box_borders_mut(), role, alpha);
         self
     }
 
@@ -267,12 +296,7 @@ impl PendingStylePatch {
     /// Stages explicit removal of any decoupled focus ring (`ring-0`).
     #[inline]
     pub fn ring_none(mut self) -> Self {
-        let bb = self.box_borders_mut();
-        bb.set_ring_width(0.0);
-        bb.set_ring_color(Rgba::TRANSPARENT);
-        bb.set_ring_offset_width(0.0);
-        bb.set_ring_offset_color(Rgba::TRANSPARENT);
-        bb.set_ring_inset(false);
+        crate::builders::borders::clear_box_ring(self.box_borders_mut());
         self
     }
 }

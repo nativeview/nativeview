@@ -8,6 +8,7 @@ use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalTextureId,
+    FrameSourceId,
     FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane,
     NV_VIDEO_FRAME_MAX_PLANES,
 };
@@ -87,11 +88,13 @@ fn compute_test_rects(rect: LayoutRect, src_w: u32, src_h: u32, fit_code: u8) ->
 
 struct TestExtSystem;
 
-impl SkiaTableSystem for TestExtSystem {
+impl crate::CompositorTableSystem for TestExtSystem {
     fn slot(&self) -> TableSlot {
         TestExtSurface::slot()
     }
+}
 
+impl SkiaTableSystem for TestExtSystem {
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
         false
     }
@@ -224,7 +227,7 @@ fn make_cpu_nv12_quadrant_frame(w: u32, h: u32, seq: u64) -> ExternalFrameLease 
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,
@@ -281,7 +284,7 @@ fn make_cpu_bgra_quadrant_frame(
             color_range: FrameColorRange::Full,
             rotation_deg,
             mirrored,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,

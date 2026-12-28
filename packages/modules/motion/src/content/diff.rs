@@ -25,7 +25,8 @@ pub enum SlotAlignment {
 }
 
 /// Stable identity of one grapheme slot across content changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SlotId(pub u32);
 
 /// What happened to a slot in the last [`GlyphDiff::update`].
@@ -78,7 +79,7 @@ pub struct GlyphDiff {
     text: String,
     slots: Vec<GlyphSlot>,
     removed: Vec<(SlotId, usize)>,
-    next_id: u32,
+    next_id: SlotId,
     // Scratch.
     old_text: String,
     old_slots: Vec<GlyphSlot>,
@@ -177,8 +178,8 @@ impl GlyphDiff {
     }
 
     fn fresh_id(&mut self) -> SlotId {
-        let id = SlotId(self.next_id);
-        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
+        self.next_id = SlotId(self.next_id.0.wrapping_add(1));
         id
     }
 

@@ -694,3 +694,47 @@ fn dup() -> impl View {
         "preview of duplicate-sibling move must emit Code::Template with tracked ElementId: {live_edits:?}"
     );
 }
+
+#[test]
+fn list_components_excludes_watched_sdk_files_outside_app_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app_dir = tmp.path().join("my-app");
+    let sdk_dir = tmp.path().join("sdk-ui");
+    fs::create_dir_all(app_dir.join("src")).unwrap();
+    fs::create_dir_all(sdk_dir.join("src")).unwrap();
+
+    let app_src = "#[component]\npub fn MyAppWidget() -> impl View { view! { Node {} } }\n";
+    let sdk_src = "#[component]\npub fn Badge(label: String) -> impl View { view! { Node {} } }\n";
+    let app_file = app_dir.join("src/lib.rs");
+    let sdk_file = sdk_dir.join("src/badge.rs");
+    fs::write(&app_file, app_src).unwrap();
+    fs::write(&sdk_file, sdk_src).unwrap();
+    let capp = fs::canonicalize(&app_file).unwrap();
+    let csdk = fs::canonicalize(&sdk_file).unwrap();
+
+    let sources = SharedSources::with_library_roots_and_app(
+        &[app_dir.clone(), sdk_dir.clone()],
+        &[],
+        Some(app_dir.clone()),
+    );
+    sources
+        .lock()
+        .adopt_build([(&capp, &app_src.to_owned()), (&csdk, &sdk_src.to_owned())]);
+
+    let (tx, _seen) = mock_watch_loop();
+    let ans = serve_ok(&sources, SourceRequest::ListComponents, &tx);
+
+    let project_names: Vec<_> = ans
+        .components
+        .iter()
+        .filter(|c| c.source == "project")
+        .map(|c| (c.name.as_str(), c.file.as_deref()))
+        .collect();
+    assert_eq!(project_names, vec![("MyAppWidget", Some("src/lib.rs"))]);
+    assert!(
+        ans.components
+            .iter()
+            .any(|c| c.source == "library" && c.name == "Badge"),
+        "library Badge must remain listed once under library"
+    );
+}

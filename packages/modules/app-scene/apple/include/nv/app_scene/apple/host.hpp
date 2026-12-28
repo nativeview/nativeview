@@ -113,6 +113,7 @@ class AppleAppSceneHost final : public nv::hybrid::AppSceneProvider {
   // `AppSceneProvider` overrides.
   nv::hybrid::AppSceneCapabilities capabilities(NvSurfaceToken surface) override;
   void setAppPresence(NvSurfaceToken surface, nv::hybrid::AppPresence presence) override;
+  void setAppProgress(NvSurfaceToken, const nv::hybrid::AppProgress& progress) override;
   void setAppBadge(NvSurfaceToken surface, const std::optional<std::string>& label) override;
   void requestAppQuit(NvSurfaceToken surface) override;
   uint32_t openSurface(NvSurfaceToken surface, const nv::hybrid::SurfaceOpenSpec& spec) override;

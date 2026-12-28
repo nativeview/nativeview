@@ -4,6 +4,7 @@
 //! `AriaProps` primitives — zero WebViews, inherits ambient text styling across Skia, Web,
 //! Apple/SwiftUI, Android/Compose, GTK4, Qt 6, Windows, and Flutter.
 
+mod matrix;
 mod render;
 
 use std::borrow::Cow;

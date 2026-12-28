@@ -3,20 +3,20 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 
+use nativeview_primitives::{ActivationLock, ControlCursorPolicy};
 use nativeview_reactive::Callback;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::AriaTriState;
 use nativeview_view::{
-    component, AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    AnyView, ModifierFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
+    View, component,
 };
 
-use crate::components::actions::{
-    ButtonSize, ButtonVariant, NativeButton, PressAction, Pressable,
-};
+use crate::components::actions::{ButtonSize, ButtonVariant, NativeButton, PressAction, Pressable};
 use crate::parts::{busy_content_class, busy_indicator, glass_interactive_mod, native_button_leaf};
 use crate::presentation::PresentationPolicy;
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, ButtonRecipe, ButtonRecipeProps, ButtonSlots,
+    ButtonRecipe, ButtonRecipeProps, ButtonSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 
 /// Accessible styled button built on [`Pressable`] supporting 6 variants, 3 sizes, loading/disabled
@@ -42,8 +42,14 @@ pub fn Button(
     #[prop(default)] variant: Prop<ButtonVariant>,
     #[prop(default)] size: Prop<ButtonSize>,
     #[prop(default = false)] loading: Prop<bool>,
+    #[prop(default = false)] busy: Prop<bool>,
     #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(optional, strip_option)] activation_lock: Option<ActivationLock>,
+    #[prop(default)] cursor_policy: OptProp<ControlCursorPolicy>,
+    #[prop(default = false)] disabled_shake: Prop<bool>,
     #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
+    #[prop(optional, strip_option, into)] on_press_start: Option<Callback<()>>,
+    #[prop(optional, strip_option, into)] on_disabled_press: Option<Callback<()>>,
     #[prop(optional, strip_option)] action: Option<PressAction>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] accessibility_hint: OptTextProp,
@@ -71,7 +77,10 @@ pub fn Button(
     let variant = variant.into_copy();
     let size = size.into_copy();
     let loading = loading.into_copy();
+    let busy = busy.into_copy();
     let disabled = disabled.into_copy();
+    let cursor_policy = cursor_policy.into_copy();
+    let disabled_shake = disabled_shake.into_copy();
     let accessibility_label = accessibility_label.into_copy();
     let accessibility_hint = accessibility_hint.into_copy();
     let aria_expanded = aria_expanded.into_copy();
@@ -93,19 +102,24 @@ pub fn Button(
     let has_children = !children.is_empty();
     let children = Cell::new(Some(children));
 
+    let is_busy = nativeview_reactive::CopyProp::from_derived(move || {
+        loading.get() || busy.get() || activation_lock.is_some_and(|l| l.is_busy())
+    });
+
     let native = {
         let action = action.clone();
         let with = with.clone();
         move || {
-            let native_label =
-                TextProp::Derived(Box::new(move || label_copy.get().unwrap_or(Cow::Borrowed(""))));
+            let native_label = TextProp::Derived(Box::new(move || {
+                label_copy.get().unwrap_or(Cow::Borrowed(""))
+            }));
             let mods = with.call();
             let mut native = NativeButton::builder()
                 .label(native_label)
                 .variant(variant)
                 .size(size)
                 .disabled(disabled)
-                .loading(loading)
+                .loading(is_busy)
                 .accessibility_label(accessibility_label)
                 .accessibility_hint(accessibility_hint)
                 .aria_expanded(aria_expanded)
@@ -155,7 +169,7 @@ pub fn Button(
             let props = ButtonRecipeProps {
                 variant: variant.get(),
                 size: size.get(),
-                loading: loading.get(),
+                loading: is_busy.get(),
                 disabled: disabled.get(),
                 ..ButtonRecipeProps::default()
             };
@@ -171,7 +185,7 @@ pub fn Button(
         }));
         let label_class = Prop::Derived(Box::new(move || {
             let resolved = resolve_slots();
-            busy_content_class(loading, resolved.label.merge(slot_label.clone()))
+            busy_content_class(is_busy, resolved.label.merge(slot_label.clone()))
         }));
         let spinner_class = move || {
             let resolved = resolve_slots();
@@ -196,6 +210,9 @@ pub fn Button(
             .with(mods)
             .disabled(disabled)
             .loading(loading)
+            .busy(busy)
+            .cursor_policy(cursor_policy)
+            .disabled_shake(disabled_shake)
             .button_type(button_type)
             .name(name)
             .value(value)
@@ -210,9 +227,18 @@ pub fn Button(
             .aria_controls(aria_controls)
             .aria_describedby(aria_describedby)
             .nv_style(nv_style)
-            .children((label_node, busy_indicator(loading, spinner_class)));
+            .children((label_node, busy_indicator(is_busy, spinner_class)));
+        if let Some(lock) = activation_lock {
+            pressable = pressable.activation_lock(lock);
+        }
         if let Some(cb) = on_press {
             pressable = pressable.on_press(cb);
+        }
+        if let Some(cb) = on_press_start {
+            pressable = pressable.on_press_start(cb);
+        }
+        if let Some(cb) = on_disabled_press {
+            pressable = pressable.on_disabled_press(cb);
         }
         if let Some(act) = action {
             pressable = pressable.action(act);

@@ -249,8 +249,8 @@ fn render_table(
         format!("| {} |", cells.join(" | "))
     };
     let separator: Vec<&str> = (0..headers.len())
-        .map(|i| match alignments.get(i).copied().unwrap_or(MdxTableAlign::None) {
-            MdxTableAlign::None => "---",
+        .map(|i| match alignments.get(i).copied().unwrap_or(MdxTableAlign::Unset) {
+            MdxTableAlign::Unset => "---",
             MdxTableAlign::Left => ":---",
             MdxTableAlign::Center => ":---:",
             MdxTableAlign::Right => "---:",

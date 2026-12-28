@@ -173,13 +173,13 @@ impl AccentTheme {
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
-pub enum CornerRadiusMode {
+pub enum StudioCornerRadius {
     Sharp = 0,
     Soft = 1,
     Pill = 2,
 }
 
-impl CornerRadiusMode {
+impl StudioCornerRadius {
     pub const fn px(self) -> u32 {
         match self {
             Self::Sharp => 0,
@@ -397,7 +397,7 @@ pub(crate) fn default_telemetry_samples() -> Vec<u32> {
 pub struct StudioConfig {
     pub panel_open: bool,
     pub accent: AccentTheme,
-    pub radius: CornerRadiusMode,
+    pub radius: StudioCornerRadius,
     pub density: DensityMode,
     pub xray: bool,
     pub layout_engine: LayoutEngineMode,
@@ -419,7 +419,7 @@ impl Default for StudioConfig {
         Self {
             panel_open: true,
             accent: AccentTheme::Cyan,
-            radius: CornerRadiusMode::Soft,
+            radius: StudioCornerRadius::Soft,
             density: DensityMode::Normal,
             xray: false,
             layout_engine: LayoutEngineMode::Taffy,

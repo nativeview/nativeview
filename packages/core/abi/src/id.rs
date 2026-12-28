@@ -533,20 +533,20 @@ impl InterfaceId {
     pub const fn raw(self) -> u32 {
         self.0
     }
+
+    /// Computes the deterministic hybrid [`InterfaceId`] (`>= 0x1000_0000`) for `(kind, name)`.
+    #[inline]
+    pub const fn for_hybrid(kind: &str, name: &str) -> Self {
+        Self(nativeview_hash::hybrid_interface_id_raw(kind, name))
+    }
 }
 
 pub use nativeview_hash::{NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK};
 
-/// Computes the deterministic hybrid [`InterfaceId`] (`>= 0x1000_0000`) for a spec `(kind, name)`.
-#[inline]
-pub const fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
-    InterfaceId(nativeview_hash::hybrid_interface_id_raw(kind, name))
-}
-
 /// Computes the deterministic hybrid module [`InterfaceId`] (`>= 0x1000_0000`) for `name`.
 #[inline]
 pub const fn hybrid_module_interface_id(name: &str) -> InterfaceId {
-    compute_hybrid_interface_id("module", name)
+    InterfaceId::for_hybrid("module", name)
 }
 
 impl fmt::Display for InterfaceId {

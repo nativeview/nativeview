@@ -165,6 +165,50 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         changed
     }
 
+    /// Scrolls enclosing vertical `Scroll` ancestors of `node_id` so it stays above an overlaying
+    /// soft keyboard, keeping retained compositor scroll offsets, transforms, and overlays in sync.
+    pub fn reveal_focused_above_keyboard(
+        &mut self,
+        store: &NodeStore,
+        node_id: NodeId,
+        viewport_height: f32,
+        keyboard: nativeview_abi::KeyboardInsets,
+        scrolled_containers: Option<&mut Vec<NodeId>>,
+    ) -> bool {
+        let mut moved_buf = [(NodeId::NULL, 0.0f32, 0.0f32); 16];
+        let mut moved_len = 0usize;
+        let mut moved_overflow = Vec::new();
+        let frame_hooks = &self.frame_hooks;
+        let changed = self.layout_tree.scene_mut().reveal_focused_above_keyboard(
+            store,
+            node_id,
+            viewport_height,
+            keyboard,
+            |nid, base| frame_hooks.resolve_transform(nid, base),
+            |_, r| r,
+            |scene, pid, tx, ty| {
+                let (cx, cy, ch) = scene.set_scroll_offset_clamped(store, pid, tx, ty);
+                if ch {
+                    if moved_len < moved_buf.len() {
+                        moved_buf[moved_len] = (pid, cx, cy);
+                        moved_len += 1;
+                    } else {
+                        moved_overflow.push((pid, cx, cy));
+                    }
+                }
+                (cx, cy)
+            },
+            scrolled_containers,
+        );
+        if changed {
+            self.reconcile_overlays_if_open(store);
+            for &(pid, cx, cy) in moved_buf[..moved_len].iter().chain(&moved_overflow) {
+                self.update_scene_scroll(store, pid, cx, cy);
+            }
+        }
+        changed
+    }
+
     /// Returns the cumulative visual scroll shift applied to `id` (including overscroll).
     #[inline]
     pub fn visual_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {

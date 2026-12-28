@@ -2,15 +2,15 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Weak;
+use std::rc::{Rc, Weak};
 
 use nativeview_engine::HotPatchMsg;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
-use crate::session_hot_reload::HotReloadAction;
 use crate::session::WebAppSession;
+use crate::session_hot_reload::HotReloadAction;
 use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 
 /// Detaches every WebSocket callback and closes `socket` quietly during RAII teardown.
@@ -55,8 +55,25 @@ struct Asked {
     waiting: HashMap<u64, Reply>,
 }
 
+/// Listener invoked when `HotPatchMsg::DevStatus` arrives over the page's hot-reload socket.
+pub type DevStatusListener = Rc<dyn Fn(&str)>;
+
 thread_local! {
     static ASKED: RefCell<Asked> = RefCell::default();
+    static DEV_STATUS_LISTENER: RefCell<Option<DevStatusListener>> = const { RefCell::new(None) };
+}
+
+/// Registers (or clears) a listener receiving live `HotPatchMsg::DevStatus` messages for the
+/// mounted in-page DevTools dock.
+pub fn set_dev_status_listener(listener: Option<DevStatusListener>) {
+    DEV_STATUS_LISTENER.with_borrow_mut(|slot| *slot = listener);
+}
+
+fn notify_dev_status(message: &str) {
+    let listener = DEV_STATUS_LISTENER.with_borrow(Clone::clone);
+    if let Some(cb) = listener {
+        cb(message);
+    }
 }
 
 /// Sends the bytes of a `DevToolsRequest` to `nv dev`, for the DevTools inside of the page. `reply`
@@ -64,12 +81,22 @@ thread_local! {
 /// connection.
 pub fn ask_nv_dev(payload: Vec<u8>, reply: impl FnOnce(Vec<u8>) + 'static) -> bool {
     ASKED.with_borrow_mut(|asked| {
-        let Some(socket) = asked.socket.clone().filter(|s| s.ready_state() == web_sys::WebSocket::OPEN) else {
+        let Some(socket) = asked
+            .socket
+            .clone()
+            .filter(|s| s.ready_state() == web_sys::WebSocket::OPEN)
+        else {
             return false;
         };
         asked.last_id += 1;
         asked.waiting.insert(asked.last_id, Box::new(reply));
-        send_msg(&socket, &HotPatchMsg::DebugRequest { req_id: asked.last_id, payload });
+        send_msg(
+            &socket,
+            &HotPatchMsg::DebugRequest {
+                req_id: asked.last_id,
+                payload,
+            },
+        );
         true
     })
 }
@@ -95,12 +122,19 @@ pub(crate) fn connect_hot_reload(
     set_hud_status("connecting", &format!("Hot reload: connecting ({ws_url})"));
 
     let gen_key = format!("nv:dev:pending_gen:{ws_url}");
-    let state_key = crate::session::hot_reload::reload_state_storage_key(ws_url, surface_id, mount_id);
+    let state_key = crate::session::hot_reload::reload_state_slot_key(ws_url, surface_id, mount_id);
     let (url_open, ws_open, key_open) = (ws_url.to_string(), socket.clone(), gen_key.clone());
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
-        web_sys::console::log_1(&JsValue::from_str(&format!("[NV Web] Connected: {url_open}")));
+        web_sys::console::log_1(&JsValue::from_str(&format!(
+            "[NV Web] Connected: {url_open}"
+        )));
         set_hud_status("connected", "Hot reload: connected");
-        ASKED.with_borrow_mut(|asked| *asked = Asked { socket: Some(ws_open.clone()), ..Asked::default() });
+        ASKED.with_borrow_mut(|asked| {
+            *asked = Asked {
+                socket: Some(ws_open.clone()),
+                ..Asked::default()
+            }
+        });
         let win = web_sys::window();
         let reloaded_generation = win
             .as_ref()
@@ -138,7 +172,9 @@ pub(crate) fn connect_hot_reload(
                 return;
             };
             let (msg_gen, res) = match HotPatchMsg::from_bytes(&bytes) {
-                Ok(HotPatchMsg::DebugResponse { req_id, payload }) => return answered(req_id, payload),
+                Ok(HotPatchMsg::DebugResponse { req_id, payload }) => {
+                    return answered(req_id, payload);
+                }
                 Ok(msg) => {
                     let g = msg.generation_to_acknowledge().unwrap_or(0);
                     let debug_req_id = match &msg {
@@ -149,12 +185,14 @@ pub(crate) fn connect_hot_reload(
                         Ok(mut s) => (g, s.handle_hot_patch(msg)),
                         Err(_) => {
                             if let Some(req_id) = debug_req_id {
-                                let payload = nativeview_engine::devtools::DevToolsResponse::Error {
-                                    code: 503,
-                                    message: "web session busy (re-entrant debug request)".into(),
-                                }
-                                .to_bytes()
-                                .unwrap_or_default();
+                                let payload =
+                                    nativeview_engine::devtools::DevToolsResponse::Error {
+                                        code: 503,
+                                        message: "web session busy (re-entrant debug request)"
+                                            .into(),
+                                    }
+                                    .to_bytes()
+                                    .unwrap_or_default();
                                 (g, Ok(HotReloadAction::DebugResponse { req_id, payload }))
                             } else {
                                 (g, Err("web session busy (re-entrant hot patch)".into()))
@@ -164,11 +202,19 @@ pub(crate) fn connect_hot_reload(
                 }
                 Err(e) => (0, Err(format!("invalid NV_HOT_PATCH frame: {e}"))),
             };
-            let applied_ms = (nativeview_backend_web::performance_now_ms() - t0).max(0.0).round() as u64;
+            let applied_ms = (nativeview_backend_web::performance_now_ms() - t0)
+                .max(0.0)
+                .round() as u64;
             match res {
-                Ok(HotReloadAction::Patched { generation, mutations }) => {
+                Ok(HotReloadAction::Patched {
+                    generation,
+                    mutations,
+                }) => {
                     let mut ms = String::new();
-                    nativeview_abi::num::write_f64(&mut ms, (nativeview_backend_web::performance_now_ms() - t0).max(0.0));
+                    nativeview_abi::num::write_f64(
+                        &mut ms,
+                        (nativeview_backend_web::performance_now_ms() - t0).max(0.0),
+                    );
                     set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));
                     send_msg(
                         &ws_msg,
@@ -218,15 +264,14 @@ pub(crate) fn connect_hot_reload(
                 Ok(HotReloadAction::DevStatus {
                     message,
                     latency_ms,
-                }) if !message.is_empty() => {
-                    set_hud_status("connected", &format!("{message} ({latency_ms}ms)"));
+                }) => {
+                    if !message.is_empty() {
+                        set_hud_status("connected", &format!("{message} ({latency_ms}ms)"));
+                    }
+                    notify_dev_status(&message);
                 }
-                Ok(HotReloadAction::DevStatus { .. }) => {}
                 Ok(HotReloadAction::DebugResponse { req_id, payload }) => {
-                    send_msg(
-                        &ws_msg,
-                        &HotPatchMsg::DebugResponse { req_id, payload },
-                    );
+                    send_msg(&ws_msg, &HotPatchMsg::DebugResponse { req_id, payload });
                 }
                 Err(detail) => {
                     web_sys::console::warn_1(&JsValue::from_str(&format!(

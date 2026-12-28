@@ -168,7 +168,7 @@ final class ChartModelTest {
         // Truncated
         assertNull(ChartModel.Spec.decode(ByteBuffer.wrap(valid), 0, valid.length - 4));
         // Unknown header flag
-        assertNull(ChartModel.Spec.decode(buildSpec(0, 1 << 7, 0, 0, 1, 0f, 0f, 0, List.of())));
+        assertNull(ChartModel.Spec.decode(buildSpec(0, 1 << 10, 0, 0, 1, 0f, 0f, 0, List.of())));
         // Invalid kind enum
         assertNull(ChartModel.Spec.decode(buildSpec(99, 0, 0, 0, 1, 0f, 0f, 0, List.of())));
         // Negative treemap tile weight
@@ -288,11 +288,11 @@ final class ChartModelTest {
     void rejectsAllSeventeenOpViolationsMalformedWireAndEdgeCaseAxes() {
         final int one = f(1f);
         final int[][] badOps = new int[][] {
-            {1, 4, 0, 0},
+            {1, 8, 0, 0},
             {1, ChartModel.AXIS_X, ChartModel.MAX_AXIS_LABELS, 0},
             {2, ChartModel.MAX_CHART_SERIES, 0, 0, 0},
             {2, 0, ChartModel.COLOR_SLOT_COUNT, 0, 0},
-            {2, 0, 0, 1 << 4, 0},
+            {2, 0, 0, 1 << 7, 0},
             {3, ChartModel.MAX_CHART_SERIES, 0, one, 0},
             {4, 2, one, 0, 0, 0},
             {4, ChartModel.AXIS_Y, one, ChartModel.COLOR_SLOT_COUNT, 0, 0},
@@ -483,8 +483,22 @@ final class ChartModelTest {
         assertNull(ChartLayout.hitTestChart(hmSpec, 400f, 240f, 5f, 5f));
         assertNull(ChartLayout.hitTestChart(hmSpec, 400f, 240f, 450f, 100f));
 
-        // Non-selectable chart kind & null spec return null
-        assertNull(ChartLayout.hitTestChart(lineSpec, 400f, 240f, 200f, 120f));
+        // Populated Cartesian chart resolves interior hit; out-of-bounds and null spec return null
+        assertNotNull(ChartLayout.hitTestChart(lineSpec, 400f, 240f, 200f, 120f));
+        assertNull(ChartLayout.hitTestChart(lineSpec, 400f, 240f, -5f, -5f));
         assertNull(ChartLayout.hitTestChart(null, 400f, 240f, 200f, 120f));
+
+        // COMPOSED is recognized as Cartesian (legend + axes + hit-test).
+        final List<Integer> compOps = new ArrayList<>();
+        compOps.add(NvChartSpec.OP_SERIES_META); compOps.add(0); compOps.add(0); compOps.add(1 << 4); appendStr(compOps, "A");
+        compOps.add(NvChartSpec.OP_DATA_POINT); compOps.add(0); compOps.add(f(0f)); compOps.add(f(42f)); appendStr(compOps, "");
+        compOps.add(NvChartSpec.OP_DATA_POINT); compOps.add(0); compOps.add(f(1f)); compOps.add(f(84f)); appendStr(compOps, "");
+        final ChartModel.Spec compSpec = ChartModel.Spec.decode(buildSpec(
+                ChartModel.Kind.COMPOSED.wireValue,
+                ChartModel.FLAG_SHOW_GRID | ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_SHOW_LEGEND,
+                0, 0, 1, 0f, 0f, 3, compOps));
+        assertNotNull(compSpec);
+        assertTrue(ChartLayout.isCartesian(compSpec));
+        assertNotNull(ChartLayout.hitTestChart(compSpec, 400f, 240f, 150f, 120f));
     }
 }

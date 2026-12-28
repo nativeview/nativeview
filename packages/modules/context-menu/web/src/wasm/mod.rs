@@ -370,14 +370,15 @@ pub(crate) fn position_stack(
                     }
                 }
                 if apply_entrance {
+                    let delay_ms = acc.transition_delay_ms.raw();
                     if let Some(anim) =
-                        accessory_transition_css(acc.transition, edge, acc.transition_delay_ms, is_rtl)
+                        accessory_transition_css(acc.transition, edge, delay_ms, is_rtl)
                     {
                         let _ = acc_slot.slot_el.style().set_property("animation", &anim);
-                        if acc.transition_delay_ms > 0 {
+                        if delay_ms > 0 {
                             let _ = acc_slot.slot_el.style().set_property(
                                 "animation-delay",
-                                &format!("{}ms", acc.transition_delay_ms.min(1000)),
+                                &format!("{}ms", delay_ms.min(1000)),
                             );
                         }
                     } else {

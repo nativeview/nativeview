@@ -6,7 +6,7 @@
 //! All types are small `Copy` structs evaluated internally in `f64` for exact step-size and
 //! microsecond-clock precision with zero heap allocations.
 
-use crate::{finite_or, non_negative_or, positive_or};
+use crate::{finite_or, non_negative_or, positive_or, Micros};
 
 /// Minimum accepted inter-sample delta (µs) for touch velocity estimation (4 kHz ceiling).
 const MIN_TOUCH_DT_US: u64 = 250;
@@ -177,7 +177,7 @@ pub struct VrrFramePacerConfig {
     /// Motion speed threshold (dp/s) above which [`VrrTier::ProMotion120Hz`] (or `240Hz`) is requested.
     pub high_speed_dp_per_s: f32,
     /// Hysteresis hold time (µs) before stepping down to a lower refresh tier (prevents flicker).
-    pub step_down_cooldown_us: u64,
+    pub step_down_cooldown_us: Micros,
 }
 
 impl VrrFramePacerConfig {
@@ -187,7 +187,7 @@ impl VrrFramePacerConfig {
         max_display_hz: 120.0,
         medium_speed_dp_per_s: 120.0,
         high_speed_dp_per_s: 450.0,
-        step_down_cooldown_us: 200_000,
+        step_down_cooldown_us: Micros(200_000),
     };
 
     /// Standard fixed 60 Hz display preset.
@@ -196,7 +196,7 @@ impl VrrFramePacerConfig {
         max_display_hz: 60.0,
         medium_speed_dp_per_s: 120.0,
         high_speed_dp_per_s: 450.0,
-        step_down_cooldown_us: 200_000,
+        step_down_cooldown_us: Micros(200_000),
     };
 
     /// Ultra-high-refresh 240 Hz desktop/stylus display preset.
@@ -205,7 +205,7 @@ impl VrrFramePacerConfig {
         max_display_hz: 240.0,
         medium_speed_dp_per_s: 120.0,
         high_speed_dp_per_s: 450.0,
-        step_down_cooldown_us: 200_000,
+        step_down_cooldown_us: Micros(200_000),
     };
 }
 
@@ -222,8 +222,8 @@ impl Default for VrrFramePacerConfig {
 pub struct VrrFramePacer {
     config: VrrFramePacerConfig,
     current_tier: VrrTier,
-    last_update_us: Option<u64>,
-    last_high_demand_us: Option<u64>,
+    last_update_us: Option<Micros>,
+    last_high_demand_us: Option<Micros>,
 }
 
 impl Default for VrrFramePacer {
@@ -276,11 +276,12 @@ impl VrrFramePacer {
     #[inline]
     pub fn reset_idle(&mut self, now_us: u64) {
         self.current_tier = VrrTier::Idle24Hz;
+        let now = Micros(now_us);
         let effective_now = match self.last_update_us {
-            Some(prev) if now_us < prev => prev,
+            Some(prev) if now < prev => prev,
             _ => {
-                self.last_update_us = Some(now_us);
-                now_us
+                self.last_update_us = Some(now);
+                now
             }
         };
         self.last_high_demand_us = Some(effective_now);
@@ -316,12 +317,13 @@ impl VrrFramePacer {
         if self.current_tier > max_tier {
             self.current_tier = max_tier;
         }
+        let now = Micros(now_us);
         if let Some(prev) = self.last_update_us
-            && now_us < prev
+            && now < prev
         {
             return self.current_tier.to_frame_rate_range(lo, hi);
         }
-        self.last_update_us = Some(now_us);
+        self.last_update_us = Some(now);
 
         let speed = non_negative_or(motion_speed_dp_per_s.abs(), 0.0);
         let med_th = positive_or(self.config.medium_speed_dp_per_s, 120.0);
@@ -350,18 +352,18 @@ impl VrrFramePacer {
             raw_demanded
         };
 
-        let anchor = *self.last_high_demand_us.get_or_insert(now_us);
+        let anchor = *self.last_high_demand_us.get_or_insert(now);
         if demanded >= self.current_tier {
             self.current_tier = demanded;
-            self.last_high_demand_us = Some(now_us);
+            self.last_high_demand_us = Some(now);
         } else {
             match now_us
-                .saturating_sub(anchor)
-                .checked_div(self.config.step_down_cooldown_us)
+                .saturating_sub(anchor.raw())
+                .checked_div(self.config.step_down_cooldown_us.raw())
             {
                 None => {
                     self.current_tier = demanded;
-                    self.last_high_demand_us = Some(now_us);
+                    self.last_high_demand_us = Some(now);
                 }
                 Some(0) => {}
                 Some(steps) => {
@@ -374,7 +376,7 @@ impl VrrFramePacer {
                         }
                     }
                     self.current_tier = tier;
-                    self.last_high_demand_us = Some(now_us);
+                    self.last_high_demand_us = Some(now);
                 }
             }
         }
@@ -406,11 +408,11 @@ pub struct TouchInputPredictorConfig {
     /// Deadband speed (dp/s) below which prediction is suppressed to prevent sub-pixel jitter.
     pub min_speed_dp_per_s: f32,
     /// Maximum forward prediction horizon in microseconds (default `16_667` µs = 1 frame @ 60 Hz).
-    pub max_horizon_us: u64,
+    pub max_horizon_us: Micros,
     /// Hard spatial clamp on forward displacement in logical dp.
     pub max_prediction_dp: f32,
     /// Pause duration (µs) after which velocity history resets cleanly.
-    pub pause_reset_us: u64,
+    pub pause_reset_us: Micros,
 }
 
 impl TouchInputPredictorConfig {
@@ -418,9 +420,9 @@ impl TouchInputPredictorConfig {
     pub const TOUCH_120HZ: Self = Self {
         velocity_ema_alpha: 0.45,
         min_speed_dp_per_s: 30.0,
-        max_horizon_us: 16_667,
+        max_horizon_us: Micros(16_667),
         max_prediction_dp: 24.0,
-        pause_reset_us: 50_000,
+        pause_reset_us: Micros(50_000),
     };
 }
 
@@ -438,7 +440,7 @@ pub struct TouchInputPredictor {
     has_sample: bool,
     has_velocity: bool,
     just_reversed: bool,
-    last_ts_us: u64,
+    last_ts_us: Micros,
     last_x: f32,
     last_y: f32,
     vx: f64,
@@ -461,7 +463,7 @@ impl TouchInputPredictor {
             has_sample: false,
             has_velocity: false,
             just_reversed: false,
-            last_ts_us: 0,
+            last_ts_us: Micros::ZERO,
             last_x: 0.0,
             last_y: 0.0,
             vx: 0.0,
@@ -475,7 +477,7 @@ impl TouchInputPredictor {
         self.has_sample = false;
         self.has_velocity = false;
         self.just_reversed = false;
-        self.last_ts_us = 0;
+        self.last_ts_us = Micros::ZERO;
         self.vx = 0.0;
         self.vy = 0.0;
     }
@@ -486,27 +488,28 @@ impl TouchInputPredictor {
         if !x.is_finite() || !y.is_finite() {
             return false;
         }
+        let ts = Micros(timestamp_us);
         if !self.has_sample {
             self.has_sample = true;
             self.has_velocity = false;
             self.just_reversed = false;
-            self.last_ts_us = timestamp_us;
+            self.last_ts_us = ts;
             self.last_x = x;
             self.last_y = y;
             self.vx = 0.0;
             self.vy = 0.0;
             return true;
         }
-        if timestamp_us <= self.last_ts_us {
+        if ts <= self.last_ts_us {
             return false;
         }
-        let dt_us = timestamp_us - self.last_ts_us;
-        if self.config.pause_reset_us > 0 && dt_us > self.config.pause_reset_us {
+        let dt_us = timestamp_us - self.last_ts_us.raw();
+        if self.config.pause_reset_us.raw() > 0 && dt_us > self.config.pause_reset_us.raw() {
             self.has_velocity = false;
             self.just_reversed = false;
             self.vx = 0.0;
             self.vy = 0.0;
-            self.last_ts_us = timestamp_us;
+            self.last_ts_us = ts;
             self.last_x = x;
             self.last_y = y;
             return true;
@@ -554,7 +557,7 @@ impl TouchInputPredictor {
                 self.just_reversed = false;
             }
         }
-        self.last_ts_us = timestamp_us;
+        self.last_ts_us = ts;
         self.last_x = x;
         self.last_y = y;
         true
@@ -569,7 +572,7 @@ impl TouchInputPredictor {
         let out_vy = finite_or(self.vy as f32, 0.0);
         let speed = self.vx.hypot(self.vy);
         let min_speed = f64::from(non_negative_or(self.config.min_speed_dp_per_s, 30.0));
-        let clamped_us = horizon_us.min(self.config.max_horizon_us);
+        let clamped_us = horizon_us.min(self.config.max_horizon_us.raw());
         let has_conf = self.has_velocity && !self.just_reversed && speed.is_finite() && speed >= min_speed;
         let conf = if has_conf {
             finite_or(

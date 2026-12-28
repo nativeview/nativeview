@@ -1,22 +1,31 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-updater`
 
-Standalone Direct-FFI self-update and signed WASM/asset OTA capability module for Native View Engine.
+[![crates.io](https://img.shields.io/crates/v/nativeview-updater.svg)](https://crates.io/crates/nativeview-updater)
+[![docs.rs](https://docs.rs/nativeview-updater/badge.svg)](https://docs.rs/nativeview-updater)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Features
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `ota` (default): Signed Ed25519 WASM + `NVAM0001` asset OTA manifests, store-compliance binary scanner, atomic A/B slot manager with automatic crash rollback and bounded blacklist ring, live hot-swap coordinator, and C boot-resolution entry points (`nv_updater_boot_resolve_slot`, `nv_updater_mark_healthy`).
-- `native` (default): Deterministic `InstallOrigin` detection, `.nvdelta` (`NVDELTA1`) zstd binary delta applier, detached desktop bundle swapper with crash-rollback markers, and C platform-bridge vtable.
-- `direct-apk` (opt-in): Android direct APK sideloading capability; off by default.
-- `cdylib`: Loadable per-module `cdylib`/WASM exports.
-- `devtools`: Optional updater diagnostics hooks.
+[Docs](https://nativeview.org/docs/modules/updater) · [API Reference](https://docs.rs/nativeview-updater) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/updater)
 
-## Platform Leaves & SDK Bindings
+Standalone Direct-FFI self-update and signed WASM/asset OTA capability module (`impl = "rust"`).
 
-- `apple/`: macOS & iOS Swift/ObjC++ host bridge (`StoreKit` / `itms-apps://` / `macappstore://`, TestFlight/MAS/Homebrew/App Translocation detection, optional `NvSparkleAdapter` SPI).
-- `android/`: Google Play In-App Updates (`AppUpdateManager` Flexible & Immediate, progress bridge, `getInstallSourceInfo` origin detection; zero sideload permissions).
-- `android-direct/`: Strictly opt-in Gradle module (`PackageInstaller.Session` + `FileProvider` + `canRequestPackageInstalls`) for `distribution = "direct"` sideload apps.
-- `windows/`: C++20/WinRT leaf (`GetCurrentPackageFullName`, `StoreContext` / MSIX `PackageManager`, Authenticode `WinVerifyTrust`).
-- `linux/`: Thin C++ registration shim delegating Flatpak/Snap/AppImage/dpkg/rpm detection and atomic swap to Rust.
-- `web/` & `js/`: Service Worker update host (`NV_SKIP_WAITING`, `controllerchange`, `sw-manifest.json` ETag polling, live `NVAM0001` asset refresh) and `@nativeview/updater` TypeScript bindings.
-- `dart/`: `nativeview_updater` Dart/Flutter bindings (`UpdaterClient` streams + conditional Flutter Web `dart.library.js_interop` SW updater).
-- `cxx/`: Single-source C11 policy header (`nv/updater/policy.h`) and thin C++20 host boot helper (`nv/updater/host.hpp`).
+Provides:
+- Single-source Direct-FFI schema ([`spec`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=spec)) and [`UPDATER_POLICY`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=policy%3A%3AUPDATER_POLICY).
+- Embedded production configuration ([`config`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=config)), HTTP/HTTPS transport ([`transport`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=transport)), and
+  shared [`build_production_engine`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=build_production_engine) factory.
+- Pluggable Provider / Stager / Applier SPI ([`spi`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=spi)) with built-in NativeView signed manifests,
+  Tauri `latest.json` (raw Ed25519 + Minisign `Ed`/`ED`), and Sparkle 2 `appcast.xml` providers
+  ([`providers`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=providers)).
+- Signed WASM + static `NVAM0001` asset OTA engine ([`ota`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=ota)) with Ed25519 verification,
+  store-compliance scanning, atomic A/B crash-rollback slots with `BootToken` and `state.lock`,
+  transactional live hot-swap coordination, and C boot hooks.
+- Desktop native update engine ([`native`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=native)) with deterministic [`InstallOrigin`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=InstallOrigin) detection,
+  `.nvdelta` (`NVDELTA1`) zstd binary patching, streaming [`DefaultPayloadStager`](https://docs.rs/nativeview-updater/latest/nativeview_updater/?search=DefaultPayloadStager), and durable
+  phase-aware desktop bundle swapping.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

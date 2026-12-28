@@ -69,7 +69,9 @@ pub struct ActiveScrollAxis {
     pub start_vel: f32,
     /// Total elapsed seconds in the current closed-form animation phase.
     pub elapsed_s: f32,
-    /// Maximum scrollable offset in logical pixels (`>= 0.0`).
+    /// Minimum scrollable offset in logical pixels (`0.0` in LTR/vertical; `-max_scroll` in RTL X).
+    pub min: f32,
+    /// Maximum scrollable offset in logical pixels (`>= 0.0` in LTR/vertical; `0.0` in RTL X).
     pub max: f32,
     /// Container viewport extent along this axis in logical pixels.
     pub viewport: f32,
@@ -96,6 +98,7 @@ impl Default for ActiveScrollAxis {
             drag_start_pos: 0.0,
             start_vel: 0.0,
             elapsed_s: 0.0,
+            min: 0.0,
             max: 0.0,
             viewport: 1.0,
             last_input_ms: ScrollTimestampMs::new(0),
@@ -113,15 +116,28 @@ impl ActiveScrollAxis {
     }
 
     #[inline]
+    pub(crate) fn span(&self) -> f32 {
+        (self.max - self.min).max(0.0)
+    }
+
+    #[inline]
     pub(crate) fn sync_bounds(
         &mut self,
         pos: f32,
-        max: f32,
+        max_extent: f32,
         viewport: f32,
         bounce: Option<RubberBandSpec>,
         behavior: OverscrollBehavior,
+        is_rtl: bool,
     ) {
-        self.max = max.max(0.0);
+        let extent = max_extent.max(0.0);
+        if is_rtl {
+            self.min = -extent;
+            self.max = 0.0;
+        } else {
+            self.min = 0.0;
+            self.max = extent;
+        }
         self.viewport = viewport.max(1.0);
         self.bounce_enabled = bounce.is_some();
         if let Some(rb) = bounce {
@@ -129,7 +145,7 @@ impl ActiveScrollAxis {
         }
         self.overscroll_behavior = behavior;
         if self.phase == AxisPhase::Idle {
-            self.pos = pos.clamp(0.0, self.max);
+            self.pos = pos.clamp(self.min, self.max);
             self.target = self.pos;
             self.drag_start_pos = self.pos;
         }
@@ -239,10 +255,10 @@ impl ActiveScrollAxis {
         let base_target = if self.phase == AxisPhase::SmoothWheel {
             self.target
         } else {
-            self.pos = cur_pos.clamp(0.0, self.max);
+            self.pos = cur_pos.clamp(self.min, self.max);
             self.pos
         };
-        let next_target = (base_target + delta).clamp(0.0, self.max);
+        let next_target = (base_target + delta).clamp(self.min, self.max);
         let changed = (next_target - self.pos).abs() > DEFAULT_SMOOTH_WHEEL_EPS
             || (next_target - base_target).abs() > 1e-4;
         self.target = next_target;
@@ -312,11 +328,11 @@ impl ActiveScrollAxis {
             velocity: vel_for_proj,
             projected_position,
             viewport: self.viewport,
-            max_offset: self.max,
+            max_offset: self.span(),
         })
         .filter(|t| t.is_finite())
         {
-            let target = raw_target.clamp(0.0, self.max);
+            let target = raw_target.clamp(self.min, self.max);
             let dist = target - self.pos;
             if dist.abs() <= SPRING_POS_EPS_PX {
                 let prev_pos = self.pos;
@@ -350,7 +366,7 @@ impl ActiveScrollAxis {
                 let cap = omega * dist.abs();
                 v0 = v0.clamp(-cap, cap);
             }
-            self.start_pos = self.pos.clamp(0.0, self.max);
+            self.start_pos = self.pos.clamp(self.min, self.max);
             self.target = target;
             self.start_vel = v0;
             self.vel = v0;
@@ -363,14 +379,14 @@ impl ActiveScrollAxis {
             && allow_synthetic_momentum
             && let Some(d) = decay
             && self.vel.abs() >= min_fling_vel
-            && self.max > 0.0
+            && self.span() > 0.0
         {
             let max_v = if d.max_velocity.is_finite() && d.max_velocity > 0.0 {
                 d.max_velocity
             } else {
                 MAX_VELOCITY_PX_S
             };
-            self.start_pos = self.pos.clamp(0.0, self.max);
+            self.start_pos = self.pos.clamp(self.min, self.max);
             self.start_vel = self.vel.clamp(-max_v, max_v);
             self.elapsed_s = 0.0;
             self.phase = AxisPhase::Momentum;
@@ -391,7 +407,7 @@ impl ActiveScrollAxis {
         if !raw_target.is_finite() {
             return FinishDragOutcome::default();
         }
-        let target = raw_target.clamp(0.0, self.max);
+        let target = raw_target.clamp(self.min, self.max);
         let dist = target - self.pos;
         if dist.abs() <= SPRING_POS_EPS_PX || reduced_motion {
             let prev_pos = self.pos;
@@ -407,7 +423,7 @@ impl ActiveScrollAxis {
                 snap_settled,
             };
         }
-        self.start_pos = self.pos.clamp(0.0, self.max);
+        self.start_pos = self.pos.clamp(self.min, self.max);
         self.target = target;
         self.start_vel = 0.0;
         self.vel = 0.0;
@@ -418,7 +434,7 @@ impl ActiveScrollAxis {
 
     /// Starts free-flight momentum explicitly (used for boundary chaining).
     pub(crate) fn start_momentum(&mut self, pos: f32, vel: f32, min_fling_vel: f32, max_vel: f32) {
-        if !vel.is_finite() || vel.abs() < min_fling_vel || self.max <= 0.0 {
+        if !vel.is_finite() || vel.abs() < min_fling_vel || self.span() <= 0.0 {
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
             return;
@@ -428,7 +444,7 @@ impl ActiveScrollAxis {
         } else {
             MAX_VELOCITY_PX_S
         };
-        self.pos = pos.clamp(0.0, self.max);
+        self.pos = pos.clamp(self.min, self.max);
         self.start_pos = self.pos;
         self.start_vel = vel.clamp(-cap, cap);
         self.vel = self.start_vel;
@@ -463,12 +479,12 @@ impl ActiveScrollAxis {
         let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, self.target);
         let settled = state.step(&spring, self.elapsed_s);
         if settled {
-            self.pos = self.target.clamp(0.0, self.max);
+            self.pos = self.target.clamp(self.min, self.max);
             self.drag_start_pos = self.pos;
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
         } else {
-            self.pos = state.value.clamp(0.0, self.max);
+            self.pos = state.value.clamp(self.min, self.max);
             self.vel = state.velocity;
         }
         let clamped_changed = (self.pos - prev).abs() > 1e-4;
@@ -497,7 +513,7 @@ impl ActiveScrollAxis {
                     Some(spec) => spec.step(self.pos, self.target, dt_s),
                     None => (self.target, true),
                 };
-                self.pos = next.clamp(0.0, self.max);
+                self.pos = next.clamp(self.min, self.max);
                 if settled {
                     self.vel = 0.0;
                     self.phase = AxisPhase::Idle;
@@ -526,8 +542,8 @@ impl ActiveScrollAxis {
                 let (cur_x, cur_v) =
                     decay.evaluate(self.start_pos, self.start_vel, self.elapsed_s);
 
-                if cur_x < 0.0 || cur_x > self.max {
-                    let bound = if cur_x < 0.0 { 0.0 } else { self.max };
+                if cur_x < self.min || cur_x > self.max {
+                    let bound = if cur_x < self.min { self.min } else { self.max };
                     let t_hit = decay
                         .time_to_reach(self.start_pos, self.start_vel, bound)
                         .map_or(self.elapsed_s, |th| th.clamp(0.0, self.elapsed_s));
@@ -565,7 +581,7 @@ impl ActiveScrollAxis {
                         self.phase = AxisPhase::Idle;
                     }
                 } else {
-                    self.pos = cur_x.clamp(0.0, self.max);
+                    self.pos = cur_x.clamp(self.min, self.max);
                     self.vel = cur_v;
                     if DecayState::new(self.pos, self.vel).is_settled(&decay) {
                         self.vel = 0.0;

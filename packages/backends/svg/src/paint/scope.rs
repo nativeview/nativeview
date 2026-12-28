@@ -14,7 +14,7 @@ use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefKind, DefRegistry};
 use super::filter::{intern_fading_edge_masks, intern_filter_stages};
-use super::mask::intern_mask_def;
+use super::mask::{intern_cutout_mask_def, intern_mask_def};
 use super::writer::{
     write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
 };
@@ -118,7 +118,13 @@ impl ScopeStack {
                             let non_empty =
                                 write_box_shape_subpath(out, rect, shape, inset, &mut first);
                             if non_empty {
-                                out.push_str("\" clip-rule=\"evenodd\"/>");
+                                let rule = match shape.fill_rule() {
+                                    nativeview_tables::ShapeFillRule::NonZero => "nonzero",
+                                    nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
+                                };
+                                out.push_str("\" clip-rule=\"");
+                                out.push_str(rule);
+                                out.push_str("\"/>");
                             } else {
                                 out.push_str("M0 0\"/>");
                             }
@@ -190,6 +196,21 @@ impl ScopeStack {
                     if let Some(mask) = masks.get(midx as usize)
                         && let Some(mid) = intern_mask_def(defs, stop_scratch, rect, mask)
                     {
+                        body.push_str("<g mask=\"");
+                        mid.write_url(defs.id_prefix(), body);
+                        body.push_str("\">");
+                        1
+                    } else {
+                        0
+                    }
+                }
+                DeferredScope::CutoutClip(rect, start, count) => {
+                    if let Some(mid) = intern_cutout_mask_def(
+                        defs,
+                        rect,
+                        false,
+                        (0..count).map(|i| scopes.cutout_shape(start, i)),
+                    ) {
                         body.push_str("<g mask=\"");
                         mid.write_url(defs.id_prefix(), body);
                         body.push_str("\">");

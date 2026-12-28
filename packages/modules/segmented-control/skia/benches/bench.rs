@@ -9,7 +9,9 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
-    use nativeview_segmented_control::{SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
+    use nativeview_segmented_control::{
+        SegmentIndex, SegmentOptionItem, SegmentedControlValue, SegmentedOptions,
+    };
     use nativeview_segmented_control_skia::SegmentedControlSkiaSystem;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
@@ -25,7 +27,7 @@ mod native {
         SegmentedControlValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index: 1,
+            selected_index: SegmentIndex(1),
             disabled: false,
             label: "Period".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),

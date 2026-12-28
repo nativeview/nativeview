@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::waapi_dom::{element_animate, element_animations, on_settled, set};
-pub(super) use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
+pub(super) use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
 
 use super::{PresenceFill, PresenceSegment, PRESENCE_ANIMATION_ID, SAFETY_MARGIN_MS};
 
@@ -82,6 +82,7 @@ fn settle_after(token: ExitToken, promise: Option<Promise>, timeout_ms: f64) {
 
 /// Replaces `el`'s presence animation with `segment`; reports `settle` when it finishes.
 pub(super) fn animate(el: &web_sys::Element, segment: &PresenceSegment, fill: PresenceFill, settle: Option<ExitToken>) {
+    cancel_return(el);
     if let Some(old) = presence_animation(el) {
         old.cancel();
     }
@@ -119,18 +120,40 @@ pub(super) fn animate(el: &web_sys::Element, segment: &PresenceSegment, fill: Pr
     }
 }
 
-/// Reports `token` once `el`'s finite CSS animations (its keyframe exit) finish, at the latest
-/// after `timeout_ms`.
-pub(super) fn await_keyframes(el: &web_sys::Element, token: ExitToken, timeout_ms: f64) {
+const RETURN_ID: &str = "nv-presence-return";
+
+fn cancel_return(el: &web_sys::Element) {
+    for old in element_animations(el).filter(|a| a.id() == RETURN_ID) {
+        old.cancel();
+    }
+}
+
+fn timed_effect(anim: &web_sys::Animation) -> Option<(web_sys::KeyframeEffect, web_sys::EffectTiming)> {
+    if !anim.timeline()?.is_instance_of::<web_sys::DocumentTimeline>() { return None; }
+    let effect = anim.effect()?.dyn_into::<web_sys::KeyframeEffect>().ok()?;
+    let timing = effect.get_timing();
+    let duration = timing.get_duration().as_f64()?;
+    super::active_end(timing.get_delay()?, duration, timing.get_iterations()?)?;
+    Some((effect, timing))
+}
+
+/// Tag only the finite document-timeline CSS effects emitted by this exit. A scroll
+/// track or an unrelated animation on the same element must never delay removal.
+pub(super) fn await_keyframes(
+    el: &web_sys::Element, token: ExitToken, timeout_ms: f64, accepts: &impl Fn(&str) -> bool,
+) {
+    cancel_return(el);
     let scale = f64::from(MotionValues::global().time_scale().max(1e-4));
+    let id = format!("nv-presence-exit-{}", token.get());
     let finished = Array::new();
     for anim in element_animations(el) {
-        let is_css_animation = Reflect::has(&anim, &JsValue::from_str("animationName")).unwrap_or(false);
-        if is_css_animation {
+        let Some(name) = Reflect::get(&anim, &JsValue::from_str("animationName")).ok().and_then(|n| n.as_string()) else { continue };
+        if accepts(&name) && timed_effect(&anim).is_some() {
             if (scale - 1.0).abs() > 1e-6 {
                 set(anim.unchecked_ref(), "playbackRate", &JsValue::from_f64(scale));
             }
             if let Ok(p) = anim.finished() {
+                anim.set_id(&id);
                 finished.push(&p);
             }
         }
@@ -138,4 +161,24 @@ pub(super) fn await_keyframes(el: &web_sys::Element, token: ExitToken, timeout_m
     let all = (finished.length() > 0).then(|| Promise::all(&finished));
     let scaled_timeout = ((timeout_ms - SAFETY_MARGIN_MS).max(0.0) / scale) + SAFETY_MARGIN_MS;
     settle_after(token, all, scaled_timeout);
+}
+
+/// Snapshot only this exit's effects before the class swap cancels them.
+pub(super) fn reverse_exit(el: &web_sys::Element, token: ExitToken) {
+    cancel_return(el);
+    let scale = f64::from(MotionValues::global().time_scale().max(1e-4));
+    let id = format!("nv-presence-exit-{}", token.get());
+    for old in element_animations(el).filter(|a| a.id() == id) {
+        let Some((effect, timing)) = timed_effect(&old) else { continue };
+        let Some(time) = old.current_time().and_then(|t| super::return_time(
+            t, timing.get_delay()?, timing.get_duration().as_f64()?, timing.get_iterations()?,
+        )) else { continue };
+        let Ok(frames) = effect.get_keyframes() else { continue };
+        set(&timing, "fill", &JsValue::from_str("none"));
+        set(&timing, "id", &JsValue::from_str(RETURN_ID));
+        if let Some(anim) = element_animate(el, &frames, &timing) {
+            anim.set_current_time(Some(time));
+            anim.set_playback_rate(-scale);
+        }
+    }
 }

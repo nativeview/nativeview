@@ -28,11 +28,88 @@ pub fn register_lazy_web_systems<R: BackendExtensionRegistrar>(
     })
 }
 
+/// Clears `states` and cancels any pending browser microtasks owned by `states` on `wasm32`.
+#[inline]
+pub fn reset_committed_states<T>(states: &nativeview_store::SharedNodeSlotTable<T>) {
+    states.clear();
+    #[cfg(target_arch = "wasm32")]
+    crate::microtask::cancel_owner_microtasks(states.owner_key());
+}
+
+/// Returns `existing` if it is already an HTML bitmap drawing surface, otherwise creates one.
+#[cfg(target_arch = "wasm32")]
+pub fn ensure_surface_element(
+    existing: Option<web_sys::Element>,
+) -> Option<web_sys::HtmlCanvasElement> {
+    use wasm_bindgen::JsCast;
+    if let Some(el) = existing
+        && let Ok(canvas) = el.dyn_into::<web_sys::HtmlCanvasElement>()
+    {
+        return Some(canvas);
+    }
+    let doc = web_sys::window()?.document()?;
+    let el = doc.create_element("canvas").ok()?;
+    el.dyn_into::<web_sys::HtmlCanvasElement>().ok()
+}
+
 impl WebBackend {
     /// Returns `true` when queued DOM or table-plugin events have not yet been drained.
     #[inline]
     pub fn has_pending_events(&self) -> bool {
         !self.pending_events.borrow().is_empty() || !self.renderer.events.is_empty()
+    }
+}
+
+impl WebBackend {
+    /// Replaces the full pure-Rust [`nativeview_tables::media::MediaEnv`] (`width_pt`, `height_pt`,
+    /// `dark_mode`, `reduced_motion`, `coarse_pointer`, `device_tier`, `is_print`, `contrast`,
+    /// `forced_colors`) used for zero-DOM-readback `@media` style evaluation.
+    #[inline]
+    pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) {
+        self.media_env = env;
+    }
+
+    /// Returns the active [`nativeview_tables::media::MediaEnv`].
+    #[inline]
+    pub fn media_env(&self) -> &nativeview_tables::media::MediaEnv {
+        &self.media_env
+    }
+
+    /// Returns mutable access to the active [`nativeview_tables::media::MediaEnv`].
+    #[inline]
+    pub fn media_env_mut(&mut self) -> &mut nativeview_tables::media::MediaEnv {
+        &mut self.media_env
+    }
+
+    /// Borrows the live [`nativeview_engine::InteractionTracker`] consulted by pure-Rust
+    /// style-rule evaluation (`:hover`, `:active`, `:focus`, `:focus-visible`).
+    #[inline]
+    pub fn interaction_tracker(&self) -> std::cell::Ref<'_, nativeview_engine::InteractionTracker> {
+        self.interaction_tracker.borrow()
+    }
+
+    /// Mutably accesses the live [`nativeview_engine::InteractionTracker`].
+    #[inline]
+    pub fn with_interaction_tracker_mut<R>(
+        &mut self,
+        f: impl FnOnce(&mut nativeview_engine::InteractionTracker) -> R,
+    ) -> R {
+        f(&mut self.interaction_tracker.borrow_mut())
+    }
+
+    /// Re-evaluates `LayoutEvent::Visibility` style transitions against `store` using the current
+    /// [`Self::media_env`] and [`Self::interaction_tracker`] with zero DOM readbacks — used
+    /// after viewport, media-query, or interaction-state changes when no store mutation occurred.
+    pub fn refresh_visibility(&mut self, _store: &NodeStore) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(obs) = self.layout_observer.as_deref_mut() {
+            {
+                let st = self.event_state.borrow();
+                let tr = self.interaction_tracker.borrow();
+                obs.refresh_style_visibility(_store, &st, &self.media_env, Some(&tr));
+            }
+            obs.flush_visibility_transitions();
+        }
     }
 }
 
@@ -44,6 +121,18 @@ impl StoreBackend for WebBackend {
     fn set_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
         self.surface_id.set(surface_id);
         self.viewport = viewport;
+        if viewport.width.is_finite() && viewport.width > 0.0 {
+            self.media_env.width_pt = viewport.width;
+        }
+        if viewport.height.is_finite() && viewport.height > 0.0 {
+            self.media_env.height_pt = viewport.height;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if nativeview_tables::usage::list_style_used()
+            && let Some(root) = self.mount_root.as_ref()
+        {
+            crate::wasm::list_markers::sync(root);
+        }
     }
 
     fn commit(
@@ -93,8 +182,8 @@ impl StoreBackend for WebBackend {
                 stats.op_count += plugin_muts;
                 stats.mutation_count += plugin_muts;
                 self.warm_stylesheet(store, changes);
+                self.sync_dom_listeners();
             }
-            self.sync_dom_listeners();
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -156,6 +245,7 @@ impl StoreBackend for WebBackend {
         }
         self.pending_events.borrow_mut().clear();
         self.event_state.borrow_mut().reset();
+        self.interaction_tracker.borrow_mut().clear();
         self.sync_dom_listeners();
         #[cfg(target_arch = "wasm32")]
         self.clear_live_dom();

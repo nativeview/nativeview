@@ -5,15 +5,19 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
+use nativeview_tables::container::ContainerEnv;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_engine::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::{Direction, Display};
+use nativeview_tables::tables::{ContainerType, Direction, Display, Layout};
 
 use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
 use crate::responsive::scope::{
     ContainerRecord, ContainerScope, GenSlots, committed_container_scope,
 };
-use crate::responsive::{is_node_show_on_hidden, visit_node_style_rules};
+use crate::responsive::{
+    container_content_box, is_node_show_on_hidden, visit_node_style_rules,
+    visit_node_style_rules_measured,
+};
 use nativeview_tables::rules::RuleSummaryMask;
 
 /// Committed cascade inputs. `Default` resolves the static rows only (engines without
@@ -59,6 +63,12 @@ impl<'a> DisplayEnv<'a> {
     #[inline]
     pub fn display(&self, store: &NodeStore, id: NodeId) -> Display {
         self.effective_box(store, id).display
+    }
+
+    /// Returns `id`'s effective CSS `order` under this environment (`base -> @media -> @container -> state`).
+    #[inline]
+    pub fn effective_order(&self, store: &NodeStore, id: NodeId) -> i32 {
+        self.cascade().order_of(store, id)
     }
 
     /// Dead or effectively `display: none`.
@@ -146,5 +156,67 @@ impl SemanticStyleOracle for DisplayEnv<'_> {
     #[inline]
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         DisplayEnv::is_display_contents(self, store, id)
+    }
+}
+
+/// Live responsive cascade environment built from a [`MediaEnv`] and a per-node measured-size
+/// lookup, evaluating `@media`, anonymous `@container`, named `@container <name>`, and
+/// state/structural `StyleRules` through [`StyleCascade`] with zero heap allocations.
+pub struct MeasuredResponsiveEnv<'a, F: Fn(NodeId) -> Option<(f32, f32)>> {
+    /// Active viewport & preference media environment.
+    pub media: Option<&'a MediaEnv>,
+    /// Measured `(width, height)` in logical points for any ancestor query container.
+    pub measure: F,
+}
+
+impl<F: Fn(NodeId) -> Option<(f32, f32)>> MeasuredResponsiveEnv<'_, F> {
+    fn container_scope_for(&self, store: &NodeStore, id: NodeId, interaction: Option<&InteractionTracker>) -> ContainerScope {
+        let mut env = ContainerEnv::NONE;
+        let mut cur = store.parent(id).filter(|&p| p != id);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let Some(anc) = cur else { break; };
+            let ct = store.try_row::<Layout>(anc).map_or(ContainerType::Normal, |l| l.container_type());
+            if ct != ContainerType::Normal
+                && let Some((bw, bh)) = (self.measure)(anc)
+                && bw.is_finite() && bh.is_finite()
+            {
+                let (cw, ch) = container_content_box(store, anc, bw, bh, self.media, interaction);
+                if env.inline_pt.is_none() { env.inline_pt = Some(cw); }
+                if ct == ContainerType::Size && env.size_pt.is_none() {
+                    env.size_pt = Some((cw, ch));
+                }
+                if env.inline_pt.is_some() && env.size_pt.is_some() { break; }
+            }
+            cur = store.parent(anc).filter(|&p| p != anc);
+        }
+        ContainerScope { env, ..ContainerScope::default() }
+    }
+}
+
+impl<F: Fn(NodeId) -> Option<(f32, f32)>> ResponsivePatches for MeasuredResponsiveEnv<'_, F> {
+    #[inline]
+    fn visit_style_rules<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+        f: &mut dyn FnMut(Option<ConditionalTier>, RowPatchView<'a>),
+    ) {
+        let scope = self.container_scope_for(store, id, interaction);
+        visit_node_style_rules_measured(
+            store,
+            id,
+            self.media,
+            scope,
+            &self.measure,
+            interaction,
+            RuleSummaryMask::NONE,
+            f,
+        );
+    }
+
+    #[inline]
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.media.is_some_and(|media| is_node_show_on_hidden(store, id, media))
     }
 }

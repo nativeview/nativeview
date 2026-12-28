@@ -1,0 +1,40 @@
+---
+title: "Get started"
+type: how-to
+description: "Add nativeview-fonts and register or inspect fonts."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-fonts` to your app dependencies. In browser builds, also add `nativeview-fonts-web`.
+
+## Connect to a host
+
+Use `DirectFontsClient::new()` in a running application. Native hosts register through CoreText on Apple, GDI and DirectWrite on Windows, Fontconfig on Linux, and `Typeface.Builder` on Android. Browser hosts register through `FontFace` and `document.fonts`.
+
+<LangTabs>
+
+```rust file=../examples/register.rs region=register
+```
+
+```swift file=../examples/swift/main.swift region=register
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=register
+```
+
+```dart file=../examples/dart/main.dart region=register
+```
+
+```cpp file=../examples/cpp/main.cpp region=register
+```
+
+```typescript file=../examples/typescript/main.ts region=register
+```
+
+</LangTabs>
+
+## Test without a host
+
+Create `MemoryFonts::default()` and wrap it with `FontsService::new`. Every payload is validated through `inspect_font`.

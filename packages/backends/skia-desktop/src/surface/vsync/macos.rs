@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use nativeview_engine::{interval_us_from_millihertz, FrameRateHint, VsyncPacer};
 use objc2::rc::{autoreleasepool, Retained};
@@ -27,6 +27,31 @@ type CVDisplayLinkOutputCallback = unsafe extern "C" fn(
 ) -> CVReturn;
 
 const K_CV_RETURN_SUCCESS: CVReturn = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MachTimebaseInfo { numer: u32, denom: u32 }
+
+unsafe extern "C" {
+    fn mach_absolute_time() -> u64;
+    fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
+}
+
+/// Sleep-safe monotonic uptime in nanoseconds (`mach_absolute_time` + cached `mach_timebase_info`).
+#[inline]
+pub(crate) fn mach_uptime_ns() -> u64 {
+    static TIMEBASE: OnceLock<(u64, u64)> = OnceLock::new();
+    let &(numer, denom) = TIMEBASE.get_or_init(|| {
+        let mut info = MachTimebaseInfo { numer: 1, denom: 1 };
+        // SAFETY: `mach_timebase_info` writes two `u32` fields into a valid stack struct.
+        if unsafe { mach_timebase_info(&mut info) } == 0 && info.denom != 0 {
+            (u64::from(info.numer), u64::from(info.denom))
+        } else { (1, 1) }
+    });
+    // SAFETY: `mach_absolute_time` is a lock-free Darwin clock read with no preconditions.
+    let ticks = unsafe { mach_absolute_time() };
+    if numer == denom { ticks } else { ((u128::from(ticks) * u128::from(numer)) / u128::from(denom)) as u64 }
+}
 
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
@@ -267,7 +292,8 @@ impl MacOsDisplayLinkPacer {
         } else {
             false
         };
-        *current_display_id = Some(did);
+        // A failed retarget must not latch `did`, or the next `sync_display` would skip the retry.
+        *current_display_id = if ready { Some(did) } else { None };
         if ready && was_running {
             self.tick_pending.store(false, Ordering::Release);
             // SAFETY: `*link` is valid and stopped.
@@ -360,9 +386,123 @@ mod tests {
 
     use super::*;
 
+    type CGError = i32;
+    const K_CG_ERROR_SUCCESS: CGError = 0;
+    const K_CV_RETURN_INVALID_ARGUMENT: CVReturn = -6661;
+    const K_CV_RETURN_INVALID_DISPLAY: CVReturn = -6670;
+
+    #[link(name = "CoreVideo", kind = "framework")]
+    unsafe extern "C" {
+        fn CVDisplayLinkCreateWithCGDisplays(
+            display_array: *const u32,
+            count: isize,
+            out: *mut CVDisplayLinkRef,
+        ) -> CVReturn;
+    }
+
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGMainDisplayID() -> u32;
+        fn CGGetActiveDisplayList(
+            max_displays: u32,
+            active_displays: *mut u32,
+            display_count: *mut u32,
+        ) -> CGError;
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum CvDisplayLinkInitOutcome {
+        Created,
+        NoActiveDisplays,
+        Failed(CVReturn),
+    }
+
+    fn active_cg_display_count() -> Option<u32> {
+        let mut count: u32 = 0;
+        // SAFETY: Passing `max_displays = 0` and a null buffer queries the active display count.
+        let err = unsafe { CGGetActiveDisplayList(0, std::ptr::null_mut(), &mut count) };
+        (err == K_CG_ERROR_SUCCESS).then_some(count)
+    }
+
+    fn first_active_cg_display() -> Option<u32> {
+        let mut display: u32 = 0;
+        let mut count: u32 = 0;
+        // SAFETY: `display` holds 1 `CGDirectDisplayID` slot and `count` receives the count.
+        let err = unsafe { CGGetActiveDisplayList(1, &mut display, &mut count) };
+        (err == K_CG_ERROR_SUCCESS && count > 0).then_some(display)
+    }
+
+    fn classify_cv_display_link_init(
+        ret: CVReturn,
+        link: CVDisplayLinkRef,
+        active_before: Option<u32>,
+        active_after: Option<u32>,
+    ) -> CvDisplayLinkInitOutcome {
+        if ret == K_CV_RETURN_SUCCESS {
+            return if link.is_null() {
+                CvDisplayLinkInitOutcome::Failed(ret)
+            } else {
+                CvDisplayLinkInitOutcome::Created
+            };
+        }
+        if link.is_null()
+            && matches!(ret, K_CV_RETURN_INVALID_ARGUMENT | K_CV_RETURN_INVALID_DISPLAY)
+            && (active_before == Some(0) || active_after == Some(0))
+        {
+            return CvDisplayLinkInitOutcome::NoActiveDisplays;
+        }
+        CvDisplayLinkInitOutcome::Failed(ret)
+    }
+
+    #[test]
+    fn cv_display_link_init_classification_distinguishes_sleep_from_errors() {
+        let mut sentinel: u8 = 0;
+        let non_null: CVDisplayLinkRef = (&raw mut sentinel).cast();
+        let null: CVDisplayLinkRef = std::ptr::null_mut();
+
+        assert_eq!(
+            classify_cv_display_link_init(K_CV_RETURN_SUCCESS, non_null, Some(1), Some(1)),
+            CvDisplayLinkInitOutcome::Created
+        );
+        assert_eq!(
+            classify_cv_display_link_init(K_CV_RETURN_SUCCESS, non_null, Some(0), Some(1)),
+            CvDisplayLinkInitOutcome::Created
+        );
+        assert_eq!(
+            classify_cv_display_link_init(K_CV_RETURN_SUCCESS, null, Some(1), Some(1)),
+            CvDisplayLinkInitOutcome::Failed(K_CV_RETURN_SUCCESS)
+        );
+        for sleep_err in [K_CV_RETURN_INVALID_ARGUMENT, K_CV_RETURN_INVALID_DISPLAY] {
+            assert_eq!(
+                classify_cv_display_link_init(sleep_err, null, Some(0), Some(0)),
+                CvDisplayLinkInitOutcome::NoActiveDisplays
+            );
+            // Display went to sleep between the pre-check and CoreVideo call.
+            assert_eq!(
+                classify_cv_display_link_init(sleep_err, null, Some(1), Some(0)),
+                CvDisplayLinkInitOutcome::NoActiveDisplays
+            );
+            // Active displays present -> genuine CoreVideo failure must not be swallowed.
+            assert_eq!(
+                classify_cv_display_link_init(sleep_err, null, Some(1), Some(1)),
+                CvDisplayLinkInitOutcome::Failed(sleep_err)
+            );
+            // CoreGraphics query failed -> cannot assume zero displays.
+            assert_eq!(
+                classify_cv_display_link_init(sleep_err, null, None, None),
+                CvDisplayLinkInitOutcome::Failed(sleep_err)
+            );
+            // Error with unexpected non-null link must still fail.
+            assert_eq!(
+                classify_cv_display_link_init(sleep_err, non_null, Some(0), Some(0)),
+                CvDisplayLinkInitOutcome::Failed(sleep_err)
+            );
+        }
+        // Unrelated CoreVideo errors (e.g. `kCVReturnAllocationFailed = -6662`) fail even with 0 displays.
+        assert_eq!(
+            classify_cv_display_link_init(-6662, null, Some(0), Some(0)),
+            CvDisplayLinkInitOutcome::Failed(-6662)
+        );
     }
 
     #[test]
@@ -405,15 +545,65 @@ mod tests {
             assert_eq!(common_modes.to_string(), "kCFRunLoopCommonModes");
         });
 
+        let active_before = active_cg_display_count();
         let mut link: CVDisplayLinkRef = std::ptr::null_mut();
         // SAFETY: Valid CoreVideo / CoreGraphics display link lifecycle.
-        unsafe {
-            assert_eq!(CVDisplayLinkCreateWithActiveCGDisplays(&mut link), K_CV_RETURN_SUCCESS);
-            assert!(!link.is_null());
-            let _ = CVDisplayLinkSetCurrentCGDisplay(link, CGMainDisplayID());
-            let _ = CVDisplayLinkStart(link);
-            let _ = CVDisplayLinkStop(link);
-            CVDisplayLinkRelease(link);
+        let ret = unsafe { CVDisplayLinkCreateWithActiveCGDisplays(&mut link) };
+        let active_after = active_cg_display_count();
+        match classify_cv_display_link_init(ret, link, active_before, active_after) {
+            CvDisplayLinkInitOutcome::Created => {
+                assert!(!link.is_null());
+                // SAFETY: `CGMainDisplayID` is a read-only CoreGraphics query.
+                let display_id = first_active_cg_display().unwrap_or_else(|| unsafe { CGMainDisplayID() });
+                // SAFETY: `link` is valid and owned by this test until `CVDisplayLinkRelease`.
+                unsafe {
+                    let _ = CVDisplayLinkSetCurrentCGDisplay(link, display_id);
+                    let _ = CVDisplayLinkStart(link);
+                    let _ = CVDisplayLinkStop(link);
+                    CVDisplayLinkRelease(link);
+                }
+            }
+            CvDisplayLinkInitOutcome::NoActiveDisplays => {
+                // All displays are asleep or the host is headless (`CGGetActiveDisplayList` == 0);
+                // CoreVideo rejects active-display creation with `kCVReturnInvalidArgument` (-6661)
+                // or `kCVReturnInvalidDisplay` (-6670) and leaves `link` null.
+                assert!(link.is_null());
+            }
+            CvDisplayLinkInitOutcome::Failed(err) => {
+                if !link.is_null() {
+                    // SAFETY: Release any unexpected non-null link before failing.
+                    unsafe { CVDisplayLinkRelease(link) };
+                }
+                panic!(
+                    "CVDisplayLinkCreateWithActiveCGDisplays failed unexpectedly: ret={err}, \
+                     active_before={active_before:?}, active_after={active_after:?}"
+                );
+            }
         }
+
+        // Exercise CoreVideo's zero-display error path directly even when displays are awake.
+        let dummy_display: u32 = 0;
+        let mut zero_link: CVDisplayLinkRef = std::ptr::null_mut();
+        // SAFETY: `dummy_display` is non-null with `count = 0`; CoreVideo rejects empty lists.
+        let zero_ret = unsafe { CVDisplayLinkCreateWithCGDisplays(&dummy_display, 0, &mut zero_link) };
+        assert!(zero_link.is_null(), "zero-display CVDisplayLink creation must not return a link");
+        assert_eq!(
+            classify_cv_display_link_init(zero_ret, zero_link, Some(0), Some(0)),
+            CvDisplayLinkInitOutcome::NoActiveDisplays,
+            "zero-display CoreVideo return ({zero_ret}) must classify as NoActiveDisplays when 0 displays are active"
+        );
+        assert_eq!(
+            classify_cv_display_link_init(zero_ret, zero_link, Some(1), Some(1)),
+            CvDisplayLinkInitOutcome::Failed(zero_ret),
+            "same CoreVideo return ({zero_ret}) must fail loudly when active displays exist"
+        );
+    }
+
+    #[test]
+    fn mach_uptime_ns_is_monotonic_and_positive() {
+        let t0 = mach_uptime_ns();
+        let t1 = mach_uptime_ns();
+        assert!(t0 > 0);
+        assert!(t1 >= t0);
     }
 }

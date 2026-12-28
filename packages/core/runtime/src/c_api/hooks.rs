@@ -1,170 +1,24 @@
-//! Embedding-host entry points: native paragraph measurement/hit-test, scene-guarded resource
-//! payloads, and optional app capabilities (props, outbound events, state snapshots, hot patches).
+//! Embedding-host entry points: intrinsic leaf measurement, scene-guarded resource payloads,
+//! and optional app capabilities (props, outbound events, state snapshots, hot patches).
 
 use std::sync::Arc;
 
 use nativeview_abi::{
-    finite_non_neg_f32, ByteLen, Key64, NodeId, NvBufferSlice, NvEventBatch,
-    NvLeafMeasureInput, NvMapEntry, NvPropsRef, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
-    NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn, NvStrSlice, NvTextParagraphView,
-    NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT,
-    NV_AVAIL_SPACE_MIN_CONTENT, NV_BASE_DIR_AUTO, NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT,
-    NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT, NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN,
-    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+    finite_non_neg_f32, Key64, NvBufferSlice, NvEventBatch, NvLeafMeasureInput,
+    NvMapEntry, NvPropsRef, NvRuntimeHandle, NvRuntimeMeasureLeafFn, NvStrSlice,
+    NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT, NV_AVAIL_SPACE_MIN_CONTENT,
+    NV_LEAF_MEASURE_FONT_SIZE_EXPLICIT, NV_LEAF_MEASURE_FONT_WEIGHT_EXPLICIT,
+    NV_LEAF_MEASURE_HAS_VISUAL_CHILDREN,
 };
 use nativeview_engine::HotPatchMsg;
 use nativeview_layout::{
-    AvailableSpace, LeafInsets, LeafMeasureContext, LeafMeasureHook, ParagraphMeasureCache, Size, TextMeasurer,
-    TextStyle, heuristic_hit_test_paragraph,
+    AvailableSpace, LeafInsets, LeafMeasureContext, LeafMeasureHook, Size,
 };
-use nativeview_layout::{RunFontSettings, style_text_run};
 use nativeview_store::{ResourceId, TableSlot};
-use nativeview_tables::tables::{Typography, WhiteSpace, has_visual_children};
+use nativeview_tables::tables::{Typography, has_visual_children};
 
 use super::{host_bytes, required, runtime_catch_unwind, with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
-
-/// [`TextMeasurer`] calling a host `NvRuntimeMeasureParagraphFn` (+ optional
-/// `NvRuntimeHitTestParagraphFn`) on the owner thread during layout / hit-testing.
-struct HostParagraphMeasurer {
-    measure: NvRuntimeMeasureParagraphFn,
-    hit_test: Option<NvRuntimeHitTestParagraphFn>,
-    ctx: SendPtr,
-    cache: ParagraphMeasureCache,
-}
-
-impl HostParagraphMeasurer {
-    #[inline]
-    fn measure_paragraph_impl(
-        &self,
-        paragraph: &NvTextParagraphView,
-        max_width: Option<f32>,
-        layout_hash: Option<u64>,
-    ) -> (f32, f32) {
-        let runs = nativeview_layout::paragraph_runs(paragraph);
-        if runs.is_empty()
-            || paragraph.text.len == 0
-            || runs
-                .iter()
-                .any(|r| !r.font_size.is_finite() || r.font_size <= 0.0)
-        {
-            return (0.0, 0.0);
-        }
-        // `nowrap` / `pre` never wrap: the host gets an unconstrained width regardless of probe.
-        let wraps = paragraph.white_space != WhiteSpace::NoWrap as u8
-            && paragraph.white_space != WhiteSpace::Pre as u8;
-        let max_width = match max_width.filter(|_| wraps) {
-            Some(w) if w.is_finite() => w.max(0.0),
-            _ => f32::INFINITY,
-        };
-        self.cache
-            .get_or_measure(paragraph, max_width, layout_hash, || {
-                let (mut width, mut height) = (0.0f32, 0.0f32);
-                // SAFETY: The host guarantees `measure(ctx, ..)` stays callable until replaced or
-                // destroyed; `paragraph` and both out slots outlive the synchronous call.
-                unsafe {
-                    (self.measure)(
-                        self.ctx.as_ptr(),
-                        paragraph,
-                        max_width,
-                        &raw mut width,
-                        &raw mut height,
-                    );
-                }
-                (finite_non_neg_f32(width), finite_non_neg_f32(height))
-            })
-    }
-}
-
-impl TextMeasurer for HostParagraphMeasurer {
-    fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
-        if text.is_empty() || !style.font_size.is_finite() || style.font_size <= 0.0 {
-            return (0.0, 0.0);
-        }
-        let mut run = style_text_run(style, 0, style.font_family.len() as u32, RunFontSettings::default());
-        run.text_len = ByteLen(text.len() as u32);
-        let view = NvTextParagraphView {
-            max_lines: style.max_lines,
-            run_count: 1,
-            text_align: style.text_align as u8,
-            white_space: style.white_space as u8,
-            word_break: style.word_break as u8,
-            overflow_wrap: style.overflow_wrap as u8,
-            base_direction: NV_BASE_DIR_AUTO,
-            flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
-            _reserved: 0,
-            text: NvStrSlice::from_str(text),
-            font_families_slab: NvStrSlice::from_str(style.font_family),
-            runs: &raw const run,
-            font_settings: core::ptr::null(),
-            font_setting_count: 0,
-            _pad: 0,
-        };
-        self.measure_paragraph(&view, max_width)
-    }
-
-    fn measure_paragraph(
-        &self,
-        paragraph: &NvTextParagraphView,
-        max_width: Option<f32>,
-    ) -> (f32, f32) {
-        self.measure_paragraph_impl(paragraph, max_width, None)
-    }
-
-    fn measure_paragraph_keyed(
-        &self,
-        paragraph: &NvTextParagraphView,
-        max_width: Option<f32>,
-        layout_hash: Option<u64>,
-    ) -> (f32, f32) {
-        self.measure_paragraph_impl(paragraph, max_width, layout_hash)
-    }
-
-    fn clear_cache(&self) {
-        self.cache.clear();
-    }
-
-    fn hit_test_paragraph(
-        &self,
-        paragraph: &NvTextParagraphView,
-        box_width: f32,
-        local_x: f32,
-        local_y: f32,
-    ) -> Option<NodeId> {
-        if let Some(ht) = self.hit_test {
-            // SAFETY: The host guarantees `hit_test(ctx, ..)` stays callable until replaced or
-            // destroyed; `paragraph` outlives the synchronous call.
-            let id = unsafe { ht(self.ctx.as_ptr(), paragraph, box_width, local_x, local_y) };
-            (!id.is_null()).then_some(id)
-        } else {
-            heuristic_hit_test_paragraph(paragraph, box_width, local_x, local_y)
-        }
-    }
-}
-
-pub(super) unsafe extern "C" fn rt_set_paragraph_measurer(
-    handle: NvRuntimeHandle,
-    measure: Option<NvRuntimeMeasureParagraphFn>,
-    hit_test: Option<NvRuntimeHitTestParagraphFn>,
-    ctx: *mut core::ffi::c_void,
-) -> i32 {
-    with_runtime("nv_runtime::set_paragraph_measurer", handle, |rt| {
-        if measure.is_none() && hit_test.is_some() {
-            return Err(RuntimeError::InvalidArg(
-                "set_paragraph_measurer: hit_test requires a non-null measure callback",
-            ));
-        }
-        let measurer = measure.map(|measure| {
-            Arc::new(HostParagraphMeasurer {
-                measure,
-                hit_test,
-                ctx: SendPtr(ctx),
-                cache: ParagraphMeasureCache::new(),
-            }) as Arc<dyn TextMeasurer>
-        });
-        rt.set_text_measurer_shared(measurer)
-    })
-}
 
 #[inline]
 fn avail_space_parts(space: AvailableSpace) -> (f32, u8) {
@@ -423,81 +277,4 @@ pub(super) unsafe extern "C" fn rt_resource_payload(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
 
-    use nativeview_abi::{NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS};
-
-    use super::*;
-
-    type Seen = (f32, u16, f32, u8, f32, String, f32);
-    static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
-
-    unsafe extern "C" fn record(
-        _ctx: *mut core::ffi::c_void,
-        paragraph: *const NvTextParagraphView,
-        max_width: f32,
-        out_width: *mut f32,
-        out_height: *mut f32,
-    ) {
-        // SAFETY: The runtime passes a live paragraph view whose slices are borrowed for the call.
-        let view = unsafe { &*paragraph };
-        let runs = nativeview_layout::paragraph_runs(view);
-        let r = &runs[0];
-        let family = nativeview_layout::run_font_family(view, r).to_owned();
-        SEEN.lock().unwrap().push((
-            r.font_size,
-            r.font_weight,
-            r.line_height,
-            r.line_height_unit,
-            r.letter_spacing,
-            family,
-            max_width,
-        ));
-        // SAFETY: Runtime-owned out slots.
-        unsafe {
-            *out_width = 5.0;
-            *out_height = 6.0;
-        }
-    }
-
-    #[test]
-    fn host_measurer_sanitizes_the_style_and_skips_degenerate_sizes() {
-        use nativeview_store::Length;
-
-        let m = HostParagraphMeasurer {
-            measure: record,
-            hit_test: None,
-            ctx: SendPtr(core::ptr::null_mut()),
-            cache: ParagraphMeasureCache::new(),
-        };
-        for size in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(m.measure("x", &TextStyle::sized(size), None), (0.0, 0.0));
-        }
-        assert!(SEEN.lock().unwrap().is_empty(), "degenerate sizes never reach the host");
-        let base = TextStyle { font_family: "Mono", ..TextStyle::sized(12.0) };
-        let cases = [
-            TextStyle { font_weight: 0, letter_spacing: f32::NAN, ..base },
-            TextStyle { font_weight: 1000, line_height: Length::points(-3.0), ..base },
-            TextStyle { font_weight: 650, line_height: Length::percent(150.0), ..base },
-            TextStyle { line_height: Length::points(20.0), letter_spacing: 1.5, ..base },
-            TextStyle { white_space: WhiteSpace::NoWrap, ..base },
-        ];
-        for style in &cases {
-            assert_eq!(m.measure("x", style, Some(10.0)), (5.0, 6.0));
-        }
-        let inf = f32::INFINITY;
-        let mono = || "Mono".to_owned();
-        assert_eq!(
-            *SEEN.lock().unwrap(),
-            [
-                (12.0, 100, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
-                (12.0, 900, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), 10.0),
-                (12.0, 650, 150.0, NV_LINE_HEIGHT_PERCENT, 0.0, mono(), 10.0),
-                (12.0, 400, 20.0, NV_LINE_HEIGHT_POINTS, 1.5, mono(), 10.0),
-                (12.0, 400, 0.0, NV_LINE_HEIGHT_AUTO, 0.0, mono(), inf),
-            ]
-        );
-    }
-}

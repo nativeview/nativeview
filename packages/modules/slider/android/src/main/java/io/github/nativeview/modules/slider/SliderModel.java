@@ -354,9 +354,19 @@ public final class SliderModel {
         return (int) NvSliderPolicy.SLIDER_THUMB_RGBA;
     }
 
+    /** Default dark-mode inactive track RGBA word from generated {@link NvSliderPolicy}. */
+    public static int defaultDarkTrackRgba() {
+        return (int) NvSliderPolicy.SLIDER_DARK_TRACK_RGBA;
+    }
+
     /** Default thumb border RGBA word from generated {@link NvSliderPolicy}. */
     public static int defaultThumbBorderRgba() {
         return (int) NvSliderPolicy.SLIDER_THUMB_BORDER_RGBA;
+    }
+
+    /** Default dark-mode thumb border RGBA word from generated {@link NvSliderPolicy}. */
+    public static int defaultDarkThumbBorderRgba() {
+        return (int) NvSliderPolicy.SLIDER_DARK_THUMB_BORDER_RGBA;
     }
 
     /** Default disabled muted RGBA word from generated {@link NvSliderPolicy}. */

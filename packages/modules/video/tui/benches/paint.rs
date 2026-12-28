@@ -7,7 +7,8 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_tui::TuiBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, FrameSourceId, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
@@ -33,7 +34,7 @@ fn bench_video_tui_paint(c: &mut Criterion) {
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,
@@ -57,7 +58,7 @@ fn bench_video_tui_paint(c: &mut Criterion) {
             .width(Length::points(32.0 * 8.0))
             .height(Length::points(10.0 * 16.0));
         tx.edit::<VideoPlayer>(node)
-            .session_id(1)
+            .session_id(nativeview_video::VideoSessionId(1))
             .fit(VideoResizeMode::Contain)
             .controls(true);
         tx.commit_into(&mut changes);

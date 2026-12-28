@@ -20,6 +20,10 @@ pub enum DisplayKind {
     Flex,
     /// `inline-flex`
     InlineFlex,
+    /// `inline-block`
+    InlineBlock,
+    /// `inline`
+    Inline,
     /// `grid`
     Grid,
     /// `block`

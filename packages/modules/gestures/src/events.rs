@@ -9,9 +9,9 @@
 
 use nativeview_abi::num::finite_or_zero;
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventValidationError, GestureEventInput, GestureEventKind,
-    NV_GESTURE_TOUCH_SHIFT, NodeId, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
-    SurfaceId, TimestampUs, ValidatedEvent,
+    DurationMs, EventBatchBuf, EventFlags, EventValidationError, GestureEventInput,
+    GestureEventKind, NV_GESTURE_TOUCH_SHIFT, NodeId, NvGesturePhase, NvGestureTouch,
+    NvGestureTouchPhase, NvPanExt, SurfaceId, TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
 
@@ -107,7 +107,7 @@ pub struct LongPressEvent {
     /// Shared fields.
     pub common: GestureCommon,
     /// Time since the press began (ms).
-    pub duration_ms: u32,
+    pub duration_ms: DurationMs,
     /// Device of the pressing contact.
     pub pointer_type: PointerType,
 }
@@ -235,7 +235,7 @@ impl GestureEvent {
             }),
             GestureEventKind::LongPress => Self::LongPress(LongPressEvent {
                 common,
-                duration_ms: w(3),
+                duration_ms: DurationMs(w(3)),
                 pointer_type: PointerType::try_from_u8(w(4) as u8)?,
             }),
             GestureEventKind::Pan => {
@@ -328,7 +328,7 @@ impl GestureEvent {
             ),
             Self::LongPress(e) => (
                 e.common
-                    .input(t, K::LongPress, [e.duration_ms, e.pointer_type as u32, 0]),
+                    .input(t, K::LongPress, [e.duration_ms.raw(), e.pointer_type as u32, 0]),
                 None,
             ),
             Self::Pan(e) => {

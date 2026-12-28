@@ -41,7 +41,7 @@ fn an_engine_long_press_beats_the_core_context_menu() {
     else {
         panic!()
     };
-    assert_eq!((lp.duration_ms, lp.pointer_type), (300, PointerType::Touch));
+    assert_eq!((lp.duration_ms.raw(), lp.pointer_type), (300, PointerType::Touch));
     f.tick(1_600);
     f.tick(2_000);
     assert!(
@@ -57,7 +57,7 @@ fn an_engine_long_press_beats_the_core_context_menu() {
     let GestureEvent::LongPress(end) = f.take().last().unwrap().2 else {
         panic!()
     };
-    assert_eq!((end.common.phase, end.duration_ms), (P::End, 1_100));
+    assert_eq!((end.common.phase, end.duration_ms.raw()), (P::End, 1_100));
 }
 
 #[test]

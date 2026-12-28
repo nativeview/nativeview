@@ -104,7 +104,10 @@
   const auto st = _state.lock();
   if (!st) return;
   const BOOL hasMarked = editor.hasMarkedText || editor.markedRange.length > 0;
-  if (hasMarked) return;
+  if (hasMarked) {
+    st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+    return;
+  }
   if (st->is_composing(_nodeId)) {
     __weak NSTextField *weakField = field;
     NSString *curText = field.stringValue ?: @"";
@@ -239,9 +242,13 @@
 }
 
 - (void)textFieldDidChangeSelection:(UITextField *)textField {
-  if (textField.markedTextRange != nil || _nodeId == 0u) return;
+  if (_nodeId == 0u) return;
   const auto st = _state.lock();
   if (!st) return;
+  if (textField.markedTextRange != nil) {
+    st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+    return;
+  }
   if (st->is_composing(_nodeId)) {
     [self handleTextFieldChanged:textField];
     return;
@@ -279,9 +286,13 @@
 }
 
 - (void)textViewDidChangeSelection:(UITextView *)textView {
-  if (textView.markedTextRange != nil || _nodeId == 0u) return;
+  if (_nodeId == 0u) return;
   const auto st = _state.lock();
   if (!st) return;
+  if (textView.markedTextRange != nil) {
+    st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+    return;
+  }
   if (st->is_composing(_nodeId)) {
     [self textViewDidChange:textView];
     return;
@@ -290,6 +301,13 @@
   const std::string utf8 = curText.UTF8String ?: "";
   const auto sel = nv::text_input::apple::read_text_input_selection(textView, utf8);
   st->handle_selection_change(_nodeId, sel, NO);
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+  (void)scrollView;
+  if (const auto st = _state.lock(); st && _nodeId != 0u) {
+    st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+  }
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
@@ -421,6 +439,14 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     st.max_length = props.max_length;
     st.listens_selection_change =
         (row.events(NV_TABLE_TEXT_INPUT_EVENTS_WORD) & NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE) != 0u;
+    const bool wants_rect =
+        (row.events(NV_TABLE_TEXT_INPUT_EVENTS_WORD) & NV_TEXT_INPUT_EVENT_SET_SELECTION_RECT) != 0u;
+    if (!wants_rect && st.listens_selection_rect) st.selection_rect.on_unsubscribed();
+    st.listens_selection_rect = wants_rect;
+#if !TARGET_OS_OSX
+    if ([view isKindOfClass:[NvIosTextField class]]) ((NvIosTextField *)view).nvKeyHost = ctx.host;
+    else if ([view isKindOfClass:[NvIosTextView class]]) ((NvIosTextView *)view).nvKeyHost = ctx.host;
+#endif
 
     NSString *next_val = nv::apple::nsstring_from_utf8_or_empty(props.value);
 #if TARGET_OS_OSX
@@ -460,6 +486,12 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
             !node_st.base_style_synced || node_st.last_style.text_rgba != style.text_rgba ||
             node_st.last_style.font_size != style.font_size || node_st.last_style.font_weight != style.font_weight ||
             node_st.last_style.italic != style.italic || node_st.last_style.font_family != style.font_family;
+        const bool incoming_has_spans = decoded_spans.has_value() && !decoded_spans->spans.empty();
+        const uint64_t incoming_spans_hash = incoming_has_spans ? decoded_spans->content_hash : 0u;
+        const bool spans_changed = node_st.spans_cache.has_spans != incoming_has_spans ||
+                                   node_st.spans_cache.spans_hash != incoming_spans_hash ||
+                                   node_st.secure != props.secure_text_entry;
+        if (base_style_changed || spans_changed) ++node_st.style_rev;
         node_st.secure = props.secure_text_entry;
         node_st.last_style = style;
         node_st.last_spans = decoded_spans;
@@ -520,6 +552,24 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
       [it->second nvInputFieldDidAttachEditor:(NSTextField *)view];
     }
 #endif
+    if (auto rect_it = state_->nodes.find(ctx.node_id); rect_it != state_->nodes.end()) {
+      if (!rect_it->second.listens_selection_rect) rect_it->second.rect_input_cache.valid = false;
+      const uint32_t qgen_in = row.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_GEN);
+      rect_it->second.current_rect_query_gen = qgen_in;
+      const bool run_query = rect_it->second.selection_rect.has_pending_query(qgen_in);
+      const bool run_live = rect_it->second.listens_selection_rect && is_view_focused(view);
+      if (run_query || run_live) {
+        const uint32_t node_id = ctx.node_id, qstart = row.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_START);
+        const uint32_t qend = row.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_END), qgen = qgen_in;
+        std::weak_ptr<TextInputPluginState> weak_state = state_;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (const auto st_live = weak_state.lock()) {
+            if (run_query) st_live->emit_selection_rect(node_id, qstart, qend, qgen);
+            if (run_live) st_live->emit_selection_rect(node_id, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+          }
+        });
+      }
+    }
   }
 
   void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) override {

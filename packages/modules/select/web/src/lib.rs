@@ -102,9 +102,7 @@ pub fn should_sync_retagged_select(store: &NodeStore, node: NodeId, tag: &str) -
 fn resolve_select_state(store: &NodeStore, row: &SelectRef<'_>) -> (CommittedSelectState, Option<usize>) {
     let opts = read_select_options(store, row.options());
     let option_count = opts.map_or(0, |v| v.len());
-    let raw_sel = row.selected_index();
-    let selected_opt =
-        (raw_sel >= 0 && (raw_sel as usize) < option_count).then_some(raw_sel as usize);
+    let selected_opt = row.selected_index().as_usize().filter(|&i| i < option_count);
     let has_placeholder = selected_opt.is_none();
     (
         CommittedSelectState {

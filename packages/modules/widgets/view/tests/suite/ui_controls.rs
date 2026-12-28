@@ -105,7 +105,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
 
         let style_row = store.try_row::<WidgetStyle>(card).expect("WidgetStyle row");
         assert_eq!(
-            style_row.style_flags(),
+            style_row.style_flags().0,
             WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE | WIDGET_STYLE_ACCENTABLE
         );
 
@@ -133,7 +133,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
         assert!(!sw_toggle.checked());
         let sw_action = store.try_row::<WidgetAction>(sw).expect("sw WidgetAction");
         assert_eq!(sw_action.action_id(), set_todo_done::ACTION_ID);
-        assert_eq!(sw_action.action_flags(), WIDGET_ACTION_TAKES_TOGGLE_BOOL);
+        assert_eq!(sw_action.action_flags().0, WIDGET_ACTION_TAKES_TOGGLE_BOOL);
         let sw_has_press = store
             .try_row::<Interaction>(sw)
             .is_some_and(|r| r.listeners().contains(InteractionEvent::Press));
@@ -158,7 +158,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
 
     let style_row1 = store1.try_row::<WidgetStyle>(card1).expect("WidgetStyle 1");
     assert_eq!(
-        style_row1.style_flags(),
+        style_row1.style_flags().0,
         WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE
             | WIDGET_STYLE_ACCENTABLE
             | WIDGET_STYLE_PRIVACY_SENSITIVE

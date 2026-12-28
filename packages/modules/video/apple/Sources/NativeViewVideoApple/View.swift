@@ -27,7 +27,15 @@ public enum NvVideoSampling: UInt32, Equatable, Sendable {
 public struct NvVideoProps: Equatable, Sendable {
     public let sessionId: UInt32
     public let fit: NvVideoResizeMode
+    public let positionX: Float
+    public let positionY: Float
+    public let viewX: Float
+    public let viewY: Float
+    public let viewW: Float
+    public let viewH: Float
     public let controls: Bool
+    public let pip: Bool
+    public let pipRequestGen: UInt32
     public let sampling: NvVideoSampling
     public let posterUri: String
     public let initialSrc: String
@@ -35,14 +43,30 @@ public struct NvVideoProps: Equatable, Sendable {
     public init(
         sessionId: UInt32 = 0,
         fit: NvVideoResizeMode = .contain,
+        positionX: Float = 0.5,
+        positionY: Float = 0.5,
+        viewX: Float = 0.0,
+        viewY: Float = 0.0,
+        viewW: Float = 1.0,
+        viewH: Float = 1.0,
         controls: Bool = true,
+        pip: Bool = false,
+        pipRequestGen: UInt32 = 0,
         sampling: NvVideoSampling = .auto,
         posterUri: String = "",
         initialSrc: String = ""
     ) {
         self.sessionId = sessionId
         self.fit = fit
+        self.positionX = positionX
+        self.positionY = positionY
+        self.viewX = viewX
+        self.viewY = viewY
+        self.viewW = viewW
+        self.viewH = viewH
         self.controls = controls
+        self.pip = pip
+        self.pipRequestGen = pipRequestGen
         self.sampling = sampling
         self.posterUri = posterUri
         self.initialSrc = initialSrc
@@ -55,6 +79,8 @@ private func nvAppleResizeMode(for fit: NvVideoResizeMode) -> NvAppleVideoResize
     case .contain: return NV_APPLE_VIDEO_FIT_CONTAIN
     case .cover: return NV_APPLE_VIDEO_FIT_COVER
     case .fill: return NV_APPLE_VIDEO_FIT_FILL
+    case .none_: return NV_APPLE_VIDEO_FIT_NONE
+    case .scaleDown: return NV_APPLE_VIDEO_FIT_SCALE_DOWN
     }
 }
 
@@ -75,10 +101,21 @@ private func nvApplyVideoPlayer(
     cornerRadius: CGFloat,
     to view: NvAppleVideoPlayerView
 ) {
+    let framing = NvAppleVideoFraming(
+        fit: nvAppleResizeMode(for: props.fit),
+        position_x: props.positionX,
+        position_y: props.positionY,
+        view_x: props.viewX,
+        view_y: props.viewY,
+        view_w: props.viewW,
+        view_h: props.viewH
+    )
     view.attachSessionId(
         props.sessionId,
-        fit: nvAppleResizeMode(for: props.fit),
-        controls: props.controls
+        framing: framing,
+        controls: props.controls,
+        pip: props.pip,
+        pipRequestGen: props.pipRequestGen
     )
     let layer = view.nvPlayerLayer
     switch props.sampling {
@@ -153,7 +190,15 @@ public struct NvVideo: View {
     public init(
         sessionId: UInt32 = 0,
         fit: NvVideoResizeMode = .contain,
+        positionX: Float = 0.5,
+        positionY: Float = 0.5,
+        viewX: Float = 0.0,
+        viewY: Float = 0.0,
+        viewW: Float = 1.0,
+        viewH: Float = 1.0,
         controls: Bool = true,
+        pip: Bool = false,
+        pipRequestGen: UInt32 = 0,
         sampling: NvVideoSampling = .auto,
         posterUri: String = "",
         initialSrc: String = "",
@@ -163,7 +208,15 @@ public struct NvVideo: View {
         self.props = NvVideoProps(
             sessionId: sessionId,
             fit: fit,
+            positionX: positionX,
+            positionY: positionY,
+            viewX: viewX,
+            viewY: viewY,
+            viewW: viewW,
+            viewH: viewH,
             controls: controls,
+            pip: pip,
+            pipRequestGen: pipRequestGen,
             sampling: sampling,
             posterUri: posterUri,
             initialSrc: initialSrc

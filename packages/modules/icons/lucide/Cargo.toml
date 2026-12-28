@@ -1,0 +1,57 @@
+[package]
+name = "nativeview-icons-lucide"
+version.workspace = true
+edition.workspace = true
+license = "MIT AND ISC"
+description = "Official opt-in Lucide NVIP v1 binary icon pack and typed IconId constants for nativeview-icons"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "icons", "lucide", "svg", "vector"]
+categories = ["gui"]
+
+include = [
+    "/Cargo.toml",
+    "/LICENSE",
+    "/README.md",
+    "/assets/**",
+    "/src/**",
+    "/examples/**",
+    "/tests/**",
+    "/benches/**",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = []
+# Deterministic `.nvpack` builder from the curated Lucide 24x24 stroke catalog.
+builder = ["dep:nativeview-svg"]
+
+[dependencies]
+nativeview-hash = { workspace = true }
+nativeview-icons = { workspace = true }
+nativeview-svg = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-icons-lucide = { path = ".", features = ["builder"] }
+nativeview-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[example]]
+name = "rebuild_pack"
+required-features = ["builder"]
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

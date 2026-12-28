@@ -182,6 +182,10 @@ void test_wheel_and_programmatic_scroll() {
   ProbeItem& item = *q.item;
   NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   NV_CHECK(!same_rgb(q.at(100, 60), 0, 0, 255));  // the marker (y 250) is scrolled out
+  // Verify initial newly-subscribed `Scroll(0, 0)` snapshot emitted on mount, then clear for wheel counts.
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == 1u &&
+           app.count(NV_SCROLL_EVENT_SCROLL, kInner) == 1u);
+  app.events.clear();
 
   // Wheel over the inner scroller: it scrolls first (to its 40px end), then the outer one.
   q.wheel(QPointF(100, 30), QPoint(0, -30));

@@ -54,11 +54,11 @@ impl IssueState {
 
     #[inline]
     pub const fn from_wire(code: u32) -> Self {
-        match code {
-            0 => Self::Open,
-            1 => Self::InProgress,
-            2 => Self::Closed,
-            other => Self::Unknown(other),
+        const KNOWN: [IssueState; 3] = [IssueState::Open, IssueState::InProgress, IssueState::Closed];
+        if (code as usize) < KNOWN.len() {
+            KNOWN[code as usize]
+        } else {
+            Self::Unknown(code)
         }
     }
 }

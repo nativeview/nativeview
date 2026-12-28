@@ -17,7 +17,7 @@ mod linux;
 mod package;
 mod parse;
 mod permissions;
-pub use permissions::{ModulePermission, PermissionPlatforms};
+pub use permissions::{Capability, ModulePermission, PermissionPlatforms, CAPABILITIES};
 mod signing;
 mod splash;
 mod types;
@@ -71,9 +71,9 @@ pub use types::{
     AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
     AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleDmgSection,
     AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
-    APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
+    APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG, MAX_ANDROID_VERSION_CODE,
 };
-pub use web::{WebEngine, WebExtensionSection, WebFontSpec, WebSection};
+pub use web::{BuildStdMode, WebEngine, WebExtensionSection, WebFontSpec, WebSection};
 pub use ui::{
     CopiedItemKind, CopiedItemOrigin, RegistryTarget, UiSection, DEFAULT_UI_DIR,
     DEFAULT_UI_PRESET, DEFAULT_UI_PRIMITIVES,
@@ -178,6 +178,11 @@ impl NvManifest {
             .collect::<Vec<_>>()
             .join(".");
         format!("io.github.nativeview.{}", if compact.is_empty() { "app" } else { &compact })
+    }
+
+    /// Resolved Android `versionCode` (explicit `[android].version_code` or deterministic SemVer mapping).
+    pub fn resolved_android_version_code(&self, info: &ManifestAppInfo) -> Result<u32, ManifestError> {
+        self.android.resolved_version_code(info)
     }
 
     /// Resolved Mach-O / executable name (defaults to `PascalCase(app.name)` or `info.lib_name`).

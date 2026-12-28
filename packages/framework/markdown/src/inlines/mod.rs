@@ -31,7 +31,14 @@ pub fn inlines_plain_text(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Text(s) | Inline::Code(s) | Inline::Math(s) => out.push_str(s),
-            Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+            Inline::Strong(c)
+            | Inline::Emphasis(c)
+            | Inline::Strikethrough(c)
+            | Inline::Underline(c)
+            | Inline::Highlight(c)
+            | Inline::Kbd(c)
+            | Inline::Subscript(c)
+            | Inline::Superscript(c) => {
                 out.push_str(&inlines_plain_text(c));
             }
             Inline::Link { text, .. } => out.push_str(&inlines_plain_text(text)),
@@ -47,9 +54,15 @@ pub fn inlines_plain_text(inlines: &[Inline]) -> String {
 /// `true` when `inline` (or a descendant) renders as a widget box rather than a text run.
 fn needs_widget_box(inline: &Inline) -> bool {
     match inline {
-        Inline::Image { .. } | Inline::InlineComponent(_) => true,
+        Inline::Image { .. } | Inline::InlineComponent(_) | Inline::Kbd(_) => true,
         Inline::Math(_) => cfg!(feature = "math"),
-        Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+        Inline::Strong(c)
+        | Inline::Emphasis(c)
+        | Inline::Strikethrough(c)
+        | Inline::Underline(c)
+        | Inline::Highlight(c)
+        | Inline::Subscript(c)
+        | Inline::Superscript(c) => {
             c.iter().any(needs_widget_box)
         }
         Inline::Link { text, .. } => text.iter().any(needs_widget_box),
@@ -62,7 +75,14 @@ fn needs_widget_box(inline: &Inline) -> bool {
 fn has_overridable_code(inline: &Inline) -> bool {
     match inline {
         Inline::Code(_) => true,
-        Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+        Inline::Strong(c)
+        | Inline::Emphasis(c)
+        | Inline::Strikethrough(c)
+        | Inline::Underline(c)
+        | Inline::Highlight(c)
+        | Inline::Kbd(c)
+        | Inline::Subscript(c)
+        | Inline::Superscript(c) => {
             c.iter().any(has_overridable_code)
         }
         _ => false,
@@ -76,7 +96,14 @@ fn needs_prose_slots(inline: &Inline) -> bool {
         Inline::Code(_) | Inline::Link { .. } | Inline::Autolink { .. } | Inline::Image { .. } => {
             true
         }
-        Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
+        Inline::Strong(c)
+        | Inline::Emphasis(c)
+        | Inline::Strikethrough(c)
+        | Inline::Underline(c)
+        | Inline::Highlight(c)
+        | Inline::Kbd(c)
+        | Inline::Subscript(c)
+        | Inline::Superscript(c) => {
             c.iter().any(needs_prose_slots)
         }
         Inline::Text(_)

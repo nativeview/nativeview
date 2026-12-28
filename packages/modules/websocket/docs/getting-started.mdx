@@ -1,0 +1,43 @@
+---
+title: "Get started"
+description: "Limit retries and handle messages when a WebSocket reconnects."
+type: how-to
+order: 1
+stage: module-websocket
+---
+
+# Get started
+
+Create [connection options](/modules/websocket) for your application server. Leave the retry option empty when you want a disconnect to end the session.
+
+## Limit retries
+
+A chat client can wait briefly after losing its connection and give up after five attempts. Here the first wait is between 125 and 250 milliseconds. The upper limit doubles until it reaches four seconds.
+
+<LangTabs>
+
+```rust file=../tests/client.rs region=retry
+```
+
+```swift file=../apple/Tests/ConnectionTests.swift region=retry
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/websocket/ConnectionTest.kt region=retry
+```
+
+```dart file=../dart/test/guide_test.dart region=retry
+```
+
+```cpp file=../cxx/tests/client.cpp region=retry
+```
+
+```typescript file=../web/ts/guide.ts region=retry
+```
+
+</LangTabs>
+
+## Resume the conversation
+
+Wait for the connection to open before subscribing to a room. After reconnecting, send the last message identifier you received so the server can send anything you missed. The client does not resend outgoing messages automatically.
+
+When the user leaves the room, close the connection with code 1000. This also cancels a pending retry.

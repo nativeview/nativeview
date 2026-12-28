@@ -28,8 +28,9 @@ Full usage recipes, platform notes, and troubleshooting live in
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_segmented_control::{
-    SegmentOptionItem, SegmentedControl, SegmentedControlEventBufExt, SegmentedControlValue,
-    SegmentedOptions, read_segmented_options, segmented_control_event_index,
+    SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedControlEventBufExt,
+    SegmentedControlValue, SegmentedOptions, read_segmented_options,
+    segmented_control_event_index,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -46,7 +47,7 @@ fn main() {
     SegmentedControlValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 1,
+        selected_index: SegmentIndex(1),
         disabled: false,
         label: "Calendar view".to_owned(),
         tint: None,
@@ -56,7 +57,7 @@ fn main() {
 
     let row = store.try_row::<SegmentedControl>(node).expect("segmented control row");
     let opts = read_segmented_options(&store, row.options()).expect("options resource");
-    assert_eq!(opts.get(row.selected_index() as usize).unwrap().label, "Week");
+    assert_eq!(opts.get(row.selected_index().as_usize().unwrap()).unwrap().label, "Week");
 
     let mut batch = EventBatchBuf::new();
     batch.push_segmented_control_change(SurfaceId::ROOT, node, TimestampUs(1), Some(2));

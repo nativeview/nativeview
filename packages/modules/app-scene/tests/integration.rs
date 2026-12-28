@@ -1,6 +1,8 @@
 //! Integration tests for `nativeview-app-scene`: `MemoryAppScene`, `ServiceSlots` (`SLOT_APP_SCENE`),
 //! Direct-FFI ops/client round-trip, event decoding, ingress validation, and debounce suppression.
 
+nativeview_test_support::install_counting_allocator!();
+
 use std::sync::Arc;
 
 use std::sync::Mutex;
@@ -498,4 +500,79 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
 
     // B9: WindowManager event queue stayed completely drained throughout.
     assert_eq!(scene.wm_pending_events_len(), 0);
+}
+
+#[test]
+fn win32_input_pane_occluded_rect_maps_docked_keyboard_and_ignores_floating() {
+    use nativeview_abi::{KeyboardInsetFlags, KeyboardInsets};
+    use nativeview_app_scene::input_pane_occluded_to_insets;
+
+    // Bottom-docked full-width touch keyboard covering bottom 280 DIPs of 1280x800 client area.
+    let docked = input_pane_occluded_to_insets(0.0, 520.0, 1280.0, 280.0, 1280.0, 800.0);
+    assert!(docked.visible());
+    assert!(!docked.os_adjusts_resize(), "Win32 InputPane never resizes HWND");
+    assert_eq!(docked.flags, KeyboardInsetFlags::VISIBLE);
+    assert!((docked.height - 280.0).abs() < 1e-3);
+    assert_eq!(KeyboardInsets::from_le_bytes(docked.to_le_bytes()), docked);
+
+    // Floating / split touch keyboard (< 90% width) must not report full-width bottom occlusion.
+    assert_eq!(
+        input_pane_occluded_to_insets(200.0, 520.0, 800.0, 280.0, 1280.0, 800.0),
+        KeyboardInsets::HIDDEN
+    );
+    // Undocked keyboard hovering in upper half of client area must not report bottom occlusion.
+    assert_eq!(
+        input_pane_occluded_to_insets(0.0, 100.0, 1280.0, 260.0, 1280.0, 800.0),
+        KeyboardInsets::HIDDEN
+    );
+    // Empty / non-finite rects return HIDDEN.
+    assert_eq!(
+        input_pane_occluded_to_insets(0.0, 0.0, 0.0, 0.0, 1280.0, 800.0),
+        KeyboardInsets::HIDDEN
+    );
+    assert_eq!(
+        input_pane_occluded_to_insets(0.0, f32::NAN, 1280.0, 280.0, 1280.0, 800.0),
+        KeyboardInsets::HIDDEN
+    );
+
+    // Null HWND returns None cleanly on all targets without UB or leaks.
+    // SAFETY: Passing a null HWND is explicitly guarded and returns None on all targets.
+    let obs = unsafe {
+        nativeview_app_scene::WinInputPaneObserver::attach(core::ptr::null_mut(), |_| {})
+    };
+    assert!(obs.is_none());
+}
+
+#[test]
+fn progress_roundtrips_and_clears_on_last_close() {
+    use nativeview_app_scene::AppProgress::*;
+    let scene = Arc::new(MemoryAppScene::new());
+    let ops = box_app_scene_host_ops(scene.clone());
+    let client = DirectAppSceneClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+    assert_eq!(scene.progress(), Clear);
+    for (input, expected) in [
+        (Normal(0), Normal(0)),
+        (Error(100), Error(100)),
+        (Warning(101), Warning(100)),
+        (Error(255), Error(100)),
+        (Indeterminate, Indeterminate),
+        (Clear, Clear),
+        (Normal(255), Normal(100)),
+    ] {
+        let (result, allocs) =
+            nativeview_test_support::measure_allocs(|| client.set_app_progress(input));
+        result.unwrap();
+        assert_eq!(allocs.allocs, 0);
+        assert_eq!(scene.progress(), expected);
+    }
+    let one = client.open_surface(SurfaceOpenSpec::primary("one", "One", 320., 200.)).unwrap();
+    let two = client.open_surface(SurfaceOpenSpec::secondary_singleton("two", "Two", 320., 200.)).unwrap();
+    client.close_surface(two, true).unwrap();
+    assert_eq!(scene.progress(), Normal(100));
+    client.close_surface(one, false).unwrap();
+    client.respond_close_request(one, false).unwrap();
+    assert_eq!(scene.progress(), Normal(100));
+    client.close_surface(one, false).unwrap();
+    client.respond_close_request(one, true).unwrap();
+    assert_eq!(scene.progress(), Clear);
 }

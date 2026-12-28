@@ -129,30 +129,42 @@ public final class ParticlesProps {
         return confettiPalette();
     }
 
+    private static ParticlesProps fromPresetValues(
+            int shape, int emitterShape, int burstSeq, int[] p, int[] palette) {
+        return new ParticlesProps(
+                shape,
+                emitterShape,
+                NvParticlesTables.Values.EmissionMode.BURST,
+                0,
+                burstSeq,
+                p[0],
+                (float) p[1],
+                p[2],
+                (float) p[3],
+                (float) p[4],
+                -90.0f,
+                (float) (p[5] - NvParticlesPolicy.PARTICLES_PRESET_GRAVITY_BIAS_PX),
+                p[6] / 100.0f,
+                (float) p[7],
+                p[8] / 100.0f,
+                0.5f,
+                p[9] / 100.0f,
+                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                palette);
+    }
+
     public static ParticlesProps confetti() {
         return confetti(0);
     }
 
     public static ParticlesProps confetti(int burstSeq) {
-        return new ParticlesProps(
+        final int[] p = new int[NvParticlesPolicy.PARTICLES_PRESET_CONFETTI_COUNT];
+        for (int i = 0; i < p.length; i++) p[i] = NvParticlesPolicy.particlesPresetConfetti(i);
+        return fromPresetValues(
                 NvParticlesTables.Values.ParticleShape.CONFETTI,
                 NvParticlesTables.Values.EmitterShape.LINE,
-                NvParticlesTables.Values.EmissionMode.BURST,
-                0,
                 burstSeq,
-                72,
-                28.0f,
-                1700,
-                380.0f,
-                72.0f,
-                -90.0f,
-                460.0f,
-                1.35f,
-                300.0f,
-                1.05f,
-                0.5f,
-                0.72f,
-                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                p,
                 confettiPalette());
     }
 
@@ -161,25 +173,13 @@ public final class ParticlesProps {
     }
 
     public static ParticlesProps sparkles(int burstSeq) {
-        return new ParticlesProps(
+        final int[] p = new int[NvParticlesPolicy.PARTICLES_PRESET_SPARKLES_COUNT];
+        for (int i = 0; i < p.length; i++) p[i] = NvParticlesPolicy.particlesPresetSparkles(i);
+        return fromPresetValues(
                 NvParticlesTables.Values.ParticleShape.SPARKLE,
                 NvParticlesTables.Values.EmitterShape.CIRCLE,
-                NvParticlesTables.Values.EmissionMode.BURST,
-                0,
                 burstSeq,
-                48,
-                20.0f,
-                1250,
-                110.0f,
-                360.0f,
-                -90.0f,
-                -25.0f,
-                1.8f,
-                140.0f,
-                1.15f,
-                0.5f,
-                0.5f,
-                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                p,
                 sparklePalette());
     }
 
@@ -188,25 +188,13 @@ public final class ParticlesProps {
     }
 
     public static ParticlesProps celebrationBurst(int burstSeq) {
-        return new ParticlesProps(
+        final int[] p = new int[NvParticlesPolicy.PARTICLES_PRESET_CELEBRATION_COUNT];
+        for (int i = 0; i < p.length; i++) p[i] = NvParticlesPolicy.particlesPresetCelebration(i);
+        return fromPresetValues(
                 NvParticlesTables.Values.ParticleShape.STAR,
                 NvParticlesTables.Values.EmitterShape.POINT,
-                NvParticlesTables.Values.EmissionMode.BURST,
-                0,
                 burstSeq,
-                96,
-                36.0f,
-                1600,
-                340.0f,
-                360.0f,
-                -90.0f,
-                300.0f,
-                1.1f,
-                260.0f,
-                1.1f,
-                0.5f,
-                0.48f,
-                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                p,
                 confettiPalette());
     }
 
@@ -215,25 +203,13 @@ public final class ParticlesProps {
     }
 
     public static ParticlesProps coinBurst(int burstSeq) {
-        return new ParticlesProps(
+        final int[] p = new int[NvParticlesPolicy.PARTICLES_PRESET_COIN_COUNT];
+        for (int i = 0; i < p.length; i++) p[i] = NvParticlesPolicy.particlesPresetCoin(i);
+        return fromPresetValues(
                 NvParticlesTables.Values.ParticleShape.CIRCLE,
                 NvParticlesTables.Values.EmitterShape.POINT,
-                NvParticlesTables.Values.EmissionMode.BURST,
-                0,
                 burstSeq,
-                40,
-                18.0f,
-                1450,
-                420.0f,
-                56.0f,
-                -90.0f,
-                680.0f,
-                0.65f,
-                220.0f,
-                1.15f,
-                0.5f,
-                0.75f,
-                NvParticlesPolicy.PARTICLES_MAX_PALETTE_COLORS,
+                p,
                 coinPalette());
     }
 

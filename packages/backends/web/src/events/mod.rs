@@ -12,13 +12,15 @@ pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")] pub mod native;
 #[cfg(all(not(target_arch = "wasm32"), test))] pub(crate) mod native;
 #[cfg(any(target_arch = "wasm32", test))] pub(crate) mod capture_slots;
+#[cfg(target_arch = "wasm32")] pub(crate) mod paste;
 #[cfg(target_arch = "wasm32")] pub(crate) mod pointer;
 pub mod replay;
 mod scroll_snap;
 mod state;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm_helpers;
 pub use scroll_snap::{
-    compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
+    compute_scroll_prepare_rect, normalize_dom_wheel_delta, resolve_wheel_dispatch,
+    ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
 };
 pub use state::*;
 mod menu_input;

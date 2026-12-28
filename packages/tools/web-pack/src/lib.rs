@@ -35,6 +35,8 @@ pub mod dictionary;
 #[cfg(feature = "bundle")]
 pub mod html;
 #[cfg(feature = "bundle")]
+pub mod image_variants;
+#[cfg(feature = "bundle")]
 pub mod js_bundle;
 #[cfg(feature = "bundle")]
 pub mod js_codegen;
@@ -45,5 +47,7 @@ pub mod wasm_opt;
 #[cfg(feature = "bundle")]
 pub mod wasm_split;
 
+#[cfg(feature = "bundle")]
+pub use image_variants::{PackedImageVariant, ResponsiveImageSet};
 #[cfg(feature = "bundle")]
 pub use pack::{BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle};

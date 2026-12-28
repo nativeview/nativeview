@@ -151,6 +151,14 @@ Uint8List encodeUtf8Strict(String s) {
   return out;
 }
 
+/// Returns the nibble value `0..15` of ASCII hex digit [codeUnit], or `-1` if invalid.
+int nvHexDigit(int codeUnit) {
+  if (codeUnit >= 0x30 && codeUnit <= 0x39) return codeUnit - 0x30;
+  if (codeUnit >= 0x61 && codeUnit <= 0x66) return codeUnit - 0x61 + 10;
+  if (codeUnit >= 0x41 && codeUnit <= 0x46) return codeUnit - 0x41 + 10;
+  return -1;
+}
+
 void _requirePair(String s, int i) {
   final c = s.codeUnitAt(i);
   final ok = c <= 0xDBFF && i + 1 < s.length && (s.codeUnitAt(i + 1) & 0xFC00) == 0xDC00;

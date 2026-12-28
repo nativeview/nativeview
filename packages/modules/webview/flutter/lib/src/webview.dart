@@ -68,7 +68,7 @@ class NvWebView extends StatefulWidget {
   State<NvWebView> createState() => _NvWebViewState();
 }
 
-class _NvWebViewState extends State<NvWebView> {
+class _NvWebViewState extends NvHostOverlayState<NvWebView, NvWebViewHost, NvWebView> {
   late final int _viewToken = _nextWebViewToken++;
   int _boundSessionId = 0;
   bool _ownsBootstrap = false;
@@ -76,25 +76,16 @@ class _NvWebViewState extends State<NvWebView> {
   bool _scrollable = true;
 
   @override
-  void initState() {
-    super.initState();
-    _syncBinding(widget.host, widget);
-  }
+  NvWebViewHost hostOf(NvWebView w) => w.host;
 
   @override
-  void didUpdateWidget(covariant NvWebView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.host, widget.host)) {
-      _releaseBinding(oldWidget.host);
-    }
-    _syncBinding(widget.host, widget);
-  }
+  NvWebView snapshotOf(NvWebView w) => w;
 
   @override
-  void dispose() {
-    _releaseBinding(widget.host);
-    super.dispose();
-  }
+  void syncBinding(NvWebViewHost host, NvWebView w) => _syncBinding(host, w);
+
+  @override
+  void releaseBinding(NvWebViewHost host) => _releaseBinding(host);
 
   void _syncBinding(NvWebViewHost host, NvWebView w) {
     if (host.isDisposed) {

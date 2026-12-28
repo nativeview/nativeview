@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.android.internal.NvKeyboardReveal;
 import io.github.nativeview.android.internal.NvSystemBars;
 import io.github.nativeview.host.BinWriter;
 import io.github.nativeview.host.generated.NvAbi;
@@ -43,6 +44,7 @@ public final class NvMainActivity extends Activity {
     static final String EXTRA_DEMO = "demo";
     static final String EXTRA_THEME = "theme";
     static final String EXTRA_CHROME = "chrome";
+    static final String EXTRA_ROUTE = "route";
 
     private NvAndroidViewSurface surfaceView;
     private ActivityLinking linking;
@@ -83,6 +85,7 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new io.github.nativeview.modules.glass.NvGlassAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.particles.NvParticlesAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.lottie.NvLottieAndroidComponent());
+        surfaceView.registerComponent(new io.github.nativeview.modules.shader.NvShaderAndroidComponent());
         setContentView(NvSystemBars.wrapWithSystemBarInsets(this, surfaceView));
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";
@@ -110,7 +113,7 @@ public final class NvMainActivity extends Activity {
         }
     }
 
-    /** Encodes {@code demo}, {@code theme}, and {@code chrome} intent extras (or URI query params) as an {@code NvBinValue} map. */
+    /** Encodes {@code demo}, {@code theme}, {@code chrome}, and {@code route} intent extras (or URI query params) as an {@code NvBinValue} map. */
     static byte[] encodeLaunchProps(Intent intent) {
         if (intent == null) return null;
         final Uri data = intent.getData();
@@ -119,12 +122,15 @@ public final class NvMainActivity extends Activity {
         String demo = trimmed(intent.getStringExtra(EXTRA_DEMO));
         String theme = canonicalTheme(intent.getStringExtra(EXTRA_THEME));
         String chrome = canonicalChrome(intent.getStringExtra(EXTRA_CHROME));
+        String route = trimmed(intent.getStringExtra(EXTRA_ROUTE));
         if (!isPairUri && data != null && data.isHierarchical()) {
             if (demo == null) demo = trimmed(data.getQueryParameter(EXTRA_DEMO));
             if (theme == null) theme = canonicalTheme(data.getQueryParameter(EXTRA_THEME));
             if (chrome == null) chrome = canonicalChrome(data.getQueryParameter(EXTRA_CHROME));
+            if (route == null) route = trimmed(data.getQueryParameter(EXTRA_ROUTE));
         }
-        final int count = (demo != null ? 1 : 0) + (theme != null ? 1 : 0) + (chrome != null ? 1 : 0);
+        final int count = (demo != null ? 1 : 0) + (theme != null ? 1 : 0)
+                + (chrome != null ? 1 : 0) + (route != null ? 1 : 0);
         if (count == 0) return null;
         final BinWriter w = new BinWriter(64);
         final long mark = w.beginMap(count);
@@ -139,6 +145,10 @@ public final class NvMainActivity extends Activity {
         if (chrome != null) {
             w.writeMapKey(EXTRA_CHROME);
             w.writeStr(chrome);
+        }
+        if (route != null) {
+            w.writeMapKey(EXTRA_ROUTE);
+            w.writeStr(route);
         }
         w.end(mark);
         return w.toByteArray();
@@ -211,8 +221,7 @@ public final class NvMainActivity extends Activity {
     private void configureEdgeToEdge() {
         final Window window = getWindow();
         if (window == null) return;
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-                | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        NvKeyboardReveal.applyFromActivity(this);
         if (Build.VERSION.SDK_INT >= 30) {
             final WindowManager.LayoutParams attrs = window.getAttributes();
             attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;

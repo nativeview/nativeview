@@ -13,7 +13,7 @@ use super::chrome::{
 use super::AnsiFlusher;
 use crate::cell::CellBuffer;
 use crate::color::ColorDepth;
-use crate::terminal::tty::LEAVE_TUI_MODES;
+use crate::terminal::tty::{LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT};
 use crate::TuiBackend;
 
 const RESUME_TEST_TOKEN: &str = "dummy-token-replace-me";
@@ -72,11 +72,14 @@ fn osc94_indicator_variants_clamping_and_teardown() {
     assert!(!chrome.set_indicator(Some(Osc94Indicator::Normal(100))));
     assert!(!chrome.is_dirty());
 
-    // Teardown sequence clears OSC 9;4 unconditionally for panic/drop safety.
-    assert!(
-        LEAVE_TUI_MODES.windows(9).any(|w| w == b"\x1b]9;4;0\x1b\\"),
-        "LEAVE_TUI_MODES must clear OSC 9;4 indicator"
-    );
+    // TtyDriver::park uses these two exit sequences before SIGTSTP.
+    for seq in [LEAVE_TUI_MODES, LEAVE_TUI_MODES_NO_ALT] {
+        assert_eq!(seq.windows(9).filter(|w| *w == b"\x1b]9;4;0\x1b\\").count(), 1);
+    }
+    chrome.mark_all_active_dirty();
+    out.clear();
+    assert!(chrome.flush_dirty(&mut out));
+    assert_eq!(out, b"\x1b]9;4;1;100\x1b\\");
 }
 
 #[test]

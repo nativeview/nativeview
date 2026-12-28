@@ -1,23 +1,8 @@
 //! Typed TV remote / gamepad / keyboard actions with a dense `u8` code space.
 
-/// Cardinal 2D directional focus movement.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FocusDirection {
-    /// Move focus upward (`-Y`).
-    Up = 0,
-    /// Move focus downward (`+Y`).
-    Down = 1,
-    /// Move focus leftward (`-X`).
-    Left = 2,
-    /// Move focus rightward (`+X`).
-    Right = 3,
-}
+pub use crate::spec::FocusDirection;
 
 impl FocusDirection {
-    /// All four cardinal directions in dense slot order (`Up`, `Down`, `Left`, `Right`).
-    pub const ALL: [Self; 4] = [Self::Up, Self::Down, Self::Left, Self::Right];
-
     /// Dense `0..4` slot used to index per-direction tables.
     #[inline]
     pub const fn slot(self) -> usize {

@@ -139,116 +139,106 @@ final class ParticlesProps {
 
   static Uint32List defaultPalette() => confettiPalette();
 
+  static ParticlesProps _fromPresetTuple({
+    required int shape,
+    required int emitterShape,
+    required List<int> tuple,
+    required Uint32List palette,
+    required int burstSeq,
+    int? count,
+    required int mode,
+    required int flags,
+  }) {
+    final [cnt, rate, life, vel, spr, grav, drg, spn, scl, oy] = tuple;
+    return ParticlesProps(
+      shape: shape,
+      emitterShape: emitterShape,
+      mode: mode,
+      flags: flags,
+      burstSeq: burstSeq,
+      count: count ?? cnt,
+      birthRate: rate.toDouble(),
+      lifetimeMs: life,
+      velocity: vel.toDouble(),
+      spreadDeg: spr.toDouble(),
+      directionDeg: -90.0,
+      gravity: (grav - NvParticlesPolicy.particlesPresetGravityBiasPx).toDouble(),
+      drag: drg / 100.0,
+      spinSpeedDeg: spn.toDouble(),
+      scale: scl / 100.0,
+      originX: 0.5,
+      originY: oy / 100.0,
+      paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
+      palette: palette,
+    );
+  }
+
   factory ParticlesProps.confetti({
     int burstSeq = 0,
-    int count = 72,
+    int? count,
     int mode = NvEmissionMode.burst,
     int flags = 0,
   }) =>
-      ParticlesProps(
+      _fromPresetTuple(
         shape: NvParticleShape.confetti,
         emitterShape: NvEmitterShape.line,
-        mode: mode,
-        flags: flags,
+        tuple: NvParticlesPolicy.particlesPresetConfetti,
+        palette: confettiPalette(),
         burstSeq: burstSeq,
         count: count,
-        birthRate: 28.0,
-        lifetimeMs: 1700,
-        velocity: 380.0,
-        spreadDeg: 72.0,
-        directionDeg: -90.0,
-        gravity: 460.0,
-        drag: 1.35,
-        spinSpeedDeg: 300.0,
-        scale: 1.05,
-        originX: 0.5,
-        originY: 0.72,
-        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
-        palette: confettiPalette(),
+        mode: mode,
+        flags: flags,
       );
 
   factory ParticlesProps.sparkles({
     int burstSeq = 0,
-    int count = 48,
+    int? count,
     int mode = NvEmissionMode.burst,
     int flags = 0,
   }) =>
-      ParticlesProps(
+      _fromPresetTuple(
         shape: NvParticleShape.sparkle,
         emitterShape: NvEmitterShape.circle,
-        mode: mode,
-        flags: flags,
+        tuple: NvParticlesPolicy.particlesPresetSparkles,
+        palette: sparklePalette(),
         burstSeq: burstSeq,
         count: count,
-        birthRate: 20.0,
-        lifetimeMs: 1250,
-        velocity: 110.0,
-        spreadDeg: 360.0,
-        directionDeg: -90.0,
-        gravity: -25.0,
-        drag: 1.8,
-        spinSpeedDeg: 140.0,
-        scale: 1.15,
-        originX: 0.5,
-        originY: 0.5,
-        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
-        palette: sparklePalette(),
+        mode: mode,
+        flags: flags,
       );
 
   factory ParticlesProps.celebrationBurst({
     int burstSeq = 0,
-    int count = 96,
+    int? count,
     int mode = NvEmissionMode.burst,
     int flags = 0,
   }) =>
-      ParticlesProps(
+      _fromPresetTuple(
         shape: NvParticleShape.star,
         emitterShape: NvEmitterShape.point,
-        mode: mode,
-        flags: flags,
+        tuple: NvParticlesPolicy.particlesPresetCelebration,
+        palette: confettiPalette(),
         burstSeq: burstSeq,
         count: count,
-        birthRate: 36.0,
-        lifetimeMs: 1600,
-        velocity: 340.0,
-        spreadDeg: 360.0,
-        directionDeg: -90.0,
-        gravity: 300.0,
-        drag: 1.1,
-        spinSpeedDeg: 260.0,
-        scale: 1.1,
-        originX: 0.5,
-        originY: 0.48,
-        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
-        palette: confettiPalette(),
+        mode: mode,
+        flags: flags,
       );
 
   factory ParticlesProps.coinBurst({
     int burstSeq = 0,
-    int count = 40,
+    int? count,
     int mode = NvEmissionMode.burst,
     int flags = 0,
   }) =>
-      ParticlesProps(
+      _fromPresetTuple(
         shape: NvParticleShape.circle,
         emitterShape: NvEmitterShape.point,
-        mode: mode,
-        flags: flags,
+        tuple: NvParticlesPolicy.particlesPresetCoin,
+        palette: coinPalette(),
         burstSeq: burstSeq,
         count: count,
-        birthRate: 18.0,
-        lifetimeMs: 1450,
-        velocity: 420.0,
-        spreadDeg: 56.0,
-        directionDeg: -90.0,
-        gravity: 680.0,
-        drag: 0.65,
-        spinSpeedDeg: 220.0,
-        scale: 1.15,
-        originX: 0.5,
-        originY: 0.75,
-        paletteLen: NvParticlesPolicy.particlesMaxPaletteColors,
-        palette: coinPalette(),
+        mode: mode,
+        flags: flags,
       );
 
   factory ParticlesProps.preset(

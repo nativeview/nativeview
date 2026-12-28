@@ -15,8 +15,7 @@ use nativeview_tables::tables::{
 };
 
 use crate::ffi::{
-    NvYogaLayoutProps, nv_yg_config_set_point_scale_factor, nv_yg_node_apply_layout,
-    nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect,
+    nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect,
 };
 use crate::measure::ActiveYogaMeasureScope;
 use crate::real::YogaLayoutEngine;
@@ -32,6 +31,7 @@ pub(crate) struct SubtreeRelayoutRequest {
     pub(crate) known_w: Option<f32>,
     pub(crate) known_h: Option<f32>,
     pub(crate) viewport: Viewport,
+    pub(crate) clear_min_max: bool,
 }
 
 impl YogaLayoutEngine {
@@ -94,11 +94,13 @@ impl YogaLayoutEngine {
     }
 
     /// Re-lays out a single Yoga subtree `req.id` with optional matched `(known_w, known_h)` while
-    /// preserving its origin `(origin_x, origin_y)`, then restores author Yoga props.
+    /// preserving its synced box props (padding, borders, `%` padding, state insets) and origin
+    /// `(origin_x, origin_y)`, then restores author Yoga props.
     pub(crate) fn relayout_subtree_with_size(
         &mut self,
         store: &NodeStore,
         req: SubtreeRelayoutRequest,
+        interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
         let SubtreeRelayoutRequest {
             id,
@@ -107,24 +109,10 @@ impl YogaLayoutEngine {
             known_w,
             known_h,
             viewport,
+            clear_min_max,
         } = req;
         let yg = self.nodes.get(&id)?.yg_node;
-        let layout = store.try_row::<NvLayout>(id);
-        let mut props = layout.as_ref().map_or(
-            NvYogaLayoutProps {
-                flex_shrink: 1.0,
-                ..Default::default()
-            },
-            NvYogaLayoutProps::from_store_layout,
-        );
-        if let Some(w) = known_w {
-            props.width_tag = 1;
-            props.width_val = w;
-        }
-        if let Some(h) = known_h {
-            props.height_tag = 1;
-            props.height_val = h;
-        }
+        self.sync_node_props_with_size_override(store, id, known_w, known_h, clear_min_max);
         let avail_w = known_w.unwrap_or(viewport.width);
         let avail_h = known_h.unwrap_or(viewport.height);
         {
@@ -141,79 +129,27 @@ impl YogaLayoutEngine {
             // across `nv_yg_node_calculate_layout`.
             unsafe {
                 nv_yg_config_set_point_scale_factor(self.config, scale);
-                nv_yg_node_apply_layout(yg, &props);
                 nv_yg_node_calculate_layout(yg, avail_w, avail_h);
             }
         }
         // SAFETY: `yg` is a live owned Yoga node after `calculate_layout`.
         let raw = unsafe { nv_yg_node_get_layout_rect(yg) };
         let (out_w, out_h) = (raw.width, raw.height);
-        self.collect_subtree_rects_at(store, id, origin_x, origin_y, out_w, out_h);
+        self.collect_rects_from(
+            store,
+            id,
+            Some(LayoutRect {
+                x: origin_x,
+                y: origin_y,
+                width: out_w,
+                height: out_h,
+            }),
+            viewport.width,
+            interaction,
+        );
         // Restore author layout props so subsequent full passes do not keep matched overrides.
         self.sync_node_props(store, id, 0);
         Some((out_w, out_h))
-    }
-
-    fn collect_subtree_rects_at(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        origin_x: f32,
-        origin_y: f32,
-        root_w: f32,
-        root_h: f32,
-    ) {
-        self.computed_rects.insert(
-            root,
-            LayoutRect {
-                x: origin_x,
-                y: origin_y,
-                width: root_w,
-                height: root_h,
-            },
-        );
-        if store.is_inline_context_root(root) {
-            return;
-        }
-        self.rect_stack.clear();
-        for &child in store.children(root).iter().rev() {
-            if !store.is_inline(child)
-                && !self.nodes.get(&child).is_some_and(|e| e.is_hoisted_overlay)
-            {
-                self.rect_stack.push((child, origin_x, origin_y, 1));
-            }
-        }
-        while let Some((id, ox, oy, depth)) = self.rect_stack.pop() {
-            if depth > MAX_TREE_DEPTH || store.is_inline(id) {
-                continue;
-            }
-            let Some(entry) = self.nodes.get(&id) else {
-                continue;
-            };
-            let (rect, cox, coy) = if entry.is_display_contents {
-                (LayoutRect { x: ox, y: oy, width: 0.0, height: 0.0 }, ox, oy)
-            } else {
-                // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                let raw = unsafe { nv_yg_node_get_layout_rect(entry.yg_node) };
-                let r = LayoutRect {
-                    x: ox + raw.x,
-                    y: oy + raw.y,
-                    width: raw.width,
-                    height: raw.height,
-                };
-                (r, r.x, r.y)
-            };
-            self.computed_rects.insert(id, rect);
-            if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
-                for &child in store.children(id).iter().rev() {
-                    if !store.is_inline(child)
-                        && !self.nodes.get(&child).is_some_and(|e| e.is_hoisted_overlay)
-                    {
-                        self.rect_stack.push((child, cox, coy, depth + 1));
-                    }
-                }
-            }
-        }
     }
 
     fn translate_subtree_rects(&mut self, store: &NodeStore, root: NodeId, dx: f32, dy: f32) {
@@ -224,6 +160,7 @@ impl YogaLayoutEngine {
                 || store.is_inline(nid)
                 || self.top_layer.is_hoisted(nid)
                 || self.is_eligible_in_tree_anchor(store, nid)
+                || self.nodes.get(&nid).is_some_and(|e| e.committed_hidden || e.is_display_none)
             {
                 continue;
             }
@@ -242,7 +179,7 @@ impl YogaLayoutEngine {
         &mut self,
         store: &NodeStore,
         viewport: Viewport,
-        _interaction: Option<&InteractionTracker>,
+        interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
     ) -> bool {
@@ -273,6 +210,7 @@ impl YogaLayoutEngine {
             any_updated |= self.resolve_one_yoga_anchor(
                 store,
                 viewport,
+                interaction,
                 scroll_offset,
                 fixed_visual_rects,
                 &mut index,
@@ -290,6 +228,7 @@ impl YogaLayoutEngine {
         &mut self,
         store: &NodeStore,
         viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
         index: &mut nativeview_layout::AnchorIndex,
@@ -323,6 +262,7 @@ impl YogaLayoutEngine {
             updated |= self.resolve_one_yoga_anchor(
                 store,
                 viewport,
+                interaction,
                 scroll_offset,
                 fixed_visual_rects,
                 index,
@@ -366,7 +306,9 @@ impl YogaLayoutEngine {
                     known_w: kw,
                     known_h: kh,
                     viewport,
+                    clear_min_max: false,
                 },
+                interaction,
             )
         {
             did_relayout = true;

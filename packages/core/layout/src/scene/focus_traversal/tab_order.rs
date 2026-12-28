@@ -67,7 +67,10 @@ impl FocusTraversalPolicy for TabOrderPolicy {
             },
         );
 
-        stable_sort_positive(&mut scratch.positive_buf, &mut scratch.positive_sort_buf);
+        nativeview_engine::stable_sort_positive_tab_index(
+            &mut scratch.positive_buf,
+            &mut scratch.positive_sort_buf,
+        );
 
         let pos_len = scratch.positive_buf.len();
         let nat_len = scratch.natural_buf.len();
@@ -158,64 +161,5 @@ impl FocusTraversalPolicy for TabOrderPolicy {
             scrolled: false,
             wrapped,
         }
-    }
-}
-
-/// Zero-allocation stable sort by ascending `tab_index` (reusing `scratch` when `len > 32`).
-fn stable_sort_positive(buf: &mut [(i16, NodeId)], scratch: &mut Vec<(i16, NodeId)>) {
-    let n = buf.len();
-    if n <= 1 {
-        return;
-    }
-    if n <= 32 {
-        for i in 1..n {
-            let key = buf[i];
-            let mut j = i;
-            while j > 0 && buf[j - 1].0 > key.0 {
-                buf[j] = buf[j - 1];
-                j -= 1;
-            }
-            buf[j] = key;
-        }
-        return;
-    }
-    scratch.clear();
-    scratch.resize(n, (0, NodeId::NULL));
-    let mut width = 1usize;
-    let mut src_is_buf = true;
-    type TabEntry = (i16, NodeId);
-    while width < n {
-        let (src, dst): (&[TabEntry], &mut [TabEntry]) = if src_is_buf {
-            (buf, scratch.as_mut_slice())
-        } else {
-            (scratch.as_slice(), buf)
-        };
-        let mut left = 0usize;
-        while left < n {
-            let mid = (left + width).min(n);
-            let right = (left + 2 * width).min(n);
-            let (mut i, mut j, mut k) = (left, mid, left);
-            while i < mid && j < right {
-                if src[i].0 <= src[j].0 {
-                    dst[k] = src[i];
-                    i += 1;
-                } else {
-                    dst[k] = src[j];
-                    j += 1;
-                }
-                k += 1;
-            }
-            if i < mid {
-                dst[k..k + (mid - i)].copy_from_slice(&src[i..mid]);
-            } else if j < right {
-                dst[k..k + (right - j)].copy_from_slice(&src[j..right]);
-            }
-            left = right;
-        }
-        src_is_buf = !src_is_buf;
-        width *= 2;
-    }
-    if !src_is_buf {
-        buf.copy_from_slice(&scratch[..n]);
     }
 }

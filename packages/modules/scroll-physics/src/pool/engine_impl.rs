@@ -95,6 +95,18 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         kind: ScrollInputKind,
         out: &mut ScrollDeltaResult,
     ) {
+        self.on_scroll_delta_with_rtl(ctx, dx, dy, kind, ctx.is_rtl(), out);
+    }
+
+    fn on_scroll_delta_with_rtl(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        dx: f32,
+        dy: f32,
+        kind: ScrollInputKind,
+        is_rtl: bool,
+        out: &mut ScrollDeltaResult,
+    ) {
         let mut rem_x = dx;
         let mut rem_y = dy;
         let mut next_x = ctx.offset.0;
@@ -103,6 +115,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         self.apply_axis_delta(
             ctx,
             false,
+            is_rtl,
             kind,
             &mut rem_x,
             ctx.offset.1,
@@ -115,6 +128,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         self.apply_axis_delta(
             ctx,
             true,
+            false,
             kind,
             &mut rem_y,
             next_x,
@@ -136,6 +150,17 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         axis: ScrollAxis,
         rem: f32,
         kind: ScrollInputKind,
+    ) -> bool {
+        self.on_outermost_overscroll_with_rtl(ctx, axis, rem, kind, ctx.is_rtl())
+    }
+
+    fn on_outermost_overscroll_with_rtl(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        axis: ScrollAxis,
+        rem: f32,
+        kind: ScrollInputKind,
+        is_rtl: bool,
     ) -> bool {
         if !rem.is_finite() || rem.abs() <= 1e-4 {
             return false;
@@ -175,7 +200,8 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         let reduced = self.reduced_motion;
         let ax = self.entries[idx].axis_mut(is_y);
         let dt_ms = now_ms.saturating_sub(ax.last_input_ms);
-        ax.sync_bounds(pos, max, viewport, Some(rb), OverscrollBehavior::Auto);
+        let axis_rtl = !is_y && is_rtl;
+        ax.sync_bounds(pos, max, viewport, Some(rb), OverscrollBehavior::Auto, axis_rtl);
         let changed = ax.apply_rubber_band_drag(rem, dt_ms);
         ax.last_input_ms = now_ms;
         if !is_phased_drag {
@@ -426,6 +452,22 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         anchor_delta: (f32, f32),
         explicit_seek: bool,
     ) {
+        let inferred_rtl = self
+            .entry_idx(id)
+            .is_some_and(|i| self.entries[i].x.min.is_sign_negative())
+            || new_pos.0 < 0.0;
+        self.reconcile_node_with_rtl(id, new_pos, max, anchor_delta, explicit_seek, inferred_rtl);
+    }
+
+    fn reconcile_node_with_rtl(
+        &mut self,
+        id: NodeId,
+        new_pos: (f32, f32),
+        max: (f32, f32),
+        anchor_delta: (f32, f32),
+        explicit_seek: bool,
+        is_rtl: bool,
+    ) {
         if explicit_seek {
             if let Some(idx) = self.entry_idx(id) {
                 self.swap_remove_entry(idx);
@@ -437,7 +479,32 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             return;
         };
         let e = &mut self.entries[idx];
-        reconcile_axis(&mut e.x, new_pos.0, max.0, anchor_delta.0);
+        let x_rtl = is_rtl;
+        if x_rtl {
+            let ext = max.0.max(0.0);
+            e.x.min = -ext;
+            e.x.max = 0.0;
+            let start_pos_is_content_offset =
+                matches!(e.x.phase, AxisPhase::Momentum | AxisPhase::Snap);
+            if anchor_delta.0.abs() > 1e-4 {
+                e.x.pos = (e.x.pos + anchor_delta.0).clamp(e.x.min, e.x.max);
+                e.x.drag_start_pos = (e.x.drag_start_pos + anchor_delta.0).clamp(e.x.min, e.x.max);
+                if start_pos_is_content_offset {
+                    e.x.start_pos = (e.x.start_pos + anchor_delta.0).clamp(e.x.min, e.x.max);
+                }
+                e.x.target = (e.x.target + anchor_delta.0).clamp(e.x.min, e.x.max);
+            } else {
+                e.x.pos = new_pos.0.clamp(e.x.min, e.x.max);
+                e.x.drag_start_pos = e.x.drag_start_pos.clamp(e.x.min, e.x.max);
+                if start_pos_is_content_offset {
+                    e.x.start_pos = e.x.start_pos.clamp(e.x.min, e.x.max);
+                }
+                e.x.target = e.x.target.clamp(e.x.min, e.x.max);
+            }
+        } else {
+            e.x.min = 0.0;
+            reconcile_axis(&mut e.x, new_pos.0, max.0, anchor_delta.0);
+        }
         reconcile_axis(&mut e.y, new_pos.1, max.1, anchor_delta.1);
     }
 
@@ -452,14 +519,14 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             }
         }
         let mut s = 0;
-        while s < self.snapped_len {
+        while s < self.snapped_len.0 {
             let id = self.snapped_nodes[s];
             if !store.is_live(id) || !store.has::<Scroll>(id) {
-                self.snapped_len -= 1;
-                if s < self.snapped_len {
-                    self.snapped_nodes[s] = self.snapped_nodes[self.snapped_len];
+                self.snapped_len.0 -= 1;
+                if s < self.snapped_len.0 {
+                    self.snapped_nodes[s] = self.snapped_nodes[self.snapped_len.0];
                 }
-                self.snapped_nodes[self.snapped_len] = NodeId::NULL;
+                self.snapped_nodes[self.snapped_len.0] = NodeId::NULL;
             } else {
                 s += 1;
             }
@@ -475,7 +542,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
     fn clear(&mut self) {
         self.entries[..self.entry_len.0].fill(ActiveScrollEntry::default());
         self.entry_len = PoolEntryLen(0);
-        self.snapped_len = 0;
+        self.snapped_len = PoolEntryLen(0);
         self.latch = GestureLatch::default();
     }
 
@@ -495,16 +562,20 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 let mut settled_snap = false;
                 if matches!(self.entries[idx].x.phase, AxisPhase::SmoothWheel | AxisPhase::Snap) {
                     settled_snap |= self.entries[idx].x.phase == AxisPhase::Snap;
-                    self.entries[idx].x.pos =
-                        self.entries[idx].x.target.clamp(0.0, self.entries[idx].x.max);
+                    self.entries[idx].x.pos = self.entries[idx]
+                        .x
+                        .target
+                        .clamp(self.entries[idx].x.min, self.entries[idx].x.max);
                     self.entries[idx].x.vel = 0.0;
                     self.entries[idx].x.phase = AxisPhase::Idle;
                     changed = true;
                 }
                 if matches!(self.entries[idx].y.phase, AxisPhase::SmoothWheel | AxisPhase::Snap) {
                     settled_snap |= self.entries[idx].y.phase == AxisPhase::Snap;
-                    self.entries[idx].y.pos =
-                        self.entries[idx].y.target.clamp(0.0, self.entries[idx].y.max);
+                    self.entries[idx].y.pos = self.entries[idx]
+                        .y
+                        .target
+                        .clamp(self.entries[idx].y.min, self.entries[idx].y.max);
                     self.entries[idx].y.vel = 0.0;
                     self.entries[idx].y.phase = AxisPhase::Idle;
                     changed = true;
@@ -532,9 +603,9 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
 
     #[inline]
     fn take_snapped_nodes(&mut self, out: &mut Vec<NodeId>) {
-        for &id in &self.snapped_nodes[..self.snapped_len] {
+        for &id in &self.snapped_nodes[..self.snapped_len.0] {
             push_unique_node(out, id);
         }
-        self.snapped_len = 0;
+        self.snapped_len = PoolEntryLen(0);
     }
 }

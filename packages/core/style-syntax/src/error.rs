@@ -16,6 +16,14 @@ pub struct StyleSyntaxError {
 }
 
 impl StyleSyntaxError {
+    const START: &'static str = "Did you mean '";
+    const END: &'static str = "'?";
+
+    /// The replacement for the offending span, without surrounding diagnostic prose.
+    pub fn replacement(&self) -> Option<&str> {
+        self.suggestion.as_deref()?.strip_prefix(Self::START)?.strip_suffix(Self::END)
+    }
+
     /// Creates a new [`StyleSyntaxError`] without a suggestion.
     #[inline]
     pub fn new(span: ByteSpan, message: impl Into<String>) -> Self {
@@ -35,7 +43,7 @@ impl StyleSyntaxError {
         Self {
             span,
             message: message.into(),
-            suggestion: candidate.map(|c| format!("Did you mean '{c}'?")),
+            suggestion: candidate.map(|c| format!("{}{c}{}", Self::START, Self::END)),
         }
     }
 }

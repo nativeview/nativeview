@@ -33,7 +33,7 @@ use nativeview_time_picker::{
     TimePicker, TimePickerEventBufExt, clamp_time, format_display_time,
     normalize_step_seconds, shows_seconds, step_time_seconds,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// Paints a crisp vector clock glyph centered at `(cx, cy)` with diameter `sz`.
 fn draw_clock_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color: Rgba) {
@@ -87,15 +87,10 @@ pub fn dispatch_pointer_click(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TimePickerSkiaSystem;
 
-impl SkiaTableSystem for TimePickerSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for TimePickerSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         TimePicker::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -111,6 +106,13 @@ impl SkiaTableSystem for TimePickerSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for TimePickerSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

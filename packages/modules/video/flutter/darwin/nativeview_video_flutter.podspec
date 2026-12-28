@@ -14,8 +14,8 @@ Pod::Spec.new do |s|
   s.ios.dependency   'Flutter'
   s.osx.dependency   'FlutterMacOS'
 
-  s.ios.frameworks   = 'AVFoundation', 'CoreMedia', 'Foundation', 'QuartzCore', 'UIKit'
-  s.osx.frameworks   = 'AVFoundation', 'CoreMedia', 'Foundation', 'QuartzCore', 'AppKit'
+  s.ios.frameworks   = 'AVFoundation', 'AVKit', 'CoreMedia', 'Foundation', 'QuartzCore', 'UIKit'
+  s.osx.frameworks   = 'AVFoundation', 'AVKit', 'CoreMedia', 'Foundation', 'QuartzCore', 'AppKit'
 
   s.source_files     = 'Classes/**/*.swift'
   s.pod_target_xcconfig = {

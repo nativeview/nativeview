@@ -118,6 +118,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::Display(_)
         | UtilityDecl::Position(_)
         | UtilityDecl::ZIndex(_)
+        | UtilityDecl::Order(_)
         | UtilityDecl::FlexDirection(_)
         | UtilityDecl::FlexWrap(_)
         | UtilityDecl::FlexShorthand(_)
@@ -144,6 +145,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::ListStyleType(_)
         | UtilityDecl::ListStylePosition(_)
         | UtilityDecl::WhiteSpace(_)
+        | UtilityDecl::TextWrap(_)
         | UtilityDecl::WordBreak(_)
         | UtilityDecl::Truncate
         | UtilityDecl::LineClamp(_)
@@ -194,6 +196,9 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         UtilityDecl::BorderWidth(w) | UtilityDecl::OutlineWidth(w) => stroke_is_const(*w),
         UtilityDecl::OutlineOffset(len) => css_length_is_const_px(*len),
         UtilityDecl::BorderRadius(r) => radius_is_const(*r),
+        UtilityDecl::CornerRadiusConcentric(min) => {
+            min.as_ref().is_none_or(|l| css_length_is_const_px(*l))
+        }
         UtilityDecl::FontSize { size, line_height } => {
             font_size_is_const(*size)
                 && line_height.as_ref().is_none_or(|lh| line_height_is_const(*lh))
@@ -234,6 +239,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::Filter { .. }
         | UtilityDecl::Shadow(_)
         | UtilityDecl::Overscroll { .. }
+        | UtilityDecl::Scrollbars(_)
         | UtilityDecl::ScrollSnapAxis(_)
         | UtilityDecl::ScrollSnapStrictness(_)
         | UtilityDecl::ScrollPadding { .. }
@@ -244,6 +250,8 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::Animate(_)
         | UtilityDecl::MaskNone
         | UtilityDecl::MaskMode(_)
+        | UtilityDecl::ClipPathSvg(_)
+        | UtilityDecl::ClipPathNone
         | UtilityDecl::MaskLinearAngle(_)
         | UtilityDecl::MaskRadial { .. }
         | UtilityDecl::MaskRadialAt { .. }

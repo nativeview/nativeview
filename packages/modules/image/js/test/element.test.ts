@@ -9,7 +9,9 @@ import {
   imageFitCss,
   imageSamplingCss,
   resolveImageUrl,
+  sanitizeSrcset,
   sniffImageMime,
+  validatePlaceholderUrl,
 } from '../index.ts';
 
 class FakeNode {
@@ -46,6 +48,20 @@ test('resolveImageUrl, framing CSS helpers, and MIME sniffing', () => {
 
   assert.equal(sniffImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'image/png');
   assert.equal(sniffImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+
+  // Parity with Rust `sanitize_srcset_with` & `validate_placeholder_uri`:
+  assert.equal(
+    sanitizeSrcset('/lo.webp .5x, /b.webp 1.175x, /mid.webp 1.234x, /hi.webp 1.50x, /ret.webp 2.00x'),
+    '/lo.webp 0.5x, /b.webp 1.17x, /mid.webp 1.23x, /hi.webp 1.5x, /ret.webp 2x',
+  );
+  assert.equal(sanitizeSrcset('/w400.webp 0400w, /dup.webp 400w, /mixed.webp 2x, /w800.webp 800w'), '/w400.webp 400w, /w800.webp 800w');
+  assert.equal(
+    sanitizeSrcset('javascript:alert(1) 400w, data:image/png;base64,AA== 1x, /ok.webp 2x'),
+    'data:image/png;base64,AA== 1x, /ok.webp 2x',
+  );
+  assert.equal(validatePlaceholderUrl('data:image/svg+xml;base64,AA=='), null);
+  const largeData = `data:image/png;base64,${'AAAA'.repeat(20_000)}`;
+  assert.equal(validatePlaceholderUrl(largeData), largeData);
 });
 
 test('NvImageElement renders <img> with fit/sampling/alt and supports React wrapper', () => {

@@ -221,6 +221,14 @@ pub fn probe_lazy() -> String {
 }
 
 #[wasm_bindgen]
+pub fn probe_submit() {
+    use glue_fixture::{ProbeBackend, ProbeInput::*};
+    for input in [Clear, Value(255), Range(-1, 2), Named { config_name: "a".into(), enabled: true }] {
+        WebProbeHost.submit(surface(), input).unwrap();
+    }
+}
+
+#[wasm_bindgen]
 pub fn probe_echo_mix() -> String {
     let cfg = glue_fixture::ProbeConfig { name: "n".to_owned(), scale: 2 };
     format!("{:?}", glue_fixture::ProbeBackend::echo_mix(&WebProbeHost, surface(), cfg, vec![1, 2, 3], None, u64::MAX))

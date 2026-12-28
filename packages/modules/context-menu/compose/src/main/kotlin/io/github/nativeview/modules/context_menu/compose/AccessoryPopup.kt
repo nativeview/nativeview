@@ -33,7 +33,7 @@ import io.github.nativeview.modules.context_menu.ContextMenuModel
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-private const val ACCESSORY_FADE_MS = 180
+private const val FADE_DURATION_MS = 180
 private const val ACCESSORY_MOTION_MS = 200
 private const val ACCESSORY_SCALE_START = 0.88f
 
@@ -170,7 +170,7 @@ internal fun RenderAccessoryPopups(
                     val delayMs = acc.transitionDelayMs.coerceIn(0, ContextMenuModel.MAX_TRANSITION_DELAY_MS).toLong()
                     if (delayMs > 0L) delay(delayMs)
                     val durationMs = if (acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE) {
-                        ACCESSORY_FADE_MS
+                        FADE_DURATION_MS
                     } else {
                         ACCESSORY_MOTION_MS
                     }

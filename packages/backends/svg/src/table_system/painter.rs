@@ -4,8 +4,12 @@
 //! painter opens a single `<g transform="translate(x y)">` wrapper lazily on first draw and closes
 //! all open clip groups cleanly when finished.
 
+use crate::paint::text::{TextShapingCache, paint_plain_text};
+use crate::paint::writer::write_rrect_element_open;
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::{CornerCurve, TextAlign};
+use nativeview_text::CosmicTextEngine;
 
 use crate::paint::defs::{DefKind, DefRegistry};
 use crate::paint::writer::{write_fill_attrs, write_num, write_stroke_attrs};
@@ -19,6 +23,7 @@ fn all_finite(vals: &[f32]) -> bool {
 pub struct SvgPainter<'a> {
     defs: &'a mut DefRegistry,
     body: &'a mut String,
+    text: (&'a mut TextShapingCache, Option<&'a CosmicTextEngine>),
     world: LayoutRect,
     radius: f32,
     inherited_text_color: ColorRgba,
@@ -30,8 +35,8 @@ pub struct SvgPainter<'a> {
 
 impl<'a> SvgPainter<'a> {
     pub(crate) fn new(
-        defs: &'a mut DefRegistry,
-        body: &'a mut String,
+        buffers: &'a mut crate::SvgDocumentBuffers,
+        engine: Option<&'a CosmicTextEngine>,
         world: LayoutRect,
         radius: f32,
         inherited_text_color: ColorRgba,
@@ -39,8 +44,9 @@ impl<'a> SvgPainter<'a> {
         is_dark_color_scheme: bool,
     ) -> Self {
         Self {
-            defs,
-            body,
+            defs: &mut buffers.defs,
+            body: &mut buffers.body,
+            text: (&mut buffers.text_cache, engine),
             world,
             radius,
             inherited_text_color,
@@ -49,6 +55,16 @@ impl<'a> SvgPainter<'a> {
             group_opened: false,
             open_clips: 0,
         }
+    }
+
+    /// Whether this node has a finite, non-empty drawing area.
+    pub fn has_area(&self) -> bool {
+        self.world.is_finite_non_empty()
+    }
+
+    /// Writes a coordinate using the document's finite, compact number format.
+    pub fn write_coordinate(out: &mut String, value: f32) {
+        write_num(out, value);
     }
 
     /// Node logical width in points.
@@ -126,8 +142,110 @@ impl<'a> SvgPainter<'a> {
         write(self.body);
     }
 
+    /// Writes markup with access to the sanitized prefix without copying it.
+    pub fn write_body_with_prefix(&mut self, write: impl FnOnce(&mut String, &str)) {
+        self.ensure_group();
+        write(self.body, self.defs.id_prefix());
+    }
+
+    /// Writes a plain accessible title, filtering invalid XML characters.
+    pub fn title(&mut self, label: &str) {
+        if label.is_empty() {
+            return;
+        }
+        self.write_body(|out| {
+            out.push_str("<title>");
+            for c in label.chars() {
+                match c {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '\t' | '\n' | '\r' => out.push(c),
+                    '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => (),
+                    _ => out.push(c),
+                }
+            }
+            out.push_str("</title>");
+        });
+    }
+
+    /// Centers a label in the local viewport using the document's glyph cache.
+    pub fn centered_label(&mut self, text: &str, size: f32, weight: u16) {
+        self.ensure_group();
+        let height = (size * 1.2).min(self.height());
+        let rect = LayoutRect {
+            x: 0.0,
+            y: (self.height() - height) * 0.5,
+            width: self.width(),
+            height,
+        };
+        paint_plain_text(
+            self.defs,
+            self.body,
+            self.text.0,
+            self.text.1,
+            rect,
+            text,
+            size,
+            weight,
+            TextAlign::Center,
+            self.inherited_text_color,
+        );
+    }
+
+    /// Strokes a clockwise fraction of a circle from twelve o'clock.
+    pub fn stroke_ring(&mut self, radius: f32, width: f32, fraction: f32, color: ColorRgba) {
+        if !all_finite(&[radius, width, fraction])
+            || radius <= 0.0
+            || width <= 0.0
+            || fraction <= 0.0
+            || color.a == 0
+        {
+            return;
+        }
+        let (cx, cy) = (self.width() * 0.5, self.height() * 0.5);
+        self.write_body(|out| {
+            out.push_str("<circle fill=\"none\" cx=\"");
+            write_num(out, cx);
+            out.push_str("\" cy=\"");
+            write_num(out, cy);
+            out.push_str("\" r=\"");
+            write_num(out, radius);
+            out.push_str("\" stroke-width=\"");
+            write_num(out, width);
+            out.push('"');
+            write_stroke_attrs(out, color);
+            if fraction < 1.0 {
+                out.push_str(" stroke-linecap=\"round\" stroke-dasharray=\"");
+                let circumference = core::f32::consts::TAU * radius;
+                write_num(out, fraction * circumference);
+                out.push(' ');
+                write_num(out, circumference);
+                out.push_str("\" transform=\"rotate(-90 ");
+                write_num(out, cx);
+                out.push(' ');
+                write_num(out, cy);
+                out.push_str(")\"");
+            }
+            out.push_str("/>");
+        });
+    }
+
     /// Pushes a node-local axis-aligned clip rectangle `(x, y, w, h)`.
     pub fn push_clip_rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        self.push_clip_rounded_rect(x, y, w, h, 0.0, CornerCurve::Circular);
+    }
+
+    /// Clips to a rounded rectangle, clamping the radius to the shorter side.
+    pub fn push_clip_rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        curve: CornerCurve,
+    ) {
         self.ensure_group();
         let (cx, cy, cw, ch) = if all_finite(&[x, y, w, h]) {
             (x, y, w.max(0.0), h.max(0.0))
@@ -135,15 +253,15 @@ impl<'a> SvgPainter<'a> {
             (0.0, 0.0, 0.0, 0.0)
         };
         let clip_id = self.defs.intern(DefKind::Clip, "<clipPath", |out| {
-            out.push_str("><rect x=\"");
-            write_num(out, cx);
-            out.push_str("\" y=\"");
-            write_num(out, cy);
-            out.push_str("\" width=\"");
-            write_num(out, cw);
-            out.push_str("\" height=\"");
-            write_num(out, ch);
-            out.push_str("\"/></clipPath>");
+            out.push('>');
+            let rect = LayoutRect {
+                x: cx,
+                y: cy,
+                width: cw,
+                height: ch,
+            };
+            write_rrect_element_open(out, rect, radius, curve);
+            out.push_str("/></clipPath>");
         });
         self.body.push_str("<g clip-path=\"");
         clip_id.write_url(self.defs.id_prefix(), self.body);
@@ -180,26 +298,26 @@ impl<'a> SvgPainter<'a> {
     }
 
     /// Emits a filled rounded rectangle `(x, y, w, h, radius)` in node-local coordinates.
-    pub fn fill_rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: ColorRgba) {
+    pub fn fill_rounded_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        color: ColorRgba,
+    ) {
         if color.a == 0 || !all_finite(&[x, y, w, h]) || w <= 0.0 || h <= 0.0 {
             return;
         }
-        let r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }.min(w * 0.5).min(h * 0.5);
         self.ensure_group();
-        self.body.push_str("<rect x=\"");
-        write_num(self.body, x);
-        self.body.push_str("\" y=\"");
-        write_num(self.body, y);
-        self.body.push_str("\" width=\"");
-        write_num(self.body, w);
-        self.body.push_str("\" height=\"");
-        write_num(self.body, h);
-        self.body.push('"');
-        if r > 0.01 {
-            self.body.push_str(" rx=\"");
-            write_num(self.body, r);
-            self.body.push('"');
-        }
+        let rect = LayoutRect {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
+        write_rrect_element_open(self.body, rect, radius, CornerCurve::Circular);
         write_fill_attrs(self.body, color);
         self.body.push_str("/>");
     }
@@ -222,7 +340,15 @@ impl<'a> SvgPainter<'a> {
     }
 
     /// Emits a round-capped line segment from `(x0, y0)` to `(x1, y1)`.
-    pub fn stroke_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: ColorRgba) {
+    pub fn stroke_line(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        width: f32,
+        color: ColorRgba,
+    ) {
         if color.a == 0 || !all_finite(&[x0, y0, x1, y1, width]) || width <= 0.0 {
             return;
         }
@@ -291,6 +417,35 @@ impl<'a> SvgPainter<'a> {
         }
         if self.group_opened {
             self.body.push_str("</g>");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_empty_infinite_and_nan_viewports() {
+        let mut buffers = crate::SvgDocumentBuffers::default();
+        for edge in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for (width, height) in [(edge, 10.0), (10.0, edge)] {
+                let rect = LayoutRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width,
+                    height,
+                };
+                let p = SvgPainter::new(
+                    &mut buffers,
+                    None,
+                    rect,
+                    0.0,
+                    ColorRgba::rgb(0, 0, 0),
+                    false,
+                    false,
+                );
+                assert!(!p.has_area());
+            }
         }
     }
 }

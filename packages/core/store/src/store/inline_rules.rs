@@ -2,12 +2,86 @@
 //! formatting context (`INLINE_CONTEXT`), suppress one (`NO_INLINE_CONTEXT`), or take their node
 //! out of any ancestor's (`OUT_OF_FLOW`).
 
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use nativeview_abi::table::table_flags;
 
 use super::NodeStore;
-use crate::id::{NodeId, TableSet};
+use crate::column::Column;
+use crate::id::{NodeId, NodeIndex, TableSet};
 use crate::node::row::NodeRow;
 use crate::table::TableSlot;
+
+/// Process-global packed inline-box classification rule (e.g. `Layout::DISPLAY in {InlineBlock, InlineFlex}`),
+/// keeping `nativeview-store` 100% table-agnostic while letting every `NodeStore` classify inline-level
+/// embedded widget boxes (`WidgetSpan`) automatically with a single relaxed atomic load.
+static INLINE_BOX_RULE_PACKED: AtomicU64 = AtomicU64::new(0);
+
+/// Unpacked inline-box rule matching a bitfield enum inside a registered table column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InlineBoxRule {
+    pub(crate) slot: TableSlot,
+    pub(crate) word: usize,
+    pub(crate) shift: u8,
+    pub(crate) field_mask: u32,
+    pub(crate) allowed_values_mask: u16,
+}
+
+impl InlineBoxRule {
+    #[inline(always)]
+    pub(crate) fn load() -> Option<Self> {
+        let bits = INLINE_BOX_RULE_PACKED.load(Ordering::Relaxed);
+        if (bits & 1) == 0 {
+            return None;
+        }
+        Some(Self {
+            slot: TableSlot(((bits >> 1) & 0x7F) as u8),
+            word: ((bits >> 8) & 0x1F) as usize,
+            shift: ((bits >> 13) & 0x1F) as u8,
+            field_mask: ((bits >> 18) & 0xFF) as u32,
+            allowed_values_mask: ((bits >> 26) & 0xFFFF) as u16,
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn matches(self, columns: &[Option<Column>], row: &NodeRow, idx: NodeIndex) -> bool {
+        if !row.tables.contains(self.slot) {
+            return false;
+        }
+        let Some(Some(col)) = columns.get(self.slot.0 as usize) else {
+            return false;
+        };
+        let Some(row_idx) = col.find_row(idx) else {
+            return false;
+        };
+        let base = row_idx * col.w;
+        let w = col.rows.get(base + self.word).copied().unwrap_or(0);
+        let val = (w >> self.shift) & self.field_mask;
+        val < 16 && ((u32::from(self.allowed_values_mask) >> val) & 1) != 0
+    }
+}
+
+/// Registers the process-global table-agnostic rule identifying inline-level embedded widget boxes
+/// (nodes inside an inline formatting context that keep their own box subtree instead of becoming
+/// `INLINE` runs, e.g. `Display::InlineBlock` / `Display::InlineFlex`).
+pub fn register_inline_box_rule(
+    slot: TableSlot,
+    word: usize,
+    shift: u8,
+    field_mask: u32,
+    allowed_values_mask: u16,
+) {
+    debug_assert!(
+        (slot.0 as usize) < 128 && word < 32 && shift < 32 && field_mask != 0 && field_mask <= 0xFF
+    );
+    let packed = 1u64
+        | ((u64::from(slot.0) & 0x7F) << 1)
+        | (((word as u64) & 0x1F) << 8)
+        | ((u64::from(shift) & 0x1F) << 13)
+        | ((u64::from(field_mask) & 0xFF) << 18)
+        | ((u64::from(allowed_values_mask) & 0xFFFF) << 26);
+    INLINE_BOX_RULE_PACKED.store(packed, Ordering::Relaxed);
+}
 
 /// Which installed table slots shape inline formatting contexts.
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,8 +133,16 @@ impl InlineRules {
     /// `INLINE` of `row` when its parent passes `parent_want` (the parent is inline or
     /// establishes a context).
     #[inline(always)]
-    pub(crate) fn want(&self, row: &NodeRow, parent_want: bool) -> bool {
-        parent_want && !self.is_out_of_flow(row)
+    pub(crate) fn want(
+        &self,
+        columns: &[Option<Column>],
+        row: &NodeRow,
+        idx: NodeIndex,
+        parent_want: bool,
+    ) -> bool {
+        parent_want
+            && !self.is_out_of_flow(row)
+            && !InlineBoxRule::load().is_some_and(|r| r.matches(columns, row, idx))
     }
 
     /// What `row` (with `INLINE` = `row_inline`) passes to its children.
@@ -71,6 +153,19 @@ impl InlineRules {
 }
 
 impl NodeStore {
+    /// Registers the process-global table-agnostic rule identifying inline-level embedded widget
+    /// boxes (nodes inside an inline formatting context that keep their own box subtree instead of
+    /// becoming `INLINE` runs, e.g. `Display::InlineBlock` / `Display::InlineFlex`).
+    pub fn register_inline_box_rule(
+        slot: TableSlot,
+        word: usize,
+        shift: u8,
+        field_mask: u32,
+        allowed_values_mask: u16,
+    ) {
+        register_inline_box_rule(slot, word, shift, field_mask, allowed_values_mask);
+    }
+
     /// Records the store-level behavior a table's `DeclareTables` flags select for `slot`.
     pub(crate) fn register_slot_flags(&mut self, slot: TableSlot, flags: u16) {
         let has = |bit: u16| (flags & bit) != 0;
@@ -111,6 +206,20 @@ impl NodeStore {
     #[inline(always)]
     pub fn is_out_of_flow(&self, id: NodeId) -> bool {
         self.get(id).is_some_and(|n| self.inline_rules.is_out_of_flow(n.raw_row()))
+    }
+
+    /// `true` when live node `id` matches the registered inline-box rule (e.g.
+    /// `Display::InlineBlock` / `Display::InlineFlex`), making it an inline-level embedded widget
+    /// box (`WidgetSpan`) when placed inside an inline formatting context.
+    #[inline(always)]
+    pub fn is_inline_box(&self, id: NodeId) -> bool {
+        let Some(rule) = InlineBoxRule::load() else {
+            return false;
+        };
+        let Some(n) = self.get(id) else {
+            return false;
+        };
+        rule.matches(&self.columns, n.raw_row(), id.node_index())
     }
 
     /// Calls `f` with every live child of `id` that generates a box, descending through inline

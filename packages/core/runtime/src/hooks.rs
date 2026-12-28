@@ -101,10 +101,14 @@ impl SurfaceRuntime {
         measurer: Option<Arc<dyn TextMeasurer>>,
     ) -> Result<(), RuntimeError> {
         let measurer = measurer.unwrap_or_else(|| Arc::new(HeuristicTextMeasurer));
+        let host_measurer = nativeview_engine::HostTextMeasurer::new(Arc::clone(&measurer));
         self.with_write(|inner| {
             if let Some(scene) = inner.state.scene.as_mut() {
                 scene.set_text_measurer(measurer);
                 inner.state.needs_publish = true;
+            }
+            if let Some(app) = inner.app.as_deref_mut() {
+                app.set_host_text_measurer(Some(host_measurer));
             }
             Ok(())
         })?;

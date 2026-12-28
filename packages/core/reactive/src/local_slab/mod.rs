@@ -207,12 +207,7 @@ impl ReadGuardRaw {
 
 impl Drop for ReadGuardRaw {
     fn drop(&mut self) {
-        let slot = &self.chunk.slots[self.offset];
-        let next = slot.borrow_count.get() - 1;
-        slot.borrow_count.set(next);
-        if next == 0 && slot.pending_drop.replace(false) {
-            self.chunk.drop_slot_payload(self.offset);
-        }
+        self.chunk.release_borrow(self.offset);
     }
 }
 
@@ -281,11 +276,18 @@ pub(crate) struct DeferredSlotDrop {
 impl DeferredSlotDrop {
     #[inline]
     pub(crate) fn run(self) {
-        let slot = &self.chunk.slots[self.offset];
+        self.chunk.release_borrow(self.offset);
+    }
+}
+
+impl ErasedChunk {
+    #[inline]
+    fn release_borrow(&self, offset: usize) {
+        let slot = &self.slots[offset];
         let next = slot.borrow_count.get() - 1;
         slot.borrow_count.set(next);
         if next == 0 && slot.pending_drop.replace(false) {
-            self.chunk.drop_slot_payload(self.offset);
+            self.drop_slot_payload(offset);
         }
     }
 }

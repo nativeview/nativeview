@@ -84,14 +84,37 @@ final class ChartHeatmapLayout {
   final List<ChartHeatmapCellRect> cells;
 }
 
-List<ChartBarRect> computeChartBars(NvChartSpecData spec, ChartPlotRect plot, ChartAxisLayout axis) {
+List<ChartBarRect> computeChartBars(
+  NvChartSpecData spec,
+  ChartPlotRect plot,
+  ChartAxisLayout axis, {
+  ChartAxisLayout? axis2,
+}) {
   final cats = chartCategoryCount(spec);
   final nSeries = spec.series.length;
   if (cats == 0 || nSeries == 0) return const <ChartBarRect>[];
-  final out = <ChartBarRect>[];
+  final composed = spec.kind == NvChartKind.composed;
+  var hasLStack = false;
+  var hasRStack = false;
+  var groupedCount = 0;
+  for (var si = 0; si < nSeries; si++) {
+    final s = spec.series[si];
+    if (composed) {
+      if (!s.isBarInComposed) continue;
+      if (s.isStackedBarInComposed) {
+        if (s.secondaryAxis) { hasRStack = true; } else { hasLStack = true; }
+      } else {
+        groupedCount++;
+      }
+    } else if (spec.kind != NvChartKind.stackedBar) {
+      groupedCount++;
+    }
+  }
   final stacked = spec.kind == NvChartKind.stackedBar;
-  final horiz = isHorizontalBarChart(spec);
-  final zeroFrac = axis.map(0.0);
+  final barLanes = stacked ? 1 : (groupedCount + (hasLStack ? 1 : 0) + (hasRStack ? 1 : 0));
+  if (barLanes == 0) return const <ChartBarRect>[];
+  final out = <ChartBarRect>[];
+  final horiz = isHorizontalBarChart(spec) && !composed;
 
   for (var ci = 0; ci < cats; ci++) {
     final slot = (horiz ? plot.h : plot.w) / cats;
@@ -99,20 +122,23 @@ List<ChartBarRect> computeChartBars(NvChartSpecData spec, ChartPlotRect plot, Ch
     final avail = math.max(2.0, slot - pad * 2.0);
     final base = (horiz ? plot.y : plot.x) + ci * slot + pad;
     if (stacked) {
+      final isLog = axis.scale == NvChartAxisScale.log10;
       var posAcc = 0.0;
       var negAcc = 0.0;
       for (var si = 0; si < nSeries; si++) {
         final s = spec.series[si];
         if (ci >= s.points.length) continue;
-        final y = s.points[ci].y;
-        if (!y.isFinite || y == 0.0) continue;
-        final v0 = y >= 0.0 ? posAcc : negAcc + y;
+        final pt = s.points[ci];
+        final y = pt.y;
+        if (!y.isFinite || (isLog ? y <= 0.0 : y == 0.0)) continue;
+        final v0 = y >= 0.0 ? (isLog && posAcc == 0.0 ? axis.min : posAcc) : negAcc + y;
         final v1 = y >= 0.0 ? posAcc + y : negAcc;
         if (y >= 0.0) {
           posAcc += y;
         } else {
           negAcc += y;
         }
+        final col = pt.colorSlot ?? s.colorSlot;
         if (horiz) {
           final x0 = plot.x + axis.map(v0) * plot.w;
           final x1 = plot.x + axis.map(v1) * plot.w;
@@ -120,7 +146,7 @@ List<ChartBarRect> computeChartBars(NvChartSpecData spec, ChartPlotRect plot, Ch
             seriesIdx: si,
             pointIdx: ci,
             rect: ChartPlotRect(math.min(x0, x1), base, math.max(1.0, (x1 - x0).abs()), avail),
-            colorSlot: s.colorSlot,
+            colorSlot: col,
             value: y,
           ));
         } else {
@@ -130,43 +156,84 @@ List<ChartBarRect> computeChartBars(NvChartSpecData spec, ChartPlotRect plot, Ch
             seriesIdx: si,
             pointIdx: ci,
             rect: ChartPlotRect(base, math.min(y0, y1), avail, math.max(1.0, (y1 - y0).abs())),
-            colorSlot: s.colorSlot,
+            colorSlot: col,
             value: y,
           ));
         }
       }
     } else {
-      final gap = nSeries > 1 ? 2.0 : 0.0;
-      final bw = math.max(2.0, (avail - gap * (nSeries - 1)) / nSeries);
+      final gap = barLanes > 1 ? 2.0 : 0.0;
+      final bw = math.max(2.0, (avail - gap * (barLanes - 1)) / barLanes);
+      var lane = 0;
+      if (hasLStack) {
+        final lx = base + (lane++) * (bw + gap);
+        final isLog = axis.scale == NvChartAxisScale.log10;
+        var pos = 0.0, neg = 0.0;
+        for (var si = 0; si < nSeries; si++) {
+          final s = spec.series[si];
+          if (!s.isStackedBarInComposed || s.secondaryAxis || ci >= s.points.length) continue;
+          final pt = s.points[ci];
+          final y = pt.y;
+          if (!y.isFinite || (isLog ? y <= 0.0 : y == 0.0)) continue;
+          final v0 = y >= 0.0 ? (isLog && pos == 0.0 ? axis.min : pos) : neg + y, v1 = y >= 0.0 ? pos + y : neg;
+          if (y >= 0.0) { pos += y; } else { neg += y; }
+          final y0 = plot.bottom - axis.map(v0) * plot.h, y1 = plot.bottom - axis.map(v1) * plot.h;
+          out.add(ChartBarRect(seriesIdx: si, pointIdx: ci, rect: ChartPlotRect(lx, math.min(y0, y1), bw, math.max(1.0, (y1 - y0).abs())), colorSlot: pt.colorSlot ?? s.colorSlot, value: y));
+        }
+      }
+      if (hasRStack) {
+        final rx = base + (lane++) * (bw + gap);
+        final ax = axis2 ?? axis;
+        final isLog = ax.scale == NvChartAxisScale.log10;
+        var pos = 0.0, neg = 0.0;
+        for (var si = 0; si < nSeries; si++) {
+          final s = spec.series[si];
+          if (!s.isStackedBarInComposed || !s.secondaryAxis || ci >= s.points.length) continue;
+          final pt = s.points[ci];
+          final y = pt.y;
+          if (!y.isFinite || (isLog ? y <= 0.0 : y == 0.0)) continue;
+          final v0 = y >= 0.0 ? (isLog && pos == 0.0 ? ax.min : pos) : neg + y, v1 = y >= 0.0 ? pos + y : neg;
+          if (y >= 0.0) { pos += y; } else { neg += y; }
+          final y0 = plot.bottom - ax.map(v0) * plot.h, y1 = plot.bottom - ax.map(v1) * plot.h;
+          out.add(ChartBarRect(seriesIdx: si, pointIdx: ci, rect: ChartPlotRect(rx, math.min(y0, y1), bw, math.max(1.0, (y1 - y0).abs())), colorSlot: pt.colorSlot ?? s.colorSlot, value: y));
+        }
+      }
       for (var si = 0; si < nSeries; si++) {
         final s = spec.series[si];
+        if (composed && (!s.isBarInComposed || s.isStackedBarInComposed)) continue;
+        final myLane = lane++;
         if (ci >= s.points.length) continue;
-        final y = s.points[ci].y;
-        if (!y.isFinite) continue;
+        final pt = s.points[ci];
+        final y = pt.y;
+        final ax = (composed && s.secondaryAxis && axis2 != null) ? axis2 : axis;
+        final isLog = ax.scale == NvChartAxisScale.log10;
+        if (!y.isFinite || (isLog && y <= 0.0)) continue;
+        final zeroFrac = isLog ? 0.0 : ax.map(0.0);
+        final col = pt.colorSlot ?? s.colorSlot;
         if (horiz) {
           final zx = plot.x + zeroFrac * plot.w;
-          final vx = plot.x + axis.map(y) * plot.w;
+          final vx = plot.x + ax.map(y) * plot.w;
           final minW = y == 0.0 ? 0.0 : 3.0;
           final w = math.max(minW, (vx - zx).abs());
           final x = y >= 0.0 ? zx : math.max(plot.x, zx - w);
           out.add(ChartBarRect(
             seriesIdx: si,
             pointIdx: ci,
-            rect: ChartPlotRect(x, base + si * (bw + gap), w, bw),
-            colorSlot: s.colorSlot,
+            rect: ChartPlotRect(x, base + myLane * (bw + gap), w, bw),
+            colorSlot: col,
             value: y,
           ));
         } else {
           final zy = plot.bottom - zeroFrac * plot.h;
-          final vy = plot.bottom - axis.map(y) * plot.h;
+          final vy = plot.bottom - ax.map(y) * plot.h;
           final minH = y == 0.0 ? 0.0 : 3.0;
           final h = math.max(minH, (vy - zy).abs());
           final top = y >= 0.0 ? math.max(plot.y, zy - h) : zy;
           out.add(ChartBarRect(
             seriesIdx: si,
             pointIdx: ci,
-            rect: ChartPlotRect(base + si * (bw + gap), top, bw, h),
-            colorSlot: s.colorSlot,
+            rect: ChartPlotRect(base + myLane * (bw + gap), top, bw, h),
+            colorSlot: col,
             value: y,
           ));
         }
@@ -431,11 +498,89 @@ NvChartSelection? hitTestChart(
         }
       }
       return null;
-    case NvChartKind.bar ||
-        NvChartKind.stackedBar ||
-        NvChartKind.line ||
-        NvChartKind.area ||
-        NvChartKind.sparkline:
+    case NvChartKind.pie || NvChartKind.donut:
+      if (spec.series.isEmpty) return null;
+      final cx = plot.x + plot.w * 0.5, cy = plot.y + plot.h * 0.5;
+      final rOut = math.max(1.0, math.min(plot.w, plot.h) * 0.5 - 4.0);
+      final ratio = (spec.hasPieConfig ? spec.innerRadiusRatio : (spec.kind == NvChartKind.donut ? 0.58 : 0.0)).clamp(0.0, 0.95);
+      final rIn = rOut * ratio;
+      final dist = math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+      if (dist < rIn || dist > rOut) return null;
+      final pts = spec.series.first.points;
+      var tot = 0.0;
+      var active = 0;
+      for (final p in pts) {
+        if (p.y.isFinite && p.y > 0) { tot += p.y; active++; }
+      }
+      if (tot <= 0.0) return null;
+      const tau = math.pi * 2.0;
+      final padRad = active > 1 ? math.min(spec.paddingAngle.clamp(0.0, 45.0) * (math.pi / 180.0), (tau / active) * 0.45) : 0.0;
+      final ang = (math.atan2(y - cy, x - cx) + math.pi * 0.5 + tau) % tau;
+      var acc = 0.0;
+      for (var i = 0; i < pts.length; i++) {
+        final v = pts[i].y;
+        if (!v.isFinite || v <= 0.0) continue;
+        final sw = (v / tot) * tau;
+        final hp = math.min(padRad * 0.5, sw * 0.35);
+        if (ang >= acc + hp && ang <= acc + sw - hp) return NvChartSelection(0, i);
+        acc += sw;
+      }
       return null;
+    case NvChartKind.bar || NvChartKind.stackedBar || NvChartKind.line || NvChartKind.area || NvChartKind.sparkline || NvChartKind.composed:
+      if (spec.series.isEmpty) return null;
+      final cats = chartCategoryCount(spec);
+      if (cats <= 0) return null;
+      final axis = computeChartValueAxisFor(spec, secondary: false);
+      final hasY2 = spec.series.any((s) => s.secondaryAxis);
+      final axis2 = hasY2 ? computeChartValueAxisFor(spec, secondary: true) : null;
+      final composed = spec.kind == NvChartKind.composed;
+      final hasBars = composed && spec.series.any((s) => s.isBarInComposed);
+      NvChartSelection? findLine(double? maxDist) {
+        const m = 6.0;
+        if (x < plot.x - m || x > plot.right + m || y < plot.y - m || y > plot.bottom + m) return null;
+        var bestDx = double.infinity, bestD2 = double.infinity;
+        NvChartSelection? best;
+        for (var si = 0; si < spec.series.length; si++) {
+          final s = spec.series[si];
+          if (composed && s.isBarInComposed) continue;
+          final ax = (composed && s.secondaryAxis && axis2 != null) ? axis2 : axis;
+          final cnt = math.max(cats, s.points.length);
+          for (var pi = 0; pi < s.points.length; pi++) {
+            final yv = s.points[pi].y;
+            if (!yv.isFinite || (ax.scale == NvChartAxisScale.log10 && yv <= 0.0)) continue;
+            final px = hasBars ? (plot.x + (pi + 0.5) * (plot.w / cats)) : chartLineXAt(pi, cnt, plot);
+            final py = plot.bottom - ax.map(yv) * plot.h;
+            final dx = (x - px).abs(), dy = (y - py).abs(), d2 = dx * dx + dy * dy;
+            if (maxDist != null && d2 > maxDist * maxDist) continue;
+            final better = maxDist != null ? (d2 < bestD2) : (dx + 1e-3 < bestDx || ((dx - bestDx).abs() <= 1e-3 && d2 < bestD2));
+            if (better) { bestDx = dx; bestD2 = d2; best = NvChartSelection(si, pi); }
+          }
+        }
+        return best;
+      }
+      NvChartSelection? findBar() {
+        final bars = computeChartBars(spec, plot, axis, axis2: axis2);
+        for (var bi = bars.length - 1; bi >= 0; bi--) {
+          final b = bars[bi];
+          if (b.rect.w > 0 && b.rect.h > 0 && x >= b.rect.x && x <= b.rect.right && y >= b.rect.y && y <= b.rect.bottom) {
+            return NvChartSelection(b.seriesIdx, b.pointIdx);
+          }
+        }
+        if (bars.isEmpty || x < plot.x || x > plot.right || y < plot.y || y > plot.bottom) return null;
+        final horiz = isHorizontalBarChart(spec);
+        final cat = (((horiz ? (y - plot.y) / plot.h : (x - plot.x) / plot.w) * cats).floor()).clamp(0, cats - 1);
+        var bestD2 = double.infinity;
+        NvChartSelection? best;
+        for (final b in bars) {
+          if (b.pointIdx != cat || b.rect.w <= 0 || b.rect.h <= 0) continue;
+          final cx = b.rect.x + b.rect.w * 0.5, cy = b.rect.y + b.rect.h * 0.5;
+          final d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+          if (d2 < bestD2) { bestD2 = d2; best = NvChartSelection(b.seriesIdx, b.pointIdx); }
+        }
+        return best;
+      }
+      if (composed) return findLine(14.0) ?? findBar() ?? findLine(null);
+      if (spec.kind == NvChartKind.bar || spec.kind == NvChartKind.stackedBar) return findBar();
+      return findLine(null);
   }
 }

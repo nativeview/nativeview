@@ -112,6 +112,10 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     assert!(tier1.contains("{border-color:ButtonBorder}"));
     assert!(tier1.contains("{border-color:FieldText;background:Field;color:FieldText}"));
     assert!(tier1.contains("{border-color:CanvasText;background:Canvas;color:CanvasText}"));
+    assert!(
+        tier1.contains(".nv[data-slot=\"popover-arrow\"],.nv[data-slot=\"tooltip-arrow\"]"),
+        "tier-1 forced-colors baseline must map popover-arrow and tooltip-arrow to Canvas/CanvasText"
+    );
     // Geometry guard: a border shorthand/width here would add a border to border-less
     // `[role=button]` wrappers (e.g. the Tooltip trigger) and jump layout when forced colors toggles.
     for forbidden in ["border:", "border-width", "border-style", "outline:"] {
@@ -127,6 +131,14 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     let checked_rule = ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}";
     let selected_rule = ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}";
     let invalid_rule = ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}";
+    let slider_rail_rule = ":where(.nv[data-slot=\"slider-rail\"],.nv[data-slot=\"range-slider-rail\"]){forced-color-adjust:none!important;background:Canvas!important;border-color:CanvasText!important}";
+    let slider_fill_rule = ":where(.nv[data-slot=\"slider-fill\"],.nv[data-slot=\"range-slider-fill\"]){forced-color-adjust:none!important;background:Highlight!important;border-color:Highlight!important}";
+    let slider_thumb_rule = ":where(.nv[data-slot=\"slider-thumb\"],.nv[data-slot=\"range-slider-thumb-low\"],.nv[data-slot=\"range-slider-thumb-high\"]){forced-color-adjust:none!important;background:Canvas!important;border-color:Highlight!important}";
+    let spinner_ring_rule = ":where(.nv[data-slot=\"spinner-ring\"]){forced-color-adjust:none!important;border-color:CanvasText!important;border-top-color:Highlight!important}";
+    let skeleton_line_rule = ":where(.nv[data-slot=\"skeleton-line\"]){border-color:GrayText!important}";
+    let hold_fill_rule = ":where(.nv[data-slot=\"hold-to-confirm-fill\"]){forced-color-adjust:none!important;opacity:1!important;background:transparent!important;border-bottom:3px solid Highlight!important;border-inline-end-color:Highlight!important}";
+    let slider_disabled_fill_rule = ":where(.nv[aria-disabled=\"true\"] .nv[data-slot=\"slider-fill\"],.nv[aria-disabled=\"true\"] .nv[data-slot=\"range-slider-fill\"]){background:GrayText!important;border-color:GrayText!important}";
+    let hold_disabled_fill_rule = ":where(.nv[aria-disabled=\"true\"] .nv[data-slot=\"hold-to-confirm-fill\"]){background:transparent!important;border-color:GrayText!important}";
     let svg_rule = ":where(svg.nv){color:CanvasText!important}";
     let btn_svg_rule = ":where(button.nv svg.nv){color:ButtonText!important}";
     let link_svg_rule = ":where(a.nv svg.nv){color:LinkText!important}";
@@ -140,6 +152,30 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     let invalid_pos = unlayered
         .find(invalid_rule)
         .expect("invalid rule with uniform :where() 0,0,0 specificity");
+    let slider_rail_pos = unlayered
+        .find(slider_rail_rule)
+        .expect("slider rail forced-colors rule");
+    let slider_fill_pos = unlayered
+        .find(slider_fill_rule)
+        .expect("slider fill forced-colors rule");
+    let slider_thumb_pos = unlayered
+        .find(slider_thumb_rule)
+        .expect("slider thumb forced-colors rule");
+    let spinner_ring_pos = unlayered
+        .find(spinner_ring_rule)
+        .expect("spinner ring forced-colors rule");
+    let skeleton_line_pos = unlayered
+        .find(skeleton_line_rule)
+        .expect("skeleton line forced-colors rule");
+    let hold_fill_pos = unlayered
+        .find(hold_fill_rule)
+        .expect("hold-to-confirm fill forced-colors rule");
+    let slider_disabled_fill_pos = unlayered
+        .find(slider_disabled_fill_rule)
+        .expect("disabled slider fill GrayText rule");
+    let hold_disabled_fill_pos = unlayered
+        .find(hold_disabled_fill_rule)
+        .expect("disabled hold-to-confirm fill GrayText rule");
     let svg_pos = unlayered
         .find(svg_rule)
         .expect("svg CanvasText rule with uniform :where() 0,0,0 specificity");
@@ -160,10 +196,18 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
         disabled_pos > checked_pos
             && disabled_pos > selected_pos
             && disabled_pos > invalid_pos
-            && disabled_pos > link_svg_pos,
-        "disabled GrayText rule MUST follow checked/selected/invalid/SVG rules at equal (0,0,0) specificity so disabled controls always render GrayText"
+            && disabled_pos > slider_rail_pos
+            && disabled_pos > slider_fill_pos
+            && disabled_pos > slider_thumb_pos
+            && disabled_pos > spinner_ring_pos
+            && disabled_pos > skeleton_line_pos
+            && disabled_pos > hold_fill_pos
+            && disabled_pos > link_svg_pos
+            && slider_disabled_fill_pos > disabled_pos
+            && hold_disabled_fill_pos > disabled_pos,
+        "disabled GrayText rules MUST follow enabled slider/checked/selected/invalid/SVG rules at equal (0,0,0) specificity so disabled controls always render GrayText"
     );
-    assert!(unlayered.contains("dialog.nv::backdrop{background:Canvas;opacity:.75}"));
+    assert!(unlayered.contains("dialog.nv::backdrop,.nv[data-nv-plain-popover=\"modal\"]::backdrop,.nv[data-nv-plain-popover][aria-modal=\"true\"]::backdrop{background:Canvas;opacity:.75}"));
     assert!(unlayered.contains("svg.nv{forced-color-adjust:auto}"));
     assert!(unlayered.contains("canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}"));
 

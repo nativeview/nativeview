@@ -110,6 +110,10 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS: u32 = 1 << 1;
     /// `KeyboardInsets` flag: OS already shrinks the window above the keyboard (`adjustResize`).
     pub const NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
+    /// Gap (logical px/dp) kept between a revealed focused field and the keyboard's top edge.
+    pub const NV_KEYBOARD_REVEAL_MARGIN_PX: u32 = 8;
+    /// Minimum keyboard width share (percent, 90 = 0.90) treated as a docked bottom band.
+    pub const NV_KEYBOARD_DOCK_MIN_WIDTH_PCT: u32 = 90;
     /// `NV_SERVICE_WINDOW` push event describing what the host renders with: an
     /// `NV_HOST_ENVIRONMENT_HEADER_BYTES` little-endian header (`host_toolkit: u32` =
     /// `NV_HOST_TOOLKIT_*`, `table_count: u32`) followed by `table_count` little-endian `u64` keys
@@ -137,6 +141,26 @@ nativeview_abi_macros::abi_consts! {
     /// `NvDisplayCutoutReport`: the OS values cutout geometry is derived from. The runtime derives
     /// it and passes the result to the app as `NV_EVENT_WINDOW_DISPLAY_CUTOUT`.
     pub const NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT: u32 = 7;
+    /// `NV_SERVICE_WINDOW` push event carrying a 20-byte little-endian `DisplayCornerRadii`
+    /// payload (`top_left, top_right, bottom_right, bottom_left: f32`, `continuous: u32` in `0..=1`).
+    pub const NV_EVENT_WINDOW_DISPLAY_CORNERS: u32 = 8;
+    /// Exact byte length of an `NV_EVENT_WINDOW_DISPLAY_CORNERS` payload (`4 × f32 + u32`).
+    pub const NV_WINDOW_DISPLAY_CORNERS_BYTES: u32 = 20;
+    /// `NV_SERVICE_WINDOW` push event carrying the host's [`ColorScheme`]: a 4-byte little-endian
+    /// `u32` (`1` = `Light`, `2` = `Dark`).
+    pub const NV_EVENT_WINDOW_COLOR_SCHEME: u32 = 9;
+    /// Exact byte length of an `NV_EVENT_WINDOW_COLOR_SCHEME` payload (`u32`).
+    pub const NV_WINDOW_COLOR_SCHEME_BYTES: u32 = 4;
+    /// `NV_SERVICE_WINDOW` push event carrying the host's high-contrast preference: a 4-byte
+    /// little-endian `u32` (`1` = high contrast, `0` = normal contrast).
+    pub const NV_EVENT_WINDOW_HIGH_CONTRAST: u32 = 10;
+    /// Exact byte length of an `NV_EVENT_WINDOW_HIGH_CONTRAST` payload (`u32`).
+    pub const NV_WINDOW_HIGH_CONTRAST_BYTES: u32 = 4;
+    /// `NV_SERVICE_WINDOW` push event carrying whether the host is rendering for print: a 4-byte
+    /// little-endian `u32` (`1` = printing, `0` = screen).
+    pub const NV_EVENT_WINDOW_PRINTING: u32 = 11;
+    /// Exact byte length of an `NV_EVENT_WINDOW_PRINTING` payload (`u32`).
+    pub const NV_WINDOW_PRINTING_BYTES: u32 = 4;
     /// Exact byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` payload.
     pub const NV_DISPLAY_CUTOUT_REPORT_BYTES: u32 = 144;
     /// Byte length of the `NV_EVENT_WINDOW_DISPLAY_CUTOUT` header (`4 × f32 + u8 + u8 + u16`).

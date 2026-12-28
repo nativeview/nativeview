@@ -166,21 +166,11 @@ impl WindowChromeHit {
     /// `HTMAXBUTTON`, etc.) for this classification.
     #[inline]
     pub const fn to_win32_nchittest(self) -> i32 {
-        match self {
-            Self::Client => 1,             // HTCLIENT
-            Self::Caption => 2,            // HTCAPTION
-            Self::MinimizeButton => 8,     // HTMINBUTTON
-            Self::MaximizeButton => 9,     // HTMAXBUTTON (Windows 11 Snap Layouts)
-            Self::ResizeLeft => 10,        // HTLEFT
-            Self::ResizeRight => 11,       // HTRIGHT
-            Self::ResizeTop => 12,         // HTTOP
-            Self::ResizeTopLeft => 13,     // HTTOPLEFT
-            Self::ResizeTopRight => 14,    // HTTOPRIGHT
-            Self::ResizeBottom => 15,      // HTBOTTOM
-            Self::ResizeBottomLeft => 16,  // HTBOTTOMLEFT
-            Self::ResizeBottomRight => 17, // HTBOTTOMRIGHT
-            Self::CloseButton => 20,       // HTCLOSE
-        }
+        // Indexed by `WindowChromeHit as usize` (0..=12): HTCLIENT, HTCAPTION, HTMINBUTTON,
+        // HTMAXBUTTON, HTCLOSE, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTBOTTOM,
+        // HTBOTTOMLEFT, HTBOTTOMRIGHT.
+        const WIN32_HIT: [i32; 13] = [1, 2, 8, 9, 20, 10, 11, 12, 13, 14, 15, 16, 17];
+        WIN32_HIT[self as usize]
     }
 
     /// Returns `true` when this hit lies on an outer resize edge or corner.

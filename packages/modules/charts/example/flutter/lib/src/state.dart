@@ -7,7 +7,7 @@ import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 int _rgba(int r, int g, int b, [int a = 0xFF]) =>
     (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24);
 
-/// Canonical ordered list of all 7 [NvChartKind] visualizations matching `charts/example/src/state.rs`.
+/// Canonical ordered list of all 10 [NvChartKind] visualizations matching `charts/example/src/state.rs`.
 const List<NvChartKind> allChartKinds = <NvChartKind>[
   NvChartKind.line,
   NvChartKind.area,
@@ -16,6 +16,9 @@ const List<NvChartKind> allChartKinds = <NvChartKind>[
   NvChartKind.sparkline,
   NvChartKind.treemap,
   NvChartKind.heatmap,
+  NvChartKind.pie,
+  NvChartKind.donut,
+  NvChartKind.composed,
 ];
 
 extension ChartKindShowcaseMeta on NvChartKind {
@@ -27,6 +30,9 @@ extension ChartKindShowcaseMeta on NvChartKind {
         NvChartKind.sparkline => 'Sparkline',
         NvChartKind.treemap => 'Treemap',
         NvChartKind.heatmap => 'Heatmap',
+        NvChartKind.pie => 'Pie',
+        NvChartKind.donut => 'Donut',
+        NvChartKind.composed => 'Composed',
       };
 
   String get keyName => switch (this) {
@@ -37,6 +43,9 @@ extension ChartKindShowcaseMeta on NvChartKind {
         NvChartKind.sparkline => 'kind-btn-sparkline',
         NvChartKind.treemap => 'kind-btn-treemap',
         NvChartKind.heatmap => 'kind-btn-heatmap',
+        NvChartKind.pie => 'kind-btn-pie',
+        NvChartKind.donut => 'kind-btn-donut',
+        NvChartKind.composed => 'kind-btn-composed',
       };
 
   String get title => switch (this) {
@@ -47,6 +56,9 @@ extension ChartKindShowcaseMeta on NvChartKind {
         NvChartKind.sparkline => 'Frame Pacing Trend',
         NvChartKind.treemap => 'Workspace Module Footprint',
         NvChartKind.heatmap => 'Host Latency Matrix',
+        NvChartKind.pie => 'Traffic Distribution',
+        NvChartKind.donut => 'Plan Revenue Split',
+        NvChartKind.composed => 'Orders & Conversion Rate',
       };
 
   String get subtitle => switch (this) {
@@ -64,11 +76,14 @@ extension ChartKindShowcaseMeta on NvChartKind {
           'Two-level squarified treemap with grouped tiles, KB details, and diagonal hatching.',
         NvChartKind.heatmap =>
           '2D latency intensity matrix with host columns, kind rows, and annotated cells.',
+        NvChartKind.pie => 'Polar pie chart with proportional slices.',
+        NvChartKind.donut => 'Polar donut chart with cutout and center metric.',
+        NvChartKind.composed => 'Mixed bars and lines with dual left/right Y-axes.',
       };
 
   bool get supportsYScale => switch (this) {
-        NvChartKind.line || NvChartKind.area || NvChartKind.bar || NvChartKind.stackedBar => true,
-        NvChartKind.sparkline || NvChartKind.treemap || NvChartKind.heatmap => false,
+        NvChartKind.line || NvChartKind.area || NvChartKind.bar || NvChartKind.stackedBar || NvChartKind.composed => true,
+        NvChartKind.sparkline || NvChartKind.treemap || NvChartKind.heatmap || NvChartKind.pie || NvChartKind.donut => false,
       };
 }
 

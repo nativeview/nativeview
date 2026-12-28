@@ -134,7 +134,7 @@ Every language SDK lets you exercise `canShare()` and `share(...)` flows (includ
   <Tab label="Windows">
     - **STA UI thread required**: `IDataTransferManagerInterop::ShowShareUIForWindow` (loaded dynamically from `combase.dll`) requires an interactive window station, an STA thread (`COINIT_APARTMENTTHREADED`), and a visible HWND owned by the calling thread. Calling from an MTA or headless thread returns `ShareError::Unsupported`.
     - **Synchronous dispatch**: On Windows, `NativeShare::share` invokes the completion callback inline and returns `None` (requests cannot be cancelled after launch).
-    - **No file sharing**: Payloads with `file_paths` return `ShareError::Unsupported`.
+    - File attachments open a Simple MAPI compose dialog. Without a compatible mail client, the host returns `ShareError::Unsupported`.
     - **Completion semantics**: Because the WinRT interop trigger has no dismissal callback wired, `ShareOutcome::Completed` (`"windows.share_ui"` or `"windows.mailto"` for the `ShellExecuteW` fallback) is reported as soon as the share UI or mail client opens.
   </Tab>
   <Tab label="Linux">

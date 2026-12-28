@@ -15,7 +15,8 @@ bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept {
          a.read_only == b.read_only && a.required == b.required && a.modal == b.modal && a.live == b.live && a.invalid == b.invalid &&
          a.busy == b.busy && a.multiselectable == b.multiselectable && a.orientation == b.orientation &&
          a.autocomplete == b.autocomplete && a.controls == b.controls && a.labelled_by == b.labelled_by &&
-         a.described_by == b.described_by && a.active_descendant == b.active_descendant;
+         a.described_by == b.described_by && a.active_descendant == b.active_descendant &&
+         a.pos_in_set == b.pos_in_set && a.set_size == b.set_size;
 }
 
 GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept {
@@ -106,6 +107,11 @@ namespace gtk_internal {
 
 WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint) noexcept {
   if (realizing_paint) return WidgetKind::Fixed;
+  // Paragraph roots with inline embedded widgets (`Display::InlineBlock | InlineFlex`) use a
+  // `GtkFixed` container hosting an internal `GtkLabel` plus the inline widget children.
+  if (node.paragraph.has_value() && (node.paragraph->flags & host::kParagraphFlagHasPlaceholders) != 0u) {
+    return WidgetKind::Fixed;
+  }
   switch (node.kind) {
     case host::NodeKind::Text: return WidgetKind::Label;
     case host::NodeKind::Scroll: return WidgetKind::Scrolled;
@@ -122,7 +128,7 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.role = accessible_role(node);
   const host::AccessibilityData& a = node.a11y;
   s.disabled = node.interaction.disabled;
-  s.hidden = a.hidden || node.display_none || node.visibility_hidden;
+  s.hidden = a.hidden || a.until_found || node.interaction.inert || node.display_none || node.visibility_hidden;
   if (s.hidden) { if (!node.debug_id.id.empty()) s.label.assign(host::raw_accessible_label(node)); return s; }
   if (host::is_effective_presentation(node)) return s;
   s.label.assign(host::accessible_label(node));
@@ -144,6 +150,8 @@ GtkNodeSemantics node_semantics(const host::NodeData& node, std::optional<host::
   s.multiselectable = a.multiselectable;
   s.orientation = a.orientation;
   s.autocomplete = a.autocomplete;
+  s.pos_in_set = a.pos_in_set;
+  s.set_size = a.set_size;
   if (relations) {
     s.controls.assign(relations->controls);
     s.labelled_by.assign(relations->labelled_by);
@@ -166,6 +174,16 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& s) {
     gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_LEVEL, static_cast<int>(s.level), -1);
   } else {
     gtk_accessible_reset_property(acc, GTK_ACCESSIBLE_PROPERTY_LEVEL);
+  }
+  if (s.pos_in_set != 0u) {
+    gtk_accessible_update_relation(acc, GTK_ACCESSIBLE_RELATION_POS_IN_SET, static_cast<int>(s.pos_in_set), -1);
+  } else {
+    gtk_accessible_reset_relation(acc, GTK_ACCESSIBLE_RELATION_POS_IN_SET);
+  }
+  if (s.set_size != 0u) {
+    gtk_accessible_update_relation(acc, GTK_ACCESSIBLE_RELATION_SET_SIZE, static_cast<int>(s.set_size), -1);
+  } else {
+    gtk_accessible_reset_relation(acc, GTK_ACCESSIBLE_RELATION_SET_SIZE);
   }
   gtk_accessible_update_property(acc, GTK_ACCESSIBLE_PROPERTY_MULTI_LINE, s.multiline ? TRUE : FALSE,
                                  GTK_ACCESSIBLE_PROPERTY_READ_ONLY, s.read_only ? TRUE : FALSE, GTK_ACCESSIBLE_PROPERTY_REQUIRED, s.required ? TRUE : FALSE,
@@ -301,6 +319,16 @@ void NvGtkHost::apply_semantics(GtkNodeView& view, const host::NodeData& node) {
     relations_dirty_ = true;
   }
   GtkNodeSemantics sem = gtk_internal::node_semantics(node, rels);
+  if (!sem.hidden && scene_ != nullptr && !host::is_effective_presentation(node) &&
+      ((rels.has_value() && !rels->labelled_by.empty()) ||
+       (sem.label.empty() && node.kind != host::NodeKind::Text && !node.paragraph.has_value() &&
+        host::role_supports_name_from_content(host::aria_role(node))))) {
+    thread_local host::AccNameScratch acc_scratch;
+    std::string computed;
+    const std::string_view lby = rels.has_value() ? rels->labelled_by : std::string_view{};
+    host::compute_accessible_name_into(scene_->reader(), tables_, node.index, computed, acc_scratch, lby);
+    if (!computed.empty()) sem.label = std::move(computed);
+  }
   if (sem == view.sem && view.synced) return;
   const bool rels_changed = !view.synced || sem.controls != view.sem.controls ||
                             sem.labelled_by != view.sem.labelled_by || sem.described_by != view.sem.described_by ||

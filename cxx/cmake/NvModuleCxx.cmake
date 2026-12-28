@@ -328,3 +328,84 @@ function(nv_define_apple_view_module)
     endif()
   endif()
 endfunction()
+
+# Compile the same providers for SwiftUI and C++ Apple shells. Each provider's
+# generated HostRegistration supplies the ops table, cancellation and wire bridge
+# just as it does under SwiftPM.
+function(nv_prepare_swift_provider name title construct)
+  if(NOT APPLE OR NOT CMAKE_GENERATOR MATCHES "Ninja|Xcode")
+    return()
+  endif()
+  _nv_mod_get_repo_root(root)
+  nv_ensure_abi_codegen()
+  set(abi "${root}/packages/core/host-cxx/include")
+  set(swift "${root}/packages/core/host-swift/Sources")
+  if(NOT TARGET NativeViewHostAbi)
+    foreach(runtime NativeViewHost NativeViewHostAbi)
+      file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${swift}/${runtime}/*.swift")
+      add_library(${runtime} STATIC EXCLUDE_FROM_ALL ${sources})
+      set_target_properties(${runtime} PROPERTIES Swift_LANGUAGE_VERSION 6)
+      target_include_directories(${runtime} PUBLIC "${abi}" "${CMAKE_CURRENT_BINARY_DIR}")
+    endforeach()
+    target_link_libraries(NativeViewHostAbi PUBLIC NativeViewHost)
+  endif()
+  set(out "${CMAKE_CURRENT_BINARY_DIR}")
+  set(module "NativeView${title}Apple")
+  set(dir "${out}/include/nv/${name}/apple")
+  file(MAKE_DIRECTORY "${dir}")
+  file(CONFIGURE OUTPUT "${out}/Registration.generated.swift" CONTENT [=[
+import CNvAbi
+import NativeViewHost
+import NativeViewHostAbi
+import Foundation
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+@MainActor private var installed: @title@HostRegistration?
+@MainActor private var events: DirectEventSinkBox?
+
+@MainActor @_cdecl("nv_@name@_apple_bind")
+public func bind(_ reg: NvDirectRegisterOpsFn, _ unregister: NvDirectUnregisterOpsFn?,
+                 _ wire: NvDirectRegisterWireBridgeFn?, _ sink: NvDirectEventSink) -> Int32 {
+    unbind()
+    let box = DirectEventSinkBox(sink)
+    let provider = @construct@
+    let registration = @title@HostRegistration(provider)
+    let result = registration.register(with: reg, unregister: unregister, wireRegister: wire)
+    if result >= 0 {
+        installed = registration
+        events = box
+    } else { box.invalidate() }
+    return result
+}
+
+@MainActor @_cdecl("nv_@name@_apple_unbind")
+public func unbind() {
+    events?.invalidate()
+    events = nil
+    installed?.unregister()
+    installed = nil
+}
+]=] @ONLY)
+  file(CONFIGURE OUTPUT "${dir}/host.generated.hpp" CONTENT [=[
+#pragma once
+#include <nv/generated/nv_runtime_abi.generated.h>
+namespace nv::@name@ {
+extern "C" int32_t nv_@name@_apple_bind(NvDirectRegisterOpsFn, NvDirectUnregisterOpsFn,
+                                        NvDirectRegisterWireBridgeFn, NvDirectEventSink);
+extern "C" void nv_@name@_apple_unbind();
+inline constexpr auto bind_apple = nv_@name@_apple_bind;
+inline constexpr auto unbind_apple = nv_@name@_apple_unbind;
+}
+]=] @ONLY)
+  file(GLOB sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/apple/Sources/${module}/*.swift")
+  set(target "nv_${name}_apple")
+  add_library(${target} STATIC EXCLUDE_FROM_ALL ${sources} "${out}/Registration.generated.swift")
+  add_library(nv::${name}_apple ALIAS ${target})
+  set_target_properties(${target} PROPERTIES Swift_LANGUAGE_VERSION 6 Swift_MODULE_NAME "${module}")
+  target_include_directories(${target} PUBLIC "${out}/include" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cxx/include")
+  target_link_libraries(${target} PUBLIC NativeViewHostAbi)
+endfunction()

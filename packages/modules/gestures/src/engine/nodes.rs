@@ -12,7 +12,7 @@ use super::{GestureEngineState, MAX_ATTACHED_NODES, MAX_INSTANCES, NODE_DEADLINE
 use crate::compose::{Composition, RelationKind, TreePriority};
 use crate::config::PointerFilter;
 use crate::graph::{
-    GestureGraphRes, GroupDesc, MAX_GRAPH_GROUPS, MAX_GRAPH_RELATIONS, NO_PARENT, RelationDesc,
+    GestureGraphRes, GroupDesc, MAX_GRAPH_GROUPS, MAX_GRAPH_RELATIONS, RelationDesc,
 };
 use crate::handle::GestureHandle;
 use crate::table::GestureTable;
@@ -76,7 +76,7 @@ pub(crate) struct AttachedNode {
 
 const NO_GROUP: GroupDesc = GroupDesc {
     op: Composition::Simultaneous,
-    parent: NO_PARENT,
+    parent: crate::graph::GestureGroupIndex::NONE,
     position: 0,
     implicit: false,
 };
@@ -107,7 +107,7 @@ impl AttachedNode {
         core::iter::from_fn(move || {
             let (g, pos) = cur;
             let grp = self.groups().get(g as usize)?;
-            cur = (grp.parent, grp.position);
+            cur = (grp.parent.raw(), grp.position);
             Some((g, pos))
         })
     }
@@ -117,7 +117,7 @@ impl AttachedNode {
         let groups = self
             .groups()
             .iter()
-            .filter(|x| x.parent == g)
+            .filter(|x| x.parent.raw() == g)
             .map(|x| x.position);
         groups
             .chain(leaves.filter(|&(p, _)| p == g).map(|(_, pos)| pos))
@@ -215,7 +215,7 @@ impl GestureEngineState {
             self.pool[i] = Some(Instance {
                 node: n as u8,
                 slot: slot as u8,
-                parent: leaf.parent,
+                parent: leaf.parent.raw(),
                 position: leaf.position,
                 priority: leaf.priority,
                 handle: leaf.handle,
@@ -350,6 +350,6 @@ impl GestureEngineState {
             self.order[at] = i as u8;
             len += 1;
         }
-        self.order_len = len as u8;
+        self.order_len = super::InstanceOrderLen(len as u8);
     }
 }

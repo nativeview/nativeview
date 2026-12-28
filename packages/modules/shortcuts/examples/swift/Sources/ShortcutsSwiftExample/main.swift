@@ -72,6 +72,7 @@ let cmdK = ShortcutSpec(
     mods: 1, // PRIMARY
     trigger: .physical(.keyK),
     inputPolicy: .allowInTextInput,
+    controlPolicy: .blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false
 )
@@ -89,6 +90,7 @@ let input = ShortcutInput(
     alt: false,
     repeat: false,
     inTextInput: true,
+    inInteractiveControl: false,
     isComposing: false,
     keyCode: 0
 )

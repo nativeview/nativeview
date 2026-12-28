@@ -3,15 +3,30 @@
 #include <nv/windows/host_window_internal.hpp>
 
 #include <nv/host/utf16.hpp>
+#if defined(_WIN32)
+#include <nv/host/win32_display_corners.hpp>
+#endif
 
 #include <windowsx.h>
 
+#include <cmath>
 #include <cwchar>
 #include <string>
 
 namespace nv::win {
 
 using host_window_internal::ScopedFlag;
+
+bool NvWinHost::sync_window_display_corners(HWND hwnd) noexcept {
+#if defined(_WIN32)
+  const UINT dpi = (hwnd != nullptr && ::IsWindow(hwnd)) ? ::GetDpiForWindow(hwnd) : 0u;
+  const float dpi_scale = dpi > 0u ? static_cast<float>(dpi) / 96.0f : config_.scale_factor;
+  return set_display_corners(host::query_win32_window_display_corners(hwnd, dpi_scale));
+#else
+  (void)hwnd;
+  return set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u});
+#endif
+}
 
 LRESULT CALLBACK NvWinHostWindow::static_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
   NvWinHostWindow* self = nullptr;
@@ -34,6 +49,9 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_SIZE:
       if (!in_dpi_change_) sync_surface_size();
       return 0;
+    case WM_STYLECHANGED:
+      (void)host_->sync_window_display_corners(hwnd_);
+      break;
     case WM_DPICHANGED: {
       const UINT new_dpi = static_cast<UINT>(HIWORD(wparam));
       const float new_scale = new_dpi > 0u ? static_cast<float>(new_dpi) / 96.0f : dpi_scale();
@@ -104,6 +122,18 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       host_->visual_tree().sync_native_children(effective_dpi_scale());
       return 0;
     case WM_APP_A11Y_ACTION: drain_a11y_actions(); return 0;
+    case WM_APP_KEYBOARD_INSETS: {
+      WinKeyboardInsetEvent ev{};
+      bool has = false;
+      {
+        std::lock_guard<std::mutex> lock(keyboard_delivery_->mu);
+        has = keyboard_delivery_->has_pending;
+        ev = keyboard_delivery_->pending;
+        keyboard_delivery_->has_pending = false;
+      }
+      if (has && host_ != nullptr) (void)host_->push_keyboard_insets(ev.height, ev.animation_duration_ms, ev.flags);
+      return 0;
+    }
     case WM_GETOBJECT:
       if (a11y_ != nullptr && a11y_->wants_wm_getobject(lparam)) {
         if (!a11y_->is_active()) {
@@ -134,6 +164,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_SYSKEYDOWN: on_key(wparam, lparam, true); return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP: on_key(wparam, lparam, false); return 0;
+    case WM_PASTE: if (handle_paste_clipboard(0u)) return 0; break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
     case WM_RBUTTONDOWN:
@@ -236,7 +267,13 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       host_->set_on_change({});      // no repaint / overlay resync from here on
       host_->set_on_scene_sync({});  // no UIA sync during teardown
       host_->set_on_post_sync({});
+      {
+        std::lock_guard<std::mutex> lock(keyboard_delivery_->mu);
+        keyboard_delivery_->revoked = true;
+        keyboard_delivery_->wake_hwnd = nullptr;
+      }
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
+      input_pane_guard_.reset();     // detach IInputPane handlers before destroying HWND
       (void)::RemovePropW(hwnd_, L"MicrosoftTabletPenServiceProperty");
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
       message_hook_ = {};
@@ -244,9 +281,9 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
         teardown(options_.surface_id);
       }
-      if (live_paint_timer_active_) {
+      if (live_paint_interval_ms_) {
         ::KillTimer(hwnd, kLivePaintTimerId);
-        live_paint_timer_active_ = false;
+        live_paint_interval_ms_ = 0u;
       }
       if (tick_timer_active_) {
         ::KillTimer(hwnd, kTickTimerId);

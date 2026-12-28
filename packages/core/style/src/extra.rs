@@ -13,7 +13,7 @@ use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
     AnchorPlacement, AnchorSizeMatch, BlendMode, BoxBorders, BoxShadow, CalcTable, HitOutset,
     Isolation, MaskImage, OverflowAnchor, OverscrollBehavior, PointerCaptureMode, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, TouchAction,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Scrollbars, TouchAction,
 };
 use nativeview_tables::rules::NodeSelectors;
 use nativeview_tables::transform::Transform2D;
@@ -83,6 +83,8 @@ pub struct TypedStyleExtra {
     pub filter: Option<Arc<FilterList>>,
     /// `backdrop-filter` list (`Some(empty)` = `none`); `None` leaves it untouched.
     pub backdrop_filter: Option<Arc<FilterList>>,
+    /// Scrollbar visibility policy (`Auto`, `Always`, `Never`).
+    pub scrollbars: Option<Scrollbars>,
     /// Horizontal scroll-chaining / bounce overscroll behavior.
     pub overscroll_behavior_x: Option<OverscrollBehavior>,
     /// Vertical scroll-chaining / bounce overscroll behavior.
@@ -161,6 +163,7 @@ impl TypedStyleExtra {
             && self.box_shadows.is_none()
             && self.filter.is_none()
             && self.backdrop_filter.is_none()
+            && self.scrollbars.is_none()
             && self.overscroll_behavior_x.is_none()
             && self.overscroll_behavior_y.is_none()
             && self.overflow_anchor.is_none()
@@ -278,6 +281,12 @@ impl crate::TypedStyle {
     #[inline]
     pub fn hit_outset_value(&self) -> Option<HitOutset> {
         self.extra.as_deref().and_then(|e| e.hit_outset)
+    }
+
+    /// Read-only view of `scrollbars` when set.
+    #[inline]
+    pub fn scrollbars_value(&self) -> Option<Scrollbars> {
+        self.extra.as_deref().and_then(|e| e.scrollbars)
     }
 
     /// Read-only view of `touch_action` when set.

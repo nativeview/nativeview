@@ -30,13 +30,13 @@ pub const FILESYSTEM_DEVTOOLS_PLUGIN_ID: &str = "nv.filesystem";
 /// Builds the runtime [`ViewDevToolsPlugin`] for `nativeview-filesystem` (`"nv.filesystem"`).
 #[must_use]
 pub fn filesystem_devtools_plugin(recorder: FilesystemDevToolsRecorder) -> ViewDevToolsPlugin {
-    let ui_rec = recorder.clone();
-    let snap_rec = recorder.clone();
-    let act_rec = recorder;
-
-    ViewDevToolsPlugin::new(plugin_meta(), move |ctx| ui::build_view(ctx, ui_rec.clone()))
-        .with_snapshot(move |_ctx| build_snapshot(&snap_rec))
-        .with_action_handler(move |action, args, _ctx| handle_action(&act_rec, action, args))
+    nativeview_view::devtools::dt_build_recorder_plugin(
+        plugin_meta(),
+        recorder,
+        ui::build_view,
+        build_snapshot,
+        handle_action,
+    )
 }
 
 /// Registers the `"nv.filesystem"` DevTools plugin globally on the current UI thread.
@@ -118,7 +118,7 @@ fn build_snapshot(recorder: &FilesystemDevToolsRecorder) -> PluginValue {
                     ("kind", PluginValue::str(e.kind.as_str())),
                     ("path", PluginValue::str(e.path)),
                     ("bytes", PluginValue::Int(e.bytes as i64)),
-                    ("duration_us", PluginValue::Int(e.duration_us as i64)),
+                    ("duration_us", PluginValue::Int(e.duration_us.0 as i64)),
                     (
                         "error",
                         match e.error {
@@ -132,9 +132,7 @@ fn build_snapshot(recorder: &FilesystemDevToolsRecorder) -> PluginValue {
     ])
 }
 
-fn find_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
+use nativeview_view::devtools::plugin_arg as find_arg;
 
 fn handle_action(
     recorder: &FilesystemDevToolsRecorder,

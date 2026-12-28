@@ -208,3 +208,148 @@ fn scroll_fading_edge_fades_active_edges_with_zero_warm_allocs() {
     res.unwrap();
     assert_eq!(allocs, 0, "warm Skia replay with fading edges must be zero-alloc");
 }
+
+#[test]
+fn scroll_fading_edge_never_dims_overlay_scrollbar_thumb() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let scroller = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(sc).background(Rgba::BLACK);
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(35.0);
+
+        let content = tx.create();
+        tx.edit::<Layout>(content)
+            .width(Length::points(200.0))
+            .height(Length::points(400.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(content).background(Rgba::WHITE);
+        tx.set_children(sc, &[content]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        sc
+    };
+
+    let mut backend = make_backend(200.0, 100.0);
+    backend.commit(&store, &changes).unwrap();
+    // Scroll slightly past top (y = 20) so BOTH top fading edge and bottom fading edge are active,
+    // while the vertical overlay scrollbar thumb starts inside the top fade band (y ≈ 7..30).
+    backend.set_scroll_offset(&store, scroller, 0.0, 20.0);
+    let mut pb_faded = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pb_faded, ColorRgba::BLACK);
+
+    // Content at x=50 inside the top fade band (y=8) is dimmed by the fading-edge mask.
+    assert!(
+        pixel(&pb_faded, 50, 8).0 < 120,
+        "content inside top fade band should be dimmed, got {:?}",
+        pixel(&pb_faded, 50, 8)
+    );
+
+    // Compare against BOTH an identical `Scrollbars::Never` faded reference AND an identical
+    // unfaded reference (`fading_edge_length = 0.0`): the thumb over the top fade band must be
+    // distinctly brighter than the faded content underneath and retain full un-dimmed thumb color.
+    let thumb_px = pixel(&pb_faded, 194, 12);
+    let mut changes_never = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).scrollbars(Scrollbars::Never);
+        tx.commit_into(&mut changes_never);
+    }
+    backend.commit(&store, &changes_never).unwrap();
+    let mut pb_hidden = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pb_hidden, ColorRgba::BLACK);
+    let hidden_px = pixel(&pb_hidden, 194, 12);
+    assert_ne!(
+        thumb_px, hidden_px,
+        "overlay thumb must paint visibly above the faded content band"
+    );
+    // Notice `SCROLLBAR_THUMB_COLOR = rgba(148, 163, 184, 150)` has higher B than R, whereas gray
+    // faded white content has R == G == B: check exact blue-over-red chroma delta matches unfaded!
+    let mut changes_unfade = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller)
+            .scrollbars(Scrollbars::Auto)
+            .fading_edge_length(0.0);
+        tx.commit_into(&mut changes_unfade);
+    }
+    backend.commit(&store, &changes_unfade).unwrap();
+    let mut pb_unfade = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pb_unfade, ColorRgba::BLACK);
+    let unfade_thumb_px = pixel(&pb_unfade, 194, 12);
+    let faded_chroma = i16::from(thumb_px.2) - i16::from(thumb_px.0);
+    let unfaded_chroma = i16::from(unfade_thumb_px.2) - i16::from(unfade_thumb_px.0);
+    assert!(
+        faded_chroma >= 18 && (faded_chroma - unfaded_chroma).abs() <= 4,
+        "thumb chroma over top fade band ({faded_chroma}, px={thumb_px:?}) must match un-dimmed thumb ({unfaded_chroma}, px={unfade_thumb_px:?})"
+    );
+}
+
+#[test]
+fn rtl_scrollbar_thumb_renders_on_left_edge_and_matches_oracle() {
+    use nativeview_tables::tables::{Direction, FlexDirection};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let scroller = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0));
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column)
+            .direction(Direction::Rtl);
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .scrollbars(Scrollbars::Auto);
+        let content = tx.create();
+        tx.edit::<Layout>(content)
+            .width(Length::points(200.0))
+            .height(Length::points(400.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(content).background(Rgba::WHITE);
+        tx.set_children(sc, &[content]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        sc
+    };
+
+    let mut backend = make_backend(200.0, 100.0);
+    backend.commit(&store, &changes).unwrap();
+    let mut pb = PixelBuffer::new(200, 100);
+    backend.rasterize(&mut pb, ColorRgba::BLACK);
+
+    // Under RTL, vertical overlay thumb sits on the LEFT edge (x ≈ 5), NOT the right edge (x ≈ 194),
+    // and the display-list oracle agrees with the emitted FillRoundedRect thumb position.
+    let left_px = pixel(&pb, 5, 12);
+    let right_px = pixel(&pb, 194, 12);
+    assert_ne!(left_px, (255, 255, 255), "RTL vertical thumb must paint on left edge, got {left_px:?}");
+    assert_eq!(right_px, (255, 255, 255), "RTL right edge must remain plain content, got {right_px:?}");
+    let dl = backend.materialize_display_list();
+    let has_left_thumb = dl.ops.iter().any(|op| {
+        matches!(
+            op,
+            nativeview_backend_skia::PaintOp::FillRoundedRect { rect, .. }
+                if rect.x < 10.0 && rect.width <= 8.0 && rect.height >= 16.0
+        )
+    });
+    assert!(has_left_thumb, "RTL display list must emit left-edge overlay scrollbar thumb");
+    let _ = scroller;
+}

@@ -62,6 +62,15 @@ function {{ r.camel }}Words(bytes: Uint8Array): number[] | null {
 {%- endfor %}
   }
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+  for (let i = 0; i < v.{{ ws.count.camel }}; i++) {
+    const slice = v.{{ ws.camel }}Bytes(i);
+    const dv = new DataView(slice.buffer, slice.byteOffset, slice.byteLength);
+    const n = slice.byteLength >>> 2;
+    out.u32(n);
+    for (let k = 0; k < n; k++) out.u32(dv.getUint32(k * 4, true));
+  }
+{%- endif %}
   return out.words;
 }
 

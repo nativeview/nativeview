@@ -71,7 +71,7 @@ fn delayed_boot_arms_one_queue_before_startup_and_respects_static_documents() {
         let replay = html
             .find("data-nv-replay data-nv-early-link-taps nonce=\"request-nonce\"")
             .unwrap();
-        let boot = html.find(&format!("data-nv-hydrate=\"{label}\"")).unwrap();
+        let boot = html.find(&format!("data-nv-boot-strategy=\"{label}\"")).unwrap();
         assert!(replay < boot);
         assert!(html.contains("data-src=\"/boot.js?a=1&amp;b=2\""));
         assert!(!html.contains("type=\"module\" async"));
@@ -79,7 +79,7 @@ fn delayed_boot_arms_one_queue_before_startup_and_respects_static_documents() {
         let options = options.with_hydration_mode(WebHydrationMode::Static);
         let html = ReactiveSsr::render_to_string(&options, || Text("hi")).unwrap();
         assert!(!html.contains("data-nv-replay"));
-        assert!(!html.contains("data-nv-hydrate="));
+        assert!(!html.contains("data-nv-boot-strategy="));
     }
 }
 
@@ -88,7 +88,7 @@ fn empty_spa_mount_never_waits_for_interaction_and_mutations_invalidate_static_b
     let spa = page(RenderMode::Spa, HydrationStrategy::Intent);
     let html = ReactiveSsr::render_to_string(&spa, || Text("private")).unwrap();
     assert!(html.contains("type=\"module\" async"));
-    assert!(!html.contains("data-nv-hydrate=\"intent\""));
+    assert!(!html.contains("data-nv-boot-strategy=\"intent\""));
     let cached = page(RenderMode::Ssg, HydrationStrategy::Intent)
         .with_async_boot_src("  /boot.js  ")
         .prerender(|| Text("one")).unwrap();

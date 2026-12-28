@@ -122,6 +122,7 @@ impl DefRegistry {
     }
 
     /// Returns `true` when no `<defs>` markup has been emitted.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.buf.is_empty()

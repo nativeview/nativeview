@@ -139,43 +139,37 @@ void view_focus(QtNodeView* view, bool focused) {
   (void)view->host->dispatch_focus(view->id, focused);
 }
 
-bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
-  if (view == nullptr || view->sem.disabled) return false;
+bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing,
+              uint32_t* out_disposition) {
+  if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  if (view == nullptr || view->host->is_subtree_disabled(view)) return false;
   const uint32_t bit = host::event_set_bit(kind);
   if (view->host->virtual_focused_node_ != 0u) {
     const MappedQtKey mapped = map_qt_key(event, composing);
     if (mapped.key.empty()) return false;
     const QtNodeView* vv = view->host->find(view->host->virtual_focused_node_);
-    const bool listened = vv != nullptr && !vv->sem.disabled && (vv->interaction_events & bit) != 0u;
-    const bool dispatched = view->host->dispatch_key(view->host->virtual_focused_node_, kind, mapped.key, mapped.code,
-                                                     mapped.flags, mapped.key_code);
-    return listened || dispatched;
+    const bool listened = vv != nullptr && !view->host->is_subtree_disabled(vv) && (vv->interaction_events & bit) != 0u;
+    return view->host->dispatch_key_ex(view->host->virtual_focused_node_, kind, mapped.key, mapped.code,
+                                       mapped.flags, mapped.key_code, out_disposition) || listened;
   }
-  // An unaccepted key propagates to the ancestor widgets: the focused descendant view already
-  // forwarded it (the app bubbles it), so an ancestor view never forwards it again.
   if (const QWidget* fw = view->widget->window()->focusWidget();
-      fw != nullptr && view->widget->isAncestorOf(fw) && node_id_at_or_above(fw) != view->id) {
-    return false;
-  }
+      fw != nullptr && view->widget->isAncestorOf(fw) && node_id_at_or_above(fw) != view->id) return false;
   const MappedQtKey mapped = map_qt_key(event, composing);
   if (mapped.key.empty()) return false;
-  // A close-request key always reaches the app (the runtime closes the overlay when unconsumed).
   uint32_t target = kind == NV_INTERACTION_EVENT_KEY_DOWN && host::is_close_request_key(mapped.key) ? view->id : 0u;
   bool listener_owned = false;
-  for (QWidget* w = view->widget; w != nullptr; w = w->parentWidget()) {
-    const QVariant prop = w->property(kNodeIdProperty);
-    if (!prop.isValid()) continue;
-    if (QtNodeView* candidate = view->host->find(static_cast<uint32_t>(prop.toULongLong()))) {
-      if (!candidate->sem.disabled && (candidate->interaction_events & bit) != 0u) {
-        target = candidate->id;
-        listener_owned = true;
-        break;
-      }
+  int depth = 0;
+  for (const QtNodeView* c = view; c != nullptr && depth < 512; c = view->host->logical_parent_of(c), ++depth) {
+    if (c->sem.disabled) return false;
+    if ((c->interaction_events & bit) != 0u) {
+      target = c->id;
+      listener_owned = true;
+      break;
     }
   }
   if (target == 0u) return false;
-  const bool dispatched = view->host->dispatch_key(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
-  return listener_owned || dispatched;
+  return view->host->dispatch_key_ex(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code, out_disposition) ||
+         listener_owned;
 }
 
 void NvQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
@@ -185,7 +179,8 @@ void NvQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::func
   fn(v->sem);
   if (v->sem == before) return;
   if (v->synced) notify_semantics_change(v->widget, before, v->sem);
-  v->widget->setEnabled(!v->sem.disabled);
+  v->widget->setEnabled(v->stacking_host_id != 0u ? !is_subtree_disabled(v) : !v->sem.disabled);
+  if (before.disabled != v->sem.disabled && !promoted_nodes_.empty()) sync_promoted_disabled_states();
   if (v->frame == nullptr) {
     v->widget->setAccessibleName(v->sem.label);
     v->widget->setAccessibleDescription(v->sem.hint);
@@ -195,30 +190,31 @@ void NvQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::func
 void NvQtWidget::Impl::forward_native_hover(uint32_t node_id, NvInteractionEvent kind, QPointF pos) {
   if (QtNodeView* v = find(node_id)) view_hover(v, kind, pos);
 }
-
 void NvQtWidget::Impl::forward_native_focus(uint32_t node_id, bool focused) {
   if (QtNodeView* v = find(node_id)) view_focus(v, focused);
 }
-
-bool NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event,
-                                          bool composing) {
+bool NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
   QtNodeView* v = find(node_id);
-  return v != nullptr && view_key(v, kind, event, composing);
+  if (v == nullptr) return false;
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  (void)view_key(v, kind, event, composing, &disp);
+  return host::key_default_prevented(disp);
 }
 
 void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
   if (v.fading_edge_length > 0.0f && v.scroll != nullptr) v.scroll->viewport()->update();
-  if (v.scrolling_programmatically) {
-    if (v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop();
-    return;
-  }
+  if (v.scroll == nullptr) return;
+  QScrollBar* hbar = v.scroll->horizontalScrollBar();
+  QScrollBar* vbar = v.scroll->verticalScrollBar();
+  const float cx = host::native_scroll_x_to_core(static_cast<float>(hbar->value()), static_cast<float>(hbar->maximum()), v.is_rtl);
+  const float cy = static_cast<float>(vbar->value());
+  update_sticky_for_scroller(v.id, cx, cy);
+  if (v.scrolling_programmatically) { if (v.scroll_settle_timer != nullptr) v.scroll_settle_timer->stop(); return; }
   const uint32_t id = v.id;
   const bool snapping = v.has_scroll_snap();
   const QWidget* inner = v.scroll->widget();
   const auto alive = alive_token();
-  (void)dispatch_scroll(id, static_cast<float>(v.scroll->horizontalScrollBar()->value()),
-                        static_cast<float>(v.scroll->verticalScrollBar()->value()), static_cast<float>(inner->width()),
-                        static_cast<float>(inner->height()));
+  (void)dispatch_scroll(id, cx, cy, static_cast<float>(inner->width()), static_cast<float>(inner->height()));
   if (!alive->load(std::memory_order_acquire) || !snapping) return;
   if (QtNodeView* cur = find(id); cur != nullptr && cur->scroll != nullptr && cur->has_scroll_snap() &&
       !cur->sem.disabled && cur->widget->isEnabled() && cur->scroll_settle_timer != nullptr) {
@@ -243,16 +239,18 @@ void NvQtWidget::Impl::on_scroll_settled(uint32_t node_id) {
   const float vp_h = vp != nullptr && vp->height() > 0 ? static_cast<float>(vp->height()) : v->local.height;
   const float cw = std::max(vp_w, inner != nullptr ? static_cast<float>(inner->width()) : vp_w);
   const float ch = std::max(vp_h, inner != nullptr ? static_cast<float>(inner->height()) : vp_h);
-  const float cur_x = static_cast<float>(hbar->value()), cur_y = static_cast<float>(vbar->value());
+  const float cur_x = host::native_scroll_x_to_core(static_cast<float>(hbar->value()), static_cast<float>(hbar->maximum()), v->is_rtl);
+  const float cur_y = static_cast<float>(vbar->value());
   const host::SceneScrollSnapResult snap = host::resolve_session_scroll_snap(
       session().runtime(), node_id, cur_x, cur_y, cur_x, cur_y, 0.0f, 0.0f, vp_w, vp_h, cw, ch);
   const auto alive = alive_token();
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
     {
       host::ScopedBoolFlag guard(v->scrolling_programmatically);
-      hbar->setValue(static_cast<int>(std::lround(std::clamp(snap.x, 0.0f, float(hbar->maximum())))));
+      hbar->setValue(static_cast<int>(std::lround(host::core_scroll_x_to_native(snap.x, float(hbar->maximum()), v->is_rtl))));
       vbar->setValue(static_cast<int>(std::lround(std::clamp(snap.y, 0.0f, float(vbar->maximum())))));
     }
+    update_sticky_for_scroller(node_id, snap.x, snap.y);
     (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
     if (!alive->load(std::memory_order_acquire)) return;
     v = find(node_id);
@@ -354,6 +352,8 @@ void NvQtWidget::Impl::Adapter::update_root(const host::NodeData& node) {
   if (host->content_root_ != nullptr) {
     host->content_root_->setEnabled(!host->root_sem_.disabled);
   }
+  host->sync_ordered_container(node.index, host->root_ordered_container_, host->root_ordered_known_);
+  if (!host->promoted_nodes_.empty()) host->sync_promoted_disabled_states();
 }
 
 void NvQtWidget::Impl::Adapter::destroy(uint32_t id, QtNodeView*& v) {
@@ -361,6 +361,9 @@ void NvQtWidget::Impl::Adapter::destroy(uint32_t id, QtNodeView*& v) {
   if (v != nullptr && v->scroll != nullptr && v->scroll->viewport() != nullptr) {
     v->scroll->viewport()->setGraphicsEffect(nullptr);
   }
+  host->sticky_index_.erase(id);
+  host->forget_stacking_node(id, v);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   QWidget* w = detach_unmounted(id, v);
   if (w == nullptr) return;
   if (host->tearing_down_) delete w; else w->deleteLater();
@@ -373,15 +376,27 @@ void NvQtWidget::Impl::Adapter::set_children(const host::NodeGeometry&, QtNodeVi
   for (uint32_t i = 0; i < kids.size(); ++i) {
     QtNodeView* k = *kids[i];
     k->order = i;
+    if (k->stacking_host_id != 0u) continue;
     wanted.insert(k->widget);
     if (k->widget->parentWidget() != container) {
       k->widget->setParent(container);
       if (k->shadow != nullptr) k->shadow->setParent(container);
     }
-    k->widget->setGeometry(pixel_rect(k->local));
-    k->widget->setVisible(k->visible);
+    place_node_widget(*k);
+    k->widget->setVisible(k->widget_shown());
     if (k->shadow != nullptr) k->shadow->setVisible(k->visible);
   }
+  if (const uint32_t host_id = parent_view != nullptr ? (*parent_view)->id
+      : (host->active_scene() != nullptr ? host->active_scene()->reader().node_id(host::kRootIndex) : 0u); host_id != 0u) {
+    if (const auto pit = host->promoted_by_host_.find(host_id); pit != host->promoted_by_host_.end()) {
+      for (const uint32_t pid : pit->second) {
+        if (QtNodeView* pv = host->find(pid); pv != nullptr && pv->stacking_host_id == host_id && pv->widget != nullptr) {
+          wanted.insert(pv->widget);
+        }
+      }
+    }
+  }
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   // Node widgets no longer in this parent's scene children are stale here (walked over a
   // snapshot: `setParent(nullptr)` removes them from the live list).
   const QObjectList children = container->children();
@@ -405,18 +420,24 @@ void NvQtWidget::Impl::Adapter::set_children(const host::NodeGeometry&, QtNodeVi
 
 void NvQtWidget::Impl::mark_scroll_extent(QWidget* container) {
   if (container == nullptr) return;
-  if (const QVariant owner = container->property(kScrollOwnerProperty); owner.isValid()) {
+  if (const QVariant owner = container->property(kScrollOwnerProperty); owner.isValid())
     scroll_dirty_.insert(reinterpret_cast<QtNodeView*>(owner.value<quintptr>()));
-  }
 }
 
 void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
   mark_scroll_extent(v.widget->parentWidget());  // a child's box moves its parent's extent
   if (v.scroll != nullptr) scroll_dirty_.insert(&v);  // the viewport may have resized
+  const bool rect_changed = v.local.x != node.local.x || v.local.y != node.local.y ||
+                            v.local.width != node.local.width || v.local.height != node.local.height;
+  v.scene_parent_id = node.parent;
   v.local = node.local;
   v.transform = node.transform;
+  if (rect_changed && !promoted_nodes_.empty()) any_stacking_dirty_in_sync_ = true;
+  sync_stacking_rank(v, node.index);
+  sync_ordered_container(node.index, v.ordered_container, v.ordered_container_known);
+  refresh_sticky(v, node.index);
   if (!v.top_layer) {
-    v.widget->setGeometry(pixel_rect(node.local));
+    place_node_widget(v);
     if (v.scroll != nullptr) {
       host::ScopedBoolFlag guard(v.scrolling_programmatically);
       v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
@@ -426,36 +447,29 @@ void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
 
 void NvQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node) {
   if (v.frame != nullptr) {
-    v.frame->set_visual(v.visual, QRectF(node.content.x, node.content.y, node.content.width, node.content.height),
-                        v.clips);
+    v.frame->set_visual(v.visual, QRectF(node.content.x, node.content.y, node.content.width, node.content.height), v.clips);
   }
   if (v.shadow != nullptr) {
-    const NvLayoutRect& box = v.top_layer ? v.top_layer_box : node.local;  // in the widget's parent
-    v.shadow->set_shadow(v.visual, QRectF(box.x, box.y, box.width, box.height));
+    const NvLayoutRect& box = v.top_layer ? v.top_layer_box
+                                          : (v.stacking_host_id != 0u ? v.promoted_local : node.local);
+    const float sx = v.top_layer ? 0.0f : scroll_parent_rtl_shift(v.widget->parentWidget()) + v.sticky_dx;
+    const float sy = v.top_layer ? 0.0f : v.sticky_dy;
+    v.shadow->set_shadow(v.visual, QRectF(box.x + sx, box.y + sy, box.width, box.height));
   }
 }
 
 void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node) {
   place(v, node);
-  QWidget* parent = v.widget->parentWidget();
-  if (v.z != node.visual.z_index) {
-    v.z = node.visual.z_index;
-    if (parent != nullptr) restack_.insert(parent);
-  }
-  v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
-  if (parent != nullptr) v.widget->setVisible(v.visible);
+  apply_visibility(v, node.display_none, node.visibility_hidden);
   v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
-  if (const uint32_t fid = node.visual.filter; !resource_unchanged(fid, v.applied.filter)) {
-    v.filter = fid == 0u ? host::FilterStages{}
-                         : host::read_filter_stages(scene_resource(fid, host::kFilterListKind));
-    v.applied.filter = fid;
-  }
   sync_layer_effect(v);  // the transform's origin follows the box
 }
 
 void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) {
   (void)resolve_visual(v.visual, node, v.applied);
+  v.filter = v.visual.filter;
   v.clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
+  v.is_rtl = node.is_rtl;
   QWidget* parent = v.widget->parentWidget();
   if (!v.visual.has_outer_decoration()) {
     delete v.shadow;
@@ -483,20 +497,21 @@ void NvQtWidget::Impl::sync_foreground_overlay(QtNodeView& v) {
     v.foreground->setGeometry(v.frame->rect());
     v.foreground->setVisible(true);
     v.foreground->raise();
+    v.stacking_barrier_bits |= 64u; any_stacking_dirty_in_sync_ = true;
   } else if (!want_fg && v.foreground != nullptr) {
     v.foreground->detach();
     delete v.foreground;
     v.foreground = nullptr;
+    v.stacking_barrier_bits &= ~64u; any_stacking_dirty_in_sync_ = true;
   }
 }
 
 void NvQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
   const bool changed = resolve_content(v.frame->edit_paint(), v.applied, node);
   sync_foreground_overlay(v);
-  if (changed) {
-    v.frame->update();
-    if (v.foreground != nullptr) v.foreground->update();
-  }
+  if (!changed) return;
+  v.frame->update();
+  if (v.foreground != nullptr) v.foreground->update();
 }
 
 void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) {
@@ -557,9 +572,9 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
   v.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
   v.pointer_events_none = node.pointer_events_none;
   v.keep_focus_on_press = node.interaction.keep_focus_on_press;
-  v.widget->setAttribute(Qt::WA_TransparentForMouseEvents, v.pointer_events_none && node.children.empty());
-  const bool activatable = !node.interaction.disabled && !v.pointer_events_none && v.wants_press;
-  if (!v.pointer_events_none && node.interaction.cursor != NV_CURSOR_KIND_AUTO) {
+  v.widget->setAttribute(Qt::WA_TransparentForMouseEvents, (v.pointer_events_none || !v.visible) && node.children.empty());
+  const bool activatable = v.visible && !node.interaction.disabled && !v.pointer_events_none && v.wants_press;
+  if (v.visible && !v.pointer_events_none && node.interaction.cursor != NV_CURSOR_KIND_AUTO) {
     v.widget->setCursor(qt_cursor_shape(node.interaction.cursor));
   } else if (activatable) {
     v.widget->setCursor(Qt::PointingHandCursor);
@@ -567,12 +582,13 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
     v.widget->unsetCursor();
   }
   if (v.frame != nullptr) {
-    const bool can_focus = !node.interaction.disabled && (node.interaction.focusable ||
+    const bool can_focus = v.visible && !node.interaction.disabled && (node.interaction.focusable ||
         (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u));
     // A keep-focus node takes Tab focus but never click focus: pressing it leaves an editor focused.
     v.frame->setFocusPolicy(!can_focus ? Qt::NoFocus : (v.keep_focus_on_press ? Qt::TabFocus : Qt::StrongFocus));
+    if (!can_focus && v.frame->hasFocus()) v.frame->clearFocus();
     v.frame->setMouseTracking(!v.pointer_events_none && node.wants(NV_INTERACTION_EVENT_POINTER_MOVE));
-    const bool wants_drop = !node.interaction.disabled && !v.pointer_events_none && v.drag_accept != 0u;
+    const bool wants_drop = v.visible && !node.interaction.disabled && !v.pointer_events_none && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);
     if (!wants_drop) v.drag_session_id = 0u;
   }
@@ -582,62 +598,48 @@ void NvQtWidget::Impl::apply_semantics(QtNodeView& v, const host::NodeData& node
   std::optional<host::AriaRelations> rels;
   if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
+  if (active_scene() != nullptr) fill_computed_accessible_name(sem, active_scene()->reader(), scene_tables(), node, rels);
   if (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u) sem.focusable = true;
   const bool was_synced = v.synced;
   if (was_synced && sem == v.sem) return;
   const NodeSemantics before = std::move(v.sem);
   v.sem = std::move(sem);
   if (was_synced) notify_semantics_change(v.widget, before, v.sem);
-  v.widget->setEnabled(!v.sem.disabled);
+  v.widget->setEnabled(v.stacking_host_id != 0u ? !is_subtree_disabled(&v) : !v.sem.disabled);
+  if (before.disabled != v.sem.disabled && !promoted_nodes_.empty()) sync_promoted_disabled_states();
   if (v.frame == nullptr) {  // native components keep Qt's own accessible interface
     v.widget->setAccessibleName(v.sem.label);
     v.widget->setAccessibleDescription(v.sem.hint);
   }
 }
 
-void NvQtWidget::Impl::restack(QWidget* container) {
-  std::vector<QtNodeView*> kids;
-  for (QObject* child : container->children()) {
-    auto* w = qobject_cast<QWidget*>(child);
-    if (w == nullptr || !w->property(kNodeIdProperty).isValid()) continue;
-    if (QtNodeView* v = find(static_cast<uint32_t>(w->property(kNodeIdProperty).toULongLong()))) kids.push_back(v);
-  }
-  // Paint order: z-index, then scene order; each outer shadow sits right below its node.
-  std::stable_sort(kids.begin(), kids.end(), [](const QtNodeView* a, const QtNodeView* b) {
-    return a->z != b->z ? a->z < b->z : a->order < b->order;
-  });
-  for (QtNodeView* v : kids) {
-    if (v->shadow != nullptr) v->shadow->raise();
-    v->widget->raise();
-  }
-  // Keep any `PaintLayer::Foreground` overlay child strictly above all node children.
-  if (const QVariant id = container->property(kNodeIdProperty); id.isValid()) {
-    if (QtNodeView* owner = find(static_cast<uint32_t>(id.toULongLong()));
-        owner != nullptr && owner->foreground != nullptr) {
-      owner->foreground->raise();
-    }
-  }
-}
-
 void NvQtWidget::Impl::update_scroll_extents(QtNodeView& v) {
-  // Content extent = union of the children's layout rects, at least the viewport.
-  const QSize viewport = v.scroll->maximumViewportSize();
-  float w = 0.0f;
-  float h = 0.0f;
+  const QSize vp = v.scroll->maximumViewportSize();
+  float min_x = 0.0f, w = 0.0f, h = 0.0f;
   for (QObject* child : v.content->children()) {
     auto* cw = qobject_cast<QWidget*>(child);
     if (cw == nullptr || !cw->property(kNodeIdProperty).isValid()) continue;
     if (const QtNodeView* c = find(static_cast<uint32_t>(cw->property(kNodeIdProperty).toULongLong()))) {
-      w = std::max(w, c->local.x + c->local.width);
-      h = std::max(h, c->local.y + c->local.height);
+      const NvLayoutRect& loc = c->stacking_host_id != 0u ? c->promoted_local : c->local;
+      if (v.is_rtl) min_x = std::min(min_x, loc.x);
+      w = std::max(w, loc.x + loc.width);
+      h = std::max(h, loc.y + loc.height);
     }
   }
-  const bool horizontal = v.axes == NV_SCROLL_AXES_HORIZONTAL || v.axes == NV_SCROLL_AXES_BOTH;
-  const bool vertical = v.axes == NV_SCROLL_AXES_VERTICAL || v.axes == NV_SCROLL_AXES_BOTH;
-  const int cw = horizontal ? std::max(viewport.width(), static_cast<int>(std::ceil(w))) : viewport.width();
-  const int ch = vertical ? std::max(viewport.height(), static_cast<int>(std::ceil(h))) : viewport.height();
-  host::ScopedBoolFlag guard(v.scrolling_programmatically);  // a shrinking extent clamps the bars
-  v.content->resize(cw, ch);
+  const float shift = v.is_rtl ? std::max(0.0f, -min_x) : 0.0f;
+  const bool horiz = v.axes == NV_SCROLL_AXES_HORIZONTAL || v.axes == NV_SCROLL_AXES_BOTH;
+  const bool vert = v.axes == NV_SCROLL_AXES_VERTICAL || v.axes == NV_SCROLL_AXES_BOTH;
+  const int cw = horiz ? std::max(vp.width(), static_cast<int>(std::ceil(std::max(w, static_cast<float>(vp.width())) + shift))) : vp.width();
+  const int ch = vert ? std::max(vp.height(), static_cast<int>(std::ceil(h))) : vp.height();
+  { host::ScopedBoolFlag guard(v.scrolling_programmatically); v.content->resize(cw, ch); }
+  if (std::abs(v.rtl_origin_shift - shift) > 0.5f) {
+    v.rtl_origin_shift = shift;
+    for (QObject* child : v.content->children()) {
+      auto* cw_w = qobject_cast<QWidget*>(child);
+      if (cw_w != nullptr && cw_w->property(kNodeIdProperty).isValid())
+        if (QtNodeView* c = find(static_cast<uint32_t>(cw_w->property(kNodeIdProperty).toULongLong()))) place_node_widget(*c);
+    }
+  }
 }
 
 }  // namespace nv::qt

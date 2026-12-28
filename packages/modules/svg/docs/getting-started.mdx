@@ -77,9 +77,9 @@ Widget buildCheckIcon(String svgMarkup) => NvSvg.markup(
 ```
 
 ```cpp title="C++20 (standalone SvgWidget / SvgView)"
-#include <nv/svg/gtk/svg_widget.hpp>
-// Qt 6:    #include <nv/svg/qt/svg_widget.hpp>      (nv::svg_qt::SvgWidget)
-// Windows: #include <nv/svg/windows/svg_view.hpp>   (nv::svg_windows::SvgView)
+#include <nv/svg/gtk/widget.hpp>
+// Qt 6:    #include <nv/svg/qt/widget.hpp>      (nv::svg_qt::SvgWidget)
+// Windows: #include <nv/svg/windows/view.hpp>   (nv::svg_windows::SvgView)
 // Shared:  #include <nv/svg/player.hpp>             (nv::svg_cxx::SvgPicturePlayer)
 
 void bind_icon(nv::svg_gtk::SvgWidget& widget, std::span<const uint8_t> picture_bytes) {

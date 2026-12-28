@@ -4,6 +4,7 @@
 mod calc;
 mod grid;
 mod mask;
+pub(crate) mod mask_cutout;
 #[cfg(test)] mod tests;
 
 pub use calc::write_calc_expr;

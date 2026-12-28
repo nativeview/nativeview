@@ -1,10 +1,12 @@
 package io.github.nativeview.android;
 
 import android.content.Context;
+import android.graphics.Matrix;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 
+import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewA11y;
 import io.github.nativeview.android.internal.NvViewNode;
 import io.github.nativeview.android.internal.NvViewStyle;
@@ -51,7 +53,7 @@ final class NvComponentSync {
         }
         final NvAndroidNativeViewComponent nvComp = isNative ? (NvAndroidNativeViewComponent) comp : null;
         final boolean skipBgAlpha = nvComp != null && nvComp.ownsVisualStyle(n.componentSubtag);
-        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha, surface);
+        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha, surface, r.shadowMaskCache());
         final boolean ownsClick = nvComp != null && nvComp.ownsClickListener(n.componentSubtag);
         final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i) || (nvComp != null && nvComp.handlesPress());
         final boolean focusable = !isNative && s.facts().focusableAt(i) != 0;
@@ -60,20 +62,22 @@ final class NvComponentSync {
         if (!isNative) r.bindFocus(n, focusable, SceneSemantics.keepFocusOnPress(s, r.tables(), i), surface);
         if (nvComp != null) {
             if (!created || skipBgAlpha || nvComp.handlesPress()) nvComp.sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
+            NvViewStyle.resetStackingZ(n.view);
             n.boundPass = r.pass();
         }
+        r.onNodeUpsertedForStacking(s, i, n);
         return created;
     }
 
-    /** Returns {@code true} when {@code typo} has dirty/detached rows or any dirty node carries it. */
-    static boolean typographyChanged(SceneReader s, TableReader typo) {
-        if (typo == null) return false;
-        if (typo.dirtyCount() > 0 || typo.detachedCount() > 0) return true;
-        for (int d = 0, ts = typo.slot(); d < s.dirtyCount(); d++) if (s.hasTable(s.dirtyIndex(d), ts)) return true;
+    /** Returns {@code true} when {@code table} has dirty/detached rows or any dirty node carries it. */
+    static boolean tableChanged(SceneReader s, TableReader table) {
+        if (table == null) return false;
+        if (table.dirtyCount() > 0 || table.detachedCount() > 0) return true;
+        for (int d = 0, ts = table.slot(); d < s.dirtyCount(); d++) if (s.hasTable(s.dirtyIndex(d), ts)) return true;
         return false;
     }
 
-    /** Re-syncs active component nodes whose table or watched inherited typography changed. */
+    /** Re-syncs active component nodes whose table, watched typography, or background surface changed. */
     static void syncDirtyTableComponents(NvSceneRenderer r, SceneReader s, FrameHost surface) {
         final NvAndroidComponentRegistry components = r.components();
         final int pass = r.pass();
@@ -86,7 +90,9 @@ final class NvComponentSync {
                 for (int d = 0; d < wt.detachedCount(); d++) resyncChildWatcherParent(r, s, surface, s.resolve(wt.detachedOwner(d)), pass);
             }
         }
-        final boolean typoChanged = components.hasNativeTypoWatcher() && typographyChanged(s, r.tables().typography);
+        final boolean typoOrBgChanged = components.hasNativeTypoWatcher()
+                && (tableChanged(s, r.tables().typography) || tableChanged(s, r.tables().visual)
+                || s.dirtyResourceCount() > 0);
         for (int k = 0; k < components.activeCount(); k++) {
             final int slot = components.activeSlot(k);
             final NvAndroidComponent comp = components.componentAtSlot(slot);
@@ -99,7 +105,7 @@ final class NvComponentSync {
                 final NvViewNode n = idx > SceneSemantics.ROOT_INDEX && !s.isInline(idx) ? r.node(id) : null;
                 if (n != null && n.component == comp) r.resyncNode(s, surface, idx);
             }
-            if (typoChanged && isNative && ((NvAndroidNativeViewComponent) comp).watchesTypography()) {
+            if (typoOrBgChanged && isNative && ((NvAndroidNativeViewComponent) comp).watchesTypography()) {
                 for (int row = 0; row < tr.rowCount(); row++) {
                     final int id = tr.isSparse() ? tr.owner(row) : s.nodeId(row);
                     if (id != 0) resyncIfNeeded(r, s, surface, comp, id, true, pass);
@@ -197,22 +203,65 @@ final class NvComponentSync {
         return false;
     }
 
+    private static final Matrix HIT_TMP_MATRIX = new Matrix();
+    private static final Matrix HIT_INV_MATRIX = new Matrix();
+    private static final float[] HIT_FWD_VALUES = new float[9];
+    private static final float[] HIT_PT = new float[2];
+
     private static View findDeepestChildAt(ViewGroup vg, float x, float y) {
-        if (vg == null || vg.getVisibility() != View.VISIBLE) return null;
-        final float sx = x + vg.getScrollX();
-        final float sy = y + vg.getScrollY();
-        for (int i = vg.getChildCount() - 1; i >= 0; i--) {
-            final View child = vg.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE) continue;
-            final float cx = sx - child.getLeft() - child.getTranslationX();
-            final float cy = sy - child.getTop() - child.getTranslationY();
-            if (cx < 0f || cy < 0f || cx >= child.getWidth() || cy >= child.getHeight()) continue;
-            if (child instanceof ViewGroup) {
-                final View nested = findDeepestChildAt((ViewGroup) child, cx, cy);
-                if (nested != null) return nested;
+        if (vg == null || vg.getVisibility() == View.GONE) return null;
+        if (vg.getVisibility() != View.VISIBLE && !(vg instanceof NvBoxViews.BoxFrameLayout)) return null;
+        final int count = vg.getChildCount();
+        if (count == 0) return null;
+        boolean customZ = false;
+        for (int i = 0; i < count; i++) {
+            if (vg.getChildAt(i).getZ() != 0f) { customZ = true; break; }
+        }
+        if (!customZ) {
+            for (int i = count - 1; i >= 0; i--) {
+                final View hit = hitTestChildAt(vg, vg.getChildAt(i), x, y);
+                if (hit != null) return hit;
             }
-            return child;
+            return null;
+        }
+        float ceilingZ = Float.POSITIVE_INFINITY;
+        int ceilingIdx = count;
+        for (int step = 0; step < count; step++) {
+            float bestZ = Float.NEGATIVE_INFINITY;
+            int bestIdx = -1;
+            for (int i = count - 1; i >= 0; i--) {
+                final float z = vg.getChildAt(i).getZ();
+                if (z > ceilingZ || (z == ceilingZ && i >= ceilingIdx)) continue;
+                if (z > bestZ) { bestZ = z; bestIdx = i; }
+            }
+            if (bestIdx < 0) break;
+            ceilingZ = bestZ;
+            ceilingIdx = bestIdx;
+            final View hit = hitTestChildAt(vg, vg.getChildAt(bestIdx), x, y);
+            if (hit != null) return hit;
         }
         return null;
+    }
+
+    private static View hitTestChildAt(ViewGroup vg, View child, float x, float y) {
+        final int vis = child.getVisibility();
+        if (vis == View.GONE || (vis != View.VISIBLE && !(child instanceof NvBoxViews.BoxFrameLayout))) return null;
+        if (child instanceof NvBoxViews.BoxFrameLayout && ((NvBoxViews.BoxFrameLayout) child).isBackfaceCulled()) {
+            return null;
+        }
+        if (!NvBoxViews.mapPointToChild(vg, child, x, y, HIT_TMP_MATRIX, HIT_INV_MATRIX, HIT_FWD_VALUES, HIT_PT)) {
+            return null;
+        }
+        final float cx = HIT_PT[0];
+        final float cy = HIT_PT[1];
+        final boolean inChild = cx >= 0f && cy >= 0f && cx < child.getWidth() && cy < child.getHeight();
+        final boolean unclipped = child instanceof NvBoxViews.BoxFrameLayout
+                && !((NvBoxViews.BoxFrameLayout) child).clipsOverflow();
+        if (!inChild && !unclipped) return null;
+        if (child instanceof ViewGroup) {
+            final View nested = findDeepestChildAt((ViewGroup) child, cx, cy);
+            if (nested != null) return nested;
+        }
+        return inChild && vis == View.VISIBLE ? child : null;
     }
 }

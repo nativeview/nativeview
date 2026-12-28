@@ -62,6 +62,8 @@
 //! - Runnable demo app: `packages/modules/filesystem/example/`
 
 pub mod asset_source;
+mod dropped;
+pub use dropped::DroppedFile;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 #[cfg(feature = "native")]

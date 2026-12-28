@@ -11,7 +11,8 @@ use nativeview_tables::font_settings::{
     Axes, Features, FontSetting, FontSettingKind, FontSettings, FontSettingsView,
 };
 use nativeview_tables::tables::{
-    FontStyle, TextDecoration, TextDecorationStyle, TextOverflow, UserSelect, VerticalAlign,
+    FontStyle, TextDecoration, TextDecorationStyle, TextOverflow, TextWrap, UserSelect,
+    VerticalAlign,
 };
 
 use super::{Keyword, WriteCss};
@@ -35,6 +36,17 @@ pub fn write_text_transform_css(transform: nativeview_tables::tables::TextTransf
         TextTransform::Uppercase => "text-transform:uppercase;",
         TextTransform::Lowercase => "text-transform:lowercase;",
         TextTransform::Capitalize => "text-transform:capitalize;",
+    });
+}
+
+/// Emits CSS `text-wrap` declaration (`wrap|nowrap|balance|pretty`).
+#[inline]
+pub fn write_text_wrap_css(wrap: TextWrap, out: &mut String) {
+    out.push_str(match wrap {
+        TextWrap::Wrap => "text-wrap:wrap;",
+        TextWrap::NoWrap => "text-wrap:nowrap;",
+        TextWrap::Balance => "text-wrap:balance;",
+        TextWrap::Pretty => "text-wrap:pretty;",
     });
 }
 
@@ -393,6 +405,9 @@ pub(super) fn write_patch_typography_css(
     if nativeview_store::prop_written(tm, Typography::TEXT_TRANSFORM) {
         write_text_transform_css(Typography::TEXT_TRANSFORM.get(tw), out);
     }
+    if nativeview_store::prop_written(tm, Typography::TEXT_WRAP) {
+        write_text_wrap_css(Typography::TEXT_WRAP.get(tw), out);
+    }
     if nativeview_store::prop_written(tm, Typography::TEXT_OVERFLOW)
         || text_overflow_token_id.is_some()
     {
@@ -414,7 +429,7 @@ pub(super) fn write_patch_typography_css(
         write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
     if nativeview_tables::usage::list_style_used() {
-        crate::css::list::write_patch_list_css(tw, tm, list_marker_id, node_id, store, out);
+        crate::css::list::write_patch_list_css(tw, tm, list_marker_id, store, out);
     }
     if nativeview_tables::usage::font_settings_used() {
         if let Some(id) = fv_id {

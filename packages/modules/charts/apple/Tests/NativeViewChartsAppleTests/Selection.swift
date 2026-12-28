@@ -134,7 +134,10 @@ final class NvChartSelectionTests: XCTestCase {
 
         // Direct TableReader decode: both absent, half-set, zero (0, 0), and max (65535, 65535).
         func decodeSelection(groupWord: UInt32, itemWord: UInt32) -> NvChartSelection? {
-            let words: [UInt32] = [0, 1, 0, 0, 0, 0, 0, groupWord, itemWord]
+            var words = [UInt32](repeating: 0, count: Int(NvChartsTables.Chart.words))
+            words[Int(NvChartsTables.Chart.spec.word)] = 1
+            words[Int(NvChartsTables.Chart.selectedGroup.word)] = groupWord
+            words[Int(NvChartsTables.Chart.selectedItem.word)] = itemWord
             let owners: [UInt32] = [1]
             let dir: [UInt32] = [0]
             var pages = [UInt32](repeating: 0, count: Int(nvRowIndexPageLen))
@@ -228,14 +231,29 @@ final class NvChartSelectionTests: XCTestCase {
         XCTAssertNil(NvChartLayout.hitTestChart(spec: hm, width: 400, height: 200, x: 500, y: 100))
         XCTAssertNil(NvChartLayout.hitTestChart(spec: hm, width: 400, height: 200, x: .nan, y: 50))
 
-        // 3. Non-selectable chart kinds always return nil.
+        // 3. Populated Cartesian chart kinds resolve interior hits and miss out-of-bounds.
         for kind in [NvChartKind.bar, .stackedBar, .line, .area, .sparkline] {
             var ops: [UInt32] = [NvChartSpecOpcode.seriesMeta.rawValue, 0, 0, 0]
             appendStrWordsS("S", to: &ops)
             ops.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, 0, Float(10).bitPattern, 0])
             let spec = try XCTUnwrap(NvChartSpecModel.decode(bytes: encodeSpecS(kind: kind, opCount: 2, opWords: ops)))
-            XCTAssertNil(NvChartLayout.hitTestChart(spec: spec, width: 320, height: 180, x: 160, y: 90))
+            XCTAssertEqual(NvChartLayout.hitTestChart(spec: spec, width: 320, height: 180, x: 160, y: 90), NvChartSelection(groupIdx: 0, itemIdx: 0))
+            XCTAssertNil(NvChartLayout.hitTestChart(spec: spec, width: 320, height: 180, x: -5, y: -5))
         }
+
+        // 4. Ragged grouped bar series preserve lane alignment for trailing series.
+        var ragOps: [UInt32] = [NvChartSpecOpcode.seriesMeta.rawValue, 0, 0, 0]
+        appendStrWordsS("Short", to: &ragOps)
+        ragOps.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, 0, Float(40).bitPattern, 0])
+        ragOps.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, 1, 1, 0])
+        appendStrWordsS("Long", to: &ragOps)
+        ragOps.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 1, 0, Float(40).bitPattern, 0])
+        ragOps.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 1, Float(1).bitPattern, Float(80).bitPattern, 0])
+        let ragSpec = try XCTUnwrap(NvChartSpecModel.decode(bytes: encodeSpecS(kind: .bar, opCount: 5, opWords: ragOps)))
+        let ragFrame = NvChartLayout.computeChartFrame(spec: ragSpec, width: 320, height: 180)
+        // Category 1 right half (lane 1) must hit series 1 even though series 0 has no point at index 1.
+        let cat1RightX = ragFrame.plot.x + ragFrame.plot.w * 0.85
+        XCTAssertEqual(NvChartLayout.hitTestChart(spec: ragSpec, width: 320, height: 180, x: cat1RightX, y: ragFrame.plot.y + ragFrame.plot.h * 0.5), NvChartSelection(groupIdx: 1, itemIdx: 1))
     }
 
     #if canImport(SwiftUI) && canImport(Charts)

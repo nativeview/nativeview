@@ -20,7 +20,7 @@ use crate::gl_context::{
     CanvasMetrics, FrameRenderInput, SharedGlContext, render_canvas2d_fallback,
     render_offscreen_webgl2_and_blit,
 };
-use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
+use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
 use nativeview_backend_web::table_system::css_lock::{
     current_clamped_dpr, inset_stretched_axes, resolve_logical_size, should_skip_hidden_resize,
 };
@@ -517,7 +517,7 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         .resource::<ShaderUniforms>(row.uniforms())
         .map(|u| u.words().to_vec());
     let base_time_s = sanitize_f32(row.time_s());
-    let authored = ShaderFlags(row.shader_flags());
+    let authored = row.shader_flags();
     let flags = motion_flags(authored);
     let now_ms = performance_now_ms();
     let dpr = current_clamped_dpr();

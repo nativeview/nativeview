@@ -14,6 +14,7 @@
 
 mod full;
 mod incremental;
+mod sticky_layout;
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{slab_ptr, NodeId, NvLayoutRect, NvNodeRow};
@@ -21,10 +22,10 @@ use nativeview_engine::{LayoutRect, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeSlotTable, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{
-    Accessibility, Interaction, Responsive, Transform, Typography, Visual,
+    Accessibility, Interaction, Layout, Responsive, Transform, Typography, Visual,
 };
 
-use super::cascade::{MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL};
+use super::cascade::{MASK_LAYOUT, MASK_TRANSFORM, MASK_TYPOGRAPHY, MASK_VISUAL};
 use super::override_resources::OverrideResources;
 use super::rect_shadow::RectShadow;
 use super::shadow::{
@@ -94,6 +95,7 @@ pub(crate) struct PublishOverrideBuffers {
     pub(super) visual: DenseVisualShadow,
     pub(super) transform: SparseTableShadow,
     pub(super) typography: SparseTableShadow,
+    layout_sticky: sticky_layout::LayoutStickyShadow,
     rects: RectShadow,
     dirty_buf: Vec<NodeId>,
     pub(super) override_stamp: EpochStamp,
@@ -138,6 +140,7 @@ impl PublishOverrideBuffers {
         self.visual.clear_published();
         self.transform.clear_published();
         self.typography.clear_published();
+        self.layout_sticky.clear_published();
         self.rects.clear_published();
         self.dirty_buf.clear();
     }
@@ -160,6 +163,7 @@ impl PublishOverrideBuffers {
         self.visual.reset_cache();
         self.transform.reset_cache();
         self.typography.reset_cache();
+        self.layout_sticky.reset_cache();
         self.rects.reset_cache();
         self.visual_active.clear();
         self.transform_active.clear();
@@ -172,6 +176,7 @@ impl PublishOverrideBuffers {
         !self.visual_active.is_empty()
             || !self.transform_active.is_empty()
             || !self.typography_active.is_empty()
+            || self.layout_sticky.has_prev()
             || self.rects.has_prev()
     }
 
@@ -214,6 +219,11 @@ impl PublishOverrideBuffers {
         if self.typography.active && tv.slot == Typography::slot().0 as u32 {
             return Some(self.typography.matches_view(tv));
         }
+        if tv.slot == Layout::slot().0 as u32
+            && let Some(ok) = self.layout_sticky.matches_view(tv)
+        {
+            return Some(ok);
+        }
         None
     }
 
@@ -235,6 +245,10 @@ impl PublishOverrideBuffers {
         }
         if (bits & MASK_TYPOGRAPHY) != 0 {
             let s = Typography::slot().0 as usize;
+            row.table_set[s >> 5] |= 1u32 << (s & 31);
+        }
+        if (bits & MASK_LAYOUT) != 0 {
+            let s = Layout::slot().0 as usize;
             row.table_set[s >> 5] |= 1u32 << (s & 31);
         }
     }
@@ -303,11 +317,13 @@ impl PublishOverrideBuffers {
     /// Applies `StyleCascade` overrides first and motion `overrides` on top onto `published_tables`
     /// and `delta`, returning `(published_rows_ptr, published_rects_ptr)` (raw `NodeStore` /
     /// `SceneDelta` pointers unless a synthetic table row or rect override is active).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply(
         &mut self,
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
+        carried_concentric: &[NodeId],
         overrides: &ScenePublishOverrides,
         override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
@@ -328,10 +344,15 @@ impl PublishOverrideBuffers {
                 .iter()
                 .any(|&id| super::cascade::visual_needs_base_synthesis(store, has_tokens, id))
         });
+        let layout_sticky_may_activate = sticky_layout::layout_changes_may_need_sticky(store, changes);
         if resp_owners.is_empty()
             && !has_token_bindings
             && !tokens_changed
             && !visual_may_synthesize
+            && !layout_sticky_may_activate
+            && scene.changed_concentric().is_empty()
+            && scene.pending_concentric_dirty().is_empty()
+            && carried_concentric.is_empty()
             && overrides.is_empty()
             && !self.has_prev_overrides()
         {
@@ -357,11 +378,13 @@ impl PublishOverrideBuffers {
         let mut patches = [DirtyPatch::default(); 3];
         let mut patch_count = 0usize;
 
+        self.dirty_nodes.clear();
         let any_rect = if can_incremental {
-            let r = self.apply_incremental(
+            self.apply_incremental(
                 store,
                 scene,
                 changes,
+                carried_concentric,
                 overrides,
                 override_resources,
                 has_tokens,
@@ -369,9 +392,7 @@ impl PublishOverrideBuffers {
                 delta,
                 &mut patches,
                 &mut patch_count,
-            );
-            self.finalize_shadow_rows(store, changes, false);
-            r
+            )
         } else {
             self.full_apply_count = self.full_apply_count.wrapping_add(1);
             let r = self.apply_full(
@@ -388,11 +409,25 @@ impl PublishOverrideBuffers {
             self.global_epochs = cur_epochs;
             self.last_interaction_dirty_seq = scene.interaction_dirty_seq();
             self.incremental_ready = cur_epochs.store_id != 0;
-            self.finalize_shadow_rows(store, changes, true);
             r
         };
 
-        for p in &patches[..patch_count] {
+        let layout_sticky_patch = self.layout_sticky.apply(
+            store,
+            scene,
+            changes,
+            published_tables,
+            delta,
+            &mut self.synthetic_bits,
+            &mut self.dirty_nodes,
+            &mut self.dirty_buf,
+            &mut self.override_stamp,
+            !can_incremental,
+            can_incremental,
+        );
+        self.finalize_shadow_rows(store, changes, !can_incremental);
+
+        for p in patches[..patch_count].iter().chain(layout_sticky_patch.iter()) {
             let tv = &mut published_tables[p.table_idx];
             tv.dirty_count = p.dirty_len as u32;
             tv.dirty_owners = slab_ptr(&self.dirty_buf[p.dirty_start..p.dirty_start + p.dirty_len]);

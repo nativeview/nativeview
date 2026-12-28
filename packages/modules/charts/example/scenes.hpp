@@ -21,7 +21,7 @@ namespace nv::charts::showcase {
 inline constexpr float kChartWidth = 718.0f;
 inline constexpr float kChartHeight = 280.0f;
 
-inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
+inline constexpr std::array<ChartKind, 10u> kAllChartKinds = {
     ChartKind::Line,
     ChartKind::Area,
     ChartKind::Bar,
@@ -29,6 +29,9 @@ inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
     ChartKind::Sparkline,
     ChartKind::Treemap,
     ChartKind::Heatmap,
+    ChartKind::Pie,
+    ChartKind::Donut,
+    ChartKind::Composed,
 };
 
 [[nodiscard]] constexpr bool is_cartesian(ChartKind kind) noexcept {
@@ -36,10 +39,13 @@ inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
     case ChartKind::Line:
     case ChartKind::Area:
     case ChartKind::Bar:
-    case ChartKind::StackedBar: return true;
+    case ChartKind::StackedBar:
+    case ChartKind::Composed: return true;
     case ChartKind::Sparkline:
     case ChartKind::Treemap:
-    case ChartKind::Heatmap: return false;
+    case ChartKind::Heatmap:
+    case ChartKind::Pie:
+    case ChartKind::Donut: return false;
   }
   return false;
 }
@@ -53,6 +59,9 @@ inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
     case ChartKind::Sparkline: return "Sparkline";
     case ChartKind::Treemap: return "Treemap";
     case ChartKind::Heatmap: return "Heatmap";
+    case ChartKind::Pie: return "Pie";
+    case ChartKind::Donut: return "Donut";
+    case ChartKind::Composed: return "Composed";
   }
   return "Line";
 }
@@ -66,6 +75,9 @@ inline constexpr std::array<ChartKind, 7u> kAllChartKinds = {
     case ChartKind::Sparkline: return "Frame Pacing Trend";
     case ChartKind::Treemap: return "Workspace Module Footprint";
     case ChartKind::Heatmap: return "Host Latency Matrix";
+    case ChartKind::Pie: return "Traffic Distribution";
+    case ChartKind::Donut: return "Plan Revenue Split";
+    case ChartKind::Composed: return "Orders & Conversion Rate";
   }
   return "Request Throughput (Linear / Log10)";
 }
@@ -278,6 +290,24 @@ inline void add_y_labels(ChartSpecEncoder& enc, std::span<const std::string_view
       }
       return {enc.finish(), points};
     }
+    case ChartKind::Pie:
+    case ChartKind::Donut: {
+      ChartSpecEncoder enc(params.kind, 0u);
+      constexpr std::array<float, 3u> kSlices = {58.0f, 27.0f, 15.0f};
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Split", kSlices, rev, 13u, 0u, points);
+      return {enc.finish(), points};
+    }
+    case ChartKind::Composed: {
+      ChartSpecEncoder enc(ChartKind::Composed, kCartesianFlags);
+      enc.y_scale(params.y_scale).y_format(AxisFormat::Number);
+      constexpr std::array<std::string_view, 4u> kX = {"Q1", "Q2", "Q3", "Q4"};
+      constexpr std::array<float, 4u> kOrders = {120.0f, 185.0f, 210.0f, 260.0f};
+      constexpr std::array<float, 4u> kConv = {14.0f, 22.0f, 27.0f, 35.0f};
+      detail::add_x_labels(enc, kX);
+      detail::add_series(enc, 0u, ColorSlot::Series0, "Orders", kOrders, rev, 17u, 1u << 4u, points);
+      detail::add_series(enc, 1u, ColorSlot::Series1, "Conv", kConv, rev, 21u, (3u << 4u) | kSeriesFlagSecondaryAxis, points);
+      return {enc.finish(), points};
+    }
   }
   return {};
 }
@@ -313,8 +343,8 @@ template <class RasterizeFn>
   constexpr int kW = static_cast<int>(kChartWidth);
   constexpr int kH = static_cast<int>(kChartHeight);
 
-  // 1. Validate and rasterize all 7 ChartKinds and assert pairwise distinct non-blank pixels.
-  std::array<std::vector<uint8_t>, 7u> kind_buffers{};
+  // 1. Validate and rasterize all ChartKinds and assert pairwise distinct non-blank pixels.
+  std::array<std::vector<uint8_t>, kAllChartKinds.size()> kind_buffers{};
   for (size_t i = 0u; i < kAllChartKinds.size(); ++i) {
     ChartParams p{};
     p.kind = kAllChartKinds[i];

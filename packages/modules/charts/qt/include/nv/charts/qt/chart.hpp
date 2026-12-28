@@ -2,7 +2,7 @@
 // is active) sharing the exact same renderer as `make_charts_paint_component()`.
 #pragma once
 
-#include <nv/charts/chart_view_state.hpp>
+#include <nv/charts/view_state.hpp>
 
 #include <QPainter>
 #include <QPointF>

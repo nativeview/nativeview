@@ -39,7 +39,7 @@ mod native {
         for i in 0..32u32 {
             let n = tx.create();
             tx.edit::<VideoPlayer>(n)
-                .session_id(i + 1)
+                .session_id(nativeview_video::VideoSessionId(i + 1))
                 .fit(VideoResizeMode::Contain)
                 .controls(true);
             nodes.push(n);
@@ -96,7 +96,7 @@ mod native {
                 let mut sum = 0u64;
                 for &n in &nodes {
                     if let Some(row) = store.try_row::<VideoPlayer>(n) {
-                        sum += row.session_id() as u64 + row.fit() as u64;
+                        sum += row.session_id().0 as u64 + row.fit() as u64;
                     }
                 }
                 black_box(sum)

@@ -1,7 +1,7 @@
 //! Layout-backed diagnostics adapter plugging [`crate::inspector`] (`ResolvedBoxEdges`,
 //! `compute_layout_warnings`, `compute_stacking_reasons`) into [`nativeview_engine::devtools::DevToolsAgent`].
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, ZIndex};
 use nativeview_engine::devtools::{BoxEdgesWire, NodeDiagnostics};
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_store::NodeStore;
@@ -61,7 +61,7 @@ pub fn compute_node_diagnostics(
         box_edges,
         warnings,
         stacking_reasons: sc_reasons.bits(),
-        z_index: z_order.map(|z| z.0),
+        z_index: z_order.map(|z| ZIndex(z.0)),
     }
 }
 
@@ -128,13 +128,19 @@ impl StackingStyleSource for DirectStoreStyle {
                 .try_row::<Visual>(id)
                 .is_some_and(|v| v.overflow_x().is_scrollable() || v.overflow_y().is_scrollable())
     }
+
+    fn order_of(&self, store: &NodeStore, id: NodeId) -> i32 {
+        store.try_row::<NvLayout>(id).map_or(0, |l| l.order())
+    }
 }
 
 #[cfg(all(test, feature = "taffy"))]
 mod tests {
     use super::*;
     use crate::{LaidOutScene, TaffyStoreLayout};
-    use nativeview_engine::devtools::{ComponentUse, DevToolsRequest, DevToolsResponse, NodeOrigin, WireValue};
+    use nativeview_engine::devtools::{
+        ComponentUse, DevToolsRequest, DevToolsResponse, NodeOrigin, OverlayFlags, WireValue,
+    };
     use nativeview_store::{ChangeSet, Length, Rgba, Transaction};
     use nativeview_tables::tables::{DebugId, FlexDirection, register_core_tables};
 
@@ -181,7 +187,7 @@ mod tests {
         let mut agent = DevToolsAgent::new();
         let ctx = DevToolsContext {
             viewport: vp,
-            overlay_flags: 0,
+            overlay_flags: OverlayFlags::EMPTY,
             selected_node: None,
             hovered_node: None,
             layout_of: &|id| scene.layout_of(id),

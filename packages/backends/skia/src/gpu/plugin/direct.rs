@@ -154,6 +154,9 @@ pub trait DirectPluginCache: 'static {
     fn clear(&mut self);
     /// Drops cached per-node entries for nodes removed since the last frame.
     fn forget_removed_nodes(&mut self, _log: &RemovedNodeLog) {}
+    /// Seeds a freshly created cache with the presenter's current removal-log cursor so
+    /// first-frame removals are never silently skipped.
+    fn init_removed_cursor(&mut self, _cursor: super::RemovedNodeCursor) {}
 }
 
 pub(crate) enum CacheOp<'a> { EvictGpu, Trim(MemoryPressureLevel), Clear, Forget(&'a RemovedNodeLog), Drop }
@@ -507,14 +510,19 @@ impl<'a> DirectPaintCtx<'a> {
         f: impl FnOnce(&mut T, &mut DirectPaintGpu<'_>) -> R,
     ) -> R {
         let slot = self.current_slot;
+        let seed = self.caches.last_removed_cursor;
         let direct_caches = &mut self.caches.direct_caches;
         let idx = if let Some(pos) = direct_caches.iter().position(|e| e.slot() == slot) {
             if direct_caches[pos].get::<T>().is_none() {
-                direct_caches[pos] = DirectCacheEntry::new(slot, T::default());
+                let mut val = T::default();
+                val.init_removed_cursor(seed);
+                direct_caches[pos] = DirectCacheEntry::new(slot, val);
             }
             pos
         } else {
-            direct_caches.push(DirectCacheEntry::new(slot, T::default()));
+            let mut val = T::default();
+            val.init_removed_cursor(seed);
+            direct_caches.push(DirectCacheEntry::new(slot, val));
             direct_caches.len() - 1
         };
         let cache = direct_caches[idx].get_mut::<T>().expect("DirectCacheEntry TypeId verified");

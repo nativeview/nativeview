@@ -19,12 +19,12 @@ use nativeview_view::{
     View, component, table_value,
 };
 
-use crate::parts::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
+use crate::parts::use_is_rtl;
 
 /// Native OS stepper primitive emitting a child-free [`LeafNode`] carrying `nv.stepper`.
 ///
@@ -56,6 +56,8 @@ pub fn NativeStepper(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let value_copy = value.into_copy();
     let min_copy = min.into_copy();
     let max_copy = max.into_copy();
@@ -120,20 +122,26 @@ pub fn NativeStepper(
                 Cow::Owned(format!("{}", current_f32.get()))
             }
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            if let Ok(v) = draft.trim().parse::<f64>()
-                && v.is_finite()
-            {
-                let (lo, hi) = untrack(|| bounds.get());
-                let clamped = f64::from(clamp_stepper_value(saturating_f32(v), lo, hi));
-                if let Some(cb) = on_change {
-                    let _ = cb.try_call(clamped);
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                if let Ok(v) = draft.trim().parse::<f64>()
+                    && v.is_finite()
+                {
+                    let (lo, hi) = untrack(|| bounds.get());
+                    let clamped = f64::from(clamp_stepper_value(saturating_f32(v), lo, hi));
+                    if let Some(cb) = on_change {
+                        let _ = cb.try_call(clamped);
+                    }
+                    if let Some(cb) = on_commit {
+                        let _ = cb.try_call(clamped);
+                    }
                 }
-                if let Some(cb) = on_commit {
-                    let _ = cb.try_call(clamped);
-                }
-            }
-        });
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -201,11 +209,14 @@ pub fn NativeStepper(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }

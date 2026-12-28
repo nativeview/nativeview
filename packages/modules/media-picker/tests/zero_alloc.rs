@@ -23,7 +23,7 @@ fn media_picker_steady_state_is_zero_alloc() {
             .map(|_| {
                 store
                     .try_row::<MediaPicker>(black_box(node))
-                    .map_or(0, |row| row.picker_id())
+                    .map_or(0, |row| row.picker_id().0)
             })
             .sum::<u32>()
     });

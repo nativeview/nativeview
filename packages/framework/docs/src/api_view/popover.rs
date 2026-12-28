@@ -9,7 +9,7 @@ use nativeview_reactive::{CopyProp, Signal, StoredValue, create_effect, untrack}
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, Display, FlexWrap, OverflowWrap, TextDecoration,
+    AriaRole, CursorKind, Display, FlexWrap, OverflowWrap, TextDecoration, TextDecorationStyle,
 };
 use nativeview_ui::positioning::PositionOptions;
 use nativeview_ui::{
@@ -20,7 +20,7 @@ use nativeview_view::{AnyView, AriaProps, Node, Prop, Text};
 use crate::api_view::{ApiKindBadge, ApiSignatureView};
 use crate::render::{focusable_mod, html_data_attrs_with};
 use crate::route::DocsRoute;
-use crate::state::{DocsAppState, DocsLanguage, DocsState, navigate_to_target};
+use crate::state::{DocsAppState, DocsState, navigate_to_target};
 
 /// Side-anchored quick-help positioning: prefers the right edge of the hovered token and flips
 /// left on desktop so code lines directly below stay unobstructed (on narrow viewports the runtime
@@ -50,7 +50,7 @@ pub(crate) struct ApiSymbol {
 impl ApiSymbol {
     /// Owned symbol of `link`, routed through the site's docs prefix and base path.
     pub(crate) fn from_link(s: &DocsAppState, link: &ResolvedApiLink<'_>) -> Self {
-        let target = s.config.docs_route_for_content(&link.route);
+        let target = s.localized_route_for_content(&link.route);
         let base = s.config.resolve_href(target.as_str());
         let href = match &link.anchor {
             Some(a) => format!("{base}#{a}"),
@@ -79,11 +79,16 @@ impl ApiSymbol {
 /// How a symbol link looks.
 #[derive(Clone, Copy)]
 pub(crate) enum SymbolStyle {
-    /// Inline prose code chip (quiet neutral fill, subtle underline, accent tint on hover) at the
-    /// paragraph's font size.
-    Chip(CopyProp<u32>),
-    /// Code token: keeps its syntax color and box (zero layout shift), underlines on hover.
-    Token,
+    /// Inline prose code chip (quiet neutral fill, subtle dotted/dashed underline, accent tint on
+    /// hover) at the paragraph's font size.
+    Chip {
+        font_size: CopyProp<u32>,
+        /// Uses dashed underline for external/repository links, dotted for internal API links.
+        external: bool,
+    },
+    /// Code token: keeps its syntax color and box (zero layout shift), showing a dotted
+    /// (internal API/crate) or dashed (external/std) underline on hover.
+    Token { external: bool },
 }
 
 /// Link to `symbol` around `label`; with `quick_doc`, hovering opens the side-anchored quick-help
@@ -123,8 +128,8 @@ pub(crate) fn api_symbol_link(
     let link = Node::new()
         .group()
         .test_id(match style {
-            SymbolStyle::Chip(_) => "docs-inline-api-link",
-            SymbolStyle::Token => "docs-code-api-link",
+            SymbolStyle::Chip { .. } => "docs-inline-api-link",
+            SymbolStyle::Token { .. } => "docs-code-api-link",
         })
         .aria(AriaProps::new().role(AriaRole::Link).label(format!(
             "{} — {}",
@@ -142,7 +147,7 @@ pub(crate) fn api_symbol_link(
             if let Some(open_sig) = open {
                 let _ = open_sig.try_set(false);
             }
-            let target_lang = DocsLanguage::from_api(symbol_lang);
+            let target_lang = symbol_lang;
             if state.language() != target_lang {
                 state.set_language(target_lang);
             }
@@ -169,23 +174,33 @@ pub(crate) fn api_symbol_link(
 }
 
 /// Shared inline code label style for both [`api_inline_code_link`] and repository file links:
-/// quiet primary ink with underline at rest (visible on both Web and Skia/native paragraphs),
-/// transitioning to link accent ink via `.on_group_hover_with` when any part of the link chip is
-/// hovered.
-pub(crate) fn inline_code_chip_label_style(theme: &Theme, paragraph_size: u32) -> TypedStyle {
+/// quiet primary ink with a dotted (internal API) or dashed (external source) underline at rest
+/// (visible on both Web and Skia/native paragraphs), transitioning to link accent ink via
+/// `.on_group_hover_with` when any part of the link chip is hovered.
+pub(crate) fn inline_code_chip_label_style(
+    theme: &Theme,
+    paragraph_size: u32,
+    external: bool,
+) -> TypedStyle {
     let hover_fg = theme.text.link;
+    let dec_style = if external {
+        TextDecorationStyle::Dashed
+    } else {
+        TextDecorationStyle::Dotted
+    };
     TypedStyle::new()
         .display(Display::Inline)
         .font_size(chip_font_size(paragraph_size))
         .font_family(theme.typography.code.family.css())
         .color(theme.text.primary)
         .text_decoration(TextDecoration::UNDERLINE)
-        .on_group_hover_with(|p| p.color(hover_fg))
+        .text_decoration_style(dec_style)
+        .on_group_hover_with(|p| p.color(hover_fg).decoration_solid())
 }
 
 /// Shared monospace label view for inline API and repository file chips.
-pub(crate) fn inline_code_chip_label(code: String, size: CopyProp<u32>) -> AnyView {
-    AnyView::new(Text(code).style(move || inline_code_chip_label_style(&use_theme(), size.get())))
+pub(crate) fn inline_code_chip_label(code: String, size: CopyProp<u32>, external: bool) -> AnyView {
+    AnyView::new(Text(code).style(move || inline_code_chip_label_style(&use_theme(), size.get(), external)))
 }
 
 /// Inline prose chip for `code` linking to `symbol`.
@@ -196,8 +211,17 @@ pub(crate) fn api_inline_code_link(
     symbol: ApiSymbol,
 ) -> AnyView {
     let size = font_size.into_copy();
-    let label = inline_code_chip_label(code, size);
-    api_symbol_link(state, symbol, label, SymbolStyle::Chip(size), true)
+    let label = inline_code_chip_label(code, size, false);
+    api_symbol_link(
+        state,
+        symbol,
+        label,
+        SymbolStyle::Chip {
+            font_size: size,
+            external: false,
+        },
+        true,
+    )
 }
 
 fn chip_font_size(paragraph: u32) -> f32 {
@@ -207,11 +231,16 @@ fn chip_font_size(paragraph: u32) -> f32 {
 /// Link style of a symbol; shared with plain (std, crate, repository file) code links.
 pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
     match style {
-        SymbolStyle::Chip(font_size) => {
+        SymbolStyle::Chip { font_size, external } => {
             let hover_bg = theme.status.accent.subtle;
             let hover_fg = theme.text.link;
             let active_bg = theme.state.active;
             let focus_border = theme.border.focus;
+            let dec_style = if external {
+                TextDecorationStyle::Dashed
+            } else {
+                TextDecorationStyle::Dotted
+            };
             TypedStyle::new()
                 .display(Display::Inline)
                 .font_size(chip_font_size(font_size.get()))
@@ -221,17 +250,31 @@ pub(crate) fn symbol_style(theme: &Theme, style: SymbolStyle) -> TypedStyle {
                 .radius(4.0)
                 .bg(theme.surface.sunken)
                 .text_decoration(TextDecoration::UNDERLINE)
+                .text_decoration_style(dec_style)
                 .cursor(CursorKind::Pointer)
-                .on_hover_with(|p| p.bg(hover_bg).color(hover_fg))
+                .on_hover_with(|p| p.bg(hover_bg).color(hover_fg).decoration_solid())
                 .on_active_with(|p| p.bg(active_bg))
                 .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
         }
-        SymbolStyle::Token => with_subtle_nav_states(
-            TypedStyle::new().display(Display::Inline).radius(2.0),
-            theme,
-            false,
-        )
-        .on_hover_with(|p| p.text_decoration(TextDecoration::UNDERLINE)),
+        SymbolStyle::Token { external } => {
+            let dec_style = if external {
+                TextDecorationStyle::Dashed
+            } else {
+                TextDecorationStyle::Dotted
+            };
+            with_subtle_nav_states(
+                TypedStyle::new()
+                    .display(Display::Inline)
+                    .radius(2.0)
+                    .text_decoration_style(dec_style),
+                theme,
+                false,
+            )
+            .on_hover_with(|p| {
+                p.text_decoration(TextDecoration::UNDERLINE)
+                    .text_decoration_style(dec_style)
+            })
+        }
     }
 }
 
@@ -306,7 +349,7 @@ fn quick_doc_card(state: DocsState, symbol: ApiSymbol, open_sig: Signal<bool>) -
                         })
                         .on_press(move |_| {
                             let _ = open_sig.try_set(false);
-                            let target_lang = DocsLanguage::from_api(language);
+                            let target_lang = language;
                             if state.language() != target_lang {
                                 state.set_language(target_lang);
                             }
@@ -389,7 +432,9 @@ mod tests {
     use nativeview_reactive::CopyProp;
     use nativeview_style::{S_BORDER_COLOR, S_BORDER_WIDTH};
     use nativeview_tables::interaction::InteractionState;
-    use nativeview_tables::tables::{TextDecoration, Typography, Visual};
+    use nativeview_tables::tables::{
+        TextDecoration, TextDecorationStyle, Typography, Visual,
+    };
     use nativeview_ui::{Placement, Polarity, Skin, TenantBrand, Theme};
 
     use super::{
@@ -419,7 +464,13 @@ mod tests {
             Polarity::HighContrastDark,
         ] {
             let theme = Theme::preset(polarity, Skin::Precision).with_tenant(TenantBrand::DOCS);
-            let chip = symbol_style(&theme, SymbolStyle::Chip(CopyProp::from_static(15)));
+            let chip = symbol_style(
+                &theme,
+                SymbolStyle::Chip {
+                    font_size: CopyProp::from_static(15),
+                    external: false,
+                },
+            );
 
             // Quiet neutral fill with zero border at rest (never a loud accent pill box).
             assert_eq!(
@@ -441,6 +492,11 @@ mod tests {
                 chip.text_decoration,
                 Some(TextDecoration::UNDERLINE),
                 "{polarity:?}: chip must stay underlined for both Web and Skia legibility"
+            );
+            assert_eq!(
+                chip.text_ext_value().and_then(|e| e.text_decoration_style),
+                Some(TextDecorationStyle::Dotted),
+                "{polarity:?}: internal API chip must use dotted underline at rest"
             );
 
             // Hover applies a gentle accent tint + link color without adding a border.
@@ -465,10 +521,14 @@ mod tests {
             );
 
             // Shared label style (used by both api_inline_code_link and repo_file_link) matches
-            // rest color + underline and highlights on group hover.
-            let label = inline_code_chip_label_style(&theme, 15);
+            // rest color + dotted/dashed underline and highlights on group hover.
+            let label = inline_code_chip_label_style(&theme, 15, false);
             assert_eq!(label.style().text_color, theme.text.primary);
             assert_eq!(label.text_decoration, Some(TextDecoration::UNDERLINE));
+            assert_eq!(
+                label.text_ext_value().and_then(|e| e.text_decoration_style),
+                Some(TextDecorationStyle::Dotted)
+            );
             let group_hover = label
                 .style_rules()
                 .iter()
@@ -478,6 +538,27 @@ mod tests {
                 group_hover.patch.patch.get_prop(Typography::COLOR).map(ColorRgba::from),
                 Some(theme.text.link)
             );
+
+            // Code token links emit dotted (API/crate) and dashed (external/std) hover underlines.
+            for (external, expected_style) in [
+                (false, TextDecorationStyle::Dotted),
+                (true, TextDecorationStyle::Dashed),
+            ] {
+                let token = symbol_style(&theme, SymbolStyle::Token { external });
+                let token_hover = token
+                    .style_rules()
+                    .iter()
+                    .find(|r| r.predicate == nativeview_tables::rules::RulePredicate::state(InteractionState::HOVER))
+                    .expect("token hover rule");
+                assert_eq!(
+                    token_hover.patch.patch.get_prop(Typography::TEXT_DECORATION),
+                    Some(TextDecoration::UNDERLINE)
+                );
+                assert_eq!(
+                    token_hover.patch.patch.get_prop(Typography::TEXT_DECORATION_STYLE),
+                    Some(expected_style)
+                );
+            }
         }
     }
 }

@@ -158,7 +158,7 @@ pub fn gpu_canvas_devtools_plugin(
     })
     .with_node_section(move |_node_id, ctx| {
         let info = sec_cache.borrow().inspected_node?;
-        let stats = sec_rec.surface_stats(info.surface_id);
+        let stats = sec_rec.surface_stats(info.surface_id.0);
         let pal = move || ctx.palette();
         Some(render_gpu_surface_node_section(info, stats, pal))
     });
@@ -287,7 +287,7 @@ fn render_gpu_canvas_tab(
                             )
                             .child(Text(format!(
                                 "#{} · surface_id={}",
-                                n.node_id, n.surface_id
+                                n.node_id.raw(), n.surface_id
                             )))
                             .child(dt_badge(
                                 format!("rev {}", n.frame_rev),

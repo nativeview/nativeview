@@ -8,11 +8,46 @@ use nativeview_hash::{sha256_hex, xxh64};
 
 use crate::error::UpdaterError;
 
-/// Domain separation prefix for NVE native release manifests (`latest.json`).
+/// Domain separation prefix for NativeView native release manifests (`latest.json`).
 pub const NATIVE_MANIFEST_DOMAIN: &[u8] = b"nativeview-release-manifest-v1\0";
 
-/// Domain separation prefix for NVE signed WASM + asset OTA manifests (`ota-manifest.json`).
+/// Domain separation prefix for NativeView signed WASM + asset OTA manifests (`ota-manifest.json`).
 pub const OTA_MANIFEST_DOMAIN: &[u8] = b"nativeview-ota-manifest-v1\0";
+
+/// Typed 32-byte raw Ed25519 verifying key bytes (`#[repr(transparent)]` over `[u8; 32]`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ed25519PublicKeyBytes(pub [u8; 32]);
+
+impl Ed25519PublicKeyBytes {
+    /// Returns the underlying 32-byte array.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> [u8; 32] {
+        self.0
+    }
+
+    /// Borrows the underlying 32-byte slice.
+    #[must_use]
+    #[inline(always)]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl From<[u8; 32]> for Ed25519PublicKeyBytes {
+    #[inline(always)]
+    fn from(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl AsRef<[u8]> for Ed25519PublicKeyBytes {
+    #[inline(always)]
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 /// Raw 32-byte Ed25519 verifying key tagged with a `key_id` for seamless multi-key rotation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +55,7 @@ pub struct TrustedPublicKey {
     /// Key identifier matched against manifest `key_id` (e.g. `"prod-2026-01"`).
     pub key_id: String,
     /// Raw 32-byte Ed25519 public key bytes.
-    pub public_key: [u8; 32],
+    pub public_key: Ed25519PublicKeyBytes,
 }
 
 impl TrustedPublicKey {
@@ -37,7 +72,7 @@ impl TrustedPublicKey {
         })?;
         Ok(Self {
             key_id: key_id.into(),
-            public_key: key,
+            public_key: Ed25519PublicKeyBytes(key),
         })
     }
 }
@@ -83,7 +118,7 @@ pub fn verify_ed25519_domain(
             continue;
         }
         matched_key_id = true;
-        let verifier = UnparsedPublicKey::new(&ED25519, &k.public_key);
+        let verifier = UnparsedPublicKey::new(&ED25519, k.public_key.as_bytes());
         if verifier.verify(&msg, &sig).is_ok() {
             return Ok(());
         }

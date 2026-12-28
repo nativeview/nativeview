@@ -8,6 +8,7 @@ use nativeview_backend_skia::{
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameSourceId,
     FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
@@ -43,7 +44,7 @@ fn make_solid_bgra_lease(w: u32, h: u32, bgra: [u8; 4], seq: u64) -> ExternalFra
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 2,
+            source_id: FrameSourceId(2),
             timestamp_ns: seq,
             frame_seq: seq,
             planes,
@@ -66,9 +67,9 @@ fn video_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contro
     let node_unbound = tx.create();
     tx.set_children(NodeId::ROOT, &[node_bound, node_unbound]);
     tx.edit::<VideoPlayer>(node_bound)
-        .session_id(42)
+        .session_id(nativeview_video::VideoSessionId(42))
         .fit(VideoResizeMode::Cover);
-    tx.edit::<VideoPlayer>(node_unbound).session_id(0);
+    tx.edit::<VideoPlayer>(node_unbound).session_id(nativeview_video::VideoSessionId(0));
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -123,7 +124,7 @@ fn video_skia_renders_live_frame_without_picture_cache() {
         .width(Length::points(64.0))
         .height(Length::points(64.0));
     tx.edit::<VideoPlayer>(player)
-        .session_id(9)
+        .session_id(nativeview_video::VideoSessionId(9))
         .fit(VideoResizeMode::Contain);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);

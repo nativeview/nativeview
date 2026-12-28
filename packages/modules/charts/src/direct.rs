@@ -3,86 +3,25 @@
 
 use nativeview_store::Rgba;
 
-use crate::desc::{AXIS_X, AXIS_Y};
+use crate::desc::{AXIS_X, AXIS_Y, AXIS_Y2};
 use crate::spec::{
-    AxisFormat as SpecAxisFormat, AxisLayout as SpecAxisLayout, AxisScale as SpecAxisScale,
-    AxisTick as SpecAxisTick, ChartAxis as SpecChartAxis, ChartColorSlot as SpecColorSlot,
-    ChartHeatmapCell as SpecHeatmapCell, ChartKind as SpecChartKind, ChartPalette as SpecPalette,
+    AxisFormat, AxisLayout as SpecAxisLayout, AxisScale,
+    AxisTick as SpecAxisTick, ChartAxis as SpecChartAxis,
+    ChartHeatmapCell as SpecHeatmapCell, ChartPalette as SpecPalette,
     ChartPoint as SpecChartPoint, ChartReferenceLine as SpecRefLine,
-    ChartSelection as SpecSelection, ChartSeries as SpecChartSeries, ChartSpec as SpecChartSpec,
-    ChartTheme as SpecChartTheme, ChartTreemapGroup as SpecTreemapGroup,
-    ChartTreemapItem as SpecTreemapItem, ChartsHybrid, NormRect as SpecNormRect,
-    TileLabelVisibility, TreemapGroupInput as SpecGroupInput,
-    TreemapGroupLayout as SpecGroupLayout, TreemapLayout as SpecTreemapLayout,
-    TreemapTileInput as SpecTileInput, TreemapTileLayout as SpecTileLayout,
-    TreemapWeighting as SpecWeighting, WebSvgOptions as SpecWebSvgOptions,
+    ChartSelection as SpecSelection, ChartSeries as SpecChartSeries,
+    ChartSpec as SpecChartSpec, ChartTheme as SpecChartTheme,
+    ChartTreemapGroup as SpecTreemapGroup, ChartTreemapItem as SpecTreemapItem,
+    ChartsHybrid, NormRect as SpecNormRect, TileLabelVisibility,
+    TreemapGroupInput as SpecGroupInput, TreemapGroupLayout as SpecGroupLayout,
+    TreemapLayout as SpecTreemapLayout, TreemapTileInput as SpecTileInput,
+    TreemapTileLayout as SpecTileLayout, TreemapWeighting,
+    WebSvgOptions as SpecWebSvgOptions,
 };
 
 /// Zero-sized stateless Direct-FFI implementation of [`ChartsHybrid`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DirectChartsEngine;
-
-#[inline]
-const fn to_kind(k: SpecChartKind) -> crate::ChartKind {
-    match k {
-        SpecChartKind::Bar => crate::ChartKind::Bar,
-        SpecChartKind::StackedBar => crate::ChartKind::StackedBar,
-        SpecChartKind::Line => crate::ChartKind::Line,
-        SpecChartKind::Area => crate::ChartKind::Area,
-        SpecChartKind::Sparkline => crate::ChartKind::Sparkline,
-        SpecChartKind::Treemap => crate::ChartKind::Treemap,
-        SpecChartKind::Heatmap => crate::ChartKind::Heatmap,
-    }
-}
-
-#[inline]
-const fn to_scale(s: SpecAxisScale) -> crate::AxisScale {
-    match s {
-        SpecAxisScale::Linear => crate::AxisScale::Linear,
-        SpecAxisScale::Log10 => crate::AxisScale::Log10,
-    }
-}
-
-#[inline]
-const fn from_scale(s: crate::AxisScale) -> SpecAxisScale {
-    match s {
-        crate::AxisScale::Linear => SpecAxisScale::Linear,
-        crate::AxisScale::Log10 => SpecAxisScale::Log10,
-    }
-}
-
-#[inline]
-const fn to_format(f: SpecAxisFormat) -> crate::AxisFormat {
-    match f {
-        SpecAxisFormat::Auto => crate::AxisFormat::Auto,
-        SpecAxisFormat::Number => crate::AxisFormat::Number,
-        SpecAxisFormat::Percent => crate::AxisFormat::Percent,
-        SpecAxisFormat::DurationNs => crate::AxisFormat::DurationNs,
-        SpecAxisFormat::Bytes => crate::AxisFormat::Bytes,
-    }
-}
-
-#[inline]
-const fn to_weighting(w: SpecWeighting) -> crate::TreemapWeighting {
-    match w {
-        SpecWeighting::Raw => crate::TreemapWeighting::Raw,
-        SpecWeighting::Sqrt => crate::TreemapWeighting::Sqrt,
-        SpecWeighting::Equal => crate::TreemapWeighting::Equal,
-    }
-}
-
-#[inline]
-const fn to_color_slot(c: SpecColorSlot) -> crate::ChartColorSlot {
-    crate::ChartColorSlot::from_u8(c as u8)
-}
-
-#[inline]
-const fn from_color_slot(c: crate::ChartColorSlot) -> SpecColorSlot {
-    match SpecColorSlot::try_from_u32(c.as_u8() as u32) {
-        Some(v) => v,
-        None => SpecColorSlot::Series0,
-    }
-}
 
 #[inline]
 const fn to_palette(p: SpecPalette) -> crate::ChartPalette {
@@ -137,85 +76,101 @@ const fn from_norm_rect(r: crate::NormRect) -> SpecNormRect {
 }
 
 fn to_chart_spec(s: SpecChartSpec) -> crate::ChartSpec {
-    crate::ChartSpec {
-        kind: to_kind(s.kind),
-        horizontal: s.horizontal,
-        show_grid: s.show_grid,
-        show_axes: s.show_axes,
-        show_legend: s.show_legend,
-        y_scale: to_scale(s.y_scale),
-        y_format: to_format(s.y_format),
-        weighting: to_weighting(s.weighting),
-        y_min: s.y_min,
-        y_max: s.y_max,
-        x_title: s.x_title,
-        y_title: s.y_title,
-        x_labels: s.x_labels,
-        y_labels: s.y_labels,
-        series: s
-            .series
-            .into_iter()
-            .map(|ser: SpecChartSeries| crate::ChartSeries {
-                name: ser.name,
-                color_slot: to_color_slot(ser.color_slot),
-                area_fill: ser.area_fill,
-                dashed: ser.dashed,
-                points: ser
-                    .points
-                    .into_iter()
-                    .map(|p: SpecChartPoint| crate::ChartPoint {
-                        x: p.x,
-                        y: p.y,
-                        label: p.label,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        reference_lines: s
-            .reference_lines
-            .into_iter()
-            .map(|r: SpecRefLine| crate::ChartReferenceLine {
-                axis: match r.axis {
-                    SpecChartAxis::X => AXIS_X,
-                    SpecChartAxis::Y => AXIS_Y,
-                },
-                value: r.value,
-                color_slot: to_color_slot(r.color_slot),
-                dashed: r.dashed,
-                label: r.label,
-            })
-            .collect(),
-        treemap_groups: s
-            .treemap_groups
-            .into_iter()
-            .map(|g: SpecTreemapGroup| crate::ChartTreemapGroup {
-                label: g.label,
-                color_slot: to_color_slot(g.color_slot),
-                items: g
-                    .items
-                    .into_iter()
-                    .map(|it: SpecTreemapItem| crate::ChartTreemapItem {
-                        label: it.label,
-                        detail: it.detail,
-                        weight: it.weight,
-                        color_slot: to_color_slot(it.color_slot),
-                        hatched: it.hatched,
-                    })
-                    .collect(),
-            })
-            .collect(),
-        heatmap_cells: s
-            .heatmap_cells
-            .into_iter()
-            .map(|c: SpecHeatmapCell| crate::ChartHeatmapCell {
-                row: c.row,
-                col: c.col,
-                value: c.value,
-                color_slot: to_color_slot(c.color_slot),
-                label: c.label,
-            })
-            .collect(),
-    }
+    let mut out = crate::ChartSpec::new(s.kind);
+    out.horizontal = s.horizontal;
+    out.show_grid = s.show_grid;
+    out.show_axes = s.show_axes;
+    out.show_legend = s.show_legend;
+    out.show_bar_labels = s.show_bar_labels;
+    out.show_crosshair = s.show_crosshair;
+    out.y_scale = s.y_scale;
+    out.y_format = s.y_format;
+    out.y2_scale = s.y2_scale;
+    out.y2_format = s.y2_format;
+    out.weighting = s.weighting;
+    out.y_min = s.y_min;
+    out.y_max = s.y_max;
+    out.y2_min = s.y2_min;
+    out.y2_max = s.y2_max;
+    out.inner_radius_ratio = s.inner_radius_ratio;
+    out.padding_angle = s.padding_angle;
+    out.center_metric = s.center_metric;
+    out.center_label = s.center_label;
+    out.x_title = s.x_title;
+    out.y_title = s.y_title;
+    out.y2_title = s.y2_title;
+    out.x_labels = s.x_labels;
+    out.y_labels = s.y_labels;
+    out.series = s
+        .series
+        .into_iter()
+        .map(|ser: SpecChartSeries| {
+            let mut series = crate::ChartSeries::new(ser.name, ser.color_slot);
+            series.area_fill = ser.area_fill;
+            series.dashed = ser.dashed;
+            series.kind = ser.kind;
+            series.y_axis = ser.y_axis;
+            series.smooth = ser.smooth;
+            series.points = ser
+                .points
+                .into_iter()
+                .map(|p: SpecChartPoint| {
+                    let mut pt = crate::ChartPoint::new(p.x, p.y).with_label(p.label);
+                    if let Some(cs) = p.color_slot {
+                        pt = pt.with_color_slot(cs);
+                    }
+                    pt
+                })
+                .collect();
+            series
+        })
+        .collect();
+    out.reference_lines = s
+        .reference_lines
+        .into_iter()
+        .map(|r: SpecRefLine| crate::ChartReferenceLine {
+            axis: match r.axis {
+                SpecChartAxis::X => AXIS_X,
+                SpecChartAxis::Y => AXIS_Y,
+                SpecChartAxis::Y2 => AXIS_Y2,
+            },
+            value: r.value,
+            color_slot: r.color_slot,
+            dashed: r.dashed,
+            label: r.label,
+        })
+        .collect();
+    out.treemap_groups = s
+        .treemap_groups
+        .into_iter()
+        .map(|g: SpecTreemapGroup| crate::ChartTreemapGroup {
+            label: g.label,
+            color_slot: g.color_slot,
+            items: g
+                .items
+                .into_iter()
+                .map(|it: SpecTreemapItem| crate::ChartTreemapItem {
+                    label: it.label,
+                    detail: it.detail,
+                    weight: it.weight,
+                    color_slot: it.color_slot,
+                    hatched: it.hatched,
+                })
+                .collect(),
+        })
+        .collect();
+    out.heatmap_cells = s
+        .heatmap_cells
+        .into_iter()
+        .map(|c: SpecHeatmapCell| crate::ChartHeatmapCell {
+            row: c.row,
+            col: c.col,
+            value: c.value,
+            color_slot: c.color_slot,
+            label: c.label,
+        })
+        .collect();
+    out
 }
 
 impl ChartsHybrid for DirectChartsEngine {
@@ -296,7 +251,7 @@ impl ChartsHybrid for DirectChartsEngine {
     fn layout_treemap(
         groups: Vec<SpecGroupInput>,
         items: Vec<SpecTileInput>,
-        weighting: SpecWeighting,
+        weighting: TreemapWeighting,
         ref_width: f32,
         ref_height: f32,
     ) -> SpecTreemapLayout {
@@ -304,7 +259,7 @@ impl ChartsHybrid for DirectChartsEngine {
             .iter()
             .map(|g| crate::TreemapGroupInput {
                 group_idx: g.group_idx as usize,
-                color_slot: to_color_slot(g.color_slot),
+                color_slot: g.color_slot,
                 label: &g.label,
             })
             .collect();
@@ -314,7 +269,7 @@ impl ChartsHybrid for DirectChartsEngine {
                 group_idx: t.group_idx as usize,
                 item_idx: t.item_idx as usize,
                 weight: t.weight,
-                color_slot: to_color_slot(t.color_slot),
+                color_slot: t.color_slot,
                 hatched: t.hatched,
                 label: &t.label,
                 detail: &t.detail,
@@ -323,7 +278,7 @@ impl ChartsHybrid for DirectChartsEngine {
         let out = crate::layout_treemap(
             &g_inputs,
             &t_inputs,
-            to_weighting(weighting),
+            weighting,
             ref_width,
             ref_height,
         );
@@ -336,7 +291,7 @@ impl ChartsHybrid for DirectChartsEngine {
                     rect: from_norm_rect(g.rect),
                     header_rect: from_norm_rect(g.header_rect),
                     content_rect: from_norm_rect(g.content_rect),
-                    color_slot: from_color_slot(g.color_slot),
+                    color_slot: g.color_slot,
                     show_header: g.show_header,
                     tile_start: g.tile_start as u32,
                     tile_end: g.tile_end as u32,
@@ -349,7 +304,7 @@ impl ChartsHybrid for DirectChartsEngine {
                     group_idx: t.group_idx as u32,
                     item_idx: t.item_idx as u32,
                     rect: from_norm_rect(t.rect),
-                    color_slot: from_color_slot(t.color_slot),
+                    color_slot: t.color_slot,
                     hatched: t.hatched,
                     show_label: t.show_label,
                     show_detail: t.show_detail,
@@ -375,8 +330,8 @@ impl ChartsHybrid for DirectChartsEngine {
     fn compute_nice_axis(
         data_min: f32,
         data_max: f32,
-        scale: SpecAxisScale,
-        format: SpecAxisFormat,
+        scale: AxisScale,
+        format: AxisFormat,
         max_ticks: u32,
         forced_min: Option<f32>,
         forced_max: Option<f32>,
@@ -384,8 +339,8 @@ impl ChartsHybrid for DirectChartsEngine {
         let axis = crate::compute_nice_axis(
             data_min,
             data_max,
-            to_scale(scale),
-            to_format(format),
+            scale,
+            format,
             max_ticks as usize,
             forced_min,
             forced_max,
@@ -393,7 +348,7 @@ impl ChartsHybrid for DirectChartsEngine {
         SpecAxisLayout {
             min: axis.min,
             max: axis.max,
-            scale: from_scale(axis.scale),
+            scale: axis.scale,
             ticks: axis
                 .ticks
                 .into_iter()
@@ -406,8 +361,8 @@ impl ChartsHybrid for DirectChartsEngine {
         }
     }
 
-    fn format_axis_value(value: f64, format: SpecAxisFormat) -> String {
-        crate::format_axis_value(value, to_format(format))
+    fn format_axis_value(value: f64, format: AxisFormat) -> String {
+        crate::format_axis_value(value, format)
     }
 
     fn select_x_tick_indices(count: u32, available_width: f32, min_slot_px: f32) -> Vec<u32> {

@@ -41,9 +41,11 @@ extern "C" {
 #define nv_camera_apple_core_attach_preview nv_camera_apple_rs_core_attach_preview
 #define nv_camera_apple_core_detach_preview nv_camera_apple_rs_core_detach_preview
 #define nv_camera_apple_core_update_preview_layout nv_camera_apple_rs_core_update_preview_layout
+#define nv_camera_apple_core_update_preview_framing nv_camera_apple_rs_core_update_preview_framing
 #define nv_camera_apple_core_objc_attach_preview nv_camera_apple_rs_core_objc_attach_preview
 #define nv_camera_apple_core_objc_detach_preview nv_camera_apple_rs_core_objc_detach_preview
 #define nv_camera_apple_core_objc_update_preview_layout nv_camera_apple_rs_core_objc_update_preview_layout
+#define nv_camera_apple_core_objc_update_preview_framing nv_camera_apple_rs_core_objc_update_preview_framing
 #define nv_camera_apple_core_emit_pixel_buffer nv_camera_apple_rs_core_emit_pixel_buffer
 #define nv_camera_apple_core_insert_headless_session nv_camera_apple_rs_core_insert_headless_session
 #define nv_camera_apple_core_sink_is_draining nv_camera_apple_rs_core_sink_is_draining
@@ -131,6 +133,15 @@ void nv_camera_apple_core_detach_preview(
     NativeViewCameraAppleCore* core,
     void* target_view_or_layer,
     bool is_layer);
+typedef struct NvCameraApplePreviewFraming {
+  float position_x;
+  float position_y;
+  float view_x;
+  float view_y;
+  float view_w;
+  float view_h;
+} NvCameraApplePreviewFraming;
+
 void nv_camera_apple_core_update_preview_layout(
     NativeViewCameraAppleCore* core,
     void* target_view_or_layer,
@@ -138,6 +149,14 @@ void nv_camera_apple_core_update_preview_layout(
     uint8_t resize_mode,
     uint8_t mirror_mode,
     uint8_t orientation_lock);
+void nv_camera_apple_core_update_preview_framing(
+    NativeViewCameraAppleCore* core,
+    void* target_view_or_layer,
+    bool is_layer,
+    uint8_t resize_mode,
+    uint8_t mirror_mode,
+    uint8_t orientation_lock,
+    const NvCameraApplePreviewFraming* framing);
 
 /* Weak-safe ObjC-handle variants accepting a promoted `id` from `nv_camera_apple_core_objc_handle`. */
 int32_t nv_camera_apple_core_objc_attach_preview(
@@ -159,6 +178,14 @@ void nv_camera_apple_core_objc_update_preview_layout(
     uint8_t resize_mode,
     uint8_t mirror_mode,
     uint8_t orientation_lock);
+void nv_camera_apple_core_objc_update_preview_framing(
+    void* core_objc_handle,
+    void* target_view_or_layer,
+    bool is_layer,
+    uint8_t resize_mode,
+    uint8_t mirror_mode,
+    uint8_t orientation_lock,
+    const NvCameraApplePreviewFraming* framing);
 
 /* Production `CVPixelBuffer` -> `NvVideoFrame` emitter entry point (also used by headless tests
  * to verify exact zero-copy Metal preview and `CVPixelBuffer` refcount teardown without a webcam). */

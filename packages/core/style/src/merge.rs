@@ -8,13 +8,15 @@ use crate::mask::{
     E_ASPECT_RATIO, E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_CONTAINER_TYPE, E_DIRECTION,
     E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT,
-    E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC,
+    E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END, E_MAR_INLINE_START, E_ORDER,
+    E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP,
+    E_ROW_GAP_CALC,
     L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT,
     L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH,
     L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_WIDTH,
     OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
-    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE,
+    S_FONT_SIZE, S_OPACITY,
     S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
     S_VISUAL_BITS, S_Z_INDEX,
 };
@@ -39,6 +41,7 @@ impl TypedStyle {
     pub(crate) fn any_visual(&self) -> bool {
         (self.style_mask.bits() & S_VISUAL_BITS) != 0
             || self.overflow_axes != 0
+            || self.visibility.is_some()
             || self.extra.as_deref().is_some_and(|e| {
                 e.box_shadows.is_some()
                     || e.background_fill.is_some()
@@ -47,6 +50,9 @@ impl TypedStyle {
                     || e.box_borders.is_some()
                     || e.filter.is_some()
                     || e.backdrop_filter.is_some()
+                    || e.isolation.is_some()
+                    || e.mix_blend_mode.is_some()
+                    || e.mask_image.is_some()
             })
     }
 
@@ -179,6 +185,9 @@ impl TypedStyle {
             if sm & S_CORNER_SHAPE != 0 { self.style.corner_shape = s.corner_shape; }
             if sm & S_OUTLINE_STYLE != 0 { self.style.outline_style = s.outline_style; }
             if sm & S_CORNERS_LOGICAL != 0 { self.style.corners_logical = s.corners_logical; }
+            if sm & S_CORNER_RADIUS_MODE != 0 {
+                self.style.corner_radius_mode = s.corner_radius_mode;
+            }
             if sm & S_COLOR_SCHEME != 0 { self.style.color_scheme = s.color_scheme; }
             if sm & S_OUTLINE_COLOR != 0 {
                 self.style.outline_color = s.outline_color;
@@ -232,17 +241,26 @@ impl TypedStyle {
             && !other_ex.is_empty()
         {
             self.merge_extra(other, other_ex, eff_dir);
-        } else if self
-            .extra
-            .as_deref()
-            .is_some_and(|e| matches!(e.border_shape, Some(BoxShape::Rect { .. })))
-            && (other.style_mask.bits() & (S_BORDER_RADIUS | S_CORNER_CURVE) != 0)
-            && let Some(BoxShape::Rect { corners }) = &mut self.extra_mut().border_shape
-        {
+        } else {
             let sm = other.style_mask.bits();
-            for c in corners.iter_mut() {
-                if sm & S_BORDER_RADIUS != 0 { c.radius = DimCoord::px(other.style.border_radius); }
-                if sm & S_CORNER_CURVE != 0 { c.kind = corner_kind_for_curve(other.style.corner_curve); }
+            let other_concentric = (sm & S_CORNER_RADIUS_MODE != 0)
+                && other.style.corner_radius_mode
+                    == nativeview_tables::tables::CornerRadiusMode::Concentric;
+            if other_concentric {
+                if self.extra.as_deref().is_some_and(|e| e.border_shape.is_some()) {
+                    self.extra_mut().border_shape = None;
+                }
+            } else if self
+                .extra
+                .as_deref()
+                .is_some_and(|e| matches!(e.border_shape, Some(BoxShape::Rect { .. })))
+                && (sm & (S_BORDER_RADIUS | S_CORNER_CURVE) != 0)
+                && let Some(BoxShape::Rect { corners }) = &mut self.extra_mut().border_shape
+            {
+                for c in corners.iter_mut() {
+                    if sm & S_BORDER_RADIUS != 0 { c.radius = DimCoord::px(other.style.border_radius); }
+                    if sm & S_CORNER_CURVE != 0 { c.kind = corner_kind_for_curve(other.style.corner_curve); }
+                }
             }
         }
         self
@@ -301,6 +319,7 @@ impl TypedStyle {
         if let Some(ref v) = other_ex.box_shadows { dst.box_shadows = Some(Arc::clone(v)); }
         if let Some(ref v) = other_ex.filter { dst.filter = Some(Arc::clone(v)); }
         if let Some(ref v) = other_ex.backdrop_filter { dst.backdrop_filter = Some(Arc::clone(v)); }
+        if let Some(v) = other_ex.scrollbars { dst.scrollbars = Some(v); }
         if let Some(v) = other_ex.overscroll_behavior_x { dst.overscroll_behavior_x = Some(v); }
         if let Some(v) = other_ex.overscroll_behavior_y { dst.overscroll_behavior_y = Some(v); }
         if let Some(v) = other_ex.overflow_anchor { dst.overflow_anchor = Some(v); }
@@ -316,12 +335,16 @@ impl TypedStyle {
         if let Some(v) = other_ex.transform { dst.transform = Some(v); }
         if let Some(ref v) = other_ex.background_fill { dst.background_fill = Some(v.clone()); }
         if let Some(ref v) = other_ex.clip_path { dst.clip_path = Some(v.clone()); }
+        let sm = other.style_mask.bits();
+        let other_concentric = (sm & S_CORNER_RADIUS_MODE != 0)
+            && other.style.corner_radius_mode
+                == nativeview_tables::tables::CornerRadiusMode::Concentric;
         match (&mut dst.border_shape, &other_ex.border_shape) {
             (dst_shape, Some(v)) => *dst_shape = Some(v.clone()),
+            (dst_shape, None) if other_concentric => *dst_shape = None,
             // An overlay that only sets `border_radius` / `corner_curve` must reshape an inherited
             // rect `border_shape`, exactly as the `radius` / `corner_curve` builders do.
             (Some(BoxShape::Rect { corners }), None) => {
-                let sm = other.style_mask.bits();
                 for c in corners.iter_mut() {
                     if sm & S_BORDER_RADIUS != 0 { c.radius = DimCoord::px(other.style.border_radius); }
                     if sm & S_CORNER_CURVE != 0 { c.kind = corner_kind_for_curve(other.style.corner_curve); }
@@ -474,6 +497,7 @@ fn apply_layout_ext_merge(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     if mask & E_GRID_COL_ITEM != 0 { dst.grid_item.column = src.grid_item.column; }
     if mask & E_GRID_ROW_ITEM != 0 { dst.grid_item.row = src.grid_item.row; }
     if mask & E_CONTAINER_TYPE != 0 { dst.container_type = src.container_type; }
+    if mask & E_ORDER != 0 { dst.order = src.order; }
 }
 
 #[cfg(test)]

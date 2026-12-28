@@ -16,10 +16,12 @@ use super::JscBackend;
 
 pub(super) fn classify_jsc_exception(ctx: JSContextRef, exc: JSValueRef) -> BackendTrap {
     let message = js_value_to_string(ctx, exc);
-    let lower = message.to_ascii_lowercase();
-    let kind = if lower.contains("fuel") {
+    let kind = if nativeview_abi::contains_ignore_ascii_case(&message, "fuel") {
         GuestTrapKind::FuelExhausted
-    } else if lower.contains("out of memory") || lower.contains("memory") || lower.contains("grow") {
+    } else if nativeview_abi::contains_ignore_ascii_case(&message, "out of memory")
+        || nativeview_abi::contains_ignore_ascii_case(&message, "memory")
+        || nativeview_abi::contains_ignore_ascii_case(&message, "grow")
+    {
         GuestTrapKind::MemoryLimit
     } else {
         GuestTrapKind::WasmTrap

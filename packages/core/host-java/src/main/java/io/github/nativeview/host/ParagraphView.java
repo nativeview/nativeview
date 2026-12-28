@@ -565,13 +565,11 @@ public final class ParagraphView {
     // ---- internal helpers ----------------------------------------------------------------------
 
     private int runAt(int i, int offset) {
-        if (i < 0 || i >= runCount) throw new IndexOutOfBoundsException("run " + i + " of " + runCount);
-        return runsBase + i * RUN_SIZE + offset;
+        return ParagraphSlabs.checkedSlotOffset("run", runsBase, RUN_SIZE, i, runCount, offset);
     }
 
     private int settingAt(int i, int offset) {
-        if (i < 0 || i >= settingCount) throw new IndexOutOfBoundsException("setting " + i + " of " + settingCount);
-        return settingsBase + i * SETTING_SIZE + offset;
+        return ParagraphSlabs.checkedSlotOffset("setting", settingsBase, SETTING_SIZE, i, settingCount, offset);
     }
 
     private String decodeSlice(ByteBuffer buf, int bufBase, int bufLen, int off, int len, boolean fromFamilies) {

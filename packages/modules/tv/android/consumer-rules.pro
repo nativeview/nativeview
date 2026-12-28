@@ -1,2 +1,3 @@
 -keep class io.github.nativeview.tv.** { *; }
 -keep class io.github.nativeview.hybrid.TvClient { *; }
+-keep class io.github.nativeview.hybrid.TvDirectClient { native <methods>; }

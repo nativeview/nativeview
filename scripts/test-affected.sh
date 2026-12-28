@@ -12,6 +12,7 @@
 #   scripts/test-affected.sh --files <path>...       the paths a change touched
 #   scripts/test-affected.sh --all                   every package: a full run, not for a single change
 set -euo pipefail
+caller_pwd="$PWD"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 # shellcheck source=scripts/lib/repo-tool.sh
@@ -24,6 +25,28 @@ case "${1:-}" in
   *) usage ;;
 esac
 failed=()
+owned_skip_report=0
+if [ -z "${NV_SKIP_REPORT:-}" ]; then
+  skip_tmp_dir="${TMPDIR:-/tmp}"
+  case "$skip_tmp_dir" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+    *) skip_tmp_dir="$caller_pwd/$skip_tmp_dir" ;;
+  esac
+  mkdir -p "$skip_tmp_dir"
+  NV_SKIP_REPORT="$(mktemp "$skip_tmp_dir/nv-test-skips.XXXXXX")"
+  owned_skip_report=1
+else
+  case "$NV_SKIP_REPORT" in
+    /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+    *) NV_SKIP_REPORT="$caller_pwd/$NV_SKIP_REPORT" ;;
+  esac
+  mkdir -p "$(dirname "$NV_SKIP_REPORT")"
+fi
+export NV_SKIP_REPORT
+cleanup_skip_report() {
+  [ "$owned_skip_report" -eq 1 ] && rm -f "$NV_SKIP_REPORT" || true
+}
+trap cleanup_skip_report EXIT
 # `stage <name> <command>...`: runs it, records a failure and goes on; its exit code is in `$stage_code`.
 stage() {
   local name="$1"; shift
@@ -32,6 +55,24 @@ stage() {
   [ "$stage_code" -eq 0 ] || failed+=("$name (exit $stage_code): $*")
 }
 finish() {
+  if [ -s "$NV_SKIP_REPORT" ]; then
+    local skip_total skip_unique _entry _trimmed _count _rest _test _env _loc _reason
+    skip_total="$(wc -l < "$NV_SKIP_REPORT" | tr -d ' ')"
+    skip_unique="$(sort -u "$NV_SKIP_REPORT" | wc -l | tr -d ' ')"
+    printf '[affected] %s skipped Rust test record(s) (%s unique) via NV_SKIP_REPORT=%s:\n' \
+      "$skip_total" "$skip_unique" "$NV_SKIP_REPORT" >&2
+    sort "$NV_SKIP_REPORT" | uniq -c | while IFS= read -r _entry; do
+      _trimmed="${_entry#"${_entry%%[![:space:]]*}"}"
+      _count="${_trimmed%% *}"
+      _rest="${_trimmed#* }"
+      IFS=$'\t' read -r _test _env _loc _reason <<< "$_rest"
+      if [ "$_count" -gt 1 ]; then
+        printf '  - %s [%s] (%s): %s (x%s)\n' "$_test" "$_env" "$_loc" "$_reason" "$_count" >&2
+      else
+        printf '  - %s [%s] (%s): %s\n' "$_test" "$_env" "$_loc" "$_reason" >&2
+      fi
+    done
+  fi
   [ "${#failed[@]}" -gt 0 ] || exit 0
   printf '[affected] %d failed stage(s):\n' "${#failed[@]}" >&2
   printf '  - %s\n' "${failed[@]}" >&2

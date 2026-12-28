@@ -4,7 +4,7 @@
 use core::any::Any;
 
 use nativeview_engine::LayoutRect;
-use nativeview_reactive::{current_scope_id, ScopeId, WriteSignal};
+use nativeview_reactive::{ScopeId, WriteSignal, current_scope_id};
 use nativeview_store::{NodeId, NodeSlotTable, Transaction};
 use smallvec::SmallVec;
 
@@ -26,7 +26,10 @@ pub(crate) struct PostMountEntry {
 
 impl PostMountEntry {
     /// `hook` of the current scope and writer.
-    pub(crate) fn new(node: Option<NodeId>, hook: impl FnOnce(&mut Transaction<'_>) + 'static) -> Self {
+    pub(crate) fn new(
+        node: Option<NodeId>,
+        hook: impl FnOnce(&mut Transaction<'_>) + 'static,
+    ) -> Self {
         Self {
             owner_scope: current_scope_id(),
             node,
@@ -36,10 +39,12 @@ impl PostMountEntry {
     }
 }
 
-/// Per-node [`LayoutRect`] observer registry backing [`crate::use_node_rect`].
+/// Per-node [`LayoutRect`] observer registry and last-delivered scroll-offset cache backing
+/// [`crate::use_node_rect`] and [`crate::MountCx::last_scroll_offset`].
 #[derive(Default)]
 pub(crate) struct NodeRectRegistry {
     slots: NodeSlotTable<SmallVec<[WriteSignal<Option<LayoutRect>>; 1]>>,
+    scroll_offsets: NodeSlotTable<(f32, f32)>,
 }
 
 impl NodeRectRegistry {
@@ -92,7 +97,21 @@ impl NodeRectRegistry {
         self.slots.get(node).is_some_and(|list| !list.is_empty())
     }
 
+    #[inline]
+    pub(crate) fn record_scroll_offset(&mut self, node: NodeId, x: f32, y: f32) {
+        if node.is_null() {
+            return;
+        }
+        self.scroll_offsets.insert(node, (x, y));
+    }
+
+    #[inline]
+    pub(crate) fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {
+        self.scroll_offsets.get(node).copied()
+    }
+
     pub(crate) fn clear_node(&mut self, node: NodeId) {
+        let _ = self.scroll_offsets.remove(node);
         if let Some(list) = self.slots.remove(node) {
             for writer in list {
                 if writer.is_alive() {

@@ -11,7 +11,7 @@ use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use fs::{read_bounded_file, read_contained_file, FileAssetSource};
+pub use fs::{open_bounded_file, read_bounded_file, read_contained_file, FileAssetSource};
 pub use path::{
     decode_relative_asset_path, file_uri_for_path, is_uri_ascii_space, is_windows_device_name, percent_decode_path,
     strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path, APP_ASSET_DIR,

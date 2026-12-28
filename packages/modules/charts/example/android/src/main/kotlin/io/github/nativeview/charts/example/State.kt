@@ -71,6 +71,30 @@ enum class ShowcaseKind(
         subtitle = "2D matrix across render hosts and chart kinds with per-cell latency annotations.",
         isCartesian = false,
     ),
+    Pie(
+        chartKind = ChartModel.Kind.PIE,
+        label = "Pie",
+        tag = "kind_pie",
+        title = "Traffic Distribution",
+        subtitle = "Polar pie chart with proportional slices and palette slots.",
+        isCartesian = false,
+    ),
+    Donut(
+        chartKind = ChartModel.Kind.DONUT,
+        label = "Donut",
+        tag = "kind_donut",
+        title = "Plan Revenue Split",
+        subtitle = "Polar donut chart with inner cutout and center metric.",
+        isCartesian = false,
+    ),
+    Composed(
+        chartKind = ChartModel.Kind.COMPOSED,
+        label = "Composed",
+        tag = "kind_composed",
+        title = "Orders & Conversion Rate",
+        subtitle = "Mixed bar and line series sharing categories with dual Y-axes.",
+        isCartesian = true,
+    ),
     ;
 
     companion object {

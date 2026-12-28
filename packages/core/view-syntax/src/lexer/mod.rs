@@ -261,7 +261,10 @@ impl LexTables {
                     let c = bytes[pos];
                     let cont = c.is_ascii_alphanumeric()
                         || c == b'_'
-                        || (!is_radix && c == b'.' && pos + 1 < len && bytes[pos + 1].is_ascii_digit())
+                        || (!is_radix
+                            && c == b'.'
+                            && pos + 1 < len
+                            && bytes[pos + 1].is_ascii_digit())
                         || (!is_radix
                             && (c == b'+' || c == b'-')
                             && pos > start
@@ -385,8 +388,7 @@ impl<'a> Lex<'a> {
     /// Returns the identifier text at `idx` if it is a [`Tok::Ident`].
     #[inline]
     pub fn ident(&self, idx: usize) -> Option<&'a str> {
-        (idx < self.tokens.len() && self.tokens[idx].kind == Tok::Ident)
-            .then(|| self.text(idx))
+        (idx < self.tokens.len() && self.tokens[idx].kind == Tok::Ident).then(|| self.text(idx))
     }
 
     /// Returns `true` if token `idx` is an identifier equal to `expected`.

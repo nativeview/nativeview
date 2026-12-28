@@ -191,7 +191,7 @@ fn router_checks_schema_hash_before_decode_and_rejects_duplicates() {
     assert!(matches!(dup, Err(DispatchError::DuplicateActionId { .. })));
 
     let req = WidgetActionRequest {
-        action_id: rename_order_a::ACTION_ID,
+        action_id: nativeview_widgets::WidgetActionId(rename_order_a::ACTION_ID),
         schema_hash: rename_type_changed::SCHEMA_HASH,
         payload: vec![0xFF, 0xFF],
         toggle_value: None,
@@ -379,7 +379,7 @@ fn widget_action_payload_rejects_non_canonical_and_nonzero_padding() {
         &mut tx,
         n,
         &WidgetActionRow {
-            action_id: 42,
+            action_id: nativeview_widgets::WidgetActionId(42),
             schema_hash: 99,
             flags: 0,
             codec: WidgetActionCodec::NvCodec,

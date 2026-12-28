@@ -20,19 +20,19 @@ fn ssr_emits_initial_src_only_when_session_id_is_zero_and_validates_urls() {
     let unsafe_node = tx.create();
     tx.set_children(NodeId::ROOT, &[ssr_node, live_node, unsafe_node]);
     tx.edit::<VideoPlayer>(ssr_node)
-        .session_id(0)
+        .session_id(nativeview_video::VideoSessionId(0))
         .fit(VideoResizeMode::Cover)
         .controls(true)
         .poster_uri("https://cdn.nv.dev/poster.jpg")
         .initial_src("https://cdn.nv.dev/bootstrap.mp4");
     tx.edit::<VideoPlayer>(live_node)
-        .session_id(9)
+        .session_id(nativeview_video::VideoSessionId(9))
         .fit(VideoResizeMode::Fill)
         .controls(false)
         .poster_uri("blob:https://cdn.nv.dev/poster-blob")
         .initial_src("https://cdn.nv.dev/should-not-emit.mp4");
     tx.edit::<VideoPlayer>(unsafe_node)
-        .session_id(0)
+        .session_id(nativeview_video::VideoSessionId(0))
         .poster_uri("javascript:alert(1)")
         .initial_src("data:video/mp4;base64,AAAA");
     let mut changes = ChangeSet::default();
@@ -61,7 +61,7 @@ fn commit_node_never_writes_src_attribute() {
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     tx.edit::<VideoPlayer>(node)
-        .session_id(4)
+        .session_id(nativeview_video::VideoSessionId(4))
         .fit(VideoResizeMode::Contain)
         .controls(true)
         .poster_uri("https://cdn.nv.dev/p.png")
@@ -96,6 +96,34 @@ fn commit_node_never_writes_src_attribute() {
     let syncs = web.renderer_mut().drain_connected_sync_requests();
     assert_eq!(syncs, vec![(VideoPlayer::slot(), node)]);
 
+    // Framing (`position`/`view_box`), all 5 fits, and `pip` attribute propagate cleanly.
+    let mut framed_changes = ChangeSet::default();
+    let framed = {
+        use nativeview_video::{Framing, ImageFit, ObjectPosition, ViewBox};
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[node, n]);
+        tx.edit::<VideoPlayer>(n)
+            .session_id(nativeview_video::VideoSessionId(8))
+            .framing(
+                Framing::new(ImageFit::ScaleDown)
+                    .with_position(ObjectPosition::new(0.25, 0.75))
+                    .with_view_box(ViewBox::new(0.1, 0.2, 0.5, 0.5)),
+            )
+            .pip(true);
+        tx.commit_into(&mut framed_changes);
+        n
+    };
+    web.commit(&store, &framed_changes).expect("commit framed");
+    let mut framed_css = String::new();
+    VideoWebSystem.write_inline_css(&store, framed, &mut framed_css);
+    assert_eq!(
+        framed_css,
+        "object-fit:scale-down;object-position:25% 75%;object-view-box:xywh(10% 20% 50% 50%);"
+    );
+    let fattrs = web.renderer().plugin_attrs(framed);
+    assert!(fattrs.iter().any(|(k, v)| k == system::VIDEO_PIP_ATTR && v == "1"), "{fattrs:?}");
+
     // Unbound (session_id == 0) emits validated `data-nv-video-initial-src` (still never `src`).
     let mut unbound_changes = ChangeSet::default();
     let unbound = {
@@ -103,7 +131,7 @@ fn commit_node_never_writes_src_attribute() {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[node, n]);
         tx.edit::<VideoPlayer>(n)
-            .session_id(0)
+            .session_id(nativeview_video::VideoSessionId(0))
             .initial_src("https://cdn.nv.dev/csr.mp4");
         tx.commit_into(&mut unbound_changes);
         n

@@ -10,9 +10,20 @@ pub mod ffi {
         Dismissed = 2,
     }
 
+    /// One in-memory file. The name is a single portable filename, never a path.
+    #[nv_hybrid_struct]
+    pub struct ShareFile {
+        /// Filename presented to the recipient, including its extension.
+        pub name: String,
+        /// MIME type without parameters.
+        pub mime_type: String,
+        /// File contents, including zero-length files.
+        pub data: Vec<u8>,
+    }
+
     /// Content payload presented to the native OS share sheet or Web Share API.
     ///
-    /// At least one of non-empty `text`, non-empty `url`, or non-empty `file_paths` must be supplied.
+    /// At least one of non-empty `text`, non-empty `url`, non-empty `file_paths`, or `attachment` must be supplied.
     #[nv_hybrid_struct]
     pub struct SharePayload {
         /// Optional sheet/chooser title shown by the platform share UI.
@@ -25,6 +36,8 @@ pub mod ffi {
         pub file_paths: Vec<String>,
         /// Optional email/message subject line used by Mail and messaging targets.
         pub subject: Option<String>,
+        /// Optional in-memory file.
+        pub attachment: Option<ShareFile>,
     }
 
     /// Result returned when an asynchronous share operation settles.

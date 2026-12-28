@@ -29,7 +29,7 @@ class MockShareTransport implements NvServiceTransport {
       const r = new _nv.WireReader(request);
       const payload = decodeSharePayloadWire(r);
       r.requireEnd();
-      if (!payload.text && !payload.url && payload.filePaths.length === 0) {
+      if (!payload.text && !payload.url && payload.filePaths.length === 0 && !payload.attachment) {
         throw new _nv.DirectError(_nv.ModStatus.InvalidArg, 'empty payload');
       }
       this.shared.push(payload);
@@ -80,7 +80,7 @@ test('ShareClient with registerBrowserShareProvider invokes navigator.share and 
       text: 'Hello TypeScript',
       url: 'https://nativeview.dev',
       filePaths: [],
-      subject: null,
+      attachment: null, subject: null,
     });
     assert.equal(res.outcome, ShareOutcome.Completed);
     assert.equal(res.activityType, 'web.share');
@@ -92,21 +92,21 @@ test('ShareClient with registerBrowserShareProvider invokes navigator.share and 
       text: 'Dismissed',
       url: null,
       filePaths: [],
-      subject: null,
+      attachment: null, subject: null,
     });
     assert.equal(dismissed.outcome, ShareOutcome.Dismissed);
     assert.equal(dismissed.activityType, null);
     failWith = null;
 
     await assert.rejects(
-      () => client.share({ title: null, text: null, url: 'javascript:alert(1)', filePaths: [], subject: null }),
+      () => client.share({ title: null, text: null, url: 'javascript:alert(1)', filePaths: [], attachment: null, subject: null }),
       (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg,
     );
 
     const ac = new AbortController();
     ac.abort();
     await assert.rejects(
-      () => client.share({ title: null, text: 'aborted', url: null, filePaths: [], subject: null }, { signal: ac.signal }),
+      () => client.share({ title: null, text: 'aborted', url: null, filePaths: [], attachment: null, subject: null }, { signal: ac.signal }),
       (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.Cancelled,
     );
   } finally {
@@ -129,16 +129,20 @@ test('ShareClient.fromTransport over MockShareTransport round-trips payloads, Ab
     text: 'Check this out',
     url: 'https://nativeview.dev',
     filePaths: ['/tmp/doc.pdf'],
-    subject: 'Doc',
+    attachment: null, subject: 'Doc',
   });
   assert.equal(res.outcome, ShareOutcome.Completed);
   assert.equal(res.activityType, 'mock.ts.share');
   assert.deepEqual(tx.shared[0]?.filePaths, ['/tmp/doc.pdf']);
 
+  const attachment = { name: 'bytes.bin', mimeType: 'application/octet-stream', data: Uint8Array.of(0, 255) };
+  await client.share({ attachment, title: null, text: null, url: null, filePaths: [], subject: null });
+  assert.deepEqual(tx.shared[1]?.attachment, attachment);
+
   const ac = new AbortController();
   ac.abort();
   await assert.rejects(
-    () => client.share({ title: null, text: 'x', url: null, filePaths: [], subject: null }, { signal: ac.signal }),
+    () => client.share({ title: null, text: 'x', url: null, filePaths: [], attachment: null, subject: null }, { signal: ac.signal }),
     (e: unknown) => e instanceof _nv.DirectError && e.code === _nv.ModStatus.Cancelled,
   );
 });

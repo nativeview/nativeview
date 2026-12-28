@@ -74,6 +74,11 @@ nativeview_abi_macros::abi_consts! {
     /// hit-tests: the target is the event's node, or `payload[4]` naming a host-owned row.
     #[nativeview_abi(hex)]
     pub const SCRUB: Self = Self(1 << 23);
+    /// Keyboard focus currently resides on an interactive activation control (button, link,
+    /// switch, checkbox, radio, tab, menuitem, option) whose own `Enter`/`Space` activation must
+    /// not be stolen by page-wide shortcuts unless explicitly opted in (bit 24).
+    #[nativeview_abi(hex)]
+    pub const IN_INTERACTIVE_CONTROL: Self = Self(1 << 24);
 }
 
 const _: () = {
@@ -91,7 +96,8 @@ const _: () = {
         | EventFlags::TARGET_LOCAL_NORM.0
         | EventFlags::RAW_POINTER.0
         | EventFlags::POINTER_EXT.0
-        | EventFlags::SCRUB.0;
+        | EventFlags::SCRUB.0
+        | EventFlags::IN_INTERACTIVE_CONTROL.0;
     assert!(
         (existing & added) == 0,
         "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"
@@ -196,6 +202,12 @@ impl EventFlags {
     #[inline(always)]
     pub const fn in_text_input(self) -> bool {
         self.contains(Self::IN_TEXT_INPUT)
+    }
+
+    /// Returns `true` when focus is on an interactive activation control ([`Self::IN_INTERACTIVE_CONTROL`]).
+    #[inline(always)]
+    pub const fn in_interactive_control(self) -> bool {
+        self.contains(Self::IN_INTERACTIVE_CONTROL)
     }
 
     /// Returns `true` when this event is a continuous scrub sample ([`Self::SCRUB`]).

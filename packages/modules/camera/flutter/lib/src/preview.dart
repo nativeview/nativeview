@@ -5,7 +5,8 @@ library;
 
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_camera_dart/web.dart';
-import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart' show NvImageSampling;
+import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart'
+    show NvFraming, NvImageSampling, NvObjectPosition, NvViewBox;
 
 import 'texture_layer_painter.dart';
 import 'texture_registry.dart';
@@ -18,6 +19,12 @@ class NvCameraPreview extends StatelessWidget {
     required this.registry,
     required this.sessionId,
     this.fit = NvCameraResizeMode.cover,
+    this.positionX = 0.5,
+    this.positionY = 0.5,
+    this.viewX = 0.0,
+    this.viewY = 0.0,
+    this.viewW = 1.0,
+    this.viewH = 1.0,
     this.mirror = NvCameraMirrorMode.auto,
     this.orientationLock = NvCameraOrientationLock.auto,
     this.sampling = NvImageSampling.auto,
@@ -28,6 +35,12 @@ class NvCameraPreview extends StatelessWidget {
   final FlutterCameraTextureRegistry registry;
   final int sessionId;
   final int fit;
+  final double positionX;
+  final double positionY;
+  final double viewX;
+  final double viewY;
+  final double viewW;
+  final double viewH;
   final int mirror;
   final int orientationLock;
   final int sampling;
@@ -55,15 +68,22 @@ class NvCameraPreview extends StatelessWidget {
           sampling,
           fallback: filterQuality,
         );
+        final framing = NvFraming(
+          cameraResizeModeToImageFit(fit),
+          position: NvObjectPosition(positionX, positionY),
+          viewBox: NvViewBox(viewX, viewY, viewW, viewH),
+        );
 
         return LayoutBuilder(
           builder: (context, constraints) {
             final bounds = Offset.zero & constraints.biggest;
             if (bounds.isEmpty) return const SizedBox.shrink();
-            final dstRect = CameraTextureLayerPainter.computeDestRect(bounds, effW, effH, fit);
+            final placed = CameraTextureLayerPainter.computeFramedPlacement(bounds, effW, effH, framing);
+            if (placed == null) return const SizedBox.shrink();
+            final imageRect = placed.imageRect;
             final layerRect = quarterTurn
-                ? Rect.fromCenter(center: dstRect.center, width: dstRect.height, height: dstRect.width)
-                : dstRect;
+                ? Rect.fromCenter(center: imageRect.center, width: imageRect.height, height: imageRect.width)
+                : imageRect;
             final texture = Texture(
               textureId: entry.textureId,
               filterQuality: resolvedQuality,
@@ -86,10 +106,27 @@ class NvCameraPreview extends StatelessWidget {
               );
             }
             return ClipRect(
-              child: OverflowBox(
-                maxWidth: double.infinity,
-                maxHeight: double.infinity,
-                child: child,
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: <Widget>[
+                  Positioned.fromRect(
+                    rect: placed.dstRect,
+                    child: ClipRect(
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: <Widget>[
+                          Positioned(
+                            left: layerRect.left - placed.dstRect.left,
+                            top: layerRect.top - placed.dstRect.top,
+                            width: layerRect.width,
+                            height: layerRect.height,
+                            child: child,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             );
           },

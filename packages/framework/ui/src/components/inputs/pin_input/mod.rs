@@ -7,26 +7,27 @@ use std::borrow::Cow;
 
 use nativeview_abi::FlexAlign;
 use nativeview_primitives::pin_input::{
-    use_pin_input, Group as PrimitiveGroup, Root as PrimitiveRoot,
-    Separator as PrimitiveSeparator, Slot as PrimitiveSlot,
+    Group as PrimitiveGroup, Root as PrimitiveRoot, Separator as PrimitiveSeparator,
+    Slot as PrimitiveSlot, use_pin_input,
 };
-use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal, Memo};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaLive, AriaRole, Overflow};
 use nativeview_view::{
-    component, use_style_env, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, View,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    component, use_style_env,
 };
 
 use crate::parts::{
-    apply_tooltip_disabled_pointer_events, field_base_id, pin_input_digit_cell,
-    pin_input_fade_transition_mod, pin_input_focus_ring, pin_input_layout_group,
-    pin_input_success_overlay, pin_input_surface_transition_mod, use_tooltip_trigger, FieldText,
-    PinInputGroupSpec, PinInputSize, PinInputStatus, PinInputVariant, TooltipTriggerContext,
+    FieldText, PinInputGroupSpec, PinInputSize, PinInputStatus, PinInputVariant,
+    TooltipTriggerContext, apply_tooltip_disabled_pointer_events, field_base_id,
+    pin_input_digit_cell, pin_input_fade_transition_mod, pin_input_focus_ring,
+    pin_input_layout_group, pin_input_success_overlay, pin_input_surface_transition_mod,
+    use_tooltip_trigger,
 };
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, PinInputRecipe, PinInputRecipeProps, PinInputSlots,
-    RecipeTheme,
+    PinInputRecipe, PinInputRecipeProps, PinInputSlots, RecipeTheme, merge_slot_and_class,
+    try_use_recipe_theme,
 };
 use crate::theme::use_theme;
 
@@ -175,10 +176,17 @@ pub fn PinInput(
                 tip_ctx,
             ))
         })
-        .on_focus(move |()| {
-            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
-            if let Some(cb) = on_focus {
-                let _ = cb.try_call(());
+        .on_focus({
+            let target = Some(base_id.clone());
+            move |()| {
+                TooltipTriggerContext::notify_focus_target(
+                    tip_ctx,
+                    untrack(|| disabled_copy.get()),
+                    target.clone(),
+                );
+                if let Some(cb) = on_focus {
+                    let _ = cb.try_call(());
+                }
             }
         })
         .on_blur(move |()| {
@@ -196,10 +204,8 @@ pub fn PinInput(
         root_builder = root_builder.on_complete(cb);
     }
 
-    let scoped_root = pin_input_layout_group(
-        format!("{base_id}-lg"),
-        AnyView::new(root_builder.build()),
-    );
+    let scoped_root =
+        pin_input_layout_group(format!("{base_id}-lg"), AnyView::new(root_builder.build()));
 
     let label_view = field.label_view(
         "pin-input-label",
@@ -322,10 +328,7 @@ fn PinInputBody(
         .class(move || resolve_slots().groups.merge(slot_groups.clone()));
 
     for (group_idx, &(start, end)) in ranges.iter().enumerate() {
-        if variant == PinInputVariant::Boxes
-            && group_idx > 0
-            && groups != PinInputGroupSpec::None
-        {
+        if variant == PinInputVariant::Boxes && group_idx > 0 && groups != PinInputGroupSpec::None {
             let sep_override = slot_separator.clone();
             let sep_tid = tid_prefix
                 .as_ref()
@@ -351,8 +354,7 @@ fn PinInputBody(
                         (group_idx as u32).saturating_mul(55),
                     ))
                     .style(move || {
-                        let is_success =
-                            ctx.is_some_and(|c| c.status() == PinInputStatus::Success);
+                        let is_success = ctx.is_some_and(|c| c.status() == PinInputStatus::Success);
                         TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
@@ -385,7 +387,10 @@ fn PinInputBody(
                     move || {
                         ctx.is_some_and(|c| {
                             c.is_group_active(start, end)
-                                && matches!(c.status(), PinInputStatus::Idle | PinInputStatus::Error)
+                                && matches!(
+                                    c.status(),
+                                    PinInputStatus::Idle | PinInputStatus::Error
+                                )
                         })
                     },
                     move || {
@@ -404,9 +409,10 @@ fn PinInputBody(
                             PinInputSize::Md => 28.0,
                             PinInputSize::Lg => 32.0,
                         };
+                        let badge_bg_fn = move || use_theme().status.success.solid;
                         pin_input_success_overlay(
                             group_idx,
-                            Prop::Derived(Box::new(move || use_theme().status.success.solid)),
+                            Prop::Derived(Box::new(badge_bg_fn)),
                             Prop::Derived(Box::new(move || use_theme().status.success.on_solid)),
                             Prop::Static(badge_px),
                         )

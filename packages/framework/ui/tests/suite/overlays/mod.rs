@@ -1,7 +1,11 @@
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
 mod arrow_ownership_guard;
+#[cfg(all(feature = "overlays", feature = "web-html"))]
+mod batch4d_overlays;
 #[cfg(feature = "overlays")]
 mod close_request;
+#[cfg(all(feature = "overlays", feature = "web-html"))]
+mod drawer_and_rounded_screen;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 mod command_palette;
 #[cfg(all(feature = "overlays", not(target_arch = "wasm32")))]

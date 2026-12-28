@@ -1,32 +1,22 @@
-//! Unstyled compound RadioGroup primitive (`radio_group::{Root, Item, Indicator}`).
+//! Unstyled compound RadioGroup primitive (`radio_group::{Root, Item, Indicator}`), projected
+//! directly from [`crate::widgets::choice_group`].
 
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View, component,
 };
 
 use crate::focus::Orientation;
-use crate::pressable::{PressActivationKeys, Pressable};
-
-#[derive(Clone)]
-struct RadioGroupContext {
-    value: ControlledSignal<String>,
-    disabled: CopyProp<bool>,
-}
-
-#[derive(Clone)]
-struct RadioItemContext {
-    value: String,
-}
+use crate::widgets::choice_group::{
+    self, ChoiceActivation, ChoiceRole, use_choice_group, use_choice_item_value,
+};
 
 /// Root container managing single selection across [`Item`] radios.
 #[component]
 pub fn Root(
     #[prop(default)] value: OptProp<String>,
-    #[prop(default)] default_value: String,
+    #[prop(default, into)] default_value: String,
     #[prop(default = false)] disabled: Prop<bool>,
     #[prop(default)] orientation: Orientation,
     #[prop(optional, strip_option, into)] on_value_change: Option<Callback<String>>,
@@ -37,32 +27,26 @@ pub fn Root(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let sig = use_controlled_signal(value, default_value, on_value_change);
-    let nv_copy = nv_style.into_copy();
-    provide_context(RadioGroupContext {
-        value: sig,
-        disabled: disabled.into_copy(),
-    });
-
-    let aria_orient = match orientation {
-        Orientation::Horizontal => AriaOrientation::Horizontal,
-        Orientation::Vertical => AriaOrientation::Vertical,
-    };
-    let mut node = Node::new()
+    let mut b = choice_group::Root::builder()
+        .value(value)
+        .default_value(default_value)
+        .required(true)
+        .role(ChoiceRole::RadioGroup)
+        .orientation(orientation)
+        .activation(ChoiceActivation::Automatic)
+        .loop_navigation(true)
+        .disabled(disabled)
         .test_id(test_id)
+        .accessibility_label(accessibility_label)
         .data_slot("radio-group-root")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::RadioGroup)
-                .orientation(aria_orient)
-                .label(accessibility_label),
-        )
         .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
+        .nv_style(nv_style)
+        .with(with)
+        .children(children);
+    if let Some(cb) = on_value_change {
+        b = b.on_value_change(cb);
     }
-    node.child(children)
+    b.build()
 }
 
 /// Selectable radio option inside a [`Root`] radio group.
@@ -77,56 +61,17 @@ pub fn Item(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let group = try_use_context::<RadioGroupContext>();
-    provide_context(RadioItemContext {
-        value: value.clone(),
-    });
-
-    let dis_prop = disabled.into_copy();
-    let effective_disabled = Prop::Derived(Box::new({
-        let group = group.clone();
-        move || dis_prop.get() || group.as_ref().is_some_and(|g| g.disabled.get())
-    }));
-
-    let aria_checked = group.as_ref().map(|g| {
-        let s = g.value.clone();
-        let v = value.clone();
-        OptProp::Derived(Box::new(move || {
-            Some(if s.get() == v {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-    });
-
-    let on_press = group.map(|g| {
-        let v = value.clone();
-        Callback::new(move |()| {
-            if untrack(|| g.value.get()) != v {
-                g.value.set(v.clone());
-            }
-        })
-    });
-
-    let mut b = Pressable::builder()
-        .disabled(effective_disabled)
-        .role(AriaRole::Radio)
-        .activation_keys(PressActivationKeys::SpaceOnly)
+    choice_group::Item::builder()
+        .value(value)
+        .disabled(disabled)
         .test_id(test_id)
-        .data_slot("radio-group-item")
         .accessibility_label(accessibility_label)
+        .data_slot("radio-group-item")
         .class(class)
         .nv_style(nv_style)
         .with(with)
-        .children(children);
-    if let Some(ac) = aria_checked {
-        b = b.aria_checked(ac);
-    }
-    if let Some(cb) = on_press {
-        b = b.on_press(cb);
-    }
-    b.build()
+        .children(children)
+        .build()
 }
 
 /// Indicator mounted only while the enclosing [`Item`] is selected.
@@ -137,14 +82,14 @@ pub fn Indicator(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
-    let group = try_use_context::<RadioGroupContext>();
-    let item = try_use_context::<RadioItemContext>();
+    let group = use_choice_group();
+    let item_val = use_choice_item_value();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let visible = Prop::Derived(Box::new(move || {
         force_mount
-            || match (group.as_ref(), item.as_ref()) {
-                (Some(g), Some(i)) => g.value.get() == i.value,
+            || match (group.as_ref(), item_val.as_deref()) {
+                (Some(g), Some(v)) => g.is_selected(v),
                 _ => false,
             }
     }));

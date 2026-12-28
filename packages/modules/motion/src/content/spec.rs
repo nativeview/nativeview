@@ -146,7 +146,7 @@ impl ContentTransition {
     /// Delay between successive changed characters (`0`: all at once).
     #[must_use]
     pub const fn stagger_ms(mut self, ms: u32) -> Self {
-        self.stagger.delay_ms = ms;
+        self.stagger.delay_ms = nativeview_abi::DurationMs(ms);
         self
     }
 

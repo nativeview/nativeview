@@ -103,7 +103,21 @@ fn consts_signatures_and_arrays_are_validated() {
         error(&BIG)
     );
 
-    static UNKNOWN: AbiFileDescriptor = file(&[], &[], &[], &[module(&[AbiMethodDescriptor { name: "f", params: &[AbiParamDescriptor { name: "a", ty: "*const Missing" }], return_type: "()", doc: None, optional: false }])]);
+    static UNKNOWN: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[AbiMethodDescriptor {
+            name: "f",
+            params: &[AbiParamDescriptor {
+                name: "a",
+                ty: "*const Missing",
+            }],
+            return_type: "()",
+            doc: None,
+            optional: false,
+        }])],
+    );
     assert!(
         error(&UNKNOWN).contains("uses `Missing`"),
         "{}",
@@ -272,53 +286,110 @@ fn enums_void_and_alignment_are_rejected_wherever_they_hide() {
     );
     assert_eq!(error(&ENUM_PTR), "<accepted>");
 
-    static UNIT_PARAM: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("()")], "()")])]);
-    rejects(&UNIT_PARAM, "`MApi::f`: `()` is only valid as a return type");
-    static VOID_RETURN: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[], "c_void")])]);
+    static UNIT_PARAM: AbiFileDescriptor =
+        file(&[], &[], &[], &[module(&[function(&[param("()")], "()")])]);
+    rejects(
+        &UNIT_PARAM,
+        "`MApi::f`: `()` is only valid as a return type",
+    );
+    static VOID_RETURN: AbiFileDescriptor =
+        file(&[], &[], &[], &[module(&[function(&[], "c_void")])]);
     rejects(&VOID_RETURN, "`c_void` is only valid behind a pointer");
-    static UNIT_POINTEE: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("*const ()")], "()")])]);
+    static UNIT_POINTEE: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[function(&[param("*const ()")], "()")])],
+    );
     rejects(&UNIT_POINTEE, "`()` is only valid as a return type");
-    static VOID_PTR: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("*mut c_void")], "*const c_void")])]);
+    static VOID_PTR: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[function(
+            &[param("*mut c_void")],
+            "*const c_void",
+        )])],
+    );
     assert_eq!(error(&VOID_PTR), "<accepted>");
 
     // Option<T> is accepted strictly for declared callback typedefs, never scalars/records/ptrs/unknowns.
-    static OPT_U32: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("Option<u32>")], "()")])]);
+    static OPT_U32: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[function(&[param("Option<u32>")], "()")])],
+    );
     rejects(&OPT_U32, "only valid for declared callback typedefs");
-    static OPT_PTR: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("Option<*const u8>")], "()")])]);
+    static OPT_PTR: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[function(&[param("Option<*const u8>")], "()")])],
+    );
     rejects(&OPT_PTR, "only valid for declared callback typedefs");
-    static OPT_UNKNOWN: AbiFileDescriptor = file(&[], &[], &[], &[module(&[function(&[param("Option<UnknownFn>")], "()")])]);
+    static OPT_UNKNOWN: AbiFileDescriptor = file(
+        &[],
+        &[],
+        &[],
+        &[module(&[function(&[param("Option<UnknownFn>")], "()")])],
+    );
     rejects(&OPT_UNKNOWN, "only valid for declared callback typedefs");
     static OPT_STRUCT: AbiFileDescriptor = file(
         &[],
         &[],
-        &[record("NvStrSlice", &[field("ptr", "*const u8", 0), field("len", "usize", 8)], 16, None)],
+        &[record(
+            "NvStrSlice",
+            &[field("ptr", "*const u8", 0), field("len", "usize", 8)],
+            16,
+            None,
+        )],
         &[module(&[function(&[param("Option<NvStrSlice>")], "()")])],
     );
     rejects(&OPT_STRUCT, "only valid for declared callback typedefs");
     static OPT_FIELD_BAD: AbiFileDescriptor = file(
         &[],
         &[],
-        &[record("BadField", &[field("cb", "Option<u32>", 0)], 8, None)],
+        &[record(
+            "BadField",
+            &[field("cb", "Option<u32>", 0)],
+            8,
+            None,
+        )],
         &[],
     );
     rejects(&OPT_FIELD_BAD, "only valid for declared callback typedefs");
     static OPT_CB_OK: AbiFileDescriptor = AbiFileDescriptor {
         callbacks: &[AbiCallbackDescriptor {
             name: "MyCbFn",
-            params: &[AbiParamDescriptor { name: "ctx", ty: "*mut c_void" }],
+            params: &[AbiParamDescriptor {
+                name: "ctx",
+                ty: "*mut c_void",
+            }],
             return_type: "()",
             doc: None,
         }],
-        records: &[record("Holder", &[field("cb", "Option<MyCbFn>", 0)], 8, None)],
+        records: &[record(
+            "Holder",
+            &[field("cb", "Option<MyCbFn>", 0)],
+            8,
+            None,
+        )],
         vtables: &[module(&[function(&[param("Option<MyCbFn>")], "()")])],
         ..file(&[], &[], &[], &[])
     };
     assert_eq!(error(&OPT_CB_OK), "<accepted>");
 
     // Enums never cross a C signature: by value or behind a pointer.
-    static ENUM_PARAM: AbiFileDescriptor = file(&[], &[E_U8], &[], &[module(&[function(&[param("E")], "()")])]);
+    static ENUM_PARAM: AbiFileDescriptor = file(
+        &[],
+        &[E_U8],
+        &[],
+        &[module(&[function(&[param("E")], "()")])],
+    );
     rejects(&ENUM_PARAM, "uses enum `E`");
-    static ENUM_PTR_RET: AbiFileDescriptor = file(&[], &[E_U8], &[], &[module(&[function(&[], "*const E")])]);
+    static ENUM_PTR_RET: AbiFileDescriptor =
+        file(&[], &[E_U8], &[], &[module(&[function(&[], "*const E")])]);
     rejects(&ENUM_PTR_RET, "uses enum `E`");
 
     static ALIGN_0: AbiFileDescriptor = file(
@@ -401,15 +472,7 @@ fn table_names_and_fields_are_valid_in_every_target() {
     static OK_FIELDS: [FieldDesc; 2] = [u32_field("set"), u32_field("get_value")];
     assert!(super::table(&table("nv.ok_2", &OK_FIELDS)).is_ok());
     for bad in [
-        "nv.$x",
-        "nv.Text",
-        "",
-        "1nv",
-        "nv.te'xt",
-        "nv.",
-        "nv.1x",
-        "nv..x",
-        ".nv",
+        "nv.$x", "nv.Text", "", "1nv", "nv.te'xt", "nv.", "nv.1x", "nv..x", ".nv",
     ] {
         let t = table(bad, &[]);
         assert!(super::table(&t).is_err(), "{bad:?} must be rejected");
@@ -420,6 +483,13 @@ fn table_names_and_fields_are_valid_in_every_target() {
         ("Bad", "must match"),
         ("where", "reserved word `where`"),
         ("words", "collides with a generated table member"),
+        ("flags", "collides with a generated table member"),
+        (
+            "realization_priority",
+            "collides with a generated table member",
+        ),
+        ("word_effects", "collides with a generated table member"),
+        ("desc", "collides with a generated table member"),
         ("schema_hash", "collides with a generated table member"),
         ("hash_code", "collides with a generated table member"),
         ("to_string", "collides with a generated table member"),
@@ -430,16 +500,16 @@ fn table_names_and_fields_are_valid_in_every_target() {
         ("schema__hash", "collides with a generated table member"),
     ] {
         let fields = Box::leak(Box::new([u32_field(field)]));
-        let message = super::table(&table("nv.t", fields))
-            .map_or_else(|e| e.to_string(), |()| String::new());
+        let message =
+            super::table(&table("nv.t", fields)).map_or_else(|e| e.to_string(), |()| String::new());
         assert!(message.contains(why), "{field}: {message}");
     }
     static TWICE: [FieldDesc; 2] = [u32_field("x"), u32_field("x")];
     // Distinct field names whose target spellings collide.
     for (a, b, spelling) in [("foo_bar", "foo__bar", "fooBar"), ("foo_1", "foo1", "foo1")] {
         let fields = Box::leak(Box::new([u32_field(a), u32_field(b)]));
-        let message = super::table(&table("nv.t", fields))
-            .map_or_else(|e| e.to_string(), |()| String::new());
+        let message =
+            super::table(&table("nv.t", fields)).map_or_else(|e| e.to_string(), |()| String::new());
         assert!(
             message.contains(&format!(
                 "collides with another field (`{a}`) as `{spelling}`"

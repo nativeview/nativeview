@@ -6,8 +6,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::rules::RuleSummaryMask;
-use nativeview_tables::tables::{Responsive, Typography};
-use nativeview_tables::tables::list_marker::is_counted_list_item;
+use nativeview_tables::tables::{Accessibility, AriaRole, Responsive, Typography};
 
 use crate::measure::ResolvedTextStyle;
 use crate::responsive::text::ResponsiveTextEnv;
@@ -206,6 +205,7 @@ impl ParagraphStore {
             && changes.resources_defined.is_empty()
             && changes.resources_released.is_empty()
             && !changes.tokens_changed
+            && self.marker_lists.is_empty()
         {
             return;
         }
@@ -298,11 +298,21 @@ impl ParagraphStore {
         }
 
         // List numbering: items added, removed, moved, hidden or re-roled, or a list's start /
-        // direction changed, shift every marker of that list.
-        self.marker_lists.clear();
+        // direction changed (including `group-*`/`peer-*`/`:has()` queued lists), shift every
+        // marker of that list.
+        self.invalidate_marker_memo();
+        let pre_queued = self.marker_lists.len();
+        for i in 0..pre_queued {
+            let list = self.marker_lists[i];
+            if store.is_live(list) {
+                self.dirty_list_markers_unchecked(store, list, push_list);
+            }
+        }
         for &parent in &changes.children {
             if store.is_live(parent)
-                && store.children(parent).iter().any(|&c| is_counted_list_item(store, c))
+                && store.children(parent).iter().any(|&c| {
+                    store.try_row::<Accessibility>(c).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
+                })
             {
                 self.dirty_list_markers(store, parent, push_list);
             }
@@ -312,6 +322,7 @@ impl ParagraphStore {
                 self.dirty_markers_around(store, id, push_list);
             }
         }
+        self.marker_lists.clear();
 
         if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
             let base = self.subtree_stack.len();
@@ -515,6 +526,8 @@ impl ParagraphStore {
         Self::bump_epoch(&mut self.paint_dirty_epoch, &mut self.paint_dirty_stamp);
         Self::bump_epoch(&mut self.layout_dirty_epoch, &mut self.layout_dirty_stamp);
 
+        self.invalidate_marker_memo();
+        self.marker_lists.clear();
         for &nid in dirty_nodes {
             if !store.is_live(nid) {
                 continue;
@@ -525,7 +538,19 @@ impl ParagraphStore {
                 }
             } else if store.is_inline_context_root(nid) {
                 self.queue_dirty(nid, true);
+            } else if store.is_inline(nid) {
+                let mut cur = store.parent(nid);
+                for _ in 0..crate::MAX_TREE_DEPTH {
+                    let Some(p) = cur else { break };
+                    if store.is_inline_context_root(p) {
+                        self.queue_dirty(p, true);
+                        break;
+                    }
+                    if !store.is_inline(p) { break; }
+                    cur = store.parent(p).filter(|&next| next != p);
+                }
             }
+            self.dirty_markers_around(store, nid, true);
         }
 
         let count = self.dirty_paras.len();
@@ -551,6 +576,60 @@ impl ParagraphStore {
             }
         }
         self.dirty_paras.clear();
+        self.marker_lists.clear();
         (&self.dirty_layout_paras, &self.dirty_paint_paras)
+    }
+
+    /// Recompiles sibling `ListMarker` paragraphs for any lists queued via [`Self::queue_list_markers`]
+    /// outside `sync_changes`, appending layout/paint-dirty markers to the active delta lists and
+    /// returning the new `dirty_layout_paras.len()`.
+    #[cfg(feature = "taffy")]
+    pub(crate) fn flush_queued_list_markers(
+        &mut self,
+        store: &NodeStore,
+        inherited: InheritedText<'_>,
+        interaction: Option<&InteractionTracker>,
+    ) -> usize {
+        if self.marker_lists.is_empty() {
+            return self.dirty_layout_paras.len();
+        }
+        self.ensure_capacity(store.capacity());
+        self.invalidate_marker_memo();
+        self.dirty_paras.clear();
+        Self::bump_epoch(&mut self.dirty_epoch, &mut self.dirty_stamp);
+        let pre_queued = self.marker_lists.len();
+        for i in 0..pre_queued {
+            let list = self.marker_lists[i];
+            if store.is_live(list) {
+                self.dirty_list_markers_unchecked(store, list, true);
+            }
+        }
+        self.marker_lists.clear();
+        let count = self.dirty_paras.len();
+        for i in 0..count {
+            let pid = self.dirty_paras[i];
+            if !store.is_live(pid) || !store.is_inline_context_root(pid) {
+                continue;
+            }
+            let (base_text, base_rtl) =
+                self.cached_or_parent_base(store, pid, inherited.text, inherited.rtl);
+            let (layout_changed, paint_changed) = self.compile_paragraph(
+                store,
+                pid,
+                base_text,
+                base_rtl,
+                interaction,
+                inherited.responsive,
+            );
+            self.dirty_stamp[pid.index()] = 0;
+            if layout_changed {
+                self.record_layout_dirty(pid);
+            }
+            if paint_changed {
+                self.record_paint_dirty(pid);
+            }
+        }
+        self.dirty_paras.clear();
+        self.dirty_layout_paras.len()
     }
 }

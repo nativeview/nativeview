@@ -224,7 +224,7 @@ fn end_to_end_pipeline_keygen_delta_sign_manifest_sparkle_appinstaller_and_sw() 
         assert_eq!(u32::from_le_bytes(raw[8..12].try_into().unwrap()), 1);
         assert_eq!(u64::from_le_bytes(raw[16..24].try_into().unwrap()), p.base_bytes);
         assert_eq!(u64::from_le_bytes(raw[24..32].try_into().unwrap()), p.target_bytes);
-        assert_eq!(parse_nvdelta_header(&raw).unwrap().target_len, p.target_bytes);
+        assert_eq!(parse_nvdelta_header(&raw).unwrap().target_len.raw(), p.target_bytes);
     }
 
     let first_patch = &delta_summary.patches[0];

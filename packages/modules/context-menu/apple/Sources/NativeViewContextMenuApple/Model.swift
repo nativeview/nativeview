@@ -148,7 +148,8 @@ public enum NvContextMenuCodec {
         guard accCount <= maxAccessories,
               (!hasAcc && accCount == 0) || (hasAcc && accCount > 0)
         else { return nil }
-        guard let preferredSize = NvMenuElementSize(wire: readU32(bytes, 3)) else { return nil }
+        let preferredSizeWord = readU32(bytes, 3)
+        guard let preferredSize = NvMenuElementSize(wire: preferredSizeWord) else { return nil }
 
         let pvNode = readU32(bytes, 4)
         let pvTarget = readU32(bytes, 5)

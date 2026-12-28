@@ -22,7 +22,7 @@ fn per_side_borders_styles_and_logical_inline_lower_cleanly() {
     assert_eq!(s.style().border_style, BorderStyle::Dotted);
     let bb = s.box_borders_value().expect("box_borders");
     // `border-dotted` came last so uniform border_style clears earlier per-side style overrides.
-    assert_eq!(bb.side_style_mask, 0);
+    assert_eq!(bb.side_style_mask.bits(), 0);
     assert_eq!(bb.widths[0], 2.0);
     assert_eq!(bb.colors[0], Rgba::from(ColorRgba::rgb(0xef, 0x44, 0x44)));
     assert_eq!(bb.widths[2], 4.0);
@@ -35,8 +35,8 @@ fn per_side_borders_styles_and_logical_inline_lower_cleanly() {
     let bb2 = s2.box_borders_value().expect("box_borders");
     assert_eq!(bb2.styles[0], BorderStyle::Dashed);
     assert_eq!(bb2.styles[2], BorderStyle::Double);
-    assert_ne!(bb2.side_style_mask & (1 << 0), 0);
-    assert_ne!(bb2.side_style_mask & (1 << 2), 0);
+    assert!(bb2.side_style_mask.has_side(0));
+    assert!(bb2.side_style_mask.has_side(2));
 }
 
 #[test]

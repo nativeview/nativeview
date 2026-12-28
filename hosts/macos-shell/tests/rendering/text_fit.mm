@@ -483,15 +483,20 @@ void check_off_main_thread_handoff_and_reuse() {
     rtlPv.base_direction = NV_BASE_DIR_AUTO;
     const Measured rtlNatural = measure(rtlPv, INFINITY);
     CHECK(rtlNatural.width > 10.0 && rtlNatural.width < 220.0);
+    const Measured widerBox{260.0, rtlNatural.height};
     uint64_t hitsBeforeRtl = 0, missesBeforeRtl = 0;
     [NvAppleTextLayout getCacheStatsHits:&hitsBeforeRtl misses:&missesBeforeRtl entries:nullptr];
-    const Measured widerBox{260.0, rtlNatural.height};
-    NvAppleStaticTextView *rtlLabel = mounted_label(rtlPv, widerBox);
-    const std::vector<InkBox> rtlInk = ink_lines(rtlLabel, widerBox);
+    NSAttributedString *rtlAttr = nv::apple::attributed_string_for_paragraph(rtlPv);
+    NvAppleTextLayout *rtlWiderLayout =
+        [NvAppleTextLayout cachedLayoutForText:rtlAttr width:widerBox.width maxLines:0u];
+    CHECK(rtlWiderLayout != nil);
     uint64_t hitsAfterRtl = 0, missesAfterRtl = 0;
     [NvAppleTextLayout getCacheStatsHits:&hitsAfterRtl misses:&missesAfterRtl entries:nullptr];
     CHECK(hitsAfterRtl == hitsBeforeRtl);
     CHECK(missesAfterRtl == missesBeforeRtl + 1u);
+    // Live draw (including the single-line fast path) must place RTL ink on the right half.
+    NvAppleStaticTextView *rtlLabel = mounted_label(rtlPv, widerBox);
+    const std::vector<InkBox> rtlInk = ink_lines(rtlLabel, widerBox);
     CHECK(rtlInk.size() == 1u);
     if (rtlInk.size() == 1u) {
       CHECK(rtlInk[0].left > 100.0);
@@ -705,7 +710,10 @@ void check_coretext_prewarm_and_idle_view_prealloc() {
     dispatch_semaphore_signal(done);
   });
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  pump_default_runloop_once();
+  __block BOOL pressureDrained = NO;
+  dispatch_async(dispatch_get_main_queue(), ^{ pressureDrained = YES; });
+  for (int i = 0; i < 64 && !pressureDrained; ++i) pump_default_runloop_once();
+  CHECK(pressureDrained);
   CHECK([view.nvHost preallocPoolCount] == 0u);
   CHECK([view.nvHost runIdlePreallocSlice] == 0u);
 

@@ -10,7 +10,8 @@ use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, PolyVertex, px};
 use nativeview_test_support::count_allocs;
 use nv_runtime::c_api::box_shape::{
     NV_PATH_VERB_CLOSE, NV_PATH_VERB_CUBIC_TO, NV_PATH_VERB_LINE_TO, NV_PATH_VERB_MOVE_TO,
-    nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_resolve,
+    nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_rect_radii,
+    nv_box_shape_resolve,
 };
 
 fn encode_shape_words(shape: BoxShape) -> Vec<u32> {
@@ -355,4 +356,158 @@ fn contains_point_180deg_check_badge_cutout_is_exact_and_zero_alloc() {
     };
     assert_eq!(s_out, 1);
     assert!(vc >= 5);
+}
+
+#[test]
+fn svg_path_fill_rule_tags_and_zero_alloc_hit_test_c_api() {
+    let star_d = "M 50 0 L 80 100 L 0 38 L 100 38 L 20 100 Z";
+    let nz_words = encode_shape_words(BoxShape::from_svg_path(star_d));
+    let eo_words = encode_shape_words(BoxShape::from_svg_path(&format!("evenodd, {star_d}")));
+
+    // Wire tag parity: 8 = TAG_PATH_NONZERO, 7 = TAG_PATH (EvenOdd).
+    assert_eq!(nz_words[0], 8);
+    assert_eq!(eo_words[0], 7);
+
+    let (nz_ptr, nz_len) = (nz_words.as_ptr().cast::<u8>(), (nz_words.len() * 4) as u32);
+    let (eo_ptr, eo_len) = (eo_words.as_ptr().cast::<u8>(), (eo_words.len() * 4) as u32);
+
+    // SAFETY: `nz_words` and `eo_words` are valid flat `BoxShapeRes` payloads.
+    let ((nz_center, eo_center, nz_arm, eo_arm, off_nz, off_eo), allocs) = count_allocs(|| unsafe {
+        (
+            nv_box_shape_contains_point(nz_ptr, nz_len, 50.0, 52.0, 100.0, 100.0),
+            nv_box_shape_contains_point(eo_ptr, eo_len, 50.0, 52.0, 100.0, 100.0),
+            nv_box_shape_contains_point(nz_ptr, nz_len, 50.0, 20.0, 100.0, 100.0),
+            nv_box_shape_contains_point(eo_ptr, eo_len, 50.0, 20.0, 100.0, 100.0),
+            nv_box_shape_offsets_exactly(nz_ptr, nz_len),
+            nv_box_shape_offsets_exactly(eo_ptr, eo_len),
+        )
+    });
+    assert_eq!(allocs, 0, "SVG path C ABI hit-testing must allocate 0 bytes");
+    assert_eq!(nz_center, 1, "NonZero star center must be inside");
+    assert_eq!(eo_center, 0, "EvenOdd star center must be excluded");
+    assert_eq!(nz_arm, 1);
+    assert_eq!(eo_arm, 1);
+    assert_eq!(off_nz, 0);
+    assert_eq!(off_eo, 0);
+}
+
+#[test]
+fn rect_radii_resolves_asymmetric_squircle_inset_capsule_clamping_and_rejects_non_rect() {
+    use nativeview_tables::shape::{CornerSpec, ShapeCmd, pct};
+
+    let eval = |shape: BoxShape, w: f32, h: f32| -> (u8, [f32; 4]) {
+        let words = encode_shape_words(shape);
+        let mut out = [99.0f32; 4];
+        // SAFETY: `words` is a readable flat `BoxShapeRes` buffer and `out` has 4 `f32` slots.
+        let status = unsafe {
+            nv_box_shape_rect_radii(
+                words.as_ptr().cast::<u8>(),
+                (words.len() * 4) as u32,
+                w,
+                h,
+                out.as_mut_ptr(),
+            )
+        };
+        (status, out)
+    };
+
+    // Asymmetric squircle corners `[38, 38, 54, 54]` -> status 2, zero allocations.
+    let sheet = BoxShape::Rect {
+        corners: [
+            CornerSpec::squircle(38.0),
+            CornerSpec::squircle(38.0),
+            CornerSpec::squircle(54.0),
+            CornerSpec::squircle(54.0),
+        ],
+    };
+    let sheet_words = encode_shape_words(sheet.clone());
+    let mut sheet_out = [0.0f32; 4];
+    let (sheet_st, allocs) = count_allocs(|| {
+        // SAFETY: `sheet_words` and `sheet_out` are valid stack/heap buffers.
+        unsafe {
+            nv_box_shape_rect_radii(
+                sheet_words.as_ptr().cast::<u8>(),
+                (sheet_words.len() * 4) as u32,
+                377.0,
+                360.0,
+                sheet_out.as_mut_ptr(),
+            )
+        }
+    });
+    assert_eq!(allocs, 0, "nv_box_shape_rect_radii must allocate 0 bytes");
+    assert_eq!(sheet_st, 2);
+    assert_eq!(sheet_out, [38.0, 38.0, 54.0, 54.0]);
+
+    // Clamping on a small box (`40x30`, `0.5 * min_dim = 15`).
+    assert_eq!(eval(sheet, 40.0, 30.0), (2, [15.0, 15.0, 15.0, 15.0]));
+
+    // Circular rect -> status 1; `Smooth` & `Superellipse(2.0)` -> status 2.
+    let circ = BoxShape::Rect {
+        corners: [
+            CornerSpec::round(8.0),
+            CornerSpec::round(12.0),
+            CornerSpec::round(16.0),
+            CornerSpec::round(20.0),
+        ],
+    };
+    assert_eq!(eval(circ, 200.0, 100.0), (1, [8.0, 12.0, 16.0, 20.0]));
+    assert_eq!(
+        eval(BoxShape::Rect { corners: [CornerSpec::smooth(18.0, 0.6); 4] }, 200.0, 100.0),
+        (2, [18.0; 4])
+    );
+    assert_eq!(
+        eval(BoxShape::Rect { corners: [CornerSpec::superellipse(18.0, 2.0); 4] }, 200.0, 100.0),
+        (2, [18.0; 4])
+    );
+
+    // `Inset` resolves against the inset box's `min_dim` (`100x80` -> `min_dim = 80`, `half = 40`).
+    let inset = BoxShape::Inset {
+        top: px(10.0),
+        right: px(10.0),
+        bottom: px(10.0),
+        left: px(10.0),
+        corners: [
+            CornerSpec::round(pct(25.0)),
+            CornerSpec::squircle(px(10.0)),
+            CornerSpec::round(px(50.0)),
+            CornerSpec::SQUARE,
+        ],
+    };
+    assert_eq!(eval(inset.clone(), 120.0, 100.0), (2, [20.0, 10.0, 40.0, 0.0]));
+    // Collapsed inset box (`20x100` with `left=10, right=10` -> `iw = 0`) returns 0.
+    assert_eq!(eval(inset, 20.0, 100.0), (0, [0.0; 4]));
+
+    // `Capsule` resolves to `[0.5 * min(w, h); 4]` with status 1.
+    assert_eq!(eval(BoxShape::Capsule, 200.0, 60.0), (1, [30.0; 4]));
+
+    // Non-rect shapes, `None`, null pointers, malformed bytes, and invalid dimensions return 0.
+    let path = BoxShape::path([
+        ShapeCmd::MoveTo(px(0.0), px(0.0)),
+        ShapeCmd::LineTo(pct(100.0), px(0.0)),
+        ShapeCmd::LineTo(px(0.0), pct(100.0)),
+        ShapeCmd::Close,
+    ]);
+    assert_eq!(eval(path, 100.0, 100.0), (0, [0.0; 4]));
+    assert_eq!(eval(BoxShape::None, 100.0, 100.0), (0, [0.0; 4]));
+    assert_eq!(eval(BoxShape::regular_polygon(6, 4.0), 100.0, 100.0), (0, [0.0; 4]));
+    assert_eq!(eval(BoxShape::rect(12.0), 0.0, 100.0), (0, [0.0; 4]));
+    assert_eq!(eval(BoxShape::rect(12.0), 100.0, f32::NAN), (0, [0.0; 4]));
+
+    let mut out = [7.0f32; 4];
+    let garbage = [0xFFu8; 8];
+    // SAFETY: null / small stack inputs test defensive C ABI validation.
+    unsafe {
+        assert_eq!(nv_box_shape_rect_radii(core::ptr::null(), 0, 100.0, 100.0, out.as_mut_ptr()), 0);
+        assert_eq!(nv_box_shape_rect_radii(garbage.as_ptr(), 8, 100.0, 100.0, out.as_mut_ptr()), 0);
+        assert_eq!(
+            nv_box_shape_rect_radii(
+                sheet_words.as_ptr().cast::<u8>(),
+                (sheet_words.len() * 4) as u32,
+                100.0,
+                100.0,
+                core::ptr::null_mut(),
+            ),
+            0
+        );
+    }
 }

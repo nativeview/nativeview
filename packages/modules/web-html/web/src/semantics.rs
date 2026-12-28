@@ -4,7 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr as push_attr;
-use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_web_html::HtmlSemantics;
@@ -18,7 +18,7 @@ pub struct HtmlSemanticsWebSystem;
 
 /// `--nv-backdrop:<color>;` (read by `dialog.nv::backdrop`) for an overlay painting a scrim
 /// (`Modal` layer or `BACKDROP_SCRIM`), from its `Overlay::backdrop_color`.
-fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
+pub(crate) fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
     let Some(ov) = store.try_row::<Overlay>(node) else {
         return;
     };
@@ -50,6 +50,8 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
 
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
+            | WebTableCaps::STYLE
+            | WebTableCaps::STYLE_BY_ROW
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::INLINE_CSS
             | WebTableCaps::REMOVE_NODE
@@ -95,6 +97,19 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         }
         if effective_data_nv_open {
             push_attr("data-nv-open", "true", out);
+        }
+    }
+
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _: Option<&str>, out: &mut ResolvedNodeStyle) {
+        if self.tag_name(store, node) == Some("details") {
+            // The browser owns the open state, including on script-free pages.
+            out.push_at_rule("nv-details-content", concat!(
+                "@supports (interpolate-size:allow-keywords) and selector(details::details-content){",
+                "@media (prefers-reduced-motion:no-preference){",
+                "details.nv::details-content{interpolate-size:allow-keywords;block-size:0;overflow:clip;",
+                "transition:block-size .22s ease-out,content-visibility .22s allow-discrete}",
+                "details.nv[open]::details-content{block-size:auto}}}",
+            ));
         }
     }
 
@@ -179,6 +194,11 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = ctx;
+    }
+
+    fn reset(&self) {
+        #[cfg(target_arch = "wasm32")]
+        crate::top_layer::prune_disconnected_overlays();
     }
 
     #[cfg(target_arch = "wasm32")]

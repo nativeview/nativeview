@@ -6,12 +6,13 @@ use nativeview_abi::ColorRgba;
 
 use crate::Theme;
 
+use super::pdf::PdfFontSet;
 use super::table::min_table_start_height;
 use super::types::{
-    finite_non_neg, finite_pos, DocumentBlock, DocumentSpec, PagePrimitive, PageSpec,
-    PageTextAlign, PaginatedDocument, PaginatedPage, PdfFont,
+    DocumentBlock, DocumentSpec, PagePrimitive, PageSpec, PageTextAlign, PaginatedDocument,
+    PaginatedPage, PdfFont, finite_non_neg, finite_pos,
 };
-use super::wrap::wrap_text_lines;
+use super::wrap::wrap_text_lines_with_ttf;
 
 pub(crate) const HEADING_COLOR: ColorRgba = Theme::LIGHT.text.primary;
 pub(crate) const MUTED_COLOR: ColorRgba = Theme::LIGHT.text.secondary;
@@ -36,8 +37,9 @@ fn heading_metrics(level: u8) -> (f32, f32, f32) {
     }
 }
 
-pub(crate) struct Paginator {
+pub(crate) struct Paginator<'a> {
     pub(crate) spec: PageSpec,
+    pub(crate) fonts: &'a PdfFontSet,
     pub(crate) pw: f32,
     pub(crate) ph: f32,
     pub(crate) cx: f32,
@@ -48,8 +50,8 @@ pub(crate) struct Paginator {
     pub(crate) cursor_y: f32,
 }
 
-impl Paginator {
-    fn new(spec: PageSpec) -> Self {
+impl<'a> Paginator<'a> {
+    fn new(spec: PageSpec, fonts: &'a PdfFontSet) -> Self {
         let (pw, ph) = spec.sanitized_size();
         let (cx, cy, cw, ch) = spec.content_rect();
         let first = PaginatedPage {
@@ -60,6 +62,7 @@ impl Paginator {
         };
         Self {
             spec,
+            fonts,
             pw,
             ph,
             cx,
@@ -69,6 +72,17 @@ impl Paginator {
             pages: vec![first],
             cursor_y: cy,
         }
+    }
+
+    #[inline]
+    pub(crate) fn wrap(
+        &self,
+        text: &str,
+        font: PdfFont,
+        font_size: f32,
+        max_w: f32,
+    ) -> Vec<String> {
+        wrap_text_lines_with_ttf(text, font, font_size, max_w, self.fonts.bytes_for(font))
     }
 
     #[inline]
@@ -106,8 +120,8 @@ impl Paginator {
 
     fn measure_callout_height(&self, title: &str, body: &str) -> f32 {
         let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
-        let title_lines = wrap_text_lines(title, PdfFont::SansBold, 10.5, inner_w);
-        let body_lines = wrap_text_lines(body, PdfFont::Sans, 9.5, inner_w);
+        let title_lines = self.wrap(title, PdfFont::SansBold, 10.5, inner_w);
+        let body_lines = self.wrap(body, PdfFont::Sans, 9.5, inner_w);
         CALLOUT_PAD * 2.0
             + title_lines.len() as f32 * CALLOUT_TITLE_LH
             + 3.0
@@ -129,7 +143,7 @@ impl Paginator {
             } => {
                 let (fs, sb, sa) = heading_metrics(*level);
                 let lh = fs * 1.3;
-                let lines = wrap_text_lines(text, PdfFont::SansBold, fs, self.cw).len();
+                let lines = self.wrap(text, PdfFont::SansBold, fs, self.cw).len();
                 let own = sb + lines as f32 * lh + sa;
                 let tail = if *keep_with_next {
                     self.min_following_height(blocks, idx + 1, depth + 1)
@@ -147,7 +161,7 @@ impl Paginator {
             } => {
                 let fs = finite_pos(*font_size, 10.5);
                 let lh = fs * finite_pos(*line_height, 1.45).max(1.0);
-                let lines = wrap_text_lines(text, *font, fs, self.cw).len();
+                let lines = self.wrap(text, *font, fs, self.cw).len();
                 let o = self.spec.orphans.max(1) as usize;
                 let w = self.spec.widows.max(1) as usize;
                 // A paragraph with fewer than `orphans + widows` lines cannot split cleanly,
@@ -161,12 +175,61 @@ impl Paginator {
                 rows,
                 col_weights,
                 ..
-            } => min_table_start_height(self.cw, self.ch, headers, rows, col_weights),
+            } => min_table_start_height(self.cw, self.ch, headers, rows, col_weights, self.fonts),
             DocumentBlock::Callout { title, body, .. } => {
                 self.measure_callout_height(title, body).min(self.ch)
             }
+            DocumentBlock::Image {
+                image,
+                width_pt,
+                height_pt,
+                ..
+            } => image
+                .dimensions()
+                .map(|dims| {
+                    self.fit_image_size(dims, *width_pt, *height_pt)
+                        .1
+                        .min(self.ch)
+                })
+                .unwrap_or(0.0),
             DocumentBlock::PageBreak => 0.0,
         }
+    }
+
+    fn fit_image_size(
+        &self,
+        nat_dims: (u32, u32),
+        width_pt: Option<f32>,
+        height_pt: Option<f32>,
+    ) -> (f32, f32) {
+        let (nat_w, nat_h) = (nat_dims.0 as f32, nat_dims.1 as f32);
+        let aspect = (nat_w / nat_h.max(1.0)).clamp(0.05, 20.0);
+        let (mut w, mut h) = match (width_pt, height_pt) {
+            (Some(wp), Some(hp)) => (finite_pos(wp, nat_w), finite_pos(hp, nat_h)),
+            (Some(wp), None) => {
+                let fw = finite_pos(wp, nat_w);
+                (fw, fw / aspect)
+            }
+            (None, Some(hp)) => {
+                let fh = finite_pos(hp, nat_h);
+                (fh * aspect, fh)
+            }
+            (None, None) => {
+                let fw = nat_w.min(self.cw);
+                (fw, fw / aspect)
+            }
+        };
+        if w > self.cw {
+            let scale = self.cw / w.max(1.0);
+            w = self.cw;
+            h *= scale;
+        }
+        if h > self.ch {
+            let scale = self.ch / h.max(1.0);
+            h = self.ch;
+            w *= scale;
+        }
+        (w.max(1.0), h.max(1.0))
     }
 
     fn layout_paragraph(
@@ -181,7 +244,7 @@ impl Paginator {
         let fs = finite_pos(font_size, 10.5);
         let lh = fs * finite_pos(line_height, 1.45).max(1.0);
         let sa = finite_non_neg(space_after, 8.0);
-        let lines = wrap_text_lines(text, font, fs, self.cw);
+        let lines = self.wrap(text, font, fs, self.cw);
         let orphans = self.spec.orphans.max(1) as usize;
         let widows = self.spec.widows.max(1) as usize;
 
@@ -267,8 +330,8 @@ impl Paginator {
 
     fn layout_callout(&mut self, title: &str, body: &str, accent: ColorRgba, bg: ColorRgba) {
         let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
-        let title_lines = wrap_text_lines(title, PdfFont::SansBold, 10.5, inner_w);
-        let body_lines = wrap_text_lines(body, PdfFont::Sans, 9.5, inner_w);
+        let title_lines = self.wrap(title, PdfFont::SansBold, 10.5, inner_w);
+        let body_lines = self.wrap(body, PdfFont::Sans, 9.5, inner_w);
         let box_h = CALLOUT_PAD * 2.0
             + title_lines.len() as f32 * CALLOUT_TITLE_LH
             + 3.0
@@ -331,7 +394,8 @@ impl Paginator {
             let avail_inner = (self.remaining() - CALLOUT_PAD * 2.0).max(items[cursor].2);
             let mut slice_inner = 0.0_f32;
             let mut end = cursor;
-            while end < items.len() && (end == cursor || slice_inner + items[end].2 <= avail_inner + 1e-3)
+            while end < items.len()
+                && (end == cursor || slice_inner + items[end].2 <= avail_inner + 1e-3)
             {
                 slice_inner += items[end].2;
                 end += 1;
@@ -378,7 +442,9 @@ impl Paginator {
             let page_num = (page.index + 1).to_string();
             let total_str = total.to_string();
             if let Some(tpl) = header {
-                let text = tpl.replace("{page}", &page_num).replace("{total}", &total_str);
+                let text = tpl
+                    .replace("{page}", &page_num)
+                    .replace("{total}", &total_str);
                 page.primitives.push(PagePrimitive::Text {
                     x: self.cx,
                     y: header_y,
@@ -391,7 +457,9 @@ impl Paginator {
                 });
             }
             if let Some(tpl) = footer {
-                let text = tpl.replace("{page}", &page_num).replace("{total}", &total_str);
+                let text = tpl
+                    .replace("{page}", &page_num)
+                    .replace("{total}", &total_str);
                 page.primitives.push(PagePrimitive::Text {
                     x: self.cx,
                     y: footer_y,
@@ -411,7 +479,13 @@ impl Paginator {
 /// widow/orphan rules, chained `keep_with_next` headings, repeating multi-page table headers,
 /// splittable tall callouts/rows, and running `{page}`/`{total}` headers & footers.
 pub fn paginate_document(spec: &DocumentSpec) -> PaginatedDocument {
-    let mut p = Paginator::new(spec.page);
+    paginate_document_with_fonts(spec, &PdfFontSet::default())
+}
+
+/// Paginates `spec` using real embedded TrueType glyph advance widths from `fonts` when
+/// configured, falling back to CJK/emoji-aware metrics otherwise.
+pub fn paginate_document_with_fonts(spec: &DocumentSpec, fonts: &PdfFontSet) -> PaginatedDocument {
+    let mut p = Paginator::new(spec.page, fonts);
 
     for (idx, block) in spec.blocks.iter().enumerate() {
         match block {
@@ -422,7 +496,7 @@ pub fn paginate_document(spec: &DocumentSpec) -> PaginatedDocument {
             } => {
                 let (fs, sb, sa) = heading_metrics(*level);
                 let lh = fs * 1.3;
-                let lines = wrap_text_lines(text, PdfFont::SansBold, fs, p.cw);
+                let lines = p.wrap(text, PdfFont::SansBold, fs, p.cw);
                 let heading_h = lines.len() as f32 * lh + sa;
                 let extra_before = if p.page_has_content() { sb } else { 0.0 };
                 let lookahead = if *keep_with_next {
@@ -496,6 +570,34 @@ pub fn paginate_document(spec: &DocumentSpec) -> PaginatedDocument {
                 accent,
                 background,
             } => p.layout_callout(title, body, *accent, *background),
+            DocumentBlock::Image {
+                image,
+                width_pt,
+                height_pt,
+                align,
+                space_after,
+            } => {
+                if let Some(dims) = image.dimensions() {
+                    let (w, h) = p.fit_image_size(dims, *width_pt, *height_pt);
+                    let sa = finite_non_neg(*space_after, 10.0);
+                    if p.page_has_content() && p.remaining() + 1e-3 < h {
+                        p.new_page();
+                    }
+                    let x = match align {
+                        PageTextAlign::Left => p.cx,
+                        PageTextAlign::Center => p.cx + ((p.cw - w) * 0.5).max(0.0),
+                        PageTextAlign::Right => p.cx + (p.cw - w).max(0.0),
+                    };
+                    p.push_prim(PagePrimitive::Image {
+                        x,
+                        y: p.cursor_y,
+                        width: w,
+                        height: h,
+                        image: image.clone(),
+                    });
+                    p.cursor_y += h + sa;
+                }
+            }
             DocumentBlock::PageBreak => {
                 if p.page_has_content() {
                     p.new_page();

@@ -19,6 +19,7 @@ use nativeview_abi::NodeId;
 use nativeview_backend_web::microtask::enqueue_macrotask;
 use nativeview_motion::value::{MotionChannel, MotionValueArena, MotionValueId, MotionValueObserver, ValueKind};
 use nativeview_motion::MotionValues;
+use nativeview_tables::transform::Transform2D;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Animation, Element};
@@ -38,7 +39,7 @@ const RETRY_MACROTASKS: u8 = 2;
 /// Its address keys the drivers' deferred binding retries in the macrotask queue.
 static RETRY_OWNER: u8 = 0;
 
-struct Running {
+pub(super) struct Running {
     root: MotionValueId,
     /// Compiled tracks (empty while the value rests).
     tracks: Vec<Animation>,
@@ -88,17 +89,18 @@ impl Drop for UnboundTimer {
     }
 }
 
-struct Driver {
-    values: MotionValues,
-    root: Option<Element>,
-    running: HashMap<(NodeId, MotionChannel), Running>,
+pub(super) struct Driver {
+    pub(super) values: MotionValues,
+    pub(super) root: Option<Element>,
+    pub(super) running: HashMap<(NodeId, MotionChannel), Running>,
     /// Held `translate` / `scale` / `rotate` composition per node and bound
     /// [`transform_group`].
-    composers: HashMap<(NodeId, usize), Animation>,
+    pub(super) composers: HashMap<(NodeId, usize), Animation>,
     /// Completion timers for finite animations with no live WAAPI tracks.
     unbound_timers: HashMap<MotionValueId, UnboundTimer>,
+    pub(super) authored: HashMap<NodeId, (Transform2D, u16)>,
     /// Bindings whose element was not in the DOM yet.
-    pending: Vec<(NodeId, MotionChannel)>,
+    pub(super) pending: Vec<(NodeId, MotionChannel)>,
     retry_queued: bool,
     retries_left: u8,
     /// A retry pass is re-applying `pending` (its misses keep the remaining budget).
@@ -107,20 +109,45 @@ struct Driver {
 }
 
 impl Driver {
-    fn cancel_all(&mut self) {
+    /// Clears DOM-bound tracks, composers, authored transform cache, and pending retries
+    /// while preserving `unbound_timers` armed for still-animating values.
+    pub(super) fn clear_bound_dom(&mut self) {
         for (_, running) in self.running.drain() {
             running.cancel();
         }
         for (_, composer) in self.composers.drain() {
             composer.cancel();
         }
-        self.unbound_timers.clear();
+        self.authored.clear();
         self.pending.clear();
+    }
+
+    pub(super) fn cancel_all(&mut self) {
+        self.clear_bound_dom();
+        self.unbound_timers.clear();
+    }
+
+    /// Cancels and removes all running animations, composers, authored cache entries,
+    /// and deferred retries associated with `node`.
+    pub(super) fn prune_node(&mut self, node: NodeId) {
+        let mut stale = Vec::new();
+        for &(n, ch) in self.running.keys() {
+            if n == node {
+                stale.push((n, ch));
+            }
+        }
+        for key in stale {
+            if let Some(running) = self.running.remove(&key) {
+                running.cancel();
+            }
+        }
+        self.clear_composition(node);
+        self.pending.retain(|&(n, _)| n != node);
     }
 }
 
 thread_local! {
-    static DRIVERS: RefCell<Vec<Driver>> = const { RefCell::new(Vec::new()) };
+    pub(super) static DRIVERS: RefCell<Vec<Driver>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs `f` on `values`' driver (`None` while it is busy or not installed).
@@ -148,12 +175,18 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
         running: HashMap::default(),
         composers: HashMap::default(),
         unbound_timers: HashMap::default(),
+        authored: HashMap::default(),
         pending: Vec::new(),
         retry_queued: false,
         retries_left: 0,
         retrying: false,
         css: String::new(),
     };
+    // Drop any previous observer before publishing its replacement driver.
+    values.with_arena(|a| {
+        a.set_clock(now_s, true);
+        a.set_observer(Box::new(WebObserver { values }));
+    });
     DRIVERS.with(|d| {
         let mut drivers = d.borrow_mut();
         match drivers.iter_mut().find(|d| d.values == values) {
@@ -161,9 +194,7 @@ pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) 
             None => drivers.push(driver),
         }
     });
-    values.with_arena(|a| {
-        a.set_clock(now_s, true);
-        a.set_observer(Box::new(WebObserver { values }));
+    values.with_arena_ref(|a| {
         with_driver(values, |d| {
             for b in a.bindings() {
                 d.apply(a, b.node, b.channel);
@@ -192,6 +223,17 @@ fn register_transform_properties() {
 /// Forwards arena notifications into the arena's thread-local driver.
 struct WebObserver {
     values: MotionValues,
+}
+
+impl Drop for WebObserver {
+    fn drop(&mut self) {
+        let _ = DRIVERS.try_with(|drivers| {
+            let Ok(mut drivers) = drivers.try_borrow_mut() else { return };
+            if let Some(i) = drivers.iter().position(|d| d.values == self.values) {
+                drivers.swap_remove(i).cancel_all();
+            }
+        });
+    }
 }
 
 impl MotionValueObserver for WebObserver {
@@ -359,7 +401,13 @@ impl Driver {
             root
         });
         self.pending.retain(|&p| p != (node, channel));
-        if let Some(group) = transform_group(channel)
+        if channel.is_transform() && let Some(&(tf, _)) = self.authored.get(&node) {
+            if let Some(el) = self.element(node) {
+                self.compose_authored(arena, node, &el, tf);
+            } else {
+                self.clear_composition(node);
+            }
+        } else if let Some(group) = transform_group(channel)
             && !arena.bindings_of(node).iter().any(|b| transform_group(b.channel) == Some(group))
             && let Some(composer) = self.composers.remove(&(node, group))
         {
@@ -372,7 +420,7 @@ impl Driver {
 
     /// Holds the CSS property of `group` (`translate`, `scale`, or `rotate` over the custom
     /// properties) on `el`; other groups keep their stylesheet values.
-    fn compose(&mut self, node: NodeId, group: usize, el: &Element) {
+    pub(super) fn compose(&mut self, node: NodeId, group: usize, el: &Element) {
         if self.composers.contains_key(&(node, group)) {
             return;
         }
@@ -426,7 +474,11 @@ impl Driver {
         // Applied now: `refresh_root` must not apply it again from the deferred list.
         self.pending.retain(|&p| p != (node, channel));
         if let Some(group) = transform_group(channel) {
-            self.compose(node, group, &el);
+            if let Some(&(tf, _)) = self.authored.get(&node) {
+                self.compose_authored(arena, node, &el, tf);
+            } else {
+                self.compose(node, group, &el);
+            }
         }
         // A frozen color (its source was disposed) is its own root.
         let current = if matches!(arena.kind(root), Some(ValueKind::FrozenColor)) {

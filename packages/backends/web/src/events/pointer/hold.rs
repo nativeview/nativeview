@@ -22,6 +22,7 @@ use crate::events::{target_to_element, DomListenerGuard, MenuInput};
 pub struct MenuRequest {
     /// Client position of the request.
     pub at: [f32; 2],
+    /// Input modality that originated the menu request.
     pub input: MenuInput,
     /// The contact that asked and is still down: it may scrub the menu it opens.
     pub held: Option<Contact>,

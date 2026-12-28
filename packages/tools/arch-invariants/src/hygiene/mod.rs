@@ -17,6 +17,7 @@ pub mod namespaced_includes;
 pub mod native_tests;
 pub mod publish_closure;
 pub mod purity;
+pub mod silent_skips;
 pub mod stutter_names;
 pub mod table_values;
 pub mod theme;

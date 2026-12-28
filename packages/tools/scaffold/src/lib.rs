@@ -4,6 +4,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod guest_policy;
 mod names;
 mod scene_fact;
 mod template;
@@ -184,6 +185,10 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     files.push(progress_file);
     if let Some(history_file) = workspace::edit_progress_history_jsonl(repo_root, &updated_doc)? {
         files.push(history_file);
+    }
+    if request.direct_spec {
+        files.push(guest_policy::edit_guest_wasm_manifest(repo_root, &name)?);
+        files.push(guest_policy::edit_guest_wasm_policy(repo_root, &name)?);
     }
     files.push(workspace::edit_modules_docs_meta(repo_root, &name, request)?);
     Ok(ModulePlan { name, request: request.clone(), files })

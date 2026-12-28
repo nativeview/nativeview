@@ -203,6 +203,8 @@ void NvGtkHost::report_gesture_settings() {
   if (dbl_ms > 0) gs.double_tap_ms = static_cast<NvDurationMs>(dbl_ms);
   if (lp_ms > 0) gs.long_press_ms = static_cast<NvDurationMs>(lp_ms);
   (void)session_->set_gesture_settings(&gs);
+  components_.set_reduced_motion(enable_anim == FALSE);
+  update_live_paint_timer();
   (void)session_->set_reduced_motion(enable_anim == FALSE);
 }
 

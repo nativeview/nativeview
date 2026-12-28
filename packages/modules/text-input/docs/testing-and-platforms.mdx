@@ -111,7 +111,7 @@ fn register_skia_systems(backend: &mut nativeview_skia::SkiaBackend) {
 - Renders password bullets (`•`) when `is_password_input` is `true` and skips the picture cache for secure nodes so masked text is never cached.
 - Implements caret/selection geometry, scroll offsets, IME preedit underline, `max_length` clamping, and `A11yEditOp` accessibility hooks.
 
-### Apple (`nv::text_input_apple` & `NativeViewTextInputSwiftUI`)
+### Apple (`nv::text_input_apple`, `NativeViewTextInputApple` & `NativeViewTextInputWatchOS`)
 - Uses `NSTextField` / `NSSecureTextField` / `NSTextView` on macOS and `UITextField` / `UITextView` on iOS.
 - Maps `AutofillHint` to `UITextContentType` / `NSTextContentType` and `InputMode` to `UIKeyboardType`; renders `TextInputSpans` via `NSAttributedString`.
 - Because `NSRange` does not encode reverse drag direction, Apple hosts report ordered selection ranges (`anchor <= focus`).

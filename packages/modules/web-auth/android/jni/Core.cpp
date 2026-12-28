@@ -145,8 +145,8 @@ JNIEXPORT void JNICALL Java_io_github_nativeview_webauth_WebAuthNative_nativeUnr
 
 JNIEXPORT void JNICALL Java_io_github_nativeview_webauth_WebAuthNative_nativeCompleteAuth(
     JNIEnv* env, jclass, jlong request_id, jint status, jint outcome, jbyteArray callback_url) {
-  Provider::instance().host.complete(static_cast<uint64_t>(request_id), static_cast<int32_t>(status),
-                                     static_cast<int32_t>(outcome), nv::host::jni::optional_bytes(env, callback_url));
+  nv::host::jni::complete_optional_bytes(
+      Provider::instance().host, env, request_id, status, outcome, callback_url);
 }
 
 }  // extern "C"

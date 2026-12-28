@@ -1,6 +1,7 @@
 //! [`TwoFingerTapRecognizer`]: two contacts down together and lifted quickly without moving
 //! (zoom out on a map, undo).
 
+use nativeview_abi::TimestampMs;
 use nativeview_engine::ext::gesture::{GestureState, PointerSample};
 use nativeview_engine::tracker::PointerKey;
 
@@ -19,7 +20,7 @@ use crate::handle::RecognizerKindId;
 pub struct TwoFingerTapRecognizer {
     contacts: [Option<(PointerKey, [f32; 2])>; 2],
     lifted: u8,
-    start_ms: u64,
+    start_ms: TimestampMs,
 }
 
 impl TwoFingerTapRecognizer {
@@ -69,7 +70,7 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
                 *self = Self {
                     contacts: [Some((s.key, [s.x, s.y])), None],
                     lifted: 0,
-                    start_ms: s.timestamp.0 / 1_000,
+                    start_ms: TimestampMs(s.timestamp.0 / 1_000),
                 };
                 cx.set_deadline(Self::max_ms(cx));
                 GestureAction::Begin
@@ -111,7 +112,7 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
         if self.lifted < 2 {
             return GestureAction::None;
         }
-        let elapsed = (s.timestamp.0 / 1_000).saturating_sub(self.start_ms);
+        let elapsed = (s.timestamp.0 / 1_000).saturating_sub(self.start_ms.raw());
         if elapsed > u64::from(Self::max_ms(cx)) {
             return GestureAction::Fail;
         }

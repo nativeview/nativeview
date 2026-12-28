@@ -1,20 +1,18 @@
 //! Inline `<svg>` child emitters for owned [`VectorShape`] slices and [`SvgItem`] trees.
 
-use nativeview_abi::ColorRgba;
-
 use crate::gradient::StrokeDash;
 use crate::shape::{SvgItem, VectorShape};
 
 use super::{
-    resolve_mode, write_clip_def, write_filter_def, write_full_path_into, write_gradient_def,
-    write_id, write_layer_open,
+    PaintEmitMode, resolve_mode, write_clip_def, write_filter_def, write_full_path_into,
+    write_gradient_def, write_id, write_layer_open,
 };
 
 /// Writes inline `<svg>` children for owned [`VectorShape`]s.
 pub(crate) fn write_shapes_svg_children_into(
     shapes: &[VectorShape],
     has_defs: bool,
-    tint_mode: Option<Option<ColorRgba>>,
+    mode: PaintEmitMode,
     id_prefix: &str,
     out: &mut String,
 ) {
@@ -51,9 +49,9 @@ pub(crate) fn write_shapes_svg_children_into(
         };
         write_full_path_into(
             shape.path.iter().copied(),
-            resolve_mode(shape.fill, tint_mode),
+            resolve_mode(shape.fill, mode),
             fg,
-            resolve_mode(shape.stroke, tint_mode),
+            resolve_mode(shape.stroke, mode),
             sg,
             shape.stroke_width,
             shape.stroke_cap,
@@ -61,6 +59,7 @@ pub(crate) fn write_shapes_svg_children_into(
             shape.fill_rule,
             dash_pairs,
             dash_off,
+            matches!(mode, PaintEmitMode::CssVar),
             id_prefix,
             out,
         );
@@ -111,7 +110,7 @@ fn write_items_defs(
 #[allow(clippy::too_many_arguments)]
 fn write_items_body(
     items: &[SvgItem],
-    tint_mode: Option<Option<ColorRgba>>,
+    mode: PaintEmitMode,
     prefix: &str,
     grad_idx: &mut usize,
     clip_idx: &mut usize,
@@ -137,9 +136,9 @@ fn write_items_body(
                 };
                 write_full_path_into(
                     shape.path.iter().copied(),
-                    resolve_mode(shape.fill, tint_mode),
+                    resolve_mode(shape.fill, mode),
                     fg,
-                    resolve_mode(shape.stroke, tint_mode),
+                    resolve_mode(shape.stroke, mode),
                     sg,
                     shape.stroke_width,
                     shape.stroke_cap,
@@ -147,6 +146,7 @@ fn write_items_body(
                     shape.fill_rule,
                     dash_pairs,
                     dash_off,
+                    matches!(mode, PaintEmitMode::CssVar),
                     prefix,
                     out,
                 );
@@ -156,16 +156,12 @@ fn write_items_body(
                 write_id(prefix, 'c', *clip_idx, out);
                 out.push_str(")\">");
                 *clip_idx += 1;
-                write_items_body(
-                    children, tint_mode, prefix, grad_idx, clip_idx, filter_idx, out,
-                );
+                write_items_body(children, mode, prefix, grad_idx, clip_idx, filter_idx, out);
                 out.push_str("</g>");
             }
             SvgItem::Layer { effect, children } => {
                 write_layer_open(prefix, *effect, filter_idx, out);
-                write_items_body(
-                    children, tint_mode, prefix, grad_idx, clip_idx, filter_idx, out,
-                );
+                write_items_body(children, mode, prefix, grad_idx, clip_idx, filter_idx, out);
                 out.push_str("</g>");
             }
         }
@@ -177,7 +173,7 @@ pub(crate) fn write_items_svg_children_into(
     items: &[SvgItem],
     view_box: (f32, f32, f32, f32),
     has_defs: bool,
-    tint_mode: Option<Option<ColorRgba>>,
+    mode: PaintEmitMode,
     id_prefix: &str,
     out: &mut String,
 ) {
@@ -188,5 +184,5 @@ pub(crate) fn write_items_svg_children_into(
         out.push_str("</defs>");
     }
     let (mut g, mut c, mut f) = (0, 0, 0);
-    write_items_body(items, tint_mode, id_prefix, &mut g, &mut c, &mut f, out);
+    write_items_body(items, mode, id_prefix, &mut g, &mut c, &mut f, out);
 }

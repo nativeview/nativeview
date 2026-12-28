@@ -72,7 +72,7 @@ extension NvSceneRenderer {
             return
         }
         if runs.count == 1, let piece = scene.runTextString(for: runs[0], in: span), !piece.isEmpty,
-           (UInt32(runs[0].run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) == 0,
+           (UInt32(runs[0].run_flags) & (NV_TEXT_RUN_FLAG_HIDDEN | 1)) == 0,
            (runs[0].background >> 24) == 0
         {
             let run = runs[0]
@@ -102,12 +102,14 @@ extension NvSceneRenderer {
             }
             return
         }
-        let needsCoreTextDeco = runs.contains { run in
+        let needsCoreText = runs.contains { run in
             let d = UInt32(run.text_decoration)
             let st = NvTextDecorationStyle(rawValue: UInt32(run.text_decoration_style)) ?? .solid
-            return d != 0 && ((d & NvTextDecoration.overline) != 0 || st == .double || st == .wavy)
+            let isPh = (UInt32(run.run_flags) & 1) != 0
+            let shifted = run.baseline_shift != 0 && run.baseline_shift.isFinite
+            return isPh || shifted || (d != 0 && ((d & NvTextDecoration.overline) != 0 || st == .double || st == .wavy))
         }
-        if needsCoreTextDeco {
+        if needsCoreText {
             var ctRuns: [NvTypographyEngine.StyledParagraphRun] = []
             ctRuns.reserveCapacity(runs.count)
             let cs = CGColorSpaceCreateDeviceRGB()
@@ -116,13 +118,25 @@ extension NvSceneRenderer {
                 return CGColor(colorSpace: cs, components: [CGFloat(c.red), CGFloat(c.green), CGFloat(c.blue), CGFloat(c.alpha)])
                     ?? CGColor(red: 0, green: 0, blue: 0, alpha: 0)
             }
+            let fallbackFont = NvTypographyEngine.shared.font(size: style.fontSize, weight: style.fontWeight, italic: style.italic, family: style.fontFamily)
+                ?? CTFontCreateUIFontForLanguage(.system, style.fontSize, nil)!
             for run in runs {
+                if (UInt32(run.run_flags) & 1) != 0 {
+                    let pw = run.font_size.isFinite && run.font_size > 0 ? CGFloat(run.font_size) : 0
+                    let ph = run.line_height.isFinite && run.line_height > 0 ? CGFloat(run.line_height) : 0
+                    ctRuns.append(NvTypographyEngine.StyledParagraphRun(
+                        text: "\u{FFFC}", font: fallbackFont, color: cgCol(nil), background: nil,
+                        decoration: 0, decorationStyle: .solid, letterSpacing: 0, baselineShift: 0,
+                        placeholderSize: CGSize(width: pw, height: ph), placeholderAlign: run.line_height_unit
+                    ))
+                    continue
+                }
                 guard let piece = scene.runTextString(for: run, in: span), !piece.isEmpty else { continue }
                 let rf = resolveRunFont(run, style: style, scene: scene, store: store)
                 let font = NvTypographyEngine.shared.font(
                     size: rf.size, weight: run.font_weight, italic: rf.italic, family: rf.family,
                     variations: rf.variations, features: rf.features
-                ) ?? CTFontCreateUIFontForLanguage(.system, rf.size, nil)!
+                ) ?? fallbackFont
                 let hidden = (UInt32(run.run_flags) & NV_TEXT_RUN_FLAG_HIDDEN) != 0
                 let fg = hidden ? CGColor(red: 0, green: 0, blue: 0, alpha: 0) : cgCol(NvColor(Rgba(packed: run.color)))
                 let bgNv = NvColor(Rgba(packed: run.background))

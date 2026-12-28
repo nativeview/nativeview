@@ -256,11 +256,22 @@ impl PendingStylePatch {
         self
     }
 
-    /// Stages uniform `Visual::border_radius`, also updating any staged [`BoxShape::Rect`] corners.
+    /// Stages a CSS `clip-path: path('<svg_d>')` override on this patch.
+    #[inline]
+    pub fn clip_path_svg(self, d: impl AsRef<str>) -> Self {
+        self.clip_path(BoxShape::from_svg_path(d.as_ref()))
+    }
+
+    /// Stages uniform `Visual::border_radius`, updating any staged [`BoxShape::Rect`] corners and
+    /// resetting `Visual::corner_radius_mode` to `Explicit`.
     #[inline]
     pub fn radius(mut self, r: f32) -> Self {
         let clean = crate::TypedStyle::sanitize(r).max(0.0);
         self.patch.set(nativeview_tables::tables::Visual::BORDER_RADIUS, clean);
+        self.patch.set(
+            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
         if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
             for c in corners.iter_mut() { c.radius = DimCoord::px(clean); }
         }
@@ -288,10 +299,15 @@ impl PendingStylePatch {
         self.corner_curve(nativeview_tables::tables::CornerCurve::Continuous)
     }
 
-    /// Stages a unified [`BoxShape`] override on this patch.
+    /// Stages a unified [`BoxShape`] override on this patch (resetting `corner_radius_mode` to
+    /// `Explicit`).
     #[inline]
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
         nativeview_tables::usage::BOX_SHAPE.mark();
+        self.patch.set(
+            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
         self.border_shape = Some(shape);
         self.shape_edits.clear();
         self
@@ -320,12 +336,20 @@ impl PendingStylePatch {
     pub fn corners(mut self, tl: CornerSpec, tr: CornerSpec, br: CornerSpec, bl: CornerSpec) -> Self {
         self.patch.set(nativeview_tables::tables::Visual::CORNER_SHAPE, CornerShapeKind::Round);
         self.patch.set(nativeview_tables::tables::Visual::CORNERS_LOGICAL, false);
+        self.patch.set(
+            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
         self.border_shape(BoxShape::corners(tl, tr, br, bl))
     }
     /// Stages a single corner's radius (logical px) on `border_shape`.
     #[inline]
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
         self.patch.set(nativeview_tables::tables::Visual::CORNERS_LOGICAL, false);
+        self.patch.set(
+            nativeview_tables::tables::Visual::CORNER_RADIUS_MODE,
+            nativeview_tables::tables::CornerRadiusMode::Explicit,
+        );
         self.edit_shape(ShapeEdit::CornerRadius(corner, radius))
     }
     /// Stages a single corner's [`CornerKind`] on `border_shape`.
@@ -367,6 +391,20 @@ impl PendingStylePatch {
 
     pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {
         &mut self.font_features
+    }
+
+    /// Stages `Layout::order` (`order: <n>`) on this patch.
+    #[inline]
+    pub fn order(mut self, order: i32) -> Self {
+        self.patch.set(nativeview_tables::tables::Layout::ORDER, order);
+        self
+    }
+
+    /// Stages `Typography::text_wrap` (`text-wrap: wrap | nowrap | balance | pretty`) on this patch.
+    #[inline]
+    pub fn text_wrap(mut self, mode: nativeview_tables::tables::TextWrap) -> Self {
+        self.patch.set(nativeview_tables::tables::Typography::TEXT_WRAP, mode);
+        self
     }
 
     /// Stages CSS Grid column track definitions.
@@ -534,6 +572,24 @@ impl PendingStylePatch {
     #[inline]
     pub fn mask_url(self, uri: impl Into<Arc<str>>) -> Self {
         self.mask_image(MaskImage::image(uri))
+    }
+
+    /// Stages a cutout `mask-image` punching transparent holes (`clip_to_box: false`).
+    #[inline]
+    pub fn mask_cutout(self, shapes: impl Into<Arc<[BoxShape]>>) -> Self {
+        self.mask_image(MaskImage::cutout(shapes))
+    }
+
+    /// Stages a clipped cutout `mask-image` punching transparent holes (`clip_to_box: true`).
+    #[inline]
+    pub fn mask_cutout_clipped(self, shapes: impl Into<Arc<[BoxShape]>>) -> Self {
+        self.mask_image(MaskImage::cutout_clipped(shapes))
+    }
+
+    /// Stages a single-shape cutout `mask-image` on this patch.
+    #[inline]
+    pub fn mask_cutout_one(self, shape: BoxShape) -> Self {
+        self.mask_image(MaskImage::cutout_one(shape))
     }
 
     pub(crate) fn lower_into(

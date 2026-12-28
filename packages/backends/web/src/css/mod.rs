@@ -1,12 +1,12 @@
 //! Base reset CSS, compact CSS formatting utilities, and direct `NodeStore` word-table CSS
 //! emission (`write_store_node_css`).
 
-use nativeview_abi::num::{write_f32, write_i64, write_u64};
+use nativeview_abi::num::{write_f32, write_i64};
 use nativeview_abi::EdgeInsets;
 use nativeview_tables::tables::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, CalcTable, CalcTableView, ContainerType,
-    Direction, Display, FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks,
-    JustifyContent, Layout, Position, ScrollSnapAlign, ScrollSnapStop,
+    Direction, Display, FlexDirection, FlexWrap, JustifyContent, Layout, Position, ScrollSnapAlign,
+    ScrollSnapStop, Typography,
 };
 use nativeview_store::{Length, NodeId, NodeStore};
 
@@ -24,7 +24,7 @@ pub mod state;
 pub mod stylesheet;
 pub(crate) mod text;
 pub(crate) mod tokens;
-mod values;
+pub(crate) mod values;
 pub mod view_transition;
 #[cfg(test)] mod tokens_tests;
 
@@ -39,8 +39,7 @@ pub use box_shape::{
 pub use paint::{write_compositor_css, write_interaction_css, write_transform_css};
 pub use text::{
     write_font_settings, write_font_style_css, write_text_decoration_css,
-    write_text_decoration_style_css, write_user_select_css,
-    FontSettingCss,
+    write_text_decoration_style_css, write_text_wrap_css, write_user_select_css, FontSettingCss,
 };
 
 pub use values::{
@@ -74,6 +73,8 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-fr{syntax:\"<number>\";inherits:false;initial-value:1}",
     "@property --nv-rtl{syntax:\"<number>\";inherits:true;initial-value:0}",
+    "@property --nv-sb-inline{syntax:\"<length>\";inherits:true;initial-value:0px}",
+    "@property --nv-sb-block{syntax:\"<length>\";inherits:true;initial-value:0px}",
     "@property --nv-pl{syntax:\"<length-percentage>\";inherits:false;initial-value:0px}",
     "@property --nv-pr{syntax:\"<length-percentage>\";inherits:false;initial-value:0px}",
     "@property --nv-pil{syntax:\"<number>\";inherits:false;initial-value:0}",
@@ -90,6 +91,8 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // value under a dark OS. Zero specificity in the base layer, so an explicit `Light` / `Dark`
     // hint on any node still wins.
     ":where(:root){color-scheme:light dark}",
+    ":where(:is(.nv svg,svg.nv) :is(path,rect,circle,ellipse,line,polygon,polyline,image,use,text)",
+    ":not([transform],[transform-origin])){transform-box:fill-box;transform-origin:center}",
     "*,*::before,*::after{box-sizing:border-box}",
     ":where(:root:dir(rtl),[dir=\"rtl\" i],[dir=\"auto\" i]:dir(rtl)){--nv-rtl:1}",
     ":where([dir=\"ltr\" i],[dir=\"auto\" i]:dir(ltr)){--nv-rtl:0}",
@@ -111,6 +114,10 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ":where(.nv-fex){animation-name:nv-fx;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self x)}",
     ":where(.nv-fey.nv-fex){animation-name:nv-fy,nv-fx;animation-timeline:scroll(self y),scroll(self x)}",
     "}",
+    // On overlay-scrollbar hosts (`offsetWidth - clientWidth == 0`), standardize visible native
+    // fading-edge scrollbars to `scrollbar-width: thin` so the mask exemption matches the exact
+    // thin strip without guessing platform-specific default widths.
+    ":where(:root[data-nv-overlay-scrollbars=\"true\"] .nv-fey,:root[data-nv-overlay-scrollbars=\"true\"] .nv-fex){scrollbar-width:thin}",
     // The surface root fills its host: a flex host container (the web shell's `#app`) grows it
     // to the full viewport, like native surfaces, instead of ending where the content does.
     ":where(.nv-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
@@ -151,32 +158,39 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@media (forced-colors:active){",
     ":where(button.nv,.nv[role=\"button\"],.nv[role=\"tab\"],.nv[role=\"menuitem\"]){border-color:ButtonBorder}",
     ":where(input.nv,textarea.nv){border-color:FieldText;background:Field;color:FieldText}",
-    ":where(dialog.nv,.nv[popover],.nv[role=\"dialog\"],.nv[role=\"tooltip\"],.nv[role=\"menu\"],.nv[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
+    ":where(dialog.nv,.nv[popover],.nv[role=\"dialog\"],.nv[role=\"tooltip\"],.nv[role=\"menu\"],.nv[role=\"listbox\"],.nv[data-slot=\"popover-arrow\"],.nv[data-slot=\"tooltip-arrow\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
     "}",
     "}",
     ".nv:is(dialog:not([open]),[popover]:not(:popover-open)){display:none!important}",
     "html:has(dialog.nv[open]:modal){overflow:hidden;scrollbar-gutter:stable}",
-    // `--nv-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`), and
-    // `--nv-backdrop-filter` lets interactive overlays scrub backdrop blur down to `none`.
+    "html:has(dialog.nv[open]:modal) body,html[data-nv-scroll-locked=\"true\"],html[data-nv-scroll-locked=\"true\"] body{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:stable}",
+    // `--nv-backdrop` / `--nv-backdrop-filter` carry scrim & blur from `HtmlSemanticsWebSystem`.
     "dialog.nv::backdrop{background:var(--nv-backdrop,rgba(15,23,42,.55));backdrop-filter:var(--nv-backdrop-filter,blur(2px))}",
+    ".nv[data-nv-plain-popover]::backdrop{background:var(--nv-backdrop,transparent);backdrop-filter:var(--nv-backdrop-filter,none)}",
     ".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}[data-nv-dsd-host][hidden]{display:none}",
-    // Every mount root scopes its CSS anchor names: islands reuse author ids ([INV:web-multi-surface-isolation]).
     "[data-nv-root]{anchor-scope:all}",
     "[data-nv-mirror=\"directional\"]:dir(rtl){scale:-1 1}",
-    // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
-    // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
-    // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
-    // `!important` keeps them above structural declarations that had to go inline.
+    // Tier-2 unlayered Forced Colors invariants (`:where()` uniform 0,0,0 specificity so disabled wins).
     "@media (forced-colors:active){",
     ":where(button.nv,a.nv,input.nv,textarea.nv,.nv[tabindex]):focus-visible{outline:2px solid Highlight!important;outline-offset:2px!important}",
     ":where(.nv[role=\"checkbox\"][aria-checked=\"true\"] > .nv:first-child,.nv[role=\"checkbox\"][aria-checked=\"mixed\"] > .nv:first-child,.nv[role=\"switch\"][aria-checked=\"true\"] > .nv:first-child){border-color:Highlight!important}",
     ":where(.nv[aria-selected=\"true\"],.nv[aria-pressed=\"true\"]){border-color:Highlight!important}",
     ":where(input.nv[aria-invalid=\"true\"],textarea.nv[aria-invalid=\"true\"]){border-width:2px!important;border-style:dashed!important;border-color:LinkText!important}",
+    ":where(.nv[data-slot=\"slider-rail\"],.nv[data-slot=\"range-slider-rail\"]){forced-color-adjust:none!important;background:Canvas!important;border-color:CanvasText!important}",
+    ":where(.nv[data-slot=\"slider-fill\"],.nv[data-slot=\"range-slider-fill\"]){forced-color-adjust:none!important;background:Highlight!important;border-color:Highlight!important}",
+    ":where(.nv[data-slot=\"slider-thumb\"],.nv[data-slot=\"range-slider-thumb-low\"],.nv[data-slot=\"range-slider-thumb-high\"]){forced-color-adjust:none!important;background:Canvas!important;border-color:Highlight!important}",
+    ":where(.nv[data-slot=\"slider-tick\"],.nv[data-slot=\"slider-neutral-marker\"]){forced-color-adjust:none!important;background:CanvasText!important}",
+    ":where(.nv[data-slot=\"spinner-ring\"]){forced-color-adjust:none!important;border-color:CanvasText!important;border-top-color:Highlight!important}",
+    ":where(.nv[data-slot=\"skeleton-line\"]){border-color:GrayText!important}",
+    ":where(.nv[data-slot=\"hold-to-confirm-fill\"]){forced-color-adjust:none!important;opacity:1!important;background:transparent!important;border-bottom:3px solid Highlight!important;border-inline-end-color:Highlight!important}",
     ":where(svg.nv){color:CanvasText!important}",
     ":where(button.nv svg.nv){color:ButtonText!important}",
     ":where(a.nv svg.nv){color:LinkText!important}",
     ":where(button.nv:disabled,button.nv:disabled svg.nv,input.nv:disabled,textarea.nv:disabled,.nv[aria-disabled=\"true\"],.nv[aria-disabled=\"true\"] .nv,.nv:has(> input.nv:disabled,> textarea.nv:disabled) > .nv){opacity:1!important;color:GrayText!important;border-color:GrayText!important}",
-    "dialog.nv::backdrop{background:Canvas;opacity:.75}",
+    ":where(.nv[aria-disabled=\"true\"] .nv[data-slot=\"slider-fill\"],.nv[aria-disabled=\"true\"] .nv[data-slot=\"range-slider-fill\"]){background:GrayText!important;border-color:GrayText!important}",
+    ":where(.nv[aria-disabled=\"true\"] .nv[data-slot=\"hold-to-confirm-fill\"]){background:transparent!important;border-color:GrayText!important}",
+    ":where(.nv[aria-disabled=\"true\"] .nv[data-slot=\"slider-thumb\"],.nv[aria-disabled=\"true\"] .nv[data-slot=\"range-slider-thumb-low\"],.nv[aria-disabled=\"true\"] .nv[data-slot=\"range-slider-thumb-high\"],.nv[data-slot=\"range-slider-thumb-low\"][aria-disabled=\"true\"],.nv[data-slot=\"range-slider-thumb-high\"][aria-disabled=\"true\"]){background:Canvas!important;border-color:GrayText!important}",
+    "dialog.nv::backdrop,.nv[data-nv-plain-popover=\"modal\"]::backdrop,.nv[data-nv-plain-popover][aria-modal=\"true\"]::backdrop{background:Canvas;opacity:.75}",
     "svg.nv{forced-color-adjust:auto}",
     "canvas.nv,[data-nv-preserve-color]{forced-color-adjust:none}",
     "}"
@@ -298,41 +312,15 @@ pub(crate) fn write_compact_edges(e: EdgeInsets, out: &mut String) {
     }
 }
 
-fn write_grid_line(l: GridLine, out: &mut String) {
-    match l {
-        GridLine::Auto => out.push_str("auto"),
-        GridLine::Line(n) => write_i64(out, i64::from(n)),
-        GridLine::Span(n) => {
-            out.push_str("span ");
-            write_u64(out, u64::from(n));
-        }
-    }
-}
-
-/// Emits structural + paint CSS declarations for `id` directly from `NodeStore` word tables
-/// (excluding compositor-only `opacity`/`z-index`/`transform` when emitted inline for the 120 Hz
-/// fast lane, unless `include_compositor` is true).
-pub fn write_store_node_css(
-    store: &NodeStore,
-    id: NodeId,
-    include_compositor: bool,
-    out: &mut String,
-) {
+/// Emits structural + paint CSS declarations for `id` directly from `NodeStore` word tables.
+pub fn write_store_node_css(store: &NodeStore, id: NodeId, include_compositor: bool, out: &mut String) {
     write_store_node_css_scoped(store, id, include_compositor, None, out);
 }
 
 /// Same as [`write_store_node_css`], applying `id_scope` to CSS Anchor Positioning names.
-pub fn write_store_node_css_scoped(
-    store: &NodeStore,
-    id: NodeId,
-    include_compositor: bool,
-    id_scope: Option<&str>,
-    out: &mut String,
-) {
+pub fn write_store_node_css_scoped(store: &NodeStore, id: NodeId, include_compositor: bool, id_scope: Option<&str>, out: &mut String) {
     let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
-    write_store_node_css_scoped_opts(
-        store, id, include_compositor, id_scope, composed_hpad, |_| {}, &mut resolved_style::GeometrySpans::default(), out,
-    );
+    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, |_| {}, &mut resolved_style::GeometrySpans::default(), out);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -456,19 +444,28 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_compact_length_with_calc(l.flex_basis(), calc_table, out);
             out.push(';');
         }
+        if l.order() != 0 {
+            out.push_str("order:");
+            write_i64(out, i64::from(l.order()));
+            out.push(';');
+        }
+        let (stretch_x, stretch_y) = crate::table::css_lock::inset_stretched_axes(l);
         let size_start = out.len();
-        for (prop, len) in [
-            ("width:", l.width()),
-            ("height:", l.height()),
-            ("min-width:", l.min_width()),
-            ("min-height:", l.min_height()),
-            ("max-width:", l.max_width()),
-            ("max-height:", l.max_height()),
+        for (prop, len, force_auto) in [
+            ("width:", l.width(), stretch_x),
+            ("height:", l.height(), stretch_y),
+            ("min-width:", l.min_width(), false),
+            ("min-height:", l.min_height(), false),
+            ("max-width:", l.max_width(), false),
+            ("max-height:", l.max_height(), false),
         ] {
             if !len.is_auto() {
                 out.push_str(prop);
                 write_compact_length_with_calc(len, calc_table, out);
                 out.push(';');
+            } else if force_auto {
+                out.push_str(prop);
+                out.push_str("auto;");
             }
         }
         geometry.size = size_start..out.len();
@@ -572,76 +569,37 @@ pub(crate) fn write_store_node_css_scoped_opts(
         layout_ext::write_composed_base_hpad(None, CalcTables::EMPTY, out);
     }
 
-    if nativeview_tables::usage::grid_used()
-        && let Some(gl) = store.try_row::<GridLayout>(id)
-    {
-        if !gl.template_columns().is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(gl.template_columns())
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-template-columns:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if !gl.template_rows().is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(gl.template_rows())
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-template-rows:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if !gl.auto_columns().is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_columns())
-            && !tracks.is_subgrid()
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-auto-columns:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        if !gl.auto_rows().is_none()
-            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_rows())
-            && !tracks.is_subgrid()
-            && !tracks.is_empty()
-        {
-            out.push_str("grid-auto-rows:");
-            tracks.write_css(out);
-            out.push(';');
-        }
-        let flow = gl.auto_flow();
-        if flow != nativeview_tables::tables::GridAutoFlow::Row {
-            out.push_str("grid-auto-flow:");
-            out.push_str(flow.keyword());
-            out.push(';');
-        }
-    }
-
-    if nativeview_tables::usage::grid_used()
-        && let Some(gi) = store.try_row::<GridItem>(id)
-    {
-        if gi.column_start() != GridLine::Auto || gi.column_end() != GridLine::Auto {
-            out.push_str("grid-column:");
-            write_grid_line(gi.column_start(), out);
-            if gi.column_end() != GridLine::Auto {
-                out.push('/');
-                write_grid_line(gi.column_end(), out);
-            }
-            out.push(';');
-        }
-        if gi.row_start() != GridLine::Auto || gi.row_end() != GridLine::Auto {
-            out.push_str("grid-row:");
-            write_grid_line(gi.row_start(), out);
-            if gi.row_end() != GridLine::Auto {
-                out.push('/');
-                write_grid_line(gi.row_end(), out);
-            }
-            out.push(';');
-        }
-    }
-
+    paint::write_grid_layout_and_item_css(store, id, out);
     paint::write_visual_and_typography_css(store, id, include_compositor, write_plugin_decls, out);
+    if let Some(t) = store.try_row::<Typography>(id) && t.is_text_wrap_explicit() {
+        write_text_wrap_css(t.text_wrap(), out);
+    }
     if nativeview_tables::usage::anchor_used() {
         crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
+    }
+}
+
+/// Fallback CSS length for `--nv-sb-inline` / `--nv-sb-block` fading-edge scrollbar exemption:
+/// - `classic_gutter_px > 0`: classic scrollbars occupy `border-box \ padding-box` (exempted with
+///   exact browser geometry by the mask), so the inside-padding strip is `"0px"`.
+/// - `classic_gutter_px <= 0`: browsers expose no DOM metric for overlay scrollbar thickness;
+///   paired with `scrollbar-width: thin`, `"8px"` provides a conservative thin-track fallback
+///   (hosts may override `--nv-sb-inline`/`--nv-sb-block` with `data-nv-sb-custom`, and
+///   `ScrollArea::ThinOverlay` avoids masking thumbs structurally via sibling tracks).
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) const fn overlay_scrollbar_exemption_css(classic_gutter_px: i32) -> &'static str {
+    if classic_gutter_px > 0 { "0px" } else { "8px" }
+}
+
+#[cfg(test)]
+mod overlay_scrollbar_exemption_tests {
+    use super::overlay_scrollbar_exemption_css;
+
+    #[test]
+    fn overlay_scrollbar_exemption_distinguishes_classic_vs_standardized_thin_overlay() {
+        assert_eq!(overlay_scrollbar_exemption_css(15), "0px");
+        assert_eq!(overlay_scrollbar_exemption_css(1), "0px");
+        assert_eq!(overlay_scrollbar_exemption_css(0), "8px");
     }
 }

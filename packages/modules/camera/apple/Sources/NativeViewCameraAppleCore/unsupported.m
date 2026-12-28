@@ -9,6 +9,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
+#include <nv/host/api.h>
 #include <string.h>
 
 @implementation NvCameraAppleSessionObj
@@ -37,9 +38,7 @@
 
 int32_t nv_cam_apple_capabilities_impl(
     void* host_ctx, NvSurfaceToken surface, NvHybridCameraCapabilities* out_ok) {
-  if (host_ctx == NULL || out_ok == NULL) return NV_MOD_INVALID_ARG;
-  memset(out_ok, 0, sizeof(*out_ok));
-  return NV_MOD_OK;
+  return nv_zero_out_if_valid(host_ctx, out_ok, sizeof(*out_ok)) ? NV_MOD_OK : NV_MOD_INVALID_ARG;
 }
 
 int32_t nv_cam_apple_check_permission_impl(
@@ -273,6 +272,16 @@ void nv_camera_apple_core_detach_preview(
 void nv_camera_apple_core_update_preview_layout(
     NativeViewCameraAppleCore* core, void* target_view_or_layer, bool is_layer,
     uint8_t resize_mode, uint8_t mirror_mode, uint8_t orientation_lock) {
+}
+void nv_camera_apple_core_objc_update_preview_framing(
+    void* core_objc_handle, void* target_view_or_layer, bool is_layer,
+    uint8_t resize_mode, uint8_t mirror_mode, uint8_t orientation_lock,
+    const NvCameraApplePreviewFraming* framing) {
+}
+void nv_camera_apple_core_update_preview_framing(
+    NativeViewCameraAppleCore* core, void* target_view_or_layer, bool is_layer,
+    uint8_t resize_mode, uint8_t mirror_mode, uint8_t orientation_lock,
+    const NvCameraApplePreviewFraming* framing) {
 }
 
 #pragma clang diagnostic pop

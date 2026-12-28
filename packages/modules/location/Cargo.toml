@@ -1,0 +1,86 @@
+[package]
+name = "nativeview-location"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Geolocation, continuous watches, geofencing, reverse geocoding, and map view contracts"
+keywords = ["nativeview", "location", "geolocation", "map", "cross-platform"]
+categories = ["os", "gui"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "location"
+java_package = "io.github.nativeview.location"
+swift_target = "NativeViewLocationApple"
+
+[package.metadata.nativeview.permissions]
+location = true
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+nativeview-permissions.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "dispatch"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "location"
+guard_target = "nv_location_cxx"
+target = "nv::location_linux"
+raw_targets = ["nv_location_linux"]
+include = "<nv/location/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::LocationHostRegistration, nv::location::make_linux_host> location_;\n"
+set_sink = "    location_.set_event_sink(sink);\n"
+register = "    rc = location_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    location_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "location"
+guard_target = "nv_location_cxx"
+target = "nv::location_win"
+raw_targets = ["nv_location_win"]
+include = "<nv/location/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::LocationHostRegistration, nv::location::make_windows_host> location_;\n"
+set_sink = "    location_.set_event_sink(sink);\n"
+register = "    rc = location_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    location_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "location"
+guard_target = "nv_location_cxx"
+target = "nv::location_apple"
+raw_targets = ["nv_location_apple"]
+include = "<nv/location/apple/host.generated.hpp>"
+members = "  NvDirectEventSink location_sink_{};\n"
+set_sink = "    location_sink_ = sink;\n"
+register = "    rc = nv::location::bind_apple(reg, unreg, wire, location_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::location::unbind_apple();\n"

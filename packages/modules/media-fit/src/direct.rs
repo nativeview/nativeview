@@ -2,52 +2,15 @@
 //! directly to `nativeview-media-fit`'s zero-allocation placement and sampling math.
 
 use crate::spec::{
-    Framing as WireFraming, ImageFit as WireImageFit, ImagePlacement as WireImagePlacement,
-    ImageSampling as WireImageSampling, MatrixSamplingFlags, MediaFitHybrid,
-    ObjectPosition as WireObjectPosition, ResolvedSampling as WireResolvedSampling,
+    Framing as WireFraming, ImageFit, ImagePlacement as WireImagePlacement, ImageSampling,
+    MatrixSamplingFlags, MediaFitHybrid, ObjectPosition as WireObjectPosition, ResolvedSampling,
     ScaledDimensions, ViewBox as WireViewBox,
 };
 
 #[inline]
-const fn from_wire_fit(fit: WireImageFit) -> crate::ImageFit {
-    crate::ImageFit::from_word(fit as u32)
-}
-
-#[inline]
-const fn to_wire_fit(fit: crate::ImageFit) -> WireImageFit {
-    match WireImageFit::try_from_u32(fit.to_word()) {
-        Some(v) => v,
-        None => WireImageFit::Cover,
-    }
-}
-
-#[inline]
-const fn from_wire_sampling(sampling: WireImageSampling) -> crate::ImageSampling {
-    crate::ImageSampling::from_word(sampling as u32)
-}
-
-#[inline]
-const fn to_wire_sampling(sampling: crate::ImageSampling) -> WireImageSampling {
-    match WireImageSampling::try_from_u32(sampling.to_word()) {
-        Some(v) => v,
-        None => WireImageSampling::Auto,
-    }
-}
-
-#[inline]
-const fn to_wire_resolved(resolved: crate::ResolvedSampling) -> WireResolvedSampling {
-    match resolved {
-        crate::ResolvedSampling::Nearest => WireResolvedSampling::Nearest,
-        crate::ResolvedSampling::Linear => WireResolvedSampling::Linear,
-        crate::ResolvedSampling::Trilinear => WireResolvedSampling::Trilinear,
-        crate::ResolvedSampling::Cubic => WireResolvedSampling::Cubic,
-    }
-}
-
-#[inline]
 const fn from_wire_framing(framing: &WireFraming) -> crate::Framing {
     crate::Framing {
-        fit: from_wire_fit(framing.fit),
+        fit: framing.fit,
         position: crate::ObjectPosition {
             x: framing.position.x,
             y: framing.position.y,
@@ -84,7 +47,7 @@ const fn to_wire_placement(p: crate::ImagePlacement) -> WireImagePlacement {
 #[must_use]
 pub const fn to_wire_framing(framing: crate::Framing) -> WireFraming {
     WireFraming {
-        fit: to_wire_fit(framing.fit),
+        fit: framing.fit,
         position: WireObjectPosition {
             x: framing.position.x,
             y: framing.position.y,
@@ -159,15 +122,11 @@ impl MediaFitHybrid for DirectMediaFitEngine {
 
     #[inline]
     fn resolve_sampling_mode(
-        sampling: WireImageSampling,
+        sampling: ImageSampling,
         is_exact: bool,
         is_minifying: bool,
-    ) -> WireResolvedSampling {
-        to_wire_resolved(crate::resolve_sampling_mode(
-            from_wire_sampling(sampling),
-            is_exact,
-            is_minifying,
-        ))
+    ) -> ResolvedSampling {
+        crate::resolve_sampling_mode(sampling, is_exact, is_minifying)
     }
 
     #[inline]
@@ -206,12 +165,12 @@ impl MediaFitHybrid for DirectMediaFitEngine {
     }
 
     #[inline]
-    fn parse_image_fit(raw: &str) -> Option<WireImageFit> {
-        crate::ImageFit::parse(raw).map(to_wire_fit)
+    fn parse_image_fit(raw: &str) -> Option<ImageFit> {
+        ImageFit::parse(raw)
     }
 
     #[inline]
-    fn parse_image_sampling(raw: &str) -> Option<WireImageSampling> {
-        crate::ImageSampling::parse(raw).map(to_wire_sampling)
+    fn parse_image_sampling(raw: &str) -> Option<ImageSampling> {
+        ImageSampling::parse(raw)
     }
 }

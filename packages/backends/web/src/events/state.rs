@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{DragPayload, EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nativeview_tables::tables::{DragDrop, Interaction, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
+use nativeview_tables::tables::{Accessibility, DragDrop, Interaction, KeyboardDismissMode, Layout, PointerCaptureMode, Scroll};
 use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
@@ -27,6 +27,8 @@ pub(crate) struct EventSinks {
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
     pub(crate) events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) state: Rc<RefCell<WebEventState>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) interaction: Rc<RefCell<nativeview_engine::InteractionTracker>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
@@ -42,6 +44,17 @@ impl EventSinks {
         notify_event(&self.on_event);
         self.state.borrow_mut().app_key_outcome.take()
     }
+
+    /// Wakes the host event pump when live DOM interaction state changed on a surface with active
+    /// `LayoutEvent::Visibility` subscribers so style-driven visibility transitions re-evaluate even
+    /// when no app `Interaction` event was queued.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn notify_interaction_refresh(&self) {
+        if self.state.borrow().want_visibility_observer() {
+            notify_event(&self.on_event);
+        }
+    }
 }
 
 /// Dense node-kind flag: node carries a registered [`crate::WebTableCaps::VALUE_CONTROL`] table.
@@ -56,6 +69,8 @@ pub const NODE_KIND_GLOBAL_KEY_TARGET: u8 = 1 << 4;
 pub const NODE_KIND_KEEP_FOCUS: u8 = 1 << 5;
 /// Dense node-kind flag: scroll container has `Scroll::keyboard_dismiss_mode != None`.
 pub const NODE_KIND_KEYBOARD_DISMISS_ON_DRAG: u8 = 1 << 6;
+/// Dense node-kind flag: node carries `Accessibility::until_found() == true`.
+pub const NODE_KIND_UNTIL_FOUND: u8 = 1 << 7;
 
 /// Per-surface event subscription tracker + dense node-index kind flags.
 #[derive(Debug, Clone)]
@@ -80,6 +95,8 @@ pub struct WebEventState {
     pub keep_focus_count: u32,
     /// Number of live scroll containers carrying [`NODE_KIND_KEYBOARD_DISMISS_ON_DRAG`].
     pub keyboard_dismiss_scroll_count: u32,
+    /// Number of live nodes carrying [`NODE_KIND_UNTIL_FOUND`].
+    pub until_found_count: u32,
     /// Number of live draggable nodes.
     pub draggable_count: u32,
     /// Number of live drop-target nodes.
@@ -88,6 +105,10 @@ pub struct WebEventState {
     /// after its synchronous dispatch ([`crate::WebBackend::report_key_outcome`]) and read
     /// back inside the same DOM `keydown` callback (`None`: not dispatched).
     pub app_key_outcome: Option<nativeview_abi::KeyOutcome>,
+    /// Whether the app called `EventCx::prevent_default()` during synchronous dispatch.
+    pub app_default_prevented: bool,
+    /// Live nodes subscribing to `InteractionEvent::Wheel` (for per-element non-passive wheel).
+    pub wheel_nodes: Vec<NodeId>,
 }
 
 impl Default for WebEventState {
@@ -105,19 +126,12 @@ impl WebEventState {
         tracker.track::<Layout>();
         tracker.track::<DragDrop>();
         Self {
-            tracker,
-            node_kinds: Vec::new(),
-            drag_meta: Vec::new(),
-            drag_payloads: HashMap::default(),
-            contributed_drag_payloads: HashMap::default(),
-            value_control_count: 0,
-            capture_count: 0,
-            global_key_target_count: 0,
-            keep_focus_count: 0,
-            keyboard_dismiss_scroll_count: 0,
-            draggable_count: 0,
-            drop_target_count: 0,
-            app_key_outcome: None,
+            tracker, node_kinds: Vec::new(), drag_meta: Vec::new(),
+            drag_payloads: HashMap::default(), contributed_drag_payloads: HashMap::default(),
+            value_control_count: 0, capture_count: 0, global_key_target_count: 0,
+            keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
+            draggable_count: 0, drop_target_count: 0, app_key_outcome: None,
+            app_default_prevented: false, wheel_nodes: Vec::new(),
         }
     }
 
@@ -224,6 +238,7 @@ impl WebEventState {
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, false);
                 adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, false);
                 adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, false);
+                adjust_count(&mut self.until_found_count, (prev & NODE_KIND_UNTIL_FOUND) != 0, false);
                 self.node_kinds[idx] = 0;
             }
             if nativeview_tables::usage::drag_drop_used() {
@@ -236,6 +251,7 @@ impl WebEventState {
                 self.drag_payloads.remove(&removed);
                 self.contributed_drag_payloads.remove(&removed);
             }
+            if !self.wheel_nodes.is_empty() { self.wheel_nodes.retain(|&n| n != removed); }
         }
         let active_contribs = if nativeview_tables::usage::drag_drop_used() {
             drag_contributors.filter(|r| !r.is_empty())
@@ -255,11 +271,21 @@ impl WebEventState {
                 else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { next |= NODE_KIND_CAPTURE_PRIMARY; }
                 if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
                 if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
+                if inter.listeners().contains(nativeview_abi::InteractionEvent::Wheel) {
+                    if !self.wheel_nodes.contains(&id) { self.wheel_nodes.push(id); }
+                } else if !self.wheel_nodes.is_empty() {
+                    self.wheel_nodes.retain(|&n| n != id);
+                }
+            } else if !self.wheel_nodes.is_empty() {
+                self.wheel_nodes.retain(|&n| n != id);
             }
             if let Some(scroll) = store.try_row::<Scroll>(id)
                 && scroll.keyboard_dismiss_mode() != KeyboardDismissMode::None
             {
                 next |= NODE_KIND_KEYBOARD_DISMISS_ON_DRAG;
+            }
+            if store.try_row::<Accessibility>(id).is_some_and(|a| a.until_found()) {
+                next |= NODE_KIND_UNTIL_FOUND;
             }
             let idx = id.index();
             let prev = self.node_kinds.get(idx).copied().unwrap_or(0);
@@ -275,6 +301,7 @@ impl WebEventState {
                 adjust_count(&mut self.global_key_target_count, (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0, (next & NODE_KIND_GLOBAL_KEY_TARGET) != 0);
                 adjust_count(&mut self.keep_focus_count, (prev & NODE_KIND_KEEP_FOCUS) != 0, (next & NODE_KIND_KEEP_FOCUS) != 0);
                 adjust_count(&mut self.keyboard_dismiss_scroll_count, (prev & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0, (next & NODE_KIND_KEYBOARD_DISMISS_ON_DRAG) != 0);
+                adjust_count(&mut self.until_found_count, (prev & NODE_KIND_UNTIL_FOUND) != 0, (next & NODE_KIND_UNTIL_FOUND) != 0);
             }
             if nativeview_tables::usage::drag_drop_used() {
                 let next_drag = if let Some(dd) = store.try_row::<DragDrop>(id) {
@@ -314,67 +341,32 @@ impl WebEventState {
     #[inline]
     pub fn want_drag_source_listeners(&self) -> bool {
         self.draggable_count > 0
-            || self
-                .tracker
-                .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragStart)
-            || self
-                .tracker
-                .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragEnd)
+            || self.tracker.has_active_of::<DragDrop>(nativeview_abi::DragDropEvent::DragStart)
+            || self.tracker.has_active_of::<DragDrop>(nativeview_abi::DragDropEvent::DragEnd)
     }
-
     /// Whether any live node has an active `DragMove` listener.
-    #[inline]
-    pub fn want_drag_move_listener(&self) -> bool {
-        self.tracker
-            .has_active_of::<nativeview_tables::tables::DragDrop>(nativeview_abi::DragDropEvent::DragMove)
-    }
-
+    #[inline] pub fn want_drag_move_listener(&self) -> bool { self.tracker.has_active_of::<DragDrop>(nativeview_abi::DragDropEvent::DragMove) }
     /// Whether any live node is a drop target (`[INV:drag-drop-zero-idle-listeners]`).
-    #[inline]
-    pub fn want_drop_target_listeners(&self) -> bool {
-        self.drop_target_count > 0
-    }
-
+    #[inline] pub fn want_drop_target_listeners(&self) -> bool { self.drop_target_count > 0 }
     /// Whether any live node subscribes to `ScrollEvent::Snap` (lazy `scrollsnapchange` listener).
-    #[inline]
-    pub fn want_scroll_snap_listener(&self) -> bool {
-        self.tracker
-            .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap)
-    }
-
+    #[inline] pub fn want_scroll_snap_listener(&self) -> bool { self.tracker.has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap) }
     /// Whether any live node subscribes to `ScrollEvent::Prepare`.
-    #[inline]
-    pub fn want_scroll_prepare_listener(&self) -> bool {
-        self.tracker
-            .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Prepare)
-    }
-
+    #[inline] pub fn want_scroll_prepare_listener(&self) -> bool { self.tracker.has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Prepare) }
     /// Whether `id` subscribes to `LayoutEvent::Layout` or `LayoutEvent::Resize`.
-    #[inline]
-    pub fn listens_any_layout(&self, id: NodeId) -> bool {
-        let set = self.tracker.listeners_of::<Layout>(id);
-        set.contains(nativeview_abi::LayoutEvent::Layout)
-            || set.contains(nativeview_abi::LayoutEvent::Resize)
-    }
-
-    /// Number of unique live non-root nodes currently subscribed to `LayoutEvent::Layout` or
-    /// `LayoutEvent::Resize` (a node listening to both is counted once).
+    #[inline] pub fn listens_any_layout(&self, id: NodeId) -> bool { let s = self.tracker.listeners_of::<Layout>(id); s.contains(nativeview_abi::LayoutEvent::Layout) || s.contains(nativeview_abi::LayoutEvent::Resize) }
+    /// Number of unique live non-root nodes subscribed to `LayoutEvent::{Layout, Resize}`.
     #[inline]
     pub fn non_root_layout_listener_count(&self) -> u32 {
-        let total = self.tracker.active_nodes_of::<Layout>();
-        let root_sub = u32::from(self.listens_any_layout(NodeId::ROOT));
-        total.saturating_sub(root_sub)
+        let l = self.tracker.active_count_of::<Layout>(nativeview_abi::LayoutEvent::Layout).saturating_sub(u32::from(self.listens::<Layout>(NodeId::ROOT, nativeview_abi::LayoutEvent::Layout)));
+        let r = self.tracker.active_count_of::<Layout>(nativeview_abi::LayoutEvent::Resize).saturating_sub(u32::from(self.listens::<Layout>(NodeId::ROOT, nativeview_abi::LayoutEvent::Resize)));
+        l.max(r)
     }
-
-    /// Whether any live non-root node subscribes to `LayoutEvent::Layout` or `LayoutEvent::Resize`
-    /// (lazy `ResizeObserver`).
-    ///
-    /// `NodeId::ROOT` layout events are owned by the host viewport resize path (`WebAppSession`),
-    /// so root-only responsive listeners keep the per-node `ResizeObserver` completely idle.
-    #[inline]
-    pub fn want_layout_observer(&self) -> bool {
-        self.non_root_layout_listener_count() > 0
-    }
+    /// Whether any live non-root node subscribes to `LayoutEvent::{Layout, Resize}` (lazy `ResizeObserver`).
+    #[inline] pub fn want_layout_observer(&self) -> bool { self.non_root_layout_listener_count() > 0 }
+    /// Whether any live node subscribes to `LayoutEvent::Visibility` (lazy `IntersectionObserver`).
+    #[inline] pub fn want_visibility_observer(&self) -> bool { self.tracker.has_active_of::<Layout>(nativeview_abi::LayoutEvent::Visibility) }
+    /// Whether any live node subscribes to `InteractionEvent::Paste` (lazy `paste` listener).
+    #[inline] pub fn want_paste_listener(&self) -> bool { self.tracker.has_active_of::<Interaction>(InteractionEvent::Paste) }
 
     /// Clears all tracked subscriptions, node-kind flags, drag payloads, and counters.
     pub fn reset(&mut self) {
@@ -383,12 +375,10 @@ impl WebEventState {
         self.drag_meta.fill(DragNodeMeta::EMPTY);
         self.drag_payloads.clear();
         self.contributed_drag_payloads.clear();
-        self.value_control_count = 0;
-        self.capture_count = 0;
-        self.global_key_target_count = 0;
-        self.keep_focus_count = 0;
-        self.draggable_count = 0;
-        self.drop_target_count = 0;
+        self.value_control_count = 0; self.capture_count = 0; self.global_key_target_count = 0;
+        self.keep_focus_count = 0; self.keyboard_dismiss_scroll_count = 0; self.until_found_count = 0;
+        self.draggable_count = 0; self.drop_target_count = 0; self.app_default_prevented = false;
+        self.wheel_nodes.clear();
     }
 }
 

@@ -20,16 +20,33 @@ fn derived_graph(c: &mut Criterion) {
     let values = MotionValues::new();
     let scale = ScalarMapping::interpolate(&[0.0, 100.0], &[0.8, 1.2], Extrapolation::Clamp);
     let tint = ColorMapping::interpolate(&[0.0, 100.0], &[ColorRgba::BLACK, ColorRgba::WHITE], Extrapolation::Clamp);
+    let mut followers = Vec::with_capacity(NODES);
     for i in 0..NODES {
         let x = values.create(0.0);
         x.animate(with_repeat(with_timing(100.0, 400 + i as u32, EasingCurve::EaseInOut), Repeat::Infinite, true));
         let follower = values.spring(x, SpringSpec::snappy());
+        followers.push(follower.id());
         let _ = values.derived(follower, scale);
         let _ = values.derived_color(follower, tint);
     }
     c.bench_function("motion_value_graph_tick_100_sources", |b| {
         b.iter(|| black_box(values.tick(black_box(1.0 / 120.0))));
     });
+    // Same graph with the duration requested for every moving follower. This measures
+    // the cost avoided when a native frame needs only position and velocity.
+    c.bench_function("motion_value_graph_tick_100_sources_forced_settle_queries", |b| {
+        b.iter(|| {
+            values.tick(black_box(1.0 / 120.0));
+            values.with_arena_ref(|arena| {
+                for &id in &followers {
+                    if let Some(active) = arena.animation(id) {
+                        black_box(active.duration_s());
+                    }
+                }
+            });
+        });
+    });
+    values.close();
 }
 
 /// One pointer sample of an active drag with rubber-banded bounds on both axes.

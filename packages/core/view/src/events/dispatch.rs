@@ -4,14 +4,15 @@
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, ScrollEvent, NV_TABLE_CUSTOM,
+    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM,
     NV_TABLE_DRAG_DROP, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    ScrollEvent,
 };
-use nativeview_engine::{is_subtree_disabled, LayoutRect};
+use nativeview_engine::{LayoutRect, is_subtree_disabled};
 use nativeview_reactive::{
-    catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error, ScopeId,
+    ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
 };
-use nativeview_store::{NodeId, NodeStore, ValidatedEvent, ValidatedEvents, MAX_TREE_DEPTH};
+use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore, ValidatedEvent, ValidatedEvents};
 use smallvec::SmallVec;
 
 use crate::context::NodeRectRegistry;
@@ -99,6 +100,7 @@ impl EventRegistry {
 
         self.dispatching = true;
         self.close_request = false;
+        self.default_prevented = false;
         self.key_outcome = nativeview_abi::KeyOutcome::Consumed;
 
         let mut guard = DispatchGuard {
@@ -207,10 +209,23 @@ impl EventRegistry {
                     any_handled = true;
                 }
             }
+            if ev.table() == NV_TABLE_SCROLL
+                && ev.scroll_event() == Some(ScrollEvent::Scroll)
+                && store.is_live(target)
+                && store.is_connected(target)
+            {
+                node_rects.record_scroll_offset(target, ev.x(), ev.y());
+            }
 
             let bubbles = event_bubbles(ev);
             let is_key_down = ev.table() == NV_TABLE_INTERACTION
                 && ev.interaction() == Some(InteractionEvent::KeyDown);
+            let is_global_key_fallback = is_key_down
+                || (ev.table() == NV_TABLE_INTERACTION
+                    && ev.interaction() == Some(InteractionEvent::KeyUp))
+                || (ev.table() == NV_TABLE_CUSTOM
+                    && ev.is_custom()
+                    && ev.custom_name() == "window_blur");
             let is_close_key = is_key_down && ev.is_close_request_key_down();
 
             // Suppress ALL user/input/keyboard/focus/change/submit/scroll/drag/gesture/custom
@@ -224,9 +239,7 @@ impl EventRegistry {
                 None
             };
             #[cfg(feature = "origins")]
-            if inert_wrapper.is_some()
-                && !(is_key_down && matches!(ev.key(), "Escape" | "Tab"))
-            {
+            if inert_wrapper.is_some() && !(is_key_down && matches!(ev.key(), "Escape" | "Tab")) {
                 continue;
             }
 
@@ -237,12 +250,22 @@ impl EventRegistry {
             let skip_interceptors = inert_wrapper.is_some();
             #[cfg(not(feature = "origins"))]
             let skip_interceptors = false;
-            if !skip_interceptors && !self.interceptors.is_empty() && self.interceptors.matches(&ev) {
-                let mut icx = super::ViewInputCtx::new(store);
-                let d = self.interceptors.run(&ev, |hook| hook.intercept(&ev, &mut icx));
+            if !skip_interceptors && !self.interceptors.is_empty() && self.interceptors.matches(&ev)
+            {
+                let mut icx = super::ViewInputCtx::new(
+                    store,
+                    &mut self.capture_requests,
+                    &mut self.pointer_captures,
+                );
+                let d = self
+                    .interceptors
+                    .run(&ev, |hook| hook.intercept(&ev, &mut icx));
                 any_handled |= icx.changed();
                 if d.is_consumed() {
                     any_handled = true;
+                    if d.prevents_default() {
+                        self.default_prevented = true;
+                    }
                     if ev.table() == NV_TABLE_INTERACTION {
                         self.pointer_captures.observe_end(&ev);
                     }
@@ -268,12 +291,22 @@ impl EventRegistry {
             }
 
             // Snapshot ancestor chain strictly on stack (0 heap allocations!).
+            // For `InteractionEvent::Paste`, stop bubbling at any open `OverlayLayer::Modal`
+            // boundary so pasting inside a modal never leaks to background ancestors behind it.
+            let is_paste = ev.table() == NV_TABLE_INTERACTION
+                && ev.interaction() == Some(InteractionEvent::Paste);
             let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
             let mut chain_len = 0usize;
             if !target.is_null() && store.is_live(target) && store.is_connected(target) {
                 chain[0] = target;
                 chain_len = 1;
-                if bubbles {
+                let stop_at_target = is_paste
+                    && nativeview_engine::semantics::is_open_modal(
+                        store,
+                        &nativeview_engine::semantics::StaticSemanticOracle,
+                        target,
+                    );
+                if bubbles && !stop_at_target {
                     let mut cur = store.parent(target);
                     while let Some(p) = cur {
                         if chain_len >= MAX_TREE_DEPTH || !store.is_live(p) {
@@ -281,6 +314,15 @@ impl EventRegistry {
                         }
                         chain[chain_len] = p;
                         chain_len += 1;
+                        if is_paste
+                            && nativeview_engine::semantics::is_open_modal(
+                                store,
+                                &nativeview_engine::semantics::StaticSemanticOracle,
+                                p,
+                            )
+                        {
+                            break;
+                        }
                         let next = store.parent(p);
                         if next == Some(p) {
                             break;
@@ -324,10 +366,11 @@ impl EventRegistry {
                 }
             }
 
-            // Fallback to connected `global_key_targets` for unhandled `KeyDown` (an ancestor
-            // listener that inspected the key without calling `prevent_default()` or
-            // `stop_propagation()` must not block global shortcuts / `SystemBackBridge`).
-            if is_key_down
+            // Fallback to connected `global_key_targets` for unhandled `KeyDown`/`KeyUp` and
+            // surface-level `"window_blur"` (an ancestor listener that inspected the key without
+            // calling `prevent_default()` or `stop_propagation()` must not block global shortcuts,
+            // held-modifier release, or `SystemBackBridge`).
+            if is_global_key_fallback
                 && !default_prevented
                 && !propagation_stopped
                 && !self.global_key_targets.is_empty()
@@ -386,6 +429,9 @@ impl EventRegistry {
 
             if invoked {
                 any_handled = true;
+                if default_prevented {
+                    self.default_prevented = true;
+                }
             }
             if ev.table() == NV_TABLE_INTERACTION {
                 self.pointer_captures.observe_end(&ev);
@@ -393,7 +439,10 @@ impl EventRegistry {
             if is_key_down {
                 // `prevent_default()` both consumes the key and suppresses the platform default;
                 // `stop_propagation()` alone consumes it and keeps the default (W3C `keydown`).
-                self.key_outcome = match (invoked && default_prevented, invoked && bubbles && propagation_stopped) {
+                self.key_outcome = match (
+                    invoked && default_prevented,
+                    invoked && bubbles && propagation_stopped,
+                ) {
                     (true, _) => nativeview_abi::KeyOutcome::DefaultPrevented,
                     (false, true) => nativeview_abi::KeyOutcome::Consumed,
                     (false, false) => nativeview_abi::KeyOutcome::Unconsumed,
@@ -470,6 +519,17 @@ impl EventRegistry {
                 });
             }
         }
-        (ran_any, cx.is_propagation_stopped(), cx.is_default_prevented())
+        (
+            ran_any,
+            cx.is_propagation_stopped(),
+            cx.is_default_prevented(),
+        )
+    }
+
+    /// Takes and clears whether any listener or interceptor called `prevent_default()` during the
+    /// last `dispatch_events` call.
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        core::mem::take(&mut self.default_prevented)
     }
 }

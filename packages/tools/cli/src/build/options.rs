@@ -57,6 +57,7 @@ pub(crate) struct PlanRunOptions<'a> {
     pub headless: bool,
     pub pair_only: bool,
     pub pair_uri: Option<&'a str>,
+    pub route: Option<&'a str>,
     pub shell_args: &'a [String],
 }
 

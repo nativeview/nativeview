@@ -207,5 +207,59 @@ pub fn build_showcase_spec(params: &ChartParams) -> ChartSpec {
             }
             spec
         }
+        ChartKind::Pie | ChartKind::Donut => {
+            let mut spec = if params.kind == ChartKind::Donut {
+                ChartSpec::donut()
+                    .padding_angle(2.0)
+                    .center_metric("$128k", "Total MRR")
+            } else {
+                ChartSpec::pie()
+            };
+            spec = spec
+                .show_legend(true)
+                .pie_slice("Pro", perturb(42.0, rev, 1), ChartColorSlot::Series0)
+                .pie_slice("Team", perturb(26.0, rev, 2), ChartColorSlot::Series1)
+                .pie_slice("Enterprise", perturb(16.0, rev, 3), ChartColorSlot::Series2)
+                .pie_slice("Starter", perturb(10.0, rev, 4), ChartColorSlot::Series3)
+                .pie_slice("Custom", perturb(6.0, rev, 5), ChartColorSlot::Series4);
+            spec
+        }
+        ChartKind::Composed => ChartSpec::composed()
+            .show_grid(true)
+            .show_axes(true)
+            .show_legend(true)
+            .show_bar_labels(true)
+            .y_scale(params.y_scale)
+            .y_format(AxisFormat::Number)
+            .y2_format(AxisFormat::Percent)
+            .x_labels(["Q1", "Q2", "Q3", "Q4"])
+            .series(
+                ChartSeries::from_ys(
+                    "Orders",
+                    ChartColorSlot::Series0,
+                    [
+                        perturb(120.0, rev, 1),
+                        perturb(185.0, rev, 2),
+                        perturb(210.0, rev, 3),
+                        perturb(260.0, rev, 4),
+                    ],
+                )
+                .as_bar(),
+            )
+            .series(
+                ChartSeries::from_ys(
+                    "Conv %",
+                    ChartColorSlot::Series1,
+                    [
+                        perturb(18.0, rev, 5),
+                        perturb(24.0, rev, 6),
+                        perturb(29.0, rev, 7),
+                        perturb(34.0, rev, 8),
+                    ],
+                )
+                .as_line()
+                .smooth(true)
+                .secondary_axis(true),
+            ),
     }
 }

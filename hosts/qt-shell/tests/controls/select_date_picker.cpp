@@ -123,12 +123,14 @@ void test_qt_widget_select_behavior() {
   flush(host);
   NV_CHECK(cb->styleSheet().contains(QStringLiteral("border-radius: 0.00px")));
 
-  // Rust `KeyDown` ownership: ArrowDown dispatches KeyDown and does NOT step `QComboBox`.
+  // Rust `KeyDown` prevent_default: ArrowDown dispatches KeyDown and does NOT step `QComboBox`.
   subscribe(w, kSel, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_kd = app.events.size();
   QKeyEvent down_ev(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
   QCoreApplication::sendEvent(cb, &down_ev);
+  app.prevent_default_keys = false;
   size_t kd_count = 0u, sel_ev_count = 0u;
   for (size_t i = before_kd; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kSel && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
@@ -267,12 +269,14 @@ void test_qt_widget_date_picker_behavior() {
   flush(host);
   NV_CHECK(de->specialValueText().isEmpty() && de->date() == QDate(2026, 6, 15));
 
-  // Rust `KeyDown` ownership prevents `QDateEdit` from stepping date on ArrowUp.
+  // Rust `KeyDown` prevent_default suppresses `QDateEdit` from stepping date on ArrowUp.
   subscribe(w, kDp, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_kd = app.events.size();
   QKeyEvent up_ev(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
   QCoreApplication::sendEvent(de, &up_ev);
+  app.prevent_default_keys = false;
   size_t kd_count = 0u, dp_ev_count = 0u;
   for (size_t i = before_kd; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kDp && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&

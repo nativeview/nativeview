@@ -283,6 +283,10 @@ void test_scroll_views() {
             overflow->verticalScrollBarPolicy() == Qt::ScrollBarAlwaysOff);
   NV_CHECK(overflow->widget()->width() == 900);
 
+  // Verify initial newly-subscribed `Scroll(0, 0)` snapshot emitted on mount, then clear for user scroll counts.
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 1u);
+  app.events.clear();
+
   // User scroll -> Scroll event with offset + content size, and the runtime offset follows.
   QScrollBar* bar = area->verticalScrollBar();
   NV_CHECK(bar->maximum() >= 199);

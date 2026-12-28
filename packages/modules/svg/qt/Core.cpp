@@ -173,6 +173,12 @@ struct PainterPathBackend {
     p = frame.parent_p;
 
     const double scale_px = static_cast<double>(xform.scale) * static_cast<double>(std::max(dev_sx, dev_sy));
+    if (frame.spec.has_morphology()) {
+      svg::filter::morph_argb32(frame.img->bits(), frame.width_px, frame.height_px,
+                                static_cast<int>(frame.img->bytesPerLine()), frame.spec.morph_op,
+                                svg::filter::clamp_morph_px(frame.spec.morph_rx, static_cast<double>(xform.scale) * static_cast<double>(dev_sx)),
+                                svg::filter::clamp_morph_px(frame.spec.morph_ry, static_cast<double>(xform.scale) * static_cast<double>(dev_sy)));
+    }
     if (frame.spec.has_blur()) {
       svg::filter::blur_argb32(frame.img->bits(), frame.width_px, frame.height_px,
                                static_cast<int>(frame.img->bytesPerLine()),
@@ -192,11 +198,13 @@ struct PainterPathBackend {
                             static_cast<double>(dev_sy);
       const float dx_px = std::isfinite(raw_dx) ? static_cast<float>(std::clamp(raw_dx, -max_shift, max_shift)) : 0.0f;
       const float dy_px = std::isfinite(raw_dy) ? static_cast<float>(std::clamp(raw_dy, -max_shift, max_shift)) : 0.0f;
+      const float spread_px =
+          std::copysign(svg::filter::clamp_morph_px(std::fabs(frame.spec.shadow_spread), scale_px), frame.spec.shadow_spread);
       svg::filter::drop_shadow_argb32(frame.img->constBits(), static_cast<int>(frame.img->bytesPerLine()),
                                       shadow_img.bits(), static_cast<int>(shadow_img.bytesPerLine()), frame.width_px,
                                       frame.height_px, dx_px, dy_px,
                                       svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, scale_px),
-                                      frame.spec.shadow_color);
+                                      frame.spec.shadow_color, spread_px);
       QPainter comp(&shadow_img);
       comp.drawImage(0, 0, *frame.img);
       comp.end();

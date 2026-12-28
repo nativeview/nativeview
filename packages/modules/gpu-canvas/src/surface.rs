@@ -18,6 +18,7 @@ use nativeview_abi::{
 };
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalTextureId,
+    FrameSourceId,
     FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
     FrameWakeFn, LatestFrameSlot,
 };
@@ -79,6 +80,49 @@ pub const fn gpu_surface_texture_id(surface_id: u32) -> ExternalTextureId {
     }
 }
 
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` GPU external-texture surface identifier (`0` = unbound).
+    pub struct GpuSurfaceId(pub u32);
+}
+
+impl GpuSurfaceId {
+    /// Unbound sentinel (`0`).
+    pub const NONE: Self = Self(0);
+
+    /// Returns the underlying `u32` surface identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the underlying `u32` surface identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Returns `true` when unbound (`0`).
+    #[must_use]
+    #[inline(always)]
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Encodes the surface identifier into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for GpuSurfaceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Declarative `NvTable` row (`"nv.gpu_surface"`) binding a UI node directly to a live
 /// GPU external-texture surface without touching `Image` or `ImageCache`.
 #[derive(NvTable)]
@@ -91,8 +135,8 @@ pub const fn gpu_surface_texture_id(surface_id: u32) -> ExternalTextureId {
 pub struct GpuSurface {
     /// Non-zero producer surface identifier mapped via [`gpu_surface_texture_id`].
     #[effect(realize, paint)]
-    #[default(0u32)]
-    pub surface_id: u32,
+    #[default(GpuSurfaceId::NONE)]
+    pub surface_id: GpuSurfaceId,
     /// Monotonic frame revision incremented on publish to trigger repaint when needed.
     #[effect(paint)]
     #[default(0u32)]
@@ -491,7 +535,7 @@ pub fn gpu_surface_view(surface_id: u32, frame_rev: u32, test_id: &'static str) 
     Node::new()
         .test_id(test_id)
         .with(GpuSurfaceModifier {
-            surface_id,
+            surface_id: GpuSurfaceId(surface_id),
             frame_rev,
         })
         .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0))
@@ -525,7 +569,7 @@ pub fn cpu_rgba_lease(
         color_range: FrameColorRange::Full,
         rotation_deg: 0,
         mirrored: false,
-        source_id: surface_id,
+        source_id: FrameSourceId(surface_id),
         timestamp_ns: frame_seq.saturating_mul(16_666_667),
         frame_seq,
         planes,

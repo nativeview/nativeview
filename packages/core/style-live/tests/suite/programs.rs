@@ -220,3 +220,48 @@ fn damaged_programs_are_errors() {
         }
     }
 }
+
+#[test]
+fn concentric_radius_classes_and_builders_live_eval() {
+    let conc = apply(&class_program("rounded-concentric").unwrap()).unwrap();
+    assert_eq!(conc, TypedStyle::new().rounded_concentric());
+
+    let conc_min = apply(&class_program("rounded-concentric-[8px]").unwrap()).unwrap();
+    assert_eq!(conc_min, TypedStyle::new().rounded_concentric_min(8.0));
+
+    let conc_hover = apply(&class_program("hover:rounded-concentric-[6px]").unwrap()).unwrap();
+    assert_eq!(conc_hover, TypedStyle::new().on_hover_with(|p| p.rounded_concentric_min(6.0)));
+
+    assert_eq!(
+        call("corner_radius_mode(CornerRadiusMode::Concentric)"),
+        TypedStyle::new().corner_radius_mode(CornerRadiusMode::Concentric)
+    );
+}
+
+#[test]
+fn clip_path_svg_live_eval_accepts_valid_and_rejects_malformed() {
+    assert_eq!(
+        call("clip_path_svg(\"M 0 0 L 80 0 L 40 60 Z\")"),
+        TypedStyle::new().clip_path_svg("M 0 0 L 80 0 L 40 60 Z")
+    );
+    assert_eq!(
+        call("on_hover_with(|p| p.clip_path_svg(\"evenodd,M 0 0 L 10 0 L 5 10 Z\"))"),
+        TypedStyle::new().on_hover_with(|p| p.clip_path_svg("evenodd,M 0 0 L 10 0 L 5 10 Z"))
+    );
+    assert_eq!(
+        apply(&class_program("clip-[path('M0_0_L10_0_L5_10_Z')] hover:clip-none").unwrap()).unwrap(),
+        TypedStyle::new()
+            .clip_path_svg("M0 0 L10 0 L5 10 Z")
+            .on_hover_with(|p| p.clip_path_none())
+    );
+    for bad in [
+        "clip_path_svg(\"not-a-path\")",
+        "clip_path_svg(\"\")",
+        "on_hover_with(|p| p.clip_path_svg(\"L 10 10\"))",
+    ] {
+        let program = call_program(bad).unwrap();
+        let err = apply(&program).unwrap_err();
+        assert!(err.contains("invalid SVG path"), "{bad}: {err}");
+        assert!(program.check().is_err(), "{bad} must fail check()");
+    }
+}

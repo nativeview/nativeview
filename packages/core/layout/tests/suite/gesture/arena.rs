@@ -367,8 +367,14 @@ fn context_menu_goes_to_its_listener_with_the_position_inside_the_visible_box() 
     check(&f, (40.0 / 300.0, 0.3));
     f.touch(Up, 5_700, at.0, at.1);
 
+    f.scene.set_context_menu_on_secondary_down(true);
     f.send_button(Down, 0, 1, 2, 6_000, at.0, at.1);
+    check(&f, (40.0 / 300.0, 0.3));
     f.send_button(Up, 0, 1, 2, 6_010, at.0, at.1);
+
+    f.scene.set_context_menu_on_secondary_down(false);
+    f.send_button(Down, 0, 1, 2, 6_100, at.0, at.1);
+    f.send_button(Up, 0, 1, 2, 6_110, at.0, at.1);
     check(&f, (40.0 / 300.0, 0.3));
 
     let mut keys = EventBatchBuf::new();
@@ -453,4 +459,84 @@ fn scroll_handoff_never_steals_captured_or_taken_over_second_finger() {
     assert_eq!(f.offset(f.list).1, after_first, "list must not scroll while slider owns Finger 2");
     assert!(f.kinds().contains(&(Some(Move), f.slider)), "slider must keep receiving Finger 2 moves: {:?}", f.kinds());
     let _ = f.send(Up, NV_POINTER_TYPE_TOUCH, 11, 64, 80.0, 360.0);
+}
+
+#[test]
+fn windows_secondary_up_nested_native_trigger_blocks_outer_custom_context_menu() {
+    use nativeview_abi::RawPointerInput;
+    let mut f = Fx::new();
+    f.scene.set_context_menu_on_secondary_down(false);
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    let native_child = boxed(&mut tx, 0.0, 0.0, 100.0, 40.0);
+    tx.set_children(f.menu, &[native_child]);
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+    f.scene.set_menu_trigger(Some(|store, id| {
+        store.parent(id).is_some_and(|p| p != NodeId::ROOT && store.children(p).contains(&id))
+            && store.try_row::<Interaction>(id).is_none()
+    }));
+
+    let mut send_right = |kind: InteractionEvent, ts: u64, buttons: u16| {
+        f.out.clear();
+        let mut raw = EventBatchBuf::with_capacity(2, 0);
+        raw.push_pointer_raw(RawPointerInput {
+            surface: S,
+            timestamp: TimestampUs(ts),
+            event: kind,
+            x: 50.0,
+            y: 220.0,
+            pointer_id: 1,
+            buttons,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            flags: EventFlags::EMPTY.with_pointer_button(2),
+        });
+        let ev = raw.as_validated().get(0).expect("sample");
+        f.scene.resolve_pointer(&f.store, &ev, &mut f.out).expect("resolved")
+    };
+
+    let r_down = send_right(Down, 100, 1 << 2);
+    assert!(!r_down.outcome.contains(O::CONSUMED));
+    let r_up = send_right(Up, 120, 0);
+    assert!(!r_up.outcome.contains(O::CONSUMED), "nested native menu_trigger must block outer Custom listener on Windows button-up");
+    assert!(f.kinds().iter().all(|(k, _)| *k != Some(ContextMenu)), "outer Custom listener must not fire ContextMenu: {:?}", f.kinds());
+    let _ = native_child;
+}
+
+#[test]
+fn state_rule_per_side_box_borders_bumps_interaction_layout_epoch() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{BoxBorders, Responsive};
+    use nativeview_tables::{InteractionState, RowPatch, StylePatchExt};
+
+    let mut f = Fx::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    let side_borders = BoxBorders {
+        side_width_mask: nativeview_tables::tables::BorderSideMask(1),
+        widths: [4.0, 0.0, 0.0, 0.0],
+        ..BoxBorders::EMPTY
+    };
+    tx.with_temp_resources(|res| {
+        let border_id = res.intern(&side_borders);
+        let side_rules = StyleRules::new(vec![StyleRule::state(
+            InteractionState::HOVER,
+            RowPatch::new().box_borders_id(border_id),
+        )]);
+        res.tx().edit::<Responsive>(f.button).style_rules(Some(&side_rules));
+    });
+    let color_rules = StyleRules::new(vec![StyleRule::state(
+        InteractionState::HOVER,
+        RowPatch::new().bg(ColorRgba::rgb(10, 20, 30)),
+    )]);
+    tx.edit::<Responsive>(f.outside).style_rules(Some(&color_rules));
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+
+    let ep0 = f.scene.interaction_layout_epoch();
+    let _ = f.send(Move, NV_POINTER_TYPE_MOUSE, 1, 10, 450.0, 50.0); // hover paint-only `outside`
+    assert_eq!(f.scene.interaction_layout_epoch(), ep0, "paint-only hover must not bump interaction_layout_epoch");
+    let _ = f.send(Move, NV_POINTER_TYPE_MOUSE, 1, 20, 50.0, 50.0); // hover side-border `button`
+    assert!(f.scene.interaction_layout_epoch() > ep0, "per-side HAS_STATE_BOX_BORDERS must bump interaction_layout_epoch");
 }

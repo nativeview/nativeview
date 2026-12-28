@@ -1,7 +1,7 @@
 // Qt 6 `QtShaderPaintComponent` unit tests:
 //   - Unclipped bounds containment, rounded & continuous squircle clipping, cache hit, trim_memory
 #include <nv/shader/qt/paint_component.hpp>
-#include <nv/shader/qt/shader_widget.hpp>
+#include <nv/shader/qt/widget.hpp>
 #include "../../cxx/tests/scene_helper.hpp"
 
 #include <QImage>

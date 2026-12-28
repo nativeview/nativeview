@@ -53,14 +53,16 @@ pub(crate) fn measure_root_dry_run(
     unsafe {
         nv_yg_config_set_point_scale_factor(scratch.config, scale);
     }
-    scratch.sync_subtree_if_unseen(store, root);
+    scratch.sync_subtree_if_unseen_with_env(store, root, &nativeview_layout::DisplayEnv::default());
     scratch.typo_dirty = true;
     scratch.propagate_typography(store, root, None);
+    let root_avail_w = if ideal || !constraints.max_w.is_finite() { f32::NAN } else { constraints.max_w };
+    let _ = scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, false);
     let Some(root_yg) = scratch.nodes.get(&root).map(|e| e.yg_node) else {
         return empty;
     };
     scratch.measurer_panicked.store(false, Ordering::Release);
-    let raw = {
+    let mut raw = {
         let _scope = crate::measure::ActiveYogaMeasureScope::enter(
             store,
             &scratch.paragraphs,
@@ -82,6 +84,27 @@ pub(crate) fn measure_root_dry_run(
             )
         }
     };
+    if scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, true) {
+        let _scope = crate::measure::ActiveYogaMeasureScope::enter(
+            store,
+            &scratch.paragraphs,
+            &*scratch.text_measurer,
+            &scratch.measure_hooks,
+            &scratch.resolved_text,
+            &scratch.measurer_panicked,
+        );
+        // SAFETY: `root_yg` and all descendants live inside `scratch` for the duration of this call.
+        raw = unsafe {
+            nv_yg_node_measure_layout(
+                root_yg,
+                constraints.min_w,
+                constraints.max_w,
+                constraints.min_h,
+                constraints.max_h,
+                u8::from(ideal),
+            )
+        };
+    }
     let _panicked = scratch.measurer_panicked.swap(false, Ordering::AcqRel);
     let clamp = |v: f32, lo: f32, hi: f32| {
         let f = if v.is_finite() && v >= 0.0 { v } else { 0.0 };

@@ -229,7 +229,7 @@ impl nativeview_backend_skia::CompositorTableSystem for ShaderSkiaSystem {
         let mut any_running = false;
         for &node in dirty {
             if let Some(row) = store.try_row::<Shader>(node) {
-                let flags = ShaderFlags(row.shader_flags());
+                let flags = row.shader_flags();
                 self.anim.sync_node(node, row.time_s(), flags);
                 if self.anim.running(flags) {
                     any_running = true;
@@ -257,7 +257,7 @@ impl nativeview_backend_skia::CompositorTableSystem for ShaderSkiaSystem {
 }
 
 impl SkiaTableSystem for ShaderSkiaSystem {
-    fn set_reduced_motion(&self, reduced: bool) {
+    fn set_reduce_animations(&self, reduced: bool) {
         self.anim.set_reduced_motion(reduced);
     }
 
@@ -268,7 +268,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<Shader>(node)
-            .is_some_and(|row| self.anim.running(ShaderFlags(row.shader_flags())))
+            .is_some_and(|row| self.anim.running(row.shader_flags()))
     }
 
     fn set_wake_sink(&self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
@@ -307,7 +307,7 @@ impl SkiaTableSystem for ShaderSkiaSystem {
         let Some(compiled) = self.cache().get_or_compile(sksl, preset) else {
             return false;
         };
-        let flags = ShaderFlags(row.shader_flags());
+        let flags = row.shader_flags();
         let time_s = self.anim.sync_node(node, row.time_s(), flags);
         if self.anim.running(flags) {
             self.anim.wake.notify();

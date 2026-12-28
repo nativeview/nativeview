@@ -82,7 +82,7 @@ impl WebTableSystem for ParticlesWebSystem {
         let Some(row) = store.try_row::<Particles>(node) else {
             return;
         };
-        if (row.particle_flags() & nativeview_particles::PARTICLE_FLAG_CLIP_TO_BOUNDS) != 0 {
+        if (row.particle_flags().0 & nativeview_particles::PARTICLE_FLAG_CLIP_TO_BOUNDS) != 0 {
             out.push_str("overflow:hidden;");
         }
     }

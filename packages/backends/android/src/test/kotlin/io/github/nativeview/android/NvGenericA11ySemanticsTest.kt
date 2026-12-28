@@ -2,9 +2,11 @@ package io.github.nativeview.android
 
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,5 +101,42 @@ class NvGenericA11ySemanticsTest : RendererTestBase() {
         assertEquals(0, host.rings.size)
         assertTrue(expandedView.performAccessibilityAction(AccessibilityNodeInfo.ACTION_COLLAPSE, null))
         assertEquals(1, host.rings.size)
+    }
+
+    @Test
+    fun listCollectionInfoAndItemIndicesExcludeBoxKindNoneItems() {
+        fun scene(frameId: Long, hideMiddle: Boolean): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 300f, 200f)
+                .node(3, 2, 0f, 0f, 300f, 40f)
+                .node(4, 2, 0f, 40f, 300f, 40f)
+                .node(5, 2, 0f, 80f, 300f, 40f)
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+            s.set(a11y, 2, NvTables.Accessibility.LABEL, "Steps")
+            s.set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 3, NvTables.Accessibility.LABEL, "Alpha")
+            s.set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 4, NvTables.Accessibility.LABEL, "Beta")
+            s.set(a11y, 5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 5, NvTables.Accessibility.LABEL, "Gamma")
+            if (hideMiddle) s.boxKind(4, NvRuntimeAbi.BOX_KIND_NONE)
+            return s
+        }
+
+        val s1 = scene(1L, hideMiddle = true)
+        apply(s1)
+        val listInfo1 = view(s1, 2).createAccessibilityNodeInfo()
+        assertNotNull(listInfo1.collectionInfo)
+        assertEquals(2, listInfo1.collectionInfo.rowCount)
+        assertEquals(0, view(s1, 3).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
+        assertEquals(1, view(s1, 5).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
+
+        val s2 = scene(2L, hideMiddle = false).also { it.dirty = intArrayOf(2, 3, 4, 5) }
+        apply(s2)
+        assertEquals(3, view(s2, 2).createAccessibilityNodeInfo().collectionInfo.rowCount)
+        assertEquals(0, view(s2, 3).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
+        assertEquals(1, view(s2, 4).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
+        assertEquals(2, view(s2, 5).createAccessibilityNodeInfo().collectionItemInfo.rowIndex)
     }
 }

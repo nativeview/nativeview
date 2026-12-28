@@ -1,8 +1,8 @@
 //! Canonical URI router tests for `nativeview-companion`.
 
 use nativeview_companion::{
-    classify_uri_scheme, format_open_deep_link, percent_decode_utf8, CompanionUri, UriError,
-    UriSchemeKind,
+    classify_uri_scheme, format_open_deep_link, format_open_route_deep_link, percent_decode_utf8,
+    CompanionUri, UriError, UriSchemeKind,
 };
 
 #[test]
@@ -151,6 +151,42 @@ fn rejects_control_chars_question_and_backslash_in_nv_pair() {
         assert!(
             matches!(CompanionUri::parse(bad, true), Err(UriError::InvalidPairUri(_))),
             "expected InvalidPairUri for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn parses_nv_open_route_deep_links_and_rejects_traversal() {
+    let deep = format_open_route_deep_link("/docs/modules/camera#install");
+    assert_eq!(deep, "nv://open?route=%2Fdocs%2Fmodules%2Fcamera%23install");
+    let parsed = CompanionUri::parse(&deep, false).expect("nv://open?route=");
+    assert_eq!(
+        parsed,
+        CompanionUri::OpenRoute {
+            route: "/docs/modules/camera#install".to_owned(),
+        }
+    );
+    assert_eq!(parsed.to_deep_link(), deep);
+
+    let unprefixed = CompanionUri::parse("nv://open?route=workbench/button", false)
+        .expect("leading slash normalized");
+    assert_eq!(
+        unprefixed,
+        CompanionUri::OpenRoute {
+            route: "/workbench/button".to_owned(),
+        }
+    );
+
+    for bad in [
+        "nv://open?route=",
+        "nv://open?route=%2F%2Fevil.example%2Fpwn",
+        "nv://open?route=https%3A%2F%2Fevil.example%2F",
+        "nv://open?route=%2Fdocs%2F..%2Fsecret",
+        "nv://open?route=%2Fdocs%5Csecret",
+    ] {
+        assert!(
+            matches!(CompanionUri::parse(bad, true), Err(UriError::InvalidTargetUrl(_))),
+            "expected InvalidTargetUrl for {bad:?}"
         );
     }
 }

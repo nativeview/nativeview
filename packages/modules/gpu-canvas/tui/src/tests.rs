@@ -26,7 +26,7 @@ fn build_gpu_scene(cols: u16, rows: u16, surface_id: u32) -> (NodeStore, ChangeS
         tx.edit::<Layout>(node)
             .width(Length::points(f32::from(cols) * 8.0))
             .height(Length::points(f32::from(rows) * 16.0));
-        tx.edit::<GpuSurface>(node).surface_id(surface_id).frame_rev(1);
+        tx.edit::<GpuSurface>(node).surface_id(nativeview_gpu_canvas::GpuSurfaceId(surface_id)).frame_rev(1);
         tx.commit_into(&mut changes);
     }
     (store, changes, node)

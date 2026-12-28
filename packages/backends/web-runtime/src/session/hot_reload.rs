@@ -229,7 +229,7 @@ impl WebAppSession {
             };
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags: 0,
+                overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
                 selected_node: None,
                 hovered_node: None,
                 layout_of: &layout_fn,
@@ -265,17 +265,17 @@ impl WebAppSession {
         if effects.component_page_changed { let _ = self.render_and_submit(); }
         if let Some(tc) = effects.time_control {
             #[cfg(target_arch = "wasm32")]
-            apply_browser_waapi_time_control(tc, effects.step_ms);
+            apply_browser_waapi_time_control(tc, effects.step_ms.map(nativeview_engine::devtools::StepMs::raw));
             let _ = tc;
         }
         if let Some(step_ms) = effects.step_ms
-            && step_ms > 0.0
+            && step_ms.raw() > 0.0
             && let Some(store) = self.app.store_mut()
         {
             let now_ms = self.tick_hooks.last_now_ms().unwrap_or(0);
             {
                 let mut tx = store.tx();
-                let _ = self.tick_hooks.tick_active(&mut tx, step_ms * 1e-3, now_ms);
+                let _ = self.tick_hooks.tick_active(&mut tx, step_ms.raw() * 1e-3, now_ms);
                 tx.commit_into(&mut self.hook_changes);
             }
             if !self.hook_changes.is_empty() {
@@ -432,7 +432,7 @@ fn collect_browser_waapi_animations(
             }
         }
         out.push(nativeview_engine::devtools::ActiveAnimationInfo {
-            node_id,
+            node_id: nativeview_abi::NodeId::from_raw_or_null(node_id),
             label,
             progress,
             current_value: current_ms,

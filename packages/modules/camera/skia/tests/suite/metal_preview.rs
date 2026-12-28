@@ -14,6 +14,7 @@ use nativeview_camera::{CameraMirrorMode, CameraOrientationLock, CameraPreviewTa
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameSourceId,
     FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -78,7 +79,7 @@ fn build_camera_preview_scene(session_id: u32) -> (NodeStore, SkiaBackend, Arc<C
         .height(Length::points(160.0));
     tx.edit::<Visual>(preview).border_radius(24.0);
     tx.edit::<CameraPreviewTable>(preview)
-        .session_id(session_id)
+        .session_id(nativeview_camera::CameraSessionId(session_id))
         .fit(CameraResizeMode::Fill)
         .mirror(CameraMirrorMode::Auto)
         .orientation_lock(CameraOrientationLock::Auto);
@@ -143,7 +144,7 @@ fn camera_preview_cpu_fallback_renders_nv12_with_rounded_corners_and_overlay() {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 1,
             frame_seq: 1,
             planes,
@@ -208,7 +209,7 @@ fn camera_preview_mirror_modes_resolve_without_xor_bug() {
                 color_range: FrameColorRange::Full,
                 rotation_deg: 0,
                 mirrored: true,
-                source_id: 1,
+                source_id: FrameSourceId(1),
                 timestamp_ns: 1,
                 frame_seq: 1,
                 planes,

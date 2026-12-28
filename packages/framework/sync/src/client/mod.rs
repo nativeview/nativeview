@@ -29,21 +29,7 @@ use crate::wire::{
     AuthorityMode, PeerRole, SnapshotReassembler, SyncBody, SyncFrame, SyncRejectReason,
 };
 
-/// Connection lifecycle state of a [`SyncClient`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoomStatus {
-    /// Disconnected; local CRDT writes remain enabled and queue for reconnect catch-up.
-    Offline,
-    /// `JoinRoom` sent; waiting for server `JoinAck`.
-    Connecting,
-    /// Catch-up delta synchronization is in progress.
-    Syncing,
-    /// Joined and synchronized with the authoritative room.
-    Connected,
-    /// The room does not take this client ([`SyncClient::join_refusal`]). Local writes stay enabled
-    /// and reach the room if a later join succeeds.
-    Refused,
-}
+pub use crate::spec::RoomStatus;
 
 /// Recorded rejection reported by the server via `SyncReject`.
 #[derive(Debug, Clone, PartialEq, Eq)]

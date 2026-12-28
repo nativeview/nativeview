@@ -1,0 +1,4 @@
+module PrintHybridAbi [system] {
+  header "nv/print/PrintHybridAbi.generated.h"
+  export *
+}

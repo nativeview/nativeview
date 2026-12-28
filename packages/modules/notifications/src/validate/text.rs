@@ -18,20 +18,7 @@ pub(super) const fn is_id_byte_disallowed(b: u8) -> bool {
     b <= 0x20 || b == 0x7F
 }
 
-/// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks
-/// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`), and Unicode line/paragraph
-/// separators (`U+2028..=U+2029`).
-#[inline]
-pub(super) const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0080}'..='\u{009F}'
-            | '\u{061C}'
-            | '\u{200E}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    )
-}
+pub(super) use nativeview_abi::codec::is_unicode_disallowed_control_or_bidi;
 
 /// Returns `true` for zero-width and invisible formatting characters that carry no visible glyph.
 #[inline]

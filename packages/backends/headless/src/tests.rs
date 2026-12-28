@@ -344,3 +344,115 @@ fn repeated_commits_without_drain_events_coalesce_layout_events_and_drop_removed
     assert_eq!(layout_evs[0].node(), box_a);
     assert_eq!(layout_evs[0].width(), 200.0);
 }
+
+#[test]
+fn display_corners_concentric_resolution_and_cutout_hit_testing() {
+    use nativeview_abi::DisplayCornerRadii;
+    use nativeview_tables::shape::{BoxShape, CornerKind, DimCoord};
+    use nativeview_tables::tables::{CornerRadiusMode, MaskImage, MaskImageRes, Position};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    let initial_corners = DisplayCornerRadii::uniform(44.0, true);
+    assert!(backend.set_display_corners(initial_corners));
+    assert!(!backend.set_display_corners(initial_corners));
+    assert_eq!(backend.display_corners(), initial_corners);
+
+    let (card, backdrop, avatar) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0))
+            .padding_left(Length::points(12.0))
+            .padding_right(Length::points(12.0))
+            .padding_top(Length::points(12.0))
+            .padding_bottom(Length::points(12.0));
+
+        // Concentric child inset 12pt from display corners (44pt -> 32pt continuous squircle,
+        // with an explicit 8pt minimum floor).
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(376.0))
+            .height(Length::points(276.0));
+        tx.edit::<Visual>(card)
+            .corner_radius_mode(CornerRadiusMode::Concentric)
+            .border_radius(8.0);
+
+        // Interactive backdrop + overlapping avatar with a central circular cutout hole.
+        let backdrop = tx.create();
+        tx.edit::<Layout>(backdrop)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Interaction>(backdrop).listeners(EventSet::one(InteractionEvent::Press));
+
+        let cutout = MaskImageRes(MaskImage::cutout_one(BoxShape::circle(
+            DimCoord::frac(0.5),
+            DimCoord::frac(0.5),
+            DimCoord::frac(0.25),
+        )));
+        let avatar = tx.create();
+        tx.edit::<Layout>(avatar)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Visual>(avatar).mask_image(Some(&cutout));
+        tx.edit::<Interaction>(avatar).listeners(EventSet::one(InteractionEvent::Press));
+
+        tx.set_children(NodeId::ROOT, &[card, backdrop, avatar]);
+        tx.commit_into(&mut changes);
+        (card, backdrop, avatar)
+    };
+
+    backend.commit(&store, &changes).expect("initial commit");
+
+    // 1. Concentric radius inherits 44pt - 12pt = 32pt squircle from DisplayCornerRadii.
+    let resolved = backend
+        .scene()
+        .resolved_concentric(card)
+        .expect("concentric rect resolved");
+    for c in resolved.corners {
+        assert!(
+            (c.radius.resolve(276.0) - 32.0).abs() <= 0.01,
+            "expected 32pt concentric radius, got {:?}",
+            c.radius
+        );
+        assert_eq!(c.kind, CornerKind::Squircle);
+    }
+
+    // Dropping display corners to zero falls back to the 8pt minimum floor.
+    assert!(backend.set_display_corners(DisplayCornerRadii::ZERO));
+    backend
+        .commit(&store, &ChangeSet::default())
+        .expect("recommit after display corner update");
+    let floor_resolved = backend
+        .scene()
+        .resolved_concentric(card)
+        .expect("concentric floor resolved");
+    for c in floor_resolved.corners {
+        assert!(
+            (c.radius.resolve(276.0) - 8.0).abs() <= 0.01,
+            "expected 8pt minimum floor, got {:?}",
+            c.radius
+        );
+    }
+
+    // 2. Cutout hit-testing: center of hole (70, 70) falls through to `backdrop`;
+    //    ring point outside hole (35, 70) hits `avatar`.
+    assert_eq!(backend.hit_test(&store, 70.0, 70.0), Some(backdrop));
+    assert_eq!(backend.hit_test(&store, 35.0, 70.0), Some(avatar));
+}

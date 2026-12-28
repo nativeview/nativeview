@@ -174,8 +174,8 @@ fn assert_labelled(h: &UiHarness, native: bool) {
                 assert_eq!(h.text_of(&msg_tid), text, "{mode} {tid}: {kind} text");
                 assert_eq!(h.raw_str(control, "ariaDescribedBy"), Some(msg_tid.as_str()), "{mode} {tid}");
                 assert!(tree.find_by_text(text).is_some(), "{mode} {tid}: {kind} stays readable");
-                let is_alert = h.raw_str(h.find(&msg_tid), "accessibilityRole") == Some("alert");
-                assert_eq!(is_alert, kind == "error", "{mode} {tid}: only the error is an alert");
+                let is_status = h.raw_str(h.find(&msg_tid), "accessibilityRole") == Some("status");
+                assert_eq!(is_status, kind == "error", "{mode} {tid}: only the error is a polite status");
             }
             None => assert_eq!(h.raw_str(control, "ariaDescribedBy"), None, "{mode} {tid}"),
         }

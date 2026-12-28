@@ -33,14 +33,26 @@ pub(crate) struct CoalescedWheel {
 /// on `RedrawRequested` (or immediately before any non-coalescable input event to preserve order).
 #[derive(Debug, Default)]
 pub(crate) struct PendingWindowInput {
-    pending_cursor: Option<(f32, f32, ModifiersState)>,
+    pending_cursor: Option<(f32, f32, ModifiersState, TimestampUs)>,
     pending_wheels: Vec<CoalescedWheel>,
 }
 
 impl PendingWindowInput {
     #[inline]
+    pub(crate) fn queue_cursor_move_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        modifiers: ModifiersState,
+        ts: TimestampUs,
+    ) {
+        self.pending_cursor = Some((x, y, modifiers, ts));
+    }
+
+    #[cfg(test)]
+    #[inline]
     pub(crate) fn queue_cursor_move(&mut self, x: f32, y: f32, modifiers: ModifiersState) {
-        self.pending_cursor = Some((x, y, modifiers));
+        self.queue_cursor_move_at(x, y, modifiers, TimestampUs(now_us()));
     }
 
     pub(crate) fn queue_wheel(
@@ -79,7 +91,7 @@ impl PendingWindowInput {
     }
 
     #[inline]
-    pub(crate) fn take_cursor(&mut self) -> Option<(f32, f32, ModifiersState)> {
+    pub(crate) fn take_cursor(&mut self) -> Option<(f32, f32, ModifiersState, TimestampUs)> {
         self.pending_cursor.take()
     }
 
@@ -107,7 +119,7 @@ impl PendingWindowInput {
 
     #[cfg(test)]
     pub(crate) fn pending_cursor(&self) -> Option<(f32, f32, ModifiersState)> {
-        self.pending_cursor
+        self.pending_cursor.map(|(x, y, mods, _)| (x, y, mods))
     }
 }
 
@@ -283,23 +295,20 @@ impl<A: DesktopApp> DesktopSession<A> {
         let ts = TimestampUs(now_us());
         {
             let (store, backend) = self.replica.store_and_backend_mut();
-            {
-                let scene = backend.layout_tree().scene();
-                if !changed_ids.is_empty() {
-                    scene.push_scroll_events(store, self.surface_id, ts, changed_ids, &mut batch);
-                }
-                if has_snapped {
-                    scene.push_scroll_snap_events(
-                        store,
-                        self.surface_id,
-                        ts,
-                        scene.last_physics_snapped_nodes(),
-                        false,
-                        &mut batch,
-                    );
-                }
+            if !changed_ids.is_empty() {
+                backend.layout_tree_mut().scene_mut().push_scroll_events(store, self.surface_id, ts, changed_ids, &mut batch);
+                backend.push_visibility_events(store, self.surface_id, ts, &mut batch);
             }
             if has_snapped {
+                let scene = backend.layout_tree_mut().scene_mut();
+                scene.push_scroll_snap_events(
+                    store,
+                    self.surface_id,
+                    ts,
+                    scene.last_physics_snapped_nodes(),
+                    false,
+                    &mut batch,
+                );
                 backend.clear_physics_snapped_nodes();
             }
         }
@@ -369,7 +378,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let (x, y) = sw
             .pending_input
             .pending_cursor
-            .map(|(cx, cy, _)| (cx, cy))
+            .map(|(cx, cy, _, _)| (cx, cy))
             .unwrap_or_else(|| sw.session.cursor_logical());
         let mods = sw.modifiers;
         let (dx, dy, kind) = sw.session.normalize_wheel_delta(delta, phase, mods);
@@ -385,8 +394,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let mut wheel_scratch = std::mem::take(&mut self.wheel_scratch);
         {
             if let Some(sw) = self.windows.get_mut(&window_id) {
-                if let Some((cx, cy, mods)) = sw.pending_input.take_cursor() {
-                    match sw.session.handle_pointer_move_logical_with_mods(cx, cy, mods) {
+                if let Some((cx, cy, mods, ts)) = sw.pending_input.take_cursor() {
+                    match sw.session.handle_pointer_move_logical_with_mods_at(cx, cy, mods, ts) {
                         Ok(true) => {
                             let (_, exhausted) = Self::pump_window_async(sw, false);
                             reschedule |= exhausted;

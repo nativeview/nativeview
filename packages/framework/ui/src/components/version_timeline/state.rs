@@ -434,13 +434,12 @@ impl VersionTimelineState {
         self.set_mode(next)
     }
 
-    /// Swaps baseline (`compare_index`) and target (`selected_index`) in `Compare` mode.
-    pub fn swap_compare(&mut self) -> bool {
+    fn swap_compare_if(&mut self, predicate: impl FnOnce(usize, usize) -> bool) -> bool {
         if self.mode != VersionTimelineMode::Compare {
             return false;
         }
         if let (Some(cmp), Some(sel)) = (self.compare_index, self.selected_index)
-            && cmp != sel
+            && predicate(cmp, sel)
         {
             self.compare_index = Some(sel);
             self.selected_index = Some(cmp);
@@ -449,19 +448,14 @@ impl VersionTimelineState {
         false
     }
 
+    /// Swaps baseline (`compare_index`) and target (`selected_index`) in `Compare` mode.
+    pub fn swap_compare(&mut self) -> bool {
+        self.swap_compare_if(|cmp, sel| cmp != sel)
+    }
+
     /// Normalizes a `Compare` pair into ascending chronological order (`compare_index < selected_index`).
     pub fn normalize_compare_order(&mut self) -> bool {
-        if self.mode != VersionTimelineMode::Compare {
-            return false;
-        }
-        if let (Some(cmp), Some(sel)) = (self.compare_index, self.selected_index)
-            && cmp > sel
-        {
-            self.compare_index = Some(sel);
-            self.selected_index = Some(cmp);
-            return true;
-        }
-        false
+        self.swap_compare_if(|cmp, sel| cmp > sel)
     }
 
     /// Steps active selection backward by one stop.

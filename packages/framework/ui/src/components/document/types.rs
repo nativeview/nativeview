@@ -4,14 +4,26 @@
 
 use nativeview_abi::ColorRgba;
 
+use super::pdf::PdfImage;
+
+/// Returns `v` when finite and strictly positive, otherwise `fallback`.
 #[inline]
-pub(crate) fn finite_pos(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { fallback }
+pub fn finite_pos(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() && v > 0.0 {
+        v
+    } else {
+        fallback
+    }
 }
 
+/// Returns `v` when finite and non-negative, otherwise `fallback`.
 #[inline]
-pub(crate) fn finite_non_neg(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() && v >= 0.0 { v } else { fallback }
+pub fn finite_non_neg(v: f32, fallback: f32) -> f32 {
+    if v.is_finite() && v >= 0.0 {
+        v
+    } else {
+        fallback
+    }
 }
 
 /// Page margin insets in typographic points (`1 in = 72 pt`).
@@ -260,6 +272,19 @@ pub enum DocumentBlock {
         /// Card background fill color.
         background: ColorRgba,
     },
+    /// Embedded raster image (JPEG, PNG, RGB, or RGBA) fitted into the content column.
+    Image {
+        /// Raster image payload embedded as a PDF Image XObject.
+        image: PdfImage,
+        /// Optional display width in points (clamped to content width; `None` fits content width).
+        width_pt: Option<f32>,
+        /// Optional display height in points (`None` preserves the image aspect ratio).
+        height_pt: Option<f32>,
+        /// Horizontal alignment inside the content column.
+        align: PageTextAlign,
+        /// Trailing space after the image in points.
+        space_after: f32,
+    },
     /// Forces a hard break to a new page.
     PageBreak,
 }
@@ -303,6 +328,17 @@ impl DocumentBlock {
         Self::Rule {
             thickness: 0.75,
             color: crate::Theme::LIGHT.border.strong,
+            space_after: 10.0,
+        }
+    }
+
+    /// Creates an embedded image block preserving aspect ratio within the content column.
+    pub fn image(image: PdfImage, width_pt: Option<f32>, height_pt: Option<f32>) -> Self {
+        Self::Image {
+            image,
+            width_pt,
+            height_pt,
+            align: PageTextAlign::Left,
             space_after: 10.0,
         }
     }
@@ -414,6 +450,19 @@ pub enum PagePrimitive {
         color: ColorRgba,
         /// Stroke width in points.
         thickness: f32,
+    },
+    /// Embedded raster image placed at `(x, y, width, height)` in top-left page points.
+    Image {
+        /// Left coordinate in points.
+        x: f32,
+        /// Top coordinate in points.
+        y: f32,
+        /// Drawn width in points.
+        width: f32,
+        /// Drawn height in points.
+        height: f32,
+        /// Raster image payload.
+        image: PdfImage,
     },
 }
 

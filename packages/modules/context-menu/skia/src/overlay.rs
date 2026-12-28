@@ -1,120 +1,99 @@
 //! Top-layer post-scene [`PaintLayer`] for [`crate::ContextMenuSkiaSystem`].
 //!
-//! Snapshots the active [`ContextMenuPopupState`] plus preview/accessory chrome and text from
-//! [`NodeStore`] before rasterization so GPU and CPU presenters paint the full context-menu stack
-//! above the entire retained scene (never clipped to the trigger node's `PluginPictureCache`).
+//! Snapshots the active [`ContextMenuPopupState`] plus real laid-out [`CompositorScene`] subtrees
+//! into lock-free `Send + Sync` scenes while keeping mutable Taffy [`SubtreeScratch`] buffers
+//! inside a `Mutex`, guaranteeing zero steady-state allocations (even across hover highlight
+//! changes and overflowing labels) and full invalidation across interaction, font, plugin,
+//! `MediaEnv`, and frame-hook epochs.
 
-use nativeview_backend_skia::{PaintLayer, PluginCanvas, PluginTextStyle, VisualSnapshot, to_skia_color};
-use nativeview_context_menu::policy::{
-    menu_bg_color, menu_border_color, menu_corner_radius, menu_hover_bg_color,
-    menu_subtitle_color, menu_text_color,
+use std::cell::RefCell;
+use std::sync::Mutex;
+
+use nativeview_backend_skia::{
+    CompositorScene, LayerPaintCtx, PaintLayer, SkiaBackend, SkiaCanvasRenderer,
+    SubtreeCacheFingerprint, SubtreeScratch, snapshot_subtree_from_store_into, to_skia_color,
 };
+use nativeview_context_menu::policy::menu_backdrop_color;
+use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{ColorSchemeHint, Visual};
-use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
+use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
 
-use crate::paint_extras::{collect_subtree_texts, first_subtree_text};
+use crate::paint_panel::draw_shadow;
 use crate::{ContextMenuPopupState, ContextMenuSkiaSystem, PlacedAccessory, PlacedPreview};
 
-#[derive(Debug, Clone)]
-struct SurfaceChromeSnapshot {
-    background: Option<Rgba>,
-    border_color: Option<Rgba>,
-    border_radius: Option<f32>,
-    border_width: Option<f32>,
-}
-
-impl SurfaceChromeSnapshot {
-    fn from_store(store: &NodeStore, node_id: NodeId, bg_override: Option<Rgba>) -> Self {
-        let vis = store.try_row::<Visual>(node_id);
-        Self {
-            background: bg_override
-                .or_else(|| vis.as_ref().map(|v| v.background()).filter(|c| c.a() > 0)),
-            border_color: vis.as_ref().map(|v| v.border_color()).filter(|c| c.a() > 0),
-            border_radius: vis
-                .as_ref()
-                .map(|v| v.border_radius())
-                .filter(|&r| r.is_finite() && r > 0.0),
-            border_width: vis
-                .as_ref()
-                .map(|v| v.border_width())
-                .filter(|&w| w.is_finite() && w > 0.0),
-        }
-    }
-
-    fn draw(
-        &self,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        default_radius: f32,
-        target: &PluginCanvas<'_>,
-    ) -> RRect {
-        let is_dark = target.is_dark_color_scheme();
-        let bg = self.background.unwrap_or_else(|| menu_bg_color(is_dark));
-        let border = self.border_color.unwrap_or_else(|| menu_border_color(is_dark));
-        let radius = self.border_radius.unwrap_or(default_radius);
-        let bw = self.border_width.unwrap_or(1.0);
-
-        let canvas = target.canvas();
-        let mut paint = Paint::default();
-        paint.set_anti_alias(true);
-
-        let rect = Rect::from_xywh(x, y, width, height);
-        let rrect = RRect::new_rect_xy(rect, radius, radius);
-        paint.set_style(PaintStyle::Fill).set_color(to_skia_color(bg));
-        canvas.draw_rrect(rrect, &paint);
-
-        paint
-            .set_style(PaintStyle::Stroke)
-            .set_stroke_width(bw)
-            .set_color(to_skia_color(border));
-        canvas.draw_rrect(
-            RRect::new_rect_xy(
-                Rect::from_xywh(x + 0.5, y + 0.5, (width - 1.0).max(0.0), (height - 1.0).max(0.0)),
-                (radius - 0.5).max(0.0),
-                (radius - 0.5).max(0.0),
-            ),
-            &paint,
-        );
-        rrect
-    }
-}
-
-#[derive(Debug, Clone)]
-struct PreviewPaintSnapshot {
-    placed: PlacedPreview,
-    chrome: SurfaceChromeSnapshot,
-    lines: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-struct AccessoryChildSnapshot {
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    background: Option<Rgba>,
-    border_radius: Option<f32>,
-    opacity: f32,
-    label: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct AccessoryPaintSnapshot {
-    placed: PlacedAccessory,
-    chrome: SurfaceChromeSnapshot,
-    children: Vec<AccessoryChildSnapshot>,
-    fallback_label: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct PopupPaintSnapshot {
-    popup: ContextMenuPopupState,
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PrepareCacheKey {
+    layout_gen: u64,
+    store_id: u64,
+    store_epoch: u64,
+    backend_fp: Option<SubtreeCacheFingerprint>,
     is_dark: bool,
-    preview: Option<PreviewPaintSnapshot>,
-    accessories: Vec<AccessoryPaintSnapshot>,
+}
+
+#[derive(Debug, Default)]
+struct PrepareScratch {
+    preview: SubtreeScratch,
+    accessories: Vec<SubtreeScratch>,
+}
+
+thread_local! {
+    /// Thread-local retained fallback renderer for standalone `PaintLayer::paint` calls (keeps
+    /// `ContextMenuPaintLayer: Send + Sync` soundly while avoiding per-frame renderer allocation).
+    static FALLBACK_RENDERER: RefCell<Option<SkiaCanvasRenderer>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn menu_structure_fingerprint_changed(
+    prev: Option<SubtreeCacheFingerprint>,
+    next: Option<SubtreeCacheFingerprint>,
+) -> bool {
+    match (prev, next) {
+        (Some(p), Some(n)) => {
+            p.font_epoch != n.font_epoch
+                || p.media_env != n.media_env
+                || p.viewport_bits != n.viewport_bits
+                || p.scale_bits != n.scale_bits
+                || p.responsive_epoch != n.responsive_epoch
+        }
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn layout_fingerprint_changed(
+    prev: Option<SubtreeCacheFingerprint>,
+    next: Option<SubtreeCacheFingerprint>,
+) -> bool {
+    match (prev, next) {
+        (Some(p), Some(n)) => {
+            menu_structure_fingerprint_changed(Some(p), Some(n))
+                || p.interaction_layout_epoch != n.interaction_layout_epoch
+                || p.plugin_epoch_hash != n.plugin_epoch_hash
+                || p.frame_hooks_epoch != n.frame_hooks_epoch
+                || n.has_unkeyed_frame_hooks
+        }
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+#[derive(Debug)]
+struct CachedPreviewScene {
+    placed: PlacedPreview,
+    /// `true` whenever the active popup configures a preview surface (survives transient
+    /// `:active { display: none }` so releasing the rule restores painting cleanly).
+    configured: bool,
+    /// `true` when the most recent snapshot produced visible geometry.
+    visible: bool,
+    scene: CompositorScene,
+}
+
+#[derive(Debug)]
+struct CachedAccessoryScene {
+    placed: PlacedAccessory,
+    /// `true` when the most recent snapshot produced visible geometry.
+    visible: bool,
+    scene: CompositorScene,
 }
 
 fn resolve_is_dark(store: &NodeStore, node: NodeId, default_is_dark: bool) -> bool {
@@ -127,258 +106,373 @@ fn resolve_is_dark(store: &NodeStore, node: NodeId, default_is_dark: bool) -> bo
                 _ => {}
             }
         }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
+        let Some(parent) = store.parent(cur) else { break };
+        if parent == cur { break }
         cur = parent;
     }
     default_is_dark
 }
 
-impl PopupPaintSnapshot {
-    fn capture(
-        store: &NodeStore,
-        popup: ContextMenuPopupState,
-        default_is_dark: bool,
-        style_of: impl Fn(NodeId) -> VisualSnapshot,
-    ) -> Self {
-        let is_dark = resolve_is_dark(store, popup.node(), default_is_dark);
-        let preview = popup.preview.map(|placed| {
-            let mut raw_lines = Vec::new();
-            collect_subtree_texts(store, placed.node_id, 0, &mut raw_lines);
-            PreviewPaintSnapshot {
-                placed,
-                chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id, placed.background_color),
-                lines: raw_lines.into_iter().map(str::to_owned).collect(),
-            }
-        });
-        let accessories = popup
-            .accessories
-            .iter()
-            .map(|placed| {
-                let children = placed
-                    .child_hits
-                    .iter()
-                    .map(|child| {
-                        let vis = style_of(child.node_id);
-                        AccessoryChildSnapshot {
-                            x: child.x,
-                            y: child.y,
-                            width: child.width,
-                            height: child.height,
-                            background: Some(Rgba::from(vis.background)).filter(|c| c.a() > 0),
-                            border_radius: Some(vis.border_radius).filter(|&r| r.is_finite() && r > 0.0),
-                            opacity: vis.opacity,
-                            label: first_subtree_text(store, child.node_id, 0).map(str::to_owned),
-                        }
-                    })
-                    .collect();
-                let fallback_label = if placed.child_hits.is_empty() {
-                    first_subtree_text(store, placed.node_id, 0).map(str::to_owned)
-                } else {
-                    None
-                };
-                AccessoryPaintSnapshot {
-                    placed: placed.clone(),
-                    chrome: SurfaceChromeSnapshot::from_store(store, placed.node_id, None),
-                    children,
-                    fallback_label,
-                }
-            })
-            .collect();
-        Self {
-            popup,
-            is_dark,
-            preview,
-            accessories,
-        }
-    }
-
-    fn paint(&self, target: &PluginCanvas<'_>) {
-        let is_dark = target.is_dark_color_scheme();
-        let text_color = menu_text_color(is_dark);
-        let sub_color = menu_subtitle_color(is_dark);
-        let hover_bg = menu_hover_bg_color(is_dark);
-
-        if self.preview.is_some() || !self.accessories.is_empty() {
-            let scrim = if is_dark {
-                Rgba::new(0, 0, 0, 107)
-            } else {
-                Rgba::new(0, 0, 0, 36)
-            };
-            let mut sp = Paint::default();
-            sp.set_style(PaintStyle::Fill).set_color(to_skia_color(scrim));
-            target.canvas().draw_rect(
-                Rect::from_xywh(0.0, 0.0, self.popup.view_w, self.popup.view_h),
-                &sp,
-            );
-        }
-
-        if let Some(pv) = self.preview.as_ref() {
-            let rrect = pv.chrome.draw(
-                pv.placed.x,
-                pv.placed.y,
-                pv.placed.width,
-                pv.placed.height,
-                pv.placed.border_radius,
-                target,
-            );
-            let canvas = target.canvas();
-            canvas.save();
-            canvas.clip_rrect(rrect, ClipOp::Intersect, true);
-            let mut cy = pv.placed.y + 12.0;
-            for (idx, line) in pv.lines.iter().enumerate() {
-                if cy > pv.placed.y + pv.placed.height - 8.0 {
-                    break;
-                }
-                let st = if idx == 0 {
-                    PluginTextStyle {
-                        font_size: 13.5,
-                        font_weight: 600,
-                        color: text_color,
-                        monospace: false,
-                    }
-                } else {
-                    PluginTextStyle {
-                        font_size: 12.0,
-                        font_weight: 400,
-                        color: sub_color,
-                        monospace: false,
-                    }
-                };
-                target.draw_text(line, pv.placed.x + 12.0, cy, st);
-                cy += if idx == 0 { 20.0 } else { 17.0 };
-            }
-            canvas.restore();
-        }
-
-        for acc in &self.accessories {
-            let default_radius = menu_corner_radius().min(acc.placed.height * 0.5);
-            let rrect = acc.chrome.draw(
-                acc.placed.x,
-                acc.placed.y,
-                acc.placed.width,
-                acc.placed.height,
-                default_radius,
-                target,
-            );
-            let canvas = target.canvas();
-            canvas.save();
-            canvas.clip_rrect(rrect, ClipOp::Intersect, true);
-            if !acc.children.is_empty() {
-                let mut paint = Paint::default();
-                paint.set_anti_alias(true);
-                for child in &acc.children {
-                    let cell_bg = child.background.unwrap_or(hover_bg);
-                    let cell_r = child
-                        .border_radius
-                        .unwrap_or_else(|| (child.height * 0.5).min(8.0));
-                    let cell_rrect = RRect::new_rect_xy(
-                        Rect::from_xywh(child.x, child.y, child.width, child.height),
-                        cell_r,
-                        cell_r,
-                    );
-                    if child.opacity < 1.0 {
-                        canvas.save_layer_alpha_f(*cell_rrect.rect(), child.opacity.max(0.0));
-                    }
-                    paint.set_style(PaintStyle::Fill).set_color(to_skia_color(cell_bg));
-                    canvas.draw_rrect(cell_rrect, &paint);
-                    if let Some(lbl) = child.label.as_deref() {
-                        let st = PluginTextStyle {
-                            font_size: 13.0,
-                            font_weight: 500,
-                            color: text_color,
-                            monospace: false,
-                        };
-                        target.draw_text(
-                            lbl,
-                            child.x + 6.0,
-                            child.y + (child.height - 14.0).max(2.0) * 0.5,
-                            st,
-                        );
-                    }
-                    if child.opacity < 1.0 {
-                        canvas.restore();
-                    }
-                }
-            } else if let Some(lbl) = acc.fallback_label.as_deref() {
-                let st = PluginTextStyle {
-                    font_size: 12.5,
-                    font_weight: 500,
-                    color: text_color,
-                    monospace: false,
-                };
-                target.draw_text(
-                    lbl,
-                    acc.placed.x + 10.0,
-                    acc.placed.y + (acc.placed.height - 14.0).max(2.0) * 0.5,
-                    st,
-                );
-            }
-            canvas.restore();
-        }
-
-        ContextMenuSkiaSystem::paint_panels_only(&self.popup, target);
-    }
-}
-
 /// Post-scene top-layer [`PaintLayer`] rendering the active [`ContextMenuSkiaSystem`] popup,
-/// lifted `Preview`, companion `MenuAccessory` surfaces, and cascading submenu panel.
+/// touch-lifted `Preview` subtree, companion `MenuAccessory` subtrees, and cascading submenu panel.
 #[derive(Debug, Default)]
 pub struct ContextMenuPaintLayer {
-    snapshot: Option<PopupPaintSnapshot>,
+    popup: Option<ContextMenuPopupState>,
+    is_dark: bool,
+    cache_key: Option<PrepareCacheKey>,
+    highlight_gen: u64,
+    preview: Option<CachedPreviewScene>,
+    accessories: Vec<CachedAccessoryScene>,
+    accessory_count: usize,
+    /// Mutable Taffy/compositor scratch guarded by a mutex so `ContextMenuPaintLayer: Send + Sync`
+    /// while `paint()` / `paint_with_ctx()` read the lock-free `CompositorScene` snapshots above.
+    scratch: Mutex<PrepareScratch>,
 }
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ContextMenuPaintLayer>();
+};
 
 impl ContextMenuPaintLayer {
     /// Creates an empty [`ContextMenuPaintLayer`].
     #[must_use]
-    pub const fn new() -> Self {
-        Self { snapshot: None }
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Captures the active popup snapshot from `system` and `store` for the upcoming frame.
-    /// `style_of` resolves an accessory control's style with its state rules applied, so
-    /// `:hover` and `:active` show as they do in the scene.
+    /// Captures the active popup snapshot from `system` and `store` using standalone Taffy subtree
+    /// layout (for headless/unit callers without a live [`SkiaBackend`]).
     pub fn prepare(
         &mut self,
         system: &ContextMenuSkiaSystem,
         store: &NodeStore,
         default_is_dark: bool,
-        style_of: impl Fn(NodeId) -> VisualSnapshot,
     ) {
-        self.snapshot = system
-            .active_popup()
-            .map(|popup| PopupPaintSnapshot::capture(store, popup, default_is_dark, style_of));
+        self.prepare_inner(
+            system,
+            store,
+            default_is_dark,
+            None,
+            |nid, bounds, opaque, is_dark, scratch| {
+                snapshot_subtree_from_store_into(store, nid, bounds, true, opaque, 1.0, is_dark, scratch)
+                    .is_some()
+            },
+            |nid, bounds, opaque, is_dark, scratch| {
+                snapshot_subtree_from_store_into(store, nid, bounds, true, opaque, 1.0, is_dark, scratch)
+                    .is_some()
+            },
+        );
+    }
+
+    /// Captures the active popup snapshot from `system`, `backend`, and `store`, resolving live
+    /// `:hover` / `:active` state rules, `CompositorFrameHook` overrides, `LeafMeasureHook`s,
+    /// fonts, `MediaEnv`, and registered `SkiaTableSystem` plugins inside `Preview` and
+    /// `MenuAccessory` subtrees. Allocates nothing in steady state (including across hover
+    /// highlight changes).
+    pub fn prepare_with_backend<L: StoreLayoutEngine>(
+        &mut self,
+        system: &ContextMenuSkiaSystem,
+        backend: &SkiaBackend<L>,
+        store: &NodeStore,
+        default_is_dark: bool,
+    ) {
+        let fp = backend.subtree_cache_fingerprint();
+        if let Some(prev) = self.cache_key.as_ref() {
+            let store_changed = prev.store_id != store.instance_id() || prev.store_epoch != store.commit_epoch();
+            if menu_structure_fingerprint_changed(prev.backend_fp, Some(fp)) {
+                system.refresh_layout_in_backend(backend, store);
+            } else if store_changed || layout_fingerprint_changed(prev.backend_fp, Some(fp)) {
+                system.refresh_extras_in_backend(backend, store);
+            }
+        }
+        self.prepare_inner(
+            system,
+            store,
+            default_is_dark,
+            Some(fp),
+            |nid, bounds, opaque, _is_dark, scratch| {
+                backend
+                    .snapshot_subtree_into(store, nid, bounds, true, opaque, scratch)
+                    .is_some()
+            },
+            |nid, _bounds, opaque, _is_dark, scratch| {
+                backend
+                    .resync_subtree_paint_into(store, nid, opaque, scratch)
+                    .is_some()
+            },
+        );
+    }
+
+    fn prepare_inner(
+        &mut self,
+        system: &ContextMenuSkiaSystem,
+        store: &NodeStore,
+        default_is_dark: bool,
+        backend_fp: Option<SubtreeCacheFingerprint>,
+        mut snapshot_into: impl FnMut(NodeId, (f32, f32), bool, bool, &mut SubtreeScratch) -> bool,
+        mut resync_paint_into: impl FnMut(NodeId, (f32, f32), bool, bool, &mut SubtreeScratch) -> bool,
+    ) {
+        let unkeyed_hooks = backend_fp.is_some_and(|fp| fp.has_unkeyed_frame_hooks);
+        #[allow(clippy::large_enum_variant)]
+        enum PrepareAction {
+            Closed,
+            Unchanged,
+            HighlightOnly { active_row: Option<usize>, cascade_active: Option<usize>, highlight_gen: u64 },
+            /// Only interaction/plugin epochs changed (e.g. `:active` scrub transitions across
+            /// accessories): update active indices and re-snapshot subtrees in place with zero
+            /// popup cloning or hit-vector reallocation!
+            SubtreeRepaintOnly {
+                key: PrepareCacheKey,
+                active_row: Option<usize>,
+                cascade_active: Option<usize>,
+                highlight_gen: u64,
+            },
+            Rebuild { key: PrepareCacheKey, highlight_gen: u64, popup: ContextMenuPopupState },
+        }
+
+        let action = system.with_active_popup_gens(|popup, layout_gen, highlight_gen| {
+            let Some(popup) = popup else {
+                return PrepareAction::Closed;
+            };
+            let is_dark = resolve_is_dark(store, popup.node(), default_is_dark);
+            let key = PrepareCacheKey {
+                layout_gen,
+                store_id: store.instance_id(),
+                store_epoch: store.commit_epoch(),
+                backend_fp,
+                is_dark,
+            };
+            if !unkeyed_hooks && self.cache_key == Some(key) {
+                if self.highlight_gen == highlight_gen {
+                    return PrepareAction::Unchanged;
+                }
+                return PrepareAction::HighlightOnly {
+                    active_row: popup.active_row,
+                    cascade_active: popup.cascade.as_ref().and_then(|c| c.active_row),
+                    highlight_gen,
+                };
+            }
+            if let Some(prev) = self.cache_key
+                && prev.layout_gen == key.layout_gen
+                && prev.store_id == key.store_id
+                && prev.store_epoch == key.store_epoch
+                && prev.is_dark == key.is_dark
+                && !layout_fingerprint_changed(prev.backend_fp, key.backend_fp)
+                && self.popup.is_some()
+            {
+                return PrepareAction::SubtreeRepaintOnly {
+                    key,
+                    active_row: popup.active_row,
+                    cascade_active: popup.cascade.as_ref().and_then(|c| c.active_row),
+                    highlight_gen,
+                };
+            }
+            PrepareAction::Rebuild { key, highlight_gen, popup: popup.clone() }
+        });
+
+        match action {
+            PrepareAction::Closed => {
+                self.popup = None;
+                self.cache_key = None;
+                self.accessory_count = 0;
+                if let Some(pv) = self.preview.as_mut() {
+                    pv.configured = false;
+                    pv.visible = false;
+                }
+            }
+            PrepareAction::Unchanged => (),
+            PrepareAction::HighlightOnly { active_row, cascade_active, highlight_gen } => {
+                self.highlight_gen = highlight_gen;
+                if let Some(p) = self.popup.as_mut() {
+                    p.active_row = active_row;
+                    if let Some(cas) = p.cascade.as_mut() {
+                        cas.active_row = cascade_active;
+                    }
+                }
+            }
+            PrepareAction::SubtreeRepaintOnly { key, active_row, cascade_active, highlight_gen } => {
+                self.cache_key = Some(key);
+                self.highlight_gen = highlight_gen;
+                if let Some(p) = self.popup.as_mut() {
+                    p.active_row = active_row;
+                    if let Some(cas) = p.cascade.as_mut() {
+                        cas.active_row = cascade_active;
+                    }
+                }
+                let mut scratch_pool = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(pv) = self.preview.as_mut().filter(|p| p.configured) {
+                    scratch_pool.preview.swap_scene(&mut pv.scene);
+                    pv.visible = resync_paint_into(
+                        pv.placed.node_id,
+                        (pv.placed.width, pv.placed.height),
+                        pv.placed.force_opaque_root,
+                        key.is_dark,
+                        &mut scratch_pool.preview,
+                    );
+                    scratch_pool.preview.swap_scene(&mut pv.scene);
+                    system.set_preview_visible(pv.visible);
+                }
+                for (i, slot) in self.accessories[..self.accessory_count].iter_mut().enumerate() {
+                    let acc_scratch = &mut scratch_pool.accessories[i];
+                    acc_scratch.swap_scene(&mut slot.scene);
+                    slot.visible = resync_paint_into(
+                        slot.placed.node_id,
+                        (slot.placed.width, slot.placed.height),
+                        false,
+                        key.is_dark,
+                        acc_scratch,
+                    );
+                    acc_scratch.swap_scene(&mut slot.scene);
+                }
+            }
+            PrepareAction::Rebuild { key, highlight_gen, popup } => {
+                self.is_dark = key.is_dark;
+                self.cache_key = Some(key);
+                self.highlight_gen = highlight_gen;
+
+                let mut scratch_pool = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(placed) = popup.preview {
+                    let pv = self.preview.get_or_insert_with(|| CachedPreviewScene {
+                        placed,
+                        configured: false,
+                        visible: false,
+                        scene: CompositorScene::new(),
+                    });
+                    pv.placed = placed;
+                    pv.configured = true;
+                    scratch_pool.preview.swap_scene(&mut pv.scene);
+                    pv.visible = snapshot_into(
+                        placed.node_id,
+                        (placed.width, placed.height),
+                        placed.force_opaque_root,
+                        key.is_dark,
+                        &mut scratch_pool.preview,
+                    );
+                    scratch_pool.preview.swap_scene(&mut pv.scene);
+                    system.set_preview_visible(pv.visible);
+                } else if let Some(pv) = self.preview.as_mut() {
+                    pv.configured = false;
+                    pv.visible = false;
+                    system.set_preview_visible(false);
+                }
+
+                for (idx, placed) in popup.accessories.iter().enumerate() {
+                    if idx == self.accessories.len() {
+                        self.accessories.push(CachedAccessoryScene {
+                            placed: placed.clone(),
+                            visible: false,
+                            scene: CompositorScene::new(),
+                        });
+                    }
+                    if idx == scratch_pool.accessories.len() {
+                        scratch_pool.accessories.push(SubtreeScratch::new());
+                    }
+                    let slot = &mut self.accessories[idx];
+                    slot.placed.clone_from(placed);
+                    let acc_scratch = &mut scratch_pool.accessories[idx];
+                    acc_scratch.swap_scene(&mut slot.scene);
+                    slot.visible = snapshot_into(
+                        placed.node_id,
+                        (placed.width, placed.height),
+                        false,
+                        key.is_dark,
+                        acc_scratch,
+                    );
+                    acc_scratch.swap_scene(&mut slot.scene);
+                }
+                self.accessory_count = popup.accessories.len();
+                self.popup = Some(popup);
+            }
+        }
     }
 
     /// Returns `true` when an active popup snapshot is ready to paint.
     #[inline]
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.snapshot.is_some()
+        self.popup.is_some()
     }
-}
 
-impl PaintLayer for ContextMenuPaintLayer {
-    fn paint(&self, canvas: &skia_safe::Canvas, scale_factor: f32) {
-        let Some(snap) = self.snapshot.as_ref() else {
+    fn paint_backdrop(&self, popup: &ContextMenuPopupState, canvas: &Canvas, scale: f32) {
+        if !popup.is_touch() {
             return;
-        };
-        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
-        canvas.save();
+        }
+        let saved = canvas.save();
         if (scale - 1.0).abs() > f32::EPSILON {
             canvas.scale((scale, scale));
         }
-        let target = PluginCanvas::new(canvas, snap.popup.view_w, snap.popup.view_h, Rgba::BLACK)
-            .with_dark_color_scheme(snap.is_dark);
-        snap.paint(&target);
-        canvas.restore();
+        let mut sp = Paint::default();
+        sp.set_style(PaintStyle::Fill)
+            .set_color(to_skia_color(menu_backdrop_color(self.is_dark)));
+        canvas.draw_rect(Rect::from_xywh(0.0, 0.0, popup.view_w, popup.view_h), &sp);
+        canvas.restore_to_count(saved);
+    }
+
+    fn paint_preview_chrome(&self, placed: PlacedPreview, canvas: &Canvas, scale: f32) -> Option<RRect> {
+        let rect = Rect::from_xywh(placed.x, placed.y, placed.width, placed.height);
+        let rrect = RRect::new_rect_xy(rect, placed.border_radius, placed.border_radius);
+        let saved = canvas.save();
+        if (scale - 1.0).abs() > f32::EPSILON {
+            canvas.scale((scale, scale));
+        }
+        if !placed.lifts_trigger {
+            draw_shadow(canvas, rrect, self.is_dark);
+        }
+        if let Some(bg) = placed.background_color {
+            let mut paint = Paint::default();
+            paint.set_anti_alias(true).set_style(PaintStyle::Fill).set_color(to_skia_color(bg));
+            canvas.draw_rrect(rrect, &paint);
+        }
+        canvas.restore_to_count(saved);
+        (!placed.lifts_trigger).then_some(rrect)
+    }
+
+}
+
+impl PaintLayer for ContextMenuPaintLayer {
+    fn paint(&self, canvas: &Canvas, scale_factor: f32) {
+        let Some(popup) = self.popup.as_ref() else {
+            return;
+        };
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
+        self.paint_backdrop(popup, canvas, scale);
+        FALLBACK_RENDERER.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            let renderer = slot.get_or_insert_with(SkiaCanvasRenderer::new);
+            if let Some(pv) = self.preview.as_ref().filter(|p| p.configured && p.visible) {
+                let clip = self.paint_preview_chrome(pv.placed, canvas, scale);
+                renderer.paint_scene_at(&pv.scene, canvas, scale, (pv.placed.x, pv.placed.y), clip, None);
+            }
+            for acc in self.accessories[..self.accessory_count].iter().filter(|a| a.visible) {
+                renderer.paint_scene_at(&acc.scene, canvas, scale, (acc.placed.x, acc.placed.y), None, None);
+            }
+            let saved = canvas.save();
+            if (scale - 1.0).abs() > f32::EPSILON {
+                canvas.scale((scale, scale));
+            }
+            renderer.with_plugin_target(canvas, popup.view_w, popup.view_h, Rgba::BLACK, self.is_dark, |target| {
+                ContextMenuSkiaSystem::paint_panels_only(popup, target);
+            });
+            canvas.restore_to_count(saved);
+        });
+    }
+
+    fn paint_with_ctx(&self, ctx: &mut LayerPaintCtx<'_>) {
+        let Some(popup) = self.popup.as_ref() else {
+            return;
+        };
+        let scale = ctx.scale_factor();
+        self.paint_backdrop(popup, ctx.sk_target(), scale);
+        if let Some(pv) = self.preview.as_ref().filter(|p| p.configured && p.visible) {
+            let clip = self.paint_preview_chrome(pv.placed, ctx.sk_target(), scale);
+            ctx.paint_scene_at(&pv.scene, (pv.placed.x, pv.placed.y), clip);
+        }
+        for acc in self.accessories[..self.accessory_count].iter().filter(|a| a.visible) {
+            ctx.paint_scene_at(&acc.scene, (acc.placed.x, acc.placed.y), None);
+        }
+        ctx.with_plugin_target(popup.view_w, popup.view_h, Rgba::BLACK, self.is_dark, |target| {
+            ContextMenuSkiaSystem::paint_panels_only(popup, target);
+        });
     }
 }

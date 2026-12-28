@@ -1,0 +1,4 @@
+module SensorsHybridAbi [system] {
+  header "nv/sensors/SensorsHybridAbi.generated.h"
+  export *
+}

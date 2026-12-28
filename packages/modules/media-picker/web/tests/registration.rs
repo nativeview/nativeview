@@ -37,7 +37,7 @@ fn ssr_attrs_emit_picker_id_radius_and_interactive() {
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     tx.edit::<MediaPicker>(node)
-        .picker_id(42)
+        .picker_id(nativeview_media_picker::MediaPickerId(42))
         .border_radius_dp(18.0)
         .interactive(true);
     tx.commit_into(&mut ChangeSet::default());

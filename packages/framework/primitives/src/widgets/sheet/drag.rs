@@ -5,11 +5,60 @@ use nativeview_physics::SpringState;
 use nativeview_tables::LayoutDirection;
 
 use super::dock::SheetCloseKind;
-use super::edge::MIN_SHEET_EXTENT_PX;
+use super::edge::{MIN_SHEET_EXTENT_PX, SheetDetent};
 use super::state::{
-    AxisLock, DragHandoff, SheetLifecycleState, SheetSnapOutcome, SheetState,
-    DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD, EPS, REDUCED_MOTION_FADE_S,
+    DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DOCK_OPEN_PROGRESS_THRESHOLD, EPS, SheetLifecycleState,
+    SheetState,
 };
+
+/// Axis lock decision resolved after the pointer moves past [`DEFAULT_AXIS_LOCK_SLOP_PX`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum AxisLock {
+    #[default]
+    Undecided = 0,
+    SheetAxis = 1,
+    CrossAxis = 2,
+}
+
+/// Outcome of routing a drag update through [`SheetState`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DragHandoff {
+    /// The sheet absorbed part or all of the drag gesture (plus any overflow passed to inner scroll).
+    SheetMoved {
+        /// Current normalized extent fraction (`extent_px / viewport_extent`).
+        height_fraction: f32,
+        /// Current normalized open progress (`0.0..=1.0`, scrubbed 1:1 with presenter effects).
+        progress: f32,
+        /// Drag delta consumed by moving/resizing the sheet along its edge axis.
+        consumed_delta: f32,
+        /// Remaining delta forwarded to inner content scrolling.
+        remaining_scroll_delta: f32,
+    },
+    /// The drag gesture was handed off entirely to inner content scrolling.
+    InnerScroll {
+        /// Scroll delta along the sheet's edge axis forwarded to inner content.
+        delta: f32,
+    },
+}
+
+/// Resolution returned by [`SheetState::end_drag`] / keyboard detent navigation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SheetSnapOutcome {
+    /// Sheet settled (or began springing) toward a configured detent.
+    Snapped {
+        /// Index into [`SheetState::detents`].
+        index: usize,
+        /// Target [`SheetDetent`].
+        detent: SheetDetent,
+        /// Resolved viewport fraction of the target detent.
+        fraction: f32,
+    },
+    /// Sheet was dismissed (either immediately or via closing spring).
+    Dismissed,
+    /// Sheet was minimized/docked into its configured dock target rectangle.
+    Docked,
+}
 
 impl SheetState {
     /// Begins an interactive drag gesture. Set `from_handle = true` when dragging from an explicit
@@ -150,7 +199,10 @@ impl SheetState {
         }
 
         // Project 2D displacement onto dismiss axis (+ = toward dismiss edge, - = expand inward).
-        let total_dismiss = self.config.edge.project_dismiss(direction, total_dx, total_dy);
+        let total_dismiss = self
+            .config
+            .edge
+            .project_dismiss(direction, total_dx, total_dy);
         self.apply_drag_dismiss_offset(total_dismiss, scroll_off)
     }
 
@@ -173,8 +225,9 @@ impl SheetState {
     }
 
     fn apply_drag_dismiss_offset(&mut self, total_dismiss: f32, scroll_off: f32) -> DragHandoff {
-        let min_px = self.min_extent_px();
-        let max_px = self.max_extent_px();
+        let raw_min = self.min_extent_px();
+        let raw_max = self.max_extent_px();
+        let (min_px, max_px) = (raw_min.min(raw_max), raw_min.max(raw_max));
 
         // Scroll handoff: if dragging toward dismiss while inner content is still scrolled away
         // from the boundary, let inner scroll consume up to `scroll_off` first.
@@ -215,19 +268,43 @@ impl SheetState {
         self.pending_drag = false;
         self.lifecycle = SheetLifecycleState::Dragging;
 
-        let travel = if self.transition_kind == SheetCloseKind::Dock || self.config.dockable {
+        let is_dock_path = self.transition_kind == SheetCloseKind::Dock || self.config.dockable;
+        let travel = if is_dock_path {
             self.dock_travel_px()
         } else {
-            min_px.max(1.0)
+            self.edge_total_drag_travel_px()
         };
-        let anchor_px = if self.drag_start_progress < 1.0 - EPS {
-            min_px
+        let remaining_scroll_delta = if total_dismiss > 0.0 { scroll_off } else { 0.0 };
+        let raw_virtual = if !is_dock_path && self.drag_start_progress < 1.0 - EPS {
+            let start_travel = self.drag_start_extent_px.max(MIN_SHEET_EXTENT_PX)
+                + self.config.extra_extent_px
+                + self.config.edge_inset_px;
+            let slide = (1.0 - self.drag_start_progress) * start_travel
+                + self.drag_start_slide_offset_px
+                + effective_dismiss;
+            if slide > 0.0 {
+                self.extent_px = self.drag_start_extent_px;
+                self.progress = (1.0 - slide / start_travel).clamp(0.0, 1.0);
+                self.slide_offset_px = 0.0;
+                return DragHandoff::SheetMoved {
+                    height_fraction: self.extent_fraction(),
+                    progress: self.progress,
+                    consumed_delta: effective_dismiss,
+                    remaining_scroll_delta,
+                };
+            }
+            self.drag_start_extent_px - slide
         } else {
-            self.drag_start_extent_px
+            let anchor_px = if self.drag_start_progress < 1.0 - EPS {
+                min_px
+            } else {
+                self.drag_start_extent_px
+            };
+            anchor_px
+                - (1.0 - self.drag_start_progress) * travel
+                - self.drag_start_slide_offset_px
+                - effective_dismiss
         };
-        let start_virtual =
-            anchor_px - (1.0 - self.drag_start_progress) * travel - self.drag_start_slide_offset_px;
-        let raw_virtual = start_virtual - effective_dismiss;
 
         if raw_virtual > max_px {
             self.extent_px = max_px;
@@ -262,7 +339,7 @@ impl SheetState {
             height_fraction: self.extent_fraction(),
             progress: self.progress,
             consumed_delta: effective_dismiss,
-            remaining_scroll_delta: if total_dismiss > 0.0 { scroll_off } else { 0.0 },
+            remaining_scroll_delta,
         }
     }
 
@@ -291,14 +368,19 @@ impl SheetState {
             0.0
         };
         let min_px = self.min_extent_px();
-        let travel = if self.transition_kind == SheetCloseKind::Dock || self.config.dockable {
+        let is_dock_path = self.transition_kind == SheetCloseKind::Dock || self.config.dockable;
+        let travel = if is_dock_path {
             self.dock_travel_px()
         } else {
-            min_px.max(1.0)
+            self.edge_total_drag_travel_px()
         };
-
+        let slide_travel = if !is_dock_path && self.progress < 1.0 - EPS {
+            self.edge_total_slide_travel_px()
+        } else {
+            travel
+        };
         let current_virtual =
-            self.extent_px - (1.0 - self.progress) * travel - self.slide_offset_px;
+            self.extent_px - (1.0 - self.progress) * slide_travel - self.slide_offset_px;
         let projected_virtual = current_virtual - v * self.config.projection_time_s;
 
         let can_collapse = self.config.dismissible || self.config.dockable;
@@ -311,8 +393,7 @@ impl SheetState {
                 && (self.progress < 1.0 - EPS
                     || lower.is_none()
                     || (v >= self.config.flick_velocity_threshold * 2.2
-                        && self.extent_px
-                            <= self.detent_px(1.min(self.detent_count() - 1)) + 2.0));
+                        && self.extent_px <= self.detent_px(1.min(self.detent_count() - 1)) + 2.0));
             if fast_dismiss {
                 if self.config.dockable {
                     self.dock(animate, v);
@@ -384,195 +465,5 @@ impl SheetState {
         // 5. Nearest detent to projected virtual extent.
         let target_idx = self.nearest_detent_for_px(projected_virtual.max(min_px));
         self.snap_to_animated(target_idx, -v, animate)
-    }
-
-    /// Advances all active closed-form springs by `dt_s` seconds. Returns `true` if still
-    /// animating and another frame is needed. Allocation-free.
-    pub fn step(&mut self, dt_s: f32) -> bool {
-        if self.dragging || self.pending_drag || !dt_s.is_finite() || dt_s <= 0.0 {
-            return self.is_animating();
-        }
-        let dt = dt_s.min(0.1);
-
-        if self.reduced_motion {
-            let target = if self.open { 1.0 } else { 0.0 };
-            let step = dt / REDUCED_MOTION_FADE_S;
-            if (target - self.progress).abs() <= step {
-                self.progress = target;
-                self.progress_spring = SpringState::settled(target);
-            } else if target > self.progress {
-                self.progress = (self.progress + step).min(1.0);
-                self.progress_spring.value = self.progress;
-            } else {
-                self.progress = (self.progress - step).max(0.0);
-                self.progress_spring.value = self.progress;
-            }
-            let target_px = self.detent_px(self.active_index);
-            self.extent_px = target_px;
-            self.extent_spring = SpringState::settled(target_px);
-            self.slide_offset_px = 0.0;
-            self.overscroll_spring = SpringState::settled(0.0);
-            let done = (target - self.progress).abs() <= EPS;
-            if done {
-                self.reconcile_settled_lifecycle();
-            }
-            return !done;
-        }
-
-        let spec = self.config.spring;
-        let p_settled = self.progress_spring.step(&spec, dt);
-        self.progress = self.progress_spring.value.clamp(0.0, 1.0);
-
-        let e_settled = self.extent_spring.step(&spec, dt);
-        self.extent_px = self
-            .extent_spring
-            .value
-            .max(MIN_SHEET_EXTENT_PX.min(self.viewport_extent));
-
-        let o_settled = self.overscroll_spring.step(&spec, dt);
-        self.slide_offset_px = self.overscroll_spring.value;
-
-        let all_settled = p_settled && e_settled && o_settled;
-        if all_settled {
-            self.reconcile_settled_lifecycle();
-        }
-        !all_settled
-    }
-
-    fn reconcile_settled_lifecycle(&mut self) {
-        if self.open {
-            self.progress = 1.0;
-            self.slide_offset_px = 0.0;
-            self.lifecycle = SheetLifecycleState::Open;
-        } else {
-            self.progress = 0.0;
-            self.slide_offset_px = 0.0;
-            self.lifecycle = SheetLifecycleState::Closed;
-        }
-    }
-
-    fn snap_to_animated(
-        &mut self,
-        index: usize,
-        extent_vel_px_s: f32,
-        animate: bool,
-    ) -> SheetSnapOutcome {
-        let idx = index.min(self.detent_count().saturating_sub(1));
-        self.open = true;
-        self.docked = false;
-        self.pending_drag = false;
-        self.active_index = idx;
-        let detent = self.detents[idx];
-        let target_px = self.detent_px(idx);
-        let frac = (target_px / self.viewport_extent).clamp(0.05, 1.0);
-        if animate {
-            let denom = if self.transition_kind == SheetCloseKind::Dock {
-                self.dock_travel_px()
-            } else {
-                self.extent_px.max(MIN_SHEET_EXTENT_PX)
-            };
-            let prog_vel = (extent_vel_px_s / denom).clamp(-15.0, 15.0);
-            self.progress_spring = SpringState::with_velocity(self.progress, prog_vel, 1.0);
-            self.extent_spring =
-                SpringState::with_velocity(self.extent_px, extent_vel_px_s, target_px);
-            self.overscroll_spring =
-                SpringState::with_velocity(self.slide_offset_px, -extent_vel_px_s, 0.0);
-            self.lifecycle = if self.progress < 1.0 - EPS {
-                SheetLifecycleState::Opening
-            } else {
-                SheetLifecycleState::Open
-            };
-        } else {
-            self.extent_px = target_px;
-            self.extent_spring = SpringState::settled(target_px);
-            self.progress = 1.0;
-            self.progress_spring = SpringState::settled(1.0);
-            self.slide_offset_px = 0.0;
-            self.overscroll_spring = SpringState::settled(0.0);
-            self.lifecycle = SheetLifecycleState::Open;
-        }
-        SheetSnapOutcome::Snapped {
-            index: idx,
-            detent,
-            fraction: frac,
-        }
-    }
-
-    /// Snaps directly to detent `index`.
-    pub fn snap_to(&mut self, index: usize, animate: bool) -> SheetSnapOutcome {
-        self.snap_to_animated(index, 0.0, animate)
-    }
-
-    /// Expands by one detent step.
-    pub fn snap_next(&mut self, animate: bool) -> SheetSnapOutcome {
-        let next = (self.active_index + 1).min(self.detent_count().saturating_sub(1));
-        self.snap_to(next, animate)
-    }
-
-    /// Collapses by one detent step, or dismisses if already at the lowest detent and dismissible.
-    pub fn snap_prev(&mut self, animate: bool) -> SheetSnapOutcome {
-        if self.active_index > 0 {
-            self.snap_to(self.active_index - 1, animate)
-        } else if self.config.dockable {
-            self.dock(animate, 0.0);
-            SheetSnapOutcome::Docked
-        } else if self.config.dismissible {
-            self.close(animate, 0.0);
-            SheetSnapOutcome::Dismissed
-        } else {
-            self.snap_to(0, animate)
-        }
-    }
-
-    /// Assistive-technology `SetNumericValue` on the slider handle (`percent` in `0..=100`).
-    pub fn set_value_percent(&mut self, percent: f64, animate: bool) -> Option<SheetSnapOutcome> {
-        if !self.open || !percent.is_finite() {
-            return None;
-        }
-        let target_px = (percent as f32 / 100.0) * self.viewport_extent;
-        let idx = self.nearest_detent_for_px(target_px);
-        Some(self.snap_to(idx, animate))
-    }
-
-    /// Accessible keyboard handler for the drag handle respecting edge axis and RTL direction.
-    /// Note: `Escape` / `GoBack` are NOT handled here (`[INV:close-request-single-path]`).
-    pub fn handle_key(
-        &mut self,
-        key: &str,
-        direction: LayoutDirection,
-        animate: bool,
-    ) -> Option<SheetSnapOutcome> {
-        if !self.open {
-            return None;
-        }
-        use nativeview_tables::tables::Side;
-        let side = self.config.edge.resolve(direction);
-        match (side, key) {
-            (Side::Bottom, "ArrowUp") | (Side::Top, "ArrowDown") => Some(self.snap_next(animate)),
-            (Side::Bottom, "ArrowDown") | (Side::Top, "ArrowUp") => Some(self.snap_prev(animate)),
-            (Side::Left, "ArrowRight") | (Side::Right, "ArrowLeft") => {
-                Some(self.snap_next(animate))
-            }
-            (Side::Left, "ArrowLeft") | (Side::Right, "ArrowRight") => {
-                Some(self.snap_prev(animate))
-            }
-            (_, "Home") => Some(self.snap_to(0, animate)),
-            (_, "End") => Some(self.snap_to(self.detent_count().saturating_sub(1), animate)),
-            _ => None,
-        }
-    }
-
-    fn nearest_detent_for_px(&self, target_px: f32) -> usize {
-        let count = self.detent_count();
-        let mut best = 0;
-        let mut best_dist = (self.detent_px(0) - target_px).abs();
-        for i in 1..count {
-            let d = (self.detent_px(i) - target_px).abs();
-            if d < best_dist {
-                best = i;
-                best_dist = d;
-            }
-        }
-        best
     }
 }

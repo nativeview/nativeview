@@ -90,6 +90,9 @@ pub trait CompositorFrameHooks: StackingOverrides {
         false
     }
 
+    /// Whether the painted subtree should be excluded from pointer hits.
+    fn is_inert(&self, _node: NodeId) -> bool { false }
+
     /// Viewport-space rect promoted `node` is placed at directly (its own `OVERRIDE_RECT`),
     /// replacing its layout box carried by its ancestors' scroll, sticky, and overlay offsets
     /// ([`LaidOutScene::promoted_box`]). Consulted only for promoted nodes.
@@ -171,6 +174,11 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
     fn has_mask_image_override(&self, id: NodeId) -> bool {
         self.0.resolve_mask_image(id).is_some()
     }
+
+    #[inline]
+    fn has_border_shape_override(&self, id: NodeId) -> bool {
+        self.0.resolve_border_shape(id).is_some()
+    }
 }
 
 impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
@@ -190,6 +198,8 @@ impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
     }
 
     #[inline]
+    fn is_inert(&self, id: NodeId) -> bool { self.0.is_inert(id) }
+
     fn promoted_rect(&self, id: NodeId) -> Option<LayoutRect> {
         self.0.promoted_rect(id)
     }
@@ -380,11 +390,32 @@ pub fn for_each_scrollbar_thumb(
     scroll: (f32, f32),
     content: (f32, f32),
     overscroll: (f32, f32),
+    emit: impl FnMut(LayoutRect, f32, ColorRgba),
+) {
+    for_each_scrollbar_thumb_rtl(rect, scroll, content, overscroll, false, emit);
+}
+
+/// Direction-aware [`for_each_scrollbar_thumb`]: places the vertical thumb on the left edge under
+/// RTL and maps negative RTL horizontal scroll offsets onto `[0, 1]`.
+#[inline]
+pub fn for_each_scrollbar_thumb_rtl(
+    rect: LayoutRect,
+    scroll: (f32, f32),
+    content: (f32, f32),
+    overscroll: (f32, f32),
+    is_rtl: bool,
     mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
 ) {
-    nativeview_layout::for_each_scrollbar_thumb_geom(rect, scroll, content, overscroll, |r, rad| {
-        emit(r, rad, SCROLLBAR_THUMB_COLOR);
-    });
+    nativeview_layout::for_each_scrollbar_thumb_geom_rtl(
+        rect,
+        scroll,
+        content,
+        overscroll,
+        is_rtl,
+        |r, rad| {
+            emit(r, rad, SCROLLBAR_THUMB_COLOR);
+        },
+    );
 }
 
 /// Returns `true` if `id` itself is effectively `display: none` under `layout_scene`'s cascade.

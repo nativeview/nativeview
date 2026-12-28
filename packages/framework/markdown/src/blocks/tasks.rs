@@ -48,6 +48,7 @@ pub(crate) fn visit_tasks(blocks: &[Block], demo_fallback: bool, f: &mut impl Fn
                 }
             }
             Block::Blockquote { blocks, .. }
+            | Block::Details { blocks, .. }
             | Block::Directive(
                 DirectiveBlock::Callout { blocks, .. } | DirectiveBlock::Custom { blocks, .. },
             ) => visit_tasks(blocks, demo_fallback, f),

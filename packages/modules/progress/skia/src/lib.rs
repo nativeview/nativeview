@@ -8,9 +8,11 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_progress::Progress;
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Visual, has_visual_children, paint_watched_slots};
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
@@ -46,19 +48,26 @@ impl ProgressSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for ProgressSkiaSystem {
+impl CompositorTableSystem for ProgressSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Progress::slot()
     }
 
     #[inline]
-    fn composites_src_over(&self) -> bool {
+    fn invalidates_on_children(&self) -> bool {
         true
     }
 
     #[inline]
-    fn invalidates_on_children(&self) -> bool {
+    fn watched_slots(&self) -> TableSet {
+        paint_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for ProgressSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
         true
     }
 
@@ -72,11 +81,6 @@ impl SkiaTableSystem for ProgressSkiaSystem {
             && store
                 .try_row::<Progress>(node)
                 .is_some_and(|row| row.has_timer_interval() && self.current_epoch_s() < row.timer_end_s())
-    }
-
-    #[inline]
-    fn watched_slots(&self) -> TableSet {
-        paint_watched_slots()
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

@@ -15,11 +15,10 @@ use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionM
 use crate::style_layers::dim_to_length;
 use crate::tables::{
     AlignSelf, BackfaceVisibility, BlendMode, BorderStyle, ColorSchemeHint, ContainerType,
-    CornerCurve,
-    CornerShapeKind, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction,
+    CornerCurve, CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction,
     Isolation, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, TextAlign, TextDecoration,
+    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Scrollbars, TextAlign, TextDecoration,
     TextDecorationStyle, TextOverflow, TextTransform, TouchAction, Transform, TransformStyle,
     Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
 };
@@ -199,6 +198,8 @@ pub trait StylePatchExt: Sized {
         overflow_y(ov: Overflow) => Visual::OVERFLOW_Y, ov;
         /// Sets `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
         fading_edge_length(dp: f32) => Scroll::FADING_EDGE_LENGTH, sanitize(dp).max(0.0);
+        /// Sets `Scroll::scrollbars`.
+        scrollbars(mode: Scrollbars) => Scroll::SCROLLBARS, mode;
         /// Sets `Scroll::overscroll_behavior_x`.
         overscroll_behavior_x(mode: OverscrollBehavior) => Scroll::OVERSCROLL_BEHAVIOR_X, mode;
         /// Sets `Scroll::overscroll_behavior_y`.
@@ -265,6 +266,8 @@ pub trait StylePatchExt: Sized {
         corner_shape_kind(kind: CornerShapeKind) => Visual::CORNER_SHAPE, { if kind != CornerShapeKind::Round { crate::usage::BOX_SHAPE.mark(); } kind };
         /// Sets `Visual::corners_logical` (`true` => `[SS, SE, EE, ES]` mirror in RTL).
         corners_logical(logical: bool) => Visual::CORNERS_LOGICAL, logical;
+        /// Sets `Visual::corner_radius_mode` (`Explicit` vs `Concentric`).
+        corner_radius_mode(mode: CornerRadiusMode) => Visual::CORNER_RADIUS_MODE, { if mode != CornerRadiusMode::Explicit { crate::usage::CONCENTRIC_CORNERS.mark(); } mode };
         /// Sets `Typography::vertical_align`.
         vertical_align(align: VerticalAlign) => Typography::VERTICAL_ALIGN, align;
         /// Sets `Interaction::cursor`.
@@ -601,6 +604,12 @@ pub trait StylePatchExt: Sized {
         backface_visible => Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible;
     }
     patch_alias! {
+        /// Hides scrollbars visually while keeping scrolling functional (`Scrollbars::Never`).
+        scrollbar_none() => scrollbars(Scrollbars::Never);
+        /// Uses platform-default automatic scrollbars (`Scrollbars::Auto`).
+        scrollbar_auto() => scrollbars(Scrollbars::Auto);
+        /// Always reserves or displays scrollbars (`Scrollbars::Always`).
+        scrollbar_always() => scrollbars(Scrollbars::Always);
         /// Disables scroll snapping (`scroll-snap-type: none`).
         scroll_snap_none() => scroll_snap_axis(ScrollSnapAxis::None);
         /// Enables horizontal scroll snapping (`scroll-snap-type: x ...`).

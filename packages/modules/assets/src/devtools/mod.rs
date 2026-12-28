@@ -83,7 +83,7 @@ fn asset_record_value(a: &AssetRecord) -> PluginValue {
         ("cache_hits", PluginValue::Int(a.cache_hits as i64)),
         ("cache_misses", PluginValue::Int(a.cache_misses as i64)),
         ("load_count", PluginValue::Int(a.load_count as i64)),
-        ("last_duration_us", PluginValue::Int(a.last_duration_us as i64)),
+        ("last_duration_us", PluginValue::Int(a.last_duration_us.0 as i64)),
         (
             "last_error",
             match &a.last_error {
@@ -140,7 +140,7 @@ fn build_snapshot(recorder: &AssetsDevToolsRecorder) -> PluginValue {
                     ("kind", PluginValue::str(e.kind.as_str())),
                     ("byte_size", PluginValue::Int(e.byte_size as i64)),
                     ("cache_hit", PluginValue::Bool(e.cache_hit)),
-                    ("duration_us", PluginValue::Int(e.duration_us as i64)),
+                    ("duration_us", PluginValue::Int(e.duration_us.0 as i64)),
                     (
                         "error",
                         match e.error {

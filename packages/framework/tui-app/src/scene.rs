@@ -1,7 +1,7 @@
 //! Single-surface terminal [`AppSceneBackend`] Direct-FFI provider for terminal apps.
 //!
 //! Routes `set_surface_title(ROOT, ...)` to [`TerminalChrome`](nativeview_backend_tui::TerminalChrome)
-//! (`OSC 0`), routes `request_app_quit()` and `close_surface(ROOT, _)` to clean loop shutdown,
+//! (`OSC 0`) and `set_app_progress` to the taskbar indicator (`OSC 9;4`). Routes `request_app_quit()` and `close_surface(ROOT, _)` to clean loop shutdown,
 //! exposes single-surface terminal capabilities and a synthetic primary display matching the live
 //! viewport, and returns [`NvModStatus::Unsupported`] for multi-window / flyout / badge calls.
 
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvModStatus, OwnedHostOps, SurfaceId};
 use nativeview_app_scene::{
-    validate_surface_id, validate_title, AppPresence, AppSceneBackend, AppSceneCapabilities,
+    validate_surface_id, validate_title, AppPresence, AppProgress, AppSceneBackend, AppSceneCapabilities,
     AppSceneService, DisplayInfo, FlyoutReanchorSpec, NvModAppSceneHostOps, SceneState, ScreenRect,
     SurfaceOpenSpec,
 };
@@ -19,16 +19,22 @@ use nativeview_engine::Viewport;
 /// Terminal single-surface [`AppSceneBackend`] provider registered globally on interactive startup.
 pub(crate) struct TuiAppScene {
     viewport: Mutex<Viewport>,
-    pending_title: Mutex<Option<String>>,
+    pending_chrome: Mutex<PendingChrome>,
     quit_requested: AtomicBool,
     wake: Arc<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Default)]
+struct PendingChrome {
+    title: Option<String>,
+    progress: Option<AppProgress>,
 }
 
 impl TuiAppScene {
     pub(crate) fn new(viewport: Viewport, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         Self {
             viewport: Mutex::new(viewport),
-            pending_title: Mutex::new(None),
+            pending_chrome: Mutex::default(),
             quit_requested: AtomicBool::new(false),
             wake,
         }
@@ -38,18 +44,26 @@ impl TuiAppScene {
         *self.viewport.lock().unwrap_or_else(|e| e.into_inner()) = viewport;
     }
 
-    pub(crate) fn take_pending_title(&self) -> Option<String> {
-        self.pending_title
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+    pub(crate) fn drain_chrome(&self, host: &mut crate::host::AppHost) {
+        use nativeview_backend_tui::Osc94Indicator;
+        let pending = std::mem::take(&mut *self.pending_chrome.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(title) = pending.title {
+            host.backend_mut().set_window_title((!title.is_empty()).then_some(title));
+        }
+        if let Some(progress) = pending.progress {
+            host.backend_mut().set_indicator(match progress {
+                AppProgress::Clear => None,
+                AppProgress::Indeterminate => Some(Osc94Indicator::Indeterminate),
+                AppProgress::Normal(n) => Some(Osc94Indicator::Normal(n)),
+                AppProgress::Error(n) => Some(Osc94Indicator::Error(n)),
+                AppProgress::Warning(n) => Some(Osc94Indicator::Warning(n)),
+            });
+        }
     }
 
-    pub(crate) fn has_pending_title(&self) -> bool {
-        self.pending_title
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
+    pub(crate) fn has_pending_chrome(&self) -> bool {
+        let pending = self.pending_chrome.lock().unwrap_or_else(|e| e.into_inner());
+        pending.title.is_some() || pending.progress.is_some()
     }
 
     #[inline]
@@ -82,6 +96,12 @@ impl AppSceneBackend for TuiAppScene {
 
     fn set_app_badge(&self, _label: Option<String>) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
+    }
+
+    fn set_app_progress(&self, progress: AppProgress) -> Result<(), NvModStatus> {
+        self.pending_chrome.lock().unwrap_or_else(|e| e.into_inner()).progress = Some(progress);
+        (self.wake)();
+        Ok(())
     }
 
     fn request_app_quit(&self) -> Result<(), NvModStatus> {
@@ -118,7 +138,7 @@ impl AppSceneBackend for TuiAppScene {
             return Err(NvModStatus::InvalidArg);
         }
         validate_title(title)?;
-        *self.pending_title.lock().unwrap_or_else(|e| e.into_inner()) = Some(title.to_owned());
+        self.pending_chrome.lock().unwrap_or_else(|e| e.into_inner()).title = Some(title.to_owned());
         (self.wake)();
         Ok(())
     }
@@ -258,12 +278,9 @@ mod tests {
             .set_surface_title(SurfaceId::ROOT.raw(), "Terminal App")
             .expect("set_surface_title ROOT");
         assert_eq!(wakes.load(Ordering::Acquire), 1);
-        let queued = scene.take_pending_title().expect("queued title");
-        assert_eq!(queued, "Terminal App");
-        assert!(scene.take_pending_title().is_none());
-
         let mut host = controls(ColorScheme::Dark);
-        assert!(host.backend_mut().set_window_title(Some(queued)));
+        scene.drain_chrome(&mut host);
+        assert!(!scene.has_pending_chrome());
         assert!(host.backend().has_pending_chrome());
         let mut ansi = Vec::new();
         assert!(host.backend_mut().flush_pending_chrome(&mut ansi));
@@ -328,6 +345,23 @@ mod tests {
             Err(NvModStatus::Unsupported)
         );
 
+        use nativeview_app_scene::AppProgress::*;
+        client.set_app_progress(Normal(9)).unwrap();
+        for (progress, expected) in [
+            (Normal(255), "\x1b]9;4;1;100\x1b\\"),
+            (Error(0), "\x1b]9;4;2;0\x1b\\"),
+            (Indeterminate, "\x1b]9;4;3\x1b\\"),
+            (Warning(71), "\x1b]9;4;4;71\x1b\\"),
+            (Clear, "\x1b]9;4;0\x1b\\"),
+        ] {
+            client.set_app_progress(progress).unwrap();
+            assert!(scene.has_pending_chrome());
+            scene.drain_chrome(&mut host);
+            ansi.clear();
+            assert!(host.backend_mut().flush_pending_chrome(&mut ansi));
+            assert_eq!(ansi, expected.as_bytes());
+        }
+        assert_eq!(wakes.load(Ordering::Acquire), 7);
         assert_eq!(client.close_surface(2, true), Err(NvModStatus::InvalidArg));
         assert!(!scene.quit_requested());
 
@@ -335,7 +369,7 @@ mod tests {
             .close_surface(SurfaceId::ROOT.raw(), false)
             .expect("close_surface ROOT");
         assert!(scene.quit_requested());
-        assert_eq!(wakes.load(Ordering::Acquire), 2);
+        assert_eq!(wakes.load(Ordering::Acquire), 8);
 
         let wakes2 = Arc::new(AtomicUsize::new(0));
         let wakes2_cb = Arc::clone(&wakes2);

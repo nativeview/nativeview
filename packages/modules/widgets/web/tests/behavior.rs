@@ -64,7 +64,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
         &mut tx,
         action_node,
         &WidgetActionRow {
-            action_id: 0x00ab_cdef_1234_5678,
+            action_id: nativeview_widgets::WidgetActionId(0x00ab_cdef_1234_5678),
             schema_hash: 0x1111_2222_3333_4444,
             flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
             codec: WidgetActionCodec::NvCodec,
@@ -180,7 +180,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
         &mut tx2,
         action_node,
         &WidgetActionRow {
-            action_id: 0x00ab_cdef_1234_5678,
+            action_id: nativeview_widgets::WidgetActionId(0x00ab_cdef_1234_5678),
             schema_hash: 0x1111_2222_3333_4444,
             flags: 0,
             codec: WidgetActionCodec::NvCodec,
@@ -367,7 +367,7 @@ fn widget_web_system_steady_state_commit_is_zero_alloc() {
         &mut tx,
         node,
         &WidgetActionRow {
-            action_id: 0x1122_3344_5566_7788,
+            action_id: nativeview_widgets::WidgetActionId(0x1122_3344_5566_7788),
             schema_hash: 0x99aa_bbcc_ddee_ff00,
             flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL,
             codec: WidgetActionCodec::NvCodec,

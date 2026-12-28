@@ -396,3 +396,52 @@ fn link_web_system_write_ssr_attrs_is_zero_alloc_on_preallocated_buffer() {
     assert!(buf.contains("target=\"_blank\""), "buf={buf}");
     assert!(buf.contains("rel=\"noopener noreferrer nofollow\""), "buf={buf}");
 }
+
+#[test]
+fn link_web_system_scopes_same_document_fragment_hrefs_with_id_scope() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (skip, ext, main) = {
+        let mut tx = store.tx();
+        let skip = tx.create();
+        let ext = tx.create();
+        let main = tx.create();
+        tx.set_children(NodeId::ROOT, &[skip, ext, main]);
+        tx.edit::<Link>(skip).href("#main-content");
+        tx.edit::<TextContent>(skip).text("Skip to content");
+        tx.edit::<Link>(ext).href("https://example.com/#section");
+        tx.edit::<TextContent>(ext).text("External");
+        tx.edit::<DebugId>(main).id("main-content");
+        tx.commit_into(&mut changes);
+        (skip, ext, main)
+    };
+    let _ = (skip, ext, main);
+
+    let mut scoped = WebBackend::new().with_id_scope("island-a");
+    install_linking_web(&mut scoped);
+    let ssr_scoped = scoped.render_ssr(&store);
+    assert!(
+        ssr_scoped.html.contains("href=\"#island-a--main-content\""),
+        "same-document fragment href must match scoped DOM id: {}",
+        ssr_scoped.html
+    );
+    assert!(
+        ssr_scoped.html.contains("id=\"island-a--main-content\""),
+        "target landmark must carry scoped DOM id: {}",
+        ssr_scoped.html
+    );
+    assert!(
+        ssr_scoped.html.contains("href=\"https://example.com/#section\""),
+        "external URLs with fragments must remain untouched: {}",
+        ssr_scoped.html
+    );
+
+    let mut unscoped = WebBackend::new();
+    install_linking_web(&mut unscoped);
+    let ssr_unscoped = unscoped.render_ssr(&store);
+    assert!(
+        ssr_unscoped.html.contains("href=\"#main-content\""),
+        "unscoped surface must emit raw fragment href: {}",
+        ssr_unscoped.html
+    );
+}

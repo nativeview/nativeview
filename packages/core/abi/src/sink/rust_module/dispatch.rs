@@ -136,11 +136,23 @@ where
     res.unwrap_or_else(|_| NvModStatus::InternalError.as_i32())
 }
 
+/// Zero-cost wire request identifier carried by [`RustWireResponder`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct WireRequestId(u64);
+
+impl WireRequestId {
+    #[inline(always)]
+    const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 /// One-shot, cross-thread completion handle passed to [`dispatch_rust_async_wire`] callbacks.
 pub struct RustWireResponder {
     on_done: NvAsyncBytesDone,
     ctx_addr: usize,
-    request_id: u64,
+    request_id: WireRequestId,
     done: Arc<AtomicBool>,
 }
 
@@ -155,7 +167,7 @@ impl RustWireResponder {
             unsafe {
                 (self.on_done)(
                     self.ctx_addr as *mut c_void,
-                    self.request_id,
+                    self.request_id.raw(),
                     status.as_i32(),
                     ptr,
                     bytes.len(),
@@ -226,7 +238,7 @@ where
     let responder = RustWireResponder {
         on_done,
         ctx_addr: done_ctx as usize,
-        request_id,
+        request_id: WireRequestId(request_id),
         done: Arc::clone(&done),
     };
     let dispatch_res = catch_unwind(AssertUnwindSafe(move || {

@@ -18,6 +18,8 @@ nativeview-host-services = { workspace = true }
 nativeview-system-env = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["MediaQueryList"] }
 nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

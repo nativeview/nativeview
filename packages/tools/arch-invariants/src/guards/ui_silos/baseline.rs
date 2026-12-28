@@ -12,18 +12,7 @@ pub const UI_PUBLIC_IMPORTS_BASELINE_FILE: &str =
 pub const UI_COMPONENTS_PRIVATE_IMPORT_ALLOWLIST: &[&str] = &[
     "packages/framework/ui/src/components/command_palette/mod.rs",
     "packages/framework/ui/src/components/data_grid/view.rs",
-    "packages/framework/ui/src/components/date/picker/mod.rs",
-    "packages/framework/ui/src/components/date/picker/range.rs",
-    "packages/framework/ui/src/components/document/preview.rs",
     "packages/framework/ui/src/components/feedback/toast/mod.rs",
-    "packages/framework/ui/src/components/inputs/form_view.rs",
     "packages/framework/ui/src/components/inputs/native/slider.rs",
-    "packages/framework/ui/src/components/inputs/rotary_dial/mod.rs",
-    "packages/framework/ui/src/components/inputs/slider.rs",
-    "packages/framework/ui/src/components/layout/dock/mod.rs",
-    "packages/framework/ui/src/components/overlays/sheet/dock.rs",
     "packages/framework/ui/src/components/overlays/sheet/mod.rs",
-    "packages/framework/ui/src/components/table/cells.rs",
-    "packages/framework/ui/src/components/table/mod.rs",
-    "packages/framework/ui/src/components/tree_view/mod.rs",
 ];

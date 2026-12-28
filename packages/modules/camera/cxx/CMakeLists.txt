@@ -17,6 +17,7 @@ add_library(nv_camera_cxx INTERFACE)
 target_include_directories(nv_camera_cxx
   INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${NV_REPO_ROOT}/packages/modules/media-fit/cxx/include
 )
 target_link_libraries(nv_camera_cxx INTERFACE nv::host_cxx)
 

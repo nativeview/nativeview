@@ -80,6 +80,8 @@
 pub mod c_api;
 /// Thread-safe bounded LRU [`ImageCache`], streaming PNG codec, and `data:`/`file://` loaders.
 pub mod cache;
+/// Cross-platform visual capture primitives ([`ViewportSnapshot`], [`SubtreeCapture`], [`CaptureBackend`]).
+pub mod capture;
 /// Opt-in runtime `nv.image` DevTools plugin and cache/decode telemetry recorder (`devtools` feature).
 #[cfg(feature = "devtools")]
 pub mod devtools;
@@ -98,6 +100,10 @@ pub mod layout_hooks;
 pub mod loader;
 /// Shared quantization buckets, retry backoff, and cache policy constants.
 pub mod policy;
+/// Client raster operations: crop, circular mask, resize, EXIF (`1..=8`), and bounded PNG/JPEG/WebP encoding.
+pub mod raster;
+/// Responsive `srcset` / `sizes`, AVIF/WebP negotiation, and progressive reveal flags.
+pub mod responsive;
 /// `nv.image` sparse word table and `nv.res.image_src` zero-copy flat resource.
 pub mod table;
 
@@ -119,9 +125,9 @@ pub use cache::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
     decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png, format_encoded_bytes_key,
     image_key_hash, image_key_hash_from_src_hash, image_src_hash, lock_shared_image_cache,
-    peek_image_dimensions, peek_png_dimensions, DecodeMode, DecodedImage,
+    peek_image_dimensions, peek_png_dimensions, sniff_image_mime, DecodeMode, DecodedImage,
     ImageCache, ImageDecodeError, ImageKeyHash, ImageLookup, ImageSlot, ImageSlotHandle,
-    DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES,
+    InlineImageBytes, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES,
     IMAGE_HANDLE_FLAG_NATURAL_SIZE, MAX_DECODED_IMAGE_BYTES, MAX_IMAGE_CACHE_SLOTS,
     MAX_IMAGE_DIMENSION,
 };
@@ -143,7 +149,28 @@ pub use policy::{
     IMAGE_DECODE_BUCKETS, MAX_HTTP_REDIRECTS, MAX_PENDING_DECODE_JOBS, MAX_RESIZE_MULTIPLIER_X100,
     MIN_RESIZE_MULTIPLIER_X100, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
 };
-pub use table::{read_image_src, Image, ImageValue, ImageSrc, ImageSrcView, MAX_IMAGE_BYTES};
+pub use responsive::{
+    evaluate_sizes, format_srcset, is_safe_image_uri, parse_srcset,
+    resolve_validated_image_source, sanitize_srcset_with, select_responsive_candidate,
+    validate_placeholder_uri, validate_sizes, ImageCandidate, ImageDescriptor, ImageFlags,
+    ImageFormat, ImageRevealPhase, ImageRevealState, ParsedSrcsetCandidate, PreparedSrcset,
+    SrcsetError, MAX_IMAGE_SIZES_BYTES, MAX_IMAGE_SRCSET_BYTES,
+};
+pub use table::{
+    read_image_src, read_image_src_shared, Image, ImageSrc, ImageSrcView, ImageValue,
+    MAX_IMAGE_BYTES,
+};
+pub use capture::{
+    encode_captured_rgba, CaptureBackend, CaptureError, CaptureOptions, CaptureResult,
+    CaptureTarget, SubtreeCapture, ViewportSnapshot,
+};
+pub use raster::{
+    apply_exif_orientation, crop_image, encode_image_bounded, encode_rgba, encode_rgba_jpeg,
+    encode_rgba_webp, fit_within, parse_exif_orientation, parse_tiff_orientation,
+    process_decoded_image, process_image_pipeline, register_image_encoder, resize_image, CropRect,
+    EncodedImage, ExifOrientation, ImageEncodeFormat, ImageEncodeOptions, ImageEncoder,
+    ImagePipelineOptions, ImageRasterError, NormalizedCrop, ResizeFilter,
+};
 
 #[cfg(doctest)]
 mod mdx_doctests {

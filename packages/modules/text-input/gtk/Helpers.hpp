@@ -154,6 +154,16 @@ inline void update_gtk_multiline_placeholder(GtkWidget* text_view, GtkWidget* la
   gtk_widget_set_visible(label, show ? TRUE : FALSE);
 }
 
+inline void clear_gtk_placeholder_css(GtkWidget* target, GtkCssProvider*& provider) noexcept {
+  if (provider == nullptr) return;
+  if (target != nullptr) {
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gtk_style_context_remove_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider));
+    G_GNUC_END_IGNORE_DEPRECATIONS
+  }
+  g_clear_object(&provider);
+}
+
 inline void sync_gtk_placeholder_color(GtkWidget* widget, GtkWidget* label, bool multiline,
                                        GtkCssProvider*& provider, std::optional<uint32_t>& cached,
                                        std::optional<uint32_t> rgba) noexcept {
@@ -163,16 +173,15 @@ inline void sync_gtk_placeholder_color(GtkWidget* widget, GtkWidget* label, bool
   if (target == nullptr) return;
   if (multiline) gtk_widget_set_opacity(target, rgba.has_value() ? 1.0 : 0.45);
   if (!rgba.has_value()) {
-    if (provider != nullptr) {
-      gtk_style_context_remove_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider));
-      g_clear_object(&provider);
-    }
+    clear_gtk_placeholder_css(target, provider);
     return;
   }
   if (provider == nullptr) {
     provider = gtk_css_provider_new();
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
     gtk_style_context_add_provider(gtk_widget_get_style_context(target), GTK_STYLE_PROVIDER(provider),
                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    G_GNUC_END_IGNORE_DEPRECATIONS
   }
   const uint32_t c = *rgba;
   char css[128];

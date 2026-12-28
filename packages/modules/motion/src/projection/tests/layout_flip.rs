@@ -6,7 +6,7 @@ use nativeview_abi::NodeId;
 use nativeview_tables::tables::Transform;
 
 use super::*;
-use crate::projection::LayoutAnimMode::{Bounds, Position, PreserveAspect};
+use crate::projection::LayoutAnimMode::{Bounds, LocalPosition, Position, PreserveAspect};
 use crate::spring::MotionPreference;
 
 fn single(mode: LayoutAnimMode, from: LayoutRect) -> (Harness, NodeId) {
@@ -195,4 +195,128 @@ fn hidden_nodes_drop_their_flight() {
     t.rects.insert(a, rect(0.0, 0.0, 100.0, 100.0));
     t.layout();
     assert!(t.eng.pose(a).is_none(), "re-shown nodes seed instead of flying from a stale box");
+}
+
+#[test]
+fn local_position_rides_with_parent_reflow_and_glides_on_in_place_widening() {
+    let mut t = Harness::new();
+    let (row, slot_left, slot_right) = t.commit(|tx| {
+        let r = node(tx, NodeId::ROOT, None);
+        let l = node(tx, r, layout(LocalPosition));
+        let ri = node(tx, r, layout(LocalPosition));
+        (r, l, ri)
+    });
+    t.rects.insert(row, rect(160.0, 850.0, 60.0, 40.0));
+    t.rects.insert(slot_left, rect(160.0, 850.0, 30.0, 40.0));
+    t.rects.insert(slot_right, rect(190.0, 850.0, 30.0, 40.0));
+    t.layout();
+
+    // Parent reflows across the viewport (e.g. responsive 1x6 -> 2x3 grid + font scale shrink):
+    // local-position children must stay locked inside the parent with zero detached flight.
+    t.rects.insert(row, rect(250.0, 420.0, 46.0, 30.0));
+    t.rects.insert(slot_left, rect(250.0, 420.0, 23.0, 30.0));
+    t.rects.insert(slot_right, rect(273.0, 420.0, 23.0, 30.0));
+    t.layout();
+    assert!(
+        t.eng.pose(slot_left).is_none() && t.eng.pose(slot_right).is_none(),
+        "parent reflow must not detach LocalPosition slots"
+    );
+    assert!(!t.eng.needs_tick(), "no spurious reflow flight");
+
+    // Parent stays centered in place while widening by +18px (e.g. "9°" -> "10°"):
+    // sibling slots glide horizontally from their previous positions.
+    t.rects.insert(row, rect(241.0, 420.0, 64.0, 30.0));
+    t.rects.insert(slot_left, rect(241.0, 420.0, 23.0, 30.0));
+    t.rects.insert(slot_right, rect(282.0, 420.0, 23.0, 30.0));
+    t.layout();
+    let p_right = t.eng.pose(slot_right).expect("in-place widening starts a horizontal glide");
+    assert!((p_right.flip.translate.0 - (-9.0)).abs() < 1e-3, "right slot starts at old x: {:?}", p_right.flip);
+    assert!(p_right.flip.translate.1.abs() < 1e-3, "no vertical drift: {:?}", p_right.flip);
+
+    // Mid-flight parent reflow shifts the live flight rigidly with the parent instead of detaching.
+    t.tick(3);
+    let vis_before = t.visual(slot_right);
+    t.rects.insert(row, rect(141.0, 220.0, 64.0, 30.0));
+    t.rects.insert(slot_left, rect(141.0, 220.0, 23.0, 30.0));
+    t.rects.insert(slot_right, rect(182.0, 220.0, 23.0, 30.0));
+    t.layout();
+    assert_hero(
+        t.visual(slot_right),
+        HeroRect { x: vis_before.x - 100.0, y: vis_before.y - 200.0, ..vis_before },
+        1e-2,
+    );
+    t.settle();
+    assert_hero(t.visual(slot_right), h(rect(182.0, 220.0, 23.0, 30.0)), 1e-3);
+
+    // Parent translates AND slot shifts horizontally in the same frame (e.g. card moves while a
+    // digit is inserted): parent delta carries rigidly, only the +12px intra-parent shift glides.
+    t.rects.insert(row, rect(241.0, 320.0, 64.0, 30.0));
+    t.rects.insert(slot_left, rect(241.0, 320.0, 23.0, 30.0));
+    t.rects.insert(slot_right, rect(294.0, 320.0, 23.0, 30.0));
+    t.layout();
+    let p_combo = t.eng.pose(slot_right).expect("intra-parent shift must animate despite parent move");
+    assert!((p_combo.flip.translate.0 - (-12.0)).abs() < 1e-2, "only intra-parent dx glides: {:?}", p_combo.flip);
+    assert!(p_combo.flip.translate.1.abs() < 1e-2, "parent dy carried cleanly: {:?}", p_combo.flip);
+    t.settle();
+
+    // Scroll-only layout pass must carry a running flight exactly once (no 2x double-shift).
+    t.rects.insert(row, rect(241.0, 320.0, 80.0, 30.0));
+    t.rects.insert(slot_right, rect(310.0, 320.0, 23.0, 30.0));
+    t.layout();
+    t.tick(2);
+    let vis_pre_scroll = t.visual(slot_right);
+    t.rects.insert(row, rect(241.0, 280.0, 80.0, 30.0));
+    t.rects.insert(slot_right, rect(310.0, 280.0, 23.0, 30.0));
+    t.eng.on_layout(&FakeLayout { store: &t.store, rects: &t.rects, offsets: &t.offsets }, true);
+    assert_hero(
+        t.visual(slot_right),
+        HeroRect { y: vis_pre_scroll.y - 40.0, ..vis_pre_scroll },
+        1e-2,
+    );
+    t.settle();
+
+    // Under a scaled ancestor (like a 3D-tilted OLED readout with scale_y = 0.8), parent reflow
+    // maps layout delta through the ancestor linear matrix so visual position tracks rigidly.
+    let (scaled_wrap, s_row, s_slot) = t.commit(|tx| {
+        let w = node(tx, NodeId::ROOT, None);
+        tx.edit::<Transform>(w).scale_y(0.8);
+        let r = node(tx, w, None);
+        let s = node(tx, r, layout(LocalPosition));
+        (w, r, s)
+    });
+    t.rects.insert(scaled_wrap, rect(0.0, 0.0, 200.0, 200.0));
+    t.rects.insert(s_row, rect(50.0, 50.0, 40.0, 30.0));
+    t.rects.insert(s_slot, rect(50.0, 50.0, 20.0, 30.0));
+    t.layout();
+    t.rects.insert(s_row, rect(50.0, 100.0, 40.0, 30.0));
+    t.rects.insert(s_slot, rect(50.0, 100.0, 20.0, 30.0));
+    t.layout();
+    assert!(
+        t.eng.pose(s_slot).is_none() && !t.eng.needs_tick(),
+        "scaled ancestor reflow must carry LocalPosition in viewport space with zero jump"
+    );
+}
+
+#[test]
+fn text_leaves_inherit_counter_scale_until_the_bounds_ancestor_is_removed() {
+    use nativeview_tables::tables::TextContent;
+    let mut t = Harness::new();
+    let (parent, text) = t.commit(|tx| {
+        let p = node(tx, NodeId::ROOT, layout(Bounds));
+        let c = node(tx, p, None);
+        tx.edit::<TextContent>(c).text("Read me");
+        (p, c)
+    });
+    t.rects.insert(parent, rect(0.0, 0.0, 100.0, 100.0));
+    t.rects.insert(text, rect(10.0, 20.0, 72.0, 14.0));
+    t.layout();
+    t.rects.insert(parent, rect(0.0, 0.0, 300.0, 50.0));
+    t.layout();
+    for _ in 0..24 {
+        let v = t.visual(text);
+        assert!((v.width - 72.0).abs() < 0.001 && (v.height - 14.0).abs() < 0.001);
+        t.tick(1);
+    }
+    t.commit(|tx| write_layout_projection(tx, parent, None));
+    assert_eq!(t.eng.tracked_len(), 0);
 }

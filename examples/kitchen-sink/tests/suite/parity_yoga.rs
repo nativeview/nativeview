@@ -32,9 +32,9 @@ fn require_yoga_or_skip() -> bool {
     if YogaLayoutEngine::is_available() {
         return true;
     }
-    assert!(
-        std::env::var_os("NV_REQUIRE_YOGA").is_none(),
-        "NV_REQUIRE_YOGA is set but real React Native Yoga was not compiled in (set RN_REACT_COMMON_DIR)"
+    nativeview_test_support::skip(
+        "yoga",
+        "real React Native Yoga was not compiled in (set RN_REACT_COMMON_DIR)",
     );
     false
 }

@@ -266,3 +266,130 @@ fn rust_impl_direct_module_emits_unified_client_with_events_and_no_legacy_ts_was
         }
     }
 }
+
+#[test]
+fn dart_recursive_struct_no_stack_overflow_and_ts_event_encoders_size_dynamic_values() {
+    let spec = parse_hybrid_rust_spec(
+        r#"
+        #[nativeview_hybrid_spec(namespace = "fetch_demo")]
+        pub mod ffi {
+            #[repr(u16)]
+            #[nv_hybrid_enum]
+            pub enum StatusCode { Ok = 200, Missing = 404 }
+
+            #[nv_hybrid_tagged_enum]
+            pub enum Mode {
+                #[tag(0)]
+                Foreground,
+                #[tag(1)]
+                Background(String),
+            }
+
+            #[nv_hybrid_struct]
+            pub struct Header {
+                pub name: String,
+                pub value: String,
+            }
+
+            #[nv_hybrid_struct]
+            pub struct NestedCfg {
+                pub retries: u32,
+                pub enabled: bool,
+            }
+
+            #[nv_hybrid_struct]
+            pub struct SessionCfg {
+                pub nested: NestedCfg,
+                pub mode: Mode,
+                pub headers: Vec<Header>,
+            }
+
+            #[nv_hybrid_struct]
+            pub struct TreeNode {
+                pub label: String,
+                pub children: Vec<TreeNode>,
+            }
+
+            #[nv_hybrid_module(binding = "direct", impl = "rust")]
+            pub trait FetchDemo {
+                fn create_session(cfg: SessionCfg) -> Result<u64, NvModStatus>;
+                #[event]
+                fn stream_chunk(stream_id: u64, chunk: Vec<u8>, eof: bool);
+                #[event]
+                fn rich_update(
+                    code: StatusCode,
+                    title: String,
+                    headers: Vec<Header>,
+                    cfg: SessionCfg,
+                    note: Option<String>,
+                    scores: Vec<Option<u32>>,
+                    tree: TreeNode,
+                    extra: NvValue,
+                );
+            }
+
+            #[nv_hybrid_module(binding = "direct", impl = "host")]
+            pub trait ClipboardDemo {
+                async fn write_files(paths: Vec<String>) -> Result<(), NvModStatus>;
+            }
+        }
+        "#,
+    )
+    .expect("parse fetch_demo spec");
+
+    // Cycle-aware `struct_supports_bin_codec` must not stack overflow on recursive `TreeNode`.
+    let dart = generate_hybrid_target(&spec, HybridTarget::Dart).expect("generate dart");
+    let dart_src: String = dart.files.iter().map(|f| f.content.as_str()).collect();
+    assert!(dart_src.contains("class TreeNode"), "Dart must emit recursive TreeNode");
+
+    let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate ts");
+    let ts_src: String = ts.files.iter().map(|f| f.content.as_str()).collect();
+    assert!(
+        ts_src.contains("writeFiles(paths: ReadonlyArray<string>, requestId: number): void | Promise<void>;"),
+        "TS host provider must accept ReadonlyArray<string> matching client signature:\n{ts_src}"
+    );
+    assert!(
+        ts_src.contains("export function encodeFetchDemoStreamChunkEventPayload(ev: FetchDemoStreamChunkEvent): Uint8Array"),
+        "TS direct codegen must generate single-source event wire encoders:\n{ts_src}"
+    );
+    assert!(
+        ts_src.contains("new _nv.WireWriter(13 + ev.chunk.byteLength)"),
+        "generated TS event encoder must pre-size WireWriter to avoid chunk buffer growth:\n{ts_src}"
+    );
+    let rich_fn = ts_src
+        .split("export function encodeFetchDemoRichUpdateEventPayload")
+        .nth(1)
+        .and_then(|s| s.split("\n}\n").next())
+        .expect("rich event function body");
+    assert!(
+        rich_fn.contains("function sizeTreeNode(_v: TreeNode): number {"),
+        "recursive struct must emit named local `sizeTreeNode` helper:\n{rich_fn}"
+    );
+    assert!(
+        rich_fn.contains("new _nv.WireWriter(28 + (ev.title.length <= 64 ? ev.title.length * 3 : _nv.utf8ByteLen(ev.title))"),
+        "u16 enum (2B) + putStr exact reservation + vec/nested/value fixed headers must sum canonically to 28:\n{rich_fn}"
+    );
+    assert!(
+        rich_fn.contains("sizeTreeNode(ev.tree)"),
+        "recursive struct event field must invoke `sizeTreeNode(ev.tree)`:\n{rich_fn}"
+    );
+    assert!(
+        rich_fn.contains("_nv.dynamicValueByteLen(ev.extra)"),
+        "HybridType::Value event field must size dynamically via `_nv.dynamicValueByteLen`:\n{rich_fn}"
+    );
+
+    let dir = std::env::temp_dir().join(format!("nv_fetch_demo_tsc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp tsc dir");
+    let _ = crate::common::ts::prepare_offline_host_ts_pkg(&dir);
+    for file in &ts.files {
+        let name = std::path::Path::new(&file.relative_path)
+            .file_name()
+            .expect("ts filename");
+        std::fs::write(dir.join(name), &file.content).expect("write generated ts");
+    }
+    let tsconfig = dir.join("tsconfig.json");
+    std::fs::write(&tsconfig, crate::common::ts::STRICT_TSCONFIG).expect("write tsconfig");
+    crate::common::ts::run_tsc_no_emit(&tsconfig);
+    let _ = std::fs::remove_dir_all(&dir);
+}

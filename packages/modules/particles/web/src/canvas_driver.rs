@@ -7,11 +7,11 @@ use nativeview_particles::{
     EmissionMode, Particle, ParticleConfig, ParticlePool, ParticleShape,
     PARTICLE_FLAG_REDUCED_MOTION,
 };
-use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
+use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
 use nativeview_store::NodeId;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 #[wasm_bindgen(inline_js = "
 let rafId = 0;
@@ -80,16 +80,7 @@ thread_local! {
     static DRIVER: RefCell<DriverState> = RefCell::new(DriverState::default());
 }
 
-pub(crate) fn ensure_canvas(existing: Option<Element>) -> Option<HtmlCanvasElement> {
-    if let Some(el) = existing
-        && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
-    {
-        return Some(canvas);
-    }
-    let doc = web_sys::window()?.document()?;
-    let el = doc.create_element("canvas").ok()?;
-    el.dyn_into::<HtmlCanvasElement>().ok()
-}
+pub(crate) use nativeview_backend_web::ensure_surface_element as ensure_canvas;
 
 fn measure_canvas_css(canvas: &HtmlCanvasElement) -> (f32, f32, f64) {
     let dpr = web_sys::window()

@@ -1,0 +1,102 @@
+[package]
+name = "nativeview-drag-out"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Native OS cross-app drag-out sources with custom drag previews for files, images, URLs, and text"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "drag_out"
+java_package = "io.github.nativeview.drag_out"
+swift_target = "NativeViewDragOutApple"
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "drag_out"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "drag-out"
+guard_target = "nv_drag_out_cxx"
+target = "nv::drag_out_linux"
+raw_targets = ["nv_drag_out_linux"]
+include = "<nv/drag_out/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::DragOutHostRegistration, nv::drag_out::make_linux_host> drag_out_;\n"
+set_sink = "    drag_out_.set_event_sink(sink);\n"
+register = "    rc = drag_out_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    drag_out_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.gtk]
+subdir = "drag-out"
+guard_target = "nv_drag_out_cxx"
+target = "nv::drag_out_gtk"
+raw_targets = ["nv_drag_out_gtk"]
+include = "<nv/drag_out/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::DragOutHostRegistration, nv::drag_out::make_gtk_host> drag_out_;\n"
+set_sink = "    drag_out_.set_event_sink(sink);\n"
+register = "    rc = drag_out_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    drag_out_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.qt]
+subdir = "drag-out"
+guard_target = "nv_drag_out_cxx"
+target = "nv::drag_out_qt"
+raw_targets = ["nv_drag_out_qt"]
+include = "<nv/drag_out/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::DragOutHostRegistration, nv::drag_out::make_qt_host> drag_out_;\n"
+set_sink = "    drag_out_.set_event_sink(sink);\n"
+register = "    rc = drag_out_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    drag_out_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "drag-out"
+guard_target = "nv_drag_out_cxx"
+target = "nv::drag_out_win"
+raw_targets = ["nv_drag_out_win"]
+include = "<nv/drag_out/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::DragOutHostRegistration, nv::drag_out::make_windows_host> drag_out_;\n"
+set_sink = "    drag_out_.set_event_sink(sink);\n"
+register = "    rc = drag_out_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    drag_out_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "drag-out"
+guard_target = "nv_drag_out_cxx"
+target = "nv::drag_out_apple"
+raw_targets = ["nv_drag_out_apple"]
+include = "<nv/drag_out/apple/host.generated.hpp>"
+members = "  NvDirectEventSink drag_out_sink_{};\n"
+set_sink = "    drag_out_sink_ = sink;\n"
+register = "    rc = nv::drag_out::bind_apple(reg, unreg, wire, drag_out_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::drag_out::unbind_apple();\n"

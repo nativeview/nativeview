@@ -25,6 +25,7 @@ mod snapshot;
 pub mod stacking;
 mod style_cascade;
 mod text_overflow;
+mod visibility;
 pub(crate) use style_cascade::state_rules_patch_direction;
 pub use style_cascade::{
     EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
@@ -36,8 +37,8 @@ use std::sync::Arc;
 use nativeview_engine::drag::DragPayloadRegistry;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, SurfaceEventTracker};
-use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll};
+use nativeview_store::{NodeId, NodeStore, SurfaceEventTracker};
+use nativeview_tables::tables::Layout as NvLayout;
 
 use crate::{
     DynLayoutEngine, HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
@@ -72,14 +73,15 @@ pub use scroll::engine::{
     default_px_per_line, normalize_shift_wheel,
 };
 pub use scroll::snap::{
-    AxisSnapParams, ResolvedSnapTarget, SceneSnapItemIter, SnapItemSpan, item_snap_offset,
-    resolve_axis_snap, resolve_axis_snap_iter, resolve_scene_active_snap_index,
-    resolve_scene_axis_snap, scroll_snap_proximity_threshold,
+    AxisSnapParams, ResolvedSnapContainer, ResolvedSnapTarget, SceneSnapItemIter, SnapItemIndex,
+    SnapItemSpan, item_snap_offset, resolve_axis_snap, resolve_axis_snap_iter,
+    resolve_scene_active_snap_index, resolve_scene_axis_snap, scroll_snap_proximity_threshold,
 };
 pub use scroll::extent::{
     SCROLLBAR_THUMB_COLOR, compute_scroll_content_size, effective_scrollbar_content,
-    for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, scrollbar_thumb_drag_offset,
-    scrollbar_thumbs, shows_scrollbars,
+    for_each_scrollbar_thumb_geom, for_each_scrollbar_thumb_geom_rtl, intersect_rects,
+    intersects_clip, scrollbar_thumb_drag_offset, scrollbar_thumb_drag_offset_rtl,
+    scrollbar_thumbs, scrollbar_thumbs_rtl, shows_scrollbars,
 };
 pub use hit::{
     EpochTransformOverrides, HitOverrideSourceId, HitOverrides, TransformOverrides,
@@ -96,6 +98,11 @@ pub use stacking::{
     classify_node_sc_with_parent_display, resolve_node_sc_state, visible_item_band,
     visible_point_band,
 };
+
+/// Typed `NodeStore::instance_id()` tag used to invalidate layout listener caches on store swap.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) struct LayoutStoreInstanceId(pub(crate) u64);
 
 /// One surface's laid-out view of a `NodeStore`.
 ///
@@ -118,6 +125,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) scrub_trigger: Option<NodeId>,
     /// See `set_menu_trigger`.
     pub(crate) menu_trigger: Option<fn(&NodeStore, NodeId) -> bool>,
+    /// Open `ContextMenu` on secondary button-down (macOS, Linux) vs release (Windows).
+    pub(crate) context_menu_on_secondary_down: bool,
     /// Opt-in core overlay scrollbar thumb drag (`SkiaBackend`, Windows D2D).
     pub(crate) overlay_scrollbars: bool,
     pub(crate) scrollbar_drag: Option<pointer::ScrollbarDrag>,
@@ -141,14 +150,20 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) commit_changed_marks: Vec<u32>,
     pub(crate) commit_changed_epoch: u32,
     pub(crate) commit_changed_override: Option<bool>,
+    pub(crate) pending_concentric: commit::ConcentricDirtyState,
     pub(crate) layout_emit_marks: Vec<u32>,
     pub(crate) layout_emit_epoch: u32,
     pub(crate) layout_dfs_scratch: Vec<NodeId>,
+    pub(crate) resized_scrollers_scratch: Vec<NodeId>,
+    pub(crate) scroll_seeded_gen: Vec<u32>,
     pub(crate) layout_listeners: SurfaceEventTracker,
-    pub(crate) layout_listeners_store_id: u64,
+    pub(crate) layout_listeners_store_id: LayoutStoreInstanceId,
     pub(crate) last_resize_sizes: Vec<events::ResizeTrackSlot>,
+    pub(crate) visibility_states: Vec<visibility::VisibilityTrackSlot>,
+    pub(crate) visibility_nodes: Vec<NodeId>,
     pub(crate) layout_commit_epoch: u64,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
+    pub(crate) last_focus_request: Vec<(NodeId, u8)>,
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
@@ -157,6 +172,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) hit_test_hooks: SlotRegistry<Arc<dyn LeafHitTestHook>>,
     /// `(paragraph slot, content width)` scratch of [`Self::apply_text_overflow`].
     pub(crate) text_overflow_roots: Vec<(u32, f32)>,
+    /// `(paragraph slot, inset_left, inset_top)` scratch of [`Self::apply_text_overflow`].
+    pub(crate) text_overflow_insets: Vec<(u32, f32, f32)>,
     /// Paragraph epoch the `text-overflow` cuts were last applied at.
     pub(crate) text_overflow_epoch: u64,
 }
@@ -228,6 +245,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             gesture_engine: None,
             scrub_trigger: None,
             menu_trigger: None,
+            context_menu_on_secondary_down: cfg!(not(target_os = "windows")),
             overlay_scrollbars: false,
             scrollbar_drag: None,
             scroll: ScrollOffsets::default(),
@@ -247,14 +265,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_marks: Vec::new(),
             commit_changed_epoch: 0,
             commit_changed_override: None,
+            pending_concentric: commit::ConcentricDirtyState::default(),
             layout_emit_marks: Vec::new(),
             layout_emit_epoch: 0,
             layout_dfs_scratch: Vec::new(),
+            resized_scrollers_scratch: Vec::new(),
+            scroll_seeded_gen: Vec::new(),
             layout_listeners,
-            layout_listeners_store_id: 0,
+            layout_listeners_store_id: LayoutStoreInstanceId(0),
             last_resize_sizes: Vec::new(),
+            visibility_states: Vec::new(),
+            visibility_nodes: Vec::new(),
             layout_commit_epoch: 0,
             focus_dfs_scratch: Vec::new(),
+            last_focus_request: Vec::new(),
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
             last_focus_transition: None,
@@ -262,8 +286,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             drag_contributors: DragPayloadRegistry::new(),
             hit_test_hooks: SlotRegistry::new(),
             text_overflow_roots: Vec::new(),
+            text_overflow_insets: Vec::new(),
             text_overflow_epoch: 0,
         }
+    }
+
+    /// Returns whether secondary mouse press opens `ContextMenu` on button-down (`true` on
+    /// macOS/Linux) or button-up (`false` on Windows).
+    #[inline]
+    pub const fn context_menu_on_secondary_down(&self) -> bool {
+        self.context_menu_on_secondary_down
+    }
+
+    /// Overrides whether secondary mouse press opens `ContextMenu` on button-down (`true`) or
+    /// button-up (`false`). Defaults to the OS convention (`false` on Windows, `true` elsewhere).
+    #[inline]
+    pub fn set_context_menu_on_secondary_down(&mut self, on_down: bool) {
+        self.context_menu_on_secondary_down = on_down;
     }
 
     /// Returns the active [`StoreLayoutEngine`]'s diagnostic name (e.g. `"taffy"`).
@@ -317,6 +356,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.media_env()
     }
 
+    /// Returns a copy of the active `@media` environment with `dark_mode` updated from `scheme`.
+    #[inline]
+    pub fn media_env_with_color_scheme(
+        &self,
+        scheme: nativeview_abi::ColorScheme,
+    ) -> nativeview_tables::media::MediaEnv {
+        let mut env = self.media_env();
+        env.dark_mode = scheme.is_dark();
+        env
+    }
+
     /// Returns the currently installed [`TextMeasurer`].
     #[inline]
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
@@ -340,6 +390,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn swap_layout_engine<L2: StoreLayoutEngine>(mut self, mut next: L2) -> LaidOutScene<L2> {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
         next.set_media_env(self.layout.media_env());
+        next.set_display_corners(self.layout.display_corners());
         for &slot in self.measure_hooks.order_slots() {
             if let Some(hook) = self.measure_hooks.get(slot) {
                 next.register_measure_hook(slot, Arc::clone(hook));
@@ -348,6 +399,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.overlays.clear();
         self.scroll_bounds_cache.get_mut().reset();
         self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
+        self.visibility_states.fill(visibility::VisibilityTrackSlot::UNEMITTED);
+        self.resized_scrollers_scratch.clear();
+        self.scroll_seeded_gen.clear();
         LaidOutScene {
             layout: next,
             viewport: self.viewport,
@@ -360,6 +414,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             gesture_engine: self.gesture_engine,
             scrub_trigger: self.scrub_trigger,
             menu_trigger: self.menu_trigger,
+            context_menu_on_secondary_down: self.context_menu_on_secondary_down,
             overlay_scrollbars: self.overlay_scrollbars,
             scrollbar_drag: None,
             scroll: self.scroll,
@@ -379,21 +434,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             commit_changed_marks: Vec::new(),
             commit_changed_epoch: 0,
             commit_changed_override: None,
+            pending_concentric: commit::ConcentricDirtyState::default(),
             layout_emit_marks: self.layout_emit_marks,
             layout_emit_epoch: self.layout_emit_epoch,
             layout_dfs_scratch: self.layout_dfs_scratch,
             layout_listeners: self.layout_listeners,
             layout_listeners_store_id: self.layout_listeners_store_id,
             last_resize_sizes: self.last_resize_sizes,
+            visibility_states: self.visibility_states,
+            visibility_nodes: self.visibility_nodes,
+            resized_scrollers_scratch: self.resized_scrollers_scratch,
+            scroll_seeded_gen: self.scroll_seeded_gen,
             layout_commit_epoch: self.layout_commit_epoch,
             focus_dfs_scratch: self.focus_dfs_scratch,
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
             last_focus_transition: self.last_focus_transition,
+            last_focus_request: self.last_focus_request,
             measure_hooks: self.measure_hooks,
             drag_contributors: self.drag_contributors,
             hit_test_hooks: self.hit_test_hooks,
             text_overflow_roots: self.text_overflow_roots,
+            text_overflow_insets: self.text_overflow_insets,
             text_overflow_epoch: 0,
         }
     }
@@ -409,6 +471,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn replace_layout_engine(&mut self, mut next: L) {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
         next.set_media_env(self.layout.media_env());
+        next.set_display_corners(self.layout.display_corners());
         for &slot in self.measure_hooks.order_slots() {
             if let Some(hook) = self.measure_hooks.get(slot) {
                 next.register_measure_hook(slot, Arc::clone(hook));
@@ -419,7 +482,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().reset();
         self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.commit_changed_override = None;
+        self.pending_concentric.reset();
         self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
+        self.visibility_states.fill(visibility::VisibilityTrackSlot::UNEMITTED);
     }
 
     /// Absolute (surface-space) rect of `id` from the latest layout pass.
@@ -474,93 +539,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.overlays.is_inert_under_modal(store, id)
     }
 
-    /// Syncs interaction removals/disabled state, scroll removals, and layout changes without
-    /// running the layout pass yet.
-    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        self.layout_commit_epoch = self.layout_commit_epoch.wrapping_add(1).max(1);
-        for &id in &changes.removed {
-            let _ = self.interaction.remove_node_slice(id);
-            self.scroll.remove(id);
-            self.scroll_physics.cancel_node(id);
-            self.bump_interaction_epoch();
-        }
-        if let Some(tc) = changes.table(Scroll::slot()) {
-            for &id in &tc.detached {
-                self.scroll.remove(id);
-                self.scroll_physics.cancel_node(id);
-            }
-            for &id in &tc.nodes {
-                let enabled = store.is_live(id)
-                    && store
-                        .try_row::<Scroll>(id)
-                        .is_some_and(|s| s.maintain_visible_content_position());
-                self.scroll.sync_maintain_node(id, enabled);
-            }
-        }
-        for &id in changes.created.iter().chain(&changes.touched) {
-            if !store.is_live(id) {
-                continue;
-            }
-            let disabled = store
-                .try_row::<Interaction>(id)
-                .is_some_and(|i| i.disabled());
-            if self.interaction.is_disabled(id) != disabled {
-                let _ = self.interaction.set_disabled_slice(id, disabled);
-                self.bump_interaction_epoch();
-            }
-        }
-        if self.prune_disconnected_in_store(store) {
-            self.bump_interaction_epoch();
-        }
-        if self.prune_invalid_captures(store) {
-            self.bump_interaction_epoch();
-        }
-        self.sync_a11y_state_epoch(store, changes);
-        self.sync_layout_listeners(store, changes);
-        self.layout
-            .sync_changes_with_interaction(store, changes, Some(&self.interaction));
-        let cascade = cascade_of(&self.layout, &self.interaction);
-        self.scroll_bounds_cache.get_mut().sync_changes(
-            store,
-            changes,
-            self.layout.responsive_epoch(),
-            |id| cascade.display(store, id),
-        );
-    }
-
-    /// Runs the engine's self-gated layout pass for the store root at the current viewport
-    /// (state-rule re-layouts between commits; commits go through [`Self::commit_frame`]).
-    pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
-        self.layout_commit_epoch = self.layout_commit_epoch.wrapping_add(1).max(1);
-        self.commit_changed_override = None;
-        self.capture_scroll_anchors(store);
-        let ran = self.layout.compute_layout_with_interaction(
-            store,
-            NodeId::ROOT,
-            self.viewport,
-            Some(&self.interaction),
-        );
-        if ran {
-            self.layout_epoch = self.layout_epoch.wrapping_add(1);
-        }
-        self.apply_text_overflow(store, ran);
-        let changed_rects = self.layout.changed_rects();
-        let resp_epoch = self.layout.responsive_epoch();
-        let cascade = cascade_of(&self.layout, &self.interaction);
-        self.scroll_bounds_cache.get_mut().after_layout(
-            store,
-            ran,
-            changed_rects,
-            resp_epoch,
-            |id| cascade.display(store, id),
-        );
-        if !ran && self.scroll.last_top_spacers.is_empty() {
-            self.scroll.captured_anchors.clear();
-        }
-        self.last_layout_ran = ran;
-        ran
-    }
-
     /// Pure sizing pass over the store root without mutating committed layout boxes or rects.
     pub fn measure_root(
         &mut self,
@@ -586,6 +564,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().reset();
         self.scroll_physics.clear();
         self.overlays.clear();
+        self.scroll_seeded_gen.clear();
         let mut plan = self.stacking_cache.take();
         plan.clear();
         self.stacking_cache.set(plan);
@@ -599,14 +578,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.commit_changed_marks.clear();
         self.commit_changed_epoch = 0;
         self.commit_changed_override = None;
+        self.pending_concentric.reset();
         self.layout_emit_marks.clear();
         self.layout_emit_epoch = 0;
         self.layout_dfs_scratch.clear();
         self.layout_listeners.reset();
-        self.layout_listeners_store_id = 0;
+        self.layout_listeners_store_id = LayoutStoreInstanceId(0);
         self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
+        self.visibility_states.fill(visibility::VisibilityTrackSlot::UNEMITTED);
+        self.visibility_nodes.clear();
         self.layout_commit_epoch = 0;
         self.focus_dfs_scratch.clear();
+        self.last_focus_request.clear();
         self.focus_scratch.clear();
         self.last_focus_transition = None;
     }

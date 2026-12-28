@@ -12,6 +12,9 @@ double get nvContextMenuMaxWidth => NvContextMenuPolicy.contextMenuMaxWidthPx.to
 /// Default single-line menu item row height in logical px from [NvContextMenuPolicy].
 double get nvContextMenuItemHeight => NvContextMenuPolicy.contextMenuItemHeightPx.toDouble();
 
+/// Touch single-line menu item row height in logical px from [NvContextMenuPolicy].
+double get nvContextMenuTouchItemHeight => NvContextMenuPolicy.contextMenuTouchItemHeightPx.toDouble();
+
 /// Default separator height in logical px from [NvContextMenuPolicy].
 double get nvContextMenuSeparatorHeight => NvContextMenuPolicy.contextMenuSeparatorHeightPx.toDouble();
 
@@ -63,3 +66,7 @@ int nvContextMenuDestructiveRgba({bool dark = false}) =>
 /// Scheme-aware separator rule RGBA word from [NvContextMenuPolicy].
 int nvContextMenuSeparatorRgba({bool dark = false}) =>
     dark ? NvContextMenuPolicy.contextMenuDarkSeparatorRgba : NvContextMenuPolicy.contextMenuSeparatorRgba;
+
+/// Scheme-aware touch backdrop dimming RGBA word from [NvContextMenuPolicy].
+int nvContextMenuBackdropRgba({bool dark = false}) =>
+    dark ? NvContextMenuPolicy.contextMenuDarkBackdropRgba : NvContextMenuPolicy.contextMenuBackdropRgba;

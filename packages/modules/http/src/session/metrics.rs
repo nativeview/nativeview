@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use nativeview_abi::DurationMs;
 use nativeview_hash::xxh64;
 
 use crate::spec::{HttpHeader, HttpProtocol, HttpTransactionMetrics};
@@ -15,13 +16,13 @@ static TRACE_SEQ: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug, Clone)]
 pub struct MetricsTracker {
     started_at: Instant,
-    dns_ms: u32,
-    connect_ms: u32,
-    tls_ms: u32,
-    request_send_ms: u32,
-    ttfb_ms: u32,
+    dns_ms: DurationMs,
+    connect_ms: DurationMs,
+    tls_ms: DurationMs,
+    request_send_ms: DurationMs,
+    ttfb_ms: DurationMs,
     body_read_started: Option<Instant>,
-    response_read_ms: u32,
+    response_read_ms: DurationMs,
     protocol: HttpProtocol,
     reused_connection: bool,
     proxy_used: bool,
@@ -41,13 +42,13 @@ impl MetricsTracker {
     pub fn new() -> Self {
         Self {
             started_at: Instant::now(),
-            dns_ms: 0,
-            connect_ms: 0,
-            tls_ms: 0,
-            request_send_ms: 0,
-            ttfb_ms: 0,
+            dns_ms: DurationMs::ZERO,
+            connect_ms: DurationMs::ZERO,
+            tls_ms: DurationMs::ZERO,
+            request_send_ms: DurationMs::ZERO,
+            ttfb_ms: DurationMs::ZERO,
             body_read_started: None,
-            response_read_ms: 0,
+            response_read_ms: DurationMs::ZERO,
             protocol: HttpProtocol::Http11,
             reused_connection: false,
             proxy_used: false,
@@ -57,25 +58,25 @@ impl MetricsTracker {
     }
 
     pub(crate) fn add_dns_ms(&mut self, ms: u32) {
-        self.dns_ms = self.dns_ms.saturating_add(ms);
+        self.dns_ms = DurationMs(self.dns_ms.0.saturating_add(ms));
     }
 
     pub(crate) fn add_connect_ms(&mut self, ms: u32) {
-        self.connect_ms = self.connect_ms.saturating_add(ms);
+        self.connect_ms = DurationMs(self.connect_ms.0.saturating_add(ms));
     }
 
     #[cfg(feature = "https")]
     pub(crate) fn add_tls_ms(&mut self, ms: u32) {
-        self.tls_ms = self.tls_ms.saturating_add(ms);
+        self.tls_ms = DurationMs(self.tls_ms.0.saturating_add(ms));
     }
 
     pub(crate) fn add_request_send_ms(&mut self, ms: u32) {
-        self.request_send_ms = self.request_send_ms.saturating_add(ms);
+        self.request_send_ms = DurationMs(self.request_send_ms.0.saturating_add(ms));
     }
 
     pub(crate) fn mark_ttfb(&mut self) {
-        if self.ttfb_ms == 0 {
-            self.ttfb_ms = elapsed_u32(self.started_at);
+        if self.ttfb_ms.0 == 0 {
+            self.ttfb_ms = DurationMs(elapsed_u32(self.started_at));
         }
     }
 
@@ -87,7 +88,7 @@ impl MetricsTracker {
 
     pub(crate) fn mark_body_read_end(&mut self) {
         if let Some(start) = self.body_read_started.take() {
-            self.response_read_ms = self.response_read_ms.saturating_add(elapsed_u32(start));
+            self.response_read_ms = DurationMs(self.response_read_ms.0.saturating_add(elapsed_u32(start)));
         }
     }
 
@@ -115,7 +116,7 @@ impl MetricsTracker {
     ) {
         self.add_dns_ms(connection.dns_ms);
         self.add_connect_ms(connection.connect_ms);
-        self.tls_ms = self.tls_ms.saturating_add(connection.tls_ms);
+        self.tls_ms = DurationMs(self.tls_ms.0.saturating_add(connection.tls_ms));
         self.reused_connection = connection.reused;
         self.proxy_used = proxied;
         self.remote_ip = connection.peer.map(|peer| peer.ip().to_string());
@@ -134,15 +135,15 @@ impl MetricsTracker {
         from_cache: bool,
     ) -> HttpTransactionMetrics {
         let response_read_ms = match self.body_read_started {
-            Some(start) => self.response_read_ms.saturating_add(elapsed_u32(start)),
-            None => self.response_read_ms,
+            Some(start) => self.response_read_ms.0.saturating_add(elapsed_u32(start)),
+            None => self.response_read_ms.0,
         };
         HttpTransactionMetrics {
-            dns_ms: self.dns_ms,
-            connect_ms: self.connect_ms,
-            tls_ms: self.tls_ms,
-            request_send_ms: self.request_send_ms,
-            ttfb_ms: self.ttfb_ms,
+            dns_ms: self.dns_ms.0,
+            connect_ms: self.connect_ms.0,
+            tls_ms: self.tls_ms.0,
+            request_send_ms: self.request_send_ms.0,
+            ttfb_ms: self.ttfb_ms.0,
             response_read_ms,
             total_ms: elapsed_u32(self.started_at),
             protocol: self.protocol,

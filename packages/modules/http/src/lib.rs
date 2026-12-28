@@ -82,7 +82,7 @@ pub mod url;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cache::{CacheLookup, CookieJar, HttpCacheStore, parse_http_date_ms};
 #[cfg(all(feature = "https", not(target_arch = "wasm32")))]
-pub use client::tls_config_with_roots;
+pub use client::{tls_config_from_spec, tls_config_with_roots};
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{AuthResponse, HttpClient, HttpClientConfig};
 #[cfg(feature = "devtools")]
@@ -141,7 +141,8 @@ pub use spec::{
 };
 pub use sse::{
     DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS, SseConnectionState, SseEvent, SseParser,
-    SseReconnectConfig, SseStreamError, is_event_stream_content_type, is_retryable_sse_status,
+    SseReconnectConfig, SseRetryMs, SseStreamError, is_event_stream_content_type,
+    is_retryable_sse_status,
 };
 pub use ssrf::{
     SchemePolicy, SsrfPolicy, extract_embedded_ipv4, is_ip_allowed, is_loopback_host,
@@ -283,6 +284,15 @@ impl HttpResponse {
             .iter()
             .filter(move |h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value.as_str())
+    }
+}
+
+impl HttpHeader {
+    /// Constructs a new [`HttpHeader`] from name and value strings.
+    #[inline]
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { name: name.into(), value: value.into() }
     }
 }
 

@@ -1,10 +1,8 @@
 package io.github.nativeview.android.internal;
 
-import android.animation.StateListAnimator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
-import android.graphics.Outline;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -12,7 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -33,7 +30,10 @@ import io.github.nativeview.host.generated.NvBoxShadowsView;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
+import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -70,10 +70,6 @@ public final class NvViewStyle {
         /** {@code nv.interaction.keep_focus_on_press}: focusable by D-pad / keyboard, never by touch. */
         public boolean keepFocusOnPress;
         public boolean boxStyled, lastClipToOutline, hasRipple;
-        float zIndexPx;
-        /** What the view had before {@code z_index} took its elevation. */
-        float ownElevation;
-        StateListAnimator ownElevationAnimator;
         public int lastRadiusBits, lastRippleRadiusBits;
         public int lastClipPathRes, lastBgFillRes, lastBorderShapeRes, lastBoxShadowsRes, lastBoxBordersRes;
     }
@@ -96,6 +92,13 @@ public final class NvViewStyle {
     public static void applyBox(
             View view, ViewState st, Tables t, SceneReader s, int index, float density,
             boolean preserveDefaultBackground, boolean skipBackgroundAndAlpha, FrameHost surface) {
+        applyBox(view, st, t, s, index, density, preserveDefaultBackground, skipBackgroundAndAlpha, surface, null);
+    }
+
+    public static void applyBox(
+            View view, ViewState st, Tables t, SceneReader s, int index, float density,
+            boolean preserveDefaultBackground, boolean skipBackgroundAndAlpha, FrameHost surface,
+            NvShadowMaskCache shadowMaskCache) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final boolean visHidden = !displayNone && SceneSemantics.effectiveVisibilityHidden(s, t, index);
         final int row = s.rowOf(t.visual, index);
@@ -108,11 +111,11 @@ public final class NvViewStyle {
             st.borderShapeBytes = null; st.lastBorderShapeRes = 0; st.boxShadows = null; st.lastBoxShadowsRes = 0;
             st.boxBorders = null; st.lastBoxBordersRes = 0;
             NvViewFilters.apply(view, st.filters, t.visual, row, s, surface, density, 0f);
-            NvViewBlendMask.apply(view, st.blendMask, st.filters, t.visual, row, s, surface);
+            NvViewBlendMask.apply(view, st.blendMask, st.filters, t.visual, row, s, surface, density);
             if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
             st.lastRadiusBits = 0;
             clearBoxOutline(view, st);
-            applyZIndex(view, st, 0f);
+            resetStackingZ(view);
             final int vis = displayNone ? View.GONE : (visHidden ? View.INVISIBLE : View.VISIBLE);
             if (view.getVisibility() != vis) view.setVisibility(vis);
             st.boxStyled = true;
@@ -164,7 +167,7 @@ public final class NvViewStyle {
         final boolean isRtl = s.facts().layoutDirectionAt(index) == NvRuntimeAbi.LAYOUT_DIR_RTL;
         BoxBorders.resolve(borderWidth, border, borderStyle, st.boxBorders, isRtl, st.resolvedBorders);
         NvViewFilters.apply(view, st.filters, v, row, s, surface, density, radiusPx);
-        NvViewBlendMask.apply(view, st.blendMask, st.filters, v, row, s, surface);
+        NvViewBlendMask.apply(view, st.blendMask, st.filters, v, row, s, surface, density);
         final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
                 || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
         final int outline = v.color(row, NvTables.Visual.OUTLINE_COLOR);
@@ -174,9 +177,10 @@ public final class NvViewStyle {
         final BoxBorders.Resolved rb = st.resolvedBorders;
         st.boxOutline = NvBoxOutline.of(st.borderShapeBytes, radius, continuous, density, st.boxOutline);
         if (st.box == null && (Rgba.a(bg) != 0 || st.bgFill != null || st.borderShapeBytes != null
-                || rb.hasVisibleBorder() || radius > 0f || clipsOverflow)) {
+                || st.boxShadows != null || rb.hasVisibleBorder() || radius > 0f || clipsOverflow)) {
             st.box = new NvBoxDrawable(!paintView);
         }
+        if (st.box != null && shadowMaskCache != null) st.box.setShadowMaskCache(shadowMaskCache);
         final NvBoxPainter box = st.box == null ? null : st.box.painter();
         if (box != null && box.update(st.boxOutline, st.bgFill, bg, rb, st.boxShadows)) {
             st.box.invalidateSelf(); // Rebuilds the view's outline, too.
@@ -207,43 +211,20 @@ public final class NvViewStyle {
             final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
             if (view.getAlpha() != alpha) view.setAlpha(alpha);
         }
-        applyZIndex(view, st, v.i32(row, NvTables.Visual.Z_INDEX) * density);
+        resetStackingZ(view);
         final int vis = displayNone ? View.GONE : (visHidden ? View.INVISIBLE : View.VISIBLE);
         if (view.getVisibility() != vis) view.setVisibility(vis);
         st.boxStyled = true;
     }
 
-    /** The outline of a widget's own background without its shadow: CSS stacking casts none. */
-    private static final ViewOutlineProvider SHADOWLESS = new ViewOutlineProvider() {
-        @Override
-        public void getOutline(View view, Outline outline) {
-            BACKGROUND.getOutline(view, outline);
-            outline.setAlpha(0f);
-        }
-    };
-
     /**
-     * Orders siblings by elevation. A widget's own elevation, its animation, and its shadow pause
-     * while the node has a {@code z_index} and return with its removal.
+     * Enforces zero hardware Z on managed views so {@code NvStackingPromotion} child order is the
+     * single source of truth for painting and hit-testing (mirroring Apple's {@code zPosition == 0}).
      */
-    private static void applyZIndex(View view, ViewState st, float z) {
-        if (st.zIndexPx == z) return;
-        if (st.zIndexPx == 0f) {
-            st.ownElevation = view.getElevation();
-            st.ownElevationAnimator = view.getStateListAnimator();
-            view.setStateListAnimator(null);
-            view.setTranslationZ(0f);
-            if (view.getOutlineProvider() == ViewOutlineProvider.BACKGROUND) view.setOutlineProvider(SHADOWLESS);
-        }
-        st.zIndexPx = z;
-        if (z != 0f) {
-            view.setElevation(z);
-            return;
-        }
-        view.setElevation(st.ownElevation);
-        view.setStateListAnimator(st.ownElevationAnimator);
-        st.ownElevationAnimator = null;
-        if (view.getOutlineProvider() == SHADOWLESS) view.setOutlineProvider(ViewOutlineProvider.BACKGROUND);
+    public static void resetStackingZ(View view) {
+        if (view.getStateListAnimator() != null) view.setStateListAnimator(null);
+        if (view.getElevation() != 0f) view.setElevation(0f);
+        if (view.getTranslationZ() != 0f) view.setTranslationZ(0f);
     }
 
     private static void clearBoxBackground(View view, ViewState st, boolean preserveDefaultBackground) {
@@ -317,10 +298,43 @@ public final class NvViewStyle {
         if (changed) st.outline.invalidateSelf();
     }
 
+    public static View horizontalScrollView(NvViewNode n) {
+        if (n.axes == NvTables.Values.ScrollAxes.BOTH && n.view instanceof ViewGroup) {
+            final ViewGroup vg = (ViewGroup) n.view;
+            if (vg.getChildCount() > 0) return vg.getChildAt(0);
+        }
+        return n.view;
+    }
+
+    public static int horizontalScrollMaxPx(NvViewNode n, View across) {
+        if (across == null || n.content == null) return 0;
+        final ViewGroup.LayoutParams clp = n.content.getLayoutParams();
+        final int cw = clp != null && clp.width >= 0 ? clp.width : n.content.getWidth();
+        final ViewGroup.LayoutParams olp = n.view != null ? n.view.getLayoutParams() : null;
+        final int vw = olp != null && olp.width >= 0
+                ? Math.max(0, olp.width - n.view.getPaddingLeft() - n.view.getPaddingRight())
+                : across.getWidth();
+        return Math.max(0, cw - vw);
+    }
+
+    public static int coreToNativeXPx(NvViewNode n, View across, float coreXDp, float density) {
+        final int rawPx = px(coreXDp, density);
+        if (!n.isRtl || across == null || n.content == null) return rawPx;
+        final int maxPx = horizontalScrollMaxPx(n, across);
+        return Math.max(0, Math.min(maxPx, maxPx + rawPx));
+    }
+
+    public static float nativeToCoreXDp(NvViewNode n, View across, int nativeXPx, float density) {
+        if (density <= 0f) return 0f;
+        if (!n.isRtl || across == null || n.content == null) return nativeXPx / density;
+        final int maxPx = horizontalScrollMaxPx(n, across);
+        return (nativeXPx - maxPx) / density;
+    }
+
     public static boolean scrollPositionDiffers(NvViewNode n, float x, float y, float density) {
-        final int tx = px(x, density), ty = px(y, density);
-        final int cx = n.axes == NvTables.Values.ScrollAxes.BOTH
-                ? ((ViewGroup) n.view).getChildAt(0).getScrollX() : n.view.getScrollX();
+        final View across = horizontalScrollView(n);
+        final int tx = coreToNativeXPx(n, across, x, density), ty = px(y, density);
+        final int cx = across != null ? across.getScrollX() : 0;
         return cx != tx || n.view.getScrollY() != ty;
     }
 
@@ -376,22 +390,84 @@ public final class NvViewStyle {
         }
     }
 
-    /** True when {@code view} or any ancestor below {@code stopAt} (nullable) has {@code !isEnabled()}. */
+    private static final WeakHashMap<View, WeakReference<View>> LOGICAL_PARENTS = new WeakHashMap<>();
+
+    /** Associates a stacking-promoted {@code view} with its logical scene parent view ({@code null} clears). */
+    public static void setLogicalParent(View view, View logicalParent) {
+        if (view == null) return;
+        if (logicalParent == null) {
+            if (!LOGICAL_PARENTS.isEmpty()) LOGICAL_PARENTS.remove(view);
+        } else {
+            LOGICAL_PARENTS.put(view, new WeakReference<>(logicalParent));
+        }
+    }
+
+    /** Logical scene parent view for promoted views, falling back to the native {@link ViewParent}. */
+    public static View logicalParentOf(View view) {
+        if (view == null) return null;
+        if (!LOGICAL_PARENTS.isEmpty()) {
+            final WeakReference<View> ref = LOGICAL_PARENTS.get(view);
+            if (ref != null) {
+                final View lp = ref.get();
+                if (lp != null) return lp;
+                LOGICAL_PARENTS.remove(view);
+            }
+        }
+        final ViewParent p = view.getParent();
+        return p instanceof View ? (View) p : null;
+    }
+
+    /** True when {@code view} or any logical ancestor below {@code stopAt} (nullable) has {@code !isEnabled()}. */
     public static boolean isSubtreeDisabled(View view, View stopAt) {
-        for (View v = view; v != null && v != stopAt; ) {
+        int hops = 0;
+        for (View v = view; v != null && v != stopAt && hops < 512; v = logicalParentOf(v), hops++) {
             if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
         }
         return false;
     }
 
-    /** True when {@code view} is {@code VISIBLE} and no ancestor up to {@code stopAt} is {@code GONE}. */
+    /** True when {@code view} is {@code VISIBLE} and no logical ancestor up to {@code stopAt} is {@code GONE}. */
     public static boolean isSubtreeVisible(View view, View stopAt) {
         if (view == null || view.getVisibility() != View.VISIBLE) return false;
-        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+        int hops = 0;
+        for (View v = view; v != null && hops < 512; v = logicalParentOf(v), hops++) {
             if (v.getVisibility() == View.GONE) return false;
             if (v == stopAt) return true;
+        }
+        return true;
+    }
+
+    /**
+     * Reorders {@code container}'s children to match {@code ordered} without detaching views that
+     * remain in {@code container} (preserves EditText IME focus, ripples, and surfaces).
+     */
+    public static boolean reorderChildrenNonDestructive(ViewGroup container, List<View> ordered) {
+        final int desiredCount = ordered.size();
+        boolean same = container.getChildCount() == desiredCount;
+        for (int k = 0; same && k < desiredCount; k++) same = container.getChildAt(k) == ordered.get(k);
+        if (same) return false;
+        for (int k = container.getChildCount() - 1; k >= 0; k--) {
+            final View existing = container.getChildAt(k);
+            boolean keep = false;
+            for (int j = 0; j < desiredCount; j++) {
+                if (ordered.get(j) == existing) { keep = true; break; }
+            }
+            if (!keep) container.removeViewAt(k);
+        }
+        for (int k = 0; k < desiredCount; k++) {
+            final View v = ordered.get(k);
+            if (v.getParent() != container) {
+                detach(v);
+                container.addView(v);
+            }
+        }
+        int firstMismatch = 0;
+        while (firstMismatch < desiredCount && firstMismatch < container.getChildCount()
+                && container.getChildAt(firstMismatch) == ordered.get(firstMismatch)) {
+            firstMismatch++;
+        }
+        for (int k = firstMismatch; k < desiredCount; k++) {
+            container.bringChildToFront(ordered.get(k));
         }
         return true;
     }

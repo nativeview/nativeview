@@ -9,11 +9,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_engine::ext::frame::{work_clock_us, TickDemand};
+use nativeview_abi::DurationUs;
+use nativeview_engine::ext::frame::{TickDemand, work_clock_us};
 use nativeview_reactive::{
-    catch_boundary_panic, create_effect, current_scope_id, current_surface_waker, in_scope,
-    is_scope_active, is_scope_alive, on_activate, on_cleanup, throw_error, try_use_context,
-    untrack, ScopeId,
+    ScopeId, catch_boundary_panic, create_effect, current_scope_id, current_surface_waker,
+    in_scope, is_scope_active, is_scope_alive, on_activate, on_cleanup, throw_error,
+    try_use_context, untrack,
 };
 
 use crate::context::MountCx;
@@ -52,7 +53,7 @@ pub enum FrameStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameShare {
     /// The job starts no step once the surface's jobs have used this much of the frame.
-    pub budget_us: u64,
+    pub budget_us: DurationUs,
     /// Most steps this job takes per frame.
     pub max_steps: usize,
 }
@@ -168,7 +169,9 @@ impl FrameJobHandle {
         let Some(now) = work_clock_us() else {
             return self.request_next_frame();
         };
-        self.cell.due_us.set(now.saturating_add(u64::from(delay_ms) * 1_000));
+        self.cell
+            .due_us
+            .set(now.saturating_add(u64::from(delay_ms) * 1_000));
         match self.cell.place.get() {
             Place::Delayed => {}
             Place::Running => self.cell.requeue.set(Place::Delayed),
@@ -210,7 +213,10 @@ pub fn register_frame_job(job: impl FrameJob + 'static) -> Option<FrameJobHandle
     let resumed = Rc::downgrade(&cell);
     on_activate(move || {
         // A suspended job asks for no frame, so the host has to ask again.
-        if resumed.upgrade().is_some_and(|c| c.place.get() != Place::Idle) {
+        if resumed
+            .upgrade()
+            .is_some_and(|c| c.place.get() != Place::Idle)
+        {
             current_surface_waker().wake();
         }
     });
@@ -273,7 +279,11 @@ impl FrameJobs {
 
     /// Whether [`Self::run`] has work now.
     pub(crate) fn has_ready(&self) -> bool {
-        self.0.ready.borrow().iter().any(|c| is_scope_active(c.scope))
+        self.0
+            .ready
+            .borrow()
+            .iter()
+            .any(|c| is_scope_active(c.scope))
     }
 
     /// Opens a frame: everything queued may run. `true` when an active job is queued.
@@ -293,12 +303,18 @@ impl FrameJobs {
     }
 
     pub(crate) fn demand(&self) -> TickDemand {
-        let active = |q: &RefCell<Vec<Rc<JobCell>>>| q.borrow().iter().any(|c| is_scope_active(c.scope));
+        let active =
+            |q: &RefCell<Vec<Rc<JobCell>>>| q.borrow().iter().any(|c| is_scope_active(c.scope));
         if active(&self.0.ready) || active(&self.0.waiting) {
             return TickDemand::NextFrame;
         }
         let delayed = self.0.delayed.borrow();
-        let Some(due) = delayed.iter().filter(|c| is_scope_active(c.scope)).map(|c| c.due_us.get()).min() else {
+        let Some(due) = delayed
+            .iter()
+            .filter(|c| is_scope_active(c.scope))
+            .map(|c| c.due_us.get())
+            .min()
+        else {
             return TickDemand::Idle;
         };
         let wait_ms = work_clock_us().map_or(0, |now| due.saturating_sub(now).div_ceil(1_000));
@@ -381,7 +397,7 @@ impl FrameJobs {
             loop {
                 let has_time = steps == 0
                     || match elapsed_us() {
-                        Some(us) => self.0.spent_us.get() + us < share.budget_us,
+                        Some(us) => self.0.spent_us.get() + us < share.budget_us.raw(),
                         None => steps < UNTIMED_STEPS,
                     };
                 if !(cell.job.is_urgent() || (has_time && own_steps < share.max_steps.max(1))) {
@@ -435,7 +451,9 @@ impl FrameJobs {
             flush(cx);
         }
         if let Some(us) = elapsed_us() {
-            self.0.spent_us.set(self.0.spent_us.get().saturating_add(us));
+            self.0
+                .spent_us
+                .set(self.0.spent_us.get().saturating_add(us));
         }
     }
 }
@@ -456,7 +474,9 @@ where
     A: Fn(&T),
 {
     fn apply_pending(&self) {
-        let Some(next) = self.pending.borrow_mut().take() else { return };
+        let Some(next) = self.pending.borrow_mut().take() else {
+            return;
+        };
         (self.apply)(&next);
         *self.applied.borrow_mut() = next;
     }

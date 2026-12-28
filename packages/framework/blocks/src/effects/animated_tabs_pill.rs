@@ -1,38 +1,20 @@
 //! Copy-in motion effect: sliding-pill tabs and segmented selector (`animated-tabs-pill`).
-//! Composes `nativeview_ui::{TabsRoot, TabList, TabTrigger, TabPanel, Badge}` with
-//! `nativeview_motion::SpringSpec`, controlled or uncontrolled selection, optional per-option
-//! badges (such as `"Save $60"`), reduced-motion compliance, and RTL mirroring.
+//! Composes directly over `nativeview_ui::{TabsRoot, TabList, TabTrigger, TabPanel, Badge}` with
+//! `TabList::gliding(true)` and `TabList::hover_glide(...)` — backed by the shared
+//! `nativeview_primitives::glide` primitive for geometry-agnostic anchor-fill gliding across
+//! variable-width tabs, badges, horizontal or vertical layouts, RTL, and reduced motion.
 
-use nativeview_abi::Dimension;
-use nativeview_motion::SpringSpec;
+use nativeview_primitives::glide::{GlideFit, GlideMotion};
 use nativeview_reactive::Callback;
-use nativeview_style::{tw, SemanticColor, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, PointerEvents};
+use nativeview_style::{tw, StyleSpec, TypedStyle};
+use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{
-    Badge, BadgeVariant, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot, TabsSlots,
+    Badge, BadgeVariant, TabList, TabListVariant, TabPanel, TabTrigger, TabsRoot,
 };
 use nativeview_view::{
-    component, use_controlled_signal, use_style_env, AnyView, AriaProps, ChildrenFn, Node, OptProp,
-    OptTextProp, Prop, Text, View,
+    component, use_controlled_signal, AnyView, ChildrenFn, Node, OptProp, OptTextProp, Prop, Text,
+    View,
 };
-
-/// Spring preset driving the active pill transition.
-#[must_use]
-pub const fn tabs_pill_spring() -> SpringSpec {
-    SpringSpec::snappy()
-}
-
-/// Computes `(left_pct, width_pct)` for the active sliding pill indicator, mirroring cleanly
-/// under RTL layouts (`is_rtl = true`).
-#[must_use]
-pub fn pill_indicator_bounds(active_index: usize, count: usize, is_rtl: bool) -> (f32, f32) {
-    let n = count.max(1);
-    let clamped = active_index.min(n - 1);
-    let visual_idx = if is_rtl { n - 1 - clamped } else { clamped };
-    let width_pct = 100.0 / (n as f32);
-    let left_pct = (visual_idx as f32) * width_pct;
-    (left_pct, width_pct)
-}
 
 /// Option descriptor for [`AnimatedTabsPill`], supporting an optional trailing semantic [`Badge`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,11 +88,12 @@ impl From<(&str, &str)> for PillTab {
     }
 }
 
-/// Sliding-pill tab bar and segmented selector built directly on [`TabsRoot`], [`TabList`],
-/// [`TabTrigger`], [`TabPanel`], and [`Badge`].
+/// Sliding-pill tab bar and segmented selector composed directly on [`TabsRoot`],
+/// [`TabList`] (`gliding: true`), [`TabTrigger`], [`TabPanel`], and [`Badge`].
 ///
 /// Works both as a full tabbed panel switcher (when `panels` is non-empty) and as a standalone
-/// sliding-pill selector (when `panels` is empty, such as a Monthly / Yearly billing toggle).
+/// sliding-pill selector (when `panels` is empty, such as a Monthly / Yearly billing toggle),
+/// gliding smoothly across variable-width tabs with optional magnetic hover highlight.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn AnimatedTabsPill(
@@ -118,6 +101,9 @@ pub fn AnimatedTabsPill(
     #[prop(default, into)] default_value: String,
     triggers: Vec<PillTab>,
     #[prop(default)] panels: Vec<(String, ChildrenFn)>,
+    #[prop(default = true)] hover_glide: bool,
+    #[prop(default)] fit: Prop<GlideFit>,
+    #[prop(default)] motion: Prop<GlideMotion>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
@@ -133,7 +119,9 @@ pub fn AnimatedTabsPill(
         .map(|t| t.value.clone())
         .unwrap_or_default();
     let resolved_default = if default_value.is_empty()
-        || !triggers.iter().any(|t| !t.disabled && t.value == default_value)
+        || !triggers
+            .iter()
+            .any(|t| !t.disabled && t.value == default_value)
     {
         fallback_value.clone()
     } else {
@@ -141,15 +129,9 @@ pub fn AnimatedTabsPill(
     };
     let active = use_controlled_signal(value, resolved_default.clone(), on_value_change);
     let trigger_values: Vec<String> = triggers.iter().map(|t| t.value.clone()).collect();
-    let count = trigger_values.len().max(1);
-    let pill_spring = tabs_pill_spring();
 
-    // Always resolve controlled/uncontrolled values against the live trigger list (preferring the
-    // first enabled tab) so an invalid external value keeps roving focus reachable.
     let vals_for_root = trigger_values.clone();
-    let vals_for_pill = trigger_values.clone();
     let fb_root = fallback_value.clone();
-    let fb_pill = fallback_value.clone();
     let effective_active = move |vals: &[String], fallback: &str| -> String {
         let cur = active.get();
         if vals.iter().any(|v| *v == cur) {
@@ -159,38 +141,7 @@ pub fn AnimatedTabsPill(
         }
     };
 
-    let pill = Node::new()
-        .data_slot("animated-tabs-pill-indicator")
-        .aria(AriaProps::new().hidden(true))
-        .class(tw!("rounded-lg border border-border-strong shadow-xs"))
-        .style(move || {
-            let cur = effective_active(&vals_for_pill, &fb_pill);
-            let idx = vals_for_pill.iter().position(|v| *v == cur).unwrap_or(0);
-            let env = use_style_env();
-            let (left_pct, width_pct) = pill_indicator_bounds(idx, count, env.is_rtl);
-            let base = TypedStyle::new()
-                .position_absolute()
-                .inset_top_px(0.0)
-                .inset_bottom_px(0.0)
-                .inset_left(Dimension::Percent(left_pct))
-                .width_pct(width_pct)
-                .bg_semantic(SemanticColor::Popover)
-                .pointer_events(PointerEvents::None);
-            if env.reduced_motion {
-                base
-            } else {
-                base.transition_all()
-                    .duration_ms((pill_spring.settle_duration_s() * 1000.0).round() as u32)
-                    .spring_snappy()
-            }
-        });
-
-    let mut track = Node::new()
-        .data_slot("animated-tabs-pill-track")
-        .aria(AriaProps::new().role(AriaRole::Presentation))
-        .class(tw!("relative isolate flex-row items-stretch w-full"))
-        .child(pill);
-
+    let mut trigger_views: Vec<AnyView> = Vec::with_capacity(triggers.len());
     for tab in triggers {
         let tab_value = tab.value.clone();
         let tab_label = tab.label;
@@ -198,7 +149,6 @@ pub fn AnimatedTabsPill(
         let vals_for_tab = trigger_values.clone();
         let fb_tab = fallback_value.clone();
         let is_active = move || effective_active(&vals_for_tab, &fb_tab) == tab_value;
-        let is_active_btn = is_active.clone();
 
         let mut content = Node::new()
             .class(tw!("flex-row flex-wrap items-center justify-center gap-1.5 min-w-0"))
@@ -222,33 +172,25 @@ pub fn AnimatedTabsPill(
             );
         }
 
-        track = track.child(
+        trigger_views.push(AnyView::new(
             TabTrigger::builder()
                 .value(tab.value)
                 .disabled(tab_disabled)
-                .class(move || {
-                    if is_active_btn() || tab_disabled {
-                        tw!("relative z-[1] flex-1 min-w-0 items-center justify-center rounded-lg border-transparent bg-transparent px-3 py-2 hover:bg-transparent")
-                    } else {
-                        tw!("relative z-[1] flex-1 min-w-0 items-center justify-center rounded-lg border-transparent bg-transparent px-3 py-2 hover:bg-accent/40")
-                    }
-                })
+                .class(tw!("flex-1 min-w-0 items-center justify-center rounded-lg px-3 py-2"))
                 .children(AnyView::new(content))
                 .build(),
-        );
+        ));
     }
-
-    let list_inner = Node::new()
-        .data_slot("animated-tabs-pill-list")
-        .aria(AriaProps::new().role(AriaRole::Presentation))
-        .class(tw!("flex-row items-center w-full rounded-xl bg-subtle p-1 border border-border"))
-        .child(track);
 
     let tab_list = TabList::builder()
         .variant(TabListVariant::Plain)
+        .gliding(true)
+        .hover_glide(hover_glide)
+        .indicator_fit(fit)
+        .glide_motion(motion)
         .accessibility_label(accessibility_label)
-        .class(tw!("w-full p-0 border-0 bg-transparent"))
-        .children(AnyView::new(list_inner))
+        .class(tw!("w-full rounded-xl bg-subtle p-1 border border-border"))
+        .children(AnyView::new(trigger_views))
         .build();
 
     let has_panels = !panels.is_empty();
@@ -271,10 +213,6 @@ pub fn AnimatedTabsPill(
         .default_value(resolved_default)
         .class(move || tw!("w-full").merge(class.get()))
         .nv_style(nv_style)
-        .slots(TabsSlots {
-            trigger: tw!("border-transparent bg-transparent"),
-            ..TabsSlots::default()
-        })
         .on_change(Callback::new(move |next: String| {
             active.set(next);
         }))

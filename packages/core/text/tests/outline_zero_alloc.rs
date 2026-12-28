@@ -28,12 +28,12 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
     let glyph = runs
         .glyphs
         .iter()
-        .find(|g| g.glyph_id != 0)
+        .find(|g| g.glyph_id.raw() != 0)
         .expect("non-.notdef glyph");
 
     // Cold lookup extracts outline via skrifa and populates the cache.
     let (cold, cold_scale) = engine
-        .glyph_outline_scaled(glyph.font_id, glyph.glyph_id, 24.0, 600, &[])
+        .glyph_outline_scaled(glyph.font_id, glyph.glyph_id.raw(), 24.0, 600, &[])
         .expect("vector outline for Latin glyph");
     assert!(cold.units_per_em > 0);
     assert!(cold_scale > 0.0);
@@ -64,7 +64,7 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
     let ((), allocs) = count_allocs(|| {
         for size in [12.0f32, 16.0, 24.0, 36.0, 48.0] {
             let (hit, scale) = engine
-                .glyph_outline_scaled(glyph.font_id, glyph.glyph_id, size, 600, &[])
+                .glyph_outline_scaled(glyph.font_id, glyph.glyph_id.raw(), size, 600, &[])
                 .expect("cached outline hit");
             assert_eq!(hit.key, cold.key);
             assert_eq!(hit.units_per_em, cold.units_per_em);
@@ -84,17 +84,17 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
         NvFontSetting { tag: u32::from_be_bytes(*b"wdth"), value: f32::NAN },
     ];
     assert_eq!(
-        glyph_outline_key(glyph.font_id, glyph.glyph_id, 600, &pos_zero),
-        glyph_outline_key(glyph.font_id, glyph.glyph_id, 600, &neg_zero_with_nan),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 600, &pos_zero),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 600, &neg_zero_with_nan),
         "-0.0 and NaN variations must canonicalize to the same outline key"
     );
     let warm_var = engine
-        .glyph_outline(glyph.font_id, glyph.glyph_id, 600, &pos_zero)
+        .glyph_outline(glyph.font_id, glyph.glyph_id.raw(), 600, &pos_zero)
         .expect("outline with variation");
     let ((), var_allocs) = count_allocs(|| {
         for _ in 0..8 {
             let hit = engine
-                .glyph_outline(glyph.font_id, glyph.glyph_id, 600, &neg_zero_with_nan)
+                .glyph_outline(glyph.font_id, glyph.glyph_id.raw(), 600, &neg_zero_with_nan)
                 .expect("canonical variation cache hit");
             assert_eq!(hit.key, warm_var.key);
             black_box(hit);
@@ -107,21 +107,21 @@ fn glyph_outline_cache_hit_allocates_zero_bytes() {
 
     // An explicit finite `wght` axis overrides `font_weight`, so the weight must not split keys.
     let wght_700 = [NvFontSetting { tag: u32::from_be_bytes(*b"wght"), value: 700.0 }];
-    let key_400 = glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &wght_700);
-    assert_eq!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id, 700, &wght_700));
-    assert_ne!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &[]));
+    let key_400 = glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 400, &wght_700);
+    assert_eq!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 700, &wght_700));
+    assert_ne!(key_400, glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 400, &[]));
     let wght_nan = [NvFontSetting { tag: u32::from_be_bytes(*b"wght"), value: f32::NAN }];
     assert_ne!(
-        glyph_outline_key(glyph.font_id, glyph.glyph_id, 400, &wght_nan),
-        glyph_outline_key(glyph.font_id, glyph.glyph_id, 700, &wght_nan),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 400, &wght_nan),
+        glyph_outline_key(glyph.font_id, glyph.glyph_id.raw(), 700, &wght_nan),
         "a non-finite wght axis is ignored, so font_weight must still distinguish keys"
     );
     let warm_wght = engine
-        .glyph_outline(glyph.font_id, glyph.glyph_id, 400, &wght_700)
+        .glyph_outline(glyph.font_id, glyph.glyph_id.raw(), 400, &wght_700)
         .expect("outline with explicit wght");
     let ((), wght_allocs) = count_allocs(|| {
         let hit = engine
-            .glyph_outline(glyph.font_id, glyph.glyph_id, 700, &wght_700)
+            .glyph_outline(glyph.font_id, glyph.glyph_id.raw(), 700, &wght_700)
             .expect("explicit wght cache hit across font_weight");
         assert_eq!(hit.key, warm_wght.key);
         black_box(hit);

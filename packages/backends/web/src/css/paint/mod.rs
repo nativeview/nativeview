@@ -1,9 +1,15 @@
 //! Visual, scroll, typography, and compositor CSS emission for `NodeStore` word tables.
 
 mod compositor;
+mod concentric;
+mod scroll;
 
 pub(crate) use compositor::{blend_mode_css, write_hit_outset_vars, HIT_OUTSET_CLASS};
 pub use compositor::{write_compositor_css, write_interaction_css, write_transform_css};
+pub(crate) use concentric::{
+    concentric_needs_shape_chrome, push_concentric_supports_rule, write_concentric_radius_decl,
+};
+pub(super) use scroll::write_patch_scroll_css;
 
 use compositor::write_visual_compositor_decls;
 
@@ -13,20 +19,22 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
-    BackgroundFillRes, BorderStyle, ColorSchemeHint, CornerCurve, CornerShapeKind, Interaction,
-    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, Scroll, ScrollAxes, ScrollSnapAxis,
-    ScrollSnapStrictness, Scrollbars, TextContent, Transform, Typography, Visibility, Visual,
+    BackgroundFillRes, BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode,
+    CornerShapeKind, GridAutoFlow, GridItem, GridLayout, GridLine, GridTracks, Interaction,
+    Overflow, OverflowWrap, Scroll, TextContent, Transform, Typography, Visibility, Visual,
     WhiteSpace, WordBreak, resolve_inherited_text_overflow,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use crate::css::borders::{
-    border_style_keyword, corner_shape_keyword, load_box_borders, write_border_shape_patch_decls,
-    write_box_borders_sides_css, write_combined_box_shadow_css, ShapePatchCtx,
+    border_style_keyword, corner_shape_keyword, has_custom_dash_border, load_box_borders,
+    write_border_shape_patch_decls, write_box_borders_sides_css, write_combined_box_shadow_css,
+    write_custom_border_decls, ShapePatchCtx,
 };
 use crate::css::box_shape::{
-    BoxShapeWebTier, active_box_shape, classify_box_shape_web, node_border_shape, write_border_color,
-    write_border_shape_node_decls, write_clip_path_decl, write_custom_border_decls,
+    BoxShapeWebTier, active_box_shape, apple_continuous_css_corner, classify_box_shape_web,
+    fixed_layout_dims, node_border_shape_for, push_num, write_border_color,
+    write_border_shape_node_decls, write_clip_path_decl, write_custom_bg_and_state_var_decls,
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
@@ -36,133 +44,146 @@ use super::text::{
     write_text_transform_css, write_user_select_css, write_vertical_align_css,
 };
 
-pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
-    if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
+pub(super) fn write_grid_layout_and_item_css(store: &NodeStore, id: NodeId, out: &mut String) {
+    if !nativeview_tables::usage::grid_used() {
         return;
     }
-    out.push_str("--nv-fe:");
-    crate::css::write_px(len_dp, out);
-    out.push(';');
-    let write_grad = |dir: &str, start_var: &str, end_var: &str, buf: &mut String| {
-        buf.push_str("linear-gradient(to ");
-        buf.push_str(dir);
-        buf.push_str(",rgb(0 0 0 / var(");
-        buf.push_str(start_var);
-        buf.push_str(",1)) 0,#000 min(var(--nv-fe,0px),50%),#000 calc(100% - min(var(--nv-fe,0px),50%)),rgb(0 0 0 / var(");
-        buf.push_str(end_var);
-        buf.push_str(",1)) 100%)");
-    };
-    for prop in ["mask-image:", "-webkit-mask-image:"] {
-        out.push_str(prop);
-        match axes {
-            ScrollAxes::Vertical => write_grad("bottom", "--nv-ft", "--nv-fb", out),
-            ScrollAxes::Horizontal => write_grad("right", "--nv-fl", "--nv-fr", out),
-            ScrollAxes::Both => {
-                write_grad("bottom", "--nv-ft", "--nv-fb", out);
-                out.push(',');
-                write_grad("right", "--nv-fl", "--nv-fr", out);
+    if let Some(gl) = store.try_row::<GridLayout>(id) {
+        if !gl.template_columns().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.template_columns())
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-template-columns:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if !gl.template_rows().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.template_rows())
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-template-rows:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if !gl.auto_columns().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_columns())
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-columns:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        if !gl.auto_rows().is_none()
+            && let Some(tracks) = store.resource::<GridTracks>(gl.auto_rows())
+            && !tracks.is_subgrid()
+            && !tracks.is_empty()
+        {
+            out.push_str("grid-auto-rows:");
+            tracks.write_css(out);
+            out.push(';');
+        }
+        let flow = gl.auto_flow();
+        if flow != GridAutoFlow::Row {
+            out.push_str("grid-auto-flow:");
+            out.push_str(flow.keyword());
+            out.push(';');
+        }
+    }
+    if let Some(gi) = store.try_row::<GridItem>(id) {
+        if gi.column_start() != GridLine::Auto || gi.column_end() != GridLine::Auto {
+            out.push_str("grid-column:");
+            gi.column_start().write_css(out);
+            if gi.column_end() != GridLine::Auto {
+                out.push('/');
+                gi.column_end().write_css(out);
             }
-            ScrollAxes::None => {}
+            out.push(';');
         }
-        out.push(';');
-    }
-    if axes == ScrollAxes::Both {
-        out.push_str("mask-composite:intersect;-webkit-mask-composite:source-in;");
-    }
-}
-
-fn write_scroll_snap_type_css(axis: ScrollSnapAxis, strictness: ScrollSnapStrictness, out: &mut String) {
-    match axis {
-        ScrollSnapAxis::None => out.push_str("scroll-snap-type:none;"),
-        axis => {
-            out.push_str("scroll-snap-type:");
-            out.push_str(match axis {
-                ScrollSnapAxis::X => "x ",
-                ScrollSnapAxis::Y => "y ",
-                ScrollSnapAxis::Both => "both ",
-                ScrollSnapAxis::None => unreachable!(),
-            });
-            out.push_str(match strictness {
-                ScrollSnapStrictness::Proximity => "proximity;",
-                ScrollSnapStrictness::Mandatory => "mandatory;",
-            });
-        }
-    }
-}
-
-fn write_scroll_padding_css(top: u16, right: u16, bottom: u16, left: u16, out: &mut String) {
-    if top == 0 && right == 0 && bottom == 0 && left == 0 {
-        return;
-    }
-    if top == right && right == bottom && bottom == left {
-        out.push_str("scroll-padding:");
-        write_u64(out, u64::from(top));
-        out.push_str("px;");
-        return;
-    }
-    for (prop, val) in [
-        ("scroll-padding-top:", top),
-        ("scroll-padding-right:", right),
-        ("scroll-padding-bottom:", bottom),
-        ("scroll-padding-left:", left),
-    ] {
-        if val > 0 {
-            out.push_str(prop);
-            write_u64(out, u64::from(val));
-            out.push_str("px;");
-        }
-    }
-}
-
-pub(super) fn write_patch_scroll_css(
-    scw: &[nativeview_store::Word],
-    scm: &[u32],
-    has_sc: bool,
-    out: &mut String,
-) {
-    if !has_sc || !nativeview_tables::usage::scroll_used() {
-        return;
-    }
-    if nativeview_store::prop_written(scm, Scroll::SCROLL_SNAP_AXIS)
-        || nativeview_store::prop_written(scm, Scroll::SCROLL_SNAP_STRICTNESS)
-    {
-        write_scroll_snap_type_css(
-            Scroll::SCROLL_SNAP_AXIS.get(scw),
-            Scroll::SCROLL_SNAP_STRICTNESS.get(scw),
-            out,
-        );
-    }
-    for (prop_name, field) in [
-        ("scroll-padding-top:", Scroll::SCROLL_PADDING_TOP),
-        ("scroll-padding-right:", Scroll::SCROLL_PADDING_RIGHT),
-        ("scroll-padding-bottom:", Scroll::SCROLL_PADDING_BOTTOM),
-        ("scroll-padding-left:", Scroll::SCROLL_PADDING_LEFT),
-    ] {
-        if nativeview_store::prop_written(scm, field) {
-            out.push_str(prop_name);
-            let v = field.get(scw);
-            write_u64(out, u64::from(v));
-            if v > 0 {
-                out.push_str("px");
+        if gi.row_start() != GridLine::Auto || gi.row_end() != GridLine::Auto {
+            out.push_str("grid-row:");
+            gi.row_start().write_css(out);
+            if gi.row_end() != GridLine::Auto {
+                out.push('/');
+                gi.row_end().write_css(out);
             }
             out.push(';');
         }
     }
-    if !nativeview_store::prop_written(scm, Scroll::FADING_EDGE_LENGTH) {
-        return;
-    }
-    let raw = Scroll::FADING_EDGE_LENGTH.get(scw);
-    let len = if raw.is_finite() { raw.max(0.0) } else { 0.0 };
-    if len > 0.0 {
-        let axes = if nativeview_store::prop_written(scm, Scroll::AXES) {
-            Scroll::AXES.get(scw)
-        } else {
-            ScrollAxes::Both
-        };
-        write_scroll_fading_edge_css(axes, len, out);
+}
+
+struct EffectivePatchCorners {
+    eff_shape: CornerShapeKind,
+    eff_curve: CornerCurve,
+    eff_mode: CornerRadiusMode,
+    eff_r: f32,
+    lw: Option<f32>,
+    lh: Option<f32>,
+    wrote_cs: bool,
+    wrote_curve: bool,
+    wrote_radius: bool,
+    wrote_mode: bool,
+    base_continuous_scaled: bool,
+    base_continuous_r: Option<f32>,
+}
+
+fn effective_patch_corners(
+    vw: &[nativeview_store::Word],
+    vm: &[u32],
+    store: Option<&NodeStore>,
+    node: crate::patch_css::PatchNodeCtx<'_>,
+) -> EffectivePatchCorners {
+    use nativeview_store::prop_written;
+    let base_v = store.and_then(|s| node.node_id.and_then(|id| s.try_row::<Visual>(id)));
+    let (lw, lh) = store.and_then(|s| node.node_id.map(|id| fixed_layout_dims(s, id))).unwrap_or((None, None));
+    let (wrote_cs, wrote_curve, wrote_radius, wrote_mode) = (
+        prop_written(vm, Visual::CORNER_SHAPE),
+        prop_written(vm, Visual::CORNER_CURVE),
+        prop_written(vm, Visual::BORDER_RADIUS),
+        prop_written(vm, Visual::CORNER_RADIUS_MODE),
+    );
+    let eff_shape = if wrote_cs { Visual::CORNER_SHAPE.get(vw) } else { base_v.map_or(CornerShapeKind::Round, |v| v.corner_shape()) };
+    let eff_curve = if wrote_curve { Visual::CORNER_CURVE.get(vw) } else { base_v.map_or(CornerCurve::Circular, |v| v.corner_curve()) };
+    let eff_mode = if wrote_mode { Visual::CORNER_RADIUS_MODE.get(vw) } else { base_v.map_or(CornerRadiusMode::Explicit, |v| v.corner_radius_mode()) };
+    let eff_r = if wrote_radius {
+        crate::css::canonical_f32(Visual::BORDER_RADIUS.get(vw)).max(0.0)
     } else {
-        out.push_str("--nv-fe:0px;mask-image:none;-webkit-mask-image:none;");
+        base_v.map_or(0.0, |v| crate::css::canonical_f32(v.border_radius()).max(0.0))
+    };
+    let base_continuous_r = base_v.and_then(|v| {
+        let r = crate::css::canonical_f32(v.border_radius());
+        (v.corner_shape() == CornerShapeKind::Round
+            && v.corner_curve() == CornerCurve::Continuous
+            && v.corner_radius_mode() != CornerRadiusMode::Concentric
+            && r > 0.0)
+            .then_some(r)
+    });
+    let base_continuous_scaled = base_continuous_r.is_some_and(|r| apple_continuous_css_corner(r, lw, lh).is_some());
+    EffectivePatchCorners {
+        eff_shape, eff_curve, eff_mode, eff_r, lw, lh,
+        wrote_cs, wrote_curve, wrote_radius, wrote_mode, base_continuous_scaled, base_continuous_r,
     }
+}
+
+/// Returns `true` when [`write_patch_corner_and_clip_css`] owns `border-radius:` emission for this
+/// patch (scalar `CornerCurve::Continuous` scaling or pill collapse) so `emit_visual_decls` avoids
+/// emitting a duplicate unscaled `border-radius:`.
+pub(crate) fn patch_owns_continuous_radius(
+    vw: &[nativeview_store::Word],
+    vm: &[u32],
+    has_border_shape_patch: bool,
+    shape_owns_radius: bool,
+    store: Option<&NodeStore>,
+    node: crate::patch_css::PatchNodeCtx<'_>,
+) -> bool {
+    if shape_owns_radius || has_border_shape_patch { return false; }
+    let c = effective_patch_corners(vw, vm, store, node);
+    !c.wrote_cs
+        && c.eff_shape == CornerShapeKind::Round
+        && c.eff_mode != CornerRadiusMode::Concentric
+        && c.eff_curve == CornerCurve::Continuous
+        && c.wrote_radius
+        && c.eff_r > 0.0
 }
 
 /// `visual` is the patched Visual `(words, write mask)` when the patch touches the table.
@@ -175,28 +196,55 @@ pub(super) fn write_patch_corner_and_clip_css(
     out: &mut String,
 ) {
     let has_border_shape_patch = border_shape_id.is_some();
-    let (vw, vm) = visual.unwrap_or_default();
-    if nativeview_store::prop_written(vm, Visual::CORNER_SHAPE) {
-        let cs = Visual::CORNER_SHAPE.get(vw);
-        if cs == CornerShapeKind::Square {
-            out.push_str("border-radius:0px;corner-shape:square;");
-        } else {
-            out.push_str("corner-shape:");
-            out.push_str(corner_shape_keyword(cs));
-            out.push(';');
+    if let Some((vw, vm)) = visual {
+        let c = effective_patch_corners(vw, vm, store, node);
+        if c.wrote_cs {
+            let cs = Visual::CORNER_SHAPE.get(vw);
+            if cs == CornerShapeKind::Square {
+                out.push_str("border-radius:0px;corner-shape:square;");
+            } else {
+                if !c.wrote_radius && c.base_continuous_scaled && let Some(base_r) = c.base_continuous_r {
+                    out.push_str("border-radius:"); crate::css::write_px(base_r, out); out.push(';');
+                }
+                out.push_str("corner-shape:"); out.push_str(corner_shape_keyword(cs)); out.push(';');
+            }
+        } else if !has_border_shape_patch && !node.shape_owns_radius && c.eff_shape == CornerShapeKind::Round {
+            if c.eff_mode == CornerRadiusMode::Concentric {
+                if c.wrote_curve || (c.wrote_mode && c.eff_curve == CornerCurve::Continuous) {
+                    out.push_str(if c.eff_curve == CornerCurve::Continuous { "corner-shape:superellipse(1.7);" } else { "corner-shape:round;" });
+                }
+            } else if c.wrote_curve || c.wrote_radius || c.wrote_mode {
+                match c.eff_curve {
+                    CornerCurve::Continuous => {
+                        if c.eff_r <= 0.0 {
+                            if c.wrote_curve { out.push_str("corner-shape:superellipse(1.25);"); }
+                        } else if let Some((css_r, css_k)) = apple_continuous_css_corner(c.eff_r, c.lw, c.lh) {
+                            out.push_str("border-radius:"); push_num(out, css_r);
+                            out.push_str("px;corner-shape:superellipse("); push_num(out, css_k); out.push_str(");");
+                        } else {
+                            if c.wrote_radius || c.base_continuous_scaled || c.wrote_mode {
+                                out.push_str("border-radius:"); crate::css::write_px(c.eff_r, out); out.push(';');
+                            }
+                            out.push_str("corner-shape:round;");
+                        }
+                    }
+                    CornerCurve::Circular if c.wrote_curve => {
+                        out.push_str("corner-shape:round;");
+                        if !c.wrote_radius && let Some(base_r) = c.base_continuous_r {
+                            out.push_str("border-radius:"); crate::css::write_px(base_r, out); out.push(';');
+                        }
+                    }
+                    CornerCurve::Circular => {}
+                }
+            }
         }
-    } else if !has_border_shape_patch && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
-        out.push_str(match Visual::CORNER_CURVE.get(vw) {
-            CornerCurve::Continuous => "corner-shape:squircle;",
-            CornerCurve::Circular => "corner-shape:round;",
-        });
-    }
-    if nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
-        out.push_str(match Visual::COLOR_SCHEME.get(vw) {
-            ColorSchemeHint::Auto => "color-scheme:inherit;",
-            ColorSchemeHint::Light => "color-scheme:light;",
-            ColorSchemeHint::Dark => "color-scheme:dark;",
-        });
+        if nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
+            out.push_str(match Visual::COLOR_SCHEME.get(vw) {
+                ColorSchemeHint::Auto => "color-scheme:inherit;",
+                ColorSchemeHint::Light => "color-scheme:light;",
+                ColorSchemeHint::Dark => "color-scheme:dark;",
+            });
+        }
     }
     if nativeview_tables::usage::box_shape_used() {
         if let (Some(store), Some(rid)) = (store, border_shape_id) {
@@ -249,21 +297,35 @@ pub(super) fn write_visual_and_typography_css(
             out.push(';');
         }
         let (bs, tier, has_clip) = if nativeview_tables::usage::box_shape_used() {
-            let bs = node_border_shape(store, v);
+            let bs = node_border_shape_for(store, Some(id), v);
             let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
             let has_clip = active_box_shape(store, v.clip_path()).is_some();
             (bs, tier, has_clip)
         } else {
             (None, BoxShapeWebTier::None, false)
         };
+        let bb = if nativeview_tables::usage::box_borders_used() {
+            load_box_borders(store, v.box_borders())
+        } else {
+            None
+        };
+        if nativeview_tables::usage::box_shape_used() && tier == BoxShapeWebTier::CustomHybrid {
+            write_custom_bg_and_state_var_decls(store, id, v, out);
+        }
         let b_style = v.border_style();
+        let has_custom_dash = has_custom_dash_border(v, bb.as_ref());
+        let use_svg_border = tier == BoxShapeWebTier::CustomHybrid || has_custom_dash;
+        let concentric_chrome = nativeview_tables::usage::concentric_corners_used()
+            && concentric::concentric_needs_shape_chrome(v);
         if v.border_width() > 0.0 && b_style != BorderStyle::None {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
             out.push(' ');
             out.push_str(border_style_keyword(b_style));
-            if tier == BoxShapeWebTier::CustomHybrid {
+            if use_svg_border {
                 out.push_str(" transparent;");
+            } else if concentric_chrome {
+                out.push_str(" var(--nv-bs-bc);");
             } else {
                 out.push(' ');
                 write_border_color(store, id, v, out);
@@ -274,49 +336,66 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str(border_style_keyword(b_style));
             out.push(';');
         }
-        let bb = if nativeview_tables::usage::box_borders_used() {
-            load_box_borders(store, v.box_borders())
-        } else {
-            None
-        };
-        let border_shorthand_emitted =
-            v.border_width() > 0.0 && b_style != BorderStyle::None && tier != BoxShapeWebTier::CustomHybrid;
-        if nativeview_tables::usage::box_borders_used()
-            && let Some(ref borders) = bb
-        {
-            if borders.has_sides()
-                && !border_shorthand_emitted
-                && (sem.is_some_and(|b| b.border_color.is_some())
-                    || v.border_color() != Rgba::TRANSPARENT)
-            {
-                out.push_str("border-color:");
-                write_border_color(store, id, v, out);
-                out.push(';');
+        let border_shorthand_emitted = v.border_width() > 0.0
+            && b_style != BorderStyle::None
+            && !use_svg_border
+            && !concentric_chrome;
+        if nativeview_tables::usage::box_borders_used() && let Some(ref borders) = bb {
+            if borders.has_sides() && !border_shorthand_emitted {
+                if use_svg_border {
+                    out.push_str("border-color:transparent;");
+                } else if concentric_chrome
+                    && (sem.is_some_and(|b| b.border_color.is_some())
+                        || v.border_color() != Rgba::TRANSPARENT)
+                {
+                    out.push_str("border-color:var(--nv-bs-bc);");
+                } else if sem.is_some_and(|b| b.border_color.is_some())
+                    || v.border_color() != Rgba::TRANSPARENT
+                {
+                    out.push_str("border-color:");
+                    write_border_color(store, id, v, out);
+                    out.push(';');
+                }
             }
-            write_box_borders_sides_css(borders, b_style, store.tokens().has_any_palette(), out);
+            write_box_borders_sides_css(
+                borders,
+                b_style,
+                store.tokens().has_any_palette(),
+                has_custom_dash,
+                out,
+            );
         }
-        if nativeview_tables::usage::box_shape_used() && tier == BoxShapeWebTier::CustomHybrid {
-            write_custom_border_decls(store, id, v, out);
+        if use_svg_border || concentric_chrome {
+            write_custom_border_decls(store, id, v, bb.as_ref(), has_custom_dash, out);
         }
         if nativeview_tables::usage::box_shape_used() && let Some(shape) = bs && tier != BoxShapeWebTier::None {
             write_border_shape_node_decls(shape, !has_clip, v.corners_logical(), out);
+        } else if v.corner_shape() == CornerShapeKind::Square {
+            out.push_str("border-radius:0px;corner-shape:square;");
         } else {
-            if v.corner_shape() == CornerShapeKind::Square {
-                out.push_str("border-radius:0px;corner-shape:square;");
-            } else {
-                if v.border_radius() > 0.0 {
-                    out.push_str("border-radius:");
-                    crate::css::write_px(v.border_radius(), out);
-                    out.push(';');
-                }
-                if v.corner_shape() != CornerShapeKind::Round {
-                    out.push_str("corner-shape:");
-                    out.push_str(corner_shape_keyword(v.corner_shape()));
-                    out.push(';');
-                } else if v.corner_curve() == CornerCurve::Continuous {
-                    out.push_str("corner-shape:squircle;");
+            if nativeview_tables::usage::concentric_corners_used()
+                && v.corner_radius_mode() == CornerRadiusMode::Concentric
+            {
+                concentric::write_concentric_radius_decl(Some(store), Some(id), v.border_radius(), out);
+            } else if v.border_radius() > 0.0 {
+                out.push_str("border-radius:");
+                crate::css::write_px(v.border_radius(), out);
+                out.push(';');
+            }
+            if v.corner_shape() != CornerShapeKind::Round {
+                out.push_str("corner-shape:");
+                out.push_str(corner_shape_keyword(v.corner_shape()));
+                out.push(';');
+            } else if v.corner_curve() == CornerCurve::Continuous {
+                if v.corner_radius_mode() == CornerRadiusMode::Concentric {
+                    out.push_str("corner-shape:superellipse(1.7);");
+                } else if v.border_radius() <= 0.0 {
+                    out.push_str("corner-shape:superellipse(1.25);");
                 }
             }
+        }
+        if nativeview_tables::usage::concentric_corners_used() {
+            concentric::write_concentric_vars(store, id, v, out);
         }
         match v.color_scheme() {
             ColorSchemeHint::Auto => {}
@@ -435,48 +514,7 @@ pub(super) fn write_visual_and_typography_css(
     if nativeview_tables::usage::scroll_used()
         && let Some(sc) = store.try_row::<Scroll>(id)
     {
-        match sc.axes() {
-            ScrollAxes::Vertical => out.push_str("overflow-y:auto;overflow-x:clip;"),
-            ScrollAxes::Horizontal => out.push_str("overflow-x:auto;overflow-y:clip;"),
-            ScrollAxes::Both => out.push_str("overflow:auto;"),
-            ScrollAxes::None => out.push_str("overflow:hidden;"),
-        }
-        if sc.scroll_snap_axis() != ScrollSnapAxis::None {
-            write_scroll_snap_type_css(sc.scroll_snap_axis(), sc.scroll_snap_strictness(), out);
-        } else if sc.paging() {
-            match sc.axes() {
-                ScrollAxes::Horizontal => out.push_str("scroll-snap-type:x mandatory;"),
-                ScrollAxes::Vertical => out.push_str("scroll-snap-type:y mandatory;"),
-                ScrollAxes::Both => out.push_str("scroll-snap-type:both mandatory;"),
-                ScrollAxes::None => {}
-            }
-        }
-        write_scroll_padding_css(
-            sc.scroll_padding_top(),
-            sc.scroll_padding_right(),
-            sc.scroll_padding_bottom(),
-            sc.scroll_padding_left(),
-            out,
-        );
-        if sc.scrollbars() == Scrollbars::Never {
-            out.push_str("scrollbar-width:none;");
-        }
-        match sc.overscroll_behavior_x() {
-            OverscrollBehavior::Auto => {}
-            OverscrollBehavior::Contain => out.push_str("overscroll-behavior-x:contain;"),
-            OverscrollBehavior::None => out.push_str("overscroll-behavior-x:none;"),
-        }
-        match sc.overscroll_behavior_y() {
-            OverscrollBehavior::Auto => {}
-            OverscrollBehavior::Contain => out.push_str("overscroll-behavior-y:contain;"),
-            OverscrollBehavior::None => out.push_str("overscroll-behavior-y:none;"),
-        }
-        if sc.maintain_visible_content_position() {
-            out.push_str("overflow-anchor:auto;");
-        } else if sc.overflow_anchor() == OverflowAnchor::None {
-            out.push_str("overflow-anchor:none;");
-        }
-        write_scroll_fading_edge_css(sc.axes(), sc.fading_edge_length(), out);
+        scroll::write_scroll_node_css(sc, out);
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {
@@ -568,7 +606,7 @@ pub(super) fn write_visual_and_typography_css(
             write_user_select_css(t.user_select(), out);
         }
         if nativeview_tables::usage::list_style_used() {
-            crate::css::list::write_list_style_css(store, id, &t, out);
+            crate::css::list::write_list_style_css(store, &t, out);
         }
         if nativeview_tables::usage::font_settings_used() {
             if t.is_font_variations_explicit() {

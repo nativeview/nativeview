@@ -285,6 +285,12 @@ int f32ToBits(double value) {
   return _bits.getUint32(0, Endian.little);
 }
 
+/// Rounds [value] through single-precision IEEE binary32, canonicalizing `-0.0` to `+0.0`.
+double nvToF32(double value) {
+  final f = f32FromBits(f32ToBits(value));
+  return f == 0.0 ? 0.0 : f;
+}
+
 /// Reinterprets little-endian `(lo, hi)` u32 halves as an IEEE binary64 value (web-safe).
 double f64FromBits(int lo, int hi) {
   _bits

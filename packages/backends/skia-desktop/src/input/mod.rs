@@ -12,6 +12,7 @@ use crate::session::{now_us, DesktopSession, ShellSkiaBackend};
 use crate::{DesktopApp, DesktopHostError};
 
 pub(crate) mod ime;
+pub(crate) mod selection;
 
 #[cfg(test)]
 pub(crate) fn format_keydown_shorthand(
@@ -76,6 +77,17 @@ impl<A: DesktopApp> DesktopSession<A> {
         mut visual_changed: bool,
     ) -> Result<bool, DesktopHostError> {
         visual_changed |= self.end_closed_overlay_scrub(events);
+        {
+            let store = self.replica.store();
+            let backend = self.replica.backend();
+            let _ = nativeview_backend_skia::RetainedEditHost::sync_edit_geometry_events(
+                backend,
+                store,
+                self.surface_id,
+                TimestampUs(now_us()),
+                events,
+            );
+        }
         if events.is_empty() && !visual_changed {
             return Ok(false);
         }
@@ -156,7 +168,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                 },
             );
         }
+        nativeview_backend_skia::RetainedEditHost::sync_edit_geometry_events(
+            self.replica.backend(),
+            self.replica.store(),
+            self.surface_id,
+            ts,
+            &mut events,
+        );
         self.dispatch_and_redraw(&events)?;
+        if resolved_next.is_some() && self.maybe_reveal_focused_above_keyboard() {
+            self.rasterize_current();
+        }
         Ok(true)
     }
 

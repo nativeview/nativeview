@@ -48,6 +48,7 @@ impl TaffyStoreLayout {
         }
         self.resolved_rtl.fill(false);
         self.resolved_text.fill(ResolvedTextStyle::default());
+        self.placeholder_meta.fill(super::view::PlaceholderBoxMeta::default());
         self.inherit_parent.fill(NodeId::NULL);
         self.prev_child_count.fill(0);
         self.paragraphs.reset();
@@ -62,6 +63,7 @@ impl TaffyStoreLayout {
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
+        self.concentric.invalidate_all();
         self.responsive_changed_this_pass = true;
         self.responsive_env_changed = true;
         self.counts_dirty = true;
@@ -272,6 +274,12 @@ impl TaffyStoreLayout {
     pub fn reset(&mut self) {
         self.caches.clear();
         self.boxes.clear();
+        self.placeholder_meta.clear();
+        self.unrounded_origins.clear();
+        self.ordered_parents.clear();
+        self.ordered_parent_marks.clear();
+        self.was_hidden.clear();
+        self.committed_hidden.clear();
         self.box_edges.clear();
         self.box_edges_valid_gen = 0;
         if !self.capture_box_edges {
@@ -284,6 +292,7 @@ impl TaffyStoreLayout {
         self.resolved_text.clear();
         self.paragraphs.reset();
         self.was_contents.clear();
+        self.was_ordered.clear();
         self.was_transformed.clear();
         self.top_layer.clear();
         self.style_flags.clear();
@@ -293,6 +302,7 @@ impl TaffyStoreLayout {
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
         self.has_anchor_fallbacks = false;
+        self.concentric.reset();
         self.responsive_changed_this_pass = true;
         self.responsive_env_changed = true;
         self.counts_dirty = true;
@@ -455,6 +465,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         Some(&mut self.paragraphs)
     }
 
+    fn reconcile_clipped_placeholders(&mut self, store: &NodeStore) {
+        TaffyStoreLayout::reconcile_clipped_placeholders(self, store);
+    }
+
     fn measure_root(
         &mut self,
         store: &NodeStore,
@@ -507,6 +521,26 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn media_env(&self) -> MediaEnv {
         TaffyStoreLayout::media_env(self)
+    }
+
+    fn set_display_corners(&mut self, corners: nativeview_abi::DisplayCornerRadii) -> bool {
+        TaffyStoreLayout::set_display_corners(self, corners)
+    }
+
+    fn display_corners(&self) -> nativeview_abi::DisplayCornerRadii {
+        TaffyStoreLayout::display_corners(self)
+    }
+
+    fn resolved_concentric(&self, id: NodeId) -> Option<nativeview_tables::shape::RectShape> {
+        TaffyStoreLayout::resolved_concentric(self, id)
+    }
+
+    fn changed_concentric(&self) -> &[NodeId] {
+        TaffyStoreLayout::changed_concentric(self)
+    }
+
+    fn concentric_epoch(&self) -> u64 {
+        TaffyStoreLayout::concentric_epoch(self)
     }
 
     fn visit_style_rules<'a>(

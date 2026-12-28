@@ -131,7 +131,7 @@ fn install_origin_detector_covers_all_desktop_and_mobile_origins() {
     assert_eq!(detect_install_origin(&p), InstallOrigin::Snap);
 
     let mut p = MockProbe::new(HostOsKind::Linux);
-    p.envs.insert("APPIMAGE".into(), "/home/dev/Demo.AppImage".into());
+    p.envs.insert("APPIMAGE".into(), "/opt/demo/Demo.AppImage".into());
     assert_eq!(detect_install_origin(&p), InstallOrigin::AppImage);
 
     let mut p = MockProbe::new(HostOsKind::Linux);
@@ -140,7 +140,7 @@ fn install_origin_detector_covers_all_desktop_and_mobile_origins() {
     assert_eq!(detect_install_origin(&p), InstallOrigin::SystemPackageManager);
 
     let mut p = MockProbe::new(HostOsKind::Linux);
-    p.exe = Some(PathBuf::from("/home/dev/apps/demo"));
+    p.exe = Some(PathBuf::from("/opt/demo/apps/demo"));
     assert_eq!(detect_install_origin(&p), InstallOrigin::Standalone);
 
     let mut p = MockProbe::new(HostOsKind::MacOs);
@@ -198,8 +198,8 @@ fn nvdelta_roundtrip_and_corrupt_delta_fallback() {
 
     let delta = generate_delta(&base, &target, 9).unwrap();
     let header = parse_delta_header(&delta).unwrap();
-    assert_eq!(header.base_len, base.len() as u64);
-    assert_eq!(header.target_len, target.len() as u64);
+    assert_eq!(header.base_len.raw(), base.len() as u64);
+    assert_eq!(header.target_len.raw(), target.len() as u64);
     assert!(
         delta.len() < target.len() / 10,
         "expected >90% delta savings, got {} vs {}",

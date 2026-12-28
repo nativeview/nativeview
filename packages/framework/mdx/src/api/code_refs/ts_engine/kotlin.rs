@@ -5,11 +5,7 @@ use tree_sitter::Node;
 use crate::api::code_refs::ts_engine::{CallResolution, SemanticContext};
 use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 
-pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
-}
-
-fn eval<'a, 's>(
+pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
     expected_ty: Option<usize>,

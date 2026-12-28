@@ -4,31 +4,31 @@
 //! (`ChromeMaterial`) thumb and center knob styling.
 
 #[cfg(feature = "svg")]
-mod paint;
+pub mod paint;
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_primitives::rotary_dial::{
-    use_rotary_dial, AngularDragSample, Root as PrimitiveRotaryDialRoot,
-    DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
-};
 #[cfg(feature = "svg")]
 use nativeview_primitives::rotary_dial::RotaryDialMapping;
-use nativeview_reactive::{untrack, Callback, LocalSignal};
+use nativeview_primitives::rotary_dial::{
+    AngularDragSample, DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
+    Root as PrimitiveRotaryDialRoot, use_rotary_dial,
+};
+use nativeview_reactive::{Callback, LocalSignal, untrack};
 use nativeview_store::Rgba;
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{BoxShadow, CursorKind};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{BoxShadow, CursorKind};
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View, component,
 };
 
-use crate::parts::{field_base_id, field_root, FieldText};
-use crate::components::slider_state::SliderRange;
+use crate::parts::{FieldText, field_base_id, field_root};
 use crate::theme::use_theme;
+use nativeview_primitives::slider::SliderRange;
 
 /// Visual material variant for [`RotaryDial`]'s circular thumb and center knob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -118,7 +118,8 @@ pub fn RotaryDial(
     let nv_style_copy = nv_style.into_copy();
 
     let base_id = field_base_id("nv-rotary-dial", id_copy, tid_copy);
-    let field = FieldText::new(&base_id, label_copy, a11y_copy).with_messages(helper_copy, error_copy);
+    let field =
+        FieldText::new(&base_id, label_copy, a11y_copy).with_messages(helper_copy, error_copy);
     let dial_tid = format!("{base_id}-dial");
     let dial_id = untrack(|| id_copy.get())
         .filter(|s| !s.is_empty())
@@ -177,7 +178,9 @@ pub fn RotaryDial(
         .accessibility_label(field.name())
         .aria_labelledby(field.labelled_by())
         .aria_describedby(merged_desc)
-        .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get())))
+        .value_text(OptTextProp::Derived(Box::new(move || {
+            value_text_copy.get()
+        })))
         .on_detent(detent_cb)
         .nv_style(move || {
             let theme = use_theme();
@@ -212,30 +215,26 @@ pub fn RotaryDial(
         root_builder = root_builder.on_sample(cb);
     }
 
-    let label_view = field.label_view("rotary-dial-label", || StyleSpec::default(), None);
+    let label_view = field.label_view("rotary-dial-label", StyleSpec::default, None);
     let msg_view = field.message_view(
         ["rotary-dial-error", "rotary-dial-helper"],
-        || StyleSpec::default(),
-        || StyleSpec::default(),
+        StyleSpec::default,
+        StyleSpec::default,
     );
 
-    field_root(
-        "rotary-dial",
-        move || class_copy.get(),
-        nv_style_copy,
-    )
-    .test_id(base_id)
-    .style(move || {
-        TypedStyle::new()
-            .flex_col()
-            .align_items(FlexAlign::Center)
-            .gap(8.0)
-            .merge_opt(nv_style_copy.get().as_ref())
-    })
-    .with(with)
-    .child(label_view)
-    .child(root_builder.build())
-    .child(msg_view)
+    field_root("rotary-dial", move || class_copy.get(), nv_style_copy)
+        .test_id(base_id)
+        .style(move || {
+            TypedStyle::new()
+                .flex_col()
+                .align_items(FlexAlign::Center)
+                .gap(8.0)
+                .merge_opt(nv_style_copy.get().as_ref())
+        })
+        .with(with)
+        .child(label_view)
+        .child(root_builder.build())
+        .child(msg_view)
 }
 
 #[component]
@@ -276,7 +275,8 @@ fn DialVisuals(
 
     let is_glass = move || {
         variant_copy.get() == RotaryDialVariant::Glass
-            || (variant_copy.get() == RotaryDialVariant::Surface && use_theme().prefers_glass_chrome())
+            || (variant_copy.get() == RotaryDialVariant::Surface
+                && use_theme().prefers_glass_chrome())
     };
 
     let thumb_tid = format!("{base_id}-thumb");
@@ -286,12 +286,13 @@ fn DialVisuals(
     // dynamic active fill + lit ticks + overscroll + needle (`rotary-dial-fill`) via `nv.svg`.
     #[cfg(feature = "svg")]
     let ring_layer = {
-        use nativeview_interop::traits::{use_trait, HighContrast};
+        use nativeview_interop::traits::{HighContrast, use_trait};
         use nativeview_reactive::Memo;
         use nativeview_svg::SvgValue;
-        use nativeview_view::{table_value, LeafNode};
+        use nativeview_view::{LeafNode, table_value};
 
-        let high_contrast = Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
+        let high_contrast =
+            Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
         let rail_picture = Memo::new(move || {
             let theme = use_theme();
             let hc = high_contrast.get();
@@ -318,8 +319,8 @@ fn DialVisuals(
                 detent_count: detents,
                 show_ticks: ticks,
                 high_contrast: hc,
-                track_color: ColorRgba::from(theme.border.default),
-                tick_color: ColorRgba::from(theme.border.strong),
+                track_color: theme.border.default,
+                tick_color: theme.border.strong,
             })
         });
         let fill_picture = Memo::new(move || {
@@ -357,14 +358,14 @@ fn DialVisuals(
                 show_ticks: ticks,
                 show_needle: show_needle_copy.get(),
                 high_contrast: hc,
-                fill_color: ColorRgba::from(theme.status.accent.solid),
-                overscroll_color: ColorRgba::from(theme.status.warning.text),
-                active_tick_color: ColorRgba::from(theme.status.accent.text),
-                needle_color: ColorRgba::from(if snap.overscroll_rad.abs() > 1e-3 {
+                fill_color: theme.status.accent.solid,
+                overscroll_color: theme.status.warning.text,
+                active_tick_color: theme.status.accent.text,
+                needle_color: if snap.overscroll_rad.abs() > 1e-3 {
                     theme.status.warning.text
                 } else {
                     theme.status.accent.text
-                }),
+                },
             })
         });
 
@@ -387,7 +388,9 @@ fn DialVisuals(
 
         let rail_prop = Prop::Derived(Box::new(move || SvgValue {
             picture: Some(rail_picture.get()),
-            tint: high_contrast.get().then(|| use_theme().border.strong.into()),
+            tint: high_contrast
+                .get()
+                .then(|| use_theme().border.strong.into()),
             mirror_directional: false,
         }));
         let fill_prop = Prop::Derived(Box::new(move || {
@@ -396,7 +399,7 @@ fn DialVisuals(
                 let color = if use_rotary_dial().overscroll_rad.abs() > 1e-3 {
                     theme.status.warning.text
                 } else {
-                    theme.status.accent.solid
+                    crate::components::roles::accent_indicator(&theme)
                 };
                 color.into()
             });
@@ -407,7 +410,10 @@ fn DialVisuals(
             }
         }));
 
-        (svg_layer("rotary-dial-track", rail_prop), svg_layer("rotary-dial-fill", fill_prop))
+        (
+            svg_layer("rotary-dial-track", rail_prop),
+            svg_layer("rotary-dial-fill", fill_prop),
+        )
     };
 
     #[cfg(not(feature = "svg"))]
@@ -444,7 +450,7 @@ fn DialVisuals(
     let mut center_mods = ModifierList::new();
     #[cfg(feature = "glass")]
     center_mods.push(nativeview_glass::glass_modifier(move || {
-        is_glass().then(|| nativeview_glass::GlassSpec::regular())
+        is_glass().then(nativeview_glass::GlassSpec::regular)
     }));
 
     let center_face = Node::new()
@@ -504,19 +510,15 @@ fn DialVisuals(
             }),
         )
         .child(
-            Text(move || {
-                subtitle_copy
-                    .get()
-                    .map(Cow::into_owned)
-                    .unwrap_or_default()
-            })
-            .style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .color(theme.text.tertiary)
-                    .pointer_events_none()
-            }),
+            Text(move || subtitle_copy.get().map(Cow::into_owned).unwrap_or_default()).style(
+                move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .color(theme.text.tertiary)
+                        .pointer_events_none()
+                },
+            ),
         );
 
     // Layer 3: Tactile circular thumb orbiting along the arc track.
@@ -538,7 +540,11 @@ fn DialVisuals(
             let dim = size_copy.get().max(80.0);
             let tw = track_w_copy.get().clamp(4.0, dim * 0.14);
             let base_thumb = (tw * 2.2).max(20.0);
-            let thumb_d = if snap.dragging { base_thumb + 3.0 } else { base_thumb };
+            let thumb_d = if snap.dragging {
+                base_thumb + 3.0
+            } else {
+                base_thumb
+            };
             let track_r = (dim * 0.5 - (tw * 1.15).max(11.0) - 3.0).max(18.0);
             let (s, c) = snap.angle_rad.sin_cos();
             let left = dim * 0.5 + track_r * c - thumb_d * 0.5;

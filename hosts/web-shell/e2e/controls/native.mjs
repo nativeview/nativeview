@@ -42,22 +42,36 @@ const KEYS = {
 };
 
 async function setThemeMode(cdp, evalJs, waitForCondition, clickElement, targetLabel) {
+  const wbToggle = `document.querySelector('#app [data-testid="ks-workbench-toggle"]')`;
+  const wbPanel = `document.querySelector('#app [data-testid="ks-workbench-panel"]')`;
   const sel = `document.querySelector('#app [data-testid="ks-theme-toggle"]')`;
-  for (let i = 0; i < 4; i++) {
-    const cur = await evalJs(cdp, `(${sel}?.textContent || '').trim()`);
-    if (cur.includes(targetLabel)) return;
-    await clickElement(cdp, sel, `Cycle theme toggle toward ${targetLabel}`);
+  const wasOpen = await evalJs(cdp, `Boolean(${wbPanel})`);
+  if (!wasOpen) {
+    await clickElement(cdp, wbToggle, "Open Workbench popover for theme switch");
+    await waitForCondition(cdp, "Workbench popover open", `() => Boolean(${sel})`);
+  }
+  try {
+    for (let i = 0; i < 4; i++) {
+      const cur = await evalJs(cdp, `(${sel}?.textContent || '').trim()`);
+      if (cur.includes(targetLabel)) return;
+      await clickElement(cdp, sel, `Cycle theme toggle toward ${targetLabel}`);
+      await waitForCondition(
+        cdp,
+        `Theme toggle updated past ${cur}`,
+        `() => (${sel}?.textContent || '').trim() !== ${JSON.stringify(cur)}`
+      );
+    }
     await waitForCondition(
       cdp,
-      `Theme toggle updated past ${cur}`,
-      `() => (${sel}?.textContent || '').trim() !== ${JSON.stringify(cur)}`
+      `Theme switched to ${targetLabel}`,
+      `() => (${sel}?.textContent || '').includes(${JSON.stringify(targetLabel)})`
     );
+  } finally {
+    if (!wasOpen && (await evalJs(cdp, `Boolean(${wbPanel})`))) {
+      await clickElement(cdp, wbToggle, "Close Workbench popover after theme switch");
+      await waitForCondition(cdp, "Workbench popover closed", `() => !${wbPanel}`);
+    }
   }
-  await waitForCondition(
-    cdp,
-    `Theme switched to ${targetLabel}`,
-    `() => (${sel}?.textContent || '').includes(${JSON.stringify(targetLabel)})`
-  );
 }
 
 async function captureCardShots(cdp, evalJs, capturePng, qaDir, prefix) {

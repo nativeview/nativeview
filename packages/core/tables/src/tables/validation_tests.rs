@@ -488,6 +488,7 @@ fn mask_image_res_roundtrip_and_strict_adversarial_validation() {
     // Empty, unknown tag, unknown mode, non-zero reserved upper bits, trailing words.
     assert!(!MaskImageRes::validate(&[]));
     assert!(!MaskImageRes::validate(&[0, s0, 2, s0, blk, s1, blk]));
+    assert!(!MaskImageRes::validate(&[6, s0, 2, s0, blk, s1, blk]));
     assert!(!MaskImageRes::validate(&[5, s0, 2, s0, blk, s1, blk]));
     assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_LINEAR | (2 << 8), s0, 2, s0, blk, s1, blk]));
     assert!(!MaskImageRes::validate(&[NV_MASK_IMAGE_TAG_LINEAR | (1 << 16), s0, 2, s0, blk, s1, blk]));

@@ -7,34 +7,23 @@ use nativeview_codegen::xml_escape;
 use crate::build::signing::{resolve_first_env, EnvLookup, OsEnv};
 
 /// Supported `xcodebuild -exportArchive` distribution methods for `--export <METHOD>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IosExportMethod {
-    AppStoreConnect,
-    AdHoc,
-    Development,
-    Enterprise,
-}
+pub(crate) use nativeview_cli::manifest::IosExportMethod;
 
-impl IosExportMethod {
-    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
-        let trimmed = raw.trim();
-        let all = [Self::AppStoreConnect, Self::AdHoc, Self::Development, Self::Enterprise]
-            .map(|m| (m.as_str(), m));
-        nativeview_abi::lookup_ignore_ascii_case(&all, trimmed).ok_or_else(|| {
-            format!(
-                "unknown --export method '{trimmed}' (expected one of: app-store-connect, ad-hoc, development, enterprise)"
-            )
-        })
-    }
-
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::AppStoreConnect => "app-store-connect",
-            Self::AdHoc => "ad-hoc",
-            Self::Development => "development",
-            Self::Enterprise => "enterprise",
-        }
-    }
+/// Parses a CLI `--export <METHOD>` flag into [`IosExportMethod`].
+pub(crate) fn parse_ios_export_method(raw: &str) -> Result<IosExportMethod, String> {
+    let trimmed = raw.trim();
+    let all = [
+        IosExportMethod::AppStoreConnect,
+        IosExportMethod::AdHoc,
+        IosExportMethod::Development,
+        IosExportMethod::Enterprise,
+    ]
+    .map(|m| (m.as_str(), m));
+    nativeview_abi::lookup_ignore_ascii_case(&all, trimmed).ok_or_else(|| {
+        format!(
+            "unknown --export method '{trimmed}' (expected one of: app-store-connect, ad-hoc, development, enterprise)"
+        )
+    })
 }
 
 /// App Store Connect API key credentials passed to `xcodebuild` (`-authenticationKey*`).

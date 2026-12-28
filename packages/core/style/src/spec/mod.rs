@@ -14,7 +14,7 @@ use crate::payload::ConstPackedStyle;
 use crate::tokens::{StyleEnv, ThemeValues};
 use crate::TypedStyle;
 
-pub use cache::{with_thread_style_cache, ThemeStyleCache};
+pub use cache::{with_thread_style_cache, ClockStyleCache, ThemeStyleCache};
 pub use packed::PackedStyle;
 
 /// Shared thread-safe dynamic style resolver closure used by [`StyleSpec::Dynamic`].

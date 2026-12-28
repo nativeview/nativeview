@@ -293,8 +293,7 @@ impl TuiTableSystem for SegmentedControlTuiSystem {
             return true;
         }
 
-        let raw_sel = row.selected_index();
-        let selected_idx = (raw_sel >= 0 && (raw_sel as usize) < count).then_some(raw_sel as usize);
+        let selected_idx = row.selected_index().as_usize().filter(|&i| i < count);
         let visual_slot = |idx: usize| -> usize { if is_rtl { count - 1 - idx } else { idx } };
         let selected_vis = selected_idx.map(visual_slot);
 
@@ -457,19 +456,22 @@ mod tests {
 
             ltr_id = tx.create();
             tx.edit::<Interaction>(ltr_id).focusable(true);
-            tx.edit::<SegmentedControl>(ltr_id).selected_index(1);
+            tx.edit::<SegmentedControl>(ltr_id)
+                .selected_index(nativeview_segmented_control::SegmentIndex(1));
             tx.set_resource(ltr_id, SegmentedControl::OPTIONS, Some(&opts));
 
             rtl_id = tx.create();
             tx.edit::<Layout>(rtl_id).direction(Direction::Rtl);
-            tx.edit::<SegmentedControl>(rtl_id).selected_index(0);
+            tx.edit::<SegmentedControl>(rtl_id)
+                .selected_index(nativeview_segmented_control::SegmentIndex(0));
             tx.set_resource(rtl_id, SegmentedControl::OPTIONS, Some(&opts));
 
             bordered_id = tx.create();
             tx.edit::<Layout>(bordered_id)
                 .width(Length::points(24.0 * 8.0))
                 .height(Length::points(3.0 * 16.0));
-            tx.edit::<SegmentedControl>(bordered_id).selected_index(0);
+            tx.edit::<SegmentedControl>(bordered_id)
+                .selected_index(nativeview_segmented_control::SegmentIndex(0));
             tx.set_resource(bordered_id, SegmentedControl::OPTIONS, Some(&opts));
 
             tx.set_children(NodeId::ROOT, &[ltr_id, rtl_id, bordered_id]);
@@ -534,7 +536,8 @@ mod tests {
             tx.edit::<Layout>(narrow_id)
                 .width(Length::points(3.0 * 8.0))
                 .height(Length::points(16.0));
-            tx.edit::<SegmentedControl>(narrow_id).selected_index(0);
+            tx.edit::<SegmentedControl>(narrow_id)
+                .selected_index(nativeview_segmented_control::SegmentIndex(0));
             tx.set_resource(narrow_id, SegmentedControl::OPTIONS, Some(&opts));
             tx.set_children(NodeId::ROOT, &[narrow_id]);
             tx.commit_into(&mut changes);

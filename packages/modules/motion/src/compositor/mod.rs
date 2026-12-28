@@ -375,6 +375,10 @@ impl CompositorFrameHook for MotionDriver {
     }
 
     #[inline]
+    fn is_inert(&self, node: NodeId) -> bool {
+        self.inner.projection_ref().pose(node).is_some_and(|p| p.inert)
+    }
+
     fn has_top_layer_promotions(&self) -> bool {
         self.inner.projection_ref().has_promotions()
     }

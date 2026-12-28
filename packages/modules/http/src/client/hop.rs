@@ -1,6 +1,6 @@
 //! One hop of a request: over a pooled or fresh socket, or through the platform's HTTP stack.
 
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, Read};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,12 +10,13 @@ use crate::framing::{
     read_body, send_and_read_head,
 };
 use crate::platform::PlatformBody;
-use crate::pool::{ConnectionPool, PoolKey, PooledConn, TransportStream};
+use crate::pool::{ConnectionPool, PoolKey, PooledConn};
 use crate::session::metrics::MetricsTracker;
 use crate::streaming::body::PreparedBody;
 
 use super::HttpClient;
 use super::dial::configure_socket_slice;
+use super::h2::{self, H2Conn, H2ExchangeError, H2StreamBody};
 
 pub(crate) type UploadProgress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
 
@@ -26,6 +27,7 @@ pub(crate) enum Carrier {
         pool: Arc<ConnectionPool>,
         key: PoolKey,
     },
+    H2(H2StreamBody),
     Platform(PlatformBody),
     /// A response from the HTTP cache.
     Stored(io::Cursor<Vec<u8>>),
@@ -33,7 +35,7 @@ pub(crate) enum Carrier {
 
 impl Carrier {
     /// Keeps the connection for later requests. The body must have been read to its end; the
-    /// platform manages its connections itself.
+    /// platform and HTTP/2 pools manage their connections themselves.
     pub(crate) fn recycle(self) {
         if let Self::Socket { conn, pool, key } = self {
             pool.put(key, conn);
@@ -45,6 +47,7 @@ impl Read for Carrier {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Socket { conn, .. } => conn.reader.read(buf),
+            Self::H2(body) => body.read(buf),
             Self::Platform(body) => body.read(buf),
             Self::Stored(body) => body.read(buf),
         }
@@ -55,6 +58,7 @@ impl BufRead for Carrier {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         match self {
             Self::Socket { conn, .. } => conn.reader.fill_buf(),
+            Self::H2(body) => body.fill_buf(),
             Self::Platform(body) => body.fill_buf(),
             Self::Stored(body) => body.fill_buf(),
         }
@@ -63,6 +67,7 @@ impl BufRead for Carrier {
     fn consume(&mut self, amount: usize) {
         match self {
             Self::Socket { conn, .. } => conn.reader.consume(amount),
+            Self::H2(body) => body.consume(amount),
             Self::Platform(body) => body.consume(amount),
             Self::Stored(body) => body.consume(amount),
         }
@@ -73,6 +78,7 @@ impl WireRead for Carrier {
     fn read_within(&mut self, buf: &mut [u8], guard: IoGuard<'_>) -> Result<usize, HttpError> {
         match self {
             Self::Socket { conn, .. } => conn.reader.read_within(buf, guard),
+            Self::H2(body) => body.read_within(buf, guard),
             Self::Platform(body) => body.read_within(buf, guard),
             Self::Stored(body) => Ok(body.read(buf).unwrap_or(0)),
         }
@@ -131,29 +137,26 @@ impl HttpClient {
                 proxy: attempts.proxy.as_deref(),
                 ..*params
             };
-            let (head, carrier) =
-                self.on_socket(&request, connect_timeout, metrics, |reader, metrics| {
-                    let progress = on_upload_progress.as_mut().map(|f| &mut **f as _);
-                    send_and_read_head(reader, &request, metrics, progress)
-                })?;
+            let (head, carrier) = self.exchange_on_transport(
+                &request,
+                connect_timeout,
+                metrics,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
+            )?;
             if !attempts.retry(&self.auth, params, &head)? {
                 return Ok((head, carrier, attempts.authenticated()));
             }
         }
     }
 
-    /// Runs `exchange` on a pooled connection, or on a fresh one when there is none or the server
-    /// had closed it.
-    fn on_socket<T>(
+    /// Runs one HTTP/2 or HTTP/1.1 exchange on a pooled or freshly dialed connection.
+    fn exchange_on_transport(
         &self,
         params: &ExchangeParams<'_>,
         connect_timeout: Duration,
         metrics: &mut MetricsTracker,
-        mut exchange: impl FnMut(
-            &mut BufReader<TransportStream>,
-            &mut MetricsTracker,
-        ) -> Result<T, HttpError>,
-    ) -> Result<(T, Carrier), HttpError> {
+        mut on_upload_progress: Option<&mut UploadProgress<'_>>,
+    ) -> Result<(ParsedResponseHead, Carrier), HttpError> {
         let target = params.parsed;
         let key = PoolKey::new(
             target.is_https,
@@ -162,11 +165,34 @@ impl HttpClient {
             self.tls_config_key(),
             params.proxy.cloned(),
         );
-        let carrier = |conn, key| Carrier::Socket {
+        let h1_carrier = |conn, key| Carrier::Socket {
             conn,
             pool: Arc::clone(&self.pool),
             key,
         };
+
+        // 1. Reuse an active multiplexed HTTP/2 connection if available.
+        if let Some(h2_conn) =
+            self.h2_pool
+                .get(&key, self.config.ssrf_policy, self.config.scheme_policy)
+        {
+            metrics.set_reused_connection(true);
+            metrics.set_remote_addr(h2_conn.remote_addr());
+            match h2::exchange_head(
+                &h2_conn,
+                params,
+                metrics,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
+            ) {
+                Ok((head, body)) => return Ok((head, Carrier::H2(body))),
+                Err(H2ExchangeError::Retryable(_)) if can_repeat(params) => {}
+                Err(H2ExchangeError::Retryable(err) | H2ExchangeError::Fatal(err)) => {
+                    return Err(err);
+                }
+            }
+        }
+
+        // 2. Reuse an idle HTTP/1.1 keep-alive connection if available.
         if let Some(mut pooled) =
             self.pool
                 .take(&key, self.config.ssrf_policy, self.config.scheme_policy)
@@ -174,18 +200,55 @@ impl HttpClient {
             configure_socket_slice(pooled.reader.get_ref(), params.guard);
             metrics.set_reused_connection(true);
             metrics.set_remote_addr(pooled.remote_addr);
-            match exchange(&mut pooled.reader, metrics) {
-                Ok(result) => return Ok((result, carrier(pooled, key))),
+            match send_and_read_head(
+                &mut pooled.reader,
+                params,
+                metrics,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
+            ) {
+                Ok(result) => return Ok((result, h1_carrier(pooled, key))),
                 Err(err) if can_repeat(params) && is_stale_pool_error(&err) => {}
                 Err(err) => return Err(err),
             }
         }
-        let mut fresh =
+
+        // 3. Dial a fresh connection; upgrade to multiplexed HTTP/2 when TLS ALPN negotiated "h2".
+        let (mut fresh, resolved_proxy) =
             self.dial_connection(target, params.proxy, connect_timeout, params.guard, metrics)?;
+        let pool_key = PoolKey::new(
+            target.is_https,
+            &target.host,
+            target.port,
+            self.tls_config_key(),
+            resolved_proxy,
+        );
         metrics.set_reused_connection(false);
         metrics.set_remote_addr(fresh.remote_addr);
-        let result = exchange(&mut fresh.reader, metrics)?;
-        Ok((result, carrier(fresh, key)))
+        if fresh.reader.get_ref().negotiated_h2() {
+            let remote_addr = fresh.remote_addr;
+            let transport = fresh.reader.into_inner();
+            let h2_conn = H2Conn::connect(transport, remote_addr, self.config.pool_idle_ttl)?;
+            if params.keep_alive {
+                self.h2_pool.insert(pool_key, Arc::clone(&h2_conn));
+            }
+            let (head, body) = h2::exchange_head(
+                &h2_conn,
+                params,
+                metrics,
+                on_upload_progress.as_mut().map(|f| &mut **f as _),
+            )
+            .map_err(|e| match e {
+                H2ExchangeError::Retryable(err) | H2ExchangeError::Fatal(err) => err,
+            })?;
+            return Ok((head, Carrier::H2(body)));
+        }
+        let result = send_and_read_head(
+            &mut fresh.reader,
+            params,
+            metrics,
+            on_upload_progress.as_mut().map(|f| &mut **f as _),
+        )?;
+        Ok((result, h1_carrier(fresh, pool_key)))
     }
 }
 

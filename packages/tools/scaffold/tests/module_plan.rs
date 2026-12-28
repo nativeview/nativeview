@@ -82,6 +82,8 @@ fn file_sets_follow_the_leaves_and_spec() {
     assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/system_lookup.rs") && files.contains(&"packages/modules/probe-cap/tui/src/lib.rs"));
     let tui_lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/tui/src/lib.rs").expect("tui lib").content;
     assert!(tui_lib.contains("impl CompositorTableSystem for ProbeCapTuiSystem") && tui_lib.contains("impl TuiTableSystem for ProbeCapTuiSystem"));
+    let skia_lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/skia/src/lib.rs").expect("skia lib").content;
+    assert!(skia_lib.contains("impl CompositorTableSystem for ProbeCapSkiaSystem") && skia_lib.contains("impl SkiaTableSystem for ProbeCapSkiaSystem"));
     assert!(!files.iter().any(|f| f.ends_with("/src/spec.rs") || f.ends_with("build.rs") || f.contains("/cxx/")));
     let lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/src/lib.rs").expect("lib").content;
     assert!(lib.contains("pub struct ProbeCap") && !lib.contains("pub mod spec"));
@@ -351,4 +353,30 @@ fn scaffolded_module_registers_sidebar_entry_in_modules_meta() {
     assert!(os_err.0.contains("sep_data"), "got: {os_err}");
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn scaffolded_direct_module_registers_fail_closed_guest_policy() {
+    let direct = plan("probe-direct", &[], true).expect("direct plan");
+    let guest_toml = &direct
+        .files
+        .iter()
+        .find(|f| f.rel == "packages/framework/guest-wasm/Cargo.toml")
+        .expect("guest-wasm Cargo.toml edit")
+        .content;
+    assert!(guest_toml.contains("nativeview-probe-direct = { workspace = true, default-features = false }"));
+
+    let policy = &direct
+        .files
+        .iter()
+        .find(|f| f.rel == "packages/framework/guest-wasm/src/policy/mod.rs")
+        .expect("guest-wasm policy edit")
+        .content;
+    assert!(policy.contains("pub const SVC_PROBE_DIRECT: u32 = nativeview_probe_direct::NV_MOD_PROBE_DIRECT_SERVICE_ID.raw();"));
+    assert!(policy.contains(
+        "ModulePolicyEntry { interface_id: SVC_PROBE_DIRECT, module_dir: \"probe-direct\", tier: PolicyTier::Denied },"
+    ));
+
+    let table_only = plan("probe-table", &[Leaf::Web], false).expect("table plan");
+    assert!(!table_only.files.iter().any(|f| f.rel.starts_with("packages/framework/guest-wasm/")));
 }

@@ -11,9 +11,10 @@ use super::{functions, Function};
 /// Builders that take something no program can make. A change of one of them needs a build.
 #[cfg(test)]
 pub(super) const NEEDS_BUILD: &[&str] = &[
-    "background_fill", "background_wide", "border_shape", "box_borders", "calc_expr", "callout",
-    "clip_path", "corners", "cutout", "edge_notch", "font_features", "font_variations",
-    "hit_outset_edges", "transform",
+    "background_fill", "background_wide", "border_dash", "border_shape", "box_borders",
+    "calc_expr", "callout", "clip_path", "corners", "cutout", "edge_notch", "font_features",
+    "font_variations", "hit_outset_edges", "mask_cutout", "mask_cutout_clipped",
+    "mask_cutout_one", "transform",
 ];
 
 macro_rules! both {
@@ -26,15 +27,16 @@ macro_rules! both {
 both! {
     (_):
         all_small_caps animate_bounce animate_none animate_ping animate_pulse animate_spin
-        backface_hidden backface_visible capture_on_primary_down container_inline_size
+        backface_hidden backface_visible capture_on_primary_down clip_path_none container_inline_size
         container_size corner_square decoration_dashed decoration_dotted decoration_double
         decoration_solid decoration_wavy diagonal_fractions display_grid ease_in ease_in_out
         ease_linear ease_out flat_3d flex_1 flex_col flex_col_reverse flex_row flex_row_reverse
         grid_cols_subgrid grid_rows_subgrid group height_auto italic lining_nums ltr mask_none
         normal_nums oldstyle_nums ordinal overflow_clip pointer_events_none position_absolute
         position_fixed position_relative position_static position_sticky preserve_3d
-        proportional_nums ring_none rtl scroll_snap_both scroll_snap_mandatory scroll_snap_none
-        scroll_snap_proximity scroll_snap_x scroll_snap_y slashed_zero small_caps
+        proportional_nums ring_none rounded_concentric rtl scroll_snap_both scroll_snap_mandatory scroll_snap_none
+        scroll_snap_proximity scroll_snap_x scroll_snap_y scrollbar_always scrollbar_auto
+        scrollbar_none slashed_zero small_caps
         snap_align_none snap_always snap_center snap_end snap_normal snap_start spring_bouncy
         spring_gentle spring_snappy squircle stacked_fractions tabular_nums transition_all
         transition_colors transition_filter transition_layout transition_none transition_opacity
@@ -52,7 +54,7 @@ both! {
         backface_visibility background bg blur border_bottom_width border_color border_curve
         border_end_width border_left_width border_radius border_right_width border_start_width
         border_style border_top_width border_width box_shadows_arc brightness capture_mode color
-        column_gap column_gap_calc container_type contrast corner_curve corner_shape
+        column_gap column_gap_calc container_type contrast corner_curve corner_radius_mode corner_shape
         corner_shape_kind cursor delay_ms direction display duration_ms fading_edge_length
         filter_opacity flex flex_basis flex_basis_calc flex_basis_pct flex_basis_px
         flex_direction flex_grow flex_shrink flex_wrap font_size font_style font_weight gap
@@ -68,19 +70,19 @@ both! {
         mask_image max_height max_height_calc max_height_pct max_height_px max_lines max_width
         max_width_calc max_width_pct max_width_px min_height min_height_calc min_height_pct
         min_height_px min_width min_width_calc min_width_pct min_width_px mix_blend_mode numeric
-        opacity outline_color outline_offset outline_style outline_width overflow
+        opacity order outline_color outline_offset outline_style outline_width overflow
         overflow_anchor overflow_wrap overflow_x overflow_y overscroll_behavior
         overscroll_behavior_x overscroll_behavior_y padding padding_bottom padding_bottom_calc
         padding_inline_end padding_inline_start padding_insets padding_left padding_left_calc
         padding_right padding_right_calc padding_top padding_top_calc padding_x padding_y
         perspective pointer_events position radius reduced_motion_instant ring_color ring_inset
         ring_offset ring_offset_color ring_width rotate rotate_x rotate_y rounded_bottom
-        rounded_ee rounded_end rounded_es rounded_left rounded_right rounded_se rounded_ss
+        rounded_concentric_min rounded_ee rounded_end rounded_es rounded_left rounded_right rounded_se rounded_ss
         rounded_start rounded_top row_gap row_gap_calc saturate scale scale_x scale_y
         scroll_padding scroll_padding_bottom scroll_padding_left scroll_padding_right
         scroll_padding_top scroll_padding_x scroll_padding_y scroll_snap_align scroll_snap_axis
-        scroll_snap_stop scroll_snap_strictness sepia skew_x skew_y stylistic_set text_align
-        text_color text_decoration text_decoration_style text_overflow text_transform
+        scroll_snap_stop scroll_snap_strictness scrollbars sepia skew_x skew_y stylistic_set text_align
+        text_color text_decoration text_decoration_style text_overflow text_transform text_wrap
         touch_action transform_style translate_x translate_y translate_z user_select
         vertical_align visibility white_space width width_calc width_pct width_px z_index;
     (_, _, Vec<GradientStop>): linear_gradient mask_linear;
@@ -103,7 +105,7 @@ pub(super) const OF_ONE: &[&[Function]] = functions! {
         (): new;
         (_):
             anchor_fill_both anchor_fill_height anchor_fill_width anchor_scope_all peer
-            subscript superscript;
+            subscript superscript text_balance text_nowrap text_pretty;
         (_, PendingStylePatch):
             drag_over not_print on_active on_checked on_compact on_disabled on_drag_over on_expanded
             on_focus on_focus_visible on_focus_within on_group_active on_group_disabled
@@ -132,3 +134,27 @@ pub(super) const OF_ONE: &[&[Function]] = functions! {
         (_, _): box_shadow corners_logical;
     }
 };
+
+fn parse_clip_path_svg(args: &mut super::Args) -> Result<nativeview_tables::BoxShape, super::RunError> {
+    let d: String = args.next()?;
+    let shape = nativeview_tables::BoxShape::from_svg_path(&d);
+    if shape.is_none() {
+        return Err(super::RunError(format!("invalid SVG path `{d}`")));
+    }
+    Ok(shape)
+}
+
+fn clip_path_svg_style(_: &super::Around<'_>, args: &mut super::Args) -> Result<super::Value, super::RunError> {
+    let style: TypedStyle = args.next()?;
+    Ok(style.clip_path(parse_clip_path_svg(args)?).into())
+}
+
+fn clip_path_svg_patch(_: &super::Around<'_>, args: &mut super::Args) -> Result<super::Value, super::RunError> {
+    let patch: PendingStylePatch = args.next()?;
+    Ok(patch.clip_path(parse_clip_path_svg(args)?).into())
+}
+
+pub(super) const VALIDATED: &[&[Function]] = &[&[
+    Function { of: "TypedStyle", name: "clip_path_svg", run: clip_path_svg_style },
+    Function { of: "PendingStylePatch", name: "clip_path_svg", run: clip_path_svg_patch },
+]];

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,6 +32,8 @@ fn emits_valid_deterministic_ios_xcodeproj_with_rust_phase_and_embed_framework()
         static_app: false,
         frameworks: &frameworks,
         link_flags: &link_flags,
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: Some(SAMPLE_INFO_PLIST),
         app_manifest_path: Path::new("/repo/examples/studio/Cargo.toml"),
         app_package_name: "nativeview-studio-workspace",
         app_lib_name: "nativeview_studio_workspace",
@@ -61,6 +64,13 @@ fn emits_valid_deterministic_ios_xcodeproj_with_rust_phase_and_embed_framework()
     assert!(script.contains("NV_SKIP_CARGO_PHASE"));
     assert!(script.contains("<string>io.github.nativeview.studio.nvapp</string>"));
     assert!(script.contains("@rpath/NvApp.framework/NvApp"));
+    assert!(script.contains("STRIP_ARGS=\"-C debuginfo=2 -C strip=none\""));
+    assert!(!script.contains("strip=debuginfo"));
+    let dsym_pos = script.find("dsymutil \"$FW_DIR/NvApp\" -o \"$DSYM_OUT\"").expect("main dsymutil");
+    let strip_pos = script.find("strip -x \"$FW_DIR/NvApp\"").expect("main strip");
+    assert!(dsym_pos < strip_pos, "dsymutil must run before strip -x");
+    assert!(script.contains("DWARF_DSYM_FOLDER_PATH"));
+    assert!(script.contains("NvApp.framework.dSYM"));
 
     let (pbx2, _, _) = render_pbxproj(&spec);
     assert_eq!(pbx, pbx2);
@@ -84,6 +94,8 @@ fn pair_only_xcodeproj_omits_rust_build_phase_and_nvapp_framework() {
         static_app: false,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "app",
         app_lib_name: "app",
@@ -101,14 +113,16 @@ fn pair_only_xcodeproj_omits_rust_build_phase_and_nvapp_framework() {
 }
 
 #[test]
-fn embeds_updater_config_and_runtime_dylibs_in_static_and_dynamic_xcodeproj() {
+fn embeds_updater_config_statically_and_rejects_standalone_dylibs_per_tn2435() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("nv-xcode-updater-test-{nanos}"));
-    fs::create_dir_all(dir.join("Frameworks")).unwrap();
-    fs::write(dir.join("Frameworks/libnativeview_updater.dylib"), b"macho-stub").unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join(UPDATER_CONFIG_FILENAME), b"{\"enabled\":true}").unwrap();
 
-    let frameworks = vec!["UIKit".to_owned()];
+    // With updater + OTA guest statically linked into `libnv_ios_host.a`, Xcode embeds
+    // `nv_updater_config.json`, links system frameworks (`UIKit`, `Foundation`, `Security`),
+    // and emits ZERO standalone `.dylib` references.
+    let frameworks = vec!["UIKit".to_owned(), "Foundation".to_owned(), "Security".to_owned()];
     let spec = IosXcodeProjectSpec {
         out_dir: &dir,
         executable: "StudioStatic",
@@ -124,6 +138,8 @@ fn embeds_updater_config_and_runtime_dylibs_in_static_and_dynamic_xcodeproj() {
         static_app: true,
         frameworks: &frameworks,
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "studio",
         app_lib_name: "studio",
@@ -133,19 +149,21 @@ fn embeds_updater_config_and_runtime_dylibs_in_static_and_dynamic_xcodeproj() {
         app_clip: None,
         size_opt: false,
     };
-    // `emit_ios_xcode_project` also runs `plutil -lint` on macOS, proving valid pbxproj syntax.
     let out = emit_ios_xcode_project(&spec).expect("emit static xcodeproj with updater staging");
     let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
     assert!(pbx.contains("nv_updater_config.json in Resources"));
     assert!(pbx.contains("isa = PBXResourcesBuildPhase;"));
-    assert!(pbx.contains("libnativeview_updater.dylib in Frameworks"));
-    assert!(pbx.contains("libnativeview_updater.dylib in Embed Frameworks"));
-    assert!(pbx.contains("LIBRARY_SEARCH_PATHS = ("));
-    assert!(pbx.contains("\"$(PROJECT_DIR)/Frameworks\""));
-    assert!(pbx.contains("lastKnownFileType = \"compiled.mach-o.dylib\";"));
-    assert!(pbx.contains("ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, );"));
-    assert!(pbx.contains("dstSubfolderSpec = 10;"));
+    assert!(pbx.contains("$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/libnv_ios_host.a"));
+    assert!(pbx.contains("\"-framework\",\n\t\t\t\t\t\"Security\","));
+    assert!(!pbx.contains("compiled.mach-o.dylib"));
+    assert!(!pbx.contains(".dylib"));
     assert!(!pbx.contains("NvApp.framework"));
+
+    // Staging any bare `.dylib` inside `Frameworks/` MUST fail closed per Apple TN2435!
+    fs::create_dir_all(dir.join("Frameworks")).unwrap();
+    fs::write(dir.join("Frameworks/libnativeview_updater.dylib"), b"macho-stub").unwrap();
+    let err = emit_ios_xcode_project(&spec).unwrap_err();
+    assert!(err.contains("TN2435") && err.contains("libnativeview_updater.dylib"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -171,6 +189,8 @@ fn emits_valid_xcodeproj_with_embedded_app_clip_target_and_scheme() {
         static_app: false,
         frameworks: &frameworks,
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "demo",
         app_lib_name: "demo",
@@ -195,6 +215,8 @@ fn emits_valid_xcodeproj_with_embedded_app_clip_target_and_scheme() {
             host_lib_name: "libnv_ios_host.a",
             frameworks: &frameworks,
             link_flags: &[],
+            extra_framework_bundles: &[],
+            privacy_manifest_xml: None,
             assets_stage_rel_dir: None,
         }),
         size_opt: false,
@@ -225,8 +247,13 @@ fn emits_valid_xcodeproj_with_embedded_app_clip_target_and_scheme() {
     assert!(clip_script.contains("ClipFrameworks/NvApp.framework"));
     assert!(clip_script.contains("<key>CFBundleVersion</key>\n  <string>42</string>"));
     assert!(clip_script.contains("<key>CFBundleShortVersionString</key>\n  <string>0.1.0</string>"));
-    assert!(clip_script.contains("-C strip=symbols -C opt-level=s"));
-    assert!(clip_script.contains("strip -x \"$FW_DIR/NvApp\""));
+    assert!(clip_script.contains("-C debuginfo=2 -C strip=none -C opt-level=s"));
+    assert!(!clip_script.contains("strip=symbols"));
+    let dsym_pos = clip_script.find("dsymutil \"$FW_DIR/NvApp\" -o \"$DSYM_OUT\"").expect("clip dsymutil");
+    let strip_pos = clip_script.find("strip -x \"$FW_DIR/NvApp\"").expect("clip strip");
+    assert!(dsym_pos < strip_pos, "clip dsymutil must run before strip -x");
+    assert!(clip_script.contains("DWARF_DSYM_FOLDER_PATH"));
+    assert!(clip_script.contains("NvAppClip.framework.dSYM"));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -254,6 +281,8 @@ fn emits_clip_target_with_distinct_host_archive_and_custom_profile() {
         static_app: false,
         frameworks: &main_frameworks,
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "demo",
         app_lib_name: "demo",
@@ -278,6 +307,8 @@ fn emits_clip_target_with_distinct_host_archive_and_custom_profile() {
             host_lib_name: "libnv_ios_clip_host.a",
             frameworks: &clip_frameworks,
             link_flags: &clip_link_flags,
+            extra_framework_bundles: &[],
+            privacy_manifest_xml: Some(SAMPLE_CLIP_PLIST),
             assets_stage_rel_dir: None,
         }),
         size_opt: false,
@@ -291,9 +322,22 @@ fn emits_clip_target_with_distinct_host_archive_and_custom_profile() {
     let clip_script = fs::read_to_string(out.clip_build_script_path.unwrap()).unwrap();
     assert!(clip_script.contains("HostLibs/$PLATFORM/libnv_ios_clip_host.a"));
     assert!(clip_script.contains("PROFILE='clip'"));
-    assert!(clip_script.contains("CARGO_PROFILE_FLAG=\"--profile clip\""));
+    assert!(clip_script.contains("CARGO_PROFILE_FLAG=\"--profile $PROFILE\""));
+    assert!(clip_script.contains("STRIP_ARGS=\"-C debuginfo=2 -C strip=none\""));
     assert!(!clip_script.contains("-C opt-level=s"));
-    assert!(clip_script.contains("strip -x \"$FW_DIR/NvApp\""));
+    let dsym_pos = clip_script.find("dsymutil \"$FW_DIR/NvApp\" -o \"$DSYM_OUT\"").expect("custom profile dsymutil");
+    let strip_pos = clip_script.find("strip -x \"$FW_DIR/NvApp\"").expect("custom profile strip");
+    assert!(dsym_pos < strip_pos, "custom profile dsymutil must run before strip -x");
+
+    let mut size_spec = spec;
+    size_spec.size_opt = true;
+    size_spec.app_clip = None;
+    let size_out = emit_ios_xcode_project(&size_spec).expect("emit size_opt xcodeproj");
+    let size_script = fs::read_to_string(size_out.build_script_path.unwrap()).unwrap();
+    assert!(size_script.contains("profile.nv-size.debug=2"));
+    assert!(size_script.contains("profile.nv-size.strip=\\\"none\\\""));
+    assert!(!size_script.contains("strip=\\\"symbols\\\""));
+    assert!(size_script.contains("dsymutil \"$FW_DIR/NvApp\" -o \"$DSYM_OUT\""));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -325,6 +369,8 @@ fn emits_distinct_main_and_clip_asset_refs_when_clip_overrides_assets() {
         static_app: false,
         frameworks: &frameworks,
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "demo",
         app_lib_name: "demo",
@@ -349,6 +395,8 @@ fn emits_distinct_main_and_clip_asset_refs_when_clip_overrides_assets() {
             host_lib_name: "libnv_ios_host.a",
             frameworks: &frameworks,
             link_flags: &[],
+            extra_framework_bundles: &[],
+            privacy_manifest_xml: None,
             assets_stage_rel_dir: Some("clip-assets-stage"),
         }),
         size_opt: false,

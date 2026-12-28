@@ -17,6 +17,7 @@ import 'canvas_keys.dart';
 import 'canvas_semantics.dart';
 import 'canvas_trackpad.dart';
 import 'canvas_controller.dart';
+import 'display_corners.dart';
 import 'pointer_scrub.dart' show nvPointerTypeOf;
 import 'scene_effects.dart';
 import 'scene_painter.dart';
@@ -30,7 +31,7 @@ part 'canvas_overlay_mount.dart';
 part 'canvas_render_box.dart';
 
 class NvCanvasView extends StatefulWidget {
-  const NvCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false})
+  const NvCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false, this.displayCornerRadii})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
 
   final NvCanvasController controller;
@@ -45,6 +46,10 @@ class NvCanvasView extends StatefulWidget {
   final List<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays;
   /// Takes keyboard focus on first build (a press on the canvas always takes it).
   final bool autofocus;
+  /// Optional override for the host window's physical display corner radii (masked to the edges
+  /// this surface actually touches). When omitted, queries [nvDisplayCornersChannel] if registered
+  /// and falls back to [inferDisplayCornerRadii].
+  final NvDisplayCornerRadiiData? displayCornerRadii;
 
   @override
   State<NvCanvasView> createState() => _NvCanvasViewState();
@@ -64,6 +69,10 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   bool _inBackground = false;
   bool _tabHandled = false;
   Rect? _reportedSurface;
+  NvDisplayCornerRadiiData? _platformDisplayCorners;
+  bool _platformCornersUnsupported = false;
+  bool _platformCornersQueryInFlight = false;
+  bool _platformCornersNeedsRequery = false;
 
   bool get _hasOverlays => widget.overlays != null && widget.overlays!.isNotEmpty;
 
@@ -75,6 +84,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     _syncOverlayListener(null);
     widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
     _captureOverlays();
+    _queryPlatformDisplayCorners();
     _trackPosition();
   }
 
@@ -87,7 +97,52 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
-    if (mounted) _syncMediaQueryMetrics();
+    if (mounted) {
+      _queryPlatformDisplayCorners();
+      _syncMediaQueryMetrics();
+    }
+  }
+
+  void _queryPlatformDisplayCorners() {
+    if (widget.displayCornerRadii != null || _platformCornersUnsupported) return;
+    if (_platformCornersQueryInFlight) {
+      _platformCornersNeedsRequery = true;
+      return;
+    }
+    _platformCornersQueryInFlight = true;
+    queryPlatformDisplayCorners().then((result) {
+      if (!mounted) return;
+      if (result.unsupported) {
+        _platformCornersUnsupported = true;
+        _platformCornersNeedsRequery = false;
+        return;
+      }
+      if (result.corners != _platformDisplayCorners) {
+        _platformDisplayCorners = result.corners;
+        _syncMediaQueryMetrics();
+      }
+    }).whenComplete(() {
+      _platformCornersQueryInFlight = false;
+      if (_platformCornersNeedsRequery && mounted) {
+        _platformCornersNeedsRequery = false;
+        _queryPlatformDisplayCorners();
+      }
+    });
+  }
+
+  Size? _physicalDisplayLogicalSize() {
+    final view = View.maybeOf(context);
+    if (view == null) return null;
+    final display = view.display;
+    final displayDpr = display.devicePixelRatio;
+    if (display.size.isFinite && !display.size.isEmpty && displayDpr.isFinite && displayDpr > 0) {
+      return Size(display.size.width / displayDpr, display.size.height / displayDpr);
+    }
+    final viewDpr = view.devicePixelRatio;
+    if (view.physicalSize.isFinite && !view.physicalSize.isEmpty && viewDpr.isFinite && viewDpr > 0) {
+      return Size(view.physicalSize.width / viewDpr, view.physicalSize.height / viewDpr);
+    }
+    return null;
   }
 
   /// Follows this view through the window: an ancestor can move it without rebuilding, laying out or
@@ -115,9 +170,25 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
         if (f.type == DisplayFeatureType.cutout && !f.bounds.isEmpty)
           (x: f.bounds.left, y: f.bounds.top, width: f.bounds.width, height: f.bounds.height),
     ];
+    final rawCorners = widget.displayCornerRadii ??
+        _platformDisplayCorners ??
+        inferDisplayCornerRadii(
+          platform: defaultTargetPlatform,
+          logicalSize: mq.size,
+          devicePixelRatio: mq.devicePixelRatio,
+          viewPadding: vp,
+          physicalScreenSize: _physicalDisplayLogicalSize(),
+        );
+    final maskedCorners = surface == null
+        ? null
+        : rawCorners.forSurfaceInWindow(
+            windowWidth: mq.size.width,
+            windowHeight: mq.size.height,
+            surface: (x: surface.left, y: surface.top, width: surface.width, height: surface.height),
+          );
     widget.controller.reportWindowMetrics(
       safeTop: vp.top, safeRight: vp.right, safeBottom: vp.bottom, safeLeft: vp.left,
-      // Which part of a cutout covers this view is unknown until it has a place.
+      // Which part of a cutout or display corner touches this view is unknown until it has a place.
       displayCutoutReport: surface == null ? null : encodeDisplayCutoutReport(
         safeArea: (top: vp.top, right: vp.right, bottom: vp.bottom, left: vp.left),
         windowWidth: mq.size.width,
@@ -129,6 +200,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
             : NvDisplayCutoutSource.rects,
         rects: cutouts,
       ),
+      displayCornerRadii: maskedCorners,
     );
   }
 
@@ -162,7 +234,8 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
   @override
   void didUpdateWidget(covariant NvCanvasView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
+    final controllerChanged = !identical(oldWidget.controller, widget.controller);
+    if (controllerChanged) {
       _reportedSurface = null; // the new session has no report yet
       oldWidget.controller.focusedNode.removeListener(_onFocusedNodeChanged);
       widget.controller.focusedNode.addListener(_onFocusedNodeChanged);
@@ -170,6 +243,14 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     _syncLeaves(oldWidget);
     _syncOverlayListener(oldWidget.controller);
     _captureOverlays();
+    if (controllerChanged || oldWidget.displayCornerRadii != widget.displayCornerRadii) {
+      if (widget.displayCornerRadii == null) {
+        _queryPlatformDisplayCorners();
+      } else {
+        _platformCornersNeedsRequery = false;
+      }
+      _syncMediaQueryMetrics();
+    }
   }
 
   /// Registers this view's module leaves on the controller: overlay leaf measurers, and the host
@@ -247,24 +328,117 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
         _tabHandled = false;
         return KeyEventResult.ignored;
       }
+      final mods = kb.isShiftPressed ? nvEventFlagModShift : 0;
+      final disp = c.forwardKeyDisposition('Tab', 'Tab', down: true, modifiers: mods);
+      if (c.isKeyDefaultPrevented(disp)) {
+        _tabHandled = true;
+        return KeyEventResult.handled;
+      }
       final handled = c.traverseFocus(reverse: kb.isShiftPressed, flags: nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView);
       _tabHandled = handled;
       return handled ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       final consumed = c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
-      return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
+      if (consumed) return KeyEventResult.handled;
+      if (event is! KeyUpEvent && c.handleSelectionKey(closeKeyEscape, 0)) return KeyEventResult.handled;
+      return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.goBack) {
       final consumed = c.forwardCloseKey(closeKeyGoBack, code: 'BrowserBack', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
       return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
     }
-    if (!_focus.hasPrimaryFocus) return KeyEventResult.ignored;
+    final kb = HardwareKeyboard.instance;
+    final primaryPasteMod = defaultTargetPlatform == TargetPlatform.macOS
+        ? (kb.isMetaPressed && !kb.isControlPressed)
+        : (kb.isControlPressed && !kb.isMetaPressed);
+    final isPasteShortcut = event is KeyDownEvent &&
+        (event.logicalKey == LogicalKeyboardKey.paste ||
+            (event.logicalKey == LogicalKeyboardKey.keyV && primaryPasteMod && !kb.isAltPressed));
+    if (!_focus.hasPrimaryFocus) {
+      if (isPasteShortcut && _focus.hasFocus) {
+        final editable = _findFocusedEditable(FocusManager.instance.primaryFocus);
+        if (editable != null && editable.textEditingValue.composing.isValid && !editable.textEditingValue.composing.isCollapsed) {
+          return KeyEventResult.ignored;
+        }
+        final mapped = nvKeyFromFlutterEvent(event);
+        if (mapped != null) {
+          final keyDisp = c.forwardKeyDisposition(mapped.key, mapped.code, down: true, modifiers: mapped.modifiers);
+          if (c.isKeyDefaultPrevented(keyDisp)) return KeyEventResult.handled;
+        }
+        return _dispatchPasteShortcut(c, mapped?.modifiers ?? 0);
+      }
+      return KeyEventResult.ignored;
+    }
     final mapped = nvKeyFromFlutterEvent(event);
     if (mapped == null) return KeyEventResult.ignored;
-    return c.forwardKey(mapped.key, mapped.code, down: event is! KeyUpEvent, modifiers: mapped.modifiers)
-        ? KeyEventResult.handled
-        : KeyEventResult.ignored;
+    final disp = c.forwardKeyDisposition(mapped.key, mapped.code, down: event is! KeyUpEvent, modifiers: mapped.modifiers);
+    if (c.isKeyDefaultPrevented(disp)) return KeyEventResult.handled;
+    if (isPasteShortcut) {
+      return _dispatchPasteShortcut(c, mapped.modifiers);
+    }
+    if (disp != nvInputDispositionPassThrough) return KeyEventResult.handled;
+    if (event is! KeyUpEvent && c.handleSelectionKey(mapped.key, mapped.modifiers)) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  static EditableTextState? _findFocusedEditable(FocusNode? primaryFocus) {
+    final ctx = primaryFocus?.context;
+    if (ctx == null) return null;
+    if (ctx is StatefulElement && ctx.state is EditableTextState) {
+      return ctx.state as EditableTextState;
+    }
+    return ctx.findAncestorStateOfType<EditableTextState>();
+  }
+
+  static void _applyPermittedPaste(EditableTextState editable, String pasted) {
+    if (pasted.isEmpty || !editable.mounted || editable.widget.readOnly) return;
+    final current = editable.textEditingValue;
+    final sel = current.selection.isValid
+        ? current.selection
+        : TextSelection.collapsed(offset: current.text.length);
+    final start = sel.start.clamp(0, current.text.length);
+    final end = sel.end.clamp(start, current.text.length);
+    final nextText = current.text.replaceRange(start, end, pasted);
+    final nextValue = current.copyWith(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + pasted.length),
+      composing: TextRange.empty,
+    );
+    editable.userUpdateTextEditingValue(nextValue, SelectionChangedCause.keyboard);
+  }
+
+  KeyEventResult _dispatchPasteShortcut(NvCanvasController c, int mods) {
+    // Capture focused target and editable control synchronously at key-event time so focus
+    // changes during the async clipboard read never misroute or mutate another control.
+    final capturedFocused = c.focusedNodeId;
+    final capturedModal = c.withTree((t) => t.s.facts.topmostModal);
+    final capturedTarget = capturedFocused != 0 ? capturedFocused : (capturedModal != 0 ? capturedModal : rootNodeId);
+    final capturedFocusNode = FocusManager.instance.primaryFocus;
+    final capturedEditable = _findFocusedEditable(capturedFocusNode);
+    Clipboard.getData(Clipboard.kTextPlain).then((data) {
+      if (!mounted || c.isDisposed) return;
+      if (c.focusedNodeId != capturedFocused || c.withTree((t) => t.s.facts.topmostModal) != capturedModal) return;
+      if (capturedFocusNode != null && !identical(FocusManager.instance.primaryFocus, capturedFocusNode)) {
+        return;
+      }
+      final disp = c.forwardPasteDisposition(text: data?.text, modifiers: mods, nodeId: capturedTarget);
+      if (c.isKeyDefaultPrevented(disp)) return;
+      // Re-verify target identity AFTER `forwardPasteDisposition` in case the app's `on_paste`
+      // handler moved focus or modal state without calling `prevent_default()`.
+      if (!mounted || c.isDisposed) return;
+      if (c.focusedNodeId != capturedFocused || c.withTree((t) => t.s.facts.topmostModal) != capturedModal) return;
+      if (capturedFocusNode != null && !identical(FocusManager.instance.primaryFocus, capturedFocusNode)) {
+        return;
+      }
+      final pasted = data?.text;
+      if (capturedEditable != null && pasted != null && pasted.isNotEmpty) {
+        _applyPermittedPaste(capturedEditable, pasted);
+      }
+    });
+    return KeyEventResult.handled;
   }
 
   Widget _buildSurfaceWithOverlays(BuildContext context, NvCanvasController c) {

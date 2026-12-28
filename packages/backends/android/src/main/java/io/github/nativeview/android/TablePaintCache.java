@@ -92,7 +92,7 @@ public final class TablePaintCache<E extends TablePaintCache.Entry> {
         for (int k = 0; k < table.dirtyCount(); k++) syncNode(table.dirtyOwner(k), table, scene, invalidate);
         final int slot = table.slot();
         final TableReader typo = watchesTypography ? scene.findTable(NvTables.Typography.KEY) : null;
-        final boolean typoChanged = NvComponentSync.typographyChanged(scene, typo);
+        final boolean typoChanged = NvComponentSync.tableChanged(scene, typo);
         for (int k = 0; k < scene.dirtyCount(); k++) {
             final int idx = scene.dirtyIndex(k);
             if (scene.hasTable(idx, slot)) syncNode(scene.nodeId(idx), table, scene, invalidate);

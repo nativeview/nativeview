@@ -1,0 +1,3 @@
+-keep class io.github.nativeview.audio.** { *; }
+-keep class io.github.nativeview.hybrid.AudioHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.AudioHostRegistration { *; }

@@ -158,7 +158,7 @@ fn end_to_end_24_entry_view_producer_publishes_valid_scenes_with_actions_and_sty
         .dispatch(
             &tmp,
             &WidgetActionRequest {
-                action_id: complete_task_rpc::ACTION_ID,
+                action_id: nativeview_widgets::WidgetActionId(complete_task_rpc::ACTION_ID),
                 schema_hash: complete_task_rpc::SCHEMA_HASH,
                 payload: rpc_canonical.to_vec(),
                 toggle_value: None,
@@ -292,7 +292,7 @@ fn oversized_action_payload_detaches_table_and_does_not_attach_listeners() {
 
     let bad_spec = WidgetActionSpec {
         name: "test.oversized",
-        action_id: 0xDEAD_BEEF,
+        action_id: nativeview_widgets::WidgetActionId(0xDEAD_BEEF),
         schema_hash: 0x1234,
         reload_kind: "",
         flags: 0,
@@ -495,7 +495,7 @@ fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
     let str_node = find_node_by_test_id(store, "keyed-str").expect("keyed-str");
     let str_row = store.try_row::<WidgetStyle>(str_node).expect("WidgetStyle row");
     assert_eq!(str_row.node_key(), expected_hash);
-    assert_eq!(str_row.style_flags(), WIDGET_STYLE_ACCENTABLE);
+    assert_eq!(str_row.style_flags().0, WIDGET_STYLE_ACCENTABLE);
 
     let u64_node = find_node_by_test_id(store, "keyed-u64").expect("keyed-u64");
     let u64_row = store.try_row::<WidgetStyle>(u64_node).expect("WidgetStyle row");
@@ -524,7 +524,7 @@ fn widget_style_builder_writes_transitions_monospaced_and_clamped_animation() {
     let node = find_node_by_test_id(store, "animated-counter").expect("animated-counter");
     let row = store.try_row::<WidgetStyle>(node).expect("WidgetStyle row");
     assert_eq!(
-        row.style_flags(),
+        row.style_flags().0,
         nativeview_widgets::WIDGET_STYLE_MONOSPACED_DIGIT
     );
     assert_eq!(
@@ -536,7 +536,7 @@ fn widget_style_builder_writes_transitions_monospaced_and_clamped_animation() {
         nativeview_widgets::WidgetPresenceTransition::PushLeading
     );
     assert_eq!(
-        row.anim_duration_ms(),
+        row.anim_duration_ms().0,
         nativeview_widgets::MAX_WIDGET_ANIM_DURATION_MS
     );
     assert_eq!(

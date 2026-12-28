@@ -5,7 +5,10 @@
 //! scratch cache of last-emitted `(width, height)` so `LayoutEvent::Resize` suppresses pure
 //! `(x, y)` translation shifts and sub-pixel jitter with zero steady-state allocations.
 
-use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, LayoutEventInput, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{
+    EventBatchBuf, EventSet, LayoutEvent, LayoutEventInput, NodeId, ScrollEventInput, SurfaceId,
+    TimestampUs,
+};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::tables::{Display, Layout as NvLayout};
@@ -25,7 +28,7 @@ pub const LAYOUT_HYSTERESIS_PX: f32 = 0.25;
 /// resolved top-layer box, which never scrolls), as the browser's client rect does. Without this
 /// an anchored popover / hover card reported its unplaced `(0, 0)` origin on every core-overlay
 /// host, so geometry built from it (the hover corridor) pointed at the wrong place.
-fn listener_rect(
+pub(crate) fn listener_rect(
     store: &NodeStore,
     overlays: &OverlayState,
     layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
@@ -128,14 +131,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// sizes on store adoption/reset, node removal, `Layout` table detach, `Display::None`
     /// transitions, or `LayoutEvent::Resize` attach/detach.
     pub(crate) fn sync_layout_listeners(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        let store_id = store.instance_id();
+        let store_id = super::LayoutStoreInstanceId(store.instance_id());
         if self.layout_listeners_store_id != store_id {
             self.layout_listeners_store_id = store_id;
             self.last_resize_sizes.fill(ResizeTrackSlot::UNEMITTED);
             self.layout_listeners.seed_table::<NvLayout>(store);
+            self.seed_visibility_listeners(store);
             return;
         }
         let resize_bit = 1u32 << LayoutEvent::Resize.event_id().raw();
+        self.sync_visibility_observer_changes(changes);
         let cascade = StyleCascade {
             responsive: &self.layout,
             interaction: Some(&self.interaction),
@@ -163,6 +168,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
         }
+        let vis_states = &mut self.visibility_states;
+        let vis_nodes = &mut self.visibility_nodes;
+        for &id in &changes.created {
+            super::visibility::on_visibility_node_created(vis_states, vis_nodes, store, id);
+        }
         self.layout_listeners
             .sync_table::<NvLayout>(store, changes, |id, old_mask, new_mask| {
                 if ((old_mask ^ new_mask) & resize_bit) != 0 {
@@ -171,6 +181,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
                     }
                 }
+                super::visibility::on_visibility_listener_mask_changed(
+                    vis_states, vis_nodes, id, old_mask, new_mask,
+                );
             });
     }
 
@@ -343,34 +356,88 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         emitted
     }
 
-    /// Appends `LayoutEvent::Layout` (committed absolute pre-scroll rect) and/or size-only
-    /// `LayoutEvent::Resize` (`(0.0, 0.0, width, height)`) events for subscribed nodes whose
-    /// geometry changed on the latest layout pass or whose `Layout` row changed in `changes`.
-    /// O(1) when zero listeners exist and zero steady-state allocations.
-    pub fn push_changed_layout_events(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        surface: SurfaceId,
-        timestamp: TimestampUs,
-        out: &mut EventBatchBuf,
+    /// Appends `LayoutEvent::{Layout, Resize, Visibility}` events using live [`super::hit::HitOverrides`].
+    pub fn push_changed_layout_events_with_overrides(
+        &mut self, store: &NodeStore, changes: &ChangeSet, surface: SurfaceId,
+        timestamp: TimestampUs, ov: &impl super::hit::HitOverrides, out: &mut EventBatchBuf,
     ) -> usize {
-        self.for_each_changed_layout_listener(store, changes, |id, r, events| {
+        let mut resized_scrollers = std::mem::take(&mut self.resized_scrollers_scratch);
+        resized_scrollers.clear();
+        let emitted = self.for_each_changed_layout_listener(store, changes, |id, r, events| {
             if events.contains(LayoutEvent::Layout) {
-                out.push_layout(LayoutEventInput {
-                    surface,
-                    node: id,
-                    timestamp,
-                    x: r.x,
-                    y: r.y,
-                    width: r.width,
-                    height: r.height,
-                });
+                out.push_layout(LayoutEventInput { surface, node: id, timestamp, x: r.x, y: r.y, width: r.width, height: r.height });
             }
             if events.contains(LayoutEvent::Resize) {
                 out.push_resize(surface, id, timestamp, r.width.max(0.0), r.height.max(0.0));
+                if store.try_row::<nativeview_tables::tables::Scroll>(id)
+                    .is_some_and(|sc| sc.listeners().contains(nativeview_abi::ScrollEvent::Scroll))
+                {
+                    resized_scrollers.push(id);
+                }
             }
-        })
+        });
+        for &id in &resized_scrollers {
+            let (sx, sy) = self.scroll_offset(id);
+            let (cw, ch) = self.scroll_content_size(store, id).unwrap_or((0.0, 0.0));
+            out.push_scroll(ScrollEventInput { surface, node: id, timestamp, x: sx, y: sy, content_width: cw, content_height: ch });
+        }
+        let seeded = self.push_newly_subscribed_scroll_events(store, changes, &resized_scrollers, surface, timestamp, out);
+        resized_scrollers.clear();
+        self.resized_scrollers_scratch = resized_scrollers;
+        emitted + seeded + self.push_commit_visibility_events_with_overrides(store, surface, timestamp, ov, out)
+    }
+
+    /// Appends `LayoutEvent::{Layout, Resize, Visibility}` events without external compositor overrides.
+    #[inline]
+    pub fn push_changed_layout_events(
+        &mut self, store: &NodeStore, changes: &ChangeSet, surface: SurfaceId,
+        timestamp: TimestampUs, out: &mut EventBatchBuf,
+    ) -> usize {
+        self.push_changed_layout_events_with_overrides(
+            store, changes, surface, timestamp, &super::visibility::NoVisibilityOverrides, out,
+        )
+    }
+
+    /// Emits one initial `ScrollEvent::Scroll` snapshot for live nodes newly subscribed in
+    /// `changes`, O(1) epoch-deduped against `already_emitted` (never echoes programmatic
+    /// `requested_scroll_seq` seeks as user scroll events).
+    pub fn push_newly_subscribed_scroll_events(
+        &mut self, store: &NodeStore, changes: &ChangeSet, already_emitted: &[NodeId],
+        surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,
+    ) -> usize {
+        use nativeview_store::NvTable;
+        use nativeview_tables::tables::Scroll;
+        self.layout_emit_epoch = self.layout_emit_epoch.wrapping_add(1);
+        if self.layout_emit_epoch == 0 { self.layout_emit_marks.fill(0); self.layout_emit_epoch = 1; }
+        let epoch = self.layout_emit_epoch;
+        let mark_gen = |gens: &mut Vec<u32>, marks: &mut Vec<u32>, id: NodeId| {
+            let idx = id.index();
+            if gens.len() <= idx { gens.resize(idx + 1, 0); }
+            gens[idx] = u32::from(id.generation()) + 1;
+            if marks.len() <= idx { marks.resize(idx + 1, 0); }
+            marks[idx] = epoch;
+        };
+        for &id in &changes.removed { if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; } }
+        for &id in already_emitted { mark_gen(&mut self.scroll_seeded_gen, &mut self.layout_emit_marks, id); }
+        let mut emitted = 0usize;
+        let Some(tc) = changes.table(Scroll::slot()) else { return 0; };
+        for &id in &tc.detached { if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; } }
+        for &id in &tc.nodes {
+            if !store.is_live(id) { continue; }
+            let idx = id.index();
+            if !store.try_row::<Scroll>(id).is_some_and(|sc| sc.listeners().contains(nativeview_abi::ScrollEvent::Scroll)) {
+                if let Some(s) = self.scroll_seeded_gen.get_mut(idx) { *s = 0; }
+                continue;
+            }
+            if self.scroll_seeded_gen.get(idx).copied().unwrap_or(0) == u32::from(id.generation()) + 1
+                || self.layout_emit_marks.get(idx).copied().unwrap_or(0) == epoch
+            { continue; }
+            mark_gen(&mut self.scroll_seeded_gen, &mut self.layout_emit_marks, id);
+            let ((sx, sy), (cw, ch)) = (self.scroll_offset(id), self.scroll_content_size(store, id).unwrap_or((0.0, 0.0)));
+            out.push_scroll(ScrollEventInput { surface, node: id, timestamp, x: sx, y: sy, content_width: cw, content_height: ch });
+            emitted += 1;
+        }
+        emitted
     }
 }
 

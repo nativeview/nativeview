@@ -50,6 +50,15 @@ class AppleVideoHost final : public nv::hybrid::VideoProvider {
   void bindCallbacks(NvVideoAppleRegistryRef reg, NvDirectEventSink sink) noexcept;
   NvDirectEventSink loadSink() const noexcept;
 
+  template <typename Fn>
+  static void emitWithSink(void* ctx, Fn&& fn) noexcept {
+    auto* self = static_cast<AppleVideoHost*>(ctx);
+    if (self == nullptr) return;
+    const NvDirectEventSink s = self->loadSink();
+    if (s.emit_fn == nullptr) return;
+    fn(s);
+  }
+
   static void cbReady(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
                       uint64_t durationMs, uint32_t width, uint32_t height) noexcept;
   static void cbStateChanged(void* ctx, uint32_t surfaceId, uint32_t reloadGen,
@@ -60,6 +69,8 @@ class AppleVideoHost final : public nv::hybrid::VideoProvider {
                       uint32_t sessionId) noexcept;
   static void cbError(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
                       int32_t code, const char* msgUtf8, size_t msgLen) noexcept;
+  static void cbPipChanged(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
+                           bool active, bool rejected, uint32_t requestGen) noexcept;
 
   mutable std::mutex init_mu_;
   mutable std::atomic<NvVideoAppleRegistryRef> registry_{nullptr};

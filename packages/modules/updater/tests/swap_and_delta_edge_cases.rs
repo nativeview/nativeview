@@ -349,5 +349,5 @@ fn nvdelta_enforces_shared_max_target_and_base_limits_on_encode_and_decode() {
 
     // Normal create_delta alias works cleanly.
     let delta = create_delta(b"hello-v1-base", b"hello-v2-target", 3).unwrap();
-    assert_eq!(parse_delta_header(&delta).unwrap().target_len, 15);
+    assert_eq!(parse_delta_header(&delta).unwrap().target_len.raw(), 15);
 }

@@ -381,7 +381,7 @@ pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<MdxTableAlign>> {
             (true, true) => MdxTableAlign::Center,
             (true, false) => MdxTableAlign::Left,
             (false, true) => MdxTableAlign::Right,
-            (false, false) => MdxTableAlign::None,
+            (false, false) => MdxTableAlign::Unset,
         });
     }
     Some(aligns)

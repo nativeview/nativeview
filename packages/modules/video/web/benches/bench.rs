@@ -20,7 +20,7 @@ mod native {
         for _ in 0..16 {
             let n = tx.create();
             tx.edit::<VideoPlayer>(n)
-                .session_id(0)
+                .session_id(nativeview_video::VideoSessionId(0))
                 .fit(VideoResizeMode::Contain)
                 .controls(true)
                 .poster_uri("https://cdn.nv.dev/poster.jpg")

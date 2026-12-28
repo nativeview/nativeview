@@ -221,13 +221,7 @@ NSRect top_down_rect_to_appkit_screen(CGRect r, CGFloat screen_max_y) noexcept {
 }
 
 - (void)syncDismissRevision:(uint32_t)revision {
-  if (!hasDismissRevision_) {
-    hasDismissRevision_ = YES;
-    lastDismissRevision_ = revision;
-    return;
-  }
-  if (revision != lastDismissRevision_) {
-    lastDismissRevision_ = revision;
+  if (nv::context_menu::apple::should_dismiss_for_revision(hasDismissRevision_, lastDismissRevision_, revision)) {
     [self dismissActiveMenu];
   }
 }

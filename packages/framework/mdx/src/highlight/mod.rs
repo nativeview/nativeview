@@ -177,34 +177,7 @@ impl Language {
     }
 }
 
-/// Semantic syntax token classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MdxTokenKind {
-    /// Unstyled plain text or whitespace.
-    Plain,
-    /// Language keyword (`fn`, `let`, `struct`, `if`, ...).
-    Keyword,
-    /// Built-in or PascalCase type name.
-    TypeName,
-    /// String or character literal.
-    StringLit,
-    /// Line or block comment.
-    Comment,
-    /// Numeric literal.
-    Number,
-    /// Function or method identifier.
-    Function,
-    /// Macro invocation or shell variable.
-    Macro,
-    /// Attribute, annotation, preprocessor directive, or table key.
-    Attribute,
-    /// Punctuation and operators.
-    Punctuation,
-    /// Added line in a unified diff (`+...`).
-    DiffAdd,
-    /// Removed line in a unified diff (`-...`).
-    DiffDel,
-}
+pub use crate::spec::MdxTokenKind;
 
 impl MdxTokenKind {
     /// Returns the CSS/theme token class name.

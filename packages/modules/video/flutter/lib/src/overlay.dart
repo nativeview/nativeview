@@ -23,7 +23,15 @@ final class NvVideoPlayerSnapshot extends NvOverlayNodeSnapshot {
     super.transform,
     required this.sessionId,
     required this.fit,
+    this.positionX = 0.5,
+    this.positionY = 0.5,
+    this.viewX = 0.0,
+    this.viewY = 0.0,
+    this.viewW = 1.0,
+    this.viewH = 1.0,
     required this.controls,
+    this.pip = false,
+    this.pipRequestGen = 0,
     required this.sampling,
     required this.posterUri,
     required this.initialSrc,
@@ -32,11 +40,24 @@ final class NvVideoPlayerSnapshot extends NvOverlayNodeSnapshot {
   /// Control-plane session handle (`0` means unmanaged SSR `initial_src` bootstrap).
   final int sessionId;
 
-  /// Single-source [NvVideoResizeMode] (`contain` = 0, `cover` = 1, `fill` = 2).
+  /// Single-source [NvVideoResizeMode] (`contain`=0, `cover`=1, `fill`=2, `none`=3, `scaleDown`=4).
   final int fit;
+
+  final double positionX;
+  final double positionY;
+  final double viewX;
+  final double viewY;
+  final double viewW;
+  final double viewH;
 
   /// Whether native transport controls are enabled.
   final bool controls;
+
+  /// Whether Picture-in-Picture presentation is requested.
+  final bool pip;
+
+  /// Authoritative Picture-in-Picture request generation.
+  final int pipRequestGen;
 
   /// Single-source `NvImageSampling` filter preference.
   final int sampling;
@@ -62,7 +83,15 @@ final class NvVideoPlayerSnapshot extends NvOverlayNodeSnapshot {
       other.transform == transform &&
       other.sessionId == sessionId &&
       other.fit == fit &&
+      other.positionX == positionX &&
+      other.positionY == positionY &&
+      other.viewX == viewX &&
+      other.viewY == viewY &&
+      other.viewW == viewW &&
+      other.viewH == viewH &&
       other.controls == controls &&
+      other.pip == pip &&
+      other.pipRequestGen == pipRequestGen &&
       other.sampling == sampling &&
       other.posterUri == posterUri &&
       other.initialSrc == initialSrc;
@@ -79,7 +108,10 @@ final class NvVideoPlayerSnapshot extends NvOverlayNodeSnapshot {
         transform,
         sessionId,
         fit,
+        Object.hash(positionX, positionY, viewX, viewY, viewW, viewH),
         controls,
+        pip,
+        pipRequestGen,
         sampling,
         posterUri,
         initialSrc,
@@ -135,7 +167,15 @@ final class NvVideoPlayerTableOverlay extends NvTableOverlay<NvVideoPlayerSnapsh
       transform: transform,
       sessionId: table.u32(row, VideoPlayerTable.sessionId),
       fit: normalizeVideoResizeMode(table.enumValue(row, VideoPlayerTable.fit)),
+      positionX: table.f32(row, VideoPlayerTable.positionX),
+      positionY: table.f32(row, VideoPlayerTable.positionY),
+      viewX: table.f32(row, VideoPlayerTable.viewX),
+      viewY: table.f32(row, VideoPlayerTable.viewY),
+      viewW: table.f32(row, VideoPlayerTable.viewW),
+      viewH: table.f32(row, VideoPlayerTable.viewH),
       controls: table.boolean(row, VideoPlayerTable.controls),
+      pip: table.boolean(row, VideoPlayerTable.pip),
+      pipRequestGen: table.u32(row, VideoPlayerTable.pipRequestGen),
       sampling: table.enumValue(row, VideoPlayerTable.sampling),
       posterUri: s.str(table, row, VideoPlayerTable.posterUri),
       initialSrc: s.str(table, row, VideoPlayerTable.initialSrc),
@@ -155,7 +195,15 @@ final class NvVideoPlayerTableOverlay extends NvTableOverlay<NvVideoPlayerSnapsh
           host: host,
           sessionId: snapshot.sessionId,
           fit: snapshot.fit,
+          positionX: snapshot.positionX,
+          positionY: snapshot.positionY,
+          viewX: snapshot.viewX,
+          viewY: snapshot.viewY,
+          viewW: snapshot.viewW,
+          viewH: snapshot.viewH,
           controls: snapshot.controls,
+          pip: snapshot.pip,
+          pipRequestGen: snapshot.pipRequestGen,
           sampling: snapshot.sampling,
           posterUri: snapshot.posterUri,
           initialSrc: snapshot.initialSrc,

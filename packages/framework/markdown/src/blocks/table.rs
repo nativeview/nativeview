@@ -19,10 +19,10 @@ pub(super) fn TableView(
     scope_key: String,
 ) -> impl View {
     let cell_align = |col: usize| -> UiTableAlign {
-        match alignments.get(col).copied().unwrap_or(MdxTableAlign::None) {
+        match alignments.get(col).copied().unwrap_or(MdxTableAlign::Unset) {
             MdxTableAlign::Center => UiTableAlign::Center,
             MdxTableAlign::Right => UiTableAlign::Right,
-            MdxTableAlign::Left | MdxTableAlign::None => UiTableAlign::Left,
+            MdxTableAlign::Left | MdxTableAlign::Unset => UiTableAlign::Left,
         }
     };
 

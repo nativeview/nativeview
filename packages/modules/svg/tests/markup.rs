@@ -443,3 +443,48 @@ fn inline_style_opacity_overrides_opacity_attribute() {
     };
     assert!((effect.opacity - 0.8).abs() < 1e-4, "got {}", effect.opacity);
 }
+
+#[test]
+fn emit_svg_preserves_foreground_morphology_and_blur_with_spread_drop_shadow() {
+    use nativeview_svg::{
+        DropShadow, LayerEffect, MorphologyEffect, MorphologyOperator, SvgItem,
+        VectorPathCmd, VectorShape,
+    };
+    let rect = vec![
+        VectorPathCmd::MoveTo(5.0, 5.0),
+        VectorPathCmd::LineTo(25.0, 5.0),
+        VectorPathCmd::LineTo(25.0, 25.0),
+        VectorPathCmd::LineTo(5.0, 25.0),
+        VectorPathCmd::Close,
+    ];
+    let pic = SvgPicture::from_items(
+        (0.0, 0.0, 40.0, 40.0),
+        vec![SvgItem::Layer {
+            effect: LayerEffect {
+                opacity: 1.0,
+                blur_sigma: 1.5,
+                morphology: Some(MorphologyEffect {
+                    operator: MorphologyOperator::Dilate,
+                    rx: 2.0,
+                    ry: 2.0,
+                }),
+                drop_shadow: Some(DropShadow {
+                    dx: 2.0,
+                    dy: 3.0,
+                    sigma: 1.0,
+                    color: ColorRgba::rgba(0, 0, 0, 128),
+                }),
+                shadow_spread: 2.0,
+            },
+            children: vec![SvgItem::Shape(VectorShape::filled(
+                rect,
+                ColorRgba::rgba(255, 0, 0, 255),
+            ))]
+            .into(),
+        }],
+    );
+    let svg = pic.to_inline_svg_html(40.0, 40.0, None);
+    assert!(svg.contains("result=\"_nv_fg\""), "foreground filter must tag _nv_fg:\n{svg}");
+    assert!(svg.contains("<feMorphology in=\"_nv_fg\" operator=\"dilate\""), "spread must read _nv_fg:\n{svg}");
+    assert!(svg.contains("<feMergeNode in=\"_nv_fg\"/>"), "merge must keep _nv_fg on top:\n{svg}");
+}

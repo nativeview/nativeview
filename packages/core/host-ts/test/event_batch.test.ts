@@ -620,3 +620,30 @@ test('raw trackpad samples round-trip and ingress parity with Rust', () => {
   rejects(sample(up, touch(1, 3)), 'invalidGesture');
   rejects(sample(up, new Uint8Array((NV_GESTURE_MAX_TOUCHES + 1) * NV_GESTURE_TOUCH_SIZE)), 'invalidGesture');
 });
+
+test('paste and visibility wire encoding matches Rust/C++/Java/Swift/Dart byte-for-byte', () => {
+  const b = new EventBatchBuilder();
+  b.pushPaste(1, 5, Key64.fromSafeInteger(77), 'hi', '<b>x</b>', [{ name: 'a.png', mime: 'image/png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }], false, NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_UTF8_BYTES);
+  b.pushPaste(1, 5, Key64.fromSafeInteger(78), '', null, [], true, 0);
+  b.pushVisibility(1, 6, Key64.fromSafeInteger(79), true, 0.5, 100, 50, true);
+  const r = EventBatchReader.decodeWire(b.encodeWire());
+  assert.equal(r.length, 3);
+  const e0 = r.get(0), e1 = r.get(1), e2 = r.get(2);
+  assert.equal(e0.event, NV_INTERACTION_EVENT.PASTE); assert.equal(e0.flags, NV_EVENT_FLAG_MOD_CTRL);
+  assert.deepEqual([e0.payloadU32(0), e0.payloadU32(1), e0.payloadU32(2), e0.payloadU32(3)], [7, 1, 2, 8]);
+  assert.deepEqual(Array.from(e0.bytes()), [
+    0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 0x68, 0x69, 0x3c, 0x62, 0x3e, 0x78, 0x3c, 0x2f, 0x62, 0x3e,
+    5, 0, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0, 0x61, 0x2e, 0x70, 0x6e, 0x67, 0x69, 0x6d, 0x61, 0x67, 0x65, 0x2f, 0x70, 0x6e, 0x67, 0x89, 0x50, 0x4e, 0x47,
+  ]);
+  assert.equal(e1.payloadU32(0), 9); assert.equal(e1.bytes().byteLength, 0);
+  assert.equal(e2.event, NV_LAYOUT_EVENT.VISIBILITY); assert.equal(e2.payloadU32(0), 3); assert.equal(e2.payloadF32(1), 0.5);
+  // Ingress rejects malformed Paste (non-empty zero-payload, invalid UTF-8) and Visibility (NaN ratio).
+  const bad = new EventBatchBuilder(); bad.pushTableEvent(NV_TABLE_INTERACTION, 1, 5, Key64.fromSafeInteger(1), NV_INTERACTION_EVENT.PASTE, 0, [1, 0, 0, 0, 0, 0], new Uint8Array([0x54, 0x53, 0x41, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+  assert.throws(() => EventBatchReader.decodeWire(bad.encodeWire()), (e: unknown) => e instanceof EventError && e.kind === 'invalidPaste');
+  const badUtf8 = new EventBatchBuilder(); badUtf8.pushTableEvent(NV_TABLE_INTERACTION, 1, 5, Key64.fromSafeInteger(2), NV_INTERACTION_EVENT.PASTE, 0, [1, 0, 2, 0, 0, 0], new Uint8Array([0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xfe]));
+  assert.throws(() => EventBatchReader.decodeWire(badUtf8.encodeWire()), (e: unknown) => e instanceof EventError && e.kind === 'invalidUtf8');
+  const badVis = new EventBatchBuilder(); badVis.pushTableEvent(NV_TABLE_LAYOUT, 1, 6, Key64.fromSafeInteger(3), NV_LAYOUT_EVENT.VISIBILITY, 0, [1, 0x7fc00000, 0, 0, 0, 0]);
+  assert.throws(() => EventBatchReader.decodeWire(badVis.encodeWire()), (e: unknown) => e instanceof EventError && e.kind === 'invalidVisibility');
+  const clamp = new EventBatchBuilder(); clamp.pushVisibility(1, 6, Key64.fromSafeInteger(4), true, 1e40, 1e40, 1e40, false);
+  const rc = EventBatchReader.decodeWire(clamp.encodeWire()).get(0); assert.deepEqual([rc.payloadF32(1), rc.payloadF32(2), rc.payloadF32(3)], [0, 0, 0]);
+});

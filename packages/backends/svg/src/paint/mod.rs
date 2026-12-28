@@ -8,7 +8,7 @@ mod mask;
 mod primitives;
 mod scope;
 mod shadow;
-mod text;
+pub(crate) mod text;
 mod text_decor;
 pub(crate) mod writer;
 
@@ -30,7 +30,7 @@ use self::defs::DefRegistry;
 use self::scope::{DeferredScope, ScopeStack};
 use self::shadow::{paint_box_shadow, paint_shape_shadow};
 use self::text::TextShapingCache;
-use self::writer::{write_fill_attrs, write_num};
+use self::writer::write_vector_document_envelope;
 
 /// Reusable document staging buffers held by [`crate::SvgBackend`] for zero-allocation warm
 /// re-exports.
@@ -82,46 +82,15 @@ impl SvgDocumentBuffers {
         out: &mut String,
     ) {
         self.scopes.close_all(&mut self.body);
-        let w = if width.is_finite() && width > 0.0 {
-            width
-        } else {
-            1.0
-        };
-        let h = if height.is_finite() && height > 0.0 {
-            height
-        } else {
-            1.0
-        };
-        if xml_declaration {
-            out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
-        }
-        out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"");
-        write_num(out, w);
-        out.push_str("\" height=\"");
-        write_num(out, h);
-        out.push_str("\" viewBox=\"0 0 ");
-        write_num(out, w);
-        out.push(' ');
-        write_num(out, h);
-        out.push_str("\">");
-        if !self.defs.is_empty() {
-            out.push_str("<defs>");
-            out.push_str(self.defs.as_str());
-            out.push_str("</defs>");
-        }
-        if let Some(bg) = clear_color
-            && bg.a > 0
-        {
-            out.push_str("<rect width=\"");
-            write_num(out, w);
-            out.push_str("\" height=\"");
-            write_num(out, h);
-            out.push('"');
-            write_fill_attrs(out, bg);
-            out.push_str("/>");
-        }
-        out.push_str(&self.body);
-        out.push_str("</svg>");
+        write_vector_document_envelope(
+            width,
+            height,
+            clear_color,
+            xml_declaration,
+            self.defs.as_str(),
+            &self.body,
+            out,
+        );
     }
 }
 
@@ -406,6 +375,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                         color,
                         corner_curve,
                         border_style,
+                        None,
                     );
                 }
             }
@@ -455,6 +425,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                             inset_px,
                             color,
                             border_style,
+                            None,
                         );
                     }
                 }
@@ -614,8 +585,8 @@ impl ReplaySink for SvgReplaySink<'_> {
                 self.flush_scopes();
                 let inherited = ColorRgba::from_u32(inherited_text_color.to_word());
                 let mut painter = SvgPainter::new(
-                    &mut self.bufs.defs,
-                    &mut self.bufs.body,
+                    self.bufs,
+                    self.text_engine,
                     world,
                     radius,
                     inherited,

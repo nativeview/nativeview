@@ -21,11 +21,11 @@ use super::provider_wire::{
     apply_ui_root_module_decls, find_existing_recipe_override, plan_provider_recipe_wiring,
 };
 use super::{
-    detect_provider_app_root, detect_ui_crate_path, diff_project_into_single_step,
-    find_recipe_slot, load_ui_config, resolve_library_offset, stage_base_snapshot,
-    stage_file_write, ui_mod_segments, LibraryEditResult,
+    LibraryEditResult, detect_provider_app_root, detect_ui_crate_path,
+    diff_project_into_single_step, find_recipe_slot, load_ui_config, resolve_library_offset,
+    stage_base_snapshot, stage_file_write, ui_mod_segments,
 };
-use crate::source::{change_of, Sources};
+use crate::source::{Sources, change_of};
 
 /// Structural address of a class string literal inside a `recipe! { ... }` macro block,
 /// independent of line numbers or stripped `slots:`/`default_variants:` sections.
@@ -108,15 +108,21 @@ pub(super) fn copy_recipe_and_edit(
         ));
     }
 
-    let base_recipe_src = render_standalone_recipe_file(slot.recipe_name, ui_crate)
-        .ok_or_else(|| format!("recipe `{}` not found in `nativeview-ui` catalog", slot.recipe_name))?;
+    let base_recipe_src =
+        render_standalone_recipe_file(slot.recipe_name, ui_crate).ok_or_else(|| {
+            format!(
+                "recipe `{}` not found in `nativeview-ui` catalog",
+                slot.recipe_name
+            )
+        })?;
 
-    let target_offset = find_recipe_class_offset(&base_recipe_src, &located.address).ok_or_else(|| {
-        format!(
-            "could not map class literal `{:?}` into copied `{}`",
-            located.address, slot.recipe_name
-        )
-    })?;
+    let target_offset =
+        find_recipe_class_offset(&base_recipe_src, &located.address).ok_or_else(|| {
+            format!(
+                "could not map class literal `{:?}` into copied `{}`",
+                located.address, slot.recipe_name
+            )
+        })?;
     let (change, _) = change_of(&edit.change)
         .ok_or_else(|| "unsupported edit inside library recipe".to_owned())?;
     let recipe_doc = Document::new(base_recipe_src.as_str());
@@ -168,7 +174,12 @@ pub(super) fn copy_recipe_and_edit(
         .map(|d| d.text().to_owned())
         .or_else(|| std::fs::read_to_string(&recipes_mod_path).ok());
     let next_recipes_mod = update_mod_rs(existing_recipes_mod.as_deref(), &[slot.slot_name]);
-    stage_file_write(&mut scratch, &mut file_ops, recipes_mod_path, next_recipes_mod)?;
+    stage_file_write(
+        &mut scratch,
+        &mut file_ops,
+        recipes_mod_path,
+        next_recipes_mod,
+    )?;
 
     let ui_mod_path = canonicalize_preserving_missing(&ui_dir.join("mod.rs"));
     let existing_ui_mod = scratch
@@ -184,7 +195,13 @@ pub(super) fn copy_recipe_and_edit(
         slot.slot_name
     );
     let base_hash = base_hash_hex(&base_recipe_src);
-    stage_base_snapshot(&scratch, &mut file_ops, &app_root, &base_hash, &base_recipe_src);
+    stage_base_snapshot(
+        &scratch,
+        &mut file_ops,
+        &app_root,
+        &base_hash,
+        &base_recipe_src,
+    );
 
     let key = copied_key_for_item(CopiedItemKind::Recipe, slot.recipe_name);
     let recorded_ui_crate = (ui_crate != DEFAULT_UI_CRATE).then(|| ui_crate.to_owned());
@@ -226,7 +243,9 @@ pub(super) fn copy_recipe_and_edit(
         paths,
         shared: Vec::new(),
         label: format!("copied recipe `{}`", slot.recipe_name),
-        customized: Some(format!("Customized \u{00b7} nativeview-ui v{UI_CRATE_VERSION}")),
+        customized: Some(format!(
+            "Customized \u{00b7} nativeview-ui v{UI_CRATE_VERSION}"
+        )),
     })
 }
 
@@ -327,12 +346,22 @@ fn visit_one_recipe(
                 if lex.is_punct(val, b'{') {
                     let b_close = lex.close(val);
                     visit_slot_map(lex, val + 1, b_close, |slot, s, e| {
-                        on_lit(recipe_name, RecipeClassAddress::Base { slot: Some(slot) }, s, e);
+                        on_lit(
+                            recipe_name,
+                            RecipeClassAddress::Base { slot: Some(slot) },
+                            s,
+                            e,
+                        );
                     });
                     k = b_close + 1;
                 } else if lex.is_string_lit(val) {
                     let t = lex.tokens[val];
-                    on_lit(recipe_name, RecipeClassAddress::Base { slot: None }, t.start, t.end);
+                    on_lit(
+                        recipe_name,
+                        RecipeClassAddress::Base { slot: None },
+                        t.start,
+                        t.end,
+                    );
                     k = val + 1;
                 } else {
                     k = lex.step_over(val);

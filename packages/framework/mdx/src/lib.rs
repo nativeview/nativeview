@@ -74,7 +74,6 @@
 use std::fmt;
 use std::sync::Arc;
 
-#[cfg(feature = "compile")]
 #[macro_use]
 pub mod spec;
 

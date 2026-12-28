@@ -11,7 +11,7 @@ use nativeview_engine::NvApp;
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
 use nativeview_studio_workspace_app::{
-    AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, DocBlockKind,
+    AccentTheme, ActiveView, ChannelKind, StudioCornerRadius, DensityMode, DocBlockKind,
     HOST_SURFACES, PersistConfig, STATE_FILE_NAME, StudioWorkspaceModule,
     WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkspaceState,
     WorkspaceStore,
@@ -139,7 +139,7 @@ fn workspace_snapshot_v4_xxh64_corruption_rejection_bitflips_truncation_and_lega
     state.toggle_workbench_chrome();
     state.select_workbench_host("flutter");
     state.set_accent(AccentTheme::Amber);
-    state.set_radius(CornerRadiusMode::Pill);
+    state.set_radius(StudioCornerRadius::Pill);
     state.set_density(DensityMode::Compact);
     state.cycle_sync_transport();
 
@@ -235,7 +235,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     assert_eq!(out2.generation, 2);
 
     state.set_accent(AccentTheme::Violet);
-    state.set_radius(CornerRadiusMode::Pill);
+    state.set_radius(StudioCornerRadius::Pill);
     state.set_density(DensityMode::Compact);
     state.send_quick_reply(ChannelKind::Design, "Post-save message");
     assert!(state.toggle_doc_checklist(6));
@@ -271,7 +271,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
             .any(|m| m.body == "Post-save message")
     );
     assert_eq!(restored.current.studio.accent, AccentTheme::Violet);
-    assert_eq!(restored.current.studio.radius, CornerRadiusMode::Pill);
+    assert_eq!(restored.current.studio.radius, StudioCornerRadius::Pill);
     assert_eq!(restored.current.studio.density, DensityMode::Compact);
     let doc1 = restored
         .current

@@ -81,7 +81,7 @@ pub(super) fn selection(st: &TextInputEditState) -> Option<RegionSelection> {
     let anchor = TextPlace::new(field, st.focus.selection_anchor as u32);
     Some(RegionSelection {
         anchor: st.region.anchor.unwrap_or(anchor),
-        focus: TextPlace::new(field, st.focus.caret_byte_index as u32),
+        focus: TextPlace::new(field, st.focus.caret_byte_index.raw() as u32),
     })
 }
 
@@ -185,7 +185,7 @@ fn select(
             .map_or(0, |row| row.value_gen());
         st.pending_selection = None;
     }
-    st.focus.caret_byte_index = focus.offset as usize;
+    st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(focus.offset as usize);
     st.focus.selection_anchor = if apart { focus.offset } else { anchor.offset } as usize;
     st.region.anchor = apart.then_some(anchor);
     st.region.selected = selected;
@@ -218,11 +218,7 @@ fn ask(
         .push_text_command(ctx.surface_id, region, ctx.timestamp, command);
 }
 
-fn is_read_only(store: &NodeStore, region: NodeId) -> bool {
-    store
-        .try_row::<TextRegion>(region)
-        .is_some_and(|row| row.read_only())
-}
+use crate::is_region_read_only as is_read_only;
 
 /// How far a point is from a box; nothing inside of it. Lines above and below count before what is
 /// beside.

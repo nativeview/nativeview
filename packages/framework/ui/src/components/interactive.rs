@@ -8,12 +8,12 @@ use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{CursorKind, Interaction, PointerCaptureMode};
-use nativeview_view::{table_effect, IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop};
+use nativeview_view::{IntoOptProp, IntoProp, Modifier, MountCx, OptProp, Prop, table_effect};
 
 pub use nativeview_primitives::use_instance_id;
 
 use crate::components::roles::error_indicator;
-use crate::theme::{composite, Theme};
+use crate::theme::{Theme, composite};
 
 /// Computes an opaque composited hover fill for opaque backgrounds or the translucent hover layer
 /// for transparent backgrounds (so both Web `getComputedStyle` and Skia pixels visibly respond).
@@ -114,6 +114,7 @@ pub fn with_input_states(
 #[derive(Default)]
 pub struct InteractionProps {
     disabled: Option<Prop<bool>>,
+    inert: Option<Prop<bool>>,
     focusable: Option<Prop<bool>>,
     tab_index: Option<OptProp<i16>>,
     autofocus: Option<Prop<bool>>,
@@ -134,6 +135,13 @@ impl InteractionProps {
     #[inline]
     pub fn disabled<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
         self.disabled = Some(v.into_prop());
+        self
+    }
+
+    /// Sets `Interaction::inert`.
+    #[inline]
+    pub fn inert<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.inert = Some(v.into_prop());
         self
     }
 
@@ -213,6 +221,12 @@ impl Modifier for InteractionProps {
             })
             .apply(cx, node);
         }
+        if let Some(p) = self.inert {
+            table_effect(p, |tx, n, &v| {
+                tx.edit::<Interaction>(n).inert(v);
+            })
+            .apply(cx, node);
+        }
         if let Some(p) = self.focusable {
             table_effect(p, |tx, n, &v| {
                 tx.edit::<Interaction>(n).focusable(v);
@@ -263,4 +277,3 @@ pub fn custom_event_f64(ev: &ValidatedEvent<'_>) -> Option<f64> {
     r.finish().ok()?;
     value.is_finite().then_some(value)
 }
-

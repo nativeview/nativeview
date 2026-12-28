@@ -223,6 +223,57 @@ public final class NativeShareHost {
         return resolveActivityCompat(pm, probe);
     }
 
+    /** Validate the entire request and attachment metadata before probing chooser availability. */
+    String stageAttachment(String title, String text, String url, List<String> paths,
+                           String subject, String name, String mime, java.nio.ByteBuffer bytes)
+            throws java.io.IOException {
+        if (bytes == null || !AttachmentProvider.isValid(name, mime)
+                || !ShareValidator.isValidPayload(title, text, url, paths, subject, true)
+                || (!paths.isEmpty() && buildChooserIntent(title, text, url, paths, subject) == null)) {
+            throw new IllegalArgumentException("Invalid attachment payload");
+        }
+        PackageManager pm = appContext.getPackageManager();
+        if (pm == null || !resolveActivityCompat(pm, new Intent(Intent.ACTION_CHOOSER))) {
+            throw new ActivityNotFoundException("No share chooser");
+        }
+        return AttachmentProvider.stage(appContext, name, mime, bytes);
+    }
+
+    IntentSender createChosenIntentSender(String chosenAction, String extraKey, int requestCode) {
+        try {
+            Intent cb = new Intent(chosenAction).setPackage(appContext.getPackageName()).putExtra(extraKey, requestCode);
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0);
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(appContext, requestCode, cb, flags);
+            return pi != null ? pi.getIntentSender() : null;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    @SuppressWarnings("deprecation")
+    boolean registerReceiverCompat(android.content.BroadcastReceiver receiver, String action) {
+        try {
+            android.content.IntentFilter filter = new android.content.IntentFilter(action);
+            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            else appContext.registerReceiver(receiver, filter);
+            return true;
+        } catch (Throwable ignored) { return false; }
+    }
+
+    void unregisterReceiverQuietly(android.content.BroadcastReceiver receiver) {
+        try { appContext.unregisterReceiver(receiver); } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    static android.content.ComponentName extractChosenComponent(Intent intent) {
+        return Build.VERSION.SDK_INT >= 33
+                ? intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT, android.content.ComponentName.class)
+                : intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT);
+    }
+
+    void discardAttachment(String staged) {
+        AttachmentProvider.discard(appContext, staged);
+    }
+
     /**
      * Builds the validated Android chooser {@link Intent} for the supplied payload, or returns
      * {@code null} when the payload is invalid or contains disallowed raw {@code file://} paths.
@@ -284,8 +335,11 @@ public final class NativeShareHost {
             sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } else if (streamUris.size() == 1) {
             sendIntent = new Intent(Intent.ACTION_SEND);
-            sendIntent.setType("*/*");
-            sendIntent.putExtra(Intent.EXTRA_STREAM, streamUris.get(0));
+            Uri stream = streamUris.get(0);
+            String mime = (appContext.getPackageName() + ".nv.share").equals(stream.getAuthority())
+                    ? appContext.getContentResolver().getType(stream) : null;
+            sendIntent.setType(mime != null ? mime : "*/*");
+            sendIntent.putExtra(Intent.EXTRA_STREAM, stream);
             sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         } else {
             sendIntent = new Intent(Intent.ACTION_SEND);

@@ -40,6 +40,35 @@ pub const GLASS_FLAG_INTERACTIVE: u8 = 1 << 0;
 /// `Visual::corner_curve` is `Circular`.
 pub const GLASS_FLAG_CONTINUOUS_CORNERS: u8 = 1 << 1;
 
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` bitflags wrapper for `Glass::glass_flags`
+    /// (`GLASS_FLAG_INTERACTIVE`, `GLASS_FLAG_CONTINUOUS_CORNERS`).
+    pub struct GlassFlags(pub u8);
+}
+
+impl GlassFlags {
+    /// Empty glass flags (`0`).
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the raw `u8` bitmask.
+    #[inline(always)]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` bitmask.
+    #[inline(always)]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns `true` when every bit in `mask` is set.
+    #[inline(always)]
+    pub const fn contains(self, mask: u8) -> bool {
+        (self.0 & mask) == mask
+    }
+}
+
 /// Maximum number of nearby sibling glass shapes blended via smooth-union SDF in one shader pass.
 pub const GLASS_MAX_MERGED_SIBLINGS: usize = 8;
 

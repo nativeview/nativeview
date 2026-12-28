@@ -7,52 +7,26 @@
 use std::collections::BTreeMap;
 
 use nativeview_abi::NodeId;
-use nativeview_store::inspect::{read_node_tables, OverrideLedger};
-use nativeview_store::{NodeStore, Transaction, MAX_TREE_DEPTH};
+use nativeview_store::inspect::{OverrideLedger, read_node_tables};
+use nativeview_store::{MAX_TREE_DEPTH, NodeStore, Transaction};
 use nativeview_tables::tables::TextContent;
-
-use super::{primary_table_name, test_id_of, truncate_preview};
 
 use super::a11y::compute_a11y_audit;
 use super::component_page::{ComponentPageRequest, ComponentPageStatus};
 use super::diagnostics::{
-    ActiveAnimationInfo, ReactiveGraphWire, TimeControlState, TimelineSnapshot,
+    ActiveAnimationInfo, ReactiveGraphWire, StepMs, TimeControlState, TimelineMs, TimelineSnapshot,
 };
 use super::origin::NodeOrigin;
 use super::overrides::{apply_field_override, reset_overrides};
 use super::plugin::PluginRegistry;
 use super::types::{
-    BoxEdgesWire, DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo,
+    DevToolsRequest, DevToolsResponse, HitTestResult, NodeDetailInfo, OverlayFlags, TreeNodeInfo,
     TreeSnapshot, WarningEntry, WireTableSnapshot,
 };
+use super::{NodeDiagnostics, NodeHeatInfo, primary_table_name, test_id_of, truncate_preview};
 use crate::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
 
-/// Optional per-node layout/stacking diagnostics provided by layout-backed hosts (`nativeview-layout`).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct NodeDiagnostics {
-    /// Resolved box-model edges, if computed.
-    pub box_edges: Option<BoxEdgesWire>,
-    /// `LayoutWarningFlags` raw bitmask.
-    pub warnings: u8,
-    /// `StackingReasonFlags` raw bitmask.
-    pub stacking_reasons: u8,
-    /// Effective stacking `z-index`, if applicable.
-    pub z_index: Option<i32>,
-}
-
-/// Optional per-node recomposition/paint heat counters provided by hosts with heat tracking.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct NodeHeatInfo {
-    /// Cumulative dirty commits touching this node.
-    pub dirty_commits: u32,
-    /// Cumulative paint re-emissions.
-    pub paint_reemits: u32,
-    /// Cumulative layout-invalidating commits.
-    pub layout_commits: u32,
-}
-
-/// Mutable scene-store adapter passed to [`DevToolsAgent::handle`] so read queries borrow
-/// `&NodeStore` while live overrides execute inside a host-owned [`Transaction`].
+/// Mutable scene-store adapter passed to [`DevToolsAgent::handle`].
 pub trait DevToolsStore {
     /// Borrows the current committed [`NodeStore`].
     fn store(&self) -> &NodeStore;
@@ -80,7 +54,7 @@ pub struct DevToolsContext<'a> {
     /// Current surface logical viewport and HiDPI scale.
     pub viewport: Viewport,
     /// Active post-scene `InspectorFlags` bitmask.
-    pub overlay_flags: u8,
+    pub overlay_flags: OverlayFlags,
     /// Currently selected/pinned node in the host overlay.
     pub selected_node: Option<NodeId>,
     /// Currently hovered node in the host overlay.
@@ -134,7 +108,7 @@ impl DevToolsContext<'static> {
     pub fn noop(viewport: Viewport) -> Self {
         Self {
             viewport,
-            overlay_flags: 0,
+            overlay_flags: OverlayFlags::EMPTY,
             selected_node: None,
             hovered_node: None,
             layout_of: &|_| None,
@@ -154,7 +128,7 @@ impl DevToolsContext<'static> {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DevToolsEffects {
     /// Updated `InspectorFlags` bitmask to apply to the host overlay.
-    pub overlay_flags: Option<u8>,
+    pub overlay_flags: Option<OverlayFlags>,
     /// Updated selected/pinned node in the host overlay.
     pub selected_node: Option<Option<NodeId>>,
     /// Updated hovered node in the host overlay.
@@ -166,7 +140,7 @@ pub struct DevToolsEffects {
     /// Updated animation/frame playback control state if changed.
     pub time_control: Option<TimeControlState>,
     /// Optional single-frame scrub step in milliseconds requested by `SetTimeControl`.
-    pub step_ms: Option<f32>,
+    pub step_ms: Option<StepMs>,
     /// True when the in-app Component Page overlay opened, closed, or changed surroundings.
     pub component_page_changed: bool,
 }
@@ -275,7 +249,7 @@ impl DevToolsAgent {
                 selected,
                 hovered,
             } => {
-                effects.overlay_flags = *flags;
+                effects.overlay_flags = flags.map(OverlayFlags);
                 effects.selected_node = selected.map(|o| o.and_then(NodeId::from_raw));
                 effects.hovered_node = hovered.map(|o| o.and_then(NodeId::from_raw));
                 DevToolsResponse::Ack {
@@ -309,14 +283,12 @@ impl DevToolsAgent {
                 }
                 Err(message) => DevToolsResponse::Error { code: 400, message },
             },
-            DevToolsRequest::ResetOverrides { node_id } => {
-                reset_overrides(
-                    &mut self.overrides,
-                    store_host,
-                    node_id.map(NodeId::from_raw_or_null),
-                    &mut effects,
-                )
-            }
+            DevToolsRequest::ResetOverrides { node_id } => reset_overrides(
+                &mut self.overrides,
+                store_host,
+                node_id.map(NodeId::from_raw_or_null),
+                &mut effects,
+            ),
             DevToolsRequest::SetForcedPseudo {
                 node_id,
                 pseudo_mask,
@@ -395,8 +367,9 @@ impl DevToolsAgent {
                             effects,
                         );
                     }
-                    self.time_control.elapsed_ms += f64::from(ms);
-                    effects.step_ms = Some(ms);
+                    self.time_control.elapsed_ms =
+                        TimelineMs(self.time_control.elapsed_ms.raw() + f64::from(ms));
+                    effects.step_ms = Some(StepMs(ms));
                 }
                 effects.time_control = Some(self.time_control);
                 DevToolsResponse::Ack {
@@ -405,7 +378,7 @@ impl DevToolsAgent {
                         "time paused={} scale={:.2}x elapsed={:.1}ms",
                         self.time_control.paused,
                         self.time_control.time_scale,
-                        self.time_control.elapsed_ms
+                        self.time_control.elapsed_ms.raw()
                     ),
                 }
             }
@@ -451,7 +424,7 @@ impl DevToolsAgent {
             if !store.is_live(id) {
                 continue;
             }
-            let parent_id = store.parent(id).map_or(0, NodeId::raw);
+            let parent_id = store.parent(id).unwrap_or(NodeId::NULL);
             let children = store.children(id);
             let primary_table = primary_table_name(store, id);
             let test_id = test_id_of(store, id);
@@ -464,7 +437,7 @@ impl DevToolsAgent {
             let heat = (ctx.heat_of)(id);
 
             nodes.push(TreeNodeInfo {
-                node_id: id.raw(),
+                node_id: id,
                 parent_id,
                 depth,
                 child_count: children.len() as u32,
@@ -473,6 +446,7 @@ impl DevToolsAgent {
                 test_id,
                 text_preview,
                 place: None,
+                component_used: None,
                 rect,
                 warnings: diag.warnings,
                 dirty_commits: heat.dirty_commits,
@@ -485,10 +459,30 @@ impl DevToolsAgent {
                 }
             }
         }
-        let ids: Vec<NodeId> = nodes.iter().filter_map(|n| NodeId::from_raw(n.node_id)).collect();
+        let ids: Vec<NodeId> = nodes
+            .iter()
+            .filter(|n| !n.node_id.is_null())
+            .map(|n| n.node_id)
+            .collect();
+        let mut comp_chains: BTreeMap<u32, Vec<super::origin::ComponentUse>> = BTreeMap::new();
         for (node, origin) in nodes.iter_mut().zip((ctx.origins_of)(&ids, false)) {
+            let parent_chain = comp_chains
+                .get(&node.parent_id.raw())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let prefix = parent_chain
+                .iter()
+                .zip(&origin.components)
+                .take_while(|(a, b)| a.name == b.name && a.defined == b.defined && a.used == b.used)
+                .count();
+            if prefix < origin.components.len() {
+                node.component_used = origin.components[prefix..]
+                    .iter()
+                    .find_map(|c| c.used.clone());
+            }
             node.component = origin.component().map(str::to_owned);
             node.place = origin.place;
+            comp_chains.insert(node.node_id.raw(), origin.components);
         }
 
         DevToolsResponse::Tree(TreeSnapshot {
@@ -523,7 +517,7 @@ impl DevToolsAgent {
             };
         }
 
-        let parent_id = store.parent(id).map_or(0, NodeId::raw);
+        let parent_id = store.parent(id).unwrap_or(NodeId::NULL);
         let children = store.children(id).iter().map(|c| c.raw()).collect();
         let primary_table = primary_table_name(store, id);
         let test_id = test_id_of(store, id);
@@ -548,7 +542,7 @@ impl DevToolsAgent {
             .collect();
 
         DevToolsResponse::NodeDetail(NodeDetailInfo {
-            node_id: id.raw(),
+            node_id: id,
             parent_id,
             children,
             primary_table,
@@ -604,7 +598,11 @@ impl DevToolsAgent {
         })
     }
 
-    fn handle_get_warnings(&self, store: &NodeStore, ctx: &DevToolsContext<'_>) -> DevToolsResponse {
+    fn handle_get_warnings(
+        &self,
+        store: &NodeStore,
+        ctx: &DevToolsContext<'_>,
+    ) -> DevToolsResponse {
         let mut list = Vec::new();
         for id in store.live_nodes() {
             let rect = (ctx.layout_of)(id);
@@ -612,7 +610,7 @@ impl DevToolsAgent {
             if diag.warnings != 0 {
                 let test_id = test_id_of(store, id);
                 list.push(WarningEntry {
-                    node_id: id.raw(),
+                    node_id: id,
                     primary_table: primary_table_name(store, id),
                     component: None,
                     test_id,
@@ -622,7 +620,11 @@ impl DevToolsAgent {
                 });
             }
         }
-        let ids: Vec<NodeId> = list.iter().filter_map(|w| NodeId::from_raw(w.node_id)).collect();
+        let ids: Vec<NodeId> = list
+            .iter()
+            .filter(|w| !w.node_id.is_null())
+            .map(|w| w.node_id)
+            .collect();
         for (entry, origin) in list.iter_mut().zip((ctx.origins_of)(&ids, false)) {
             entry.component = origin.component().map(str::to_owned);
             entry.place = origin.place;

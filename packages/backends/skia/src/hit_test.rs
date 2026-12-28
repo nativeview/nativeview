@@ -7,7 +7,7 @@ use nativeview_layout::{
     ResolvedOverlay, StoreLayoutEngine, TrackpadProbe,
 };
 use nativeview_compositor::HookOverrides;
-use nativeview_store::NodeStore;
+use nativeview_store::{ChangeSet, NodeStore};
 
 use nativeview_engine::InteractionTracker;
 use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
@@ -78,6 +78,39 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.hit_test_impl(store, x, y, |id| {
             LaidOutScene::<L>::is_draggable_target(store, id)
         })
+    }
+
+    /// Evaluates `LayoutEvent::Visibility` using live [`CompositorFrameHook`] overrides
+    /// (`HookOverrides(&self.frame_hooks)`).
+    #[inline]
+    pub fn push_visibility_events(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> usize {
+        let ov = HookOverrides(&self.frame_hooks);
+        self.layout_tree
+            .scene_mut()
+            .push_visibility_events_with_overrides(store, surface, timestamp, &ov, out)
+    }
+
+    /// Evaluates changed layout/resize/visibility events using live [`CompositorFrameHook`]
+    /// overrides (`HookOverrides(&self.frame_hooks)`).
+    #[inline]
+    pub fn push_changed_layout_events(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> usize {
+        let ov = HookOverrides(&self.frame_hooks);
+        self.layout_tree
+            .scene_mut()
+            .push_changed_layout_events_with_overrides(store, changes, surface, timestamp, &ov, out)
     }
 }
 
@@ -355,23 +388,27 @@ mod hook_ownership_tests {
     }
 
     struct FgSys;
-    impl SkiaTableSystem for FgSys {
+    impl crate::CompositorTableSystem for FgSys {
         fn slot(&self) -> TableSlot {
             CustomFgTable::slot()
         }
+    }
+    impl SkiaTableSystem for FgSys {
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
             true
         }
     }
 
     struct BgSys;
-    impl SkiaTableSystem for BgSys {
+    impl crate::CompositorTableSystem for BgSys {
         fn slot(&self) -> TableSlot {
             CustomFgTable::slot()
         }
         fn paint_phase(&self) -> SkiaPaintPhase {
             SkiaPaintPhase::BeforeBorders
         }
+    }
+    impl SkiaTableSystem for BgSys {
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
             true
         }

@@ -607,17 +607,16 @@ async fn what_others_write_in_a_region_is_heard_and_nothing_else_stays() {
         let written = page.shown();
         settle().await;
         for heard in page.asked() {
-            match heard {
-                Change(ix, text) => {
-                    // An app writes back what it hears.
-                    let field = page.fields[ix];
-                    page.commit(|tx| {
-                        tx.edit::<TextInput>(field).value(&text);
-                    });
-                    known[ix] = text;
-                }
-                other => panic!("round {round} {did:?}: {other:?}"),
-            }
+            let Change(ix, text) = heard else {
+                assert!(matches!(heard, Change(_, _)), "round {round} {did:?}: {heard:?}");
+                continue;
+            };
+            // An app writes back what it hears.
+            let field = page.fields[ix];
+            page.commit(|tx| {
+                tx.edit::<TextInput>(field).value(&text);
+            });
+            known[ix] = text;
         }
         assert_eq!(page.shown(), written, "round {round} {did:?}: text was lost");
         assert_eq!(known, written, "round {round} {did:?}: the app does not know it");

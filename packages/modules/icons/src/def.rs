@@ -49,6 +49,20 @@ impl IconFlags {
     }
 }
 
+impl From<u32> for IconFlags {
+    #[inline]
+    fn from(bits: u32) -> Self {
+        Self(bits)
+    }
+}
+
+impl From<IconFlags> for u32 {
+    #[inline]
+    fn from(flags: IconFlags) -> Self {
+        flags.0
+    }
+}
+
 /// Compile-time baked, zero-cost icon definition (`Copy`, zero heap allocation, zero runtime
 /// validation or hashing).
 ///

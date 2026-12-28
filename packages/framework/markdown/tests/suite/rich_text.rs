@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    FrameId, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NodeId, NvTextRun, SurfaceId, TextRunFlags,
+    FrameId, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS, NodeId,
+    NvTextRun, SurfaceId, TextRunFlags,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::SkiaBackend;
@@ -211,56 +212,117 @@ impl MarkdownHost for SymbolHost {
 }
 
 #[test]
-fn widget_boxes_partition_paragraph_into_contiguous_segments() {
-    let src = "Before ![logo](/logo.png) middle *words* here <Badge label=\"New\" /> after `Sym`, \
+fn widget_boxes_flow_inside_single_placeholder_paragraph() {
+    let src = "Before ![logo](/logo.png) middle *words* here <Badge label=\"New\" /> and <Kbd keys=\"Cmd+K\" /> after `Sym`, \
                tail [see ![icon](/i.png)](https://x.dev) end";
-    let (surface, _backend) = mount(720.0, move || {
+    let (surface, backend) = mount(720.0, move || {
         provide_markdown_host_context(MarkdownHostContext::new(SymbolHost));
         MarkdownView::new(src.to_owned())
     });
     let store = surface.store();
-    let row = store.get_by_test_id("md-inlines").expect("mixed row");
+    let root = store.get_by_test_id("md-inlines").expect("inline paragraph root");
     assert!(
-        !store.is_inline_context_root(row),
-        "mixed paragraph is a wrapping row"
+        store.is_inline_context_root(root),
+        "mixed paragraph with inline widgets must compile to ONE wrapping NvParagraphSpan root"
+    );
+    assert!(
+        all_by_test_id(store, "md-inline-segment").is_empty(),
+        "no stacked md-inline-segment splits"
     );
 
-    let segments = all_by_test_id(store, "md-inline-segment");
-    let direct: Vec<NodeId> = store.children(row).to_vec();
-    // segment, image, segment, badge, segment (with the host run), boxed link, segment
-    assert_eq!(direct.len(), 7, "children: {direct:?}");
-    for (i, &child) in direct.iter().enumerate() {
-        assert_eq!(store.is_inline_context_root(child), i % 2 == 0, "child {i}");
+    let span = *backend
+        .scene()
+        .paragraphs()
+        .and_then(|p| p.paragraph_of(root))
+        .expect("compiled NvParagraphSpan");
+    assert_ne!(
+        span.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
+        0,
+        "paragraph containing inline widgets must set NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS"
+    );
+    let runs = backend
+        .scene()
+        .paragraphs()
+        .expect("paragraph store")
+        .paragraph_runs_slice(root);
+    let placeholders: Vec<NodeId> = runs
+        .iter()
+        .filter(|r| r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+        .map(|r| r.node_id)
+        .collect();
+    // 4 inline embedded widgets: ![logo], <Badge>, <Kbd>, and boxed [see ![icon]].
+    assert_eq!(placeholders.len(), 4, "placeholders: {placeholders:?}");
+    for &wid in &placeholders {
+        assert!(!store.is_inline(wid), "inline widget {wid:?} must remain a layout box");
+        assert!(store.is_inline_box(wid), "inline widget {wid:?} must satisfy is_inline_box");
     }
-    assert!(segments.iter().all(|&s| store.is_inline_context_root(s)));
-    // Words between widgets stay in one inline segment (never one flex box per word) and preserve
-    // normal ASCII edge spaces so inline-flow paragraphs wrap naturally next to widgets.
-    assert_eq!(
-        paragraph_root_of(store, " middle "),
-        paragraph_root_of(store, "words")
-    );
-    assert_eq!(
-        paragraph_root_of(store, "words"),
-        paragraph_root_of(store, " here ")
-    );
-    // A host inline-code override is a run of the surrounding segment: `after`, `Sym`, and the
-    // trailing comma share one paragraph root, so they wrap together.
+
+    // All text runs before, between, and after inline widgets share the SINGLE paragraph root.
+    for text in ["Before ", " middle ", "words", " here ", " and ", " after ", ", tail ", " end"] {
+        assert_eq!(
+            paragraph_root_of(store, text),
+            root,
+            "run `{text}` must share the single outer paragraph root"
+        );
+    }
     let sym = store.get_by_test_id("host-sym").expect("host run");
     assert!(store.is_inline(sym));
-    let sym_root = ancestor_where(store, sym, |id| store.is_inline_context_root(id));
-    assert_eq!(sym_root, Some(paragraph_root_of(store, " after ")));
-    assert_eq!(sym_root, Some(paragraph_root_of(store, ", tail ")));
-    // A link containing an image renders as one boxed link row with its own text segment.
-    let boxed = direct[5];
+    assert_eq!(
+        ancestor_where(store, sym, |id| store.is_inline_context_root(id)),
+        Some(root)
+    );
+    // The boxed link containing an image stays an accessible Link box positioned inline.
+    let boxed = placeholders[3];
     assert_eq!(
         store.try_row::<Accessibility>(boxed).and_then(|a| a.role()),
         Some(AriaRole::Link)
     );
     let see_root = paragraph_root_of(store, "see ");
     assert!(ancestor_where(store, see_root, |id| id == boxed).is_some());
-    for &s in &segments {
-        assert_eq!(effective_user_select(store, s), UserSelect::Text);
-    }
+    assert_eq!(own_user_select(store, root), UserSelect::Text);
+
+    // Shortcuts-page regression: wide paragraph with <Kbd> keeps text and keycap on ONE row;
+    // narrowing wraps naturally without forcing each <Kbd> onto its own separate block row.
+    let (_s_wide, b_wide) = mount(720.0, || {
+        MarkdownView::new(
+            "Press <Kbd keys=\"Cmd+K\" /> to open command palette or <Kbd keys=\"Esc\" /> to close."
+                .to_owned(),
+        )
+    });
+    let wide_root = _s_wide.store().get_by_test_id("md-inlines").expect("shortcuts root");
+    let wide_rect = b_wide.scene().layout_of(wide_root).expect("wide rect");
+    let (_s_narrow, b_narrow) = mount(180.0, || {
+        MarkdownView::new(
+            "Press <Kbd keys=\"Cmd+K\" /> to open command palette or <Kbd keys=\"Esc\" /> to close."
+                .to_owned(),
+        )
+    });
+    let narrow_root = _s_narrow.store().get_by_test_id("md-inlines").expect("narrow root");
+    let narrow_rect = b_narrow.scene().layout_of(narrow_root).expect("narrow rect");
+    assert!(
+        narrow_rect.height > wide_rect.height,
+        "narrow width must wrap mixed text+Kbd onto more lines: wide={wide_rect:?} narrow={narrow_rect:?}"
+    );
+    let kbd_nodes: Vec<NodeId> = b_wide
+        .scene()
+        .paragraphs()
+        .expect("paragraphs")
+        .paragraph_runs_slice(wide_root)
+        .iter()
+        .filter(|r| r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+        .map(|r| r.node_id)
+        .collect();
+    assert_eq!(kbd_nodes.len(), 2, "two Kbd keycaps");
+    let k0 = b_wide.scene().layout_of(kbd_nodes[0]).expect("first kbd rect");
+    let k1 = b_wide.scene().layout_of(kbd_nodes[1]).expect("second kbd rect");
+    assert!(
+        k1.x > k0.x + k0.width,
+        "both Kbd keycaps must sit horizontally inline on the wide line: k0={k0:?} k1={k1:?}"
+    );
+    assert!(
+        (k1.y - k0.y).abs() < 4.0,
+        "both Kbd keycaps must share the same baseline row when wide: k0={k0:?} k1={k1:?}"
+    );
 }
 
 #[test]
@@ -428,4 +490,88 @@ fn skia_compiles_markdown_paragraph_and_hit_tests_link_run() {
         .expect("plain bounds");
     let plain_hit = skia.hit_test_interaction(store, pb.x + 4.0, pb.y + pb.height * 0.5);
     assert!(plain_hit != Some(guide) && plain_hit != Some(link));
+}
+
+#[test]
+fn wrapped_inline_kbd_and_badges_hit_test_accurately_across_lines_and_scaled_text() {
+    let src = "Press <Kbd keys=\"Cmd+K\" /> to open search, <Badge label=\"Beta\" /> then \
+               [docs](https://nativeview.dev) and <Kbd keys=\"Esc\" /> to dismiss.";
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(Skin::Precision).resolve(Appearance::LIGHT);
+        ThemeProvider::new()
+            .theme(theme)
+            .children(MarkdownView::new(src.to_owned()))
+    });
+    let mut skia = SkiaBackend::new();
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 220.0,
+            height: 400.0,
+            scale_factor: 1.0,
+        },
+    );
+    surface.commit_to(FrameId(1), &mut skia).expect("skia commit");
+    let store = surface.store();
+    let root = store.get_by_test_id("md-inlines").expect("paragraph root");
+    let runs = skia.layout_tree().scene().paragraphs().expect("paragraphs").paragraph_runs_slice(root);
+    let ph_ids: Vec<NodeId> = runs
+        .iter()
+        .filter(|r| r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+        .map(|r| r.node_id)
+        .collect();
+    assert_eq!(ph_ids.len(), 3, "expected Kbd + Badge + Kbd inline widgets");
+
+    let r0 = skia.layout_of(ph_ids[0]).expect("first kbd rect");
+    let r1 = skia.layout_of(ph_ids[1]).expect("badge rect");
+    let r2 = skia.layout_of(ph_ids[2]).expect("second kbd rect");
+    let rp = skia.layout_of(root).expect("paragraph rect");
+    assert!(r0.width > 10.0 && r1.width > 10.0 && r2.width > 10.0, "nonzero inline boxes: {r0:?} {r1:?} {r2:?}");
+    assert!(r2.y > r0.y, "second Kbd must wrap onto a lower line at 220px: r0={r0:?} r2={r2:?}");
+    assert!(rp.y + rp.height >= r2.y + r2.height - 1.0, "paragraph height must enclose wrapped widgets: rp={rp:?} r2={r2:?}");
+
+    if !skia.text_engine().has_system_fonts() {
+        return;
+    }
+    // Hit-testing center of each wrapped inline widget must resolve inside that widget's subtree.
+    for (label, wid, wr) in [("kbd0", ph_ids[0], r0), ("badge", ph_ids[1], r1), ("kbd1", ph_ids[2], r2)] {
+        let hit = skia
+            .hit_test_any(store, wr.x + wr.width * 0.5, wr.y + wr.height * 0.5)
+            .unwrap_or_else(|| panic!("{label}: hit_test_any missed at center of {wr:?}"));
+        let in_widget = hit == wid || ancestor_where(store, hit, |id| id == wid).is_some();
+        assert!(in_widget, "{label}: hit {hit:?} must belong to wrapped inline widget {wid:?} ({wr:?})");
+    }
+
+    // Hit-testing the inline link alongside wrapped widgets must resolve to the link run.
+    let docs_txt = text_node(store, "docs");
+    let docs_bounds = skia.inline_node_bounds(store, root, docs_txt).expect("docs bounds");
+    let docs_hit = skia
+        .hit_test_interaction(store, docs_bounds.x + docs_bounds.width * 0.5, docs_bounds.y + docs_bounds.height * 0.5)
+        .expect("docs link hit");
+    let docs_link = ancestor_where(store, docs_txt, |id| {
+        store.try_row::<Accessibility>(id).is_some_and(|a| a.role() == Some(AriaRole::Link))
+    })
+    .expect("docs link node");
+    assert!(docs_hit == docs_txt || docs_hit == docs_link, "expected docs link hit, got {docs_hit:?}");
+
+    // Scaled viewport (HiDPI 2x) must preserve logical inline widget geometry and hit-testing.
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 220.0,
+            height: 400.0,
+            scale_factor: 2.0,
+        },
+    );
+    surface.commit_to(FrameId(2), &mut skia).expect("skia commit 2x");
+    let store2 = surface.store();
+    let r2_hi = skia.layout_of(ph_ids[2]).expect("second kbd rect at 2x");
+    let hit_hi = skia
+        .hit_test_any(store2, r2_hi.x + r2_hi.width * 0.5, r2_hi.y + r2_hi.height * 0.5)
+        .expect("2x kbd hit");
+    assert!(
+        hit_hi == ph_ids[2] || ancestor_where(store2, hit_hi, |id| id == ph_ids[2]).is_some(),
+        "2x hit {hit_hi:?} must resolve to second Kbd {:?}",
+        ph_ids[2]
+    );
 }

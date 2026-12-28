@@ -1,18 +1,53 @@
 //! O(N) text advance estimation and word/character wrapping for paginated documents
-//! ([`estimate_text_width`], [`wrap_text_lines`]).
+//! ([`estimate_text_width`], [`wrap_text_lines`], [`wrap_text_lines_with_ttf`]).
 //!
-//! Preserves leading and internal spaces for [`PdfFont::Mono`] code blocks, keeps whitespace-only
-//! lines as empty lines, and hard-breaks overly long single tokens at valid UTF-8 character
-//! boundaries with zero per-word `format!` allocations.
+//! Uses real TrueType `hmtx` glyph advances when embedded font bytes are provided, and falls back
+//! to a CJK/Fullwidth/Emoji-aware width model (`~1.0em` for East Asian Wide & Emoji characters)
+//! so non-ASCII lines wrap cleanly inside the page content box.
 
-use super::types::{finite_pos, PdfFont};
+use ttf_parser::{Face, GlyphId};
+
+use super::types::{PdfFont, finite_pos};
+
+/// Returns `true` for East Asian Wide / Fullwidth ideographs, Kana, Hangul, CJK punctuation, and
+/// pictographic Emoji that occupy ~1.0 em rather than narrow Latin advance widths.
+#[inline]
+pub(crate) fn is_wide_char(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x231A..=0x231B
+            | 0x2329..=0x232A
+            | 0x2600..=0x27BF
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6F
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    )
+}
 
 #[inline]
 pub(crate) fn estimate_char_width(ch: char, font: PdfFont, font_size: f32) -> f32 {
+    if is_wide_char(ch) {
+        return font_size * 1.00;
+    }
     if matches!(font, PdfFont::Mono) {
         return font_size * 0.60;
     }
-    let scale = if matches!(font, PdfFont::SansBold) { 1.05 } else { 1.0 };
+    let scale = if matches!(font, PdfFont::SansBold) {
+        1.05
+    } else {
+        1.0
+    };
     let adv = match ch {
         ' ' => 0.28,
         'i' | 'l' | 'I' | '!' | '|' | '.' | ',' | ':' | ';' | '\'' => 0.28,
@@ -25,16 +60,35 @@ pub(crate) fn estimate_char_width(ch: char, font: PdfFont, font_size: f32) -> f3
     adv * font_size * scale
 }
 
+#[inline]
+fn char_width(ch: char, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f32 {
+    if let Some(f) = face {
+        let upem = f32::from(f.units_per_em());
+        if upem > 0.0 {
+            let gid = f.glyph_index(ch).unwrap_or(GlyphId(0));
+            let adv = f.glyph_hor_advance(gid).unwrap_or(0);
+            return (f32::from(adv) / upem) * size;
+        }
+    }
+    estimate_char_width(ch, font, size)
+}
+
 /// Estimates rendered horizontal advance width (in points) of `text` in `font` at `font_size`.
 #[inline]
 pub fn estimate_text_width(text: &str, font: PdfFont, font_size: f32) -> f32 {
     let size = finite_pos(font_size, 10.5);
-    if matches!(font, PdfFont::Mono) {
-        return text.chars().count() as f32 * size * 0.60;
-    }
     let mut width = 0.0_f32;
     for ch in text.chars() {
         width += estimate_char_width(ch, font, size);
+    }
+    width
+}
+
+#[inline]
+fn text_width(text: &str, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f32 {
+    let mut width = 0.0_f32;
+    for ch in text.chars() {
+        width += char_width(ch, font, size, face);
     }
     width
 }
@@ -44,12 +98,13 @@ fn push_hard_wrapped(
     font: PdfFont,
     size: f32,
     limit: f32,
+    face: Option<&Face<'_>>,
     out: &mut Vec<String>,
 ) -> (String, f32) {
     let mut chunk = String::new();
     let mut chunk_w = 0.0_f32;
     for ch in token.chars() {
-        let cw = estimate_char_width(ch, font, size);
+        let cw = char_width(ch, font, size, face);
         if chunk_w + cw > limit && !chunk.is_empty() {
             out.push(std::mem::take(&mut chunk));
             chunk_w = 0.0;
@@ -60,29 +115,34 @@ fn push_hard_wrapped(
     (chunk, chunk_w)
 }
 
-fn wrap_mono_line(line: &str, size: f32, limit: f32, out: &mut Vec<String>) {
-    let ch_w = size * 0.60;
-    let max_chars = ((limit / ch_w).floor().max(1.0)) as usize;
+fn wrap_mono_line(
+    line: &str,
+    size: f32,
+    limit: f32,
+    face: Option<&Face<'_>>,
+    out: &mut Vec<String>,
+) {
     let mut current = String::new();
-    let mut count = 0usize;
+    let mut cur_w = 0.0_f32;
     for ch in line.chars() {
-        let expanded = if ch == '\t' { "    " } else { "" };
-        if !expanded.is_empty() {
-            for sp in expanded.chars() {
-                if count >= max_chars && !current.is_empty() {
+        if ch == '\t' {
+            let sw = char_width(' ', PdfFont::Mono, size, face);
+            for _ in 0..4 {
+                if cur_w + sw > limit + 1e-3 && !current.is_empty() {
                     out.push(std::mem::take(&mut current));
-                    count = 0;
+                    cur_w = 0.0;
                 }
-                current.push(sp);
-                count += 1;
+                current.push(' ');
+                cur_w += sw;
             }
         } else {
-            if count >= max_chars && !current.is_empty() {
+            let cw = char_width(ch, PdfFont::Mono, size, face);
+            if cur_w + cw > limit + 1e-3 && !current.is_empty() {
                 out.push(std::mem::take(&mut current));
-                count = 0;
+                cur_w = 0.0;
             }
             current.push(ch);
-            count += 1;
+            cur_w += cw;
         }
     }
     out.push(current);
@@ -90,12 +150,25 @@ fn wrap_mono_line(line: &str, size: f32, limit: f32, out: &mut Vec<String>) {
 
 /// Word-wraps `text` in O(N) into lines fitting within `max_width` points, preserving explicit `\n`
 /// newlines, preserving leading/internal whitespace for [`PdfFont::Mono`] code blocks, emitting
-/// empty strings for whitespace-only lines, and safely splitting overly long single words at UTF-8
-/// character boundaries.
+/// empty strings for whitespace-only lines, and safely splitting overly long single words or wide
+/// CJK/emoji runs at UTF-8 character boundaries.
 pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32) -> Vec<String> {
+    wrap_text_lines_with_ttf(text, font, font_size, max_width, None)
+}
+
+/// Word-wraps `text` using actual TrueType `hmtx` advance widths from `ttf_bytes` when valid,
+/// falling back cleanly to the CJK/emoji-aware estimator otherwise.
+pub fn wrap_text_lines_with_ttf(
+    text: &str,
+    font: PdfFont,
+    font_size: f32,
+    max_width: f32,
+    ttf_bytes: Option<&[u8]>,
+) -> Vec<String> {
     let size = finite_pos(font_size, 10.5);
     let limit = finite_pos(max_width, 72.0);
-    let space_w = estimate_char_width(' ', font, size);
+    let face = ttf_bytes.and_then(|b| Face::parse(b, 0).ok());
+    let space_w = char_width(' ', font, size, face.as_ref());
     let mut out = Vec::new();
 
     for raw_line in text.split('\n') {
@@ -105,7 +178,7 @@ pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32
             continue;
         }
         if matches!(font, PdfFont::Mono) {
-            wrap_mono_line(trimmed_cr, size, limit, &mut out);
+            wrap_mono_line(trimmed_cr, size, limit, face.as_ref(), &mut out);
             continue;
         }
         let mut current = String::new();
@@ -114,13 +187,14 @@ pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32
 
         for word in trimmed_cr.split_whitespace() {
             saw_word = true;
-            let word_w = estimate_text_width(word, font, size);
+            let word_w = text_width(word, font, size, face.as_ref());
             if current.is_empty() {
                 if word_w <= limit {
                     current.push_str(word);
                     cur_w = word_w;
                 } else {
-                    let (rem, rw) = push_hard_wrapped(word, font, size, limit, &mut out);
+                    let (rem, rw) =
+                        push_hard_wrapped(word, font, size, limit, face.as_ref(), &mut out);
                     current = rem;
                     cur_w = rw;
                 }
@@ -134,14 +208,14 @@ pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32
                     current.push_str(word);
                     cur_w = word_w;
                 } else {
-                    let (rem, rw) = push_hard_wrapped(word, font, size, limit, &mut out);
+                    let (rem, rw) =
+                        push_hard_wrapped(word, font, size, limit, face.as_ref(), &mut out);
                     current = rem;
                     cur_w = rw;
                 }
             }
         }
         if !saw_word {
-            // Preserve whitespace-only line as a blank line instead of dropping it.
             out.push(String::new());
         } else if !current.is_empty() {
             out.push(current);

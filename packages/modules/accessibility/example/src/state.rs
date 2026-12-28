@@ -96,8 +96,8 @@ pub fn run_live_accesskit_audit(sort: AriaSortDirection) -> A11yBridgeAudit {
     tx.edit::<TableSemantics>(header)
         .row_count(4)
         .col_count(3)
-        .row_index(1)
-        .col_index(3)
+        .row_index(nativeview_accessibility::AriaTableIndex(1))
+        .col_index(nativeview_accessibility::AriaTableIndex(3))
         .sort(Some(sort));
     let mut cs = ChangeSet::default();
     tx.commit_into(&mut cs);

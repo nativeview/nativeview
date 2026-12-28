@@ -2,7 +2,7 @@
 //! translation, corner rounding, dim scrim alpha, and optional blur 1:1 with active sheets'
 //! open/drag progress (including stacked/nested sheets).
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, DisplayCornerRadii};
 use nativeview_physics::{SpringSpec, SpringState};
 use nativeview_tables::tables::Side;
 use nativeview_tables::transform::Transform2D;
@@ -10,7 +10,7 @@ use nativeview_tables::transform::Transform2D;
 use super::state::default_sheet_spring;
 
 pub use super::presenter_host::{
-    use_sheet_presenter, SheetHost, SheetPresenter, SheetPresenterContext,
+    SheetHost, SheetPresenter, SheetPresenterContext, use_sheet_presenter,
 };
 
 /// Maximum simultaneously registered sheets tracked inline with zero heap allocations.
@@ -85,6 +85,18 @@ impl PresenterEffectConfig {
         stack_translate_step_px: 4.0,
     };
 
+    /// Centered modal dialog presenter (`scale: 0.97`, zero edge push, `corner_radius: 12px`).
+    pub const DIALOG: Self = Self {
+        scale: 0.97,
+        translate_px: 0.0,
+        corner_radius_px: 12.0,
+        dim_alpha: 0.42,
+        blur_px: 0.0,
+        backdrop_color: ColorRgba::BLACK,
+        stack_scale_step: 0.02,
+        stack_translate_step_px: 0.0,
+    };
+
     /// Card presenter with configurable background blur radius (`blur_px`).
     #[inline]
     pub const fn blurred(blur_px: f32) -> Self {
@@ -152,8 +164,13 @@ pub struct PresenterTransform {
     pub translate_x: f32,
     /// Vertical translation in logical px.
     pub translate_y: f32,
-    /// Rounded corner radius in logical px (`>= 0.0`).
+    /// Rounded corner radius in logical px (`>= 0.0`, equal to the maximum of [`Self::corner_radii`]).
     pub corner_radius_px: f32,
+    /// Per-corner radii `[top_left, top_right, bottom_right, bottom_left]` in logical px (`>= 0.0`).
+    pub corner_radii: [f32; 4],
+    /// `true` when corners should render with continuous G2 squircle curvature (`CornerKind::Squircle`),
+    /// `false` for circular quarter-arcs (`CornerKind::Round`, e.g. Android displays).
+    pub continuous_corners: bool,
     /// Gaussian blur radius in logical px (`>= 0.0`).
     pub blur_px: f32,
     /// Effective dim scrim alpha (`0.0..=1.0`).
@@ -179,6 +196,8 @@ impl PresenterTransform {
         translate_x: 0.0,
         translate_y: 0.0,
         corner_radius_px: 0.0,
+        corner_radii: [0.0; 4],
+        continuous_corners: true,
         blur_px: 0.0,
         dim_alpha: 0.0,
         backdrop_color: ColorRgba::TRANSPARENT,
@@ -374,9 +393,25 @@ impl SheetPresenterState {
     }
 
     /// Evaluates the combined [`PresenterTransform`] across all active (including stacked/nested)
-    /// sheets. Respects `reduced_motion` by suppressing scale, translation, and corner rounding
-    /// while preserving dim alpha. Allocation-free.
+    /// sheets assuming square display corners (`DisplayCornerRadii::ZERO`). Respects
+    /// `reduced_motion` by suppressing scale, translation, and corner rounding while preserving
+    /// dim alpha. Allocation-free.
+    #[inline]
     pub fn evaluate(&self, reduced_motion: bool) -> PresenterTransform {
+        self.evaluate_with_display_corners(reduced_motion, DisplayCornerRadii::ZERO)
+    }
+
+    /// Evaluates the combined [`PresenterTransform`] across all active sheets, smoothly morphing
+    /// each corner from its hardware [`DisplayCornerRadii`] start radius down to the target card
+    /// corner radius as `progress` advances from `0.0 -> 1.0`.
+    ///
+    /// On displays with zero corner radius (square monitors) or when `config.corner_radius_px == 0`,
+    /// preserves the exact `0 -> target_r` behavior. Allocation-free.
+    pub fn evaluate_with_display_corners(
+        &self,
+        reduced_motion: bool,
+        display_corners: DisplayCornerRadii,
+    ) -> PresenterTransform {
         let mut active_count = 0u8;
         let mut sum_p = 0.0f32;
         let mut max_p = 0.0f32;
@@ -404,6 +439,12 @@ impl SheetPresenterState {
         }
 
         let dim_alpha = (cfg.dim_alpha.clamp(0.0, 1.0) * max_p).clamp(0.0, 1.0);
+        let dc = display_corners.sanitized();
+        let continuous_corners = if !dc.is_zero() {
+            dc.is_continuous()
+        } else {
+            true
+        };
 
         if reduced_motion {
             return PresenterTransform {
@@ -414,6 +455,8 @@ impl SheetPresenterState {
                 translate_x: 0.0,
                 translate_y: 0.0,
                 corner_radius_px: 0.0,
+                corner_radii: [0.0; 4],
+                continuous_corners,
                 blur_px: 0.0,
                 dim_alpha,
                 backdrop_color: ColorRgba::TRANSPARENT,
@@ -427,15 +470,28 @@ impl SheetPresenterState {
 
         let trans_mag =
             cfg.translate_px.max(0.0) * max_p + cfg.stack_translate_step_px.max(0.0) * extra_depth;
-        let (translate_x, translate_y) = match top_side {
-            // Subtly recede away from the anchored edge.
-            Side::Bottom => (0.0, -trans_mag),
-            Side::Top => (0.0, trans_mag),
-            Side::Left => (trans_mag, 0.0),
-            Side::Right => (-trans_mag, 0.0),
-        };
+        // Subtly recede away from the anchored edge.
+        let (translate_x, translate_y) = crate::overlay::side_inward_offset(top_side, trans_mag);
 
-        let corner_radius_px = (cfg.corner_radius_px.max(0.0) * max_p).max(0.0);
+        let target_r = if cfg.corner_radius_px.is_finite() {
+            cfg.corner_radius_px.max(0.0)
+        } else {
+            0.0
+        };
+        let disp = dc.as_array();
+        let mut corner_radii = [0.0f32; 4];
+        let mut corner_radius_px = 0.0f32;
+        for i in 0..4 {
+            let r = if disp[i] > 0.0 && target_r > 0.0 {
+                (disp[i] + (target_r - disp[i]) * max_p).max(0.0)
+            } else {
+                (target_r * max_p).max(0.0)
+            };
+            corner_radii[i] = r;
+            if r > corner_radius_px {
+                corner_radius_px = r;
+            }
+        }
         let blur_px = (cfg.blur_px.max(0.0) * max_p).max(0.0);
 
         PresenterTransform {
@@ -446,6 +502,8 @@ impl SheetPresenterState {
             translate_x,
             translate_y,
             corner_radius_px,
+            corner_radii,
+            continuous_corners,
             blur_px,
             dim_alpha,
             backdrop_color: cfg.backdrop_color,
@@ -455,5 +513,9 @@ impl SheetPresenterState {
 
 #[inline]
 fn sanitize_unit(v: f32) -> f32 {
-    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }

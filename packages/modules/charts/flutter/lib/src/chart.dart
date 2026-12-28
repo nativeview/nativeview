@@ -11,8 +11,8 @@ import 'painter.dart';
 
 /// Standalone Flutter chart widget requiring zero `NvSceneTree` or `NvScenePainter`.
 ///
-/// Renders all 7 [NvChartKind] visualizations using the shared [NvChartPainter], and dispatches
-/// [onSelect] when the user taps a treemap tile or heatmap cell.
+/// Renders all 10 [NvChartKind] visualizations using the shared [NvChartPainter], and dispatches
+/// [onSelect] when the user taps any chart mark (bar, point, slice, tile, or cell).
 class NvChart extends StatefulWidget {
   const NvChart({
     super.key,
@@ -79,17 +79,12 @@ class NvChart extends StatefulWidget {
 class _NvChartState extends State<NvChart> {
   final NvChartPainter _painter = NvChartPainter();
 
-  bool get _isInteractive {
-    final spec = widget.spec;
-    return widget.onSelect != null &&
-        spec != null &&
-        (spec.kind == NvChartKind.treemap || spec.kind == NvChartKind.heatmap);
-  }
+  bool get _isInteractive => widget.onSelect != null && widget.spec != null;
 
   void _handleTapUp(TapUpDetails details, Size size) {
     final onSelect = widget.onSelect;
     final spec = widget.spec;
-    if (onSelect == null || spec == null || size.width <= 0 || size.height <= 0) {
+    if (onSelect == null || spec == null || !size.width.isFinite || !size.height.isFinite || size.width <= 0 || size.height <= 0) {
       return;
     }
     final hit = hitTestChart(
@@ -123,7 +118,11 @@ class _NvChartState extends State<NvChart> {
         }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapUp: (details) => _handleTapUp(details, constraints.biggest),
+          onTapUp: (details) {
+            final ro = context.findRenderObject();
+            final size = ro is RenderBox && ro.hasSize ? ro.size : constraints.biggest;
+            _handleTapUp(details, size);
+          },
           child: paint,
         );
       },

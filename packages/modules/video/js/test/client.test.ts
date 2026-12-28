@@ -119,6 +119,7 @@ test('VideoClient default registry and in-process browser host', () => {
     progress: () => _nv.ModStatus.Ok,
     ended: () => _nv.ModStatus.Ok,
     error: () => _nv.ModStatus.Ok,
+    pipChanged: () => _nv.ModStatus.Ok,
   };
   const host = createVideoHost(noopEvents, makeHostRuntime());
   _nv.NvServiceRegistry.registerProvider(VideoClient.SERVICE_ID, host);
@@ -157,6 +158,7 @@ test('VideoClient transport events: fan-out, early break, malformed, bounded buf
     progress: () => _nv.ModStatus.Ok,
     ended: () => _nv.ModStatus.Ok,
     error: () => _nv.ModStatus.Ok,
+    pipChanged: () => _nv.ModStatus.Ok,
   };
   const host = createVideoHost(noopEvents, makeHostRuntime());
   const tx = new MemoryVideoTransport(host);

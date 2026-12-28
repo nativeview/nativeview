@@ -3,10 +3,10 @@
 
 use nativeview_reactive::{Callback, CopyProp};
 
-pub use nativeview_primitives::overlay::{use_close_latch_with, CloseLatch};
+pub use nativeview_primitives::overlay::{CloseLatch, use_close_latch_with};
 
 #[cfg(feature = "shortcuts")]
-use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
+use crate::shortcuts::{ModalShortcutBarrier, use_modal_shortcut_barrier};
 
 /// Latched open state for modal overlays, composing [`CloseLatch`] from `nativeview-primitives`
 /// with a [`ModalShortcutBarrier`] so closing the modal releases its shortcut barrier atomically.
@@ -23,9 +23,23 @@ pub fn use_modal_close_latch_with(
     open: CopyProp<bool>,
     on_transition: impl Fn(bool) + 'static,
 ) -> ModalCloseLatch {
+    use_modal_close_latch_when(open, CopyProp::from_static(true), on_transition)
+}
+
+/// Like [`use_modal_close_latch_with`], gating the [`ModalShortcutBarrier`] on `open && modal` so
+/// non-modal sheets/dialogs never block background keyboard shortcuts (and reactively update if
+/// `modal` toggles while open).
+pub fn use_modal_close_latch_when(
+    open: CopyProp<bool>,
+    modal: CopyProp<bool>,
+    on_transition: impl Fn(bool) + 'static,
+) -> ModalCloseLatch {
     let latch = use_close_latch_with(open, on_transition);
     #[cfg(feature = "shortcuts")]
-    let barrier = use_modal_shortcut_barrier(open);
+    let barrier =
+        use_modal_shortcut_barrier(CopyProp::from_derived(move || open.get() && modal.get()));
+    #[cfg(not(feature = "shortcuts"))]
+    let _ = modal;
     ModalCloseLatch {
         latch,
         #[cfg(feature = "shortcuts")]

@@ -6,12 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use nativeview_abi::NodeId;
-use nativeview_store::{NodeStore, NvTable, Rgba, MAX_TREE_DEPTH};
 use crate::semantics::resolve_semantic_role;
+use nativeview_abi::NodeId;
+use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent, Typography,
-    Visual,
+    Accessibility, AriaRole, AriaTriState, DebugId, HitOutset, Interaction, TextContent,
+    Typography, Visual,
 };
 
 use super::agent::DevToolsContext;
@@ -47,11 +47,14 @@ fn small_target_message(w: f32, h: f32, outset: HitOutset) -> Option<String> {
 }
 
 /// Builds a semantic Accessibility tree projection and runs automated WCAG checks against `store`.
-pub(crate) fn compute_a11y_audit(store: &NodeStore, ctx: &DevToolsContext<'_>) -> A11yAuditSnapshot {
+pub(crate) fn compute_a11y_audit(
+    store: &NodeStore,
+    ctx: &DevToolsContext<'_>,
+) -> A11yAuditSnapshot {
     let mut nodes = Vec::new();
     let mut issues = Vec::new();
     let mut last_heading_level: Option<u8> = None;
-    let mut seen_test_ids: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let mut seen_test_ids: BTreeMap<String, Vec<NodeId>> = BTreeMap::new();
 
     if store.is_live(NodeId::ROOT) {
         walk_a11y(
@@ -75,7 +78,10 @@ pub(crate) fn compute_a11y_audit(store: &NodeStore, ctx: &DevToolsContext<'_>) -
                     node_id: nid,
                     severity: A11ySeverity::Warning,
                     code: "DUPLICATE_TEST_ID".to_owned(),
-                    message: format!("duplicate test_id `{tid}` shared by {} live nodes", ids.len()),
+                    message: format!(
+                        "duplicate test_id `{tid}` shared by {} live nodes",
+                        ids.len()
+                    ),
                 });
             }
         }
@@ -109,7 +115,7 @@ fn walk_a11y(
     nodes: &mut Vec<A11yNodeWire>,
     issues: &mut Vec<A11yIssueWire>,
     last_heading_level: &mut Option<u8>,
-    seen_test_ids: &mut BTreeMap<String, Vec<u32>>,
+    seen_test_ids: &mut BTreeMap<String, Vec<NodeId>>,
 ) {
     if usize::from(depth) > MAX_TREE_DEPTH || !store.is_live(id) {
         return;
@@ -118,12 +124,16 @@ fn walk_a11y(
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let tid = dbg.test_id();
         if !tid.is_empty() {
-            seen_test_ids.entry(tid.to_owned()).or_default().push(id.raw());
+            seen_test_ids.entry(tid.to_owned()).or_default().push(id);
         }
     }
 
     let background = (ctx.background_of)(store, id).unwrap_or_else(|| {
-        Visual::BACKGROUND.get(store.words(id, Visual::slot()).unwrap_or(Visual::DESC.defaults))
+        Visual::BACKGROUND.get(
+            store
+                .words(id, Visual::slot())
+                .unwrap_or(Visual::DESC.defaults),
+        )
     });
     let bg = composite_over(background, inherited_bg);
     let a11y = store.try_row::<Accessibility>(id);
@@ -131,9 +141,17 @@ fn walk_a11y(
     let explicit_hidden = a11y.as_ref().is_some_and(|a| a.hidden());
     let hidden = ancestor_hidden || explicit_hidden;
 
-    let primary_desc = store.get(id).and_then(|node| store.table_desc(node.primary_slot()));
+    let primary_desc = store
+        .get(id)
+        .and_then(|node| store.table_desc(node.primary_slot()));
     let primary = primary_desc.map_or_else(
-        || if store.has::<TextContent>(id) { "nv.text" } else { "container" },
+        || {
+            if store.has::<TextContent>(id) {
+                "nv.text"
+            } else {
+                "container"
+            }
+        },
         |desc| desc.name,
     );
     let focusable = crate::is_focusable_self(store, id);
@@ -147,7 +165,7 @@ fn walk_a11y(
     // Check 1: Focusable inside aria-hidden subtree.
     if hidden && focusable && !disabled {
         issues.push(A11yIssueWire {
-            node_id: id.raw(),
+            node_id: id,
             severity: A11ySeverity::Error,
             code: "HIDDEN_FOCUSABLE".to_owned(),
             message: "focusable element is inside an aria-hidden subtree".to_owned(),
@@ -165,14 +183,17 @@ fn walk_a11y(
             .unwrap_or_else(|| collect_subtree_text(store, id, 0));
 
         let interactive = focusable || role_opt.is_some_and(is_interactive_role);
-        let requires_name =
-            interactive || matches!(role_opt, Some(AriaRole::Image | AriaRole::Dialog | AriaRole::AlertDialog));
+        let requires_name = interactive
+            || matches!(
+                role_opt,
+                Some(AriaRole::Image | AriaRole::Dialog | AriaRole::AlertDialog)
+            );
 
         // Check 2: Interactive or media element missing accessible name.
         if requires_name && name.trim().is_empty() {
             let role_name = role_opt.map(AriaRole::as_aria_str).unwrap_or(primary);
             issues.push(A11yIssueWire {
-                node_id: id.raw(),
+                node_id: id,
                 severity: A11ySeverity::Error,
                 code: "MISSING_NAME".to_owned(),
                 message: format!("<{role_name}> has no accessible label or visible text"),
@@ -186,10 +207,11 @@ fn walk_a11y(
             && let Some(r) = rect
             && r.width > 0.0
             && r.height > 0.0
-            && let Some(message) = small_target_message(r.width, r.height, HitOutset::read(store, id))
+            && let Some(message) =
+                small_target_message(r.width, r.height, HitOutset::read(store, id))
         {
             issues.push(A11yIssueWire {
-                node_id: id.raw(),
+                node_id: id,
                 severity: A11ySeverity::Warning,
                 code: "SMALL_TOUCH_TARGET".to_owned(),
                 message,
@@ -203,7 +225,7 @@ fn walk_a11y(
                 && lvl > prev.saturating_add(1)
             {
                 issues.push(A11yIssueWire {
-                    node_id: id.raw(),
+                    node_id: id,
                     severity: A11ySeverity::Warning,
                     code: "HEADING_SKIP".to_owned(),
                     message: format!("heading level skipped from h{prev} to h{lvl}"),
@@ -227,7 +249,7 @@ fn walk_a11y(
             };
             if ratio < min_ratio {
                 issues.push(A11yIssueWire {
-                    node_id: id.raw(),
+                    node_id: id,
                     severity: if ratio < 3.0 {
                         A11ySeverity::Error
                     } else {
@@ -298,7 +320,7 @@ fn walk_a11y(
                 })
                 .to_owned();
             nodes.push(A11yNodeWire {
-                node_id: id.raw(),
+                node_id: id,
                 depth,
                 role: role_label,
                 name: truncate_name(&name),
@@ -362,7 +384,10 @@ fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {
     }
     let mut parts = Vec::new();
     for &child in store.children(id) {
-        if store.try_row::<Accessibility>(child).is_some_and(|a| a.hidden()) {
+        if store
+            .try_row::<Accessibility>(child)
+            .is_some_and(|a| a.hidden())
+        {
             continue;
         }
         let piece = collect_subtree_text(store, child, depth + 1);
@@ -391,9 +416,15 @@ fn composite_over(fg: Rgba, bg: Rgba) -> Rgba {
         return fg;
     }
     let inv = 1.0 - a;
-    let r = (f32::from(fg.r()) * a + f32::from(bg.r()) * inv).round().clamp(0.0, 255.0) as u8;
-    let g = (f32::from(fg.g()) * a + f32::from(bg.g()) * inv).round().clamp(0.0, 255.0) as u8;
-    let b = (f32::from(fg.b()) * a + f32::from(bg.b()) * inv).round().clamp(0.0, 255.0) as u8;
+    let r = (f32::from(fg.r()) * a + f32::from(bg.r()) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let g = (f32::from(fg.g()) * a + f32::from(bg.g()) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (f32::from(fg.b()) * a + f32::from(bg.b()) * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     Rgba::new(r, g, b, 255)
 }
 
@@ -441,12 +472,18 @@ mod tests {
                 tx.append_child(NodeId::ROOT, id);
                 tx.edit::<Graphic>(id).value(true);
             }
-            tx.edit::<Accessibility>(explicit).role(Some(AriaRole::Presentation));
+            tx.edit::<Accessibility>(explicit)
+                .role(Some(AriaRole::Presentation));
             tx.commit_into(&mut nativeview_store::ChangeSet::default());
             (implicit, explicit)
         };
         let audit = compute_a11y_audit(&store, &DevToolsContext::noop(Viewport::default()));
-        assert!(audit.nodes.iter().any(|node| node.node_id == implicit.raw() && node.role == "img"));
+        assert!(
+            audit
+                .nodes
+                .iter()
+                .any(|node| node.node_id == implicit && node.role == "img")
+        );
         assert_eq!(
             audit
                 .issues
@@ -454,9 +491,14 @@ mod tests {
                 .filter(|issue| issue.code == "MISSING_NAME")
                 .map(|issue| issue.node_id)
                 .collect::<Vec<_>>(),
-            vec![implicit.raw()],
+            vec![implicit],
         );
-        assert!(!audit.nodes.iter().any(|node| node.node_id == explicit.raw() && node.role == "img"));
+        assert!(
+            !audit
+                .nodes
+                .iter()
+                .any(|node| node.node_id == explicit && node.role == "img")
+        );
     }
 
     #[test]
@@ -482,7 +524,8 @@ mod tests {
             // Unlabeled small button
             btn_id = tx.create();
             tx.append_child(NodeId::ROOT, btn_id);
-            tx.edit::<Accessibility>(btn_id).role(Some(AriaRole::Button));
+            tx.edit::<Accessibility>(btn_id)
+                .role(Some(AriaRole::Button));
             tx.edit::<Interaction>(btn_id).focusable(true);
 
             // Heading h1 -> h3 skip
@@ -526,38 +569,81 @@ mod tests {
         };
 
         let audit = compute_a11y_audit(&store, &ctx);
-        assert!(audit.issues.iter().any(|i| i.node_id == btn_id.raw() && i.code == "MISSING_NAME"));
+        assert!(
+            audit
+                .issues
+                .iter()
+                .any(|i| i.node_id == btn_id && i.code == "MISSING_NAME")
+        );
         let small = audit
             .issues
             .iter()
-            .find(|i| i.node_id == btn_id.raw() && i.code == "SMALL_TOUCH_TARGET")
+            .find(|i| i.node_id == btn_id && i.code == "SMALL_TOUCH_TARGET")
             .expect("16x16 button is too small");
         assert!(small.message.contains("16×16pt"), "{}", small.message);
-        assert!(small.message.contains("`.hit_outset(4.0)` or `hit-outset-1`"), "{}", small.message);
-        assert!(audit.issues.iter().any(|i| i.node_id == h3_id.raw() && i.code == "HEADING_SKIP"));
-        assert!(audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
+        assert!(
+            small
+                .message
+                .contains("`.hit_outset(4.0)` or `hit-outset-1`"),
+            "{}",
+            small.message
+        );
+        assert!(
+            audit
+                .issues
+                .iter()
+                .any(|i| i.node_id == h3_id && i.code == "HEADING_SKIP")
+        );
+        assert!(
+            audit
+                .issues
+                .iter()
+                .any(|i| i.node_id == txt_id && i.code == "LOW_CONTRAST")
+        );
         assert!(audit.error_count >= 2);
         assert!(audit.warning_count >= 2);
-        assert!(audit.nodes.iter().any(|n| n.node_id == h3_id.raw() && n.role == "heading"));
+        assert!(
+            audit
+                .nodes
+                .iter()
+                .any(|n| n.node_id == h3_id && n.role == "heading")
+        );
 
         let dark_background = DevToolsContext {
             background_of: &|_, id| (id == NodeId::ROOT).then_some(Rgba::rgb(0, 0, 0)),
             ..ctx
         };
         let audit = compute_a11y_audit(&store, &dark_background);
-        assert!(!audit.issues.iter().any(|i| i.node_id == txt_id.raw() && i.code == "LOW_CONTRAST"));
+        assert!(
+            !audit
+                .issues
+                .iter()
+                .any(|i| i.node_id == txt_id && i.code == "LOW_CONTRAST")
+        );
     }
 
     #[test]
     fn small_target_counts_the_hit_outset_and_suggests_one() {
         assert_eq!(small_target_message(24.0, 24.0, HitOutset::ZERO), None);
         assert_eq!(small_target_message(16.0, 16.0, HitOutset::all(4.0)), None);
-        assert_eq!(small_target_message(16.0, 40.0, HitOutset::xy(4.0, 0.0)), None);
+        assert_eq!(
+            small_target_message(16.0, 40.0, HitOutset::xy(4.0, 0.0)),
+            None
+        );
         let partial = small_target_message(16.0, 16.0, HitOutset::all(2.0)).expect("still small");
-        assert!(partial.contains("16×16pt with a 20×20pt hit area"), "{partial}");
-        assert!(partial.contains("`.hit_outset(4.0)` or `hit-outset-1`"), "{partial}");
+        assert!(
+            partial.contains("16×16pt with a 20×20pt hit area"),
+            "{partial}"
+        );
+        assert!(
+            partial.contains("`.hit_outset(4.0)` or `hit-outset-1`"),
+            "{partial}"
+        );
         let tiny = small_target_message(10.0, 30.0, HitOutset::ZERO).expect("narrow");
-        assert!(tiny.contains("`.hit_outset(7.0)` or `hit-outset-2`"), "{tiny}");
+        assert!(
+            tiny.contains("`.hit_outset(7.0)` or `hit-outset-2`"),
+            "{tiny}"
+        );
         // A one-sided outset that leaves the other axis short still reports.
         assert!(small_target_message(16.0, 16.0, HitOutset::xy(4.0, 0.0)).is_some());
     }

@@ -38,6 +38,19 @@ public struct NvFocusTraverseOutcome: Equatable, Sendable {
     public var didWrap: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_WRAPPED)) != 0 }
 }
 
+/// Paragraph-content-local placement of one inline embedded widget placeholder (`WidgetSpan` /
+/// `Display::InlineBlock` / `Display::InlineFlex`), layout-identical to ABI `NvPlaceholderLayout`.
+public struct NvPlaceholderBox: Equatable, Sendable {
+    public var nodeId: UInt32
+    public var x: Float
+    public var y: Float
+    public var width: Float
+    public var height: Float
+    public init(nodeId: UInt32, x: Float, y: Float, width: Float, height: Float) {
+        self.nodeId = nodeId; self.x = x; self.y = y; self.width = width; self.height = height
+    }
+}
+
 /// Host paragraph measurement & hit-testing used by runtime layout (`set_paragraph_measurer`).
 /// Runs on the owner thread during `tick` / `hit_test`; `maxWidth` is non-finite when unconstrained.
 public protocol NvTextMeasuring: AnyObject {
@@ -48,10 +61,15 @@ public protocol NvTextMeasuring: AnyObject {
     /// Hit-tests `paragraph` at paragraph-local `point` inside `boxWidth`, returning the owning
     /// run's raw `NodeId` or `0` on miss / trailing whitespace / `HIDDEN` run.
     func hitTest(paragraph: NvTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32
+
+    /// Lays out inline embedded widget placeholders (`NV_TEXT_RUN_FLAG_PLACEHOLDER`) at `maxWidth`,
+    /// returning `(paragraphSize, boxes)` in paragraph-content-local points, or `nil` if unsupported.
+    func layoutPlaceholders(paragraph: NvTextParagraphView, maxWidth: CGFloat) -> (size: CGSize, boxes: [NvPlaceholderBox])?
 }
 
 public extension NvTextMeasuring {
     func hitTest(paragraph: NvTextParagraphView, boxWidth: CGFloat, point: CGPoint) -> UInt32 { 0 }
+    func layoutPlaceholders(paragraph: NvTextParagraphView, maxWidth: CGFloat) -> (size: CGSize, boxes: [NvPlaceholderBox])? { nil }
 }
 
 public extension NvTextRun {
@@ -87,8 +105,9 @@ public final class NvRuntimeSession {
     var leafMeasurerBoxes: [Key64: Unmanaged<LeafMeasurerBox>] = [:]
     private let validationCacheLock = NSLock()
     private var validationCache = SceneValidationCache()
-    /// Carries module client calls over this surface; the process default until `deinit`.
+    /// Carries module client calls over this surface; registered on the live-session stack until `deinit`.
     let routerTransport: NvRuntimeRouterTransport
+    private let transportToken = NvLockedState<UInt64>(0)
 
     /// The `NvRuntimeApi` of the `libnv_runtime` linked into this process, if any.
     public static func linkedApi() -> UnsafePointer<NvRuntimeApi>? {
@@ -131,11 +150,23 @@ public final class NvRuntimeSession {
         self.api = api
         self.handle = handle
         routerTransport = NvRuntimeRouterTransport(api: api, handle: handle)
-        NvServiceRegistry.shared.setDefaultTransport(routerTransport)
+        transportToken.withLock { $0 = NvServiceRegistry.shared.pushSessionTransport(routerTransport) }
+    }
+
+    internal func registerOnSessionStack() {
+        transportToken.withLock { tok in
+            NvServiceRegistry.shared.removeSessionTransport(token: tok)
+            tok = NvServiceRegistry.shared.pushSessionTransport(routerTransport)
+        }
     }
 
     deinit {
-        NvServiceRegistry.shared.clearDefaultTransportIf(routerTransport)
+        let tok = transportToken.withLock { t -> UInt64 in
+            let prev = t
+            t = 0
+            return prev
+        }
+        NvServiceRegistry.shared.removeSessionTransport(token: tok)
         routerTransport.shutdown()
         // Clear callbacks via the ABI before destroying the handle: if `deinit` runs off the owner
         // thread, clearing returns `WRONG_THREAD` and `destroy` returns early without stopping
@@ -346,7 +377,39 @@ public final class NvRuntimeSession {
                 guard let ctx, let para else { return 0 }
                 return Unmanaged<MeasurerBox>.fromOpaque(ctx).takeUnretainedValue().hitTest(para.pointee, boxWidth, x, y)
             }, next?.toOpaque())
+        if status == Int32(NV_RUNTIME_OK.rawValue) {
+            installPlaceholderMeasurerSlot(next?.toOpaque())
+        }
         try swapBox(&measurerBox, next, status)
+    }
+
+    private func installPlaceholderMeasurerSlot(_ ctx: UnsafeMutableRawPointer?) {
+        guard let setPh = api.pointee.set_paragraph_placeholder_measurer else { return }
+        guard let ctx else {
+            _ = setPh(handle, nil, nil)
+            return
+        }
+        _ = setPh(handle, { rawCtx, para, maxWidth, outPlaces, outCap, outCount, outW, outH in
+            // Signal unsupported (`UInt32.max`) until a host measurer returns a real layout so
+            // default `NvTextMeasuring` implementations fall back to the runtime heuristic.
+            outCount?.pointee = UInt32.max; outW?.pointee = 0; outH?.pointee = 0
+            guard let rawCtx, let para else { return }
+            let box = Unmanaged<MeasurerBox>.fromOpaque(rawCtx).takeUnretainedValue()
+            guard let res = box.layoutPlaceholders(para.pointee, maxWidth) else { return }
+            outW?.pointee = res.width; outH?.pointee = res.height
+            guard let outPlaces, outCap > 0 else {
+                outCount?.pointee = 0
+                return
+            }
+            let n = min(res.boxes.count, Int(outCap))
+            for i in 0..<n {
+                let b = res.boxes[i]
+                outPlaces[i] = NvPlaceholderLayout(
+                    node_id: b.nodeId, x: b.x, y: b.y, width: b.width, height: b.height
+                )
+            }
+            outCount?.pointee = UInt32(n)
+        }, ctx)
     }
 
     /// Commits a callback-box swap. On success the runtime has drained in-flight calls of the old
@@ -409,5 +472,10 @@ private final class MeasurerBox {
     func hitTest(_ para: NvTextParagraphView, _ boxWidth: Float, _ x: Float, _ y: Float) -> UInt32 {
         let w: CGFloat = boxWidth.isFinite && boxWidth > 0 ? CGFloat(boxWidth) : .infinity
         return measurer.hitTest(paragraph: para, boxWidth: w, point: CGPoint(x: CGFloat(x), y: CGFloat(y)))
+    }
+
+    func layoutPlaceholders(_ para: NvTextParagraphView, _ maxWidth: Float) -> (width: Float, height: Float, boxes: [NvPlaceholderBox])? {
+        guard let r = measurer.layoutPlaceholders(paragraph: para, maxWidth: maxWidth.isFinite ? CGFloat(maxWidth) : .infinity) else { return nil }
+        return (Float(r.size.width), Float(r.size.height), r.boxes)
     }
 }

@@ -20,6 +20,15 @@ use crate::spec::{
 mod sink;
 pub(crate) use sink::NativeNotificationsInner;
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+pub(self) fn with_inner(
+    ctx: *mut core::ffi::c_void,
+    f: impl FnOnce(&NativeNotificationsInner),
+) {
+    // SAFETY: `ctx` is the boxed `Weak` owned by `OsHost`, alive until destroy returns.
+    unsafe { nativeview_abi::with_weak_ffi_ctx(ctx, f) };
+}
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -18,12 +18,13 @@ display work-area metrics for Native View Engine applications.
 
 ```rust
 use nativeview_app_scene::{
-    AppPresence, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
+    AppPresence, AppProgress, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scene = MemoryAppScene::new();
     scene.set_app_presence(AppPresence::Adaptive)?;
+    scene.set_app_progress(AppProgress::Indeterminate)?;
 
     let settings_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
         "settings", "Settings", 680.0, 480.0,
@@ -38,11 +39,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let _flyout_id = scene.toggle_surface(flyout)?.expect("flyout opened");
 
+    scene.set_app_progress(AppProgress::Normal(75))?;
+    scene.set_app_progress(AppProgress::Clear)?;
     scene.close_surface(settings_id, true)?;
     assert_eq!(scene.effective_presence(), AppPresence::Accessory);
     Ok(())
 }
 ```
+
+Progress is app-wide. The Dock, Windows taskbar and compatible terminals show a percentage,
+an indeterminate indicator, or a paused or failed operation. Linux launchers receive the
+percentage and use urgency for errors. Web and mobile hosts accept updates without changing
+the badge. Clear the indicator when work finishes.
 
 ## Platform Support
 

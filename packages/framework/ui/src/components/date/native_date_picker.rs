@@ -4,11 +4,11 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-pub use nativeview_date_picker::{DatePicker as DatePickerTable, DatePickerEvent, DatePickerValue};
 use nativeview_date_picker::{
     DATE_NONE, add_days_packed, add_months_packed, clamp_date, decode_date_payload,
     format_iso_date, normalize_date_bounds, pack_date, parse_iso_date, unpack_date,
 };
+pub use nativeview_date_picker::{DatePicker as DatePickerTable, DatePickerEvent, DatePickerValue};
 use nativeview_i18n::CalendarDate;
 use nativeview_reactive::{Callback, untrack};
 use nativeview_style::TypedStyle;
@@ -61,6 +61,8 @@ pub fn NativeDatePicker(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let value_copy = value.into_copy();
     let min_copy = min_date.into_copy();
     let max_copy = max_date.into_copy();
@@ -85,7 +87,10 @@ pub fn NativeDatePicker(
             min: min_p,
             max: max_p,
             disabled: disabled_copy.get(),
-            placeholder: placeholder_copy.get().map(Cow::into_owned).unwrap_or_default(),
+            placeholder: placeholder_copy
+                .get()
+                .map(Cow::into_owned)
+                .unwrap_or_default(),
             label: a11y_copy.get().map(Cow::into_owned).unwrap_or_default(),
             tint: tint_copy.get().map(nativeview_store::Rgba::from),
         }
@@ -107,25 +112,31 @@ pub fn NativeDatePicker(
                 .map(|s| Cow::Owned(s.to_owned()))
                 .unwrap_or(Cow::Borrowed(""))
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            let trimmed = draft.trim();
-            if trimmed.is_empty() {
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(None);
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                let trimmed = draft.trim();
+                if trimmed.is_empty() {
+                    if let Some(handler) = on_change {
+                        let _ = handler.try_call(None);
+                    }
+                } else if let Some(parsed) = parse_iso_date(trimmed) {
+                    let (lo, hi) = untrack(|| {
+                        normalize_date_bounds(
+                            calendar_to_packed(min_copy.get()),
+                            calendar_to_packed(max_copy.get()),
+                        )
+                    });
+                    let clamped = packed_to_calendar(clamp_date(parsed, lo, hi));
+                    if let Some(handler) = on_change {
+                        let _ = handler.try_call(clamped);
+                    }
                 }
-            } else if let Some(parsed) = parse_iso_date(trimmed) {
-                let (lo, hi) = untrack(|| {
-                    normalize_date_bounds(
-                        calendar_to_packed(min_copy.get()),
-                        calendar_to_packed(max_copy.get()),
-                    )
-                });
-                let clamped = packed_to_calendar(clamp_date(parsed, lo, hi));
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(clamped);
-                }
-            }
-        });
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -175,11 +186,14 @@ pub fn NativeDatePicker(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }

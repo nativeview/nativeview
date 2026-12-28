@@ -4,6 +4,7 @@ use nativeview_abi::num::write_f32;
 use nativeview_store::{NodeStore, ResourceId};
 use nativeview_tables::tables::{MaskImage, MaskImageRes, MaskImageView, MaskMode};
 
+use super::mask_cutout::{write_cutout_mask_decls, write_cutout_mask_value};
 use super::{write_conic, write_linear, write_stops};
 use crate::css::canonical_f32;
 
@@ -54,12 +55,19 @@ pub fn write_mask_value(mask: &MaskImageView<'_>, out: &mut String) {
                 out.push_str("none");
             }
         }
+        MaskImageView::Cutout { clip_to_box, shapes, .. } => {
+            let _ = write_cutout_mask_value(shapes, clip_to_box, out);
+        }
     }
 }
 
 /// Emits `mask-image`, `-webkit-mask-image`, optional image sizing/repeat, and `mask-mode`
 /// declarations for `mask`.
 pub fn write_mask_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mut String) {
+    if let MaskImageView::Cutout { clip_to_box, shapes, .. } = *mask {
+        write_cutout_mask_decls(shapes, clip_to_box, is_patch, out);
+        return;
+    }
     out.push_str("mask-image:");
     write_mask_value(mask, out);
     out.push_str(";-webkit-mask-image:");
@@ -69,6 +77,9 @@ pub fn write_mask_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mut Stri
         out.push_str(
             "mask-size:100% 100%;-webkit-mask-size:100% 100%;mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat;",
         );
+    }
+    if is_patch {
+        out.push_str("mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;");
     }
     match mask.mode() {
         MaskMode::Luminance => out.push_str("mask-mode:luminance;"),
@@ -86,7 +97,9 @@ pub fn write_mask_res_decls(
 ) {
     if rid.is_none() {
         if is_patch {
-            out.push_str("mask-image:none;-webkit-mask-image:none;");
+            out.push_str(
+                "mask-image:none;-webkit-mask-image:none;mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;",
+            );
         }
         return;
     }

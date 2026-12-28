@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::text::CosmicTextEngine;
-use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PaintOp, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::filter::{ColorMatrix, Filter, FilterList, FilterListRes};
@@ -193,4 +193,164 @@ fn spread_shadow_draws_a_sticker_outline_under_the_box() {
     assert_eq!(buf.get_rgb(60, 60), Some((255, 0, 0)), "the box stays on top");
     assert_eq!(buf.get_rgb(36, 60), Some((0, 255, 0)), "a 6px outline around it");
     assert_eq!(buf.get_rgb(32, 60), Some((0, 0, 0)), "nothing beyond the spread");
+}
+
+#[test]
+fn filter_and_backdrop_filter_display_list_matches_retained_scene_and_pixels() {
+    let (store, changes, _) = scene(
+        Rgba::new(220, 40, 30, 180),
+        &[Filter::Blur(3.0), Filter::Grayscale(0.8)],
+        &[Filter::Invert(1.0)],
+        Rgba::WHITE,
+    );
+    let mut b = backend();
+    b.commit(&store, &changes).expect("commit");
+
+    // Pixel-for-pixel parity between retained scene replay and DisplayList replay, plus
+    // stage-hash ImageFilter cache verification on a shared CpuSkiaSurface.
+    let mut surf_scene = CpuSkiaSurface::new(W as u32, W as u32).expect("cpu surface");
+    let mut buf_scene = PixelBuffer::new(W as u32, W as u32);
+    let mut buf_dl = PixelBuffer::new(W as u32, W as u32);
+
+    surf_scene
+        .render_scene_cached_with_plugins(b.scene(), 1.0, ColorRgba::BLACK, None)
+        .expect("retained scene render");
+    surf_scene.copy_to_pixel_buffer(&mut buf_scene).expect("retained scene pixel copy");
+
+    let dl = b.materialize_display_list();
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::PaintBackdropFilter { .. })),
+        "DisplayList must materialize PaintBackdropFilter op"
+    );
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::PushFilter(_))),
+        "DisplayList must materialize PushFilter op"
+    );
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::PopFilter)),
+        "DisplayList must materialize PopFilter op"
+    );
+
+    surf_scene
+        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+        .expect("display list render");
+    surf_scene.copy_to_pixel_buffer(&mut buf_dl).expect("display list pixel copy");
+
+    assert_eq!(
+        buf_scene.pixels(),
+        buf_dl.pixels(),
+        "DisplayList filter/backdrop-filter pixels must match retained scene replay identically"
+    );
+    let stats = surf_scene.cache_stats();
+    assert_eq!(stats.image_filter_misses, 2, "cold pass builds 1 content + 1 backdrop filter");
+    assert_eq!(stats.image_filter_hits, 2, "DisplayList pass hits both cached ImageFilters");
+    assert_eq!(stats.image_filter_entries, 2);
+}
+
+#[test]
+fn backdrop_filter_respects_node_opacity_without_leaking_past_ancestor_isolation() {
+    register_core_tables();
+    // 1. Node with `opacity: 0.5` + `backdrop-filter: invert(1)` + opaque red foreground over white:
+    //    backdrop + foreground MUST composite atomically under a single 0.5 opacity (no double-opacity).
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(W)).height(Length::points(W));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        let inv = FilterListRes(FilterList::from_slice(&[Filter::Invert(1.0)]));
+        tx.edit::<Visual>(child)
+            .opacity(0.5)
+            .backdrop_filter(Some(&inv));
+        let fg = tx.create();
+        tx.edit::<Layout>(fg)
+            .position(Position::Absolute)
+            .inset_left(Length::points(40.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(55.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(fg).background(Rgba::rgb(255, 0, 0));
+        tx.set_children(child, &[fg]);
+        tx.set_children(NodeId::ROOT, &[child]);
+        tx.commit_into(&mut changes);
+    }
+    let mut b = backend();
+    b.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(W as u32, W as u32);
+    b.rasterize(&mut buf, ColorRgba::BLACK);
+    // Left half (no fg): invert(white)=black at 0.5 over white -> ~128 gray.
+    let (r, g, b_ch) = buf.get_rgb(40, 60).unwrap();
+    assert!(
+        (115..=145).contains(&r) && (115..=145).contains(&g) && (115..=145).contains(&b_ch),
+        "expected ~50% gray from 0.5-opacity invert(1) over white, got {:?}",
+        (r, g, b_ch)
+    );
+    // Right half (opaque red fg inside 0.5-opacity backdrop group): 0.5*red + 0.5*white = ~(255, 128, 128).
+    let (rr, rg, rb) = buf.get_rgb(80, 60).unwrap();
+    assert!(
+        rr >= 240 && (115..=145).contains(&rg) && (115..=145).contains(&rb),
+        "expected atomic 0.5-opacity red+white ~(255,128,128) (no double opacity), got {:?}",
+        (rr, rg, rb)
+    );
+    // Overflowing portion of `fg` outside `child` (x=108 > 20+80=100) MUST stay unclipped
+    // under `overflow: visible` while still composited at child's 0.5 opacity!
+    let (or, og, ob) = buf.get_rgb(108, 60).unwrap();
+    assert!(
+        or >= 240 && (115..=145).contains(&og) && (115..=145).contains(&ob),
+        "overflow:visible child must not be clipped by opacity+backdrop fusion, got {:?}",
+        (or, og, ob)
+    );
+    // DisplayList replay must match retained replay pixel-for-pixel.
+    let dl = b.materialize_display_list();
+    let mut surf = CpuSkiaSurface::new(W as u32, W as u32).expect("cpu surface");
+    let mut buf_dl = PixelBuffer::new(W as u32, W as u32);
+    surf.render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None).expect("dl render");
+    surf.copy_to_pixel_buffer(&mut buf_dl).expect("dl pixel copy");
+    assert_eq!(buf.pixels(), buf_dl.pixels(), "DisplayList vs retained parity for opacity+backdrop+fg");
+
+    // 2. Isolated ancestor (`opacity: 0.5`, no own paint) wrapping a child with `backdrop-filter: invert(1)`
+    //    and `opacity: 1.0`: child MUST NOT consume ancestor's opacity or leak past ancestor's Backdrop Root.
+    let (mut store2, mut changes2) = (NodeStore::new(), ChangeSet::default());
+    {
+        let mut tx = store2.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(W)).height(Length::points(W));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+        let iso = tx.create();
+        tx.edit::<Layout>(iso)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(iso).opacity(0.5);
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(80.0))
+            .height(Length::points(80.0));
+        let inv = FilterListRes(FilterList::from_slice(&[Filter::Invert(1.0)]));
+        tx.edit::<Visual>(child).backdrop_filter(Some(&inv));
+        tx.set_children(iso, &[child]);
+        tx.set_children(NodeId::ROOT, &[iso]);
+        tx.commit_into(&mut changes2);
+    }
+    let mut b2 = backend();
+    b2.commit(&store2, &changes2).expect("commit2");
+    let mut buf2 = PixelBuffer::new(W as u32, W as u32);
+    b2.rasterize(&mut buf2, ColorRgba::BLACK);
+    // Ancestor isolation layer is empty transparent -> invert(transparent) stays transparent -> white root shows through!
+    let (ir, ig, ib) = buf2.get_rgb(60, 60).unwrap();
+    assert!(
+        ir >= 245 && ig >= 245 && ib >= 245,
+        "child backdrop-filter must NOT leak past isolated ancestor Backdrop Root to white root, got {:?}",
+        (ir, ig, ib)
+    );
 }

@@ -42,7 +42,7 @@ fn sync_scroll_physics_table(
         .boundary(profile.boundary_mode())
         .snap_mode(snap.table_snap_mode())
         .snap_extent(snap.table_snap_extent())
-        .deceleration_per_ms(p.deceleration_per_ms())
+        .deceleration_per_ms(nativeview_scroll_physics::ScrollDecelerationPerMs(p.deceleration_per_ms()))
         .spring_omega(p.spring_omega())
         .wheel_smooth_tau(profile.wheel_tau_override());
 }

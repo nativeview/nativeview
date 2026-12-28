@@ -11,6 +11,7 @@ use clap::Args;
 use crate::build::{BuildProfileCliArgs, SigningCliArgs};
 use crate::cargo_env::sdk::CLI_VERSION;
 use crate::debug;
+use crate::new::AppTemplate;
 use crate::DevAction;
 
 #[derive(Args)]
@@ -18,6 +19,9 @@ pub(crate) struct InitArgs {
     /// Optional kebab-case app name (defaults to the current directory name).
     #[arg(long)]
     pub(crate) name: Option<String>,
+    /// Starter template to scaffold.
+    #[arg(long, value_enum, default_value_t = AppTemplate::Basic)]
+    pub(crate) template: AppTemplate,
     /// `nativeview` crate version constraint (defaults to this CLI's version).
     #[arg(long, default_value = CLI_VERSION)]
     pub(crate) sdk_version: String,
@@ -326,6 +330,9 @@ pub(crate) struct RunArgs {
     /// Invocation URL passed via `_XCAppClipURL` when launching an App Clip (`--app-clip`; defaults to `[apple.app_clip].invocation_url`).
     #[arg(long, value_name = "URL")]
     pub(crate) clip_url: Option<String>,
+    /// Initial route path or `nv://open?route=...` handoff URI to open directly inside the launched app (forwarded via `set_props("route", ...)`).
+    #[arg(long, value_name = "ROUTE")]
+    pub(crate) route: Option<String>,
     /// Print the deterministic build + launch plan without executing.
     #[arg(long, default_value_t = false)]
     pub(crate) dry_run: bool,

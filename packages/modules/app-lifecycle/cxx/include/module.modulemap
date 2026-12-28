@@ -1,0 +1,4 @@
+module AppLifecycleHybridAbi [system] {
+  header "nv/app_lifecycle/AppLifecycleHybridAbi.generated.h"
+  export *
+}

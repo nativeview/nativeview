@@ -4,8 +4,8 @@ use nativeview_codec::{ByteReader, NvDecode, NvEncode, SliceWriter};
 use nativeview_shortcuts::direct::DirectShortcutsEngine;
 use nativeview_shortcuts::spec::wire::dispatch_shortcuts_wire;
 use nativeview_shortcuts::spec::{
-    KeyTrigger, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutInputPolicy,
-    ShortcutSpec, NV_MOD_SHORTCUTS_METHOD_DETECT_PLATFORM_FROM_BROWSER,
+    KeyTrigger, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutControlPolicy,
+    ShortcutInputPolicy, ShortcutSpec, NV_MOD_SHORTCUTS_METHOD_DETECT_PLATFORM_FROM_BROWSER,
     NV_MOD_SHORTCUTS_METHOD_PARSE_NAMED_KEY, NV_MOD_SHORTCUTS_METHOD_PARSE_PHYSICAL_CODE,
     NV_MOD_SHORTCUTS_METHOD_POP_SCOPE, NV_MOD_SHORTCUTS_METHOD_PUSH_SCOPE,
     NV_MOD_SHORTCUTS_METHOD_REGISTER, NV_MOD_SHORTCUTS_METHOD_SET_SCOPE_ACTIVE,
@@ -49,6 +49,7 @@ fn shortcuts_steady_state_wire_dispatch_is_zero_alloc() {
         mods: 1, // PRIMARY
         trigger: KeyTrigger::Physical(PhysicalKeyCode::KeyK),
         input_policy: ShortcutInputPolicy::AllowInTextInput,
+        control_policy: ShortcutControlPolicy::BlockOnInteractiveControl,
         prevent_default: true,
         allow_repeat: false,
     };
@@ -123,6 +124,7 @@ fn shortcuts_steady_state_wire_dispatch_is_zero_alloc() {
         mods: 0,
         trigger: KeyTrigger::Named(NamedShortcutKey::Escape),
         input_policy: ShortcutInputPolicy::AllowInTextInput,
+        control_policy: ShortcutControlPolicy::BlockOnInteractiveControl,
         prevent_default: true,
         allow_repeat: false,
     };

@@ -13,25 +13,29 @@ import android.os.Build;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.generated.NvBoxShadowsView;
 
+import java.util.Objects;
+
 /**
- * Canvas painter for {@code Visual::border_shape} outer drop shadows and inset shadows, shared by
- * {@link NvBoxPainter} for Android Views and Compose.
+ * Canvas painter for outer drop shadows and inset shadows across every {@link NvBoxOutline}
+ * (scalar circular {@code border_radius}, G2 continuous squircles, and {@code Visual::border_shape}),
+ * shared by {@link NvBoxPainter} for Android Views and Compose.
  *
- * <p>Concave-safe (never hardware elevation): each shadow is the resolved shape blurred with a
+ * <p>Concave-safe (never hardware elevation): each shadow is the resolved outline blurred with a
  * {@link BlurMaskFilter} and clipped to the area outside (outer) or inside (inset) the box. Per
  * entry, the resolved shadow path, its clip path, and its blur filter are cached for one geometry
- * key {@code (shadows, shape, origin, size, border, density)}, so steady frames resolve and
- * allocate nothing.
+ * key {@code (shadows, outline, origin, size, border)}, so steady frames resolve and allocate
+ * nothing.
  *
- * <p>HWUI ignores {@link BlurMaskFilter} on hardware canvases before API 28, so there the blurred
- * shape renders into one reusable software {@link Bitmap} (bounded by the canvas clip) that is then
- * drawn through the clip. A software layer on the whole view would instead clip outer shadows to
- * the view bounds.
+ * <p>HWUI ignores {@link BlurMaskFilter} on hardware canvases before API 28, so there each blurred
+ * shadow layer renders into a clipped software {@link Bitmap} (never mutating or recycling a bitmap
+ * already recorded into the frame's hardware {@code DisplayList}). A software layer on the whole
+ * view would instead clip outer shadows to the view bounds.
  */
 public final class NvShapeShadowPainter {
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF bounds = new RectF();
+    private final RectF tmpRect = new RectF();
     private final Rect region = new Rect();
     private final Rect clipBounds = new Rect();
     private final Rect src = new Rect();
@@ -44,11 +48,11 @@ public final class NvShapeShadowPainter {
     private float[] blurSigmas = new float[0];
 
     private NvBoxShadowsView keyShadows;
-    private byte[] keyShape;
-    private float keyLeft = Float.NaN, keyTop, keyW, keyH, keyBorder, keyDensity;
+    private NvBoxOutline keyOutline;
+    private float keyLeft = Float.NaN, keyTop, keyW, keyH, keyBorder;
 
-    private Bitmap swBitmap;
-    private Canvas swCanvas;
+    private NvShadowMaskCache maskCache;
+    private final RectF maskBounds = new RectF();
     private int alpha = 255;
 
     /** Test hook: {@code true} forces the API &lt; 28 software-blur path on any canvas. */
@@ -58,43 +62,71 @@ public final class NvShapeShadowPainter {
         paint.setStyle(Paint.Style.FILL);
     }
 
+    public void setMaskCache(NvShadowMaskCache cache) { this.maskCache = cache; }
+
     public void setAlpha(int alpha) { this.alpha = Math.max(0, Math.min(255, alpha)); }
 
     public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
 
     /**
      * Paints the outer drop shadows of {@code shadows} (back to front) for the box at physical
-     * {@code (left, top, w, h)} whose resolved outline is {@code outerPath}.
+     * {@code (left, top, w, h)} whose resolved outline is {@code outline} / {@code outerPath}.
      */
     public void paintOuter(
-            Canvas canvas, NvBoxShadowsView shadows, byte[] shapeBytes, Path outerPath,
-            float left, float top, float w, float h, float borderPx, float density) {
-        if (!hasVisible(shadows, false) || shapeBytes == null) return;
-        prepare(shadows, shapeBytes, left, top, w, h, borderPx, density);
+            Canvas canvas, NvBoxShadowsView shadows, NvBoxOutline outline, Path outerPath,
+            float left, float top, float w, float h, float borderPx) {
+        if (!hasVisible(shadows, false) || outline == null) return;
+        final float density = outline.density;
+        prepare(shadows, outline, left, top, w, h, borderPx);
         for (int i = shadows.shadowCount - 1; i >= 0; i--) {
             if (!isVisible(shadows, i, false)) continue;
             final float sigma = sigma(shadows.shadowBlurRadius(i), density);
             if (!resolved[i]) {
                 resolved[i] = true;
-                hasHole[i] = NvBoxContour.shapePath(shadowPaths[i], shapeBytes,
-                        left + shadows.shadowOffsetX(i) * density, top + shadows.shadowOffsetY(i) * density, w, h, -shadows.shadowSpreadRadius(i) * density, density);
+                hasHole[i] = buildOuterPath(shadowPaths[i], outline,
+                        left, top, w, h,
+                        shadows.shadowOffsetX(i) * density,
+                        shadows.shadowOffsetY(i) * density,
+                        shadows.shadowSpreadRadius(i) * density);
                 if (hasHole[i]) {
                     shadowPaths[i].computeBounds(bounds, true);
                     final float reach = sigma * 3f + 2f;
                     bounds.inset(-reach, -reach);
                     bounds.union(left, top, left + w, top + h);
-                    final Path clip = clipPaths[i];
-                    clip.rewind();
-                    clip.setFillType(Path.FillType.EVEN_ODD);
-                    clip.addRect(bounds, Path.Direction.CW);
-                    clip.addPath(outerPath);
+                    subtractFromRect(clipPaths[i], bounds, outerPath);
                 }
             }
             if (!hasHole[i]) continue;
             final Path clip = clipPaths[i];
             clip.computeBounds(bounds, false);
+            if (sigma > 0f && maskCache != null && drawCachedOuterMask(
+                    canvas, clip, shadowPaths[i], outline, shadows.shadowColor(i),
+                    sigma, shadows.shadowSpreadRadius(i) * density)) {
+                continue;
+            }
             drawClipped(canvas, clip, shadowPaths[i], shadows.shadowColor(i), blurFor(i, sigma), bounds);
         }
+    }
+
+    private boolean drawCachedOuterMask(
+            Canvas canvas, Path clip, Path shadowPath, NvBoxOutline outline,
+            int rgba, float sigma, float spreadPx) {
+        shadowPath.computeBounds(maskBounds, true);
+        final NvShadowMaskCache.Entry entry = maskCache.acquire(
+                maskBounds.width(), maskBounds.height(), outline.radiusPx, outline.continuous,
+                sigma, spreadPx, outline.density, outline.shape, shadowPath);
+        if (entry == null) return false;
+        final int argb = Rgba.toArgb(rgba);
+        paint.setColor(alpha == 255 ? argb : (argb & 0x00FFFFFF) | ((((argb >>> 24) * alpha) / 255) << 24));
+        paint.setMaskFilter(null);
+        final int saved = canvas.save();
+        try {
+            canvas.clipPath(clip);
+            canvas.drawBitmap(entry.bitmap, maskBounds.left - entry.padPx, maskBounds.top - entry.padPx, paint);
+        } finally {
+            canvas.restoreToCount(saved);
+        }
+        return true;
     }
 
     /**
@@ -102,29 +134,29 @@ public final class NvShapeShadowPainter {
      * path) for the box at physical {@code (left, top, w, h)}.
      */
     public void paintInset(
-            Canvas canvas, NvBoxShadowsView shadows, byte[] shapeBytes, Path padPath,
-            float left, float top, float w, float h, float borderPx, float density) {
-        if (!hasInset(shadows) || shapeBytes == null) return;
-        prepare(shadows, shapeBytes, left, top, w, h, borderPx, density);
+            Canvas canvas, NvBoxShadowsView shadows, NvBoxOutline outline, Path padPath,
+            float left, float top, float w, float h, float borderPx) {
+        if (!hasInset(shadows) || outline == null) return;
+        final float density = outline.density;
+        prepare(shadows, outline, left, top, w, h, borderPx);
         for (int i = shadows.shadowCount - 1; i >= 0; i--) {
             if (!isVisible(shadows, i, true)) continue;
             final float sigma = sigma(shadows.shadowBlurRadius(i), density);
             if (!resolved[i]) {
                 resolved[i] = true;
                 final Path hole = shadowPaths[i];
-                hasHole[i] = NvBoxContour.shapePath(hole, shapeBytes, left + shadows.shadowOffsetX(i) * density,
-                        top + shadows.shadowOffsetY(i) * density, w, h, borderPx + shadows.shadowSpreadRadius(i) * density, density);
+                hasHole[i] = buildInsetHolePath(hole, outline,
+                        left, top, w, h, borderPx,
+                        shadows.shadowOffsetX(i) * density,
+                        shadows.shadowOffsetY(i) * density,
+                        shadows.shadowSpreadRadius(i) * density);
                 if (hasHole[i]) {
                     // Inset shadow = blurred "everything except the inset/offset hole".
                     hole.computeBounds(bounds, true);
                     bounds.union(left, top, left + w, top + h);
                     final float outset = sigma * 4f + 4f;
                     bounds.inset(-outset, -outset);
-                    final Path ring = clipPaths[i];
-                    ring.rewind();
-                    ring.setFillType(Path.FillType.EVEN_ODD);
-                    ring.addRect(bounds, Path.Direction.CW);
-                    ring.addPath(hole);
+                    subtractFromRect(clipPaths[i], bounds, hole);
                 }
             }
             // Without a hole the spread swallowed the padding box: it is filled solid.
@@ -132,6 +164,80 @@ public final class NvShapeShadowPainter {
             if (hasHole[i]) drawClipped(canvas, padPath, clipPaths[i], shadows.shadowColor(i), blurFor(i, sigma), bounds);
             else drawClipped(canvas, padPath, padPath, shadows.shadowColor(i), null, bounds);
         }
+    }
+
+    private boolean buildOuterPath(
+            Path out, NvBoxOutline outline, float left, float top, float w, float h,
+            float offsetXPx, float offsetYPx, float spreadPx) {
+        if (outline.isShape()) {
+            return NvBoxContour.shapePath(out, outline.shape,
+                    left + offsetXPx, top + offsetYPx, w, h, -spreadPx, outline.density);
+        }
+        return buildScalarShadowPath(out, left, top, w, h, outline.radiusPx, outline.continuous,
+                offsetXPx, offsetYPx, spreadPx);
+    }
+
+    private boolean buildInsetHolePath(
+            Path out, NvBoxOutline outline, float left, float top, float w, float h, float borderPx,
+            float offsetXPx, float offsetYPx, float spreadPx) {
+        if (outline.isShape()) {
+            return NvBoxContour.shapePath(out, outline.shape,
+                    left + offsetXPx, top + offsetYPx, w, h, borderPx + spreadPx, outline.density);
+        }
+        final float innerW = w - 2f * borderPx, innerH = h - 2f * borderPx;
+        if (!(innerW > 0f) || !(innerH > 0f)) return false;
+        final float outerR = Math.min(outline.radiusPx, 0.5f * Math.min(w, h));
+        final float innerR = Math.max(0f, outerR - borderPx);
+        return buildScalarShadowPath(out, left + borderPx, top + borderPx, innerW, innerH, innerR,
+                outline.continuous, offsetXPx, offsetYPx, -spreadPx);
+    }
+
+    /** CSS Backgrounds 3 §7.2 outer/inset scalar shadow geometry (Circular or G2 Continuous squircle). */
+    private boolean buildScalarShadowPath(
+            Path out, float x, float y, float w, float h, float baseRadiusPx, boolean continuous,
+            float offsetXPx, float offsetYPx, float growPx) {
+        final float sw = w + 2f * growPx, sh = h + 2f * growPx;
+        if (!(sw > 0f) || !(sh > 0f)) {
+            out.rewind();
+            return false;
+        }
+        final float r = Math.min(Math.max(0f, baseRadiusPx), 0.5f * Math.min(w, h));
+        float cornerGrow = growPx;
+        if (growPx > 0f && r < growPx) {
+            final float t = r / growPx - 1f;
+            cornerGrow *= 1f + t * t * t;
+        }
+        final float sr = Math.min(Math.max(0f, r + cornerGrow), 0.5f * Math.min(sw, sh));
+        final float sx = x + offsetXPx - growPx, sy = y + offsetYPx - growPx;
+        if (continuous && sr > 0f) {
+            NvBoxContour.continuousPath(out, sx, sy, sw, sh, sr);
+            out.setFillType(Path.FillType.WINDING);
+        } else {
+            out.rewind();
+            out.setFillType(Path.FillType.WINDING);
+            tmpRect.set(sx, sy, sx + sw, sy + sh);
+            if (sr > 0f) out.addRoundRect(tmpRect, sr, sr, Path.Direction.CW);
+            else out.addRect(tmpRect, Path.Direction.CW);
+        }
+        return true;
+    }
+
+    /**
+     * Writes {@code rect \ cut} into {@code out}, honoring {@code cut}'s own fill type
+     * ({@link Path.FillType#WINDING} vs {@link Path.FillType#EVEN_ODD}) so self-intersecting
+     * NonZero paths keep their filled center excluded from outer/inset shadow masks.
+     */
+    private static void subtractFromRect(Path out, RectF rect, Path cut) {
+        out.rewind();
+        if (cut.getFillType() == Path.FillType.WINDING) {
+            out.setFillType(Path.FillType.WINDING);
+            out.addRect(rect, Path.Direction.CW);
+            if (out.op(cut, Path.Op.DIFFERENCE)) return;
+            out.rewind();
+        }
+        out.setFillType(Path.FillType.EVEN_ODD);
+        out.addRect(rect, Path.Direction.CW);
+        out.addPath(cut);
     }
 
     /** CSS Backgrounds 3: the blur radius is twice the standard deviation. */
@@ -158,8 +264,8 @@ public final class NvShapeShadowPainter {
     }
 
     /** Invalidates every per-entry cache unless the geometry key is unchanged. */
-    private void prepare(NvBoxShadowsView shadows, byte[] shapeBytes, float left, float top, float w, float h,
-            float borderPx, float density) {
+    private void prepare(NvBoxShadowsView shadows, NvBoxOutline outline, float left, float top, float w, float h,
+            float borderPx) {
         final int n = shadows.shadowCount;
         if (shadowPaths.length < n) {
             final Path[] sp = new Path[n];
@@ -175,13 +281,13 @@ public final class NvShapeShadowPainter {
             blurSigmas = new float[n];
             keyShadows = null;
         }
-        if (keyShadows == shadows && keyShape == shapeBytes && keyLeft == left && keyTop == top
-                && keyW == w && keyH == h && keyBorder == borderPx && keyDensity == density) {
+        if (keyShadows == shadows && Objects.equals(keyOutline, outline) && keyLeft == left && keyTop == top
+                && keyW == w && keyH == h && keyBorder == borderPx) {
             return;
         }
         keyShadows = shadows;
-        keyShape = shapeBytes;
-        keyLeft = left; keyTop = top; keyW = w; keyH = h; keyBorder = borderPx; keyDensity = density;
+        keyOutline = outline;
+        keyLeft = left; keyTop = top; keyW = w; keyH = h; keyBorder = borderPx;
         java.util.Arrays.fill(resolved, false);
     }
 
@@ -223,24 +329,12 @@ public final class NvShapeShadowPainter {
         if (!canvas.getClipBounds(clipBounds) || !region.intersect(clipBounds)) return;
         final int rw = region.width(), rh = region.height();
         if (rw <= 0 || rh <= 0) return;
-        if (swBitmap == null || swBitmap.getWidth() < rw || swBitmap.getHeight() < rh) {
-            final int bw = Math.max(rw, swBitmap != null ? swBitmap.getWidth() : 0);
-            final int bh = Math.max(rh, swBitmap != null ? swBitmap.getHeight() : 0);
-            if (swBitmap != null) swBitmap.recycle();
-            swBitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-            swCanvas = new Canvas(swBitmap);
-        } else {
-            swBitmap.eraseColor(0);
-        }
-        final int saved = swCanvas.save();
-        try {
-            swCanvas.translate(-region.left, -region.top);
-            paint.setMaskFilter(blur);
-            swCanvas.drawPath(shape, paint);
-        } finally {
-            swCanvas.restoreToCount(saved);
-        }
+        final Bitmap bmp = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888);
+        final Canvas swCanvas = new Canvas(bmp);
+        swCanvas.translate(-region.left, -region.top);
+        paint.setMaskFilter(blur);
+        swCanvas.drawPath(shape, paint);
         src.set(0, 0, rw, rh);
-        canvas.drawBitmap(swBitmap, src, region, bitmapPaint);
+        canvas.drawBitmap(bmp, src, region, bitmapPaint);
     }
 }

@@ -468,3 +468,17 @@ fn trackpad_latch_falls_back_cleanly_when_latched_scroll_node_unmounts_mid_gestu
         .unwrap();
     assert!((session.backend().scroll_offset(ScrollInputSceneApp::OUTER).1 - 30.0).abs() < 0.5);
 }
+
+#[test]
+fn pending_cursor_preserves_arrival_timestamp_across_render_stall() {
+    let mut pending = PendingWindowInput::default();
+    let t1 = nativeview_abi::TimestampUs(1_000_000);
+    let t2 = nativeview_abi::TimestampUs(1_008_000);
+    pending.queue_cursor_move_at(10.0, 20.0, ModifiersState::empty(), t1);
+    pending.queue_cursor_move_at(45.0, 60.0, ModifiersState::SHIFT, t2);
+    assert_eq!(
+        pending.take_cursor(),
+        Some((45.0, 60.0, ModifiersState::SHIFT, t2))
+    );
+    assert!(pending.take_cursor().is_none());
+}

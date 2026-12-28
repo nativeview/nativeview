@@ -1,2 +1,3 @@
 -keep class io.github.nativeview.hybrid.MediaFitClient { *; }
 -keep class io.github.nativeview.mediafit.MediaFitModule { *; }
+-keep class io.github.nativeview.hybrid.MediaFitDirectClient { native <methods>; }

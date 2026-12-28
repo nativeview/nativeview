@@ -4,9 +4,40 @@
 //! Reuses [`ParsedSnapshot::parse`] so magic, version, bounds, and `XXH64` checksum validation
 //! stay single-sourced with `StateSlab` hydration and hot-reload.
 
+use nativeview_abi::ByteLen;
+
 use super::flat::SlabData;
 use super::snapshot::ParsedSnapshot;
 use super::SnapshotError;
+
+/// Zero-cost `#[repr(transparent)]` word-pool length in `u32` words.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WordCount(pub u32);
+
+impl WordCount {
+    /// Zero words (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw `u32` word count.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the word count widened to `usize`.
+    #[inline(always)]
+    pub const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl From<u32> for WordCount {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
 
 /// Compact metadata summary decoded from a validated `NVSS` binary `StateSlab` snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,9 +45,9 @@ pub struct SnapshotSummary {
     /// Number of live signal slots stored in the snapshot.
     pub slot_count: u32,
     /// Number of `u32` words in the snapshot's word pool.
-    pub words_len: u32,
+    pub words_len: WordCount,
     /// Number of `u8` bytes in the snapshot's byte pool.
-    pub bytes_len: u32,
+    pub bytes_len: ByteLen,
     /// Verified `XXH64` checksum over the snapshot payload.
     pub checksum: u64,
 }

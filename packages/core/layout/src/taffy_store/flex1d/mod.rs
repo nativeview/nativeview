@@ -39,6 +39,8 @@ use helpers::{
 #[derive(Default)]
 pub(in crate::taffy_store) struct FlexScratch {
     pub(super) items: Vec<FlexItem1D>,
+    /// Most recently laid-out `ListMarker`'s first-line baseline (border-box top -> baseline).
+    pub(in crate::taffy_store) last_marker_baseline: Option<(nativeview_store::NodeId, f32)>,
 }
 
 impl FlexScratch {
@@ -46,6 +48,7 @@ impl FlexScratch {
     #[inline]
     pub(in crate::taffy_store) fn clear(&mut self) {
         self.items.clear();
+        self.last_marker_baseline = None;
     }
 
     /// Empties the slab and releases heap capacity (called by `TaffyStoreLayout::reset`).
@@ -53,6 +56,7 @@ impl FlexScratch {
     pub(in crate::taffy_store) fn reset(&mut self) {
         self.items.clear();
         self.items.shrink_to_fit();
+        self.last_marker_baseline = None;
     }
 }
 
@@ -364,6 +368,7 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         .with_cross_val(dir, percent_resolution_cross);
 
     let mut has_hidden_children = false;
+    let mut has_oof_markers = false;
     let mut reserved = false;
     for order in 0..child_count {
         let child = tree.get_child_id(node, order);
@@ -373,8 +378,16 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             continue;
         }
         let pos = child_style.position();
-        if pos.is_out_of_flow()
-            || child_style.aspect_ratio().is_some()
+        if pos.is_out_of_flow() {
+            if child_style.is_list_marker() && pos == Position::Absolute {
+                has_oof_markers = true;
+                continue;
+            }
+            drop(child_style);
+            tree.flex_scratch.items.truncate(base);
+            return None;
+        }
+        if child_style.aspect_ratio().is_some()
             || child_style.scrollbar_width() != 0.0
         {
             drop(child_style);
@@ -543,7 +556,9 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
 
     // Final layout pass in document order.
     let (inflow_overflow_rect, candidates, first_vertical_baseline) =
-        cross_and_place::final_layout_pass(tree, &c, line_cross_size, line_offset_cross, base, count);
+        cross_and_place::final_layout_pass(
+            tree, node, child_count, has_oof_markers, &c, line_cross_size, line_offset_cross, base, count,
+        );
 
     tree.flex_scratch.items.truncate(base);
 

@@ -4,9 +4,12 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::ClipScrollIdx;
 
 use nativeview_layout::intersect_rects;
-use nativeview_tables::tables::{FadingEdgeExtents, compute_fading_edge_extents};
+use nativeview_tables::tables::{
+    FadingEdgeExtents, compute_fading_edge_extents, compute_fading_edge_extents_rtl,
+};
 
 use super::{InlineStack, ReplaySink, INLINE_DEPTH};
+use crate::property_tree::SCROLL_FLAG_RTL;
 use crate::CompositorScene;
 
 #[derive(Clone, Copy, Default)]
@@ -223,12 +226,14 @@ impl ActiveClipStack {
                 {
                     scroll_shift = (sc.scroll_shift_x, sc.scroll_shift_y);
                     if sc.fading_edge_length > 0.0 {
+                        let is_rtl = (sc.allow_axes & SCROLL_FLAG_RTL) != 0;
                         let (left, right) = if (sc.allow_axes & 1) != 0 {
-                            compute_fading_edge_extents(
+                            compute_fading_edge_extents_rtl(
                                 sc.scroll_raw_x,
                                 sc.content_w,
                                 tf.width,
                                 sc.fading_edge_length,
+                                is_rtl,
                             )
                         } else {
                             (0.0, 0.0)

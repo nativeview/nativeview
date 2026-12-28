@@ -1,0 +1,53 @@
+---
+title: "WebSocket"
+description: "Connect to an application server, send text or binary messages, and decide when to reconnect."
+type: explanation
+order: 0
+stage: module-websocket
+---
+
+# WebSocket
+
+Use `nativeview-websocket` for a server that accepts ordinary WebSocket messages. A chat client can send a text message and receive a binary attachment on the same connection.
+
+## Open a connection
+
+Create `Options` with an absolute `wss://` URL. Call `Client::connect` on a Tokio runtime and wait for `Event::Opened` before sending.
+
+On Apple and Android, create a `Connection` with the same options and call `start`. The browser adapter is available in `nativeview-websocket-web`.
+
+The Rust client checks every address returned by DNS. To connect to a loopback server during development, enable `allow_loopback` on that connection. Native clients accept an origin and an authorization header. Use a secure connection for credentials. The browser manages its own handshake headers and rejects overrides.
+
+<LangTabs>
+
+```rust file=../tests/client.rs region=connect
+```
+
+```swift file=../apple/Tests/ConnectionTests.swift region=connect
+```
+
+```kotlin file=../android/src/test/kotlin/io/github/nativeview/websocket/ConnectionTest.kt region=connect
+```
+
+```dart file=../dart/test/guide_test.dart region=connect
+```
+
+```cpp file=../cxx/tests/client.cpp region=connect
+```
+
+```typescript file=../web/ts/guide.ts region=connect
+```
+
+</LangTabs>
+
+## Send and receive
+
+Use `text` for a string or `binary` for bytes. Each received event carries one whole message, even when the server splits it across frames. The native Rust client accepts and returns `Bytes` so you can hand the received buffer to the sender.
+
+## Reconnect or close
+
+Choose **Next attempt** in the demo to see how long the client can wait after a disconnect. The demo calculates the range locally.
+
+Set `retry` to choose an initial delay, a maximum delay, and an attempt limit. Each abnormal disconnect increases the delay until it reaches the limit. The client varies the wait between half and all of the current delay. Wait for another open event before sending again.
+
+Call `close` to cancel a pending retry. Use code 1000 for normal closure or an application code from 3000 through 4999. The reason can be up to 123 UTF-8 bytes.

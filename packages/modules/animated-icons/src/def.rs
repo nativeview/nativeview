@@ -55,6 +55,23 @@ impl AnimatedIconFlags {
     pub const fn multicolor(self) -> bool {
         (self.0 & Self::MULTICOLOR.0) != 0
     }
+}
+
+impl From<u32> for AnimatedIconFlags {
+    #[inline]
+    fn from(bits: u32) -> Self {
+        Self(bits)
+    }
+}
+
+impl From<AnimatedIconFlags> for u32 {
+    #[inline]
+    fn from(flags: AnimatedIconFlags) -> Self {
+        flags.0
+    }
+}
+
+impl AnimatedIconFlags {
 
     /// Returns `true` if [`Self::HAS_SLOTS`] is set.
     #[inline]

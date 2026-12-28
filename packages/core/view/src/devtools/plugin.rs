@@ -5,12 +5,12 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, FrameId, InteractionEvent, KeyEventInput, NodeId, PointerEventInput,
     SurfaceId, TimestampUs,
 };
+use nativeview_engine::Viewport;
 use nativeview_engine::devtools::{
     DevToolsPlugin, DevToolsPluginMeta, PluginActionDesc, PluginInspectContext, PluginParamDesc,
     PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind, PluginValue,
 };
-use nativeview_engine::Viewport;
-use nativeview_reactive::{in_scope, LocalSignal, ScopeId};
+use nativeview_reactive::{LocalSignal, ScopeId, in_scope};
 
 use super::kit::DtPalette;
 use crate::{AnyView, ReactiveSurface};
@@ -46,7 +46,11 @@ type NodeSectionFactory =
 type SyncFn = Box<dyn FnMut(&PluginInspectContext<'_>)>;
 type SnapshotFn = Box<dyn FnMut(&PluginInspectContext<'_>) -> PluginValue>;
 type ActionFn = Box<
-    dyn FnMut(&str, &[(String, PluginValue)], &PluginInspectContext<'_>) -> Result<PluginValue, String>,
+    dyn FnMut(
+        &str,
+        &[(String, PluginValue)],
+        &PluginInspectContext<'_>,
+    ) -> Result<PluginValue, String>,
 >;
 
 struct MountedPluginSurface {
@@ -110,10 +114,7 @@ impl ViewDevToolsPlugin {
     ///
     /// Plugins inspecting live `NodeStore` tables can refresh a shared snapshot here before
     /// reactive UI closures read [`PluginUiContext::refresh_tick`].
-    pub fn with_on_sync(
-        mut self,
-        f: impl FnMut(&PluginInspectContext<'_>) + 'static,
-    ) -> Self {
+    pub fn with_on_sync(mut self, f: impl FnMut(&PluginInspectContext<'_>) + 'static) -> Self {
         self.on_sync = Some(Box::new(f));
         self
     }
@@ -132,7 +133,7 @@ impl ViewDevToolsPlugin {
     pub fn with_node_section_inspect(
         mut self,
         section: impl for<'a> Fn(NodeId, &PluginInspectContext<'a>, PluginUiContext) -> Option<AnyView>
-            + 'static,
+        + 'static,
     ) -> Self {
         self.meta.has_node_inspector = true;
         self.node_section_factory = Some(Box::new(section));
@@ -152,17 +153,21 @@ impl ViewDevToolsPlugin {
     pub fn with_action_handler(
         mut self,
         f: impl FnMut(
-                &str,
-                &[(String, PluginValue)],
-                &PluginInspectContext<'_>,
-            ) -> Result<PluginValue, String>
-            + 'static,
+            &str,
+            &[(String, PluginValue)],
+            &PluginInspectContext<'_>,
+        ) -> Result<PluginValue, String>
+        + 'static,
     ) -> Self {
         self.action_fn = Some(Box::new(f));
         self
     }
 
-    fn sync_signals(mounted: &MountedPluginSurface, ctx: &PluginInspectContext<'_>, bump_tick: bool) {
+    fn sync_signals(
+        mounted: &MountedPluginSurface,
+        ctx: &PluginInspectContext<'_>,
+        bump_tick: bool,
+    ) {
         let ui = mounted.ctx;
         mounted.surface.run_in_runtime(|| {
             if ui.dark_mode.with_untracked(|v| *v) != ctx.dark_mode {
@@ -203,7 +208,10 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
     ) -> Result<PluginValue, String> {
         match self.action_fn.as_mut() {
             Some(f) => f(action, args, ctx),
-            None => Err(format!("plugin `{}` does not handle action `{action}`", self.meta.id)),
+            None => Err(format!(
+                "plugin `{}` does not handle action `{action}`",
+                self.meta.id
+            )),
         }
     }
 
@@ -286,7 +294,7 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
         let mounted = self.mounted.as_mut()?;
         Self::sync_signals(mounted, ctx, false);
 
-        let target = NodeId::from_raw(event.node_id)?;
+        let target = (!event.node_id.is_null()).then_some(event.node_id)?;
         let surface_id = mounted.surface.surface_id();
         let ts = TimestampUs(mounted.frame_seq.saturating_mul(16_666));
         let mut batch = EventBatchBuf::new();
@@ -295,22 +303,40 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
                 batch.push_press(surface_id, target, ts, 0.0, 0.0);
             }
             PluginUiEventKind::PointerDown { x, y, button } => {
-                let mut input =
-                    PointerEventInput::at(surface_id, target, ts, InteractionEvent::PointerDown, *x, *y);
+                let mut input = PointerEventInput::at(
+                    surface_id,
+                    target,
+                    ts,
+                    InteractionEvent::PointerDown,
+                    *x,
+                    *y,
+                );
                 input.buttons = 1u16.checked_shl(u32::from(*button)).unwrap_or(1);
                 input.primary = true;
                 batch.push_pointer(input);
             }
             PluginUiEventKind::PointerUp { x, y, button } => {
-                let mut input =
-                    PointerEventInput::at(surface_id, target, ts, InteractionEvent::PointerUp, *x, *y);
+                let mut input = PointerEventInput::at(
+                    surface_id,
+                    target,
+                    ts,
+                    InteractionEvent::PointerUp,
+                    *x,
+                    *y,
+                );
                 input.buttons = 1u16.checked_shl(u32::from(*button)).unwrap_or(0);
                 input.primary = true;
                 batch.push_pointer(input);
             }
             PluginUiEventKind::PointerMove { x, y } => {
-                let mut input =
-                    PointerEventInput::at(surface_id, target, ts, InteractionEvent::PointerMove, *x, *y);
+                let mut input = PointerEventInput::at(
+                    surface_id,
+                    target,
+                    ts,
+                    InteractionEvent::PointerMove,
+                    *x,
+                    *y,
+                );
                 input.primary = true;
                 batch.push_pointer(input);
             }
@@ -342,7 +368,13 @@ impl DevToolsPlugin for ViewDevToolsPlugin {
                 batch.push_wheel(surface_id, target, ts, *dx, *dy, EventFlags::EMPTY);
             }
             PluginUiEventKind::TextChange { text } => {
-                batch.push_custom(surface_id, target, ts, "nv.plugin.text_change", text.as_bytes());
+                batch.push_custom(
+                    surface_id,
+                    target,
+                    ts,
+                    "nv.plugin.text_change",
+                    text.as_bytes(),
+                );
             }
         }
         let validated = batch.as_validated();
@@ -419,14 +451,35 @@ pub fn plugin_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&
     args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
 }
 
+/// Looks up an optional string argument in a headless plugin action `args` slice.
+#[inline]
+pub fn plugin_arg_str_opt<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a str> {
+    plugin_arg(args, name).and_then(PluginValue::as_str)
+}
+
 /// Extracts a required string argument from a headless plugin action `args` slice.
 pub fn plugin_arg_str<'a>(
     args: &'a [(String, PluginValue)],
     name: &str,
 ) -> Result<&'a str, String> {
-    plugin_arg(args, name)
-        .and_then(PluginValue::as_str)
-        .ok_or_else(|| format!("missing string argument `{name}`"))
+    plugin_arg_str_opt(args, name)
+        .ok_or_else(|| format!("missing required string parameter `{name}`"))
+}
+
+/// Wires a recorder-backed [`ViewDevToolsPlugin`] with UI, snapshot, and action callbacks.
+pub fn dt_build_recorder_plugin<R: Clone + 'static>(
+    meta: DevToolsPluginMeta,
+    recorder: R,
+    build_ui: fn(PluginUiContext, R) -> AnyView,
+    build_snapshot: fn(&R) -> PluginValue,
+    handle_action: fn(&R, &str, &[(String, PluginValue)]) -> Result<PluginValue, String>,
+) -> ViewDevToolsPlugin {
+    let ui_rec = recorder.clone();
+    let snap_rec = recorder.clone();
+    let act_rec = recorder;
+    ViewDevToolsPlugin::new(meta, move |ctx| build_ui(ctx, ui_rec.clone()))
+        .with_snapshot(move |_ctx| build_snapshot(&snap_rec))
+        .with_action_handler(move |action, args, _ctx| handle_action(&act_rec, action, args))
 }
 
 /// Extracts a required boolean argument from a headless plugin action `args` slice.
@@ -458,12 +511,7 @@ pub fn plugin_action(
 }
 
 /// Builds a [`PluginParamDesc`] descriptor for [`PluginActionDesc`].
-pub fn plugin_param(
-    name: &str,
-    kind: &str,
-    required: bool,
-    description: &str,
-) -> PluginParamDesc {
+pub fn plugin_param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {
     PluginParamDesc {
         name: name.to_owned(),
         kind: kind.to_owned(),

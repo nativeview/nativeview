@@ -4,7 +4,8 @@ use nativeview_codec::NvCodec;
 
 /// SDK language an [`super::ApiItem`] belongs to.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Rust)]
 pub enum ApiLanguage {
     /// Rust (`rustdoc` JSON).
     #[default]
@@ -22,16 +23,6 @@ pub enum ApiLanguage {
 }
 
 impl ApiLanguage {
-    /// All supported SDK languages in canonical display order.
-    pub const ALL: [Self; 6] = [
-        Self::Rust,
-        Self::Swift,
-        Self::Kotlin,
-        Self::Dart,
-        Self::Cpp,
-        Self::TypeScript,
-    ];
-
     /// Single-source metadata `(slug, label, highlight_tag, path_sep)` indexed by discriminant.
     const META: [(&'static str, &'static str, &'static str, &'static str); 6] = [
         ("rust", "Rust", "rust", "::"),

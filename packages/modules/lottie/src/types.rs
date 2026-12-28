@@ -6,19 +6,12 @@ pub use nativeview_engine::ext::frame::TickDemand;
 use nativeview_store::{NodeId, Rgba, Transaction, WordEnum};
 
 use crate::format::{LottieAsset, LottieSlotOverrides};
-use crate::policy::{
-    LOTTIE_FLAG_INHERIT_TEXT_COLOR, LOTTIE_FLAG_MIRROR_DIRECTIONAL, LOTTIE_FLAG_REDUCED_MOTION,
-    LOTTIE_MAX_DT_MS,
-};
+use crate::policy::LOTTIE_MAX_DT_MS;
 use crate::Lottie;
-
-/// Bitflag on `Lottie::lottie_flags` forcing static `reduced_motion_frame` poster rendering.
-pub const LOTTIE_REDUCED_MOTION_BIT: u8 = LOTTIE_FLAG_REDUCED_MOTION as u8;
-/// Bitflag on `Lottie::lottie_flags` mirroring composition geometry horizontally under RTL layout.
-pub const LOTTIE_MIRROR_DIRECTIONAL_BIT: u8 = LOTTIE_FLAG_MIRROR_DIRECTIONAL as u8;
-/// Bitflag on `Lottie::lottie_flags` binding `"color.primary"` to inherited `Typography::color`
-/// when `tint` is unset and `"color.primary"` is not overridden in `slots`.
-pub const LOTTIE_INHERIT_TEXT_COLOR_BIT: u8 = LOTTIE_FLAG_INHERIT_TEXT_COLOR as u8;
+pub use crate::flags::{
+    LottieFlags, LOTTIE_INHERIT_TEXT_COLOR_BIT, LOTTIE_MIRROR_DIRECTIONAL_BIT,
+    LOTTIE_REDUCED_MOTION_BIT,
+};
 
 /// Looping mode for [`Lottie`] playback.
 #[repr(u8)]
@@ -633,7 +626,7 @@ impl LottieSpec {
             .playing(self.playing)
             .loop_mode(self.loop_mode)
             .fit(self.fit)
-            .lottie_flags(self.flags)
+            .lottie_flags(LottieFlags(self.flags))
             .speed(self.speed)
             .progress(self.progress)
             .start_frame(self.start_frame)

@@ -199,9 +199,16 @@ pub(crate) fn print_dev_banner(
 ) {
     println!("nv dev — 2-Tier Hot Reload Daemon");
     println!("  package: {package_name} ({})", manifest_dir.display());
-    println!("  watch:   {} root(s) (primary: {})", watch_roots.len(), watch_roots[0].display());
+    println!(
+        "  watch:   {} root(s) (primary: {})",
+        watch_roots.len(),
+        watch_roots[0].display()
+    );
     println!("  ws:      ws://{host}:{ws_port} (local: {client_ws_url})");
-    println!("  control: {control_addr} (events: {})", events_path.display());
+    println!(
+        "  control: {control_addr} (events: {})",
+        events_path.display()
+    );
     if let Some((url, detail)) = web_banner {
         println!("  web:     {url} ({detail})");
     }
@@ -254,7 +261,11 @@ fn sanitize_package_slug(package: &str) -> String {
 
 /// Returns `<target_dir>/nv-dev/<worktree_hash>-<package>/`.
 pub(crate) fn session_dir_for(target_dir: &Path, repo_root: &Path, package: &str) -> PathBuf {
-    let slug = format!("{}-{}", worktree_hash_hex(repo_root), sanitize_package_slug(package));
+    let slug = format!(
+        "{}-{}",
+        worktree_hash_hex(repo_root),
+        sanitize_package_slug(package)
+    );
     target_dir.join("nv-dev").join(slug)
 }
 
@@ -335,8 +346,7 @@ impl DevSessionFiles {
         let tmp = self
             .session_path
             .with_extension(format!("json.tmp.{}", self.owner_pid));
-        fs::write(&tmp, payload)
-            .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
+        fs::write(&tmp, payload).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
         crate::web_shell::atomic_replace_file(&tmp, &self.session_path)?;
         Ok(())
     }
@@ -395,7 +405,9 @@ pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(Pa
         .ancestors()
         .find(|d| {
             crate::cargo_env::app_context::is_nv_sdk_root(d)
-                && !d.join(crate::cargo_env::sdk::SDK_MANIFEST_FILENAME).is_file()
+                && !d
+                    .join(crate::cargo_env::sdk::SDK_MANIFEST_FILENAME)
+                    .is_file()
         })
         .map(Path::to_path_buf)
         .unwrap_or(ws_root);

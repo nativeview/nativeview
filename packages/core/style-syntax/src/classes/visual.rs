@@ -10,7 +10,7 @@ use crate::classes::utility::{
     Axis2D, BorderSide, BorderStyleKind, Corner, CornerCurveKind, FontFamilyKind, FontSizeValue,
     LineHeightValue, RadiusValue, RoundedSideTarget, StrokeWidth, TextAlignKind,
     TextDecorationKind, TextDecorationStyleKind, TextOverflowValue, TextTransformKind,
-    TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    TextWrapKind, TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
 use nativeview_tables::tables::{ListStylePosition, ListStyleType, VerticalAlign};
@@ -46,6 +46,16 @@ pub(crate) fn try_parse_visual(
         return parse_font_features(inner)
             .map(|f| Some(UtilityDecl::FontFeatures(f)))
             .map_err(|why| StyleSyntaxError::new(span, format!("invalid font features `{inner}` in `{raw}`: {why} (expected quoted 4-letter tags such as `'ss01'` or `'cv02'_3`, comma separated)")));
+    }
+
+    // Arbitrary SVG clip-path (`clip-[path('M0_0_L80_0_L40_60_Z')]`, `clip-[path(evenodd,_'...')]`,
+    // `clip-[none]`, or `[clip-path:path('...')]` / `[clip-path:none]`).
+    if let Some(inner) = raw
+        .strip_prefix("clip-[")
+        .or_else(|| raw.strip_prefix("[clip-path:"))
+        .and_then(|r| r.strip_suffix(']'))
+    {
+        return parse_clip_path_value(inner, raw, span).map(Some);
     }
 
     // Custom overflow token (`text-overflow-[…_more]`).
@@ -157,6 +167,8 @@ pub(crate) fn try_parse_visual(
 
 fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
     let d = match raw {
+        // Clip path
+        "clip-none" => UtilityDecl::ClipPathNone,
         // Border & radius defaults
         "border" => UtilityDecl::BorderWidth(StrokeWidth::Px(1.0)),
         "border-solid" => UtilityDecl::BorderStyle(BorderStyleKind::Solid),
@@ -262,11 +274,15 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "break-words" => UtilityDecl::WordBreak(WordBreakKind::Words),
         "break-all" => UtilityDecl::WordBreak(WordBreakKind::All),
         "break-keep" => UtilityDecl::WordBreak(WordBreakKind::Keep),
-        // Truncation
+        // Truncation & text-wrap
         "truncate" => UtilityDecl::Truncate,
         "line-clamp-none" => UtilityDecl::LineClamp(0),
         "text-ellipsis" => UtilityDecl::TextOverflow(TextOverflowValue::Ellipsis),
         "text-clip" => UtilityDecl::TextOverflow(TextOverflowValue::Clip),
+        "text-wrap" => UtilityDecl::TextWrap(TextWrapKind::Wrap),
+        "text-nowrap" => UtilityDecl::TextWrap(TextWrapKind::NoWrap),
+        "text-balance" => UtilityDecl::TextWrap(TextWrapKind::Balance),
+        "text-pretty" => UtilityDecl::TextWrap(TextWrapKind::Pretty),
         // User select
         "select-none" => UtilityDecl::UserSelect(UserSelectKind::None),
         "select-text" => UtilityDecl::UserSelect(UserSelectKind::Text),
@@ -524,4 +540,70 @@ fn parse_font_features(inner: &str) -> Result<Vec<FontFeature>, String> {
         out.push(FontFeature::new(tag, value).ok_or_else(|| format!("`{value}` is out of range"))?);
     }
     Ok(out)
+}
+
+/// Parses the value inside `clip-[...]` or `[clip-path:...]`, handling Tailwind `_` spaces,
+/// optional `evenodd`/`nonzero` fill-rule prefix, quoted or unquoted SVG path data, and strict
+/// compile-time SVG path validation via `nativeview_tables::BoxShape::from_svg_path`.
+fn parse_clip_path_value(
+    inner: &str,
+    raw: &str,
+    span: ByteSpan,
+) -> Result<UtilityDecl, StyleSyntaxError> {
+    fn trim_tw(s: &str) -> &str { s.trim_matches(|c: char| c.is_ascii_whitespace() || c == '_') }
+    let trimmed = trim_tw(inner);
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Ok(UtilityDecl::ClipPathNone);
+    }
+    let Some(arg) = trimmed
+        .as_bytes()
+        .get(..5)
+        .filter(|p| p.eq_ignore_ascii_case(b"path("))
+        .and_then(|_| trimmed[5..].strip_suffix(')'))
+    else {
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid clip-path utility `{raw}` (expected `clip-[path('M...')]` or `clip-none`)"),
+        ));
+    };
+    let mut body = trim_tw(arg);
+    let mut rule_prefix: Option<&str> = None;
+    if let Some((prefix_raw, rest)) = body.split_once(',') {
+        let prefix = trim_tw(prefix_raw);
+        if prefix.eq_ignore_ascii_case("evenodd") {
+            rule_prefix = Some("evenodd,");
+            body = trim_tw(rest);
+        } else if prefix.eq_ignore_ascii_case("nonzero") {
+            rule_prefix = Some("nonzero,");
+            body = trim_tw(rest);
+        } else if !prefix.starts_with(['\'', '"', 'M', 'm']) {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("invalid clip-path fill rule `{prefix}` in `{raw}` (expected `nonzero` or `evenodd`)"),
+            ));
+        }
+    }
+    let unquoted = if let Some(rest) = body.strip_prefix('\'') {
+        rest.strip_suffix('\'').ok_or_else(|| {
+            StyleSyntaxError::new(span, format!("unterminated single quote in `{raw}`"))
+        })?
+    } else if let Some(rest) = body.strip_prefix('"') {
+        rest.strip_suffix('"').ok_or_else(|| {
+            StyleSyntaxError::new(span, format!("unterminated double quote in `{raw}`"))
+        })?
+    } else {
+        body
+    };
+    let mut d = String::with_capacity(unquoted.len() + 9);
+    if let Some(rp) = rule_prefix {
+        d.push_str(rp);
+    }
+    d.push_str(&unquoted.replace('_', " "));
+    if nativeview_tables::BoxShape::from_svg_path(&d).is_none() {
+        return Err(StyleSyntaxError::new(
+            span,
+            format!("invalid SVG path data `{d}` in `{raw}` (expected a valid SVG path starting with `M`/`m`)"),
+        ));
+    }
+    Ok(UtilityDecl::ClipPathSvg(d))
 }

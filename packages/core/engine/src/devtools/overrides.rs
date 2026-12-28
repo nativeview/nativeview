@@ -1,7 +1,7 @@
 //! Live ephemeral field-override and reset handlers extracted from [`super::agent`].
 
 use nativeview_abi::NodeId;
-use nativeview_store::inspect::{find_table_slot_by_name, OverrideLedger, OverrideValue};
+use nativeview_store::inspect::{OverrideLedger, OverrideValue, find_table_slot_by_name};
 
 use super::agent::{DevToolsEffects, DevToolsStore};
 use super::types::{DevToolsResponse, WireValue};

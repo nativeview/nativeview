@@ -364,14 +364,15 @@ export async function runOverlaysSection({
   await clickElement(cdp, findByTestId("ks-edge-sheet-stack-btn"), "Open Stacked Nested Sheet");
   await waitForCondition(
     cdp,
-    "Stacked Nested Sheet open and presenter scale compounded",
+    "Stacked Nested Sheet settled flush at right edge and presenter scale compounded",
     `() => {
       const n = document.querySelector('[data-testid="ks-edge-sheet-nested"]');
       const p = document.querySelector('[data-testid="ks-sheet-presenter"]');
       if (!n || !n.matches(":modal") || !p) return false;
+      const nr = n.getBoundingClientRect();
       const m = getComputedStyle(p).transform.match(/matrix\\(([^,]+)/);
       const scale = m ? parseFloat(m[1]) : 1;
-      return scale < ${bottomPres.scale - 0.015};
+      return Math.abs(nr.right - window.innerWidth) <= 8 && scale < ${bottomPres.scale - 0.015};
     }`
   );
   await capturePng(cdp, qaDir, "desktop-04j-edge-sheet-stacked");

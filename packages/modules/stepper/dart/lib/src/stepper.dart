@@ -8,11 +8,6 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'nv_stepper_tables.generated.dart';
 
-double _toF32(double v) {
-  final f = f32FromBits(f32ToBits(v));
-  return f == 0.0 ? 0.0 : f;
-}
-
 double _roundHalfAwayFromZero(double x) => x >= 0.0 ? (x + 0.5).floorToDouble() : (x - 0.5).ceilToDouble();
 
 /// Encodes a stepper value into an inline IEEE-754 `f32` `u32` payload word, canonicalizing `-0.0`.
@@ -26,22 +21,22 @@ double? decodeStepperValue(int word) {
 
 /// Normalizes `(min, max)` into a finite ordered pair `(min, max)` after narrowing to `f32`.
 ({double min, double max}) normalizeStepperBounds(double min, double max) {
-  final lo32 = _toF32(min);
-  final hi32 = _toF32(max);
+  final lo32 = nvToF32(min);
+  final hi32 = nvToF32(max);
   if (!lo32.isFinite || !hi32.isFinite) return (min: 0.0, max: 0.0);
   return (min: math.min(lo32, hi32), max: math.max(lo32, hi32));
 }
 
 /// Normalizes [step] after narrowing to `f32`, falling back to `1.0` for non-finite or non-positive values.
 double normalizeStepperStep(double step) {
-  final st32 = _toF32(step);
+  final st32 = nvToF32(step);
   return (st32.isFinite && st32 > 0.0) ? st32 : 1.0;
 }
 
 /// Clamps [value] into normalized `[min, max]` after narrowing to `f32`, mapping non-finite values to `lo`.
 double clampStepperValue(double value, double min, double max) {
   final bounds = normalizeStepperBounds(min, max);
-  final v32 = _toF32(value);
+  final v32 = nvToF32(value);
   if (!v32.isFinite || bounds.max <= bounds.min) return bounds.min;
   final clamped = v32 < bounds.min ? bounds.min : (v32 > bounds.max ? bounds.max : v32);
   return clamped == 0.0 ? 0.0 : clamped;
@@ -105,7 +100,7 @@ double? stepStepperValue(
     }
   }
 
-  final next = _toF32(next64);
+  final next = nvToF32(next64);
   return next == cur ? null : next;
 }
 

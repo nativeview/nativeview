@@ -12,6 +12,8 @@ use nativeview_view::ReactiveStore;
 pub struct DocsUiSignals {
     /// Active normalized route path.
     pub route: FlatStr,
+    /// Active human locale code (`"en"`, `"de"`, …).
+    pub locale: FlatStr,
     /// Whether the `⌘K` search modal is open.
     pub search_open: bool,
     /// Current text entered in the search input.
@@ -47,6 +49,10 @@ pub struct DocsUiSignals {
     pub sidebar_rev: u64,
     /// Revision counter bumped when the search index is replaced.
     pub search_index_rev: u64,
+    /// Revision counter bumped when async entity search hits update.
+    pub entity_search_rev: u64,
+    /// Whether an async search provider request is currently in flight.
+    pub entity_search_loading: bool,
     /// Revision counter bumped when the API reference index is replaced.
     pub api_index_rev: u64,
     /// Revision counter bumped when a remote `*.nv-page` finishes loading.

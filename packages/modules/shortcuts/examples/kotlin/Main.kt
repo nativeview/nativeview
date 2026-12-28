@@ -7,6 +7,7 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.KeyTrigger
 import io.github.nativeview.hybrid.PhysicalKeyCode
 import io.github.nativeview.hybrid.PlatformKeyStyle
+import io.github.nativeview.hybrid.ShortcutControlPolicy
 import io.github.nativeview.hybrid.ShortcutInput
 import io.github.nativeview.hybrid.ShortcutInputPolicy
 import io.github.nativeview.hybrid.ShortcutSpec
@@ -83,6 +84,7 @@ fun main() {
             mods = 1, // PRIMARY
             trigger = KeyTrigger.Physical(PhysicalKeyCode.KeyK),
             inputPolicy = ShortcutInputPolicy.AllowInTextInput,
+            controlPolicy = ShortcutControlPolicy.BlockOnInteractiveControl,
             preventDefault = true,
             allowRepeat = false,
         )
@@ -100,6 +102,7 @@ fun main() {
             alt = false,
             repeat = false,
             inTextInput = true,
+            inInteractiveControl = false,
             isComposing = false,
             keyCode = 0,
         )

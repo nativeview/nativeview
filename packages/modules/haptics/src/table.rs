@@ -97,11 +97,9 @@ impl PressHaptic {
     /// Decodes a packed `u8` byte (`0` or out-of-range returns `None`).
     #[inline]
     pub const fn from_u8(raw: u8) -> Option<Self> {
-        let idx = raw as usize;
-        if idx >= 1 && idx <= PRESS_HAPTIC_TABLE.len() {
-            Some(PRESS_HAPTIC_TABLE[idx - 1].0)
-        } else {
-            None
+        match HapticStyle::try_from_u8(raw) {
+            Some(style) => Some(Self::from_style(style)),
+            None => None,
         }
     }
 

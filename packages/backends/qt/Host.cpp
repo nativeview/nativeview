@@ -1,4 +1,5 @@
 #include <nv/qt/host.hpp>
+#include <nv/qt/motion.hpp>
 
 #include <nv/qt/text.hpp>
 
@@ -28,20 +29,6 @@ namespace nv::qt {
 namespace {
 
 using host::positive_or;
-
-bool query_reduced_motion(const QStyleHints* hints) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-  if (hints != nullptr) {
-    if (const QAccessibilityHints* a11y = hints->accessibility(); a11y != nullptr) {
-      return a11y->motionPreference() == Qt::MotionPreference::ReducedMotion;
-    }
-  }
-#else
-  (void)hints;
-#endif
-  const QStyle* style = QApplication::style();
-  return style != nullptr && style->styleHint(QStyle::SH_Widget_Animation_Duration) == 0;
-}
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
 class StyleChangeFilter final : public QObject {
@@ -108,6 +95,7 @@ void QtHost::create_session() {
     std::abort();
   }
   (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
+  (void)session_->runtime().set_paragraph_placeholder_measurer(&QtHost::layout_placeholders_trampoline, this);
   leaf_measurers_.bind_all(session_->runtime());
   push_host_environment();
   session_->set_event_sink(sink_);
@@ -123,7 +111,10 @@ void QtHost::create_session() {
       s.long_press_ms = static_cast<NvDurationMs>(std::max(0, hints->mousePressAndHoldInterval()));
       (void)session_->set_gesture_settings(&s);
     }
-    (void)session_->set_reduced_motion(query_reduced_motion(hints));
+    const bool reduced = query_reduced_motion(hints);
+    paint_components_.set_reduced_motion(reduced);
+    update_live_paint_timer();
+    (void)session_->set_reduced_motion(reduced);
   };
   report_gestures();
   if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr && ui_ != nullptr) {
@@ -251,7 +242,8 @@ void QtHost::set_event_callback(EventCallback callback) { sink_ = std::move(call
 
 void QtHost::set_paragraph_measurer(TextMeasurer measurer) {
   measurer_ = std::move(measurer);
-  (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);  // invalidates measured text
+  (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
+  (void)session_->runtime().set_paragraph_placeholder_measurer(&QtHost::layout_placeholders_trampoline, this);
   (void)pump();
 }
 
@@ -351,15 +343,16 @@ bool QtHost::has_live_paint_timer() const noexcept {
 }
 
 void QtHost::update_live_paint_timer() {
-  if (paint_components_.has_live_paint()) {
+  if (const auto interval = paint_components_.live_paint_interval_ms(); interval != 0u) {
     if (live_paint_timer_ == nullptr) {
       live_paint_timer_ = new QTimer();
-      live_paint_timer_->setInterval(1000);
+      live_paint_timer_->setTimerType(Qt::PreciseTimer);
       QObject::connect(live_paint_timer_, &QTimer::timeout, live_paint_timer_, [this] {
         if (!tick_live_paint() && live_paint_timer_ != nullptr) live_paint_timer_->stop();
       });
     }
-    if (!live_paint_timer_->isActive()) live_paint_timer_->start();
+    const int ms = static_cast<int>(interval);
+    if (!live_paint_timer_->isActive() || live_paint_timer_->interval() != ms) live_paint_timer_->start(ms);
   } else if (live_paint_timer_ != nullptr && live_paint_timer_->isActive()) {
     live_paint_timer_->stop();
   }
@@ -400,9 +393,24 @@ bool QtHost::dispatch_focus(uint32_t node_id, bool focused) {
   return dispatch(session_->events().focus(node_id, focused));
 }
 
+bool QtHost::dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
+                             uint32_t flags, uint32_t key_code, uint32_t* out_disposition) {
+  return dispatch_synced([&](host::HostSession& s) {
+    return s.dispatch_key_ex(node_id, kind, key, code, flags, key_code, out_disposition);
+  });
+}
+
 bool QtHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                           uint32_t flags, uint32_t key_code) {
-  return dispatch_synced([&](host::HostSession& s) { return s.dispatch_key(node_id, kind, key, code, flags, key_code); });
+  return dispatch_key_ex(node_id, kind, key, code, flags, key_code, nullptr);
+}
+
+bool QtHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                               std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
+                               bool truncated, uint32_t flags, uint32_t* out_disposition) {
+  return dispatch_synced([&](host::HostSession& s) {
+    return s.dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition);
+  });
 }
 
 bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, float content_width,
@@ -508,8 +516,10 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   motion_filter_ = nullptr;
   leaf_measurers_.clear_from_session(session_->runtime(), /*keep_sources=*/true);
   session_.reset();
+  last_display_corners_ = {};
   config_.surface_id = surface_id;
   create_session();
+  if (on_surface_recreated_) on_surface_recreated_();
 }
 
 std::span<const uint8_t> QtHost::scene_resource(uint32_t id, host::Key64 kind) const noexcept {
@@ -538,15 +548,21 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
   update_bytes(node.visual.clip_path, host::kBoxShapeKind, applied.clip_path, target.clip_path_bytes);
   update_bytes(node.visual.border_shape, host::kBoxShapeKind, applied.border_shape, target.border_shape_bytes);
   update_bytes(node.visual.mask_image, host::kMaskImageKind, applied.mask_image, target.mask_image_bytes);
+  auto update_filters = [&](uint32_t res_id, uint32_t& aid, host::FilterStages& dst) {
+    if (resource_unchanged(res_id, aid)) return;
+    const auto next = res_id != 0u ? host::read_filter_stages(scene_resource(res_id, host::kFilterListKind)) : host::FilterStages{};
+    if (!(dst == next)) { dst = next; changed = true; }
+    aid = res_id;
+  };
+  update_filters(node.visual.filter, applied.filter, target.filter);
+  update_filters(node.visual.backdrop_filter, applied.backdrop_filter, target.backdrop_filter);
   if (const uint32_t bf_id = node.visual.background_fill; bf_id == 0u) {
-    applied.background_fill_override.reset();
+    applied.background_fill_override.reset(); applied.background_fill = 0u;
     if (target.background_fill.has_value()) { target.background_fill.reset(); changed = true; }
-    applied.background_fill = 0u;
   } else if (!resource_unchanged(bf_id, applied.background_fill)) {
     auto fill = host::decode_background_fill(scene_resource(bf_id, host::kBackgroundFillKind));
-    applied.background_fill_override = background_fill_override_color(fill);
+    applied.background_fill_override = background_fill_override_color(fill); applied.background_fill = bf_id;
     if (target.background_fill != fill) { target.background_fill = std::move(fill); changed = true; }
-    applied.background_fill = bf_id;
   }
   if (const uint32_t bb_id = node.visual.box_borders; !resource_unchanged(bb_id, applied.box_borders)) {
     applied.box_borders = bb_id;
@@ -558,10 +574,7 @@ bool QtHost::resolve_visual(BoxVisual& target, const host::NodeData& node, Appli
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {
   const auto become = [&paint](NodeContent kind) {
-    if (kind != NodeContent::Text) {
-      paint.text.clear();
-      paint.text_formats.clear();
-    }
+    if (kind != NodeContent::Text) { paint.text.clear(); paint.text_formats.clear(); }
     paint.content = kind;
   };
   paint.node_id = node.id;
@@ -598,10 +611,20 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::No
       text = display_text(node.text);
     }
     QtTextStyle style = text_style(node.text_style, variations, features);
+    std::vector<host::TextHighlightSpan> highlights;
+    const uint32_t hl_res = scene_ != nullptr ? host::read_text_highlight_res(scene_->reader(), node.index) : 0u;
+    if (hl_res != 0u) (void)host::decode_text_highlights(scene_resource(hl_res, host::kTextHighlightsResKind), highlights);
+    const bool dark_scheme = scene_ != nullptr && host::resolve_node_is_dark(scene_->reader(), node.index);
+    const uint32_t area_id = scene_ != nullptr ? host::enclosing_selection_area_id(scene_->reader(), node.index) : 0u;
+    const bool meta_same = paint.user_select == node.text_style.user_select && paint.selection_area_id == area_id &&
+                           paint.dark_scheme == dark_scheme && paint.highlights == highlights && paint.text_utf8 == node.text;
     if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
-        formats_equal(formats, paint.text_formats)) return component_changed;
+        formats_equal(formats, paint.text_formats) && meta_same) return component_changed;
     become(NodeContent::Text);
-    paint.text = std::move(text); paint.style = std::move(style); paint.text_formats = std::move(formats);
+    paint.text = std::move(text); paint.text_utf8.assign(node.text);
+    paint.style = std::move(style); paint.text_formats = std::move(formats);
+    paint.user_select = node.text_style.user_select; paint.selection_area_id = area_id;
+    paint.dark_scheme = dark_scheme; paint.highlights = std::move(highlights);
     return true;
   }
   if (paint.content == NodeContent::None) return component_changed;
@@ -613,15 +636,12 @@ void QtHost::measure_trampoline(void* ctx, const NvTextParagraphView* para, floa
                                 float* out_width, float* out_height) {
   if (para == nullptr) return;
   const auto* self = static_cast<const QtHost*>(ctx);
-  const NvIntrinsicSize size =
-      self->measurer_ ? self->measurer_(*para, max_width) : measure_paragraph(*para, max_width);
-  *out_width = size.width;
-  *out_height = size.height;
+  const NvIntrinsicSize size = self->measurer_ ? self->measurer_(*para, max_width) : measure_paragraph(*para, max_width);
+  *out_width = size.width; *out_height = size.height;
 }
 
 uint32_t QtHost::hit_test_trampoline(void*, const NvTextParagraphView* para, float box_width, float x, float y) {
-  if (para == nullptr) return 0u;
-  return hit_test_paragraph(*para, box_width, x, y);
+  return para != nullptr ? hit_test_paragraph(*para, box_width, x, y) : 0u;
 }
 
 }  // namespace nv::qt

@@ -425,15 +425,23 @@ fn panel(state: DocsState, open: LocalSignal<bool>) -> Node {
         }));
     let companion = companion_section(state, open);
     let native = state.config().native_package.map(|package| {
+        let active = state.active_route();
+        let route_flag = if active.as_str() == "/" {
+            String::new()
+        } else {
+            format!(" --route {}", active.as_str())
+        };
         let base = format!("cargo nv run -p {package}");
-        let caption = Text(base.clone()).style(move || {
+        let caption = Text(format!("{base}{route_flag}")).style(move || {
             let theme = use_theme();
             text(theme.typography.caption.size, 400, theme.text.secondary)
                 .font_family(theme.typography.code.family.css())
                 .padding_xy(8.0, 0.0)
         });
         let rows: Vec<AnyView> = std::iter::once(AnyView::new(caption))
-            .chain(NATIVE_TARGETS.into_iter().map(|(label, flags)| command_row(state, label, flags, format!("{base} {flags}"))))
+            .chain(NATIVE_TARGETS.into_iter().map(|(label, flags)| {
+                command_row(state, label, flags, format!("{base} {flags}{route_flag}"))
+            }))
             .collect();
         section("Run natively", Node::new().style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0)).children(rows))
     });

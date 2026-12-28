@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+use nativeview_abi::NodeId;
+
 use crate::{
-    ImageSampling, MemoryVideo, VideoEvent, VideoEventKind, VideoPlaybackSnapshot, VideoPlaybackState,
-    VideoResizeMode,
+    ImageSampling, MemoryVideo, VideoEvent, VideoEventKind, VideoPlaybackSnapshot,
+    VideoPlaybackState, VideoResizeMode, VideoSessionId,
 };
 
 /// Default bounded ring-buffer capacity for recorded video playback events.
@@ -20,6 +22,7 @@ impl VideoEventKind {
             Self::Progress => "progress",
             Self::Ended => "ended",
             Self::Error => "error",
+            Self::PipChanged => "pip_changed",
         }
     }
 
@@ -31,6 +34,7 @@ impl VideoEventKind {
             Self::Progress => "PROGRESS",
             Self::Ended => "ENDED",
             Self::Error => "ERROR",
+            Self::PipChanged => "PIP",
         }
     }
 }
@@ -39,7 +43,7 @@ impl VideoEventKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoLogEntry {
     pub seq: u64,
-    pub session_id: u32,
+    pub session_id: VideoSessionId,
     pub kind: VideoEventKind,
     pub detail: String,
 }
@@ -47,7 +51,7 @@ pub struct VideoLogEntry {
 /// Live control-plane playback telemetry for a single video session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoSessionTelemetry {
-    pub session_id: u32,
+    pub session_id: VideoSessionId,
     pub source_uri: String,
     pub snapshot: VideoPlaybackSnapshot,
     pub last_error: Option<String>,
@@ -56,8 +60,8 @@ pub struct VideoSessionTelemetry {
 /// Merged inspection entry for one live [`crate::VideoPlayer`] table row in `NodeStore`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoPlayerInspectEntry {
-    pub node_id: u32,
-    pub session_id: u32,
+    pub node_id: NodeId,
+    pub session_id: VideoSessionId,
     pub source_uri: String,
     pub poster_uri: String,
     pub fit: VideoResizeMode,
@@ -74,6 +78,13 @@ struct RecorderInner {
     revision: u64,
     sessions: BTreeMap<u32, VideoSessionTelemetry>,
     log: VecDeque<VideoLogEntry>,
+}
+
+impl nativeview_abi::RevDequeState for RecorderInner {
+    type Entry = VideoLogEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<VideoLogEntry>, &mut u64) {
+        (&mut self.log, &mut self.revision)
+    }
 }
 
 /// Optional thread-safe telemetry recorder for video playback sessions and events.
@@ -132,7 +143,7 @@ impl VideoDevToolsRecorder {
                 }
             })
             .or_insert_with(|| VideoSessionTelemetry {
-                session_id,
+                session_id: VideoSessionId(session_id),
                 source_uri: src,
                 snapshot,
                 last_error: None,
@@ -229,6 +240,16 @@ impl VideoDevToolsRecorder {
                     format!("code={code}: {message}"),
                 )
             }
+            VideoEvent::PipChanged {
+                session_id,
+                active,
+                rejected,
+                request_gen,
+            } => (
+                *session_id,
+                VideoEventKind::PipChanged,
+                format!("pip active={active} rejected={rejected} gen={request_gen}"),
+            ),
         };
 
         if guard.log.len() == guard.capacity {
@@ -236,7 +257,7 @@ impl VideoDevToolsRecorder {
         }
         guard.log.push_back(VideoLogEntry {
             seq,
-            session_id,
+            session_id: VideoSessionId(session_id),
             kind,
             detail,
         });
@@ -246,12 +267,7 @@ impl VideoDevToolsRecorder {
 
     /// Returns telemetry for `session_id`, if tracked.
     pub fn session(&self, session_id: u32) -> Option<VideoSessionTelemetry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .get(&session_id)
-            .cloned()
+        nativeview_abi::lock_unpoison(&self.inner).sessions.get(&session_id).cloned()
     }
 
     /// Returns all tracked sessions in `session_id` order.
@@ -267,20 +283,12 @@ impl VideoDevToolsRecorder {
 
     /// Returns all retained log entries in oldest-to-newest order.
     pub fn log(&self) -> Vec<VideoLogEntry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .log
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).log)
     }
 
     /// Clears the playback event log while preserving active session snapshots.
     pub fn clear_log(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.log.clear();
-        guard.revision = guard.revision.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.inner);
     }
 
     /// Monotonic revision bumped on recorder mutations.

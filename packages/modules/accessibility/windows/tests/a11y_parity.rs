@@ -526,8 +526,8 @@ fn windows_bridge_mirrors_set_semantics_and_table_semantics() {
         tx.edit::<TableSemantics>(cell)
             .row_count(10)
             .col_count(4)
-            .row_index(2)
-            .col_index(3);
+            .row_index(nativeview_accessibility::AriaTableIndex(2))
+            .col_index(nativeview_accessibility::AriaTableIndex(3));
         tx.commit_into(&mut changes);
         (tree, item, cell)
     };
@@ -557,4 +557,51 @@ fn windows_bridge_mirrors_set_semantics_and_table_semantics() {
     assert_eq!(cell_node.role(), Role::Cell);
     assert_eq!(cell_node.row_index(), Some(1));
     assert_eq!(cell_node.column_index(), Some(2));
+}
+
+#[test]
+fn windows_bridge_list_item_set_position_excludes_box_kind_none_items() {
+    use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_NONE};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (list, a, b, c) = {
+        let mut tx = store.tx();
+        let [list, a, b, c] = [(); 4].map(|_| tx.create());
+        tx.set_children(NodeId::ROOT, &[list]);
+        tx.set_children(list, &[a, b, c]);
+        tx.edit::<Accessibility>(list).role(Some(AriaRole::List)).ordered(true);
+        for (li, lbl) in [(a, "Alpha"), (b, "Beta"), (c, "Gamma")] {
+            tx.edit::<Accessibility>(li).role(Some(AriaRole::ListItem)).label(lbl);
+        }
+        tx.commit_into(&mut changes);
+        (list, a, b, c)
+    };
+
+    let mut kinds = vec![NV_BOX_KIND_BOX; store.node_rows().len()];
+    kinds[b.index()] = NV_BOX_KIND_NONE; // `@media` / state-hidden item.
+    let pub1 = PublishedScene::build(&store, &changes, 1, 1, vec![]).with_box_kinds(kinds.clone());
+    let mut mirror = WinA11yBridge::new();
+    mirror.activate();
+    let resources = MapResources(HashMap::new());
+    let view1 = pub1.view(&store);
+    let upd1 = unsafe { mirror.sync_scene(&view1, &resources, 0, 1.0, "ListTest") }.expect("initial");
+    fn find<'a>(u: &'a accesskit::TreeUpdate, m: &WinA11yBridge, nid: NodeId) -> Option<&'a accesskit::Node> {
+        let ak = m.encode_store_node_id(nid);
+        u.nodes.iter().find(|(id, _)| *id == ak).map(|(_, n)| n)
+    }
+    assert_eq!(find(&upd1, &mirror, list).unwrap().role(), Role::List);
+    assert!(find(&upd1, &mirror, b).is_none(), "NV_BOX_KIND_NONE item omitted from tree");
+    assert_eq!((find(&upd1, &mirror, a).unwrap().position_in_set(), find(&upd1, &mirror, a).unwrap().size_of_set()), (Some(0), Some(2)));
+    assert_eq!((find(&upd1, &mirror, c).unwrap().position_in_set(), find(&upd1, &mirror, c).unwrap().size_of_set()), (Some(1), Some(2)));
+
+    // Unhiding `b` via SceneFact::BoxKinds renumbers `a`, `b`, `c` to 0/3, 1/3, 2/3.
+    kinds[b.index()] = NV_BOX_KIND_BOX;
+    changes = ChangeSet::default();
+    let pub2 = PublishedScene::build(&store, &changes, 2, 1, vec![]).with_box_kinds(kinds);
+    let view2 = pub2.view(&store);
+    let upd2 = unsafe { mirror.sync_scene(&view2, &resources, 0, 1.0, "ListTest") }.expect("renumber");
+    assert_eq!((find(&upd2, &mirror, b).unwrap().position_in_set(), find(&upd2, &mirror, b).unwrap().size_of_set()), (Some(1), Some(3)));
+    assert_eq!((find(&upd2, &mirror, c).unwrap().position_in_set(), find(&upd2, &mirror, c).unwrap().size_of_set()), (Some(2), Some(3)));
 }

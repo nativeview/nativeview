@@ -168,3 +168,32 @@ fn parses_and_validates_web_engine() {
     let bad = NvManifest::parse_toml("[web]\nengine = \"asmjs\"\n").unwrap_err();
     assert!(matches!(bad, ManifestError::InvalidField { field: "web.engine", .. }));
 }
+
+#[test]
+fn parses_and_validates_web_optimize_std() {
+    use crate::manifest::BuildStdMode;
+
+    assert_eq!(NvManifest::parse_toml("").unwrap().web.optimize_std, BuildStdMode::Auto);
+    assert_eq!(
+        NvManifest::parse_toml("[web]\noptimize_std = \"auto\"\n").unwrap().web.optimize_std,
+        BuildStdMode::Auto
+    );
+    assert_eq!(
+        NvManifest::parse_toml("[web]\noptimize_std = true\n").unwrap().web.optimize_std,
+        BuildStdMode::On
+    );
+    assert_eq!(
+        NvManifest::parse_toml("[web]\noptimize_std = \"on\"\n").unwrap().web.optimize_std,
+        BuildStdMode::On
+    );
+    assert_eq!(
+        NvManifest::parse_toml("[web]\noptimize_std = false\n").unwrap().web.optimize_std,
+        BuildStdMode::Off
+    );
+    assert_eq!(
+        NvManifest::parse_toml("[web]\noptimize_std = \"off\"\n").unwrap().web.optimize_std,
+        BuildStdMode::Off
+    );
+    let bad = NvManifest::parse_toml("[web]\noptimize_std = \"always\"\n").unwrap_err();
+    assert!(matches!(bad, ManifestError::InvalidField { field: "web.optimize_std", .. }));
+}

@@ -24,30 +24,38 @@ const INF: u32 = 0x7F80_0000;
 const RED: u32 = 0xFF00_00FF;
 const CLEAR: u32 = 0x0000_0000;
 
-/// Reported: tag, mode, `angle_deg`, `stop_count`, `cx`, `cy`, `rx`, `ry`, `start_angle_rad`, URI length
-/// and bytes, then `offset, color` per stop.
+/// Reported: tag, mode, `angle_deg`, `stop_count`, `cx`, `cy`, `rx`, `ry`, `start_angle_rad`,
+/// `cutout_flags`, `cutout_count`, URI length and bytes, then `offset, color` per stop, then
+/// `slice_word_len, slice_words...` per cutout.
 pub(super) fn mask_image() -> Vec<FlatRecordLiteral> {
     vec![
         (
             "linear, luminance",
             vec![0x0101, NINETY, 2, ZERO, RED, ONE, CLEAR],
-            Some(vec![1, 1, NINETY, 2, 0, 0, 0, 0, 0, 0, ZERO, RED, ONE, CLEAR]),
+            Some(vec![1, 1, NINETY, 2, 0, 0, 0, 0, 0, 0, 0, 0, ZERO, RED, ONE, CLEAR]),
         ),
         (
             "radial, equal offsets",
             vec![2, HALF, QUARTER, ONE, TWO, 3, HALF, RED, HALF, CLEAR, HALF, RED],
-            Some(vec![2, 0, 0, 3, HALF, QUARTER, ONE, TWO, 0, 0, HALF, RED, HALF, CLEAR, HALF, RED]),
+            Some(vec![2, 0, 0, 3, HALF, QUARTER, ONE, TWO, 0, 0, 0, 0, HALF, RED, HALF, CLEAR, HALF, RED]),
         ),
         (
             "conic, center outside",
             vec![3, NEG_ONE, TWO, ONE, 2, ZERO, RED, ONE, CLEAR],
-            Some(vec![3, 0, 0, 2, NEG_ONE, TWO, 0, 0, ONE, 0, ZERO, RED, ONE, CLEAR]),
+            Some(vec![3, 0, 0, 2, NEG_ONE, TWO, 0, 0, ONE, 0, 0, 0, ZERO, RED, ONE, CLEAR]),
         ),
         // "/a.png": 6 bytes and two of padding.
         (
             "image",
             vec![4, 6, 0x702E_612F, 0x0000_676E],
-            Some(vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0x2F, 0x61, 0x2E, 0x70, 0x6E, 0x67]),
+            Some(vec![4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0x2F, 0x61, 0x2E, 0x70, 0x6E, 0x67]),
+        ),
+        // Cutout with 2 valid `BoxShape::Capsule` ([3]) shapes, `clip_to_box = 1`:
+        // header=5, flags=1, count=2, ends=[6, 7], slice0=[3] (word 5..6), slice1=[3] (word 6..7).
+        (
+            "cutout, two capsules",
+            vec![5, 1, 2, 6, 7, 3, 3],
+            Some(vec![5, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1, 3, 1, 3]),
         ),
         ("tag 0", vec![0, NINETY, 2, ZERO, RED, ONE, CLEAR], None),
         ("mode 2", vec![0x0201, NINETY, 2, ZERO, RED, ONE, CLEAR], None),
@@ -60,6 +68,9 @@ pub(super) fn mask_image() -> Vec<FlatRecordLiteral> {
         ("empty uri", vec![4, 0], None),
         // "a)": ends a CSS url().
         ("uri with a parenthesis", vec![4, 2, 0x0000_2961], None),
+        ("cutout flags 2", vec![5, 2, 1, 5, 3], None),
+        ("cutout zero count", vec![5, 0, 0], None),
+        ("cutout non-monotonic ends", vec![5, 0, 2, 7, 6, 3, 3], None),
     ]
 }
 

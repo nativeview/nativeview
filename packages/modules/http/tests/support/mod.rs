@@ -173,7 +173,7 @@ unsafe extern "C" fn capture_event(
     ptr: *const u8,
     len: usize,
 ) -> i32 {
-    if service_id == NV_MOD_HTTP_SERVICE_ID {
+    if service_id == NV_MOD_HTTP_SERVICE_ID && !ctx.is_null() {
         // SAFETY: `ctx` is the capture leaked by `EventSinkGuard::install`, so it outlives any
         // worker that still holds the previous sink.
         let capture = unsafe { &*ctx.cast::<EventCapture>() };

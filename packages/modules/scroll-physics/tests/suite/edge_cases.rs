@@ -388,7 +388,7 @@ fn non_positive_dt_zero_bounds_empty_detents_invalid_table_and_wheel_reversals()
         tx.edit::<ScrollPhysics>(bad_ov_sc)
             .snap_mode(ScrollSnapMode::FixedExtent)
             .snap_extent(-25.0)
-            .deceleration_per_ms(1.5)
+            .deceleration_per_ms(nativeview_scroll_physics::ScrollDecelerationPerMs(1.5))
             .spring_omega(-4.0);
         tx.edit::<Layout>(tall_child)
             .width(Length::points(300.0))
@@ -457,7 +457,7 @@ fn non_positive_dt_zero_bounds_empty_detents_invalid_table_and_wheel_reversals()
     {
         let mut tx = store.tx();
         tx.edit::<ScrollPhysics>(bad_ov_sc)
-            .deceleration_per_ms(f32::NAN)
+            .deceleration_per_ms(nativeview_scroll_physics::ScrollDecelerationPerMs(f32::NAN))
             .spring_omega(f32::NAN)
             .snap_extent(0.0);
         tx.commit_into(&mut changes);

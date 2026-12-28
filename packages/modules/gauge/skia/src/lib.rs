@@ -3,7 +3,9 @@
 //! Paints circular ring gauges (`draw_circle` + `draw_arc`) and linear bar gauges (`draw_rrect`)
 //! directly through the Skia API with zero heap allocations on the paint hot path.
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableSystem,
+};
 use nativeview_gauge::Gauge;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
@@ -12,11 +14,13 @@ use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GaugeSkiaSystem;
 
-impl SkiaTableSystem for GaugeSkiaSystem {
+impl CompositorTableSystem for GaugeSkiaSystem {
     fn slot(&self) -> TableSlot {
         Gauge::slot()
     }
+}
 
+impl SkiaTableSystem for GaugeSkiaSystem {
     fn composites_src_over(&self) -> bool {
         true
     }

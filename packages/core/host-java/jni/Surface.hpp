@@ -45,11 +45,15 @@ struct JavaMeasurer {
   jobject target = nullptr;
   jmethodID measure_view_method = nullptr;
   jmethodID hit_test_view_method = nullptr;
+  jmethodID layout_placeholders_view_method = nullptr;
   /// Reusable `io.github.nativeview.host.ParagraphView` (`GlobalRef`) bound synchronously for each
   /// measure / hit-test callback and unconditionally detached before returning to native code.
   jobject view_obj = nullptr;
   jmethodID view_attach = nullptr;
   jmethodID view_detach = nullptr;
+  jintArray ph_node_ids = nullptr;
+  jfloatArray ph_rects = nullptr;
+  jsize ph_cap = 0;
   nv::host::jni::CachedDirectBuffer text_buf;
   nv::host::jni::CachedDirectBuffer runs_buf;
   nv::host::jni::CachedDirectBuffer families_buf;

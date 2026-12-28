@@ -12,15 +12,14 @@ use std::sync::Arc;
 use nativeview_style::SlotRecipe;
 
 use super::base_resolve::{self, TuneSkinLook};
+use super::controls::{
+    BadgeRecipeProps, BadgeRecipeSlots, CardRecipeProps, CardRecipeSlots, DialogRecipe,
+    DialogRecipeProps, DialogRecipeSlots, InputRecipeProps, InputRecipeSlots, TabsRecipe,
+    TabsRecipeProps, TabsRecipeSlots,
+};
 #[cfg(feature = "button")]
 use super::controls::{
     ButtonRecipeProps, ButtonRecipeSlots, IconButtonRecipeProps, IconButtonRecipeSlots,
-};
-use super::controls::{
-    BadgeRecipeProps, BadgeRecipeSlots, CardRecipeProps, CardRecipeSlots, CheckboxRecipe,
-    CheckboxRecipeProps, CheckboxRecipeSlots, DialogRecipe, DialogRecipeProps, DialogRecipeSlots,
-    InputRecipeProps, InputRecipeSlots, SwitchRecipe, SwitchRecipeProps, SwitchRecipeSlots,
-    TabsRecipe, TabsRecipeProps, TabsRecipeSlots,
 };
 use super::data::{
     AccordionRecipe, AccordionRecipeProps, AccordionRecipeSlots, CollapsibleRecipe,
@@ -28,25 +27,40 @@ use super::data::{
     DatePickerRecipeSlots, SeparatorRecipe, SeparatorRecipeProps, SeparatorRecipeSlots,
     TableRecipe, TableRecipeProps, TableRecipeSlots,
 };
+use super::feedback::{
+    AlertDialogRecipe, AlertDialogRecipeProps, AlertDialogRecipeSlots, EmptyStateRecipe,
+    EmptyStateRecipeProps, EmptyStateRecipeSlots, HoldToConfirmRecipe, HoldToConfirmRecipeProps,
+    HoldToConfirmRecipeSlots, SkeletonRecipe, SkeletonRecipeProps, SkeletonRecipeSlots,
+    SpinnerRecipe, SpinnerRecipeProps, SpinnerRecipeSlots, ToggleRecipe, ToggleRecipeProps,
+    ToggleRecipeSlots,
+};
 use super::forms::{
-    GaugeRecipe, GaugeRecipeProps, GaugeRecipeSlots, PinInputRecipe, PinInputRecipeProps,
-    PinInputRecipeSlots, ProgressRecipe, ProgressRecipeProps,
+    CheckboxRecipe, CheckboxRecipeProps, CheckboxRecipeSlots, GaugeRecipe, GaugeRecipeProps,
+    GaugeRecipeSlots, PasswordInputRecipe, PasswordInputRecipeProps, PasswordInputRecipeSlots,
+    PinInputRecipe, PinInputRecipeProps, PinInputRecipeSlots, ProgressRecipe, ProgressRecipeProps,
     ProgressRecipeSlots, RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupRecipeSlots,
-    SliderRecipe, SliderRecipeProps, SliderRecipeSlots,
+    SliderRecipe, SliderRecipeProps, SliderRecipeSlots, SwitchRecipe, SwitchRecipeProps,
+    SwitchRecipeSlots,
 };
 use super::navigation::{
-    AppShellRecipe, AppShellRecipeProps, AppShellRecipeSlots, NavbarRecipe, NavbarRecipeProps,
-    NavbarRecipeSlots, ToolbarRecipe, ToolbarRecipeProps, ToolbarRecipeSlots,
+    AppShellRecipe, AppShellRecipeProps, AppShellRecipeSlots, BreadcrumbRecipe,
+    BreadcrumbRecipeProps, BreadcrumbRecipeSlots, NavbarRecipe, NavbarRecipeProps,
+    NavbarRecipeSlots, SidebarRecipe, SidebarRecipeProps, SidebarRecipeSlots, SkipLinkRecipe,
+    SkipLinkRecipeProps, SkipLinkRecipeSlots, ToolbarRecipe, ToolbarRecipeProps,
+    ToolbarRecipeSlots,
 };
 #[cfg(feature = "overlays")]
 use super::overlays::{
-    BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeSlots, ComboboxRecipeProps,
-    ComboboxRecipeSlots, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipeProps,
-    DropdownMenuRecipeSlots, HoverCardRecipe, HoverCardRecipeProps, HoverCardRecipeSlots,
-    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps, SelectRecipeSlots, SheetDockRecipe,
-    SheetDockRecipeProps, SheetDockRecipeSlots, SheetRecipe, SheetRecipeProps, SheetRecipeSlots,
-    ToastRecipe, ToastRecipeProps, ToastRecipeSlots, TooltipRecipe, TooltipRecipeProps,
+    ComboboxRecipeProps, ComboboxRecipeSlots, ContextMenuRecipeProps, ContextMenuRecipeSlots,
+    DropdownMenuRecipeProps, DropdownMenuRecipeSlots, HoverCardRecipe, HoverCardRecipeProps,
+    HoverCardRecipeSlots, PopoverRecipeProps, PopoverRecipeSlots, SelectRecipeProps,
+    SelectRecipeSlots, ToastRecipeProps, ToastRecipeSlots, TooltipRecipe, TooltipRecipeProps,
     TooltipRecipeSlots,
+};
+#[cfg(feature = "overlays")]
+use super::sheets::{
+    BottomSheetRecipe, BottomSheetRecipeProps, BottomSheetRecipeSlots, SheetDockRecipe,
+    SheetDockRecipeProps, SheetDockRecipeSlots, SheetRecipe, SheetRecipeProps, SheetRecipeSlots,
 };
 use crate::theme::{PlatformLook, Skin};
 
@@ -318,159 +332,33 @@ define_recipe_theme_slots! {
         InputRecipeSlots,
         "`Input`"
     ),
-    dialog => (
-        with_dialog_recipe,
-        extend_dialog,
-        resolve_dialog,
-        |props: &DialogRecipeProps| DialogRecipe.resolve_slots(props),
-        DialogRecipeProps,
-        DialogRecipeSlots,
-        "`Dialog`"
-    ),
-    tabs => (
-        with_tabs_recipe,
-        extend_tabs,
-        resolve_tabs,
-        |props: &TabsRecipeProps| TabsRecipe.resolve_slots(props),
-        TabsRecipeProps,
-        TabsRecipeSlots,
-        "`TabsRoot`"
-    ),
-    switch => (
-        with_switch_recipe,
-        extend_switch,
-        resolve_switch,
-        |props: &SwitchRecipeProps| SwitchRecipe.resolve_slots(props),
-        SwitchRecipeProps,
-        SwitchRecipeSlots,
-        "`Switch`"
-    ),
-    checkbox => (
-        with_checkbox_recipe,
-        extend_checkbox,
-        resolve_checkbox,
-        |props: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(props),
-        CheckboxRecipeProps,
-        CheckboxRecipeSlots,
-        "`Checkbox`"
-    ),
-    slider => (
-        with_slider_recipe,
-        extend_slider,
-        resolve_slider,
-        |props: &SliderRecipeProps| SliderRecipe.resolve_slots(props),
-        SliderRecipeProps,
-        SliderRecipeSlots,
-        "[`crate::Slider`]"
-    ),
-    radio_group => (
-        with_radio_group_recipe,
-        extend_radio_group,
-        resolve_radio_group,
-        |props: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(props),
-        RadioGroupRecipeProps,
-        RadioGroupRecipeSlots,
-        "`RadioGroup`"
-    ),
-    progress => (
-        with_progress_recipe,
-        extend_progress,
-        resolve_progress,
-        |props: &ProgressRecipeProps| ProgressRecipe.resolve_slots(props),
-        ProgressRecipeProps,
-        ProgressRecipeSlots,
-        "`Progress`"
-    ),
-    gauge => (
-        with_gauge_recipe,
-        extend_gauge,
-        resolve_gauge,
-        |props: &GaugeRecipeProps| GaugeRecipe.resolve_slots(props),
-        GaugeRecipeProps,
-        GaugeRecipeSlots,
-        "`Gauge`"
-    ),
-    pin_input => (
-        with_pin_input_recipe,
-        extend_pin_input,
-        resolve_pin_input,
-        |props: &PinInputRecipeProps| PinInputRecipe.resolve_slots(props),
-        PinInputRecipeProps,
-        PinInputRecipeSlots,
-        "`PinInput`"
-    ),
-    accordion => (
-        with_accordion_recipe,
-        extend_accordion,
-        resolve_accordion,
-        |props: &AccordionRecipeProps| AccordionRecipe.resolve_slots(props),
-        AccordionRecipeProps,
-        AccordionRecipeSlots,
-        "`Accordion`"
-    ),
-    collapsible => (
-        with_collapsible_recipe,
-        extend_collapsible,
-        resolve_collapsible,
-        |props: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(props),
-        CollapsibleRecipeProps,
-        CollapsibleRecipeSlots,
-        "[`crate::Collapsible`]"
-    ),
-    table => (
-        with_table_recipe,
-        extend_table,
-        resolve_table,
-        |props: &TableRecipeProps| TableRecipe.resolve_slots(props),
-        TableRecipeProps,
-        TableRecipeSlots,
-        "[`crate::Table`]"
-    ),
-    date_picker => (
-        with_date_picker_recipe,
-        extend_date_picker,
-        resolve_date_picker,
-        |props: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(props),
-        DatePickerRecipeProps,
-        DatePickerRecipeSlots,
-        "`DatePicker`"
-    ),
-    separator => (
-        with_separator_recipe,
-        extend_separator,
-        resolve_separator,
-        |props: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(props),
-        SeparatorRecipeProps,
-        SeparatorRecipeSlots,
-        "[`crate::Separator`]"
-    ),
-    navbar => (
-        with_navbar_recipe,
-        extend_navbar,
-        resolve_navbar,
-        |props: &NavbarRecipeProps| NavbarRecipe.resolve_slots(props),
-        NavbarRecipeProps,
-        NavbarRecipeSlots,
-        "[`crate::Navbar`]"
-    ),
-    toolbar => (
-        with_toolbar_recipe,
-        extend_toolbar,
-        resolve_toolbar,
-        |props: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(props),
-        ToolbarRecipeProps,
-        ToolbarRecipeSlots,
-        "[`crate::Toolbar`]"
-    ),
-    app_shell => (
-        with_app_shell_recipe,
-        extend_app_shell,
-        resolve_app_shell,
-        |props: &AppShellRecipeProps| AppShellRecipe.resolve_slots(props),
-        AppShellRecipeProps,
-        AppShellRecipeSlots,
-        "[`crate::AppShell`]"
-    ),
+    dialog => (with_dialog_recipe, extend_dialog, resolve_dialog, |p: &DialogRecipeProps| DialogRecipe.resolve_slots(p), DialogRecipeProps, DialogRecipeSlots, "`Dialog`"),
+    tabs => (with_tabs_recipe, extend_tabs, resolve_tabs, |p: &TabsRecipeProps| TabsRecipe.resolve_slots(p), TabsRecipeProps, TabsRecipeSlots, "`TabsRoot`"),
+    switch => (with_switch_recipe, extend_switch, resolve_switch, |p: &SwitchRecipeProps| SwitchRecipe.resolve_slots(p), SwitchRecipeProps, SwitchRecipeSlots, "`Switch`"),
+    checkbox => (with_checkbox_recipe, extend_checkbox, resolve_checkbox, |p: &CheckboxRecipeProps| CheckboxRecipe.resolve_slots(p), CheckboxRecipeProps, CheckboxRecipeSlots, "`Checkbox`"),
+    slider => (with_slider_recipe, extend_slider, resolve_slider, |p: &SliderRecipeProps| SliderRecipe.resolve_slots(p), SliderRecipeProps, SliderRecipeSlots, "[`crate::Slider`]"),
+    radio_group => (with_radio_group_recipe, extend_radio_group, resolve_radio_group, |p: &RadioGroupRecipeProps| RadioGroupRecipe.resolve_slots(p), RadioGroupRecipeProps, RadioGroupRecipeSlots, "`RadioGroup`"),
+    progress => (with_progress_recipe, extend_progress, resolve_progress, |p: &ProgressRecipeProps| ProgressRecipe.resolve_slots(p), ProgressRecipeProps, ProgressRecipeSlots, "`Progress`"),
+    gauge => (with_gauge_recipe, extend_gauge, resolve_gauge, |p: &GaugeRecipeProps| GaugeRecipe.resolve_slots(p), GaugeRecipeProps, GaugeRecipeSlots, "`Gauge`"),
+    pin_input => (with_pin_input_recipe, extend_pin_input, resolve_pin_input, |p: &PinInputRecipeProps| PinInputRecipe.resolve_slots(p), PinInputRecipeProps, PinInputRecipeSlots, "`PinInput`"),
+    password_input => (with_password_input_recipe, extend_password_input, resolve_password_input, |p: &PasswordInputRecipeProps| PasswordInputRecipe.resolve_slots(p), PasswordInputRecipeProps, PasswordInputRecipeSlots, "`PasswordInput`"),
+    skeleton => (with_skeleton_recipe, extend_skeleton, resolve_skeleton, |p: &SkeletonRecipeProps| SkeletonRecipe.resolve_slots(p), SkeletonRecipeProps, SkeletonRecipeSlots, "[`crate::Skeleton`]"),
+    spinner => (with_spinner_recipe, extend_spinner, resolve_spinner, |p: &SpinnerRecipeProps| SpinnerRecipe.resolve_slots(p), SpinnerRecipeProps, SpinnerRecipeSlots, "[`crate::Spinner`]"),
+    empty_state => (with_empty_state_recipe, extend_empty_state, resolve_empty_state, |p: &EmptyStateRecipeProps| EmptyStateRecipe.resolve_slots(p), EmptyStateRecipeProps, EmptyStateRecipeSlots, "[`crate::EmptyState`]"),
+    alert_dialog => (with_alert_dialog_recipe, extend_alert_dialog, resolve_alert_dialog, |p: &AlertDialogRecipeProps| AlertDialogRecipe.resolve_slots(p), AlertDialogRecipeProps, AlertDialogRecipeSlots, "`AlertDialog`"),
+    toggle => (with_toggle_recipe, extend_toggle, resolve_toggle, |p: &ToggleRecipeProps| ToggleRecipe.resolve_slots(p), ToggleRecipeProps, ToggleRecipeSlots, "`Toggle`"),
+    hold_to_confirm => (with_hold_to_confirm_recipe, extend_hold_to_confirm, resolve_hold_to_confirm, |p: &HoldToConfirmRecipeProps| HoldToConfirmRecipe.resolve_slots(p), HoldToConfirmRecipeProps, HoldToConfirmRecipeSlots, "`HoldToConfirm`"),
+    accordion => (with_accordion_recipe, extend_accordion, resolve_accordion, |p: &AccordionRecipeProps| AccordionRecipe.resolve_slots(p), AccordionRecipeProps, AccordionRecipeSlots, "`Accordion`"),
+    collapsible => (with_collapsible_recipe, extend_collapsible, resolve_collapsible, |p: &CollapsibleRecipeProps| CollapsibleRecipe.resolve_slots(p), CollapsibleRecipeProps, CollapsibleRecipeSlots, "[`crate::Collapsible`]"),
+    table => (with_table_recipe, extend_table, resolve_table, |p: &TableRecipeProps| TableRecipe.resolve_slots(p), TableRecipeProps, TableRecipeSlots, "[`crate::Table`]"),
+    date_picker => (with_date_picker_recipe, extend_date_picker, resolve_date_picker, |p: &DatePickerRecipeProps| DatePickerRecipe.resolve_slots(p), DatePickerRecipeProps, DatePickerRecipeSlots, "`DatePicker`"),
+    separator => (with_separator_recipe, extend_separator, resolve_separator, |p: &SeparatorRecipeProps| SeparatorRecipe.resolve_slots(p), SeparatorRecipeProps, SeparatorRecipeSlots, "[`crate::Separator`]"),
+    navbar => (with_navbar_recipe, extend_navbar, resolve_navbar, |p: &NavbarRecipeProps| NavbarRecipe.resolve_slots(p), NavbarRecipeProps, NavbarRecipeSlots, "[`crate::Navbar`]"),
+    toolbar => (with_toolbar_recipe, extend_toolbar, resolve_toolbar, |p: &ToolbarRecipeProps| ToolbarRecipe.resolve_slots(p), ToolbarRecipeProps, ToolbarRecipeSlots, "[`crate::Toolbar`]"),
+    app_shell => (with_app_shell_recipe, extend_app_shell, resolve_app_shell, |p: &AppShellRecipeProps| AppShellRecipe.resolve_slots(p), AppShellRecipeProps, AppShellRecipeSlots, "[`crate::AppShell`]"),
+    sidebar => (with_sidebar_recipe, extend_sidebar, resolve_sidebar, |p: &SidebarRecipeProps| SidebarRecipe.resolve_slots(p), SidebarRecipeProps, SidebarRecipeSlots, "[`crate::Sidebar`]"),
+    breadcrumb => (with_breadcrumb_recipe, extend_breadcrumb, resolve_breadcrumb, |p: &BreadcrumbRecipeProps| BreadcrumbRecipe.resolve_slots(p), BreadcrumbRecipeProps, BreadcrumbRecipeSlots, "[`crate::Breadcrumb`]"),
+    skip_link => (with_skip_link_recipe, extend_skip_link, resolve_skip_link, |p: &SkipLinkRecipeProps| SkipLinkRecipe.resolve_slots(p), SkipLinkRecipeProps, SkipLinkRecipeSlots, "[`crate::SkipLink`]"),
     #[cfg(feature = "overlays")]
     select => (
         with_select_recipe,
@@ -576,7 +464,7 @@ define_recipe_theme_slots! {
         with_toast_recipe,
         extend_toast,
         resolve_toast,
-        |props: &ToastRecipeProps| ToastRecipe.resolve_slots(props),
+        base_resolve::toast,
         ToastRecipeProps,
         ToastRecipeSlots,
         "[`crate::ToastViewport`]"

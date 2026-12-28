@@ -179,9 +179,7 @@ pub fn shader_devtools_plugin(
                     .iter()
                     .map(|n| {
                         let mut copy = n.clone();
-                        if let Some(id) = NodeId::from_raw(copy.node_id) {
-                            copy.effective_paused = ctrl_body.effective_paused(id, copy.paused);
-                        }
+                        copy.effective_paused = ctrl_body.effective_paused(copy.node_id, copy.paused);
                         copy
                     })
                     .collect();
@@ -373,7 +371,7 @@ fn render_shader_tab(
                             )
                             .child(Text(format!(
                                 "#{} · {} · t={:.2}s",
-                                n.node_id,
+                                n.node_id.raw(),
                                 n.program_label(),
                                 n.time_s
                             )))
@@ -400,8 +398,8 @@ fn render_shader_tab(
                     ShaderDiagnosticSeverity::Warning => dt_badge("WARN", p.warn, p.warn_bg),
                 };
                 let prefix = match (d.node_id, d.language) {
-                    (Some(id), Some(lang)) => format!("#{id} [{}] ", lang.as_str()),
-                    (Some(id), None) => format!("#{id} "),
+                    (Some(id), Some(lang)) => format!("#{} [{}] ", id.raw(), lang.as_str()),
+                    (Some(id), None) => format!("#{} ", id.raw()),
                     (None, Some(lang)) => format!("[{}] ", lang.as_str()),
                     (None, None) => String::new(),
                 };

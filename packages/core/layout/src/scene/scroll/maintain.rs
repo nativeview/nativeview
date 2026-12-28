@@ -8,7 +8,7 @@
 use nativeview_abi::table::effect;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{Display, Overflow, Overlay, Position, Scroll};
+use nativeview_tables::tables::{Display, Overflow, Overlay, Position, Scroll, ScrollChildIndex};
 
 use super::super::{ResponsivePatches, StyleCascade};
 
@@ -195,7 +195,7 @@ pub struct MaintainAnchorParams {
     /// Whether horizontal layout direction is right-to-left.
     pub is_rtl: bool,
     /// Minimum eligible child index to anchor (`maintainVisibleContentPosition.minIndexForVisible`).
-    pub min_index: usize,
+    pub min_index: ScrollChildIndex,
     /// Optional previously anchored child used as an O(1) fast-path hint.
     pub hint: Option<NodeId>,
     /// Whether in-flow sibling boxes are ordered along the active axis in tree order.
@@ -428,10 +428,10 @@ pub fn store_find_maintain_anchor(
         is_contents: &is_contents,
     };
     if params.monotonic_1d
-        && let Some(res) = ctx.find_fast_1d(list_parent, params.min_index, params.hint)
+        && let Some(res) = ctx.find_fast_1d(list_parent, params.min_index.as_usize(), params.hint)
     {
         return res;
     }
     let mut idx = 0usize;
-    ctx.find_linear(list_parent, params.min_index, &mut idx, 0)
+    ctx.find_linear(list_parent, params.min_index.as_usize(), &mut idx, 0)
 }

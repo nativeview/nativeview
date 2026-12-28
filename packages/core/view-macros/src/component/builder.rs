@@ -61,7 +61,9 @@ pub(super) fn generate_typestate_builder(
         .map(|i| format_ident!("__NvReq{}", i))
         .collect();
     let unset_ty = quote! { #view::__macro_support::Unset };
-    let unset_args: Vec<TokenStream> = (0..required_props.len()).map(|_| unset_ty.clone()).collect();
+    let unset_args: Vec<TokenStream> = (0..required_props.len())
+        .map(|_| unset_ty.clone())
+        .collect();
     let set_args: Vec<TokenStream> = required_props
         .iter()
         .map(|(_, p)| {

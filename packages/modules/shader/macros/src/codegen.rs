@@ -316,19 +316,7 @@ fn dep_include_tokens(
     Ok(quote! { ::core::include_bytes!(#dep_str) })
 }
 
-fn strip_windows_verbatim_drive(raw: &str) -> &str {
-    if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        let bytes = rest.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            return rest;
-        }
-    }
-    raw
-}
+use nativeview_shader_compiler::strip_windows_verbatim_drive;
 
 fn opt_str_tokens(value: Option<&str>) -> TokenStream {
     match value {

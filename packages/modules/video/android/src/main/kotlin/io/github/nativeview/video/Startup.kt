@@ -52,6 +52,18 @@ class VideoInitializer : Initializer<Unit> {
                 w.putU32(sessionId); w.putI32(code); w.putStr(message)
                 hub.emit(VideoDirectConstants.SERVICE_ID, VideoDirectConstants.EVENT_ERROR, 0, w.toByteArray())
             }
+
+            override fun emitPipChanged(
+                surfaceToken: Long,
+                sessionId: Int,
+                active: Boolean,
+                rejected: Boolean,
+                requestGen: Int,
+            ) {
+                val w = WireCodec.Writer()
+                w.putU32(sessionId); w.putBool(active); w.putBool(rejected); w.putU32(requestGen)
+                hub.emit(VideoDirectConstants.SERVICE_ID, VideoDirectConstants.EVENT_PIP_CHANGED, 0, w.toByteArray())
+            }
         }
         NvServiceRegistry.registerDefaultProviderFactory(VideoDirectConstants.SERVICE_ID) {
             AndroidVideoHost(context = appCtx, eventSink = sink)

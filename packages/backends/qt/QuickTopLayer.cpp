@@ -9,6 +9,13 @@
 
 #include <nv/host/top_layer_scene.hpp>
 
+#include <QBuffer>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+
+#include <array>
 #include <cstdint>
 #include <utility>
 
@@ -26,6 +33,7 @@ void NvQtQuickItem::Impl::Adapter::set_top_layers(std::span<const host::TopLayer
       v->top_layer_pos = pos;
       host->mark_dirty(*v);
     }
+    host->sync_subtree_native_items(*v);
     host->top_layers_.push_back(TopLayerMount{v, e.item});
   }
   // `RetainedTree` hands the list over only when it changed.
@@ -81,6 +89,57 @@ void NvQtQuickItem::Impl::settle_overlay_focus() {
         return live();
       });
   if (live()) settling_focus_ = false;
+}
+
+bool NvQtQuickItem::Impl::handle_paste_shortcut(const QuickNodeView* focused, uint32_t flags) {
+  const uint32_t modal_id = tree_.top_layer().topmost_modal();
+  const QuickNodeView* start = focused;
+  if (start == nullptr) {
+    if (modal_id != 0u) {
+      QuickNodeView* const* found = tree_.find(modal_id);
+      if (found == nullptr || *found == nullptr) return false;
+      start = *found;
+    } else {
+      start = &root_;
+    }
+  } else if (modal_id != 0u && is_inert(*start)) {
+    return false;
+  }
+  const QuickNodeView* listener = nullptr;
+  for (const QuickNodeView* v = start; v != nullptr; v = v->parent) {
+    if (v->disabled) return false;
+    if (listener == nullptr && v->wants(NV_INTERACTION_EVENT_PASTE)) listener = v;
+    if (v->top_layer || (modal_id != 0u && v->id == modal_id)) break;
+  }
+  const uint32_t target = listener != nullptr ? listener->id : start->id;
+  if (target == 0u) return false;
+  QClipboard* cb = QGuiApplication::clipboard();
+  const QMimeData* mime = cb != nullptr ? cb->mimeData() : nullptr;
+  std::optional<QByteArray> text_utf8, html_utf8;
+  QByteArray png_bytes;
+  if (mime != nullptr) {
+    if (mime->hasText()) text_utf8 = mime->text().toUtf8();
+    if (mime->hasHtml()) html_utf8 = mime->html().toUtf8();
+    if (mime->hasImage()) {
+      const QImage img = qvariant_cast<QImage>(mime->imageData());
+      if (!img.isNull()) { QBuffer buf(&png_bytes); buf.open(QIODevice::WriteOnly); (void)img.save(&buf, "PNG"); }
+    }
+  }
+  std::optional<std::string_view> opt_text, opt_html;
+  if (text_utf8) opt_text = std::string_view(text_utf8->constData(), static_cast<size_t>(text_utf8->size()));
+  if (html_utf8) opt_html = std::string_view(html_utf8->constData(), static_cast<size_t>(html_utf8->size()));
+  std::array<host::PasteFileSpan, 1> files{};
+  size_t file_count = 0u;
+  if (!png_bytes.isEmpty()) {
+    files[0] = host::PasteFileSpan{"clipboard.png", "image/png",
+                                   std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png_bytes.constData()),
+                                                            static_cast<size_t>(png_bytes.size()))};
+    file_count = 1u;
+  }
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  (void)dispatch_paste_ex(target, opt_text, opt_html, std::span<const host::PasteFileSpan>(files.data(), file_count),
+                          false, flags, &disp);
+  return host::key_default_prevented(disp);
 }
 
 }  // namespace nv::qt

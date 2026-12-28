@@ -137,3 +137,110 @@ public struct NvTextSelection: Equatable, Hashable, Sendable {
         return NSRange(location: start, length: max(end, start) - start)
     }
 }
+
+/// Surface-space caret or selection bounding rectangle (`TextInputEvent.selectionRect = 6`).
+public struct NvTextSelectionRect: Equatable, Hashable, Sendable {
+    public let x: Float
+    public let y: Float
+    public let width: Float
+    public let height: Float
+    public let isRange: Bool
+    public let clipped: Bool
+    public let rtl: Bool
+    public let composing: Bool
+    public let queryGen: UInt32
+
+    public init(
+        x: Float,
+        y: Float,
+        width: Float,
+        height: Float,
+        isRange: Bool = false,
+        clipped: Bool = false,
+        rtl: Bool = false,
+        composing: Bool = false,
+        queryGen: UInt32 = 0
+    ) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.isRange = isRange
+        self.clipped = clipped
+        self.rtl = rtl
+        self.composing = composing
+        self.queryGen = queryGen
+    }
+
+    public static let liveQuerySentinel: UInt32 =
+        UInt32(truncatingIfNeeded: NvTextInputSelectionPolicy.textInputRectQueryLive)
+
+    public func encodePayload() -> [UInt32] {
+        let clean: (Float) -> Float = { $0.isFinite ? $0 : 0 }
+        let cleanDim: (Float) -> Float = { ($0.isFinite && $0 > 0) ? $0 : 0 }
+        var flags = UInt32(NvTextInputSelectionPolicy.textInputRectFlagPresent)
+        if isRange { flags |= UInt32(NvTextInputSelectionPolicy.textInputRectFlagRange) }
+        if clipped { flags |= UInt32(NvTextInputSelectionPolicy.textInputRectFlagClipped) }
+        if rtl { flags |= UInt32(NvTextInputSelectionPolicy.textInputRectFlagRtl) }
+        if composing { flags |= UInt32(NvTextInputSelectionPolicy.textInputRectFlagComposing) }
+        return [
+            clean(x).bitPattern,
+            clean(y).bitPattern,
+            cleanDim(width).bitPattern,
+            cleanDim(height).bitPattern,
+            flags,
+            queryGen,
+        ]
+    }
+
+    public static func decodePayload(_ words: [UInt32]) -> NvTextSelectionRect? {
+        guard words.count >= 6 else { return nil }
+        let flags = words[4]
+        guard (flags & UInt32(NvTextInputSelectionPolicy.textInputRectFlagPresent)) != 0 else { return nil }
+        let x = Float(bitPattern: words[0])
+        let y = Float(bitPattern: words[1])
+        let w = Float(bitPattern: words[2])
+        let h = Float(bitPattern: words[3])
+        guard x.isFinite, y.isFinite, w.isFinite, h.isFinite, w >= 0, h >= 0 else { return nil }
+        return NvTextSelectionRect(
+            x: x,
+            y: y,
+            width: w,
+            height: h,
+            isRange: (flags & UInt32(NvTextInputSelectionPolicy.textInputRectFlagRange)) != 0,
+            clipped: (flags & UInt32(NvTextInputSelectionPolicy.textInputRectFlagClipped)) != 0,
+            rtl: (flags & UInt32(NvTextInputSelectionPolicy.textInputRectFlagRtl)) != 0,
+            composing: (flags & UInt32(NvTextInputSelectionPolicy.textInputRectFlagComposing)) != 0,
+            queryGen: words[5]
+        )
+    }
+}
+
+/// Generation tracker and steady-state deduplicator for `NvTextSelectionRect` events.
+public struct NvControlledSelectionRect: Sendable {
+    private var lastQueryGen: UInt32 = 0
+    private var lastEmitted: NvTextSelectionRect?
+
+    public init() {}
+
+    public mutating func shouldRunQuery(_ queryGen: UInt32) -> Bool {
+        if queryGen == 0 {
+            lastQueryGen = 0
+            return false
+        }
+        if queryGen == lastQueryGen { return false }
+        lastQueryGen = queryGen
+        return true
+    }
+
+    public mutating func shouldEmit(_ rect: NvTextSelectionRect) -> Bool {
+        if rect.queryGen != 0 { return true }
+        if lastEmitted == rect { return false }
+        lastEmitted = rect
+        return true
+    }
+
+    public mutating func onUnsubscribed() {
+        lastEmitted = nil
+    }
+}

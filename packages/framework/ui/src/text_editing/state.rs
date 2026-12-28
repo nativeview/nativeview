@@ -6,9 +6,10 @@ use std::rc::Rc;
 use nativeview_abi::EventFlags;
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, create_effect, untrack};
 use nativeview_text_input::{
-    TextInput as TextInputTable, TextInputEvent, TextSelection, text_input_selection,
+    TextInput as TextInputTable, TextInputEvent, TextRectQuery, TextSelection, TextSelectionRect,
+    text_input_selection, text_input_selection_rect,
 };
-use nativeview_view::{ModifierList, TypedEventModifier};
+use nativeview_view::{ModifierList, TypedEventModifier, WhenModifier};
 
 use crate::components::NativeTextInput;
 use crate::undo_redo::{UndoRedoKeyAction, UndoRedoStack, coalesce_key};
@@ -87,6 +88,13 @@ pub struct TextEditorState {
     selection: LocalSignal<TextSelection>,
     value_gen: LocalSignal<u32>,
     selection_gen: LocalSignal<u32>,
+    selection_rect: LocalSignal<Option<TextSelectionRect>>,
+    live_selection_rect: LocalSignal<Option<TextSelectionRect>>,
+    queried_selection_rect: LocalSignal<Option<TextSelectionRect>>,
+    rect_query: LocalSignal<TextRectQuery>,
+    rect_query_gen: LocalSignal<u32>,
+    pending_rect_query: LocalSignal<bool>,
+    track_rect: LocalSignal<bool>,
     history: LocalSignal<UndoRedoStack<TextSnapshot>>,
     composing: LocalSignal<bool>,
     /// Caret kept while an arrow key navigates a list: hosts that also move the native caret
@@ -117,6 +125,13 @@ impl TextEditorState {
             selection: LocalSignal::new(caret),
             value_gen: LocalSignal::new(0),
             selection_gen: LocalSignal::new(0),
+            selection_rect: LocalSignal::new(None),
+            live_selection_rect: LocalSignal::new(None),
+            queried_selection_rect: LocalSignal::new(None),
+            rect_query: LocalSignal::new(TextRectQuery::LiveSelection),
+            rect_query_gen: LocalSignal::new(0),
+            pending_rect_query: LocalSignal::new(false),
+            track_rect: LocalSignal::new(false),
             history: LocalSignal::new(
                 UndoRedoStack::new(TextSnapshot::new(initial, caret))
                     .with_max_depth(MAX_UNDO_STEPS),
@@ -155,6 +170,48 @@ impl TextEditorState {
     /// Returns the selection without tracking it.
     pub fn peek_selection(self) -> TextSelection {
         self.selection.peek()
+    }
+
+    /// Tracks and returns the latest host-reported caret/selection bounding rect (in surface
+    /// logical coordinates), updated by both live caret moves (when [`Self::enable_selection_rect`]
+    /// is enabled) and matching [`Self::query_rect`] answers.
+    pub fn selection_rect(self) -> Option<TextSelectionRect> {
+        self.selection_rect.get()
+    }
+
+    /// Returns the latest host-reported caret/selection bounding rect without tracking it.
+    pub fn peek_selection_rect(self) -> Option<TextSelectionRect> {
+        self.selection_rect.peek()
+    }
+
+    /// Tracks and returns the latest live (`query_gen == 0`) caret/selection bounding rect.
+    pub fn live_selection_rect(self) -> Option<TextSelectionRect> {
+        self.live_selection_rect.get()
+    }
+
+    /// Tracks and returns the latest explicit [`Self::query_rect`] answer matching the current
+    /// `rect_query_gen` (stale generations are ignored).
+    pub fn queried_selection_rect(self) -> Option<TextSelectionRect> {
+        self.queried_selection_rect.get()
+    }
+
+    /// Enables live caret/selection bounding-rect reporting from the host (safe before or after
+    /// [`Self::bind`]).
+    pub fn enable_selection_rect(self) -> Self {
+        self.track_rect.set(true);
+        self
+    }
+
+    /// Requests an explicit bounding-rect query for `query` (live caret/selection or specific
+    /// UTF-8 byte offset/range, e.g. the `@` trigger offset of a mention popover). Clears any
+    /// previous [`Self::queried_selection_rect`] until the new generation arrives, and subscribes
+    /// `SelectionRect` only until answered unless [`Self::enable_selection_rect`] is enabled.
+    pub fn query_rect(self, query: TextRectQuery) {
+        self.queried_selection_rect.set(None);
+        self.pending_rect_query.set(true);
+        self.rect_query.set(query);
+        let next = self.rect_query_gen.peek().wrapping_add(1).max(1);
+        self.rect_query_gen.set(next);
     }
 
     /// Tracks and borrows the undo steps.
@@ -381,7 +438,30 @@ impl TextEditorState {
                         self.native_selection(sel);
                     }
                 }),
-            });
+            })
+            .with(WhenModifier::new(
+                move || self.track_rect.get() || self.pending_rect_query.get(),
+                move || TypedEventModifier::<TextInputTable> {
+                    event: TextInputEvent::SelectionRect,
+                    listener: Rc::new(move |cx| {
+                        let Some(rect) = text_input_selection_rect(cx.event()) else {
+                            return;
+                        };
+                        if rect.query_gen != 0 {
+                            // Reject stale or out-of-order answers from superseded queries.
+                            if rect.query_gen != self.rect_query_gen.peek() {
+                                return;
+                            }
+                            self.pending_rect_query.set(false);
+                            self.queried_selection_rect.set(Some(rect));
+                            self.selection_rect.set(Some(rect));
+                        } else if self.track_rect.peek() {
+                            self.live_selection_rect.set(Some(rect));
+                            self.selection_rect.set(Some(rect));
+                        }
+                    }),
+                },
+            ));
         input
             .value(move || self.text.get())
             .value_gen(move || self.value_gen.get())
@@ -390,6 +470,8 @@ impl TextEditorState {
                 Some(self.selection.peek())
             })
             .selection_gen(move || self.selection_gen.get())
+            .rect_query(move || Some(self.rect_query.get()))
+            .rect_query_gen(move || self.rect_query_gen.get())
             .with(events)
             .on_composition_start(move |_: String| self.composing.set(true))
             .on_composition_end(move |_: String| self.composing.set(false))

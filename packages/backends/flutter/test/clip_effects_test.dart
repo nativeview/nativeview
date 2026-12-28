@@ -201,6 +201,50 @@ void main() {
           reason: 'point inside star top arm hits clipped box');
     });
 
+    test('clip-path BoxShape::Path honors NonZero vs EvenOdd fill rule in paint and hit-test', () async {
+      // Same 5-point self-intersecting star in pixel coordinates: NonZero fills & hits center (50, 52),
+      // EvenOdd clips out center to white & misses box.
+      const starPx = <(double, double)>[
+        (50.0, 0.0),
+        (80.0, 100.0),
+        (0.0, 38.0),
+        (100.0, 38.0),
+        (20.0, 100.0),
+      ];
+      final nzBytes = encodeBoxShapePathPoints(starPx, nonZero: true);
+      final eoBytes = encodeBoxShapePathPoints(starPx, nonZero: false);
+      expect(nvBoxShapeIsNonZero(nzBytes), isTrue);
+      expect(nvBoxShapeIsNonZero(eoBytes), isFalse);
+
+      Future<(Uint8List, NvSceneTree, int, int)> runCase(Uint8List bytes) async {
+        final b = SceneBuilder();
+        final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+        final box = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: root);
+        _fill(b, root, packRgba(255, 255, 255));
+        _fill(b, box, packRgba(0, 0, 255));
+        b.bits(visualShape, box, VisualTable.clipPath, 15);
+        final payloads = <int, (Key64, Uint8List)>{
+          15: (VisualTable.clipPathResourceKind, bytes),
+        };
+        final px = await _paint(b, payloads: payloads);
+        final res = InMemorySceneResources(payloads);
+        final tree = NvSceneTree(b.build(), resources: res, boxShapes: _boxShapes);
+        return (px, tree, tree.s.indexOf(root), tree.s.indexOf(box));
+      }
+
+      final (nzPx, nzTree, nzRoot, nzBox) = await runCase(nzBytes);
+      expect(pixelAt(nzPx, 100, 50, 52), _blue, reason: 'NonZero SVG path star center is filled');
+      expect(pixelAt(nzPx, 100, 50, 18), _blue, reason: 'NonZero SVG path star arm is filled');
+      expect(pixelAt(nzPx, 100, 5, 5), _white, reason: 'Outside star stays white');
+      expect(nzTree.deepestAt(const Offset(50, 52), (_) => true), nzBox, reason: 'NonZero center hits');
+
+      final (eoPx, eoTree, eoRoot, eoBox) = await runCase(eoBytes);
+      expect(pixelAt(eoPx, 100, 50, 52), _white, reason: 'EvenOdd SVG path star center is clipped out');
+      expect(pixelAt(eoPx, 100, 50, 18), _blue, reason: 'EvenOdd SVG path star arm is filled');
+      expect(eoTree.deepestAt(const Offset(50, 52), (_) => true), eoRoot, reason: 'EvenOdd center misses');
+      expect(eoTree.deepestAt(const Offset(50, 18), (_) => true), eoBox, reason: 'EvenOdd arm hits');
+    });
+
     test('contentSize honors ScrollTable virtualTotalWidth and virtualTotalHeight', () {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));

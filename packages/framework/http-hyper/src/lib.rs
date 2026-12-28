@@ -52,7 +52,7 @@
 //!
 //! ## Key Types & Architecture
 //!
-//! - [`HttpBody`] & [`ChannelBody`]: Unified response body supporting zero-overhead buffered
+//! - [`HttpBody`] & [`ChannelBody`]: Unified response body supporting direct buffered
 //!   [`HttpBody::Full`] replies and backpressured streaming [`HttpBody::Stream`] channels (used by
 //!   `nativeview-ssr` and `nativeview-sync-server`).
 //! - [`collect_body_limited`] & [`collect_body_limited_timeout`]: Per-frame bounded body readers
@@ -95,6 +95,7 @@ pub use client::{
 };
 #[cfg(feature = "server")]
 pub use server::{
+    websocket_upgrade,
     body_read_error_response, is_transient_connection_accept_error, serve_connections_with_config,
     serve_rpc_with_shutdown, serve_service_with_config, serve_service_with_shutdown,
     NvHyperService, ServeConfig,

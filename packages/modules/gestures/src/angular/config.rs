@@ -14,6 +14,32 @@ use nativeview_physics::{
     DecaySpec, RubberBandSpec, SpringSpec, VelocityMs, VelocityTrackerConfig,
 };
 
+/// Typed signed detent index reported by [`super::AngularDrag`] / [`super::AngularDragSample`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AngularDetentIndex(pub i32);
+
+impl AngularDetentIndex {
+    /// Returns the raw signed `i32` detent index.
+    #[inline(always)]
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// Returns the raw signed `i32` detent index.
+    #[inline(always)]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+impl From<i32> for AngularDetentIndex {
+    #[inline(always)]
+    fn from(v: i32) -> Self {
+        Self(v)
+    }
+}
+
 /// Default center dead-zone radius in logical dp.
 pub const DEFAULT_ANGULAR_MIN_RADIUS: f32 = 12.0;
 

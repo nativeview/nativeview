@@ -2,13 +2,14 @@
 //! zero-allocation `TraitKey` implementations.
 
 use super::types::{
-    f32_changed, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier, DisplayCutout,
-    HostToolkit, KeyboardInsets, Locale, PlatformOs, PointerKind, SafeAreaInsets, SizeClass,
-    TextScale, UiDensity, ViewportOrientation,
+    browser_alignment_changed, f32_changed, BrowserViewportAlignment, ColorScheme, ContainerSize,
+    DeviceFormFactor, DeviceTier, DisplayCornerRadii, DisplayCutout, HostToolkit, KeyboardInsets,
+    Locale, PlatformOs, PointerKind, SafeAreaInsets, SizeClass, TextScale, UiDensity,
+    ViewportOrientation,
 };
 
 /// Number of built-in fast-path trait slots stored directly inside [`BuiltinTraits`].
-pub const BUILTIN_TRAIT_COUNT: usize = 21;
+pub const BUILTIN_TRAIT_COUNT: usize = 23;
 
 /// Compile-time slot index for every built-in fast-path trait.
 #[repr(u8)]
@@ -56,6 +57,10 @@ pub enum BuiltinTraitSlot {
     DeviceTier = 19,
     /// Exact hardware display cutout geometry (`DisplayCutout`).
     DisplayCutout = 20,
+    /// Hardware display corner radii (`DisplayCornerRadii`).
+    DisplayCornerRadii = 21,
+    /// Browser/Safari physical viewport & toolbar alignment (`BrowserViewportAlignment`).
+    BrowserViewportAlignment = 22,
 }
 
 impl BuiltinTraitSlot {
@@ -94,6 +99,8 @@ impl BuiltinTraitSlot {
         Self::KeyboardInsets,
         Self::DeviceTier,
         Self::DisplayCutout,
+        Self::DisplayCornerRadii,
+        Self::BrowserViewportAlignment,
     ];
 }
 
@@ -190,6 +197,10 @@ pub struct BuiltinTraits {
     pub device_tier: DeviceTier,
     /// Exact hardware display cutout geometry (notch, Dynamic Island, punch-hole, waterfall).
     pub display_cutout: DisplayCutout,
+    /// Hardware display corner radii in logical points plus continuous curvature flag.
+    pub display_corners: DisplayCornerRadii,
+    /// Calibrated Safari/browser physical viewport and under-toolbar alignment geometry.
+    pub browser_viewport_alignment: BrowserViewportAlignment,
 }
 
 impl Default for BuiltinTraits {
@@ -216,6 +227,8 @@ impl Default for BuiltinTraits {
             locale: Locale::EN_US,
             device_tier: DeviceTier::Standard,
             display_cutout: DisplayCutout::NONE,
+            display_corners: DisplayCornerRadii::ZERO,
+            browser_viewport_alignment: BrowserViewportAlignment::NONE,
         }
     }
 }
@@ -399,6 +412,22 @@ impl BuiltinTraits {
                 self.display_cutout = next;
                 changed
             }
+            BuiltinTraitSlot::DisplayCornerRadii => {
+                let next = src.display_corners.sanitized();
+                let changed = f32_changed(self.display_corners.top_left, next.top_left)
+                    || f32_changed(self.display_corners.top_right, next.top_right)
+                    || f32_changed(self.display_corners.bottom_right, next.bottom_right)
+                    || f32_changed(self.display_corners.bottom_left, next.bottom_left)
+                    || self.display_corners.continuous != next.continuous;
+                self.display_corners = next;
+                changed
+            }
+            BuiltinTraitSlot::BrowserViewportAlignment => {
+                let next = src.browser_viewport_alignment.sanitized();
+                let changed = browser_alignment_changed(&self.browser_viewport_alignment, &next);
+                self.browser_viewport_alignment = next;
+                changed
+            }
         }
     }
 
@@ -447,6 +476,28 @@ impl BuiltinTraits {
             }
             BuiltinTraitSlot::DeviceTier => self.device_tier == other.device_tier,
             BuiltinTraitSlot::DisplayCutout => self.display_cutout == other.display_cutout,
+            BuiltinTraitSlot::DisplayCornerRadii => {
+                !f32_changed(self.display_corners.top_left, other.display_corners.top_left)
+                    && !f32_changed(
+                        self.display_corners.top_right,
+                        other.display_corners.top_right,
+                    )
+                    && !f32_changed(
+                        self.display_corners.bottom_right,
+                        other.display_corners.bottom_right,
+                    )
+                    && !f32_changed(
+                        self.display_corners.bottom_left,
+                        other.display_corners.bottom_left,
+                    )
+                    && self.display_corners.continuous == other.display_corners.continuous
+            }
+            BuiltinTraitSlot::BrowserViewportAlignment => {
+                !browser_alignment_changed(
+                    &self.browser_viewport_alignment,
+                    &other.browser_viewport_alignment,
+                )
+            }
         }
     }
 }

@@ -7,6 +7,7 @@ use nativeview_codegen::FlatRecordSamples;
 use nativeview_store::{FlatResource, Rgba};
 use nativeview_tables::filter::{ColorMatrix, FILTER_LIST_RECORD, Filter, FilterList, FilterListRes};
 use nativeview_tables::paint::GradientStop;
+use nativeview_tables::shape::{BoxShape, DimCoord};
 use nativeview_tables::tables::{
     BOX_SHADOWS_RECORD, BoxShadow, BoxShadows, MASK_IMAGE_RECORD, MaskImage, MaskImageRes, MaskMode,
 };
@@ -39,6 +40,17 @@ pub(crate) fn flat_record_samples() -> Vec<FlatRecordSamples> {
                 ("radial", mask(MaskImage::radial(0.5, 0.25, 1.2, 0.8, stops()).with_mode(MaskMode::Luminance))),
                 ("conic outside the box", mask(MaskImage::conic(-0.25, 1.5, 1.25, stops()))),
                 ("image", mask(MaskImage::image("data:image/svg+xml;base64,PHN2Zz4=").with_mode(MaskMode::Luminance))),
+                (
+                    "cutout",
+                    mask(MaskImage::cutout_clipped([
+                        BoxShape::Capsule,
+                        BoxShape::Circle {
+                            cx: DimCoord::pct(0.5),
+                            cy: DimCoord::pct(0.5),
+                            radius: DimCoord::px(12.0),
+                        },
+                    ])),
+                ),
             ],
         },
         FlatRecordSamples {
@@ -108,11 +120,17 @@ mod tests {
                     _ => FilterListRes::validate(&words),
                 };
                 // Rust also parses the typed functions in front of the filter stages, which the
-                // hosts skip: it may reject a payload whose stages are fine.
-                let skips_functions = kind == "nv.res.filter_list"
+                // hosts skip, and validates embedded `nv.res.box_shape` words inside `Cutout`
+                // mask slices (which hosts hand off to their `BoxShape` decoder).
+                let rust_tighter = (kind == "nv.res.filter_list"
                     && !v.name.starts_with("payload")
-                    && words.get(..3).is_some_and(|h| h[0] != 0 || h[2] != 4);
-                if skips_functions {
+                    && (words.get(..3).is_some_and(|h| h[0] != 0 || h[2] != 4)
+                        || v.name.contains(" f ")))
+                    || (kind == "nv.res.mask_image"
+                        && !v.name.starts_with("payload")
+                        && !v.name.starts_with("literal")
+                        && words.first().is_some_and(|h| (h & 0xFF) == nativeview_abi::NV_MASK_IMAGE_TAG_CUTOUT));
+                if rust_tighter {
                     assert!(!stored || v.values.is_some(), "{kind}: {}", v.name);
                 } else {
                     assert_eq!(stored, v.values.is_some(), "{kind}: {}", v.name);

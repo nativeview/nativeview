@@ -9,10 +9,10 @@ use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
 #[cfg(feature = "overlays")]
 use nativeview_view::ModifierList;
 
-#[cfg(feature = "overlays")]
-use crate::parts::OverlaySpec;
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::selected_text;
+#[cfg(feature = "overlays")]
+use crate::parts::OverlaySpec;
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -22,54 +22,11 @@ use crate::theme::{Layer, Theme};
 /// [`nativeview_primitives::combobox`].
 pub use nativeview_primitives::combobox::ListOption;
 
-/// First enabled index in `0..len`.
-#[inline]
-pub fn first_enabled_index(len: usize, is_disabled: impl Fn(usize) -> bool) -> Option<usize> {
-    (0..len).find(|&i| !is_disabled(i))
-}
-
-/// Last enabled index in `0..len`.
-#[inline]
-pub fn last_enabled_index(len: usize, is_disabled: impl Fn(usize) -> bool) -> Option<usize> {
-    (0..len).rev().find(|&i| !is_disabled(i))
-}
-
-/// Steps from `current` forward or backward skipping disabled indices (optionally wrapping).
-pub fn step_enabled_index(
-    len: usize,
-    current: Option<usize>,
-    forward: bool,
-    wrap: bool,
-    is_disabled: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    if len == 0 {
-        return None;
-    }
-    let Some(cur) = current.filter(|&i| i < len) else {
-        return if forward {
-            first_enabled_index(len, is_disabled)
-        } else {
-            last_enabled_index(len, is_disabled)
-        };
-    };
-    if wrap {
-        for step in 1..=len {
-            let idx = if forward {
-                (cur + step) % len
-            } else {
-                (cur + len - (step % len)) % len
-            };
-            if !is_disabled(idx) {
-                return Some(idx);
-            }
-        }
-        None
-    } else if forward {
-        ((cur + 1)..len).find(|&i| !is_disabled(i))
-    } else {
-        (0..cur).rev().find(|&i| !is_disabled(i))
-    }
-}
+/// First enabled, last enabled, and wrapping/clamped enabled index steppers single-sourced from
+/// [`nativeview_primitives::choice_group`].
+pub use nativeview_primitives::choice_group::{
+    first_enabled_index, last_enabled_index, step_enabled_index,
+};
 
 /// Shared anchored `[popover="auto"]` surface style for `Select` and `Combobox` listboxes.
 pub fn listbox_popover_style(theme: &Theme) -> TypedStyle {
@@ -128,11 +85,7 @@ pub fn listbox_option_style(theme: &Theme, highlighted: bool, disabled: bool) ->
 }
 
 /// Shared option label text style for `Select` and `Combobox` listboxes.
-pub fn listbox_option_text_style(
-    theme: &Theme,
-    selected: bool,
-    highlighted: bool,
-) -> TypedStyle {
+pub fn listbox_option_text_style(theme: &Theme, selected: bool, highlighted: bool) -> TypedStyle {
     TypedStyle::new()
         .flex_shrink(1.0)
         .min_width_px(0.0)

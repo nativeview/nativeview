@@ -8,8 +8,9 @@
 //!
 //! [`CircularArc`] is the same construction for code that draws rings: gauges, dials, progress.
 
-use core::f64::consts::{FRAC_PI_2, PI, TAU};
+use core::f32::consts::{FRAC_PI_2, PI};
 
+use nativeview_abi::svg_path::{self, SvgPathCmd};
 use nativeview_abi::ColorRgba;
 
 use super::{
@@ -17,8 +18,8 @@ use super::{
 };
 
 /// Appends the cubics of the arc from `from` to `to` (radii `rx`/`ry`, x-axis rotation in
-/// degrees, SVG `large-arc` / `sweep` flags). Identical endpoints draw nothing; a zero radius
-/// draws a straight line, both as the SVG spec requires.
+/// degrees, SVG `large-arc` / `sweep` flags). Delegates to [`svg_path::push_svg_arc`].
+#[allow(dead_code)]
 pub(crate) fn push_arc(
     out: &mut Vec<VectorPathCmd>,
     from: (f32, f32),
@@ -28,57 +29,9 @@ pub(crate) fn push_arc(
     sweep: bool,
     to: (f32, f32),
 ) {
-    if from == to {
-        return;
-    }
-    let (mut rx, mut ry) = (f64::from(radii.0).abs(), f64::from(radii.1).abs());
-    if rx < 1e-9 || ry < 1e-9 || !rx.is_finite() || !ry.is_finite() {
-        out.push(VectorPathCmd::LineTo(to.0, to.1));
-        return;
-    }
-    let (x0, y0) = (f64::from(from.0), f64::from(from.1));
-    let (x1, y1) = (f64::from(to.0), f64::from(to.1));
-    let phi = f64::from(x_axis_rotation_deg).to_radians();
-    let (sin_phi, cos_phi) = if phi.is_finite() { phi.sin_cos() } else { (0.0, 1.0) };
-
-    // B.2.4 step 1: the midpoint in the ellipse's rotated frame.
-    let (dx2, dy2) = ((x0 - x1) * 0.5, (y0 - y1) * 0.5);
-    let x1p = cos_phi * dx2 + sin_phi * dy2;
-    let y1p = -sin_phi * dx2 + cos_phi * dy2;
-    // B.2.5: radii too small to reach both endpoints scale up uniformly.
-    let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
-    if lambda > 1.0 {
-        let s = lambda.sqrt();
-        rx *= s;
-        ry *= s;
-    }
-    // Step 2: the center in the rotated frame.
-    let (rx2, ry2) = (rx * rx, ry * ry);
-    let den = rx2 * y1p * y1p + ry2 * x1p * x1p;
-    let num = (rx2 * ry2 - den).max(0.0);
-    let mut coef = if den > 0.0 { (num / den).sqrt() } else { 0.0 };
-    if large_arc == sweep {
-        coef = -coef;
-    }
-    let cxp = coef * rx * y1p / ry;
-    let cyp = -coef * ry * x1p / rx;
-    // Step 3: the center in user space and the start / sweep angles.
-    let cx = cos_phi * cxp - sin_phi * cyp + (x0 + x1) * 0.5;
-    let cy = sin_phi * cxp + cos_phi * cyp + (y0 + y1) * 0.5;
-    let theta1 = ((y1p - cyp) / ry).atan2((x1p - cxp) / rx);
-    let theta2 = ((-y1p - cyp) / ry).atan2((-x1p - cxp) / rx);
-    let mut delta = theta2 - theta1;
-    if sweep && delta < 0.0 {
-        delta += TAU;
-    } else if !sweep && delta > 0.0 {
-        delta -= TAU;
-    }
-
-    let map = |ux: f64, uy: f64| -> (f32, f32) {
-        let (ex, ey) = (rx * ux, ry * uy);
-        ((cx + cos_phi * ex - sin_phi * ey) as f32, (cy + sin_phi * ex + cos_phi * ey) as f32)
-    };
-    push_sweep(out, theta1, delta, map, Some(to));
+    svg_path::push_svg_arc(from, radii, x_axis_rotation_deg, large_arc, sweep, to, |cmd| {
+        out.push(cmd);
+    });
 }
 
 /// Appends the cubics of the unit-circle sweep `delta` from angle `theta`, mapped by `map`. `end`
@@ -90,21 +43,11 @@ fn push_sweep(
     map: impl Fn(f64, f64) -> (f32, f32),
     end: Option<(f32, f32)>,
 ) {
-    let segments = (delta.abs() / FRAC_PI_2 - 1e-9).ceil().clamp(1.0, 4.0);
-    let step = delta / segments;
-    let k = 4.0 / 3.0 * (step * 0.25).tan();
-    let mut a = theta;
-    for i in 0..segments as u32 {
-        let b = a + step;
-        let (sa, ca) = a.sin_cos();
-        let (sb, cb) = b.sin_cos();
-        let c1 = map(ca - k * sa, sa + k * ca);
-        let c2 = map(cb + k * sb, sb - k * cb);
-        let last = i + 1 == segments as u32;
-        let to = end.filter(|_| last).unwrap_or_else(|| map(cb, sb));
-        out.push(VectorPathCmd::CubicTo(c1.0, c1.1, c2.0, c2.1, to.0, to.1));
-        a = b;
-    }
+    svg_path::push_unit_arc_sweep(theta, delta, map, end, |cmd| {
+        if let SvgPathCmd::CubicTo(x1, y1, x2, y2, x, y) = cmd {
+            out.push(VectorPathCmd::CubicTo(x1, y1, x2, y2, x, y));
+        }
+    });
 }
 
 /// Appends a closed axis-aligned ellipse (`MoveTo` at its rightmost point, two half arcs, `Close`).
@@ -306,7 +249,7 @@ impl CircularArc {
             let dir_t = if to < from { -1.0 } else { 1.0 };
             return vec![self.slice_gradient(width, stops, (from, to), reach * dir_t, true)];
         }
-        let slices = (part.sweep_rad.abs() / (FRAC_PI_2 as f32)).ceil().max(2.0);
+        let slices = (part.sweep_rad.abs() / FRAC_PI_2).ceil().max(2.0);
         let mut out = Vec::with_capacity(slices as usize + 2);
         for i in 0..slices as u32 {
             let at = |k: f32| from + (to - from) * k / slices;
@@ -318,7 +261,7 @@ impl CircularArc {
             for (t, sweep_sign) in [(from, -dir), (to, dir)] {
                 let c = GradientStop::sample(stops, t);
                 if c.a > 0 {
-                    let cap = Self::new(self.point_at(t, 0.0), cap_r, self.angle_at(t), sweep_sign * (PI as f32))
+                    let cap = Self::new(self.point_at(t, 0.0), cap_r, self.angle_at(t), sweep_sign * PI)
                         .sector(0.0, cap_r);
                     out.push(VectorShape::filled(cap, c));
                 }

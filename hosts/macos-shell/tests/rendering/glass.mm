@@ -7,10 +7,13 @@
 
 #include <nv/macos_shell/testing/harness.hpp>
 
+#import <nv/apple/offscreen_capture.h>
 #import <nv/glass/apple/surface_view.h>
 
 #include <cmath>
 #include <limits>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -29,23 +32,6 @@ void set_box(nv::host::Nv02Writer &w, uint32_t node, float left, float top, floa
   CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, nv::host::length_points(top)));
   CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(width)));
   CHECK(w.set(node, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(height)));
-}
-
-NSBitmapImageRep *render_offscreen(NSView *view) {
-  const NSSize size = view.bounds.size;
-  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
-                                                                  pixelsWide:static_cast<NSInteger>(size.width)
-                                                                  pixelsHigh:static_cast<NSInteger>(size.height)
-                                                               bitsPerSample:8
-                                                             samplesPerPixel:4
-                                                                    hasAlpha:YES
-                                                                    isPlanar:NO
-                                                              colorSpaceName:NSDeviceRGBColorSpace
-                                                                 bytesPerRow:0
-                                                                bitsPerPixel:0];
-  rep.size = size;
-  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
-  return rep;
 }
 
 }  // namespace
@@ -133,11 +119,19 @@ int main() {
       CHECK(w.set_f32(kGlass, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 1.0f));
       CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);
       [rootView layoutSubtreeIfNeeded];
-      NSBitmapImageRep *rep = render_offscreen(rootView);
-      NSColor *outsidePx = [[rep colorAtX:5 y:5] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      NSColor *childPx = [[rep colorAtX:140 y:60] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      CHECK(outsidePx != nil && outsidePx.redComponent > 0.70 && outsidePx.blueComponent < 0.30);
-      CHECK(childPx != nil && childPx.greenComponent > 0.60);
+      std::vector<uint8_t> bgra;
+      uint32_t pxW = 0u, pxH = 0u;
+      std::string captureErr;
+      CHECK(nv::apple::capture_view_to_bgra(rootView, 400, 300, 1.0f, bgra, pxW, pxH, &captureErr));
+      CHECK(pxW == 400u && pxH == 300u && bgra.size() == 400u * 300u * 4u);
+      auto px_at = [&](uint32_t x, uint32_t y) {
+        const size_t i = (static_cast<size_t>(y) * pxW + x) * 4u;
+        return std::array<uint8_t, 4>{bgra[i + 2u], bgra[i + 1u], bgra[i + 0u], bgra[i + 3u]};  // RGBA
+      };
+      const auto outsidePx = px_at(5u, 5u);
+      const auto childPx = px_at(140u, 60u);
+      CHECK(outsidePx[3] > 200u && outsidePx[0] > 180u && outsidePx[2] < 80u);
+      CHECK(childPx[3] > 200u && childPx[1] > 150u);
 
       CHECK(w.set(kGlass, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_VISIBILITY, NV_VISIBILITY_HIDDEN));
       CHECK([host submitNv02Frame:data_from_span(w.finish(rev++))]);

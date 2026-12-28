@@ -82,7 +82,7 @@ pub use policy::{
     validate_message_body, validate_webview_url, MAX_DATA_PARTITION_BYTES, MAX_MESSAGE_BYTES,
     MAX_URL_BYTES,
 };
-pub use table::WebView;
+pub use table::{WebView, WebViewSessionId};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     WEBVIEW_PLUGIN_ID, WebViewBridgeMessage, WebViewDevToolsRecorder, register_webview_devtools,

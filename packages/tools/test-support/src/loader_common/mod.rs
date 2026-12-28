@@ -6,7 +6,7 @@ use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
-mod parity_tests;
+mod parity;
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 

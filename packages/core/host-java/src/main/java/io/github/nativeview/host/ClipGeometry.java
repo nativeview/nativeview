@@ -1,15 +1,42 @@
 package io.github.nativeview.host;
 
+import java.nio.Buffer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
 /**
- * Shared pure-JVM G2 continuous corner path emitter ({@code border-curve: continuous}) and scroll
- * {@code fadingEdgeLength} stop math ({@code clip-path} shapes go through {@link BoxShapeNative}).
- * Used identically by Android Views and Jetpack Compose hosts.
+ * Single-source G2 continuous corner bridge ({@code border-curve: continuous} routed through
+ * {@link BoxShapeNative} / {@code nv_box_shape_resolve}) and scroll {@code fadingEdgeLength} stop
+ * math. Falls back to circular corners when native JNI is not loaded (pure-JVM / Robolectric).
  */
 public final class ClipGeometry {
     private ClipGeometry() {}
 
+    /** Maximum lead-in extension factor ({@code p / r}) of Apple {@code kCACornerCurveContinuous}. */
     public static final float CONTINUOUS_EXTENSION = 1.528665f;
-    private static final float MAX_CLOTHOID_RAD = (float) (27.0 * Math.PI / 180.0);
+
+    /** Fixed byte length of a flat {@code nv.res.box_shape} {@code BoxShape::Rect} payload. */
+    public static final int CONTINUOUS_RRECT_BYTES = 68;
+
+    private static final int TAG_RECT = 1;
+    private static final int CORNER_KIND_SQUIRCLE = 1;
+    private static final float KAPPA_90 = 0.5522848f;
+
+    /** Cached after the first {@link UnsatisfiedLinkError} so pure-JVM fallback has zero throw cost. */
+    private static volatile boolean nativeUnavailable;
+
+    private static final ThreadLocal<ByteBuffer> CONTINUOUS_SHAPE_BUF = ThreadLocal.withInitial(() -> {
+        final ByteBuffer buf = ByteBuffer.allocateDirect(CONTINUOUS_RRECT_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(0, TAG_RECT);
+        for (int i = 0; i < 4; i++) {
+            final int base = (1 + i * 4) * 4;
+            buf.putFloat(base, 0f);
+            buf.putFloat(base + 4, 0f);
+            buf.putInt(base + 8, CORNER_KIND_SQUIRCLE);
+            buf.putFloat(base + 12, 0f);
+        }
+        return buf;
+    });
 
     /** Zero-allocation callback sink for {@link #emitContinuousRRect}. */
     public interface PathSink {
@@ -61,65 +88,117 @@ public final class ClipGeometry {
         }
     }
 
-    /** Emits a closed clockwise G2 continuous rounded-rectangle contour (zero allocations). */
+    /**
+     * Encodes a flat {@code nv.res.box_shape} {@code BoxShape::Rect} with four uniform
+     * {@code CornerKind::Squircle} corners of logical {@code radius} into {@code dst[0..68)}
+     * (little-endian, zero allocations).
+     */
+    public static void encodeContinuousRRect(float radius, ByteBuffer dst) {
+        final float r = (Float.isFinite(radius) && radius > 0f) ? radius : 0f;
+        dst.order(ByteOrder.LITTLE_ENDIAN);
+        dst.putInt(0, TAG_RECT);
+        for (int i = 0; i < 4; i++) {
+            final int base = (1 + i * 4) * 4;
+            dst.putFloat(base, 0f);
+            dst.putFloat(base + 4, r);
+            dst.putInt(base + 8, CORNER_KIND_SQUIRCLE);
+            dst.putFloat(base + 12, 0f);
+        }
+        ((Buffer) dst).position(0);
+        ((Buffer) dst).limit(CONTINUOUS_RRECT_BYTES);
+    }
+
+    private static float clampRadius(float w, float h, float radius) {
+        if (Float.isNaN(radius) || radius <= 0f) return 0f;
+        return Math.min(radius, Math.min(w * 0.5f, h * 0.5f));
+    }
+
+    private static ByteBuffer threadContinuousBuffer(float radius) {
+        final float r = (Float.isFinite(radius) && radius > 0f) ? radius : 0f;
+        final ByteBuffer buf = CONTINUOUS_SHAPE_BUF.get();
+        buf.putFloat(8, r);
+        buf.putFloat(24, r);
+        buf.putFloat(40, r);
+        buf.putFloat(56, r);
+        ((Buffer) buf).position(0);
+        ((Buffer) buf).limit(CONTINUOUS_RRECT_BYTES);
+        return buf;
+    }
+
+    private static void emitCircularRRect(float x, float y, float w, float h, float r, PathSink sink) {
+        final float k = r * KAPPA_90;
+        final float l = x, t = y, ri = x + w, b = y + h;
+        sink.moveTo(l + r, t);
+        sink.lineTo(ri - r, t);
+        sink.cubicTo(ri - r + k, t, ri, t + r - k, ri, t + r);
+        sink.lineTo(ri, b - r);
+        sink.cubicTo(ri, b - r + k, ri - r + k, b, ri - r, b);
+        sink.lineTo(l + r, b);
+        sink.cubicTo(l + r - k, b, l, b - r + k, l, b - r);
+        sink.lineTo(l, t + r);
+        sink.cubicTo(l, t + r - k, l + r - k, t, l + r, t);
+        sink.close();
+    }
+
+    private static boolean circularRRectContainsPoint(
+            float x, float y, float w, float h, float r, float px, float py) {
+        final float ri = x + w, b = y + h;
+        final float dx = px < x + r ? (x + r - px) : (px > ri - r ? (px - (ri - r)) : 0f);
+        if (dx == 0f) return true;
+        final float dy = py < y + r ? (y + r - py) : (py > b - r ? (py - (b - r)) : 0f);
+        return dy == 0f || dx * dx + dy * dy <= r * r;
+    }
+
+    /**
+     * Emits a closed clockwise G2 continuous rounded-rectangle contour via single-sourced
+     * {@link BoxShapeNative#resolve(ByteBuffer, float, float, float, float, float, PathSink)}
+     * ({@code nv_box_shape_resolve}, zero steady-state allocations). Falls back to circular arcs
+     * when native JNI is not loaded.
+     */
     public static void emitContinuousRRect(float x, float y, float w, float h, float radius, PathSink sink) {
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h) || w <= 0f || h <= 0f) return;
-        final float maxP = Math.min(w * 0.5f, h * 0.5f);
-        final float r = Float.isFinite(radius) ? Math.max(0f, Math.min(radius, maxP)) : 0f;
+        if (sink == null || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+                || w <= 0f || h <= 0f) {
+            return;
+        }
+        final float r = clampRadius(w, h, radius);
         if (r <= 0f) {
             sink.moveTo(x, y); sink.lineTo(x + w, y); sink.lineTo(x + w, y + h); sink.lineTo(x, y + h); sink.close();
             return;
         }
-        final float s = Math.max(0f, Math.min(1f, (maxP / r - 1f) / (CONTINUOUS_EXTENSION - 1f)));
-        final float p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y;
-        final boolean circular = s <= 1e-4f;
-        if (circular) {
-            final float k = r * 0.5522848f;
-            p = r; c1a = r; c1b = r; p1x = r; p1y = 0f;
-            c2ax = r - k; c2ay = 0f; c2bx = 0f; c2by = r - k; p2x = 0f; p2y = r;
-        } else {
-            final float alpha = s * MAX_CLOTHOID_RAD;
-            final float sinA = (float) Math.sin(alpha), cosA = (float) Math.cos(alpha);
-            final float u1x = 1f - sinA, u1y = 1f - cosA;
-            final float d = (float) Math.tan(alpha * 0.5f);
-            final float xb = u1x + d * cosA;
-            final float xa = xb + 1.5f * d * d / sinA;
-            final float delta = (float) (Math.PI * 0.5) - 2f * alpha;
-            final float arcK = (4f / 3f) * (float) Math.tan(delta * 0.25f);
-            p = (1f + (CONTINUOUS_EXTENSION - 1f) * s) * r;
-            c1a = xa * r; c1b = xb * r; p1x = u1x * r; p1y = u1y * r;
-            c2ax = (u1x - arcK * cosA) * r; c2ay = (u1y + arcK * sinA) * r;
-            c2bx = c2ay; c2by = c2ax; p2x = p1y; p2y = p1x;
+        if (BoxShapeNative.hasTestBackend() || !nativeUnavailable) {
+            try {
+                if (BoxShapeNative.resolve(threadContinuousBuffer(r), x, y, w, h, 0f, sink)) {
+                    return;
+                }
+            } catch (UnsatisfiedLinkError e) {
+                nativeUnavailable = true;
+            }
         }
-        final float l = x, t = y, ri = x + w, b = y + h;
-        sink.moveTo(l + p, t);
-        sink.lineTo(ri - p, t);
-        emitCorner(sink, circular, p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y, ri, t, -1f, 0f, 0f, 1f);
-        sink.lineTo(ri, b - p);
-        emitCorner(sink, circular, p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y, ri, b, 0f, -1f, -1f, 0f);
-        sink.lineTo(l + p, b);
-        emitCorner(sink, circular, p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y, l, b, 1f, 0f, 0f, -1f);
-        sink.lineTo(l, t + p);
-        emitCorner(sink, circular, p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y, l, t, 0f, 1f, 1f, 0f);
-        sink.close();
+        emitCircularRRect(x, y, w, h, r, sink);
     }
 
-    private static void emitCorner(
-            PathSink sink, boolean circular, float p, float c1a, float c1b,
-            float p1x, float p1y, float c2ax, float c2ay, float c2bx, float c2by, float p2x, float p2y,
-            float ox, float oy, float ux, float uy, float vx, float vy) {
-        if (circular) {
-            sink.cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
-                    ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
-                    ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
-        } else {
-            sink.cubicTo(ox + ux * c1a, oy + uy * c1a, ox + ux * c1b, oy + uy * c1b,
-                    ox + ux * p1x + vx * p1y, oy + uy * p1x + vy * p1y);
-            sink.cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
-                    ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
-                    ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
-            sink.cubicTo(ox + vx * c1b, oy + vy * c1b, ox + vx * c1a, oy + vy * c1a,
-                    ox + vx * p, oy + vy * p);
+    /**
+     * Evaluates whether point {@code (px, py)} lies inside a continuous rounded rectangle at
+     * {@code (x, y, w, h)} with uniform corner {@code radius} via single-sourced
+     * {@link BoxShapeNative#containsPoint(ByteBuffer, float, float, float, float)}. Falls back to
+     * circular rounded-rect hit-testing when native JNI is not loaded.
+     */
+    public static boolean continuousRRectContainsPoint(
+            float x, float y, float w, float h, float radius, float px, float py) {
+        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+                || !Float.isFinite(px) || !Float.isFinite(py) || w <= 0f || h <= 0f) {
+            return false;
         }
+        if (px < x || px > x + w || py < y || py > y + h) return false;
+        final float r = clampRadius(w, h, radius);
+        if (r <= 0f) return true;
+        if (BoxShapeNative.hasTestBackend() || !nativeUnavailable) {
+            try {
+                return BoxShapeNative.containsPoint(threadContinuousBuffer(r), px - x, py - y, w, h);
+            } catch (UnsatisfiedLinkError e) {
+                nativeUnavailable = true;
+            }
+        }
+        return circularRRectContainsPoint(x, y, w, h, r, px, py);
     }
 }

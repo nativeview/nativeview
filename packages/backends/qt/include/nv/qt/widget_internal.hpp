@@ -6,6 +6,7 @@
 
 #include <nv/host/filter_stages.hpp>
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/sticky.hpp>
 
 #include <QPointer>
 #include <QString>
@@ -55,7 +56,11 @@ inline constexpr const char* kScrollOwnerProperty = "nvScrollOwner";
 void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos);
 void view_focus(QtNodeView* view, bool focused);
 /// Dispatches `KeyDown` / `KeyUp` from `view` (walking up to key-subscribed ancestors); may destroy `view`.
-bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing);
+bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing,
+              uint32_t* out_disposition = nullptr);
+/// Dispatches `InteractionEvent::Paste` from Qt clipboard for `view` (or root); returns true iff prevented.
+bool view_paste(QtNodeView* view, uint32_t flags);
+bool dispatch_qt_widget_clipboard_paste(QtHost& host, uint32_t target, uint32_t flags);
 /// Press / link activation (node-local point); may destroy the view: touch nothing afterwards.
 void view_activate(QtNodeView* view, QPointF pos);
 
@@ -124,6 +129,9 @@ class NvQtForegroundWidget final : public QWidget {
 /// Installs, updates or removes the `QGraphicsEffect` painting `v`'s opacity and `nv.transform`
 /// on its widget and outer-shadow sibling (LayerEffect.cpp).
 void sync_layer_effect(QtNodeView& v);
+/// Captures pixels behind `widget` (ancestor backgrounds + earlier siblings), filters them with
+/// `visual.backdrop_filter` (edge-clamped), clips to `visual`'s contour, and draws onto `p`.
+void paint_widget_backdrop_filter(QPainter& p, QtNodeView& v, const QWidget& widget, const BoxVisual& visual);
 
 /// Outer box shadows of a node, a sibling stacked right below it (a widget cannot paint outside
 /// its own rect). Transparent for input.
@@ -156,13 +164,26 @@ struct QtNodeView {
   NvQtForegroundWidget* foreground = nullptr;  // optional `PaintLayer::Foreground` overlay above children
 
   NvLayoutRect local{};
+  NvLayoutRect promoted_local{};  // host-relative box when `stacking_host_id != 0`
   NvLayoutRect top_layer_box{};  // viewport-space box while an open overlay root (`top_layer`)
   host::Transform2D transform{};  // `nv.transform` and opacity, painted by `sync_layer_effect`
+  host::StickyConstraint sticky{};
+  float sticky_dx = 0.0f;
+  float sticky_dy = 0.0f;
   float opacity = 1.0f;
   host::FilterStages filter;  // `Visual::filter`, painted by `sync_layer_effect` (filtered on the CPU)
-  int32_t z = 0;
+  int64_t paint_rank = 0;
+  int32_t layout_order = 0;
   uint32_t order = 0u;  // index in the parent's scene children
+  uint32_t stacking_host_id = 0u;  // promoted stacking host `NodeId`, or 0 when in layout parent
+  uint32_t scene_parent_id = 0u;   // logical box parent `NodeId`
+  uint8_t stacking_barrier_bits = 0u;
+  bool ordered_container = false, ordered_container_known = false, native_has_child_container = false;
+  bool display_none = false;
   bool visible = true;
+  [[nodiscard]] bool widget_shown() const noexcept {
+    return (kind == NativeKind::NativeComponent && !native_has_child_container) ? visible : !display_none;
+  }
   bool top_layer = false;
   NodeSemantics sem;
   std::string dom_id;
@@ -188,6 +209,8 @@ struct QtNodeView {
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
   float fading_edge_length = 0.0f;
   bool scrolling_programmatically = false;
+  bool is_rtl = false;
+  float rtl_origin_shift = 0.0f;
   bool scroll_paging = false;
   uint8_t scroll_snap_axis = NV_SCROLL_SNAP_AXIS_NONE;
   bool wants_scroll_snap = false;
@@ -203,6 +226,23 @@ struct QtNodeView {
   AppliedResources applied;
   uint64_t redraw_count = 0u;  // `QtPaintComponent` repaints
 };
+
+[[nodiscard]] inline float scroll_parent_rtl_shift(const QWidget* parent) noexcept {
+  if (parent == nullptr) return 0.0f;
+  const QVariant owner = parent->property(kScrollOwnerProperty);
+  if (!owner.isValid()) return 0.0f;
+  const auto* sc = reinterpret_cast<const QtNodeView*>(owner.value<quintptr>());
+  return sc != nullptr ? sc->rtl_origin_shift : 0.0f;
+}
+
+inline void place_node_widget(QtNodeView& n) {
+  if (n.top_layer || n.widget == nullptr) return;
+  const NvLayoutRect& base = n.stacking_host_id != 0u ? n.promoted_local : n.local;
+  const float rx = scroll_parent_rtl_shift(n.widget->parentWidget());
+  const NvLayoutRect r{base.x + rx + n.sticky_dx, base.y + n.sticky_dy, base.width, base.height};
+  n.widget->setGeometry(pixel_rect(r));
+  if (n.shadow != nullptr) n.shadow->set_shadow(n.visual, QRectF(r.x, r.y, r.width, r.height));
+}
 
 class NvQtWidget::Impl final : public QtHost {
  public:
@@ -252,7 +292,29 @@ class NvQtWidget::Impl final : public QtHost {
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us,
                                 const QWidget* target_widget = nullptr);
+  void handle_selection_pointer(NvInteractionEvent kind, QPointF pos, uint64_t ts_us, bool is_touch,
+                                bool shift_extend = false);
+  bool handle_selection_key(const QKeyEvent& event);
   [[nodiscard]] bool owns_native_pointer_at(float x, float y, const QWidget* target_widget = nullptr) const noexcept;
+  /// Transformed picking, hover, wheel, and mouse retargeting (WidgetPicking.cpp).
+  [[nodiscard]] bool has_transformed_nodes() const noexcept { return !transformed_nodes_.empty(); }
+  [[nodiscard]] QtNodeView* pick(QPointF surface_pos, QPointF* out_local = nullptr) const;
+  [[nodiscard]] bool map_surface_to_view(const QtNodeView& view, QPointF surface_pos, QPointF& out_local) const noexcept;
+  void update_transformed_hover(QPointF surface_pos);
+  void clear_transformed_hover();
+  [[nodiscard]] bool retarget_transformed_mouse(QWidget* target, QMouseEvent* event, QPointF surface_pos,
+                                                bool update_hover = true);
+  [[nodiscard]] bool retarget_transformed_wheel(QWidget* target, QWheelEvent* event, QPointF surface_pos);
+  /// Cross-parent CSS `z_index` promotion & restacking (WidgetStacking.cpp).
+  void sync_stacking_rank(QtNodeView& v, uint32_t index);
+  void sync_ordered_container(uint32_t idx, bool& flag, bool& known);
+  void set_promoted_host(QtNodeView& v, uint32_t next_host);
+  void forget_stacking_node(uint32_t nid, QtNodeView* v);
+  [[nodiscard]] const QtNodeView* logical_parent_of(const QtNodeView* v) const noexcept;
+  [[nodiscard]] bool is_subtree_disabled(const QtNodeView* v) const noexcept;
+  void sync_promoted_disabled_states();
+  void reconcile_stacking_promotions(const host::SceneReader& scene);
+  void restack_with_scene(QWidget* container, const host::SceneReader* scene);
   bool consume_raw_pointer_release() noexcept override;
   void set_pressed_node(NvQtNodeWidget* n) noexcept {
     if (pressed_node_ && pressed_node_ != n) pressed_node_->clear_pressed();
@@ -283,6 +345,21 @@ class NvQtWidget::Impl final : public QtHost {
   bool raw_pointer_handled_release_ = false;
   uint64_t raw_release_gen_ = 0u;
   std::unordered_set<uint32_t> yielded_native_pointers_;
+  std::unordered_set<uint32_t> transformed_nodes_;
+  QPointer<QWidget> transformed_mouse_grab_;
+  QPointer<QWidget> transformed_hover_widget_;
+  bool retargeting_mouse_ = false;
+  bool retargeting_wheel_ = false;
+  std::unordered_set<uint32_t> promoted_nodes_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
+  std::unordered_set<uint32_t> stacking_candidates_;
+  std::vector<uint32_t> stacking_candidates_scratch_;
+  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
+  bool any_stacking_dirty_in_sync_ = false;
+  bool root_ordered_container_ = false, root_ordered_known_ = false;
+  host::CanvasTextSelection selection_;
+  std::vector<QtNodeView*> sel_views_scratch_;
+  std::vector<host::SelectableTextNode> sel_nodes_scratch_;
   QPointer<NvQtNodeWidget> pressed_node_;
   std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
   std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
@@ -293,6 +370,10 @@ class NvQtWidget::Impl final : public QtHost {
   host::ComponentRegistry<QtPaintContext, QWidget*, QtWidgetSyncContext> native_components_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
+  host::StickyScrollIndex sticky_index_;
+  void apply_visibility(QtNodeView& v, bool display_none, bool visibility_hidden);
+  void refresh_sticky(QtNodeView& v, uint32_t index);
+  void update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy);
   /// Scroll views whose content extent (or programmatic target) may have changed this sync:
   /// their children, a child's box, their own size, or their scroll settings.
   std::unordered_set<QtNodeView*> scroll_dirty_;
@@ -307,6 +388,7 @@ class NvQtWidget::Impl final : public QtHost {
   uint32_t virtual_focused_node_ = 0u;
   bool suppressing_native_focus_ = false;
   bool tearing_down_ = false;
+  std::vector<const QWidget*> backdrop_capture_stack_;
 
   void invalidate_node_paint(uint32_t node_id) noexcept override;
 
@@ -325,15 +407,13 @@ class NvQtWidget::Impl final : public QtHost {
   }
   [[nodiscard]] QScreen* host_screen() const noexcept override;
   [[nodiscard]] bool wants_scroll_prepare(uint32_t node_id) const noexcept override {
-    if (root_sem_.disabled) return false;
     const QtNodeView* v = const_cast<Impl*>(this)->find(node_id);
-    return v != nullptr && v->scroll != nullptr && v->wants_scroll_prepare && !v->sem.disabled &&
+    return v != nullptr && v->scroll != nullptr && v->wants_scroll_prepare && !is_subtree_disabled(v) &&
            v->widget != nullptr && v->widget->isEnabled();
   }
   [[nodiscard]] bool has_scroll_node(uint32_t node_id) const noexcept override {
-    if (root_sem_.disabled) return false;
     const QtNodeView* v = const_cast<Impl*>(this)->find(node_id);
-    return v != nullptr && v->scroll != nullptr && !v->sem.disabled && v->widget != nullptr && v->widget->isEnabled();
+    return v != nullptr && v->scroll != nullptr && !is_subtree_disabled(v) && v->widget != nullptr && v->widget->isEnabled();
   }
 
  private:

@@ -318,11 +318,10 @@ uint32_t NvGtkHost::find_key_target(uint32_t start_id, NvInteractionEvent kind) 
   if (start_id != 0u) {
     auto& tree = const_cast<host::RetainedTree<Adapter>&>(tree_);
     if (GtkNodeView* const* found = tree.find(start_id); found != nullptr && *found != nullptr) {
-      for (GtkWidget* w = (*found)->widget;
-           w != nullptr && w != root_widget_ && w != top_layer_fixed_ && w != overlay_wrapper_;
-           w = gtk_widget_get_parent(w)) {
-        const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
+      int depth = 0;
+      for (const GtkNodeView* v = *found; v != nullptr && depth < 512; v = logical_parent_of(v), ++depth) {
         if (wants_kind(v)) return v->id;
+        if (tree_.top_layer().find(v->id) != nullptr) break;
       }
       if (!(*found)->sem.disabled) return (*found)->id;
       return 0u;
@@ -367,9 +366,11 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   const bool no_cmd_mods = (flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
   const bool is_tab = mapped.key == "Tab" && no_cmd_mods;
   if (pressed && is_tab) {
+    uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
     if (const uint32_t target = find_key_target(focused_node_id_, kind); target != 0u) {
-      (void)dispatch_key(target, kind, mapped.key, mapped.code, flags, mapped.key_code);
+      (void)dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
       if (!alive->load(std::memory_order_acquire)) return true;
+      if (host::key_default_prevented(disp)) return true;
     }
     return step_tab_focus((flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
   }
@@ -380,9 +381,15 @@ bool NvGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMod
   const GtkNodeView* tv = find_view(target);
   const bool listener_owned = tv != nullptr && !tv->sem.disabled &&
                               (kind == NV_INTERACTION_EVENT_KEY_DOWN ? tv->wants_key_down : tv->wants_key_up);
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
   const bool dispatched =
-      target != 0u && dispatch_key(target, kind, mapped.key, mapped.code, flags, mapped.key_code);
+      target != 0u && dispatch_key_ex(target, kind, mapped.key, mapped.code, flags, mapped.key_code, &disp);
   if (!alive->load(std::memory_order_acquire)) return true;
+  if (pressed && host::key_default_prevented(disp)) return true;
+  const bool is_paste = pressed && (((flags & NV_EVENT_FLAG_MOD_CTRL) != 0u &&
+      (flags & (NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u && (mapped.key == "v" || mapped.key == "V")) ||
+      (mapped.key == "Insert" && (flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u && no_cmd_mods));
+  if (is_paste && handle_paste_shortcut(flags)) return true;
 
   // Re-fetch `focused` because `KeyDown` may have mutated or destroyed views.
   focused = find_view(focused_node_id_);
@@ -455,14 +462,22 @@ bool NvGtkHost::dispatch_custom(uint32_t node_id, std::string_view name, std::sp
   return changed;
 }
 
-bool NvGtkHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
-                              uint32_t flags, uint32_t key_code) {
-  if (syncing_) return false;
+bool NvGtkHost::dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
+                                uint32_t flags, uint32_t key_code, uint32_t* out_disposition) {
+  if (syncing_) {
+    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    return false;
+  }
   const auto alive = alive_;
-  const bool changed = session_->dispatch_key(node_id, kind, key, code, flags, key_code);
+  const bool changed = session_->dispatch_key_ex(node_id, kind, key, code, flags, key_code, out_disposition);
   if (!alive->load(std::memory_order_acquire)) return changed;
   sync_views();
   return changed;
+}
+
+bool NvGtkHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
+                              uint32_t flags, uint32_t key_code) {
+  return dispatch_key_ex(node_id, kind, key, code, flags, key_code, nullptr);
 }
 
 bool NvGtkHost::dispatch_focus(uint32_t node_id, bool focused) {
@@ -525,11 +540,9 @@ bool NvGtkHost::dispatch_scroll_prepare(uint32_t node_id, float x, float y, floa
 
 bool NvGtkHost::is_subtree_disabled(const GtkNodeView* view) const noexcept {
   if (root_disabled_) return true;
-  for (GtkWidget* w = view != nullptr ? view->widget : nullptr; w != nullptr; w = gtk_widget_get_parent(w)) {
-    if (const auto* nv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
-        nv != nullptr && nv->sem.disabled) {
-      return true;
-    }
+  int depth = 0;
+  for (const GtkNodeView* v = view; v != nullptr && depth < 512; v = logical_parent_of(v), ++depth) {
+    if (v->sem.disabled) return true;
   }
   return false;
 }
@@ -547,29 +560,23 @@ void NvGtkHost::settle_scroll_snap(uint32_t node_id) {
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
   GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
   GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
-  const float cur_x = hadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(hadj)) : 0.0f;
+  const float max_x = hadj != nullptr ? std::max(0.0f, static_cast<float>(gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj))) : 0.0f;
+  const float cur_x = hadj != nullptr ? host::native_scroll_x_to_core(static_cast<float>(gtk_adjustment_get_value(hadj)), max_x, v->is_rtl) : 0.0f;
   const float cur_y = vadj != nullptr ? static_cast<float>(gtk_adjustment_get_value(vadj)) : 0.0f;
-  const float vp_w = hadj != nullptr && gtk_adjustment_get_page_size(hadj) > 0.0
-                         ? static_cast<float>(gtk_adjustment_get_page_size(hadj))
-                         : v->local.width;
-  const float vp_h = vadj != nullptr && gtk_adjustment_get_page_size(vadj) > 0.0
-                         ? static_cast<float>(gtk_adjustment_get_page_size(vadj))
-                         : v->local.height;
-  const float cw = std::max(vp_w, hadj != nullptr && gtk_adjustment_get_upper(hadj) > 0.0
-                                      ? static_cast<float>(gtk_adjustment_get_upper(hadj))
-                                      : v->content_width());
-  const float ch = std::max(vp_h, vadj != nullptr && gtk_adjustment_get_upper(vadj) > 0.0
-                                      ? static_cast<float>(gtk_adjustment_get_upper(vadj))
-                                      : v->content_height());
+  const float vp_w = hadj != nullptr && gtk_adjustment_get_page_size(hadj) > 0.0 ? static_cast<float>(gtk_adjustment_get_page_size(hadj)) : v->local.width;
+  const float vp_h = vadj != nullptr && gtk_adjustment_get_page_size(vadj) > 0.0 ? static_cast<float>(gtk_adjustment_get_page_size(vadj)) : v->local.height;
+  const float cw = std::max(vp_w, hadj != nullptr && gtk_adjustment_get_upper(hadj) > 0.0 ? static_cast<float>(gtk_adjustment_get_upper(hadj)) : v->content_width());
+  const float ch = std::max(vp_h, vadj != nullptr && gtk_adjustment_get_upper(vadj) > 0.0 ? static_cast<float>(gtk_adjustment_get_upper(vadj)) : v->content_height());
   const host::SceneScrollSnapResult snap = host::resolve_session_scroll_snap(
       session_->runtime(), node_id, cur_x, cur_y, cur_x, cur_y, 0.0f, 0.0f, vp_w, vp_h, cw, ch);
   const auto alive = alive_;
   if (std::abs(snap.x - cur_x) > 0.5f || std::abs(snap.y - cur_y) > 0.5f) {
     {
       host::ScopedBoolFlag guard(v->scrolling_programmatically);
-      if (hadj != nullptr) gtk_adjustment_set_value(hadj, static_cast<double>(snap.x));
+      if (hadj != nullptr) gtk_adjustment_set_value(hadj, static_cast<double>(host::core_scroll_x_to_native(snap.x, max_x, v->is_rtl)));
       if (vadj != nullptr) gtk_adjustment_set_value(vadj, static_cast<double>(snap.y));
     }
+    sync_sticky_for_scrolled_widget(*v);
     (void)dispatch_scroll(node_id, snap.x, snap.y, cw, ch);
     if (!alive->load(std::memory_order_acquire)) return;
     v = find_view(node_id);

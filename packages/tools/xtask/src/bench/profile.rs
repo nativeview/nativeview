@@ -70,21 +70,8 @@ unsafe extern "C" {
     fn getrusage(who: c_int, usage: *mut Rusage) -> c_int;
 }
 
-/// Normalizes `rusage.ru_maxrss` to bytes: Apple platforms (macOS/iOS) report bytes directly,
-/// whereas Linux and other BSDs report kibibytes (KiB).
 #[cfg(any(unix, test))]
-#[inline]
-pub(crate) fn normalize_maxrss_to_bytes(raw_maxrss: i64, is_apple_os: bool) -> u64 {
-    if raw_maxrss <= 0 {
-        return 0;
-    }
-    let v = raw_maxrss as u64;
-    if is_apple_os {
-        v
-    } else {
-        v.saturating_mul(1024)
-    }
-}
+pub(crate) use crate::bench_paired::metrics::normalize_maxrss_to_bytes;
 
 /// Returns the process peak resident set size (Peak RSS) in bytes via `getrusage(RUSAGE_SELF)`
 /// with zero external crate dependencies.

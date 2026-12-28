@@ -26,11 +26,11 @@ use crate::tokens::{eyebrow, sliding_indicator, surface, TOC_ACTIVE_LAYOUT_ID, T
 
 fn page_toc_headings(state: DocsState) -> Vec<TocHeading> {
     let language = state.language();
-    if let Some(cr) = state.active_content_route()
+    if let Some(cr) = state.active_unlocalized_content_route()
         && crate::state::is_api_content_route(&cr)
     {
         let api_index = state.api_index();
-        return crate::state::api_toc_headings(&api_index, &cr, language.to_api());
+        return crate::state::api_toc_headings(&api_index, &cr, language);
     }
     state
         .current_page()
@@ -259,7 +259,7 @@ pub fn DocsToc() -> impl View {
                 .orientation(Orientation::Vertical)
                 .nv_style(TypedStyle::new().flex_shrink(0.0)),
         )
-        .child(Show::new(has_headings, || {
+        .child(Show::new(has_headings, move || {
             Node::new()
                 .style(
                     TypedStyle::new()
@@ -275,7 +275,7 @@ pub fn DocsToc() -> impl View {
                         .gap(12.0),
                 )
                 .child(
-                    Text("On this page")
+                    Text(move || state.ui_strings().on_this_page)
                         .test_id("docs-toc-title")
                         .style(move || eyebrow(&use_theme())),
                 )
@@ -329,14 +329,15 @@ pub fn DocsTocMobile() -> impl View {
                     .child(
                         Disclosure::new(move || {
                             let active = state.active_anchor();
+                            let heading_label = state.ui_strings().on_this_page;
                             let title = active
                                 .as_deref()
                                 .and_then(|aid| headings.iter().find(|h| h.id == aid))
                                 .or_else(|| headings.first())
                                 .map(|h| h.text.as_str());
                             match title {
-                                Some(t) if !t.is_empty() => format!("On this page · {t}"),
-                                _ => "On this page".to_owned(),
+                                Some(t) if !t.is_empty() => format!("{heading_label} · {t}"),
+                                _ => heading_label,
                             }
                         })
                         .open(move || Some(expanded.get()))

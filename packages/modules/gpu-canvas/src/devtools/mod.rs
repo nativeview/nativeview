@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_engine::devtools::PluginValue;
 use nativeview_store::{NodeId, NodeStore};
 
-use crate::{GpuScene2D, GpuSurface};
+use crate::{GpuScene2D, GpuSurface, GpuSurfaceId};
 
 pub use plugin::{gpu_canvas_devtools_plugin, GpuCanvasDevToolsPlugin};
 
@@ -21,11 +21,48 @@ pub const GPU_CANVAS_PLUGIN_ID: &str = "nv.gpu_canvas";
 /// Maximum number of recent render-pass telemetry events retained in [`GpuCanvasDevToolsRecorder`].
 pub const GPU_CANVAS_LOG_CAPACITY: usize = 64;
 
+/// Typed 32-bit GPU pass duration in microseconds (`#[repr(transparent)]` over `u32`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct GpuPassTimeUs(pub u32);
+
+impl GpuPassTimeUs {
+    /// Zero duration (`0` µs).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the underlying microsecond count.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the underlying microsecond count.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for GpuPassTimeUs {
+    #[inline(always)]
+    fn from(us: u32) -> Self {
+        Self(us)
+    }
+}
+
+impl core::fmt::Display for GpuPassTimeUs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Single GPU canvas frame / render-pass telemetry record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuCanvasPassEvent {
     /// Producer `GpuSurface` identifier.
-    pub surface_id: u32,
+    pub surface_id: GpuSurfaceId,
     /// Monotonic frame revision published for `surface_id`.
     pub frame_rev: u32,
     /// Number of draw calls issued during this frame/pass.
@@ -37,7 +74,7 @@ pub struct GpuCanvasPassEvent {
     /// Number of GPU render passes executed.
     pub render_passes: u32,
     /// Measured CPU/GPU pass duration in microseconds (`0` if unmeasured).
-    pub pass_time_us: u32,
+    pub pass_time_us: GpuPassTimeUs,
     /// Short pass or backend label (e.g. `"wgpu-sdf"`, `"scene-2d"`).
     pub label: String,
 }
@@ -45,7 +82,7 @@ pub struct GpuCanvasPassEvent {
 impl GpuCanvasPassEvent {
     pub(crate) fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
-            ("surface_id", PluginValue::Int(i64::from(self.surface_id))),
+            ("surface_id", PluginValue::Int(i64::from(self.surface_id.0))),
             ("frame_rev", PluginValue::Int(i64::from(self.frame_rev))),
             ("draw_calls", PluginValue::Int(i64::from(self.draw_calls))),
             ("vertices", PluginValue::Int(self.vertices as i64)),
@@ -56,7 +93,7 @@ impl GpuCanvasPassEvent {
             ),
             (
                 "pass_time_us",
-                PluginValue::Int(i64::from(self.pass_time_us)),
+                PluginValue::Int(i64::from(self.pass_time_us.0)),
             ),
             ("label", PluginValue::str(self.label.clone())),
         ])
@@ -67,7 +104,7 @@ impl GpuCanvasPassEvent {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpuCanvasSurfaceStats {
     /// Producer `GpuSurface` identifier.
-    pub surface_id: u32,
+    pub surface_id: GpuSurfaceId,
     /// Most recent frame revision recorded for this surface.
     pub last_frame_rev: u32,
     /// Cumulative number of frames recorded for this surface.
@@ -81,13 +118,13 @@ pub struct GpuCanvasSurfaceStats {
     /// Render passes in the most recent recorded frame.
     pub render_passes: u32,
     /// Pass duration in microseconds in the most recent recorded frame.
-    pub pass_time_us: u32,
+    pub pass_time_us: GpuPassTimeUs,
 }
 
 impl GpuCanvasSurfaceStats {
     pub(crate) fn to_plugin_value(self) -> PluginValue {
         PluginValue::map([
-            ("surface_id", PluginValue::Int(i64::from(self.surface_id))),
+            ("surface_id", PluginValue::Int(i64::from(self.surface_id.0))),
             (
                 "last_frame_rev",
                 PluginValue::Int(i64::from(self.last_frame_rev)),
@@ -102,7 +139,7 @@ impl GpuCanvasSurfaceStats {
             ),
             (
                 "pass_time_us",
-                PluginValue::Int(i64::from(self.pass_time_us)),
+                PluginValue::Int(i64::from(self.pass_time_us.0)),
             ),
         ])
     }
@@ -170,7 +207,7 @@ impl GpuCanvasDevToolsRecorder {
 
         let entry = guard
             .surfaces
-            .entry(event.surface_id)
+            .entry(event.surface_id.0)
             .or_insert_with(|| GpuCanvasSurfaceStats {
                 surface_id: event.surface_id,
                 ..GpuCanvasSurfaceStats::default()
@@ -203,13 +240,13 @@ impl GpuCanvasDevToolsRecorder {
             + u32::from(glyphs > 0);
         let instances = circles + rects + edges + glyphs;
         self.record_pass(GpuCanvasPassEvent {
-            surface_id,
+            surface_id: GpuSurfaceId(surface_id),
             frame_rev,
             draw_calls,
             vertices: instances.saturating_mul(6),
             instances,
             render_passes: 1,
-            pass_time_us: 0,
+            pass_time_us: GpuPassTimeUs::ZERO,
             label: "scene-2d".to_owned(),
         });
     }
@@ -263,10 +300,10 @@ impl GpuCanvasDevToolsRecorder {
 /// Decoded snapshot of one live [`GpuSurface`] node in a [`NodeStore`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuSurfaceNodeInfo {
-    /// Raw [`NodeId`] value.
-    pub node_id: u32,
+    /// Typed [`NodeId`] value.
+    pub node_id: NodeId,
     /// Producer `GpuSurface::surface_id`.
-    pub surface_id: u32,
+    pub surface_id: GpuSurfaceId,
     /// Current `GpuSurface::frame_rev`.
     pub frame_rev: u32,
 }
@@ -274,8 +311,8 @@ pub struct GpuSurfaceNodeInfo {
 impl GpuSurfaceNodeInfo {
     pub(crate) fn to_plugin_value(self, stats: Option<GpuCanvasSurfaceStats>) -> PluginValue {
         PluginValue::map([
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
-            ("surface_id", PluginValue::Int(i64::from(self.surface_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
+            ("surface_id", PluginValue::Int(i64::from(self.surface_id.0))),
             ("frame_rev", PluginValue::Int(i64::from(self.frame_rev))),
             (
                 "stats",
@@ -291,7 +328,7 @@ impl GpuSurfaceNodeInfo {
 pub fn inspect_gpu_surface_node(store: &NodeStore, id: NodeId) -> Option<GpuSurfaceNodeInfo> {
     let row = store.try_row::<GpuSurface>(id)?;
     Some(GpuSurfaceNodeInfo {
-        node_id: id.raw(),
+        node_id: id,
         surface_id: row.surface_id(),
         frame_rev: row.frame_rev(),
     })

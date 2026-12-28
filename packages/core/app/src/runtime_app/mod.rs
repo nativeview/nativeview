@@ -296,15 +296,17 @@ impl ReactiveRuntimeApp {
     /// preserve host bindings cleanly without aliasing `NvDirectHostEnv`.
     pub fn inherit_host_state_from(&mut self, prev: &mut Self) {
         use nativeview_interop::traits::{
-            BuiltinTraits, CanHover, DeviceFormFactor, DisplayCutout, HasHardwareKeyboard, Locale,
-            PlatformOs, PointerKind, TraitOverrides, UiDensity,
+            BrowserViewportAlignment, BuiltinTraits, CanHover, DeviceFormFactor,
+            DisplayCornerRadii, DisplayCutout, HasHardwareKeyboard, Locale, PlatformOs,
+            PointerKind, TraitOverrides, UiDensity,
         };
         let prev_env = prev.traits.peek_environment();
         let BuiltinTraits {
             platform_os, device_form_factor, host_toolkit, size_class: _, vertical_size_class: _,
             container_size, orientation: _, safe_area, keyboard_insets, scale_factor, pointer_kind,
             can_hover, has_hardware_keyboard, color_scheme, reduced_motion, high_contrast,
-            text_scale, ui_density, locale, device_tier, display_cutout,
+            text_scale, ui_density, locale, device_tier, display_cutout, display_corners,
+            browser_viewport_alignment,
         } = *prev_env.builtins();
         let cur = self.traits.peek::<ContainerSize>();
         let valid_vp = |c: ContainerSize| c.width.is_finite() && c.height.is_finite() && c.width > 0.0 && c.height > 0.0;
@@ -326,6 +328,8 @@ impl ReactiveRuntimeApp {
         overrides.set::<Locale>(locale);
         overrides.set::<nativeview_interop::DeviceTier>(device_tier);
         overrides.set::<DisplayCutout>(display_cutout);
+        overrides.set::<DisplayCornerRadii>(display_corners);
+        overrides.set::<BrowserViewportAlignment>(browser_viewport_alignment);
         overrides.set::<RealizedTables>(prev.traits.peek::<RealizedTables>());
         overrides.set::<nativeview_interop::Printing>(prev.traits.peek::<nativeview_interop::Printing>());
         let traits = &self.traits;

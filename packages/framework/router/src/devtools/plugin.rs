@@ -357,9 +357,7 @@ fn snapshot_to_plugin_value(snap: &RouterSnapshotData, has_deeplink: bool) -> Pl
     PluginValue::Map(entries)
 }
 
-fn find_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
+use nativeview_view::devtools::plugin_arg as find_arg;
 
 fn require_str_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Result<&'a str, String> {
     find_arg(args, name)

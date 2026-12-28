@@ -30,35 +30,20 @@ use super::{OriginPolicyProxy, PostReplyAction, ProxyAction};
 const MAX_URL_BYTES: usize = 8 * 1024;
 
 impl OriginPolicyProxy {
-    pub(crate) fn handle_app_scene<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
-        match method_id {
-            // 1 = capabilities(), 14 = list_displays()
-            1 | 14 => ProxyAction::Forward {
-                req: Cow::Borrowed(req),
-                post_reply: PostReplyAction::None,
-            },
-            // 9 = set_surface_title(surface_id: u32, title: String)
-            9 => {
+    /// Guests may read display information or title their own surface. All app-wide
+    /// mutations, including badge and progress updates, belong to the embedding app.
+    pub(super) fn admit_app_scene(&self, method: u32, req: &[u8]) -> Result<(), NvModStatus> {
+        use nativeview_app_scene::{METHOD_CAPABILITIES, METHOD_LIST_DISPLAYS, METHOD_SET_SURFACE_TITLE};
+        match method {
+            METHOD_CAPABILITIES | METHOD_LIST_DISPLAYS => Ok(()),
+            METHOD_SET_SURFACE_TITLE => {
                 let mut r = ByteReader::new(req);
-                let Ok(sid) = r.read_u32() else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                let Ok(_title) = r.read_str(DEFAULT_MAX_BYTES) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if r.finish().is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                if !self.owns_surface_id(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
+                let sid = r.read_u32().map_err(|_| NvModStatus::Codec)?;
+                r.read_str(DEFAULT_MAX_BYTES).map_err(|_| NvModStatus::Codec)?;
+                r.finish().map_err(|_| NvModStatus::Codec)?;
+                self.owns_surface_id(sid).then_some(()).ok_or(NvModStatus::PermissionDenied)
             }
-            2..=8 | 10..=13 => ProxyAction::Deny(NvModStatus::PermissionDenied),
-            _ => ProxyAction::Deny(NvModStatus::InvalidArg),
+            _ => Err(NvModStatus::PermissionDenied),
         }
     }
 
@@ -74,63 +59,24 @@ impl OriginPolicyProxy {
         }
         match method_id {
             2 => {
-                let mut r = ByteReader::new(req);
-                let Ok(initial_url) = r.read_str(DEFAULT_MAX_BYTES) else {
+                let Ok(mut config) = nativeview_webview::WebViewConfig::decode_exact(req) else {
                     return ProxyAction::Deny(NvModStatus::Codec);
                 };
-                let Ok(allows_bf) = r.read_bool() else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                let Ok(js_enabled) = r.read_bool() else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                let Ok(user_agent) = Option::<String>::decode(&mut r) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                let Ok(_guest_partition) = Option::<String>::decode(&mut r) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                let Ok(ephemeral) = r.read_bool() else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if r.finish().is_err() {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                }
-                if !self.is_allowed_webview_url(initial_url, true) {
+                if !self.is_allowed_webview_url(&config.initial_url, true) {
                     return ProxyAction::Deny(NvModStatus::PermissionDenied);
                 }
-                let mut w = ByteWriter::with_capacity(req.len() + 48);
-                let forced_partition = Some(self.origin_id.as_hex().to_owned());
-                let enc = w
-                    .put_str(initial_url)
-                    .and_then(|()| w.put_bool(allows_bf))
-                    .and_then(|()| w.put_bool(js_enabled))
-                    .and_then(|()| user_agent.encode(&mut w))
-                    .and_then(|()| forced_partition.encode(&mut w))
-                    .and_then(|()| w.put_bool(ephemeral));
-                match enc {
-                    Ok(()) => ProxyAction::Forward {
-                        req: Cow::Owned(w.into_bytes()),
-                        post_reply: PostReplyAction::RecordWebViewSession {
-                            initial_url: initial_url.to_owned(),
-                        },
-                    },
+                let (partition, post_reply) = match self.browser_route() {
+                    Ok(route) => route,
+                    Err(status) => return ProxyAction::Deny(status),
+                };
+                config.data_partition = Some(partition);
+                config.ephemeral = true;
+                match config.encode_to_vec() {
+                    Ok(bytes) => ProxyAction::Forward { req: Cow::Owned(bytes), post_reply },
                     Err(_) => ProxyAction::Deny(NvModStatus::Codec),
                 }
             }
-            3 => {
-                let Some(sid) = read_u32_head(req) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.owns_webview_session(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                self.remove_webview_session(sid);
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
+            3 => self.close_call(super::SVC_WEBVIEW, req, |sid| self.owns_webview_session(sid)),
             4 => {
                 let mut r = ByteReader::new(req);
                 let Ok(sid) = r.read_u32() else {
@@ -145,7 +91,6 @@ impl OriginPolicyProxy {
                 if !self.owns_webview_session(sid) || !self.is_allowed_webview_url(url, false) {
                     return ProxyAction::Deny(NvModStatus::PermissionDenied);
                 }
-                self.update_webview_url(sid, url);
                 ProxyAction::Forward {
                     req: Cow::Borrowed(req),
                     post_reply: PostReplyAction::None,
@@ -174,7 +119,6 @@ impl OriginPolicyProxy {
                 {
                     return ProxyAction::Deny(NvModStatus::PermissionDenied);
                 }
-                self.update_webview_url(sid, base_url.as_deref().unwrap_or("about:blank"));
                 ProxyAction::Forward {
                     req: Cow::Borrowed(req),
                     post_reply: PostReplyAction::None,
@@ -466,6 +410,15 @@ impl OriginPolicyProxy {
         if http_req.session_id != 0 {
             return Err(NvModStatus::PermissionDenied);
         }
+        // The guest owns its own origin credentials. It cannot participate in
+        // host proxy negotiation, set the transport authority, or reuse host cache entries.
+        if http_req.headers.iter().any(|header| {
+            ["proxy-authorization", "proxy-connection", "host", "connection", "upgrade"]
+                .iter().any(|name| header.name.eq_ignore_ascii_case(name))
+        }) {
+            return Err(NvModStatus::PermissionDenied);
+        }
+        http_req.cache_policy_override = Some(nativeview_http::HttpCachePolicy::NoStore);
         // Reject any host filesystem body sources from untrusted guests.
         if let Some(ref src) = http_req.body_source {
             let touches_fs = match src {

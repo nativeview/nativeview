@@ -7,20 +7,7 @@ use crate::engine::{run_side_effects, QueryClient};
 use crate::slab::{QueryMeta, QuerySlotId, FLAG_SUBSCRIBED_ALL};
 use crate::types::QueryHandle;
 
-/// High-level lifecycle classification of a live cache entry for DevTools inspection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum QueryEntryState {
-    /// Cached data is settled and fresh (within `stale_time_ms` and not invalidated).
-    Fresh,
-    /// Cached data is present but past `stale_time_ms` or explicitly invalidated.
-    Stale,
-    /// A network fetch or streaming SSR chunk is currently in flight.
-    Fetching,
-    /// The most recent commit recorded an error (and no fetch is currently in flight).
-    Error,
-    /// Slot exists with no committed data or error yet (and no fetch is currently in flight).
-    Pending,
-}
+pub use crate::spec::QueryEntryState;
 
 impl QueryEntryState {
     /// Returns the canonical human-readable state label.

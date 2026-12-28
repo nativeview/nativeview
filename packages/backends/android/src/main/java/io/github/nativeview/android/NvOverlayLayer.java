@@ -15,6 +15,7 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.OverlayFocusRestore;
 import io.github.nativeview.host.OverlaySlab;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.Transform2D;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 import java.util.ArrayList;
@@ -53,6 +54,7 @@ final class NvOverlayLayer {
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
     /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
     private final FocusHostAdapter focusHost = new FocusHostAdapter();
+    private final Transform2D.BackfaceScratch backfaceScratch = new Transform2D.BackfaceScratch();
 
     NvOverlayLayer(Context context, FrameLayout root) {
         this.context = context;
@@ -64,6 +66,8 @@ final class NvOverlayLayer {
 
     FrameLayout contentRoot() { ensureMounted(); return contentRoot; }
     FrameLayout overlayRoot() { ensureMounted(); return overlayRoot; }
+    /** The topmost open modal overlay node id, or {@code 0} when no modal is open. */
+    int topmostModal() { return modal; }
     /** The {@code close_target} fact: non-zero iff a forwarded {@code Escape} / {@code GoBack} closes it. */
     int closeTarget() { return closeTarget; }
     /** Whether the runtime's {@code back_handler} fact is non-zero (KeyDown default action / listener). */
@@ -210,8 +214,13 @@ final class NvOverlayLayer {
             final float h = Math.max(0f, ov.height(k));
             final int wPx = NvViewStyle.px(w, density);
             renderer.bindTextHandoff(node, wPx);
-            NvViewTransform.apply(node.view, node.transform.read(s, renderer.tables().transform, s.resolve(ovId)),
-                    wPx, NvViewStyle.px(h, density), density);
+            final int ovIdx = s.resolve(ovId);
+            node.transform.read(s, renderer.tables().transform, ovIdx);
+            final boolean culled = node.transform.isBackfaceCulled(s, renderer.tables().transform, ovIdx, backfaceScratch)
+                    && !node.transform.isPreserve3D();
+            // Hoisted top-layer roots break ancestor perspective stages (own perspective still applies).
+            NvViewTransform.apply(node.view, node.transform, wPx, NvViewStyle.px(h, density), density,
+                    0f, false, 0f, 0f, culled, node);
             if (forcePlace || x != node.x || y != node.y || w != node.w || h != node.h || node.view.getParent() != overlayRoot) {
                 node.x = x;
                 node.y = y;

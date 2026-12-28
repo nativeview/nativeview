@@ -66,6 +66,17 @@ List<int>? _{{ r.camel }}Words(Uint8List bytes) {
 {%- endfor %}
   }
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+  for (var i = 0; i < v.{{ ws.count.camel }}; i++) {
+    final slice = v.{{ ws.camel }}Bytes(i);
+    final sliceData = ByteData.sublistView(slice);
+    final n = slice.lengthInBytes >> 2;
+    out.u32(n);
+    for (var k = 0; k < n; k++) {
+      out.u32(sliceData.getUint32(k * 4, Endian.little));
+    }
+  }
+{%- endif %}
   return out.words;
 }
 

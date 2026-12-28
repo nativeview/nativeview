@@ -1,7 +1,7 @@
 # NativeView Universal App Packaging, Self-Update, OTA & Multi-Channel Deployment
 
 - **Status:** Active Implementation Specification
-- **Scope:** Any NVE application (workspace, standalone, Companion, Rust/Swift/Kotlin/Dart/TS/C++ SDKs)
+- **Scope:** Any NativeView application (workspace, standalone, Companion, Rust/Swift/Kotlin/Dart/TS/C++ SDKs)
 - **Architecture Alignment:** `docs/architecture.md`, `docs/design/archive/backend-slimming.md`, `packages/tools/arch-invariants`
 
 ---
@@ -14,13 +14,13 @@ Before committing to custom code vs. third-party crates, we audited the live rep
 
 | Candidate | Verdict | Rationale |
 | :--- | :--- | :--- |
-| **`cargo-packager` (`0.11.8`)** | **Do not adopt as backbone** | Covers only `App`, `Dmg`, `Wix`, `Nsis`, `Deb`, `AppImage`, `Pacman`. Missing `.pkg`, `.msix`/`.appinstaller`, `.rpm`, `.tar.zst`, and Android `.aab`/`.apk`, while duplicating NVE's existing `macos_dmg.rs`, `android/bundle.rs`, `manifest/windows.rs`, and `build/signing/*`. |
+| **`cargo-packager` (`0.11.8`)** | **Do not adopt as backbone** | Covers only `App`, `Dmg`, `Wix`, `Nsis`, `Deb`, `AppImage`, `Pacman`. Missing `.pkg`, `.msix`/`.appinstaller`, `.rpm`, `.tar.zst`, and Android `.aab`/`.apk`, while duplicating NativeView's existing `macos_dmg.rs`, `android/bundle.rs`, `manifest/windows.rs`, and `build/signing/*`. |
 | **`cargo-packager-updater` / `tauri-plugin-updater`** | **Feed-compat adapter via SPI** | Good JSON feed convention (`minisign` Ed25519), but lacks binary deltas, startup crash-rollback, MSIX integration, and WASM/asset OTA. Supported as an optional `UpdateProvider` adapter. |
 | **`velopack` + `vpk` CLI** | **Optional SPI adapter only** | `vpk` requires the .NET SDK (`dotnet tool`), lacks Ed25519 manifest signatures (OS code-sign only), and mandates `VelopackApp::build().run()` at entry. Supported via consumer SPI adapter without forcing `.NET` into `nv`. |
-| **Sparkle 2 (macOS)** | **Optional SPI adapter + `appcast.xml` emitter** | Gold standard for sandboxed Mac apps (XPC installer). NVE emits Sparkle 2-compatible `appcast.xml` with `sparkle:edSignature` from `nv release manifest`, and supports `SparkleApplier` via SPI. |
-| **MSIX `AppInstaller` + `PackageManager` (Windows)** | **First-class native Windows path** | OS-managed differential block downloads, Authenticode trust, and transactional rollback. NVE emits `.msix` + `.appinstaller` and invokes WinRT `StoreContext` / `PackageManager` when running as MSIX. |
-| **`tough` (TUF)** | **Optional enterprise SPI provider** | Full 4-role TUF offline-root ceremony is excessive for static GitHub/S3 app hosting. NVE defaults to a lightweight Ed25519-signed manifest with `key_id` rotation, `expires_at`, and monotonic `sequence`/SemVer anti-downgrade, while allowing `TufProvider` via SPI. |
-| **Existing NVE foundations** | **Reuse directly** | `ring 0.17.14` (Ed25519, ES256/RS256 JWT, AWS SigV4), `tar`, `flate2`, `sha2`, `base64`, `semver`, `packages/framework/guest-wasm` (`ManifestLoader`, `WasmGuestApp`, ABI handshake, `snapshot_state`/`restore_state`), `packages/modules/assets` (`NVAM0001`, `AssetSourceChain`), `packages/core/macos-dmg-installer`. |
+| **Sparkle 2 (macOS)** | **Optional SPI adapter + `appcast.xml` emitter** | Gold standard for sandboxed Mac apps (XPC installer). NativeView emits Sparkle 2-compatible `appcast.xml` with `sparkle:edSignature` from `nv release manifest`, and supports `SparkleApplier` via SPI. |
+| **MSIX `AppInstaller` + `PackageManager` (Windows)** | **First-class native Windows path** | OS-managed differential block downloads, Authenticode trust, and transactional rollback. NativeView emits `.msix` + `.appinstaller` and invokes WinRT `StoreContext` / `PackageManager` when running as MSIX. |
+| **`tough` (TUF)** | **Optional enterprise SPI provider** | Full 4-role TUF offline-root ceremony is excessive for static GitHub/S3 app hosting. NativeView defaults to a lightweight Ed25519-signed manifest with `key_id` rotation, `expires_at`, and monotonic `sequence`/SemVer anti-downgrade, while allowing `TufProvider` via SPI. |
+| **Existing NativeView foundations** | **Reuse directly** | `ring 0.17.14` (Ed25519, ES256/RS256 JWT, AWS SigV4), `tar`, `flate2`, `sha2`, `base64`, `semver`, `packages/framework/guest-wasm` (`ManifestLoader`, `WasmGuestApp`, ABI handshake, `snapshot_state`/`restore_state`), `packages/modules/assets` (`NVAM0001`, `AssetSourceChain`), `packages/core/macos-dmg-installer`. |
 
 ### 1.2 Local Spike Measurements (arm64 macOS, `zstd 1.5.7`)
 
@@ -46,7 +46,7 @@ Before committing to custom code vs. third-party crates, we audited the live rep
 Everything factors into three orthogonal layers over a single `nativeview.toml` schema and shared cryptographic/archive primitives:
 
 1. **Layer 1 — Universal App Packaging (`nv package` + `packages/tools/cli/src/build/package/`)**:
-   - Extracts all companion-only packagers (`build/companion/`) into `build/package/` so **every** NVE app and `--companion` share one packaging root:
+   - Extracts all companion-only packagers (`build/companion/`) into `build/package/` so **every** NativeView app and `--companion` share one packaging root:
      - **macOS**: `.app`, `.dmg` (`macos_dmg.rs` + `NvAutoInstallFromDMG`), `.pkg` (`pkgbuild` + `productbuild` + `productsign` + `notarytool`/`stapler`), `.tar.zst`, universal `lipo`.
      - **Windows**: `.msix` (`MakeAppx` + Authenticode), `.appinstaller` XML, pure-Rust portable `.zip`, per-user `.exe` installer (pure-Rust self-extracting stub / optional NSIS/Inno).
      - **Linux**: `AppDir` + `.AppImage` (`appimagetool`), pure-Rust cross-platform `.deb` (`ar` + `control.tar.gz` + `data.tar.zst`), pure-Rust/tool `.rpm`, `.tar.zst`, GPG/hook signing.
@@ -57,7 +57,7 @@ Everything factors into three orthogonal layers over a single `nativeview.toml` 
 
 2. **Layer 2 — Pluggable Runtime Updater & Signed WASM/Asset OTA (`packages/modules/updater` + `nv release`)**:
    - **Standalone hybrid module** (`packages/modules/updater`, `#[nativeview_hybrid_spec(namespace = "updater")]`, `impl = "rust"`, `nv_policy! UPDATER_POLICY` registered in `abi-codegen/src/policy_registry.rs`, `SVC_UPDATER` registered in `guest-wasm/src/policy/mod.rs`).
-   - **Pluggable SPI (`src/spi.rs`)**: `UpdateProvider` (discovery/trust), `PayloadStager` (resumable download + `.nvdelta` zstd reconstruction), and `UpdateApplier` (OS-native install/swap/relaunch/health-check) composed via `UpdaterRouter` + `UpdaterBuilder`. Consumers get NVE's zero-baggage default out of the box and can plug in Sparkle 2, Velopack, Tauri-compatible JSON feeds, TUF (`tough`), or a custom enterprise backend without touching app UI or FFI bindings.
+   - **Pluggable SPI (`src/spi.rs`)**: `UpdateProvider` (discovery/trust), `PayloadStager` (resumable download + `.nvdelta` zstd reconstruction), and `UpdateApplier` (OS-native install/swap/relaunch/health-check) composed via `UpdaterRouter` + `UpdaterBuilder`. Consumers get NativeView's zero-baggage default out of the box and can plug in Sparkle 2, Velopack, Tauri-compatible JSON feeds, TUF (`tough`), or a custom enterprise backend without touching app UI or FFI bindings.
    - **Signed WASM + Asset OTA (`src/ota/`)**:
      - Atomic A/B slot layout (`<app_data>/nv_updater/{state.json,slots/{a,b},staging,cwasm}`).
      - Ed25519-signed envelope (`nativeview-ota-manifest-v1\0`) with multi-key rotation (`key_id`), `expires_at`, monotonic `sequence` anti-downgrade, and strict ABI floor (`nv_abi_version`, `guest_abi_version`, `table_schema_hash`, `min_native_version`, `required_modules`).

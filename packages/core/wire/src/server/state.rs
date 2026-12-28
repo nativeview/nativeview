@@ -311,7 +311,7 @@ impl SharedServerState {
             caps &= !NV_WIRE_CAP_DEDICATED_RPC_STREAM;
         }
         let ack = NvWireHelloAck {
-            session_id,
+            session_id: nativeview_wire_core::WireSessionId(session_id),
             schema_version: self.schema_version,
             server_capabilities: caps,
         };

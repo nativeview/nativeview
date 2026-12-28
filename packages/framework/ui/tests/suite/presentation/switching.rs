@@ -184,13 +184,17 @@ fn reactive_presentation_prop_switches_one_control_and_keeps_its_value() {
     // Lifting the override switches only the Select, which shows the value it already had.
     app.in_root_scope(|| policy.set(PresentationPolicy::NATIVE));
     app.commit_to(FrameId(3), &mut headless).unwrap();
-    assert_eq!(select_row(&app), Some(1), "the native leaf selects Beta");
+    assert_eq!(
+        select_row(&app),
+        Some(nativeview_select::SelectIndex(1)),
+        "the native leaf selects Beta"
+    );
     assert!(switch_native(&app));
 
     // A value chosen while native survives the switch back to the drawn Select.
     app.in_root_scope(|| value.set(Some("a".to_owned())));
     app.commit_to(FrameId(4), &mut headless).unwrap();
-    assert_eq!(select_row(&app), Some(0));
+    assert_eq!(select_row(&app), Some(nativeview_select::SelectIndex(0)));
     app.in_root_scope(|| policy.set(PresentationPolicy::CUSTOM));
     app.commit_to(FrameId(5), &mut headless).unwrap();
     assert_eq!(select_row(&app), None);

@@ -37,14 +37,24 @@
   "dependencies": {
     "@nativeview/host": "0.2.0"
   },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  },
   "peerDependencies": {
     "nitro-core": ">=1.0.0-alpha.0",
-    "nitro-ui-renderer": ">=0.3.0"
+    "nitro-links": ">=0.6.1",
+    "nitro-ui-renderer": ">=0.6.1"
+  },
+  "peerDependenciesMeta": {
+    "nitro-links": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
+    "prepare": "npm run build",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }

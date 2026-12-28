@@ -33,8 +33,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let media_changed = env.reduced_motion != reduced;
         if media_changed {
             env.reduced_motion = reduced;
-            self.layout_tree.set_media_env(env);
-            self.viewport_dirty = true;
+            self.set_media_env(env);
         }
         if self
             .layout_tree

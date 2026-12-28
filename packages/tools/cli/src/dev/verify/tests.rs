@@ -195,10 +195,17 @@ fn tier1_structural_edit_replies_fast_and_bg_verify_pass_avoids_swap() {
     let verify_cb = Arc::clone(&verify_calls);
     let (verified_tx, verified_rx) = bounded::<VerifyContext>(1);
 
+    let start_hub = Arc::clone(&h.state.ws_hub);
     let verifier = BgVerifier::with_fn(Duration::from_millis(25), move |ctx| {
         verify_cb.fetch_add(1, Ordering::SeqCst);
         let _ = verified_tx.send(ctx);
         Ok(())
+    })
+    .with_on_start(move || {
+        let _ = start_hub.broadcast(&HotPatchMsg::DevStatus {
+            message: "Verifying\u{2026}".to_owned(),
+            latency_ms: 0,
+        });
     });
 
     let handle = std::thread::spawn(move || {
@@ -248,6 +255,12 @@ fn tier1_structural_edit_replies_fast_and_bg_verify_pass_avoids_swap() {
         &mut h.sock,
         Duration::from_secs(2),
         |m| matches!(m, HotPatchMsg::DevStatus { message, .. } if message.contains("Background check passed")),
+    );
+    assert!(
+        msgs.iter().any(
+            |m| matches!(m, HotPatchMsg::DevStatus { message, .. } if message.contains("Verifying"))
+        ),
+        "expected Verifying DevStatus broadcast before check completes: {msgs:?}"
     );
     assert!(
         msgs.iter()

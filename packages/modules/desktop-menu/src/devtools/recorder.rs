@@ -35,13 +35,82 @@ impl DesktopMenuEventKind {
     }
 }
 
+/// Typed desktop menu item identifier (`#[repr(transparent)]` over `u32`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct MenuItemId(pub u32);
+
+impl MenuItemId {
+    /// Returns the underlying `u32` menu item identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the underlying `u32` menu item identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for MenuItemId {
+    #[inline(always)]
+    fn from(id: u32) -> Self {
+        Self(id)
+    }
+}
+
+impl core::fmt::Display for MenuItemId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Typed surface or tray target identifier carried in [`MenuTriggerInfo`]
+/// (`#[repr(transparent)]` over `u32`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct MenuSurfaceId(pub u32);
+
+impl MenuSurfaceId {
+    /// Returns the underlying `u32` surface/tray identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the underlying `u32` surface/tray identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for MenuSurfaceId {
+    #[inline(always)]
+    fn from(id: u32) -> Self {
+        Self(id)
+    }
+}
+
+impl core::fmt::Display for MenuSurfaceId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// One activation/lifecycle event stored in [`DesktopMenuDevToolsRecorder`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopMenuLogEntry {
     pub seq: u64,
     pub kind: DesktopMenuEventKind,
     pub source: Option<MenuEventSource>,
-    pub item_id: Option<u32>,
+    pub item_id: Option<MenuItemId>,
     pub label: String,
     pub simulated: bool,
     pub detail: String,
@@ -59,9 +128,9 @@ pub struct MenusSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuTriggerInfo {
     pub seq: u64,
-    pub item_id: u32,
+    pub item_id: MenuItemId,
     pub source: MenuEventSource,
-    pub surface_id: u32,
+    pub surface_id: MenuSurfaceId,
     pub label: String,
 }
 
@@ -78,6 +147,13 @@ struct RecorderInner {
     log: VecDeque<DesktopMenuLogEntry>,
     on_trigger: Option<TriggerCallback>,
     event_sink: Option<(NvDirectEventSink, SurfaceToken)>,
+}
+
+impl nativeview_abi::RevDequeState for RecorderInner {
+    type Entry = DesktopMenuLogEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<DesktopMenuLogEntry>, &mut u64) {
+        (&mut self.log, &mut self.revision)
+    }
 }
 
 /// Thread-safe state mirror, event log, and trigger dispatcher for the desktop-menu DevTools plugin.
@@ -208,9 +284,9 @@ impl DesktopMenuDevToolsRecorder {
             let seq = push_event_locked(&mut guard, event, found.label.clone(), true);
             let info = MenuTriggerInfo {
                 seq,
-                item_id,
+                item_id: MenuItemId(item_id),
                 source: found.source,
-                surface_id: found.surface_id,
+                surface_id: MenuSurfaceId(found.surface_id),
                 label: found.label,
             };
             (info, event, guard.on_trigger.clone(), guard.event_sink)
@@ -226,8 +302,8 @@ impl DesktopMenuDevToolsRecorder {
                 sink,
                 target,
                 info.source,
-                info.surface_id,
-                info.item_id,
+                info.surface_id.0,
+                info.item_id.0,
             );
         }
         Ok(info)
@@ -241,20 +317,12 @@ impl DesktopMenuDevToolsRecorder {
 
     /// Returns all currently retained log entries in oldest-to-newest order.
     pub fn log(&self) -> Vec<DesktopMenuLogEntry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .log
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).log)
     }
 
     /// Clears the activation event log.
     pub fn clear_log(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.log.clear();
-        guard.revision = guard.revision.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.inner);
     }
 
     /// Monotonic revision bumped on recorder mutations.
@@ -446,7 +514,7 @@ fn push_event_locked(
         seq,
         kind,
         source,
-        item_id,
+        item_id: item_id.map(MenuItemId),
         label,
         simulated,
         detail,

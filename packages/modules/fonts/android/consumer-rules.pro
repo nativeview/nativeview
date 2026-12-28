@@ -1,0 +1,3 @@
+-keep class io.github.nativeview.fonts.** { *; }
+-keep class io.github.nativeview.hybrid.FontsHostBridge { native <methods>; }
+-keep class io.github.nativeview.hybrid.FontsHostRegistration { *; }

@@ -12,6 +12,10 @@ use wasm_bindgen::JsCast;
 
 use crate::pairing::PairedWebSession;
 use crate::session::DEFAULT_SURFACE_ID;
+use crate::wasm::window_env::{
+    deliver_env_changes_to_paired, EnvSignals, EnvSyncHandler, WindowEnv, WindowEnvGuard,
+    WindowEnvTarget,
+};
 use crate::wasm_api::{nv_extract_binary_message, set_hud_status};
 use crate::wasm_hotreload::close_socket_quiet;
 use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
@@ -43,6 +47,62 @@ struct ActivePairedHost {
     _session: Rc<RefCell<PairedWebSession>>,
     _owned_socket: Option<PairSocketHandle>,
     _resize_listener: Option<WindowResizeListener>,
+    _window_env: WindowEnvGuard,
+}
+
+struct PairedSyncHandler<'a> {
+    window: &'a web_sys::Window,
+    session: &'a mut PairedWebSession,
+    socket: &'a RefCell<Option<web_sys::WebSocket>>,
+}
+
+impl EnvSyncHandler for PairedSyncHandler<'_> {
+    fn refresh_media(&mut self, pump_if_changed: bool) {
+        if self.session.backend_mut().sync_browser_media_env(self.window)
+            && pump_if_changed
+            && self.session.refresh_visibility_and_queue_events()
+        {
+            flush_all_outbound(self.session, self.socket.borrow().as_ref());
+        }
+    }
+
+    fn deliver_env(&mut self, prev: &WindowEnv, next: &WindowEnv) {
+        if deliver_env_changes_to_paired(self.session, prev, next) {
+            flush_all_outbound(self.session, self.socket.borrow().as_ref());
+        }
+    }
+}
+
+struct PairedEnvTarget {
+    window: web_sys::Window,
+    session: std::rc::Weak<RefCell<PairedWebSession>>,
+    socket: Rc<RefCell<Option<web_sys::WebSocket>>>,
+}
+
+impl WindowEnvTarget for PairedEnvTarget {
+    fn try_sync(&self, run: &mut dyn FnMut(&mut dyn EnvSyncHandler)) -> bool {
+        let Some(session) = self.session.upgrade() else {
+            return true;
+        };
+        let Ok(mut guard) = session.try_borrow_mut() else {
+            return false;
+        };
+        let mut handler = PairedSyncHandler {
+            window: &self.window,
+            session: &mut guard,
+            socket: &self.socket,
+        };
+        run(&mut handler);
+        true
+    }
+
+    fn schedule_retry(
+        &self,
+        state: &Rc<crate::wasm::window_env::EnvState>,
+        target: &Rc<dyn WindowEnvTarget>,
+    ) {
+        crate::wasm::window_env::schedule_target_microtask_retry(state, target);
+    }
 }
 
 fn send_binary_if_open(socket: &web_sys::WebSocket, bytes: &[u8]) {
@@ -251,40 +311,58 @@ impl PairedWebHost {
         let container_for_resize = container.clone();
         let backend = WebBackend::mount_into(container);
         let surface_id: SurfaceId = DEFAULT_SURFACE_ID;
-        let session = Rc::new(RefCell::new(PairedWebSession::new_with_registrar(
+        let mut session_val = PairedWebSession::new_with_registrar(
             surface_id,
             backend,
             viewport,
             token.trim(),
             register_systems,
             register_tables,
-        )));
+        );
+        session_val.backend_mut().sync_browser_media_env(&window);
+        let session = Rc::new(RefCell::new(session_val));
         let socket_slot: Rc<RefCell<Option<web_sys::WebSocket>>> = Rc::new(RefCell::new(None));
 
+        let drain_and_send = |session: &Rc<RefCell<PairedWebSession>>,
+                              socket: &Rc<RefCell<Option<web_sys::WebSocket>>>| {
+            let Ok(mut guard) = session.try_borrow_mut() else {
+                return false;
+            };
+            match guard.drain_dom_events_as_wire_frame() {
+                Ok(Some(pkt)) => {
+                    if let Some(ws) = socket.borrow().as_ref() {
+                        send_binary_if_open(ws, &pkt);
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    web_sys::console::warn_1(&JsValue::from_str(&format!(
+                        "[NV Pair] Failed to encode DOM InputEvents: {err}"
+                    )));
+                }
+            }
+            true
+        };
         let session_for_events = Rc::downgrade(&session);
         let socket_for_events = Rc::clone(&socket_slot);
+        let retry_scheduled = Rc::new(Cell::new(false));
         session
             .borrow_mut()
             .backend_mut()
             .set_on_event(move || {
-                let Some(session_for_events) = session_for_events.upgrade() else {
+                let Some(sess) = session_for_events.upgrade() else {
                     return;
                 };
-                let Ok(mut guard) = session_for_events.try_borrow_mut() else {
-                    return;
-                };
-                match guard.drain_dom_events_as_wire_frame() {
-                    Ok(Some(pkt)) => {
-                        if let Some(ws) = socket_for_events.borrow().as_ref() {
-                            send_binary_if_open(ws, &pkt);
+                if !drain_and_send(&sess, &socket_for_events) && !retry_scheduled.replace(true) {
+                    let retry_sess = Rc::downgrade(&sess);
+                    let retry_sock = Rc::clone(&socket_for_events);
+                    let retry_flag = Rc::clone(&retry_scheduled);
+                    crate::wasm_wake::queue_microtask(move || {
+                        retry_flag.set(false);
+                        if let Some(sess) = retry_sess.upgrade() {
+                            let _ = drain_and_send(&sess, &retry_sock);
                         }
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        web_sys::console::warn_1(&JsValue::from_str(&format!(
-                            "[NV Pair] Failed to encode DOM InputEvents: {err}"
-                        )));
-                    }
+                    });
                 }
             });
 
@@ -304,6 +382,16 @@ impl PairedWebHost {
                     send_binary_if_open(ws, &pkt);
                 }
             });
+
+        let window_env = WindowEnvGuard::install_with_target(
+            &window,
+            Rc::new(PairedEnvTarget {
+                window: window.clone(),
+                session: Rc::downgrade(&session),
+                socket: Rc::clone(&socket_slot),
+            }),
+            EnvSignals::NONE,
+        );
 
         let owned_socket = if let Some(url) = ws_url {
             Some(open_managed_pair_socket(
@@ -328,6 +416,7 @@ impl PairedWebHost {
                 _session: Rc::clone(&session),
                 _owned_socket: owned_socket,
                 _resize_listener: resize_listener,
+                _window_env: window_env,
             });
         });
 

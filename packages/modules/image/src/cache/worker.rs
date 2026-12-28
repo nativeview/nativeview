@@ -68,6 +68,10 @@ mod imp {
         )
     }
 
+    pub(crate) const fn supports_async_decode() -> bool {
+        true
+    }
+
     /// Queues `job`; `true` while the image is pending: the job is accepted (runs or already
     /// runs), or [`EnqueueOutcome::DroppedAsOldest`] refused it for newer frames' jobs and a wake
     /// is scheduled so the next frame requests it again. `false` once the pool is closed.
@@ -146,6 +150,10 @@ mod imp {
         ImageDecoderPool { wake: CoalescedWake::default(), clock: RwLock::new(clock) }
     }
 
+    pub(crate) const fn supports_async_decode() -> bool {
+        false
+    }
+
     pub(crate) fn enqueue(
         _pool: &ImageDecoderPool,
         _key: ImageKeyHash,
@@ -157,4 +165,4 @@ mod imp {
     }
 }
 
-pub(crate) use imp::{enqueue, new_decoder_pool, ImageDecoderPool};
+pub(crate) use imp::{enqueue, new_decoder_pool, supports_async_decode, ImageDecoderPool};

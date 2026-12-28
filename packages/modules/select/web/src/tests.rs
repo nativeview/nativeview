@@ -2,7 +2,7 @@ use super::*;
 use nativeview_backend_web::css::CssClassNaming;
 use nativeview_backend_web::{StyleSheetCache, WebBackend};
 use nativeview_engine::StoreBackend;
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length, Rgba};
 use nativeview_tables::tables::{AriaRole, Display, Layout, TextContent, Visual};
 
@@ -25,7 +25,7 @@ fn select_web_renders_native_select_options_placeholder_and_preserves_composite_
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: 2,
+        selected_index: SelectIndex(2),
         placeholder: "Pick country".to_owned(),
         sizing_labels: String::new(),
         disabled: true,
@@ -36,7 +36,7 @@ fn select_web_renders_native_select_options_placeholder_and_preserves_composite_
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: "Select <one>".to_owned(),
         sizing_labels: String::new(),
         disabled: false,
@@ -47,7 +47,7 @@ fn select_web_renders_native_select_options_placeholder_and_preserves_composite_
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -63,7 +63,7 @@ fn select_web_renders_native_select_options_placeholder_and_preserves_composite_
         .label("Custom select");
     SelectValue {
         options: Some(opts),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -126,7 +126,7 @@ fn select_web_renders_native_select_options_placeholder_and_preserves_composite_
     web.commit(&store, &changes).expect("initial commit");
     let mut tx2 = store.tx();
     tx2.edit::<Select>(selected_node)
-        .selected_index(-1)
+        .selected_index(SelectIndex::NONE)
         .disabled(false);
     let mut changes2 = ChangeSet::default();
     tx2.commit_into(&mut changes2);
@@ -162,7 +162,7 @@ fn select_web_dynamic_visual_child_retag_and_dom_index_mapping() {
             SelectOptionItem::new("a", "Alpha"),
             SelectOptionItem::new("b", "Beta"),
         ])),
-        selected_index: 1,
+        selected_index: SelectIndex(1),
         placeholder: "Choose".to_owned(),
         sizing_labels: String::new(),
         disabled: true,
@@ -235,7 +235,7 @@ fn select_web_retag_guard_non_option_commit_and_hidden_child_hydration() {
     ]);
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: "Pick".to_owned(),
         sizing_labels: String::new(),
         disabled: false,
@@ -246,7 +246,7 @@ fn select_web_retag_guard_non_option_commit_and_hidden_child_hydration() {
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: 1,
+        selected_index: SelectIndex(1),
         placeholder: "Pick".to_owned(),
         sizing_labels: String::new(),
         disabled: false,
@@ -259,7 +259,7 @@ fn select_web_retag_guard_non_option_commit_and_hidden_child_hydration() {
 
     SelectValue {
         options: Some(opts),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,

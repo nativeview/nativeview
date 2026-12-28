@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use nativeview_mdx::{
-    ApiCrate, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, first_doc_summary,
+    ApiCrate, ApiItem, ApiItemKind, ApiLanguage, ApiMember, ApiMemberKind, extract_member_examples,
+    first_doc_summary,
 };
 use serde_json::{Map, Value};
 
@@ -441,6 +442,7 @@ fn extract_struct_members(index: &Map<String, Value>, s: &Value) -> Vec<ApiMembe
                 name: fname.to_owned(),
                 signature: format!("pub {fname}: {ty}"),
                 summary: first_doc_summary(&docs),
+                examples: extract_member_examples(&docs),
                 docs,
             });
         }
@@ -463,6 +465,7 @@ fn extract_enum_members(index: &Map<String, Value>, e: &Value) -> Vec<ApiMember>
                 name: vname.to_owned(),
                 signature: sig,
                 summary: first_doc_summary(&docs),
+                examples: extract_member_examples(&docs),
                 docs,
             });
         }
@@ -584,16 +587,11 @@ fn extract_impl_members(
 }
 
 fn lookup_non_synthetic_impl<'a>(index: &'a Map<String, Value>, raw_id: &Value) -> Option<&'a Value> {
-    let key = id_to_key(raw_id)?;
-    let imp_item = index.get(&key)?;
-    let imp = imp_item.get("inner")?.get("impl")?;
-    if imp.get("is_synthetic").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    if imp.get("is_negative").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    if !imp.get("blanket_impl").is_none_or(Value::is_null) {
+    let imp = index.get(&id_to_key(raw_id)?)?.get("inner")?.get("impl")?;
+    if imp.get("is_synthetic").and_then(Value::as_bool) == Some(true)
+        || imp.get("is_negative").and_then(Value::as_bool) == Some(true)
+        || !imp.get("blanket_impl").is_none_or(Value::is_null)
+    {
         return None;
     }
     Some(imp)
@@ -638,6 +636,7 @@ fn push_member_item(
         name: name.to_owned(),
         signature,
         summary: first_doc_summary(&docs),
+        examples: extract_member_examples(&docs),
         docs,
     });
 }

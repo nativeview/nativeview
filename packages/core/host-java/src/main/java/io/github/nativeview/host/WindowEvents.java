@@ -67,6 +67,89 @@ public final class WindowEvents {
         return len == out.length ? out : java.util.Arrays.copyOf(out, len);
     }
 
+    /** Edge flushness tolerance (dp) when masking display corners for an embedded surface. */
+    public static final float DISPLAY_CORNER_EDGE_TOLERANCE_DP = 1.0f;
+
+    /**
+     * Encodes the 20-byte little-endian {@code NV_EVENT_WINDOW_DISPLAY_CORNERS} payload
+     * ({@code top_left, top_right, bottom_right, bottom_left: f32}, {@code continuous: u32} in
+     * {@code 0..=1}), sanitizing non-finite, negative, and {@code -0.0f} radii to {@code +0.0f}.
+     */
+    public static byte[] encodeDisplayCorners(float tl, float tr, float br, float bl, boolean continuous) {
+        final byte[] out = new byte[NvAbi.WINDOW_DISPLAY_CORNERS_BYTES];
+        writeDisplayCorners(out, tl, tr, br, bl, continuous);
+        return out;
+    }
+
+    /**
+     * Masks {@code rawTlTrBrBl} display corner radii (in dp) for a surface at
+     * {@code (sx, sy, sw, sh)} inside a {@code (winW, winH)} window, zeroing any corner whose two
+     * adjacent surface edges are not both flush with the window edges within
+     * {@value #DISPLAY_CORNER_EDGE_TOLERANCE_DP} dp. Safe when {@code rawTlTrBrBl == outTlTrBrBl}.
+     */
+    public static void maskDisplayCornersForSurface(
+            float[] rawTlTrBrBl,
+            float winW,
+            float winH,
+            float sx,
+            float sy,
+            float sw,
+            float sh,
+            float[] outTlTrBrBl) {
+        if (outTlTrBrBl == null || outTlTrBrBl.length < 4) return;
+        if (rawTlTrBrBl == null
+                || rawTlTrBrBl.length < 4
+                || !Float.isFinite(winW)
+                || !Float.isFinite(winH)
+                || !Float.isFinite(sx)
+                || !Float.isFinite(sy)
+                || !Float.isFinite(sw)
+                || !Float.isFinite(sh)
+                || winW <= 0f
+                || winH <= 0f
+                || sw <= 0f
+                || sh <= 0f) {
+            outTlTrBrBl[0] = 0f;
+            outTlTrBrBl[1] = 0f;
+            outTlTrBrBl[2] = 0f;
+            outTlTrBrBl[3] = 0f;
+            return;
+        }
+        final float right = sx + sw;
+        final float bottom = sy + sh;
+        if (!Float.isFinite(right) || !Float.isFinite(bottom)) {
+            outTlTrBrBl[0] = 0f;
+            outTlTrBrBl[1] = 0f;
+            outTlTrBrBl[2] = 0f;
+            outTlTrBrBl[3] = 0f;
+            return;
+        }
+        final float tl = sanitizeRadius(rawTlTrBrBl[0]);
+        final float tr = sanitizeRadius(rawTlTrBrBl[1]);
+        final float br = sanitizeRadius(rawTlTrBrBl[2]);
+        final float bl = sanitizeRadius(rawTlTrBrBl[3]);
+        final boolean atLeft = Math.abs(sx) <= DISPLAY_CORNER_EDGE_TOLERANCE_DP;
+        final boolean atTop = Math.abs(sy) <= DISPLAY_CORNER_EDGE_TOLERANCE_DP;
+        final boolean atRight = Math.abs(right - winW) <= DISPLAY_CORNER_EDGE_TOLERANCE_DP;
+        final boolean atBottom = Math.abs(bottom - winH) <= DISPLAY_CORNER_EDGE_TOLERANCE_DP;
+        outTlTrBrBl[0] = (atTop && atLeft) ? tl : 0f;
+        outTlTrBrBl[1] = (atTop && atRight) ? tr : 0f;
+        outTlTrBrBl[2] = (atBottom && atRight) ? br : 0f;
+        outTlTrBrBl[3] = (atBottom && atLeft) ? bl : 0f;
+    }
+
+    private static float sanitizeRadius(float v) {
+        return Float.isFinite(v) && v > 0f ? v : 0f;
+    }
+
+    private static void writeDisplayCorners(byte[] out, float tl, float tr, float br, float bl, boolean continuous) {
+        writeF32(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_LEFT, sanitizeRadius(tl));
+        writeF32(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_RIGHT, sanitizeRadius(tr));
+        writeF32(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_RIGHT, sanitizeRadius(br));
+        writeF32(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_LEFT, sanitizeRadius(bl));
+        writeLe(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS, continuous ? 1L : 0L, 4);
+    }
+
     /**
      * Inset pushes to one {@link Sink}. Each writes what the OS reported into its generated ABI
      * record and is skipped when the bytes did not change; the runtime cleans the values and
@@ -78,6 +161,8 @@ public final class WindowEvents {
         private final Record safeArea = new Record(NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS, NvAbi.SIZEOF_SAFE_AREA_INSETS);
         private final Record cutout =
                 new Record(NvAbi.EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, NvAbi.SIZEOF_DISPLAY_CUTOUT_REPORT);
+        private final Record displayCorners =
+                new Record(NvAbi.EVENT_WINDOW_DISPLAY_CORNERS, NvAbi.SIZEOF_DISPLAY_CORNER_RADII);
 
         public InsetsPublisher(Sink sink) {
             this.sink = sink;
@@ -126,11 +211,21 @@ public final class WindowEvents {
             cutout.push(sink);
         }
 
+        /**
+         * Pushes physical display corner radii (dp) and continuity ({@code NV_EVENT_WINDOW_DISPLAY_CORNERS}),
+         * deduplicating against the last pushed payload with zero steady-state allocation.
+         */
+        public void displayCorners(float tl, float tr, float br, float bl, boolean continuous) {
+            writeDisplayCorners(displayCorners.next, tl, tr, br, bl, continuous);
+            displayCorners.push(sink);
+        }
+
         /** Forgets the last payloads, so the next of each is pushed (e.g. after a density change). */
         public void reset() {
             keyboard.sent = false;
             safeArea.sent = false;
             cutout.sent = false;
+            displayCorners.sent = false;
         }
     }
 

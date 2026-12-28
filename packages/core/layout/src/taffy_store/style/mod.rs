@@ -14,6 +14,7 @@ use nativeview_tables::tables::{
 };
 
 use taffy::geometry::{Line, Point, Rect, Size};
+use taffy::tree::LayoutPartialTree;
 use taffy::style::{
     AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, Contain,
     ContainingBlockClaims, CoreStyle, Dimension, Direction, FlexDirection, FlexWrap,
@@ -85,6 +86,11 @@ impl<'a> StyleView<'a> {
     #[inline(always)]
     pub(crate) fn rtl(&self) -> bool {
         self.flags.contains(StyleViewFlags::RTL)
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_list_marker(&self) -> bool {
+        self.flags.contains(StyleViewFlags::LIST_MARKER)
     }
 
     #[inline(always)]
@@ -553,6 +559,88 @@ impl FlexboxItemStyle for StyleView<'_> {
             NvAlignSelf::Center => Some(AlignSelf::CENTER),
             NvAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
             NvAlignSelf::Baseline => Some(AlignSelf::BASELINE),
+        }
+    }
+}
+
+/// Computes leaf layout and stamps `baselines.first` from `measure_with_baseline`.
+pub(crate) fn compute_leaf_with_baseline(
+    ro: &super::view::LayoutView<'_>,
+    n: taffy::NodeId,
+    p_style: &StyleView<'_>,
+    inputs: taffy::tree::LayoutInput,
+) -> taffy::tree::LayoutOutput {
+    use taffy::util::ResolveOrZero;
+    let mut first_b = None;
+    let mut leaf = taffy::compute_leaf_layout(
+        inputs,
+        p_style,
+        |val, basis| ro.resolve_calc_value(val, basis),
+        |k, a| {
+            let (sz, fb) = ro.measure_with_baseline(n, k, a, inputs.parent_size.width);
+            first_b = fb;
+            sz
+        },
+    );
+    if let Some(fb) = first_b && !p_style.contain().suppresses_baseline() {
+        let calc = |val, basis| ro.resolve_calc_value(val, basis);
+        let top = p_style.padding().top.resolve_or_zero(inputs.parent_size.width, calc)
+            + p_style.border().top.resolve_or_zero(inputs.parent_size.width, calc);
+        leaf.baselines.first = Some(top + fb);
+    }
+    leaf
+}
+
+/// Aligns every outside `ListMarker` child of list item `n` vertically to `n`'s first-line
+/// alphabetic baseline (`out.baselines.first`), falling back to `n`'s content-box top when empty.
+pub(crate) fn align_outside_list_markers(
+    tree: &mut super::view::LayoutView<'_>,
+    n: taffy::NodeId,
+    parent_width: Option<f32>,
+    out: &taffy::tree::LayoutOutput,
+) {
+    use taffy::util::ResolveOrZero;
+    let count = tree.box_children(n).len();
+    for i in 0..count {
+        let c = tree.box_children(n)[i];
+        let ci = c.index();
+        if !tree.style_flags.get(ci).is_some_and(|f| f.contains(super::responsive::sync::NodeStyleFlags::LIST_MARKER)) {
+            continue;
+        }
+        let ct = super::view::tid_from_nv(c);
+        let is_outside = {
+            let cs = tree.style(ct);
+            !cs.is_hidden() && cs.position() == Position::Absolute
+        };
+        if !is_outside || ci >= tree.boxes.len() {
+            continue;
+        }
+        let ps = tree.style(n);
+        let calc = |val, basis| tree.resolve_calc_value(val, basis);
+        let top = ps.padding().top.resolve_or_zero(parent_width, calc)
+            + ps.border().top.resolve_or_zero(parent_width, calc);
+        if let Some(item_b) = out.baselines.first.filter(|&b| b.is_finite() && b > top) {
+            let marker_b = tree.flex_scratch.last_marker_baseline
+                .filter(|&(mid, _)| mid == c)
+                .map(|(_, b)| b)
+                .or_else(|| {
+                    let (_, fb) = tree.measure_with_baseline(
+                        ct,
+                        Size::NONE,
+                        Size { width: taffy::style::AvailableSpace::MaxContent, height: taffy::style::AvailableSpace::MaxContent },
+                        Some(out.size.width),
+                    );
+                    let cs = tree.style(ct);
+                    let calc = |val, basis| tree.resolve_calc_value(val, basis);
+                    let mtop = cs.padding().top.resolve_or_zero(Some(out.size.width), calc)
+                        + cs.border().top.resolve_or_zero(Some(out.size.width), calc);
+                    fb.map(|b| mtop + b)
+                });
+            if let Some(mb) = marker_b.filter(|b| b.is_finite()) {
+                tree.boxes[ci].y = item_b - mb;
+            }
+        } else {
+            tree.boxes[ci].y = top;
         }
     }
 }

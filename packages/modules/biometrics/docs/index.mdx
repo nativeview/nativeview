@@ -1,0 +1,49 @@
+---
+title: "Biometrics"
+type: how-to
+description: "Check local authentication and use passkeys with your sign-in server."
+order: 0
+stage: module-biometrics
+---
+
+# Biometrics
+
+Check local authentication and use passkeys with your sign-in server.
+
+## Choose the authentication method
+
+Use `probe` to check availability. A device can support passkeys without revealing whether the user has one. Use `authenticate` to ask the operating system to verify the local user. Enable device credentials only when a PIN or password is acceptable.
+
+## Register and use a passkey
+
+Ask your server for fresh creation options. Pass the options and relying party domain to `create_passkey`. Send the returned credential JSON to the server for verification. Keep the same relying party domain across authorized subdomains.
+
+For sign-in, request a fresh challenge and pass the server’s request options to `authenticate_passkey`. Only proceed after the server verifies the signed response.
+
+<LangTabs>
+
+```rust file=../examples/sign_in.rs region=check
+```
+
+```swift file=../examples/swift/main.swift region=check
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=check
+```
+
+```dart file=../examples/dart/main.dart region=check
+```
+
+```cpp file=../examples/cpp/main.cpp region=check
+```
+
+```typescript file=../examples/typescript/main.ts region=check
+```
+
+</LangTabs>
+
+## Support autofill and cancellation
+
+Check conditional mediation before enabling passkey autofill. On the web, use a secure origin and a username field with WebAuthn autocomplete. Configure associated domains on Apple or Digital Asset Links on Android. Android autofill requires a login field on Android 15 or later.
+
+Use `abort` when the sign-in flow closes. Wait for cancellation before starting another request. Apple platform passkeys are discoverable. Windows Hello can offer a PIN. Linux uses an enrolled fingerprint through fprintd, even when you allow a device credential. Desktop providers support local authentication only.

@@ -6,10 +6,10 @@ use nativeview_store::MAX_RESOURCE_WORDS;
 
 use crate::desc::{
     op_payload_words, GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA,
-    MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH, OP_BEGIN_LINEAR_GRADIENT,
-    OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO,
-    OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO,
-    OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_FILL, PAINT_FILL_CURRENT_COLOR,
+    MAX_SVG_GRADIENT_STOPS, MAX_SVG_MORPHOLOGY_RADIUS, MAX_SVG_SCOPE_DEPTH,
+    OP_BEGIN_LINEAR_GRADIENT, OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP,
+    OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER,
+    OP_QUAD_TO, OP_SET_LAYER_MORPHOLOGY, OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_FILL, PAINT_FILL_CURRENT_COLOR,
     PAINT_FILL_GRADIENT, PAINT_FLAG_BITS, PAINT_STROKE, PAINT_STROKE_CAP_BUTT,
     PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT,
     PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER,
@@ -105,6 +105,8 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
 
     let mut scope_stack = [0u8; MAX_SVG_SCOPE_DEPTH];
     let mut scope_depth = 0usize;
+    let mut pending_layer_morph = false;
+    let mut pending_layer_spread = false;
 
     let mut op_idx = 0usize;
     while op_idx < op_count {
@@ -112,6 +114,9 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
             return None;
         }
         let tag = words[pos];
+        if pending_layer_morph && tag != OP_PUSH_LAYER {
+            return None;
+        }
         let Some(payload) = op_payload_words(tag) else {
             return None;
         };
@@ -334,6 +339,50 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
                 }
                 scope_depth -= 1;
             }
+            OP_SET_LAYER_MORPHOLOGY => {
+                if cmds != 0
+                    || has_fill_grad
+                    || has_stroke_grad
+                    || dash_pairs > 0
+                    || has_dash_offset
+                    || pending_layer_morph
+                    || scope_depth >= MAX_SVG_SCOPE_DEPTH
+                {
+                    return None;
+                }
+                let morph_op = words[pos + 1];
+                let rx_bits = words[pos + 2];
+                let ry_bits = words[pos + 3];
+                let spread_bits = words[pos + 4];
+                if morph_op > 1
+                    || !is_non_negative_finite_f32_bits(rx_bits)
+                    || !is_non_negative_finite_f32_bits(ry_bits)
+                    || !is_finite_f32_bits(spread_bits)
+                {
+                    return None;
+                }
+                let rx = f32::from_bits(rx_bits);
+                let ry = f32::from_bits(ry_bits);
+                let spread = f32::from_bits(spread_bits);
+                if rx > MAX_SVG_MORPHOLOGY_RADIUS
+                    || ry > MAX_SVG_MORPHOLOGY_RADIUS
+                    || spread < -MAX_SVG_MORPHOLOGY_RADIUS
+                    || spread > MAX_SVG_MORPHOLOGY_RADIUS
+                {
+                    return None;
+                }
+                let has_fg = rx > 0.0 || ry > 0.0;
+                let has_spread = spread != 0.0;
+                if !has_fg && !has_spread {
+                    return None;
+                }
+                if !has_fg && morph_op != 0 {
+                    return None;
+                }
+                pending_layer_morph = true;
+                pending_layer_spread = has_spread;
+                has_defs = true;
+            }
             OP_PUSH_LAYER => {
                 if cmds != 0
                     || has_fill_grad
@@ -344,6 +393,10 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
                 {
                     return None;
                 }
+                let had_morph = pending_layer_morph;
+                let had_spread = pending_layer_spread;
+                pending_layer_morph = false;
+                pending_layer_spread = false;
                 let opacity_bits = words[pos + 1];
                 let blur_bits = words[pos + 2];
                 let sdx_bits = words[pos + 3];
@@ -374,18 +427,19 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
                 {
                     return None;
                 }
-                if !(opacity < 1.0 || blur_sigma > 0.0 || shadow_a > 0) {
+                if !(opacity < 1.0 || blur_sigma > 0.0 || shadow_a > 0 || had_morph) {
                     return None;
                 }
                 if shadow_a == 0
-                    && (shadow_dx != 0.0
+                    && (had_spread
+                        || shadow_dx != 0.0
                         || shadow_dy != 0.0
                         || shadow_sigma != 0.0
                         || scolor != 0)
                 {
                     return None;
                 }
-                if blur_sigma > 0.0 || shadow_a > 0 {
+                if blur_sigma > 0.0 || shadow_a > 0 || had_morph {
                     has_defs = true;
                 }
                 scope_stack[scope_depth] = SCOPE_LAYER;
@@ -418,6 +472,7 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
         || has_stroke_grad
         || dash_pairs != 0
         || has_dash_offset
+        || pending_layer_morph
         || scope_depth != 0
     {
         return None;

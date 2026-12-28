@@ -365,16 +365,101 @@ void runChartsSuite(ChartsCheck c) {
     'heatmap hitTest empty spec',
   );
 
-  // Non-selectable cartesian/sparkline chart kinds return null.
-  c.eq(hitTestChart(barSpec, 300, 180, 150, 90), null, 'bar hitTest returns null');
+  // Populated bar hits interior element; empty cartesian/sparkline specs return null.
+  c.eq(hitTestChart(barSpec, 300, 180, 150, 90) != null, true, 'populated bar hitTest returns selection');
+  c.eq(hitTestChart(barSpec, 300, 180, -5, -5), null, 'bar out-of-bounds hitTest returns null');
   c.eq(
     hitTestChart(const NvChartSpecData(kind: NvChartKind.line), 300, 180, 150, 90),
     null,
-    'line hitTest returns null',
+    'empty line hitTest returns null',
   );
   c.eq(
     hitTestChart(const NvChartSpecData(kind: NvChartKind.sparkline), 300, 180, 150, 90),
     null,
-    'sparkline hitTest returns null',
+    'empty sparkline hitTest returns null',
   );
+
+  // Expanded schema encode/decode round-trip: Composed Y2 + point colors + Donut explicit 0.0 hole.
+  final composed = const NvChartSpecData(
+    kind: NvChartKind.composed,
+    showBarLabels: true,
+    showCrosshair: true,
+    y2Scale: NvChartAxisScale.linear,
+    y2Format: NvChartAxisFormat.percent,
+    y2Min: 0.0,
+    y2Max: 100.0,
+    y2Title: 'Rate',
+    xLabels: <String>['Q1', 'Q2'],
+    series: <NvChartSeries>[
+      NvChartSeries(
+        name: 'Orders',
+        seriesKind: 1,
+        points: <NvChartDataPoint>[
+          NvChartDataPoint(x: 0, y: 100, colorSlot: NvChartColorSlot.series3),
+          NvChartDataPoint(x: 1, y: 200),
+        ],
+      ),
+      NvChartSeries(
+        name: 'Conv',
+        seriesKind: 3,
+        smooth: true,
+        secondaryAxis: true,
+        points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 25), NvChartDataPoint(x: 1, y: 75)],
+      ),
+    ],
+    referenceLines: <NvChartReferenceLine>[
+      NvChartReferenceLine(axis: chartAxisY2, value: 50.0, label: 'Target'),
+    ],
+  );
+  final decComposed = NvChartSpecData.decode(composed.encode());
+  c.eq(decComposed?.showBarLabels, true, 'showBarLabels round-trip');
+  c.eq(decComposed?.showCrosshair, true, 'showCrosshair round-trip');
+  c.eq(decComposed?.y2Format, NvChartAxisFormat.percent, 'y2Format round-trip');
+  c.eq(decComposed?.y2Title, 'Rate', 'y2Title round-trip');
+  c.eq(decComposed?.series[0].seriesKind, 1, 'bar seriesKind round-trip');
+  c.eq(decComposed?.series[0].points[0].colorSlot, NvChartColorSlot.series3, 'point color round-trip');
+  c.eq(decComposed?.series[1].smooth, true, 'smooth round-trip');
+  c.eq(decComposed?.series[1].secondaryAxis, true, 'secondaryAxis round-trip');
+
+  final donut = const NvChartSpecData(
+    kind: NvChartKind.donut,
+    hasPieConfig: true,
+    innerRadiusRatio: 0.0,
+    paddingAngle: 4.0,
+    centerMetric: '42',
+    centerLabel: 'Total',
+    series: <NvChartSeries>[
+      NvChartSeries(points: <NvChartDataPoint>[NvChartDataPoint(x: 0, y: 60), NvChartDataPoint(x: 1, y: 40)]),
+    ],
+  );
+  final decDonut = NvChartSpecData.decode(donut.encode());
+  c.eq(decDonut?.hasPieConfig, true, 'hasPieConfig round-trip');
+  c.eq(decDonut?.innerRadiusRatio, 0.0, 'explicit 0.0 innerRadiusRatio round-trip');
+  c.eq(decDonut?.paddingAngle, 4.0, 'paddingAngle round-trip');
+  c.eq(decDonut?.centerMetric, '42', 'centerMetric round-trip');
+
+  // Pie config validation rejects out-of-range innerRadiusRatio & paddingAngle (Rust parity).
+  bool badInnerRejected = false;
+  try {
+    const NvChartSpecData(kind: NvChartKind.donut, hasPieConfig: true, innerRadiusRatio: 0.99).encode();
+  } on ArgumentError {
+    badInnerRejected = true;
+  }
+  c.eq(badInnerRejected, true, 'pie innerRadiusRatio > 0.95 rejected');
+
+  bool badPadRejected = false;
+  try {
+    const NvChartSpecData(kind: NvChartKind.pie, hasPieConfig: true, paddingAngle: 60.0).encode();
+  } on ArgumentError {
+    badPadRejected = true;
+  }
+  c.eq(badPadRejected, true, 'pie paddingAngle > 45.0 rejected');
+
+  // ChartPlotRect value equality enables steady-state Cartesian cache hits.
+  final pA = ChartPlotRect(10.0, 20.0, 300.0, 180.0);
+  final pB = ChartPlotRect(10.0, 20.0, 300.0, 180.0);
+  final pC = ChartPlotRect(10.0, 20.0, 301.0, 180.0);
+  c.eq(pA == pB, true, 'ChartPlotRect value equality');
+  c.eq(pA.hashCode == pB.hashCode, true, 'ChartPlotRect hashCode parity');
+  c.eq(pA == pC, false, 'ChartPlotRect inequality on width change');
 }

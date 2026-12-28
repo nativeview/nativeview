@@ -2,7 +2,7 @@
 //! interactive trigger control (`Button`, `IconButton`, `Checkbox`, `Switch`, `Input`, `RadioGroup`,
 //! `Slider`, `Select`).
 
-use nativeview_reactive::{try_use_context, Callback, LocalSignal, Signal};
+use nativeview_reactive::{Callback, LocalSignal, Signal, try_use_context};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::PointerEvents;
 
@@ -25,6 +25,9 @@ pub struct TooltipTriggerContext {
     pub wrapper_trigger: Signal<bool>,
     /// Callback invoked by an enabled child control when it gains focus.
     pub on_focus: Callback<()>,
+    /// Target-aware variant invoked by an enabled child control passing its focusable ID (`id` /
+    /// `test_id`) so surface+target-bound focus-return suppression matches the real control.
+    pub on_focus_target: Callback<Option<String>>,
     /// Callback invoked by a child control when it loses focus.
     pub on_blur: Callback<()>,
 }
@@ -36,6 +39,27 @@ impl TooltipTriggerContext {
         if !disabled && let Some(tip) = ctx {
             let _ = tip.on_focus.try_call(());
         }
+    }
+
+    /// Target-aware variant passing the focused child control's ID (`id` or `test_id`).
+    #[inline]
+    pub fn notify_focus_target(ctx: Option<Self>, disabled: bool, target_id: Option<String>) {
+        if !disabled && let Some(tip) = ctx {
+            let _ = tip.on_focus_target.try_call(target_id);
+        }
+    }
+
+    /// Resolves the canonical focus target ID (`id`, falling back to `test_id`) for target-aware
+    /// tooltip focus-return suppression.
+    #[inline]
+    pub fn resolve_target_id(
+        id: &nativeview_view::OptTextProp,
+        test_id: &nativeview_view::OptTextProp,
+    ) -> Option<String> {
+        nativeview_reactive::untrack(|| id.get())
+            .filter(|s| !s.is_empty())
+            .or_else(|| nativeview_reactive::untrack(|| test_id.get()).filter(|s| !s.is_empty()))
+            .map(std::borrow::Cow::into_owned)
     }
 
     /// Notifies an enclosing `Tooltip` (if any) that its trigger lost focus.

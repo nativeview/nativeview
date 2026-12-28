@@ -192,7 +192,7 @@ impl DeclarativeMotionTickHook {
         let Some(last) = prev else {
             return;
         };
-        let elapsed_ms = now_ms.saturating_sub(last);
+        let elapsed_ms = now_ms.raw().saturating_sub(last.raw());
         if elapsed_ms == 0 {
             return;
         }
@@ -235,13 +235,13 @@ impl DeclarativeMotionTickHook {
         is_live: impl Fn(NodeId) -> bool,
         mut on_step: impl FnMut(NodeId, usize, StepReport),
     ) -> TickDemand {
-        self.current_now_ms = Some(now_ms);
+        self.current_now_ms = Some(nativeview_abi::TimestampMs(now_ms));
         let offloaded_dt_s = match self.last_step_now_ms {
-            Some(last) if now_ms > last => (now_ms - last) as f32 / 1000.0,
-            Some(last) if last == now_ms && now_ms > 0 => 0.0,
+            Some(last) if now_ms > last.raw() => (now_ms - last.raw()) as f32 / 1000.0,
+            Some(last) if last.raw() == now_ms && now_ms > 0 => 0.0,
             _ => dt_s,
         };
-        self.last_step_now_ms = Some(now_ms);
+        self.last_step_now_ms = Some(nativeview_abi::TimestampMs(now_ms));
         if self.active_slots.is_empty() {
             return TickDemand::Idle;
         }

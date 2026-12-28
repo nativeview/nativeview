@@ -17,7 +17,10 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+    to_skia_color,
+};
 use nativeview_date_picker::policy::{
     date_picker_bg_color, date_picker_border_color, date_picker_corner_radius,
     date_picker_disabled_alpha, date_picker_icon_size, date_picker_padding_x,
@@ -29,7 +32,7 @@ use nativeview_tables::tables::{
     Interaction, Layout, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintCap, PaintStyle, RRect, Rect};
 
 /// Paints a crisp vector calendar glyph centered at `(cx, cy)` with size `sz`.
 fn draw_calendar_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, color: Rgba) {
@@ -80,15 +83,10 @@ fn draw_calendar_glyph(canvas: &skia_safe::Canvas, cx: f32, cy: f32, sz: f32, co
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DatePickerSkiaSystem;
 
-impl SkiaTableSystem for DatePickerSkiaSystem {
+impl CompositorTableSystem for DatePickerSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         DatePicker::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -104,6 +102,13 @@ impl SkiaTableSystem for DatePickerSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for DatePickerSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

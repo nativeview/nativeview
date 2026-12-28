@@ -1,19 +1,24 @@
 //! [`KeepAliveSwitch`]: shows the view of one active key and retains the views of the others.
 
+use core::panic::Location;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope, untrack,
-    with_scope_snapshot, LocalSignal, ScopeId,
+    LocalSignal, ScopeId, create_child_scope, create_child_scope_at,
+    create_effect_with_payload_in_scope, create_keyed_child_scope, current_scope_id, in_scope,
+    untrack, with_scope_snapshot,
 };
 use nativeview_store::{Length, NodeId};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Interaction, Layout, PointerEvents, Position, Visibility, Visual};
+use nativeview_tables::tables::{
+    Display, Interaction, Layout, PointerEvents, Position, Visibility, Visual,
+};
 
 use super::{KeepAlive, RetainPolicy, RetainSet, RetainSlot, SuspendedHideMode};
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
+use crate::control::hash_scope_key;
 use crate::modifier::AriaProps;
 use crate::node::Node;
 use crate::origins::WrittenBy;
@@ -50,6 +55,7 @@ pub struct KeepAliveSwitch<K: 'static, V, F> {
     policy: RetainPolicy,
     hide_mode: SuspendedHideMode,
     keep_alive_for: Option<KeepAliveFn<K>>,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> V>,
 }
 
@@ -60,6 +66,7 @@ where
     F: Fn(&K) -> V + 'static,
 {
     /// Creates a switch showing `render(&key)` for the reactive `active_key`.
+    #[track_caller]
     #[inline]
     pub fn new<M>(active_key: impl IntoProp<K, M>, render: F) -> Self {
         Self {
@@ -68,6 +75,7 @@ where
             policy: RetainPolicy::default(),
             hide_mode: SuspendedHideMode::default(),
             keep_alive_for: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -129,30 +137,44 @@ where
         let palette = target.token_palette();
         let container = target.push_group(cx);
         let owner = current_scope_id();
+        let Some(switch_scope) = create_child_scope_at(owner, self.place) else {
+            return;
+        };
         let active_key = self.active_key;
         let render = Rc::new(self.render);
         let hide_mode = self.hide_mode;
         let keep_alive_for = self.keep_alive_for;
 
-        let mut hidden = RetainSet::<K, SwitchSlot>::new(owner, self.policy);
+        let mut hidden = RetainSet::<K, SwitchSlot>::new(switch_scope, self.policy);
         let mut shown: Option<(K, SwitchSlot)> = None;
         let mut order: Vec<RegionChild> = Vec::new();
 
-        create_effect_with_payload_in_scope(owner, move |payload| {
+        create_effect_with_payload_in_scope(switch_scope, move |payload| {
             let pressure = hidden.track_pressure();
             let next = active_key.with(Clone::clone);
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if shown.as_ref().is_none_or(|(key, _)| *key != next) {
                         if let Some((key, slot)) = shown.take() {
-                            let keep = keep_alive_for.as_ref().map_or(KeepAlive::Inherit, |f| f(&key));
+                            let keep = keep_alive_for
+                                .as_ref()
+                                .map_or(KeepAlive::Inherit, |f| f(&key));
                             hidden.hide(cx, key, slot, keep);
                         }
                         let slot = match hidden.show(&next) {
                             Some(slot) => Some(slot),
                             None => {
                                 let snapshot = hidden.take_snapshot(&next);
-                                mount_slot(cx, palette, container, owner, &next, hide_mode, snapshot, &render)
+                                mount_slot(
+                                    cx,
+                                    palette,
+                                    container,
+                                    switch_scope,
+                                    &next,
+                                    hide_mode,
+                                    snapshot,
+                                    &render,
+                                )
                             }
                         };
                         shown = slot.map(|slot| (next, slot));
@@ -160,8 +182,16 @@ where
                     hidden.trim(cx, pressure);
 
                     order.clear();
-                    order.extend(hidden.iter().map(|(_, slot)| RegionChild::Group(slot.region)));
-                    order.extend(shown.iter().map(|(_, slot)| RegionChild::Group(slot.region)));
+                    order.extend(
+                        hidden
+                            .iter()
+                            .map(|(_, slot)| RegionChild::Group(slot.region)),
+                    );
+                    order.extend(
+                        shown
+                            .iter()
+                            .map(|(_, slot)| RegionChild::Group(slot.region)),
+                    );
                     cx.regions_mut().replace_group_children(container, &order);
                 });
             });
@@ -181,11 +211,11 @@ fn mount_slot<K, V, F>(
     render: &Rc<F>,
 ) -> Option<SwitchSlot>
 where
-    K: Clone + 'static,
+    K: Clone + Hash + 'static,
     V: View + 'static,
     F: Fn(&K) -> V + 'static,
 {
-    let wrapper_scope = create_child_scope(owner)?;
+    let wrapper_scope = create_keyed_child_scope(owner, hash_scope_key(key))?;
     let content_scope = create_child_scope(wrapper_scope)?;
     let region = cx.regions_mut().create_detached_group(container);
     let active = LocalSignal::new_in_scope(wrapper_scope, true);
@@ -236,17 +266,19 @@ impl crate::modifier::Modifier for SwitchVisibilityModifier {
             let is_active = active.get();
             let _ = with_mount_cx(payload, |cx| match hide_mode {
                 SuspendedHideMode::DisplayNone => {
-                    cx.tx
-                        .edit::<Layout>(node)
-                        .display(if is_active { Display::Flex } else { Display::None });
-                    cx.tx
-                        .edit::<Visual>(node)
-                        .visibility(Visibility::Visible);
-                    cx.tx.edit::<Interaction>(node).pointer_events(Some(if is_active {
-                        PointerEvents::Auto
+                    cx.tx.edit::<Layout>(node).display(if is_active {
+                        Display::Flex
                     } else {
-                        PointerEvents::None
-                    }));
+                        Display::None
+                    });
+                    cx.tx.edit::<Visual>(node).visibility(Visibility::Visible);
+                    cx.tx
+                        .edit::<Interaction>(node)
+                        .pointer_events(Some(if is_active {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        }));
                 }
                 SuspendedHideMode::VisibilityHidden => {
                     let layout = cx.tx.edit::<Layout>(node).display(Display::Flex);
@@ -270,11 +302,13 @@ impl crate::modifier::Modifier for SwitchVisibilityModifier {
                     } else {
                         Visibility::Hidden
                     });
-                    cx.tx.edit::<Interaction>(node).pointer_events(Some(if is_active {
-                        PointerEvents::Auto
-                    } else {
-                        PointerEvents::None
-                    }));
+                    cx.tx
+                        .edit::<Interaction>(node)
+                        .pointer_events(Some(if is_active {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        }));
                 }
             });
         });

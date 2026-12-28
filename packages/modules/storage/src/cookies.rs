@@ -75,18 +75,12 @@ impl CookieOptions {
     pub const fn with_partitioned(mut self, partitioned: bool) -> Self { self.partitioned = partitioned; self }
 }
 
-#[inline]
-fn is_cookie_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric()
-        || matches!(b, b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
-}
-
 /// Validates an RFC 6265 cookie name (non-empty token with zero separators or control chars).
 pub fn validate_cookie_name(name: &str) -> Result<(), StorageError> {
     if name.is_empty() || name.len() > MAX_COOKIE_BYTES {
         return Err(StorageError::InvalidArg("cookie name must be non-empty and within 4096 bytes".into()));
     }
-    if !name.bytes().all(is_cookie_name_byte) {
+    if !name.bytes().all(nativeview_codec::is_http_tchar) {
         return Err(StorageError::InvalidArg(format!("cookie name '{name}' contains invalid RFC 6265 token characters")));
     }
     Ok(())
@@ -147,34 +141,10 @@ pub fn encode_cookie_value(raw: &str) -> String {
 }
 
 /// Decodes a percent-encoded cookie value back into UTF-8.
+#[inline]
 #[must_use]
 pub fn decode_cookie_value(encoded: &str) -> String {
-    let bytes = encoded.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-#[inline]
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+    nativeview_abi::percent_decode_lossy(encoded)
 }
 
 /// Formats a UTC Unix timestamp in seconds as an IMF-fixdate HTTP date string for `Expires=`.
@@ -318,10 +288,7 @@ impl CookieJarState {
     }
 
     fn check_available(&self) -> Result<(), StorageError> {
-        if let Some(reason) = &self.unavailable {
-            return Err(StorageError::Unavailable(reason.clone()));
-        }
-        Ok(())
+        crate::check_storage_available(&self.unavailable)
     }
 
     fn purge_expired(&mut self) {

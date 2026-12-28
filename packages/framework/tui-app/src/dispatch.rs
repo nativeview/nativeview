@@ -165,6 +165,7 @@ pub(crate) fn handle_terminal_input<T: Osc52Transport>(
                             let (app_dirty, _) = host.dispatch_events_with_close(batch, close_buf);
                             dirty |= app_dirty;
                         }
+                        dirty |= host.flush_edit_geometry_events(ts, batch, close_buf);
                         return InputOutcome::of(dirty, false);
                     }
                     Some(EditKeyOutcome::Ignored) => {

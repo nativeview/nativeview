@@ -134,7 +134,8 @@ fn main() {
 ```rust
 use accesskit::SortDirection;
 use nativeview_accessibility::{
-    A11yGeometryProvider, AccessKitTreeBridge, AriaSortDirection, SetSemantics, TableSemantics,
+    A11yGeometryProvider, AccessKitTreeBridge, AriaSortDirection, AriaTableIndex, SetSemantics,
+    TableSemantics,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -158,8 +159,8 @@ fn main() {
     let header = tx.create();
     tx.edit::<Accessibility>(header).role(Some(AriaRole::ColumnHeader)).label("Latency");
     tx.edit::<TableSemantics>(header)
-        .row_index(1)
-        .col_index(2)
+        .row_index(AriaTableIndex(1))
+        .col_index(AriaTableIndex(2))
         .sort(Some(AriaSortDirection::Ascending));
 
     let option = tx.create();
@@ -195,7 +196,7 @@ fn main() {
 In an application component, attach `AriaProps` directly and use `table_fn` / `table_effect` from `nativeview-view` to populate `TableSemantics` and `SetSemantics` rows:
 
 ```rust,ignore
-use nativeview_accessibility::{AriaSortDirection, SetSemantics, TableSemantics};
+use nativeview_accessibility::{AriaSortDirection, AriaTableIndex, SetSemantics, TableSemantics};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{table_fn, view, AriaProps, View};
@@ -203,8 +204,8 @@ use nativeview_view::{table_fn, view, AriaProps, View};
 fn sortable_header(sort: AriaSortDirection) -> impl View {
     let table_meta = table_fn(move |tx, node| {
         tx.edit::<TableSemantics>(node)
-            .row_index(1)
-            .col_index(2)
+            .row_index(AriaTableIndex(1))
+            .col_index(AriaTableIndex(2))
             .sort(Some(sort));
     });
 

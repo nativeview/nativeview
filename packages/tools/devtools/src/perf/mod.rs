@@ -261,7 +261,10 @@ pub fn perf_snapshot_to_plugin_value(snap: &PerfMemorySnapshot) -> PluginValue {
                 ("flush_us", PluginValue::Int(i64::from(f.flush_us))),
                 ("layout_us", PluginValue::Int(i64::from(f.layout_us))),
                 ("paint_us", PluginValue::Int(i64::from(f.paint_us))),
-                ("gpu_submit_us", PluginValue::Int(i64::from(f.gpu_submit_us))),
+                (
+                    "gpu_submit_us",
+                    PluginValue::Int(i64::from(f.gpu_submit_us)),
+                ),
                 ("present_us", PluginValue::Int(i64::from(f.present_us))),
                 ("total_us", PluginValue::Int(i64::from(f.total_us))),
             ])
@@ -295,7 +298,10 @@ pub fn perf_snapshot_to_plugin_value(snap: &PerfMemorySnapshot) -> PluginValue {
                 "texture_budget_bytes",
                 PluginValue::Int(a.texture_budget_bytes as i64),
             ),
-            ("texture_count", PluginValue::Int(i64::from(a.texture_count))),
+            (
+                "texture_count",
+                PluginValue::Int(i64::from(a.texture_count)),
+            ),
             (
                 "gpu_cache_used_bytes",
                 PluginValue::Int(a.gpu_cache_used_bytes as i64),
@@ -318,12 +324,12 @@ pub fn derive_fallback_perf(timeline: &TimelineSnapshot) -> PerfMemorySnapshot {
         .iter()
         .map(|f| FrameTimingSample {
             frame_index: f.seq,
-            flush_us: f.duration_us,
+            flush_us: f.duration_us.raw(),
             layout_us: 0,
             paint_us: 0,
             gpu_submit_us: 0,
             present_us: 0,
-            total_us: f.duration_us,
+            total_us: f.duration_us.raw(),
         })
         .collect();
     PerfMemorySnapshot {
@@ -409,7 +415,10 @@ mod tests {
                 })
                 .collect();
             let k = summarize_frames(&samples);
-            assert!(k.p50_us <= k.p95_us && k.p95_us <= k.max_us, "len={count}: {k:?}");
+            assert!(
+                k.p50_us <= k.p95_us && k.p95_us <= k.max_us,
+                "len={count}: {k:?}"
+            );
         }
 
         let fallback = derive_fallback_perf(&TimelineSnapshot::default());

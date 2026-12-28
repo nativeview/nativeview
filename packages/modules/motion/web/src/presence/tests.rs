@@ -297,3 +297,32 @@ fn presence_blur_enter_and_exit_emit_interpolated_waapi_filter_keyframes() {
     let (rm_seg, _, _) = animate(plan_presence(None, &rm_inp).0);
     assert_eq!((rm_seg.duration_ms(), rm_seg.delay_ms()), (0.0, 0.0));
 }
+
+#[test]
+fn opacity_exit_folds_an_interrupted_slide_back_to_its_authored_position() {
+    let (pose, enter) = split(SlideInUp::by(36.0));
+    let mut inp = inputs(PresenceMotion { enter: Some(enter), ..Default::default() });
+    inp.starting_pose = Some(pose);
+    let (_, prev) = plan_presence(None, &inp);
+    inp.elapsed_ms = Some(50.0);
+    inp.presence.exit = Some(split(FadeOut::new()));
+    inp.presence.exiting = Some(ExitToken::next());
+    let (exit, _, _) = animate(plan_presence(Some(prev), &inp).0);
+    assert_eq!(exit.from, prev.segment.unwrap().values_at(50.0));
+    assert!(exit.mask.contains(nativeview_motion::engine::Channel::Transform));
+    assert!(exit.mask.contains(nativeview_motion::engine::Channel::Opacity));
+    assert_eq!(exit.to.transform.translate_y, 0.0);
+}
+
+#[test]
+fn returning_exit_reverses_only_active_finite_time() {
+    use super::return_time;
+    assert_eq!(return_time(650.0, 20.0, 200.0, 2.0), Some(420.0));
+    assert_eq!(return_time(85.0, 10.0, 120.0, 1.0), Some(85.0));
+    assert_eq!(return_time(85.0, -20.0, 100.0, 1.0), Some(80.0));
+    for n in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+        assert_eq!(return_time(n, 0.0, 80.0, 1.0), None);
+        assert_eq!(return_time(50.0, 0.0, n, 1.0), None);
+        assert_eq!(return_time(50.0, 0.0, 80.0, n), None);
+    }
+}

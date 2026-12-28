@@ -25,6 +25,12 @@ pub mod ffi {
         Treemap = 5,
         /// Two-dimensional matrix or heatmap grid.
         Heatmap = 6,
+        /// Polar pie chart.
+        Pie = 7,
+        /// Polar donut chart.
+        Donut = 8,
+        /// Composed mixed bar and line chart with optional dual Y-axes.
+        Composed = 9,
     }
 
     /// Numeric coordinate scale for a value axis.
@@ -109,8 +115,34 @@ pub mod ffi {
     pub enum ChartAxis {
         /// Horizontal X axis.
         X = 0,
-        /// Vertical Y value axis.
+        /// Primary left vertical Y value axis.
         Y = 1,
+        /// Secondary right vertical Y2 value axis.
+        Y2 = 2,
+    }
+
+    /// Per-series geometry override for [`ChartKind::Composed`].
+    #[nv_hybrid_enum]
+    pub enum ChartSeriesKind {
+        /// Inherit geometry from the enclosing `ChartSpec::kind`.
+        Inherit = 0,
+        /// Grouped bar geometry.
+        Bar = 1,
+        /// Stacked bar geometry.
+        StackedBar = 2,
+        /// Polyline geometry.
+        Line = 3,
+        /// Filled area geometry.
+        Area = 4,
+    }
+
+    /// Target Y-axis side for a series in dual-axis charts.
+    #[nv_hybrid_enum]
+    pub enum ChartYAxis {
+        /// Primary left value axis.
+        Left = 0,
+        /// Secondary right value axis.
+        Right = 1,
     }
 
     /// Resolved 14-slot chart color palette with packed `0xRRGGBBAA` colors.
@@ -146,7 +178,7 @@ pub mod ffi {
         pub series5: u32,
     }
 
-    /// Single data point inside a Cartesian or sparkline chart series.
+    /// Single data point inside a Cartesian, sparkline, or polar chart series.
     #[nv_hybrid_struct]
     pub struct ChartPoint {
         /// Horizontal coordinate or category index.
@@ -155,9 +187,11 @@ pub mod ffi {
         pub y: f32,
         /// Optional per-point tooltip or annotation label.
         pub label: String,
+        /// Optional per-point/per-slice color slot override.
+        pub color_slot: Option<ChartColorSlot>,
     }
 
-    /// Named data series for bar, stacked bar, line, area, and sparkline charts.
+    /// Named data series for bar, stacked bar, line, area, sparkline, polar, and composed charts.
     #[nv_hybrid_struct]
     pub struct ChartSeries {
         /// Display name shown in legends and tooltips.
@@ -168,6 +202,12 @@ pub mod ffi {
         pub area_fill: bool,
         /// Whether to stroke the line with dashes.
         pub dashed: bool,
+        /// Per-series geometry override (`Inherit` uses `ChartSpec::kind`).
+        pub kind: ChartSeriesKind,
+        /// Target Y-axis side (`Left` or `Right`).
+        pub y_axis: ChartYAxis,
+        /// Whether to interpolate with overshoot-free monotone cubic curves.
+        pub smooth: bool,
         /// Ordered data points belonging to this series.
         pub points: Vec<ChartPoint>,
     }
@@ -241,20 +281,42 @@ pub mod ffi {
         pub show_axes: bool,
         /// Whether to render a series legend above the plot.
         pub show_legend: bool,
-        /// Numeric scale of the value axis.
+        /// Whether to draw formatted value labels at bar ends.
+        pub show_bar_labels: bool,
+        /// Whether to draw a hover/focus crosshair guideline.
+        pub show_crosshair: bool,
+        /// Numeric scale of the primary value axis.
         pub y_scale: AxisScale,
-        /// Unit formatter for value-axis tick labels.
+        /// Unit formatter for primary value-axis tick labels.
         pub y_format: AxisFormat,
+        /// Numeric scale of the secondary right value axis.
+        pub y2_scale: AxisScale,
+        /// Unit formatter for secondary right value-axis tick labels.
+        pub y2_format: AxisFormat,
         /// Area weighting strategy used when `kind` is `Treemap`.
         pub weighting: TreemapWeighting,
-        /// Optional explicit lower bound for the value axis.
+        /// Optional explicit lower bound for the primary value axis.
         pub y_min: Option<f32>,
-        /// Optional explicit upper bound for the value axis.
+        /// Optional explicit upper bound for the primary value axis.
         pub y_max: Option<f32>,
+        /// Optional explicit lower bound for the secondary right value axis.
+        pub y2_min: Option<f32>,
+        /// Optional explicit upper bound for the secondary right value axis.
+        pub y2_max: Option<f32>,
+        /// Inner cutout radius fraction for `Pie` / `Donut` (`0.0..=0.95`).
+        pub inner_radius_ratio: f32,
+        /// Angular gap between adjacent slices in degrees (`0.0..=45.0`).
+        pub padding_angle: f32,
+        /// Center metric value text for `Donut` charts.
+        pub center_metric: String,
+        /// Center subtitle label text for `Donut` charts.
+        pub center_label: String,
         /// Optional X-axis title string.
         pub x_title: String,
         /// Optional Y-axis title string.
         pub y_title: String,
+        /// Optional secondary right Y2-axis title string.
+        pub y2_title: String,
         /// Ordered X-axis category labels.
         pub x_labels: Vec<String>,
         /// Ordered Y-axis category labels (used by heatmaps).

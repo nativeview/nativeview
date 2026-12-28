@@ -9,22 +9,21 @@
 
 use std::path::{Path, PathBuf};
 
-use nativeview_edit::{enclosing_component, params, Patch, Project, StepOp};
+use nativeview_edit::{Patch, Project, StepOp, enclosing_component, params};
 use nativeview_engine::devtools::{SourceEdit, SourcePlace};
-use nativeview_ui::source::{ComponentSource, COMPONENT_SOURCES};
+use nativeview_ui::source::{COMPONENT_SOURCES, ComponentSource};
 use nativeview_view_syntax::LexTables;
 
 use super::enum_codegen::{convert_for_recipe_and_open_enum, qualify_call_site_enum_variant};
 use super::import_rewrite::{rewrite_app_file_for_copied_symbols, token_ident_occurs};
 use super::root_alias::is_primary_target_rust_file;
-use super::{detect_app_root_for, detect_ui_crate_path, is_app_rust_file, LibraryEditResult};
-use crate::source::{component_name_at_call, Sources};
+use super::{LibraryEditResult, detect_app_root_for, detect_ui_crate_path, is_app_rust_file};
+use crate::source::{Sources, component_name_at_call};
 
 /// Other `nativeview-ui` components that also accept `nativeview_ui::ButtonVariant`; if any file
 /// in the app crate uses one alongside `Button`, we keep `nativeview_ui::ButtonVariant` imported
 /// (relying on the generated `IntoProp` impl for `Button`) and qualify the switched call site.
-const OTHER_BUTTON_VARIANT_CONSUMERS: &[&str] =
-    &["IconButton", "NativeButton", "FormSubmitButton"];
+const OTHER_BUTTON_VARIANT_CONSUMERS: &[&str] = &["IconButton", "NativeButton", "FormSubmitButton"];
 
 /// Checks whether `edit` (`AddVariant`) targets an ALREADY-copied component in `sources.project`
 /// whose embedded `recipe!` still uses `for <ui_crate>::recipes::<R>`, and if so opens its closed
@@ -94,7 +93,10 @@ pub(super) fn try_open_existing_copied_component(
         step_id,
         paths,
         shared,
-        label: format!("opened `{}` enum and added variant `{variant_name}`", comp.name),
+        label: format!(
+            "opened `{}` enum and added variant `{variant_name}`",
+            comp.name
+        ),
         customized: None,
     }))
 }
@@ -126,7 +128,10 @@ pub(super) fn open_copied_component_and_add_variant(
         .to_owned();
 
     let recipe_name = comp.recipe_name.ok_or_else(|| {
-        format!("component `{}` has no associated recipe to extend", comp.name)
+        format!(
+            "component `{}` has no associated recipe to extend",
+            comp.name
+        )
     })?;
     if !def_text.contains(recipe_name) {
         return Err(format!(
@@ -219,7 +224,10 @@ pub(super) fn open_copied_component_and_add_variant(
         .to_owned();
     let (_, exports) = crate::add::rewrite::local_component_exports(comp.name);
     let comp_fn_name = exports.first().copied().ok_or_else(|| {
-        format!("cannot determine component function name for `{}`", comp.name)
+        format!(
+            "cannot determine component function name for `{}`",
+            comp.name
+        )
     })?;
     let def_offset = nativeview_edit::component(&updated_def, comp_fn_name).ok_or_else(|| {
         format!("could not locate `#[component] fn {comp_fn_name}` in copied component")
@@ -240,7 +248,11 @@ pub(super) fn open_copied_component_and_add_variant(
     if let Some((ref cs_path, cs_off)) = mapped_call_site
         && cs_path != def_path
     {
-        let cs_text = scratch.document(cs_path).expect("tracked").text().to_owned();
+        let cs_text = scratch
+            .document(cs_path)
+            .expect("tracked")
+            .text()
+            .to_owned();
         let target_enum = opened_enum.as_deref().unwrap_or(&added.enum_name);
         let needs_qual = qualify_switched_call_site
             || !cs_text.contains(&format!("{local_mod_path}::{target_enum}"))
@@ -351,7 +363,9 @@ fn resolve_local_def_target(
             .project
             .documents()
             .filter(|(p, _)| is_app_rust_file(p))
-            .filter_map(|(p, d)| nativeview_edit::component(d.text(), &comp_name).map(|_| p.clone()))
+            .filter_map(|(p, d)| {
+                nativeview_edit::component(d.text(), &comp_name).map(|_| p.clone())
+            })
             .collect();
         if matches.len() == 1 {
             return Some((matches[0].clone(), Some((found.path, found.offset))));
@@ -370,13 +384,19 @@ fn crate_mod_path_for_file(path: &Path) -> Option<String> {
         })
         .collect();
     let src_idx = comps.iter().rposition(|&c| c == "src")?;
-    let mut segs: Vec<String> = comps[src_idx + 1..].iter().map(|s| (*s).to_owned()).collect();
+    let mut segs: Vec<String> = comps[src_idx + 1..]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
     if let Some(last) = segs.last_mut()
         && let Some(stem) = last.strip_suffix(".rs")
     {
         *last = stem.to_owned();
     }
-    if matches!(segs.last().map(String::as_str), Some("mod" | "lib" | "main")) {
+    if matches!(
+        segs.last().map(String::as_str),
+        Some("mod" | "lib" | "main")
+    ) {
         segs.pop();
     }
     if segs.is_empty() {

@@ -58,19 +58,8 @@ pub enum PositioningMode {
     PositionedCanvas,
 }
 
-/// Target alignment when scrolling to a specific item index.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ScrollAlign {
-    /// Minimal scroll required to bring the item fully into the viewport.
-    #[default]
-    Nearest,
-    /// Align item start edge with viewport start edge.
-    Start,
-    /// Center item within the viewport.
-    Center,
-    /// Align item end edge with viewport end edge.
-    End,
-}
+/// Target alignment when scrolling to a specific item index (unified with [`nativeview_abi::reveal::RevealAlign`]).
+pub use nativeview_abi::reveal::RevealAlign as ScrollAlign;
 
 /// Keyboard / focus navigation intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

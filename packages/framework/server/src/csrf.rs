@@ -1,7 +1,9 @@
 //! Standalone composable CSRF policy, strict Content-Type checks, session cookie helper,
 //! and same-origin redirect validation.
 
+use crate::origin::{Predicate, dns_name};
 use core::fmt;
+use http::request::Parts;
 
 use http::header::{AsHeaderName, CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, HeaderName, Method};
@@ -19,6 +21,15 @@ pub struct CsrfVerdict {
     /// authentication or handlers whenever this is `true`.
     pub bypassed_via_bearer: bool,
 }
+
+/// The synchronous checks either establish authority or require a tenant lookup.
+enum OriginCheck<'a> {
+    Accepted(CsrfVerdict),
+    Verify(&'a str),
+}
+
+const UNTRUSTED_ORIGIN: PolicyRejection =
+    PolicyRejection::forbidden("Origin does not match configured canonical origins");
 
 /// Failure returned by [`CsrfPolicy`] checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +100,8 @@ impl std::error::Error for PolicyRejection {}
 #[derive(Debug, Clone)]
 pub struct CsrfPolicy {
     allowed_origins: Vec<String>,
+    predicate: Option<Predicate>,
+    same_site: bool,
 }
 
 impl CsrfPolicy {
@@ -117,14 +130,22 @@ impl CsrfPolicy {
         for raw in origins {
             let raw_s = raw.into();
             let canonical = canonicalize_origin(&raw_s)?;
-            if !allowed_origins.iter().any(|existing| existing == &canonical) {
+            if !allowed_origins
+                .iter()
+                .any(|existing| existing == &canonical)
+            {
                 allowed_origins.push(canonical);
             }
         }
         if allowed_origins.is_empty() {
-            return Err("allow_origins requires at least one origin; use CsrfPolicy::bearer_only() for token-only APIs");
+            return Err(
+                "allow_origins requires at least one origin; use CsrfPolicy::bearer_only() for token-only APIs",
+            );
         }
-        Ok(Self { allowed_origins })
+        Ok(Self {
+            allowed_origins,
+            ..Self::bearer_only()
+        })
     }
 
     /// Creates a policy with an empty browser origin allowlist: only `Authorization: Bearer`
@@ -133,6 +154,56 @@ impl CsrfPolicy {
     pub const fn bearer_only() -> Self {
         Self {
             allowed_origins: Vec::new(),
+            predicate: None,
+            same_site: false,
+        }
+    }
+
+    /// Authorizes browser origins asynchronously. No decision is cached across requests.
+    pub fn dynamic(
+        predicate: impl for<'a> Fn(&'a str, &'a Parts) -> nativeview_rpc::BoxFuture<'a, bool>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            predicate: Some(Predicate(std::sync::Arc::new(predicate))),
+            ..Self::bearer_only()
+        }
+    }
+
+    /// Admit sibling subdomains only when accompanied by an independently trusted Origin.
+    pub fn allow_same_site(mut self, allow: bool) -> Self {
+        self.same_site = allow;
+        self
+    }
+
+    /// Request-aware variant of the static origin check, including tenant predicates.
+    pub async fn check_request_origin(
+        &self,
+        parts: &Parts,
+    ) -> Result<CsrfVerdict, PolicyRejection> {
+        self.check_for_request(parts, false).await
+    }
+
+    pub(crate) async fn check_for_request(
+        &self,
+        parts: &Parts,
+        cookie_get: bool,
+    ) -> Result<CsrfVerdict, PolicyRejection> {
+        match self.check_headers(&parts.method, &parts.headers, cookie_get)? {
+            OriginCheck::Accepted(verdict) => Ok(verdict),
+            OriginCheck::Verify(raw) => {
+                if let Some(predicate) = &self.predicate
+                    && predicate.admit(raw, parts).await.is_some()
+                {
+                    Ok(CsrfVerdict {
+                        bypassed_via_bearer: false,
+                    })
+                } else {
+                    Err(UNTRUSTED_ORIGIN)
+                }
+            }
         }
     }
 
@@ -146,7 +217,7 @@ impl CsrfPolicy {
     /// [`Self::bearer_only`]).
     #[inline]
     pub fn allows_cookies(&self) -> bool {
-        !self.allowed_origins.is_empty()
+        self.predicate.is_some() || !self.allowed_origins.is_empty()
     }
 
     /// Returns `true` when `incoming` matches one of the configured canonical allowed origins.
@@ -163,17 +234,34 @@ impl CsrfPolicy {
         method: &Method,
         headers: &HeaderMap,
     ) -> Result<CsrfVerdict, PolicyRejection> {
-        if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            return Ok(CsrfVerdict {
+        match self.check_headers(method, headers, false)? {
+            OriginCheck::Accepted(verdict) => Ok(verdict),
+            OriginCheck::Verify(_) => Err(UNTRUSTED_ORIGIN),
+        }
+    }
+
+    fn check_headers<'a>(
+        &self,
+        method: &Method,
+        headers: &'a HeaderMap,
+        cookie_get: bool,
+    ) -> Result<OriginCheck<'a>, PolicyRejection> {
+        if !cookie_get && matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+            return Ok(OriginCheck::Accepted(CsrfVerdict {
                 bypassed_via_bearer: false,
-            });
+            }));
         }
 
+        let origin = single_header_str(headers, ORIGIN)
+            .map_err(|_| PolicyRejection::forbidden("duplicate or invalid Origin header"))?;
+        let sec_fetch_site = single_header_str(headers, &HDR_SEC_FETCH_SITE).map_err(|_| {
+            PolicyRejection::forbidden("duplicate or invalid Sec-Fetch-Site header")
+        })?;
         match extract_bearer_token_strict(headers) {
             Ok(Some(_)) => {
-                return Ok(CsrfVerdict {
+                return Ok(OriginCheck::Accepted(CsrfVerdict {
                     bypassed_via_bearer: true,
-                });
+                }));
             }
             Err(_) => {
                 return Err(PolicyRejection::forbidden(
@@ -183,19 +271,19 @@ impl CsrfPolicy {
             Ok(None) => {}
         }
 
-        if self.allowed_origins.is_empty() && headers.contains_key(COOKIE) {
+        if !self.allows_cookies() && headers.contains_key(COOKIE) {
             return Err(PolicyRejection::forbidden(
                 "cookie-authenticated POST rejected by bearer-only policy",
             ));
         }
 
-        let sec_fetch_site = single_header_str(headers, &HDR_SEC_FETCH_SITE)
-            .map_err(|_| PolicyRejection::forbidden("duplicate or invalid Sec-Fetch-Site header"))?;
-
         if let Some(site) = sec_fetch_site {
             let trimmed = site.trim();
             if !(trimmed.eq_ignore_ascii_case("same-origin")
-                || trimmed.eq_ignore_ascii_case("none"))
+                || trimmed.eq_ignore_ascii_case("none")
+                || (self.same_site
+                    && origin.is_some()
+                    && trimmed.eq_ignore_ascii_case("same-site")))
             {
                 return Err(PolicyRejection::forbidden(
                     "rejected by Sec-Fetch-Site policy",
@@ -203,30 +291,29 @@ impl CsrfPolicy {
             }
         }
 
-        let origin = single_header_str(headers, ORIGIN)
-            .map_err(|_| PolicyRejection::forbidden("duplicate or invalid Origin header"))?;
-
         if let Some(origin_val) = origin {
             let trimmed = origin_val.trim();
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
                 return Err(PolicyRejection::forbidden("rejected null or empty Origin"));
             }
             if !self.is_origin_allowed(trimmed) {
-                return Err(PolicyRejection::forbidden(
-                    "Origin does not match configured canonical origins",
-                ));
+                return Ok(OriginCheck::Verify(trimmed));
             }
         }
 
-        if sec_fetch_site.is_none() && origin.is_none() && headers.contains_key(COOKIE) {
+        if !cookie_get
+            && sec_fetch_site.is_none()
+            && origin.is_none()
+            && headers.contains_key(COOKIE)
+        {
             return Err(PolicyRejection::forbidden(
                 "cookie-authenticated POST requires Origin or Sec-Fetch-Site",
             ));
         }
 
-        Ok(CsrfVerdict {
+        Ok(OriginCheck::Accepted(CsrfVerdict {
             bypassed_via_bearer: false,
-        })
+        }))
     }
 
     /// Validates both origin rules AND a single exact `Content-Type` essence (e.g.
@@ -238,6 +325,23 @@ impl CsrfPolicy {
         expected_media_type: &str,
     ) -> Result<CsrfVerdict, PolicyRejection> {
         let verdict = self.check_origin(method, headers)?;
+        Self::check_media_type(headers, expected_media_type)?;
+        Ok(verdict)
+    }
+
+    pub(crate) async fn check_request(
+        &self,
+        parts: &Parts,
+        media: &str,
+    ) -> Result<CsrfVerdict, PolicyRejection> {
+        Self::check_media_type(&parts.headers, media)?;
+        self.check_request_origin(parts).await
+    }
+
+    pub(crate) fn check_media_type(
+        headers: &HeaderMap,
+        expected_media_type: &str,
+    ) -> Result<(), PolicyRejection> {
         let raw_ct = single_header_str(headers, CONTENT_TYPE)
             .map_err(|_| {
                 PolicyRejection::unsupported_media_type("duplicate or invalid Content-Type header")
@@ -251,7 +355,7 @@ impl CsrfPolicy {
                 "unexpected Content-Type media type",
             ));
         }
-        Ok(verdict)
+        Ok(())
     }
 }
 
@@ -273,26 +377,35 @@ pub(crate) fn single_header_str<K: AsHeaderName>(
 /// Normalizes and validates an origin string (`scheme://host[:port]` with default `:80`/`:443`
 /// stripped and ASCII lowercased).
 pub(crate) fn canonicalize_origin(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let (scheme, rest, default_port) = if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "https://") {
-        ("https://", rest, "443")
-    } else if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "http://") {
-        ("http://", rest, "80")
-    } else {
-        return Err("origin must start with http:// or https://");
-    };
+    let trimmed = raw.trim().strip_suffix('/').unwrap_or(raw.trim());
+    let (scheme, rest, default_port) =
+        if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "https://") {
+            ("https://", rest, "443")
+        } else if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "http://") {
+            ("http://", rest, "80")
+        } else {
+            return Err("origin must start with http:// or https://");
+        };
 
     if rest.is_empty()
         || rest
             .bytes()
             .any(|b| b <= 0x20 || b >= 0x7f || matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\'))
     {
-        return Err("origin must contain only scheme://host[:port] with no path, query, or userinfo");
+        return Err(
+            "origin must contain only scheme://host[:port] with no path, query, or userinfo",
+        );
     }
 
     let (host, port) = split_host_port(rest)?;
-    if host.is_empty() {
-        return Err("origin host must not be empty");
+    if !(dns_name(host)
+        || (host.starts_with('[')
+            && host.ends_with(']')
+            && host[1..host.len() - 1]
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok()))
+    {
+        return Err("invalid origin host");
     }
 
     let default_port_num: u16 = default_port.parse().unwrap_or(0);
@@ -320,20 +433,19 @@ pub(crate) fn canonicalize_origin(raw: &str) -> Result<String, &'static str> {
 /// Zero-allocation comparison between a pre-canonicalized allowed origin and an incoming
 /// `Origin` header (normalizing optional default `:80`/`:443` ports and ASCII case).
 pub(crate) fn origin_matches_canonical(allowed: &str, incoming: &str) -> bool {
-    let incoming = incoming.trim_end_matches('/');
+    let incoming = incoming.strip_suffix('/').unwrap_or(incoming);
     if allowed.eq_ignore_ascii_case(incoming) {
         return true;
     }
-    // Handle browser/proxy sending explicit default port (`:443` for https, `:80` for http).
-    if let Some(without_port) = incoming.strip_suffix(":443")
-        && strip_prefix_ignore_ascii_case(without_port, "https://").is_some()
-    {
-        return allowed.eq_ignore_ascii_case(without_port);
-    }
-    if let Some(without_port) = incoming.strip_suffix(":80")
-        && strip_prefix_ignore_ascii_case(without_port, "http://").is_some()
-    {
-        return allowed.eq_ignore_ascii_case(without_port);
+    // A default port can only be appended to an authority without an existing port.
+    for (scheme, suffix) in [("https://", ":443"), ("http://", ":80")] {
+        if let Some(without_port) = incoming.strip_suffix(suffix)
+            && allowed.eq_ignore_ascii_case(without_port)
+            && let Some(authority) = allowed.strip_prefix(scheme)
+            && matches!(split_host_port(authority), Ok((_, None)))
+        {
+            return true;
+        }
     }
     false
 }
@@ -398,11 +510,14 @@ fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a st
 /// For production HTTPS deployments (`secure = true`), prefer prefixing the cookie name with
 /// `"__Host-"` (e.g. `"__Host-nv_session"`) so browsers enforce `Secure`, `Path=/`, and no
 /// `Domain` attribute against sibling-subdomain cookie tossing.
+/// Use a trusted parent domain such as `app.com` to include subdomains. Do not copy
+/// the incoming Host header into this attribute. `None` keeps the cookie host-only.
 pub fn build_session_cookie(
     name: &str,
     value: &str,
     secure: bool,
     max_age_secs: Option<u64>,
+    domain: Option<&str>,
 ) -> Result<String, &'static str> {
     if name.is_empty()
         || !name
@@ -418,9 +533,35 @@ pub fn build_session_cookie(
     {
         return Err("invalid cookie value");
     }
+    let host_only = strip_prefix_ignore_ascii_case(name, "__Host-").is_some();
+    if host_only && domain.is_some()
+        || !secure
+            && (host_only
+                || strip_prefix_ignore_ascii_case(name, "__Secure-").is_some()
+                || strip_prefix_ignore_ascii_case(name, "__Http-").is_some())
+    {
+        return Err("cookie prefix requirements violated");
+    }
     let mut out = format!("{name}={value}; Path=/; HttpOnly; SameSite=Lax");
     if secure {
         out.push_str("; Secure");
+    }
+    if let Some(domain) = domain {
+        let domain = domain.strip_prefix('.').unwrap_or(domain);
+        if !dns_name(domain) {
+            return Err("invalid cookie domain");
+        }
+        let domain = domain.to_ascii_lowercase();
+        if domain
+            .rsplit('.')
+            .next()
+            .is_none_or(|tld| tld.bytes().all(|b| b.is_ascii_digit()))
+            || psl::domain_str(&domain).is_none()
+        {
+            return Err("invalid cookie domain");
+        }
+        out.push_str("; Domain=");
+        out.push_str(&domain);
     }
     if let Some(max_age) = max_age_secs {
         use core::fmt::Write as _;

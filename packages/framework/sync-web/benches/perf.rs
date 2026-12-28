@@ -22,8 +22,9 @@ mod native {
         WireStreamDeframer,
     };
     use nativeview_wire_core::{
-        DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM, NvWireChannel,
-        NvWireFrame, NvWireHeader, NvWireHelloAck, NvWireKind, encode_wire_frame_into_slice,
+        ByteLen, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NV_WIRE_FLAG_DATAGRAM,
+        NvWireChannel, NvWireFrame, NvWireHeader, NvWireHelloAck, NvWireKind, WireSessionId,
+        encode_wire_frame_into_slice,
     };
 
     fn ready_driver(room_id: RoomId, peer: PeerId) -> (WebSyncDriver, SyncClient) {
@@ -37,7 +38,7 @@ mod native {
             NvWireKind::HelloAck,
             1,
             NvWireHelloAck {
-                session_id: 1,
+                session_id: WireSessionId(1),
                 schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
                 server_capabilities: NV_WIRE_CAP_DATAGRAMS,
             }
@@ -125,7 +126,7 @@ mod native {
                         kind: NvWireKind::Presence,
                         flags: NV_WIRE_FLAG_DATAGRAM,
                         sequence: rx_step,
-                        payload_len: plen as u32,
+                        payload_len: ByteLen(plen as u32),
                     },
                     &p_payload[..plen],
                     &mut in_wire,
@@ -214,7 +215,7 @@ mod native {
                 kind: NvWireKind::Presence,
                 flags: NV_WIRE_FLAG_DATAGRAM,
                 sequence: 99,
-                payload_len: plen as u32,
+                payload_len: ByteLen(plen as u32),
             },
             &p_payload[..plen],
             &mut in_wire,

@@ -11,7 +11,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_wire_core::{
         parse_cert_hash_hex, NvWireClientSession, NvWireFrame, NvWireFrameRef, NvWireHelloAck,
-        NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+        NvWireKind, WireSessionId, DEFAULT_MAX_WIRE_FRAME_BYTES,
     };
 
     fn bench_wire_core(c: &mut Criterion) {
@@ -20,7 +20,7 @@ mod native {
         let wire_bytes = frame.encode().expect("valid bench wire frame");
         let mut scratch = Vec::with_capacity(wire_bytes.len());
         let ack = NvWireHelloAck {
-            session_id: 77,
+            session_id: WireSessionId(77),
             schema_version: 2,
             server_capabilities: 0x35,
         };

@@ -5,10 +5,13 @@ use crate::origins;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{Rgba, SemanticColorSlot};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
-use nativeview_tables::tables::{BorderStyle, BoxBorders, CornerCurve, CornerShapeKind};
+use nativeview_tables::tables::{
+    BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, DashPattern,
+};
 
 use crate::mask::{
-    S_BORDER_STYLE, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_OUTLINE_STYLE,
+    S_BORDER_RADIUS, S_BORDER_STYLE, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE,
+    S_CORNER_SHAPE, S_OUTLINE_STYLE,
 };
 use crate::tokens::SemanticColor;
 use crate::TypedStyle;
@@ -19,6 +22,76 @@ pub(crate) fn semantic_slot(role: SemanticColor, alpha: Option<f32>) -> Semantic
         Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
         None => SemanticColorSlot::role(role.index() as u8),
     }
+}
+
+#[inline]
+pub(crate) fn set_box_side_color(
+    bb: &mut nativeview_tables::tables::BoxBorders,
+    idx: usize,
+    color: ColorRgba,
+    logical_inline: bool,
+) {
+    if idx == 1 || idx == 3 {
+        bb.logical_inline = logical_inline;
+    }
+    bb.set_side_color(idx, Rgba::from(color));
+}
+
+#[inline]
+pub(crate) fn set_box_side_color_semantic(
+    bb: &mut nativeview_tables::tables::BoxBorders,
+    idx: usize,
+    fallback: ColorRgba,
+    role: SemanticColor,
+    alpha: Option<f32>,
+    logical_inline: bool,
+) {
+    if idx == 1 || idx == 3 {
+        bb.logical_inline = logical_inline;
+    }
+    bb.set_side_color_semantic(idx, Rgba::from(fallback), semantic_slot(role, alpha));
+}
+
+#[inline]
+pub(crate) fn set_box_side_style(
+    bb: &mut nativeview_tables::tables::BoxBorders,
+    idx: usize,
+    style: BorderStyle,
+    logical_inline: bool,
+) {
+    if idx == 1 || idx == 3 {
+        bb.logical_inline = logical_inline;
+    }
+    bb.set_side_style(idx, style);
+}
+
+#[inline]
+pub(crate) fn bind_box_ring_color_semantic(
+    bb: &mut nativeview_tables::tables::BoxBorders,
+    role: SemanticColor,
+    alpha: Option<f32>,
+) {
+    let fallback = bb.ring_color;
+    bb.set_ring_color_semantic(fallback, semantic_slot(role, alpha));
+}
+
+#[inline]
+pub(crate) fn bind_box_ring_offset_color_semantic(
+    bb: &mut nativeview_tables::tables::BoxBorders,
+    role: SemanticColor,
+    alpha: Option<f32>,
+) {
+    let fallback = bb.ring_offset_color;
+    bb.set_ring_offset_color_semantic(fallback, semantic_slot(role, alpha));
+}
+
+#[inline]
+pub(crate) fn clear_box_ring(bb: &mut nativeview_tables::tables::BoxBorders) {
+    bb.set_ring_width(0.0);
+    bb.set_ring_color(Rgba::TRANSPARENT);
+    bb.set_ring_offset_width(0.0);
+    bb.set_ring_offset_color(Rgba::TRANSPARENT);
+    bb.set_ring_inset(false);
 }
 
 #[origins(writes)]
@@ -77,6 +150,48 @@ impl TypedStyle {
         self.corner_shape_kind(CornerShapeKind::Square)
     }
 
+    /// Sets `Visual::corner_radius_mode` (`Explicit` vs `Concentric`).
+    #[inline]
+    pub fn corner_radius_mode(mut self, mode: CornerRadiusMode) -> Self {
+        if mode == CornerRadiusMode::Concentric {
+            nativeview_tables::usage::CONCENTRIC_CORNERS.mark();
+        }
+        self.style.corner_radius_mode = mode;
+        self.style_mask |= S_CORNER_RADIUS_MODE;
+        self
+    }
+
+    /// Computes per-corner radii concentrically from the nearest rounded ancestor (or display
+    /// corner radii), with a `0.0` minimum floor (`rounded-concentric`).
+    #[inline]
+    pub fn rounded_concentric(mut self) -> Self {
+        self.style.border_radius = 0.0;
+        self.style_mask |= S_BORDER_RADIUS;
+        if self.extra.as_deref().is_some_and(|e| e.border_shape.is_some()) {
+            self.extra_mut().border_shape = None;
+        }
+        self.corner_radius_mode(CornerRadiusMode::Concentric)
+    }
+
+    /// Computes per-corner radii concentrically from the nearest rounded ancestor (or display
+    /// corner radii), clamping each corner below at `min_radius` (`rounded-concentric-[<len>]`).
+    #[inline]
+    pub fn rounded_concentric_min(mut self, min_radius: f32) -> Self {
+        self.style.border_radius = if min_radius.is_finite() { min_radius.max(0.0) } else { 0.0 };
+        self.style_mask |= S_BORDER_RADIUS;
+        if self.extra.as_deref().is_some_and(|e| e.border_shape.is_some()) {
+            self.extra_mut().border_shape = None;
+        }
+        self.corner_radius_mode(CornerRadiusMode::Concentric)
+    }
+
+    /// Sets custom dashed border geometry (`on`, `off`, `cap`, `align`) on `Visual::box_borders`.
+    #[inline]
+    pub fn border_dash(mut self, pattern: DashPattern) -> Self {
+        self.box_borders_mut().set_dash(pattern);
+        self
+    }
+
     // --- Per-corner / per-side / logical border radii ---
 
     fn set_corners_radius(mut self, corner_mask: u8, radius: f32, logical: bool) -> Self {
@@ -100,7 +215,8 @@ impl TypedStyle {
         }
         self.extra_mut().border_shape = Some(shape);
         self.style.corners_logical = logical;
-        self.style_mask |= S_CORNERS_LOGICAL;
+        self.style.corner_radius_mode = CornerRadiusMode::Explicit;
+        self.style_mask |= S_CORNERS_LOGICAL | S_CORNER_RADIUS_MODE;
         self
     }
 
@@ -189,11 +305,7 @@ impl TypedStyle {
     /// Sets per-side border color for side `idx` (`0=Top, 1=Right/End, 2=Bottom, 3=Left/Start`).
     #[inline]
     pub fn border_side_color(mut self, idx: usize, color: ColorRgba, logical_inline: bool) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_color(idx, Rgba::from(color));
+        set_box_side_color(self.box_borders_mut(), idx, color, logical_inline);
         self
     }
 
@@ -207,11 +319,7 @@ impl TypedStyle {
         alpha: Option<f32>,
         logical_inline: bool,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_color_semantic(idx, Rgba::from(fallback), semantic_slot(role, alpha));
+        set_box_side_color_semantic(self.box_borders_mut(), idx, fallback, role, alpha, logical_inline);
         self
     }
 
@@ -223,11 +331,7 @@ impl TypedStyle {
         style: BorderStyle,
         logical_inline: bool,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        if idx == 1 || idx == 3 {
-            bb.logical_inline = logical_inline;
-        }
-        bb.set_side_style(idx, style);
+        set_box_side_style(self.box_borders_mut(), idx, style, logical_inline);
         self
     }
 
@@ -341,9 +445,7 @@ impl TypedStyle {
     /// `ring_color` (used by `tw!` lowering).
     #[inline]
     pub fn bind_ring_color_semantic(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
-        let bb = self.box_borders_mut();
-        let fallback = bb.ring_color;
-        bb.set_ring_color_semantic(fallback, semantic_slot(role, alpha));
+        bind_box_ring_color_semantic(self.box_borders_mut(), role, alpha);
         self
     }
 
@@ -380,9 +482,7 @@ impl TypedStyle {
         role: SemanticColor,
         alpha: Option<f32>,
     ) -> Self {
-        let bb = self.box_borders_mut();
-        let fallback = bb.ring_offset_color;
-        bb.set_ring_offset_color_semantic(fallback, semantic_slot(role, alpha));
+        bind_box_ring_offset_color_semantic(self.box_borders_mut(), role, alpha);
         self
     }
 
@@ -396,12 +496,7 @@ impl TypedStyle {
     /// Explicitly removes any decoupled focus ring (`ring_width = 0, ring_offset_width = 0, inset = false`).
     #[inline]
     pub fn ring_none(mut self) -> Self {
-        let bb = self.box_borders_mut();
-        bb.set_ring_width(0.0);
-        bb.set_ring_color(Rgba::TRANSPARENT);
-        bb.set_ring_offset_width(0.0);
-        bb.set_ring_offset_color(Rgba::TRANSPARENT);
-        bb.set_ring_inset(false);
+        clear_box_ring(self.box_borders_mut());
         self
     }
 }

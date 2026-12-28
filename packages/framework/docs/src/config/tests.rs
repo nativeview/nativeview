@@ -108,3 +108,134 @@ fn resolve_asset_href_prefixes_base_path_and_preserves_external_urls() {
         "asset://icons/logo.png"
     );
 }
+
+#[test]
+fn localized_section_lookup_and_sidebar_collapse_match_prefixed_routes() {
+    use crate::locale::DocsLocaleConfig;
+
+    let cfg = DocsSiteConfig::new("NV")
+        .with_docs_prefix("/docs")
+        .with_locales(
+            vec![DocsLocaleConfig::english(), DocsLocaleConfig::german()],
+            "en",
+        )
+        .with_sections(vec![
+            DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
+            DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
+                .with_sidebar_root("modules")
+                .with_collapsed_index_sidebar(true),
+            DocsNavSection::new("sdks", "SDKs", "/docs/sdks", "/docs/sdks")
+                .with_sidebar_root("sdks"),
+            DocsNavSection::new("api", "API", "/docs/api", "/docs/api"),
+            DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
+        ]);
+
+    assert_eq!(cfg.active_section_for("/docs/de/modules").map(|s| s.id.as_str()), Some("modules"));
+    assert!(cfg.sidebar_collapsed_by_default("/docs/de/modules"));
+
+    assert_eq!(
+        cfg.active_section_for("/docs/de/modules/camera").map(|s| s.id.as_str()),
+        Some("modules")
+    );
+    assert!(!cfg.sidebar_collapsed_by_default("/docs/de/modules/camera"));
+
+    assert_eq!(cfg.active_section_for("/docs/de/sdks").map(|s| s.id.as_str()), Some("sdks"));
+    assert_eq!(cfg.active_section_for("/docs/de/sdks/swift").map(|s| s.id.as_str()), Some("sdks"));
+    assert_eq!(cfg.active_section_for("/docs/de/api").map(|s| s.id.as_str()), Some("api"));
+    assert_eq!(
+        cfg.active_section_for("/docs/de/api/nativeview-camera").map(|s| s.id.as_str()),
+        Some("api")
+    );
+    assert_eq!(cfg.active_section_for("/docs/de").map(|s| s.id.as_str()), Some("docs"));
+    assert_eq!(cfg.active_section_for("/examples").map(|s| s.id.as_str()), Some("examples"));
+}
+
+#[cfg(feature = "compile")]
+#[test]
+fn localized_section_state_matches_on_initial_mount_and_locale_switch() {
+    use std::sync::Arc;
+    use nativeview_mdx::{CompileOptions, SiteSource, compile_site};
+    use crate::{
+        DocsAppState, DocsHostServices, DocsLocaleConfig, DocsRoute, DocsViewport,
+        PlaygroundRegistry,
+    };
+
+    let mut src = SiteSource::new();
+    src.insert("index.mdx", "---\ntitle: Overview\n---\n\nHome.");
+    src.insert("modules/index.mdx", "---\ntitle: Modules\n---\n\nHub.");
+    src.insert("modules/camera.mdx", "---\ntitle: Camera\n---\n\nCam.");
+    src.insert("sdks/index.mdx", "---\ntitle: SDKs\n---\n\nSDKs.");
+    let site = Arc::new(compile_site(&src, &CompileOptions::default()));
+
+    let mk_cfg = || {
+        DocsSiteConfig::new("NV")
+            .with_docs_prefix("/docs")
+            .with_locales(
+                vec![DocsLocaleConfig::english(), DocsLocaleConfig::german()],
+                "en",
+            )
+            .with_sections(vec![
+                DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
+                DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
+                    .with_sidebar_root("modules")
+                    .with_collapsed_index_sidebar(true),
+                DocsNavSection::new("sdks", "SDKs", "/docs/sdks", "/docs/sdks")
+                    .with_sidebar_root("sdks"),
+                DocsNavSection::new("api", "API", "/docs/api", "/docs/api"),
+            ])
+    };
+
+    // Initial mount directly on `/docs/de/modules` recognizes the modules section & collapsed hub.
+    let initial_de = DocsAppState::new(
+        mk_cfg(),
+        Arc::clone(&site),
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/de/modules"),
+        DocsViewport::desktop_default(),
+    );
+    assert_eq!(initial_de.active_route.as_str(), "/docs/de/modules");
+    assert!(initial_de.sidebar_collapsed);
+    assert_eq!(
+        initial_de.config.active_section_for(initial_de.active_route.as_str()).map(|s| s.id.as_str()),
+        Some("modules")
+    );
+
+    // Switching locale from English `/docs/modules/camera` -> `/docs/de/modules/camera` and
+    // navigating to `/docs/de/sdks` and `/docs/de/api` keeps every section match intact.
+    let mut switched = DocsAppState::new(
+        mk_cfg(),
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/modules/camera"),
+        DocsViewport::desktop_default(),
+    );
+    assert!(!switched.sidebar_collapsed);
+    switched.switch_locale("de");
+    assert_eq!(switched.active_route.as_str(), "/docs/de/modules/camera");
+    assert!(!switched.sidebar_collapsed);
+    assert_eq!(
+        switched.config.active_section_for(switched.active_route.as_str()).map(|s| s.id.as_str()),
+        Some("modules")
+    );
+
+    switched.navigate(DocsRoute::new("/docs/de/modules"));
+    assert!(switched.sidebar_collapsed);
+    assert_eq!(
+        switched.config.active_section_for(switched.active_route.as_str()).map(|s| s.id.as_str()),
+        Some("modules")
+    );
+
+    switched.navigate(DocsRoute::new("/docs/de/sdks"));
+    assert_eq!(
+        switched.config.active_section_for(switched.active_route.as_str()).map(|s| s.id.as_str()),
+        Some("sdks")
+    );
+
+    switched.navigate(DocsRoute::new("/docs/de/api"));
+    assert_eq!(
+        switched.config.active_section_for(switched.active_route.as_str()).map(|s| s.id.as_str()),
+        Some("api")
+    );
+}

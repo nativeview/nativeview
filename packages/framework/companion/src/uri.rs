@@ -69,8 +69,10 @@ pub enum UriError {
     EmptyOrTooLong,
     /// Unrecognized URI scheme or `nv://` command.
     UnsupportedScheme(String),
-    /// Missing required `url` parameter on `nv://open`.
+    /// Missing required `url` or `route` parameter on `nv://open`.
     MissingUrlParam,
+    /// Invalid route value supplied to `nv://open?route=...`.
+    InvalidRouteParam(String),
     /// Invalid `%XX` percent-encoding or non-UTF-8 decoded sequence.
     InvalidPercentEncoding(String),
     /// Target URL failed normalization (`userinfo@`, non-HTTPS outside local dev, etc.).
@@ -84,7 +86,11 @@ impl fmt::Display for UriError {
         match self {
             Self::EmptyOrTooLong => write!(f, "URI is empty or exceeds {MAX_COMPANION_URI_BYTES} bytes"),
             Self::UnsupportedScheme(s) => write!(f, "unsupported URI scheme or command: {s}"),
-            Self::MissingUrlParam => write!(f, "nv://open URI requires a non-empty `url` query parameter"),
+            Self::MissingUrlParam => write!(
+                f,
+                "nv://open URI requires a non-empty `url` or `route` query parameter"
+            ),
+            Self::InvalidRouteParam(m) => write!(f, "invalid route parameter in nv://open: {m}"),
             Self::InvalidPercentEncoding(m) => write!(f, "invalid percent-encoding: {m}"),
             Self::InvalidTargetUrl(m) => write!(f, "invalid target URL: {m}"),
             Self::InvalidPairUri(m) => write!(f, "invalid nv://pair URI: {m}"),
@@ -103,6 +109,11 @@ pub enum CompanionUri {
     OpenUrl {
         /// Validated, normalized target URL (origin + route path).
         target: NormalizedTargetUrl,
+    },
+    /// Navigate the active app or workbench directly to an internal route (`nv://open?route=...`).
+    OpenRoute {
+        /// Normalized internal route starting with `'/'` (may include a `#fragment`).
+        route: String,
     },
     /// Connect `SurfaceRuntime::pair_connect` to a local `cargo nv dev` workstation.
     Pair {
@@ -145,6 +156,7 @@ impl CompanionUri {
         match self {
             Self::Home => "nv://home".to_owned(),
             Self::OpenUrl { target } => format_open_deep_link(&target.full_url),
+            Self::OpenRoute { route } => format_open_route_deep_link(route),
             Self::Pair { raw_uri, .. } => raw_uri.clone(),
         }
     }
@@ -156,6 +168,21 @@ pub fn format_open_deep_link(target_url: &str) -> String {
     let mut out = String::with_capacity(14 + target_url.len() * 2);
     out.push_str("nv://open?url=");
     percent_encode_component(target_url, &mut out);
+    out
+}
+
+/// Formats `nv://open?route=<percent-encoded-route>`.
+#[must_use]
+pub fn format_open_route_deep_link(route: &str) -> String {
+    let trimmed = route.trim();
+    let normalized = if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    };
+    let mut out = String::with_capacity(16 + normalized.len() * 2);
+    out.push_str("nv://open?route=");
+    percent_encode_component(&normalized, &mut out);
     out
 }
 
@@ -227,26 +254,62 @@ fn parse_nv_open(trimmed: &str, allow_local_dev: bool) -> Result<CompanionUri, U
         .ok_or(UriError::MissingUrlParam)?;
 
     let mut raw_url_param: Option<&str> = None;
+    let mut raw_route_param: Option<&str> = None;
     for pair in query.split('&') {
-        if let Some((k, v)) = pair.split_once('=')
-            && k == "url"
-        {
-            raw_url_param = Some(v);
-            break;
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "url" && raw_url_param.is_none() {
+                raw_url_param = Some(v);
+            } else if k == "route" && raw_route_param.is_none() {
+                raw_route_param = Some(v);
+            }
         }
     }
 
-    let encoded = raw_url_param
-        .filter(|s| !s.is_empty())
-        .ok_or(UriError::MissingUrlParam)?;
-    let decoded = percent_decode_utf8(encoded)?;
-    if decoded.len() > MAX_COMPANION_URI_BYTES {
-        return Err(UriError::EmptyOrTooLong);
+    if let Some(encoded) = raw_url_param.filter(|s| !s.is_empty()) {
+        let decoded = percent_decode_utf8(encoded)?;
+        if decoded.len() > MAX_COMPANION_URI_BYTES {
+            return Err(UriError::EmptyOrTooLong);
+        }
+        let target = NormalizedTargetUrl::parse(&decoded, allow_local_dev)
+            .map_err(|e| UriError::InvalidTargetUrl(e.to_string()))?;
+        return Ok(CompanionUri::OpenUrl { target });
     }
 
-    let target = NormalizedTargetUrl::parse(&decoded, allow_local_dev)
-        .map_err(|e| UriError::InvalidTargetUrl(e.to_string()))?;
-    Ok(CompanionUri::OpenUrl { target })
+    if let Some(encoded_route) = raw_route_param.filter(|s| !s.is_empty()) {
+        let decoded = percent_decode_utf8(encoded_route)?;
+        let route = validate_open_route(&decoded)?;
+        return Ok(CompanionUri::OpenRoute { route });
+    }
+
+    Err(UriError::MissingUrlParam)
+}
+
+fn validate_open_route(raw: &str) -> Result<String, UriError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_COMPANION_URI_BYTES {
+        return Err(UriError::InvalidRouteParam("route must be non-empty".into()));
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
+        return Err(UriError::InvalidRouteParam(
+            "route contains control characters or backslashes".into(),
+        ));
+    }
+    if trimmed.starts_with("//") || trimmed.contains("://") || trimmed.contains("..") {
+        return Err(UriError::InvalidRouteParam(
+            "route must be an app-internal path without schemes or `..` traversal".into(),
+        ));
+    }
+    let path_only = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    if path_only.contains(':') && !path_only.starts_with('/') {
+        return Err(UriError::InvalidRouteParam(
+            "route must not start with a URI scheme".into(),
+        ));
+    }
+    Ok(if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    })
 }
 
 fn parse_nv_pair(trimmed: &str) -> Result<CompanionUri, UriError> {

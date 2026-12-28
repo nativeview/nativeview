@@ -68,7 +68,7 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
             .store()
             .try_row::<VideoPlayer>(player_node)
             .expect("VideoPlayer row");
-        assert_eq!(row.session_id(), 0);
+        assert_eq!(row.session_id().0, 0);
         assert_eq!(row.fit(), VideoResizeMode::Contain);
         assert!(row.controls());
         assert_eq!(
@@ -86,7 +86,8 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
             .store()
             .try_row::<VideoPlayer>(player_node)
             .expect("VideoPlayer row")
-            .session_id(),
+            .session_id()
+            .0,
         1
     );
 
@@ -207,7 +208,8 @@ fn headless_direct_ffi_exercises_video_controls_validation_events_and_table() {
             .store()
             .try_row::<VideoPlayer>(player_node)
             .expect("VideoPlayer row")
-            .session_id(),
+            .session_id()
+            .0,
         0
     );
 

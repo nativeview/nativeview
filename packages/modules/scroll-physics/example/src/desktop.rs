@@ -72,29 +72,9 @@ pub struct SmokeReport {
     pub live_scroll_offset_y: f32,
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return 0;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_zero as count_diff_pixels;
 
-fn text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
-    let id = surface
-        .store()
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id '{test_id}'"))?;
-    let row = surface
-        .store()
-        .try_row::<TextContent>(id)
-        .ok_or_else(|| format!("missing TextContent for '{test_id}'"))?;
-    Ok(row.text().to_owned())
-}
+use nativeview_view::surface_text_of as text_of;
 
 /// Default [`DesktopPreviewOptions`] for the interactive desktop showcase window.
 #[must_use]

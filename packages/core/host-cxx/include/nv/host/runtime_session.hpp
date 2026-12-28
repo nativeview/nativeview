@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -147,8 +148,19 @@ class RuntimeSession {
     return static_cast<NvRuntimeStatus>(api_->set_paragraph_measurer(handle_, measure, hit_test, ctx));
   }
 
-  /// Restores the built-in heuristic paragraph measurer.
+  /// Installs (NULL clears) an optional native inline placeholder layout callback alongside
+  /// `set_paragraph_measurer` so embedded widget boxes match native U+FFFC placeholder boxes.
+  [[nodiscard]] NvRuntimeStatus set_paragraph_placeholder_measurer(
+      NvRuntimeLayoutParagraphPlaceholdersFn layout_placeholders, void* ctx) noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    if (api_->set_paragraph_placeholder_measurer == nullptr) return NV_RUNTIME_UNSUPPORTED;
+    return static_cast<NvRuntimeStatus>(
+        api_->set_paragraph_placeholder_measurer(handle_, layout_placeholders, ctx));
+  }
+
+  /// Restores the built-in heuristic paragraph measurer (and clears any placeholder callback).
   [[nodiscard]] NvRuntimeStatus clear_paragraph_measurer() noexcept {
+    (void)set_paragraph_placeholder_measurer(nullptr, nullptr);
     return set_paragraph_measurer(nullptr, nullptr, nullptr);
   }
 

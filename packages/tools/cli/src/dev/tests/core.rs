@@ -9,7 +9,10 @@ use super::*;
 fn hot_reload_helpers_cover_platform_paths_and_filters() {
     let dylib = dylib_path_for_package_in(Path::new("target"), "nativeview-example-kitchen-sink");
     let s = dylib.to_string_lossy();
-    assert!(s.contains("nativeview_example_kitchen_sink"), "unexpected path: {s}");
+    assert!(
+        s.contains("nativeview_example_kitchen_sink"),
+        "unexpected path: {s}"
+    );
     if cfg!(target_os = "macos") {
         assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.dylib");
     } else if cfg!(target_os = "windows") {
@@ -18,7 +21,8 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
         assert_eq!(s, "target/debug/libnativeview_example_kitchen_sink.so");
     }
 
-    let custom_dylib = dylib_path_for_package_in(Path::new("/var/cache/cargo"), "nativeview-studio-workspace");
+    let custom_dylib =
+        dylib_path_for_package_in(Path::new("/var/cache/cargo"), "nativeview-studio-workspace");
     assert!(custom_dylib.starts_with("/var/cache/cargo/debug"));
 
     assert_eq!(ws_bind_addr("0.0.0.0", 8089), "0.0.0.0:8089");
@@ -53,8 +57,9 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
 
 #[test]
 fn skia_shell_subprocess_resolution_and_args_reject_missing_override() {
-    let err = resolve_explicit_skia_shell_bin(OsStr::new("/nonexistent/path/to/nativeview-skia-shell"))
-        .expect_err("non-existent NV_SKIA_SHELL_BIN must return explicit error");
+    let err =
+        resolve_explicit_skia_shell_bin(OsStr::new("/nonexistent/path/to/nativeview-skia-shell"))
+            .expect_err("non-existent NV_SKIA_SHELL_BIN must return explicit error");
     assert!(err.contains("NV_SKIA_SHELL_BIN"), "unexpected err: {err}");
     assert!(resolve_explicit_skia_shell_bin(OsStr::new("")).is_err());
 
@@ -106,7 +111,9 @@ fn child_process_guard_drop_kills_and_reaps_running_child() {
     drop(guard);
 
     let mut buf = Vec::new();
-    stdout.read_to_end(&mut buf).expect("stdout pipe closes on child exit");
+    stdout
+        .read_to_end(&mut buf)
+        .expect("stdout pipe closes on child exit");
     assert!(
         t0.elapsed() < Duration::from_secs(5),
         "ChildProcessGuard drop must terminate child promptly (took {:?})",
@@ -131,16 +138,28 @@ fn deferred_skia_launch_waits_for_first_successful_rebuild() {
 #[test]
 fn web_dev_redirect_wires_bare_urls_to_the_daemon_socket_and_respects_explicit_modes() {
     let r = |target, host| web_dev_redirect(target, host, 8089);
-    assert_eq!(r("/", Some("127.0.0.1:8088")).as_deref(), Some("/?ws=ws://127.0.0.1:8089"));
+    assert_eq!(
+        r("/", Some("127.0.0.1:8088")).as_deref(),
+        Some("/?ws=ws://127.0.0.1:8089")
+    );
     assert_eq!(
         r("/index.html?app=kitchen-sink", Some("192.168.1.20:8088")).as_deref(),
         Some("/index.html?app=kitchen-sink&ws=ws://192.168.1.20:8089"),
         "LAN clients get the host they used; other params survive"
     );
-    assert_eq!(r("/", Some("[::1]:8088")).as_deref(), Some("/?ws=ws://[::1]:8089"));
-    assert_eq!(r("/", Some("devbox")).as_deref(), Some("/?ws=ws://devbox:8089"));
+    assert_eq!(
+        r("/", Some("[::1]:8088")).as_deref(),
+        Some("/?ws=ws://[::1]:8089")
+    );
+    assert_eq!(
+        r("/", Some("devbox")).as_deref(),
+        Some("/?ws=ws://devbox:8089")
+    );
     assert_eq!(r("/", None).as_deref(), Some("/?ws=ws://127.0.0.1:8089"));
-    assert_eq!(r("/", Some("")).as_deref(), Some("/?ws=ws://127.0.0.1:8089"));
+    assert_eq!(
+        r("/", Some("")).as_deref(),
+        Some("/?ws=ws://127.0.0.1:8089")
+    );
     assert_eq!(
         web_dev_redirect("/?app=studio", None, 9001).as_deref(),
         Some("/?app=studio&ws=ws://127.0.0.1:9001")
@@ -163,7 +182,10 @@ fn web_dev_redirect_wires_bare_urls_to_the_daemon_socket_and_respects_explicit_m
     ] {
         assert_eq!(r(target, Some("h:8088")), None, "{target}");
     }
-    assert_eq!(r("/?wsx=1", None).as_deref(), Some("/?wsx=1&ws=ws://127.0.0.1:8089"));
+    assert_eq!(
+        r("/?wsx=1", None).as_deref(),
+        Some("/?wsx=1&ws=ws://127.0.0.1:8089")
+    );
 }
 
 fn synthetic_app(
@@ -205,8 +227,14 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     //    declare a `[features] web` feature.
     for (pkg, expected_features) in [
         ("nativeview-studio-workspace", vec!["origins".to_owned()]),
-        ("nativeview-example-kitchen-sink", vec!["origins".to_owned()]),
-        ("nativeview-example-issues-client", vec!["app-issues".to_owned(), "origins".to_owned()]),
+        (
+            "nativeview-example-kitchen-sink",
+            vec!["origins".to_owned()],
+        ),
+        (
+            "nativeview-example-issues-client",
+            vec!["app-issues".to_owned(), "origins".to_owned()],
+        ),
     ] {
         let app = synthetic_app(
             pkg,
@@ -215,8 +243,16 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
             target_dir.clone(),
             true,
         );
-        let topo = resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, false, false, false, false)
-            .expect("workspace web-shell app resolves");
+        let topo = resolve_dev_web_topology(
+            &app,
+            Some(&sdk_root),
+            &default_manifest,
+            false,
+            false,
+            false,
+            false,
+        )
+        .expect("workspace web-shell app resolves");
         assert_eq!(
             topo,
             DevWebTopology::WorkspaceWebShell {
@@ -228,11 +264,29 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         );
         // `--no-web` and `--skia` default cleanly disable web builds.
         assert_eq!(
-            resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, true, true, false, false).unwrap(),
+            resolve_dev_web_topology(
+                &app,
+                Some(&sdk_root),
+                &default_manifest,
+                true,
+                true,
+                false,
+                false
+            )
+            .unwrap(),
             DevWebTopology::Disabled
         );
         assert_eq!(
-            resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, false, false, true, false).unwrap(),
+            resolve_dev_web_topology(
+                &app,
+                Some(&sdk_root),
+                &default_manifest,
+                false,
+                false,
+                true,
+                false
+            )
+            .unwrap(),
             DevWebTopology::Disabled
         );
     }
@@ -246,8 +300,16 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         false,
     );
     assert_eq!(
-        resolve_dev_web_topology(&fictional, Some(&sdk_root), &default_manifest, false, false, false, false)
-            .unwrap(),
+        resolve_dev_web_topology(
+            &fictional,
+            Some(&sdk_root),
+            &default_manifest,
+            false,
+            false,
+            false,
+            false
+        )
+        .unwrap(),
         DevWebTopology::Disabled
     );
 
@@ -291,13 +353,32 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         false,
     );
     assert_eq!(
-        resolve_dev_web_topology(&no_web, Some(&sdk_root), &default_manifest, false, false, false, false)
-            .unwrap(),
+        resolve_dev_web_topology(
+            &no_web,
+            Some(&sdk_root),
+            &default_manifest,
+            false,
+            false,
+            false,
+            false
+        )
+        .unwrap(),
         DevWebTopology::Disabled
     );
-    let err = resolve_dev_web_topology(&no_web, Some(&sdk_root), &default_manifest, true, false, false, false)
-        .expect_err("explicit --web on non-web app must error");
-    assert!(err.contains("nativeview-example-widgets-demo"), "got: {err}");
+    let err = resolve_dev_web_topology(
+        &no_web,
+        Some(&sdk_root),
+        &default_manifest,
+        true,
+        false,
+        false,
+        false,
+    )
+    .expect_err("explicit --web on non-web app must error");
+    assert!(
+        err.contains("nativeview-example-widgets-demo"),
+        "got: {err}"
+    );
     assert!(err.contains("web"), "got: {err}");
 }
 
@@ -369,7 +450,8 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
 
     // 3. `packages/modules/app-scene/example`: adaptive presence -> macOS `.app` bundle + `--presence adaptive`.
     let scene_dir = root.join("packages/modules/app-scene/example");
-    let scene_manifest = NvManifest::load_for_dir(&scene_dir).expect("load app-scene nativeview.toml");
+    let scene_manifest =
+        NvManifest::load_for_dir(&scene_dir).expect("load app-scene nativeview.toml");
     assert!(scene_manifest.requires_macos_app_bundle());
     let scene_app = synthetic_app(
         "nativeview-example-app-scene-demo",
@@ -425,7 +507,14 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
         crate::build::host_cache::HostShell::Qt,
         crate::build::host_cache::HostShell::Windows,
     ] {
-        let p = plan_desktop_dev_launch(non_mac_shell, &cam_app, &cam_manifest, &dylib, ws_url, false);
+        let p = plan_desktop_dev_launch(
+            non_mac_shell,
+            &cam_app,
+            &cam_manifest,
+            &dylib,
+            ws_url,
+            false,
+        );
         assert_eq!(p.mode, SkiaLaunchMode::Direct);
         assert_eq!(p.args, cam_macos.args);
     }
@@ -454,7 +543,10 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
     let canon_cam_src = std::fs::canonicalize(cam_dir.join("src")).unwrap();
     let canon_mod_src = std::fs::canonicalize(root.join("packages/modules/camera/src")).unwrap();
     let canon_ui_src = std::fs::canonicalize(root.join("packages/framework/ui/src")).unwrap();
-    assert_eq!(roots[0], canon_cam_src, "primary watch root must be app's src/");
+    assert_eq!(
+        roots[0], canon_cam_src,
+        "primary watch root must be app's src/"
+    );
     assert!(
         roots.contains(&canon_mod_src),
         "watch roots must include direct path dep packages/modules/camera/src: {roots:?}"
@@ -504,7 +596,10 @@ fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
     live.adopt_snapshot(snap_v1);
 
     let header = "// header\n".repeat(12);
-    let page_v2 = format!("{header}{}", page_v1.replace("            Text(", "                Text("));
+    let page_v2 = format!(
+        "{header}{}",
+        page_v1.replace("            Text(", "                Text(")
+    );
     std::fs::write(src.join("page.rs"), &page_v2).unwrap();
     let snap_v2 = super::super::live::Live::snapshot(&roots, &[], &[], &[]);
 
@@ -513,13 +608,25 @@ fn tier2_place_remap_tracks_line_and_column_shifts_between_builds() {
     assert!(!raw.is_empty());
     let remap = PlaceRemap::decode_exact(&raw).expect("valid encoded PlaceRemap");
     // `Node(class: "p-4")` moved from line 3 col 9 -> line 15 col 9.
-    assert_eq!(remap.map_to_old("app/src/page.rs", 15, 9), RemappedPlace::Moved(3, 9));
+    assert_eq!(
+        remap.map_to_old("app/src/page.rs", 15, 9),
+        RemappedPlace::Moved(3, 9)
+    );
     // `Text("Plans")` moved from line 4 col 13 -> line 16 col 17.
-    assert_eq!(remap.map_to_old("app/src/page.rs", 16, 17), RemappedPlace::Moved(4, 13));
+    assert_eq!(
+        remap.map_to_old("app/src/page.rs", 16, 17),
+        RemappedPlace::Moved(4, 13)
+    );
     // Newly inserted header line 5 col 1 must report Replaced (never collide with old signals).
-    assert_eq!(remap.map_to_old("app/src/page.rs", 5, 1), RemappedPlace::Replaced);
+    assert_eq!(
+        remap.map_to_old("app/src/page.rs", 5, 1),
+        RemappedPlace::Replaced
+    );
     // Unchanged file `other.rs` stays Unchanged.
-    assert_eq!(remap.map_to_old("app/src/other.rs", 1, 29), RemappedPlace::Unchanged);
+    assert_eq!(
+        remap.map_to_old("app/src/other.rs", 1, 29),
+        RemappedPlace::Unchanged
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -572,8 +679,14 @@ fn native_and_web_build_bases_stay_independent_and_unsure_sets_ambiguous() {
     assert_eq!(nat_b3, 2, "native base advanced to gen 2");
     let nat_remap3 = PlaceRemap::decode_exact(&nat_raw3).unwrap();
     let web_remap3 = PlaceRemap::decode_exact(web_remaps3.get("hash-v1").unwrap()).unwrap();
-    assert_eq!(nat_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(7, 13));
-    assert_eq!(web_remap3.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Moved(2, 13));
+    assert_eq!(
+        nat_remap3.map_to_old("app/src/page.rs", 11, 13),
+        RemappedPlace::Moved(7, 13)
+    );
+    assert_eq!(
+        web_remap3.map_to_old("app/src/page.rs", 11, 13),
+        RemappedPlace::Moved(2, 13)
+    );
 
     // Unsure file (modified right at/after snapshot timestamp) sets ambiguous = true even when
     // the file text matches the snapshot (because the running build's compiled text is unknown).
@@ -584,8 +697,14 @@ fn native_and_web_build_bases_stay_independent_and_unsure_sets_ambiguous() {
     let (nat_b4, nat_raw4) = live.compute_place_remap(&snap_same);
     assert_eq!(nat_b4, 3);
     let nat_remap4 = PlaceRemap::decode_exact(&nat_raw4).unwrap();
-    assert!(nat_remap4.files[0].ambiguous, "unsure file must set ambiguous=true");
-    assert_eq!(nat_remap4.map_to_old("app/src/page.rs", 11, 13), RemappedPlace::Replaced);
+    assert!(
+        nat_remap4.files[0].ambiguous,
+        "unsure file must set ambiguous=true"
+    );
+    assert_eq!(
+        nat_remap4.map_to_old("app/src/page.rs", 11, 13),
+        RemappedPlace::Replaced
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

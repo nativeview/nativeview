@@ -32,6 +32,47 @@ pub const MAX_GRAPH_RELATIONS: usize = 16;
 /// Parent index of the root element.
 pub const NO_PARENT: u8 = 0xFF;
 
+/// Typed composition group index inside a [`GestureGraphRes`] (`NO_PARENT` / `0xFF` for the root).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GestureGroupIndex(pub u8);
+
+impl GestureGroupIndex {
+    /// Sentinel value indicating no parent group (the root of the graph).
+    pub const NONE: Self = Self(NO_PARENT);
+
+    /// Returns the raw `u8` group index (`NO_PARENT` when none).
+    #[inline(always)]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` group index (`NO_PARENT` when none).
+    #[inline(always)]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    /// Returns `true` when this index is [`Self::NONE`] (`NO_PARENT`).
+    #[inline(always)]
+    pub const fn is_none(self) -> bool {
+        self.0 == NO_PARENT
+    }
+}
+
+impl From<u8> for GestureGroupIndex {
+    #[inline(always)]
+    fn from(v: u8) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for GestureGroupIndex {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 const HEADER_WORDS: usize = 2;
 const LEAF_WORDS: usize = 3 + PARAM_WORDS;
 const RELATION_WORDS: usize = 2;
@@ -91,8 +132,8 @@ impl FlatResource for GestureGraphRes {
 pub struct GroupDesc {
     /// The operator over the group's children.
     pub op: Composition,
-    /// Parent group (`NO_PARENT` for the root).
-    pub parent: u8,
+    /// Parent group ([`GestureGroupIndex::NONE`] for the root).
+    pub parent: GestureGroupIndex,
     /// Position among the parent's children.
     pub position: u8,
     /// The implicit root joining several top-level gestures of one node.
@@ -106,8 +147,8 @@ pub struct LeafDesc {
     pub recognizer: Recognizer,
     /// Tree priority of the top-level gesture the leaf belongs to.
     pub priority: TreePriority,
-    /// Parent group (`NO_PARENT` when the leaf is the whole graph).
-    pub parent: u8,
+    /// Parent group ([`GestureGroupIndex::NONE`] when the leaf is the whole graph).
+    pub parent: GestureGroupIndex,
     /// Position among the parent's children.
     pub position: u8,
     /// The leaf's handle ([`GestureHandle::NONE`] without one).
@@ -196,7 +237,7 @@ impl<'a> GestureGraphView<'a> {
 fn decode_group(w: u32) -> Option<GroupDesc> {
     Some(GroupDesc {
         op: Composition::from_u8(w as u8)?,
-        parent: (w >> 8) as u8,
+        parent: GestureGroupIndex((w >> 8) as u8),
         position: (w >> 16) as u8,
         implicit: w & IMPLICIT != 0,
     })
@@ -207,7 +248,7 @@ fn decode_leaf(w: &[u32]) -> Option<LeafDesc> {
     Some(LeafDesc {
         recognizer: Recognizer::decode(w[0] as u8, w[2], params)?,
         priority: TreePriority::from_u8((w[0] >> 8) as u8)?,
-        parent: (w[0] >> 16) as u8,
+        parent: GestureGroupIndex((w[0] >> 16) as u8),
         position: (w[0] >> 24) as u8,
         handle: GestureHandle::from_raw(w[1]),
     })
@@ -235,7 +276,7 @@ pub(crate) fn encode(
     for g in groups {
         out.push(
             g.op as u32
-                | (g.parent as u32) << 8
+                | (g.parent.raw() as u32) << 8
                 | (g.position as u32) << 16
                 | if g.implicit { IMPLICIT } else { 0 },
         );
@@ -245,7 +286,7 @@ pub(crate) fn encode(
         out.push(
             tag as u32
                 | (l.priority as u32) << 8
-                | (l.parent as u32) << 16
+                | (l.parent.raw() as u32) << 16
                 | (l.position as u32) << 24,
         );
         out.push(l.handle.raw());
@@ -289,11 +330,11 @@ fn validate(words: &[u32]) -> bool {
         // Parents first: a group's parent precedes it, so the tree is acyclic and shallow. Only
         // the root (group 0) may be the implicit `Race` of several top-level gestures.
         let implicit_ok =
-            !grp.implicit || (i == 0 && grp.parent == NO_PARENT && grp.op == Composition::Race);
+            !grp.implicit || (i == 0 && grp.parent.is_none() && grp.op == Composition::Race);
         if w >> 25 != 0
             || !implicit_ok
-            || (grp.parent != NO_PARENT && grp.parent as usize >= i)
-            || !children.add(grp.parent, grp.position)
+            || (!grp.parent.is_none() && grp.parent.raw() as usize >= i)
+            || !children.add(grp.parent.raw(), grp.position)
         {
             return false;
         }
@@ -310,8 +351,8 @@ fn validate(words: &[u32]) -> bool {
             && words[at + 3..at + LEAF_WORDS] == params;
         if !canonical
             || !leaf.recognizer.is_valid()
-            || (leaf.parent != NO_PARENT && leaf.parent as usize >= g)
-            || !children.add(leaf.parent, leaf.position)
+            || (!leaf.parent.is_none() && leaf.parent.raw() as usize >= g)
+            || !children.add(leaf.parent.raw(), leaf.position)
         {
             return false;
         }

@@ -53,6 +53,7 @@ wasmparser = { workspace = true, optional = true, features = ["std", "validate",
 
 [dev-dependencies]
 brotli-decompressor = { workspace = true }
+nativeview-test-support = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

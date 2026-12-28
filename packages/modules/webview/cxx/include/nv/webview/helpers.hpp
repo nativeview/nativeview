@@ -5,6 +5,7 @@
 #include <nv/webview/WebviewHybridSpec.generated.hpp>
 #include <nv/webview/nv_webview_tables.generated.h>
 #include <nv/webview/validation.hpp>
+#include <nv/webview/proxy.hpp>
 
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/surface_sessions.hpp>
@@ -62,7 +63,8 @@ namespace nv::webview_cxx {
 /// Validates `WebViewConfig` (URL allowlist, optional user-agent NUL/control rejection, and
 /// optional `dataPartition` allowlist) and returns the normalized initial URL string (empty
 /// `initialUrl` defaults to `"about:blank"`).
-[[nodiscard]] inline std::string validate_config_or_throw(const nv::hybrid::WebViewConfig& config) {
+[[nodiscard]] inline std::string validate_config_or_throw(
+    const nv::hybrid::WebViewConfig& config, std::optional<Proxy>* proxy = nullptr) {
   if (config.userAgent.has_value()) {
     for (const char ch : *config.userAgent) {
       const auto b = static_cast<unsigned char>(ch);
@@ -72,7 +74,9 @@ namespace nv::webview_cxx {
     }
   }
   if (config.dataPartition.has_value() && !is_valid_data_partition(*config.dataPartition)) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid WebView data_partition");
+    if (!config.ephemeral || !proxy || !(*proxy = Proxy::parse(*config.dataPartition))) {
+      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid WebView data_partition");
+    }
   }
   if (config.initialUrl.empty()) {
     return "about:blank";
@@ -248,5 +252,28 @@ class EvalCancelTracker final {
   std::unordered_set<uint64_t> tombstones_;
   std::deque<uint64_t> tombstone_order_;
 };
+
+/// Detaches any currently attached session widget from `container` and clears `session_id_slot`.
+template <typename Reg, typename Container, typename DetachFn>
+inline void detach_webview_session(
+    uint32_t& session_id_slot, const std::shared_ptr<Reg>& registry, Container* container,
+    DetachFn&& detach_fn) noexcept {
+  if (session_id_slot != 0u && container) detach_fn(registry, session_id_slot, container);
+  session_id_slot = 0u;
+}
+
+/// Switches `container` to `session_id` (detaching any different prior session first).
+template <typename Reg, typename Container, typename AttachFn, typename DetachFn>
+[[nodiscard]] inline bool attach_webview_session(
+    uint32_t& session_id_slot, const std::shared_ptr<Reg>& registry, Container* container,
+    uint32_t session_id, bool scrollable, AttachFn&& attach_fn, DetachFn&& detach_fn) noexcept {
+  if (session_id != session_id_slot) detach_webview_session(session_id_slot, registry, container, detach_fn);
+  if (session_id == 0u || !container) return false;
+  if (attach_fn(registry, session_id, container, scrollable)) {
+    session_id_slot = session_id;
+    return true;
+  }
+  return false;
+}
 
 }  // namespace nv::webview_cxx

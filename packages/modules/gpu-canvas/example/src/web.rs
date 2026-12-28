@@ -5,16 +5,12 @@ use nativeview_abi::ColorRgba;
 use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{WebSurfaceController, mount_reactive_app_with};
 use nativeview_canvas::{DrawList, DrawListRecorder};
-use nativeview_canvas_web::CanvasWebSystem;
+use nativeview_canvas_web::register_canvas_web;
 use nativeview_gpu_canvas::{PrimitiveKind, quad_bezier_eval};
 use wasm_bindgen::prelude::*;
 
 use crate::app::ShowcaseApp;
 use crate::state::SceneController;
-
-fn register_canvas_web(reg: &mut WebTableRegistry) {
-    reg.register(CanvasWebSystem::new());
-}
 
 #[inline]
 fn to_rgba(c: [f32; 4], alpha_mul: f32) -> ColorRgba {

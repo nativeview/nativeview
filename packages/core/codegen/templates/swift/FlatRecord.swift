@@ -25,6 +25,12 @@ public struct Nv{{ r.name }}View {
     /// Longest accepted list.
     public static let max{{ l.pascal }}s = {{ l.max }}
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+    /// Largest accepted slice count.
+    public static let max{{ ws.pascal }}s = {{ ws.max }}
+    /// Largest accepted word length of one slice.
+    public static let max{{ ws.pascal }}Words = {{ ws.max_slice_words }}
+{%- endif %}
 
     /// The record.
     public let bytes: UnsafeRawBufferPointer
@@ -47,6 +53,10 @@ public struct Nv{{ r.name }}View {
 {%- if r.list.is_some() %}
     /// Word index of the first item.
     private var items = 0
+{%- endif %}
+{%- if r.slices.is_some() %}
+    /// Word index of the slice end-offset table.
+    private var slicesTable = 0
 {%- endif %}
 
     private init(bytes: UnsafeRawBufferPointer) { self.bytes = bytes }
@@ -119,6 +129,11 @@ public struct Nv{{ r.name }}View {
             let text = UnsafeRawBufferPointer(rebasing: bytes[{{ s.after + 4 }}..<end])
             guard Utf8.isValid(text){% if t.policy.is_some() %}, {{ t.policy_pascal() }}.allows(text){% endif %} else { return nil }
             out.{{ t.camel }}Bytes = text
+{%- endif %}
+{%- else if s.has_slices %}
+{%- if let Some(ws) = r.slices %}
+            guard valid{{ ws.pascal }}s(bytes, tableWords: {{ s.after / 4 }}, count: {{ ws.count.camel }}) else { return nil }
+            out.slicesTable = {{ s.after / 4 }}
 {%- endif %}
 {%- else %}
             if size != {{ s.after }} { return nil }
@@ -210,6 +225,37 @@ public struct Nv{{ r.name }}View {
         }
 {%- endif %}
         return true
+    }
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+    /// Sub-slice `i` bytes (empty when out of range).
+    public func {{ ws.camel }}Bytes(_ i: Int) -> UnsafeRawBufferPointer {
+        guard i >= 0, i < Int({{ ws.count.camel }}) else { return UnsafeRawBufferPointer(start: nil, count: 0) }
+        let startWord = i == 0
+            ? slicesTable + Int({{ ws.count.camel }})
+            : Int(bytes.leU32(word: slicesTable + i - 1))
+        let endWord = Int(bytes.leU32(word: slicesTable + i))
+        return UnsafeRawBufferPointer(rebasing: bytes[(startWord * 4)..<(endWord * 4)])
+    }
+
+    /// Whether `count` word-slices whose end table starts at word `tableWords` end the record.
+    private static func valid{{ ws.pascal }}s(_ bytes: UnsafeRawBufferPointer, tableWords: Int, count: UInt32) -> Bool {
+        let totalWords = bytes.count / 4
+        let dataStart = UInt64(tableWords) + UInt64(count)
+        if dataStart > UInt64(totalWords) { return false }
+        var prev = Int(dataStart)
+        var i = 0
+        let n = Int(count)
+        while i < n {
+            let endU32 = bytes.leU32(word: tableWords + i)
+            if UInt64(endU32) <= UInt64(prev) || UInt64(endU32) > UInt64(totalWords) { return false }
+            let end = Int(endU32)
+            if end - prev > {{ ws.max_slice_words }} { return false }
+            prev = end
+            i += 1
+        }
+        return prev == totalWords
     }
 {%- endif %}
 {%- if r.desc.host_encoder %}

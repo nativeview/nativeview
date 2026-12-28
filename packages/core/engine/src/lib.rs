@@ -123,6 +123,7 @@ pub use semantics::query as semantics_query;
 pub mod shape;
 pub mod snapshots;
 pub mod store_backend;
+pub mod visibility;
 pub mod wake;
 pub mod tracker;
 
@@ -140,7 +141,10 @@ pub use app::tick_hooks::{
     AppTickHook, CompositorAnimSink, PublishOverrideSink, TickHookRegistrar, TickHookWaker,
 };
 pub use app_module::NvAppModule;
-pub use editing::{default_text_exchange, InMemoryTextExchange, TextExchange};
+pub use editing::{
+    default_text_exchange, InMemoryTextExchange, PasteClipboardFile, PasteClipboardSnapshot,
+    TextExchange,
+};
 pub use ext::frame::{
     FrameDeadline, FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
     SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,
@@ -159,7 +163,12 @@ pub use ext::vsync::{
     DEFAULT_REFRESH_RATE_MILLIHERTZ,
 };
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
-pub use store_backend::{BackendExtensionRegistrar, StoreBackend, StoreWireReplica};
+pub use store_backend::{
+    BackendExtensionRegistrar, HostTextMeasurer, StoreBackend, StoreWireReplica,
+};
+pub use visibility::{
+    read_visibility_key, read_visibility_options, write_visibility_options, VisibilityObserverKey,
+};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
@@ -167,7 +176,13 @@ pub use focus::{
     is_tabbable_self, is_text_entry_node, is_within_subtree, resolve_focus_recovery,
     snapshot_focus_anchor, topmost_open_modal, FocusAnchor, FocusRecoveryResult,
 };
-pub use focus_query::press_focus_target;
+pub use focus_query::{
+    collect_subtree_tab_order, find_node_by_focus_label, is_a11y_target_reachable,
+    is_interactive_activation_target, is_subtree_inert, is_subtree_until_found,
+    node_authored_dom_id, node_focus_label, pick_modal_initial_focus, press_focus_target,
+    stable_sort_positive_tab_index,
+};
+pub use semantics::ModalAwareSemanticOracle;
 pub use tracker::InteractionTracker;
 
 pub use nativeview_abi::{
@@ -185,16 +200,18 @@ pub use profiler::{FrameProfiler, FrameTiming};
 pub use shape::{
     BoxShapeExt, BoxShapeViewExt, CONTINUOUS_CORNER_EXTENSION, Callout, ContinuousCornerParams,
     CornerKindExt, Cutout, EdgeNotch, InsetGeometry, MAX_BLUR_SIGMA, OuterShadowGeometry, PathVerb,
-    ShapeLerp, box_shape_contains_point, box_shape_view_contains_point, emit_box_shape,
-    emit_box_shape_view, emit_continuous_rrect, lerp_box_shape, linear_ctm_scales,
-    physical_blur_sigma, resolve_inset_geometry, resolve_outer_shadow_geometry,
-    rrect_contains_point, superellipse_corner_cubics, superellipse_from_half_corner,
-    superellipse_half_corner,
+    ResolvedDash, ShapeLerp, box_shape_contains_point, box_shape_perimeter,
+    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect,
+    lerp_box_shape, linear_ctm_scales, mask_image_view_contains_point, physical_blur_sigma,
+    rect_shape_contains_point, resolve_circle_radius_px, resolve_dash_pattern,
+    resolve_inset_geometry, resolve_outer_shadow_geometry,
+    rrect_contains_point, rrect_perimeter, superellipse_corner_cubics,
+    superellipse_from_half_corner, superellipse_half_corner,
 };
 pub use snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
     apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
-    paint_of_box, transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
+    transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 
 /// Logical surface viewport dimensions and display scale factor.

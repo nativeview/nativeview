@@ -8,6 +8,7 @@
 
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/scrollbar.hpp>
+#include <nv/host/sticky.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,7 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvSuppressLiveScrollEnd;
+@property (nonatomic, assign) BOOL nvIsRtl;
 - (void)nvSyncFadingEdgeMask;
 @end
 
@@ -68,10 +70,16 @@ using nv::apple::NodeView;
 }
 - (NSView *)hitTest:(NSPoint)point {
   if (self.hidden || self.superview == nil) return nil;
-  const NSPoint local = [self convertPoint:point fromView:self.superview];
+  NSPoint mapped = point;
+  if (!nv::apple::untransform_point_for_subview(self, point, &mapped)) return nil;
+  const NSPoint local = [self convertPoint:mapped fromView:self.superview];
   if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size) ||
       !nv::apple::box_shape_contains_point(self.layer, local, self.bounds.size)) return nil;
-  return [super hitTest:point];
+  return [super hitTest:mapped];
+}
+- (nullable NSView *)_nvHitTest:(NSPoint)point outsetCandidate:(NSView *_Nullable *_Nonnull)outset {
+  (void)outset;
+  return [self hitTest:point];
 }
 - (void)nvSyncFadingEdgeMask {
   self.contentView.wantsLayer = YES;
@@ -210,40 +218,41 @@ using nv::apple::NodeView;
   return rendered;
 }
 
+- (BOOL)_canRenderMetricsSync {
+  return (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling;
+}
+
 - (void)viewDidMoveToWindow {
   NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
-  [nc removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
-  [nc removeObserver:self name:NSWindowDidResizeNotification object:nil];
-  [nc removeObserver:self name:NSWindowDidMoveNotification object:nil];
+  NSArray<NSNotificationName> *notes = @[
+    NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification,
+    NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification];
+  for (NSNotificationName name in notes) [nc removeObserver:self name:name object:nil];
   _viewportRenderedInPass = NO;
-  const BOOL cutoutChanged = self.window != nil ? [self _pushMacDisplayCutout] : NO;
+  const BOOL metricsChanged = self.window != nil ? [self _pushMacDisplayMetrics] : NO;
   [super viewDidMoveToWindow];
   if (self.window != nil) {
-    for (NSNotificationName name in @[NSWindowDidChangeScreenNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification]) {
-      [nc addObserver:self selector:@selector(_syncMacDisplayCutout) name:name object:self.window];
-    }
-    if (cutoutChanged && !_viewportRenderedInPass &&
-        (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
-      [self.nvHost renderFrame];
-    }
+    for (NSNotificationName name in notes) [nc addObserver:self selector:@selector(_syncMacDisplayMetrics) name:name object:self.window];
+    if (metricsChanged && !_viewportRenderedInPass && [self _canRenderMetricsSync]) [self.nvHost renderFrame];
   }
 }
 
 - (void)layout {
   [super layout];
-  const BOOL cutoutChanged = [self _pushMacDisplayCutout];
+  const BOOL metricsChanged = [self _pushMacDisplayMetrics];
   const BOOL viewportRendered = [self propagateBoundsToNvHost];
-  if (cutoutChanged && !viewportRendered &&
-      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
-    [self.nvHost renderFrame];
-  }
+  if (metricsChanged && !viewportRendered && [self _canRenderMetricsSync]) [self.nvHost renderFrame];
 }
 
-- (void)_syncMacDisplayCutout {
-  if ([self _pushMacDisplayCutout] &&
-      (self.nvHost.isAppAttached || self.nvHost.isPaired) && !self.nvHost.isReconciling) {
-    [self.nvHost renderFrame];
-  }
+- (void)_syncMacDisplayMetrics {
+  if ([self _pushMacDisplayMetrics] && [self _canRenderMetricsSync]) [self.nvHost renderFrame];
+}
+
+- (BOOL)_pushMacDisplayMetrics {
+  const BOOL cutoutChanged = [self _pushMacDisplayCutout];
+  const BOOL cornersChanged = self.window != nil &&
+      _displayCorners.push(self.nvHost, NV_EVENT_WINDOW_DISPLAY_CORNERS, nv::apple::mac_display_corners(self));
+  return cutoutChanged || cornersChanged;
 }
 
 - (BOOL)_pushMacDisplayCutout {
@@ -391,6 +400,7 @@ using nv::apple::NodeView;
         (node.overscroll_behavior_y == NV_OVERSCROLL_BEHAVIOR_NONE) ? NSScrollElasticityNone
         : node.scroll_bounce                                         ? NSScrollElasticityAllowed
                                                                      : NSScrollElasticityAutomatic;
+    if ([scroll isKindOfClass:[NvMacScrollView class]]) ((NvMacScrollView *)scroll).nvIsRtl = node.style.is_rtl ? YES : NO;
   }
 
   if (node.interactive && !node.semantics.disabled && !node.style.pointer_events_none && node.style.visible) {
@@ -508,13 +518,12 @@ using nv::apple::NodeView;
     const BOOL outOfBounds = cur.x < -0.5 || cur.x > maxX + 0.5 || cur.y < -0.5 || cur.y > maxY + 0.5;
     if (outOfBounds) return NO;
   }
-  const NSPoint target = NSMakePoint(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
-                                     std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
+  const BOOL isRtl = [scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvIsRtl;
+  const NSPoint target = NSMakePoint(
+      static_cast<CGFloat>(nv::host::core_scroll_x_to_native(static_cast<float>(contentOffset.x), static_cast<float>(maxX), isRtl == YES)),
+      std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return YES;
-  _updatingScrollFrame = YES;
-  [scroll.contentView scrollToPoint:target];
-  [scroll reflectScrolledClipView:scroll.contentView];
-  _updatingScrollFrame = NO;
+  _updatingScrollFrame = YES; [scroll.contentView scrollToPoint:target]; [scroll reflectScrolledClipView:scroll.contentView]; _updatingScrollFrame = NO;
   if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
     [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
   }
@@ -534,11 +543,11 @@ using nv::apple::NodeView;
   const uint32_t nodeId = [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
+  const BOOL isRtl = [scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvIsRtl;
+  const float maxX = static_cast<float>(std::max<CGFloat>(0.0, doc.width - clip.bounds.size.width));
   [self.nvHost dispatchScrollOnNodeId:nodeId
-                                     x:static_cast<float>(clip.bounds.origin.x)
-                                     y:static_cast<float>(clip.bounds.origin.y)
-                          contentWidth:static_cast<float>(doc.width)
-                         contentHeight:static_cast<float>(doc.height)];
+      x:nv::host::native_scroll_x_to_core(static_cast<float>(clip.bounds.origin.x), maxX, isRtl == YES)
+      y:static_cast<float>(clip.bounds.origin.y) contentWidth:static_cast<float>(doc.width) contentHeight:static_cast<float>(doc.height)];
 }
 
 - (void)_handleScrollViewWillStartLiveScroll:(NSNotification *)note {
@@ -546,7 +555,9 @@ using nv::apple::NodeView;
     NvMacScrollView *scroll = (NvMacScrollView *)note.object;
     scroll.nvSuppressLiveScrollEnd = NO;
     const NSRect clip = scroll.contentView.bounds;
-    scroll.nvLiveScrollStartX = static_cast<float>(clip.origin.x);
+    const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
+    const float maxX = static_cast<float>(std::max<CGFloat>(0.0, doc.width - clip.size.width));
+    scroll.nvLiveScrollStartX = nv::host::native_scroll_x_to_core(static_cast<float>(clip.origin.x), maxX, scroll.nvIsRtl == YES);
     scroll.nvLiveScrollStartY = static_cast<float>(clip.origin.y);
   }
 }
@@ -554,35 +565,27 @@ using nv::apple::NodeView;
 - (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
   if (_updatingScrollFrame || ![note.object isKindOfClass:[NvMacScrollView class]]) return;
   NvMacScrollView *scroll = (NvMacScrollView *)note.object;
-  if (scroll.nvSuppressLiveScrollEnd) {
-    scroll.nvSuppressLiveScrollEnd = NO;
-    return;
-  }
+  if (scroll.nvSuppressLiveScrollEnd) { scroll.nvSuppressLiveScrollEnd = NO; return; }
   const BOOL hasItemSnap = scroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE;
   if (!scroll.nvScrollPaging && !hasItemSnap) return;
   const uint32_t nodeId = scroll.nvNodeId != 0u ? scroll.nvNodeId : [self.nvHost nodeIdForNativeView:scroll];
   if (nodeId == 0u || _disabledNodes.contains(nodeId) || [self.nvHost isSubtreeDisabledForNodeId:nodeId]) return;
   const NSSize doc = scroll.documentView != nil ? scroll.documentView.frame.size : NSZeroSize;
   const NSRect clip = scroll.contentView.bounds;
-  const float curX = static_cast<float>(clip.origin.x);
+  const float maxX = static_cast<float>(std::max<CGFloat>(0.0, doc.width - clip.size.width));
+  const bool isRtl = scroll.nvIsRtl == YES;
+  const float curX = nv::host::native_scroll_x_to_core(static_cast<float>(clip.origin.x), maxX, isRtl);
   const float curY = static_cast<float>(clip.origin.y);
   const nv::host::SceneScrollSnapResult snap = [self.nvHost resolveScrollSnapForNodeId:nodeId
-                                                                              currentX:scroll.nvLiveScrollStartX
-                                                                              currentY:scroll.nvLiveScrollStartY
-                                                                            projectedX:curX
-                                                                            projectedY:curY
-                                                                             velocityX:curX - scroll.nvLiveScrollStartX
-                                                                             velocityY:curY - scroll.nvLiveScrollStartY
-                                                                         viewportWidth:static_cast<float>(clip.size.width)
-                                                                        viewportHeight:static_cast<float>(clip.size.height)
-                                                                          contentWidth:static_cast<float>(doc.width)
-                                                                         contentHeight:static_cast<float>(doc.height)
-                                                                        forceMandatory:NO];
-  const BOOL moved = std::abs(snap.x - curX) > 0.5f || std::abs(snap.y - curY) > 0.5f;
-  if (moved) {
+      currentX:scroll.nvLiveScrollStartX currentY:scroll.nvLiveScrollStartY projectedX:curX projectedY:curY
+      velocityX:curX - scroll.nvLiveScrollStartX velocityY:curY - scroll.nvLiveScrollStartY
+      viewportWidth:static_cast<float>(clip.size.width) viewportHeight:static_cast<float>(clip.size.height)
+      contentWidth:static_cast<float>(doc.width) contentHeight:static_cast<float>(doc.height) forceMandatory:NO];
+  if (std::abs(snap.x - curX) > 0.5f || std::abs(snap.y - curY) > 0.5f) {
+    const float physX = nv::host::core_scroll_x_to_native(snap.x, maxX, isRtl);
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || scroll.window == nil || !scroll.window.isVisible) {
       _updatingScrollFrame = YES;
-      [scroll.contentView scrollToPoint:NSMakePoint(snap.x, snap.y)];
+      [scroll.contentView scrollToPoint:NSMakePoint(physX, snap.y)];
       [scroll reflectScrolledClipView:scroll.contentView];
       _updatingScrollFrame = NO;
       [scroll nvSyncFadingEdgeMask];
@@ -591,23 +594,19 @@ using nv::apple::NodeView;
         ctx.duration = 0.22;
         ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
         ctx.allowsImplicitAnimation = YES;
-        [scroll.contentView.animator setBoundsOrigin:NSMakePoint(snap.x, snap.y)];
+        [scroll.contentView.animator setBoundsOrigin:NSMakePoint(physX, snap.y)];
       } completionHandler:^{
         [scroll reflectScrolledClipView:scroll.contentView];
         [scroll nvSyncFadingEdgeMask];
       }];
     }
-    [self.nvHost dispatchScrollOnNodeId:nodeId x:snap.x y:snap.y
-                           contentWidth:static_cast<float>(doc.width)
-                          contentHeight:static_cast<float>(doc.height)];
+    [self.nvHost dispatchScrollOnNodeId:nodeId x:snap.x y:snap.y contentWidth:static_cast<float>(doc.width) contentHeight:static_cast<float>(doc.height)];
   }
   if ((scroll.nvScrollPaging || (hasItemSnap && snap.snapped())) && scroll.nvWantsScrollSnap &&
       !_disabledNodes.contains(nodeId) && ![self.nvHost isSubtreeDisabledForNodeId:nodeId] &&
       [self.nvHost nodeIdForNativeView:scroll] == nodeId) {
-    [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:snap.x y:snap.y
-                               contentWidth:static_cast<float>(doc.width)
-                              contentHeight:static_cast<float>(doc.height)
-                           itemIndexPlusOne:snap.item_index_plus_one];
+    [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:snap.x y:snap.y contentWidth:static_cast<float>(doc.width)
+                              contentHeight:static_cast<float>(doc.height) itemIndexPlusOne:snap.item_index_plus_one];
   }
 }
 

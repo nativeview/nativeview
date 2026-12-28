@@ -11,7 +11,9 @@ pub(crate) fn content(token: &str) -> Range<usize> {
 
 /// `#` around a raw string. A normal one has none.
 fn hashes(token: &str) -> usize {
-    token.strip_prefix('r').map_or(0, |rest| rest.bytes().take_while(|&b| b == b'#').count())
+    token
+        .strip_prefix('r')
+        .map_or(0, |rest| rest.bytes().take_while(|&b| b == b'#').count())
 }
 
 /// `text` as a literal of the same kind as `token`: a raw string stays one.
@@ -64,7 +66,10 @@ pub(crate) fn words(token: &str) -> Option<Vec<Word>> {
                 word.text.push(c);
                 word.range.end = range.end;
             }
-            None if !is_space => words.push(Word { text: c.into(), range }),
+            None if !is_space => words.push(Word {
+                text: c.into(),
+                range,
+            }),
             None => {}
         }
         inside = !is_space;
@@ -74,7 +79,7 @@ pub(crate) fn words(token: &str) -> Option<Vec<Word>> {
 
 /// The characters of the literal `token`, and the bytes each one is written with. A line break behind
 /// a backslash is none, nor is the space behind it.
-fn chars(token: &str) -> Option<Vec<(Range<usize>, char)>> {
+pub(crate) fn chars(token: &str) -> Option<Vec<(Range<usize>, char)>> {
     let inside = content(token);
     let text = &token[inside.clone()];
     let mut out = Vec::with_capacity(text.len());
@@ -133,9 +138,22 @@ mod tests {
 
     #[test]
     fn a_text_reads_back_the_way_it_was() {
-        for text in ["", "plain", "say \"hi\"", "a\\b", "line\nline\r\n\tend", "Größe 😀", "\u{1b}[0m\0", "{x}"] {
+        for text in [
+            "",
+            "plain",
+            "say \"hi\"",
+            "a\\b",
+            "line\nline\r\n\tend",
+            "Größe 😀",
+            "\u{1b}[0m\0",
+            "{x}",
+        ] {
             let token = literal_like("\"\"", text);
-            assert_eq!(unescape_rust_string(&token, false).as_deref(), Ok(text), "{token}");
+            assert_eq!(
+                unescape_rust_string(&token, false).as_deref(),
+                Ok(text),
+                "{token}"
+            );
             let read: String = chars(&token).unwrap().into_iter().map(|(_, c)| c).collect();
             assert_eq!(read, text, "{token}");
         }
@@ -159,16 +177,27 @@ mod tests {
     fn words_are_what_the_program_reads() {
         let words = |token: &str| {
             let words = words(token).unwrap().into_iter();
-            words.map(|w| (w.text, token[w.range].to_owned())).collect::<Vec<_>>()
+            words
+                .map(|w| (w.text, token[w.range].to_owned()))
+                .collect::<Vec<_>>()
         };
         let same = |text: &str| (text.to_owned(), text.to_owned());
         assert_eq!(words(r#""  p-4 gap-2 ""#), [same("p-4"), same("gap-2")]);
-        assert_eq!(words(r#""p-4\ngap-2\tm-1""#), [same("p-4"), same("gap-2"), same("m-1")]);
+        assert_eq!(
+            words(r#""p-4\ngap-2\tm-1""#),
+            [same("p-4"), same("gap-2"), same("m-1")]
+        );
         assert_eq!(words("\"p-4 \\\n    gap-2\""), [same("p-4"), same("gap-2")]);
-        assert_eq!(words("\"p-4 \\\r\n    gap-2\""), [same("p-4"), same("gap-2")]);
+        assert_eq!(
+            words("\"p-4 \\\r\n    gap-2\""),
+            [same("p-4"), same("gap-2")]
+        );
         // Without a space in front of the backslash it is one word, also for the compiler.
         assert_eq!(words("\"p-\\\n  4\""), [("p-4".into(), "p-\\\n  4".into())]);
-        assert_eq!(words(r#""\x70-\u{34}""#), [("p-4".into(), r"\x70-\u{34}".into())]);
+        assert_eq!(
+            words(r#""\x70-\u{34}""#),
+            [("p-4".into(), r"\x70-\u{34}".into())]
+        );
         assert_eq!(words(r##"r"a\n b""##), [same(r"a\n"), same("b")]);
         assert_eq!(super::words(r#""\q""#), None);
     }

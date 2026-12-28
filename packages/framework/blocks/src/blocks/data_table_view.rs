@@ -35,35 +35,8 @@ pub enum DataTableSortColumn {
     Metric,
 }
 
-/// Sort direction for [`DataTableView`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SortDirection {
-    /// Ascending lexicographical order.
-    #[default]
-    Ascending,
-    /// Descending lexicographical order.
-    Descending,
-}
-
-impl SortDirection {
-    /// Toggles between ascending and descending order.
-    #[must_use]
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::Ascending => Self::Descending,
-            Self::Descending => Self::Ascending,
-        }
-    }
-
-    /// Compact visual indicator glyph.
-    #[must_use]
-    pub const fn glyph(self) -> &'static str {
-        match self {
-            Self::Ascending => "↑",
-            Self::Descending => "↓",
-        }
-    }
-}
+/// Sort direction for [`DataTableView`], unified onto [`nativeview_primitives::widgets::data_table::SortDirection`].
+pub use nativeview_primitives::widgets::data_table::SortDirection;
 
 /// Filters `rows` case-insensitively by `query` and sorts by `(col, dir)`.
 #[must_use]

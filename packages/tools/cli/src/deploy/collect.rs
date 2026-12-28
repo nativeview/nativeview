@@ -315,14 +315,7 @@ pub(crate) fn is_known_release_sidecar(filename: &str) -> bool {
         || ends_with_ignore_ascii_case(filename, ".nvdelta")
 }
 
-/// Zero-allocation ASCII case-insensitive suffix check (avoids allocating via `to_ascii_lowercase`).
-#[must_use]
-pub(crate) fn ends_with_ignore_ascii_case(haystack: &str, suffix: &str) -> bool {
-    let Some(start) = haystack.len().checked_sub(suffix.len()) else {
-        return false;
-    };
-    haystack.is_char_boundary(start) && haystack[start..].eq_ignore_ascii_case(suffix)
-}
+pub(crate) use nativeview_abi::ends_with_ignore_ascii_case;
 
 /// Returns `true` for mutable release feed files that must be uploaded last on S3/R2 so clients
 /// never observe a manifest referencing an artifact that has not yet finished uploading.

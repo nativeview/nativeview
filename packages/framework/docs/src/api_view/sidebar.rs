@@ -54,7 +54,8 @@ fn single_line_clamp_mod() -> AnyModifier {
 fn maybe_sidebar_tooltip(label: String, enabled: bool, row: Node) -> AnyView {
     if enabled && label.chars().count() > SIDEBAR_TOOLTIP_MIN_CHARS {
         AnyView::new(
-            Tooltip::new(label)
+            Tooltip::new()
+                .content(label)
                 .nv_style(TypedStyle::new().width_pct(100.0))
                 .position_options(PositionOptions::new(Placement::Right).with_offset(8.0))
                 .children(AnyView::new(row)),
@@ -71,16 +72,24 @@ pub fn ApiSidebarView() -> impl View {
 
     Match::new(
         move || {
-            let content_route = state.active_content_route().unwrap_or_default();
+            let content_route = state.active_unlocalized_content_route().unwrap_or_default();
             let rev = state.signals.api_index_rev().get();
             let language = state.language();
-            (content_route, rev, language)
+            let locale = state.locale();
+            (content_route, rev, language, locale)
         },
-        move |(content_route, _, language): &(String, u64, DocsLanguage)| {
+        move |(content_route, _, language, locale): &(String, u64, DocsLanguage, String)| {
             let index = state.with_untracked(|s| Arc::clone(&s.api_index));
             let config = state.config();
-            let api_lang = language.to_api();
-            let api_root = config.docs_route_for_content("/api");
+            let api_lang = *language;
+            let route_for = |content: &str| {
+                if config.locales.is_empty() {
+                    config.docs_route_for_content(content)
+                } else {
+                    config.localized_docs_route(locale, content)
+                }
+            };
+            let api_root = route_for("/api");
             let api_root_href = config.resolve_href(api_root.as_str());
 
             let active_crate_idx = match index.lookup_route_in(content_route, api_lang) {
@@ -94,7 +103,7 @@ pub fn ApiSidebarView() -> impl View {
             match active_crate_idx {
                 Some(crate_idx) => {
                     let krate = &index.crates[crate_idx];
-                    let crate_route = config.docs_route_for_content(&krate.route());
+                    let crate_route = route_for(&krate.route());
                     let crate_href = config.resolve_href(crate_route.as_str());
                     let crate_name = krate.name.clone();
 
@@ -111,7 +120,7 @@ pub fn ApiSidebarView() -> impl View {
                                 .filter(|it| it.kind == kind)
                             {
                                 let item_content_route = it.route(&krate.name);
-                                let target = config.docs_route_for_content(&item_content_route);
+                                let target = route_for(&item_content_route);
                                 let href = config.resolve_href(target.as_str());
                                 let label = if it.module_path.is_empty() {
                                     it.display_name()
@@ -235,7 +244,7 @@ pub fn ApiSidebarView() -> impl View {
                         .iter()
                         .enumerate()
                         .map(|(idx, krate)| {
-                            let target = config.docs_route_for_content(&krate.route());
+                            let target = route_for(&krate.route());
                             let href = config.resolve_href(target.as_str());
                             let count = index.items_for_crate_in(idx, api_lang).count();
                             AnyView::new(ApiCrateSidebarRow::new(

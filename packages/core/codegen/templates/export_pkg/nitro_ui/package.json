@@ -24,9 +24,9 @@
     "Package.swift"
   ],
   "peerDependencies": {
-    "@nativeview/nitro-ui": ">=0.1.0",
+    "@nativeview/nitro-ui": ">=0.2.0",
     "nitro-core": ">=1.0.0-alpha.0",
-    "nitro-ui-renderer": ">=0.3.0",
+    "nitro-ui-renderer": ">=0.6.1",
     "react": ">=19"
   }
 }

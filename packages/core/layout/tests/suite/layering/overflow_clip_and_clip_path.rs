@@ -340,3 +340,72 @@ fn border_shape_180deg_badge_cutout_misses_card_and_hits_badge_sibling_zero_allo
     assert_eq!(at_body, Some(card_child));
     assert_eq!(at_gap, None);
 }
+
+#[test]
+fn svg_clip_path_concave_and_nonzero_vs_evenodd_hit_testing_zero_alloc() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    // Two 100x100 sibling boxes side by side:
+    // - Left: NonZero 5-point star `clip-path: path(...)` -> center (50, 52) HITS.
+    // - Right: EvenOdd 5-point star `clip-path: path(evenodd, ...)` -> center (150, 52) MISSES.
+    // - Below: Concave C-shape -> bay (65, 150) MISSES, spine (20, 150) HITS.
+    let star_d = "M 50 0 L 80 100 L 0 38 L 100 38 L 20 100 Z";
+    let row = tx.create();
+    tx.edit::<Layout>(row)
+        .width(Length::points(200.0))
+        .height(Length::points(100.0))
+        .flex_direction(FlexDirection::Row);
+
+    let nz_box = tx.create();
+    tx.edit::<Layout>(nz_box).width(Length::points(100.0)).height(Length::points(100.0));
+    tx.edit::<Visual>(nz_box).clip_path(Some(&BoxShapeRes(BoxShape::from_svg_path(star_d))));
+    tx.edit::<Interaction>(nz_box).listen(InteractionEvent::Press);
+
+    let eo_box = tx.create();
+    tx.edit::<Layout>(eo_box).width(Length::points(100.0)).height(Length::points(100.0));
+    tx.edit::<Visual>(eo_box).clip_path(Some(&BoxShapeRes(BoxShape::from_svg_path(&format!(
+        "evenodd, {star_d}"
+    )))));
+    tx.edit::<Interaction>(eo_box).listen(InteractionEvent::Press);
+    tx.set_children(row, &[nz_box, eo_box]);
+
+    let concave_box = tx.create();
+    tx.edit::<Layout>(concave_box).width(Length::points(100.0)).height(Length::points(100.0));
+    tx.edit::<Visual>(concave_box).clip_path(Some(&BoxShapeRes(BoxShape::from_svg_path(
+        "M 10 10 H 90 V 30 H 35 V 70 H 90 V 90 H 10 Z",
+    ))));
+    tx.edit::<Interaction>(concave_box).listen(InteractionEvent::Press);
+
+    tx.set_children(NodeId::ROOT, &[row, concave_box]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 200.0, height: 220.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+
+    // Warm caches.
+    assert_eq!(scene.hit_test(&store, 50.0, 52.0), Some(nz_box));
+    assert_eq!(scene.hit_test(&store, 150.0, 52.0), None);
+    assert_eq!(scene.hit_test(&store, 150.0, 20.0), Some(eo_box));
+    assert_eq!(scene.hit_test(&store, 20.0, 150.0), Some(concave_box));
+    assert_eq!(scene.hit_test(&store, 65.0, 150.0), None);
+
+    let ((h_nz, h_eo_hole, h_eo_arm, h_spine, h_bay), allocs) = count_allocs(|| {
+        (
+            scene.hit_test(&store, 50.0, 52.0),
+            scene.hit_test(&store, 150.0, 52.0),
+            scene.hit_test(&store, 150.0, 20.0),
+            scene.hit_test(&store, 20.0, 150.0),
+            scene.hit_test(&store, 65.0, 150.0),
+        )
+    });
+    assert_eq!(allocs, 0, "SVG clip-path hit_test must be zero-alloc");
+    assert_eq!(h_nz, Some(nz_box));
+    assert_eq!(h_eo_hole, None);
+    assert_eq!(h_eo_arm, Some(eo_box));
+    assert_eq!(h_spine, Some(concave_box));
+    assert_eq!(h_bay, None);
+}

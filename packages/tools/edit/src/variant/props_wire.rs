@@ -20,7 +20,8 @@ pub(crate) fn resolve_component_axis_prop(
     axis: &ParsedAxis,
     enum_name: &str,
 ) -> Option<String> {
-    let comp_params = crate::signature::params(def_lex.src, comp.name_span.start).unwrap_or_default();
+    let comp_params =
+        crate::signature::params(def_lex.src, comp.name_span.start).unwrap_or_default();
     let param_names: BTreeSet<&str> = comp_params.iter().map(|p| p.name.as_str()).collect();
     let props_struct_name = format!("{}Props", recipe.name);
 
@@ -120,7 +121,17 @@ pub(crate) fn update_props_usages_in_lex(
                 && tstart > 0
                 && matches!(
                     lex.ident(tstart - 1),
-                    Some("struct" | "impl" | "trait" | "for" | "where" | "type" | "enum" | "union" | "as")
+                    Some(
+                        "struct"
+                            | "impl"
+                            | "trait"
+                            | "for"
+                            | "where"
+                            | "type"
+                            | "enum"
+                            | "union"
+                            | "as"
+                    )
                 );
             if preceded_by_arrow || preceded_by_type_kw {
                 i += 1;
@@ -135,7 +146,11 @@ pub(crate) fn update_props_usages_in_lex(
                         out.push(Change::new(close_start..close_start, " .. "));
                     } else {
                         let prev_tok = close - 1;
-                        let insert = if lex.is_punct(prev_tok, b',') { " .." } else { ", .." };
+                        let insert = if lex.is_punct(prev_tok, b',') {
+                            " .."
+                        } else {
+                            ", .."
+                        };
                         out.push(Change::new(
                             lex.tokens[prev_tok].end..lex.tokens[prev_tok].end,
                             insert,
@@ -349,7 +364,9 @@ fn find_params_with_type(lex: &Lex<'_>, comp: &ComponentFn, enum_name: &str) -> 
 fn method_chain_has_call(lex: &Lex<'_>, start: usize, method: &str) -> bool {
     let mut cur = start;
     while cur + 2 < lex.len() && lex.is_punct(cur, b'.') {
-        let Some(name) = lex.ident(cur + 1) else { break };
+        let Some(name) = lex.ident(cur + 1) else {
+            break;
+        };
         let mut after_name = cur + 2;
         if after_name + 2 < lex.len()
             && lex.is_punct(after_name, b':')
@@ -403,7 +420,8 @@ fn struct_literal_has_field_or_rest(
             let next = cur + 1;
             let is_named_or_shorthand = next == close
                 || lex.is_punct(next, b',')
-                || (lex.is_punct(next, b':') && !(next + 1 < close && lex.is_punct(next + 1, b':')));
+                || (lex.is_punct(next, b':')
+                    && !(next + 1 < close && lex.is_punct(next + 1, b':')));
             if is_named_or_shorthand && name == field {
                 has_field = true;
             }

@@ -138,7 +138,7 @@ pub(super) struct WorkerShared {
     pub(super) output: Mutex<WorkerOutput>,
     pub(super) has_ready_output: AtomicBool,
     pub(super) wake_bridge: Mutex<Option<Arc<WakeBridge>>>,
-    pub(super) deferred_inspector_calls: Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>,
+    pub(super) deferred_inspector_calls: crate::runner::host_core::DeferredInspectorQueue,
 }
 
 impl WorkerShared {

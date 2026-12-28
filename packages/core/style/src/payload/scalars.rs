@@ -23,12 +23,13 @@ use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS,
     E_GRID_AUTO_FLOW, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_ROW_ITEM, E_INSET_BOTTOM,
     E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_END,
-    E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP,
+    E_MAR_INLINE_START, E_ORDER, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP,
     L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT,
     L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH,
     L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X,
     OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
-    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
+    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE,
+    S_OPACITY, S_OUTLINE_COLOR,
     S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
     S_Z_INDEX,
 };
@@ -257,6 +258,7 @@ pub(crate) fn lower_layout_ext_scalars(
         }
     }
     if em & E_CONTAINER_TYPE != 0 { sink.set(Layout::CONTAINER_TYPE, ext.container_type); }
+    if em & E_ORDER != 0 { sink.set(Layout::ORDER, ext.order); }
     if em & E_PAD_PHYS_X != 0 {
         if ov_lm & L_PAD_LEFT == 0 { sink.set(Layout::PADDING_PHYS_LEFT, ext.padding_phys_x.0); }
         if ov_lm & L_PAD_RIGHT == 0 { sink.set(Layout::PADDING_PHYS_RIGHT, ext.padding_phys_x.1); }
@@ -355,6 +357,9 @@ pub(crate) fn lower_visual_scalars(
         if vm & S_BORDER_STYLE != 0 { sink.set(Visual::BORDER_STYLE, s.border_style); }
         if vm & S_OUTLINE_STYLE != 0 { sink.set(Visual::OUTLINE_STYLE, s.outline_style); }
         if vm & S_CORNERS_LOGICAL != 0 { sink.set(Visual::CORNERS_LOGICAL, s.corners_logical); }
+        if vm & S_CORNER_RADIUS_MODE != 0 {
+            sink.set(Visual::CORNER_RADIUS_MODE, s.corner_radius_mode);
+        }
         if vm & S_COLOR_SCHEME != 0 { sink.set(Visual::COLOR_SCHEME, s.color_scheme); }
         if vm & S_OUTLINE_COLOR != 0 {
             let fallback = Rgba::from(s.outline_color);
@@ -506,6 +511,12 @@ pub(crate) fn lower_text_ext_scalars(
         .filter(|_| prev.is_none_or(|p| p.text_decoration_style != ext.text_decoration_style))
     {
         sink.set(Typography::TEXT_DECORATION_STYLE, v);
+    }
+    if let Some(v) = ext
+        .text_wrap
+        .filter(|_| prev.is_none_or(|p| p.text_wrap != ext.text_wrap))
+    {
+        sink.set(Typography::TEXT_WRAP, v);
     }
 }
 

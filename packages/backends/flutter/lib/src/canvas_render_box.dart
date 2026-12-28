@@ -265,18 +265,32 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     }
     final mouse = e.kind == PointerDeviceKind.mouse;
     final p = e.localPosition;
-    return c.dispatchPointer(RuntimeEvent.pointerRaw(kind, p.dx, p.dy,
+    final outcome = c.dispatchPointer(RuntimeEvent.pointerRaw(kind, p.dx, p.dy,
         pointerId: mouse ? 1 : e.pointer,
         button: button,
         pointerButtons: e.buttons,
         pointerType: nvPointerTypeOf(e.kind),
         pointerExt: mouse ? null : _ext(e),
         timestampUs: e.timeStamp.inMicroseconds));
+    if (kind == NvInteractionEvent.pointerDown && button == 0 && (outcome & nvPointerOutcomeConsumed) == 0) {
+      c.handleSelectionPointer(kind, p,
+          timestampUs: e.timeStamp.inMicroseconds,
+          isTouch: !mouse,
+          shiftExtend: mouse && HardwareKeyboard.instance.isShiftPressed,
+          devicePixelRatio: _dpr);
+    } else if (kind == NvInteractionEvent.pointerMove && c.canvasSelection.isDragging) {
+      c.handleSelectionPointer(kind, p, timestampUs: e.timeStamp.inMicroseconds, isTouch: !mouse, devicePixelRatio: _dpr);
+    } else if ((kind == NvInteractionEvent.pointerUp || kind == NvInteractionEvent.pointerCancel) &&
+        c.canvasSelection.isDragging) {
+      c.handleSelectionPointer(kind, p, timestampUs: e.timeStamp.inMicroseconds, isTouch: !mouse, devicePixelRatio: _dpr);
+    }
+    return outcome;
   }
 
   /// Cancels contact [pointer] in the core: an enclosing Flutter recognizer took it.
   void _cancel(int pointer, PointerDeviceKind kind) {
     if (!_controller.isDisposed) {
+      _controller.canvasSelection.endDrag();
       _controller.dispatchPointer(RuntimeEvent.pointerRaw(NvInteractionEvent.pointerCancel, 0, 0,
           pointerId: kind == PointerDeviceKind.mouse ? 1 : pointer, pointerType: nvPointerTypeOf(kind)));
     }
@@ -317,6 +331,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
 
   @override
   void paint(PaintingContext context, Offset offset) {
+    _painter.liveSelectionResolver = _controller.liveSelectionSpanFor;
     context.pushClipRect(alwaysNeedsCompositing && needsCompositing, offset, Offset.zero & size, (ctx, off) {
       if (_background case final bg?) {
         ctx.canvas.drawRect(off & size, _backgroundPaint..color = bg);
@@ -324,9 +339,14 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
       if (_controller.isDisposed) {
         return;
       }
-      _controller.withTree((tree) => alwaysNeedsCompositing
-          ? _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr)
-          : _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr));
+      _controller.withTree((tree) {
+        _controller.reconcileSelectionInTree(tree);
+        if (alwaysNeedsCompositing) {
+          _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr);
+        } else {
+          _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes, devicePixelRatio: _dpr);
+        }
+      });
     });
   }
 

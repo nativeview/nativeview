@@ -5,12 +5,16 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+nativeview_test_support::install_counting_allocator!();
+
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_web::{WebBackend, WebTableSystem};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_test_support::alloc::count_allocs;
 use nativeview_text_input::{
-    text_input_event, text_input_selection, TextInput, TextInputEvent, TextSelection,
+    text_input_event, text_input_selection, TextInput, TextInputEvent, TextInputEventBufExt,
+    TextSelection,
 };
 use nativeview_text_input_web::{
     web_composition_end, web_composition_start, CompositionEndReplay, ImeCompositionGuard,
@@ -409,4 +413,145 @@ fn text_that_arrives_during_a_composition_is_merged_with_it() {
         let change = events_of(&out).pop().expect("change");
         assert_eq!(change, (TextInputEvent::Change, text.into(), Some(caret)));
     }
+}
+
+#[test]
+fn rect_query_generation_and_selection_rect_dedupe_track_cleanly() {
+    use nativeview_text_input::TextSelectionRect;
+
+    let h = Harness::new("hello @alice");
+    let mut t = h.sys.lock_sync_tracker();
+    assert!(!t.on_backend_rect_query_commit(h.inp, 0));
+    assert!(t.on_backend_rect_query_commit(h.inp, 1));
+    assert!(!t.on_backend_rect_query_commit(h.inp, 1));
+    assert!(t.on_backend_rect_query_commit(h.inp, 2));
+    assert!(!t.on_backend_rect_query_commit(h.inp, 0));
+    assert!(t.on_backend_rect_query_commit(h.inp, 1));
+
+    let live = TextSelectionRect::new(12.0, 24.0, 2.0, 18.0);
+    assert!(t.should_emit_selection_rect(h.inp, live));
+    assert!(!t.should_emit_selection_rect(h.inp, live));
+    let queried = TextSelectionRect {
+        query_gen: 2,
+        ..live
+    };
+    assert!(t.should_emit_selection_rect(h.inp, queried));
+    assert!(t.should_emit_selection_rect(h.inp, queried));
+}
+
+#[test]
+fn initial_mount_explicit_rect_query_is_queued_without_follow_up_commit() {
+    use nativeview_text_input::TextRectQuery;
+
+    let (mut web, sys) = new_web();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n)
+            .value("hello @bob")
+            .rect_query_start(6)
+            .rect_query_end(10)
+            .rect_query_gen(1)
+            .listen(TextInputEvent::SelectionRect);
+        tx.commit_into(&mut changes);
+        n
+    };
+    web.commit(&store, &changes).expect("initial commit");
+
+    let mut queued = Vec::new();
+    sys.lock_sync_tracker().take_pending_rect_queries(&mut queued);
+    assert_eq!(
+        queued,
+        vec![(node, TextRectQuery::Range { start: 6, end: 10 }, 1)],
+        "initial mount commit must enqueue explicit rect_query_gen without needing a second commit"
+    );
+
+    // Native steady-state reporting (unchanged `WebBackend::commit` + `InputSyncTracker`
+    // query drain/dedup + `EventBatchBuf::push_selection_rect`) allocates 0 times once warmed up
+    // (`CountingAlloc`). On `wasm32`, `flush_after_live_commit` also caches focused target identity
+    // and layout/span snapshots to skip `collect_ancestors_into` and `live_value` reads when idle.
+    let mut scratch = Vec::with_capacity(4);
+    let mut batch = EventBatchBuf::with_capacity(8, 64);
+    let sample = nativeview_text_input::TextSelectionRect::new(10.0, 20.0, 2.0, 18.0);
+    let empty_changes = ChangeSet::default();
+    web.commit(&store, &empty_changes).expect("warm commit");
+    {
+        let mut t = sys.lock_sync_tracker();
+        assert!(t.should_emit_selection_rect(node, sample));
+        t.take_pending_rect_queries(&mut scratch);
+    }
+    let (_, allocs) = count_allocs(|| {
+        for i in 1..=32u32 {
+            web.commit(&store, &empty_changes).expect("steady commit");
+            let mut t = sys.lock_sync_tracker();
+            assert!(!t.on_backend_rect_query_commit_with_bounds(
+                node,
+                TextRectQuery::Range { start: 6, end: 10 },
+                1,
+            ));
+            t.take_pending_rect_queries(&mut scratch);
+            assert!(scratch.is_empty());
+            let moved = nativeview_text_input::TextSelectionRect {
+                x: 10.0 + i as f32,
+                ..sample
+            };
+            assert!(t.should_emit_selection_rect(node, moved));
+            assert!(!t.should_emit_selection_rect(node, moved));
+            batch.clear();
+            batch.push_selection_rect(SurfaceId::ROOT, node, TimestampUs(i as u64), moved);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state native Web commit + InputSyncTracker dedup + event push must allocate 0 times"
+    );
+}
+
+#[test]
+fn selection_rect_unsubscribe_clears_dedup_cache_for_reattach() {
+    let (mut web, sys) = new_web();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n)
+            .value("hello")
+            .rect_query_start(2)
+            .rect_query_end(2)
+            .rect_query_gen(1)
+            .listen(TextInputEvent::SelectionRect);
+        tx.commit_into(&mut changes);
+        n
+    };
+    web.commit(&store, &changes).expect("mount with SelectionRect listener");
+    let caret = nativeview_text_input::TextSelectionRect::new(14.0, 22.0, 2.0, 18.0);
+    assert!(sys.lock_sync_tracker().should_emit_selection_rect(node, caret));
+    assert!(!sys.lock_sync_tracker().should_emit_selection_rect(node, caret));
+
+    // Detach `SelectionRect` listener (as `TextEditorState` does after an explicit query settles).
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(node)
+            .unlisten(TextInputEvent::SelectionRect)
+            .rect_query_gen(0);
+        tx.commit_into(&mut changes);
+    }
+    web.commit(&store, &changes).expect("detach SelectionRect listener");
+
+    // Re-enabling live tracking at the exact same caret must emit a fresh initial rect.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(node).listen(TextInputEvent::SelectionRect);
+        tx.commit_into(&mut changes);
+    }
+    web.commit(&store, &changes).expect("re-attach SelectionRect listener");
+    assert!(
+        sys.lock_sync_tracker().should_emit_selection_rect(node, caret),
+        "re-subscribing to SelectionRect after detach must emit initial rect at unchanged caret"
+    );
 }

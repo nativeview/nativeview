@@ -226,7 +226,7 @@ fn signed_simulator_icon_matches_actool_plist_with_and_without_splash() {
         .output()
         .is_ok_and(|o| o.status.success())
     {
-        eprintln!("skipping iOS artwork packaging because actool is unavailable");
+        nativeview_test_support::skip("actool", "iOS artwork packaging skipped because actool is unavailable");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -319,8 +319,9 @@ fn view_and_compose_share_launcher_resources_and_prune_removed_icons() {
         fs::write(&icon, encode_rgba_png(8, 8, &rgba.repeat(64)).unwrap()).unwrap();
     };
     write([30, 75, 120, 255]);
+    let sdk = crate::cargo_env::find_workspace_root();
     let build = |manifest: &NvManifest| {
-        synthesize_compose_project(&project, root, root, root, manifest, &info, &[]).unwrap()
+        synthesize_compose_project(&project, root, &sdk, root, manifest, &info, &[]).unwrap()
     };
     let app = NvManifest::parse_toml("[app]\nid = 'org.test.probe'\nicon = 'icon.png'").unwrap();
     let proj = build(&app);

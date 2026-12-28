@@ -59,29 +59,49 @@ namespace nv::apple {
 
 /// Stacks `views` bottom to top in `container` (adding the missing ones), touching UIKit / AppKit
 /// only when the subviews `managed` selects are not already in that order, and repositioning only
-/// views outside the longest already-ordered subsequence.
+/// views outside the longest already-ordered subsequence. On UIKit `UIScrollView` (or when
+/// `force_below_unmanaged` is true), managed subviews are kept strictly below unmanaged subviews
+/// (such as `_UIScrollViewScrollIndicator`) so promoted views never cover scroll indicators.
 template <class Managed>
-void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *const> views, Managed &&managed) {
+void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *const> views, Managed &&managed,
+                 bool force_below_unmanaged = false) {
+#if !TARGET_OS_OSX
+  const bool keep_below_unmanaged = force_below_unmanaged || [container isKindOfClass:[UIScrollView class]];
+#else
+  const bool keep_below_unmanaged = force_below_unmanaged;
+#endif
   NSArray<NvPlatformView *> *subs = container.subviews;
+  NvPlatformView *firstUnmanaged = nil;
+  bool unmanagedBeforeManaged = false;
   size_t k = 0u;
   bool same = true;
   for (NvPlatformView *sv in subs) {
-    if (!managed(sv)) continue;
-    if (k >= views.size() || views[k] != sv) {
-      same = false;
-      break;
+    if (!managed(sv)) {
+      if (firstUnmanaged == nil) firstUnmanaged = sv;
+      continue;
     }
-    ++k;
+    if (keep_below_unmanaged && firstUnmanaged != nil) unmanagedBeforeManaged = true;
+    if (same) {
+      if (k >= views.size() || views[k] != sv) same = false;
+      else ++k;
+    }
   }
-  if (same && k == views.size()) return;
+  if (same && k == views.size() && !unmanagedBeforeManaged) return;
   if (views.empty()) return;
 
-  // Map current managed subviews to their bottom-to-top rank in `container`.
+  // Map current managed subviews (strictly preceding `firstUnmanaged` when `keep_below_unmanaged`)
+  // to their bottom-to-top rank in `container`.
   std::unordered_map<const void *, size_t> curPos;
   curPos.reserve(subs.count);
   size_t rank = 0u;
+  bool pastUnmanaged = false;
   for (NvPlatformView *sv in subs) {
-    if (managed(sv)) curPos.emplace((__bridge const void *)sv, rank++);
+    if (!managed(sv)) {
+      pastUnmanaged = true;
+      continue;
+    }
+    if (keep_below_unmanaged && pastUnmanaged) continue;
+    curPos.emplace((__bridge const void *)sv, rank++);
   }
 
   // Compute Longest Increasing Subsequence (LIS) of already-mounted views in `views`:
@@ -127,6 +147,8 @@ void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *c
         [container addSubview:v positioned:NSWindowAbove relativeTo:previous];
       } else if (firstInPlace != nil) {
         [container addSubview:v positioned:NSWindowBelow relativeTo:firstInPlace];
+      } else if (keep_below_unmanaged && firstUnmanaged != nil) {
+        [container addSubview:v positioned:NSWindowBelow relativeTo:firstUnmanaged];
       } else {
         [container addSubview:v positioned:NSWindowAbove relativeTo:nil];
       }
@@ -135,8 +157,10 @@ void stack_views(NvPlatformView *_Nonnull container, std::span<NvPlatformView *c
         [container insertSubview:v aboveSubview:previous];
       } else if (firstInPlace != nil) {
         [container insertSubview:v belowSubview:firstInPlace];
+      } else if (keep_below_unmanaged && firstUnmanaged != nil) {
+        [container insertSubview:v belowSubview:firstUnmanaged];
       } else {
-        [container insertSubview:v atIndex:0];
+        [container addSubview:v];
       }
 #endif
     }

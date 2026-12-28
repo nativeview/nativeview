@@ -16,7 +16,8 @@ fn bench_glass(c: &mut Criterion) {
             black_box(row.variant().resolve_optics(
                 row.refraction(),
                 row.specular(),
-                (row.glass_flags() & nativeview_glass::GLASS_FLAG_INTERACTIVE) != 0,
+                row.glass_flags()
+                    .contains(nativeview_glass::GLASS_FLAG_INTERACTIVE),
             ))
         });
     });

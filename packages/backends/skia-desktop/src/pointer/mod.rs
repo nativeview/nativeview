@@ -14,7 +14,7 @@ use crate::input::press_focus_at;
 pub(crate) use crate::pointer_helpers::pointer_btn_code;
 
 pub(crate) mod helpers;
-mod overlay_scrub;
+pub(crate) mod overlay_scrub;
 use overlay_scrub::MOUSE;
 pub(crate) mod trackpad;
 #[cfg(test)]
@@ -101,9 +101,10 @@ impl<A: DesktopApp> DesktopSession<A> {
         r
     }
 
-    /// Resolves one mouse sample (pointer id 1) through the core pointer stage.
+    /// Resolves one mouse sample (pointer id 1) at explicit arrival `timestamp`.
     #[inline]
-    pub(crate) fn resolve_mouse(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resolve_mouse_at(
         &mut self,
         events: &mut EventBatchBuf,
         kind: InteractionEvent,
@@ -111,10 +112,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         y: f32,
         button: u8,
         modifiers: ModifiersState,
+        timestamp: TimestampUs,
     ) -> PointerResolution {
         let input = RawPointerInput {
             surface: self.surface_id,
-            timestamp: TimestampUs(now_us()),
+            timestamp,
             event: kind,
             x,
             y,
@@ -126,12 +128,32 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.resolve_raw_pointer(events, input, None)
     }
 
+    /// Resolves one mouse sample (pointer id 1) through the core pointer stage.
+    #[inline]
+    pub(crate) fn resolve_mouse(
+        &mut self,
+        events: &mut EventBatchBuf,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        button: u8,
+        modifiers: ModifiersState,
+    ) -> PointerResolution {
+        self.resolve_mouse_at(events, kind, x, y, button, modifiers, TimestampUs(now_us()))
+    }
+
     /// Moves pointer-modality focus to the primary press hit `r.painted` (cancelling the old
     /// focus's composition, emitting `Blur` / `Focus`) and updates editable-control caret /
     /// selection; returns whether anything visual changed.
-    fn apply_press_focus(&mut self, events: &mut EventBatchBuf, r: &PointerResolution, x: f32, y: f32) -> bool {
+    fn apply_press_focus(
+        &mut self,
+        events: &mut EventBatchBuf,
+        r: &PointerResolution,
+        x: f32,
+        y: f32,
+        ts: TimestampUs,
+    ) -> bool {
         let mut visual_changed = false;
-        let ts = TimestampUs(now_us());
         let prev_focus = self.replica.backend().focused_node();
         // The press hit of the top-layer walk (deepest painted node) also decides press focus.
         let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), r.painted);
@@ -186,15 +208,25 @@ impl<A: DesktopApp> DesktopSession<A> {
         visual_changed
     }
 
-    /// Handles pointer button press at logical `(x, y)` through the core pointer stage, then
-    /// moves pointer-modality focus to the press hit and updates editable-control caret /
-    /// selection. Non-primary buttons never touch `:active`, capture, or focus.
+    /// Handles pointer button press at logical `(x, y)` using current wall-clock time.
     pub fn handle_pointer_down_logical(
         &mut self,
         x: f32,
         y: f32,
         button: u8,
         modifiers: ModifiersState,
+    ) -> Result<bool, DesktopHostError> {
+        self.handle_pointer_down_logical_at(x, y, button, modifiers, TimestampUs(now_us()))
+    }
+
+    /// Handles pointer button press at logical `(x, y)` with explicit arrival timestamp `ts`.
+    pub fn handle_pointer_down_logical_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        button: u8,
+        modifiers: ModifiersState,
+        ts: TimestampUs,
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
@@ -211,11 +243,9 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let ts = TimestampUs(now_us());
         let mut visual_changed = false;
 
         if self.is_scrubbing_overlay() {
-            // Another button joins the held one: no longer a press-drag-release.
             visual_changed |= self.cancel_overlay_scrub(&mut events);
         }
         if self.transient_overlay.as_ref().is_some_and(|o| o.is_open()) {
@@ -224,9 +254,18 @@ impl<A: DesktopApp> DesktopSession<A> {
                     visual_changed |= ov.dismiss(self.surface_id, ts, Some(&mut events));
                 }
             } else if let Some(ov) = self.transient_overlay.as_mut() {
-                let outcome = ov.handle_pointer_down(x, y, button, self.surface_id, ts, &mut events);
+                let outcome = ov.handle_pointer_down_in_backend(
+                    self.replica.backend(),
+                    self.replica.store(),
+                    x,
+                    y,
+                    button,
+                    self.surface_id,
+                    ts,
+                    &mut events,
+                );
                 if outcome.consumed {
-                    self.transient_overlay_suppress_up = true;
+                    self.transient_overlay_mouse.mark_consumed_down(button);
                     let res = self.finalize_input_turn(&mut events, visual_changed || outcome.visual_changed);
                     self.event_batch_scratch = events;
                     return res;
@@ -235,14 +274,20 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
+        let r = self.resolve_mouse_at(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers, ts);
         visual_changed |= r.changed || r.scrolled;
+        let blocked_context = r.outcome.intersects(
+            nativeview_layout::PointerOutcomeFlags::CONSUMED
+                | nativeview_layout::PointerOutcomeFlags::MODAL_BARRIER
+                | nativeview_layout::PointerOutcomeFlags::REFUSED,
+        );
         if button == 2
-            && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
+            && !blocked_context
             && !events.as_validated().iter().any(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu))
             && let Some(hit) = self.replica.backend().hit_test_any(self.replica.store(), x, y)
             && let Some(ov) = self.transient_overlay.as_mut()
-            && ov.try_open_at(
+            && ov.try_open_in_backend(
+                self.replica.backend(),
                 self.replica.store(),
                 hit,
                 x,
@@ -255,13 +300,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                 false,
             )
         {
-            self.transient_overlay_suppress_up = true;
+            self.transient_overlay_mouse.mark_scrub_owner(button);
             let _ = self.scrub_overlay(&mut events, InteractionEvent::PointerDown, MOUSE, x, y);
             visual_changed = true;
         } else if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
-            visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
+            visual_changed |= self.apply_press_focus(&mut events, &r, x, y, ts);
             if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
-                self.maybe_begin_pending_drag(x, y);
+                if self.scene_selection_pointer_down(x, y, false, modifiers.shift_key()) {
+                    visual_changed = true;
+                } else {
+                    self.maybe_begin_pending_drag(x, y);
+                }
             }
         }
         let res = self.finalize_input_turn(&mut events, visual_changed);
@@ -277,13 +326,23 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(down || up)
     }
 
-    /// Updates hover / drag state at logical `(x, y)` through the core pointer stage (enter /
-    /// leave transitions, captured or hit `PointerMove`).
+    /// Updates hover / drag state at logical `(x, y)` using current wall-clock time.
     pub fn handle_pointer_move_logical_with_mods(
         &mut self,
         x: f32,
         y: f32,
         modifiers: ModifiersState,
+    ) -> Result<bool, DesktopHostError> {
+        self.handle_pointer_move_logical_with_mods_at(x, y, modifiers, TimestampUs(now_us()))
+    }
+
+    /// Updates hover / drag state at logical `(x, y)` with explicit arrival timestamp `ts`.
+    pub fn handle_pointer_move_logical_with_mods_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        modifiers: ModifiersState,
+        ts: TimestampUs,
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
@@ -313,10 +372,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers);
+        let r = self.resolve_mouse_at(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers, ts);
         let mut visual_changed = r.changed || r.scrolled;
         if !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
-            let ts = TimestampUs(now_us());
+            if self.canvas_selection.is_dragging() && (self.pointer_buttons & 1) != 0 {
+                visual_changed |= self.scene_selection_pointer_move(x, y);
+            }
             let drag_changed = {
                 let (store, backend) = self.replica.store_and_backend_mut();
                 backend.handle_focused_pointer_move(store, self.surface_id, ts, x, y, &mut events)
@@ -356,9 +417,12 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// drag, and `:active` / `:hover` when entering pick mode.
     pub(crate) fn cancel_active_pointer_for_picker(&mut self) -> Result<bool, DesktopHostError> {
         self.picker_suppress_up = false;
+        self.transient_overlay_mouse.clear();
+        self.transient_overlay_touch = None;
         let drag_cancelled = self.cancel_active_drag()?;
         let (x, y) = self.cursor_logical;
         self.replica.backend().clear_focused_pointer_drag();
+        self.scene_selection_pointer_up();
         self.pointer_buttons = 0;
         let mut events = EventBatchBuf::with_capacity(4, 0);
         let input = RawPointerInput {
@@ -393,8 +457,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(self.cancel_active_pointer_for_picker()? || overlay_changed || transient_changed)
     }
 
-    /// Releases a pointer button through the core pointer stage (`PointerUp` to the capture or
-    /// hit target, `LostPointerCapture`, and `Press` on a primary release over the press chain).
+    /// Releases a pointer button using current wall-clock time.
     pub fn handle_pointer_up_logical_ex(
         &mut self,
         x: f32,
@@ -402,13 +465,25 @@ impl<A: DesktopApp> DesktopSession<A> {
         button: u8,
         modifiers: ModifiersState,
     ) -> Result<bool, DesktopHostError> {
+        self.handle_pointer_up_logical_ex_at(x, y, button, modifiers, TimestampUs(now_us()))
+    }
+
+    /// Releases a pointer button with explicit arrival timestamp `ts` so velocity trackers never
+    /// count synchronous frame-render duration as a pointer pause before release.
+    pub fn handle_pointer_up_logical_ex_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        button: u8,
+        modifiers: ModifiersState,
+        ts: TimestampUs,
+    ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
         self.pointer_buttons &= !pointer_btn_mask(button);
 
-        if self.transient_overlay_suppress_up {
-            self.transient_overlay_suppress_up = false;
-            if self.is_scrubbing_overlay() {
+        if let Some(is_scrub_owner) = self.transient_overlay_mouse.take_up(button) {
+            if is_scrub_owner && self.is_scrubbing_overlay() {
                 return self.release_overlay_scrub(x, y, button);
             }
             return Ok(false);
@@ -422,13 +497,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         if button == 0 {
             self.replica.backend().clear_focused_pointer_drag();
+            self.scene_selection_pointer_up();
             if let Some(changed) = self.handle_drag_pointer_up(x, y, modifiers)? {
                 return Ok(changed);
             }
         }
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerUp, x, y, button, modifiers);
+        let r = self.resolve_mouse_at(&mut events, InteractionEvent::PointerUp, x, y, button, modifiers, ts);
         let res = self.finalize_input_turn(&mut events, r.changed);
         self.event_batch_scratch = events;
         res
@@ -446,6 +522,19 @@ impl<A: DesktopApp> DesktopSession<A> {
         x: f32,
         y: f32,
         pressure: Option<f32>,
+    ) -> Result<bool, DesktopHostError> {
+        self.handle_touch_logical_at(phase, id, x, y, pressure, TimestampUs(now_us()))
+    }
+
+    /// Touch sample with an explicit arrival timestamp captured before any synchronous flush.
+    pub fn handle_touch_logical_at(
+        &mut self,
+        phase: TouchPhase,
+        id: u64,
+        x: f32,
+        y: f32,
+        pressure: Option<f32>,
+        ts: TimestampUs,
     ) -> Result<bool, DesktopHostError> {
         if self.debug_overlay.is_pick_mode() {
             return Ok(false);
@@ -470,7 +559,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         events.clear();
         let input = RawPointerInput {
             surface: self.surface_id,
-            timestamp: TimestampUs(now_us()),
+            timestamp: ts,
             event: kind,
             x,
             y,
@@ -487,7 +576,20 @@ impl<A: DesktopApp> DesktopSession<A> {
             && r.painted.is_some()
             && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
         {
-            visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
+            visual_changed |= self.apply_press_focus(&mut events, &r, x, y, ts);
+            if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
+                visual_changed |= self.scene_selection_pointer_down(x, y, true, false);
+            }
+        } else if kind == InteractionEvent::PointerMove
+            && self.canvas_selection.is_dragging()
+            && !r.scrolled
+            && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED)
+        {
+            visual_changed |= self.scene_selection_pointer_move(x, y);
+        } else if matches!(kind, InteractionEvent::PointerUp | InteractionEvent::PointerCancel)
+            && self.canvas_selection.is_dragging()
+        {
+            self.scene_selection_pointer_up();
         }
         let res = self.finalize_input_turn(&mut events, visual_changed);
         self.event_batch_scratch = events;

@@ -102,19 +102,7 @@ impl<T, E> QueryHookState<T, E> {
 /// Returns an empty pending [`QuerySnapshot`] for unbound (`None` args) dependent queries.
 #[inline]
 pub(super) fn empty_snapshot<T, E>() -> QuerySnapshot<T, E> {
-    QuerySnapshot {
-        data: None,
-        error: None,
-        is_fetching: false,
-        is_stream_pending: false,
-        is_stale: true,
-        is_invalidated: false,
-        data_version: 0,
-        invalidation_version: 0,
-        completed_seq: 0,
-        completed_invalidation_version: 0,
-        optimistic_count: 0,
-    }
+    QuerySnapshot::empty()
 }
 
 /// Encodes `args`, subscribes on `bridge.client()`, acquires its slot trigger, and increments the

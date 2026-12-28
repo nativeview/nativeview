@@ -364,7 +364,7 @@ fn run_inspect(path: &Path) -> Result<(), String> {
     let info = pack.info();
     println!("pack:      {}", path.display());
     println!("prefix:    {}", info.prefix);
-    println!("icons:     {}", info.icon_count);
+    println!("icons:     {}", info.item_count);
     println!("size:      {} bytes ({:.1} KiB)", bytes.len(), bytes.len() as f64 / 1024.0);
     println!("names:     {}", if info.has_names { "included" } else { "stripped" });
     if !info.license_spdx.is_empty() {
@@ -389,27 +389,37 @@ fn run_inspect(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run_search(path: &Path, query: &str, limit: usize) -> Result<(), String> {
+pub(super) fn search_pack_file<F: nativeview_resources::word_pack::WordPackFormat>(
+    path: &Path,
+    query: &str,
+    limit: usize,
+) -> Result<(), String> {
+    use nativeview_resources::word_pack::WordPackLookup as _;
+
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let pack = IconPack::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !pack.info().has_names {
+    let pack = F::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !pack.pack_has_names() {
         return Err(format!("{} was compiled with --no-names", path.display()));
     }
     let q = lower_owned(query.to_owned());
     let mut matches: Vec<&str> = pack
-        .iter_names()
-        .map(|(n, _)| n)
+        .pack_names()
+        .into_iter()
         .filter(|n| n.contains(&q))
         .collect();
     matches.sort_unstable();
     matches.truncate(limit);
     if matches.is_empty() {
-        matches = pack.suggest(&q, limit);
+        matches = pack.suggest_raw(&q, limit);
     }
     for name in matches {
-        println!("{}:{name}", pack.prefix());
+        println!("{}:{name}", pack.pack_prefix());
     }
     Ok(())
+}
+
+fn run_search(path: &Path, query: &str, limit: usize) -> Result<(), String> {
+    search_pack_file::<IconPack<'static>>(path, query, limit)
 }
 
 fn run_licenses(paths: &[PathBuf]) -> Result<(), String> {
@@ -443,7 +453,7 @@ fn run_licenses(paths: &[PathBuf]) -> Result<(), String> {
                 info.license_spdx
             },
             info.author,
-            info.icon_count,
+            info.item_count,
             file.display()
         );
     }

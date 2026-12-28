@@ -7,7 +7,7 @@ use core::task::{Context, Poll, Waker};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use nativeview_abi::NvModStatus;
+use nativeview_abi::{DurationMs, NvModStatus};
 use nativeview_rpc::{
     BoxFuture, DEFAULT_MAX_GET_QUERY_BYTES, DEFAULT_RPC_PREFIX, Effect, RawCall, RawReply,
     Transport, TransportError, classify_http_reply, format_rpc_get_url, format_rpc_path_into,
@@ -26,7 +26,7 @@ pub struct HttpRpcConfig {
     /// RPC route prefix (default `"/rpc"`).
     pub rpc_prefix: String,
     /// Per-call timeout in milliseconds (`0` uses [`DEFAULT_TIMEOUT_MS`]).
-    pub timeout_ms: u32,
+    pub timeout_ms: DurationMs,
     /// Maximum RPC response size in bytes (`0` uses [`MAX_RESPONSE_BYTES`]).
     pub max_response_bytes: u32,
     /// When `true` (default), sends small read-only `Query` RPCs via `GET ?q=<base64url(cbor)>`.
@@ -47,7 +47,7 @@ impl HttpRpcConfig {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             rpc_prefix: DEFAULT_RPC_PREFIX.to_owned(),
-            timeout_ms: DEFAULT_TIMEOUT_MS,
+            timeout_ms: DurationMs(DEFAULT_TIMEOUT_MS),
             max_response_bytes: MAX_RESPONSE_BYTES,
             use_get_for_queries: true,
             max_get_query_bytes: DEFAULT_MAX_GET_QUERY_BYTES,
@@ -66,7 +66,7 @@ impl HttpRpcConfig {
     /// Overrides the per-call timeout in milliseconds.
     #[must_use]
     pub const fn with_timeout_ms(mut self, timeout_ms: u32) -> Self {
-        self.timeout_ms = timeout_ms;
+        self.timeout_ms = DurationMs(timeout_ms);
         self
     }
 
@@ -295,7 +295,7 @@ impl<B: HttpAsyncBackend + 'static> Transport for HttpRpcTransport<B> {
         http_req.method = method;
         http_req.headers = headers;
         http_req.body = body;
-        http_req.timeout_ms = self.config.timeout_ms;
+        http_req.timeout_ms = self.config.timeout_ms.0;
         http_req.max_response_bytes = self.config.max_response_bytes;
         http_req.follow_redirects = false;
 

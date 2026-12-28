@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use nativeview_devtools::{
-    async_source_callback, run_detached_devtools_window_with_callbacks, DevToolsCallbacks,
-    SharedTransport, SharedWsTransport,
+    DevToolsCallbacks, SharedTransport, SharedWsTransport, async_source_callback,
+    run_detached_devtools_window_with_callbacks,
 };
 use nativeview_engine::devtools::{
     DevToolsRequest, DevToolsResponse, DevToolsTransport, SourceRequest,
@@ -57,20 +57,28 @@ fn parse_args() -> Result<CliArgs, String> {
             "--ws" => cfg.ws_url = Some(it.next().ok_or("--ws requires a ws:// URL")?),
             "--nv-bin" => cfg.nv_bin = it.next().ok_or("--nv-bin requires a path")?,
             "--host" => cfg.host = Some(it.next().ok_or("--host requires a value")?),
-            "-p" | "--package" => cfg.package = Some(it.next().ok_or("--package requires a value")?),
+            "-p" | "--package" => {
+                cfg.package = Some(it.next().ok_or("--package requires a value")?)
+            }
             "--app-path" => cfg.app_path = Some(it.next().ok_or("--app-path requires a path")?),
             "--timeout-ms" => {
                 let raw = it.next().ok_or("--timeout-ms requires a number")?;
-                cfg.timeout_ms = raw.parse().map_err(|e| format!("invalid --timeout-ms `{raw}`: {e}"))?;
+                cfg.timeout_ms = raw
+                    .parse()
+                    .map_err(|e| format!("invalid --timeout-ms `{raw}`: {e}"))?;
             }
             "--title" => cfg.title = it.next().ok_or("--title requires a value")?,
             "--width" => {
                 let raw = it.next().ok_or("--width requires a number")?;
-                cfg.width = raw.parse().map_err(|e| format!("invalid --width `{raw}`: {e}"))?;
+                cfg.width = raw
+                    .parse()
+                    .map_err(|e| format!("invalid --width `{raw}`: {e}"))?;
             }
             "--height" => {
                 let raw = it.next().ok_or("--height requires a number")?;
-                cfg.height = raw.parse().map_err(|e| format!("invalid --height `{raw}`: {e}"))?;
+                cfg.height = raw
+                    .parse()
+                    .map_err(|e| format!("invalid --height `{raw}`: {e}"))?;
             }
             "-h" | "--help" => {
                 println!(
@@ -209,15 +217,13 @@ fn main() {
         let callbacks = DevToolsCallbacks {
             on_reconnect: Some(ws.reconnect_callback()),
             initial_remote: Some(ws.connection_info()),
+            has_dev_status_channel: true,
+            poll_dev_statuses: Some(ws.dev_status_poller()),
             ..DevToolsCallbacks::default()
         };
         let transport: SharedTransport = ws.into_shared_transport();
         if let Err(err) = run_detached_devtools_window_with_callbacks(
-            transport,
-            cfg.title,
-            cfg.width,
-            cfg.height,
-            callbacks,
+            transport, cfg.title, cfg.width, cfg.height, callbacks,
         ) {
             eprintln!("error: DevTools window failed: {err}");
             std::process::exit(1);
@@ -267,11 +273,7 @@ fn main() {
         ..DevToolsCallbacks::default()
     };
     if let Err(err) = run_detached_devtools_window_with_callbacks(
-        transport,
-        cfg.title,
-        cfg.width,
-        cfg.height,
-        callbacks,
+        transport, cfg.title, cfg.width, cfg.height, callbacks,
     ) {
         eprintln!("error: DevTools window failed: {err}");
         std::process::exit(1);

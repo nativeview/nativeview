@@ -3,7 +3,11 @@ project(nv_video_cxx LANGUAGES C CXX)
 
 # Header-only C/C++20 `nv.video_player` + Direct-FFI (`0x001C`) ABI, policy, validation, and session helpers.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
+if(NOT TARGET nv::media_fit_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../media-fit/cxx" "${CMAKE_BINARY_DIR}/nv_media_fit_cxx")
+endif()
 nv_define_cxx_abi_target(NAME video INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(nv_video_cxx INTERFACE nv::media_fit_cxx)
 
 if(PROJECT_IS_TOP_LEVEL)
   option(NV_VIDEO_CXX_SANITIZERS "Enable ASan/UBSan on nv_video_cxx_test" OFF)

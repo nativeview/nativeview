@@ -58,17 +58,24 @@ pub fn validate_asset_ids(ids: &[String]) -> Result<(), NvModStatus> {
     Ok(())
 }
 
-/// Validates [`MediaPickerOptions`] before dispatching to a host backend.
-#[inline]
-pub fn validate_picker_options(opts: &MediaPickerOptions) -> Result<(), NvModStatus> {
-    if opts.max_selection > MEDIA_PICKER_MAX_SELECTION {
+fn validate_selection_limits(
+    max_selection: u32,
+    preselected_asset_ids: &[String],
+) -> Result<(), NvModStatus> {
+    if max_selection > MEDIA_PICKER_MAX_SELECTION {
         return Err(NvModStatus::InvalidArg);
     }
-    validate_asset_ids(&opts.preselected_asset_ids)?;
-    if opts.max_selection > 0 && opts.preselected_asset_ids.len() > opts.max_selection as usize {
+    validate_asset_ids(preselected_asset_ids)?;
+    if max_selection > 0 && preselected_asset_ids.len() > max_selection as usize {
         return Err(NvModStatus::InvalidArg);
     }
     Ok(())
+}
+
+/// Validates [`MediaPickerOptions`] before dispatching to a host backend.
+#[inline]
+pub fn validate_picker_options(opts: &MediaPickerOptions) -> Result<(), NvModStatus> {
+    validate_selection_limits(opts.max_selection, &opts.preselected_asset_ids)
 }
 
 /// Validates [`SystemCaptureOptions`] before launching the OS system camera sheet.
@@ -83,14 +90,7 @@ pub fn validate_capture_options(opts: &SystemCaptureOptions) -> Result<(), NvMod
 /// Validates [`EmbeddedPickerOptions`] before opening or updating an inline picker session.
 #[inline]
 pub fn validate_embedded_options(opts: &EmbeddedPickerOptions) -> Result<(), NvModStatus> {
-    if opts.max_selection > MEDIA_PICKER_MAX_SELECTION {
-        return Err(NvModStatus::InvalidArg);
-    }
-    validate_asset_ids(&opts.preselected_asset_ids)?;
-    if opts.max_selection > 0 && opts.preselected_asset_ids.len() > opts.max_selection as usize {
-        return Err(NvModStatus::InvalidArg);
-    }
-    Ok(())
+    validate_selection_limits(opts.max_selection, &opts.preselected_asset_ids)
 }
 
 /// Shared Direct-FFI contract enforcer bound to `MediaPickerSpec`.
@@ -99,19 +99,7 @@ pub struct MediaPickerRules;
 
 type Done<T> = Box<dyn FnOnce(Result<T, NvModStatus>) + Send>;
 
-fn gated<T>(
-    gate: Result<(), NvModStatus>,
-    on_done: Done<T>,
-    next: impl FnOnce(Done<T>) -> Option<u64>,
-) -> Option<u64> {
-    match gate {
-        Ok(()) => next(on_done),
-        Err(e) => {
-            on_done(Err(e));
-            None
-        }
-    }
-}
+use nativeview_abi::gated_mod_call as gated;
 
 impl MediaPickerContract for MediaPickerRules {
     fn pick_media(

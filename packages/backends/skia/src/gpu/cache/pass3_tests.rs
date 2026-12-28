@@ -177,11 +177,13 @@ struct DynSlotSystem {
     calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for DynSlotSystem {
+impl crate::CompositorTableSystem for DynSlotSystem {
     fn slot(&self) -> TableSlot {
         self.slot
     }
+}
 
+impl SkiaTableSystem for DynSlotSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(TableStorage { rows, owners, row_count, .. }) = store.table_storage(self.slot) else {

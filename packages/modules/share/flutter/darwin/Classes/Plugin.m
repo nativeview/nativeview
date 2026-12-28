@@ -1,8 +1,8 @@
 #import "Plugin.h"
 
 #import <nv/share/apple/core.h>
+#import <nv/share/attachment.h>
 #import <nv/share/nv_share_policy.generated.h>
-#import <nv/share/validation.h>
 
 #import <pthread.h>
 #import <string.h>
@@ -19,6 +19,12 @@ static FlutterError *nvShareMakeError(int32_t status, NSString *message) {
                                details:nil];
 }
 
+static NSData *nvShareUtf8(id value) {
+    return [value isKindOfClass:[NSString class]]
+               ? [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding]
+               : nil;
+}
+
 static void nvShareDispatchMain(void (^work)(void)) {
     if ([NSThread isMainThread]) {
         work();
@@ -30,9 +36,11 @@ static void nvShareDispatchMain(void (^work)(void)) {
 @interface NvSharePendingReply : NSObject
 @property(nonatomic, copy) FlutterResult result;
 @property(nonatomic, assign) BOOL replied;
+@property(nonatomic, assign) char *staged;
 @end
 
 @implementation NvSharePendingReply
+- (void)dealloc { nv_share_unstage(_staged); }
 @end
 
 static void nvFlutterShareDone(
@@ -88,13 +96,9 @@ static void nvFlutterShareDone(
 }
 
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
-#if TARGET_OS_IPHONE
-    id<FlutterBinaryMessenger> messenger = [registrar messenger];
-#else
-    id<FlutterBinaryMessenger> messenger = registrar.messenger;
-#endif
     FlutterMethodChannel *channel =
-        [FlutterMethodChannel methodChannelWithName:kNvShareChannelName binaryMessenger:messenger];
+        [FlutterMethodChannel methodChannelWithName:kNvShareChannelName
+                                    binaryMessenger:[registrar messenger]];
     NvShareFlutterPlugin *instance = [[NvShareFlutterPlugin alloc] initWithChannel:channel];
     [registrar addMethodCallDelegate:instance channel:channel];
 }
@@ -106,8 +110,6 @@ static void nvFlutterShareDone(
         pthread_cond_init(&_cond, NULL);
         _channel = channel;
         _core = nv_share_apple_create();
-        _inFlight = 0u;
-        _detached = NO;
     }
     return self;
 }
@@ -124,13 +126,12 @@ static void nvFlutterShareDone(
 }
 
 - (void)detach {
-    NvShareAppleHost *toFree = NULL;
     pthread_mutex_lock(&_lock);
     _detached = YES;
     while (_inFlight > 0u) {
         pthread_cond_wait(&_cond, &_lock);
     }
-    toFree = _core;
+    NvShareAppleHost *toFree = _core;
     _core = NULL;
     pthread_mutex_unlock(&_lock);
     if (toFree != NULL) {
@@ -140,12 +141,10 @@ static void nvFlutterShareDone(
 
 - (NvShareAppleHost *)acquireCore {
     pthread_mutex_lock(&_lock);
-    if (_detached || _core == NULL) {
-        pthread_mutex_unlock(&_lock);
-        return NULL;
+    NvShareAppleHost *core = (_detached || _core == NULL) ? NULL : _core;
+    if (core != NULL) {
+        _inFlight += 1u;
     }
-    _inFlight += 1u;
-    NvShareAppleHost *core = _core;
     pthread_mutex_unlock(&_lock);
     return core;
 }
@@ -172,92 +171,109 @@ static void nvFlutterShareDone(
         uint8_t can = 0u;
         int32_t rc = nv_share_apple_can_share(core, &can);
         [self releaseCore];
-        if (rc != NV_SHARE_APPLE_OK) {
-            result(nvShareMakeError(rc, @"Apple canShare failed"));
-        } else {
-            result(@(can != 0u));
-        }
+        result(rc != NV_SHARE_APPLE_OK ? nvShareMakeError(rc, @"Apple canShare failed") : @(can != 0u));
         return;
     }
 
-    if ([call.method isEqualToString:@"share"]) {
-        NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]]
-                                 ? (NSDictionary *)call.arguments
-                                 : @{};
-        id rawUrl = args[@"url"];
-        if (rawUrl != nil && rawUrl != [NSNull null]) {
-            if (![rawUrl isKindOfClass:[NSString class]] || [(NSString *)rawUrl length] == 0u) {
-                [self releaseCore];
-                result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid or empty url"));
-                return;
-            }
-        }
-        NSData *titleData = [args[@"title"] isKindOfClass:[NSString class]]
-                                ? [(NSString *)args[@"title"] dataUsingEncoding:NSUTF8StringEncoding]
-                                : nil;
-        NSData *textData = [args[@"text"] isKindOfClass:[NSString class]]
-                               ? [(NSString *)args[@"text"] dataUsingEncoding:NSUTF8StringEncoding]
-                               : nil;
-        NSData *urlData = [rawUrl isKindOfClass:[NSString class]]
-                              ? [(NSString *)rawUrl dataUsingEncoding:NSUTF8StringEncoding]
-                              : nil;
-        NSData *subjectData = [args[@"subject"] isKindOfClass:[NSString class]]
-                                  ? [(NSString *)args[@"subject"] dataUsingEncoding:NSUTF8StringEncoding]
-                                  : nil;
-        NSArray *rawFiles = [args[@"filePaths"] isKindOfClass:[NSArray class]]
-                                ? (NSArray *)args[@"filePaths"]
-                                : @[];
-        if (rawFiles.count > (NSUInteger)NV_MAX_SHARE_FILE_PATHS) {
+    if (![call.method isEqualToString:@"share"]) {
+        [self releaseCore];
+        result(FlutterMethodNotImplemented);
+        return;
+    }
+
+    NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]] ? (NSDictionary *)call.arguments : @{};
+    id rawUrl = args[@"url"];
+    int hasUrlField = (rawUrl != nil && rawUrl != [NSNull null]) ? 1 : 0;
+    if (hasUrlField && (![rawUrl isKindOfClass:[NSString class]] || [(NSString *)rawUrl length] == 0u)) {
+        [self releaseCore];
+        result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid or empty url"));
+        return;
+    }
+    NSData *titleData = nvShareUtf8(args[@"title"]);
+    NSData *textData = nvShareUtf8(args[@"text"]);
+    NSData *urlData = nvShareUtf8(rawUrl);
+    NSData *subjectData = nvShareUtf8(args[@"subject"]);
+    NSArray *rawFiles = [args[@"filePaths"] isKindOfClass:[NSArray class]] ? (NSArray *)args[@"filePaths"] : @[];
+    if (rawFiles.count > (NSUInteger)NV_MAX_SHARE_FILE_PATHS) {
+        [self releaseCore];
+        result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"too many filePaths"));
+        return;
+    }
+    NSMutableArray<NSData *> *fileDatas = [NSMutableArray arrayWithCapacity:rawFiles.count + 1u];
+    for (id entry in rawFiles) {
+        NSData *d = nvShareUtf8(entry);
+        if (d == nil) {
             [self releaseCore];
-            result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"too many filePaths"));
+            result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid filePath"));
             return;
         }
-        NSMutableArray<NSData *> *fileDatas = [NSMutableArray arrayWithCapacity:rawFiles.count];
-        for (id entry in rawFiles) {
-            if (![entry isKindOfClass:[NSString class]]) {
-                [self releaseCore];
-                result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid filePath entry"));
-                return;
-            }
-            NSData *d = [(NSString *)entry dataUsingEncoding:NSUTF8StringEncoding];
-            if (d == nil) {
-                [self releaseCore];
-                result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"invalid UTF-8 filePath"));
-                return;
-            }
-            [fileDatas addObject:d];
-        }
-        const uint8_t *filePtrs[NV_MAX_SHARE_FILE_PATHS];
-        size_t fileLens[NV_MAX_SHARE_FILE_PATHS];
-        for (size_t i = 0u; i < (size_t)fileDatas.count; ++i) {
-            filePtrs[i] = (const uint8_t *)fileDatas[i].bytes;
-            fileLens[i] = (size_t)fileDatas[i].length;
-        }
+        [fileDatas addObject:d];
+    }
 
-        NvShareApplePayload payload;
-        memset(&payload, 0, sizeof(payload));
-        payload.title = titleData != nil ? (const uint8_t *)titleData.bytes : NULL;
-        payload.title_len = titleData != nil ? (size_t)titleData.length : 0u;
-        payload.text = textData != nil ? (const uint8_t *)textData.bytes : NULL;
-        payload.text_len = textData != nil ? (size_t)textData.length : 0u;
-        payload.url = urlData != nil ? (const uint8_t *)urlData.bytes : NULL;
-        payload.url_len = urlData != nil ? (size_t)urlData.length : 0u;
-        payload.subject = subjectData != nil ? (const uint8_t *)subjectData.bytes : NULL;
-        payload.subject_len = subjectData != nil ? (size_t)subjectData.length : 0u;
-        payload.file_ptrs = fileDatas.count > 0u ? filePtrs : NULL;
-        payload.file_lens = fileDatas.count > 0u ? fileLens : NULL;
-        payload.file_count = (size_t)fileDatas.count;
+    FlutterStandardTypedData *attFile = nil;
+    NSData *attName = nil;
+    NSData *attMime = nil;
+    if (args[@"bytes"] != nil && args[@"bytes"] != [NSNull null]) {
+        attFile = args[@"bytes"];
+        attName = nvShareUtf8(args[@"fileName"]);
+        attMime = nvShareUtf8(args[@"mimeType"]);
+        if (![attFile isKindOfClass:FlutterStandardTypedData.class] ||
+            attName == nil || attMime == nil ||
+            fileDatas.count >= (NSUInteger)NV_MAX_SHARE_FILE_PATHS ||
+            !nv_share_valid_attachment(attName.bytes, attName.length, attMime.bytes, attMime.length)) {
+            [self releaseCore];
+            result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"Invalid attachment"));
+            return;
+        }
+        [fileDatas addObject:attName];
+    }
 
-        NvSharePendingReply *reply = [[NvSharePendingReply alloc] init];
-        reply.result = result;
-        void *ctx = (void *)CFBridgingRetain(reply);
-        nv_share_apple_share(core, &payload, nvFlutterShareDone, ctx);
+    const uint8_t *filePtrs[NV_MAX_SHARE_FILE_PATHS];
+    size_t fileLens[NV_MAX_SHARE_FILE_PATHS];
+    for (size_t i = 0u; i < (size_t)fileDatas.count; ++i) {
+        filePtrs[i] = (const uint8_t *)fileDatas[i].bytes;
+        fileLens[i] = (size_t)fileDatas[i].length;
+    }
+    if (!nv_share_validate_raw_payload(
+            (const uint8_t *)titleData.bytes, (size_t)titleData.length,
+            (const uint8_t *)textData.bytes, (size_t)textData.length,
+            (const uint8_t *)urlData.bytes, (size_t)urlData.length, hasUrlField,
+            (const uint8_t *)subjectData.bytes, (size_t)subjectData.length,
+            fileDatas.count > 0u ? filePtrs : NULL,
+            fileDatas.count > 0u ? fileLens : NULL,
+            (size_t)fileDatas.count)) {
         [self releaseCore];
+        result(nvShareMakeError(NV_SHARE_APPLE_INVALID_ARG, @"Invalid share payload"));
         return;
     }
 
+    NvSharePendingReply *reply = [[NvSharePendingReply alloc] init];
+    reply.result = result;
+    if (attFile != nil) {
+        reply.staged = nv_share_stage(
+            attName.bytes, attName.length, attMime.bytes, attMime.length,
+            attFile.data.bytes, attFile.data.length);
+        if (!reply.staged) {
+            [self releaseCore];
+            result(nvShareMakeError(NV_SHARE_APPLE_IO_ERROR, @"Cannot stage attachment"));
+            return;
+        }
+        size_t idx = (size_t)fileDatas.count - 1u;
+        filePtrs[idx] = (const uint8_t *)reply.staged;
+        fileLens[idx] = strlen(reply.staged);
+    }
+
+    NvShareApplePayload payload = {
+        (const uint8_t *)titleData.bytes, (size_t)titleData.length,
+        (const uint8_t *)textData.bytes, (size_t)textData.length,
+        (const uint8_t *)urlData.bytes, (size_t)urlData.length,
+        (const uint8_t *)subjectData.bytes, (size_t)subjectData.length,
+        fileDatas.count > 0u ? filePtrs : NULL,
+        fileDatas.count > 0u ? fileLens : NULL,
+        (size_t)fileDatas.count,
+    };
+    nv_share_apple_share(core, &payload, nvFlutterShareDone, (void *)CFBridgingRetain(reply));
     [self releaseCore];
-    result(FlutterMethodNotImplemented);
 }
 
 @end

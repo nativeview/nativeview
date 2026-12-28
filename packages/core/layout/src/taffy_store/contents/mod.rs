@@ -4,6 +4,7 @@
 //! nodes are never laid out; the rounding pass passes their parent's origin straight through.
 
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Display;
 use super::node::NodeLists;
 
 #[cfg(test)]
@@ -16,12 +17,16 @@ pub(crate) struct BoxChildren {
     lists: NodeLists,
     /// `true` when the parent's box children differ from `NodeStore::children` (read `lists`).
     flattened: Vec<bool>,
+    /// `true` when `parent`'s last rebuilt box-child list was reordered by Flex/Grid `order`.
+    ordered: Vec<bool>,
     /// The parent whose list ends with hoisted top-layer roots, and how many (the layout root).
     extras: Option<(NodeId, usize)>,
     /// Reused DFS stack of the flattening walk.
     stack: Vec<NodeId>,
     /// Reused flattened output, written to `lists` in one exact-length `extend`.
     out: Vec<NodeId>,
+    /// Reused `(order, source_idx, id)` scratch for zero-alloc stable Flex/Grid `order` sorting.
+    order_scratch: Vec<(i32, u32, NodeId)>,
 }
 
 impl BoxChildren {
@@ -30,14 +35,19 @@ impl BoxChildren {
         if self.flattened.len() < len {
             self.flattened.resize(len, false);
         }
+        if self.ordered.len() < len {
+            self.ordered.resize(len, false);
+        }
     }
 
     pub(crate) fn reset(&mut self) {
         self.lists.reset();
         self.flattened.clear();
+        self.ordered.clear();
         self.extras = None;
         self.stack.clear();
         self.out.clear();
+        self.order_scratch.clear();
     }
 
     #[cfg(test)]
@@ -68,6 +78,9 @@ impl BoxChildren {
         if let Some(f) = self.flattened.get_mut(idx) {
             *f = false;
         }
+        if let Some(o) = self.ordered.get_mut(idx) {
+            *o = false;
+        }
         if self.extras.is_some_and(|(p, _)| p.index() == idx) {
             self.extras = None;
         }
@@ -97,11 +110,16 @@ impl BoxChildren {
             return;
         }
         let children = store.children(parent);
+        let parent_ordered = matches!(
+            env.display(store, parent),
+            Display::Flex | Display::InlineFlex | Display::Grid
+        );
         let flatten = !extra_children.is_empty()
             || children.iter().any(|&c| {
                 env.is_display_contents(store, c)
                     || store.is_inline(c)
                     || top_layer.is_hoisted(c)
+                    || (parent_ordered && env.effective_order(store, c) != 0)
             });
         if !flatten {
             // Return the capacity: a parent that stops flattening must not pin its peak list.
@@ -117,6 +135,7 @@ impl BoxChildren {
         self.out.clear();
         self.stack.clear();
         self.stack.extend(children.iter().rev());
+        let mut any_nonzero_order = false;
         while let Some(child) = self.stack.pop() {
             if store.is_inline(child) {
                 continue;
@@ -126,8 +145,25 @@ impl BoxChildren {
                     self.stack.extend(store.children(child).iter().rev());
                 }
             } else if !top_layer.is_hoisted(child) {
+                if parent_ordered && env.effective_order(store, child) != 0 {
+                    any_nonzero_order = true;
+                }
                 self.out.push(child);
             }
+        }
+        let reordered = parent_ordered && any_nonzero_order;
+        if let Some(o) = self.ordered.get_mut(idx) {
+            *o = reordered;
+        }
+        if reordered && self.out.len() > 1 {
+            // CSS Flexbox §5.4 / Grid §6.5: zero-alloc stable sort by `(effective_order, source_idx)`.
+            self.order_scratch.clear();
+            for (src_idx, &c) in self.out.iter().enumerate() {
+                self.order_scratch.push((env.effective_order(store, c), src_idx as u32, c));
+            }
+            self.order_scratch.sort_unstable_by_key(|&(ord, src_idx, _)| (ord, src_idx));
+            self.out.clear();
+            self.out.extend(self.order_scratch.iter().map(|&(_, _, c)| c));
         }
         self.out.extend_from_slice(extra_children);
         if !extra_children.is_empty() {
@@ -141,6 +177,12 @@ impl BoxChildren {
     #[inline]
     pub(crate) fn is_flattened(&self, parent: NodeId) -> bool {
         self.flattened.get(parent.index()).copied().unwrap_or(false)
+    }
+
+    /// Whether `parent`'s committed box-child list was reordered by Flex/Grid `order`.
+    #[inline]
+    pub(crate) fn is_ordered(&self, parent: NodeId) -> bool {
+        self.ordered.get(parent.index()).copied().unwrap_or(false)
     }
 
     /// Repacks the list pool once rebuilds have fragmented it.

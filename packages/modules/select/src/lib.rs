@@ -13,8 +13,8 @@
 //! ```rust
 //! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 //! use nativeview_select::{
-//!     Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
-//!     read_select_options, select_event_index,
+//!     Select, SelectEvent, SelectEventBufExt, SelectIndex, SelectOptionItem, SelectOptions,
+//!     SelectValue, read_select_options, select_event_index,
 //! };
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore};
 //!
@@ -30,7 +30,7 @@
 //! SelectValue {
 //!     sizing_labels: options.sizing_labels(),
 //!     options: Some(options),
-//!     selected_index: 1,
+//!     selected_index: SelectIndex(1),
 //!     placeholder: "Choose a country".to_owned(),
 //!     disabled: false,
 //!     label: "Country".to_owned(),
@@ -72,7 +72,7 @@ use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Rgba, Str};
 pub use layout_hooks::SelectMeasureHook;
 pub use types::{
     MAX_SELECT_OPTIONS, MAX_SELECT_STR_BYTES, SELECT_NONE, SELECT_OPTION_FLAG_DISABLED,
-    SelectEvent, SelectOptionItem, SelectOptionRef, SelectOptions, SelectOptionsIter,
+    SelectEvent, SelectIndex, SelectOptionItem, SelectOptionRef, SelectOptions, SelectOptionsIter,
     SelectOptionsKind, SelectOptionsView, decode_select_index, encode_select_index,
 };
 
@@ -91,8 +91,8 @@ pub struct Select {
     pub options: Res<SelectOptions>,
     /// Zero-based index of the currently selected option (`< 0` = unselected / placeholder).
     #[effect(measure, paint, semantics)]
-    #[default(-1)]
-    pub selected_index: i32,
+    #[default(SelectIndex::NONE)]
+    pub selected_index: SelectIndex,
     /// Placeholder text displayed when `selected_index < 0` or out of bounds.
     #[effect(measure, paint, semantics)]
     pub placeholder: Str,
@@ -200,7 +200,7 @@ mod tests {
                 SelectOptionItem::new("b", "Beta").disabled(true),
                 SelectOptionItem::new("c", "Γάμμα"),
             ])),
-            selected_index: 2,
+            selected_index: SelectIndex(2),
             placeholder: "Pick one".to_owned(),
             sizing_labels: "Alpha\nBeta\nΓάμμα".to_owned(),
             disabled: true,
@@ -212,7 +212,7 @@ mod tests {
 
         let def_row = store.try_row::<Select>(def_n).expect("default select row");
         assert!(def_row.options().is_none());
-        assert_eq!(def_row.selected_index(), -1);
+        assert_eq!(def_row.selected_index(), SelectIndex::NONE);
         assert_eq!(def_row.placeholder(), "");
         assert_eq!(def_row.sizing_labels(), "");
         assert!(!def_row.disabled());
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(def_row.tint(), None);
 
         let row = store.try_row::<Select>(n).expect("written select row");
-        assert_eq!(row.selected_index(), 2);
+        assert_eq!(row.selected_index(), SelectIndex(2));
         assert_eq!(row.placeholder(), "Pick one");
         assert_eq!(row.sizing_labels(), "Alpha\nBeta\nΓάμμα");
         assert!(row.disabled());

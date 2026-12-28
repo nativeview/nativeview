@@ -3,11 +3,12 @@
 //! optional click toggle, keyboard focus, and `Escape` dismissal.
 
 use nativeview_abi::InteractionEvent;
+use nativeview_interop::traits::{ContainerSize, use_trait};
 use nativeview_primitives::hover_intent::{
     HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS, HoverIntentGroupConfig, HoverIntentKind,
     provide_hover_intent_group_for, use_hover_intent_group, use_hover_intent_with_kind,
 };
-use nativeview_reactive::{Callback, Signal, untrack};
+use nativeview_reactive::{Callback, CopyProp, Signal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
@@ -16,10 +17,13 @@ use nativeview_view::{
 };
 
 use crate::components::actions::is_activation_key;
-use crate::parts::OverlaySpec;
 use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::components::overlays::{
-    anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
+    anchored_position_data, apply_anchored_viewport_bounds, lookup_popover_anchor_rect,
+    resolve_anchored_position,
+};
+use crate::parts::{
+    OverlayMotionConfig, OverlaySpec, provide_overlay_placement, use_is_rtl, use_overlay_motion,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -162,10 +166,17 @@ pub fn HoverCard(
         }
     };
 
+    let open_signal_copy = CopyProp::from_derived(is_open);
+    let motion = use_overlay_motion(
+        open_signal_copy,
+        move || intent.is_instant(),
+        OverlayMotionConfig::STANDARD,
+    );
+
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
     let card_view = Show::new(
-        Prop::Derived(Box::new(move || keep_mounted || is_open())),
+        Prop::Derived(Box::new(move || keep_mounted || motion.is_mounted())),
         move || {
             let tid_inner = trigger_id_panel.clone();
             let cid_inner = content_id_panel.clone();
@@ -178,18 +189,53 @@ pub fn HoverCard(
                         .with_offset(8.0)
                 });
                 let est_scale = theme.text_scale.clamp(1.0, 2.5);
+                let live_anchor = anchor_rect.get().or_else(|| {
+                    anchor_id_copy
+                        .get()
+                        .filter(|s| !s.is_empty())
+                        .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                        .or_else(|| {
+                            intent
+                                .trigger_layout_rect()
+                                .filter(|r| r.width > 0.0 || r.height > 0.0)
+                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                        })
+                });
+                let live_size = overlay_size.get().or_else(|| {
+                    intent
+                        .content_layout_rect()
+                        .filter(|r| r.width > 1.0 && r.height > 1.0)
+                        .map(|r| Size::new(r.width, r.height))
+                });
+                let live_vp = viewport.get().or_else(|| {
+                    let cs = use_trait::<ContainerSize>();
+                    (cs.width > 1.0 && cs.height > 1.0).then(|| Viewport::new(cs.width, cs.height))
+                });
                 let computed = resolve_anchored_position(
-                    anchor_rect.get(),
-                    overlay_size.get(),
-                    viewport.get(),
+                    live_anchor,
+                    live_size,
+                    live_vp,
                     Some(opts.clone()),
                     Size::new(280.0 * est_scale, 160.0 * est_scale),
                 );
                 (opts, computed)
             };
 
+            provide_overlay_placement(
+                CopyProp::from_derived(move || {
+                    let (opts, computed) = compute_pos();
+                    computed.map_or(opts.placement, |p| p.placement)
+                }),
+                CopyProp::from_derived(move || {
+                    let (_, computed) = compute_pos();
+                    computed.map(|p| (p.arrow_x, p.arrow_y))
+                }),
+            );
+
             let card_mod = crate::parts::html_popover_mod(move || {
-                let open_now = is_open();
+                let mounted_now = motion.is_mounted();
+                let logical_open = is_open();
+                let is_exiting = mounted_now && !logical_open;
                 let (opts, computed) = compute_pos();
                 let mut data = anchored_position_data(opts.placement, computed);
                 if intent.is_instant() {
@@ -201,10 +247,11 @@ pub fn HoverCard(
                     .map(std::borrow::Cow::into_owned)
                     .unwrap_or_else(|| tid_inner.clone());
                 (
-                    open_now,
-                    OverlaySpec::anchored(OverlayLayer::Hint, effective_anchor, open_now, opts)
-                        .with_close_on_escape(close_esc_copy.get())
-                        .with_light_dismiss(true),
+                    mounted_now,
+                    OverlaySpec::anchored(OverlayLayer::Hint, effective_anchor, mounted_now, opts)
+                        .with_close_on_escape(!is_exiting && close_esc_copy.get())
+                        .with_light_dismiss(!is_exiting)
+                        .with_manual(is_exiting),
                     data,
                 )
             });
@@ -216,6 +263,13 @@ pub fn HoverCard(
                 .test_id(cid_inner)
                 .data_slot("hover-card-content")
                 .with(card_mod)
+                .with(motion.modifier(
+                    move || {
+                        let (opts, computed) = compute_pos();
+                        computed.map_or(opts.placement, |p| p.placement)
+                    },
+                    || use_is_rtl(None),
+                ))
                 .aria(AriaProps::new().role(AriaRole::Dialog))
                 .with(InteractionProps::new().focusable(true).tab_index(-1i16))
                 .class(move || resolve_hc().content.merge(sc.clone()))
@@ -245,7 +299,7 @@ pub fn HoverCard(
         })
         .child(
             intent
-                .bind_trigger(Node::new())
+                .bind_trigger_with_id(Some(trigger_id.clone()), Node::new())
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("hover-card-trigger")

@@ -1,11 +1,10 @@
 // Win32 WebView2 COM completion & event handler implementations with strict refcounting.
 #include "Internal.hpp"
 
+#include <nv/webview/proxy_c.h>
 #include <nv/webview/validation.hpp>
 
 #if defined(_WIN32)
-
-#include "Isolation.hpp"
 
 namespace nv::webview_windows {
 
@@ -13,29 +12,6 @@ namespace hy = nv::hybrid;
 namespace wv = nv::webview_cxx;
 
 namespace {
-
-void latch_init_failure(const std::shared_ptr<WinWebViewSession>& s, int32_t code,
-                        std::string_view message) noexcept {
-  NvSurfaceToken owner{};
-  uint32_t sid = 0u;
-  std::shared_ptr<WinWebViewRegistry> reg;
-  {
-    std::lock_guard<std::mutex> lock(s->mu);
-    if (s->init_failed) return;
-    s->init_failed = true;
-    s->init_started = false;
-    s->ctrl_init_started = false;
-    owner = s->owner;
-    sid = s->session_id;
-    reg = s->registry.lock();
-  }
-  if (reg && owner.surface_id != 0u) {
-    const NvDirectEventSink sink = reg->sink();
-    if (sink.emit_fn != nullptr) {
-      (void)hy::WebViewHostRegistration::pushError(sink, owner, sid, code, message);
-    }
-  }
-}
 
 struct NavStartingHandler;
 struct NavStartingVtbl {
@@ -111,7 +87,6 @@ constexpr NavStartingVtbl kNavStartingVtbl = {
     com_release<NavStartingHandler>,
     nav_start_invoke,
 };
-
 struct NavCompletedHandler;
 struct NavCompletedVtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(NavCompletedHandler*, REFIID, void**);
@@ -186,7 +161,6 @@ constexpr NavCompletedVtbl kNavCompletedVtbl = {
     com_release<NavCompletedHandler>,
     nav_done_invoke,
 };
-
 struct WebMessageHandler;
 struct WebMessageVtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(WebMessageHandler*, REFIID, void**);
@@ -236,7 +210,6 @@ constexpr WebMessageVtbl kWebMessageVtbl = {
     com_release<WebMessageHandler>,
     web_msg_invoke,
 };
-
 struct ExecScriptHandler;
 struct ExecScriptVtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ExecScriptHandler*, REFIID, void**);
@@ -267,346 +240,225 @@ constexpr ExecScriptVtbl kExecScriptVtbl = {
     exec_invoke,
 };
 
-struct CreateCtrlHandler;
-struct CreateCtrlVtbl {
-  HRESULT(STDMETHODCALLTYPE* QueryInterface)(CreateCtrlHandler*, REFIID, void**);
-  ULONG(STDMETHODCALLTYPE* AddRef)(CreateCtrlHandler*);
-  ULONG(STDMETHODCALLTYPE* Release)(CreateCtrlHandler*);
-  HRESULT(STDMETHODCALLTYPE* Invoke)(CreateCtrlHandler*, HRESULT, abi::ICoreWebView2Controller*);
+struct FrameNavHandler;
+struct FrameNavVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(FrameNavHandler*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(FrameNavHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(FrameNavHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(FrameNavHandler*, abi::ICoreWebView2*,
+                                     abi::ICoreWebView2NavStartingArgs*);
 };
-struct CreateCtrlHandler {
-  const CreateCtrlVtbl* lpVtbl;
+struct FrameNavHandler {
+  const FrameNavVtbl* lpVtbl;
   LONG refs;
   std::weak_ptr<WinWebViewSession> session;
 };
 
-HRESULT STDMETHODCALLTYPE ctrl_invoke(CreateCtrlHandler* self, HRESULT hr,
-                                      abi::ICoreWebView2Controller* ctrl) {
+HRESULT STDMETHODCALLTYPE frame_nav_invoke(FrameNavHandler* self, abi::ICoreWebView2*,
+                                           abi::ICoreWebView2NavStartingArgs* args) {
   auto s = self->session.lock();
-  if (!s) {
-    if (ctrl != nullptr) (void)ctrl->lpVtbl->Close(ctrl);
-    return S_OK;
+  if (!s || s->closed.load(std::memory_order_acquire) || args == nullptr) return S_OK;
+  LPWSTR raw_uri = nullptr;
+  std::string url;
+  if (SUCCEEDED(args->lpVtbl->get_Uri(args, &raw_uri)) && raw_uri != nullptr) {
+    url = wide_to_utf8(raw_uri);
+    ::CoTaskMemFree(raw_uri);
   }
-  if (FAILED(hr) || ctrl == nullptr) {
-    if (ctrl != nullptr) (void)ctrl->lpVtbl->Close(ctrl);
-    latch_init_failure(s, FAILED(hr) ? static_cast<int32_t>(hr) : NV_MOD_INTERNAL_ERROR,
-                       "WebView2 controller creation failed");
-    return S_OK;
-  }
-
-  bool reject_ctrl = false;
-  int width = 0;
-  int height = 0;
-  bool visible = false;
-  bool js_enabled = true;
-  std::optional<std::string> user_agent;
-  bool has_html = false;
-  std::string pending_html;
-  std::string initial_url;
-  {
-    std::lock_guard<std::mutex> lock(s->mu);
-    s->ctrl_init_started = false;
-    if (s->closed.load(std::memory_order_acquire) || s->controller != nullptr) {
-      reject_ctrl = true;
-    } else {
-      ctrl->lpVtbl->AddRef(ctrl);
-      s->controller = ctrl;
-      width = s->width;
-      height = s->height;
-      visible = s->visible;
-      js_enabled = s->javascript_enabled;
-      user_agent = s->user_agent;
-      has_html = s->has_pending_html;
-      if (has_html) {
-        pending_html = std::move(s->pending_html);
-        s->has_pending_html = false;
-      } else {
-        initial_url = s->last_url;
-      }
-    }
-  }
-  if (reject_ctrl) {
-    (void)ctrl->lpVtbl->Close(ctrl);
-    return S_OK;
-  }
-
-  RECT bounds{0, 0, width, height};
-  (void)ctrl->lpVtbl->put_Bounds(ctrl, bounds);
-  (void)ctrl->lpVtbl->NotifyParentWindowPositionChanged(ctrl);
-  (void)ctrl->lpVtbl->put_IsVisible(ctrl, visible ? TRUE : FALSE);
-
-  abi::ICoreWebView2* wv2 = nullptr;
-  if (SUCCEEDED(ctrl->lpVtbl->get_CoreWebView2(ctrl, &wv2)) && wv2 != nullptr) {
-    abi::ICoreWebView2Settings* settings = nullptr;
-    if (SUCCEEDED(wv2->lpVtbl->get_Settings(wv2, &settings)) && settings != nullptr) {
-      (void)settings->lpVtbl->put_IsScriptEnabled(settings, js_enabled ? TRUE : FALSE);
-      (void)settings->lpVtbl->put_IsWebMessageEnabled(settings, TRUE);
-      if (user_agent.has_value() && !user_agent->empty()) {
-        abi::ICoreWebView2Settings2* s2 = nullptr;
-        if (SUCCEEDED(settings->lpVtbl->QueryInterface(settings, abi::kIidSettings2,
-                                                       reinterpret_cast<void**>(&s2))) &&
-            s2 != nullptr) {
-          const std::wstring wua = nv::host::utf8_to_wstring_lossy(*user_agent);
-          (void)s2->lpVtbl->put_UserAgent(s2, wua.c_str());
-          s2->lpVtbl->base.Release(reinterpret_cast<abi::ICoreWebView2Settings*>(s2));
-        }
-      }
-      settings->lpVtbl->Release(settings);
-    }
-
-    abi::EventRegistrationToken tok_start{};
-    abi::EventRegistrationToken tok_done{};
-    abi::EventRegistrationToken tok_msg{};
-    bool has_start = false;
-    bool has_done = false;
-    bool has_msg = false;
-
-    auto* nav_start = new NavStartingHandler{&kNavStartingVtbl, 1, s};
-    has_start = SUCCEEDED(wv2->lpVtbl->add_NavigationStarting(wv2, nav_start, &tok_start));
-    com_release(nav_start);
-
-    auto* nav_done = new NavCompletedHandler{&kNavCompletedVtbl, 1, s};
-    has_done = SUCCEEDED(wv2->lpVtbl->add_NavigationCompleted(wv2, nav_done, &tok_done));
-    com_release(nav_done);
-
-    auto* web_msg = new WebMessageHandler{&kWebMessageVtbl, 1, s};
-    has_msg = SUCCEEDED(wv2->lpVtbl->add_WebMessageReceived(wv2, web_msg, &tok_msg));
-    com_release(web_msg);
-
-    bool closed_race = false;
-    {
-      std::lock_guard<std::mutex> lock(s->mu);
-      if (s->closed.load(std::memory_order_acquire)) {
-        closed_race = true;
-      } else {
-        wv2->lpVtbl->AddRef(wv2);
-        s->webview = wv2;
-        s->tok_nav_start = tok_start;
-        s->tok_nav_done = tok_done;
-        s->tok_web_msg = tok_msg;
-        s->has_tok_nav_start = has_start;
-        s->has_tok_nav_done = has_done;
-        s->has_tok_web_msg = has_msg;
-      }
-    }
-    if (closed_race) {
-      if (has_start) (void)wv2->lpVtbl->remove_NavigationStarting(wv2, tok_start);
-      if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
-      if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
-    } else if (has_html) {
-      const std::wstring whtml = nv::host::utf8_to_wstring_lossy(pending_html);
-      {
-        std::lock_guard<std::mutex> lock(s->mu);
-        s->expected_html_navs = 1u;
-      }
-      const HRESULT nhr = wv2->lpVtbl->NavigateToString(wv2, whtml.c_str());
-      if (FAILED(nhr)) {
-        std::lock_guard<std::mutex> lock(s->mu);
-        s->expected_html_navs = 0u;
-      }
-    } else if (!initial_url.empty()) {
-      const std::wstring wurl = nv::host::utf8_to_wstring_lossy(initial_url);
-      (void)wv2->lpVtbl->Navigate(wv2, wurl.c_str());
-    }
-    wv2->lpVtbl->Release(wv2);
+  if (!wv::is_safe_url(url)) {
+    (void)args->lpVtbl->put_Cancel(args, TRUE);
   }
   return S_OK;
 }
-constexpr CreateCtrlVtbl kCreateCtrlVtbl = {
-    com_qi<CreateCtrlHandler, &abi::kIidCreateCtrlHandler>,
-    com_addref<CreateCtrlHandler>,
-    com_release<CreateCtrlHandler>,
-    ctrl_invoke,
+constexpr FrameNavVtbl kFrameNavVtbl = {
+    com_qi<FrameNavHandler, &abi::kIidNavStartingHandler>,
+    com_addref<FrameNavHandler>,
+    com_release<FrameNavHandler>,
+    frame_nav_invoke,
 };
 
-struct CreateEnvHandler;
-struct CreateEnvVtbl {
-  HRESULT(STDMETHODCALLTYPE* QueryInterface)(CreateEnvHandler*, REFIID, void**);
-  ULONG(STDMETHODCALLTYPE* AddRef)(CreateEnvHandler*);
-  ULONG(STDMETHODCALLTYPE* Release)(CreateEnvHandler*);
-  HRESULT(STDMETHODCALLTYPE* Invoke)(CreateEnvHandler*, HRESULT, abi::ICoreWebView2Environment*);
+struct PermReqHandler;
+struct PermReqVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(PermReqHandler*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(PermReqHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(PermReqHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(PermReqHandler*, abi::ICoreWebView2*,
+                                     abi::ICoreWebView2PermissionRequestedArgs*);
 };
-struct CreateEnvHandler {
-  const CreateEnvVtbl* lpVtbl;
+struct PermReqHandler {
+  const PermReqVtbl* lpVtbl;
+  LONG refs;
+};
+
+HRESULT STDMETHODCALLTYPE perm_req_invoke(PermReqHandler*, abi::ICoreWebView2*,
+                                          abi::ICoreWebView2PermissionRequestedArgs* args) {
+  if (args != nullptr) (void)args->lpVtbl->put_State(args, abi::kPermissionStateDeny);
+  return S_OK;
+}
+constexpr PermReqVtbl kPermReqVtbl = {
+    com_qi<PermReqHandler, &abi::kIidPermissionRequestedHandler>,
+    com_addref<PermReqHandler>,
+    com_release<PermReqHandler>,
+    perm_req_invoke,
+};
+
+struct NewWindowHandler;
+struct NewWindowVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(NewWindowHandler*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(NewWindowHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(NewWindowHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(NewWindowHandler*, abi::ICoreWebView2*,
+                                     abi::ICoreWebView2NewWindowRequestedArgs*);
+};
+struct NewWindowHandler {
+  const NewWindowVtbl* lpVtbl;
+  LONG refs;
+};
+
+HRESULT STDMETHODCALLTYPE new_win_invoke(NewWindowHandler*, abi::ICoreWebView2*,
+                                         abi::ICoreWebView2NewWindowRequestedArgs* args) {
+  if (args != nullptr) (void)args->lpVtbl->put_Handled(args, TRUE);
+  return S_OK;
+}
+constexpr NewWindowVtbl kNewWindowVtbl = {
+    com_qi<NewWindowHandler, &abi::kIidNewWindowRequestedHandler>,
+    com_addref<NewWindowHandler>,
+    com_release<NewWindowHandler>,
+    new_win_invoke,
+};
+
+struct WebResHandler;
+struct WebResVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(WebResHandler*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(WebResHandler*);
+  ULONG(STDMETHODCALLTYPE* Release)(WebResHandler*);
+  HRESULT(STDMETHODCALLTYPE* Invoke)(WebResHandler*, abi::ICoreWebView2*,
+                                     abi::ICoreWebView2WebResourceRequestedArgs*);
+};
+struct WebResHandler {
+  const WebResVtbl* lpVtbl;
   LONG refs;
   std::weak_ptr<WinWebViewSession> session;
+  abi::ICoreWebView2Environment* env;
+  ~WebResHandler() {
+    if (env != nullptr) env->lpVtbl->Release(env);
+  }
 };
 
-void start_env_for_session(const std::shared_ptr<WinWebViewSession>& s,
-                           abi::CreateEnvWithOptionsFn create_env, bool ephemeral,
-                           const std::optional<std::string>& data_partition,
-                           bool use_partition_udf) noexcept;
-
-void start_controller_for_session(const std::shared_ptr<WinWebViewSession>& s,
-                                  abi::ICoreWebView2Environment* env, HWND target, bool ephemeral,
-                                  const std::optional<std::string>& data_partition,
-                                  bool using_part_udf, uint32_t session_id) noexcept {
-  auto* ch = new CreateCtrlHandler{&kCreateCtrlVtbl, 1, s};
-  const auto res = isolation::create_controller_with_isolation(
-      env, target, ephemeral, data_partition, using_part_udf, session_id, ch);
-  com_release(ch);
-  env->lpVtbl->Release(env);
-  if (res.status == isolation::ControllerCreateStatus::kNeedPartitionUserDataFallback) {
-    // Single-shot fallback for older WebView2 runtimes lacking Environment10.
-    abi::ICoreWebView2Environment* old_env = nullptr;
-    bool can_fallback = false;
-    {
-      std::lock_guard<std::mutex> lock(s->mu);
-      if (!s->using_partition_user_data && !s->closed.load(std::memory_order_acquire)) {
-        s->using_partition_user_data = true;
-        s->ctrl_init_started = false;
-        s->init_started = true;
-        old_env = std::exchange(s->env, nullptr);
-        can_fallback = true;
-      }
-    }
-    if (old_env != nullptr) old_env->lpVtbl->Release(old_env);
-    if (can_fallback) {
-      start_env_for_session(s, get_webview2_create_env(), ephemeral, data_partition, true);
-    } else {
-      latch_init_failure(s, static_cast<int32_t>(res.hr),
-                         "WebView2 isolated controller creation failed");
-    }
-  } else if (res.status == isolation::ControllerCreateStatus::kFailed) {
-    latch_init_failure(s, static_cast<int32_t>(res.hr),
-                       "WebView2 isolated controller creation failed");
-  }
-}
-
-HRESULT STDMETHODCALLTYPE env_invoke(CreateEnvHandler* self, HRESULT hr,
-                                     abi::ICoreWebView2Environment* env) {
+HRESULT STDMETHODCALLTYPE web_res_invoke(WebResHandler* self, abi::ICoreWebView2*,
+                                         abi::ICoreWebView2WebResourceRequestedArgs* args) {
   auto s = self->session.lock();
   if (!s) return S_OK;
-  if (FAILED(hr) || env == nullptr) {
-    latch_init_failure(s, FAILED(hr) ? static_cast<int32_t>(hr) : NV_MOD_INTERNAL_ERROR,
-                       "WebView2 environment initialization failed");
-    return S_OK;
-  }
-  HWND target = nullptr;
-  abi::ICoreWebView2Environment* start_env = nullptr;
-  bool ephemeral = false;
-  std::optional<std::string> data_partition;
-  bool using_part_udf = false;
-  uint32_t session_id = 0u;
-  {
-    std::lock_guard<std::mutex> lock(s->mu);
-    if (s->closed.load(std::memory_order_acquire) || s->init_failed) return S_OK;
-    if (s->env == nullptr) {
-      env->lpVtbl->AddRef(env);
-      s->env = env;
+  if (args == nullptr) return E_FAIL;
+  abi::ICoreWebView2WebResourceRequest* req = nullptr;
+  bool allowed = false;
+  if (SUCCEEDED(args->lpVtbl->get_Request(args, &req)) && req != nullptr) {
+    LPWSTR raw_uri = nullptr;
+    std::string url;
+    if (SUCCEEDED(req->lpVtbl->get_Uri(req, &raw_uri)) && raw_uri != nullptr) {
+      url = wide_to_utf8(raw_uri);
+      ::CoTaskMemFree(raw_uri);
+      allowed = nv_webview_is_allowed_guest_resource_url(url.data(), url.size());
     }
-    target = static_cast<HWND>(s->host_hwnd);
-    if (target != nullptr && ::IsWindow(target) && s->controller == nullptr &&
-        !s->ctrl_init_started) {
-      s->ctrl_init_started = true;
-      s->env->lpVtbl->AddRef(s->env);
-      start_env = s->env;
-      ephemeral = s->ephemeral;
-      data_partition = s->data_partition;
-      using_part_udf = s->using_partition_user_data;
-      session_id = s->session_id;
+    req->lpVtbl->Release(req);
+  }
+  if (allowed) return S_OK;
+
+  bool blocked = false;
+  if (self->env != nullptr) {
+    void* resp = nullptr;
+    if (SUCCEEDED(self->env->lpVtbl->CreateWebResourceResponse(
+            self->env, nullptr, 403, L"Forbidden", L"Connection: close", &resp)) &&
+        resp != nullptr) {
+      blocked = SUCCEEDED(args->lpVtbl->put_Response(args, resp));
+      static_cast<IUnknown*>(resp)->Release();
     }
   }
-  if (start_env != nullptr) {
-    start_controller_for_session(s, start_env, target, ephemeral, data_partition, using_part_udf,
-                                 session_id);
+  if (!blocked) {
+    abi::ICoreWebView2Controller* ctrl = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(s->mu);
+      ctrl = addref_controller_locked(*s);
+    }
+    if (ctrl != nullptr) {
+      (void)ctrl->lpVtbl->Close(ctrl);
+      ctrl->lpVtbl->Release(ctrl);
+    }
+    latch_init_failure(s, NV_MOD_INTERNAL_ERROR, "WebView2 guest resource filter failed");
+    return E_FAIL;
   }
   return S_OK;
 }
-constexpr CreateEnvVtbl kCreateEnvVtbl = {
-    com_qi<CreateEnvHandler, &abi::kIidCreateEnvHandler>,
-    com_addref<CreateEnvHandler>,
-    com_release<CreateEnvHandler>,
-    env_invoke,
+constexpr WebResVtbl kWebResVtbl = {
+    com_qi<WebResHandler, &abi::kIidWebResourceRequestedHandler>,
+    com_addref<WebResHandler>,
+    com_release<WebResHandler>,
+    web_res_invoke,
 };
-
-void start_env_for_session(const std::shared_ptr<WinWebViewSession>& s,
-                           abi::CreateEnvWithOptionsFn create_env, bool ephemeral,
-                           const std::optional<std::string>& data_partition,
-                           bool use_partition_udf) noexcept {
-  if (create_env == nullptr) {
-    latch_init_failure(s, NV_MOD_UNSUPPORTED, "WebView2Loader.dll is unavailable");
-    return;
-  }
-  std::optional<std::string> part_folder;
-  if (use_partition_udf && !ephemeral && data_partition.has_value()) {
-    part_folder = isolation::format_partition_profile_name(*data_partition);
-  }
-  const std::wstring user_data = isolation::user_data_folder(part_folder);
-  if ((ephemeral || data_partition.has_value()) && user_data.empty()) {
-    // Fail closed: never create an isolated session with a null/default userDataFolder.
-    latch_init_failure(s, NV_MOD_INTERNAL_ERROR,
-                       "WebView2 isolated user data folder is unavailable");
-    return;
-  }
-  auto* eh = new CreateEnvHandler{&kCreateEnvVtbl, 1, s};
-  const HRESULT hr =
-      create_env(nullptr, user_data.empty() ? nullptr : user_data.c_str(), nullptr, eh);
-  com_release(eh);
-  if (FAILED(hr)) {
-    latch_init_failure(s, static_cast<int32_t>(hr), "WebView2 environment creation failed");
-  }
-}
 
 }  // namespace
 
-void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept {
-  const abi::CreateEnvWithOptionsFn create_env = get_webview2_create_env();
-  if (!s || create_env == nullptr) return;
+HandlerTokens attach_session_handlers(const std::shared_ptr<WinWebViewSession>& s,
+                                      abi::ICoreWebView2* wv2) noexcept {
+  HandlerTokens t{};
+  auto* nav_start = new NavStartingHandler{&kNavStartingVtbl, 1, s};
+  t.has_nav_start = SUCCEEDED(wv2->lpVtbl->add_NavigationStarting(wv2, nav_start, &t.nav_start));
+  com_release(nav_start);
 
-  HWND hwnd = nullptr;
-  int width = 0;
-  int height = 0;
-  bool visible = false;
-  abi::ICoreWebView2Controller* ctrl = nullptr;
-  abi::ICoreWebView2Environment* env = nullptr;
-  bool start_env_create = false;
-  bool ephemeral = false;
-  std::optional<std::string> data_partition;
-  bool using_part_udf = false;
-  uint32_t session_id = 0u;
-  {
-    std::lock_guard<std::mutex> lock(s->mu);
-    if (s->closed.load(std::memory_order_acquire) || s->init_failed) return;
-    hwnd = static_cast<HWND>(s->host_hwnd);
-    if (hwnd == nullptr || !::IsWindow(hwnd)) return;
-    width = s->width;
-    height = s->height;
-    visible = s->visible;
-    ephemeral = s->ephemeral;
-    data_partition = s->data_partition;
-    using_part_udf = s->using_partition_user_data;
-    session_id = s->session_id;
-    if (s->controller != nullptr) {
-      ctrl = addref_controller_locked(*s);
-    } else if (s->env != nullptr) {
-      if (!s->ctrl_init_started) {
-        s->ctrl_init_started = true;
+  auto* nav_done = new NavCompletedHandler{&kNavCompletedVtbl, 1, s};
+  t.has_nav_done = SUCCEEDED(wv2->lpVtbl->add_NavigationCompleted(wv2, nav_done, &t.nav_done));
+  com_release(nav_done);
+
+  auto* web_msg = new WebMessageHandler{&kWebMessageVtbl, 1, s};
+  t.has_web_msg = SUCCEEDED(wv2->lpVtbl->add_WebMessageReceived(wv2, web_msg, &t.web_msg));
+  com_release(web_msg);
+
+  auto* frame_nav = new FrameNavHandler{&kFrameNavVtbl, 1, s};
+  t.has_frame_nav =
+      SUCCEEDED(wv2->lpVtbl->add_FrameNavigationStarting(wv2, frame_nav, &t.frame_nav));
+  com_release(frame_nav);
+
+  auto* new_win = new NewWindowHandler{&kNewWindowVtbl, 1};
+  t.has_new_win = SUCCEEDED(wv2->lpVtbl->add_NewWindowRequested(wv2, new_win, &t.new_win));
+  com_release(new_win);
+
+  if (s->route) {
+    auto* perm = new PermReqHandler{&kPermReqVtbl, 1};
+    t.has_perm_req = SUCCEEDED(wv2->lpVtbl->add_PermissionRequested(wv2, perm, &t.perm_req));
+    com_release(perm);
+
+    abi::ICoreWebView2Environment* env = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(s->mu);
+      if (s->env != nullptr) {
         s->env->lpVtbl->AddRef(s->env);
         env = s->env;
       }
-    } else if (!s->init_started) {
-      s->init_started = true;
-      start_env_create = true;
+    }
+    t.has_res_filter =
+        env != nullptr &&
+        SUCCEEDED(wv2->lpVtbl->AddWebResourceRequestedFilter(wv2, L"*", abi::kWebResourceContextAll));
+    if (t.has_res_filter) {
+      auto* res = new WebResHandler{&kWebResVtbl, 1, s, env};
+      t.has_web_res = SUCCEEDED(wv2->lpVtbl->add_WebResourceRequested(wv2, res, &t.web_res));
+      com_release(res);
+    } else if (env != nullptr) {
+      env->lpVtbl->Release(env);
     }
   }
+  return t;
+}
 
-  if (ctrl != nullptr) {
-    (void)ctrl->lpVtbl->put_ParentWindow(ctrl, hwnd);
-    RECT bounds{0, 0, width, height};
-    (void)ctrl->lpVtbl->put_Bounds(ctrl, bounds);
-    (void)ctrl->lpVtbl->NotifyParentWindowPositionChanged(ctrl);
-    (void)ctrl->lpVtbl->put_IsVisible(ctrl, visible ? TRUE : FALSE);
-    ctrl->lpVtbl->Release(ctrl);
-    return;
-  }
-  if (env != nullptr) {
-    start_controller_for_session(s, env, hwnd, ephemeral, data_partition, using_part_udf,
-                                 session_id);
-    return;
-  }
-  if (start_env_create) {
-    start_env_for_session(s, create_env, ephemeral, data_partition, using_part_udf);
+void detach_session_handlers(abi::ICoreWebView2* wv2, const HandlerTokens& t) noexcept {
+  if (wv2 == nullptr) return;
+  if (t.has_nav_start) (void)wv2->lpVtbl->remove_NavigationStarting(wv2, t.nav_start);
+  if (t.has_nav_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, t.nav_done);
+  if (t.has_web_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, t.web_msg);
+  if (t.has_frame_nav) (void)wv2->lpVtbl->remove_FrameNavigationStarting(wv2, t.frame_nav);
+  if (t.has_new_win) (void)wv2->lpVtbl->remove_NewWindowRequested(wv2, t.new_win);
+  if (t.has_perm_req) (void)wv2->lpVtbl->remove_PermissionRequested(wv2, t.perm_req);
+  if (t.has_web_res) (void)wv2->lpVtbl->remove_WebResourceRequested(wv2, t.web_res);
+  if (t.has_res_filter) {
+    (void)wv2->lpVtbl->RemoveWebResourceRequestedFilter(wv2, L"*", abi::kWebResourceContextAll);
   }
 }
 

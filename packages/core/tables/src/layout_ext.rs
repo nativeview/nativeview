@@ -473,6 +473,8 @@ pub struct LayoutExt {
     pub grid_item: GridItemPlacement,
     /// CSS `@container` query container type (`Normal`, `InlineSize`, `Size`).
     pub container_type: ContainerType,
+    /// CSS Flex/Grid item visual & paint order (`order`, defaults to `0`).
+    pub order: i32,
 }
 
 impl LayoutExt {
@@ -491,6 +493,7 @@ impl LayoutExt {
             && self.grid.as_deref().is_none_or(GridLayout::is_empty)
             && self.grid_item.is_auto()
             && self.container_type == ContainerType::Normal
+            && self.order == 0
     }
 
     /// Lazily allocates and returns a mutable reference to [`Self::grid`].
@@ -527,15 +530,103 @@ fn resolve_sticky_inset(dim: Dimension, viewport_extent: f32, vw: f32, vh: f32) 
     }
 }
 
-/// Computes deterministic CSS `position: sticky` offset `(dx, dy)` for a sticky element in
-/// content-space coordinates given:
-/// - `item_rect`: `(x, y, width, height)` of the sticky element in normal flow (pre-scroll)
-/// - `container_rect`: `(x, y, width, height)` of the sticky element's containing block (pre-scroll)
-/// - `scroll_viewport`: `(x, y, width, height)` of the nearest scrolling ancestor viewport
-/// - `scroll_offset`: `(scroll_x, scroll_y)` of that scrolling ancestor
-/// - `insets`: sticky threshold insets (`top`, `right`, `bottom`, `left`)
+/// Clamps one axis (`dx` or `dy`) for CSS `position: sticky` in content-space coordinates.
 ///
-/// The returned `(dx, dy)` is added on top of the normal scroll shift `(item - scroll + delta)`.
+/// - `item_pos` / `item_size`: sticky item's normal-flow origin and extent along this axis.
+/// - `cb_pos` / `cb_size`: containing block's normal-flow origin and extent along this axis.
+/// - `vp_pos` / `vp_size`: nearest scroll container viewport's origin and extent along this axis.
+/// - `scroll`: scroll container offset along this axis (may be negative for RTL horizontal scroll).
+/// - `min_inset` / `max_inset`: resolved start (`top`/`left`) and end (`bottom`/`right`) insets.
+/// - `start_wins`: when both insets over-constrain (item taller/wider than sticky view rect),
+///   `true` prefers `min_inset` (Y axis and LTR X axis) and `false` prefers `max_inset` (RTL X axis).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn clamp_sticky_axis(
+    item_pos: f32,
+    item_size: f32,
+    cb_pos: f32,
+    cb_size: f32,
+    vp_pos: f32,
+    vp_size: f32,
+    scroll: f32,
+    min_inset: Option<f32>,
+    max_inset: Option<f32>,
+    start_wins: bool,
+) -> f32 {
+    if min_inset.is_none() && max_inset.is_none() {
+        return 0.0;
+    }
+    let ip = sanitize(item_pos);
+    let isz = sanitize(item_size).max(0.0);
+    let cp = sanitize(cb_pos);
+    let csz = sanitize(cb_size).max(0.0);
+    let vp = sanitize(vp_pos);
+    let vsz = sanitize(vp_size).max(0.0);
+    let sc = sanitize(scroll);
+
+    let cb_min = cp;
+    let cb_max = (cp + csz - isz).max(cb_min);
+    let min_delta = (cb_min - ip).min(0.0);
+    let max_delta = (cb_max - ip).max(0.0);
+
+    let vis_start = vp + sc;
+    let vis_end = vp + vsz + sc;
+
+    // CSS Position 3 §3.5: when sticky view rect < item size (auto = 0), reduce secondary inset.
+    let mut eff_min = min_inset.filter(|v| v.is_finite());
+    let mut eff_max = max_inset.filter(|v| v.is_finite());
+    let (min_r, max_r) = (eff_min.unwrap_or(0.0), eff_max.unwrap_or(0.0));
+    if vsz - min_r - max_r < isz {
+        if start_wins {
+            if eff_min.is_some() && eff_max.is_some() { return ((vis_start + min_r) - ip).clamp(min_delta, max_delta); }
+            if eff_max.is_some() { eff_max = Some(vsz - min_r - isz); }
+        } else {
+            if eff_min.is_some() && eff_max.is_some() { return ((vis_end - max_r - isz) - ip).clamp(min_delta, max_delta); }
+            if eff_min.is_some() { eff_min = Some(vsz - max_r - isz); }
+        }
+    }
+
+    let mut delta = 0.0f32;
+    if let Some(inset) = eff_max {
+        let want_max = (vis_end - inset - isz) - ip;
+        if delta > want_max {
+            delta = want_max.max(min_delta);
+        }
+    }
+    if let Some(inset) = eff_min {
+        let want_min = (vis_start + inset) - ip;
+        if delta < want_min {
+            delta = want_min.min(max_delta);
+        }
+    }
+    delta
+}
+
+/// Computes deterministic CSS `position: sticky` offset `(dx, dy)` in content-space coordinates
+/// (added on top of normal scroll shift `(item - scroll + delta)`), honoring `dir` for horizontal
+/// inline-start precedence (`Ltr` prefers `left`; `Rtl` prefers `right`).
+pub fn compute_sticky_offset_directed(
+    item_rect: (f32, f32, f32, f32),
+    container_rect: (f32, f32, f32, f32),
+    scroll_viewport: (f32, f32, f32, f32),
+    scroll_offset: (f32, f32),
+    insets: PositionInsets,
+    dir: LayoutDirection,
+) -> (f32, f32) {
+    let ((ix, iy, iw, ih), (cx, cy, cw, ch), (vx, vy, vw, vh), (sx, sy)) =
+        (item_rect, container_rect, scroll_viewport, scroll_offset);
+    let top = resolve_sticky_inset(insets.top, vh, vw, vh);
+    let bottom = resolve_sticky_inset(insets.bottom, vh, vw, vh);
+    let left = resolve_sticky_inset(insets.left, vw, vw, vh);
+    let right = resolve_sticky_inset(insets.right, vw, vw, vh);
+    (
+        clamp_sticky_axis(ix, iw, cx, cw, vx, vw, sx, left, right, !dir.is_rtl()),
+        clamp_sticky_axis(iy, ih, cy, ch, vy, vh, sy, top, bottom, true),
+    )
+}
+
+/// Computes deterministic CSS `position: sticky` offset `(dx, dy)` assuming `LayoutDirection::Ltr`.
+#[inline]
 pub fn compute_sticky_offset(
     item_rect: (f32, f32, f32, f32),
     container_rect: (f32, f32, f32, f32),
@@ -543,43 +634,5 @@ pub fn compute_sticky_offset(
     scroll_offset: (f32, f32),
     insets: PositionInsets,
 ) -> (f32, f32) {
-    let (ix, iy, iw, ih) = item_rect;
-    let (cx, cy, cw, ch) = container_rect;
-    let (vx, vy, vw, vh) = scroll_viewport;
-    let (sx, sy) = scroll_offset;
-
-    let vis_top = vy + sy;
-    let vis_bottom = vy + vh + sy;
-    let vis_left = vx + sx;
-    let vis_right = vx + vw + sx;
-
-    let cb_min_y = cy;
-    let cb_max_y = (cy + ch - ih).max(cb_min_y);
-    let dy = if let Some(top) = resolve_sticky_inset(insets.top, vh, vw, vh) {
-        let sticky_y = vis_top + top;
-        let clamped_y = sticky_y.clamp(iy, cb_max_y.max(iy));
-        clamped_y - iy
-    } else if let Some(bottom) = resolve_sticky_inset(insets.bottom, vh, vw, vh) {
-        let sticky_y = vis_bottom - bottom - ih;
-        let clamped_y = sticky_y.clamp(cb_min_y.min(iy), iy);
-        clamped_y - iy
-    } else {
-        0.0
-    };
-
-    let cb_min_x = cx;
-    let cb_max_x = (cx + cw - iw).max(cb_min_x);
-    let dx = if let Some(left) = resolve_sticky_inset(insets.left, vw, vw, vh) {
-        let sticky_x = vis_left + left;
-        let clamped_x = sticky_x.clamp(ix, cb_max_x.max(ix));
-        clamped_x - ix
-    } else if let Some(right) = resolve_sticky_inset(insets.right, vw, vw, vh) {
-        let sticky_x = vis_right - right - iw;
-        let clamped_x = sticky_x.clamp(cb_min_x.min(ix), ix);
-        clamped_x - ix
-    } else {
-        0.0
-    };
-
-    (dx, dy)
+    compute_sticky_offset_directed(item_rect, container_rect, scroll_viewport, scroll_offset, insets, LayoutDirection::Ltr)
 }

@@ -31,6 +31,7 @@
     "react.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",
+    "../ts/nv_image_responsive_policy.generated.ts",
     "../ts/nv_image_tables.generated.ts"
   ]
 }

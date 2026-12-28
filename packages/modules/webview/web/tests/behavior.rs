@@ -22,14 +22,14 @@ fn ssr_emits_sandbox_and_initial_url_only_when_session_zero_and_commit_never_wri
     let n_live = tx.create();
     tx.set_children(NodeId::ROOT, &[n_ssr, n_bad, n_live]);
     tx.edit::<WebView>(n_ssr)
-        .session_id(0)
+        .session_id(nativeview_webview::WebViewSessionId::NONE)
         .scrollable(false)
         .initial_url("https://nv.dev/embed");
     tx.edit::<WebView>(n_bad)
-        .session_id(0)
+        .session_id(nativeview_webview::WebViewSessionId::NONE)
         .initial_url("javascript:alert(1)");
     tx.edit::<WebView>(n_live)
-        .session_id(7)
+        .session_id(nativeview_webview::WebViewSessionId(7))
         .initial_url("https://nv.dev/should-not-appear-in-ssr");
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);

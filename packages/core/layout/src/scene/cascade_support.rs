@@ -57,6 +57,12 @@ pub trait ResponsivePatches {
     fn responsive_epoch(&self) -> u64 {
         0
     }
+
+    /// Latest resolved concentric [`nativeview_tables::shape::RectShape`] for `id`, if any.
+    #[inline]
+    fn resolved_concentric(&self, _id: NodeId) -> Option<nativeview_tables::shape::RectShape> {
+        None
+    }
 }
 
 impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
@@ -96,6 +102,11 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     #[inline]
     fn responsive_epoch(&self) -> u64 {
         StoreLayoutEngine::responsive_epoch(self)
+    }
+
+    #[inline]
+    fn resolved_concentric(&self, id: NodeId) -> Option<nativeview_tables::shape::RectShape> {
+        StoreLayoutEngine::resolved_concentric(self, id)
     }
 }
 
@@ -147,6 +158,7 @@ impl ResponsivePatches for NoResponsivePatches {
 pub(crate) struct StackingStyle {
     pub(crate) display: Display,
     pub(crate) position: Position,
+    pub(crate) order: i32,
     pub(crate) z_index: Option<i32>,
     pub(crate) opacity: f32,
     pub(crate) isolation: Isolation,
@@ -227,18 +239,36 @@ pub(crate) struct StateRuleEffects {
     pub(crate) scroll: bool,
     pub(crate) facts: bool,
     pub(crate) box_kind: bool,
+    pub(crate) layout: bool,
 }
 
 /// Classifies which subsystems a node's state-predicated `StyleRules` can affect in O(1) via
-/// per-rule-conjunction `RuleSummaryMask::HAS_STATE_*` bits.
+/// per-rule-conjunction `RuleSummaryMask::HAS_STATE_*` bits (matching Taffy's side-border check).
 #[inline]
-pub(crate) fn classify_state_rules(rules: StyleRulesView<'_>) -> StateRuleEffects {
+pub(crate) fn classify_state_rules(store: &NodeStore, rules: StyleRulesView<'_>) -> StateRuleEffects {
     let sm = rules.summary_mask();
+    let side_borders = sm.contains(RuleSummaryMask::HAS_STATE_BOX_BORDERS)
+        && rules.iter().any(|rv| {
+            rv.predicate.has_state()
+                && rv
+                    .patch
+                    .get_res_id(nativeview_tables::tables::Visual::BOX_BORDERS)
+                    .filter(|rid| !rid.is_none())
+                    .and_then(|rid| store.resource::<nativeview_tables::tables::BoxBorders>(rid))
+                    .is_some_and(|b| b.has_sides())
+        });
     StateRuleEffects {
         stacking: sm.contains(RuleSummaryMask::HAS_STATE_STACKING),
         scroll: sm.contains(RuleSummaryMask::HAS_STATE_SCROLL),
         facts: sm.contains(RuleSummaryMask::HAS_STATE_FACTS),
         box_kind: sm.contains(RuleSummaryMask::HAS_STATE_BOX),
+        layout: side_borders
+            || rules.has_any(
+                RuleSummaryMask::HAS_STATE_LAYOUT
+                    | RuleSummaryMask::HAS_STATE_BOX
+                    | RuleSummaryMask::HAS_STATE_DIRECTION
+                    | RuleSummaryMask::HAS_STATE_TYPOGRAPHY,
+            ),
     }
 }
 
@@ -251,6 +281,7 @@ pub(crate) struct InteractionEpochs {
     pub(crate) scroll: u64,
     pub(crate) facts: u64,
     pub(crate) box_kind: u64,
+    pub(crate) layout: u64,
     pub(crate) dirty_seq: u64,
     pub(crate) pending_dirty: Vec<NodeId>,
 }
@@ -264,6 +295,7 @@ impl InteractionEpochs {
             scroll: 1,
             facts: 1,
             box_kind: 1,
+            layout: 1,
             dirty_seq: 0,
             pending_dirty: Vec::new(),
         }
@@ -276,6 +308,7 @@ impl InteractionEpochs {
         self.scroll = self.scroll.wrapping_add(1).max(1);
         self.facts = self.facts.wrapping_add(1).max(1);
         self.box_kind = self.box_kind.wrapping_add(1).max(1);
+        self.layout = self.layout.wrapping_add(1).max(1);
         self.dirty_seq = self.dirty_seq.wrapping_add(1).max(1);
         self.pending_dirty.clear();
     }
@@ -294,11 +327,12 @@ impl InteractionEpochs {
                 continue;
             }
             any_rules = true;
-            let r = classify_state_rules(rules);
+            let r = classify_state_rules(store, rules);
             fx.stacking |= r.stacking;
             fx.scroll |= r.scroll;
             fx.facts |= r.facts;
             fx.box_kind |= r.box_kind;
+            fx.layout |= r.layout;
             if !overflowed {
                 if self.pending_dirty.len() < INTERACTION_DIRTY_CAP {
                     // The queue is bounded (overflow falls back to `bump_all`), so it takes its
@@ -318,7 +352,14 @@ impl InteractionEpochs {
             return false;
         }
         if overflowed {
+            // Preserve layout-impact classification across dirty-queue overflow: only bump
+            // `layout` when `fx.layout` is true so paint-only hover/active churn past 256
+            // entries never triggers spurious layout invalidation on hosts without a drainer.
+            let prev_layout = self.layout;
             self.bump_all();
+            if !fx.layout {
+                self.layout = prev_layout;
+            }
             return true;
         }
         self.dirty_seq = self.dirty_seq.wrapping_add(1).max(1);
@@ -333,6 +374,9 @@ impl InteractionEpochs {
         }
         if fx.box_kind {
             self.box_kind = self.box_kind.wrapping_add(1).max(1);
+        }
+        if fx.layout {
+            self.layout = self.layout.wrapping_add(1).max(1);
         }
         true
     }
@@ -384,6 +428,13 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
     #[inline]
     pub fn interaction_box_epoch(&self) -> u64 {
         self.interaction_epochs.box_kind
+    }
+
+    /// Bumped whenever a dirty node's `StateRules` can affect layout (`HAS_STATE_LAYOUT`,
+    /// `HAS_STATE_BOX`, `HAS_STATE_DIRECTION`, or `HAS_STATE_TYPOGRAPHY`) or on global invalidation.
+    #[inline]
+    pub fn interaction_layout_epoch(&self) -> u64 {
+        self.interaction_epochs.layout
     }
 
     /// Monotonic sequence bumped whenever incremental `pending_interaction_dirty` receives entries.

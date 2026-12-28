@@ -13,6 +13,7 @@ final class WindowEventsTest {
     static void run(Check c) {
         hostEnvironmentEncoding(c);
         insetEncoding(c);
+        displayCornersEncoding(c);
         registryKeys(c);
         report(c);
     }
@@ -101,6 +102,108 @@ final class WindowEventsTest {
         out.reset();
         out.displayCutout(window, 0, 0, rects);
         c.eq(payloads.size(), 7, "reset pushes the same record again");
+    }
+
+    private static void displayCornersEncoding(Check c) {
+        c.eq(NvAbi.EVENT_WINDOW_DISPLAY_CORNERS, 8L, "EVENT_WINDOW_DISPLAY_CORNERS == 8");
+        c.eq(NvAbi.WINDOW_DISPLAY_CORNERS_BYTES, 20L, "WINDOW_DISPLAY_CORNERS_BYTES == 20");
+
+        final byte[] encoded = WindowEvents.encodeDisplayCorners(12.5f, 24f, 36.25f, 48f, true);
+        c.eq(encoded.length, NvAbi.WINDOW_DISPLAY_CORNERS_BYTES, "encoded display corners length");
+        c.that(f32(encoded, NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_LEFT) == 12.5f, "tl");
+        c.that(f32(encoded, NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_RIGHT) == 24f, "tr");
+        c.that(f32(encoded, NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_RIGHT) == 36.25f, "br");
+        c.that(f32(encoded, NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_LEFT) == 48f, "bl");
+        c.eq(readLe(encoded, NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS, 4), 1L, "continuous true");
+
+        final byte[] dirty = WindowEvents.encodeDisplayCorners(Float.NaN, -5f, Float.POSITIVE_INFINITY, -0.0f, false);
+        for (int i = 0; i < 4; i++) {
+            c.eq(readLe(dirty, i * 4, 4), 0L, "dirty corner " + i + " sanitized to +0.0f bits");
+        }
+        c.eq(readLe(dirty, NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS, 4), 0L, "continuous false");
+
+        // Surface masking: flush edges within 1.0dp tolerance keep corners; non-flush edges zero them.
+        final float[] raw = {44f, 42f, 36f, 34f};
+        final float[] out = new float[4];
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 800f, out);
+        c.that(Arrays.equals(out, raw), "full-screen keeps all four corners");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0.5f, 1.0f, 399f, 798.5f, out);
+        c.that(Arrays.equals(out, raw), "within 1.0dp tolerance keeps all four corners");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 1.1f, 0f, 398.9f, 800f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 42f, 36f, 0f}), "left inset past 1.0dp masks tl/bl");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 400f, out);
+        c.that(Arrays.equals(out, new float[] {44f, 42f, 0f, 0f}), "top split keeps tl/tr");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 400f, 400f, 400f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 36f, 34f}), "bottom split keeps br/bl");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 20f, 80f, 360f, 640f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "inset card zeroes all four corners");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, -50f, 400f, 800f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "scrolled past top edge is not flush");
+
+        WindowEvents.maskDisplayCornersForSurface(raw, 0f, 800f, 0f, 0f, 400f, 800f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "zero window width zeroes corners");
+
+        // Finite-sum overflow (`sx + sw` or `sy + sh` overflowing to Infinity) zeroes all corners.
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 800f, out);
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, Float.MAX_VALUE, 0f, Float.MAX_VALUE, 800f, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "sx + sw overflow zeroes corners");
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 800f, out);
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, Float.MAX_VALUE, 400f, Float.MAX_VALUE, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "sy + sh overflow zeroes corners");
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 800f, out);
+        WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, out);
+        c.that(Arrays.equals(out, new float[] {0f, 0f, 0f, 0f}), "both edges overflow zeroes corners");
+
+        final float[] alias = {44f, -3f, Float.NaN, 34f};
+        WindowEvents.maskDisplayCornersForSurface(alias, 400f, 800f, 0f, 0f, 200f, 800f, alias);
+        c.that(Arrays.equals(alias, new float[] {44f, 0f, 0f, 34f}), "in-place aliasing and sanitization");
+
+        // InsetsPublisher deduplication, reset, and zero steady-state allocations.
+        final List<byte[]> pushes = new ArrayList<>();
+        final List<Integer> events = new ArrayList<>();
+        final WindowEvents.InsetsPublisher pub = new WindowEvents.InsetsPublisher((service, event, payload) -> {
+            c.eq(service, NvAbi.SERVICE_WINDOW, "displayCorners service");
+            events.add(event);
+            pushes.add(payload.clone());
+        });
+        pub.displayCorners(44f, 44f, 32f, 32f, false);
+        c.eq(pushes.size(), 1, "initial display corners push");
+        c.eq(events.get(0), NvAbi.EVENT_WINDOW_DISPLAY_CORNERS, "display corners event id");
+        c.that(Arrays.equals(pushes.get(0), WindowEvents.encodeDisplayCorners(44f, 44f, 32f, 32f, false)), "exact bytes");
+
+        pub.displayCorners(44f, 44f, 32f, 32f, false);
+        c.eq(pushes.size(), 1, "identical display corners deduplicated");
+
+        pub.displayCorners(44f, 44f, 32f, 32f, true);
+        c.eq(pushes.size(), 2, "continuity flip pushes");
+
+        pub.displayCorners(0f, -0f, Float.NaN, -1f, false);
+        c.eq(pushes.size(), 3, "sanitized zero pushes");
+        pub.displayCorners(0f, 0f, 0f, 0f, false);
+        c.eq(pushes.size(), 3, "dirty equivalent deduplicates against clean zero");
+
+        pub.reset();
+        pub.displayCorners(0f, 0f, 0f, 0f, false);
+        c.eq(pushes.size(), 4, "reset forces re-push");
+
+        if (Alloc.supported()) {
+            final WindowEvents.InsetsPublisher noopPub = new WindowEvents.InsetsPublisher((s, e, p) -> {});
+            noopPub.displayCorners(44f, 44f, 32f, 32f, false);
+            for (int i = 0; i < 64; i++) noopPub.displayCorners(44f, 44f, 32f, 32f, false);
+            final long allocBytes = Alloc.bytes(() -> {
+                for (int i = 0; i < 64; i++) {
+                    noopPub.displayCorners(44f, 44f, 32f, 32f, false);
+                }
+            });
+            c.eq(allocBytes, 0L, "steady-state displayCorners allocates 0 bytes");
+        }
     }
 
     private static float f32(byte[] bytes, int off) {

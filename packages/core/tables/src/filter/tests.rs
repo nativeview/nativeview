@@ -480,3 +480,53 @@ fn identity_detection_keeps_the_directional_angle() {
     assert!(Filter::Matrix(ColorMatrix::IDENTITY).is_identity());
     assert!(!Filter::Dilate { x: 0.0, y: 1.0 }.is_identity());
 }
+
+#[test]
+fn stage_hash_is_deterministic_canonical_and_order_sensitive() {
+    let a = FilterList::from([Filter::Blur(4.0), Filter::Grayscale(0.5)]).lower();
+    let b = FilterList::from([Filter::Blur(4.0), Filter::Grayscale(0.5)]).lower();
+    let swapped = FilterList::from([Filter::Grayscale(0.5), Filter::Blur(4.0)]).lower();
+    assert_eq!(a.stage_hash(), b.stage_hash());
+    assert_ne!(a.stage_hash(), swapped.stage_hash());
+    assert_ne!(a.stage_hash(), FilterStages::EMPTY.stage_hash());
+
+    // Canonicalizes -0.0 to +0.0 so equivalent shadows share cache entries.
+    let neg_zero = FilterList::from([Filter::DropShadow {
+        x: -0.0,
+        y: -0.0,
+        blur: 4.0,
+        spread: -0.0,
+        color: Rgba::BLACK,
+    }])
+    .lower();
+    let pos_zero = FilterList::from([Filter::DropShadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 4.0,
+        spread: 0.0,
+        color: Rgba::BLACK,
+    }])
+    .lower();
+    assert_eq!(neg_zero.stage_hash(), pos_zero.stage_hash());
+
+    // Dilate vs erode with identical radii must not collide.
+    let dilate = FilterList::from([Filter::Dilate { x: 2.0, y: 2.0 }]).lower();
+    let erode = FilterList::from([Filter::Erode { x: 2.0, y: 2.0 }]).lower();
+    assert_ne!(dilate.stage_hash(), erode.stage_hash());
+}
+
+#[test]
+fn filter_sanitized_and_resource_validate_enforce_upper_bounds() {
+    use super::{MAX_FILTER_BLUR_SIGMA, MAX_FILTER_MORPHOLOGY_RADIUS};
+    assert_eq!(Filter::Blur(1e6).sanitized(), Filter::Blur(MAX_FILTER_BLUR_SIGMA));
+    assert_eq!(Filter::Dilate { x: 500.0, y: 999.0 }.sanitized(), Filter::Dilate { x: MAX_FILTER_MORPHOLOGY_RADIUS, y: MAX_FILTER_MORPHOLOGY_RADIUS });
+    assert_eq!(
+        Filter::DropShadow { x: 1.0, y: 2.0, blur: 1e5, spread: -999.0, color: Rgba::BLACK }.sanitized(),
+        Filter::DropShadow { x: 1.0, y: 2.0, blur: MAX_FILTER_BLUR_SIGMA, spread: -MAX_FILTER_MORPHOLOGY_RADIUS, color: Rgba::BLACK },
+    );
+    let mut words = Vec::new();
+    FilterListRes::encode(&FilterList::from([Filter::Blur(4.0)]), &mut words);
+    assert!(FilterListRes::validate(&words));
+    words[5] = (MAX_FILTER_BLUR_SIGMA + 1.0).to_bits();
+    assert!(!FilterListRes::validate(&words), "oversized function blur sigma must fail validate");
+}

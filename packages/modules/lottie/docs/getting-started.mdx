@@ -87,9 +87,9 @@ Widget buildFromJson(String json) => NvLottie.json(
 ```
 
 ```cpp title="C++20 (GTK4, Qt 6, Windows Direct2D)"
-#include <nv/lottie/gtk/lottie_widget.hpp>       // nv::lottie_gtk::LottieWidget
-// Qt 6:    #include <nv/lottie/qt/lottie_widget.hpp>       // nv::lottie_qt::LottieWidget
-// Windows: #include <nv/lottie/windows/lottie_view.hpp>    // nv::lottie_windows::LottieView
+#include <nv/lottie/gtk/widget.hpp>       // nv::lottie_gtk::LottieWidget
+// Qt 6:    #include <nv/lottie/qt/widget.hpp>       // nv::lottie_qt::LottieWidget
+// Windows: #include <nv/lottie/windows/view.hpp>    // nv::lottie_windows::LottieView
 // Scene adapters: <nv/lottie/{gtk,qt,windows}/paint_component.hpp>
 
 void load_badge(nv::lottie_gtk::LottieWidget& widget, const std::string& json) {

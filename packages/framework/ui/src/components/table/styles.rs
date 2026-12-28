@@ -1,14 +1,14 @@
 //! Shared types, table-modifier writers, and style builders for [`super::Table`].
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_tables::{CursorKind, StylePatchExt};
 use nativeview_accessibility::{TableSemantics, TableSortDirection};
 use nativeview_store::{NodeId, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Overflow, OverflowWrap, TextAlign};
-use nativeview_view::{table_effect, ModifierList, Prop};
+use nativeview_tables::{CursorKind, StylePatchExt};
 #[cfg(feature = "web-html")]
 use nativeview_view::table_fn;
+use nativeview_view::{ModifierList, Prop, table_effect};
 #[cfg(feature = "web-html")]
 use nativeview_web_html::{
     DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement,
@@ -31,19 +31,26 @@ pub enum TableAlign {
 }
 
 impl TableAlign {
+    /// Converts alignment to a text alignment token.
     #[inline]
-    pub(super) const fn text_align(self) -> TextAlign {
+    pub const fn text_align(self) -> TextAlign {
         [TextAlign::Start, TextAlign::Center, TextAlign::End][self as usize]
     }
 
+    /// Converts alignment to a cross-axis flex alignment token.
     #[inline]
-    pub(super) const fn flex_align(self) -> FlexAlign {
+    pub const fn flex_align(self) -> FlexAlign {
         [FlexAlign::FlexStart, FlexAlign::Center, FlexAlign::FlexEnd][self as usize]
     }
 
+    /// Converts alignment to a main-axis flex justification token.
     #[inline]
-    pub(super) const fn flex_justify(self) -> FlexJustify {
-        [FlexJustify::FlexStart, FlexJustify::Center, FlexJustify::FlexEnd][self as usize]
+    pub const fn flex_justify(self) -> FlexJustify {
+        [
+            FlexJustify::FlexStart,
+            FlexJustify::Center,
+            FlexJustify::FlexEnd,
+        ][self as usize]
     }
 }
 
@@ -75,21 +82,32 @@ impl TableHeaderScope {
     }
 }
 
+/// Semantic HTML5 table tag emitted by [`push_tag_mod`].
 #[derive(Clone, Copy)]
-pub(super) enum TableTag {
+pub enum TableTag {
+    /// `<table>`
     Table,
+    /// `<caption>`
     Caption,
+    /// `<thead>`
     Thead,
+    /// `<tbody>`
     Tbody,
+    /// `<tfoot>`
     Tfoot,
+    /// `<tr>`
     Tr,
+    /// `<th>`
     Th,
+    /// `<td>`
     Td,
+    /// `<button>`
     Button,
 }
 
+/// Attaches the semantic HTML table element tag modifier to `mods`.
 #[inline]
-pub(super) fn push_tag_mod(mods: &mut ModifierList, tag: TableTag) {
+pub fn push_tag_mod(mods: &mut ModifierList, tag: TableTag) {
     #[cfg(feature = "web-html")]
     {
         let el = match tag {
@@ -113,20 +131,29 @@ pub(super) fn push_tag_mod(mods: &mut ModifierList, tag: TableTag) {
     }
 }
 
+/// Sparse accessibility table coordinate and span metadata for a table node.
 #[derive(Clone, PartialEq, Eq, Default)]
-pub(super) struct TableSemanticsSpec {
+pub struct TableSemanticsSpec {
+    /// Total number of rows in the table (`aria-rowcount`).
     pub row_count: u32,
+    /// Total number of columns in the table (`aria-colcount`).
     pub col_count: u32,
+    /// 1-based row index (`aria-rowindex`).
     pub row_index: u32,
+    /// 1-based column index (`aria-colindex`).
     pub col_index: u32,
+    /// Number of rows spanned (`aria-rowspan`).
     pub row_span: u16,
+    /// Number of columns spanned (`aria-colspan`).
     pub col_span: u16,
+    /// Active sort direction (`aria-sort`).
     pub sort: Option<TableSortDirection>,
 }
 
 impl TableSemanticsSpec {
+    /// Returns `true` when any table coordinate, span, or sort field is non-default.
     #[inline]
-    pub(super) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.row_count > 0
             || self.col_count > 0
             || self.row_index > 0
@@ -147,15 +174,16 @@ fn write_table_semantics(tx: &mut Transaction<'_>, node: NodeId, v: &TableSemant
     tx.edit::<TableSemantics>(node)
         .row_count(v.row_count)
         .col_count(v.col_count)
-        .row_index(v.row_index)
-        .col_index(v.col_index)
+        .row_index(nativeview_accessibility::AriaTableIndex(v.row_index))
+        .col_index(nativeview_accessibility::AriaTableIndex(v.col_index))
         .row_span(v.row_span)
         .col_span(v.col_span)
         .sort(v.sort);
 }
 
+/// Attaches a reactive `TableSemantics` writer modifier to `mods`.
 #[inline]
-pub(super) fn push_table_semantics_mod(mods: &mut ModifierList, spec: Prop<TableSemanticsSpec>) {
+pub fn push_table_semantics_mod(mods: &mut ModifierList, spec: Prop<TableSemanticsSpec>) {
     if let Prop::Static(ref v) = spec
         && !v.is_active()
     {
@@ -164,20 +192,27 @@ pub(super) fn push_table_semantics_mod(mods: &mut ModifierList, spec: Prop<Table
     mods.push(table_effect(spec, write_table_semantics));
 }
 
+/// HTML5 `<th>`/`<td>` attribute specification (`scope`, `colspan`, `rowspan`, `headers`, `abbr`).
 #[cfg(feature = "web-html")]
 #[derive(Clone, PartialEq, Eq, Default)]
-pub(super) struct HtmlTableCellSpec {
+pub struct HtmlTableCellSpec {
+    /// HTML cell header scope (`col`, `row`, `colgroup`, `rowgroup`).
     pub scope: Option<HtmlCellScope>,
+    /// HTML `colspan` attribute value.
     pub colspan: u16,
+    /// HTML `rowspan` attribute value.
     pub rowspan: u16,
+    /// Space-separated header IDs for the HTML `headers` attribute.
     pub headers: String,
+    /// Abbreviated header label for the HTML `abbr` attribute.
     pub abbr: String,
 }
 
 #[cfg(feature = "web-html")]
 impl HtmlTableCellSpec {
+    /// Constructs an [`HtmlTableCellSpec`] from optional semantic cell props.
     #[inline]
-    pub(super) fn new(
+    pub fn new(
         scope: Option<TableHeaderScope>,
         col_span: Option<u16>,
         row_span: Option<u16>,
@@ -219,8 +254,9 @@ fn write_html_table_cell(tx: &mut Transaction<'_>, node: NodeId, v: &HtmlTableCe
         .abbr(&v.abbr);
 }
 
+/// Attaches a reactive `HtmlTableCell` writer modifier to `mods`.
 #[cfg(feature = "web-html")]
-pub(super) fn push_html_table_cell_mod(mods: &mut ModifierList, spec: Prop<HtmlTableCellSpec>) {
+pub fn push_html_table_cell_mod(mods: &mut ModifierList, spec: Prop<HtmlTableCellSpec>) {
     if let Prop::Static(ref v) = spec
         && !v.is_active()
     {
@@ -231,7 +267,7 @@ pub(super) fn push_html_table_cell_mod(mods: &mut ModifierList, spec: Prop<HtmlT
 
 /// Zero-per-render-allocation `data-nv-numeric="true"` table modifier for numeric cells.
 #[inline]
-pub(super) fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>) {
+pub fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>) {
     #[cfg(feature = "web-html")]
     {
         if matches!(numeric, Prop::Static(false)) {
@@ -297,7 +333,7 @@ pub(super) fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>
 /// Omits `overflow-x: auto` when `sticky_header` is enabled so `position: sticky` on `<thead>`
 /// and `<th>` sticks against the enclosing scrollport instead of trapping inside an unconstrained
 /// scroll container.
-pub(super) fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedStyle {
+pub fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedStyle {
     let mut style = TypedStyle::new()
         .width_pct(100.0)
         .min_width_px(0.0)
@@ -316,7 +352,7 @@ pub(super) fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedSt
 /// evenly while Web's `:where(th.nv, td.nv) { display: table-cell; width: auto }` remains
 /// untouched. Negative top/left 1px margins overlap adjacent borders on Skia/Taffy into crisp
 /// single-edge dividers and are ignored by CSS 2.1 on Web `display: table-cell`.
-pub(super) fn base_cell_style(
+pub fn base_cell_style(
     align: TableAlign,
     col_span: Option<u16>,
     pad_x: f32,
@@ -339,7 +375,7 @@ pub(super) fn base_cell_style(
 }
 
 /// Full-width sort trigger button style inside sortable [`super::TableHeaderCell`].
-pub(super) fn sort_button_style(theme: &Theme, align: TableAlign) -> TypedStyle {
+pub fn sort_button_style(theme: &Theme, align: TableAlign) -> TypedStyle {
     let hover = hover_bg(theme, theme.surface.subtle);
     let active = active_bg(theme, theme.surface.subtle);
     let focus_border = theme.border.focus;
@@ -358,8 +394,9 @@ pub(super) fn sort_button_style(theme: &Theme, align: TableAlign) -> TypedStyle 
         .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
 }
 
+/// Returns the visual sort indicator glyph for a column's [`TableSortDirection`].
 #[inline]
-pub(super) const fn sort_glyph(sort: Option<TableSortDirection>) -> &'static str {
+pub const fn sort_glyph(sort: Option<TableSortDirection>) -> &'static str {
     match sort {
         Some(TableSortDirection::Ascending) => "▲",
         Some(TableSortDirection::Descending) => "▼",

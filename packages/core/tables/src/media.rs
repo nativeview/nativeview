@@ -170,6 +170,36 @@ const MEDIA_EXTRA_CONTRAST_SHIFT: u8 = 2;
 const MEDIA_EXTRA_CONTRAST_MASK: u8 = 0b0000_1100;
 const MEDIA_EXTRA_RESERVED_MASK: u8 = 0b1111_0000;
 
+/// Packed extra media predicate flags (`orientation` in bits `0..=1`, `prefers-contrast` in bits
+/// `2..=3`; bits `4..=7` reserved `0`) on [`MediaQuery`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MediaExtraFlags(pub u8);
+
+impl MediaExtraFlags {
+    /// Empty extra-flags byte (`0`).
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the raw `u8` bitmask.
+    #[inline(always)]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` bitmask.
+    #[inline(always)]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+}
+
+impl From<u8> for MediaExtraFlags {
+    #[inline(always)]
+    fn from(v: u8) -> Self {
+        Self(v)
+    }
+}
+
 /// Compact 8-byte `#[repr(C)]` `Copy` responsive media query predicate directly shareable in
 /// memory across Rust, FFI, WASM, and native slabs with zero serialization or parsing.
 ///
@@ -190,7 +220,7 @@ pub struct MediaQuery {
     /// `0` = unconstrained, `1` = [`MediaPointer::Fine`], `2` = [`MediaPointer::Coarse`].
     pub pointer: u8,
     /// Packed orientation (`bits 0..=1`) and `prefers-contrast` (`bits 2..=3`); `bits 4..=7` reserved `0`.
-    pub extra_flags: u8,
+    pub extra_flags: MediaExtraFlags,
 }
 
 const _: () = {
@@ -206,7 +236,7 @@ impl MediaQuery {
         flags: 0,
         color_scheme: 0,
         pointer: 0,
-        extra_flags: 0,
+        extra_flags: MediaExtraFlags::EMPTY,
     };
 
     /// Creates a `(min-width: px)` media query.
@@ -334,15 +364,18 @@ impl MediaQuery {
     /// Adds or replaces the `orientation` predicate on `self`.
     #[inline]
     pub const fn and_orientation(mut self, orientation: MediaOrientation) -> Self {
-        self.extra_flags = (self.extra_flags & !MEDIA_EXTRA_ORIENTATION_MASK) | (orientation as u8);
+        self.extra_flags =
+            MediaExtraFlags((self.extra_flags.0 & !MEDIA_EXTRA_ORIENTATION_MASK) | (orientation as u8));
         self
     }
 
     /// Adds or replaces the `prefers-contrast` predicate on `self`.
     #[inline]
     pub const fn and_contrast(mut self, contrast: MediaContrast) -> Self {
-        self.extra_flags = (self.extra_flags & !MEDIA_EXTRA_CONTRAST_MASK)
-            | ((contrast as u8) << MEDIA_EXTRA_CONTRAST_SHIFT);
+        self.extra_flags = MediaExtraFlags(
+            (self.extra_flags.0 & !MEDIA_EXTRA_CONTRAST_MASK)
+                | ((contrast as u8) << MEDIA_EXTRA_CONTRAST_SHIFT),
+        );
         self
     }
 
@@ -395,14 +428,14 @@ impl MediaQuery {
     /// Returns the active `orientation` constraint, if set.
     #[inline]
     pub const fn orientation_opt(&self) -> Option<MediaOrientation> {
-        MediaOrientation::try_from_u8(self.extra_flags & MEDIA_EXTRA_ORIENTATION_MASK)
+        MediaOrientation::try_from_u8(self.extra_flags.0 & MEDIA_EXTRA_ORIENTATION_MASK)
     }
 
     /// Returns the active `prefers-contrast` constraint, if set.
     #[inline]
     pub const fn contrast_opt(&self) -> Option<MediaContrast> {
         MediaContrast::try_from_u8(
-            (self.extra_flags & MEDIA_EXTRA_CONTRAST_MASK) >> MEDIA_EXTRA_CONTRAST_SHIFT,
+            (self.extra_flags.0 & MEDIA_EXTRA_CONTRAST_MASK) >> MEDIA_EXTRA_CONTRAST_SHIFT,
         )
     }
 
@@ -429,7 +462,7 @@ impl MediaQuery {
             == 0
             && self.color_scheme == 0
             && self.pointer == 0
-            && (self.extra_flags & (MEDIA_EXTRA_ORIENTATION_MASK | MEDIA_EXTRA_CONTRAST_MASK)) == 0
+            && (self.extra_flags.0 & (MEDIA_EXTRA_ORIENTATION_MASK | MEDIA_EXTRA_CONTRAST_MASK)) == 0
     }
 
     /// Returns `false` for impossible width ranges (`min_width_px > max_width_px`), contradictory
@@ -438,8 +471,8 @@ impl MediaQuery {
     pub const fn is_valid(&self) -> bool {
         let valid_scheme = self.color_scheme <= 2;
         let valid_ptr = self.pointer <= 2;
-        let valid_orient = (self.extra_flags & MEDIA_EXTRA_ORIENTATION_MASK) <= 2;
-        let valid_reserved = (self.extra_flags & MEDIA_EXTRA_RESERVED_MASK) == 0;
+        let valid_orient = (self.extra_flags.0 & MEDIA_EXTRA_ORIENTATION_MASK) <= 2;
+        let valid_reserved = (self.extra_flags.0 & MEDIA_EXTRA_RESERVED_MASK) == 0;
         let valid_print = (self.flags & (MEDIA_FLAG_PRINT | MEDIA_FLAG_NOT_PRINT))
             != (MEDIA_FLAG_PRINT | MEDIA_FLAG_NOT_PRINT);
         let valid_range = match (self.min_width_opt(), self.max_width_opt()) {

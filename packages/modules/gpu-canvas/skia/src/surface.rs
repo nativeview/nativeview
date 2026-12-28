@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use nativeview_backend_skia::{
-    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
-    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
+    CompositorTableSystem, ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery,
+    PluginCanvas, SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_media_fit::{compute_placement, ImageFit};
@@ -43,12 +43,19 @@ impl GpuSurfaceSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for GpuSurfaceSkiaSystem {
+impl CompositorTableSystem for GpuSurfaceSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         GpuSurface::slot()
     }
 
+    fn reset(&self) {
+        // Do NOT clear `self.hub` on single-window reset; sibling windows may share the hub.
+        let _ = &self.hub;
+    }
+}
+
+impl SkiaTableSystem for GpuSurfaceSkiaSystem {
     #[inline]
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
         false
@@ -68,7 +75,7 @@ impl SkiaTableSystem for GpuSurfaceSkiaSystem {
         query: &mut ExternalTextureQuery<'_>,
     ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<GpuSurface>(node)?;
-        let texture_id = gpu_surface_texture_id(row.surface_id());
+        let texture_id = gpu_surface_texture_id(row.surface_id().0);
         if !texture_id.is_valid() {
             return None;
         }
@@ -92,11 +99,6 @@ impl SkiaTableSystem for GpuSurfaceSkiaSystem {
             mirror: ExternalMirrorMode::Auto,
             quarter_turns: None,
         })
-    }
-
-    fn reset(&self) {
-        // Do NOT clear `self.hub` on single-window reset; sibling windows may share the hub.
-        let _ = &self.hub;
     }
 }
 
@@ -123,8 +125,8 @@ mod tests {
         let unbound = tx.create();
         let bound = tx.create();
         tx.set_children(NodeId::ROOT, &[unbound, bound]);
-        tx.edit::<GpuSurface>(unbound).surface_id(0);
-        tx.edit::<GpuSurface>(bound).surface_id(3).frame_rev(2);
+        tx.edit::<GpuSurface>(unbound).surface_id(nativeview_gpu_canvas::GpuSurfaceId(0));
+        tx.edit::<GpuSurface>(bound).surface_id(nativeview_gpu_canvas::GpuSurfaceId(3)).frame_rev(2);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 

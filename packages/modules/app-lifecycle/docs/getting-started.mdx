@@ -1,0 +1,48 @@
+---
+title: "Get started"
+type: how-to
+description: "Add lifecycle hooks to your app and test them without a device."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-app-lifecycle` to your crate. Browser builds also add `nativeview-app-lifecycle-web`.
+
+## Read the current state
+
+Call `state()` for the latest snapshot, then subscribe to state and page-transition events. Use `capabilities()` to see whether the host can schedule background tasks or veto unload.
+
+<LangTabs>
+
+```rust file=../examples/lifecycle.rs region=state
+```
+
+```swift file=../examples/swift/main.swift region=state
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=state
+```
+
+```dart file=../examples/dart/main.dart region=state
+```
+
+```cpp file=../examples/cpp/main.cpp region=state
+```
+
+```typescript file=../examples/typescript/main.ts region=state
+```
+
+</LangTabs>
+
+## Hold an unsaved-work guard
+
+Wrap dirty editor state with an unload guard. When the guard drops, the host removes the unload listener immediately.
+
+## Schedule a background task
+
+On Apple and Android, submit a background task request with a permitted task id. Periodic work uses an interval of at least 900 seconds. Complete each execution so the OS can schedule the next run.
+
+## Test without a device
+
+Construct `MemoryAppLifecycle` to simulate visibility, hide and show with the persisted flag, unload guards, and background task expiry.

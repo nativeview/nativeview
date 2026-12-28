@@ -1,8 +1,9 @@
 //! Every key pressed while a query is typed, over 2 000 documents with 200 words each.
 
+use std::hint::black_box;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use nativeview_search::{DocumentSet, Facets, Index, Selection};
-use nativeview_workspace_hack as _;
 
 const SYLLABLES: [&str; 24] = [
     "ba", "be", "ver", "ge", "ord", "nung", "licht", "zu", "stel", "lung", "an", "sicht", "wol",
@@ -40,7 +41,7 @@ fn typing(c: &mut Criterion) {
         index.build()
     };
     let index = build();
-    c.bench_function("search/build", |b| b.iter(build));
+    c.bench_function("search/build", |b| b.iter(|| black_box(build())));
     for (name, query) in [
         ("letter", "v"),
         ("word", "verordnung"),
@@ -48,7 +49,7 @@ fn typing(c: &mut Criterion) {
         ("mistyped", "umwletlicht"),
     ] {
         c.bench_function(&format!("search/{name}"), |b| {
-            b.iter(|| index.search(query))
+            b.iter(|| black_box(index.search(black_box(query))))
         });
     }
     let facets = Facets::builder(2_000)
@@ -59,7 +60,9 @@ fn typing(c: &mut Criterion) {
         DocumentSet::all(2_000),
         [(0, 3), (1, 4), (1, 5)].into_iter().collect::<Selection>(),
     );
-    c.bench_function("search/facets", |b| b.iter(|| facets.count(&all, &chosen)));
+    c.bench_function("search/facets", |b| {
+        b.iter(|| black_box(facets.count(black_box(&all), black_box(&chosen))))
+    });
 }
 
 criterion_group!(benches, typing);

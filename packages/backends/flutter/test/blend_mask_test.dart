@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter/src/scene_blend_mask.dart';
@@ -75,6 +76,7 @@ Future<Uint8List> _paint(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('Visual.mixBlendMode & Visual.maskImage (S9)', () {
     test('mix-blend-multiply, screen, difference, and plus-lighter composite exact pixels', () async {
       final b = SceneBuilder();
@@ -277,5 +279,233 @@ void main() {
       expect(cache.lookupOrLoad(transparentPng, luminance: false), isNotNull);
       cache.dispose();
     });
+
+    test('MaskImageKind.cutout punches overlapping holes with De Morgan clipPath', () async {
+      // Encode 2 overlapping cutout shapes (tag=1 -> [10..50, 10..50], tag=2 -> [30..70, 10..50]).
+      final cut = ByteData(7 * 4)
+        ..setUint32(0, nvMaskImageTagCutout, Endian.little)
+        ..setUint32(4, 0, Endian.little)
+        ..setUint32(8, 2, Endian.little)
+        ..setUint32(12, 6, Endian.little)
+        ..setUint32(16, 7, Endian.little)
+        ..setUint32(20, 1, Endian.little)
+        ..setUint32(24, 2, Endian.little);
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 80));
+      final box = b.node(const Rect.fromLTWH(0, 0, 100, 80), parent: root);
+      b
+        ..bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255))
+        ..bits(visualShape, box, VisualTable.background, packRgba(255, 0, 0))
+        ..bits(visualShape, box, VisualTable.maskImage, 77);
+      final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        77: (VisualTable.maskImageResourceKind, cut.buffer.asUint8List()),
+      });
+      final resolver = _TwoRectResolver();
+      final painter = NvScenePainter();
+      final px = await rasterize(
+        100,
+        80,
+        (c) => painter.paint(c, b.tree(), Offset.zero, resources: res, boxShapes: resolver),
+      );
+      final overlap = pixelAt(px, 100, 40, 30);
+      final leftHole = pixelAt(px, 100, 20, 30);
+      final rightHole = pixelAt(px, 100, 60, 30);
+      final outside = pixelAt(px, 100, 5, 5);
+      expect(overlap.$1 > 240 && overlap.$2 > 240 && overlap.$3 > 240, isTrue, reason: 'overlap punched out: $overlap');
+      expect(leftHole.$1 > 240 && leftHole.$2 > 240 && leftHole.$3 > 240, isTrue, reason: 'left hole: $leftHole');
+      expect(rightHole.$1 > 240 && rightHole.$2 > 240 && rightHole.$3 > 240, isTrue, reason: 'right hole: $rightHole');
+      expect(outside.$1 > 240 && outside.$2 < 20 && outside.$3 < 20, isTrue, reason: 'body red: $outside');
+      painter.dispose();
+    });
+
+    test('MaskImageKind.cutout clip_to_box with protruding hole never leaks paint outside rect', () async {
+      // Box rect [20..80, 20..80] with tag=3 protruding hole [-15..25, -15..25] (surface [5..45, 5..45])
+      // and an overflowing blue child covering [0..100, 0..100].
+      final cutBytes = _encodeCutoutMask(nvMaskCutoutFlagClipToBox, const <int>[3]);
+      final resolver = _TwoRectResolver();
+
+      // 1. Raw Canvas path (NvScenePainter.paint -> nvPaintCanvasEffects).
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final box = b.node(const Rect.fromLTWH(20, 20, 60, 60), parent: root);
+      final overflowChild = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: box);
+      b
+        ..bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255))
+        ..bits(visualShape, box, VisualTable.background, packRgba(255, 0, 0))
+        ..bits(visualShape, box, VisualTable.maskImage, 78)
+        ..bits(visualShape, overflowChild, VisualTable.background, packRgba(0, 0, 255));
+      final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        78: (VisualTable.maskImageResourceKind, cutBytes),
+      });
+      final painter = NvScenePainter();
+      final px = await rasterize(
+        100,
+        100,
+        (c) => painter.paint(c, b.tree(), Offset.zero, resources: res, boxShapes: resolver),
+      );
+      painter.dispose();
+      // (10, 10) is inside (hole \ rect): must stay white, never leak overflowing blue paint!
+      final leakedHoleCorner = pixelAt(px, 100, 10, 10);
+      final outsideBox = pixelAt(px, 100, 90, 90);
+      final insideHole = pixelAt(px, 100, 30, 30);
+      final insideKept = pixelAt(px, 100, 65, 65);
+      expect(leakedHoleCorner.$1 > 240 && leakedHoleCorner.$2 > 240 && leakedHoleCorner.$3 > 240, isTrue,
+          reason: 'canvas protruding hole\\rect must not leak blue: $leakedHoleCorner');
+      expect(outsideBox.$1 > 240 && outsideBox.$2 > 240 && outsideBox.$3 > 240, isTrue,
+          reason: 'canvas clip_to_box clips outside rect: $outsideBox');
+      expect(insideHole.$1 > 240 && insideHole.$2 > 240 && insideHole.$3 > 240, isTrue,
+          reason: 'canvas inside hole stays punched out: $insideHole');
+      expect(insideKept.$3 > 240 && insideKept.$1 < 20, isTrue,
+          reason: 'canvas kept body paints blue: $insideKept');
+
+      // 2. Composited PaintingContext path (nvPushMaskLayer).
+      final maskView = NvMaskImageView.tryDecode(cutBytes)!;
+      final rootLayer = OffsetLayer();
+      final pc = _TestPaintingContext(rootLayer, const Rect.fromLTWH(0, 0, 100, 100));
+      final imageCache = NvMaskImageCache();
+      pc.canvas.drawRect(const Rect.fromLTWH(0, 0, 100, 100), Paint()..color = const Color(0xFFFFFFFF));
+      nvPushMaskLayer(
+        pc,
+        maskView,
+        const Rect.fromLTWH(20, 20, 60, 60),
+        imageCache: imageCache,
+        boxShapes: resolver,
+        shapeCache: NvBoxShapePaths(),
+        paintChild: (c, _) => c.canvas.drawRect(
+          const Rect.fromLTWH(0, 0, 100, 100),
+          Paint()..color = const Color(0xFF0000FF),
+        ),
+      );
+      pc.finish();
+      final sb = ui.SceneBuilder();
+      rootLayer.addToScene(sb);
+      final scene = sb.build();
+      final img = await scene.toImage(100, 100);
+      final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+      final lpx = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+      img.dispose();
+      scene.dispose();
+      rootLayer.dispose();
+      imageCache.dispose();
+
+      final layerLeaked = pixelAt(lpx, 100, 10, 10);
+      final layerOutside = pixelAt(lpx, 100, 90, 90);
+      final layerHole = pixelAt(lpx, 100, 30, 30);
+      final layerKept = pixelAt(lpx, 100, 65, 65);
+      expect(layerLeaked.$1 > 240 && layerLeaked.$2 > 240 && layerLeaked.$3 > 240, isTrue,
+          reason: 'layer protruding hole\\rect must not leak blue: $layerLeaked');
+      expect(layerOutside.$1 > 240 && layerOutside.$2 > 240 && layerOutside.$3 > 240, isTrue,
+          reason: 'layer clip_to_box clips outside rect: $layerOutside');
+      expect(layerHole.$1 > 240 && layerHole.$2 > 240 && layerHole.$3 > 240, isTrue,
+          reason: 'layer inside hole stays punched out: $layerHole');
+      expect(layerKept.$3 > 240 && layerKept.$1 < 20, isTrue,
+          reason: 'layer kept body paints blue: $layerKept');
+    });
+
+    test('MaskImageKind.cutout excludes punched holes and clip_to_box bounds in deepestAt hit-testing', () {
+      final resolver = _TwoRectResolver();
+
+      // 1. Overlapping cutouts without clip_to_box: punched overlap and holes fall through to root.
+      {
+        final b = SceneBuilder();
+        final root = b.node(const Rect.fromLTWH(0, 0, 100, 80));
+        final box = b.node(const Rect.fromLTWH(0, 0, 100, 80), parent: root);
+        b.bits(visualShape, box, VisualTable.maskImage, 81);
+        final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+          81: (VisualTable.maskImageResourceKind, _encodeCutoutMask(0, const <int>[1, 2])),
+        });
+        final tree = NvSceneTree(b.build(), resources: res, boxShapes: resolver);
+        final rootIdx = tree.s.indexOf(root);
+        final boxIdx = tree.s.indexOf(box);
+        expect(tree.deepestAt(const Offset(40, 30), (_) => true), rootIdx, reason: 'overlap falls through to root');
+        expect(tree.deepestAt(const Offset(20, 30), (_) => true), rootIdx, reason: 'left hole falls through to root');
+        expect(tree.deepestAt(const Offset(60, 30), (_) => true), rootIdx, reason: 'right hole falls through to root');
+        expect(tree.deepestAt(const Offset(5, 5), (_) => true), boxIdx, reason: 'body outside holes hits box');
+      }
+
+      // 2. Protruding hole + overflowing child: clip_to_box=false vs clip_to_box=true.
+      for (final clipToBox in const <bool>[false, true]) {
+        final b = SceneBuilder();
+        final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+        final box = b.node(const Rect.fromLTWH(20, 20, 60, 60), parent: root);
+        final child = b.node(const Rect.fromLTWH(0, 0, 100, 100), parent: box);
+        b.bits(visualShape, box, VisualTable.maskImage, 82);
+        final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+          82: (
+            VisualTable.maskImageResourceKind,
+            _encodeCutoutMask(clipToBox ? nvMaskCutoutFlagClipToBox : 0, const <int>[3]),
+          ),
+        });
+        final tree = NvSceneTree(b.build(), resources: res, boxShapes: resolver);
+        final rootIdx = tree.s.indexOf(root);
+        final childIdx = tree.s.indexOf(child);
+        expect(tree.deepestAt(const Offset(30, 30), (_) => true), rootIdx,
+            reason: 'inside box∩hole misses (clipToBox=$clipToBox)');
+        expect(tree.deepestAt(const Offset(10, 10), (_) => true), rootIdx,
+            reason: 'protruding hole\\box misses overflowing child (clipToBox=$clipToBox)');
+        expect(tree.deepestAt(const Offset(65, 65), (_) => true), childIdx,
+            reason: 'inside box\\hole hits child (clipToBox=$clipToBox)');
+        expect(tree.deepestAt(const Offset(90, 90), (_) => true), clipToBox ? rootIdx : childIdx,
+            reason: 'overflow outside hole gated only when clipToBox=$clipToBox');
+      }
+    });
   });
+}
+
+Uint8List _encodeCutoutMask(int flags, List<int> shapeTags) {
+  final count = shapeTags.length;
+  final dataStart = 3 + count;
+  final bd = ByteData((dataStart + count) * 4)
+    ..setUint32(0, nvMaskImageTagCutout, Endian.little)
+    ..setUint32(4, flags, Endian.little)
+    ..setUint32(8, count, Endian.little);
+  for (var i = 0; i < count; i++) {
+    bd.setUint32((3 + i) * 4, dataStart + i + 1, Endian.little);
+    bd.setUint32((dataStart + i) * 4, shapeTags[i], Endian.little);
+  }
+  return bd.buffer.asUint8List();
+}
+
+final class _TestPaintingContext extends PaintingContext {
+  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+  void finish() => stopRecordingIfNeeded();
+}
+
+final class _TwoRectResolver implements NvBoxShapeResolver {
+  static (double, double, double, double) _bounds(Uint8List shapeBytes) {
+    final tag = shapeBytes.isEmpty ? 0 : shapeBytes[0];
+    return switch (tag) {
+      1 => (10.0, 10.0, 50.0, 50.0),
+      3 => (-15.0, -15.0, 25.0, 25.0),
+      _ => (30.0, 10.0, 70.0, 50.0),
+    };
+  }
+
+  @override
+  bool resolve(
+    Uint8List shapeBytes,
+    double x,
+    double y,
+    double w,
+    double h,
+    double insetPx, {
+    required void Function(double x, double y) moveTo,
+    required void Function(double x, double y) lineTo,
+    required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
+    required void Function() close,
+  }) {
+    final (l, t, r, b) = _bounds(shapeBytes);
+    moveTo(x + l, y + t);
+    lineTo(x + r, y + t);
+    lineTo(x + r, y + b);
+    lineTo(x + l, y + b);
+    close();
+    return true;
+  }
+
+  @override
+  bool containsPoint(Uint8List shapeBytes, double px, double py, double w, double h) {
+    final (l, t, r, b) = _bounds(shapeBytes);
+    return px >= l && px <= r && py >= t && py <= b;
+  }
 }

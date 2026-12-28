@@ -1,11 +1,11 @@
 //! Live DOM desktop cascading submenu popover management for `nativeview-context-menu-web`,
 //! driven by [`crate::cascade::CascadeHoverState`].
 
-use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN};
+use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, TimestampUs};
 use nativeview_backend_web::WebRootEventSinks;
 use nativeview_context_menu::ContextMenuEventBufExt;
 use nativeview_context_menu::policy::{menu_padding_y, menu_viewport_margin};
-use nativeview_layout::overlay::{Point, PointerSample, Rect};
+use nativeview_layout::overlay::{CorridorPointerId, Point, PointerSample, Rect};
 use nativeview_store::NodeId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -215,9 +215,9 @@ impl CascadeDom {
         let ts_us = (ev.time_stamp().max(0.0) * 1_000.0) as u64;
         let sample = PointerSample {
             pos: Point::new(me.client_x() as f32, me.client_y() as f32),
-            pointer_id,
+            pointer_id: CorridorPointerId(pointer_id),
             pointer_type,
-            timestamp_us: ts_us,
+            timestamp_us: TimestampUs(ts_us),
         };
 
         let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {

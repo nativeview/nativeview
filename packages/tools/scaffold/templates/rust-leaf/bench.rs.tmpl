@@ -18,9 +18,12 @@ fn main() {
 {{#leaf_web}}
         b.iter(|| registry.contains(black_box({{pascal}}::slot())));
 {{/leaf_web}}
-{{^leaf_web}}
+{{#leaf_skia}}
+        b.iter(|| registry.retained().get(black_box({{pascal}}::slot())).is_some());
+{{/leaf_skia}}
+{{#leaf_tui}}
         b.iter(|| registry.get(black_box({{pascal}}::slot())).is_some());
-{{/leaf_web}}
+{{/leaf_tui}}
     });
     c.final_summary();
 }

@@ -106,7 +106,7 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
         }
         if (watchesTypography) {
             final TableReader typo = scene.findTable(NvTables.Typography.KEY);
-            final boolean typoChanged = NvComponentSync.typographyChanged(scene, typo);
+            final boolean typoChanged = NvComponentSync.tableChanged(scene, typo);
             final Iterator<Map.Entry<Integer, E>> it = entries.entrySet().iterator();
             while (it.hasNext()) {
                 final Map.Entry<Integer, E> kv = it.next();

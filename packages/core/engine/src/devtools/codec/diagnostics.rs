@@ -1,13 +1,15 @@
 //! Binary `NV_DEVTOOLS` framing helpers for Slice 3 responses (`ReactivityGraph`, `A11yAudit`,
 //! and `Timeline`) plus roundtrip tests.
 
+use nativeview_abi::NodeId;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
-use super::{read_rect, write_rect, DevToolsDecodeError, MAX_LIST};
+use super::{DevToolsDecodeError, MAX_LIST, read_rect, write_rect};
 use crate::devtools::diagnostics::{
     A11yAuditSnapshot, A11yIssueWire, A11yNodeWire, A11ySeverity, ActiveAnimationInfo,
-    FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire, ReactiveMemoWire,
-    ReactiveSignalWire, ReactiveSubRefWire, TimeControlState, TimelineSnapshot,
+    FlushDurationUs, FlushTraceWire, ReactiveDepRefWire, ReactiveEffectWire, ReactiveGraphWire,
+    ReactiveMemoWire, ReactiveSignalWire, ReactiveSubRefWire, TimeControlState, TimelineMs,
+    TimelineSnapshot,
 };
 
 pub(super) fn write_flush_trace(w: &mut ByteWriter, f: &FlushTraceWire) -> Result<(), CodecError> {
@@ -15,7 +17,7 @@ pub(super) fn write_flush_trace(w: &mut ByteWriter, f: &FlushTraceWire) -> Resul
     w.write_u16(f.passes);
     w.write_u32(f.effects_run);
     w.write_bool(f.cycle_detected);
-    w.write_u32(f.duration_us);
+    w.write_u32(f.duration_us.raw());
     w.write_len_max(f.triggered_by.len(), MAX_LIST)?;
     for d in &f.triggered_by {
         w.write_u8(d.kind);
@@ -28,12 +30,14 @@ pub(super) fn write_flush_trace(w: &mut ByteWriter, f: &FlushTraceWire) -> Resul
     Ok(())
 }
 
-pub(super) fn read_flush_trace(r: &mut ByteReader<'_>) -> Result<FlushTraceWire, DevToolsDecodeError> {
+pub(super) fn read_flush_trace(
+    r: &mut ByteReader<'_>,
+) -> Result<FlushTraceWire, DevToolsDecodeError> {
     let seq = r.read_u64()?;
     let passes = r.read_u16()?;
     let effects_run = r.read_u32()?;
     let cycle_detected = r.read_bool()?;
-    let duration_us = r.read_u32()?;
+    let duration_us = FlushDurationUs(r.read_u32()?);
     let triggered_by = r.read_vec(MAX_LIST, 5, |r| {
         Ok(ReactiveDepRefWire {
             kind: r.read_u8()?,
@@ -183,7 +187,11 @@ pub(in crate::devtools) fn read_reactivity_graph(
     })?;
     let flen = r.read_u32()? as usize;
     if flen > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: flen, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: flen,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut flushes = Vec::with_capacity(flen.min(64));
     for _ in 0..flen {
@@ -205,7 +213,7 @@ pub(super) fn write_a11y_audit(
 ) -> Result<(), CodecError> {
     w.write_len_max(a.nodes.len(), MAX_LIST)?;
     for n in &a.nodes {
-        w.write_u32(n.node_id);
+        w.write_u32(n.node_id.raw());
         w.write_u16(n.depth);
         w.write_str_max(&n.role, DEFAULT_MAX_BYTES)?;
         w.write_str_max(&n.name, DEFAULT_MAX_BYTES)?;
@@ -226,7 +234,7 @@ pub(super) fn write_a11y_audit(
     }
     w.write_len_max(a.issues.len(), MAX_LIST)?;
     for i in &a.issues {
-        w.write_u32(i.node_id);
+        w.write_u32(i.node_id.raw());
         w.write_u8(i.severity as u8);
         w.write_str_max(&i.code, DEFAULT_MAX_BYTES)?;
         w.write_str_max(&i.message, DEFAULT_MAX_BYTES)?;
@@ -241,11 +249,15 @@ pub(super) fn read_a11y_audit(
 ) -> Result<A11yAuditSnapshot, DevToolsDecodeError> {
     let nlen = r.read_u32()? as usize;
     if nlen > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: nlen, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: nlen,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut nodes = Vec::with_capacity(nlen.min(128));
     for _ in 0..nlen {
-        let node_id = r.read_u32()?;
+        let node_id = NodeId::from_raw_or_null(r.read_u32()?);
         let depth = r.read_u16()?;
         let role = r.read_string(DEFAULT_MAX_BYTES)?;
         let name = r.read_string(DEFAULT_MAX_BYTES)?;
@@ -272,11 +284,15 @@ pub(super) fn read_a11y_audit(
     }
     let ilen = r.read_u32()? as usize;
     if ilen > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: ilen, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: ilen,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut issues = Vec::with_capacity(ilen.min(64));
     for _ in 0..ilen {
-        let node_id = r.read_u32()?;
+        let node_id = NodeId::from_raw_or_null(r.read_u32()?);
         let sev_raw = r.read_u8()?;
         let severity = A11ySeverity::try_from_u8(sev_raw)
             .ok_or(DevToolsDecodeError::UnknownVariant(sev_raw))?;
@@ -302,10 +318,10 @@ pub(super) fn read_a11y_audit(
 pub(super) fn write_timeline(w: &mut ByteWriter, t: &TimelineSnapshot) -> Result<(), CodecError> {
     w.write_bool(t.time_control.paused);
     w.write_f32(t.time_control.time_scale);
-    w.write_f64(t.time_control.elapsed_ms);
+    w.write_f64(t.time_control.elapsed_ms.raw());
     w.write_len_max(t.animations.len(), MAX_LIST)?;
     for a in &t.animations {
-        w.write_u32(a.node_id);
+        w.write_u32(a.node_id.raw());
         w.write_str_max(&a.label, DEFAULT_MAX_BYTES)?;
         w.write_f32(a.progress);
         w.write_f32(a.current_value);
@@ -325,16 +341,20 @@ pub(super) fn read_timeline(
     let time_control = TimeControlState {
         paused: r.read_bool()?,
         time_scale: r.read_f32()?,
-        elapsed_ms: r.read_f64()?,
+        elapsed_ms: TimelineMs(r.read_f64()?),
     };
     let alen = r.read_u32()? as usize;
     if alen > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: alen, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: alen,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut animations = Vec::with_capacity(alen.min(64));
     for _ in 0..alen {
         animations.push(ActiveAnimationInfo {
-            node_id: r.read_u32()?,
+            node_id: NodeId::from_raw_or_null(r.read_u32()?),
             label: r.read_string(DEFAULT_MAX_BYTES)?,
             progress: r.read_f32()?,
             current_value: r.read_f32()?,
@@ -344,7 +364,11 @@ pub(super) fn read_timeline(
     }
     let flen = r.read_u32()? as usize;
     if flen > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: flen, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: flen,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut flushes = Vec::with_capacity(flen.min(64));
     for _ in 0..flen {
@@ -386,7 +410,10 @@ mod tests {
                     index: 1,
                     version: 3,
                     owner_scope: 0,
-                    subscribers: vec![ReactiveSubRefWire { is_memo: true, index: 0 }],
+                    subscribers: vec![ReactiveSubRefWire {
+                        is_memo: true,
+                        index: 0,
+                    }],
                 }],
                 memos: vec![ReactiveMemoWire {
                     index: 0,
@@ -394,7 +421,10 @@ mod tests {
                     version: 2,
                     owner_scope: 1,
                     deps: vec![ReactiveDepRefWire { kind: 0, index: 1 }],
-                    subscribers: vec![ReactiveSubRefWire { is_memo: false, index: 2 }],
+                    subscribers: vec![ReactiveSubRefWire {
+                        is_memo: false,
+                        index: 2,
+                    }],
                 }],
                 effects: vec![ReactiveEffectWire {
                     index: 2,
@@ -410,7 +440,7 @@ mod tests {
                     passes: 1,
                     effects_run: 1,
                     cycle_detected: false,
-                    duration_us: 42,
+                    duration_us: FlushDurationUs(42),
                     triggered_by: vec![ReactiveDepRefWire { kind: 0, index: 1 }],
                     ran_effects: vec![2],
                 }],
@@ -418,7 +448,7 @@ mod tests {
             }),
             DevToolsResponse::A11yAudit(A11yAuditSnapshot {
                 nodes: vec![A11yNodeWire {
-                    node_id: 3,
+                    node_id: NodeId::from_raw_or_null(3),
                     depth: 1,
                     role: "button".to_owned(),
                     name: "Save".to_owned(),
@@ -429,7 +459,7 @@ mod tests {
                     rect: None,
                 }],
                 issues: vec![A11yIssueWire {
-                    node_id: 4,
+                    node_id: NodeId::from_raw_or_null(4),
                     severity: A11ySeverity::Warning,
                     code: "SMALL_TOUCH_TARGET".to_owned(),
                     message: "target too small".to_owned(),
@@ -441,10 +471,10 @@ mod tests {
                 time_control: TimeControlState {
                     paused: true,
                     time_scale: 0.5,
-                    elapsed_ms: 120.0,
+                    elapsed_ms: TimelineMs(120.0),
                 },
                 animations: vec![ActiveAnimationInfo {
-                    node_id: 5,
+                    node_id: NodeId::from_raw_or_null(5),
                     label: "opacity".to_owned(),
                     progress: 0.4,
                     current_value: 0.4,
@@ -456,7 +486,10 @@ mod tests {
         ];
         for resp in resps {
             let raw = resp.to_bytes().expect("encode resp");
-            assert_eq!(DevToolsResponse::from_bytes(&raw).expect("decode resp"), resp);
+            assert_eq!(
+                DevToolsResponse::from_bytes(&raw).expect("decode resp"),
+                resp
+            );
         }
     }
 }

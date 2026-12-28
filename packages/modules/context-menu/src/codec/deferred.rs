@@ -68,7 +68,7 @@ impl FlatResource for ContextMenuDeferred {
         out.push(self.entries.len() as u32);
         let mut total = 0usize;
         for entry in &self.entries {
-            out.push(entry.deferred_id);
+            out.push(entry.deferred_id.raw());
             out.push(entry.items.len() as u32);
             if !write_elements(&entry.items, 0, &mut total, false, out) {
                 out.truncate(start);

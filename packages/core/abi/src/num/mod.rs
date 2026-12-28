@@ -41,6 +41,9 @@
 
 /// Single-source `const fn` OKLCH/OKLab conversion, gamut mapping, and mixing math.
 pub mod oklch;
+/// Thread-safety, monotonic revision-buffer, bounded-collection, and ASCII suffix helpers.
+pub mod sync;
+pub use sync::*;
 
 /// Fractional digits kept by [`write_f64`] (1/1000 px is below any device pixel).
 pub const FRACTION_DIGITS: u32 = 3;
@@ -194,17 +197,64 @@ pub fn lookup_ignore_ascii_case<T: Copy>(table: &[(&str, T)], key: &str) -> Opti
     table.iter().find(|(name, _)| key.eq_ignore_ascii_case(name)).map(|&(_, value)| value)
 }
 
-/// Allocates the next non-zero `u32` identifier from an atomic counter (skipping wrap-around `0`).
-#[must_use]
+/// Appends `item` to `out` unless an equal element is already present.
 #[inline]
-pub fn alloc_nonzero_u32(counter: &core::sync::atomic::AtomicU32) -> u32 {
-    loop {
-        let id = counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        if id != 0 {
-            return id;
-        }
+pub fn push_unique<T: PartialEq>(out: &mut Vec<T>, item: T) {
+    if !out.contains(&item) {
+        out.push(item);
     }
 }
+
+/// Appends lowercase `#rrggbb` (ignoring alpha) for `color` into `out`.
+#[inline]
+pub fn write_hex_rgb(out: &mut String, color: crate::ColorRgba) {
+    use core::fmt::Write;
+    let _ = write!(out, "{}", color.hex_rgb());
+}
+
+/// Returns `v` when finite, otherwise `0.0`.
+#[inline(always)]
+pub const fn sanitize_finite_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+/// Linearly interpolates `a` to `b` by `t`.
+#[inline(always)]
+pub const fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Saturating `usize` to `u32` conversion.
+#[inline(always)]
+pub fn saturating_u32(v: usize) -> u32 {
+    u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+/// Percent-decodes `%XX` hex escapes into UTF-8 (preserving malformed escapes verbatim and
+/// replacing invalid UTF-8 sequences lossily).
+#[must_use]
+pub fn percent_decode_lossy(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                nativeview_codec::hex_nibble(bytes[i + 1]),
+                nativeview_codec::hex_nibble(bytes[i + 2]),
+            )
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 const SCALE: f64 = 1000.0;
 /// Largest scaled magnitude: integers up to 2^53 are exact in binary64 (and in JS numbers).
 const MAX_SCALED: f64 = 9_007_199_254_740_992.0;

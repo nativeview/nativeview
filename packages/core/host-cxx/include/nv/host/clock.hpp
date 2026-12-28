@@ -4,12 +4,43 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#endif
 
 namespace nv::host {
 
 /// Maximum frame delta forwarded to per-frame ticks (100 ms, matching `nativeview_engine::MAX_DT_S`).
 inline constexpr float kMaxFrameDtSeconds = 0.1f;
 
+#if defined(__APPLE__)
+namespace detail {
+[[nodiscard]] inline mach_timebase_info_data_t apple_timebase() noexcept {
+  static const mach_timebase_info_data_t info = []() noexcept {
+    mach_timebase_info_data_t tb{1u, 1u};
+    if (mach_timebase_info(&tb) != KERN_SUCCESS || tb.denom == 0u) {
+      tb.numer = 1u;
+      tb.denom = 1u;
+    }
+    return tb;
+  }();
+  return info;
+}
+}  // namespace detail
+
+/// Sleep-safe monotonic uptime in nanoseconds (`mach_absolute_time` scaled via `mach_timebase_info`).
+/// Pauses across macOS/iOS system sleep so frame deltas never jump across wake events.
+[[nodiscard]] inline uint64_t steady_now_ns() noexcept {
+  const mach_timebase_info_data_t tb = detail::apple_timebase();
+  const uint64_t ticks = mach_absolute_time();
+  if (tb.numer == tb.denom) return ticks;
+  return static_cast<uint64_t>((static_cast<unsigned __int128>(ticks) * tb.numer) / tb.denom);
+}
+
+[[nodiscard]] inline uint64_t steady_now_us() noexcept { return steady_now_ns() / 1000ULL; }
+
+[[nodiscard]] inline uint64_t steady_now_ms() noexcept { return steady_now_ns() / 1'000'000ULL; }
+#else
 [[nodiscard]] inline uint64_t steady_now_ns() noexcept {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                    std::chrono::steady_clock::now().time_since_epoch())
@@ -27,6 +58,7 @@ inline constexpr float kMaxFrameDtSeconds = 0.1f;
                                    std::chrono::steady_clock::now().time_since_epoch())
                                    .count());
 }
+#endif
 
 /// Clamps `dt_s` to `[0.0f, kMaxFrameDtSeconds]` (non-finite or negative values become `0.0f`).
 [[nodiscard]] inline float clamp_dt_s(float dt_s) noexcept {

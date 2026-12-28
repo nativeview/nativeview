@@ -79,6 +79,7 @@ fn measure(
         overflow_wrap: 0,
         base_direction: 0,
         flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+        text_wrap: 0,
         _reserved: 0,
         text: NvStrSlice::from_str(text),
         font_families_slab: NvStrSlice::from_str(family),

@@ -52,6 +52,7 @@ struct ManagedEntry {
 struct PresenceSyncArgs {
   nv::hybrid::AppPresence requested = nv::hybrid::AppPresence::Standard;
   uint8_t has_promoting = 0u;
+  bool clear_progress = false;
 };
 
 struct AppleAppSceneHost::Impl {
@@ -93,6 +94,7 @@ struct AppleAppSceneHost::Impl {
   [[nodiscard]] PresenceSyncArgs presence_sync_args_locked() const noexcept;
   int32_t apply_presence_unlocked(PresenceSyncArgs args) noexcept;
 
+  [[nodiscard]] PresenceSyncArgs record_closed_locked(const std::vector<uint32_t>& closed);
   void emit_lifecycle(uint32_t sid, nv::hybrid::SurfaceLifecycleKind kind);
   void emit_state(uint32_t sid, nv::hybrid::SceneState state);
   void emit_bounds(const nv::hybrid::SurfaceBoundsUpdate& update);

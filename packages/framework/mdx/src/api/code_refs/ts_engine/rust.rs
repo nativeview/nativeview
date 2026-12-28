@@ -7,14 +7,10 @@ use crate::api::code_refs::ts_engine::SemanticContext;
 use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 use crate::api::ApiItemKind;
 
-pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
-}
-
 /// Evaluates a Rust CST node in `ctx`, returning its inferred indexed API type (if any).
 /// `expected_ty` propagates expected types into arguments; `callback_params` propagates callback
 /// closure parameter types into direct closure arguments (including through `Box::new`/`Arc::new`/`Some`).
-fn eval<'a, 's>(
+pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
     expected_ty: Option<usize>,

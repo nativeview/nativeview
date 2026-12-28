@@ -451,31 +451,23 @@ fn sign_extend(v: u128, bits: u16) -> i128 {
     ((v as i128) << shift) >> shift
 }
 
+fn cmp_ord<T: Ord>(op: IrBinOp, a: T, b: T) -> Option<bool> {
+    Some(match op {
+        IrBinOp::Eq => a == b,
+        IrBinOp::Ne => a != b,
+        IrBinOp::Lt => a < b,
+        IrBinOp::Le => a <= b,
+        IrBinOp::Gt => a > b,
+        IrBinOp::Ge => a >= b,
+        _ => return None,
+    })
+}
+
 fn cmp_int(op: IrBinOp, x: u128, y: u128, bits: u16, signed: bool) -> Option<bool> {
     if signed {
-        let sx = sign_extend(x, bits);
-        let sy = sign_extend(y, bits);
-        Some(match op {
-            IrBinOp::Eq => sx == sy,
-            IrBinOp::Ne => sx != sy,
-            IrBinOp::Lt => sx < sy,
-            IrBinOp::Le => sx <= sy,
-            IrBinOp::Gt => sx > sy,
-            IrBinOp::Ge => sx >= sy,
-            _ => return None,
-        })
+        cmp_ord(op, sign_extend(x, bits), sign_extend(y, bits))
     } else {
-        let ux = mask_bits(x, bits);
-        let uy = mask_bits(y, bits);
-        Some(match op {
-            IrBinOp::Eq => ux == uy,
-            IrBinOp::Ne => ux != uy,
-            IrBinOp::Lt => ux < uy,
-            IrBinOp::Le => ux <= uy,
-            IrBinOp::Gt => ux > uy,
-            IrBinOp::Ge => ux >= uy,
-            _ => return None,
-        })
+        cmp_ord(op, mask_bits(x, bits), mask_bits(y, bits))
     }
 }
 

@@ -98,6 +98,13 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 @property (nonatomic, readonly) uint32_t nvLastReconciledRemovedCount;
 @property (nonatomic, readonly) BOOL isPaired;
 @property (nonatomic, readonly) BOOL isPairedConnected;
+#if !TARGET_OS_OSX
+/// Bottom keyboard resize inset (logical pt) applied in `KeyboardMode::Resize` through
+/// `propagateBoundsToNvHost` so rotations, `layoutSubviews`, and scale changes preserve resize.
+@property (nonatomic, assign) CGFloat nvKeyboardResizeInset;
+/// Resets `nvKeyboardResizeInset` to `0` during teardown without synchronously propagating bounds.
+- (void)nvResetKeyboardResizeInsetSilently;
+#endif
 @property (nonatomic, readonly) BOOL hasReplayedFrame0;
 
 /// Attach a statically linked app entry point (`nv_get_interface`).
@@ -134,12 +141,21 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
                  appBuildId:(uint64_t)appBuildId
                     envHash:(uint64_t)envHash
                       error:(NSError *_Nullable *_Nullable)error;
+/// Queues launch props applied right before the first synchronous frame on the next attach.
+- (void)setPendingInitialProps:(nullable NSDictionary<NSString *, id> *)props;
 /// Props from an `NSDictionary` (`set_props`).
 - (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props;
 /// Props from raw `NvBinValue` map bytes (`set_props`; zero `NSDictionary` boxing).
 - (BOOL)applyNvPropsBytes:(NSData *)nvBinMapBytes;
 /// Dispatches a named `nv.custom` event with optional raw `NvBinValue` payload bytes.
 - (void)dispatchNvCustomEvent:(NSString *)eventName payloadBytes:(nullable NSData *)payloadBytes;
+/// Dry-run intrinsic measurement via `NV_IFACE_LAYOUT::measure_surface` preserving exact and zero
+/// constraints (`0` is a real zero bound; `INFINITY` / `CGFLOAT_MAX` on max means unconstrained).
+- (BOOL)measureNvSurfaceWithMinWidth:(CGFloat)minWidth
+                           minHeight:(CGFloat)minHeight
+                            maxWidth:(CGFloat)maxWidth
+                           maxHeight:(CGFloat)maxHeight
+                             outSize:(CGSize *)outSize;
 /// Dry-run intrinsic measurement via `NV_IFACE_LAYOUT::measure_surface` (`0` or `CGFLOAT_MAX`
 /// on either axis means unconstrained). Writes `*outSize` (`>= 0` on both axes, preserving valid
 /// collapsed `(w, 0)` / `(0, 0)` surfaces) and returns `NO` when unavailable.

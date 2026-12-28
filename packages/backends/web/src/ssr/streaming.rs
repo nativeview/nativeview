@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 
 use nativeview_abi::document_head::DOCUMENT_HEAD_META;
 
+use crate::WebBackend;
 use crate::css::NV_BASE_RESET_CSS;
 use crate::html::{
     push_async_boot_script, push_attr_escaped, push_query_payload_tag, push_style_css_escaped,
@@ -28,7 +29,6 @@ use crate::ssr::{
     NV_VIEW_TRANSITION_CSS, push_favicon_link_tag, push_hashes_csv, sanitize_favicon_href,
 };
 use crate::ssr_stream::{SsrDeltaChunk, StreamingShellOutput};
-use crate::WebBackend;
 
 /// Closing trailer ending an open Declarative Shadow DOM host and HTML document cleanly.
 pub const NV_STREAM_END_TRAILER: &str =
@@ -182,6 +182,8 @@ pub fn scoped_slot_hiding_css<'a>(slot_ids: impl IntoIterator<Item = &'a str>) -
 /// Document head & stylesheet configuration shared by Stage-1 and Stage-2 streaming sessions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamingDocumentOptions {
+    /// Typed metadata, root attributes and pre-paint appearance.
+    pub head: crate::ssr::DocumentHead,
     /// HTML `<title>` text.
     pub title: String,
     /// Optional `<html lang="...">` tag (defaults to `"en"`).
@@ -212,6 +214,7 @@ impl Default for StreamingDocumentOptions {
     fn default() -> Self {
         Self {
             title: String::new(),
+            head: Default::default(),
             lang: None,
             description: None,
             favicon: None,
@@ -228,6 +231,11 @@ impl Default for StreamingDocumentOptions {
 }
 
 impl StreamingDocumentOptions {
+    /// Install escaped metadata and document attributes.
+    pub fn with_head(mut self, head: crate::ssr::DocumentHead) -> Self {
+        self.head = head;
+        self
+    }
     /// Links a trusted app stylesheet before `head_extra`. Blank URLs are ignored.
     /// The renderer escapes each URL as an HTML attribute and preserves call order.
     pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
@@ -317,8 +325,11 @@ pub fn write_document_head(
     let nonce = opts.style_nonce.as_deref();
     out.push_str("<!doctype html>\n<html lang=\"");
     push_attr_escaped(lang, out);
-    out.push_str("\">\n<head>\n<meta charset=\"UTF-8\">\n");
+    out.push('"');
+    opts.head.write_attributes(out);
+    out.push_str(">\n<head>\n<meta charset=\"UTF-8\">\n");
     out.push_str(DOCUMENT_HEAD_META);
+    opts.head.write(out);
     out.push_str("\n<title>");
     push_text_escaped(&opts.title, out);
     out.push_str("</title>\n");
@@ -514,7 +525,12 @@ impl StreamingSsrSession {
             push_query_payload_tag(seq, Some(&clean), b64, &mut out);
         }
         let css = (!delta.style_css.is_empty()).then_some(delta.style_css.as_str());
-        out.push_str(&self.resolve_slot_with_hashes(&clean, &delta.html, css, &delta.rule_hashes)?);
+        out.push_str(&self.resolve_slot_with_hashes(
+            &clean,
+            &delta.html,
+            css,
+            &delta.rule_hashes,
+        )?);
         Ok(out)
     }
 

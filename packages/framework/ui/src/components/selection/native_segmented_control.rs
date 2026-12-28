@@ -7,8 +7,8 @@ use std::rc::Rc;
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{Callback, CopyProp, untrack};
 pub use nativeview_segmented_control::{
-    SegmentOptionItem, SegmentedControl as SegmentedControlTable, SegmentedControlEvent,
-    SegmentedControlValue, SegmentedOptions,
+    SegmentIndex, SegmentOptionItem, SegmentedControl as SegmentedControlTable,
+    SegmentedControlEvent, SegmentedControlValue, SegmentedOptions,
 };
 use nativeview_segmented_control::{
     decode_segment_index, resolve_segment_nav_key, segment_index_from_norm,
@@ -21,13 +21,13 @@ use nativeview_view::{
     View, component, table_value,
 };
 
-use crate::parts::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::interactive::InteractionProps;
 use crate::components::listbox::ListOption;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
 };
+use crate::parts::use_is_rtl;
 
 /// Native OS segmented control primitive emitting a child-free [`LeafNode`] carrying
 /// `nv.segmented_control`.
@@ -55,6 +55,8 @@ pub fn NativeSegmentedControl(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let options_copy = options.into_copy();
     let value_copy = value.into_copy();
     let disabled_copy = disabled.into_copy();
@@ -98,7 +100,7 @@ pub fn NativeSegmentedControl(
         SegmentedControlValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index,
+            selected_index: SegmentIndex(selected_index),
             disabled: disabled_copy.get(),
             label: a11y_copy.get().map(Cow::into_owned).unwrap_or_default(),
             tint: tint_copy.get().map(nativeview_store::Rgba::from),
@@ -114,21 +116,27 @@ pub fn NativeSegmentedControl(
                 value_copy.get().unwrap_or(Cow::Borrowed(""))
             }
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            let matched = untrack(|| {
-                options_copy.with(|opts| {
-                    opts.iter()
-                        .take(nativeview_segmented_control::MAX_SEGMENTS)
-                        .find(|o| !o.disabled && o.value == draft)
-                        .map(|o| o.value.clone())
-                })
-            });
-            if let Some(v) = matched
-                && let Some(handler) = on_change
-            {
-                let _ = handler.try_call(v);
-            }
-        });
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                let matched = untrack(|| {
+                    options_copy.with(|opts| {
+                        opts.iter()
+                            .take(nativeview_segmented_control::MAX_SEGMENTS)
+                            .find(|o| !o.disabled && o.value == draft)
+                            .map(|o| o.value.clone())
+                    })
+                });
+                if let Some(v) = matched
+                    && let Some(handler) = on_change
+                {
+                    let _ = handler.try_call(v);
+                }
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -182,11 +190,14 @@ pub fn NativeSegmentedControl(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }

@@ -46,6 +46,8 @@ const PROP_ROT: (&str, &str) = (
 /// `@media (prefers-reduced-motion:reduce)` override).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledScrollAnimationRule {
+    pub(super) instant: Vec<bool>,
+    pub(super) timelines: String,
     /// Deduplicated typed `@property` `(dedup_key, full_at_rule_css)` entries for animated
     /// transform channels.
     pub properties: Vec<(&'static str, &'static str)>,
@@ -351,58 +353,18 @@ impl AnimatedTransformFlags {
             out.push_str("deg;");
         }
 
-        let emit_t = self.tx || self.ty || atx.abs() > EPS || aty.abs() > EPS;
-        let emit_s = self.sx || self.sy || (asx - 1.0).abs() > EPS || (asy - 1.0).abs() > EPS;
-        let emit_r = self.rot || arot.abs() > EPS;
-
+        use nativeview_motion::MotionChannel::*;
         out.push_str("transform:");
-        let mut sep = "";
-        if emit_t {
-            out.push_str("translate(");
-            if self.tx {
-                out.push_str("var(--nv-stx)");
-            } else {
-                write_f32(out, atx);
-                out.push_str("px");
-            }
-            out.push(',');
-            if self.ty {
-                out.push_str("var(--nv-sty)");
-            } else {
-                write_f32(out, aty);
-                out.push_str("px");
-            }
-            out.push(')');
-            sep = " ";
-        }
-        if emit_s {
-            out.push_str(sep);
-            out.push_str("scale(");
-            if self.sx {
-                out.push_str("var(--nv-ssx)");
-            } else {
-                write_f32(out, asx);
-            }
-            out.push(',');
-            if self.sy {
-                out.push_str("var(--nv-ssy)");
-            } else {
-                write_f32(out, asy);
-            }
-            out.push(')');
-            sep = " ";
-        }
-        if emit_r {
-            out.push_str(sep);
-            out.push_str("rotate(");
-            if self.rot {
-                out.push_str("var(--nv-srot)");
-            } else {
-                write_f32(out, arot);
-                out.push_str("deg");
-            }
-            out.push(')');
-        }
+        crate::transform::write_bound_transform(out, Transform2D {
+            translate_x: atx, translate_y: aty, scale_x: asx, scale_y: asy, rotate_deg: arot, ..base
+        }, |channel| match channel {
+            TranslateX if self.tx => Some(PROP_TX.0),
+            TranslateY if self.ty => Some(PROP_TY.0),
+            ScaleX if self.sx => Some(PROP_SX.0),
+            ScaleY if self.sy => Some(PROP_SY.0),
+            RotateDeg if self.rot => Some(PROP_ROT.0),
+            _ => None,
+        });
         out.push(';');
     }
 }
@@ -429,6 +391,13 @@ pub fn compile_scroll_animations_for_transform(
     specs: ScrollAnimationsView<'_>,
     authored_transform: Option<Transform2D>,
     naming: CssClassNaming,
+) -> Option<CompiledScrollAnimationRule> {
+    compile_with_timed_slots(specs, authored_transform, naming, 0)
+}
+
+pub(super) fn compile_with_timed_slots(
+    specs: ScrollAnimationsView<'_>, authored_transform: Option<Transform2D>,
+    naming: CssClassNaming, timed: usize,
 ) -> Option<CompiledScrollAnimationRule> {
     if specs.is_empty() {
         return None;
@@ -470,14 +439,19 @@ pub fn compile_scroll_animations_for_transform(
 
     let mut decls = String::new();
     tf_flags.write_composed_transform(authored_transform, &mut decls);
-    decls.push_str("animation-name:");
-    for (i, name) in kf_names.iter().enumerate() {
-        if i > 0 {
-            decls.push(',');
-        }
-        decls.push_str(name);
+    if timed == 0 {
+        decls.push_str("animation-name:");
+        decls.push_str(&kf_names.join(","));
+        decls.push_str(";animation-duration:auto;animation-timing-function:linear;animation-fill-mode:both;");
     }
-    decls.push_str(";animation-duration:auto;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:");
+    // Timed animations can appear only in a state rule, even on a scroll-only base.
+    for (i, name) in kf_names.iter().enumerate() {
+        decls.push_str(&format!("--nv-scroll-name-{i}:{name};"));
+    }
+    decls.push_str("--nv-scroll-duration:auto;");
+    let timeline_start = decls.len();
+    decls.push_str("animation-timeline:");
+    for _ in 0..timed { decls.push_str("auto,"); }
     for (i, &tl) in timelines.iter().enumerate() {
         if i > 0 {
             decls.push(',');
@@ -488,6 +462,7 @@ pub fn compile_scroll_animations_for_transform(
 
     if timelines.iter().copied().any(timeline_needs_range) {
         decls.push_str("animation-range:");
+        for _ in 0..timed { decls.push_str("normal,"); }
         for (i, &tl) in timelines.iter().enumerate() {
             if i > 0 {
                 decls.push(',');
@@ -502,7 +477,7 @@ pub fn compile_scroll_animations_for_transform(
         "nv-sa-",
         &[supports_condition.as_bytes(), &[0], decls.as_bytes()],
     );
-    let any_rm = rm_flags.iter().any(|&rm| rm);
+    let any_rm = timed == 0 && rm_flags.iter().any(|&rm| rm);
     let reduced_motion_rule = any_rm.then(|| {
         let rm_decls = if rm_flags.iter().all(|&rm| rm) {
             REDUCED_MOTION_SCROLL_ALL_NONE.to_owned()
@@ -526,6 +501,8 @@ pub fn compile_scroll_animations_for_transform(
     });
 
     Some(CompiledScrollAnimationRule {
+        instant: rm_flags,
+        timelines: decls[timeline_start..].to_owned(),
         properties,
         keyframes,
         supports_condition,

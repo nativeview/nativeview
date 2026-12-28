@@ -6,10 +6,10 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{Node, Text, View};
 
-use crate::palette::DevToolsPalette;
-use crate::perf::{format_bytes, AtlasMemoryStats};
-use crate::state::DevToolsState;
 use crate::MONO_FONT;
+use crate::palette::DevToolsPalette;
+use crate::perf::{AtlasMemoryStats, format_bytes};
+use crate::state::DevToolsState;
 
 /// Renders texture/font atlas memory bars (or an explicit unavailable notice when the host does
 /// not publish `nv.perf`) plus hottest-mutating `NodeStore` nodes.
@@ -141,7 +141,7 @@ pub(crate) fn memory_section_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
             );
 
         for n in hot {
-            let nid = n.node_id;
+            let nid = n.node_id.raw();
             let label = match &n.test_id {
                 Some(tid) => format!("#{nid} <{}> #{tid}", n.primary_table),
                 None => format!("#{nid} <{}>", n.primary_table),
@@ -206,7 +206,12 @@ fn memory_meter_row<P: Fn() -> DevToolsPalette + Copy + 'static>(
     let bar_pct = if used > 0 { pct.max(2.0) } else { 0.0 };
     let high = pct >= 80.0;
     let medium = pct >= 60.0 && !high;
-    let readout = format!("{} / {} ({:.0}%)", format_bytes(used), format_bytes(budget), pct);
+    let readout = format!(
+        "{} / {} ({:.0}%)",
+        format_bytes(used),
+        format_bytes(budget),
+        pct
+    );
 
     Node::new()
         .test_id(test_id)

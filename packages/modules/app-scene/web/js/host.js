@@ -330,6 +330,9 @@ class WebAppSceneHost {
     if (presence !== Presence.Standard) this.unsupported('browsers have no accessory presence');
   }
 
+  // Browsers expose a badge but no app-wide progress indicator. Leave the badge intact.
+  setAppProgress() {}
+
   /** @param {string | null} text */
   setAppBadge(text) {
     const env = this.browser();
@@ -348,9 +351,7 @@ class WebAppSceneHost {
     }
   }
 
-  requestAppQuit() {
-    this.unsupported('a page cannot quit the browser');
-  }
+  requestAppQuit() { this.unsupported('a page cannot quit the browser'); }
 
   /** @param {SurfaceOpenSpec} spec */
   openSurface(spec) {

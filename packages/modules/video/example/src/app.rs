@@ -10,8 +10,8 @@ use nativeview_ui::{
     ThemeConfig, ThemeProvider,
 };
 use nativeview_video::{
-    VideoEvent, VideoPlayer, EVENT_ENDED, EVENT_ERROR, EVENT_PROGRESS, EVENT_READY,
-    EVENT_STATE_CHANGED, NV_MOD_VIDEO_SERVICE_ID,
+    VideoEvent, VideoPlayer, EVENT_ENDED, EVENT_ERROR, EVENT_PIP_CHANGED, EVENT_PROGRESS,
+    EVENT_READY, EVENT_STATE_CHANGED, NV_MOD_VIDEO_SERVICE_ID,
 };
 use nativeview_view::{component, table_effect, view, AnyView, View};
 
@@ -69,6 +69,17 @@ fn apply_video_push_event(
             st.event_count = st.event_count.saturating_add(1);
             st.last_event = format!("error(s={session_id}, code={code}, {message})");
         }),
+        Some(VideoEvent::PipChanged {
+            session_id,
+            active,
+            rejected,
+            request_gen,
+        }) => state.with_mut(|st| {
+            st.event_count = st.event_count.saturating_add(1);
+            st.last_event = format!(
+                "pip(s={session_id}, active={active}, rejected={rejected}, gen={request_gen})"
+            );
+        }),
         None => state.with_mut(|st| {
             st.last_op = "Push Event Error".to_owned();
             st.last_error = Some(format!("Malformed video push event (id={event_id})"));
@@ -102,6 +113,7 @@ pub fn VideoShowcaseApp() -> impl View {
         EVENT_PROGRESS,
         EVENT_ENDED,
         EVENT_ERROR,
+        EVENT_PIP_CHANGED,
     ] {
         use_direct_event(NV_MOD_VIDEO_SERVICE_ID, event_id, move |payload| {
             apply_video_push_event(event_id, payload, state);
@@ -114,7 +126,7 @@ pub fn VideoShowcaseApp() -> impl View {
         },
         move |tx, node, &(sid, fit, controls, preset_idx)| {
             tx.edit::<VideoPlayer>(node)
-                .session_id(sid)
+                .session_id(nativeview_video::VideoSessionId(sid))
                 .fit(fit)
                 .controls(controls)
                 .initial_src(VIDEO_SOURCE_PRESETS[preset_idx].uri);

@@ -1,0 +1,51 @@
+---
+title: "Permissions"
+type: how-to
+description: "Check access before using the camera or another protected resource."
+order: 0
+stage: module-permissions
+---
+
+# Permissions
+
+Check access before using the camera or another protected resource.
+
+## Declare the access you need
+
+Add the capability to the permissions table in your app manifest. Provide a reason that describes the action the user chose. The supported keys are camera, microphone, location, notifications, photos, contacts and bluetooth. You can also declare photos_add, location_always, calendars, motion and local_network. Enable foreground location before you ask for background access on Android.
+
+## Check before requesting
+
+Use `check` without opening a prompt. Call `request` when the user chooses the feature that needs access. Listen for changes after the user visits settings.
+
+<LangTabs>
+
+```rust file=../examples/camera_access.rs region=check
+```
+
+```swift file=../examples/swift/main.swift region=check
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=check
+```
+
+```dart file=../examples/dart/main.dart region=check
+```
+
+```cpp file=../examples/cpp/main.cpp region=check
+```
+
+```typescript file=../examples/typescript/main.ts region=check
+```
+
+</LangTabs>
+
+## Handle a refusal
+
+A denied request can be retried on some systems. For permanent denial, offer `open_app_settings` where available. A restricted result can indicate device policy. Limited access covers selected photos or approximate location. Treat unsupported or unknown access as unavailable until the action succeeds.
+
+## Check platform support
+
+Create the Android host during activity creation. It groups requests for the same permission and waits for each system dialog to finish. Apple refreshes checked permissions when the app becomes active.
+
+Browsers can check camera, microphone, location and notification permissions where supported. A camera request immediately stops the temporary stream. Linux uses the desktop portal for camera prompts. Other checks depend on permission store access. Windows uses packaged app capabilities where available.

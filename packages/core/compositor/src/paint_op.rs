@@ -6,6 +6,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
@@ -35,6 +36,23 @@ pub enum PaintOp {
     },
     /// Completes and composites the most recently pushed `mask-image` layer.
     PopMaskImage,
+    /// Begins a `filter` group applying `FilterStages` to everything until [`Self::PopFilter`].
+    PushFilter(FilterStages),
+    /// Completes and composites the most recently pushed `filter` group.
+    PopFilter,
+    /// Paints a `backdrop-filter` sampling behind `rect` clipped to `shape` (or `radius`/`curve`).
+    PaintBackdropFilter {
+        /// World-space reference border box.
+        rect: LayoutRect,
+        /// Corner radius in logical pixels when `shape` is `None`.
+        radius: f32,
+        /// Corner curve geometry (`Circular` vs `Continuous`).
+        curve: CornerCurve,
+        /// Optional unified box shape clipping the backdrop sample.
+        shape: Option<BoxShape>,
+        /// Lowered backdrop filter stage chain.
+        stages: FilterStages,
+    },
     /// Pushes a world-space rounded rectangle clip region.
     PushClip {
         /// World-space clip bounds.

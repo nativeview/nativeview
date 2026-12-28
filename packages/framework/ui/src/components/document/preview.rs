@@ -5,20 +5,20 @@
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{untrack, LocalSignal};
+use nativeview_reactive::{LocalSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaLive, AriaRole, TextAlign};
 use nativeview_view::{
-    component, AnyView, AriaProps, Match, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
-    View,
+    AnyView, AriaProps, Match, ModifierList, Node, OptProp, OptTextProp, Prop, Text, View,
+    component,
 };
 
-use super::types::{
-    finite_non_neg, finite_pos, PagePrimitive, PageTextAlign, PaginatedDocument, PaginatedPage,
-    PdfFont,
+use crate::components::document::types::{
+    PagePrimitive, PageTextAlign, PaginatedDocument, PaginatedPage, PdfFont, finite_non_neg,
+    finite_pos,
 };
-use crate::parts::compact_toolbar_button;
 use crate::components::interactive::InteractionProps;
+use crate::parts::compact_toolbar_button;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
@@ -78,22 +78,24 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
                 if bg.a == 0 && (bc.a == 0 || bw <= 0.0) {
                     continue;
                 }
-                sheet = sheet.child(Node::new().style(
-                    TypedStyle::new()
-                        .position_absolute()
-                        .inset_left_px(clean_coord(*x) * s)
-                        .inset_top_px(clean_coord(*y) * s)
-                        .width_px(finite_non_neg(*width, 0.0) * s)
-                        .height_px(finite_non_neg(*height, 0.0) * s)
-                        .surface(TypedSurfaceStyle {
-                            background: bg,
-                            border_width: finite_non_neg(bw, 0.0) * s,
-                            border_color: bc,
-                            border_radius: 0.0,
-                            opacity: 1.0,
-                            box_shadow: None,
-                        }),
-                ));
+                sheet = sheet.child(
+                    Node::new().style(
+                        TypedStyle::new()
+                            .position_absolute()
+                            .inset_left_px(clean_coord(*x) * s)
+                            .inset_top_px(clean_coord(*y) * s)
+                            .width_px(finite_non_neg(*width, 0.0) * s)
+                            .height_px(finite_non_neg(*height, 0.0) * s)
+                            .surface(TypedSurfaceStyle {
+                                background: bg,
+                                border_width: finite_non_neg(bw, 0.0) * s,
+                                border_color: bc,
+                                border_radius: 0.0,
+                                opacity: 1.0,
+                                box_shadow: None,
+                            }),
+                    ),
+                );
             }
             PagePrimitive::Line {
                 x1,
@@ -182,6 +184,46 @@ fn render_sheet(page: &PaginatedPage, scale: f32) -> AnyView {
                 }
                 sheet = sheet.child(Node::new().style(st).child(Text(text.clone())));
             }
+            PagePrimitive::Image {
+                x,
+                y,
+                width,
+                height,
+                image,
+            } => {
+                let left = clean_coord(*x) * s;
+                let top = clean_coord(*y) * s;
+                let w = finite_non_neg(*width, 0.0) * s;
+                let h = finite_non_neg(*height, 0.0) * s;
+                if w <= 0.0 || h <= 0.0 {
+                    continue;
+                }
+                let label = match image.dimensions() {
+                    Some((iw, ih)) => format!("Embedded image ({iw}×{ih})"),
+                    None => "Embedded image".to_owned(),
+                };
+                sheet = sheet.child(
+                    Node::new()
+                        .aria(AriaProps::new().role(AriaRole::Image).label(label))
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .position_absolute()
+                                .inset_left_px(left)
+                                .inset_top_px(top)
+                                .width_px(w)
+                                .height_px(h)
+                                .surface(TypedSurfaceStyle {
+                                    background: theme.surface.subtle,
+                                    border_width: 1.0,
+                                    border_color: theme.border.subtle,
+                                    border_radius: 2.0,
+                                    opacity: 1.0,
+                                    box_shadow: None,
+                                })
+                        }),
+                );
+            }
         }
     }
     AnyView::new(sheet)
@@ -239,7 +281,11 @@ pub fn PrintPreview(
     };
 
     let toolbar = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Group).label("Print preview controls"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Group)
+                .label("Print preview controls"),
+        )
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()

@@ -18,8 +18,8 @@ mod signal_tests;
 mod tests;
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::input::{TerminalInput, VtInputDecoder};
@@ -92,6 +92,7 @@ pub(super) static SIG_EXIT: AtomicBool = AtomicBool::new(false);
 pub(super) static SIG_RESIZE: AtomicBool = AtomicBool::new(false);
 pub(super) static SUSPEND_REQUESTED: AtomicBool = AtomicBool::new(false);
 pub(super) static KITTY_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
+static LINEAR_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(super) static ALT_SCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub(super) static GUARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PANIC_HOOK_ONCE: Once = Once::new();
@@ -403,6 +404,16 @@ impl Drop for UnparkGuard<'_> {
 }
 
 impl TtyDriver {
+    /// Enter raw keyboard mode without negotiating VT protocols or changing the screen.
+    pub fn enter_linear() -> io::Result<Self> {
+        Self::enter_raw(false, true)
+    }
+
+    /// Whether terminal escape output is disabled for this session.
+    pub fn is_linear(&self) -> bool {
+        LINEAR_ACTIVE.load(Ordering::Acquire)
+    }
+
     /// Returns `true` while the TTY driver is parked in cooked/original mode (e.g. during
     /// `SIGTSTP` suspend or an interactive subprocess handoff).
     #[inline]
@@ -466,7 +477,9 @@ impl TtyDriver {
         } else {
             LEAVE_TUI_MODES_NO_ALT
         });
-        self.write_all(&seq)?;
+        if !self.is_linear() {
+            self.write_all(&seq)?;
+        }
         self.drain_queries(decoder, DEFAULT_QUERY_DRAIN_WAIT);
         self.park_platform()?;
         GUARD_ACTIVE.store(false, Ordering::Release);
@@ -485,6 +498,9 @@ impl TtyDriver {
         self.alt_screen = alt_screen;
         GUARD_ACTIVE.store(true, Ordering::Release);
         self.parked = false;
+        if self.is_linear() {
+            return Ok(());
+        }
 
         let mut seq = Vec::with_capacity(
             ENTER_TUI_MODES.len() + MODE_2027_ENABLE.len() + KITTY_KB_PUSH.len(),

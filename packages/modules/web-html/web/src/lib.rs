@@ -58,11 +58,17 @@
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod close_watch;
 mod form;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod history_guard;
 mod overlay;
 mod plain_overlay;
 mod semantics;
 mod stream_boundary;
 mod table_cell;
+#[cfg(target_arch = "wasm32")]
+mod toast_portal;
+#[cfg(target_arch = "wasm32")]
+mod top_layer;
 
 pub use form::HtmlFormWebSystem;
 pub use overlay::ClientRect;

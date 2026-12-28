@@ -108,7 +108,7 @@ pub fn CameraShowcaseCard() -> impl View {
                         move || (preview_sid_rx.get(), fit_mode.get(), mirror_mode.get()),
                         |tx, node, &(sid, fit, mirror)| {
                             tx.edit::<CameraPreviewTable>(node)
-                                .session_id(sid)
+                                .session_id(nativeview_camera::CameraSessionId(sid))
                                 .fit(fit)
                                 .mirror(mirror)
                                 .orientation_lock(CameraOrientationLock::Auto);

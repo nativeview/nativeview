@@ -6,7 +6,7 @@ use std::path::Path;
 
 use nativeview_updater::native::delta as canonical;
 
-/// 8-byte magic header identifying an NVE zstd binary delta patch (`"NVDELTA1"`).
+/// 8-byte magic header identifying a NativeView zstd binary delta patch (`"NVDELTA1"`).
 pub const NVDELTA_MAGIC: &[u8; 8] = canonical::NVDELTA_MAGIC;
 /// Current `.nvdelta` container format version (`1`).
 pub const NVDELTA_VERSION: u32 = canonical::NVDELTA_VERSION;

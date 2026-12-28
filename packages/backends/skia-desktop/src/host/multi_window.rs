@@ -66,6 +66,13 @@ pub enum HostWakeEvent {
     ExternalFrame,
     /// Display-link or vblank tick fired for `WindowId`.
     VsyncTick(WindowId),
+    /// Soft/touch keyboard occlusion geometry changed for `window_id` (Win32 `IInputPane`).
+    KeyboardInsets {
+        /// Target winit window receiving the updated touch-keyboard occlusion.
+        window_id: WindowId,
+        /// Canonical bottom-docked keyboard occlusion geometry in client DIPs.
+        insets: nativeview_abi::KeyboardInsets,
+    },
 }
 
 /// Optional callback invoked before closing a surface; returning `false` vetoes the close.
@@ -102,6 +109,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) presenter: WindowPresenter,
     pub(crate) a11y_adapter: Box<dyn A11yWindowAdapter>,
     pub(crate) vsync_pacer: WindowVsyncPacer,
+    pub(crate) _input_pane_guard: Option<Box<dyn Any>>,
     pub(crate) window: Arc<Window>,
     pub(crate) session: DesktopSession<A>,
     pub(crate) recovery: PresenterRecoveryState,
@@ -114,6 +122,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) ime_allowed: bool,
     pub(crate) last_ime_cursor_rect: Option<LayoutRect>,
     pub(crate) last_cursor: CursorKind,
+    pub(crate) last_display_corners: Option<nativeview_abi::DisplayCornerRadii>,
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     pub(crate) a11y_synced_store_gen: u32,
     pub(crate) redraw_pending: bool,
@@ -170,6 +179,15 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             self.last_cursor = next;
             self.window.set_cursor(Cursor::Icon(cursor_kind_to_winit(next)));
         }
+    }
+
+    pub(crate) fn sync_display_corners(&mut self) -> bool {
+        let next = crate::host::display_corners::query_window_display_corners(&self.window);
+        if self.last_display_corners == Some(next) {
+            return false;
+        }
+        self.last_display_corners = Some(next);
+        self.session.set_display_corners(next)
     }
 
     pub(crate) fn sync_title(&self) {

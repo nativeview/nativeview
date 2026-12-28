@@ -120,13 +120,7 @@ impl Modifier for TierDataAttrsModifier {
 }
 
 fn card_style() -> TypedStyle {
-    TypedStyle::new()
-        .flex_col()
-        .gap(10.0)
-        .padding(14.0)
-        .bg(ColorRgba::rgb(30, 41, 59))
-        .border(1.0, ColorRgba::rgb(51, 65, 85))
-        .radius(10.0)
+    TypedStyle::card_panel(14.0, 10.0, 10.0, ColorRgba::rgb(30, 41, 59), ColorRgba::rgb(51, 65, 85))
 }
 
 fn button_style(active: bool) -> TypedStyle {

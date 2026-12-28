@@ -348,7 +348,7 @@ fn live_packaging_release_updater_and_deploy_end_to_end() {
     assert_eq!(&delta_bytes[..8], NVDELTA_MAGIC);
     assert!(delta_bytes.len() > NVDELTA_HEADER_LEN);
     let parsed_delta_hdr = parse_nvdelta_header(&delta_bytes).expect("96-byte NVDELTA1 header");
-    assert_eq!(parsed_delta_hdr.target_len, fs::metadata(&v2_delta_dst).unwrap().len());
+    assert_eq!(parsed_delta_hdr.target_len.raw(), fs::metadata(&v2_delta_dst).unwrap().len());
 
     // Stage ALL immutable v2.0.0 artifacts under `<pub_dir>/2.0.0/` matching `ReleasePublicationLayout`.
     for dir in &manifest_artifact_dirs {

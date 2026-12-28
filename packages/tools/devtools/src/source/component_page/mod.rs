@@ -8,10 +8,10 @@ use nativeview_engine::devtools::{
     ComponentInfo, ComponentPageRequest, ComponentPageStatus, ComponentPageSurroundings,
     ComponentQuery, ComponentUse, DevToolsRequest, DevToolsResponse, SourceRequest,
 };
-use nativeview_reactive::{untrack, LocalSignal};
+use nativeview_reactive::{LocalSignal, untrack};
 
-pub(crate) use controls::component_page_controls_view;
 use crate::state::DevToolsState;
+pub(crate) use controls::component_page_controls_view;
 
 /// Internal primitive/provider wrappers skipped when choosing the default component target in an
 /// ancestor stack (e.g. `App > Button > Pressable > Pressable` defaults to `Button`, while still
@@ -105,7 +105,10 @@ impl DevToolsState {
         )) {
             DevToolsResponse::ComponentPage(status) => {
                 self.source.component_page.open.set(status.open);
-                self.source.component_page.surroundings.set(status.surroundings);
+                self.source
+                    .component_page
+                    .surroundings
+                    .set(status.surroundings);
                 self.source.component_page.status.set(Some(status.clone()));
                 status.open
             }
@@ -136,18 +139,18 @@ impl DevToolsState {
                 };
                 let mut cur = node_id;
                 for _ in 0..128 {
-                    let Some(node) = snap.nodes.iter().find(|n| n.node_id == cur) else {
+                    let Some(node) = snap.nodes.iter().find(|n| n.node_id.raw() == cur) else {
                         return false;
                     };
-                    if overlay_root == Some(node.node_id)
+                    if overlay_root == Some(node.node_id.raw())
                         || node.test_id.as_deref() == Some("nv-comp-page-overlay")
                     {
                         return true;
                     }
-                    if node.parent_id == 0 || node.parent_id == cur {
+                    if node.parent_id.is_null() || node.parent_id.raw() == cur {
                         return false;
                     }
-                    cur = node.parent_id;
+                    cur = node.parent_id.raw();
                 }
                 false
             })
@@ -186,7 +189,10 @@ impl DevToolsState {
     /// Picks a specific ancestor index from `detail.components` (`0` = outermost) and switches
     /// the Component Page to it immediately when open.
     pub fn select_component_page_target(&self, index: usize) {
-        self.source.component_page.selected_target_idx.set(Some(index));
+        self.source
+            .component_page
+            .selected_target_idx
+            .set(Some(index));
         if untrack(|| self.source.component_page.open.get()) {
             self.open_component_page();
         }
@@ -216,12 +222,18 @@ impl DevToolsState {
                     .filter(|&i| i < d.components.len())
                     .or_else(|| default_component_index(&d.components))?;
                 let comp = d.components.get(idx)?;
-                Some((d.node_id, idx as u16, comp.name.clone(), comp.defined.clone()))
+                Some((
+                    d.node_id.raw(),
+                    idx as u16,
+                    comp.name.clone(),
+                    comp.defined.clone(),
+                ))
             })
         });
         let Some((node_id, stack_idx, comp_name, defined)) = target else {
-            self.status_error
-                .set(Some("Select a node inside a component to open its Component Page".into()));
+            self.status_error.set(Some(
+                "Select a node inside a component to open its Component Page".into(),
+            ));
             return;
         };
 
@@ -247,7 +259,13 @@ impl DevToolsState {
                 );
             });
         } else {
-            self.send_open_component_page(Some(node_id), defined, Some(stack_idx), surroundings, None);
+            self.send_open_component_page(
+                Some(node_id),
+                defined,
+                Some(stack_idx),
+                surroundings,
+                None,
+            );
         }
     }
 
@@ -270,7 +288,10 @@ impl DevToolsState {
         )) {
             DevToolsResponse::ComponentPage(status) => {
                 self.source.component_page.open.set(status.open);
-                self.source.component_page.surroundings.set(status.surroundings);
+                self.source
+                    .component_page
+                    .surroundings
+                    .set(status.surroundings);
                 self.source.component_page.status.set(Some(status));
                 self.status_error.set(None);
             }
@@ -290,7 +311,9 @@ impl DevToolsState {
 
     /// Closes the in-app Component Page overlay if open.
     pub fn close_component_page(&self) {
-        match self.request(&DevToolsRequest::SetComponentPage(ComponentPageRequest::Close)) {
+        match self.request(&DevToolsRequest::SetComponentPage(
+            ComponentPageRequest::Close,
+        )) {
             DevToolsResponse::ComponentPage(status) => {
                 self.source.component_page.open.set(status.open);
                 self.source.component_page.status.set(Some(status));
@@ -327,7 +350,10 @@ impl DevToolsState {
         }
     }
 
-    fn mutate_component_page_surroundings(&self, edit: impl FnOnce(&mut ComponentPageSurroundings)) {
+    fn mutate_component_page_surroundings(
+        &self,
+        edit: impl FnOnce(&mut ComponentPageSurroundings),
+    ) {
         if untrack(|| self.source.component_page.open.get()) {
             let _ = self.sync_component_page_status();
         }
@@ -344,7 +370,11 @@ impl DevToolsState {
     /// Toggles Dark mode on/off (between `Some(true)` and `None` inherit).
     pub fn toggle_component_page_dark(&self) {
         self.mutate_component_page_surroundings(|s| {
-            s.dark = if s.dark == Some(true) { None } else { Some(true) };
+            s.dark = if s.dark == Some(true) {
+                None
+            } else {
+                Some(true)
+            };
         });
     }
 

@@ -14,6 +14,7 @@ mod native_decode {
     };
     use nativeview_camera::{
         decode_frame_qr, decode_qr_luma, BarcodeDetected, BarcodeFormat, CpuFrameDesc,
+        FrameSourceId,
         FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer,
         NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
     };
@@ -57,7 +58,7 @@ mod native_decode {
                 timestamp_ns: 1,
                 rotation_deg: 0,
                 mirrored: false,
-                source_id: 1,
+                source_id: FrameSourceId(1),
                 frame_seq: 1,
                 planes,
             },

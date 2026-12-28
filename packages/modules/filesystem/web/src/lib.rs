@@ -9,6 +9,11 @@
 
 #![warn(missing_docs)]
 
+#[cfg(target_arch = "wasm32")]
+mod dropped;
+#[cfg(target_arch = "wasm32")]
+pub use dropped::WebDroppedFile;
+
 use std::sync::Arc;
 
 use nativeview_abi::OwnedHostOps;

@@ -4,7 +4,10 @@ use nativeview_abi::{
     EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::ext::input::{DefaultAction, Disposition};
-use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
+use nativeview_layout::{
+    CloseRequestAction, DynLayoutEngine, LaidOutScene, PointerOutcomeFlags, ScrollInputKind,
+    ScrollTouchPhase,
+};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::tables::Scroll;
 
@@ -51,8 +54,24 @@ impl RuntimeInner {
         let ts = TimestampUs(now_ms.saturating_mul(1_000));
         {
             let (store, _, state) = self.split_store_and_state();
+            let hit_ov = crate::publish::PublishHitOverrides::of(
+                &state.publish_overrides,
+                &state.override_buffers,
+                &state.top_layer_shadow,
+                state.hit_overrides_source_id,
+                state.hit_overrides_epoch,
+            );
             if let Some(scene) = state.scene.as_mut() {
-                scene.push_changed_layout_events(store, changes, surface_id, ts, &mut batch);
+                match hit_ov {
+                    Some(ref ov) => {
+                        scene.push_changed_layout_events_with_overrides(
+                            store, changes, surface_id, ts, ov, &mut batch,
+                        );
+                    }
+                    None => {
+                        scene.push_changed_layout_events(store, changes, surface_id, ts, &mut batch);
+                    }
+                }
             }
         }
         let dirty = if batch.is_empty() {
@@ -122,9 +141,9 @@ impl RuntimeInner {
         if dispatched_to_app {
             self.apply_pointer_capture_requests();
         }
-        outcome.pointer = prepared.outcome;
+        outcome.pointer.insert(prepared.outcome);
         outcome.scene_dirty |= prepared.scene_dirty;
-        outcome.gesture_pending = prepared.gesture_pending;
+        outcome.gesture_pending |= prepared.gesture_pending;
         outcome
     }
 
@@ -224,14 +243,18 @@ impl RuntimeInner {
             events
         };
         let mut dispatched_to_app = false;
+        let mut wheel_pointer = PointerOutcomeFlags::empty();
+        let mut wheel_gesture_pending = false;
         if !app_events.is_empty() {
             dispatched_to_app = true;
-            let (app_dirty, da_scene_dirty, app_disp, da_prevent) =
+            let (app_dirty, da_scene_dirty, app_disp, da_prevent, wp, wg) =
                 self.dispatch_app_with_default_actions(surface_id, app_events, close_done);
             dirty |= app_dirty;
             scene_dirty |= da_scene_dirty;
             disposition = merge_disposition(disposition, app_disp);
             prevent_default |= da_prevent;
+            wheel_pointer.insert(wp);
+            wheel_gesture_pending |= wg;
         }
 
         if took_filter_scratch {
@@ -246,6 +269,7 @@ impl RuntimeInner {
                 dirty |= app.dispatch_events(synthetic.as_validated());
                 let _ = app.take_close_request();
                 let _ = app.take_key_outcome();
+                let _ = app.take_default_prevented();
             }
             synthetic.clear();
             self.state.input_synthetic_scratch = synthetic;
@@ -259,8 +283,8 @@ impl RuntimeInner {
                 dirty,
                 scene_dirty,
                 disposition,
-                pointer: nativeview_layout::PointerOutcomeFlags::empty(),
-                gesture_pending: false,
+                pointer: wheel_pointer,
+                gesture_pending: wheel_gesture_pending,
             },
             dispatched_to_app,
         )
@@ -275,6 +299,7 @@ impl RuntimeInner {
             let dirty = app.dispatch_events(batch.as_validated());
             let _ = app.take_close_request();
             let _ = app.take_key_outcome();
+            let _ = app.take_default_prevented();
             dirty
         });
         self.state.close_request_batch = batch;
@@ -291,7 +316,7 @@ impl RuntimeInner {
         surface_id: SurfaceId,
         events: ValidatedEvents<'_>,
         close_done: &mut bool,
-    ) -> (bool, bool, Disposition, bool) {
+    ) -> (bool, bool, Disposition, bool, PointerOutcomeFlags, bool) {
         let da_mask = self.state.default_actions.kinds_mask();
         let da_scroll_mask = self.state.default_actions.scroll_kinds_mask();
         let has_scene = self.state.scene.is_some();
@@ -299,6 +324,8 @@ impl RuntimeInner {
         let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
         let mut prevent_default = false;
+        let mut wheel_pointer = PointerOutcomeFlags::empty();
+        let mut wheel_gesture_pending = false;
         let mut close_dispatched = *close_done;
         let mut menu_dispatched = false;
         let mut rest = events;
@@ -307,19 +334,39 @@ impl RuntimeInner {
             let end = rest
                 .iter()
                 .position(|ev| {
-                    (has_scene && (ev.is_close_request_key_down() || ev.is_context_menu_key_down()))
+                    ev.interaction() == Some(InteractionEvent::Paste)
+                        || (has_scene
+                            && (ev.is_close_request_key_down()
+                                || ev.is_context_menu_key_down()
+                                || (ev.interaction() == Some(InteractionEvent::Wheel)
+                                    && !ev.node().is_null())))
                         || ev.interaction().is_some_and(|k| da_mask.contains(k))
                         || ev.scroll_event().is_some_and(|k| da_scroll_mask.contains(k))
                 })
-                .map_or(rest.len(), |i| i + 1);
+                .map_or(rest.len(), |i| {
+                    // Isolate `Wheel` and `Paste` into their own slices when preceded by earlier
+                    // events so an earlier event's `prevent_default()` cannot leak onto them.
+                    let is_isolated_boundary = rest.get(i).is_some_and(|ev| {
+                        ev.interaction() == Some(InteractionEvent::Paste)
+                            || (has_scene
+                                && ev.interaction() == Some(InteractionEvent::Wheel)
+                                && !ev.node().is_null())
+                    });
+                    if is_isolated_boundary && i > 0 { i } else { i + 1 }
+                });
             let (part, tail) = rest.split_at(end);
 
-            let (part_dirty, close_req, key_outcome) = {
+            let (part_dirty, close_req, key_outcome, app_default_prevented) = {
                 let Some(app) = self.app.as_mut() else {
                     break;
                 };
                 let d = app.dispatch_events(part);
-                (d, app.take_close_request(), app.take_key_outcome())
+                (
+                    d,
+                    app.take_close_request(),
+                    app.take_key_outcome(),
+                    app.take_default_prevented(),
+                )
             };
             dirty |= part_dirty;
             let unconsumed_key = key_outcome.is_unconsumed();
@@ -328,6 +375,11 @@ impl RuntimeInner {
             let is_close_key = boundary_ev.is_some_and(|ev| ev.is_close_request_key_down());
             let is_key_down =
                 boundary_ev.is_some_and(|ev| ev.interaction() == Some(InteractionEvent::KeyDown));
+            let is_paste =
+                boundary_ev.is_some_and(|ev| ev.interaction() == Some(InteractionEvent::Paste));
+            let is_wheel = boundary_ev.is_some_and(|ev| {
+                ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null()
+            });
             let matches_da = boundary_ev.is_some_and(|ev| {
                 ev.interaction().is_some_and(|k| da_mask.contains(k))
                     || ev.scroll_event().is_some_and(|k| da_scroll_mask.contains(k))
@@ -337,6 +389,85 @@ impl RuntimeInner {
                 disposition,
                 app_key_disposition(part, part_dirty, close_req, key_outcome),
             );
+            if is_paste && app_default_prevented {
+                prevent_default = true;
+                disposition = merge_disposition(disposition, Disposition::ConsumedPreventDefault);
+            }
+
+            // Built-in native scroll-chain default action for `Wheel` events that had an ancestor
+            // listener: runs only when no listener called `prevent_default()`, preventing double
+            // scrolling or leaking vertical scroll when a horizontal affordance redirected it.
+            let mut wheel_handled = false;
+            if has_scene && is_wheel && let Some(ev) = boundary_ev {
+                if app_default_prevented {
+                    prevent_default = true;
+                    wheel_handled = true;
+                } else {
+                    let (store, _, state) = self.split_store_and_state();
+                    let watch_snap = state
+                        .input_interceptors
+                        .scroll_kinds_mask()
+                        .contains(ScrollEvent::Snap);
+                    let hit_ov = crate::publish::PublishHitOverrides::of(
+                        &state.publish_overrides,
+                        &state.override_buffers,
+                        &state.top_layer_shadow,
+                        state.hit_overrides_source_id,
+                        state.hit_overrides_epoch,
+                    );
+                    if let Some(scene) = state.scene.as_mut() {
+                        let o = scene.apply_scroll_chain(
+                            store,
+                            ev.node(),
+                            ev.delta_x(),
+                            ev.delta_y(),
+                            ScrollInputKind::SmoothPixels {
+                                phase: ScrollTouchPhase::None,
+                                timestamp_ms: ev.timestamp().0 / 1_000,
+                            },
+                        );
+                        if o.consumed_x || o.consumed_y || o.any_visual_changed {
+                            wheel_pointer.insert(PointerOutcomeFlags::CONSUMED);
+                            wheel_handled = true;
+                        }
+                        scene_dirty |= o.any_visual_changed;
+                        state.needs_publish |= o.any_visual_changed;
+                        wheel_gesture_pending |= o.active_physics;
+                        scene.push_scroll_events(
+                            store,
+                            ev.surface(),
+                            ev.timestamp(),
+                            scene.last_scroll_chain_clamped_changed(),
+                            &mut state.input_synthetic_scratch,
+                        );
+                        if o.any_visual_changed {
+                            match hit_ov {
+                                Some(ref ov) => {
+                                    scene.push_visibility_events_with_overrides(
+                                        store, ev.surface(), ev.timestamp(), ov, &mut state.input_synthetic_scratch,
+                                    );
+                                }
+                                None => {
+                                    scene.push_visibility_events(
+                                        store, ev.surface(), ev.timestamp(), &mut state.input_synthetic_scratch,
+                                    );
+                                }
+                            }
+                        }
+                        if !scene.last_physics_snapped_nodes().is_empty() {
+                            scene.push_scroll_snap_events(
+                                store,
+                                ev.surface(),
+                                ev.timestamp(),
+                                scene.last_physics_snapped_nodes(),
+                                watch_snap,
+                                &mut state.input_synthetic_scratch,
+                            );
+                            scene.clear_physics_snapped_nodes();
+                        }
+                    }
+                }
+            }
 
             // Static #0 CloseRequestAction FIRST ([INV:close-request-single-path]): at most once
             // per batch because the scene is not re-laid out mid-batch; subsequent close keys in
@@ -384,6 +515,7 @@ impl RuntimeInner {
 
             // Dynamic DefaultActions #1..N AFTER #0 (non-KeyDown gated on `!part_dirty`).
             if !handled_by_close_request
+                && !wheel_handled
                 && matches_da
                 && let Some(ev) = boundary_ev
             {
@@ -418,6 +550,13 @@ impl RuntimeInner {
         }
 
         *close_done = close_dispatched;
-        (dirty, scene_dirty, disposition, prevent_default)
+        (
+            dirty,
+            scene_dirty,
+            disposition,
+            prevent_default,
+            wheel_pointer,
+            wheel_gesture_pending,
+        )
     }
 }

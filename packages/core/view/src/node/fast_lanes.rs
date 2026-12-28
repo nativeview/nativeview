@@ -4,102 +4,36 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+use crate::origins;
 use nativeview_abi::{
     ColorRgba, DragDropEvent, EventId, InteractionEvent, LayoutEvent, ScrollEvent,
+    VisibilityOptions,
 };
-use crate::origins;
 use nativeview_reactive::{
     create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope,
 };
-use nativeview_store::{
-    HasEvents, Length, NodeId, NvTable, Rgba, TableKey, Transaction, ValidatedEvent,
-};
+use nativeview_store::{HasEvents, Length, NodeId, NvTable, TableKey, ValidatedEvent};
 use nativeview_style::{
-    TypedStyle, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
-    S_OUTLINE_WIDTH, S_Z_INDEX,
+    S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_WIDTH, S_Z_INDEX, TypedStyle,
 };
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    DebugId, Display, DragDrop, Interaction, Layout, MaintainVisibleContentPosition, Responsive,
-    Scroll, Typography, Visual,
+    Accessibility, DebugId, Display, DragDrop, Interaction, Layout, Scroll, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::{MountCx, with_mount_cx};
 use crate::events::{CustomEventModifier, EventCx, RawEventModifier, TypedEventModifier};
 use crate::hooks::NodeRef;
-use crate::modifier::{AriaProps, Modifier, WhenModifier, WhenTableModifier};
-use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, Prop};
+use crate::modifier::{AriaProps, Modifier, OnVisibleModifier, WhenModifier, WhenTableModifier};
+use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, Prop};
 
-use super::{
-    mount_static_style_only, mount_style_only, ElementCore, ElementStyle, LeafNode, Node, TextView,
-};
-
-#[inline]
-fn color_to_rgba(c: ColorRgba) -> Rgba {
-    Rgba::new(c.r, c.g, c.b, c.a)
-}
-
-fn write_show_on(tx: &mut Transaction<'_>, node: NodeId, q: Option<MediaQuery>) {
-    match q {
-        Some(mq) => {
-            let (w, env) = Responsive::pack_media_query(mq);
-            tx.edit::<Responsive>(node)
-                .show_on_widths(w)
-                .show_on_env(env);
-        }
-        None => {
-            if tx.store().has::<Responsive>(node) {
-                tx.edit::<Responsive>(node)
-                    .show_on_widths(0)
-                    .show_on_env(0);
-            }
-        }
-    }
-}
+use super::style_lanes::{color_to_rgba, write_show_on};
+use super::{ElementCore, LeafNode, Node, TextView};
 
 #[origins(callers)]
 impl ElementCore {
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn set_style_static(&mut self, style: TypedStyle) {
-        self.style = ElementStyle::Static(style);
-        if self.class.is_none() {
-            self.style_hook = Some(mount_static_style_only);
-        }
-    }
-
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn set_style_prop(&mut self, prop: Prop<TypedStyle>) {
-        self.style = ElementStyle::Required(prop);
-        if self.class.is_none() {
-            self.style_hook = Some(mount_style_only);
-        }
-    }
-
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn set_style_none(&mut self) {
-        self.style = ElementStyle::None;
-        if self.class.is_none() {
-            self.style_hook = None;
-        }
-    }
-
-    #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn set_style_opt_prop(&mut self, prop: OptProp<TypedStyle>) {
-        self.style = ElementStyle::Optional(prop);
-        if self.class.is_none() {
-            self.style_hook = Some(mount_style_only);
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn set_style<M>(&mut self, prop: impl IntoProp<TypedStyle, M>) {
-        match prop.into_static_or_prop() {
-            Ok(style) => self.set_style_static(style),
-            Err(prop) => self.set_style_prop(prop),
-        }
-    }
-
     #[inline(always)]
     pub(crate) fn set_style_opt<M>(&mut self, prop: impl IntoOptProp<TypedStyle, M>) {
         match prop.into_static_or_opt_prop() {
@@ -110,11 +44,9 @@ impl ElementCore {
     }
 }
 
-struct NodeRefMod(NodeRef);
-
-impl Modifier for NodeRefMod {
+impl Modifier for NodeRef {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let node_ref = self.0;
+        let node_ref = self;
         node_ref.bind(node);
         let cur_scope = current_scope_id();
         let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
@@ -203,7 +135,8 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn transform<M>(mut self, value: impl IntoProp<Transform2D, M>) -> Self {
                 self.core.override_mask.mark_transform();
-                self.core.push_fast(value.into_fast_op(|tx, node, tf: Transform2D| tf.write(tx, node)));
+                self.core
+                    .push_fast(value.into_fast_op(|tx, node, tf: Transform2D| tf.write(tx, node)));
                 self
             }
 
@@ -272,7 +205,11 @@ macro_rules! impl_element_builders {
             pub fn outline_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_WIDTH);
                 self.core.push_fast(value.into_fast_op(|tx, n, v| {
-                    tx.edit::<Visual>(n).outline_width(if v.is_finite() { v.max(0.0) } else { 0.0 });
+                    tx.edit::<Visual>(n).outline_width(if v.is_finite() {
+                        v.max(0.0)
+                    } else {
+                        0.0
+                    });
                 }));
                 self
             }
@@ -282,7 +219,8 @@ macro_rules! impl_element_builders {
             pub fn outline_offset<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
                 self.core.override_mask.mark_style(S_OUTLINE_OFFSET);
                 self.core.push_fast(value.into_fast_op(|tx, n, v| {
-                    tx.edit::<Visual>(n).outline_offset(if v.is_finite() { v } else { 0.0 });
+                    tx.edit::<Visual>(n)
+                        .outline_offset(if v.is_finite() { v } else { 0.0 });
                 }));
                 self
             }
@@ -341,8 +279,7 @@ macro_rules! impl_element_builders {
             #[inline]
             pub fn show_on<M>(mut self, value: impl IntoOptProp<MediaQuery, M>) -> Self {
                 self.core.override_mask.mark_show_on();
-                self.core
-                    .push_fast(value.into_opt_fast_op(write_show_on));
+                self.core.push_fast(value.into_opt_fast_op(write_show_on));
                 self
             }
 
@@ -362,6 +299,7 @@ macro_rules! impl_element_builders {
             }
 
             /// Conditionally applies the modifier returned by `factory` whenever `cond` is `true`.
+            #[track_caller]
             #[inline]
             pub fn when<M, Mod: Modifier + 'static>(
                 mut self,
@@ -373,6 +311,7 @@ macro_rules! impl_element_builders {
             }
 
             /// Conditionally applies a modifier for table `T`, detaching `T` when `cond` becomes `false`.
+            #[track_caller]
             #[inline]
             pub fn when_table<T: NvTable, M, Mod: Modifier + 'static>(
                 mut self,
@@ -497,85 +436,159 @@ macro_rules! impl_element_builders {
 
             /// Registers a scroll (`ScrollEvent::Scroll`) listener on this node.
             #[inline]
-            pub fn on_scroll(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+            pub fn on_scroll(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
                 self.on_event::<Scroll>(ScrollEvent::Scroll, handler)
             }
 
             /// Registers a scroll-snap (`ScrollEvent::Snap`) listener on this node.
             #[inline]
-            pub fn on_scroll_snap(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+            pub fn on_scroll_snap(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
                 self.on_event::<Scroll>(ScrollEvent::Snap, handler)
             }
 
             /// Registers a speculative scroll-prepare (`ScrollEvent::Prepare`) listener on this node.
             #[inline]
-            pub fn on_scroll_prepare(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+            pub fn on_scroll_prepare(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
                 self.on_event::<Scroll>(ScrollEvent::Prepare, handler)
             }
 
             /// Registers a layout-change (`LayoutEvent::Layout`) listener on this node.
             #[inline]
-            pub fn on_layout(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+            pub fn on_layout(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
                 self.on_event::<Layout>(LayoutEvent::Layout, handler)
             }
 
             /// Registers a size-only (`LayoutEvent::Resize`) listener on this node (skips `(x, y)` shifts / Web readbacks).
             #[inline]
-            pub fn on_resize(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+            pub fn on_resize(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
                 self.on_event::<Layout>(LayoutEvent::Resize, handler)
+            }
+
+            /// Registers a viewport visibility (`LayoutEvent::Visibility`) listener with default
+            /// options (`threshold = 0.0`, `root_margin = [0; 4]`, `once = false`).
+            #[inline]
+            pub fn on_visible(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
+                self.on_visible_with(VisibilityOptions::DEFAULT, handler)
+            }
+
+            /// Registers a viewport visibility (`LayoutEvent::Visibility`) listener with custom
+            /// [`VisibilityOptions`] (`threshold`, `root_margin`, `once`).
+            #[inline]
+            pub fn on_visible_with(
+                mut self,
+                options: VisibilityOptions,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
+                self.core
+                    .push_static_mod(OnVisibleModifier::new(options, handler));
+                self
+            }
+
+            /// Registers a clipboard paste (`InteractionEvent::Paste`) listener on this node.
+            ///
+            /// Call [`EventCx::paste_payload`] to inspect plain text, sanitized/raw HTML, and
+            /// zero-copy pasted image/file bytes, and [`EventCx::prevent_default`] to suppress
+            /// the host's default text insertion.
+            #[inline]
+            pub fn on_paste(
+                self,
+                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
+            ) -> Self {
+                self.on_event::<Interaction>(InteractionEvent::Paste, handler)
             }
 
             /// Opts this node into receiving surface-wide keyboard events when `enabled` is `true`.
             #[inline]
             pub fn global_key_target<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
+                self.core.push_mod(GlobalKeyTargetMod(enabled.into_prop()));
+                self
+            }
+
+            /// Sets author-controlled HTML `inert` on this node and its subtree.
+            #[inline]
+            pub fn inert<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
+                self.core.push_fast(enabled.into_fast_op(|tx, n, v| {
+                    tx.edit::<Interaction>(n).inert(v);
+                }));
+                self
+            }
+
+            /// Sets HTML `hidden="until-found"` collapsed-but-searchable state on this node.
+            #[inline]
+            pub fn until_found<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
+                self.core.push_fast(enabled.into_fast_op(|tx, n, v| {
+                    tx.edit::<Accessibility>(n).until_found(v);
+                }));
+                self
+            }
+
+            /// Sets `aria-keyshortcuts` (`Accessibility::key_shortcuts`) on this node.
+            #[inline]
+            pub fn aria_keyshortcuts<M>(mut self, shortcuts: impl IntoOptTextProp<M>) -> Self {
                 self.core
-                    .push_mod(GlobalKeyTargetMod(enabled.into_prop()));
+                    .push_fast(shortcuts.into_opt_text_fast_op(|tx, n, v| {
+                        if v.is_some() || tx.store().has::<Accessibility>(n) {
+                            tx.edit::<Accessibility>(n).key_shortcuts(v.unwrap_or(""));
+                        }
+                    }));
                 self
             }
 
             /// Binds a [`NodeRef`] to capture this node's [`NodeId`] on mount and clear it on unmount.
             #[inline]
             pub fn node_ref(mut self, node_ref: NodeRef) -> Self {
-                self.core.push_static_mod(NodeRefMod(node_ref));
+                self.core.push_static_mod(node_ref);
                 self
             }
 
             /// Sets the node's optional `DebugId::test_id` string for UI tests and hot-patch targeting.
             #[inline]
             pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
-                self.core
-                    .push_fast(id.into_opt_text_fast_op(|tx, n, v| {
-                        if v.is_some() || tx.store().has::<DebugId>(n) {
-                            tx.edit::<DebugId>(n).test_id(v.unwrap_or(""));
-                        }
-                    }));
+                self.core.push_fast(id.into_opt_text_fast_op(|tx, n, v| {
+                    if v.is_some() || tx.store().has::<DebugId>(n) {
+                        tx.edit::<DebugId>(n).test_id(v.unwrap_or(""));
+                    }
+                }));
                 self
             }
-
             /// Sets the node's optional `DebugId::id` identifier (also used by ARIA IDREFs).
             #[inline]
             pub fn debug_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
-                self.core
-                    .push_fast(id.into_opt_text_fast_op(|tx, n, v| {
-                        if v.is_some() || tx.store().has::<DebugId>(n) {
-                            tx.edit::<DebugId>(n).id(v.unwrap_or(""));
-                        }
-                    }));
+                self.core.push_fast(id.into_opt_text_fast_op(|tx, n, v| {
+                    if v.is_some() || tx.store().has::<DebugId>(n) {
+                        tx.edit::<DebugId>(n).id(v.unwrap_or(""));
+                    }
+                }));
                 self
             }
-
             /// Sets the node's optional `DebugId::slot` diagnostic label.
             #[inline]
             pub fn slot<M>(mut self, slot: impl IntoOptTextProp<M>) -> Self {
-                self.core
-                    .push_fast(slot.into_opt_text_fast_op(|tx, n, v| {
-                        if v.is_some() || tx.store().has::<DebugId>(n) {
-                            tx.edit::<DebugId>(n).slot(v.unwrap_or(""));
-                        }
-                    }));
+                self.core.push_fast(slot.into_opt_text_fast_op(|tx, n, v| {
+                    if v.is_some() || tx.store().has::<DebugId>(n) {
+                        tx.edit::<DebugId>(n).slot(v.unwrap_or(""));
+                    }
+                }));
                 self
             }
-
             /// Applies typed WAI-ARIA [`AriaProps`] to this node's `Accessibility` row.
             #[inline]
             pub fn aria(mut self, props: AriaProps) -> Self {
@@ -589,19 +602,3 @@ macro_rules! impl_element_builders {
 impl_element_builders!(Node);
 impl_element_builders!(LeafNode);
 impl_element_builders!(TextView);
-
-#[origins(callers)]
-impl Node {
-    /// Configures or disables synchronous pre-paint `maintainVisibleContentPosition` scroll-anchor
-    /// preservation directly on this container node.
-    #[inline]
-    pub fn maintain_visible_content_position<M>(
-        mut self,
-        value: impl IntoOptProp<MaintainVisibleContentPosition, M>,
-    ) -> Self {
-        self.core.push_fast(value.into_opt_fast_op(|tx, n, v| {
-            tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
-        }));
-        self
-    }
-}

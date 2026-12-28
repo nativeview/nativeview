@@ -340,6 +340,26 @@ impl<'a> JsonScanner<'a> {
         self.read_string_tail(Some(out))
     }
 
+    /// Parses either JSON `null` (`None`) or an owned string (`Some`).
+    pub fn parse_opt_string(&mut self) -> Result<Option<String>, JsonError> {
+        if self.peek_kind()? == JsonValueKind::Null {
+            self.parse_null()?;
+            Ok(None)
+        } else {
+            Ok(Some(self.parse_str()?.into_owned()))
+        }
+    }
+
+    /// Parses either JSON `null` (`None`) or an unsigned integer (`Some`).
+    pub fn parse_opt_u64(&mut self) -> Result<Option<u64>, JsonError> {
+        if self.peek_kind()? == JsonValueKind::Null {
+            self.parse_null()?;
+            Ok(None)
+        } else {
+            Ok(Some(self.parse_u64()?))
+        }
+    }
+
     /// Validates and skips a string value without allocating.
     pub fn skip_string(&mut self) -> Result<(), JsonError> {
         self.open_string()?;

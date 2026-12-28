@@ -55,6 +55,7 @@ extern "C" {
 #define nv_as_win_invoke_on_ui nv_as_win_rs_invoke_on_ui
 #define nv_as_win_set_wake_callback nv_as_win_rs_set_wake_callback
 #define nv_as_win_post_wake nv_as_win_rs_post_wake
+#define nv_as_win_set_progress nv_as_win_rs_set_progress
 #define nv_as_win_set_app_badge nv_as_win_rs_set_app_badge
 #define nv_as_win_badge_copy nv_as_win_rs_badge_copy
 #define nv_as_win_convert_monitor_rect nv_as_win_rs_convert_monitor_rect
@@ -120,6 +121,9 @@ int32_t nv_as_win_invoke_on_ui(NvAsWinCore* core, nv_as_win_invoke_cb cb, void* 
 /* Registers and posts a coalesced async wake callback onto the UI thread (headless Surface 1). */
 void nv_as_win_set_wake_callback(NvAsWinCore* core, nv_as_win_wake_cb cb, void* ctx);
 uint8_t nv_as_win_post_wake(NvAsWinCore* core);
+
+void nv_as_win_set_progress(NvAsWinCore* core, uint8_t visible, uint8_t busy,
+                            uint8_t failed, uint8_t paused, uint8_t percent);
 
 int32_t nv_as_win_set_app_badge(
     NvAsWinCore* core,

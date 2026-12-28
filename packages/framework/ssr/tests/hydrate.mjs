@@ -20,7 +20,7 @@ for (const strategy of ["intent", "paint"]) {
         <a href="/other" data-nv-press data-nv-id="8">Other</a>
         <div data-nv-id="99"><a href="/external-page">Plain link</a></div>
         </div><script data-nv-early-link-taps>(${replay.trim().replace(/;$/, "")})("app","Escape")</script>
-        <script data-nv-hydrate="${strategy}" data-src="/boot.js">${boot}</script>
+        <script data-nv-boot-strategy="${strategy}" data-src="/boot.js">${boot}</script>
         <script>
           window.before = document.querySelectorAll("script[src]").length;
           document.links[0].dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));

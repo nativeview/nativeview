@@ -2,8 +2,16 @@ import CNvAbi
 import Foundation
 import NativeViewHost
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - SwiftUI `NvSceneCanvasView`
+
+private struct NvSurfaceRectClipShape: Shape {
+    let rect: CGRect
+    func path(in _: CGRect) -> Path { Path(rect) }
+}
 
 struct NvOverlayComponentLayer: View {
     let controller: NvSurfaceController
@@ -12,15 +20,49 @@ struct NvOverlayComponentLayer: View {
 
     var body: some View {
         ForEach(descriptors) { desc in
-            let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
-            if !outer.isNull, outer.width > 0, outer.height > 0,
-               let comp = components.overlayComponent(for: desc.tableKey)
-            {
-                comp.makeView(descriptor: desc, controller: controller)
-                    .frame(width: outer.width, height: outer.height)
-                    .position(x: outer.midX, y: outer.midY)
-                    .opacity(desc.opacity)
+            if let comp = components.overlayComponent(for: desc.tableKey) {
+                if let mat = desc.transform {
+                    if desc.frame.width > 0, desc.frame.height > 0 {
+                        let base = comp.makeView(descriptor: desc, controller: controller)
+                            .frame(width: desc.frame.width, height: desc.frame.height)
+                        let positioned = applyTransform(base, mat: mat)
+                            .position(x: desc.frame.midX, y: desc.frame.midY)
+                            .opacity(desc.opacity)
+                        if let clip = desc.visibleClip {
+                            ZStack(alignment: .topLeading) {
+                                Color.clear.allowsHitTesting(false)
+                                positioned
+                            }
+                            .clipShape(NvSurfaceRectClipShape(rect: clip))
+                        } else {
+                            positioned
+                        }
+                    }
+                } else {
+                    let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
+                    if !outer.isNull, outer.width > 0, outer.height > 0 {
+                        comp.makeView(descriptor: desc, controller: controller)
+                            .frame(width: outer.width, height: outer.height)
+                            .position(x: outer.midX, y: outer.midY)
+                            .opacity(desc.opacity)
+                    }
+                }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func applyTransform<V: View>(_ view: V, mat: NvMat4) -> some View {
+        let m = mat.m
+        if abs(m.3) <= 1e-6 && abs(m.7) <= 1e-6 && m.15.isFinite && abs(m.15) > 1e-6 {
+            let invW = CGFloat(1 / m.15)
+            view.transformEffect(CGAffineTransform(
+                a: CGFloat(m.0) * invW, b: CGFloat(m.1) * invW,
+                c: CGFloat(m.4) * invW, d: CGFloat(m.5) * invW,
+                tx: CGFloat(m.12) * invW, ty: CGFloat(m.13) * invW
+            ))
+        } else {
+            view.projectionEffect(NvSceneRenderer.projectionTransform(of: mat))
         }
     }
 }
@@ -34,6 +76,7 @@ public struct NvSceneCanvasView: View {
     public let backgroundColor: Color?
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Namespace private var zoomNamespace
 
     public init(controller: NvSurfaceController, backgroundColor: Color? = nil) {
@@ -41,6 +84,7 @@ public struct NvSceneCanvasView: View {
     }
 
     public var body: some View {
+        let _ = store.components.setReducedMotion(reducedMotion)
         let layered = store.layeredSceneOverlays(
             includeOverlays: true,
             includeSelectableText: NvSelectableTextSupport.usesNativeOverlays
@@ -61,11 +105,14 @@ public struct NvSceneCanvasView: View {
             }
         }
         .background(GeometryReader { geo in
+            let frame = geo.frame(in: .global)
             Color.clear
-                .onAppear { controller.resize(geo.size, scale: displayScale) }
-                .onChange(of: geo.size) { controller.resize($0, scale: displayScale) }
-                .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
+                .onAppear { controller.resize(geo.size, scale: displayScale, surfaceFrame: frame) }
+                .onChange(of: geo.size) { controller.resize($0, scale: displayScale, surfaceFrame: geo.frame(in: .global)) }
+                .onChange(of: frame) { controller.syncDisplayCorners(surfaceFrame: $0) }
+                .onChange(of: displayScale) { controller.resize(geo.size, scale: $0, surfaceFrame: geo.frame(in: .global)) }
         })
+        .nvMacWindowCornerObserver(controller: controller)
         .nvTvRemoteControls(
             onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseKeyPress(CloseRequestKey.goBack) } : nil
         ) { controller.dispatchTvRemoteCommand($0) }
@@ -74,6 +121,8 @@ public struct NvSceneCanvasView: View {
         }
         .nvCloseRequestKey { controller.forwardCloseKey(CloseRequestKey.escape, down: $0, repeat: $1) }
         .nvTabFocusKey { controller.handleTabKey(reverse: $0) }
+        .onAppear { controller.setReducedMotion(reducedMotion) }
+        .onChange(of: reducedMotion) { controller.setReducedMotion($0) }
         .preferredColorScheme(store.preferredColorScheme)
         .nvZoomDestination(controller: controller, destination: layered.zoomDestination, namespace: zoomNamespace)
         .accessibilityElement(children: .contain)
@@ -184,6 +233,9 @@ struct NvSceneAccessibilityLayer: View {
             parts.append(exp == .false_ ? "collapsed" : "expanded")
         }
         if element.isRequired { parts.append("required") }
+        if element.posInSet > 0 && element.setSize > 0 {
+            parts.append("\(element.posInSet) of \(element.setSize)")
+        }
         return parts.joined(separator: ", ")
     }
 
@@ -212,3 +264,82 @@ public extension NvSceneStore {
         } ?? nil
     }
 }
+
+private extension View {
+    @ViewBuilder
+    func nvMacWindowCornerObserver(controller: NvSurfaceController) -> some View {
+        #if os(macOS)
+        self.overlay(NvMacWindowCornerResolver(controller: controller).allowsHitTesting(false))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+/// Zero-hit-test `NSViewRepresentable` capturing the SwiftUI canvas's hosting `NSWindow` and
+/// tracking fullscreen/resize transitions to keep hardware display corners synchronized.
+private struct NvMacWindowCornerResolver: NSViewRepresentable {
+    let controller: NvSurfaceController
+
+    func makeNSView(context: Context) -> NvMacWindowCornerProbeView {
+        let view = NvMacWindowCornerProbeView()
+        view.controller = controller
+        return view
+    }
+
+    func updateNSView(_ nsView: NvMacWindowCornerProbeView, context: Context) {
+        nsView.controller = controller
+        nsView.sync()
+    }
+}
+
+private final class NvMacWindowCornerProbeView: NSView {
+    weak var controller: NvSurfaceController?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let nc = NotificationCenter.default
+        nc.removeObserver(self)
+        guard let win = window else { return }
+        for name: Notification.Name in [
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+            NSWindow.didResizeNotification,
+            NSWindow.didChangeScreenNotification,
+        ] {
+            nc.addObserver(self, selector: #selector(handleWindowNotification(_:)), name: name, object: win)
+        }
+        sync()
+    }
+
+    override func layout() {
+        super.layout()
+        sync()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        sync()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        sync()
+    }
+
+    @objc private func handleWindowNotification(_ note: Notification) {
+        sync()
+    }
+
+    func sync() {
+        guard window != nil, let controller else { return }
+        controller.attachMacWindowProbeView(self)
+        _ = controller.syncDisplayCorners(surfaceFrame: nil)
+    }
+}
+#endif

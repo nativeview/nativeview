@@ -160,6 +160,12 @@ pub(super) fn run_xcodebuild_device_build(
             app_bundle.display()
         ));
     }
+    let validation_mode = if config.eq_ignore_ascii_case("Debug") {
+        super::validate::IosBundleValidationMode::Development
+    } else {
+        super::validate::IosBundleValidationMode::Distribution
+    };
+    super::validate::validate_ios_device_bundle(&app_bundle, validation_mode)?;
     if let Some(cexe) = clip_exe {
         let clip_bundle = if opts.app_clip {
             app_bundle.clone()

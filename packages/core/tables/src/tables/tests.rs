@@ -68,7 +68,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         bs_field.effects,
         nativeview_abi::table::effect::LAYOUT | nativeview_abi::table::effect::PAINT
     );
-    for name in ["corner_shape", "outline_style", "corners_logical"] {
+    for name in ["corner_shape", "outline_style", "corners_logical", "corner_radius_mode"] {
         let f = Visual::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, vis_field.word, "{name} must share W8 with visibility (0 extra words)");
         assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);
@@ -89,7 +89,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         Visual::DESC.word_effects[iso_field.word as usize],
         nativeview_abi::table::effect::COMPOSITE
     );
-    assert_eq!(Visual::DESC.words(), 20, "Visual must be exact 20 words (+1 for mask_image)");
+    assert_eq!(Visual::DESC.words(), 21, "Visual must be exact 21 words (+1 for text_highlights)");
     assert_eq!(
         Visual::DESC.word_effects[vis_field.word as usize],
         nativeview_abi::table::effect::PAINT
@@ -273,6 +273,17 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert_eq!(sh0.spread_radius, 0.0);
     assert_eq!(sh0.color, Rgba::new(0, 0, 0, 64), "rgba(0,0,0,0.25) -> alpha 64");
     assert!(!sh0.inset);
+    // DoubleEndedIterator on IndexedViewIter supports reverse CSS shadow iteration.
+    let multi = BoxShadows::new(vec![
+        BoxShadow::new(1.0, 0.0, 0.0, Rgba::rgb(1, 0, 0)),
+        BoxShadow::new(2.0, 0.0, 0.0, Rgba::rgb(2, 0, 0)),
+        BoxShadow::new(3.0, 0.0, 0.0, Rgba::rgb(3, 0, 0)),
+    ]);
+    let mut mw = Vec::new();
+    assert!(multi.write_words(&mut mw));
+    let mv = BoxShadows::view(ValidatedWords::try_new(&mw).unwrap());
+    let rev_x: Vec<f32> = mv.iter().rev().map(|s| s.offset_x).collect();
+    assert_eq!(rev_x, vec![3.0, 2.0, 1.0]);
 
     // 2. GridTracks exact field equality
     let gl = dst.try_row::<GridLayout>(n).unwrap();

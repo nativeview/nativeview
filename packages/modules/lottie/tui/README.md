@@ -13,8 +13,9 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 TUI [`TuiTableSystem`](https://docs.rs/nativeview-lottie-tui/latest/nativeview_lottie_tui/?search=TuiTableSystem) leaf adapter for `nativeview-lottie` (`nv.lottie`).
 
 Evaluates each frame with zero steady-state heap allocations, rasterizes vector vertices onto
-terminal cells with color fidelity, displays a compact frame progress indicator when room
-allows, and idles at 0 Hz when paused, scrubbed, finished, or under reduced motion.
+terminal cells with color fidelity (supporting slots, inherited text color, RTL mirroring,
+gradients, and mattes), and idles at 0 Hz when paused, scrubbed, finished, or under reduced
+motion.
 
 ## License
 

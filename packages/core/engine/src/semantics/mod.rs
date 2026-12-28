@@ -17,9 +17,10 @@ pub(crate) use accname::{
     append_normalized, compute_accessible_name_cached_into, has_non_ascii_whitespace,
 };
 pub use role::{
-    NativeRole, ResolvedRole, has_semantic_inline_descendant, is_presentational_conflict_focusable,
-    is_semantic_inline_node, node_matches_role, resolve_node_role, resolve_semantic_role,
-    walk_inline_descendants,
+    NativeRole, ResolvedRole, has_semantic_inline_descendant,
+    has_semantic_inline_descendant_with_oracle, is_presentational_conflict_focusable,
+    is_semantic_inline_node, node_matches_role, resolve_node_role, resolve_node_role_with_oracle,
+    resolve_semantic_role, walk_inline_descendants, walk_inline_descendants_with_oracle,
 };
 
 use nativeview_tables::tables::{
@@ -63,6 +64,24 @@ pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
 pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
     any_ancestor_or_self(store, id, |nid| {
         store.try_row::<Interaction>(nid).is_some_and(|i| i.disabled())
+    })
+}
+
+/// Returns `true` when `id` or any ancestor has author-set `Interaction::inert == true`.
+#[inline]
+pub fn is_subtree_inert(store: &NodeStore, id: NodeId) -> bool {
+    any_ancestor_or_self(store, id, |nid| {
+        store.try_row::<Interaction>(nid).is_some_and(|i| i.inert())
+    })
+}
+
+/// Returns `true` when `id` or any ancestor has `Accessibility::until_found == true`.
+#[inline]
+pub fn is_subtree_until_found(store: &NodeStore, id: NodeId) -> bool {
+    any_ancestor_or_self(store, id, |nid| {
+        store
+            .try_row::<Accessibility>(nid)
+            .is_some_and(|a| a.until_found())
     })
 }
 
@@ -185,14 +204,13 @@ pub fn is_open_modal<O: SemanticStyleOracle + ?Sized>(
     is_open_modal_row(store, id) && is_top_layer_root(store, oracle, id)
 }
 
-/// Finds the topmost (last in document order) open modal [`Overlay`] in the top layer (zero
-/// allocs on a warm `dfs_scratch`). The single definition (`[INV:top-layer-single-definition]`)
-/// shared by focus management, semantic queries, and — through `TopLayerIndex`, which applies
-/// [`walk_top_layer_chain`] with the same oracle and document order — layout, hit-testing,
-/// scroll latching and accessibility.
-pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
+/// Finds the topmost (last in document order) open modal [`Overlay`] in the top layer excluding
+/// `ignore` (zero allocs on a warm `dfs_scratch`). Used both by [`topmost_open_modal`] and by
+/// [`ClosingModalSemanticOracle`] during modal teardown before the closing `Overlay` row unmounts.
+pub fn topmost_open_modal_excluding<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
+    ignore: Option<NodeId>,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
     let TableStorage {
@@ -201,7 +219,7 @@ pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
     let mut candidate: Option<NodeId> = None;
     let mut count = 0usize;
     for &nid in owners.iter().take(row_count) {
-        if is_open_modal(store, oracle, nid) {
+        if Some(nid) != ignore && is_open_modal(store, oracle, nid) {
             candidate = Some(nid);
             count += 1;
         }
@@ -218,7 +236,7 @@ pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
         if !store.is_live(cur) || oracle.is_display_none(store, cur) {
             continue;
         }
-        if is_open_modal(store, oracle, cur) {
+        if Some(cur) != ignore && is_open_modal(store, oracle, cur) {
             last_modal = Some(cur);
         }
         for &child in store.children(cur).iter().rev() {
@@ -226,6 +244,20 @@ pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
         }
     }
     last_modal
+}
+
+/// Finds the topmost (last in document order) open modal [`Overlay`] in the top layer (zero
+/// allocs on a warm `dfs_scratch`). The single definition (`[INV:top-layer-single-definition]`)
+/// shared by focus management, semantic queries, and — through `TopLayerIndex`, which applies
+/// [`walk_top_layer_chain`] with the same oracle and document order — layout, hit-testing,
+/// scroll latching and accessibility.
+#[inline]
+pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    dfs_scratch: &mut Vec<NodeId>,
+) -> Option<NodeId> {
+    topmost_open_modal_excluding(store, oracle, None, dfs_scratch)
 }
 
 /// Style/visibility oracle letting backends with live `InteractionTracker` + `StateRules`
@@ -261,11 +293,11 @@ pub trait SemanticStyleOracle {
             .is_some_and(|i| i.disabled())
     }
 
-    /// Inert under the topmost modal (HTML modal-dialog `inert`: neither focusable nor
-    /// targetable). Oracles without the scene's overlay resolution answer `false`.
+    /// Inert under the topmost modal OR author-set `Interaction::inert` (HTML `inert`: neither
+    /// focusable nor targetable nor exposed to assistive tech).
     #[inline]
-    fn is_inert(&self, _store: &NodeStore, _id: NodeId) -> bool {
-        false
+    fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
+        is_subtree_inert(store, id)
     }
 
     /// Whether `id` or any ancestor is [`Self::is_display_none`].
@@ -289,6 +321,61 @@ pub struct StaticSemanticOracle;
 
 impl SemanticStyleOracle for StaticSemanticOracle {}
 
+thread_local! {
+    static MODAL_DFS_SCRATCH: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[inline]
+fn topmost_modal_cached(store: &NodeStore, ignore: Option<NodeId>) -> Option<NodeId> {
+    MODAL_DFS_SCRATCH.with(|cell| {
+        if let Ok(mut scratch) = cell.try_borrow_mut() {
+            topmost_open_modal_excluding(store, &StaticSemanticOracle, ignore, &mut scratch)
+        } else {
+            let mut fallback = Vec::new();
+            topmost_open_modal_excluding(store, &StaticSemanticOracle, ignore, &mut fallback)
+        }
+    })
+}
+
+/// Static [`SemanticStyleOracle`] that additionally enforces modal-overlay inertness via
+/// [`topmost_open_modal`]: any node outside the active topmost open modal is treated as inert.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ModalAwareSemanticOracle;
+
+impl SemanticStyleOracle for ModalAwareSemanticOracle {
+    #[inline]
+    fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
+        if is_subtree_inert(store, id) {
+            return true;
+        }
+        if let Some(modal) = topmost_modal_cached(store, None) {
+            return !is_within_subtree(store, id, modal);
+        }
+        false
+    }
+}
+
+/// Static [`SemanticStyleOracle`] like [`ModalAwareSemanticOracle`] that excludes a closing modal
+/// `closing` so return-focus validation during teardown sees the post-close modal stack.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClosingModalSemanticOracle {
+    /// Modal currently closing/unmounting whose `Overlay` row may still be open in `store`.
+    pub closing: Option<NodeId>,
+}
+
+impl SemanticStyleOracle for ClosingModalSemanticOracle {
+    #[inline]
+    fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
+        if is_subtree_inert(store, id) {
+            return true;
+        }
+        if let Some(modal) = topmost_modal_cached(store, self.closing) {
+            return !is_within_subtree(store, id, modal);
+        }
+        false
+    }
+}
+
 /// Returns `true` when `id` and its entire subtree must be pruned from semantic traversal
 /// (`!live`, `display: none` incl. hidden inputs and closed overlays, or `aria-hidden="true"`
 /// when `!include_hidden`). CSS `Visibility::Hidden` does **not** prune subtrees because a
@@ -309,9 +396,12 @@ pub fn is_subtree_pruned<O: SemanticStyleOracle>(
     if oracle.is_display_none(store, id) {
         return true;
     }
+    if store.try_row::<Interaction>(id).is_some_and(|i| i.inert()) {
+        return true;
+    }
     store
         .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.hidden())
+        .is_some_and(|a| a.hidden() || a.until_found())
 }
 
 /// Resolves CSS-inherited [`Visibility`] for `id` in O(depth) with zero allocations.

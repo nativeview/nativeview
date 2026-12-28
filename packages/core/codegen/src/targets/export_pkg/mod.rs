@@ -183,7 +183,11 @@ pub fn emit_web_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenErr
         ];
         for ev in &view.events {
             if !ev.params.is_empty() {
-                type_exports.push(format!("{}{}Detail", view.name, event_stem_pascal(&ev.name)));
+                type_exports.push(format!(
+                    "{}{}Detail",
+                    view.name,
+                    event_stem_pascal(&ev.name)
+                ));
             }
         }
         for s in &structs {
@@ -484,7 +488,7 @@ pub fn emit_nitro_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenE
     )
 }
 
-/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.3.0 bare packages with `@nativeview/nitro-ui` peer.
+/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.6.1 bare packages with `@nativeview/nitro-ui` peer.
 pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
     let description = format!(
         "Embeddable NV Nitro UI bare package for {}",
@@ -501,7 +505,7 @@ pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<Strin
 }
 
 fn swift_ios_platform_spec(min_ios: &str) -> String {
-    // NitroUI 0.3.0 hardcodes `platforms: [.iOS(.v16)]` in `.nitro/app/Package.swift`;
+    // NitroUI 0.6.1 hardcodes `platforms: [.iOS(.v16)]` in `.nitro/app/Package.swift`;
     // SwiftPM rejects any dependency whose minimum iOS platform exceeds the host app's (or is < 12).
     let major = min_ios
         .split('.')
@@ -573,7 +577,11 @@ struct IosFrameworkInfoPlistTemplate {
 /// Emits `NvExportAnchor.h` declaring C anchor functions returning each view's `nv_get_interface*`
 /// function pointer (never anchors `nv_runtime_get_interface`).
 pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    let anchors = spec.views.iter().map(|v| nitro_ios_anchor_fn(&v.name)).collect();
+    let anchors = spec
+        .views
+        .iter()
+        .map(|v| nitro_ios_anchor_fn(&v.name))
+        .collect();
     render_template(
         &AppleExportAnchorHTemplate { anchors },
         "export_pkg/apple/Anchor.h",

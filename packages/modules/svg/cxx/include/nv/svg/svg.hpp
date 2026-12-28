@@ -145,12 +145,17 @@ struct LayerSpec {
   float shadow_dy = 0.0f;
   float shadow_sigma = 0.0f;
   SvgColor shadow_color{};
+  uint32_t morph_op = 0u;  // 0 = erode, 1 = dilate
+  float morph_rx = 0.0f;
+  float morph_ry = 0.0f;
+  float shadow_spread = 0.0f;
 
   [[nodiscard]] constexpr bool has_opacity() const noexcept { return opacity < 1.0f; }
   [[nodiscard]] constexpr bool has_blur() const noexcept { return blur_sigma > 0.0f; }
+  [[nodiscard]] constexpr bool has_morphology() const noexcept { return morph_rx > 0.0f || morph_ry > 0.0f; }
   [[nodiscard]] constexpr bool has_shadow() const noexcept { return shadow_color.a > 0u; }
   [[nodiscard]] constexpr bool active() const noexcept {
-    return has_opacity() || has_blur() || has_shadow();
+    return has_opacity() || has_blur() || has_shadow() || has_morphology();
   }
 };
 
@@ -285,6 +290,10 @@ struct PictureVisitor {
   std::optional<GradientPaint> pending_stroke_gradient = std::nullopt;
   uint8_t active_gradient_slot = 2u;  // 0 = fill, 1 = stroke, 2 = none
   StrokeDash pending_dash{};
+  uint32_t pending_morph_op = 0u;
+  float pending_morph_rx = 0.0f;
+  float pending_morph_ry = 0.0f;
+  float pending_shadow_spread = 0.0f;
   std::array<uint8_t, kMaxScopeDepth> scope_stack{};  // 1 = clip, 2 = layer
   uint8_t scope_depth = 0u;
   uint32_t scope_overflow = 0u;
@@ -294,6 +303,8 @@ struct PictureVisitor {
     pending_stroke_gradient.reset();
     active_gradient_slot = 2u;
     pending_dash = StrokeDash{};
+    pending_morph_op = 0u;
+    pending_morph_rx = pending_morph_ry = pending_shadow_spread = 0.0f;
   }
 
   void ensure_open() {
@@ -460,13 +471,24 @@ struct PictureVisitor {
       }
     }
   }
+  void on_set_layer_morphology(const picture::SetLayerMorphologyOp& op) noexcept {
+    active_gradient_slot = 2u;
+    pending_morph_op = op.morph_op;
+    pending_morph_rx = op.rx;
+    pending_morph_ry = op.ry;
+    pending_shadow_spread = op.shadow_spread;
+  }
   void on_push_layer(const picture::PushLayerOp& op) {
+    const uint32_t mop = pending_morph_op;
+    const float mrx = pending_morph_rx;
+    const float mry = pending_morph_ry;
+    const float mspread = pending_shadow_spread;
     reset_pending_paint();
     if constexpr (requires(Backend& b, const LayerSpec& ls) { b.push_layer(ls); }) {
       if (scope_overflow == 0u && scope_depth < kMaxScopeDepth) {
         scope_stack[scope_depth++] = 2u;
-        backend.push_layer(
-            LayerSpec{op.opacity, op.blur_sigma, op.shadow_dx, op.shadow_dy, op.shadow_sigma, op.shadow_color});
+        backend.push_layer(LayerSpec{op.opacity, op.blur_sigma, op.shadow_dx, op.shadow_dy, op.shadow_sigma,
+                                     op.shadow_color, mop, mrx, mry, mspread});
         return;
       }
       ++scope_overflow;

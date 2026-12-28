@@ -272,6 +272,14 @@ pub trait NodeHapticExt: Sized {
     fn haptic_for<M>(self, trigger: HapticTrigger, style: impl IntoProp<PressHaptic, M>) -> Self;
 }
 
+#[inline]
+const fn phase_to_trigger(phase: PressPhase) -> HapticTrigger {
+    match phase {
+        PressPhase::Activate => HapticTrigger::PressActivate,
+        PressPhase::Down => HapticTrigger::PressDown,
+    }
+}
+
 #[nativeview_view::origins(callers)]
 impl NodeHapticExt for Node {
     #[inline]
@@ -281,11 +289,7 @@ impl NodeHapticExt for Node {
 
     #[inline]
     fn haptic_on<M>(self, phase: PressPhase, style: impl IntoProp<PressHaptic, M>) -> Self {
-        let trigger = match phase {
-            PressPhase::Activate => HapticTrigger::PressActivate,
-            PressPhase::Down => HapticTrigger::PressDown,
-        };
-        self.with(haptic_modifier(trigger, style))
+        self.with(haptic_modifier(phase_to_trigger(phase), style))
     }
 
     #[inline]
@@ -303,11 +307,7 @@ impl NodeHapticExt for LeafNode {
 
     #[inline]
     fn haptic_on<M>(self, phase: PressPhase, style: impl IntoProp<PressHaptic, M>) -> Self {
-        let trigger = match phase {
-            PressPhase::Activate => HapticTrigger::PressActivate,
-            PressPhase::Down => HapticTrigger::PressDown,
-        };
-        self.with(haptic_modifier(trigger, style))
+        self.with(haptic_modifier(phase_to_trigger(phase), style))
     }
 
     #[inline]

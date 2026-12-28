@@ -3,9 +3,7 @@
 mod compliance;
 mod pipeline;
 mod remediation;
-mod wave_d2;
-mod wave_e2;
-mod wave_f2;
+mod wave;
 
 use std::fs;
 use std::path::Path;

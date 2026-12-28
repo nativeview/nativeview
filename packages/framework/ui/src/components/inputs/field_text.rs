@@ -11,13 +11,14 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_reactive::{untrack, CopyProp};
+use nativeview_reactive::{CopyProp, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{AriaProps, Node, OptTextProp, Show, Text, TextView, View};
 
 use crate::components::interactive::use_instance_id;
-use crate::components::tooltip::{merge_aria_describedby, TooltipTriggerContext};
+use crate::components::tooltip::{TooltipTriggerContext, merge_aria_describedby};
+use crate::theme::use_theme;
 
 /// Reactive optional text of a control prop (`OptTextProp::into_copy`).
 pub type OptText = CopyProp<Option<Cow<'static, str>>>;
@@ -26,7 +27,12 @@ pub type OptText = CopyProp<Option<Cow<'static, str>>>;
 /// `{prefix}-<n>` id.
 pub fn field_base_id(prefix: &str, id: OptText, test_id: OptText) -> String {
     let (id, test_id) = untrack(|| (id.get(), test_id.get()));
-    use_instance_id(prefix, id.as_deref().filter(|s| !s.is_empty()).or(test_id.as_deref()))
+    use_instance_id(
+        prefix,
+        id.as_deref()
+            .filter(|s| !s.is_empty())
+            .or(test_id.as_deref()),
+    )
 }
 
 /// The root node a field lays its label, control and messages out in (`data-slot` `slot`), styled
@@ -53,6 +59,7 @@ pub struct FieldText {
     label_id: Rc<str>,
     helper_id: Rc<str>,
     error_id: Rc<str>,
+    reserve_caption_height: bool,
 }
 
 impl FieldText {
@@ -68,13 +75,27 @@ impl FieldText {
             label_id: format!("{base_id}-label").into(),
             helper_id: format!("{base_id}-helper").into(),
             error_id: format!("{base_id}-error").into(),
+            reserve_caption_height: false,
         }
     }
 
-    /// Adds helper and error text below the control.
+    /// Adds helper and error text below the control, reserving single-line caption height ONLY
+    /// when a helper or error slot is actually configured (so bare inputs with neither pay zero
+    /// extra vertical space, while helper/error swaps cause zero vertical layout jump).
     pub fn with_messages(mut self, helper: OptText, error: OptText) -> Self {
+        let configured = helper.is_reactive()
+            || error.is_reactive()
+            || untrack(|| helper.get().is_some() || error.get().is_some());
         self.helper = Some(helper);
         self.error = Some(error);
+        self.reserve_caption_height = configured;
+        self
+    }
+
+    /// Explicitly overrides whether [`Self::message_view`] reserves single-line caption height.
+    #[inline]
+    pub const fn reserve_caption_space(mut self, reserve: bool) -> Self {
+        self.reserve_caption_height = reserve;
         self
     }
 
@@ -164,8 +185,8 @@ impl FieldText {
         Show::new(
             move || label.get().is_some(),
             move || {
-                let text = field_text(label, &id, slot, class.clone())
-                    .aria(AriaProps::new().hidden(true));
+                let text =
+                    field_text(label, &id, slot, class.clone()).aria(AriaProps::new().hidden(true));
                 match press.clone() {
                     Some(press) => text.on_press(move |_| press()),
                     None => text,
@@ -174,7 +195,11 @@ impl FieldText {
         )
     }
 
-    /// The error (an assertive alert) while set, otherwise the helper while set.
+    /// The error (a polite status region) while set, otherwise the helper while set. When
+    /// `reserve_caption_height` is `true`, keeps a stable caption slot reserving line-height so
+    /// error/helper swaps never cause vertical layout shift; when `false` (bare unconfigured
+    /// controls), mounts no caption node until a message is present so bare inputs pay zero gap or
+    /// vertical space.
     pub fn message_view<E, H>(
         &self,
         slots: [&'static str; 2],
@@ -189,20 +214,47 @@ impl FieldText {
         let helper = self.helper.unwrap_or_else(|| OptText::from_static(None));
         let (error_id, helper_id) = (self.error_id.clone(), self.helper_id.clone());
         let [error_slot, helper_slot] = slots;
+        let reserve = self.reserve_caption_height;
         Show::new(
-            move || error.get().is_some(),
+            move || reserve || error.get().is_some() || helper.get().is_some(),
             move || {
-                field_text(error, &error_id, error_slot, error_class.clone())
-                    .aria(AriaProps::new().role(AriaRole::Alert).live(AriaLive::Assertive))
+                let error_class = error_class.clone();
+                let helper_class = helper_class.clone();
+                let error_id = error_id.clone();
+                let helper_id = helper_id.clone();
+                let inner = Show::new(
+                    move || error.get().is_some(),
+                    move || {
+                        field_text(error, &error_id, error_slot, error_class.clone()).aria(
+                            AriaProps::new()
+                                .role(AriaRole::Status)
+                                .live(AriaLive::Polite),
+                        )
+                    },
+                )
+                .fallback(move || {
+                    let (helper_id, helper_class) = (helper_id.clone(), helper_class.clone());
+                    Show::new(
+                        move || helper.get().is_some(),
+                        move || field_text(helper, &helper_id, helper_slot, helper_class.clone()),
+                    )
+                });
+                Node::new()
+                    .data_slot("field-caption-slot")
+                    .style(move || {
+                        let mut st = TypedStyle::col().min_width_px(0.0);
+                        if reserve {
+                            let theme = use_theme();
+                            let caption_h = (theme.typography.label.size
+                                * theme.typography.label.line_height)
+                                .ceil();
+                            st = st.min_height_px(caption_h);
+                        }
+                        st
+                    })
+                    .child(inner)
             },
         )
-        .fallback(move || {
-            let (helper_id, helper_class) = (helper_id.clone(), helper_class.clone());
-            Show::new(
-                move || helper.get().is_some(),
-                move || field_text(helper, &helper_id, helper_slot, helper_class.clone()),
-            )
-        })
     }
 }
 

@@ -107,6 +107,39 @@ void test_config_and_progress_helpers() {
   }
   assert(threw);
 
+  const auto route = Proxy::parse("http://user:secret@127.0.0.1:8137/challenge/origin");
+  assert(route && route->partition == "origin" && route->user == "user" &&
+         route->password == "secret" && route->endpoint() == "http://127.0.0.1:8137");
+  for (auto value : {"http://u:p@10.0.0.1:80/challenge/origin", "http://u:p@127.0.0.1:0/challenge/origin",
+                     "http://u:p@127.0.0.1:65536/challenge/origin", "http://u@127.0.0.1:80/challenge/origin",
+                     "http://u:p@127.0.0.1:80/challenge/..", "http://u:p@127.0.0.1:80/challenge/a/b",
+                     "http://u:p@127.0.0.1:80/challenge/origin?q=1",
+                     "http://u:p@127.0.0.1:80/challenge/origin#frag"}) {
+    assert(!Proxy::parse(value));
+  }
+
+  for (auto ok_host : {"example.com", "sub.example.org.", "xn--bcher-kva.xn--p1ai", "a.b-c.dev"}) {
+    assert(is_guest_allowed_hostname(ok_host));
+  }
+  for (auto bad_host : {"", ".", "..", "localhost", "LOCALHOST.", "foo.localhost", "a.b.LocalHost.",
+                        "127.0.0.1", "127.1", "0177.0.0.1", "0x7f.0x1", "127.0x1", "2130706433",
+                        "0x7f000001", "169.254.169.254", "::1", "[::1]", "[::ffff:127.0.0.1]",
+                        "a:b", "a..b", ".example.com", "bad host.com", "intranet"}) {
+    assert(!is_guest_allowed_hostname(bad_host));
+  }
+
+  for (std::string_view ok_res :
+       {"about:blank", "ABOUT:BLANK", "data:text/html,<p>ok</p>", "https://example.com/a",
+        "https://user@example.org.:8443/p?q=1", "wss://sub.example.dev/ws"}) {
+    assert(nv_webview_is_allowed_guest_resource_url(ok_res.data(), ok_res.size()));
+  }
+  for (std::string_view bad_res :
+       {"", "https://127.0.0.1/", "https://localhost.:8080/", "ws://localhost.:8080/",
+        "https://0x7f000001/", "https://[::1]:443/", "https://sub.localhost./a",
+        "file:///etc/passwd", "javascript:alert(1)", "data:text/javascript,alert(1)"}) {
+    assert(!nv_webview_is_allowed_guest_resource_url(bad_res.data(), bad_res.size()));
+  }
+
   // data_partition validation parity with Rust policy.rs.
   assert(kMaxDataPartitionBytes == 128u);
   assert(is_valid_data_partition("origin-a_1.0"));

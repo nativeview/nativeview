@@ -54,11 +54,7 @@ impl DtPalette {
     /// Returns the dark or light DevTools palette matching `dark_mode`.
     #[inline]
     pub const fn for_mode(dark_mode: bool) -> Self {
-        if dark_mode {
-            Self::DARK
-        } else {
-            Self::LIGHT
-        }
+        if dark_mode { Self::DARK } else { Self::LIGHT }
     }
 
     /// Standard DevTools dark palette.
@@ -164,12 +160,7 @@ pub fn dt_section(
     children: Vec<AnyView>,
 ) -> impl View {
     let heading = title.into();
-    let mut body = Node::new().style(
-        TypedStyle::new()
-            .flex_col()
-            .gap(4.0)
-            .padding(8.0),
-    );
+    let mut body = Node::new().style(TypedStyle::new().flex_col().gap(4.0).padding(8.0));
     for child in children {
         body = body.child(child);
     }
@@ -203,12 +194,14 @@ pub fn dt_section(
         .child(body)
 }
 
-/// Interactive pill chip / toggle button matching DevTools toolbar styling.
-pub fn dt_chip(
+/// Interactive pill chip / toggle button with explicit `(pad_x, pad_y)` padding.
+pub fn dt_chip_padded(
     test_id: impl Into<String>,
     label: impl Into<String>,
     active: impl Fn() -> bool + 'static,
     pal: impl Fn() -> DtPalette + Copy + 'static,
+    pad_x: f32,
+    pad_y: f32,
     on_press: impl Fn() + 'static,
 ) -> AnyView {
     let tid = test_id.into();
@@ -220,7 +213,7 @@ pub fn dt_chip(
             let on = active();
             TypedStyle::new()
                 .cursor(CursorKind::Pointer)
-                .padding_xy(8.0, 4.0)
+                .padding_xy(pad_x, pad_y)
                 .border_radius(5.0)
                 .border_width(1.0)
                 .border_color(if on { p.accent } else { p.border })
@@ -236,6 +229,17 @@ pub fn dt_chip(
         .into_any_view()
 }
 
+/// Interactive pill chip / toggle button matching DevTools toolbar styling.
+pub fn dt_chip(
+    test_id: impl Into<String>,
+    label: impl Into<String>,
+    active: impl Fn() -> bool + 'static,
+    pal: impl Fn() -> DtPalette + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> AnyView {
+    dt_chip_padded(test_id, label, active, pal, 8.0, 4.0, on_press)
+}
+
 /// Clickable action button with a fixed non-toggle label.
 pub fn dt_button(
     test_id: impl Into<String>,
@@ -247,11 +251,7 @@ pub fn dt_button(
 }
 
 /// Compact colored status badge pill (e.g. `"200 OK"`, `"STALE"`, `"ACTIVE"`).
-pub fn dt_badge(
-    label: impl Into<String>,
-    fg: ColorRgba,
-    bg: ColorRgba,
-) -> AnyView {
+pub fn dt_badge(label: impl Into<String>, fg: ColorRgba, bg: ColorRgba) -> AnyView {
     let text = label.into();
     Node::new()
         .style(
@@ -397,6 +397,39 @@ pub fn dt_badge_reactive(
         })
         .child(Text(label))
         .into_any_view()
+}
+
+/// Interactive filter/toggle chip button whose active state and palette update live.
+pub fn dt_chip_reactive(
+    test_id: String,
+    label: String,
+    active: impl Fn() -> bool + 'static,
+    pal: impl Fn() -> DtPalette + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> AnyView {
+    dt_chip(test_id, label, active, pal, on_press)
+}
+
+/// Formats a byte count into a compact human-readable DevTools label (`B`, `KiB`, `MiB`).
+#[must_use]
+pub fn dt_format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// Formats a microsecond duration into a compact human-readable DevTools label (`us`, `ms`).
+#[must_use]
+pub fn dt_format_duration_us(us: u64) -> String {
+    if us < 1000 {
+        format!("{us} us")
+    } else {
+        format!("{:.2} ms", us as f64 / 1000.0)
+    }
 }
 
 /// Compact reactive muted label line for secondary status readouts inside a section.

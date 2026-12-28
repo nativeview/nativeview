@@ -24,6 +24,18 @@ class ShowcaseViews(val context: Context, val theme: ShowcaseTheme = ShowcaseThe
     fun page(rootTag: String, title: String, subtitle: String): ShowcasePage {
         val root = ScrollView(context).apply {
             tag = rootTag
+            // Apply just the insets the window or parent hasn't consumed.
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                setOnApplyWindowInsetsListener { view, insets ->
+                    val bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout(),
+                    )
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    insets
+                }
+            } else {
+                fitsSystemWindows = true
+            }
             setBackgroundColor(theme.rootBg)
         }
         val column = LinearLayout(context).apply {
@@ -81,6 +93,9 @@ class ShowcaseViews(val context: Context, val theme: ShowcaseTheme = ShowcaseThe
             text = label
             tag = viewTag
             isAllCaps = false
+            // Flat toggles sit flush inside the row, which clips raised shadows.
+            stateListAnimator = null
+            elevation = 0f
             textSize = 12f
             styleToggle(this, selected = false)
             setOnClickListener { onClick() }
@@ -88,6 +103,7 @@ class ShowcaseViews(val context: Context, val theme: ShowcaseTheme = ShowcaseThe
 
     /** Paints [button] as selected, plain, or disabled. */
     fun styleToggle(button: Button, selected: Boolean, enabled: Boolean = true) {
+        button.isSelected = selected
         button.setTextColor(
             when {
                 !enabled -> theme.buttonDisabledText

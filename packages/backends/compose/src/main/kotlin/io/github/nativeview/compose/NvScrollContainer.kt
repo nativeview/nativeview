@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +56,7 @@ internal fun NvScrollContainer(
     controller: NvSurfaceController,
     visible: Boolean,
     disabled: Boolean = false,
+    parentInCanvasMatrix: Boolean = false,
 ) {
     val across = rememberScrollState()
     val down = rememberScrollState()
@@ -62,6 +64,20 @@ internal fun NvScrollContainer(
     val contentH = node.scrollContentHeight
     val densityObj = LocalDensity.current
     val density = densityObj.density
+    val liveScroll = remember(node.id, across, down) {
+        NvLiveScrollState(across, down, node.scrollsHorizontally, node.scrollsVertically, node.box.isRtl, node.scrollOffset.x * density, node.scrollOffset.y * density)
+    }
+    liveScroll.scrollsH = node.scrollsHorizontally
+    liveScroll.scrollsV = node.scrollsVertically
+    liveScroll.isRtl = node.box.isRtl
+    liveScroll.fallbackXPx = node.scrollOffset.x * density
+    liveScroll.fallbackYPx = node.scrollOffset.y * density
+    DisposableEffect(scene, node.id, liveScroll) {
+        scene.liveScrollStates.put(node.id, liveScroll)
+        onDispose {
+            if (scene.liveScrollStates.get(node.id) === liveScroll) scene.liveScrollStates.remove(node.id)
+        }
+    }
     val content by rememberUpdatedState(floatArrayOf(contentW, contentH))
     val latestNode by rememberUpdatedState(node)
     val latestDisabled by rememberUpdatedState(disabled)
@@ -69,20 +85,20 @@ internal fun NvScrollContainer(
     val programmaticDepth = remember { mutableIntStateOf(0) }
     val programmaticGen = remember { mutableIntStateOf(0) }
     LaunchedEffect(node.id, node.scrollAxes, density) {
-        trackScroll(across, down, node, controller, density, reported, programmaticDepth, programmaticGen, { latestNode }, { latestDisabled }) { content }
+        trackScroll(liveScroll, across, down, node, controller, density, reported, programmaticDepth, programmaticGen, { latestNode }, { latestDisabled }) { content }
     }
     val target = node.scrollOffset
     val lastSeq = remember(node.id) { intArrayOf(node.requestedScrollSeq) }
-    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density, across.maxValue, down.maxValue) {
+    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density, across.maxValue, down.maxValue, node.box.isRtl) {
         val seek = node.requestedScrollSeq != 0 && node.requestedScrollSeq != lastSeq[0]
         lastSeq[0] = node.requestedScrollSeq
         if (seek) {
             programmaticGen.intValue++
         }
-        suspend fun sync(s: ScrollState, i: Int, dest: Float) {
+        suspend fun sync(s: ScrollState, i: Int, dest: Float, rtlX: Boolean = false) {
             if (seek || !s.isScrollInProgress) {
                 reported[i] = dest
-                val px = (dest * density).roundToInt()
+                val px = if (rtlX) liveScroll.toPhysicalXPx(dest, density) else (dest * density).roundToInt()
                 if (s.value != px) {
                     programmaticGen.intValue++
                     programmaticDepth.intValue++
@@ -92,7 +108,7 @@ internal fun NvScrollContainer(
                 reported[i] += s.dispatchRawDelta((dest - reported[i]) * density) / density
             }
         }
-        if (node.scrollsHorizontally) sync(across, 0, target.x)
+        if (node.scrollsHorizontally) sync(across, 0, target.x, rtlX = node.box.isRtl)
         if (node.scrollsVertically) sync(down, 1, target.y)
     }
     val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NvTables.Values.OverscrollBehavior.AUTO
@@ -130,8 +146,8 @@ internal fun NvScrollContainer(
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                     val cur = latestNode
                     if (programmaticDepth.intValue == 0 && !latestDisabled && (consumed.x != 0f || consumed.y != 0f)) {
-                        val x = if (cur.scrollsHorizontally) across.value / density else reported[0]
-                        val y = if (cur.scrollsVertically) down.value / density else reported[1]
+                        val x = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
+                        val y = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
                         val dx = x - reported[0]
                         val dy = y - reported[1]
                         if (dx != 0f || dy != 0f) {
@@ -167,17 +183,17 @@ internal fun NvScrollContainer(
     val defaultFling = if (node.scrollsVertically || node.scrollsHorizontally) ScrollableDefaults.flingBehavior() else null
     val splineDecay = if (node.scrollsVertically || node.scrollsHorizontally) rememberSplineBasedDecay<Float>() else null
     val vFling = if (node.scrollsVertically && defaultFling != null && splineDecay != null) {
-        remember(defaultFling, splineDecay, across, down, controller, density) {
+        remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
             prepareFlingBehavior(
-                defaultFling, splineDecay, vertical = true, across, down, controller, density,
+                defaultFling, splineDecay, vertical = true, liveScroll, across, down, controller, density,
                 programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
     val hFling = if (node.scrollsHorizontally && defaultFling != null && splineDecay != null) {
-        remember(defaultFling, splineDecay, across, down, controller, density) {
+        remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
             prepareFlingBehavior(
-                defaultFling, splineDecay, vertical = false, across, down, controller, density,
+                defaultFling, splineDecay, vertical = false, liveScroll, across, down, controller, density,
                 programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
@@ -193,28 +209,33 @@ internal fun NvScrollContainer(
     val clipped = node.scrollAxes == NvTables.Values.ScrollAxes.NONE
     if (clipped) scroller = scroller.clipToBounds()
     val box = Modifier.nvExactSize(contentW, contentH)
+    val rtlShift = if (!clipped && node.scrollRtlShiftDp != 0f) node.scrollRtlShiftDp else 0f
     Box(scroller) {
         Box(if (clipped) box.offset((-target.x).dp, (-target.y).dp) else box) {
-            NvOwnText(node, visible, densityObj, controller.fontScale)
-            for (child in node.children) NvNodeContent(scene, child, controller, visible, parentDisabled = disabled)
+            if (rtlShift != 0f) {
+                Box(Modifier.absoluteOffset(x = rtlShift.dp)) {
+                    NvOwnText(node, visible, densityObj, controller.fontScale)
+                    NvBackdropAwareChildren(scene, node.children) { child ->
+                        NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentInCanvasMatrix = parentInCanvasMatrix)
+                    }
+                }
+            } else {
+                NvOwnText(node, visible, densityObj, controller.fontScale)
+                NvBackdropAwareChildren(scene, node.children) { child ->
+                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentInCanvasMatrix = parentInCanvasMatrix)
+                }
+            }
         }
     }
 }
 
 private data class ScrollSample(val ax: Int, val ay: Int, val scrolling: Boolean, val inProg: Boolean, val progGen: Int)
 
-/**
- * Wraps Compose's default spline fling to emit `ScrollEvent::Prepare` only when this container's
- * own `Scrollable` actually starts a fling (direct or chained via `onPostFling`). Using an outer
- * `NestedScrollConnection.onPreFling` would fire spuriously on enclosing same-axis scrollers
- * because Compose dispatches `onPreFling` parent-first up every ancestor before the child consumes
- * velocity. `initialVelocity` is already sign-normalized by `ScrollableDefaults.reverseDirection`
- * (positive advances toward larger scroll offset in both LTR and RTL).
- */
 private fun prepareFlingBehavior(
     delegate: FlingBehavior,
     decay: DecayAnimationSpec<Float>,
     vertical: Boolean,
+    liveScroll: NvLiveScrollState,
     across: ScrollState,
     down: ScrollState,
     controller: NvSurfaceController,
@@ -228,8 +249,8 @@ private fun prepareFlingBehavior(
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         val cur = latestNode()
         val (cw, ch) = content()
-        val ox = if (cur.scrollsHorizontally) across.value / density else 0f
-        val oy = if (cur.scrollsVertically) down.value / density else 0f
+        val ox = if (cur.scrollsHorizontally) liveScroll.xPx() / density else 0f
+        val oy = if (cur.scrollsVertically) liveScroll.yPx() / density else 0f
         if (programmaticDepth.intValue == 0 && !latestDisabled() && cur.wantsScrollPrepare && abs(initialVelocity) > 1f) {
             val velDp = initialVelocity / density
             if (SceneSemantics.scrollPrepareRect(
@@ -255,14 +276,18 @@ private fun prepareFlingBehavior(
             val vp = if (vertical) cur.height else cur.width
             val maxDp = maxOf(0f, (if (vertical) ch else cw) - vp)
             if (vp > 0f && maxDp > 0.5f) {
+                val rtlX = !vertical && cur.box.isRtl
                 val curPx = if (vertical) down.value.toFloat() else across.value.toFloat()
                 val projectedPx = decay.calculateTargetValue(curPx, initialVelocity)
+                val maxPx = if (vertical) down.maxValue.toFloat() else across.maxValue.toFloat()
+                val curDp = if (rtlX) (curPx - maxPx) / density else curPx / density
+                val projDp = if (rtlX) (projectedPx - maxPx) / density else projectedPx / density
                 val res = ScrollSnap.resolveAxis(
-                    cfg, !vertical, curPx / density, projectedPx / density, initialVelocity / density,
-                    vp, 0f, maxDp, false,
+                    cfg, !vertical, curDp, projDp, initialVelocity / density,
+                    vp, if (rtlX) -maxDp else 0f, if (rtlX) 0f else maxDp, false,
                 )
                 if (res != null) {
-                    val targetPx = res.offset * density
+                    val targetPx = if (rtlX) liveScroll.toPhysicalXPx(res.offset, density).toFloat() else res.offset * density
                     var prev = curPx
                     var remainingVel = initialVelocity
                     AnimationState(initialValue = curPx, initialVelocity = initialVelocity).animateTo(
@@ -284,6 +309,7 @@ private fun prepareFlingBehavior(
 }
 
 private suspend fun trackScroll(
+    liveScroll: NvLiveScrollState,
     across: ScrollState,
     down: ScrollState,
     node: NvNode,
@@ -312,8 +338,8 @@ private suspend fun trackScroll(
             programmaticDepth.intValue > 0,
             programmaticGen.intValue,
         )
-    }.collect { (ax, ay, scrolling, inProg, progGen) ->
-        val x = if (node.scrollsHorizontally) ax / density else reported[0]
+    }.collect { (_, ay, scrolling, inProg, progGen) ->
+        val x = if (node.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
         val y = if (node.scrollsVertically) ay / density else reported[1]
         if (inProg || progGen != lastProgGen) {
             lastProgGen = progGen
@@ -359,13 +385,13 @@ private suspend fun trackScroll(
                 wasUserScrolling = false
                 val cur = latestNode()
                 if (!cur.hasScrollSnap || latestDisabled() || cur.requestedScrollSeq != seqAtStart) return@launch
-                val curX = if (cur.scrollsHorizontally) across.value / density else reported[0]
-                val curY = if (cur.scrollsVertically) down.value / density else reported[1]
+                val curX = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
+                val curY = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
                 val (cw, ch) = content()
                 val snap = ScrollSnap.resolve2D(
                     cur.scrollSnap, cur.scrollAxes, cur.scrollPaging,
                     userStartX, userStartY, curX, curY, curX - userStartX, curY - userStartY,
-                    cur.width, cur.height, cw, ch, false,
+                    cur.width, cur.height, cw, ch, false, cur.box.isRtl,
                 )
                 val snapX = snap.x
                 val snapY = snap.y
@@ -381,7 +407,7 @@ private suspend fun trackScroll(
                     try {
                         reported[0] = snapX
                         reported[1] = snapY
-                        if (cur.scrollsHorizontally) across.scrollTo((snapX * density).roundToInt())
+                        if (cur.scrollsHorizontally) across.scrollTo(liveScroll.toPhysicalXPx(snapX, density))
                         if (cur.scrollsVertically) down.scrollTo((snapY * density).roundToInt())
                     } finally {
                         programmaticDepth.intValue--

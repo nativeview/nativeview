@@ -10,7 +10,7 @@ mod state;
 
 pub use fuzzy::fuzzy_score;
 pub use state::{
-    CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
+    COMMAND_PALETTE_PAGE_STEP, CommandItem, CommandPaletteAction, CommandPaletteState,
 };
 
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
@@ -21,7 +21,9 @@ use std::rc::Rc;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
-use nativeview_reactive::{batch, create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
+use nativeview_reactive::{
+    Callback, LocalSignal, Memo, StoredValue, batch, create_effect, untrack,
+};
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_style::TypedStyle;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
@@ -30,8 +32,8 @@ use nativeview_tables::tables::{
 };
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use nativeview_view::{
-    component, AnyView, ChildrenFn, EventListener, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, TextProp, View,
+    AnyView, ChildrenFn, EventListener, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TextProp, View, component,
 };
 
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
@@ -43,13 +45,13 @@ use crate::components::layout::Separator;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::overlays::Dialog;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
-use nativeview_virtual_list::{
-    OverscanConfig, Px16, ScrollAlign, VirtualListController, VirtualListControllerConfig,
-};
-#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::theme::use_theme;
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
+use nativeview_virtual_list::{
+    OverscanConfig, Px16, ScrollAlign, VirtualListController, VirtualListControllerConfig,
+};
 
 /// Reusable modal command palette built on [`Dialog`] + [`NativeTextInput`] (`AriaRole::ComboBox`) +
 /// a non-focusable controlled virtualized listbox (`AriaRole::ListBox` / `AriaRole::Option`).
@@ -212,14 +214,16 @@ pub fn CommandPalette(
 
     let listbox_id_for_aria = listbox_id.clone();
     let listbox_id_for_active = listbox_id.clone();
-    let input_id_for_focus = input_id.clone();
 
     Dialog::builder()
         .open(open_copy)
         .test_id(base_id.clone())
-        .accessibility_label(OptTextProp::Derived(Box::new(move || Some(a11y_copy.get()))))
-        .previous_focus(OptTextProp::Derived(Box::new(move || prev_focus_copy.get())))
-        .focusable_ids(move || vec![input_id_for_focus.clone()])
+        .accessibility_label(OptTextProp::Derived(Box::new(move || {
+            Some(a11y_copy.get())
+        })))
+        .previous_focus(OptTextProp::Derived(Box::new(move || {
+            prev_focus_copy.get()
+        })))
         .close_on_escape(true)
         .close_on_backdrop(true)
         .on_open_change(Callback::new(move |next_open: bool| {
@@ -252,7 +256,7 @@ pub fn CommandPalette(
             let key_listener: EventListener = Rc::new(move |cx| {
                 let ev = cx.event();
                 let key = ev.key();
-                let composing = ev.is_composing();
+                let composing = nativeview_primitives::is_ime_composition_event(ev);
                 let action = untrack(|| {
                     items_copy.with(|all| state.with_mut(|s| s.handle_key(all, key, composing)))
                 });
@@ -346,9 +350,8 @@ pub fn CommandPalette(
                     });
                 }))
                 .on_submit(Callback::new(move |_: String| {
-                    let action = untrack(|| {
-                        items_copy.with(|all| state.with(|s| s.execute_selected(all)))
-                    });
+                    let action =
+                        untrack(|| items_copy.with(|all| state.with(|s| s.execute_selected(all))));
                     if let CommandPaletteAction::Execute(orig_idx) = action {
                         let _ = execute_orig_index.try_call(orig_idx);
                     }
@@ -380,22 +383,20 @@ pub fn CommandPalette(
                                     box_shadow: None,
                                 })
                         })
-                        .child(
-                            Text(move || empty_copy.get()).style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .min_width_px(0.0)
-                                    .overflow_wrap(OverflowWrap::BreakWord)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .text_style(TypedTextStyle {
-                                        color: theme.text.secondary,
-                                        font_size: theme.typography.ui.size,
-                                        font_weight: 500,
-                                        text_align: TextAlign::Center,
-                                        opacity: 1.0,
-                                    })
-                            }),
-                        )
+                        .child(Text(move || empty_copy.get()).style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .min_width_px(0.0)
+                                .overflow_wrap(OverflowWrap::BreakWord)
+                                .line_height_ratio(theme.typography.ui.line_height)
+                                .text_style(TypedTextStyle {
+                                    color: theme.text.secondary,
+                                    font_size: theme.typography.ui.size,
+                                    font_weight: 500,
+                                    text_align: TextAlign::Center,
+                                    opacity: 1.0,
+                                })
+                        }))
                 },
             )
             .fallback(move || {

@@ -439,7 +439,7 @@ public struct NvDateTextModel: Hashable, Sendable {
         return tz.secondsFromGMT(for: Date(timeIntervalSince1970: Double(epochS)))
     }
 
-    private static func satAdd(_ a: Int64, _ b: Int64) -> Int64 {
+    public static func satAdd(_ a: Int64, _ b: Int64) -> Int64 {
         let (res, overflow) = a.addingReportingOverflow(b)
         if overflow { return b >= 0 ? Int64.max : Int64.min }
         return res

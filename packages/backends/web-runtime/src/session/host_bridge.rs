@@ -135,7 +135,12 @@ impl WebAppSession {
     /// Seeds the browser host [`nativeview_abi::ColorScheme`] without committing a frame so CSR
     /// Frame 1 renders directly in the user's preferred appearance with zero light/dark flash.
     pub fn seed_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
-        self.app.set_color_scheme(scheme)
+        self.backend.media_env_mut().dark_mode = scheme == nativeview_abi::ColorScheme::Dark;
+        let changed = self.app.set_color_scheme(scheme);
+        if !changed && self.frame_id != nativeview_abi::FrameId::ZERO {
+            self.backend.refresh_visibility(self.app.store());
+        }
+        changed
     }
 
     /// Updates the browser host [`nativeview_abi::ColorScheme`] and commits an incremental frame
@@ -144,7 +149,9 @@ impl WebAppSession {
         &mut self,
         scheme: nativeview_abi::ColorScheme,
     ) -> Result<Option<FrameTiming>, BackendError> {
+        self.backend.media_env_mut().dark_mode = scheme == nativeview_abi::ColorScheme::Dark;
         if !self.app.set_color_scheme(scheme) {
+            self.backend.refresh_visibility(self.app.store());
             return Ok(None);
         }
         self.render_and_submit().map(Some)
@@ -153,6 +160,7 @@ impl WebAppSession {
     /// Seeds the browser host [`nativeview_abi::DeviceTier`] without committing a frame
     /// so Frame 1 renders directly with the detected client capability tier.
     pub fn seed_device_tier(&mut self, tier: nativeview_abi::DeviceTier) -> bool {
+        self.backend.media_env_mut().device_tier = tier;
         self.app.set_device_tier(tier)
     }
 
@@ -162,7 +170,9 @@ impl WebAppSession {
         &mut self,
         tier: nativeview_abi::DeviceTier,
     ) -> Result<Option<FrameTiming>, BackendError> {
+        self.backend.media_env_mut().device_tier = tier;
         if !self.app.set_device_tier(tier) {
+            self.backend.refresh_visibility(self.app.store());
             return Ok(None);
         }
         self.render_and_submit().map(Some)
@@ -170,22 +180,51 @@ impl WebAppSession {
 
     /// Sets [`nativeview_interop::Printing`] without committing a frame.
     pub fn seed_printing(&mut self, printing: bool) -> bool {
-        self.app.set_printing(printing)
+        self.backend.media_env_mut().is_print = printing;
+        let changed = self.app.set_printing(printing);
+        if !changed {
+            self.backend.refresh_visibility(self.app.store());
+        }
+        changed
     }
 
     /// Updates `ReducedMotion` on the app first (matching native order), then notifies live and
     /// future [`nativeview_engine::FrameTickHook`]s and updates the pacer without committing a frame.
     pub fn seed_reduced_motion(&mut self, reduced: bool) -> bool {
+        self.backend.media_env_mut().reduced_motion = reduced;
         let changed = self.app.set_reduced_motion(reduced);
         let now = self.current_tick_now_ms();
         self.tick_hooks.set_reduced_motion(reduced, now);
         self.apply_demand_and_wake(now);
+        if !changed {
+            self.backend.refresh_visibility(self.app.store());
+        }
         changed
     }
 
-    /// Updates [`nativeview_interop::traits::HighContrast`] without committing a frame.
+    /// Updates [`nativeview_interop::traits::HighContrast`] without committing a frame,
+    /// preserving finer `prefers-contrast` (`Less` / `Custom`) and `forced_colors` values.
     pub fn seed_high_contrast(&mut self, high_contrast: bool) -> bool {
-        self.app.set_high_contrast(high_contrast)
+        let media = self.backend.media_env_mut();
+        if high_contrast {
+            if media.contrast == nativeview_tables::media::MediaContrastPref::NoPreference
+                && !media.forced_colors
+            {
+                media.contrast = nativeview_tables::media::MediaContrastPref::More;
+            }
+        } else if media.contrast == nativeview_tables::media::MediaContrastPref::More {
+            media.contrast = nativeview_tables::media::MediaContrastPref::NoPreference;
+        }
+        let changed = self.app.set_high_contrast(high_contrast);
+        if !changed {
+            self.backend.refresh_visibility(self.app.store());
+        }
+        changed
+    }
+
+    /// Updates [`nativeview_abi::BrowserViewportAlignment`] without committing a frame.
+    pub fn seed_browser_viewport_alignment(&mut self, alignment: nativeview_abi::BrowserViewportAlignment) -> bool {
+        self.app.set_browser_viewport_alignment(alignment)
     }
 
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer to the app via

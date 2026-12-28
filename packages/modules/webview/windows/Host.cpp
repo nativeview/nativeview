@@ -3,6 +3,9 @@
 // revocation. On non-Win32 or when `WebView2Loader.dll` is unavailable, honestly reports
 // `capabilities().supported == false` and returns `NV_MOD_UNSUPPORTED`.
 #include "Internal.hpp"
+#if defined(_WIN32)
+#include "Proxy.hpp"
+#endif
 
 #if defined(_WIN32)
 #include "Isolation.hpp"
@@ -26,32 +29,21 @@ void WinWebViewRegistry::teardown_session(const std::shared_ptr<WinWebViewSessio
   abi::ICoreWebView2* wv2 = nullptr;
   abi::ICoreWebView2Controller* ctrl = nullptr;
   abi::ICoreWebView2Environment* env = nullptr;
-  abi::EventRegistrationToken tok_start{};
-  abi::EventRegistrationToken tok_done{};
-  abi::EventRegistrationToken tok_msg{};
-  bool has_start = false;
-  bool has_done = false;
-  bool has_msg = false;
+  HandlerTokens tokens{};
   bool is_ephemeral = false;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     wv2 = std::exchange(s->webview, nullptr);
     ctrl = std::exchange(s->controller, nullptr);
     env = std::exchange(s->env, nullptr);
-    tok_start = s->tok_nav_start;
-    tok_done = s->tok_nav_done;
-    tok_msg = s->tok_web_msg;
-    has_start = std::exchange(s->has_tok_nav_start, false);
-    has_done = std::exchange(s->has_tok_nav_done, false);
-    has_msg = std::exchange(s->has_tok_web_msg, false);
+    tokens = std::exchange(s->tokens, HandlerTokens{});
     is_ephemeral = s->ephemeral;
     s->host_hwnd = nullptr;
     s->attached = false;
   }
   if (wv2 != nullptr) {
-    if (has_start) (void)wv2->lpVtbl->remove_NavigationStarting(wv2, tok_start);
-    if (has_done) (void)wv2->lpVtbl->remove_NavigationCompleted(wv2, tok_done);
-    if (has_msg) (void)wv2->lpVtbl->remove_WebMessageReceived(wv2, tok_msg);
+    if (s->route) proxy::detach(wv2, s->proxy_registration);
+    detach_session_handlers(wv2, tokens);
     if (is_ephemeral) isolation::delete_ephemeral_profile(wv2);
     wv2->lpVtbl->Release(wv2);
   }
@@ -176,20 +168,25 @@ hy::WebViewCapabilities WinWebViewHost::capabilities(NvSurfaceToken) {
 }
 
 uint32_t WinWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewConfig& config) {
-  const std::string initial_url = wv::validate_config_or_throw(config);
+  std::optional<wv::Proxy> proxy;
+  const std::string initial_url = wv::validate_config_or_throw(config, &proxy);
 #if defined(_WIN32)
   if (get_webview2_create_env() == nullptr) {
     throw nv::host::DirectError(NV_MOD_UNSUPPORTED,
                                 "WebView2Loader.dll is not available on this host");
   }
   auto s = std::make_shared<WinWebViewSession>();
+  if (proxy && !nv::webview_windows::proxy::supported) {
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "Guest proxy requires the WebView2 SDK");
+  }
+  s->route = proxy;
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
   s->ephemeral = config.ephemeral;
   s->last_url = initial_url;
   s->user_agent = config.userAgent;
-  s->data_partition = config.dataPartition;
+  s->data_partition = proxy ? std::optional(proxy->partition) : config.dataPartition;
   return registry_->sessions_.insert(surface, std::move(s));
 #else
   (void)surface;

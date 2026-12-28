@@ -228,7 +228,7 @@ impl<'a> EntityOptimisticTx<'a> {
         self.ops.push(PendingEntityOp::FieldOverlay {
             table: table.into(),
             id: id.into(),
-            kind: OverlayKind::Patch(patch),
+            kind: OverlayKind::Patch { patch },
         });
         self
     }
@@ -243,7 +243,7 @@ impl<'a> EntityOptimisticTx<'a> {
         self.ops.push(PendingEntityOp::FieldOverlay {
             table: table.into(),
             id: id.into(),
-            kind: OverlayKind::Insert(fields),
+            kind: OverlayKind::Insert { fields },
         });
         self
     }

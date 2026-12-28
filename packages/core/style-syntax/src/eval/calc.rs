@@ -59,15 +59,20 @@ struct CalcParser<'a> {
     visiting: &'a mut Vec<String>,
 }
 
+impl super::UnaryCalcParser for CalcParser<'_> {
+    type Num = f32;
+    type Err = EvalError;
+    fn consume_unary_signs(&mut self) -> bool {
+        super::consume_unary_neg(self.src, &mut self.pos)
+    }
+    fn parse_atom(&mut self) -> Result<f32, EvalError> {
+        self.parse_primary()
+    }
+}
+
 impl<'a> CalcParser<'a> {
     fn skip_ws(&mut self) {
-        while let Some(&b) = self.src.as_bytes().get(self.pos) {
-            if b.is_ascii_whitespace() {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
+        super::skip_ascii_ws(self.src, &mut self.pos);
     }
 
     fn peek(&self) -> Option<u8> {
@@ -117,18 +122,7 @@ impl<'a> CalcParser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<f32, EvalError> {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'+') => {
-                self.pos += 1;
-                self.parse_unary()
-            }
-            Some(b'-') => {
-                self.pos += 1;
-                Ok(-self.parse_unary()?)
-            }
-            _ => self.parse_primary(),
-        }
+        super::parse_unary_expr(self)
     }
 
     fn parse_primary(&mut self) -> Result<f32, EvalError> {

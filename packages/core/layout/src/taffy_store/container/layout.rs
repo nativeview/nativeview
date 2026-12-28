@@ -3,11 +3,11 @@
 
 use std::cell::Ref;
 
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{ContainerType, Display as NvDisplay};
 use taffy::geometry::Size;
-use taffy::style::Contain;
-use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
+use taffy::style::{AvailableSpace, Contain};
+use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
 use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
     CoreStyle, LayoutContainingBlock, LayoutPartialTree, TraversePartialTree,
@@ -372,13 +372,12 @@ impl<'s> LayoutView<'s> {
                         }
                     }
                     tree.clear_hoisted_children(n);
-                    let ro: &Self = tree;
-                    compute_leaf_layout(
-                        inputs,
-                        &p_style,
-                        |val, basis| ro.resolve_calc_value(val, basis),
-                        |k, a| ro.measure(n, k, a, inputs.parent_size.width),
-                    )
+                    if tree.paragraphs.has_placeholders(id) {
+                        drop(p_style);
+                        compute_placeholder_paragraph_layout(tree, n, id, inputs)
+                    } else {
+                        super::super::style::compute_leaf_with_baseline(tree, n, &p_style, inputs)
+                    }
                 }
             };
             if let Some(saved) = saved_active {
@@ -392,6 +391,9 @@ impl<'s> LayoutView<'s> {
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
                 compute_oof_layout(tree, n, &mut out);
+                let flags = tree.style_flags.get(id.index()).copied().unwrap_or(NodeStyleFlags::empty());
+                if flags.contains(NodeStyleFlags::LIST_MARKER) { tree.flex_scratch.last_marker_baseline = out.baselines.first.map(|b| (id, b)); }
+                if flags.contains(NodeStyleFlags::LIST_ITEM) { super::super::style::align_outside_list_markers(tree, n, original_inputs.parent_size.width, &out); }
                 if let Some(br) = tree.boundary_records.as_deref_mut() {
                     if boundary_definite {
                         let mut rec = br.get(id).unwrap_or_default();
@@ -415,5 +417,232 @@ impl<'s> LayoutView<'s> {
             }
             out
         })
+    }
+}
+
+/// Two-phase Taffy layout for a paragraph root containing inline embedded widget boxes
+/// (`Display::InlineBlock` / `Display::InlineFlex` / `TextRunFlags::PLACEHOLDER`):
+/// 1. Lays out each placeholder widget box at its intrinsic content size (bounded by paragraph width).
+/// 2. Runs `TextMeasurer::layout_paragraph_placeholders` with exact widget outer dimensions.
+/// 3. During `RunMode::PerformLayout`, writes each widget's border-box `(x, y)` relative to the
+///    paragraph's border box so rounding, painting, and hit-testing align identically across hosts.
+fn compute_placeholder_paragraph_layout(
+    tree: &mut LayoutView<'_>,
+    n: taffy::NodeId,
+    id: NodeId,
+    inputs: LayoutInput,
+) -> LayoutOutput {
+    use nativeview_abi::{NvTextParagraphView, TextRunFlags};
+    use taffy::geometry::Line;
+
+    let (pb_left, pb_top, pb_w, _pb_h) = {
+        let st = tree.style(n);
+        let calc = |val, basis| tree.resolve_calc_value(val, basis);
+        let pad = st.padding().resolve_or_zero(inputs.parent_size.width, calc);
+        let brd = st.border().resolve_or_zero(inputs.parent_size.width, calc);
+        (pad.left + brd.left, pad.top + brd.top, pad.left + pad.right + brd.left + brd.right, pad.top + pad.bottom + brd.top + brd.bottom)
+    };
+    let avail_content_w = inputs.known_dimensions.width.map(|w| (w - pb_w).max(0.0)).or(match inputs.available_space.width {
+        AvailableSpace::Definite(w) => Some((w - pb_w).max(0.0)),
+        _ => None,
+    });
+    let widget_avail_w = avail_content_w.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
+
+    let mut scratch = tree
+        .placeholder_scratch
+        .as_deref_mut()
+        .and_then(Vec::pop)
+        .unwrap_or_default();
+    scratch.ids.clear();
+    if let Some(v) = tree.paragraphs.layout_paragraph_view(tree.store, id) {
+        for r in crate::paragraph::measure::paragraph_runs(&v) {
+            if r.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+                scratch.ids.push(r.node_id);
+            }
+        }
+    }
+
+    scratch.metrics.clear();
+    for &wid in &scratch.ids {
+        if !tree.store.is_live(wid) { continue; }
+        let wt = super::super::view::tid_from_nv(wid);
+        let margins = {
+            let ws = tree.style(wt);
+            ws.margin().resolve_or_zero(avail_content_w, |val, basis| tree.resolve_calc_value(val, basis))
+        };
+        let child_out = tree.compute_child_layout(wt, LayoutInput {
+            run_mode: inputs.run_mode,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: Size::NONE,
+            known_dimensions_are_definite: Size { width: false, height: false },
+            available_space: Size { width: widget_avail_w, height: AvailableSpace::MaxContent },
+            parent_size: Size { width: avail_content_w, height: None },
+            vertical_margins_are_collapsible: Line::FALSE,
+        });
+        let bw = if child_out.size.width.is_finite() && child_out.size.width >= 0.0 { child_out.size.width } else { 0.0 };
+        let bh = if child_out.size.height.is_finite() && child_out.size.height >= 0.0 { child_out.size.height } else { 0.0 };
+        let (ml, mr) = (if margins.left.is_finite() { margins.left } else { 0.0 }, if margins.right.is_finite() { margins.right } else { 0.0 });
+        let (mt, mb) = (if margins.top.is_finite() { margins.top } else { 0.0 }, if margins.bottom.is_finite() { margins.bottom } else { 0.0 });
+        let (ow, oh) = ((bw + ml + mr).max(0.0), (bh + mt + mb).max(0.0));
+        if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
+            let wi = wid.index();
+            if wi < tree.boxes.len() {
+                tree.boxes[wi] = super::super::UnroundedBox { x: f32::NAN, y: f32::NAN, w: bw, h: bh };
+            }
+            if let Some(meta) = tree.placeholder_meta.as_deref_mut()
+                && wi < meta.len()
+            {
+                meta[wi] = super::super::view::PlaceholderBoxMeta {
+                    outer_w: ow, outer_h: oh, logical_x: f32::NAN, logical_y: f32::NAN,
+                };
+            }
+        }
+        scratch.metrics.push((wid, ow, oh, ml, mt));
+    }
+
+    scratch.placements.clear();
+    let mut first_b: Option<f32> = None;
+    let mut out = {
+        let p_style = tree.style(n);
+        let ro: &LayoutView<'_> = tree;
+        let metrics = &scratch.metrics;
+        let patched_runs = &mut scratch.patched_runs;
+        let placements = &mut scratch.placements;
+        compute_leaf_layout(
+            inputs,
+            &p_style,
+            |val, basis| ro.resolve_calc_value(val, basis),
+            |known, available| {
+                let Some(base_view) = ro.paragraphs.layout_paragraph_view(ro.store, id) else {
+                    return Size::ZERO;
+                };
+                patched_runs.clear();
+                patched_runs.extend_from_slice(crate::paragraph::measure::paragraph_runs(&base_view));
+                let mut m_idx = 0usize;
+                for run in patched_runs.iter_mut() {
+                    if run.run_flags.contains(TextRunFlags::PLACEHOLDER)
+                        && let Some(&(_, ow, oh, _, _)) = metrics
+                            .get(m_idx)
+                            .filter(|&&(nid, ..)| nid == run.node_id)
+                    {
+                        run.font_size = ow;
+                        run.line_height = oh;
+                        m_idx += 1;
+                    }
+                }
+                let patched_view = NvTextParagraphView {
+                    runs: nativeview_abi::slab_ptr(patched_runs),
+                    run_count: patched_runs.len() as u32,
+                    ..base_view
+                };
+                let clamp_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+                let max_width = match (known.width, available.width) {
+                    (Some(_), AvailableSpace::Definite(content)) => Some(clamp_non_neg(content)),
+                    (Some(w), _) => Some(clamp_non_neg(w)),
+                    (None, AvailableSpace::Definite(w)) => Some(clamp_non_neg(w)),
+                    (None, AvailableSpace::MinContent) => Some(0.0),
+                    (None, AvailableSpace::MaxContent) => None,
+                };
+                let (mw, mh) = ro.measurer.layout_paragraph_placeholders(
+                    &patched_view,
+                    max_width,
+                    placements,
+                );
+                first_b = crate::paragraph::measure::default_paragraph_first_baseline(&patched_view, mh);
+                Size {
+                    width: known.width.map_or(clamp_non_neg(mw), clamp_non_neg),
+                    height: known.height.map_or(clamp_non_neg(mh), clamp_non_neg),
+                }
+            },
+        )
+    };
+    if let Some(fb) = first_b && !tree.style(n).contain().suppresses_baseline() {
+        out.baselines.first = Some(pb_top + fb);
+    }
+
+    if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
+        scratch.metrics.sort_unstable_by_key(|&(nid, ..)| nid);
+        for pl in &scratch.placements {
+            let wi = pl.node_id.index();
+            if wi < tree.boxes.len() {
+                let (ml, mt) = scratch
+                    .metrics
+                    .binary_search_by_key(&pl.node_id, |&(nid, ..)| nid)
+                    .ok()
+                    .map_or((0.0, 0.0), |k| (scratch.metrics[k].3, scratch.metrics[k].4));
+                let (lx, ly) = (pb_left + pl.x + ml, pb_top + pl.y + mt);
+                tree.boxes[wi].x = lx;
+                tree.boxes[wi].y = ly;
+                if let Some(meta) = tree.placeholder_meta.as_deref_mut() && wi < meta.len() {
+                    meta[wi].logical_x = lx;
+                    meta[wi].logical_y = ly;
+                }
+            }
+        }
+    }
+    if let Some(pool) = tree.placeholder_scratch.as_deref_mut() {
+        pool.push(scratch);
+    }
+    out
+}
+
+impl super::super::TaffyStoreLayout {
+    pub(in crate::taffy_store) fn sync_placeholder_run_sizes(&mut self, store: &NodeStore) {
+        use nativeview_abi::{TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS};
+        let span_count = self.paragraphs.spans().len();
+        if (0..span_count).all(|i| (self.paragraphs.spans()[i].flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0) { return; }
+        let mut sizes = core::mem::take(&mut self.placeholder_sizes_scratch);
+        for si in 0..span_count {
+            let span = self.paragraphs.spans()[si];
+            if (span.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0 { continue; }
+            let pid = span.owner_node_id;
+            sizes.clear();
+            if let Some(view) = self.paragraphs.layout_paragraph_view(store, pid) {
+                for run in crate::paragraph::measure::paragraph_runs(&view) {
+                    let (wid, wi) = (run.node_id, run.node_id.index());
+                    if !run.run_flags.contains(TextRunFlags::PLACEHOLDER) || wi >= self.placeholder_meta.len() || !store.is_live(wid) { continue; }
+                    let m = self.placeholder_meta[wi];
+                    sizes.push((wid, m.outer_w, m.outer_h));
+                }
+            }
+            if !sizes.is_empty() { let _ = self.paragraphs.update_placeholder_sizes(pid, &sizes); }
+        }
+        self.placeholder_sizes_scratch = sizes;
+    }
+
+    pub(in crate::taffy_store) fn reconcile_placeholder_text_overflow(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&nativeview_engine::InteractionTracker>,
+        hide_clipped_rects: bool,
+    ) {
+        let mut roots = core::mem::take(&mut self.reconcile_roots_scratch);
+        roots.clear();
+        {
+            let cascade = crate::scene::StyleCascade { responsive: &*self, interaction, inert: None };
+            for (slot, pid) in self.paragraphs.text_overflow_roots() {
+                if !self.paragraphs.has_placeholders(pid) { continue; }
+                let w = self.boxes.get(pid.index()).map_or(f32::NAN, |b| {
+                    let vp_w = self.last_viewport.map_or(b.w, |(_, vw, _)| vw);
+                    let cb_w = cascade.containing_block_content_width(store, pid, vp_w, |n| {
+                        self.boxes.get(n.index()).map(|nb| nb.w)
+                    });
+                    let (l, _, r, _) = cascade.paragraph_content_insets(store, pid, cb_w);
+                    b.w - l - r
+                });
+                roots.push((slot, w));
+            }
+        }
+        if !roots.is_empty() {
+            self.paragraphs.apply_text_overflow(store, &*self.measurer, &roots);
+            for &(slot, cw) in &roots {
+                if let Some(span) = self.paragraphs.spans().get(slot as usize) {
+                    self.sync_ellipsis_placeholder_shift_for(store, span.owner_node_id, cw.max(0.0));
+                }
+            }
+            if hide_clipped_rects { self.reconcile_clipped_placeholders(store); }
+        }
+        self.reconcile_roots_scratch = roots;
     }
 }

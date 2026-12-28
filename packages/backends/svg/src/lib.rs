@@ -94,7 +94,7 @@ pub use nativeview_compositor::CompositorTableSystem;
 pub use nativeview_text::{GenericFamily, GlyphOutline, OutlineCommand};
 pub use paint::{SvgDocumentBuffers, SvgReplaySink};
 pub use table_system::{
-    SvgMaskedSystemsIter, SvgPaintPhase, SvgPainter, SvgTableRegistry, SvgTableSystem,
+    FragmentCache, SvgMaskedSystemsIter, SvgPaintPhase, SvgPainter, SvgTableRegistry, SvgTableSystem,
     SvgTableSystemsIter,
 };
 
@@ -261,9 +261,7 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
 
     /// Updates `MediaEnv::dark_mode` from [`ColorScheme`], returning `true` when changed.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        let mut env = self.layout_scene.media_env();
-        env.dark_mode = scheme.is_dark();
-        self.set_media_env(env)
+        self.set_media_env(self.layout_scene.media_env_with_color_scheme(scheme))
     }
 
     /// Installs a renderer-neutral [`CompositorFrameHook`] on this backend.
@@ -318,12 +316,7 @@ impl<L: StoreLayoutEngine> SvgBackend<L> {
     /// Returns the viewport-space visual bounding box of `node_id`, incorporating any active
     /// [`CompositorFrameHook`] transform or rect overrides.
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
-        self.layout_scene.visual_rect_of_with_overrides(
-            store,
-            node_id,
-            |id, base| self.frame_hooks.resolve_transform(id, base),
-            |id, base| self.frame_hooks.resolve_rect(id, base),
-        )
+        self.frame_hooks.visual_rect(&self.layout_scene, store, node_id)
     }
 
     #[inline]

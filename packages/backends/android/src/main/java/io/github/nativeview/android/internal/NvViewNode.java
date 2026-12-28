@@ -26,8 +26,12 @@ public final class NvViewNode {
     /** Runtime scroll offset (dp) last applied to a scroll view. */
     public float scrollX;
     public float scrollY;
+    public boolean isRtl;
+    public float rtlOriginShiftDp;
+    public int lastScrollViewportWidthPx = -1;
     /** Pending layout listener waiting to apply a deferred scroll offset once {@code view} lays out. */
     public View.OnLayoutChangeListener pendingScrollListener;
+    public View pendingScrollView;
     public boolean scrollPaging;
     public int scrollSnapAxis;
     public ScrollSnap.Config scrollSnap;
@@ -56,10 +60,22 @@ public final class NvViewNode {
     public float y;
     public float w = -1f;
     public float h = -1f;
+    public int zIndex;
+    public long paintRank;
+    public int layoutOrder;
+    public int sceneParentId;
+    public boolean orderedContainer;
+    public boolean orderedContainerKnown;
+    public int stackingBarrierBits;
+    public int stackingHostId;
+    public float promotedX;
+    public float promotedY;
     /** Sealed {@code nv.transform} last painted ({@link NvViewTransform}); identity without a row. */
     public final Transform2D transform = new Transform2D();
     /** True when {@link NvViewTransform} hid this view via {@code backface-visibility: hidden}. */
     public boolean backfaceCulled;
+    /** True when this node established a 3D perspective stage or {@code preserve-3d} context on its last apply. */
+    public boolean had3DContext;
 
     /** Published table slot for a component node, or {@code -1} for core views. */
     public final int componentSlot;

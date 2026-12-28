@@ -34,6 +34,10 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
+    fn set_app_progress(&self, progress: nativeview_app_scene::AppProgress) -> Result<(), NvModStatus> {
+        self.inner.browser.set_app_progress(progress.clamped())
+    }
+
     fn request_app_quit(&self) -> Result<(), NvModStatus> {
         self.inner.browser.request_app_quit()
     }

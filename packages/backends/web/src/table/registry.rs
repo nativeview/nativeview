@@ -131,10 +131,18 @@ pub trait WebTableSystem: Send + Sync + 'static {
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, _ctx: &mut crate::events_dom::WebRootEventsCtx<'_>) {}
 
-    /// Intercepts a live `keydown` before the app's `InteractionEvent::KeyDown` (e.g. single-line
-    /// Enter submit). Returning `true` consumes the key.
+    /// Intercepts a live `keydown` before the app's `InteractionEvent::KeyDown`. Returning `true`
+    /// consumes the key.
     #[cfg(target_arch = "wasm32")]
     fn handle_key_before_app(&self, _ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool {
+        false
+    }
+
+    /// Runs a control's default `keydown` action (such as single-line Enter submit) after the
+    /// app's `InteractionEvent::KeyDown` ran without calling `EventCx::prevent_default()`.
+    /// Returning `true` consumes the key.
+    #[cfg(target_arch = "wasm32")]
+    fn handle_key_after_app(&self, _ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool {
         false
     }
 

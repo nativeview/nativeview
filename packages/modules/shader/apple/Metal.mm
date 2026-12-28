@@ -1,6 +1,7 @@
 #include "metal.hpp"
 
 #include <TargetConditionals.h>
+#include <nv/shader/source.hpp>
 #include <nv/shader/uniform_packer.hpp>
 
 #if !TARGET_OS_WATCH
@@ -42,11 +43,12 @@ constexpr const char *kFullscreenVertMsl =
     "  return _NvVertOut{metal::float4(p[vid], 0.0f, 1.0f)};\n"
     "}\n";
 
-bool is_id(char c) noexcept { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }
-
 bool has_ident(std::string_view s, std::string_view tok) noexcept {
   for (size_t p = 0u; (p = s.find(tok, p)) != std::string_view::npos; p += tok.size()) {
-    if ((p == 0u || !is_id(s[p - 1u])) && (p + tok.size() == s.size() || !is_id(s[p + tok.size()]))) return true;
+    if ((p == 0u || !nv::shader_cxx::source_detail::is_ident_byte(static_cast<uint8_t>(s[p - 1u]))) &&
+        (p + tok.size() == s.size() || !nv::shader_cxx::source_detail::is_ident_byte(static_cast<uint8_t>(s[p + tok.size()])))) {
+      return true;
+    }
   }
   return false;
 }
@@ -114,7 +116,7 @@ PreparedMsl prepare_msl(std::string_view raw) {
   size_t fe = lp;
   while (fe > a1 + 2u && std::isspace(static_cast<unsigned char>(sc[fe - 1u]))) --fe;
   size_t fb = fe;
-  while (fb > a1 + 2u && is_id(sc[fb - 1u])) --fb;
+  while (fb > a1 + 2u && nv::shader_cxx::source_detail::is_ident_byte(static_cast<uint8_t>(sc[fb - 1u]))) --fb;
   const std::string fn = sc.substr(fb, fe - fb);
   if (fn.empty()) return passthrough();
   std::vector<std::pair<std::string, std::string>> params;

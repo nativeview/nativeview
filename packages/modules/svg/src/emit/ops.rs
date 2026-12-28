@@ -6,16 +6,20 @@ use crate::desc::{
     op_payload_words, GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, OP_BEGIN_LINEAR_GRADIENT,
     OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO,
     OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO,
-    OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD, PAINT_FILL_GRADIENT,
-    PAINT_STROKE_GRADIENT,
+    OP_SET_LAYER_MORPHOLOGY, OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD,
+    PAINT_FILL_GRADIENT, PAINT_STROKE_GRADIENT,
 };
 use crate::flat::{PaintSlot, SvgPictureView, VectorPathCmdsIter, HEADER_WORDS};
-use crate::gradient::{Affine2D, DropShadow, GradientStop, LayerEffect, SpreadMethod};
+use crate::gradient::{
+    Affine2D, DropShadow, GradientStop, LayerEffect, MorphologyEffect, MorphologyOperator,
+    SpreadMethod,
+};
 use crate::shape::{FillRule, StrokeCap, StrokeJoin};
 
 use super::{
-    resolve_mode, write_clip_def, write_filter_def, write_full_path_into, write_gradient_stop,
-    write_id, write_layer_open, write_linear_grad_open, write_radial_grad_open,
+    PaintEmitMode, resolve_mode, write_clip_def, write_filter_def, write_full_path_into,
+    write_gradient_stop, write_id, write_layer_open, write_linear_grad_open,
+    write_radial_grad_open,
 };
 
 /// Writes inner `<defs>` children (gradients, clip paths, filters — without wrapping `<defs>`)
@@ -44,6 +48,7 @@ fn write_ops_defs_inner(
     let mut open_grad_tag: Option<&'static str> = None;
     let mut path_start = 0usize;
     let mut has_path = false;
+    let mut pending_morph: Option<(Option<MorphologyEffect>, f32)> = None;
     let mut pos = 0usize;
     while pos < words.len() {
         let tag = words[pos];
@@ -121,7 +126,19 @@ fn write_ops_defs_inner(
                 clip_idx += 1;
                 has_path = false;
             }
+            OP_SET_LAYER_MORPHOLOGY => {
+                let op = MorphologyOperator::from_u32(words[p]);
+                let rx = f(1);
+                let ry = f(2);
+                let morph = (rx > 0.0 || ry > 0.0).then_some(MorphologyEffect {
+                    operator: op,
+                    rx,
+                    ry,
+                });
+                pending_morph = Some((morph, f(3)));
+            }
             OP_PUSH_LAYER => {
+                let (morphology, shadow_spread) = pending_morph.take().unwrap_or((None, 0.0));
                 let color = ColorRgba::from_u32(words[p + 5]);
                 let effect = LayerEffect {
                     opacity: f(0),
@@ -132,6 +149,8 @@ fn write_ops_defs_inner(
                         sigma: f(4),
                         color,
                     }),
+                    morphology,
+                    shadow_spread,
                 };
                 if effect.needs_filter_def() {
                     write_filter_def(id_prefix, filter_idx, effect, view_box, out);
@@ -152,12 +171,9 @@ fn write_ops_defs_inner(
 }
 
 /// Zero-allocation two-pass inline `<svg>` child emitter over a validated flat [`SvgPictureView`].
-///
-/// `tint_mode`: `Some(tint)` resolves `currentColor` to concrete colors; `None` preserves
-/// `var(--nv-svg-tint,currentColor)`.
 pub(crate) fn write_ops_svg_children_into(
     view: SvgPictureView<'_>,
-    tint_mode: Option<Option<ColorRgba>>,
+    mode: PaintEmitMode,
     id_prefix: &str,
     out: &mut String,
 ) {
@@ -166,14 +182,14 @@ pub(crate) fn write_ops_svg_children_into(
         write_ops_svg_defs_inner_into(view, id_prefix, out);
         out.push_str("</defs>");
     }
-    write_ops_svg_body_into(view, tint_mode, id_prefix, out);
+    write_ops_svg_body_into(view, mode, id_prefix, out);
 }
 
 /// Zero-allocation inline `<svg>` body emitter (excluding `<defs>`) over a validated flat
 /// [`SvgPictureView`], referencing `<defs>` IDs emitted under `id_prefix`.
 pub(crate) fn write_ops_svg_body_into(
     view: SvgPictureView<'_>,
-    tint_mode: Option<Option<ColorRgba>>,
+    mode: PaintEmitMode,
     id_prefix: &str,
     out: &mut String,
 ) {
@@ -189,6 +205,7 @@ pub(crate) fn write_ops_svg_body_into(
     let mut dash_pairs = [(0.0f32, 0.0f32); MAX_SVG_DASH_PAIRS];
     let mut dash_len = 0usize;
     let mut dash_offset: Option<f32> = None;
+    let mut pending_morph: Option<(Option<MorphologyEffect>, f32)> = None;
     let mut pos = 0usize;
     while pos < words.len() {
         let tag = words[pos];
@@ -233,7 +250,19 @@ pub(crate) fn write_ops_svg_body_into(
                 out.push_str("</g>");
                 has_path = false;
             }
+            OP_SET_LAYER_MORPHOLOGY => {
+                let op = MorphologyOperator::from_u32(words[p]);
+                let rx = f(1);
+                let ry = f(2);
+                let morph = (rx > 0.0 || ry > 0.0).then_some(MorphologyEffect {
+                    operator: op,
+                    rx,
+                    ry,
+                });
+                pending_morph = Some((morph, f(3)));
+            }
             OP_PUSH_LAYER => {
+                let (morphology, shadow_spread) = pending_morph.take().unwrap_or((None, 0.0));
                 let color = ColorRgba::from_u32(words[p + 5]);
                 let effect = LayerEffect {
                     opacity: f(0),
@@ -244,6 +273,8 @@ pub(crate) fn write_ops_svg_body_into(
                         sigma: f(4),
                         color,
                     }),
+                    morphology,
+                    shadow_spread,
                 };
                 write_layer_open(id_prefix, effect, &mut filter_idx, out);
                 has_path = false;
@@ -256,12 +287,12 @@ pub(crate) fn write_ops_svg_body_into(
                     let fill = if fg {
                         None
                     } else {
-                        resolve_mode(PaintSlot::FILL.decode(flags, words[p + 1]), tint_mode)
+                        resolve_mode(PaintSlot::FILL.decode(flags, words[p + 1]), mode)
                     };
                     let stroke = if sg {
                         None
                     } else {
-                        resolve_mode(PaintSlot::STROKE.decode(flags, words[p + 2]), tint_mode)
+                        resolve_mode(PaintSlot::STROKE.decode(flags, words[p + 2]), mode)
                     };
                     let stroke_width = f(3);
                     let cap = StrokeCap::try_from_u8(((flags >> 5) & 0b11) as u8)
@@ -289,6 +320,7 @@ pub(crate) fn write_ops_svg_body_into(
                         rule,
                         &dash_pairs[..dash_len],
                         dash_offset,
+                        matches!(mode, PaintEmitMode::CssVar),
                         id_prefix,
                         out,
                     );

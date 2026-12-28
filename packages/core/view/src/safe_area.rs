@@ -8,8 +8,9 @@
 
 use nativeview_abi::EdgeInsets;
 pub use nativeview_interop::traits::{
-    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, NvDisplayCutoutRect,
-    SafeAreaEdges, SafeAreaInsets,
+    BrowserViewportAlignment, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge,
+    DisplayCutoutFlags, DisplayCutoutKind, FoldableDisplayMode, NvDisplayCutoutRect,
+    SafariToolbarMode, SafeAreaEdges, SafeAreaInsets, ScreenOrientationKind,
 };
 use nativeview_interop::traits::{use_trait, use_trait_store};
 use nativeview_style::TypedStyle;
@@ -64,6 +65,36 @@ pub fn use_window_display_cutout() -> DisplayCutout {
     } else {
         use_display_cutout()
     }
+}
+
+/// Subscribes strictly to the active [`DisplayCornerRadii`] in the nearest
+/// [`TraitScope`](crate::TraitScope) (allowing simulated device-corner previews) or the root
+/// `ReactiveTraitStore`.
+#[track_caller]
+#[inline]
+pub fn use_display_corner_radii() -> DisplayCornerRadii {
+    use_trait::<DisplayCornerRadii>().sanitized()
+}
+
+/// Subscribes to the physical OS [`DisplayCornerRadii`] published on the root
+/// `ReactiveTraitStore`, ignoring ancestor simulation scopes.
+#[track_caller]
+#[inline]
+pub fn use_window_display_corner_radii() -> DisplayCornerRadii {
+    if let Some(store) = use_trait_store() {
+        store.read_reactive::<DisplayCornerRadii>().sanitized()
+    } else {
+        use_display_corner_radii()
+    }
+}
+
+/// Subscribes strictly to the active [`BrowserViewportAlignment`] in the nearest
+/// [`TraitScope`](crate::TraitScope) (allowing simulated Safari/foldable viewport previews) or
+/// the root `ReactiveTraitStore`.
+#[track_caller]
+#[inline]
+pub fn use_browser_viewport_alignment() -> BrowserViewportAlignment {
+    use_trait::<BrowserViewportAlignment>().sanitized()
 }
 
 /// Container that pads its children by unconsumed [`SafeAreaInsets`] on the selected `edges`
@@ -209,7 +240,9 @@ impl View for SafeArea {
             .style(move || {
                 let safe = use_safe_area_insets().masked(edges.get());
                 let base = base_padding.get().unwrap_or(EdgeInsets::all(0.0));
-                let style = by.style(TypedStyle::new(), move |s| s.flex_col().padding_insets(base));
+                let style = by.style(TypedStyle::new(), move |s| {
+                    s.flex_col().padding_insets(base)
+                });
                 let style = style.merge_opt(nv_style.get().as_ref());
                 by.style(style, move |s| s.add_padding_insets(safe.to_edge_insets()))
             })

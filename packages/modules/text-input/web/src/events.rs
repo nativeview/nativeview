@@ -110,6 +110,7 @@ pub(crate) fn attach_root_listeners(
     let comp_update_ev = TextInputEvent::CompositionUpdate.event_id();
     let comp_end_ev = TextInputEvent::CompositionEnd.event_id();
     let sel_ev = TextInputEvent::SelectionChange.event_id();
+    let rect_ev = TextInputEvent::SelectionRect.event_id();
 
     // The field an event is in: in a region, the one the user composes in.
     let field_of = {
@@ -175,74 +176,41 @@ pub(crate) fn attach_root_listeners(
         });
     }
 
-    // 2. `compositionstart`
+    // 2-4. `compositionstart` / `compositionupdate` / `compositionend`
     {
-        let sinks = ctx.sinks.clone();
-        let ime = Arc::clone(ime_guard);
-        let field_of = field_of.clone();
+        let (sinks, ime, field_of) = (ctx.sinks.clone(), Arc::clone(ime_guard), field_of.clone());
         ctx.on_root("compositionstart", false, move |ev| {
             if let Some((id, _)) = field_of(&ev, comp_start_ev) {
                 sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, id, ts, q));
             }
         });
     }
-
-    // 3. `compositionupdate`
     {
-        let sinks = ctx.sinks.clone();
-        let ime = Arc::clone(ime_guard);
-        let field_of = field_of.clone();
+        let (sinks, ime, field_of) = (ctx.sinks.clone(), Arc::clone(ime_guard), field_of.clone());
         ctx.on_root("compositionupdate", false, move |ev| {
             if let Some((id, _)) = field_of(&ev, comp_update_ev) {
-                let data = ev
-                    .dyn_ref::<web_sys::CompositionEvent>()
-                    .and_then(web_sys::CompositionEvent::data)
-                    .unwrap_or_default();
+                let data = ev.dyn_ref::<web_sys::CompositionEvent>().and_then(web_sys::CompositionEvent::data).unwrap_or_default();
                 sinks.emit(|q, sid, ts| web_composition_update(&ime, sid, id, ts, &data, q));
             }
         });
     }
-
-    // 4. `compositionend`
     {
-        let sinks = ctx.sinks.clone();
-        let sync = Arc::clone(sync_tracker);
-        let ime = Arc::clone(ime_guard);
-        let fields = Arc::clone(rich_fields);
-        let field_of = field_of.clone();
+        let (sinks, sync, ime, fields, field_of) = (ctx.sinks.clone(), Arc::clone(sync_tracker), Arc::clone(ime_guard), Arc::clone(rich_fields), field_of.clone());
         ctx.on_root("compositionend", false, move |ev| {
             if let Some((id, target_el)) = field_of(&ev, comp_end_ev) {
-                let committed = ev
-                    .dyn_ref::<web_sys::CompositionEvent>()
-                    .and_then(web_sys::CompositionEvent::data)
-                    .unwrap_or_default();
+                let committed = ev.dyn_ref::<web_sys::CompositionEvent>().and_then(web_sys::CompositionEvent::data).unwrap_or_default();
                 let full = live_value(&fields, id, &target_el);
                 let live_sel = live_selection(&fields, id, &target_el, &full);
-                if let Some(field) = lock(&fields).get_mut(id) {
-                    field.adopt(&full);
-                }
+                if let Some(field) = lock(&fields).get_mut(id) { field.adopt(&full); }
                 sinks.emit(|q, sid, ts| {
                     let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
-                    let replay = web_composition_end(
-                        &ime,
-                        &mut tracker,
-                        sid,
-                        id,
-                        ts,
-                        &committed,
-                        &full,
-                        live_sel,
-                        q,
-                    );
-                    // Before the app hears of it: what it answers comes on top.
+                    let replay = web_composition_end(&ime, &mut tracker, sid, id, ts, &committed, &full, live_sel, q);
                     let value = replay.value.as_deref();
                     let effective = value.unwrap_or(&full);
                     let written = value.is_some_and(|v| write_value(&fields, id, &target_el, v));
                     if let Some(sel) = replay.selection {
                         select(&fields, id, &target_el, effective, sel);
-                    } else if written
-                        && let Some(actual) = live_selection(&fields, id, &target_el, effective)
-                    {
+                    } else if written && let Some(actual) = live_selection(&fields, id, &target_el, effective) {
                         tracker.record_selection(id, actual);
                     }
                 });
@@ -276,16 +244,18 @@ pub(crate) fn attach_root_listeners(
         });
     }
 
-    // 6. Selection listeners (`select`, `keyup`, `mouseup` on the root; `selectionchange` on the
-    // document). WebKit fires text-control `selectionchange` only at the document
-    // (`target === document`) and a document listener sees Shadow DOM targets retargeted to the
-    // host, so it resolves the focused control of the root's tree instead: user-driven selection
-    // changes only happen on the focused control.
-    for (ev_name, on_document) in [
-        ("select", false),
-        ("keyup", false),
-        ("mouseup", false),
-        ("selectionchange", true),
+    // 6. Selection & geometry listeners (`select`, `keyup`, `mouseup`, `focusin` on the root;
+    // capturing `scroll` on both root and document so descendant textareas and ancestor scroll
+    // containers trigger rect updates; `resize` on window; `selectionchange` on the document).
+    for (ev_name, target_kind, capture) in [
+        ("select", 0u8, false),
+        ("keyup", 0u8, false),
+        ("mouseup", 0u8, false),
+        ("focusin", 0u8, false),
+        ("scroll", 0u8, true),
+        ("scroll", 1u8, true),
+        ("selectionchange", 1u8, false),
+        ("resize", 2u8, false),
     ] {
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
@@ -293,7 +263,7 @@ pub(crate) fn attach_root_listeners(
         let ime = Arc::clone(ime_guard);
         let fields = Arc::clone(rich_fields);
         let handler = move |ev: web_sys::Event| {
-            let el = if on_document {
+            let el = if target_kind != 0 || ev_name == "scroll" {
                 nativeview_backend_web::root_active_element(&r)
             } else {
                 nativeview_backend_web::target_to_element(ev.target())
@@ -301,42 +271,346 @@ pub(crate) fn attach_root_listeners(
             let Some(el) = el else {
                 return;
             };
-            let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some((id, target_el)) =
-                sinks.find(&chain, |st, id| st.listens_slot(slot, id, sel_ev))
-            else {
+            let target_hit = ANCESTOR_SCRATCH.with(|cell| {
+                let mut chain = cell.borrow_mut();
+                nativeview_backend_web::events::collect_ancestors_into(&el, &r, &mut chain);
+                let hit = sinks
+                    .find(&chain, |st, id| {
+                        st.listens_slot(slot, id, sel_ev) || st.listens_slot(slot, id, rect_ev)
+                    })
+                    .map(|(id, target_el)| {
+                        let wants_sel = sinks
+                            .find(&chain, |st, nid| nid == *id && st.listens_slot(slot, nid, sel_ev))
+                            .is_some();
+                        let wants_rect = sinks
+                            .find(&chain, |st, nid| nid == *id && st.listens_slot(slot, nid, rect_ev))
+                            .is_some();
+                        (*id, target_el.clone(), wants_sel, wants_rect)
+                    });
+                chain.clear();
+                hit
+            });
+            let Some((id, target_el, wants_sel, wants_rect)) = target_hit else {
                 return;
             };
-            if ime.is_composing_node(*id) {
-                return;
-            }
-            let val = live_value(&fields, *id, target_el);
-            let Some(sel) = live_selection(&fields, *id, target_el, &val) else {
+            let composing = ime.is_composing_node(id);
+            let val = live_value(&fields, id, &target_el);
+            let Some(sel) = live_selection(&fields, id, &target_el, &val) else {
                 return;
             };
-            let emit_sel = sync
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .on_selection_event(*id, sel, false);
-            if let Some(sel) = emit_sel {
-                sinks.emit(|q, sid, ts| q.push_selection_change(sid, *id, ts, sel));
+            let emit_sel = if !composing && wants_sel && ev_name != "scroll" && ev_name != "resize" {
+                sync.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .on_selection_event(id, sel, false)
+            } else {
+                None
+            };
+            let emit_rect = if wants_rect {
+                let (lo, hi) = sel.ordered();
+                let measured = sync
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .with_field_metrics(id, |metrics| {
+                        crate::rect::measure_live_selection_rect(
+                            &fields,
+                            &r,
+                            id,
+                            &target_el,
+                            &val,
+                            (lo, hi),
+                            metrics,
+                            composing,
+                            0,
+                        )
+                    });
+                measured.filter(|rect| {
+                    sync.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .should_emit_selection_rect(id, *rect)
+                })
+            } else {
+                None
+            };
+            if emit_sel.is_some() || emit_rect.is_some() {
+                sync.lock().unwrap_or_else(|e| e.into_inner()).bump_content_rev();
+                sinks.emit(|q, sid, ts| {
+                    if let Some(sel) = emit_sel {
+                        q.push_selection_change(sid, id, ts, sel);
+                    }
+                    if let Some(rect) = emit_rect {
+                        q.push_selection_rect(sid, id, ts, rect);
+                    }
+                });
             }
         };
-        if on_document {
-            ctx.on_document(ev_name, false, handler);
-        } else {
-            ctx.on_root(ev_name, false, handler);
+        match target_kind {
+            0 => ctx.on_root(ev_name, capture, handler),
+            1 => ctx.on_document(ev_name, capture, handler),
+            _ => {
+                if let Some(win) = web_sys::window() {
+                    ctx.on_target(win.into(), ev_name, capture, handler);
+                }
+            }
         }
     }
 }
 
-pub(crate) fn handle_key_before_app(
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FocusedCommitSnapshot {
+    node: NodeId,
+    field_box: [u32; 4],
+    surface_box: [u32; 4],
+    scroll_x: i32,
+    scroll_y: i32,
+    client_w: i32,
+    content_rev: u64,
+    spans_raw: u32,
+    composing: bool,
+    plain_sel: Option<(u32, u32)>,
+}
+
+struct CachedFocusedTarget {
+    root: web_sys::Element,
+    active: web_sys::Element,
+    node: NodeId,
+    target_el: web_sys::Element,
+}
+
+#[inline]
+fn dom_rect_bits(r: &web_sys::DomRect) -> [u32; 4] {
+    [(r.left() as f32).to_bits(), (r.top() as f32).to_bits(), (r.width() as f32).to_bits(), (r.height() as f32).to_bits()]
+}
+
+#[inline]
+fn read_plain_selection_u16(el: &web_sys::Element) -> Option<(u32, u32)> {
+    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        Some((inp.selection_start().ok().flatten()?, inp.selection_end().ok().flatten()?))
+    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+        Some((ta.selection_start().ok().flatten()?, ta.selection_end().ok().flatten()?))
+    } else {
+        None
+    }
+}
+
+thread_local! {
+    static ANCESTOR_SCRATCH: std::cell::RefCell<Vec<(NodeId, web_sys::Element)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static CACHED_FOCUSED_TARGET: std::cell::RefCell<Option<CachedFocusedTarget>> =
+        const { std::cell::RefCell::new(None) };
+    static FOCUSED_COMMIT_SNAPSHOT: std::cell::RefCell<Option<FocusedCommitSnapshot>> =
+        const { std::cell::RefCell::new(None) };
+    static RECT_QUERY_SCRATCH: std::cell::RefCell<
+        Vec<(nativeview_abi::NodeId, nativeview_text_input::TextRectQuery, u32)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+    static RECT_RESULT_SCRATCH: std::cell::RefCell<
+        Vec<(nativeview_abi::NodeId, nativeview_text_input::TextSelectionRect)>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Clears focused-element rect caches for `root` (or all surfaces when `root` is `None`) so
+/// unmounted / detached DOM elements are never retained across surface teardown.
+pub(crate) fn clear_focused_rect_caches(root: Option<&web_sys::Element>) {
+    let cleared = CACHED_FOCUSED_TARGET.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let drop_it = match (root, guard.as_ref()) {
+            (None, Some(_)) => true,
+            (Some(r), Some(c)) => c.root == *r,
+            _ => false,
+        };
+        if drop_it {
+            *guard = None;
+        }
+        drop_it || root.is_none()
+    });
+    if cleared {
+        FOCUSED_COMMIT_SNAPSHOT.with(|c| *c.borrow_mut() = None);
+    }
+}
+
+/// Clears cached focused-element state if it currently references `node`.
+pub(crate) fn clear_focused_rect_cache_for(node: NodeId) {
+    CACHED_FOCUSED_TARGET.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.as_ref().is_some_and(|c| c.node == node) {
+            *guard = None;
+        }
+    });
+    FOCUSED_COMMIT_SNAPSHOT.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.as_ref().is_some_and(|s| s.node == node) {
+            *guard = None;
+        }
+    });
+}
+
+/// Flushes queued explicit `rect_query_gen` requests AND refreshes the currently focused field's
+/// live `SelectionRect` after DOM reconciliation (so reflow, ancestor movement, and programmatic
+/// typography/padding commits update anchored popovers cleanly). Reuses thread-local scratch
+/// buffers and skips `live_value` reads on unchanged focused commits for zero steady-state allocs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn flush_after_live_commit(
+    sync_tracker: &Mutex<InputSyncTracker>,
+    ime_guard: &ImeCompositionGuard,
+    rich_fields: &Mutex<RichFields>,
+    root: &web_sys::Element,
+    sinks: &nativeview_backend_web::WebRootEventSinks,
+    store: &nativeview_store::NodeStore,
+    live: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
+) {
+    let has_queries = sync_tracker
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .has_pending_rect_queries();
+    let slot = TextInput::slot();
+    let rect_ev = TextInputEvent::SelectionRect.event_id();
+    let has_rect_subscribers = sinks.state().borrow().has_active_slot_event(slot, rect_ev);
+    if !has_queries && !has_rect_subscribers {
+        return;
+    }
+    RECT_QUERY_SCRATCH.with(|q_cell| {
+        RECT_RESULT_SCRATCH.with(|r_cell| {
+            let mut queries = q_cell.borrow_mut();
+            let mut results = r_cell.borrow_mut();
+            queries.clear();
+            results.clear();
+            if has_queries {
+                sync_tracker
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take_pending_rect_queries(&mut queries);
+            }
+
+            for &(node, query, query_gen) in queries.iter() {
+                let Some(el) = live.get(&node) else {
+                    continue;
+                };
+                let val = live_value(rich_fields, node, el);
+                let range = match query {
+                    nativeview_text_input::TextRectQuery::LiveSelection => {
+                        if let Some(sel) = live_selection(rich_fields, node, el, &val) {
+                            sel.ordered()
+                        } else if let Some(ti) = store.try_row::<TextInput>(node) {
+                            if ti.selection_gen() != 0 {
+                                nativeview_text_input::TextSelection::new(
+                                    ti.selection_start(),
+                                    ti.selection_end(),
+                                )
+                                .clamp(&val)
+                                .ordered()
+                            } else {
+                                let end = val.len() as u32;
+                                (end, end)
+                            }
+                        } else {
+                            let end = val.len() as u32;
+                            (end, end)
+                        }
+                    }
+                    nativeview_text_input::TextRectQuery::Caret(off) => (off, off),
+                    nativeview_text_input::TextRectQuery::Range { start, end } => (start, end),
+                };
+                let composing = ime_guard.is_composing_node(node);
+                let measured = sync_tracker.lock().unwrap_or_else(|e| e.into_inner()).with_field_metrics(node, |metrics| {
+                    crate::rect::measure_live_selection_rect(rich_fields, root, node, el, &val, range, metrics, composing, query_gen)
+                });
+                if let Some(rect) = measured {
+                    results.push((node, rect));
+                }
+            }
+
+            // Refresh live rect of the currently focused input on layout/style/ancestor reflows.
+            if has_rect_subscribers {
+                if let Some(active) = nativeview_backend_web::root_active_element(root) {
+                    let cached = CACHED_FOCUSED_TARGET.with(|cell| {
+                        let c = cell.borrow();
+                        let hit = c.as_ref().filter(|e| {
+                            e.root == *root
+                                && e.active == active
+                                && live.get(&e.node).is_some_and(|el| *el == e.target_el)
+                                && sinks.state().borrow().listens_slot(slot, e.node, rect_ev)
+                        })?;
+                        Some((hit.node, hit.target_el.clone()))
+                    });
+                    let focused = cached.or_else(|| {
+                        let resolved = ANCESTOR_SCRATCH.with(|cell| {
+                            let mut chain = cell.borrow_mut();
+                            nativeview_backend_web::events::collect_ancestors_into(&active, root, &mut chain);
+                            let hit = sinks
+                                .find(&chain, |st, id| st.listens_slot(slot, id, rect_ev))
+                                .map(|&(fid, ref el)| (fid, el.clone()));
+                            chain.clear();
+                            hit
+                        });
+                        CACHED_FOCUSED_TARGET.with(|cell| {
+                            *cell.borrow_mut() = resolved.as_ref().map(|(node, target_el)| CachedFocusedTarget {
+                                root: root.clone(), active: active.clone(), node: *node, target_el: target_el.clone(),
+                            });
+                        });
+                        resolved
+                    });
+                    if let Some((fid, target_el)) = focused {
+                        let composing = ime_guard.is_composing_node(fid);
+                        let (content_rev, has_prev) = {
+                            let t = sync_tracker.lock().unwrap_or_else(|e| e.into_inner());
+                            (t.content_rev(), t.has_last_emitted_rect(fid))
+                        };
+                        let spans_raw = store.try_row::<TextInput>(fid).map_or(0, |ti| ti.spans().raw());
+                        let plain_sel = read_plain_selection_u16(&target_el);
+                        let snap = FocusedCommitSnapshot {
+                            node: fid,
+                            field_box: dom_rect_bits(&target_el.get_bounding_client_rect()),
+                            surface_box: dom_rect_bits(&root.get_bounding_client_rect()),
+                            scroll_x: target_el.scroll_left(),
+                            scroll_y: target_el.scroll_top(),
+                            client_w: target_el.client_width(),
+                            content_rev,
+                            spans_raw,
+                            composing,
+                            plain_sel,
+                        };
+                        let skip_measure = has_prev
+                            && (plain_sel.is_some() || !composing)
+                            && FOCUSED_COMMIT_SNAPSHOT.with(|c| *c.borrow() == Some(snap));
+                        if !skip_measure {
+                            let val = live_value(rich_fields, fid, &target_el);
+                            if let Some(sel) = live_selection(rich_fields, fid, &target_el, &val) {
+                                let measured = sync_tracker.lock().unwrap_or_else(|e| e.into_inner()).with_field_metrics(fid, |metrics| {
+                                    crate::rect::measure_live_selection_rect(rich_fields, root, fid, &target_el, &val, sel.ordered(), metrics, composing, 0)
+                                });
+                                if let Some(rect) = measured && sync_tracker.lock().unwrap_or_else(|e| e.into_inner()).should_emit_selection_rect(fid, rect) {
+                                    results.push((fid, rect));
+                                }
+                                FOCUSED_COMMIT_SNAPSHOT.with(|c| *c.borrow_mut() = Some(snap));
+                            }
+                        }
+                    }
+                } else {
+                    CACHED_FOCUSED_TARGET.with(|c| *c.borrow_mut() = None);
+                }
+            }
+
+            if !results.is_empty() {
+                sinks.emit(|q, sid, ts| {
+                    for &(node, rect) in results.iter() {
+                        q.push_selection_rect(sid, node, ts, rect);
+                    }
+                });
+            }
+            queries.clear();
+            results.clear();
+        });
+    });
+}
+
+/// Runs single-line `Enter` submit AFTER the app's `KeyDown` ran without calling
+/// `EventCx::prevent_default()`, leaving `Shift+Enter` and IME composition untouched.
+pub(crate) fn handle_key_after_app(
     ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>,
     fields: &Mutex<RichFields>,
 ) -> bool {
     let flags = ctx.down.flags();
-    let command = flags.meta() || flags.ctrl() || flags.alt();
-    if ctx.down.key != "Enter" || command || ctx.down.is_composing {
+    let modified = flags.meta() || flags.ctrl() || flags.alt() || flags.shift();
+    if ctx.down.key != "Enter" || modified || ctx.down.is_composing {
         return false;
     }
     let Some(target_el) = ctx.target else {
@@ -349,7 +623,9 @@ pub(crate) fn handle_key_before_app(
     }
     let slot = TextInput::slot();
     let submit_ev = TextInputEvent::Submit.event_id();
-    let listens = ctx.sinks.find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev));
+    let listens = ctx
+        .sinks
+        .find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev));
     let Some(&(submit_id, _)) = listens else {
         return false;
     };

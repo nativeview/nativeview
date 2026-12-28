@@ -20,9 +20,7 @@ use nativeview_text_input::{InputKind, TextInput};
 use crate::action::byte_offset_to_char_index;
 use crate::geometry::{A11yGeometryProvider, A11yNodeHash};
 use crate::id::{encode_store_node_id, encode_text_run_id, StoreEpoch};
-use crate::inline::{
-    collect_hidden_idrefs_text_into, resolve_a11y_rect, resolve_inline_or_paragraph_text_into,
-};
+use crate::inline::{collect_hidden_idrefs_text_into, resolve_a11y_rect};
 use crate::role::resolve_node_role;
 
 #[inline]
@@ -77,7 +75,9 @@ pub(crate) fn build_a11y_node(
     window_title: &str, scale_factor: f32, id_map: &HashMap<String, NodeId>,
     hidden_id_map: &HashMap<String, NodeId>,
     child_ids: &[AccessKitNodeId], rel_scratch: &mut Vec<AccessKitNodeId>,
-    inline_stack: &mut Vec<(NodeId, usize)>, inline_text_buf: &mut String,
+    inline_stack: &mut Vec<(NodeId, usize)>,
+    semantic_scratch: &mut nativeview_engine::semantics::SemanticScratch,
+    inline_text_buf: &mut String,
 ) -> BuiltA11yNode {
     let mut h = Xxh64Hasher::new(0xA117_0001);
     let role = resolve_node_role(store, id);
@@ -256,6 +256,11 @@ pub(crate) fn build_a11y_node(
         if !vt.is_empty() {
             explicit_value_text = Some(vt);
         }
+        let ks = a11y.key_shortcuts();
+        if !ks.is_empty() {
+            node.set_keyboard_shortcut(ks);
+            hash_str(&mut h, 49, ks);
+        }
         if let Some(raw_lvl) = a11y.level()
             && raw_lvl > 0
         {
@@ -282,29 +287,14 @@ pub(crate) fn build_a11y_node(
         if a11y.multiline() && node.role() == Role::TextInput { node.set_role(Role::MultilineTextInput); h.write(&[14, 2]); }
         match a11y.live() {
             None => {}
-            Some(AriaLive::Off) => {
-                node.set_live(Live::Off);
-                h.write(&[15, 0]);
-            }
-            Some(AriaLive::Polite) => {
-                node.set_live(Live::Polite);
-                h.write(&[15, 1]);
-            }
-            Some(AriaLive::Assertive) => {
-                node.set_live(Live::Assertive);
-                h.write(&[15, 2]);
-            }
+            Some(AriaLive::Off) => { node.set_live(Live::Off); h.write(&[15, 0]); }
+            Some(AriaLive::Polite) => { node.set_live(Live::Polite); h.write(&[15, 1]); }
+            Some(AriaLive::Assertive) => { node.set_live(Live::Assertive); h.write(&[15, 2]); }
         }
         match a11y.orientation() {
             None => {}
-            Some(AriaOrientation::Horizontal) => {
-                node.set_orientation(Orientation::Horizontal);
-                h.write(&[16, 0]);
-            }
-            Some(AriaOrientation::Vertical) => {
-                node.set_orientation(Orientation::Vertical);
-                h.write(&[16, 1]);
-            }
+            Some(AriaOrientation::Horizontal) => { node.set_orientation(Orientation::Horizontal); h.write(&[16, 0]); }
+            Some(AriaOrientation::Vertical) => { node.set_orientation(Orientation::Vertical); h.write(&[16, 1]); }
         }
         match a11y.autocomplete() {
             None | Some(AriaAutoComplete::None) => {}
@@ -456,7 +446,7 @@ pub(crate) fn build_a11y_node(
     }
 
     crate::table_semantics::apply_table_semantics(store, id, &mut node, &mut h);
-    crate::set_semantics::apply_set_semantics(store, id, &mut node, &mut h);
+    crate::set_semantics::apply_set_semantics(store, geo, id, &mut node, &mut h);
 
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let dom_id = dbg.id();
@@ -597,7 +587,9 @@ pub(crate) fn build_a11y_node(
             && !has_hidden_labelled_by
             && role != Role::GenericContainer;
         if (needs_text_value || needs_text_label)
-            && let Some(s) = resolve_inline_or_paragraph_text_into(store, geo, id, inline_stack, inline_text_buf)
+            && let Some(s) = crate::inline::resolve_accessible_text_into(
+                store, geo, id, needs_text_label, inline_stack, semantic_scratch, inline_text_buf,
+            )
         {
             if needs_text_value { node.set_value(s); hash_str(&mut h, 38, s); }
             else { node.set_label(s); hash_str(&mut h, 30, s); }

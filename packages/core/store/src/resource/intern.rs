@@ -169,6 +169,7 @@ impl ResourceStore {
                 e.children = new_children;
                 e.flags |= RES_OCCUPIED | RES_EPHEMERAL | RES_CHILDREN_HELD;
                 self.redefined_live = true;
+                self.shared_bytes.remove(&old);
                 if (e.flags & RES_DEFINED_THIS_FRAME) == 0 {
                     e.flags |= RES_DEFINED_THIS_FRAME;
                     self.defined.push(old);
@@ -275,10 +276,15 @@ impl ResourceStore {
     /// Interns `value`, returning `None` if encoding exceeds limits, fails validation, or references
     /// a dead child resource.
     pub fn try_intern<R: FlatResource>(&mut self, value: &R) -> Option<ResourceId> {
-        if let Some(pre) = value.validated_words_with_hash() {
-            return self.finish_intern_prevalidated::<R>(pre);
+        let rid = if let Some(pre) = value.validated_words_with_hash() {
+            self.finish_intern_prevalidated::<R>(pre)
+        } else {
+            self.try_intern_with::<R>(|out| value.write_words(out))
+        }?;
+        if let Some(arc) = value.shared_bytes() {
+            self.shared_bytes.entry(rid).or_insert(arc);
         }
-        self.try_intern_with::<R>(|out| value.write_words(out))
+        Some(rid)
     }
 
     /// Interns `value`, returning [`ResourceId::NONE`] if validation or encode-side limits fail.
@@ -308,12 +314,120 @@ impl ResourceStore {
         old: ResourceId,
         value: &R,
     ) -> Option<ResourceId> {
-        self.try_set_ephemeral_with::<R>(old, |out| value.write_words(out))
+        let rid = self.try_set_ephemeral_with::<R>(old, |out| value.write_words(out))?;
+        match value.shared_bytes() {
+            Some(arc) => {
+                self.shared_bytes.insert(rid, arc);
+            }
+            None => {
+                self.shared_bytes.remove(&rid);
+            }
+        }
+        Some(rid)
     }
 
     /// Rewrites ephemeral `old` in place (falling back to [`ResourceId::NONE`] on invalid input).
     #[inline]
     pub fn set_ephemeral<R: FlatResource>(&mut self, old: ResourceId, value: &R) -> ResourceId {
         self.try_set_ephemeral(old, value).unwrap_or(ResourceId::NONE)
+    }
+}
+
+#[cfg(test)]
+mod shared_bytes_tests {
+    use std::sync::Arc;
+
+    use nativeview_abi::Key64;
+
+    use crate::id::ResourceId;
+    use crate::resource::ingress::{
+        read_bytes_words, validate_bytes_words, write_bytes_words, FlatResource, ValidatedWords,
+    };
+    use crate::resource::ResourceStore;
+
+    struct BlobRes(Arc<[u8]>);
+
+    impl FlatResource for BlobRes {
+        const KIND: Key64 = Key64::of("nv.test.shared_blob");
+        type View<'a> = &'a [u8];
+
+        fn write_words(&self, out: &mut Vec<u32>) -> bool {
+            !self.0.is_empty() && write_bytes_words(out, &self.0, 1024)
+        }
+
+        fn validate(words: &[u32]) -> bool {
+            let mut pos = 0;
+            validate_bytes_words(words, &mut pos, 1024)
+                && pos == words.len()
+                && words.first().copied().unwrap_or(0) > 0
+        }
+
+        fn view(words: ValidatedWords<'_, Self>) -> Self::View<'_> {
+            let mut pos = 0;
+            read_bytes_words(words.as_slice(), &mut pos).unwrap_or(&[])
+        }
+
+        fn shared_bytes(&self) -> Option<Arc<[u8]>> {
+            Some(Arc::clone(&self.0))
+        }
+    }
+
+    #[test]
+    fn ephemeral_closure_rewrite_rejection_multiref_wire_overwrite_and_recycling() {
+        let mut rs = ResourceStore::default();
+
+        // 1. Typed ephemeral write A -> closure-based rewrite B on same ID invalidates A.
+        let a: Arc<[u8]> = Arc::from(&b"payload-A"[..]);
+        let weak_a = Arc::downgrade(&a);
+        let id = rs.try_set_ephemeral(ResourceId::NONE, &BlobRes(a)).expect("write A");
+        assert_eq!(rs.get::<BlobRes>(id), Some(&b"payload-A"[..]));
+        assert_eq!(rs.shared_bytes(id).as_deref(), Some(&b"payload-A"[..]));
+        assert_eq!(weak_a.strong_count(), 1);
+
+        // 2. Rejected closure rewrite preserves A intact.
+        assert_eq!(rs.try_set_ephemeral_with::<BlobRes>(id, |_| false), None);
+        assert_eq!(rs.try_set_ephemeral_with::<BlobRes>(id, |out| write_bytes_words(out, b"", 1024)), None);
+        assert_eq!(weak_a.strong_count(), 1);
+        assert_eq!(rs.shared_bytes(id).as_deref(), Some(&b"payload-A"[..]));
+
+        // 3. Successful closure rewrite B reuses same ID, updates flat words, and drops A.
+        let id_b = rs
+            .try_set_ephemeral_with::<BlobRes>(id, |out| write_bytes_words(out, b"payload-B", 1024))
+            .expect("rewrite B");
+        assert_eq!(id_b, id);
+        assert_eq!(rs.get::<BlobRes>(id), Some(&b"payload-B"[..]));
+        assert_eq!(rs.shared_bytes(id), None);
+        assert_eq!(weak_a.strong_count(), 0, "in-place closure rewrite must drop previous Arc");
+
+        // 4. Multiply-referenced ephemeral rewrite allocates fresh ID and preserves old owner.
+        let c: Arc<[u8]> = Arc::from(&b"payload-C"[..]);
+        let weak_c = Arc::downgrade(&c);
+        let id_c = rs.try_set_ephemeral(id, &BlobRes(c)).expect("write C");
+        assert_eq!(id_c, id);
+        rs.retain(id_c); // refs == 2
+        let d: Arc<[u8]> = Arc::from(&b"payload-D"[..]);
+        let weak_d = Arc::downgrade(&d);
+        let id_d = rs.try_set_ephemeral(id_c, &BlobRes(d)).expect("fresh slot D");
+        assert_ne!(id_d, id_c);
+        assert_eq!(weak_c.strong_count(), 1, "old multiply-referenced Arc must stay live");
+        assert_eq!(rs.shared_bytes(id_c).as_deref(), Some(&b"payload-C"[..]));
+        assert_eq!(rs.shared_bytes(id_d).as_deref(), Some(&b"payload-D"[..]));
+
+        // 5. Live wire overwrite invalidates stale shared_bytes on id_d and drops D.
+        let mut wire_words = Vec::new();
+        assert!(write_bytes_words(&mut wire_words, b"wire-E", 1024));
+        let wire_bytes = crate::resource::words_as_le_bytes(&wire_words);
+        assert!(rs.define_at(id_d, BlobRes::KIND, true, &[], wire_bytes));
+        assert_eq!(rs.get::<BlobRes>(id_d), Some(&b"wire-E"[..]));
+        assert_eq!(rs.shared_bytes(id_d), None);
+        assert_eq!(weak_d.strong_count(), 0, "live wire overwrite must drop stale Arc");
+
+        // 6. Release + end_frame slot recycling drops C and invalidates stale id_c.
+        rs.release(id_c);
+        assert_eq!(weak_c.strong_count(), 1);
+        rs.release(id_c);
+        assert_eq!(weak_c.strong_count(), 0);
+        rs.end_frame();
+        assert_eq!(rs.shared_bytes(id_c), None);
     }
 }

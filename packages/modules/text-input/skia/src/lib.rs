@@ -37,7 +37,8 @@ mod spans_paint;
 use std::sync::Arc;
 
 use nativeview_backend_skia::{
-    DirectPaintCtx, EditHandler, PluginCanvas, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
+    CompositorTableSystem, DirectPaintCtx, EditHandler, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem,
 };
 use nativeview_engine::editing::TextFocusState;
 use nativeview_layout::LeafMeasureHook;
@@ -122,39 +123,10 @@ impl TextInputSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for TextInputSkiaSystem {
+impl CompositorTableSystem for TextInputSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         TextInput::slot()
-    }
-
-    fn measure_hook(&self) -> Option<Arc<dyn LeafMeasureHook>> {
-        Some(Arc::new(RichTextMeasure))
-    }
-
-    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
-        false
-    }
-
-    #[inline]
-    fn paint_phase(&self) -> SkiaPaintPhase {
-        SkiaPaintPhase::Foreground
-    }
-
-    #[inline]
-    fn paints_directly(&self) -> bool {
-        true
-    }
-
-    fn draw_direct(&self, store: &NodeStore, node: NodeId, ctx: &mut DirectPaintCtx<'_>) {
-        let focus_key = self.controller.focus_paint_key(node);
-        paint::draw_text_input_cached(
-            store,
-            node,
-            focus_key,
-            || self.controller.field_focus(node),
-            ctx,
-        );
     }
 
     #[inline]
@@ -170,12 +142,6 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     #[inline]
     fn edit_handler(&self) -> Option<&dyn EditHandler> {
         Some(&self.controller)
-    }
-
-    fn register_companions(&self, registry: &mut SkiaTableRegistry) {
-        registry.register(TextRegionSkiaSystem {
-            editor: TextRegionEditor::new(self.controller.clone()),
-        });
     }
 
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], _detached: &[NodeId]) {
@@ -196,22 +162,56 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     }
 }
 
-/// Edits the fields of a [`TextRegion`] as one text. [`TextInputSkiaSystem`] brings it along.
-#[derive(Debug)]
-pub struct TextRegionSkiaSystem {
-    editor: TextRegionEditor,
-}
-
-impl SkiaTableSystem for TextRegionSkiaSystem {
-    fn slot(&self) -> TableSlot {
-        TextRegion::slot()
+impl SkiaTableSystem for TextInputSkiaSystem {
+    fn measure_hook(&self) -> Option<Arc<dyn LeafMeasureHook>> {
+        Some(Arc::new(RichTextMeasure))
     }
 
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
         false
     }
 
+    #[inline]
+    fn paints_directly(&self) -> bool {
+        true
+    }
+
+    fn draw_direct(&self, store: &NodeStore, node: NodeId, ctx: &mut DirectPaintCtx<'_>) {
+        let focus_key = self.controller.focus_paint_key(node);
+        paint::draw_text_input_cached(
+            store,
+            node,
+            focus_key,
+            || self.controller.field_focus(node),
+            ctx,
+        );
+    }
+
+    fn register_companions(&self, registry: &mut SkiaTableRegistry) {
+        registry.register(TextRegionSkiaSystem {
+            editor: TextRegionEditor::new(self.controller.clone()),
+        });
+    }
+}
+
+/// Edits the fields of a [`TextRegion`] as one text. [`TextInputSkiaSystem`] brings it along.
+#[derive(Debug)]
+pub struct TextRegionSkiaSystem {
+    editor: TextRegionEditor,
+}
+
+impl CompositorTableSystem for TextRegionSkiaSystem {
+    fn slot(&self) -> TableSlot {
+        TextRegion::slot()
+    }
+
     fn edit_handler(&self) -> Option<&dyn EditHandler> {
         Some(&self.editor)
+    }
+}
+
+impl SkiaTableSystem for TextRegionSkiaSystem {
+    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+        false
     }
 }

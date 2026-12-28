@@ -1,6 +1,7 @@
 package io.github.nativeview.compose
 
 import android.graphics.Canvas
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -14,8 +15,10 @@ import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
@@ -24,8 +27,12 @@ import io.github.nativeview.android.internal.NvBoxContour
 import io.github.nativeview.android.internal.NvBoxOutline
 import io.github.nativeview.android.internal.NvBoxPainter
 import io.github.nativeview.android.internal.NvOutlinePainter
+import io.github.nativeview.android.internal.NvShadowMaskCache
 import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.generated.NvTables
+
+/** Surface-scoped LRU cache of blurred `ALPHA_8` outer shadow masks shared across Compose boxes. */
+internal val LocalNvShadowMaskCache = staticCompositionLocalOf<NvShadowMaskCache?> { null }
 
 /** The outline this box's paint, clips, and focus ring follow; [previous] when it did not change. */
 internal fun NvBox.outline(density: Float, previous: NvBoxOutline? = null): NvBoxOutline =
@@ -50,7 +57,7 @@ internal data class NvComponentPaint(val layer: NvComposePaintLayer, val draw: D
  * Paints a box around its content with the painters Android Views uses. From back to front: shadows,
  * fill, `BEFORE_BORDERS` paint, borders, content, `FOREGROUND` paint, focus ring and outline.
  */
-private class NvBoxNode : Modifier.Node(), DrawModifierNode {
+private class NvBoxNode : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     private val painter = NvBoxPainter()
     private val outlinePainter = NvOutlinePainter()
     private val borders = BoxBorders.Resolved()
@@ -60,7 +67,16 @@ private class NvBoxNode : Modifier.Node(), DrawModifierNode {
     private var ownsChrome = false
     private var component: NvComponentPaint? = null
 
+    override fun onAttach() {
+        painter.setShadowMaskCache(currentValueOf(LocalNvShadowMaskCache))
+    }
+
+    override fun onDetach() {
+        painter.setShadowMaskCache(null)
+    }
+
     fun set(e: NvBoxElement): NvBoxNode {
+        if (isAttached) painter.setShadowMaskCache(currentValueOf(LocalNvShadowMaskCache))
         val box = e.box
         val shape = box.outline(e.density, outline)
         outline = shape
@@ -125,7 +141,7 @@ private val NvBox.hasOutline: Boolean
 
 private val NvBox.isPlain: Boolean
     get() = (background ushr 24) == 0 && backgroundFill == null && boxBorders == null && borderShape == null &&
-        !(borderWidth > 0f) && !(radius > 0f) && !clipsOverflow && !hasOutline
+        boxShadows == null && !(borderWidth > 0f) && !(radius > 0f) && !clipsOverflow && !hasOutline
 
 /** `clip-path`, box paint, and overflow clip of a node; an unstyled box adds nothing. */
 internal fun Modifier.nvBox(box: NvBox, density: Float, component: NvComponentPaint? = null): Modifier {
@@ -133,8 +149,7 @@ internal fun Modifier.nvBox(box: NvBox, density: Float, component: NvComponentPa
     box.clipPath?.let { m = m.clip(NvContourShape(NvBoxOutline.of(it.bytes, 0f, false, density, null))) }
     if (component == null && box.isPlain) return m
     m = m.then(NvBoxElement(box, density, ownsChrome = false, component))
-    // Without `overflow` it keeps the press indication inside the corners, but cuts children, too (docs/BACKLOG.md).
-    if (box.clipsOverflow || (box.radius > 0f && box.borderShape == null)) m = m.clip(NvContourShape(box.outline(density)))
+    if (box.clipsOverflow) m = m.clip(NvContourShape(box.outline(density)))
     return m
 }
 

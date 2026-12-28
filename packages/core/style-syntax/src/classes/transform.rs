@@ -5,7 +5,8 @@ use crate::classes::layout::parse_size_value;
 use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
 use crate::classes::utility::{
     AnimationPreset, Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind,
-    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ScrollbarsKind,
+    ShadowKind,
     SizeValue, TouchActionKind, TransformOrigin, TransitionPreset, UtilityDecl, VisibilityKind,
 };
 use crate::error::StyleSyntaxError;
@@ -239,6 +240,9 @@ fn try_parse_overflow(raw: &str) -> Option<UtilityDecl> {
         return parse_os(r).map(|kind| UtilityDecl::Overscroll { axis: Axis2D::Both, kind });
     }
     match raw {
+        "scrollbar-auto" => return Some(UtilityDecl::Scrollbars(ScrollbarsKind::Auto)),
+        "scrollbar-always" => return Some(UtilityDecl::Scrollbars(ScrollbarsKind::Always)),
+        "scrollbar-none" => return Some(UtilityDecl::Scrollbars(ScrollbarsKind::Never)),
         "snap-none" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::None)),
         "snap-x" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::X)),
         "snap-y" => return Some(UtilityDecl::ScrollSnapAxis(ScrollSnapAxis::Y)),

@@ -16,10 +16,9 @@ use nativeview_engine::{
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
 use nativeview_tables::transform::Transform2D;
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 struct HookA(Arc<AtomicUsize>);
 impl CompositorFrameHook for HookA {
@@ -44,7 +43,7 @@ impl CompositorFrameHook for HookA {
         out: &mut Vec<nativeview_engine::devtools::ActiveAnimationInfo>,
     ) {
         out.push(nativeview_engine::devtools::ActiveAnimationInfo {
-            node_id: 7,
+            node_id: NodeId::from_raw_or_null(7),
             label: "hook_a.opacity".to_owned(),
             progress: 0.5,
             current_value: 0.5,

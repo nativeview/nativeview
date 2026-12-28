@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "updater", "ota", "delta", "gui"]
 categories = ["os", "gui"]
-include = ["Cargo.toml", "build.rs", "README.md", "src/**", "tests/**", "cxx/include/**"]
+include = ["Cargo.toml", "build.rs", "README.md", "src/**", "tests/**", "benches/**", "cxx/include/**"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -59,7 +59,12 @@ nativeview-test-support = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
 
 [lints]
 workspace = true

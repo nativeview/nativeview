@@ -34,10 +34,8 @@ fn custom_early_hints_link_preserved_with_manifest_and_rfc8288_commas() {
     assert_eq!(
         before.early_hints_link_header(),
         Some(
-            format!(
-                "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
-            )
-            .as_str()
+            format!("</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}")
+                .as_str()
         )
     );
 
@@ -47,7 +45,10 @@ fn custom_early_hints_link_preserved_with_manifest_and_rfc8288_commas() {
         .with_early_hints_link(format!(
             "</assets/app.112233445566.js>; rel=modulepreload; crossorigin, {custom}"
         ));
-    assert_eq!(after.early_hints_link_header(), before.early_hints_link_header());
+    assert_eq!(
+        after.early_hints_link_header(),
+        before.early_hints_link_header()
+    );
 
     // Clearing custom link leaves only manifest entries.
     let cleared = after.with_early_hints_link("");
@@ -70,7 +71,12 @@ fn custom_early_hints_link_preserved_with_manifest_and_rfc8288_commas() {
 fn early_fetch_and_sync_flow_through_boot_plan_and_early_hints() {
     let manifest = sample_manifest();
     let page = SsrPageOptions::new("Early", dummy_backend)
-        .with_early_rpc_query("https://api.example.com", "/rpc", "demo.v1.Items/List", "GCo")
+        .with_early_rpc_query(
+            "https://api.example.com",
+            "/rpc",
+            "demo.v1.Items/List",
+            "GCo",
+        )
         .with_early_sync(EarlySyncSpec::ws("wss://sync.example.com/room/1"))
         .with_asset_manifest(&manifest, "/");
 
@@ -105,9 +111,14 @@ fn page_options_favicon_avoids_duplicates_and_filters_control_chars() {
     let from_plan = SsrPageOptions::new("FromPlan", dummy_backend)
         .with_boot_plan(WebBootPlan::static_document("/docs").with_favicon("favicon.svg"));
     let from_plan_html = ReactiveSsr::render_to_string(&from_plan, || Text("Hi")).expect("render");
-    assert_eq!(from_plan_html.matches("rel=\"icon\"").count(), 1, "{from_plan_html}");
+    assert_eq!(
+        from_plan_html.matches("rel=\"icon\"").count(),
+        1,
+        "{from_plan_html}"
+    );
     assert!(
-        from_plan_html.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/docs/favicon.svg\">"),
+        from_plan_html
+            .contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/docs/favicon.svg\">"),
         "{from_plan_html}"
     );
 
@@ -133,8 +144,14 @@ fn page_options_hydration_mode_forwards_islands_and_disables_parent_replay() {
     assert!(page.async_boot_src.is_none());
 
     let html = ReactiveSsr::render_to_string(&page, || Text("Island")).expect("render");
-    assert!(!html.contains("data-nv-replay"), "IslandsOnly must suppress parent replay: {html}");
-    assert!(!html.contains("app.112233445566.js"), "IslandsOnly must skip parent manifest: {html}");
+    assert!(
+        !html.contains("data-nv-replay"),
+        "IslandsOnly must suppress parent replay: {html}"
+    );
+    assert!(
+        !html.contains("app.112233445566.js"),
+        "IslandsOnly must skip parent manifest: {html}"
+    );
     assert!(html.contains("/nv/islands/studio.abc.js"), "{html}");
     assert!(html.contains("/nv/islands/studio.999.wasm"), "{html}");
 
@@ -143,9 +160,13 @@ fn page_options_hydration_mode_forwards_islands_and_disables_parent_replay() {
         .with_enable_event_replay(true)
         .with_hydration_mode(WebHydrationMode::Static);
     assert!(static_page.early_hints_link_header().is_none());
-    let static_html = ReactiveSsr::render_to_string(&static_page, || Text("Static")).expect("render");
+    let static_html =
+        ReactiveSsr::render_to_string(&static_page, || Text("Static")).expect("render");
     assert!(!static_html.contains("data-nv-replay"), "{static_html}");
-    assert!(!static_html.contains("app.112233445566.js"), "{static_html}");
+    assert!(
+        !static_html.contains("app.112233445566.js"),
+        "{static_html}"
+    );
 }
 
 #[test]
@@ -192,11 +213,8 @@ fn client_hints_and_device_tier_adapt_boot_plan_speculation_preloads_and_nonce()
     }
 
     // High tier keeps speculation + chunks and respects AdaptiveBootPolicy::Disabled.
-    let high_hints = ClientHintsSnapshot::from_headers([
-        ("ECT", "4g"),
-        ("RTT", "50"),
-        ("Device-Memory", "8"),
-    ]);
+    let high_hints =
+        ClientHintsSnapshot::from_headers([("ECT", "4g"), ("RTT", "50"), ("Device-Memory", "8")]);
     let high_page = SsrPageOptions::new("High", dummy_backend)
         .with_asset_manifest(&manifest, "/")
         .with_client_hints(&high_hints)
@@ -207,4 +225,134 @@ fn client_hints_and_device_tier_adapt_boot_plan_speculation_preloads_and_nonce()
     assert!(high_html.contains("speculationrules"), "{high_html}");
     assert!(high_html.contains("chunk.77889900aabb.js"), "{high_html}");
     assert!(!high_html.contains("data-nv-device-tier"), "{high_html}");
+}
+
+#[test]
+fn metadata_and_appearance_are_escaped_before_css_in_both_shells() {
+    use crate::{DocumentHead, StreamingDocumentOptions, THEME_SCRIPT_CSP};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    let head = DocumentHead::default()
+        .canonical("hTtPs://a.example/x?q=1&b=2")
+        .open_graph("title", "\"><script>evil()</script>")
+        .twitter("card", "summary")
+        .robots("noindex")
+        .apple_touch_icon("/apple.png")
+        .apple_mobile("capable", "yes")
+        .theme_color("black", Some("(prefers-color-scheme: dark)"))
+        .manifest("/manifest.json")
+        .html_class("site\" onclick=\"x")
+        .html_data("skin", "<coffee>")
+        .unwrap()
+        .hydrate_theme(None)
+        .unwrap();
+    let page = SsrPageOptions::new("Hello", dummy_backend).with_head(head.clone());
+    let fast = ReactiveSsr::render_to_string(&page, || Text("hello")).unwrap();
+    let mut streaming = String::new();
+    nativeview_backend_web::ssr::streaming::write_document_head(
+        &StreamingDocumentOptions::default().with_head(head),
+        "",
+        None,
+        &mut streaming,
+    );
+    for html in [fast, streaming] {
+        assert!(html.contains("class=\"site&quot; onclick=&quot;x\" data-skin=\"&lt;coffee&gt;\""));
+        assert!(!html.contains("<script>evil"));
+        for value in [
+            "q=1&amp;b=2",
+            "og:title",
+            "twitter:card",
+            "noindex",
+            "apple-touch-icon",
+            "apple-mobile-web-app-capable",
+            "theme-color",
+            "manifest.json",
+        ] {
+            assert!(html.contains(value), "{value}");
+        }
+        let script = html
+            .split_once("<script data-nv-theme>")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0;
+        assert_eq!(
+            THEME_SCRIPT_CSP,
+            format!(
+                "'sha256-{}'",
+                STANDARD.encode(Sha256::digest(script.as_bytes()))
+            )
+        );
+        assert!(html.find("data-nv-theme").unwrap() < html.find("<style").unwrap());
+    }
+    for bad in ["", "on load", "skin\"><script", "skin=evil", "skin\n"] {
+        assert!(DocumentHead::default().html_data(bad, "x").is_err());
+    }
+    for bad in [
+        "",
+        "abc",
+        "invalid\"><script>",
+        "AAAAAAAAAAAAAAAAAAAAAA=B",
+        "AAAAAAAAAAAAAAAAAAAAAA;",
+    ] {
+        assert!(DocumentHead::default().hydrate_theme(Some(bad)).is_err());
+    }
+    let nonce = crate::generate_csp_nonce().unwrap();
+    let page = page.with_head(DocumentHead::default().hydrate_theme(Some(&nonce)).unwrap());
+    let html = ReactiveSsr::render_to_string(&page, || Text("hi")).unwrap();
+    assert!(html.contains(&format!("<script data-nv-theme nonce=\"{nonce}\">")));
+}
+
+#[test]
+fn response_context_is_scoped_to_the_first_frame() {
+    let page = SsrPageOptions::new("Login", dummy_backend)
+        .with_status(http::StatusCode::NOT_FOUND)
+        .with_cookie("a=x".parse().unwrap())
+        .unwrap();
+    let output = ReactiveSsr::render_to_string_with_snapshot(&page, || {
+        let control = nativeview_reactive::try_use_context::<crate::ResponseControl>().unwrap();
+        control.set_status(http::StatusCode::FOUND).unwrap();
+        control
+            .set_header(http::header::LOCATION, "/login".parse().unwrap())
+            .unwrap();
+        control.set_cookie("b=y".parse().unwrap()).unwrap();
+        Text("sign in")
+    })
+    .unwrap();
+    assert_eq!(output.status, 302);
+    assert_eq!(output.headers["location"], "/login");
+    assert_eq!(output.headers.get_all("set-cookie").iter().count(), 2);
+    let next = ReactiveSsr::render_to_string_with_snapshot(&page, || Text("other")).unwrap();
+    assert_eq!(next.status, 404);
+    assert_eq!(next.headers.get_all("set-cookie").iter().count(), 1);
+}
+
+#[test]
+fn crawler_files_escape_urls_and_reject_directive_injection() {
+    let map = crate::sitemap_xml(["https://example.org/a?x=1&y=2"]).unwrap();
+    assert!(map.contains("<loc>https://example.org/a?x=1&amp;y=2</loc>"));
+    assert!(crate::sitemap_xml(["/relative"]).is_err());
+    assert!(crate::sitemap_xml(["https://example.org/", "https://evil.org/"]).is_err());
+    assert!(crate::robots_txt(&["/private\nAllow: /"], None).is_err());
+    assert!(crate::robots_txt(&[], Some("https://example.org/\r\nDisallow: /")).is_err());
+    assert_eq!(
+        crate::robots_txt(&["/admin"], Some("https://example.org/sitemap.xml")).unwrap(),
+        "User-agent: *\nDisallow: /admin\nSitemap: https://example.org/sitemap.xml\n"
+    );
+}
+
+#[test]
+fn bodyless_string_responses_have_neither_html_nor_representation_headers() {
+    for status in [
+        http::StatusCode::NO_CONTENT,
+        http::StatusCode::RESET_CONTENT,
+        http::StatusCode::NOT_MODIFIED,
+    ] {
+        let page = SsrPageOptions::new("No body", dummy_backend).with_status(status);
+        let output = ReactiveSsr::render_to_string_with_snapshot(&page, || Text("ignored")).unwrap();
+        assert_eq!(output.status, status);
+        assert!(output.html.is_empty());
+        assert!(!output.headers.contains_key(http::header::CONTENT_TYPE));
+    }
 }

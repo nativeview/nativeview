@@ -92,25 +92,15 @@ pub(crate) trait GuestBackend: Send {
 /// Static-dispatch wrapper over compiled-in [`GuestBackend`] implementations.
 pub(crate) enum BackendInstance {
     #[cfg(feature = "engine-wasmi")]
-    Wasmi(super::wasmi::WasmiBackend),
+    Wasmi(Box<super::wasmi::WasmiBackend>),
     #[cfg(all(
         feature = "engine-jsc",
         target_vendor = "apple",
         not(target_os = "watchos")
     ))]
-    Jsc(super::jsc::JscBackend),
+    Jsc(Box<super::jsc::JscBackend>),
     #[cfg(feature = "engine-wasmtime")]
     Wasmtime(Box<super::wasmtime::WasmtimeBackend>),
-    #[cfg(not(any(
-        feature = "engine-wasmi",
-        feature = "engine-wasmtime",
-        all(
-            feature = "engine-jsc",
-            target_vendor = "apple",
-            not(target_os = "watchos")
-        )
-    )))]
-    Uninhabited(core::convert::Infallible),
 }
 
 impl BackendInstance {
@@ -131,7 +121,7 @@ impl BackendInstance {
                 {
                     let _ = cache_dir;
                     super::jsc::JscBackend::instantiate(wasm_bytes, limits, host_core)
-                        .map(Self::Jsc)
+                        .map(|b| Self::Jsc(Box::new(b)))
                 }
                 #[cfg(all(
                     feature = "engine-wasmtime",
@@ -157,7 +147,7 @@ impl BackendInstance {
                 {
                     let _ = cache_dir;
                     super::jsc::JscBackend::instantiate(wasm_bytes, limits, host_core)
-                        .map(Self::Jsc)
+                        .map(|b| Self::Jsc(Box::new(b)))
                 }
                 #[cfg(all(
                     feature = "engine-wasmi",
@@ -171,7 +161,7 @@ impl BackendInstance {
                 {
                     let _ = cache_dir;
                     super::wasmi::WasmiBackend::instantiate(wasm_bytes, limits, host_core)
-                        .map(Self::Wasmi)
+                        .map(|b| Self::Wasmi(Box::new(b)))
                 }
                 #[cfg(not(any(
                     feature = "engine-wasmi",
@@ -195,7 +185,7 @@ impl BackendInstance {
                 #[cfg(feature = "engine-wasmi")]
                 {
                     super::wasmi::WasmiBackend::instantiate(wasm_bytes, limits, host_core)
-                        .map(Self::Wasmi)
+                        .map(|b| Self::Wasmi(Box::new(b)))
                 }
                 #[cfg(not(feature = "engine-wasmi"))]
                 {
@@ -215,7 +205,7 @@ impl BackendInstance {
                 ))]
                 {
                     super::jsc::JscBackend::instantiate(wasm_bytes, limits, host_core)
-                        .map(Self::Jsc)
+                        .map(|b| Self::Jsc(Box::new(b)))
                 }
                 #[cfg(not(all(
                     feature = "engine-jsc",
@@ -253,18 +243,18 @@ impl BackendInstance {
 }
 
 macro_rules! dispatch_backend {
-    ($self:expr, $inner:ident => $body:expr) => {
+    ($self:expr, $method:ident ( $($arg:expr),* $(,)? )) => {
         match $self {
             #[cfg(feature = "engine-wasmi")]
-            Self::Wasmi($inner) => $body,
+            Self::Wasmi(b) => b.$method($($arg),*),
             #[cfg(all(
                 feature = "engine-jsc",
                 target_vendor = "apple",
                 not(target_os = "watchos")
             ))]
-            Self::Jsc($inner) => $body,
+            Self::Jsc(b) => b.$method($($arg),*),
             #[cfg(feature = "engine-wasmtime")]
-            Self::Wasmtime($inner) => $body,
+            Self::Wasmtime(b) => b.$method($($arg),*),
             #[cfg(not(any(
                 feature = "engine-wasmi",
                 feature = "engine-wasmtime",
@@ -274,7 +264,12 @@ macro_rules! dispatch_backend {
                     not(target_os = "watchos")
                 )
             )))]
-            Self::Uninhabited(never) => match *never {},
+            never => {
+                let _ = ($($arg),*);
+                // References are always considered inhabited by rustc (E0004); matching the
+                // dereferenced place of a 0-variant enum is exhaustive without moving.
+                match *never {}
+            }
         }
     };
 }
@@ -282,49 +277,49 @@ macro_rules! dispatch_backend {
 impl GuestBackend for BackendInstance {
     #[inline]
     fn set_fuel(&mut self, fuel: u64) {
-        dispatch_backend!(self, b => b.set_fuel(fuel))
+        dispatch_backend!(self, set_fuel(fuel))
     }
 
     #[inline]
     fn fuel_remaining(&self) -> u64 {
-        dispatch_backend!(self, b => b.fuel_remaining())
+        dispatch_backend!(self, fuel_remaining())
     }
 
     #[inline]
     fn memory_bytes(&self) -> usize {
-        dispatch_backend!(self, b => b.memory_bytes())
+        dispatch_backend!(self, memory_bytes())
     }
 
     #[inline]
     fn host_core(&self) -> &GuestHostCore {
-        dispatch_backend!(self, b => b.host_core())
+        dispatch_backend!(self, host_core())
     }
 
     #[inline]
     fn host_core_mut(&mut self) -> &mut GuestHostCore {
-        dispatch_backend!(self, b => b.host_core_mut())
+        dispatch_backend!(self, host_core_mut())
     }
 
     #[inline]
     fn read_linear_mem(&self, ptr: u32, len: u32) -> Option<&[u8]> {
-        dispatch_backend!(self, b => b.read_linear_mem(ptr, len))
+        dispatch_backend!(self, read_linear_mem(ptr, len))
     }
 
     #[inline]
     fn write_linear_mem(&mut self, ptr: u32, bytes: &[u8]) -> bool {
-        dispatch_backend!(self, b => b.write_linear_mem(ptr, bytes))
+        dispatch_backend!(self, write_linear_mem(ptr, bytes))
     }
 
     fn call_abi_info(&mut self, out_ptr: u32) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_abi_info(out_ptr))
+        dispatch_backend!(self, call_abi_info(out_ptr))
     }
 
     fn call_alloc(&mut self, len: u32) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_alloc(len))
+        dispatch_backend!(self, call_alloc(len))
     }
 
     fn call_free(&mut self, ptr: u32, len: u32) -> Result<(), BackendTrap> {
-        dispatch_backend!(self, b => b.call_free(ptr, len))
+        dispatch_backend!(self, call_free(ptr, len))
     }
 
     fn call_create(
@@ -335,23 +330,23 @@ impl GuestBackend for BackendInstance {
         color_scheme: u32,
         dpr_bits: u32,
     ) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_create(surface_id, platform_os, platform_kind, color_scheme, dpr_bits))
+        dispatch_backend!(self, call_create(surface_id, platform_os, platform_kind, color_scheme, dpr_bits))
     }
 
     fn call_destroy(&mut self, handle: u32) -> Result<(), BackendTrap> {
-        dispatch_backend!(self, b => b.call_destroy(handle))
+        dispatch_backend!(self, call_destroy(handle))
     }
 
     fn call_render(&mut self, handle: u32, frame_id: u64) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_render(handle, frame_id))
+        dispatch_backend!(self, call_render(handle, frame_id))
     }
 
     fn call_dispatch(&mut self, handle: u32, ptr: u32, len: u32) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_dispatch(handle, ptr, len))
+        dispatch_backend!(self, call_dispatch(handle, ptr, len))
     }
 
     fn call_drain_captures(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_drain_captures(handle))
+        dispatch_backend!(self, call_drain_captures(handle))
     }
 
     fn call_tick(
@@ -360,11 +355,11 @@ impl GuestBackend for BackendInstance {
         now_ms: u64,
         phase_flags: u32,
     ) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_tick(handle, now_ms, phase_flags))
+        dispatch_backend!(self, call_tick(handle, now_ms, phase_flags))
     }
 
     fn call_collect_overrides(&mut self, handle: u32, now_ms: u64) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_collect_overrides(handle, now_ms))
+        dispatch_backend!(self, call_collect_overrides(handle, now_ms))
     }
 
     fn call_set_props(
@@ -374,11 +369,11 @@ impl GuestBackend for BackendInstance {
         ptr: u32,
         len: u32,
     ) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_set_props(handle, kind, ptr, len))
+        dispatch_backend!(self, call_set_props(handle, kind, ptr, len))
     }
 
     fn call_snapshot(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_snapshot(handle))
+        dispatch_backend!(self, call_snapshot(handle))
     }
 
     fn call_direct_msg(
@@ -391,15 +386,15 @@ impl GuestBackend for BackendInstance {
         ptr: u32,
         len: u32,
     ) -> Result<u32, BackendTrap> {
-        dispatch_backend!(self, b => b.call_direct_msg(handle, msg_kind, id_or_service, status_or_event, flags, ptr, len))
+        dispatch_backend!(self, call_direct_msg(handle, msg_kind, id_or_service, status_or_event, flags, ptr, len))
     }
 
     #[inline]
     fn has_drain_emitted(&self) -> bool {
-        dispatch_backend!(self, b => b.has_drain_emitted())
+        dispatch_backend!(self, has_drain_emitted())
     }
 
     fn call_drain_emitted(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        dispatch_backend!(self, b => b.call_drain_emitted(handle))
+        dispatch_backend!(self, call_drain_emitted(handle))
     }
 }

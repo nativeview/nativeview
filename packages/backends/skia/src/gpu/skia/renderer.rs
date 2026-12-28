@@ -7,7 +7,7 @@ use std::sync::Arc;
 use nativeview_abi::ColorRgba;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
-use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, RRect, Rect};
+use skia_safe::{Canvas, Color, FontMgr};
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub(crate) use crate::gpu::cpu_surface::read_surface_to_pixel_buffer;
@@ -20,6 +20,7 @@ use super::borders::{
     draw_border_rrect_styled, draw_border_shape_styled, draw_box_borders, draw_focus_ring,
 };
 use super::graphics::draw_rounded_rect_gradient_curved;
+use super::hud_and_scopes::{paint_hud_banner_inner, try_handle_scope_op};
 use super::primitives::{
     draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
     ShadowDrawParams, TextDrawParams,
@@ -27,7 +28,7 @@ use super::primitives::{
 use super::shapes::{
     draw_fill_rrect_curved, draw_fill_shape, draw_fill_shape_gradient, draw_shadow_shape,
 };
-use crate::retained::replay::scope_stack::{DeferredScope, ScopeStack};
+use crate::retained::replay::scope_stack::ScopeStack;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
@@ -256,13 +257,14 @@ impl SkiaCanvasRenderer {
         }
         caches.external_textures.begin_frame();
         caches.mask_scratch.reset();
+        caches.filter_scratch.clear();
 
         let mut paints = FramePaints::new();
         let mut scopes = ScopeStack::new();
 
         for op in &display_list.ops {
-            if let Some(handled) = try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches) {
-                if handled { continue; }
+            if try_handle_scope_op(op, canvas, &mut scopes, &mut paints.gradient, &mut caches) == Some(true) {
+                continue;
             }
             if matches!(op, PaintOp::PluginBeforeBackground { .. } | PaintOp::PluginBeforeBorders { .. } | PaintOp::Plugin { .. })
                 && plugins.is_none()
@@ -270,10 +272,14 @@ impl SkiaCanvasRenderer {
                 continue;
             }
 
+            if let PaintOp::PaintBackdropFilter { rect, radius, curve, shape, stages } = op {
+                scopes.paint_backdrop_filter(canvas, &mut caches, *rect, *radius, *curve, shape.as_ref(), stages);
+                continue;
+            }
             let before_bg_state = if matches!(op, PaintOp::PluginBeforeBackground { .. }) {
-                scopes.flush_for_before_background(canvas)
+                scopes.flush_for_before_background(canvas, &caches.filter_scratch)
             } else {
-                scopes.flush_to_canvas(canvas);
+                scopes.flush_to_canvas(canvas, &caches.filter_scratch);
                 None
             };
 
@@ -285,8 +291,10 @@ impl SkiaCanvasRenderer {
                 | PaintOp::PushFadingEdge { .. } | PaintOp::PopFadingEdge
                 | PaintOp::PushBlendMode(_) | PaintOp::PopBlendMode
                 | PaintOp::PushMaskImage { .. } | PaintOp::PopMaskImage
+                | PaintOp::PushFilter(_) | PaintOp::PopFilter
                 | PaintOp::PushTransform { .. } | PaintOp::PushTransform3D { .. }
-                | PaintOp::PopTransform => {}
+                | PaintOp::PopTransform
+                | PaintOp::PaintBackdropFilter { .. } => {}
                 PaintOp::FillShape { rect, shape, color } => {
                     draw_fill_shape(canvas, &mut paints.fill, *rect, shape, *color);
                 }
@@ -296,7 +304,10 @@ impl SkiaCanvasRenderer {
                     );
                 }
                 PaintOp::StrokeShape { rect, shape, width, inset_px, color, border_style } => {
-                    draw_border_shape_styled(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color, *border_style);
+                    draw_border_shape_styled(
+                        canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color,
+                        *border_style, None,
+                    );
                 }
                 PaintOp::StrokeBoxBorders { rect, radius, borders, shape, corner_curve } => {
                     draw_box_borders(canvas, &mut paints.fill, *rect, *radius, borders, shape.as_ref(), *corner_curve);
@@ -379,10 +390,30 @@ impl SkiaCanvasRenderer {
                     );
                 }
                 PaintOp::StrokeRoundedRect { rect, radius, width, color, border_style } => {
-                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Circular, *border_style);
+                    draw_border_rrect_styled(
+                        canvas,
+                        &mut paints.fill,
+                        *rect,
+                        *radius,
+                        *width,
+                        *color,
+                        nativeview_tables::tables::CornerCurve::Circular,
+                        *border_style,
+                        None,
+                    );
                 }
                 PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color, border_style } => {
-                    draw_border_rrect_styled(canvas, &mut paints.fill, *rect, *radius, *width, *color, nativeview_tables::tables::CornerCurve::Continuous, *border_style);
+                    draw_border_rrect_styled(
+                        canvas,
+                        &mut paints.fill,
+                        *rect,
+                        *radius,
+                        *width,
+                        *color,
+                        nativeview_tables::tables::CornerCurve::Continuous,
+                        *border_style,
+                        None,
+                    );
                 }
                 PaintOp::DrawText {
                     rect,
@@ -500,59 +531,14 @@ impl SkiaCanvasRenderer {
     /// Paints a compact translucent developer HUD status banner directly on a Skia [`Canvas`]
     /// using the unified `CosmicTextEngine` + `TextBlob` pipeline (zero `draw_str`).
     pub fn paint_hud_banner(&self, canvas: &Canvas, scale_factor: f32, banner: &str) {
-        if banner.is_empty() {
-            return;
-        }
-        let scale = sanitize_scale_factor(scale_factor);
-        let saved = canvas.save();
-        if (scale - 1.0).abs() > f32::EPSILON {
-            canvas.scale((scale, scale));
-        }
-
-        let font_size = 12.0;
-        let (text_w, text_h) = self.text_engine.measure_text(banner, font_size, None);
-        let pad_x = 10.0;
-        let box_w = (text_w + pad_x * 2.0).max(96.0);
-        let box_h = (text_h + 8.0).max(24.0);
-        let rect = Rect::from_xywh(10.0, 10.0, box_w, box_h);
-
-        let mut bg = Paint::default();
-        bg.set_anti_alias(true);
-        bg.set_color(Color::from_argb(218, 15, 23, 42));
-        canvas.draw_rrect(RRect::new_rect_xy(rect, 6.0, 6.0), &bg);
-
-        let mut border = Paint::default();
-        border.set_anti_alias(true);
-        border.set_style(PaintStyle::Stroke);
-        border.set_stroke_width(1.0);
-        border.set_color(Color::from_argb(180, 56, 189, 248));
-        canvas.draw_rrect(RRect::new_rect_xy(rect, 6.0, 6.0), &border);
-
-        let text_y = 10.0 + ((box_h - text_h) * 0.5).max(2.0);
-        let style = crate::PluginTextStyle {
-            font_size,
-            font_weight: 400,
-            color: nativeview_store::Rgba::rgb(226, 232, 240),
-            monospace: false,
-        };
-        let mut caches = self.caches.borrow_mut();
-        caches.sync_font_epoch(self.text_engine.font_epoch());
-        let c = &mut *caches;
-        let mut ctx = crate::gpu::text_blob::TypefaceResolveCtx {
-            font_mgr: &self.font_mgr,
-            text_engine: &self.text_engine,
-            base_typefaces: &mut c.base_typefaces,
-            hits: &mut c.stats.typeface_hits,
-            misses: &mut c.stats.typeface_misses,
-        };
-        crate::table_system::draw_shaped_or_bitmap(
+        paint_hud_banner_inner(
             canvas,
-            &mut ctx,
-            &mut c.shaped_scratch,
-            &crate::table_system::StyledTextDraw::plain(banner, 10.0 + pad_x, text_y, style),
+            &self.font_mgr,
+            &self.text_engine,
+            &self.caches,
+            scale_factor,
+            banner,
         );
-
-        canvas.restore_to_count(saved);
     }
 
     /// Builds or fetches a cached `TextBlob` for `text` (exposes warm-path zero-alloc testing).
@@ -604,34 +590,4 @@ impl SkiaCanvasRenderer {
             .borrow_mut()
             .set_base_typefaces_byte_cap_for_test(max_bytes);
     }
-}
-
-fn try_handle_scope_op(
-    op: &PaintOp,
-    canvas: &Canvas,
-    scopes: &mut ScopeStack,
-    mask_paint: &mut Paint,
-    caches: &mut SkiaRendererCaches,
-) -> Option<bool> {
-    use nativeview_tables::tables::CornerCurve;
-    match op {
-        PaintOp::SaveOpacity(alpha) => {
-            scopes.push(DeferredScope::Opacity(if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 }));
-        }
-        PaintOp::PushClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Circular)),
-        PaintOp::PushContinuousClip { rect, radius } => scopes.push(DeferredScope::Clip(*rect, *radius, CornerCurve::Continuous)),
-        PaintOp::PushClipPath { rect, shape } => scopes.push_shape_clip(*rect, shape, 0.0),
-        PaintOp::PushBorderShapeClip { rect, shape, border_width } => scopes.push_shape_clip(*rect, shape, *border_width),
-        PaintOp::PushFadingEdge { rect, edges } => scopes.push(DeferredScope::FadingEdge(*rect, *edges)),
-        PaintOp::PushBlendMode(mode) => scopes.push(DeferredScope::BlendMode(*mode)),
-        PaintOp::PushMaskImage { rect, mask } => scopes.push_mask_layer(*rect, mask, &mut caches.mask_scratch),
-        PaintOp::PushTransform { matrix } => scopes.push(DeferredScope::Transform(*matrix)),
-        PaintOp::PushTransform3D { matrix } => scopes.push(DeferredScope::Transform3D(*matrix)),
-        PaintOp::Restore | PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopBorderShapeClip
-        | PaintOp::PopFadingEdge | PaintOp::PopBlendMode | PaintOp::PopMaskImage | PaintOp::PopTransform => {
-            scopes.pop(canvas, mask_paint, &mut caches.grad_scratch, &mut caches.mask_scratch);
-        }
-        _ => return None,
-    }
-    Some(true)
 }

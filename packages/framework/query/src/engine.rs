@@ -187,21 +187,13 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// Registers a host wake callback invoked whenever one or more cache slots change state,
     /// returning a monotonic token for [`Self::clear_wake_callback`].
     pub fn set_wake_callback(&self, cb: WakeCallback) -> u64 {
-        self.inner.state.with(|s| {
-            s.wake_cb_id = s.wake_cb_id.wrapping_add(1).max(1);
-            s.wake_cb = Some(cb);
-            s.wake_cb_id
-        })
+        self.inner.state.with(|s| set_wake_cb_slot(&mut s.wake_cb_id, &mut s.wake_cb, cb))
     }
 
     /// Detaches the wake callback registered under `token` (no-op if another callback has since
     /// replaced it), preventing unmounted providers from retaining dead UI wakers.
     pub fn clear_wake_callback(&self, token: u64) {
-        self.inner.state.with(|s| {
-            if s.wake_cb_id == token {
-                s.wake_cb = None;
-            }
-        });
+        self.inner.state.with(|s| clear_wake_cb_slot(s.wake_cb_id, &mut s.wake_cb, token));
     }
 
     /// Drains dirty `(QuerySlotId, data_version)` pairs since the last drain for reactive UI
@@ -600,20 +592,30 @@ fn build_snapshot<P: Procedure<Effect = Query>>(
 }
 
 #[inline]
-fn empty_snapshot<T, E>() -> QuerySnapshot<T, E> {
-    QuerySnapshot {
-        data: None,
-        error: None,
-        is_fetching: false,
-        is_stream_pending: false,
-        is_stale: true,
-        is_invalidated: false,
-        data_version: 0,
-        invalidation_version: 0,
-        completed_seq: 0,
-        completed_invalidation_version: 0,
-        optimistic_count: 0,
+pub(crate) fn set_wake_cb_slot(
+    slot_id: &mut u64,
+    slot_cb: &mut Option<WakeCallback>,
+    cb: WakeCallback,
+) -> u64 {
+    *slot_id = slot_id.wrapping_add(1).max(1);
+    *slot_cb = Some(cb);
+    *slot_id
+}
+
+#[inline]
+pub(crate) fn clear_wake_cb_slot(
+    slot_id: u64,
+    slot_cb: &mut Option<WakeCallback>,
+    token: u64,
+) {
+    if slot_id == token {
+        *slot_cb = None;
     }
+}
+
+#[inline]
+fn empty_snapshot<T, E>() -> QuerySnapshot<T, E> {
+    QuerySnapshot::empty()
 }
 
 pub(crate) fn run_side_effects(wake: Option<WakeCallback>, waiters: Vec<Waker>) {

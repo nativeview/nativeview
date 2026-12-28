@@ -6,7 +6,7 @@
 //! Wacom/MPP, and Web `getCoalescedEvents()` / `getPredictedEvents()` pipelines without heap
 //! allocations.
 
-use crate::{finite_or, non_negative_or, positive_or};
+use crate::{finite_or, non_negative_or, positive_or, Micros};
 
 /// Fixed ring capacity for recent coalesced stylus samples (power-of-two, zero heap allocations).
 const SAMPLE_HISTORY: usize = 4;
@@ -15,7 +15,7 @@ const SAMPLE_HISTORY: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StylusSample {
     /// Monotonic sample timestamp in microseconds.
-    pub timestamp_us: u64,
+    pub timestamp_us: Micros,
     /// Horizontal position in logical dp.
     pub x: f32,
     /// Vertical position in logical dp.
@@ -32,7 +32,7 @@ impl StylusSample {
     /// Creates a sanitized [`StylusSample`] with clamped pressure and tilt ranges.
     #[inline]
     pub fn new(
-        timestamp_us: u64,
+        timestamp_us: impl Into<Micros>,
         x: f32,
         y: f32,
         pressure: f32,
@@ -40,7 +40,7 @@ impl StylusSample {
         tilt_y_deg: f32,
     ) -> Self {
         Self {
-            timestamp_us,
+            timestamp_us: timestamp_us.into(),
             x: finite_or(x, 0.0),
             y: finite_or(y, 0.0),
             pressure: finite_or(pressure, 0.5).clamp(0.0, 1.0),
@@ -107,9 +107,9 @@ pub fn pressure_to_stroke_width(pressure: f32, min_width: f32, max_width: f32, g
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StylusPredictorConfig {
     /// Maximum prediction horizon in microseconds (default `12_000 µs` = 12 ms).
-    pub max_horizon_us: u64,
+    pub max_horizon_us: Micros,
     /// Pause gap beyond which stroke history resets cleanly (default `40_000 µs` = 40 ms).
-    pub pause_reset_us: u64,
+    pub pause_reset_us: Micros,
     /// Minimum speed (dp/sec) before forward prediction engages (eliminates hover/rest jitter).
     pub min_predict_speed: f32,
     /// Maximum acceleration contribution weight (`0.0..=1.0`, damped on sharp turns).
@@ -121,8 +121,8 @@ pub struct StylusPredictorConfig {
 impl StylusPredictorConfig {
     /// Default 240 Hz low-latency ink preset (`12 ms` horizon, `40 ms` pause reset).
     pub const INK_240HZ: Self = Self {
-        max_horizon_us: 12_000,
-        pause_reset_us: 40_000,
+        max_horizon_us: Micros(12_000),
+        pause_reset_us: Micros(40_000),
         min_predict_speed: 25.0,
         accel_weight: 0.45,
         max_prediction_dp: 48.0,
@@ -160,7 +160,7 @@ impl StylusStrokePredictor {
         Self {
             config,
             ring: [StylusSample {
-                timestamp_us: 0,
+                timestamp_us: Micros::ZERO,
                 x: 0.0,
                 y: 0.0,
                 pressure: 0.0,
@@ -223,7 +223,7 @@ impl StylusStrokePredictor {
             if s.timestamp_us <= prev.timestamp_us {
                 return false;
             }
-            if s.timestamp_us - prev.timestamp_us > self.config.pause_reset_us {
+            if s.timestamp_us.raw() - prev.timestamp_us.raw() > self.config.pause_reset_us.raw() {
                 self.reset();
             }
         }
@@ -242,7 +242,7 @@ impl StylusStrokePredictor {
     /// the latest measured point with zero wild overshoot.
     pub fn predict(&self, horizon_us: u64) -> Option<PredictedStylusSample> {
         let s0 = self.sample_back(0)?;
-        let capped_us = horizon_us.min(self.config.max_horizon_us);
+        let capped_us = horizon_us.min(self.config.max_horizon_us.raw());
         let dt_pred = capped_us as f64 * 1e-6;
         let Some(s1) = self.sample_back(1) else {
             return Some(PredictedStylusSample {
@@ -254,7 +254,7 @@ impl StylusStrokePredictor {
             });
         };
 
-        let dt1 = (s0.timestamp_us.saturating_sub(s1.timestamp_us)) as f64 * 1e-6;
+        let dt1 = (s0.timestamp_us.raw().saturating_sub(s1.timestamp_us.raw())) as f64 * 1e-6;
         if dt1 <= 1e-6 {
             return Some(PredictedStylusSample {
                 x: s0.x,
@@ -297,7 +297,7 @@ impl StylusStrokePredictor {
         let mut turn_confidence = 1.0_f64;
 
         if let Some(s2) = self.sample_back(2) {
-            let dt2 = (s1.timestamp_us.saturating_sub(s2.timestamp_us)) as f64 * 1e-6;
+            let dt2 = (s1.timestamp_us.raw().saturating_sub(s2.timestamp_us.raw())) as f64 * 1e-6;
             if dt2 > 1e-6 {
                 let vx2 = (f64::from(s1.x) - f64::from(s2.x)) / dt2;
                 let vy2 = (f64::from(s1.y) - f64::from(s2.y)) / dt2;
@@ -346,7 +346,7 @@ impl StylusStrokePredictor {
 pub struct PalmRejectionConfig {
     /// Grace window (microseconds) after pen lift/hover exit during which touch contacts are still
     /// suppressed (default `300_000 µs` = 300 ms).
-    pub post_pen_grace_us: u64,
+    pub post_pen_grace_us: Micros,
     /// Contact major-axis width/height threshold (dp) above which a touch contact is classified as
     /// an accidental palm rest even without an active pen (default `28.0 dp`).
     pub palm_contact_size_dp: f32,
@@ -359,7 +359,7 @@ pub struct PalmRejectionConfig {
 impl PalmRejectionConfig {
     /// Balanced tablet/stylus palm-rejection preset (`300 ms` grace, `28 dp` contact, `180 dp` radius).
     pub const TABLET: Self = Self {
-        post_pen_grace_us: 300_000,
+        post_pen_grace_us: Micros(300_000),
         palm_contact_size_dp: 28.0,
         pen_exclusion_radius_dp: 180.0,
     };
@@ -378,7 +378,7 @@ impl Default for PalmRejectionConfig {
 pub struct PalmRejectionFilter {
     config: PalmRejectionConfig,
     pen_active: bool,
-    last_pen_us: u64,
+    last_pen_us: Micros,
     last_pen_x: f32,
     last_pen_y: f32,
     has_pen_seen: bool,
@@ -398,7 +398,7 @@ impl PalmRejectionFilter {
         Self {
             config,
             pen_active: false,
-            last_pen_us: 0,
+            last_pen_us: Micros::ZERO,
             last_pen_x: 0.0,
             last_pen_y: 0.0,
             has_pen_seen: false,
@@ -415,7 +415,7 @@ impl PalmRejectionFilter {
     #[inline]
     pub fn reset(&mut self) {
         self.pen_active = false;
-        self.last_pen_us = 0;
+        self.last_pen_us = Micros::ZERO;
         self.has_pen_seen = false;
     }
 
@@ -423,8 +423,9 @@ impl PalmRejectionFilter {
     #[inline]
     pub fn note_pen_active(&mut self, timestamp_us: u64, x: f32, y: f32) {
         self.pen_active = true;
-        if !self.has_pen_seen || timestamp_us >= self.last_pen_us {
-            self.last_pen_us = timestamp_us;
+        let ts = Micros(timestamp_us);
+        if !self.has_pen_seen || ts >= self.last_pen_us {
+            self.last_pen_us = ts;
             self.last_pen_x = finite_or(x, 0.0);
             self.last_pen_y = finite_or(y, 0.0);
         }
@@ -435,8 +436,9 @@ impl PalmRejectionFilter {
     #[inline]
     pub fn note_pen_inactive(&mut self, timestamp_us: u64) {
         self.pen_active = false;
-        if self.has_pen_seen && timestamp_us >= self.last_pen_us {
-            self.last_pen_us = timestamp_us;
+        let ts = Micros(timestamp_us);
+        if self.has_pen_seen && ts >= self.last_pen_us {
+            self.last_pen_us = ts;
         }
     }
 
@@ -460,11 +462,11 @@ impl PalmRejectionFilter {
         if self.pen_active {
             return true;
         }
-        if !self.has_pen_seen || timestamp_us < self.last_pen_us {
+        if !self.has_pen_seen || timestamp_us < self.last_pen_us.raw() {
             return false;
         }
-        let elapsed = timestamp_us - self.last_pen_us;
-        if elapsed <= self.config.post_pen_grace_us {
+        let elapsed = timestamp_us - self.last_pen_us.raw();
+        if elapsed <= self.config.post_pen_grace_us.raw() {
             let r = non_negative_or(self.config.pen_exclusion_radius_dp, 0.0);
             if r <= 0.0 || !x.is_finite() || !y.is_finite() {
                 return false;

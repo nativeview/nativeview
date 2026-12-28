@@ -31,6 +31,11 @@ pub trait NvApp: Sized + 'static {
         nativeview_abi::KeyOutcome::Consumed
     }
 
+    /// Takes and clears whether any listener called `prevent_default()` during [`Self::dispatch_events`].
+    fn take_default_prevented(&mut self) -> bool {
+        false
+    }
+
     /// Drains the W3C pointer capture requests listeners made during the last
     /// [`Self::dispatch_events`] (see `crate::RuntimeApp::drain_pointer_capture_requests`;
     /// `export_nv_app!` carries them over `NvPointerApi`).
@@ -68,6 +73,9 @@ pub trait NvApp: Sized + 'static {
     /// Delivers an OS memory-pressure level onto the UI owner thread so in-surface caches (such
     /// as keep-alive route slots) can dehydrate or trim cleanly.
     fn notify_memory_pressure(&mut self, _level: nativeview_abi::MemoryPressureLevel) {}
+
+    /// Synchronizes an in-process host's active text measurer (type-erased `Arc<dyn TextMeasurer>`).
+    fn set_host_text_measurer(&mut self, _measurer: Option<crate::HostTextMeasurer>) {}
 
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {

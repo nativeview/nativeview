@@ -73,23 +73,27 @@ mod mdx_doctests {
 
 pub mod spec;
 
+pub mod controls;
 #[cfg(feature = "devtools")]
 pub mod devtools;
 pub mod hub;
 pub mod memory;
 pub mod policy;
 pub mod table;
+#[cfg(feature = "view")]
+pub mod view;
 
 use std::mem::size_of;
 
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_VIDEO};
 
 pub use spec::{
-    box_video_host_ops, decode_video_ended, decode_video_error, decode_video_progress,
-    decode_video_ready, decode_video_state_changed, emit_video_ended, emit_video_error,
-    emit_video_progress, emit_video_ready, emit_video_state_changed, register_video_wire_bridge,
-    DirectVideoClient, NvModVideoHostOps, VideoBackend, VideoCapabilities, VideoContract,
-    VideoEndedEvent, VideoErrorEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
+    box_video_host_ops, decode_video_ended, decode_video_error, decode_video_pip_changed,
+    decode_video_progress, decode_video_ready, decode_video_state_changed, emit_video_ended,
+    emit_video_error, emit_video_pip_changed, emit_video_progress, emit_video_ready,
+    emit_video_state_changed, register_video_wire_bridge, DirectVideoClient, NvModVideoHostOps,
+    VideoBackend, VideoCapabilities, VideoContract, VideoEndedEvent, VideoErrorEvent,
+    VideoPipChangedEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
     VideoProgressEvent, VideoProvider, VideoReadyEvent, VideoService, VideoStateChangedEvent,
     NV_MOD_VIDEO_SCHEMA_HASH, NV_MOD_VIDEO_SERVICE_ID,
 };
@@ -99,7 +103,25 @@ pub use policy::{
     is_safe_media_uri, validate_media_uri, validate_playback_rate, validate_volume,
     MediaUriSchemePolicy, MAX_MEDIA_URI_BYTES, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE, VIDEO_POLICY,
 };
-pub use table::{ImageSampling, VideoPlayer, VideoResizeMode};
+pub use controls::{
+    format_media_time, format_media_time_into, format_rate_label, format_rate_label_into,
+    FnResumeStore, MemoryResumeStore, ResumePositionStore, ScrubCommit, ScrubPreviewFrame,
+    ScrubPreviewState, SkipDirection, SkipFeedback, VideoCommandSink, VideoControlCommand, VideoControlsConfig,
+    VideoControlsController, VideoControlsState, VideoDurationMs, VideoKey, VideoKeyInput, VideoKeyOutcome,
+    DEFAULT_CONTROLS_AUTO_HIDE_MS, DEFAULT_DOUBLE_TAP_SKIP_MS, DEFAULT_DOUBLE_TAP_WINDOW_MS,
+    DEFAULT_HOLD_SPEED_DELAY_MS, DEFAULT_HOLD_SPEED_RATE, DEFAULT_PLAYBACK_RATES,
+    DEFAULT_RESUME_END_MARGIN_MS, DEFAULT_RESUME_MIN_POSITION_MS, DEFAULT_RESUME_SAVE_INTERVAL_MS,
+    DEFAULT_SEEK_STEP_MS, DEFAULT_SPINNER_DELAY_MS, DEFAULT_VOLUME_STEP,
+};
+pub use table::{
+    Framing, ImageFit, ImageSampling, ObjectPosition, VideoPlayer, VideoPlayerValue,
+    VideoResizeMode, VideoSessionId, ViewBox,
+};
+#[cfg(feature = "view")]
+pub use view::{
+    ScrubCommitCallback, ScrubPreviewRenderer, VideoEventSubscriber, VideoEventSubscription,
+    VideoPlayerView, VideoPlayerViewProps,
+};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     register_video_devtools_plugin, video_devtools_plugin, VideoDevToolsPlugin,
@@ -112,6 +134,7 @@ pub const EVENT_STATE_CHANGED: u32 = spec::NV_MOD_VIDEO_EVENT_STATE_CHANGED;
 pub const EVENT_PROGRESS: u32 = spec::NV_MOD_VIDEO_EVENT_PROGRESS;
 pub const EVENT_ENDED: u32 = spec::NV_MOD_VIDEO_EVENT_ENDED;
 pub const EVENT_ERROR: u32 = spec::NV_MOD_VIDEO_EVENT_ERROR;
+pub const EVENT_PIP_CHANGED: u32 = spec::NV_MOD_VIDEO_EVENT_PIP_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`VideoCapabilities`].
 pub const VIDEO_CAPABILITIES_REPR_C_LEN: usize = 8;
@@ -132,6 +155,7 @@ pub enum VideoEventKind {
     Progress = 3,
     Ended = 4,
     Error = 5,
+    PipChanged = 6,
 }
 
 const _: () = {
@@ -140,6 +164,7 @@ const _: () = {
     assert!(VideoEventKind::Progress as u32 == EVENT_PROGRESS);
     assert!(VideoEventKind::Ended as u32 == EVENT_ENDED);
     assert!(VideoEventKind::Error as u32 == EVENT_ERROR);
+    assert!(VideoEventKind::PipChanged as u32 == EVENT_PIP_CHANGED);
 };
 
 /// Direct typed video push event decoded from `DirectEventHub`.
@@ -168,6 +193,12 @@ pub enum VideoEvent {
         session_id: u32,
         code: i32,
         message: String,
+    },
+    PipChanged {
+        session_id: u32,
+        active: bool,
+        rejected: bool,
+        request_gen: u32,
     },
 }
 
@@ -208,6 +239,16 @@ impl VideoEvent {
                 code: ev.code,
                 message: ev.message,
             }),
+            VideoEventKind::PipChanged => {
+                decode_video_pip_changed(payload)
+                    .ok()
+                    .map(|ev| Self::PipChanged {
+                        session_id: ev.session_id,
+                        active: ev.active,
+                        rejected: ev.rejected,
+                        request_gen: ev.request_gen,
+                    })
+            }
         }
     }
 }

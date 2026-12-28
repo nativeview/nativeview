@@ -22,11 +22,7 @@ use inspect::{CrdtEntrySnapshot, PeerSnapshot, SyncSnapshot};
 /// Stable DevTools plugin identifier for the Sync & CRDT inspector.
 pub const SYNC_DEVTOOLS_PLUGIN_ID: &str = "nv.sync";
 
-fn arg_str<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a str> {
-    args.iter()
-        .find(|(k, _)| k == name)
-        .and_then(|(_, v)| v.as_str())
-}
+use nativeview_view::devtools::plugin_arg_str_opt as arg_str;
 
 fn sync_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {

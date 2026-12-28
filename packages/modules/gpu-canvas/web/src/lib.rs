@@ -215,7 +215,7 @@ impl WebTableSystem for GpuSurfaceWebSystem {
         let Some(row) = store.try_row::<GpuSurface>(node) else {
             return;
         };
-        let surface_id = row.surface_id();
+        let surface_id = row.surface_id().0;
         if surface_id != 0 {
             let _ = write!(out, " data-nv-gpu-surface=\"{surface_id}\"");
         }
@@ -233,7 +233,7 @@ impl WebTableSystem for GpuSurfaceWebSystem {
             ctx.request_connected_sync(node);
             return;
         };
-        let surface_id = row.surface_id();
+        let surface_id = row.surface_id().0;
         if surface_id != 0 {
             let mut id_buf = [0u8; 20];
             ctx.set_attr(
@@ -290,7 +290,7 @@ mod wasm {
             clear_canvas(&canvas);
             return;
         };
-        let surface_id = row.surface_id();
+        let surface_id = row.surface_id().0;
         if surface_id == 0 {
             clear_canvas(&canvas);
             return;
@@ -358,7 +358,7 @@ mod tests {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<GpuSurface>(n).surface_id(7).frame_rev(1);
+            tx.edit::<GpuSurface>(n).surface_id(nativeview_gpu_canvas::GpuSurfaceId(7)).frame_rev(1);
             tx.edit::<Layout>(n)
                 .width(Length::points(160.0))
                 .height(Length::points(90.0));
@@ -439,7 +439,7 @@ mod tests {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<GpuSurface>(n).surface_id(11).frame_rev(1);
+            tx.edit::<GpuSurface>(n).surface_id(nativeview_gpu_canvas::GpuSurfaceId(11)).frame_rev(1);
             tx.commit_into(&mut changes);
             n
         };
@@ -464,7 +464,7 @@ mod tests {
         // Resetting `surface_id` to 0 removes the attr and still queues connected sync to clear `<canvas>`.
         {
             let mut tx = store.tx();
-            tx.edit::<GpuSurface>(node).surface_id(0);
+            tx.edit::<GpuSurface>(node).surface_id(nativeview_gpu_canvas::GpuSurfaceId(0));
             tx.commit_into(&mut changes);
         }
         renderer.commit(&store, &changes).expect("clear commit");

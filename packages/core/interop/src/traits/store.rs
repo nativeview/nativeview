@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 
 use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
 use super::environment::{TraitEnvironment, TraitOverrides};
-use super::types::{ContainerSize, HostToolkit, SizeClass, VerticalSizeClass, ViewportOrientation};
+use super::types::{
+    BrowserViewportAlignment, ContainerSize, HostToolkit, SizeClass, VerticalSizeClass,
+    ViewportOrientation,
+};
 
 /// Summary of which discrete viewport traits changed during [`TraitStore::update_viewport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -181,6 +184,13 @@ impl TraitStore {
     /// Updates only [`ContainerSize`] (useful for `@container`-scoped surfaces).
     pub fn update_container_size(&mut self, width: f32, height: f32) -> bool {
         self.set::<ContainerSize>(ContainerSize::new(width, height))
+    }
+
+    /// Updates [`BrowserViewportAlignment`] (sanitizing non-finite/negative fields), bumping its
+    /// revision counter only when the effective alignment changes.
+    #[inline]
+    pub fn set_browser_viewport_alignment(&mut self, alignment: BrowserViewportAlignment) -> bool {
+        self.set::<BrowserViewportAlignment>(alignment)
     }
 
     /// Applies a batch of [`TraitOverrides`] onto the store, bumping revisions strictly for traits

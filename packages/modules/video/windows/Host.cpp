@@ -21,13 +21,17 @@ void WinVideoRegistry::teardown_session(const std::shared_ptr<WinVideoSession>& 
   HANDLE timer = nullptr;
   abi::IMFPMediaPlayer* player = nullptr;
   abi::IMFPMediaPlayerCallback* cb = nullptr;
+  HWND video_hwnd = nullptr;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     timer = std::exchange(s->timer_queue_timer, nullptr);
     player = std::exchange(s->player, nullptr);
     cb = std::exchange(s->callback, nullptr);
+    video_hwnd = std::exchange(s->video_hwnd, nullptr);
     s->bound_hwnd = nullptr;
     s->host_hwnd = nullptr;
+    s->is_attached = false;
+    s->attach_gen.fetch_add(1u, std::memory_order_acq_rel);
   }
   if (timer != nullptr) {
     (void)::DeleteTimerQueueTimer(nullptr, timer, INVALID_HANDLE_VALUE);
@@ -39,9 +43,13 @@ void WinVideoRegistry::teardown_session(const std::shared_ptr<WinVideoSession>& 
   if (cb != nullptr) {
     cb->lpVtbl->Release(cb);
   }
+  if (video_hwnd != nullptr && ::IsWindow(video_hwnd)) {
+    (void)::DestroyWindow(video_hwnd);
+  }
 #else
   std::lock_guard<std::mutex> lock(s->mu);
   s->host_hwnd = nullptr;
+  s->is_attached = false;
 #endif
 }
 
@@ -57,53 +65,57 @@ std::shared_ptr<WinVideoRegistry> create_isolated_registry() {
 
 bool attach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
                          void* host_hwnd, uint32_t fit) noexcept {
+  return attach_session_hwnd(registry, session_id, host_hwnd,
+                             nv::media_fit::Framing{vid::video_fit_to_image_fit(fit)});
+}
+
+bool attach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
+                         void* host_hwnd, const nv::media_fit::Framing& framing) noexcept {
   if (!registry || session_id == 0u || host_hwnd == nullptr) return false;
   auto s = registry->sessions_.find_any(session_id);
   if (!s) return false;
+  uint64_t gen = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     s->host_hwnd = host_hwnd;
-    s->fit = fit;
+    s->is_attached = true;
+    s->framing = framing;
+    gen = s->attach_gen.fetch_add(1u, std::memory_order_acq_rel) + 1u;
   }
 #if defined(_WIN32)
   HWND hwnd = static_cast<HWND>(host_hwnd);
   if (::IsWindow(hwnd)) {
     ensure_mfplay_player(s, hwnd);
-    abi::IMFPMediaPlayer* player = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(s->mu);
-      player = addref_player_locked(*s);
-    }
-    if (player != nullptr) {
-      (void)player->lpVtbl->SetAspectRatioMode(player, to_mf_aspect_mode(fit));
-      (void)player->lpVtbl->UpdateVideo(player);
-      player->lpVtbl->Release(player);
-    }
+    dispatch_presentation_update(s, gen);
   }
+#else
+  (void)gen;
 #endif
   return true;
 }
 
 void update_session_video(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
                           uint32_t fit) noexcept {
+  update_session_video(registry, session_id,
+                       nv::media_fit::Framing{vid::video_fit_to_image_fit(fit)});
+}
+
+void update_session_video(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
+                          const nv::media_fit::Framing& framing) noexcept {
   if (!registry || session_id == 0u) return;
   auto s = registry->sessions_.find_any(session_id);
   if (!s) return;
 #if defined(_WIN32)
-  abi::IMFPMediaPlayer* player = nullptr;
+  uint64_t gen = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
-    s->fit = fit;
-    player = addref_player_locked(*s);
+    s->framing = framing;
+    gen = s->attach_gen.load(std::memory_order_acquire);
   }
-  if (player != nullptr) {
-    (void)player->lpVtbl->SetAspectRatioMode(player, to_mf_aspect_mode(fit));
-    (void)player->lpVtbl->UpdateVideo(player);
-    player->lpVtbl->Release(player);
-  }
+  dispatch_presentation_update(s, gen);
 #else
   std::lock_guard<std::mutex> lock(s->mu);
-  s->fit = fit;
+  s->framing = framing;
 #endif
 }
 
@@ -114,15 +126,23 @@ void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint
   if (!s) return;
 #if defined(_WIN32)
   abi::IMFPMediaPlayer* player = nullptr;
+  bool did_detach = false;
+  uint64_t gen = 0u;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     if (host_hwnd == nullptr || s->host_hwnd == host_hwnd) {
       s->host_hwnd = nullptr;
+      s->is_attached = false;
+      gen = s->attach_gen.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+      did_detach = true;
       if (!s->snapshot.allowBackgroundAudio) {
         s->pending_play = false;
         player = addref_player_locked(*s);
       }
     }
+  }
+  if (did_detach) {
+    dispatch_presentation_update(s, gen);
   }
   if (player != nullptr) {
     (void)player->lpVtbl->Pause(player);
@@ -132,6 +152,8 @@ void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint
   std::lock_guard<std::mutex> lock(s->mu);
   if (host_hwnd == nullptr || s->host_hwnd == host_hwnd) {
     s->host_hwnd = nullptr;
+    s->is_attached = false;
+    s->attach_gen.fetch_add(1u, std::memory_order_acq_rel);
     if (!s->snapshot.allowBackgroundAudio) s->pending_play = false;
   }
 #endif

@@ -6,35 +6,44 @@
 pub mod dock;
 mod drag;
 pub mod edge;
+pub mod geometry;
 pub mod presenter;
 mod presenter_host;
+mod queries;
+mod snap;
 pub mod state;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_floating;
 
 pub use dock::{SheetCloseKind, SheetDockRect, SheetMorphFrame};
 pub use edge::{
-    SheetDetent, SheetEdge, SheetSide, DEFAULT_FIT_CONTENT_FRACTION, MAX_FIT_CONTENT_FRACTION,
-    MIN_SHEET_EXTENT_PX,
+    DEFAULT_FIT_CONTENT_FRACTION, MAX_FIT_CONTENT_FRACTION, MIN_SHEET_EXTENT_PX, SheetDetent,
+    SheetEdge, SheetSide,
+};
+pub use geometry::{
+    MIN_CONCENTRIC_FLOATING_RADIUS_PX, SheetCornerResolutionInput, SheetGeometryStyle,
+    adjust_safe_area_for_inset, drawer_spring, floating_edge_margins, resolve_sheet_corners,
+    resolve_strict_concentric_sheet_corners,
 };
 pub use presenter::{
-    use_sheet_presenter, PresenterEffectConfig, PresenterTransform, SheetHost, SheetPresenter,
-    SheetPresenterContext, SheetPresenterState, SheetToken, MAX_STACKED_SHEETS,
+    MAX_STACKED_SHEETS, PresenterEffectConfig, PresenterTransform, SheetHost, SheetPresenter,
+    SheetPresenterContext, SheetPresenterState, SheetToken, use_sheet_presenter,
 };
 pub use state::{
-    default_sheet_spring, DragHandoff, SheetConfig, SheetLifecycleState, SheetSnapOutcome,
-    SheetState, DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DISMISS_PROGRESS_THRESHOLD,
-    DEFAULT_FLICK_VELOCITY_PX_S, DEFAULT_PROJECTION_TIME_S, MAX_SHEET_DETENTS,
-    REDUCED_MOTION_FADE_S,
+    DEFAULT_AXIS_LOCK_SLOP_PX, DEFAULT_DISMISS_PROGRESS_THRESHOLD, DEFAULT_FLICK_VELOCITY_PX_S,
+    DEFAULT_PROJECTION_TIME_S, DragHandoff, MAX_SHEET_DETENTS, REDUCED_MOTION_FADE_S, SheetConfig,
+    SheetLifecycleState, SheetSnapOutcome, SheetState, default_sheet_spring,
 };
 
-use nativeview_interop::traits::{use_trait, Locale};
-use nativeview_reactive::{provide_context, try_use_context, Callback};
+use nativeview_interop::traits::{Locale, use_trait};
+use nativeview_reactive::{Callback, provide_context, try_use_context};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{
-    component, AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
 };
 
 use super::dialog;

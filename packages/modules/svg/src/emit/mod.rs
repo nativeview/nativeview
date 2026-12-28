@@ -33,10 +33,7 @@ pub(crate) fn write_css_color(color: ColorRgba, out: &mut String) {
     }
 }
 
-#[inline]
-fn write_hex_rgb(color: ColorRgba, out: &mut String) {
-    let _ = write!(out, "{}", color.hex_rgb());
-}
+use nativeview_abi::write_hex_rgb;
 
 /// Formats `nv-{hash:016x}` into a 19-byte stack buffer with zero heap allocation.
 pub(crate) fn format_hash_prefix(hash: u64, buf: &mut [u8; 19]) -> &str {
@@ -111,7 +108,14 @@ pub(crate) fn write_view_box_into(view_box: (f32, f32, f32, f32), out: &mut Stri
     write_f32(out, vh);
 }
 
-fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut String) {
+/// How `Paint::CurrentColor` is emitted in inline `<svg>` attributes.
+#[derive(Clone, Copy)]
+pub(crate) enum PaintEmitMode {
+    Inline(Option<ColorRgba>),
+    CssVar,
+}
+
+fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, css_var: bool, out: &mut String) {
     out.push(' ');
     out.push_str(attr);
     out.push_str("=\"");
@@ -121,7 +125,7 @@ fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut Stri
             out.push('"');
         }
         Paint::CurrentColor { alpha } => {
-            out.push_str("var(--nv-svg-tint,currentColor)\"");
+            out.push_str(if css_var { "var(--nv-svg-tint,currentColor)\"" } else { "currentColor\"" });
             if alpha < 255 {
                 out.push(' ');
                 out.push_str(opacity_attr);
@@ -226,7 +230,7 @@ pub(super) fn write_gradient_stop(stop: GradientStop, out: &mut String) {
     };
     write_f32(out, off);
     out.push_str("\" stop-color=\"");
-    write_hex_rgb(stop.color, out);
+    write_hex_rgb(out, stop.color);
     out.push('"');
     if stop.color.a < 255 {
         out.push_str(" stop-opacity=\"");
@@ -303,6 +307,13 @@ pub(super) fn write_filter_def(
     } else {
         0.0
     };
+    let (morph_pad_x, morph_pad_y) = match effect.morphology {
+        Some(m) if m.is_active() => (
+            sanitize_coord(m.rx).max(0.0),
+            sanitize_coord(m.ry).max(0.0),
+        ),
+        _ => (0.0, 0.0),
+    };
     let (shadow_pad_x, shadow_pad_y) = match effect.drop_shadow {
         Some(sh) if sh.color.a > 0 => {
             let s = if sh.sigma.is_finite() && sh.sigma > 0.0 {
@@ -310,15 +321,20 @@ pub(super) fn write_filter_def(
             } else {
                 0.0
             };
+            let sp = if effect.shadow_spread.is_finite() && effect.shadow_spread > 0.0 {
+                effect.shadow_spread
+            } else {
+                0.0
+            };
             (
-                sanitize_coord(sh.dx).abs() + s,
-                sanitize_coord(sh.dy).abs() + s,
+                sanitize_coord(sh.dx).abs() + s + sp,
+                sanitize_coord(sh.dy).abs() + s + sp,
             )
         }
         _ => (0.0, 0.0),
     };
-    let pad_x = blur_pad + shadow_pad_x;
-    let pad_y = blur_pad + shadow_pad_y;
+    let pad_x = blur_pad + morph_pad_x + shadow_pad_x;
+    let pad_y = blur_pad + morph_pad_y + shadow_pad_y;
     let clamp_bound = |v: f64| -> f32 {
         if v.is_finite() {
             v.clamp(-f64::from(MAX_SVG_COORD_ABS), f64::from(MAX_SVG_COORD_ABS)) as f32
@@ -347,29 +363,82 @@ pub(super) fn write_filter_def(
     out.push_str("\" height=\"");
     write_f32(out, fh);
     out.push_str("\" color-interpolation-filters=\"sRGB\">");
-    if effect.blur_sigma > 0.0 && effect.blur_sigma.is_finite() {
+    let has_fg_morph = effect.morphology.is_some_and(|m| m.is_active());
+    let has_fg_blur = effect.blur_sigma > 0.0 && effect.blur_sigma.is_finite();
+    let has_spread_shadow = effect.drop_shadow.is_some_and(|sh| sh.color.a > 0)
+        && effect.shadow_spread.is_finite()
+        && effect.shadow_spread != 0.0;
+    if let Some(m) = effect.morphology
+        && m.is_active()
+    {
+        out.push_str("<feMorphology operator=\"");
+        out.push_str(m.operator.as_svg_attr());
+        out.push_str("\" radius=\"");
+        write_f32(out, sanitize_coord(m.rx).max(0.0));
+        if (m.rx - m.ry).abs() > 1e-4 {
+            out.push(' ');
+            write_f32(out, sanitize_coord(m.ry).max(0.0));
+        }
+        out.push_str(if has_spread_shadow && !has_fg_blur { "\" result=\"_nv_fg\"/>" } else { "\"/>" });
+    }
+    if has_fg_blur {
         out.push_str("<feGaussianBlur stdDeviation=\"");
         write_f32(out, sanitize_coord(effect.blur_sigma).max(0.0));
-        out.push_str("\"/>");
+        out.push_str(if has_spread_shadow { "\" result=\"_nv_fg\"/>" } else { "\"/>" });
     }
     if let Some(sh) = effect.drop_shadow
         && sh.color.a > 0
     {
-        out.push_str("<feDropShadow dx=\"");
-        write_f32(out, sanitize_coord(sh.dx));
-        out.push_str("\" dy=\"");
-        write_f32(out, sanitize_coord(sh.dy));
-        out.push_str("\" stdDeviation=\"");
-        write_f32(out, sanitize_coord(sh.sigma).max(0.0));
-        out.push_str("\" flood-color=\"");
-        write_hex_rgb(sh.color, out);
-        out.push('"');
-        if sh.color.a < 255 {
-            out.push_str(" flood-opacity=\"");
-            write_f32(out, f32::from(sh.color.a) / 255.0);
+        if has_spread_shadow {
+            let fg_in = if has_fg_morph || has_fg_blur { "_nv_fg" } else { "SourceGraphic" };
+            let sh_in = if has_fg_morph || has_fg_blur { "_nv_fg" } else { "SourceAlpha" };
+            let sp = effect.shadow_spread.abs();
+            let op = if effect.shadow_spread > 0.0 { "dilate" } else { "erode" };
+            out.push_str("<feMorphology in=\"");
+            out.push_str(sh_in);
+            out.push_str("\" operator=\"");
+            out.push_str(op);
+            out.push_str("\" radius=\"");
+            write_f32(out, sanitize_coord(sp));
+            out.push_str("\" result=\"_nv_sp\"/>");
+            out.push_str("<feOffset in=\"_nv_sp\" dx=\"");
+            write_f32(out, sanitize_coord(sh.dx));
+            out.push_str("\" dy=\"");
+            write_f32(out, sanitize_coord(sh.dy));
+            out.push_str("\" result=\"_nv_off\"/>");
+            out.push_str("<feGaussianBlur in=\"_nv_off\" stdDeviation=\"");
+            write_f32(out, sanitize_coord(sh.sigma).max(0.0));
+            out.push_str("\" result=\"_nv_bl\"/>");
+            out.push_str("<feFlood flood-color=\"");
+            write_hex_rgb(out, sh.color);
             out.push('"');
+            if sh.color.a < 255 {
+                out.push_str(" flood-opacity=\"");
+                write_f32(out, f32::from(sh.color.a) / 255.0);
+                out.push('"');
+            }
+            out.push_str(" result=\"_nv_fl\"/>");
+            out.push_str("<feComposite in=\"_nv_fl\" in2=\"_nv_bl\" operator=\"in\" result=\"_nv_sh\"/>");
+            out.push_str("<feMerge><feMergeNode in=\"_nv_sh\"/><feMergeNode in=\"");
+            out.push_str(fg_in);
+            out.push_str("\"/></feMerge>");
+        } else {
+            out.push_str("<feDropShadow dx=\"");
+            write_f32(out, sanitize_coord(sh.dx));
+            out.push_str("\" dy=\"");
+            write_f32(out, sanitize_coord(sh.dy));
+            out.push_str("\" stdDeviation=\"");
+            write_f32(out, sanitize_coord(sh.sigma).max(0.0));
+            out.push_str("\" flood-color=\"");
+            write_hex_rgb(out, sh.color);
+            out.push('"');
+            if sh.color.a < 255 {
+                out.push_str(" flood-opacity=\"");
+                write_f32(out, f32::from(sh.color.a) / 255.0);
+                out.push('"');
+            }
+            out.push_str("/>");
         }
-        out.push_str("/>");
     }
     out.push_str("</filter>");
 }
@@ -434,6 +503,7 @@ pub(super) fn write_full_path_into(
     fill_rule: FillRule,
     dash_pairs: &[(f32, f32)],
     dash_offset: Option<f32>,
+    css_var: bool,
     id_prefix: &str,
     out: &mut String,
 ) {
@@ -457,7 +527,7 @@ pub(super) fn write_full_path_into(
         out.push_str(")\"");
     } else {
         match fill {
-            Some(paint) => write_paint_attr("fill", "fill-opacity", paint, out),
+            Some(paint) => write_paint_attr("fill", "fill-opacity", paint, css_var, out),
             None => out.push_str(" fill=\"none\""),
         }
     }
@@ -471,7 +541,7 @@ pub(super) fn write_full_path_into(
             write_id(id_prefix, 'g', gid, out);
             out.push_str(")\"");
         } else if let Some(paint) = stroke {
-            write_paint_attr("stroke", "stroke-opacity", paint, out);
+            write_paint_attr("stroke", "stroke-opacity", paint, css_var, out);
         }
         out.push_str(" stroke-width=\"");
         write_f32(out, stroke_width);
@@ -486,13 +556,10 @@ pub(super) fn write_full_path_into(
 }
 
 #[inline]
-pub(super) fn resolve_mode(
-    paint: Option<Paint>,
-    tint_mode: Option<Option<ColorRgba>>,
-) -> Option<Paint> {
-    match tint_mode {
-        Some(tint) => paint.map(|p| Paint::Color(p.resolve(tint))),
-        None => paint,
+pub(super) fn resolve_mode(paint: Option<Paint>, mode: PaintEmitMode) -> Option<Paint> {
+    match mode {
+        PaintEmitMode::Inline(Some(tint)) => paint.map(|p| Paint::Color(p.resolve(Some(tint)))),
+        PaintEmitMode::Inline(None) | PaintEmitMode::CssVar => paint,
     }
 }
 

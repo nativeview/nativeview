@@ -120,6 +120,7 @@ let cmdK = try shortcuts.register(
         mods: 1, // PRIMARY
         trigger: .physical(.keyK),
         inputPolicy: .allowInTextInput,
+        controlPolicy: .blockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false
     )
@@ -130,6 +131,7 @@ let undo = try shortcuts.register(
         mods: 1,
         trigger: .logicalChar(0x7A), // 'z'
         inputPolicy: .blockInTextInput,
+        controlPolicy: .blockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false
     )
@@ -140,6 +142,7 @@ let help = try shortcuts.register(
         mods: 0,
         trigger: .logicalChar(0x3F), // '?'
         inputPolicy: .blockInTextInput,
+        controlPolicy: .blockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false
     )
@@ -150,6 +153,7 @@ let esc = try shortcuts.register(
         mods: 0,
         trigger: .named(.escape),
         inputPolicy: .allowInTextInput,
+        controlPolicy: .blockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false
     )
@@ -158,38 +162,46 @@ let esc = try shortcuts.register(
 // Physical PRIMARY+KeyK on Cyrillic layout, logical 'z' on AZERTY, shifted '?'.
 let cyrillicApple = ShortcutInput(
     key: "л", code: "KeyK", ctrl: false, meta: true, shift: false, alt: false,
-    repeat: false, inTextInput: false, isComposing: false, keyCode: 0
+    repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0
 )
-precondition(try shortcuts.resolve(input: cyrillicApple, platform: .apple) == cmdK)
-precondition(try shortcuts.resolve(input: cyrillicApple, platform: .standard) == nil)
+let hitApple = try shortcuts.resolve(input: cyrillicApple, platform: .apple)
+let hitStd = try shortcuts.resolve(input: cyrillicApple, platform: .standard)
+precondition(hitApple == cmdK)
+precondition(hitStd == nil)
 
 let azertyUndo = ShortcutInput(
     key: "z", code: "KeyW", ctrl: false, meta: true, shift: false, alt: false,
-    repeat: false, inTextInput: false, isComposing: false, keyCode: 0
+    repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0
 )
-precondition(try shortcuts.resolve(input: azertyUndo, platform: .apple) == undo)
+let hitUndo = try shortcuts.resolve(input: azertyUndo, platform: .apple)
+precondition(hitUndo == undo)
 
 let question = ShortcutInput(
     key: "?", code: "Slash", ctrl: false, meta: false, shift: true, alt: false,
-    repeat: false, inTextInput: false, isComposing: false, keyCode: 0
+    repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0
 )
-precondition(try shortcuts.resolve(input: question, platform: .apple) == help)
+let hitHelp = try shortcuts.resolve(input: question, platform: .apple)
+precondition(hitHelp == help)
 
 // IME composition and auto-repeat are suppressed.
 let ime = ShortcutInput(
     key: "л", code: "KeyK", ctrl: false, meta: true, shift: false, alt: false,
-    repeat: false, inTextInput: false, isComposing: true, keyCode: 229
+    repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: true, keyCode: 229
 )
-precondition(try shortcuts.resolve(input: ime, platform: .apple) == nil)
+let hitIme = try shortcuts.resolve(input: ime, platform: .apple)
+precondition(hitIme == nil)
 
 // Activating the modal barrier blocks global bindings and enables Escape.
-precondition(try shortcuts.setScopeActive(scopeId: modal, active: true))
-precondition(try shortcuts.resolve(input: cyrillicApple, platform: .apple) == nil)
+let activated = try shortcuts.setScopeActive(scopeId: modal, active: true)
+let blockedGlobal = try shortcuts.resolve(input: cyrillicApple, platform: .apple)
+precondition(activated)
+precondition(blockedGlobal == nil)
 let escEvent = ShortcutInput(
     key: "Esc", code: "Escape", ctrl: false, meta: false, shift: false, alt: false,
-    repeat: false, inTextInput: false, isComposing: false, keyCode: 0
+    repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0
 )
-precondition(try shortcuts.resolve(input: escEvent, platform: .apple) == esc)
+let hitEsc = try shortcuts.resolve(input: escEvent, platform: .apple)
+precondition(hitEsc == esc)
 ```
 
 ```kotlin
@@ -199,30 +211,30 @@ ShortcutsClient().use { shortcuts ->
 
     val cmdK = shortcuts.register(
         global,
-        ShortcutSpec(1, KeyTrigger.Physical(PhysicalKeyCode.KeyK), ShortcutInputPolicy.AllowInTextInput, true, false),
+        ShortcutSpec(1, KeyTrigger.Physical(PhysicalKeyCode.KeyK), ShortcutInputPolicy.AllowInTextInput, ShortcutControlPolicy.BlockOnInteractiveControl, true, false),
     )
     val undo = shortcuts.register(
         global,
-        ShortcutSpec(1, KeyTrigger.LogicalChar('z'.code), ShortcutInputPolicy.BlockInTextInput, true, false),
+        ShortcutSpec(1, KeyTrigger.LogicalChar('z'.code), ShortcutInputPolicy.BlockInTextInput, ShortcutControlPolicy.BlockOnInteractiveControl, true, false),
     )
     val help = shortcuts.register(
         global,
-        ShortcutSpec(0, KeyTrigger.LogicalChar('?'.code), ShortcutInputPolicy.BlockInTextInput, true, false),
+        ShortcutSpec(0, KeyTrigger.LogicalChar('?'.code), ShortcutInputPolicy.BlockInTextInput, ShortcutControlPolicy.BlockOnInteractiveControl, true, false),
     )
     val esc = shortcuts.register(
         modal,
-        ShortcutSpec(0, KeyTrigger.Named(NamedShortcutKey.Escape), ShortcutInputPolicy.AllowInTextInput, true, false),
+        ShortcutSpec(0, KeyTrigger.Named(NamedShortcutKey.Escape), ShortcutInputPolicy.AllowInTextInput, ShortcutControlPolicy.BlockOnInteractiveControl, true, false),
     )
 
     // Physical PRIMARY+KeyK on Cyrillic layout, logical 'z' on AZERTY, shifted '?'.
-    val cyrillicApple = ShortcutInput("л", "KeyK", false, true, false, false, false, false, false, 0)
+    val cyrillicApple = ShortcutInput("л", "KeyK", false, true, false, false, false, false, false, false, 0)
     check(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.Apple) == cmdK)
     check(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.Standard) == null)
 
-    val azertyUndo = ShortcutInput("z", "KeyW", false, true, false, false, false, false, false, 0)
+    val azertyUndo = ShortcutInput("z", "KeyW", false, true, false, false, false, false, false, false, 0)
     check(shortcuts.resolve(azertyUndo, PlatformKeyStyle.Apple) == undo)
 
-    val question = ShortcutInput("?", "Slash", false, false, true, false, false, false, false, 0)
+    val question = ShortcutInput("?", "Slash", false, false, true, false, false, false, false, false, 0)
     check(shortcuts.resolve(question, PlatformKeyStyle.Apple) == help)
 
     // IME composition and auto-repeat are suppressed.
@@ -232,7 +244,7 @@ ShortcutsClient().use { shortcuts ->
     // Activating the modal barrier blocks global bindings and enables Escape.
     check(shortcuts.setScopeActive(modal, true))
     check(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.Apple) == null)
-    val escEvent = ShortcutInput("Esc", "Escape", false, false, false, false, false, false, false, 0)
+    val escEvent = ShortcutInput("Esc", "Escape", false, false, false, false, false, false, false, false, 0)
     check(shortcuts.resolve(escEvent, PlatformKeyStyle.Apple) == esc)
 }
 ```
@@ -248,6 +260,7 @@ final cmdK = shortcuts.register(
     mods: 1, // PRIMARY
     trigger: KeyTriggerPhysical(PhysicalKeyCode.keyK),
     inputPolicy: ShortcutInputPolicy.allowInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   ),
@@ -258,6 +271,7 @@ final undo = shortcuts.register(
     mods: 1,
     trigger: KeyTriggerLogicalChar(0x7A), // 'z'
     inputPolicy: ShortcutInputPolicy.blockInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   ),
@@ -268,6 +282,7 @@ final help = shortcuts.register(
     mods: 0,
     trigger: KeyTriggerLogicalChar(0x3F), // '?'
     inputPolicy: ShortcutInputPolicy.blockInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   ),
@@ -278,6 +293,7 @@ final esc = shortcuts.register(
     mods: 0,
     trigger: KeyTriggerNamed(NamedShortcutKey.escape),
     inputPolicy: ShortcutInputPolicy.allowInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   ),
@@ -285,20 +301,20 @@ final esc = shortcuts.register(
 
 const cyrillicApple = ShortcutInput(
   key: 'л', code: 'KeyK', ctrl: false, meta: true, shift: false, alt: false,
-  repeat: false, inTextInput: false, isComposing: false, keyCode: 0,
+  repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0,
 );
 assert(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.apple) == cmdK);
 assert(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.standard) == null);
 
 const azertyUndo = ShortcutInput(
   key: 'z', code: 'KeyW', ctrl: false, meta: true, shift: false, alt: false,
-  repeat: false, inTextInput: false, isComposing: false, keyCode: 0,
+  repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0,
 );
 assert(shortcuts.resolve(azertyUndo, PlatformKeyStyle.apple) == undo);
 
 const question = ShortcutInput(
   key: '?', code: 'Slash', ctrl: false, meta: false, shift: true, alt: false,
-  repeat: false, inTextInput: false, isComposing: false, keyCode: 0,
+  repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0,
 );
 assert(shortcuts.resolve(question, PlatformKeyStyle.apple) == help);
 
@@ -306,7 +322,7 @@ assert(shortcuts.setScopeActive(modal, true));
 assert(shortcuts.resolve(cyrillicApple, PlatformKeyStyle.apple) == null);
 const escEvent = ShortcutInput(
   key: 'Esc', code: 'Escape', ctrl: false, meta: false, shift: false, alt: false,
-  repeat: false, inTextInput: false, isComposing: false, keyCode: 0,
+  repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0,
 );
 assert(shortcuts.resolve(escEvent, PlatformKeyStyle.apple) == esc);
 ```
@@ -322,6 +338,7 @@ auto cmd_k = shortcuts.register_(
         1u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::Physical{nv::hybrid::PhysicalKeyCode::KeyK}},
         nv::hybrid::ShortcutInputPolicy::AllowInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     }).value();
@@ -331,6 +348,7 @@ auto undo = shortcuts.register_(
         1u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::LogicalChar{0x7Au}}, // 'z'
         nv::hybrid::ShortcutInputPolicy::BlockInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     }).value();
@@ -340,6 +358,7 @@ auto help = shortcuts.register_(
         0u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::LogicalChar{0x3Fu}}, // '?'
         nv::hybrid::ShortcutInputPolicy::BlockInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     }).value();
@@ -349,6 +368,7 @@ auto esc = shortcuts.register_(
         0u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::Named{nv::hybrid::NamedShortcutKey::Escape}},
         nv::hybrid::ShortcutInputPolicy::AllowInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     }).value();
@@ -390,6 +410,7 @@ const cmdK = shortcuts.register(global, {
   mods: 1, // PRIMARY
   trigger: { tag: 'Physical', value: PhysicalKeyCode.KeyK },
   inputPolicy: ShortcutInputPolicy.AllowInTextInput,
+  controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
   preventDefault: true,
   allowRepeat: false,
 });
@@ -397,6 +418,7 @@ const undo = shortcuts.register(global, {
   mods: 1,
   trigger: { tag: 'LogicalChar', value: 0x7a }, // 'z'
   inputPolicy: ShortcutInputPolicy.BlockInTextInput,
+  controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
   preventDefault: true,
   allowRepeat: false,
 });
@@ -404,6 +426,7 @@ const help = shortcuts.register(global, {
   mods: 0,
   trigger: { tag: 'LogicalChar', value: 0x3f }, // '?'
   inputPolicy: ShortcutInputPolicy.BlockInTextInput,
+  controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
   preventDefault: true,
   allowRepeat: false,
 });
@@ -411,13 +434,14 @@ const esc = shortcuts.register(modal, {
   mods: 0,
   trigger: { tag: 'Named', value: NamedShortcutKey.Escape },
   inputPolicy: ShortcutInputPolicy.AllowInTextInput,
+  controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
   preventDefault: true,
   allowRepeat: false,
 });
 
 const baseInput: ShortcutInput = {
   key: '', code: '', ctrl: false, meta: false, shift: false, alt: false,
-  repeat: false, inTextInput: false, isComposing: false, keyCode: 0,
+  repeat: false, inTextInput: false, inInteractiveControl: false, isComposing: false, keyCode: 0,
 };
 
 const cyrillicApple: ShortcutInput = { ...baseInput, key: 'л', code: 'KeyK', meta: true };

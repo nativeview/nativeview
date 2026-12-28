@@ -190,6 +190,7 @@ public final class SceneRuntime: @unchecked Sendable {
         a.cancel_host_request = { _, _, _ in 0 }
         a.frame0_key = { _, _ in 0 }
         a.set_host_event_callback = { _, _, _ in 0 }
+        a.set_paragraph_placeholder_measurer = { _, _, _ in 0 }
         a.notify_memory_pressure = { _, _, outReport in
             outReport?.pointee = NvMemoryTrimReport()
             return 0

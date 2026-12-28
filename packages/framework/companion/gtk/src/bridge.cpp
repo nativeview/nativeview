@@ -88,22 +88,9 @@ std::optional<CompanionAction> action_for_name(std::string_view action_name) noe
   return std::nullopt;
 }
 
-std::optional<std::string> select_initial_uri(
-    std::string_view launch_url, std::string_view pair_uri, bool allow_local_dev) {
-  const std::string_view trimmed_launch = nv::companion::detail::trim_ascii_ws(launch_url);
-  if (!trimmed_launch.empty() && is_routable_uri(trimmed_launch, allow_local_dev)) {
-    return std::string(trimmed_launch);
-  }
-  const std::string_view trimmed_pair = nv::companion::detail::trim_ascii_ws(pair_uri);
-  if (!trimmed_pair.empty() && is_routable_uri(trimmed_pair, allow_local_dev)) {
-    return std::string(trimmed_pair);
-  }
-  return std::nullopt;
-}
-
 Bridge::Bridge(BridgeConfig config)
-    : config_(std::move(config)),
-      allow_local_dev_(resolve_allow_local_dev(config_.allow_local_dev, read_env)) {}
+    : DesktopBridgeBase(resolve_allow_local_dev(config.allow_local_dev, read_env)),
+      config_(std::move(config)) {}
 
 Bridge::~Bridge() noexcept { shutdown(); }
 
@@ -178,19 +165,6 @@ void Bridge::shutdown() noexcept {
   session_.reset();
 }
 
-bool Bridge::route_uri(std::string_view uri, std::string* out_error) {
-  if (!session_.valid()) {
-    if (out_error != nullptr) *out_error = "Companion bridge not initialized";
-    return false;
-  }
-  const std::string_view trimmed = nv::companion::detail::trim_ascii_ws(uri);
-  if (!is_routable_uri(trimmed, allow_local_dev_)) {
-    if (out_error != nullptr) *out_error = "unsupported Companion URI scheme";
-    return false;
-  }
-  return session_.open_url(trimmed, out_error);
-}
-
 size_t Bridge::route_or_enqueue_uris(
     std::span<const std::string_view> uris, std::string* out_error) {
   size_t count = 0u;
@@ -206,157 +180,10 @@ size_t Bridge::route_or_enqueue_uris(
   return count;
 }
 
-bool Bridge::enqueue_uri(std::string_view uri) {
-  const std::string_view trimmed = nv::companion::detail::trim_ascii_ws(uri);
-  if (!is_routable_uri(trimmed, allow_local_dev_)) return false;
-  {
-    std::lock_guard<std::mutex> lock(pending_mu_);
-    pending_uris_.emplace_back(trimmed);
-  }
-  VoidFn wake;
-  {
-    std::lock_guard<std::mutex> lock(wake_mu_);
-    wake = wake_fn_;
-  }
-  if (wake) wake();
-  return true;
-}
-
-size_t Bridge::pending_uri_count() const {
-  std::lock_guard<std::mutex> lock(pending_mu_);
-  return pending_uris_.size();
-}
-
-int32_t Bridge::poll(std::string* out_error) {
-  if (!session_.valid()) {
-    if (out_error != nullptr) *out_error = "Companion bridge not initialized";
-    return NV_RUNTIME_INVALID_ARG;
-  }
-  std::vector<std::string> queued;
-  {
-    std::lock_guard<std::mutex> lock(pending_mu_);
-    queued.swap(pending_uris_);
-  }
-  int32_t handled = 0;
-  std::string first_error;
-  for (const auto& uri : queued) {
-    std::string err;
-    if (route_uri(uri, &err)) {
-      ++handled;
-    } else if (first_error.empty()) {
-      first_error = std::move(err);
-    }
-  }
-  std::string poll_err;
-  const int32_t polled = session_.poll(&poll_err);
-  if (polled < 0) {
-    if (out_error != nullptr) *out_error = !poll_err.empty() ? poll_err : first_error;
-    return polled;
-  }
-  if (!first_error.empty() && out_error != nullptr) *out_error = first_error;
-  return handled + polled;
-}
-
-bool Bridge::handle_action(CompanionAction action, std::string* out_error) {
-  switch (action) {
-    case CompanionAction::DevSheet:
-      return toggle_dev_sheet(out_error);
-    case CompanionAction::Reload:
-      return session_.valid() ? session_.reload(out_error) : false;
-    case CompanionAction::ReturnHome:
-      return session_.valid() ? session_.go_home(out_error) : false;
-  }
-  return false;
-}
-
 bool Bridge::handle_action_name(std::string_view action_name, std::string* out_error) {
   const auto action = action_for_name(action_name);
   if (!action.has_value()) return false;
   return handle_action(*action, out_error);
-}
-
-bool Bridge::attach_dev_sheet_runtime(NvRuntimeHandle dev_sheet_runtime, std::string* out_error) {
-  if (!session_.valid()) {
-    if (out_error != nullptr) *out_error = "Companion bridge not initialized";
-    return false;
-  }
-  if (!session_.attach_dev_sheet(dev_sheet_runtime, out_error)) return false;
-  dev_sheet_open_ = (dev_sheet_runtime != nullptr);
-  return true;
-}
-
-bool Bridge::detach_dev_sheet_runtime(std::string* out_error) {
-  dev_sheet_open_ = false;
-  if (!session_.valid()) return true;
-  return session_.detach_dev_sheet(out_error);
-}
-
-void Bridge::set_dev_sheet_factory(OpenDevSheetFn open_fn, VoidFn close_fn, VoidFn focus_fn) {
-  open_dev_sheet_fn_ = std::move(open_fn);
-  close_dev_sheet_fn_ = std::move(close_fn);
-  focus_dev_sheet_fn_ = std::move(focus_fn);
-}
-
-void Bridge::on_session_wake(void* user_data) noexcept {
-  auto* self = static_cast<Bridge*>(user_data);
-  if (self == nullptr) return;
-  VoidFn wake;
-  {
-    std::lock_guard<std::mutex> lock(self->wake_mu_);
-    wake = self->wake_fn_;
-  }
-  if (wake) wake();
-}
-
-void Bridge::set_wake_callback(VoidFn wake_fn) {
-  const bool has_cb = static_cast<bool>(wake_fn);
-  {
-    std::lock_guard<std::mutex> lock(wake_mu_);
-    wake_fn_ = std::move(wake_fn);
-  }
-  if (session_.valid()) {
-    session_.set_wake_callback(has_cb ? &Bridge::on_session_wake : nullptr, has_cb ? this : nullptr);
-  }
-}
-
-bool Bridge::open_dev_sheet(std::string* out_error) {
-  if (!session_.valid()) {
-    if (out_error != nullptr) *out_error = "Companion bridge not initialized";
-    return false;
-  }
-  if (dev_sheet_open_) {
-    if (focus_dev_sheet_fn_) focus_dev_sheet_fn_();
-    return true;
-  }
-  if (!open_dev_sheet_fn_) {
-    if (out_error != nullptr) *out_error = "no Dev Sheet window factory registered";
-    return false;
-  }
-  NvRuntimeHandle handle = open_dev_sheet_fn_();
-  if (handle == nullptr) {
-    if (out_error != nullptr) *out_error = "failed to create Dev Sheet surface";
-    return false;
-  }
-  if (!attach_dev_sheet_runtime(handle, out_error)) {
-    if (close_dev_sheet_fn_) close_dev_sheet_fn_();
-    return false;
-  }
-  return true;
-}
-
-void Bridge::close_dev_sheet() {
-  const bool was_open = dev_sheet_open_;
-  dev_sheet_open_ = false;
-  if (session_.valid()) (void)session_.detach_dev_sheet();
-  if (was_open && close_dev_sheet_fn_) close_dev_sheet_fn_();
-}
-
-bool Bridge::toggle_dev_sheet(std::string* out_error) {
-  if (dev_sheet_open_) {
-    close_dev_sheet();
-    return true;
-  }
-  return open_dev_sheet(out_error);
 }
 
 void Bridge::notify_dev_sheet_closed() noexcept {

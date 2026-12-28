@@ -3,9 +3,7 @@
 use bytes::Bytes;
 use http::header::COOKIE;
 use http::{HeaderMap, Method, Request};
-use nativeview_rpc::{
-    FormPairs, MaybeSend, MaybeSync, RpcStatus, CONTENT_TYPE_FORM_URLENCODED,
-};
+use nativeview_rpc::{CONTENT_TYPE_FORM_URLENCODED, FormPairs, MaybeSend, MaybeSync, RpcStatus};
 
 use crate::auth::AuthResolver;
 use crate::cache::has_early_data_header;
@@ -42,11 +40,8 @@ where
         let verdict = self
             .inner
             .csrf
-            .check_content_type_and_origin(
-                &parts.method,
-                &parts.headers,
-                CONTENT_TYPE_FORM_URLENCODED,
-            )
+            .check_request(parts, CONTENT_TYPE_FORM_URLENCODED)
+            .await
             .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
         if verdict.bypassed_via_bearer {
             parts.headers.remove(COOKIE);
@@ -118,7 +113,8 @@ where
             headers,
         } = prepared.kind
         else {
-            return self.form_protocol_err(RpcStatus::Internal, "PreparedRequest is not a FormRoute");
+            return self
+                .form_protocol_err(RpcStatus::Internal, "PreparedRequest is not a FormRoute");
         };
         self.execute_prepared_form_fields(entry_idx, route_idx, principal, headers, body)
             .await
@@ -133,38 +129,47 @@ where
         body: Bytes,
     ) -> FormOutcome {
         let Some(route) = self.inner.config.form_routes.get(route_idx) else {
-            return self.form_protocol_err(RpcStatus::Internal, "invalid prepared form route index");
+            return self
+                .form_protocol_err(RpcStatus::Internal, "invalid prepared form route index");
         };
-        self.execute_form_entry(entry_idx, principal, headers, body, route.success_redirect())
-            .await
+        self.execute_form_entry(
+            entry_idx,
+            principal,
+            headers,
+            body,
+            route.success_redirect(),
+        )
+        .await
     }
 
     /// Executes a progressive 0-JS HTML `<form method="post">` submission for a validated
     /// [`FormRoute`] and returns a typed [`FormOutcome`] (preserving submitted [`FormPairs`] +
     /// [`nativeview_rpc::FieldErrors`] for SSR HTML re-rendering).
-    pub async fn execute_form_action(
-        &self,
-        route: &FormRoute,
-        req: Request<Bytes>,
-    ) -> FormOutcome {
+    pub async fn execute_form_action(&self, route: &FormRoute, req: Request<Bytes>) -> FormOutcome {
         let (mut parts, body) = req.into_parts();
-        let (entry_idx, principal, headers) = match self.preflight_form_route(&mut parts, route).await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                return FormOutcome::ProtocolError(Box::new(
-                    err.into_response_with_sanitizer(self.inner.config.error_sanitizer.as_ref()),
-                ));
-            }
-        };
+        let (entry_idx, principal, headers) =
+            match self.preflight_form_route(&mut parts, route).await {
+                Ok(v) => v,
+                Err(err) => {
+                    return FormOutcome::ProtocolError(Box::new(err.into_response_with_sanitizer(
+                        self.inner.config.error_sanitizer.as_ref(),
+                    )));
+                }
+            };
         if body.len() > self.inner.config.max_body_bytes {
             return self.form_protocol_err(
                 RpcStatus::PayloadTooLarge,
                 "form body exceeds configured max_body_bytes",
             );
         }
-        self.execute_form_entry(entry_idx, principal, headers, body, route.success_redirect())
-            .await
+        self.execute_form_entry(
+            entry_idx,
+            principal,
+            headers,
+            body,
+            route.success_redirect(),
+        )
+        .await
     }
 
     async fn execute_form_entry(
@@ -176,16 +181,25 @@ where
         success_redirect: &str,
     ) -> FormOutcome {
         let Ok(body_str) = core::str::from_utf8(&body) else {
-            return self.form_protocol_err(RpcStatus::InvalidArgument, "form body is not valid UTF-8");
+            return self
+                .form_protocol_err(RpcStatus::InvalidArgument, "form body is not valid UTF-8");
         };
-        let form = match FormPairs::from_urlencoded_limited(body_str, self.inner.config.max_form_fields) {
-            Ok(f) => f,
-            Err(msg) => return self.form_protocol_err(RpcStatus::PayloadTooLarge, msg),
-        };
+        let form =
+            match FormPairs::from_urlencoded_limited(body_str, self.inner.config.max_form_fields) {
+                Ok(f) => f,
+                Err(msg) => return self.form_protocol_err(RpcStatus::PayloadTooLarge, msg),
+            };
         let Some(entry) = self.inner.registry.entry_get(entry_idx) else {
-            return self.form_protocol_err(RpcStatus::Internal, "invalid prepared form entry index");
+            return self
+                .form_protocol_err(RpcStatus::Internal, "invalid prepared form entry index");
         };
-        let cx = Cx::new(self.inner.state.clone(), principal, headers, TagCollector::active());
+        let cx = Cx::new(
+            self.inner.state.clone(),
+            principal,
+            headers,
+            TagCollector::active(),
+        );
+        let response = cx.response.clone();
         let Some(fut) = entry.call_form(cx, form) else {
             return self.form_protocol_err(
                 RpcStatus::UnsupportedMediaType,
@@ -197,15 +211,18 @@ where
                 self.fire_invalidation_hook(&invalidated);
                 FormOutcome::Redirect {
                     location: success_redirect.to_owned(),
+                    edits: response.finish(),
                     invalidated,
                 }
             }
             FormHandlerOutcome::FormDecodeErr { errors, form } => {
                 FormOutcome::ValidationFailed { errors, form }
             }
-            FormHandlerOutcome::DomainErr { status, body } => {
-                FormOutcome::DomainError { status, body }
-            }
+            FormHandlerOutcome::DomainErr { status, body } => FormOutcome::DomainError {
+                status,
+                body,
+                edits: response.finish(),
+            },
             FormHandlerOutcome::EncodeFailure(err) => {
                 self.form_protocol_err(RpcStatus::Internal, &err.to_string())
             }

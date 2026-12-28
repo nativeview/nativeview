@@ -17,7 +17,7 @@ fn codec_desc_matches_flat_resource_and_roundtrips_all_seven_chart_kinds() {
     assert_eq!(nativeview_abi::Key64::of(CHART_SPEC_CODEC_DESC.kind_name), ChartSpec::KIND);
     assert_eq!(CHART_SPEC_CODEC_DESC.max_ops as usize, MAX_CHART_OPS);
     assert_eq!(CHART_SPEC_CODEC_DESC.header.len(), 9);
-    assert_eq!(CHART_SPEC_CODEC_DESC.ops.len(), 7);
+    assert_eq!(CHART_SPEC_CODEC_DESC.ops.len(), 10);
 
     let cases = vec![
         (
@@ -134,7 +134,7 @@ fn write_words_truncates_on_every_failure_and_validate_rejects_out_of_bounds_ops
         ChartSpec::heatmap().heatmap_cell(ChartHeatmapCell::new(MAX_HEATMAP_DIM, 0, 1.0, ChartColorSlot::Series0)),
         ChartSpec::heatmap().heatmap_cell(ChartHeatmapCell::new(0, MAX_HEATMAP_DIM, 1.0, ChartColorSlot::Series0)),
         ChartSpec::line().reference_line(ChartReferenceLine {
-            axis: 2,
+            axis: 99,
             value: 10.0,
             color_slot: ChartColorSlot::Threshold,
             dashed: true,
@@ -165,16 +165,17 @@ fn write_words_truncates_on_every_failure_and_validate_rejects_out_of_bounds_ops
     // 2. Direct signed-buffer validation checks for op-level bounds, color slots, and flags.
     let base_header = [1u32, 0, 0, ChartKind::Line as u32, 0, 0, 0, 0, 0, 0];
     let bad_ops: &[&[u32]] = &[
-        // OP_AXIS_LABEL: axis > 3
-        &[1, 4, 0, 0],
+        // OP_AXIS_LABEL: axis > 7
+        &[1, 8, 0, 0],
         // OP_AXIS_LABEL: idx >= 4096
         &[1, AXIS_X, MAX_AXIS_LABELS as u32, 0],
         // OP_SERIES_META: series_idx >= 256
         &[2, MAX_CHART_SERIES as u32, 0, 0, 0],
         // OP_SERIES_META: invalid color_slot
         &[2, 0, ChartColorSlot::COUNT as u32, 0, 0],
-        // OP_SERIES_META: invalid flags
-        &[2, 0, 0, 1 << 4, 0],
+        // OP_SERIES_META: invalid flags (outside 0x7f) & reserved kind bits (5..=7)
+        &[2, 0, 0, 1 << 7, 0],
+        &[2, 0, 0, 5 << 4, 0],
         // OP_DATA_POINT: series_idx >= 256
         &[3, MAX_CHART_SERIES as u32, 0.0f32.to_bits(), 1.0f32.to_bits(), 0],
         // OP_REFERENCE_LINE: axis > 1
@@ -336,6 +337,7 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
     // 1. XML escaping across all cartesian string fields + x_title / y_title rendering
     let line = ChartSpec::line()
         .show_legend(true)
+        .show_crosshair(true)
         .x_title("X <A & B>")
         .y_title("Y \"Quote\"")
         .x_labels(["<D1>", "D2&", "D3\"", "D4'"])
@@ -375,13 +377,17 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
     // 2. Horizontal bar emits <title> + hoverable <g tabindex="0"> rows + axis titles
     let hbar = ChartSpec::bar()
         .horizontal(true)
+        .show_crosshair(true)
         .x_title("Throughput")
         .y_title("Target")
         .x_labels(["Web", "Skia"])
         .series(ChartSeries::from_ys("FPS", ChartColorSlot::Series1, [60.0, 120.0]));
     let mut hweb = String::new();
     write_web_svg_inner(&hbar, "Perf", "Perf", 640.0, 220.0, &mut hweb);
-    assert!(hweb.contains("<g class=\"nv-ch-band\" tabindex=\"0\"><title>Web — FPS: 60</title>"), "{hweb}");
+    assert!(
+        hweb.contains("<g class=\"nv-ch-band\" tabindex=\"0\" data-band-index=\"0\"><title>Web — FPS: 60</title>"),
+        "{hweb}"
+    );
     assert!(hweb.contains("Throughput") && hweb.contains("Target"));
 
     // 3. Multi-chart unique hatch IDs + non-series color slot (> 5) + XML escaping in treemap & heatmap
@@ -415,6 +421,19 @@ fn svg_escapes_all_strings_scopes_hatch_ids_and_emits_midpoint_and_horizontal_ba
         .heatmap_cell(ChartHeatmapCell::new(0, 0, 1.0, ChartColorSlot::Series0).label("V&<0>"));
     let hsvg = render_standalone_svg(&hm, &ChartPalette::DEFAULT_DARK, 300.0, 180.0);
     assert!(hsvg.contains("&lt;C0&gt;") && hsvg.contains("&lt;R0&gt;") && hsvg.contains("V&amp;&lt;0&gt;"));
+
+    // 4. Log10 skips nonpositive points while preserving original indices in geometry & hit-test.
+    let log_line = ChartSpec::line()
+        .y_scale(AxisScale::Log10)
+        .series(ChartSeries::from_ys("Log", ChartColorSlot::Series0, [-5.0, 0.0, 10.0, 100.0]));
+    let log_frame = geometry::compute_chart_frame(&log_line, 320.0, 200.0);
+    let log_ax = geometry::compute_value_axis(&log_line, 5);
+    let log_pts = geometry::compute_line_series_dual(&log_line, log_frame.plot, &log_ax, &log_ax);
+    assert_eq!(log_pts[0].len(), 2, "nonpositive points must be skipped on Log10");
+    let hit = hit_test_chart_detail(&log_line, 320.0, 200.0, log_pts[0][0].0, log_pts[0][0].1)
+        .expect("positive point on Log10 must hit");
+    assert_eq!(hit.selection, ChartSelection::new(0, 2));
+    assert!((hit.value - 10.0).abs() < 1e-3);
 }
 
 #[test]
@@ -434,6 +453,7 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
         aria_label: "Platform coverage matrix".to_owned(),
         selected_group: Some(0),
         selected_item: Some(1),
+        ..Default::default()
     };
     row.write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());
@@ -484,9 +504,19 @@ fn interactive_web_svg_and_hit_test_chart_cover_treemap_and_heatmap() {
         },
         &mut svg,
     );
-    assert!(svg.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\" role=\"button\" aria-pressed=\"false\""), "{svg}");
-    assert!(svg.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg}");
-    assert!(svg.contains("data-selected=\"true\""), "{svg}");
+    let tile0_tag = svg
+        .split("<g ")
+        .find(|s| s.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\""))
+        .and_then(|s| s.split('>').next())
+        .expect("tile (0,0) opening tag");
+    assert!(tile0_tag.contains("role=\"button\" aria-pressed=\"false\""), "{tile0_tag}");
+    let tile1_tag = svg
+        .split("<g ")
+        .find(|s| s.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\""))
+        .and_then(|s| s.split('>').next())
+        .expect("tile (0,1) opening tag");
+    assert!(tile1_tag.contains("role=\"button\" aria-pressed=\"true\""), "{tile1_tag}");
+    assert!(tile1_tag.contains("data-selected=\"true\""), "{tile1_tag}");
 
     // Hit-test the center of every laid-out treemap tile.
     let frame = crate::geometry::compute_chart_frame(&tm, 640.0, 360.0);

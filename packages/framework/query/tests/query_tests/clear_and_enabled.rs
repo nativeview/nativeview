@@ -462,7 +462,7 @@ fn entity_cache_clear_wipes_tables_overlays_watermarks_and_notifies_subscribers(
         owner_tag: 0,
         table: "users".to_owned(),
         id: EntityId::new("u1"),
-        kind: OverlayKind::Patch(patch),
+        kind: OverlayKind::Patch { patch },
     });
     assert_eq!(cache.overlay_count(), 1);
 

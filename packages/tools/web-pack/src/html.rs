@@ -168,7 +168,7 @@ pub fn emit_js_fallback_boot_module(
     })
 }
 
-fn asset_filename(rel_path: &str) -> &str {
+pub(crate) fn asset_filename(rel_path: &str) -> &str {
     rel_path.rsplit('/').next().unwrap_or(rel_path)
 }
 
@@ -233,6 +233,9 @@ pub fn rewrite_standalone_html_with_plan(
         .head_link_entries()
         .into_iter()
         .filter(|(raw_href, escaped_href, tag)| {
+            if rewritten.contains(tag.as_str()) {
+                return false;
+            }
             let rels = extract_link_rels(tag);
             if rels.is_empty() {
                 return true;
@@ -385,7 +388,7 @@ fn collect_existing_link_rel_hrefs(html: &str) -> HashSet<(String, String)> {
     pairs
 }
 
-fn inject_head_links(html: &str, indented: &str) -> String {
+pub(crate) fn inject_head_links(html: &str, indented: &str) -> String {
     if let Some(m) = CLOSE_HEAD_RE.as_ref().and_then(|re| re.find(html)) {
         let pos = m.start();
         let mut out = String::with_capacity(html.len() + indented.len());

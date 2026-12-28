@@ -24,6 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         VALIDATION_H,
         "apple/Sources/NativeViewShareAppleCore/internal_rust_syms.h",
         "windows/winrt_abi.h",
+        "windows/attachments.h",
         "linux/portal.h",
     ]);
 
@@ -45,6 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "#define NV_MAX_SHARE_TEXT_BYTES 32768u\n",
                 "#define NV_MAX_SHARE_URL_BYTES 8192u\n",
                 "#define NV_MAX_SHARE_FILE_PATHS 16u\n",
+                "#define NV_MAX_SHARE_FILE_NAME_BYTES 255u\n",
                 "#define NV_MAX_SHARE_FILE_PATH_BYTES 4096u\n",
                 "#define NV_MAX_SHARE_ACTIVITY_TYPE_BYTES 256u\n",
                 "#endif\n",

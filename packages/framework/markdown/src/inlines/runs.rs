@@ -5,7 +5,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaRole, Display, FontStyle, OverflowWrap, TextContent, TextDecoration, WhiteSpace,
+    AriaRole, Display, FontStyle, OverflowWrap, TextContent, TextDecoration, VerticalAlign,
+    WhiteSpace,
 };
 use nativeview_ui::Theme;
 use nativeview_view::{AnyView, AriaProps, Node, Text, table_fn};
@@ -22,6 +23,11 @@ pub(super) struct RunStyle {
     pub(super) strong: bool,
     pub(super) italic: bool,
     pub(super) strike: bool,
+    pub(super) underline: bool,
+    pub(super) highlight: bool,
+    pub(super) kbd: bool,
+    pub(super) sub: bool,
+    pub(super) sup: bool,
     pub(super) link: bool,
 }
 
@@ -34,6 +40,20 @@ impl RunStyle {
             Some(SemanticElement::Strong)
         } else if self.italic {
             Some(SemanticElement::Em)
+        } else {
+            None
+        }
+    }
+
+    fn data_slot(self) -> Option<&'static str> {
+        if self.highlight {
+            Some("md-mark")
+        } else if self.sub {
+            Some("md-sub")
+        } else if self.sup {
+            Some("md-sup")
+        } else if self.underline {
+            Some("md-underline")
         } else {
             None
         }
@@ -57,7 +77,11 @@ impl ResolvedRunTheme {
     pub(super) fn style(&self, st: RunStyle, code: bool) -> TypedStyle {
         let theme = &self.theme;
         let fs = self.font_size;
-        let size = if code {
+        let size = if st.sub || st.sup {
+            (fs as f32 * 0.75).max(10.0)
+        } else if st.kbd {
+            (fs as f32 * 0.85).max(11.0)
+        } else if code {
             (fs as f32 * 0.9).max(11.0)
         } else {
             fs as f32
@@ -83,15 +107,32 @@ impl ResolvedRunTheme {
         if st.italic {
             style = style.font_style(FontStyle::Italic);
         }
+        let mut decoration = TextDecoration::NONE;
         if st.strike {
-            // A run's own decoration replaces the inherited link underline, so struck link runs
-            // carry both lines explicitly.
-            let decoration = if st.link {
-                TextDecoration::LINE_THROUGH.union(TextDecoration::UNDERLINE)
-            } else {
-                TextDecoration::LINE_THROUGH
-            };
+            decoration = decoration.union(TextDecoration::LINE_THROUGH);
+        }
+        if st.underline || (st.strike && st.link) {
+            decoration = decoration.union(TextDecoration::UNDERLINE);
+        }
+        if decoration != TextDecoration::NONE {
             style = style.text_decoration(decoration);
+        }
+        if st.highlight {
+            style = style
+                .bg(theme.status.warning.subtle)
+                .padding_xy(2.0, 0.0)
+                .radius(3.0);
+        }
+        if st.kbd {
+            style = style
+                .display(Display::Inline)
+                .font_family(theme.typography.code.family.css())
+                .font_weight(weight.max(500));
+        }
+        if st.sub {
+            style = style.vertical_align(VerticalAlign::Sub);
+        } else if st.sup {
+            style = style.vertical_align(VerticalAlign::Super);
         }
         if code {
             style = style
@@ -141,6 +182,9 @@ pub(super) fn text_view(text: String, st: RunStyle, rt: &ResolvedRunTheme) -> An
     let mut run = Text(text).style(rt.style(st, false));
     if let Some(el) = st.semantic() {
         run = run.with(html_semantic(el));
+    }
+    if let Some(slot) = st.data_slot() {
+        run = run.with(data_slot_mod(slot));
     }
     AnyView::new(run)
 }
@@ -222,31 +266,60 @@ pub(super) fn paragraph_segment(
         .child(AnyView::new(views))
 }
 
-/// Inline-flow paragraph interleaving text segments with inline widget boxes (math, images).
+/// Inline-flow paragraph interleaving text runs with inline embedded widget boxes (`<Kbd>`,
+/// `<Badge>`, inline `<Image>`, rendered math) inside ONE `NvParagraphSpan` paragraph root so
+/// all hosts wrap text and inline widgets seamlessly as a single flowing paragraph.
 pub(super) fn mixed_row(pieces: Vec<Piece>, cx: &InlineCx, fill: bool) -> Node {
-    let children: Vec<AnyView> = pieces
-        .into_iter()
-        .map(|piece| match piece {
-            Piece::Segment { runs, hard_break } => {
-                AnyView::new(paragraph_segment(runs, hard_break, cx, false))
+    let mut hard_break = false;
+    let mut views: Vec<AnyView> = Vec::with_capacity(pieces.len() * 2);
+    for piece in pieces {
+        match piece {
+            Piece::Segment {
+                runs,
+                hard_break: hb,
+            } => {
+                hard_break |= hb;
+                for run in runs {
+                    views.push(run.into_view(&cx.rt));
+                }
             }
-            Piece::Widget(view) => view,
-        })
-        .collect();
+            Piece::Widget(view) => views.push(view),
+        }
+    }
+    let test_id = if fill {
+        Some(format!("{}-inlines", cx.prefix))
+    } else {
+        None
+    };
     let line_height = cx
         .line_height
         .unwrap_or_else(|| default_line_height(cx.rt.font_size));
-    let st = TypedStyle::new()
-        .display(Display::Block)
-        .min_width_px(0.0)
+    let mut st = TypedStyle::new()
+        .color(cx.rt.color_override.unwrap_or(cx.rt.theme.text.primary))
+        .font_size(cx.rt.font_size as f32)
         .line_height_ratio(line_height)
+        .font_weight(cx.rt.theme.typography.body.weight)
+        .min_width_px(0.0)
         .overflow_wrap(OverflowWrap::BreakWord)
         .user_select(cx.selectable.user_select());
-    let st = if fill { st.width_pct(100.0) } else { st };
+    if hard_break {
+        st = st.white_space(WhiteSpace::PreLine);
+    }
+    if fill {
+        st = st.width_pct(100.0);
+    } else {
+        st = st.display(Display::InlineBlock);
+    }
+    let inline_root_mod = table_fn(|tx, node| {
+        tx.edit::<TextContent>(node).text("");
+    });
     Node::new()
-        .test_id(fill.then(|| format!("{}-inlines", cx.prefix)))
+        .test_id(test_id)
+        .with(inline_root_mod)
+        .with(data_slot_mod("md-inline-text"))
+        .aria(AriaProps::new().role(AriaRole::Text))
         .style(st)
-        .children(children)
+        .children(views)
 }
 
 /// Renders flattened `pieces` as one paragraph root, or a wrapping row when widgets split it.

@@ -70,6 +70,28 @@ fn unit_syn_ast_checks_positive_and_negative() {
         "cfg(any(test, ...)) must be scanned, cfg(test) skipped: {v_fields:?}"
     );
 
+    let spec_dsl_src = r#"
+        #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "demo")]
+        pub mod ffi {
+            #[nv_hybrid_struct]
+            pub struct WireReq { pub timeout_ms: u32 }
+        }
+        #[nv_hybrid_struct]
+        pub struct IncludedWireReq { pub timeout_ms: u32 }
+        pub mod domain {
+            pub struct DomainCfg { pub timeout_ms: u32 }
+        }
+    "#;
+    let ast_dsl = syn::parse_file(spec_dsl_src).unwrap();
+    let mut v_dsl_fields = Vec::new();
+    ast_layout::scan_bare_primitive_domain_fields("dsl.rs", spec_dsl_src, &ast_dsl, &mut v_dsl_fields);
+    assert_eq!(
+        v_dsl_fields.len(),
+        1,
+        "nativeview_hybrid_spec DSL mod skipped while normal domain mod is scanned: {v_dsl_fields:?}"
+    );
+    assert!(v_dsl_fields[0].reason.contains("DomainCfg"));
+
     let mut v_enum = Vec::new();
     ast_enums::scan_duplicate_enums_and_converters(
         &[

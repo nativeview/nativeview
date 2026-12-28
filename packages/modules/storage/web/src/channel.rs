@@ -35,7 +35,7 @@ mod wasm {
     use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
     use base64::Engine as _;
     use js_sys::{Array, Uint8Array};
-    use nativeview_storage::{BroadcastMessage, BroadcastPayload, StorageError};
+    use nativeview_storage::{BroadcastEndpointId, BroadcastMessage, BroadcastPayload, StorageError};
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen::JsCast;
@@ -387,20 +387,20 @@ export function nvBcClose(id) {
         pub(super) fn transport(&self) -> BroadcastTransport { self.transport }
         pub(super) fn is_closed(&self) -> bool { self.closed.get() }
 
-        pub(super) fn post_text(&self, text: &str) -> Result<(), StorageError> {
+        fn post_checked(&self, send: impl FnOnce(u32) -> Array) -> Result<(), StorageError> {
             if self.closed.get() {
                 return Err(StorageError::Unavailable(format!("broadcast channel '{}' is closed", self.name)));
             }
-            let arr = nv_bc_post_text(self.id, text);
+            let arr = send(self.id);
             if arr.get(0).as_bool().unwrap_or(false) { Ok(()) } else { Err(decode_err(&arr)) }
         }
 
+        pub(super) fn post_text(&self, text: &str) -> Result<(), StorageError> {
+            self.post_checked(|id| nv_bc_post_text(id, text))
+        }
+
         pub(super) fn post_bytes(&self, bytes: &[u8]) -> Result<(), StorageError> {
-            if self.closed.get() {
-                return Err(StorageError::Unavailable(format!("broadcast channel '{}' is closed", self.name)));
-            }
-            let arr = nv_bc_post_bytes(self.id, bytes);
-            if arr.get(0).as_bool().unwrap_or(false) { Ok(()) } else { Err(decode_err(&arr)) }
+            self.post_checked(|id| nv_bc_post_bytes(id, bytes))
         }
 
         pub(super) fn subscribe(&self, on_message: impl Fn(BroadcastMessage) + 'static) -> Result<WasmSubscription, StorageError> {
@@ -426,7 +426,7 @@ export function nvBcClose(id) {
                     let Some(s) = data.as_string() else { return };
                     BroadcastPayload::Text(s)
                 };
-                on_message(BroadcastMessage { channel: Arc::clone(&ch_name), sender_id: sender.max(0.0) as u64, payload });
+                on_message(BroadcastMessage { channel: Arc::clone(&ch_name), sender_id: BroadcastEndpointId(sender.max(0.0) as u64), payload });
             });
             let arr = nv_bc_subscribe(self.id, sub_id, cb.as_ref());
             if !arr.get(0).as_bool().unwrap_or(false) { return Err(decode_err(&arr)); }
@@ -482,22 +482,24 @@ pub struct BrowserBroadcastChannel {
 }
 
 impl BrowserBroadcastChannel {
-    pub fn open(name: impl Into<String>) -> Result<Self, StorageError> {
+    fn open_inner(name: impl Into<String>, force_storage_fallback: bool) -> Result<Self, StorageError> {
         let name = name.into();
         validate_channel_name(&name)?;
         #[cfg(target_arch = "wasm32")]
-        { Ok(Self { inner: wasm::WasmChannel::open(name, false)? }) }
+        { Ok(Self { inner: wasm::WasmChannel::open(name, force_storage_fallback)? }) }
         #[cfg(not(target_arch = "wasm32"))]
-        { Ok(Self { inner: NativeBroadcastChannel::open(name)? }) }
+        {
+            let _ = force_storage_fallback;
+            Ok(Self { inner: NativeBroadcastChannel::open(name)? })
+        }
+    }
+
+    pub fn open(name: impl Into<String>) -> Result<Self, StorageError> {
+        Self::open_inner(name, false)
     }
 
     pub fn open_with_storage_fallback(name: impl Into<String>) -> Result<Self, StorageError> {
-        let name = name.into();
-        validate_channel_name(&name)?;
-        #[cfg(target_arch = "wasm32")]
-        { Ok(Self { inner: wasm::WasmChannel::open(name, true)? }) }
-        #[cfg(not(target_arch = "wasm32"))]
-        { Ok(Self { inner: NativeBroadcastChannel::open(name)? }) }
+        Self::open_inner(name, true)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

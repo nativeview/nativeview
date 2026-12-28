@@ -41,6 +41,8 @@ nativeview_abi::nv_policy! {
     pub const MAX_SHARE_URL_BYTES: usize = 8_192;
     /// Maximum number of file entries per share payload (`file_paths`).
     pub const MAX_SHARE_FILE_PATHS: usize = 16;
+    /// Maximum UTF-8 length of an in-memory attachment's single filename component.
+    pub const MAX_SHARE_FILE_NAME_BYTES: usize = 255;
     /// Maximum UTF-8 byte length of a single entry in `file_paths`.
     pub const MAX_SHARE_FILE_PATH_BYTES: usize = 4_096;
     /// Maximum UTF-8 byte length of an optional returned `activity_type`.
@@ -57,19 +59,7 @@ const fn is_text_disallowed_control(b: u8) -> bool {
     (b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t') || b == 0x7F
 }
 
-/// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks,
-/// and Unicode line/paragraph separators (`U+2028..=U+2029`).
-#[inline]
-const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0080}'..='\u{009F}'
-            | '\u{061C}'
-            | '\u{200E}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-    )
-}
+use nativeview_abi::codec::is_unicode_disallowed_control_or_bidi;
 
 #[inline]
 fn has_visible_content(s: &str) -> bool {
@@ -169,10 +159,46 @@ pub fn validate_share_file_path(path: &str) -> Result<&str, NvModStatus> {
     Ok(path)
 }
 
+fn valid_mime_token(token: &str) -> bool {
+    (1..=127).contains(&token.len())
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+}
+
+fn validate_attachment(file: &crate::ShareFile) -> Result<(), NvModStatus> {
+    let name = &file.name;
+    validate_single_line_field(name, MAX_SHARE_FILE_NAME_BYTES)?;
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let reserved = matches!(stem.get(..3), Some(head) if {
+        let tail = stem.get(3..).unwrap_or_default();
+        if tail.is_empty() {
+            ["con", "prn", "aux", "nul"]
+                .iter()
+                .any(|s| head.eq_ignore_ascii_case(s))
+        } else {
+            (head.eq_ignore_ascii_case("com") || head.eq_ignore_ascii_case("lpt"))
+                && (matches!(tail.as_bytes(), [b'0'..=b'9']) || matches!(tail, "¹" | "²" | "³"))
+        }
+    });
+    if reserved
+        || !has_visible_content(name)
+        || name.ends_with(['.', ' '])
+        || name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+        || !file
+            .mime_type
+            .split_once('/')
+            .is_some_and(|(a, b)| valid_mime_token(a) && valid_mime_token(b))
+    {
+        return Err(NvModStatus::InvalidArg);
+    }
+    Ok(())
+}
+
 /// Validates a [`SharePayload`] without heap allocation on either the valid or error path.
 ///
 /// Enforces:
-/// - At least one of non-empty `text`, valid `url`, or non-empty `file_paths`.
+/// - At least one visible message, URL, local file or in-memory attachment.
 /// - `title` / `subject` bounded by [`MAX_SHARE_TITLE_BYTES`] / [`MAX_SHARE_SUBJECT_BYTES`] with
 ///   no NUL or control/Bidi characters.
 /// - `text` bounded by [`MAX_SHARE_TEXT_BYTES`] with no NUL or disallowed control characters.
@@ -202,13 +228,16 @@ pub fn validate_share_payload(payload: &SharePayload) -> Result<(), NvModStatus>
         false
     };
 
-    if payload.file_paths.len() > MAX_SHARE_FILE_PATHS {
+    if let Some(file) = &payload.attachment {
+        validate_attachment(file)?;
+    }
+    if payload.file_paths.len() + usize::from(payload.attachment.is_some()) > MAX_SHARE_FILE_PATHS {
         return Err(NvModStatus::InvalidArg);
     }
     for path in &payload.file_paths {
         validate_share_file_path(path)?;
     }
-    let has_files = !payload.file_paths.is_empty();
+    let has_files = !payload.file_paths.is_empty() || payload.attachment.is_some();
 
     if !has_text && !has_url && !has_files {
         return Err(NvModStatus::InvalidArg);
@@ -295,6 +324,7 @@ mod tests {
             ("NV_MAX_SHARE_TEXT_BYTES", MAX_SHARE_TEXT_BYTES),
             ("NV_MAX_SHARE_URL_BYTES", MAX_SHARE_URL_BYTES),
             ("NV_MAX_SHARE_FILE_PATHS", MAX_SHARE_FILE_PATHS),
+            ("NV_MAX_SHARE_FILE_NAME_BYTES", MAX_SHARE_FILE_NAME_BYTES),
             ("NV_MAX_SHARE_FILE_PATH_BYTES", MAX_SHARE_FILE_PATH_BYTES),
             ("NV_MAX_SHARE_ACTIVITY_TYPE_BYTES", MAX_SHARE_ACTIVITY_TYPE_BYTES),
         ] {

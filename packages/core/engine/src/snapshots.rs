@@ -8,7 +8,7 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use nativeview_tables::tables::{
-    generates_box, AlignSelf, BlendMode, BorderStyle, ColorSchemeHint, CornerCurve,
+    AlignSelf, BlendMode, BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode,
     CornerShapeKind, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -37,6 +37,8 @@ pub struct VisualSnapshot {
     pub outline_style: BorderStyle,
     /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]`.
     pub corners_logical: bool,
+    /// Whether corner radii are explicit or concentrically derived from the enclosing container.
+    pub corner_radius_mode: CornerRadiusMode,
     /// Per-subtree color-scheme hint for native OS controls and scrollbars.
     pub color_scheme: ColorSchemeHint,
     /// Layout-neutral outline color.
@@ -80,6 +82,7 @@ impl Default for VisualSnapshot {
             border_style: BorderStyle::Solid,
             outline_style: BorderStyle::Solid,
             corners_logical: false,
+            corner_radius_mode: CornerRadiusMode::Explicit,
             color_scheme: ColorSchemeHint::Auto,
             outline_color: ColorRgba::TRANSPARENT,
             outline_width: 0.0,
@@ -185,6 +188,9 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::CORNERS_LOGICAL) {
             style.corners_logical = Visual::CORNERS_LOGICAL.get(v_words);
+        }
+        if prop_written(v_mask, Visual::CORNER_RADIUS_MODE) {
+            style.corner_radius_mode = Visual::CORNER_RADIUS_MODE.get(v_words);
         }
         if prop_written(v_mask, Visual::COLOR_SCHEME) {
             style.color_scheme = Visual::COLOR_SCHEME.get(v_words);
@@ -572,19 +578,4 @@ pub fn apply_patch_to_layout_ext(patch: &RowPatch, ext: &mut LayoutExt) {
 #[inline]
 pub fn transform_from_patch(patch: &RowPatch) -> Option<Transform2D> {
     transform_from(patch)
-}
-
-/// `v` resolved for `id` (e.g. after state rules) with box paint dropped when `id` generates no
-/// box, so no pseudo-state can paint, fade, or cull a box-less node's subtree.
-#[inline]
-pub fn paint_of_box(
-    store: &nativeview_store::NodeStore,
-    id: nativeview_store::NodeId,
-    v: VisualSnapshot,
-) -> VisualSnapshot {
-    if generates_box(store, id) {
-        v
-    } else {
-        v.without_box_paint()
-    }
 }

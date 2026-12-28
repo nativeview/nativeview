@@ -2,31 +2,14 @@
 //! directly to `nativeview-math`'s pure-Rust parser, speech generator, and vector SVG renderer.
 
 use crate::spec::{
-    MathDiagnostic as WireMathDiagnostic, MathDiagnosticSeverity as WireMathDiagnosticSeverity,
-    MathDisplayMode as WireMathDisplayMode, MathHybrid, MathSvgConfig as WireMathSvgConfig,
+    MathDiagnostic as WireMathDiagnostic, MathHybrid, MathSvgConfig as WireMathSvgConfig,
     RenderedMathSvg as WireRenderedMathSvg,
 };
 
 #[inline]
-const fn from_wire_display(mode: WireMathDisplayMode) -> crate::MathDisplayMode {
-    match mode {
-        WireMathDisplayMode::Inline => crate::MathDisplayMode::Inline,
-        WireMathDisplayMode::Display => crate::MathDisplayMode::Display,
-    }
-}
-
-#[inline]
-const fn to_wire_severity(severity: crate::MathDiagnosticSeverity) -> WireMathDiagnosticSeverity {
-    match severity {
-        crate::MathDiagnosticSeverity::Warning => WireMathDiagnosticSeverity::Warning,
-        crate::MathDiagnosticSeverity::Error => WireMathDiagnosticSeverity::Error,
-    }
-}
-
-#[inline]
 fn to_wire_diagnostic(diag: crate::MathDiagnostic) -> WireMathDiagnostic {
     WireMathDiagnostic {
-        severity: to_wire_severity(diag.severity),
+        severity: diag.severity,
         offset: u32::try_from(diag.offset).unwrap_or(u32::MAX),
         message: diag.message,
     }
@@ -37,10 +20,7 @@ fn to_wire_diagnostic(diag: crate::MathDiagnostic) -> WireMathDiagnostic {
 #[must_use]
 pub fn to_wire_svg_config(config: &crate::MathSvgConfig) -> WireMathSvgConfig {
     WireMathSvgConfig {
-        display: match config.display {
-            crate::MathDisplayMode::Inline => WireMathDisplayMode::Inline,
-            crate::MathDisplayMode::Display => WireMathDisplayMode::Display,
-        },
+        display: config.display,
         font_size: config.font_size,
         color: config.color.clone(),
         padding: config.padding,
@@ -67,7 +47,7 @@ impl MathHybrid for DirectMathEngine {
         };
         let rust_cfg = crate::MathSvgConfig {
             font_size,
-            display: from_wire_display(config.display),
+            display: config.display,
             color,
             padding: config.padding,
             aria_label: None,

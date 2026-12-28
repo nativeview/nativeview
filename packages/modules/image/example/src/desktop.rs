@@ -82,17 +82,7 @@ pub struct SmokeReport {
     pub rounded_clip_verified: bool,
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return 0;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_zero as count_diff_pixels;
 
 fn sample_rgba(frame: &ImageFrame, x: u32, y: u32) -> [u8; 4] {
     if x >= frame.width || y >= frame.height {

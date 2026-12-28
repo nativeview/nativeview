@@ -15,7 +15,7 @@ nv_define_os_module(
     apple/Host.mm
   APPLE_PRIVATE_INCLUDES
     apple/Sources/NativeViewWebViewAppleCore/include
-  APPLE_WEAK_FRAMEWORKS  WebKit
+  APPLE_WEAK_FRAMEWORKS  WebKit Network
   APPLE_FRAMEWORKS_IOS   UIKit
   APPLE_FRAMEWORKS_MACOS AppKit
 )

@@ -9,9 +9,9 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use crate::HttpBody;
 use bytes::Bytes;
 use http::{Request, Response};
-use http_body_util::Full;
 use hyper::body::Body;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
@@ -21,7 +21,7 @@ use nativeview_server::{AuthResolver, Server};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-use crate::body::{collect_body_limited_timeout, BodyReadError};
+use crate::body::{BodyReadError, collect_body_limited_timeout};
 use crate::{DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL, DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT};
 
 /// Default HTTP/1.1 header read timeout protecting against slowloris connections.
@@ -168,21 +168,30 @@ where
     A: AuthResolver<S, U>,
     C: Clone + Send + Sync + 'static,
 {
-    let mut resp = match err {
+    let mut resp = read_error(server, err);
+    server.apply_prepared_cors_token(cors, &mut resp);
+    resp
+}
+
+fn read_error<S, U, A, C>(server: &Server<S, U, A, C>, err: BodyReadError) -> Response<Bytes>
+where
+    S: Clone + Send + Sync + 'static,
+    U: Clone + Send + Sync + 'static,
+    A: AuthResolver<S, U>,
+    C: Clone + Send + Sync + 'static,
+{
+    match err {
         BodyReadError::TooLarge { .. } => server.protocol_error_response(
             RpcStatus::PayloadTooLarge,
             "request body exceeds configured max_body_bytes",
         ),
-        BodyReadError::Timeout { .. } => server.protocol_error_response(
-            RpcStatus::RequestTimeout,
-            "request body read timed out",
-        ),
+        BodyReadError::Timeout { .. } => {
+            server.protocol_error_response(RpcStatus::RequestTimeout, "request body read timed out")
+        }
         BodyReadError::Stream(msg) => {
             server.protocol_error_response(RpcStatus::InvalidArgument, &msg)
         }
-    };
-    server.apply_prepared_cors_token(cors, &mut resp);
-    resp
+    }
 }
 
 /// Zero-`unsafe` panic-isolation wrapper around an `Unpin` future (e.g. `Pin<Box<...>>`).
@@ -207,7 +216,7 @@ async fn dispatch_streaming_request_isolated<S, U, A, C, B>(
     nested_rpc: bool,
     body_read_timeout: Duration,
     req: Request<B>,
-) -> Result<Response<Full<Bytes>>, Infallible>
+) -> Result<Response<HttpBody>, Infallible>
 where
     S: Clone + Send + Sync + 'static,
     U: Clone + Send + Sync + 'static,
@@ -227,7 +236,7 @@ where
         Ok(res) => res,
         Err(_panic_payload) => Ok(server_for_panic
             .protocol_error_response(RpcStatus::Internal, "internal server error")
-            .map(Full::new)),
+            .map(HttpBody::full)),
     }
 }
 
@@ -236,7 +245,7 @@ async fn dispatch_streaming_request<S, U, A, C, B>(
     nested_rpc: bool,
     body_read_timeout: Duration,
     req: Request<B>,
-) -> Result<Response<Full<Bytes>>, Infallible>
+) -> Result<Response<HttpBody>, Infallible>
 where
     S: Clone + Send + Sync + 'static,
     U: Clone + Send + Sync + 'static,
@@ -245,32 +254,24 @@ where
     B: Body<Data = Bytes> + Unpin + Send + 'static,
     B::Error: core::fmt::Display,
 {
-    let (mut parts, body) = req.into_parts();
-
-    // 1. Preflight route, method, CSRF/CORS, Content-Type, and auth BEFORE polling any body bytes.
-    let prepared = match server.preflight_request(&mut parts, nested_rpc).await {
-        Ok(p) => p,
-        Err(err) => {
-            return Ok(server.preflight_error_response(err).map(Full::new));
-        }
+    let (parts, body) = req.into_parts();
+    let read = async {
+        collect_body_limited_timeout(body, server.config().max_body_bytes, body_read_timeout)
+            .await
+            .map_err(|err| read_error(&server, err))
     };
-    let cors = prepared.cors_token();
-
-    // 2. Skip body polling entirely for bodyless preflights (e.g. OPTIONS CORS).
-    let bytes = if prepared.needs_body() {
-        let max_bytes = server.config().max_body_bytes;
-        match collect_body_limited_timeout(body, max_bytes, body_read_timeout).await {
-            Ok(b) => b,
-            Err(err) => {
-                return Ok(body_read_error_response(&server, cors, err).map(Full::new));
-            }
-        }
-    } else {
-        Bytes::new()
-    };
-
-    let resp = server.execute_prepared(prepared, bytes).await;
-    Ok(resp.map(Full::new))
+    Ok(server
+        .dispatch_http(
+            parts,
+            nativeview_server::DispatchOptions {
+                nested_rpc,
+                supports_upgrade: true,
+            },
+            &mut None,
+            read,
+        )
+        .await
+        .map(HttpBody::from))
 }
 
 impl<S, U, A, C, B> hyper::service::Service<Request<B>> for NvHyperService<S, U, A, C>
@@ -282,7 +283,7 @@ where
     B: Body<Data = Bytes> + Unpin + Send + 'static,
     B::Error: core::fmt::Display,
 {
-    type Response = Response<Full<Bytes>>;
+    type Response = Response<HttpBody>;
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
@@ -305,7 +306,7 @@ where
     B: Body<Data = Bytes> + Unpin + Send + 'static,
     B::Error: core::fmt::Display,
 {
-    type Response = Response<Full<Bytes>>;
+    type Response = Response<HttpBody>;
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
@@ -444,7 +445,7 @@ where
                 .max_concurrent_streams(config.http2_max_concurrent_streams.max(1))
                 .keep_alive_interval(config.http2_keep_alive_interval)
                 .keep_alive_timeout(config.http2_keep_alive_timeout);
-            let conn = builder.serve_connection(io, svc);
+            let conn = builder.serve_connection_with_upgrades(io, svc);
             let _ = watcher.watch(conn).await;
         });
     }
@@ -491,4 +492,51 @@ where
     F: Future<Output = ()>,
 {
     serve_service_with_shutdown(listener, NvHyperService::new(server), shutdown).await
+}
+
+/// Complete an HTTP/1.1 WebSocket handshake and run the supplied protocol handler on
+/// the upgraded connection. Authenticate the request before calling this hook.
+/// Malformed or duplicate handshake fields and transports without upgrade support fail closed.
+pub fn websocket_upgrade<F>(
+    mut request: Request<Bytes>,
+    handler: impl FnOnce(TokioIo<hyper::upgrade::Upgraded>) -> F + Send + 'static,
+) -> Result<Response<Bytes>, http::StatusCode>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    use http::StatusCode;
+    if request.version() != http::Version::HTTP_11
+        || ["sec-websocket-key", "sec-websocket-version", "upgrade"]
+            .iter()
+            .any(|&name| request.headers().get_all(name).iter().count() != 1)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    // Connection is a list field. Tungstenite checks only its first line.
+    let mut upgrade_token = false;
+    for line in request.headers().get_all(http::header::CONNECTION) {
+        let line = line.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
+        upgrade_token |= line
+            .split(',')
+            .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
+    }
+    if !upgrade_token {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    request.headers_mut().insert(
+        http::header::CONNECTION,
+        http::HeaderValue::from_static("Upgrade"),
+    );
+    let response = tungstenite::handshake::server::create_response_with_body(&request, Bytes::new)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let upgrade = request
+        .extensions_mut()
+        .remove::<hyper::upgrade::OnUpgrade>()
+        .ok_or(StatusCode::NOT_IMPLEMENTED)?;
+    tokio::spawn(async move {
+        if let Ok(socket) = upgrade.await {
+            handler(TokioIo::new(socket)).await;
+        }
+    });
+    Ok(response)
 }

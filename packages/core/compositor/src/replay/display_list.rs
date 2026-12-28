@@ -2,6 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
 
@@ -138,6 +139,41 @@ impl ReplaySink for DisplayListSink<'_> {
                 self.ops.push(PaintOp::PopBorderShapeClip);
             }
         }
+    }
+
+    fn push_filter(&mut self, stages: &FilterStages) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushFilter(*stages));
+    }
+
+    fn pop_filter(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopFilter);
+            }
+        }
+    }
+
+    fn paint_backdrop_filter(
+        &mut self,
+        rect: LayoutRect,
+        radius: f32,
+        curve: CornerCurve,
+        shape: Option<&BoxShape>,
+        stages: &FilterStages,
+    ) {
+        if stages.is_empty() {
+            return;
+        }
+        self.ops.push(PaintOp::PaintBackdropFilter {
+            rect,
+            radius,
+            curve,
+            shape: shape.cloned(),
+            stages: *stages,
+        });
     }
 
     fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {

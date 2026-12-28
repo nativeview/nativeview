@@ -10,7 +10,9 @@ use crate::common::UiHarness;
 use nativeview_abi::{ColorRgba, EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_backend_web::WebBackend;
 use nativeview_reactive::LocalSignal;
-use nativeview_select::{Select as SelectTable, SelectEvent, SelectEventBufExt, read_select_options};
+use nativeview_select::{
+    Select as SelectTable, SelectEvent, SelectEventBufExt, SelectIndex, read_select_options,
+};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction};
@@ -96,7 +98,7 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
         let row = store
             .try_row::<SelectTable>(sel_id)
             .expect("NativeSelect must emit nv.select");
-        assert_eq!(row.selected_index(), 0);
+        assert_eq!(row.selected_index(), SelectIndex(0));
         assert_eq!(row.placeholder(), "Choose country");
         assert_eq!(row.label(), "Country");
         assert_eq!(row.tint(), Some(Rgba::rgb(0, 180, 0)));
@@ -117,7 +119,7 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
 
         // Readonly select with no on_change and no tooltip attaches zero event listeners.
         let ro_row = store.try_row::<SelectTable>(ro_id).expect("ro select");
-        assert_eq!(ro_row.selected_index(), -1);
+        assert_eq!(ro_row.selected_index(), SelectIndex::NONE);
         assert!(!ro_row.listeners().contains(SelectEvent::Change));
         let ro_inter = store.try_row::<Interaction>(ro_id).expect("ro inter");
         assert!(!ro_inter.listeners().contains(InteractionEvent::KeyDown));
@@ -134,7 +136,7 @@ fn native_select_handles_events_keys_disabled_gating_tooltip_web_and_skia() {
     assert_eq!(*change_log.borrow(), vec!["jp".to_owned()]);
     assert_eq!(
         h.surface.store().try_row::<SelectTable>(sel_id).unwrap().selected_index(),
-        2
+        SelectIndex(2)
     );
 
     // Keyboard stepping skips disabled options and supports Home/End.

@@ -1,6 +1,7 @@
 package io.github.nativeview.http
 
 import io.github.nativeview.host.NvDefaultTransportFactory
+import io.github.nativeview.host.NvNativeModuleLoader
 
 /**
  * Dynamic native loader for `libnativeview_http.so` (and its shared `libnv_runtime.so` /
@@ -10,35 +11,19 @@ import io.github.nativeview.host.NvDefaultTransportFactory
  * on the single shared `libnv_runtime` router via `.init_array` with zero per-module JNI glue.
  */
 object HttpModule {
-    @Volatile
-    private var loaded: Boolean = false
+    private val loader = NvNativeModuleLoader(
+        "nativeview_http",
+        true,
+        NvDefaultTransportFactory::ensureHeadlessRuntimeTransport,
+    )
 
     /**
      * Loads the shared runtime, JNI shell, and `nativeview_http` module library once.
      * Safe to call multiple times from any thread; a failed load leaves the module unloaded.
      */
-    fun load() {
-        if (loaded) return
-        synchronized(this) {
-            if (loaded) return
-            System.loadLibrary("nv_runtime")
-            System.loadLibrary("nv_android_shell")
-            System.loadLibrary("nativeview_http")
-            loaded = true
-            NvDefaultTransportFactory.ensureHeadlessRuntimeTransport()
-        }
-    }
+    fun load() = loader.load()
 
     /** Loads the libraries from explicit filesystem paths (for desktop JVM test suites). */
-    fun loadFromPaths(runtimePath: String, androidShellPath: String, modulePath: String) {
-        if (loaded) return
-        synchronized(this) {
-            if (loaded) return
-            System.load(runtimePath)
-            System.load(androidShellPath)
-            System.load(modulePath)
-            loaded = true
-            NvDefaultTransportFactory.ensureHeadlessRuntimeTransport()
-        }
-    }
+    fun loadFromPaths(runtimePath: String, androidShellPath: String, modulePath: String) =
+        loader.loadFromPaths(runtimePath, androidShellPath, modulePath)
 }

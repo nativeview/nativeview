@@ -13,16 +13,7 @@ pub enum KeyTrigger {
     Named(NamedShortcutKey),
 }
 
-/// Whether a shortcut may fire while focus is inside an editable text control.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
-pub enum ShortcutInputPolicy {
-    /// Suppress shortcut while focus is inside a text input / textarea / contenteditable (default).
-    #[default]
-    BlockInTextInput = 0,
-    /// Allow shortcut even when focus is inside a text input (e.g. `PRIMARY+KeyK`, `Escape`).
-    AllowInTextInput = 1,
-}
+pub use crate::spec::{ShortcutControlPolicy, ShortcutInputPolicy};
 
 /// Declarative keyboard shortcut specification.
 ///
@@ -47,6 +38,8 @@ pub struct ShortcutSpec {
     pub trigger: KeyTrigger,
     /// Whether this shortcut may fire while focus is inside a text input.
     pub input_policy: ShortcutInputPolicy,
+    /// Whether an activation-key shortcut (`Enter` / `Space`) may steal focus from interactive controls.
+    pub control_policy: ShortcutControlPolicy,
     /// Whether web/native hosts should call `preventDefault()` when matched.
     pub prevent_default: bool,
     /// Whether held key-repeat events re-fire this shortcut.
@@ -54,13 +47,15 @@ pub struct ShortcutSpec {
 }
 
 impl ShortcutSpec {
-    /// Creates a physical-key shortcut (defaults: `BlockInTextInput`, `prevent_default: true`, `allow_repeat: false`).
+    /// Creates a physical-key shortcut (defaults: `BlockInTextInput`, `BlockOnInteractiveControl`,
+    /// `prevent_default: true`, `allow_repeat: false`).
     #[inline]
     pub const fn physical(mods: ModFlags, code: PhysicalKeyCode) -> Self {
         Self {
             mods,
             trigger: KeyTrigger::Physical(code),
             input_policy: ShortcutInputPolicy::BlockInTextInput,
+            control_policy: ShortcutControlPolicy::BlockOnInteractiveControl,
             prevent_default: true,
             allow_repeat: false,
         }
@@ -78,6 +73,7 @@ impl ShortcutSpec {
             mods,
             trigger: KeyTrigger::LogicalChar(canonical),
             input_policy: ShortcutInputPolicy::BlockInTextInput,
+            control_policy: ShortcutControlPolicy::BlockOnInteractiveControl,
             prevent_default: true,
             allow_repeat: false,
         }
@@ -90,9 +86,31 @@ impl ShortcutSpec {
             mods,
             trigger: KeyTrigger::Named(key),
             input_policy: ShortcutInputPolicy::BlockInTextInput,
+            control_policy: ShortcutControlPolicy::BlockOnInteractiveControl,
             prevent_default: true,
             allow_repeat: false,
         }
+    }
+
+    /// Permits an activation-key shortcut (`Enter`/`Space`) to fire even when a focused button or
+    /// interactive control would otherwise handle it.
+    #[inline]
+    pub const fn allow_on_interactive_control(mut self) -> Self {
+        self.control_policy = ShortcutControlPolicy::AllowOnInteractiveControl;
+        self
+    }
+
+    /// Lets focused interactive controls keep their own `Enter`/`Space` activation (default).
+    #[inline]
+    pub const fn block_on_interactive_control(mut self) -> Self {
+        self.control_policy = ShortcutControlPolicy::BlockOnInteractiveControl;
+        self
+    }
+
+    /// Chains `next` after `self` to form a multi-key chord sequence (e.g. `g` then `p`).
+    #[inline]
+    pub const fn then(self, next: ShortcutSpec) -> super::ShortcutSequence {
+        super::ShortcutSequence::single(self).then(next)
     }
 
     /// Permits the shortcut to fire even when a text input holds focus.
@@ -172,6 +190,12 @@ impl ShortcutSpec {
         if self.allow_repeat {
             meta |= PackedShortcutRule::BIT_ALLOW_REPEAT;
         }
+        if matches!(
+            self.control_policy,
+            ShortcutControlPolicy::AllowOnInteractiveControl
+        ) {
+            meta |= PackedShortcutRule::BIT_ALLOW_ON_INTERACTIVE_CONTROL;
+        }
         meta |= (key_id as u32) << PackedShortcutRule::KEY_ID_SHIFT;
         PackedShortcutRule { meta, ch }
     }
@@ -248,6 +272,9 @@ pub struct ShortcutInput<'a> {
     pub is_composing: bool,
     /// Whether keyboard focus currently resides inside an editable text control.
     pub in_text_input: bool,
+    /// Whether keyboard focus currently resides on an interactive activation control (`Button`,
+    /// `Pressable`, `Link`, `Switch`, `Checkbox`, etc.) that handles its own `Enter`/`Space`.
+    pub in_interactive_control: bool,
 }
 
 impl<'a> ShortcutInput<'a> {
@@ -268,12 +295,13 @@ impl<'a> ShortcutInput<'a> {
 /// - `10`: `allow_in_input`
 /// - `11`: `prevent_default`
 /// - `12`: `allow_repeat`
-/// - `13..16`: reserved (`0`)
+/// - `13`: `allow_on_interactive_control`
+/// - `14..16`: reserved (`0`)
 /// - `16..32`: `key_id: u16` (`PhysicalKeyCode` / `NamedShortcutKey`, or `0` for `LogicalChar`)
 ///
 /// `ch: u32`: Unicode scalar value (`char as u32`) for `LogicalChar`, or `0` otherwise.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct PackedShortcutRule {
     /// Packed modifier flags, match kind, boolean flags, and `key_id`.
     pub meta: u32,
@@ -284,8 +312,8 @@ pub struct PackedShortcutRule {
 impl PackedShortcutRule {
     /// Bitmask covering the 5 [`ModFlags`] bits in `meta`.
     pub const MODS_MASK: u32 = ModFlags::VALID_MASK as u32;
-    /// Bitmask of reserved zero bits in `meta` (`5..8` and `13..16`).
-    pub const RESERVED_MASK: u32 = 0x0000_E0E0;
+    /// Bitmask of reserved zero bits in `meta` (`5..8` and `14..16`).
+    pub const RESERVED_MASK: u32 = 0x0000_C0E0;
     /// Bit shift for the 2-bit [`KeyMatchKind`] field in `meta`.
     pub const KIND_SHIFT: u32 = 8;
     /// Unshifted 2-bit mask for [`KeyMatchKind`].
@@ -296,6 +324,8 @@ impl PackedShortcutRule {
     pub const BIT_PREVENT_DEFAULT: u32 = 1 << 11;
     /// Flag bit in `meta` permitting auto-repeat triggers.
     pub const BIT_ALLOW_REPEAT: u32 = 1 << 12;
+    /// Flag bit in `meta` permitting activation-key rules (`Enter`/`Space`) on focused controls.
+    pub const BIT_ALLOW_ON_INTERACTIVE_CONTROL: u32 = 1 << 13;
     /// Bit shift for the upper 16-bit key identifier in `meta`.
     pub const KEY_ID_SHIFT: u32 = 16;
 
@@ -327,6 +357,40 @@ impl PackedShortcutRule {
     #[inline(always)]
     pub const fn allow_repeat(self) -> bool {
         (self.meta & Self::BIT_ALLOW_REPEAT) != 0
+    }
+
+    /// Returns whether this rule may steal `Enter`/`Space` from focused interactive controls.
+    #[inline(always)]
+    pub const fn allow_on_interactive_control(self) -> bool {
+        (self.meta & Self::BIT_ALLOW_ON_INTERACTIVE_CONTROL) != 0
+    }
+
+    /// Returns `true` when this rule binds a control's own unmodified activation key (`Enter` or
+    /// `Space`, with no `PRIMARY`/`CTRL`/`META`/`ALT` modifier).
+    #[inline]
+    pub const fn is_control_activation_key(self) -> bool {
+        let mods = self.mods();
+        if mods.contains(ModFlags::PRIMARY)
+            || mods.contains(ModFlags::CTRL)
+            || mods.contains(ModFlags::META)
+            || mods.contains(ModFlags::ALT)
+        {
+            return false;
+        }
+        match self.kind() {
+            Some(KeyMatchKind::NamedKey) => {
+                let id = self.key_id() as u8;
+                id == NamedShortcutKey::Enter.as_u8() || id == NamedShortcutKey::Space.as_u8()
+            }
+            Some(KeyMatchKind::LogicalChar) => self.ch == (' ' as u32),
+            Some(KeyMatchKind::PhysicalCode) => {
+                let id = self.key_id() as u8;
+                id == PhysicalKeyCode::Enter.as_u8()
+                    || id == PhysicalKeyCode::NumpadEnter.as_u8()
+                    || id == PhysicalKeyCode::Space.as_u8()
+            }
+            None => false,
+        }
     }
 
     /// Returns the packed 16-bit key ID (`PhysicalKeyCode` / `NamedShortcutKey`, or `0`).
@@ -397,10 +461,16 @@ impl PackedShortcutRule {
         } else {
             ShortcutInputPolicy::BlockInTextInput
         };
+        let control_policy = if self.allow_on_interactive_control() {
+            ShortcutControlPolicy::AllowOnInteractiveControl
+        } else {
+            ShortcutControlPolicy::BlockOnInteractiveControl
+        };
         Some(ShortcutSpec {
             mods: self.mods(),
             trigger,
             input_policy,
+            control_policy,
             prevent_default: self.prevent_default(),
             allow_repeat: self.allow_repeat(),
         })
@@ -422,6 +492,12 @@ impl PackedShortcutRule {
             return false;
         }
         if input.in_text_input && !self.allow_in_input() {
+            return false;
+        }
+        if input.in_interactive_control
+            && !self.allow_on_interactive_control()
+            && self.is_control_activation_key()
+        {
             return false;
         }
         let Some(kind) = self.kind() else {

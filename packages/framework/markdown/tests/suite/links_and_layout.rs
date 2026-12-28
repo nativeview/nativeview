@@ -148,10 +148,13 @@ fn widget_adjacent_edge_spaces_survive_on_headless_and_web() {
     let src = "Before ![logo](/logo.png) after\n";
     let (surface, _backend) = mount(720.0, move || MarkdownView::new(src.to_owned()));
     let store = surface.store();
-    let segments = all_by_test_id(store, "md-inline-segment");
-    assert_eq!(segments.len(), 2);
-    assert_eq!(paragraph_root_of(store, "Before "), segments[0]);
-    assert_eq!(paragraph_root_of(store, " after"), segments[1]);
+    let root = store
+        .get_by_test_id("md-inlines")
+        .expect("inline paragraph root");
+    assert!(store.is_inline_context_root(root));
+    assert!(all_by_test_id(store, "md-inline-segment").is_empty());
+    assert_eq!(paragraph_root_of(store, "Before "), root);
+    assert_eq!(paragraph_root_of(store, " after"), root);
 
     let html = web_ssr(move || MarkdownView::new(src.to_owned())).0;
     for edge in ["Before ", " after"] {

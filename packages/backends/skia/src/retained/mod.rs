@@ -18,6 +18,10 @@ mod oracle;
 #[cfg(test)]
 pub(crate) use oracle::tests as oracle_tests;
 
+pub use bridge::{
+    snapshot_subtree_from_store, snapshot_subtree_from_store_into, SubtreeCacheFingerprint,
+    SubtreeScratch,
+};
 pub use nativeview_compositor::{
     chunks, emit, materialize_scene_display_list, paragraph_arena, property_tree, ChunkArenas,
     ChunkIdx, ClipNode, CompositorScene, CompositorStackingStyleSource, DamageHistory,
@@ -26,4 +30,4 @@ pub use nativeview_compositor::{
     ScrollPropertyNode, SyncCommitParams, TransformNode,
 };
 pub(crate) use trait_impl::rasterize_onto;
-pub(crate) use replay::skia::paint_scene_onto_skia_canvas;
+pub(crate) use replay::skia::{paint_scene_nested_onto_skia_target, paint_scene_onto_skia_canvas};

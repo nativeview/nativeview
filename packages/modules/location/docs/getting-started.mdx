@@ -1,0 +1,40 @@
+---
+title: "Get started"
+type: how-to
+description: "Connect your app to location services and test without GPS hardware."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-location` to your app dependencies. In a browser build, also add `nativeview-location-web`.
+
+## Connect to a host
+
+Use `DirectLocationClient` in a running application. Handle `AuthorizationStatus::Unsupported` when running on a host without location hardware.
+
+<LangTabs>
+
+```rust file=../examples/position.rs region=watch
+```
+
+```swift file=../examples/swift/main.swift region=watch
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=watch
+```
+
+```dart file=../examples/dart/main.dart region=watch
+```
+
+```cpp file=../examples/cpp/main.cpp region=watch
+```
+
+```typescript file=../examples/typescript/main.ts region=watch
+```
+
+</LangTabs>
+
+## Test without hardware
+
+Create `MemoryLocation` and push synthetic fixes with `push_fix()` to test distance filters, geofence entry and exit transitions, and cancellation deterministically.

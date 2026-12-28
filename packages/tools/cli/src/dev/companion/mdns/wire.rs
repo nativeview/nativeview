@@ -59,7 +59,9 @@ impl MdnsServiceRecord {
             .bytes()
             .any(|b| b < 0x20 || b == 0x7F || b.is_ascii_whitespace() || b == b'=')
         {
-            return Err(format!("mDNS host '{raw_host}' contains disallowed characters"));
+            return Err(format!(
+                "mDNS host '{raw_host}' contains disallowed characters"
+            ));
         }
         if quic_port == 0 && wss_port == 0 {
             return Err("mDNS record requires at least one non-zero quic or wss port".to_owned());
@@ -161,9 +163,16 @@ fn sanitize_host_label(name: &str) -> String {
 ///   with `.local` when single-label (e.g. `devbox` -> `devbox.local`, `devbox.local.` -> `devbox.local`).
 pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<String> {
     if record.ipv4_addr().is_some()
-        || record.host.trim_matches(['[', ']']).parse::<Ipv6Addr>().is_ok()
+        || record
+            .host
+            .trim_matches(['[', ']'])
+            .parse::<Ipv6Addr>()
+            .is_ok()
     {
-        return vec![sanitize_host_label(&record.name), MDNS_SERVICE_DOMAIN.to_owned()];
+        return vec![
+            sanitize_host_label(&record.name),
+            MDNS_SERVICE_DOMAIN.to_owned(),
+        ];
     }
     let trimmed = record.host.trim_end_matches('.');
     let mut labels: Vec<String> = trimmed
@@ -176,7 +185,10 @@ pub(crate) fn resolve_srv_target_labels(record: &MdnsServiceRecord) -> Vec<Strin
         })
         .collect();
     if labels.is_empty() {
-        return vec![sanitize_host_label(&record.name), MDNS_SERVICE_DOMAIN.to_owned()];
+        return vec![
+            sanitize_host_label(&record.name),
+            MDNS_SERVICE_DOMAIN.to_owned(),
+        ];
     }
     if labels.len() == 1 {
         labels.push(MDNS_SERVICE_DOMAIN.to_owned());
@@ -225,7 +237,12 @@ pub(crate) fn encode_mdns_announcement_packet(record: &MdnsServiceRecord, ttl: u
     let target_owned = resolve_srv_target_labels(record);
     let target_labels: Vec<&str> = target_owned.iter().map(String::as_str).collect();
     let service_labels = ["_nativeview-dev", "_udp", MDNS_SERVICE_DOMAIN];
-    let instance_labels = [record.name.as_str(), "_nativeview-dev", "_udp", MDNS_SERVICE_DOMAIN];
+    let instance_labels = [
+        record.name.as_str(),
+        "_nativeview-dev",
+        "_udp",
+        MDNS_SERVICE_DOMAIN,
+    ];
 
     let mut pkt = Vec::with_capacity(256);
     // DNS Header: ID=0, Flags=0x8400 (QR=1, AA=1), QDCOUNT=0, ANCOUNT=3|4, NSCOUNT=0, ARCOUNT=0
@@ -239,7 +256,14 @@ pub(crate) fn encode_mdns_announcement_packet(record: &MdnsServiceRecord, ttl: u
     // 1. PTR _nativeview-dev._udp.local -> <instance>._nativeview-dev._udp.local (Type 12, IN)
     let mut ptr_rdata = Vec::new();
     push_dns_name(&mut ptr_rdata, &instance_labels);
-    push_rr_header(&mut pkt, &service_labels, DNS_TYPE_PTR, DNS_CLASS_IN, ttl, &ptr_rdata);
+    push_rr_header(
+        &mut pkt,
+        &service_labels,
+        DNS_TYPE_PTR,
+        DNS_CLASS_IN,
+        ttl,
+        &ptr_rdata,
+    );
 
     // 2. SRV <instance>._nativeview-dev._udp.local (Type 33, IN + cache-flush 0x8001)
     let mut srv_rdata = Vec::new();
@@ -385,7 +409,12 @@ pub(crate) fn match_mdns_query(
     }
 
     let service_labels = ["_nativeview-dev", "_udp", MDNS_SERVICE_DOMAIN];
-    let instance_labels = [record.name.as_str(), "_nativeview-dev", "_udp", MDNS_SERVICE_DOMAIN];
+    let instance_labels = [
+        record.name.as_str(),
+        "_nativeview-dev",
+        "_udp",
+        MDNS_SERVICE_DOMAIN,
+    ];
     let target_owned = resolve_srv_target_labels(record);
     let target_labels: Vec<&str> = target_owned.iter().map(String::as_str).collect();
     let has_ipv4 = record.ipv4_addr().is_some();

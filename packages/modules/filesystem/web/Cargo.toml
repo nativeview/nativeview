@@ -16,9 +16,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 nativeview-abi = { workspace = true }
 nativeview-filesystem = { workspace = true }
 nativeview-host-services = { workspace = true }
+nativeview-resources = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 nativeview-hybrid-web = { workspace = true }
+web-sys = { workspace = true, features = ["File", "Blob", "ReadableStream"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

@@ -4,10 +4,10 @@ use nativeview_abi::NodeId;
 use nativeview_store::NodeStore;
 use crate::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
 pub use crate::semantics::{
-    is_open_modal, is_subtree_closed_overlay, is_subtree_disabled, is_within_subtree,
-    topmost_open_modal,
+    is_open_modal, is_subtree_closed_overlay, is_subtree_disabled, is_subtree_inert,
+    is_subtree_until_found, is_within_subtree, topmost_open_modal,
 };
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, Overlay, OverlayFlags};
 
 pub(crate) use nativeview_store::MAX_TREE_DEPTH;
 
@@ -19,6 +19,42 @@ pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
         && store
             .try_row::<Interaction>(id)
             .is_some_and(|i| i.captures_text_keys())
+}
+
+/// Returns `true` when `id` is a live, connected, enabled, non-inert control that handles its own
+/// `Enter`/`Space` keyboard activation (`Button`, `Link`, `Switch`, `Checkbox`, `Radio`, `Tab`,
+/// `MenuItem`, `Option`, `TreeItem`, `ComboBox`, or any node listening for `InteractionEvent::Press`).
+#[inline]
+pub fn is_interactive_activation_target(store: &NodeStore, id: NodeId) -> bool {
+    if !store.is_live(id)
+        || !store.is_connected(id)
+        || is_subtree_disabled(store, id)
+        || is_subtree_inert(store, id)
+    {
+        return false;
+    }
+    let has_role = store
+        .try_row::<Accessibility>(id)
+        .and_then(|a| a.role())
+        .is_some_and(|r| {
+            matches!(
+                r,
+                AriaRole::Button
+                    | AriaRole::Link
+                    | AriaRole::Switch
+                    | AriaRole::Checkbox
+                    | AriaRole::Radio
+                    | AriaRole::Tab
+                    | AriaRole::MenuItem
+                    | AriaRole::Option
+                    | AriaRole::TreeItem
+                    | AriaRole::ComboBox
+            )
+        });
+    has_role
+        || store
+            .try_row::<Interaction>(id)
+            .is_some_and(|i| i.listeners().contains(nativeview_abi::InteractionEvent::Press))
 }
 
 /// Focus target of a primary press on `hit` for every host that moves focus on press: the
@@ -83,6 +119,7 @@ pub fn is_a11y_target_reachable<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_inert(store, id)
         && !oracle.is_subtree_display_none(store, id)
         && !is_subtree_closed_overlay(store, id)
+        && !is_subtree_until_found(store, id)
         && !resolve_effective_visibility_hidden(store, oracle, id)
         && !is_subtree_aria_hidden(store, id)
 }
@@ -104,6 +141,7 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_subtree_display_none(store, id)
         && !is_subtree_closed_overlay(store, id)
         && !is_subtree_disabled(store, id)
+        && !is_subtree_until_found(store, id)
         && !resolve_effective_visibility_hidden(store, oracle, id)
         && !oracle.is_inert(store, id)
 }
@@ -172,6 +210,8 @@ pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
         || oracle.is_subtree_display_none(store, root)
         || is_subtree_closed_overlay(store, root)
         || is_subtree_disabled(store, root)
+        || is_subtree_inert(store, root)
+        || is_subtree_until_found(store, root)
     {
         return None;
     }
@@ -201,7 +241,10 @@ pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
                 .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
             || store
                 .try_row::<Interaction>(cur)
-                .is_some_and(|i| i.disabled())
+                .is_some_and(|i| i.disabled() || i.inert())
+            || store
+                .try_row::<Accessibility>(cur)
+                .is_some_and(|a| a.until_found())
         {
             continue;
         }
@@ -238,17 +281,214 @@ pub fn is_tabbable_self(store: &NodeStore, id: NodeId) -> bool {
             .is_none_or(|ti| ti >= 0)
 }
 
-pub(crate) fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
+/// Returns `id`'s DOM `DebugId::id`, falling back to `DebugId::test_id`, or `None` when unset.
+#[inline]
+pub fn node_focus_label(store: &NodeStore, id: NodeId) -> Option<&str> {
+    let dbg = store.try_row::<DebugId>(id)?;
+    let dom = dbg.id();
+    if !dom.is_empty() {
+        return Some(dom);
+    }
+    let tid = dbg.test_id();
+    (!tid.is_empty()).then_some(tid)
+}
+
+/// Returns the authored DOM `id` (`DebugId::id`) of `id`, ignoring `test_id` so ARIA IDREFs
+/// (`aria-controls`, `aria-labelledby`) never publish non-DOM identifiers.
+#[inline]
+pub fn node_authored_dom_id(store: &NodeStore, id: NodeId) -> Option<&str> {
+    let dbg = store.try_row::<DebugId>(id)?;
+    let dom_id = dbg.id();
+    (!dom_id.is_empty()).then_some(dom_id)
+}
+
+/// Finds the first live connected node matching `label` by `DebugId::id` or `DebugId::test_id`.
+pub fn find_node_by_focus_label(store: &NodeStore, label: &str) -> Option<NodeId> {
+    if label.is_empty() {
+        return None;
+    }
+    store.live_nodes().find(|&id| {
+        store.is_connected(id) && node_focus_label(store, id) == Some(label)
+    })
+}
+
+/// Zero-allocation stable sort by ascending `tab_index` (reusing `scratch` when `len > 32`).
+/// Shared by `nativeview_layout::TabOrderPolicy` and `nativeview_primitives::FocusTrap`.
+pub fn stable_sort_positive_tab_index(buf: &mut [(i16, NodeId)], scratch: &mut Vec<(i16, NodeId)>) {
+    let n = buf.len();
+    if n <= 1 {
+        return;
+    }
+    if n <= 32 {
+        for i in 1..n {
+            let key = buf[i];
+            let mut j = i;
+            while j > 0 && buf[j - 1].0 > key.0 {
+                buf[j] = buf[j - 1];
+                j -= 1;
+            }
+            buf[j] = key;
+        }
+        return;
+    }
+    scratch.clear();
+    scratch.resize(n, (0, NodeId::NULL));
+    let mut width = 1usize;
+    let mut src_is_buf = true;
+    type TabEntry = (i16, NodeId);
+    while width < n {
+        let (src, dst): (&[TabEntry], &mut [TabEntry]) = if src_is_buf {
+            (buf, scratch.as_mut_slice())
+        } else {
+            (scratch.as_slice(), buf)
+        };
+        let mut left = 0usize;
+        while left < n {
+            let mid = (left + width).min(n);
+            let right = (left + 2 * width).min(n);
+            let (mut i, mut j, mut k) = (left, mid, left);
+            while i < mid && j < right {
+                if src[i].0 <= src[j].0 {
+                    dst[k] = src[i];
+                    i += 1;
+                } else {
+                    dst[k] = src[j];
+                    j += 1;
+                }
+                k += 1;
+            }
+            if i < mid {
+                dst[k..k + (mid - i)].copy_from_slice(&src[i..mid]);
+            } else if j < right {
+                dst[k..k + (right - j)].copy_from_slice(&src[j..right]);
+            }
+            left = right;
+        }
+        src_is_buf = !src_is_buf;
+        width *= 2;
+    }
+    if !src_is_buf {
+        buf.copy_from_slice(&scratch[..n]);
+    }
+}
+
+/// Collects all tabbable (`tab_index >= 0` or default) descendants of `root` in HTML sequential
+/// tab order (global positive `tab_index` stable-sorted ascending, followed by document-order
+/// natural `tab_index == 0` / default nodes), pruning `display: none`, closed overlays, disabled,
+/// `inert`, and `until-found` subtrees and honoring CSS-inherited `visibility`.
+///
+/// Mirrors `nativeview_layout::TabOrderPolicy` with zero heap allocations once buffers are warm.
+pub fn collect_subtree_tab_order<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    root: NodeId,
+    positive: &mut Vec<(i16, NodeId)>,
+    positive_scratch: &mut Vec<(i16, NodeId)>,
+    natural: &mut Vec<NodeId>,
+) {
+    positive.clear();
+    natural.clear();
+    if !store.is_live(root)
+        || oracle.is_subtree_display_none(store, root)
+        || is_subtree_closed_overlay(store, root)
+        || is_subtree_disabled(store, root)
+        || is_subtree_inert(store, root)
+        || is_subtree_until_found(store, root)
+    {
+        return;
+    }
+    let root_hidden = resolve_effective_visibility_hidden(store, oracle, root);
+    let mut stack = [(NodeId::NULL, 0usize, false); MAX_TREE_DEPTH];
+    let mut sp = 0usize;
+    if !store.children(root).is_empty() {
+        stack[0] = (root, 0, root_hidden);
+        sp = 1;
+    }
+    while sp > 0 {
+        let (parent, child_idx, parent_hidden) = stack[sp - 1];
+        let children = store.children(parent);
+        if child_idx >= children.len() {
+            sp -= 1;
+            continue;
+        }
+        stack[sp - 1].1 = child_idx + 1;
+        let cur = children[child_idx];
+        if !store.is_live(cur)
+            || oracle.is_display_none(store, cur)
+            || store
+                .try_row::<Overlay>(cur)
+                .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
+            || store
+                .try_row::<Interaction>(cur)
+                .is_some_and(|i| i.disabled() || i.inert())
+            || store
+                .try_row::<Accessibility>(cur)
+                .is_some_and(|a| a.until_found())
+        {
+            continue;
+        }
+        let eff_hidden = oracle.visibility(store, cur).resolve(parent_hidden);
+        if !eff_hidden && !oracle.is_inert(store, cur) && is_focusable_self(store, cur) {
+            match store.try_row::<Interaction>(cur).and_then(|i| i.tab_index()) {
+                Some(ti) if ti < 0 => {}
+                Some(ti) if ti > 0 => positive.push((ti, cur)),
+                _ => natural.push(cur),
+            }
+        }
+        if !store.children(cur).is_empty() && sp < MAX_TREE_DEPTH {
+            stack[sp] = (cur, 0, eff_hidden);
+            sp += 1;
+        }
+    }
+    stable_sort_positive_tab_index(positive, positive_scratch);
+}
+
+/// Picks the initial focus target inside a modal subtree: `autofocus` descendant first, then
+/// first tabbable descendant in `TabOrderPolicy` sequential order (lowest positive `tab_index`
+/// first, then document order), falling back to first programmatically focusable descendant.
+pub fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
     modal_root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
-    first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
-        is_focusable_self(s, id) && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
-    })
-    .or_else(|| first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, is_tabbable_self))
-    .or_else(|| first_focusable_in_subtree(store, oracle, modal_root, dfs_scratch))
+    if let Some(auto) = first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
+        id != modal_root
+            && is_focusable_self(s, id)
+            && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
+    }) {
+        return Some(auto);
+    }
+    let mut best_pos: Option<(i16, NodeId)> = None;
+    let mut first_nat: Option<NodeId> = None;
+    let mut first_prog: Option<NodeId> = None;
+    let _ = first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
+        if id != modal_root && is_focusable_self(s, id) {
+            match s.try_row::<Interaction>(id).and_then(|i| i.tab_index()) {
+                Some(ti) if ti > 0 => {
+                    if best_pos.is_none_or(|(best_ti, _)| ti < best_ti) {
+                        best_pos = Some((ti, id));
+                    }
+                }
+                Some(ti) if ti < 0 => {
+                    if first_prog.is_none() {
+                        first_prog = Some(id);
+                    }
+                }
+                _ => {
+                    if first_nat.is_none() {
+                        first_nat = Some(id);
+                    }
+                }
+            }
+        }
+        false
+    });
+    best_pos
+        .map(|(_, id)| id)
+        .or(first_nat)
+        .or(first_prog)
+        .or_else(|| first_focusable_in_subtree(store, oracle, modal_root, dfs_scratch))
 }
 
 #[cfg(test)]

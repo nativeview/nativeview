@@ -120,9 +120,9 @@ Widget buildShaderHero() => const NvShader(
 ```
 
 ```cpp title="C++20 (standalone GTK4 / Qt 6 ShaderWidget or Windows ShaderRenderer)"
-#include <nv/shader/qt/shader_widget.hpp>
-// GTK4:    #include <nv/shader/gtk/shader_widget.hpp>      (nv::shader_gtk::ShaderWidget)
-// Windows: #include <nv/shader/windows/shader_renderer.hpp> (nv::shader_windows::ShaderRenderer)
+#include <nv/shader/qt/widget.hpp>
+// GTK4:    #include <nv/shader/gtk/widget.hpp>      (nv::shader_gtk::ShaderWidget)
+// Windows: #include <nv/shader/windows/renderer.hpp> (nv::shader_windows::ShaderRenderer)
 
 nv::shader_qt::ShaderWidget* make_shader_hero(QWidget* parent) {
   auto* widget = new nv::shader_qt::ShaderWidget(parent);

@@ -8,17 +8,101 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.generated.NvFilterListView;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 /**
  * Android graphics for lowered filter stages ({@link NvFilterListView}), shared by Android Views and
- * Jetpack Compose: a {@link RenderEffect} chain (API 31+) and the composed color matrix used
- * below API 31.
+ * Jetpack Compose: a stage-hash-cached {@link RenderEffect} chain (API 31+) and the composed color
+ * matrix used below API 31.
  */
 public final class NvFilterEffects {
     private NvFilterEffects() {}
+
+    private static final int MAX_RENDER_EFFECT_CACHE = 128;
+
+    private static final Map<Long, RenderEffect> RENDER_EFFECT_CACHE =
+            new LinkedHashMap<Long, RenderEffect>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, RenderEffect> eldest) {
+                    return size() > MAX_RENDER_EFFECT_CACHE;
+                }
+            };
+
+    private static int canonFloatBits(float v) {
+        if (Float.isNaN(v)) return 0x7FC00000;
+        return v == 0f ? 0 : Float.floatToRawIntBits(v);
+    }
+
+    private static long mix64(long h, long k) {
+        h ^= k;
+        h *= 0x9E3779B97F4A7C15L;
+        h ^= h >>> 30;
+        return h;
+    }
+
+    /** Deterministic 64-bit hash over {@code stages}, {@code density}, and {@code tile}. */
+    static long stageCacheKey(NvFilterListView stages, float density, Shader.TileMode tile) {
+        long h = 0x46494C5453544731L;
+        h = mix64(h, stages.stageCount);
+        h = mix64(h, canonFloatBits(density));
+        h = mix64(h, tile == null ? 0 : tile.ordinal() + 1);
+        for (int i = 0; i < stages.stageCount; i++) {
+            final int kind = stages.stageKind(i);
+            h = mix64(h, kind);
+            switch (kind) {
+                case NvRuntimeAbi.FILTER_STAGE_BLUR:
+                    h = mix64(h, canonFloatBits(stages.stageF(i, 0)));
+                    break;
+                case NvRuntimeAbi.FILTER_STAGE_MATRIX:
+                    for (int k = 0; k < 20; k++) {
+                        h = mix64(h, canonFloatBits(stages.stageF(i, k)));
+                    }
+                    break;
+                case NvRuntimeAbi.FILTER_STAGE_DROP_SHADOW:
+                    for (int k = 0; k < 4; k++) {
+                        h = mix64(h, canonFloatBits(stages.stageF(i, k)));
+                    }
+                    h = mix64(h, stages.stageColor(i) & 0xFFFFFFFFL);
+                    break;
+                case NvRuntimeAbi.FILTER_STAGE_MORPHOLOGY:
+                    for (int k = 0; k < 3; k++) {
+                        h = mix64(h, canonFloatBits(stages.stageF(i, k)));
+                    }
+                    break;
+                case NvRuntimeAbi.FILTER_STAGE_DIRECTIONAL_BLUR:
+                    h = mix64(h, canonFloatBits(stages.stageF(i, 0)));
+                    h = mix64(h, canonFloatBits(stages.stageF(i, 1)));
+                    break;
+                default:
+                    break;
+            }
+        }
+        return h;
+    }
+
+    /** Clears the process-wide {@link RenderEffect} cache (e.g. under memory pressure or in tests). */
+    public static void clearCache() {
+        synchronized (RENDER_EFFECT_CACHE) {
+            RENDER_EFFECT_CACHE.clear();
+        }
+    }
+
+    /** Current number of cached {@link RenderEffect} chains (telemetry and unit tests). */
+    public static int cacheSize() {
+        synchronized (RENDER_EFFECT_CACHE) {
+            return RENDER_EFFECT_CACHE.size();
+        }
+    }
+
+    /** Maximum number of cached {@link RenderEffect} chains kept before LRU eviction. */
+    static int maxCacheSize() {
+        return MAX_RENDER_EFFECT_CACHE;
+    }
 
     /** Android blur radius of a deviation: the inverse of Skia's {@code sigma = 0.57735 r + 0.5}. */
     static float blurRadius(float sigma) {
@@ -46,9 +130,30 @@ public final class NvFilterEffects {
      * {@link #renderEffect(NvFilterListView, float)} with blurs sampling outside the input through
      * {@code tile}: {@link Shader.TileMode#DECAL} (transparent) for content, {@link
      * Shader.TileMode#CLAMP} for a backdrop, whose edges continue the pixels behind them.
+     * Results are cached by stage hash, density, and tile mode so steady frames never rebuild
+     * {@link RenderEffect} chains. Blur, color-matrix, and zero-spread drop-shadow stages run on
+     * API 31+; AGSL {@link android.graphics.RuntimeShader} stages (morphology, directional blur,
+     * and non-zero drop-shadow spread) require API 33+ and are skipped gracefully on API 31–32.
      */
     @android.annotation.TargetApi(31)
     public static RenderEffect renderEffect(NvFilterListView stages, float density, Shader.TileMode tile) {
+        if (stages == null || stages.stageCount == 0) return null;
+        final long key = stageCacheKey(stages, density, tile);
+        synchronized (RENDER_EFFECT_CACHE) {
+            final RenderEffect cached = RENDER_EFFECT_CACHE.get(key);
+            if (cached != null) return cached;
+        }
+        RenderEffect chain = buildRenderEffect(stages, density, tile);
+        if (chain != null) {
+            synchronized (RENDER_EFFECT_CACHE) {
+                RENDER_EFFECT_CACHE.put(key, chain);
+            }
+        }
+        return chain;
+    }
+
+    @android.annotation.TargetApi(31)
+    private static RenderEffect buildRenderEffect(NvFilterListView stages, float density, Shader.TileMode tile) {
         RenderEffect chain = null;
         for (int i = 0; i < stages.stageCount; i++) {
             switch (stages.stageKind(i)) {

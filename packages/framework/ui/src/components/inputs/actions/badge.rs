@@ -1,23 +1,28 @@
-//! Compact semantic pill or quiet hairline [`Badge`].
+//! Compact semantic pill, frosted glass, or quiet hairline [`Badge`].
 
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
-    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View,
+    component,
 };
 
 use crate::components::actions::BadgeVariant;
+use crate::parts::glass_continuous_mod;
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, BadgeRecipe, BadgeRecipeProps, BadgeSlots,
+    BadgeRecipe, BadgeRecipeProps, BadgeSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 
-/// Compact semantic pill or quiet hairline badge (`Neutral`, `Accent`, `Success`, `Warning`,
-/// `Danger`, `Hairline`, with optional `subtle` hairline presentation).
+/// Compact semantic pill, translucent glass, or quiet hairline badge (`Neutral`, `Accent`,
+/// `Success`, `Warning`, `Danger`, `Hairline`, `Glass`, with optional `subtle` hairline
+/// presentation and optional `leading` indicator/icon view).
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Badge(
     label: TextProp,
     #[prop(default)] variant: Prop<BadgeVariant>,
     #[prop(default = false)] subtle: Prop<bool>,
+    #[prop(optional, strip_option)] leading: Option<AnyView>,
     #[prop(default = AriaRole::Status)] role: AriaRole,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -26,6 +31,7 @@ pub fn Badge(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    let needs_glass = variant.is_reactive() || variant.get() == BadgeVariant::Glass;
     let variant = variant.into_copy();
     let subtle = subtle.into_copy();
     let class = class.into_copy();
@@ -56,16 +62,25 @@ pub fn Badge(
         resolved.label.merge(slot_label.clone())
     }));
 
-    Node::new()
+    let mut mods = ModifierList::new();
+    if needs_glass {
+        mods.push(glass_continuous_mod(move || {
+            variant.get() == BadgeVariant::Glass
+        }));
+    }
+    mods.extend_list(with);
+
+    let mut root = Node::new()
         .test_id(test_id)
         .data_slot("badge-root")
-        .with(with)
-        .aria(
-            AriaProps::new()
-                .role(role)
-                .label(accessibility_label),
-        )
+        .with(mods)
+        .aria(AriaProps::new().role(role).label(accessibility_label))
         .class(root_class)
-        .style_opt(nv_style)
-        .child(Text(label).data_slot("badge-label").class(label_class))
+        .style_opt(nv_style);
+
+    if let Some(leading) = leading {
+        root = root.child(leading);
+    }
+
+    root.child(Text(label).data_slot("badge-label").class(label_class))
 }

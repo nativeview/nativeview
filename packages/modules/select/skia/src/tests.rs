@@ -3,9 +3,10 @@ use std::hint::black_box;
 use nativeview_abi::{ColorRgba, SurfaceId};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length};
 use nativeview_tables::tables::{Direction, Display, Layout, TextContent};
+use skia_safe::Color;
 
 use super::*;
 
@@ -37,7 +38,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -48,7 +49,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -60,7 +61,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -75,7 +76,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
             "long",
             "                                        WWWW",
         )])),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -87,7 +88,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -99,7 +100,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: true,
@@ -110,7 +111,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: true,
@@ -122,7 +123,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -134,7 +135,7 @@ fn select_skia_paints_ltr_rtl_square_disabled_zero_alloc_and_defers_on_children(
 
     SelectValue {
         options: Some(opts),
-        selected_index: -1,
+        selected_index: SelectIndex::NONE,
         placeholder: String::new(),
         sizing_labels: String::new(),
         disabled: false,
@@ -305,7 +306,7 @@ fn select_skia_full_scene_draws_selected_label_and_replays_zero_alloc_warm() {
             SelectOptionItem::new("us", "United States"),
             SelectOptionItem::new("de", "Germany"),
         ])),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: "Choose".to_owned(),
         sizing_labels: String::new(),
         disabled: false,

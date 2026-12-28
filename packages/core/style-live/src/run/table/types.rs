@@ -41,6 +41,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
     Corner { const: TopLeft TopRight BottomRight BottomLeft; }
     CornerCurve { const: Circular Continuous; }
     CornerKind { const: Round Squircle Bevel Scoop Notch; }
+    CornerRadiusMode { const: Explicit Concentric; }
     CornerShapeKind { const: Round Squircle Bevel Scoop Notch Square; }
     CursorKind {
         const: Auto Default Pointer Text Grab Grabbing NotAllowed ColResize RowResize Move Crosshair
@@ -98,6 +99,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
     ScrollSnapAxis { const: None X Y Both; }
     ScrollSnapStop { const: Normal Always; }
     ScrollSnapStrictness { const: Proximity Mandatory; }
+    Scrollbars { const: Auto Always Never; }
     SemanticColor {
         const: Background Foreground Surface SurfaceForeground Card CardForeground Popover
             PopoverForeground Sunken Muted MutedForeground Subtle SubtleForeground Primary
@@ -116,6 +118,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
     TextDecorationStyle { const: Solid Double Dotted Dashed Wavy; }
     TextOverflow { const: Ellipsis Clip Token; }
     TextTransform { const: None Uppercase Lowercase Capitalize; }
+    TextWrap { const: Wrap NoWrap Balance Pretty; }
     TouchAction { const: NONE AUTO MANIPULATION PAN_X PAN_Y PINCH_ZOOM DOUBLE_TAP_ZOOM; }
     TransformStyle { const: Flat Preserve3d; }
     UserSelect { const: Auto None Text All; }

@@ -3,51 +3,21 @@
 //! `ring-offset-color`, `ring-inset`) for Skia GPU and CPU canvases.
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{rrect_perimeter, LayoutRect};
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
-    BorderStyle, CornerCurve, OutlineOuterBox, ResolvedBoxBorders, ResolvedRing,
+    BorderStyle, CornerCurve, DashPattern, OutlineOuterBox, ResolvedBoxBorders, ResolvedRing,
 };
-use skia_safe::paint::{Cap, Join};
 use skia_safe::{
-    Canvas, ClipOp, Paint, PaintStyle, Path, PathBuilder, PathEffect, PathFillType, Point, RRect,
-    Rect, Vector,
+    Canvas, ClipOp, Paint, Path, PathBuilder, PathFillType, Point, RRect, Rect, Vector,
 };
 
+use super::borders_dash::{path_perimeter, stroke_paint_for_dash};
 use super::primitives::{draw_border_rrect, rect_is_valid, safe_radius};
 use super::renderer::to_skia_color;
 use super::shapes::{
     append_continuous_rrect, build_box_shape_path, draw_border_rrect_curved, draw_border_shape,
 };
-
-#[inline]
-fn stroke_paint_for_style(color: ColorRgba, width: f32, style: BorderStyle) -> Option<Paint> {
-    if style == BorderStyle::None || !width.is_finite() || width <= 0.0 || color.a == 0 {
-        return None;
-    }
-    let mut paint = Paint::default();
-    paint.set_anti_alias(true);
-    paint.set_style(PaintStyle::Stroke);
-    paint.set_color(to_skia_color(color));
-    paint.set_stroke_width(width);
-    paint.set_stroke_join(Join::Miter);
-    match style {
-        BorderStyle::Solid | BorderStyle::Double => {}
-        BorderStyle::Dashed => {
-            let dash = (width * 3.0).max(3.0);
-            let gap = (width * 2.0).max(2.0);
-            paint.set_stroke_cap(Cap::Butt);
-            paint.set_path_effect(PathEffect::dash(&[dash, gap], 0.0));
-        }
-        BorderStyle::Dotted => {
-            let step = (width * 2.0).max(2.0);
-            paint.set_stroke_cap(Cap::Round);
-            paint.set_path_effect(PathEffect::dash(&[0.01, step], 0.0));
-        }
-        BorderStyle::None => return None,
-    }
-    Some(paint)
-}
 
 #[inline]
 fn build_rrect_path(rect: LayoutRect, radius: f32, curve: CornerCurve) -> Path {
@@ -64,7 +34,8 @@ fn build_rrect_path(rect: LayoutRect, radius: f32, curve: CornerCurve) -> Path {
     pb.detach()
 }
 
-/// Draws a uniform rounded-rect border or outline with any [`BorderStyle`].
+/// Draws a uniform rounded-rect border or outline with any [`BorderStyle`] and optional custom
+/// [`DashPattern`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_border_rrect_styled(
     canvas: &Canvas,
@@ -75,6 +46,7 @@ pub(crate) fn draw_border_rrect_styled(
     color: ColorRgba,
     curve: CornerCurve,
     style: BorderStyle,
+    dash: Option<DashPattern>,
 ) {
     if !rect_is_valid(rect) || !width.is_finite() || width <= 0.0 || color.a == 0 {
         return;
@@ -114,9 +86,6 @@ pub(crate) fn draw_border_rrect_styled(
             }
         }
         BorderStyle::Dashed | BorderStyle::Dotted => {
-            let Some(stroke_paint) = stroke_paint_for_style(color, width, style) else {
-                return;
-            };
             let half = width * 0.5;
             let mw = (rect.width - width).max(0.0);
             let mh = (rect.height - width).max(0.0);
@@ -131,6 +100,11 @@ pub(crate) fn draw_border_rrect_styled(
                 height: mh,
             };
             let mid_r = (safe_radius(radius) - half).max(0.0);
+            let perimeter = rrect_perimeter(mw, mh, mid_r, curve);
+            let Some(stroke_paint) = stroke_paint_for_dash(color, width, style, perimeter, dash)
+            else {
+                return;
+            };
             let path = build_rrect_path(mid_rect, mid_r, curve);
             canvas.draw_path(&path, &stroke_paint);
         }
@@ -138,7 +112,7 @@ pub(crate) fn draw_border_rrect_styled(
 }
 
 /// Draws a uniform [`BoxShape`] border (`inset == 0.0`) or outline (`inset != 0.0`) with any
-/// [`BorderStyle`].
+/// [`BorderStyle`] and optional custom [`DashPattern`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_border_shape_styled(
     canvas: &Canvas,
@@ -149,6 +123,7 @@ pub(crate) fn draw_border_shape_styled(
     inset: f32,
     color: ColorRgba,
     style: BorderStyle,
+    dash: Option<DashPattern>,
 ) {
     if !rect_is_valid(rect)
         || !width.is_finite()
@@ -182,13 +157,16 @@ pub(crate) fn draw_border_shape_styled(
             );
         }
         BorderStyle::Dashed | BorderStyle::Dotted => {
-            let Some(stroke_paint) = stroke_paint_for_style(color, width, style) else {
+            let mid_path = build_box_shape_path(rect, shape, inset + 0.5 * width);
+            if mid_path.is_empty() {
+                return;
+            }
+            let perimeter = path_perimeter(&mid_path);
+            let Some(stroke_paint) = stroke_paint_for_dash(color, width, style, perimeter, dash)
+            else {
                 return;
             };
-            let mid_path = build_box_shape_path(rect, shape, inset + 0.5 * width);
-            if !mid_path.is_empty() {
-                canvas.draw_path(&mid_path, &stroke_paint);
-            }
+            canvas.draw_path(&mid_path, &stroke_paint);
         }
     }
 }
@@ -341,9 +319,13 @@ pub(crate) fn draw_box_borders(
     if borders.sides[1] == s0 && borders.sides[2] == s0 && borders.sides[3] == s0 {
         let col = ColorRgba::from(s0.color);
         if let Some(sh) = shape.filter(|s| !s.is_none()) {
-            draw_border_shape_styled(canvas, fill_paint, rect, sh, s0.width, 0.0, col, s0.style);
+            draw_border_shape_styled(
+                canvas, fill_paint, rect, sh, s0.width, 0.0, col, s0.style, borders.dash,
+            );
         } else {
-            draw_border_rrect_styled(canvas, fill_paint, rect, radius, s0.width, col, curve, s0.style);
+            draw_border_rrect_styled(
+                canvas, fill_paint, rect, radius, s0.width, col, curve, s0.style, borders.dash,
+            );
         }
         return;
     }
@@ -389,10 +371,25 @@ pub(crate) fn draw_box_borders(
                 } else {
                     let band = side.width / 3.0;
                     if let Some(sh) = shape.filter(|s| !s.is_none()) {
-                        draw_border_shape_styled(canvas, fill_paint, rect, sh, band, 0.0, col, BorderStyle::Solid);
-                        draw_border_shape_styled(canvas, fill_paint, rect, sh, band, side.width - band, col, BorderStyle::Solid);
+                        draw_border_shape_styled(
+                            canvas, fill_paint, rect, sh, band, 0.0, col, BorderStyle::Solid, None,
+                        );
+                        draw_border_shape_styled(
+                            canvas,
+                            fill_paint,
+                            rect,
+                            sh,
+                            band,
+                            side.width - band,
+                            col,
+                            BorderStyle::Solid,
+                            None,
+                        );
                     } else {
-                        draw_border_rrect_styled(canvas, fill_paint, rect, radius, band, col, curve, BorderStyle::Solid);
+                        draw_border_rrect_styled(
+                            canvas, fill_paint, rect, radius, band, col, curve, BorderStyle::Solid,
+                            None,
+                        );
                         let inner_inset = side.width - band;
                         let iw = rect.width - 2.0 * inner_inset;
                         let ih = rect.height - 2.0 * inner_inset;
@@ -412,58 +409,73 @@ pub(crate) fn draw_box_borders(
                                 col,
                                 curve,
                                 BorderStyle::Solid,
+                                None,
                             );
                         }
                     }
                 }
             }
             BorderStyle::Dashed | BorderStyle::Dotted => {
-                if let Some(stroke_paint) = stroke_paint_for_style(col, side.width, side.style) {
-                    let half = side.width * 0.5;
-                    let stroke_path = if let Some(sh) = shape.filter(|s| !s.is_none()) {
-                        build_box_shape_path(rect, sh, half)
-                    } else if safe_radius(radius) > 0.01 {
-                        let mw = (rect.width - side.width).max(0.0);
-                        let mh = (rect.height - side.width).max(0.0);
-                        if mw > 0.0 && mh > 0.0 {
-                            build_rrect_path(
-                                LayoutRect {
-                                    x: rect.x + half,
-                                    y: rect.y + half,
-                                    width: mw,
-                                    height: mh,
-                                },
-                                (safe_radius(radius) - half).max(0.0),
-                                curve,
-                            )
-                        } else {
-                            Path::new()
-                        }
+                let half = side.width * 0.5;
+                let (stroke_path, perimeter) = if let Some(sh) = shape.filter(|s| !s.is_none()) {
+                    let p = build_box_shape_path(rect, sh, half);
+                    let len = path_perimeter(&p);
+                    (p, len)
+                } else if safe_radius(radius) > 0.01 {
+                    let mw = (rect.width - side.width).max(0.0);
+                    let mh = (rect.height - side.width).max(0.0);
+                    if mw > 0.0 && mh > 0.0 {
+                        let mid_r = (safe_radius(radius) - half).max(0.0);
+                        let p = build_rrect_path(
+                            LayoutRect {
+                                x: rect.x + half,
+                                y: rect.y + half,
+                                width: mw,
+                                height: mh,
+                            },
+                            mid_r,
+                            curve,
+                        );
+                        (p, rrect_perimeter(mw, mh, mid_r, curve))
                     } else {
-                        let mut pb = PathBuilder::new();
-                        match idx {
-                            0 => {
-                                pb.move_to((rect.x, rect.y + half));
-                                pb.line_to((rect.x + rect.width, rect.y + half));
-                            }
-                            1 => {
-                                pb.move_to((rect.x + rect.width - half, rect.y));
-                                pb.line_to((rect.x + rect.width - half, rect.y + rect.height));
-                            }
-                            2 => {
-                                pb.move_to((rect.x + rect.width, rect.y + rect.height - half));
-                                pb.line_to((rect.x, rect.y + rect.height - half));
-                            }
-                            _ => {
-                                pb.move_to((rect.x + half, rect.y + rect.height));
-                                pb.line_to((rect.x + half, rect.y));
-                            }
-                        }
-                        pb.detach()
-                    };
-                    if !stroke_path.is_empty() {
-                        canvas.draw_path(&stroke_path, &stroke_paint);
+                        (Path::new(), 0.0)
                     }
+                } else {
+                    let mut pb = PathBuilder::new();
+                    let len = match idx {
+                        0 => {
+                            pb.move_to((rect.x, rect.y + half));
+                            pb.line_to((rect.x + rect.width, rect.y + half));
+                            rect.width
+                        }
+                        1 => {
+                            pb.move_to((rect.x + rect.width - half, rect.y));
+                            pb.line_to((rect.x + rect.width - half, rect.y + rect.height));
+                            rect.height
+                        }
+                        2 => {
+                            pb.move_to((rect.x + rect.width, rect.y + rect.height - half));
+                            pb.line_to((rect.x, rect.y + rect.height - half));
+                            rect.width
+                        }
+                        _ => {
+                            pb.move_to((rect.x + half, rect.y + rect.height));
+                            pb.line_to((rect.x + half, rect.y));
+                            rect.height
+                        }
+                    };
+                    (pb.detach(), len)
+                };
+                if !stroke_path.is_empty()
+                    && let Some(stroke_paint) = stroke_paint_for_dash(
+                        col,
+                        side.width,
+                        side.style,
+                        perimeter,
+                        borders.dash,
+                    )
+                {
+                    canvas.draw_path(&stroke_path, &stroke_paint);
                 }
             }
             BorderStyle::None => {}

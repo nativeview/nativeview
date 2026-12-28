@@ -135,6 +135,48 @@ fn ensure_dispatcher(doc: &web_sys::Document, host: &DocumentHost) {
     cb.forget();
 }
 
+/// Returns `true` when `root` should receive a document-level key event (`keyup`) targeting `target`,
+/// reusing the exact same surface containment + `focus_owner` routing as `keydown` (`plan_key_route`)
+/// so unfocused `document.body` releases reach only the active surface and foreign surfaces never leak.
+pub(crate) fn is_surface_key_recipient(
+    root: &web_sys::Element,
+    target: Option<&web_sys::Element>,
+) -> bool {
+    if target.is_some_and(|t| owned_target(t, root)) {
+        return true;
+    }
+    let Some(doc) = root.owner_document() else {
+        return false;
+    };
+    let host = document_host(&doc);
+    let surfaces = host.surfaces();
+    let n = surfaces.length() as usize;
+    if n == 0 {
+        return target.is_none_or(|t| t.closest(super::MOUNT_ROOT_SELECTOR).ok().flatten().is_none());
+    }
+    let roots: Vec<web_sys::Element> = (0..n)
+        .map(|i| surfaces.get(i as u32).unchecked_into::<KeySurface>().root())
+        .collect();
+    let Some(self_idx) = roots.iter().position(|r| r.is_same_node(Some(root))) else {
+        return false;
+    };
+    let fallback = host
+        .focus_owner()
+        .filter(|owner| owner.is_connected())
+        .and_then(|owner| roots.iter().position(|r| r.is_same_node(Some(&owner))));
+    let mut route = Vec::with_capacity(n.min(4));
+    plan_key_route(
+        n,
+        |i| target.is_some_and(|t| roots[i].contains(Some(t))),
+        fallback,
+        |a, b| a != b && roots[a].contains(Some(&roots[b])),
+        &mut route,
+    );
+    // Include both the focused surface and any enclosing ancestor surfaces in `route` (matching
+    // `keydown` propagation so outer surfaces never stick held modifiers), excluding sibling/foreign roots.
+    route.contains(&self_idx)
+}
+
 /// Routes one key child-first. The route's entries are snapshotted before any handler runs, so a
 /// handler that mounts or unmounts a surface (an island resetting itself) neither shifts the
 /// remaining hops nor reaches a dropped handler: an entry unregistered mid-route is skipped, and

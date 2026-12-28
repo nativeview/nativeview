@@ -132,8 +132,8 @@ impl ParsedSnapshot {
     pub(super) fn summary(&self) -> super::diff::SnapshotSummary {
         super::diff::SnapshotSummary {
             slot_count: self.by_key.len() as u32,
-            words_len: self.words.len() as u32,
-            bytes_len: self.bytes.len() as u32,
+            words_len: super::diff::WordCount(self.words.len() as u32),
+            bytes_len: nativeview_abi::ByteLen(self.bytes.len() as u32),
             checksum: self.checksum,
         }
     }

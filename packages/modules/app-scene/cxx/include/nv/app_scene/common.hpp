@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "validation.hpp"
+#include "progress.hpp"
 
 #include <nv/host/clock.hpp>
 
@@ -53,7 +54,17 @@ class AppSceneHostBase : public nv::hybrid::AppSceneProvider {
     callbacks_ = std::move(callbacks);
   }
 
-  void shutdown() noexcept { sink_->invalidate(); }
+  void shutdown() noexcept {
+    sink_->invalidate();
+    clear_progress();
+  }
+
+  void setAppProgress(NvSurfaceToken, const nv::hybrid::AppProgress& progress) override {
+    std::lock_guard<std::mutex> lock(progress_mu_);
+    const detail::Progress state(progress);
+    apply_progress(state);
+    progress_active_ = state.visible;
+  }
 
   /// Registers a pre-existing surface (e.g. `SurfaceId(1)` controller or primary window).
   /// Pass `open_in_wm = false` when the bound shell WM already opened `surface_id` in `wm()`.
@@ -314,6 +325,17 @@ class AppSceneHostBase : public nv::hybrid::AppSceneProvider {
   }
 
  protected:
+  virtual void apply_progress(const detail::Progress&) noexcept {}
+  void clear_progress() noexcept {
+    std::lock_guard<std::mutex> lock(progress_mu_);
+    if (progress_active_) {
+      apply_progress(detail::Progress(nv::hybrid::AppProgress::Clear{}));
+      progress_active_ = false;
+    }
+  }
+  std::mutex progress_mu_;
+  bool progress_active_ = false;
+
   /// Subclasses apply OS-specific process presence (Win32 `HWND_MESSAGE`, GTK `g_application_hold`,
   /// Qt `QApplication::setQuitOnLastWindowClosed`). Default is a no-op returning `NV_MOD_OK`.
   virtual int32_t apply_os_presence(nv::hybrid::AppPresence) noexcept { return NV_MOD_OK; }
@@ -389,6 +411,7 @@ class AppSceneHostBase : public nv::hybrid::AppSceneProvider {
         surfaces_.erase(it);
       }
     }
+    if (!closed_ids.empty() && surfaces_.empty()) clear_progress();
   }
 
   [[nodiscard]] std::pair<nv::hybrid::ScreenRect, float> compute_anchored_bounds_locked(

@@ -317,7 +317,7 @@ impl GestureEngineState {
         for _ in 0..MAX_INSTANCES {
             if core::mem::take(&mut self.retry) {
                 self.refresh_order();
-                for k in 0..self.order_len as usize {
+                for k in 0..self.order_len.as_usize() {
                     let i = self.order[k] as usize;
                     if let Some(finish) = self.pending_finish(i) {
                         self.try_activate(cx, i, finish);
@@ -377,7 +377,7 @@ impl GestureEngineState {
             }
             stuck &= !free;
         }
-        let Some(i) = self.order[..self.order_len as usize]
+        let Some(i) = self.order[..self.order_len.as_usize()]
             .iter()
             .map(|&i| i as usize)
             .find(|&i| stuck & (1 << i) != 0)

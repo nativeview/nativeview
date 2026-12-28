@@ -12,6 +12,7 @@ mod bands;
 mod dirty;
 mod fast_paths;
 mod layout;
+mod subtree;
 
 use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use crate::damage::DamageRegion;
@@ -232,6 +233,7 @@ impl CompositorScene {
             .copied()
             .chain(changes.created.iter().copied())
             .chain(plugin_dirty_nodes.iter().copied())
+            .chain(env.layout_scene.changed_concentric().iter().copied())
         {
             if let Some(t) = lift_inline_to_paragraph(env, id) {
                 mark_touched(&mut self.touched_epoch_marks, t, cur_touched);

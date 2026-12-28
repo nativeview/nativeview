@@ -64,6 +64,7 @@ class NvChartStandaloneTest {
         val barSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR))!!
         val barModel = ChartModel(barSpec, ChartModel.Palette.DEFAULT_DARK, "", "Bar chart label")
         assertEquals("Bar chart label", resolvedChartDescription(barModel))
-        assertNull(resolveNvChartTap(barModel, 200f, 120f, 100f, 60f, 1f))
+        assertEquals(ChartModel.Selection(0, 1), resolveNvChartTap(barModel, 200f, 120f, 118f, 60f, 1f))
+        assertNull(resolveNvChartTap(barModel, 200f, 120f, -5f, -5f, 1f))
     }
 }

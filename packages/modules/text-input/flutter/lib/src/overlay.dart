@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
+import 'caret_rect.dart';
 import 'hints.dart';
 import 'spans_controller.dart';
 
@@ -42,6 +43,9 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     this.selectionStart = 0,
     this.selectionEnd = 0,
     this.selectionGen = 0,
+    this.rectQueryStart = NvTextInputSelectionPolicy.textInputRectQueryLive,
+    this.rectQueryEnd = NvTextInputSelectionPolicy.textInputRectQueryLive,
+    this.rectQueryGen = 0,
   });
 
   final String value;
@@ -61,63 +65,31 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
   final int selectionStart;
   final int selectionEnd;
   final int selectionGen;
+  final int rectQueryStart;
+  final int rectQueryEnd;
+  final int rectQueryGen;
 
   @override
   bool operator ==(Object other) =>
       other is NvTextInputOverlaySnapshot &&
-      other.nodeId == nodeId &&
-      other.rect == rect &&
-      other.textStyle == textStyle &&
-      other.visible == visible &&
-      other.disabled == disabled &&
-      other.zOrder == zOrder &&
-      other.clipRect == clipRect &&
-      other.transform == transform &&
-      other.value == value &&
-      other.placeholder == placeholder &&
-      other.placeholderColorRgba == placeholderColorRgba &&
-      other.secure == secure &&
-      other.multiline == multiline &&
-      other.readOnly == readOnly &&
-      other.inputKind == inputKind &&
-      other.inputMode == inputMode &&
-      other.autofill == autofill &&
-      other.maxLength == maxLength &&
-      other.valueGen == valueGen &&
-      other.listeners == listeners &&
-      other.innerPadding == innerPadding &&
-      other.spans == spans &&
-      other.selectionStart == selectionStart &&
-      other.selectionEnd == selectionEnd &&
-      other.selectionGen == selectionGen;
+      other.nodeId == nodeId && other.rect == rect && other.textStyle == textStyle &&
+      other.visible == visible && other.disabled == disabled && other.zOrder == zOrder &&
+      other.clipRect == clipRect && other.transform == transform && other.value == value &&
+      other.placeholder == placeholder && other.placeholderColorRgba == placeholderColorRgba &&
+      other.secure == secure && other.multiline == multiline && other.readOnly == readOnly &&
+      other.inputKind == inputKind && other.inputMode == inputMode && other.autofill == autofill &&
+      other.maxLength == maxLength && other.valueGen == valueGen && other.listeners == listeners &&
+      other.innerPadding == innerPadding && other.spans == spans &&
+      other.selectionStart == selectionStart && other.selectionEnd == selectionEnd &&
+      other.selectionGen == selectionGen && other.rectQueryStart == rectQueryStart &&
+      other.rectQueryEnd == rectQueryEnd && other.rectQueryGen == rectQueryGen;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
-        nodeId,
-        rect,
-        textStyle,
-        visible,
-        disabled,
-        zOrder,
-        clipRect,
-        transform,
-        value,
-        placeholder,
-        placeholderColorRgba,
-        secure,
-        multiline,
-        readOnly,
-        inputKind,
-        inputMode,
-        autofill,
-        maxLength,
-        valueGen,
-        listeners,
-        innerPadding,
-        spans,
-        selectionStart,
-        selectionEnd,
-        selectionGen,
+        nodeId, rect, textStyle, visible, disabled, zOrder, clipRect, transform, value, placeholder,
+        placeholderColorRgba, secure, multiline, readOnly, inputKind, inputMode, autofill, maxLength,
+        valueGen, listeners, innerPadding, spans, selectionStart, selectionEnd, selectionGen,
+        rectQueryStart, rectQueryEnd, rectQueryGen,
       ]);
 }
 
@@ -164,36 +136,24 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
     NvTextInputSpans? spans;
     if (resources != null) {
       final cache = _spansCacheFor(resources)..observeFrame(s, resources);
-      if (spansId != 0) {
-        spans = cache.resolve(s, resources, spansId);
-      }
+      if (spansId != 0) spans = cache.resolve(s, resources, spansId);
     }
     return NvTextInputOverlaySnapshot(
-      nodeId: s.nodeId(index),
-      rect: visualRect,
-      textStyle: textStyle,
-      visible: visible,
-      disabled: disabled,
-      zOrder: zOrder,
-      clipRect: clipRect,
-      transform: transform,
-      value: s.str(table, row, TextInputTable.value),
-      placeholder: s.str(table, row, TextInputTable.placeholder),
+      nodeId: s.nodeId(index), rect: visualRect, textStyle: textStyle, visible: visible, disabled: disabled,
+      zOrder: zOrder, clipRect: clipRect, transform: transform,
+      value: s.str(table, row, TextInputTable.value), placeholder: s.str(table, row, TextInputTable.placeholder),
       placeholderColorRgba: table.optU32(row, TextInputTable.placeholderColor),
-      secure: secure,
-      multiline: table.boolean(row, TextInputTable.multiline),
+      secure: secure, multiline: table.boolean(row, TextInputTable.multiline),
       readOnly: table.boolean(row, TextInputTable.readOnly),
-      inputKind: inputKind,
-      inputMode: table.enumValue(row, TextInputTable.inputMode),
+      inputKind: inputKind, inputMode: table.enumValue(row, TextInputTable.inputMode),
       autofill: table.optEnumValue(row, TextInputTable.autofill),
       maxLength: table.optU32(row, TextInputTable.maxLength) ?? 0,
-      valueGen: table.u32(row, TextInputTable.valueGen),
-      listeners: table.eventMask(row, TextInputTable.eventsWord),
+      valueGen: table.u32(row, TextInputTable.valueGen), listeners: table.eventMask(row, TextInputTable.eventsWord),
       innerPadding: NvTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
       spans: spans,
-      selectionStart: table.u32(row, TextInputTable.selectionStart),
-      selectionEnd: table.u32(row, TextInputTable.selectionEnd),
-      selectionGen: table.u32(row, TextInputTable.selectionGen),
+      selectionStart: table.u32(row, TextInputTable.selectionStart), selectionEnd: table.u32(row, TextInputTable.selectionEnd),
+      selectionGen: table.u32(row, TextInputTable.selectionGen), rectQueryStart: table.u32(row, TextInputTable.rectQueryStart),
+      rectQueryEnd: table.u32(row, TextInputTable.rectQueryEnd), rectQueryGen: table.u32(row, TextInputTable.rectQueryGen),
     );
   }
 
@@ -215,8 +175,14 @@ class _NvTextInputOverlayWidget extends StatefulWidget {
 class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   late final NvRichTextEditingController _textController;
   late final FocusNode _focusNode;
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey<EditableTextState> _editableKey = GlobalKey<EditableTextState>();
   final NvControlledText _controlled = NvControlledText();
   final NvControlledSelection _selection = NvControlledSelection();
+  final NvControlledSelectionRect _selectionRect = NvControlledSelectionRect();
+  final NvLiveRectInputCache _liveRectCache = NvLiveRectInputCache();
+  final List<int> _rectPayload = List<int>.filled(6, 0);
+  bool _rectScheduled = false;
   bool _wasFocused = false;
   bool _wasComposing = false;
   String _lastComposingText = '';
@@ -250,8 +216,13 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       );
     }
     _textController.addListener(_onEditingValueChanged);
-    _focusNode = FocusNode(debugLabel: 'NvTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
+    _scrollController.addListener(_onScrollChanged);
+    _focusNode = FocusNode(
+      debugLabel: 'NvTextInput(${snap.nodeId})',
+      onKeyEvent: (_, event) => handleOverlayKeyEvent(widget.controller, widget.snapshot.nodeId, event, _wasComposing),
+    )..addListener(_onFocusChanged);
     widget.controller.focusedNode.addListener(_onControllerFocusChanged);
+    _scheduleSelectionRectCheck(snap);
     if (widget.controller.focusedNodeId == snap.nodeId && snap.visible && !snap.disabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _onControllerFocusChanged();
@@ -290,6 +261,80 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     if (controllerChanged || oldWidget.snapshot.visible != snap.visible || oldWidget.snapshot.disabled != snap.disabled) {
       _onControllerFocusChanged();
     }
+    if ((oldWidget.snapshot.listeners & TextInputTable.listenerSelectionRect) != 0 &&
+        (snap.listeners & TextInputTable.listenerSelectionRect) == 0) {
+      _selectionRect.onUnsubscribed();
+      _liveRectCache.invalidate();
+    }
+    _scheduleSelectionRectCheck(snap);
+  }
+
+  void _scheduleSelectionRectCheck(NvTextInputOverlaySnapshot snap) {
+    final runQuery = _selectionRect.hasPendingQuery(snap.rectQueryGen);
+    final runLive = (snap.listeners & TextInputTable.listenerSelectionRect) != 0 && _focusNode.hasFocus;
+    if ((!runQuery && !runLive) || _rectScheduled) return;
+    _rectScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _rectScheduled = false;
+      if (!mounted || widget.controller.isDisposed) return;
+      final cur = widget.snapshot;
+      if (_selectionRect.hasPendingQuery(cur.rectQueryGen)) {
+        _emitSelectionRect(cur.rectQueryStart, cur.rectQueryEnd, cur.rectQueryGen);
+      }
+      if ((cur.listeners & TextInputTable.listenerSelectionRect) != 0 && _focusNode.hasFocus) {
+        _emitSelectionRect(NvTextInputSelectionPolicy.textInputRectQueryLive, NvTextInputSelectionPolicy.textInputRectQueryLive, 0);
+      }
+    });
+  }
+
+  void _onScrollChanged() {
+    if (mounted && (widget.snapshot.listeners & TextInputTable.listenerSelectionRect) != 0) {
+      _emitSelectionRect(NvTextInputSelectionPolicy.textInputRectQueryLive, NvTextInputSelectionPolicy.textInputRectQueryLive, 0);
+    }
+  }
+
+  void _emitSelectionRect(int queryStart, int queryEnd, int queryGen) {
+    final snap = widget.snapshot;
+    if (queryGen == 0) {
+      if ((snap.listeners & TextInputTable.listenerSelectionRect) == 0) return;
+    } else if (queryGen != snap.rectQueryGen || !_selectionRect.hasPendingQuery(queryGen)) {
+      return;
+    }
+    final val = _textController.value;
+    final composing = val.composing.isValid && !val.composing.isCollapsed;
+    final render = _editableKey.currentState?.renderEditable;
+    final scrollOff = _scrollController.hasClients ? _scrollController.offset : 0.0;
+    final rtl = render != null && render.textDirection == TextDirection.rtl;
+    if (queryGen == 0 && _liveRectCache.unchanged(
+          text: val.text, sel: val.selection, composing: composing, field: snap.rect, pad: snap.innerPadding,
+          scrollOffset: scrollOff, style: snap.textStyle, spans: snap.spans, secure: snap.secure,
+          inputKind: snap.inputKind, multiline: snap.multiline, rtl: rtl)) {
+      return;
+    }
+    final rect = measureEditableSelectionRect(
+      editableKey: _editableKey, fieldRect: snap.rect, innerPadding: snap.innerPadding,
+      text: val.text, liveSelection: val.selection, queryStart: queryStart, queryEnd: queryEnd,
+      composing: composing, queryGen: queryGen,
+    );
+    if (rect == null) return;
+    if (queryGen == 0) {
+      _liveRectCache.record(
+        text: val.text, sel: val.selection, composing: composing, field: snap.rect, pad: snap.innerPadding,
+        scrollOffset: scrollOff, style: snap.textStyle, spans: snap.spans, secure: snap.secure,
+        inputKind: snap.inputKind, multiline: snap.multiline, rtl: rtl);
+    }
+    if (!_selectionRect.shouldEmit(rect)) return;
+    encodeTextInputSelectionRectPayloadInto(rect, _rectPayload);
+    final delivered = widget.controller.tryDispatch(<RuntimeEvent>[
+      RuntimeEvent.table(TextInputTable.key, TextInputTable.eventSelectionRect, nodeId: snap.nodeId,
+          payload: _rectPayload, timestampUs: DateTime.now().microsecondsSinceEpoch),
+    ]);
+    if (delivered) {
+      if (queryGen != 0) _selectionRect.ackQuery(queryGen);
+    } else if (queryGen == 0) {
+      _selectionRect.onUnsubscribed();
+      _liveRectCache.invalidate();
+    }
   }
 
   void _onControllerFocusChanged() {
@@ -322,12 +367,9 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       _wasFocused = false;
       widget.controller.reportFocus(widget.snapshot.nodeId, focused: false);
     }
-    _textController
-      ..removeListener(_onEditingValueChanged)
-      ..dispose();
-    _focusNode
-      ..removeListener(_onFocusChanged)
-      ..dispose();
+    _textController..removeListener(_onEditingValueChanged)..dispose();
+    _scrollController..removeListener(_onScrollChanged)..dispose();
+    _focusNode..removeListener(_onFocusChanged)..dispose();
     super.dispose();
   }
 
@@ -339,47 +381,27 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
         nextSel = TextSelection(baseOffset: baseU16, extentOffset: extentU16);
       } else {
         final sel = _textController.selection;
-        if (sel.isValid) {
-          nextSel = TextSelection(
-            baseOffset: clampUtf16Offset(value, sel.baseOffset),
-            extentOffset: clampUtf16Offset(value, sel.extentOffset),
-          );
-        } else {
-          nextSel = TextSelection.collapsed(offset: value.length);
-        }
+        nextSel = sel.isValid
+            ? TextSelection(baseOffset: clampUtf16Offset(value, sel.baseOffset), extentOffset: clampUtf16Offset(value, sel.extentOffset))
+            : TextSelection.collapsed(offset: value.length);
       }
       _textController.value = TextEditingValue(text: value, selection: nextSel);
-      if (nextSel.isValid) {
-        _selection.recordSelection(
-          NvTextSelection.fromUtf16Offsets(value, nextSel.baseOffset, nextSel.extentOffset),
-        );
-      }
+      if (nextSel.isValid) _selection.recordSelection(NvTextSelection.fromUtf16Offsets(value, nextSel.baseOffset, nextSel.extentOffset));
     });
   }
 
   void _emitTableText(int eventId, String text, {List<int>? payload}) {
     widget.controller.dispatch(<RuntimeEvent>[
-      RuntimeEvent.tableText(
-        TextInputTable.key,
-        eventId,
-        text,
-        nodeId: widget.snapshot.nodeId,
-        payload: payload,
-        timestampUs: DateTime.now().microsecondsSinceEpoch,
-      ),
+      RuntimeEvent.tableText(TextInputTable.key, eventId, text,
+          nodeId: widget.snapshot.nodeId, payload: payload, timestampUs: DateTime.now().microsecondsSinceEpoch),
     ]);
   }
 
   void _emitSelectionIfSubscribed(NvTextSelection selection) {
     if ((widget.snapshot.listeners & TextInputTable.listenerSelectionChange) != 0) {
       widget.controller.dispatch(<RuntimeEvent>[
-        RuntimeEvent.table(
-          TextInputTable.key,
-          TextInputTable.eventSelectionChange,
-          nodeId: widget.snapshot.nodeId,
-          payload: encodeTextInputSelectionPayload(selection),
-          timestampUs: DateTime.now().microsecondsSinceEpoch,
-        ),
+        RuntimeEvent.table(TextInputTable.key, TextInputTable.eventSelectionChange, nodeId: widget.snapshot.nodeId,
+            payload: encodeTextInputSelectionPayload(selection), timestampUs: DateTime.now().microsecondsSinceEpoch),
       ]);
     }
   }
@@ -410,6 +432,9 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       } else if (slice != _lastComposingText) {
         _lastComposingText = slice;
         _emitCompositionIfSubscribed(TextInputTable.eventCompositionUpdate, slice);
+      }
+      if ((snap.listeners & TextInputTable.listenerSelectionRect) != 0) {
+        _emitSelectionRect(NvTextInputSelectionPolicy.textInputRectQueryLive, NvTextInputSelectionPolicy.textInputRectQueryLive, 0);
       }
       return incoming.text;
     }
@@ -452,12 +477,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
         _selection.recordSelection(liveSelection);
       }
       _emitTableText(TextInputTable.eventChange, clamped, payload: liveSelection?.toPayload());
+      if ((snap.listeners & TextInputTable.listenerSelectionRect) != 0) _scheduleSelectionRectCheck(snap);
       if (widget.controller.dispatchIsSynchronous) {
         final inBuild = SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks;
         if (!forceEndComposition && !inBuild && !widget.controller.isAbsorbingFrame) {
-          // Direct user input outside build/absorb: flush synchronously so controlled-text
-          // acceptance, transform, or rejection (and any controlled selection_gen) is read from
-          // the runtime's newly published frame.
           widget.controller.tick();
           if (widget.controller.isDisposed || !mounted) return clamped;
           return _applySyncVerdict(_readCurrentVerdict(), clamped);
@@ -487,6 +510,9 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
         _applyHostValue(clamped, controlledSelection: replayedSel);
       } else if (liveSelection != null && _selection.userSelectionChanged(liveSelection)) {
         _emitSelectionIfSubscribed(liveSelection);
+      }
+      if ((snap.listeners & TextInputTable.listenerSelectionRect) != 0) {
+        _emitSelectionRect(NvTextInputSelectionPolicy.textInputRectQueryLive, NvTextInputSelectionPolicy.textInputRectQueryLive, 0);
       }
     }
     return widget.controller.dispatchIsSynchronous ? _controlled.appValue : clamped;
@@ -543,11 +569,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     final focused = _focusNode.hasFocus;
     if (focused == _wasFocused) return;
     _wasFocused = focused;
+    if (focused) _scheduleSelectionRectCheck(widget.snapshot);
     if (!focused) {
       final val = _textController.value;
-      if (val.composing.isValid && !val.composing.isCollapsed) {
-        _reconcileEditingValue(val, forceEndComposition: true);
-      }
+      if (val.composing.isValid && !val.composing.isCollapsed) _reconcileEditingValue(val, forceEndComposition: true);
     }
     final nodeId = widget.snapshot.nodeId;
     if (focused && widget.controller.focusedNodeId == nodeId) return;
@@ -564,18 +589,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     final effectiveMultiline = snap.multiline && !masked;
     final enabled = snap.visible && !snap.disabled;
     final placeholderColor = snap.placeholderColorRgba != null
-        ? Color.fromARGB(
-            (snap.placeholderColorRgba! >>> 24) & 0xFF,
-            snap.placeholderColorRgba! & 0xFF,
-            (snap.placeholderColorRgba! >>> 8) & 0xFF,
-            (snap.placeholderColorRgba! >>> 16) & 0xFF,
-          )
-        : Color.fromARGB(
-            ((cursorColor.toARGB32() >>> 24) * 0.5).round().clamp(0, 255),
-            (cursorColor.toARGB32() >>> 16) & 0xFF,
-            (cursorColor.toARGB32() >>> 8) & 0xFF,
-            cursorColor.toARGB32() & 0xFF,
-          );
+        ? Color.fromARGB((snap.placeholderColorRgba! >>> 24) & 0xFF, snap.placeholderColorRgba! & 0xFF,
+            (snap.placeholderColorRgba! >>> 8) & 0xFF, (snap.placeholderColorRgba! >>> 16) & 0xFF)
+        : Color.fromARGB(((cursorColor.toARGB32() >>> 24) * 0.5).round().clamp(0, 255),
+            (cursorColor.toARGB32() >>> 16) & 0xFF, (cursorColor.toARGB32() >>> 8) & 0xFF, cursorColor.toARGB32() & 0xFF);
 
     return IgnorePointer(
       ignoring: !enabled,
@@ -599,8 +616,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
                 ),
               ),
             EditableText(
+              key: _editableKey,
               controller: _textController,
               focusNode: _focusNode,
+              scrollController: _scrollController,
               // Presses on the surface are inside the canvas's tap region: press focus decides.
               groupId: widget.controller,
               style: textStyle,
@@ -610,30 +629,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
               readOnly: snap.readOnly || !enabled,
               obscureText: masked,
               maxLines: effectiveMultiline ? null : 1,
-              keyboardType: NvTextInputFlutterHints.keyboardType(
-                secure: snap.secure,
-                multiline: snap.multiline,
-                inputKind: snap.inputKind,
-                inputMode: snap.inputMode,
-              ),
-              textInputAction: NvTextInputFlutterHints.inputAction(
-                secure: snap.secure,
-                multiline: snap.multiline,
-                inputKind: snap.inputKind,
-                inputMode: snap.inputMode,
-              ),
-              textCapitalization: NvTextInputFlutterHints.capitalization(
-                secure: snap.secure,
-                inputKind: snap.inputKind,
-                inputMode: snap.inputMode,
-                autofill: snap.autofill,
-              ),
-              autocorrect: NvTextInputFlutterHints.autocorrect(
-                secure: snap.secure,
-                inputKind: snap.inputKind,
-                inputMode: snap.inputMode,
-                autofill: snap.autofill,
-              ),
+              keyboardType: NvTextInputFlutterHints.keyboardType(secure: snap.secure, multiline: snap.multiline, inputKind: snap.inputKind, inputMode: snap.inputMode),
+              textInputAction: NvTextInputFlutterHints.inputAction(secure: snap.secure, multiline: snap.multiline, inputKind: snap.inputKind, inputMode: snap.inputMode),
+              textCapitalization: NvTextInputFlutterHints.capitalization(secure: snap.secure, inputKind: snap.inputKind, inputMode: snap.inputMode, autofill: snap.autofill),
+              autocorrect: NvTextInputFlutterHints.autocorrect(secure: snap.secure, inputKind: snap.inputKind, inputMode: snap.inputMode, autofill: snap.autofill),
               autofillHints: NvTextInputFlutterHints.autofillHints(snap.autofill),
               onSubmitted: _onSubmitted,
             ),

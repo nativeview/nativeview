@@ -216,24 +216,7 @@ impl Drop for TempZipGuard {
     }
 }
 
-fn ms_authed_request(
-    method: HttpMethod,
-    url: &str,
-    access_token: &SecretValue,
-    opts: &DeployOptions,
-) -> HttpRequest {
-    let bearer = SecretValue::new(
-        access_token.source_env(),
-        format!("Bearer {}", access_token.expose_secret()),
-    );
-    let mut req = HttpRequest::new(method, url)
-        .header("Accept", "application/json")
-        .secret_header("Authorization", bearer);
-    if let Some(t) = opts.timeout {
-        req = req.timeout(t);
-    }
-    req
-}
+use super::bearer_json_request as ms_authed_request;
 
 fn format_ms_error(
     action: &str,

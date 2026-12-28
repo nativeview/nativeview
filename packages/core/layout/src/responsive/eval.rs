@@ -61,6 +61,8 @@ pub(crate) fn semantic_state_of(store: &NodeStore, id: NodeId) -> InteractionSta
 
 /// Resolves live tracker + semantic `Accessibility` + `Interaction::disabled` state on `id`,
 /// skipping `Accessibility` reads when `needed` does not reference semantic or disabled bits.
+/// Suppresses `:hover` and `:active` whenever `id` or an ancestor is disabled in the store so
+/// disabled controls never paint hover/active backgrounds.
 #[inline]
 pub(crate) fn resolve_node_state(
     store: &NodeStore,
@@ -71,6 +73,12 @@ pub(crate) fn resolve_node_state(
     let mut state = interaction.map_or(InteractionState::NONE, |t| t.state(id));
     if needed.has_semantic() || needed.contains(InteractionState::DISABLED) {
         state |= semantic_state_of(store, id);
+    }
+    if state.intersects(InteractionState::HOVER | InteractionState::ACTIVE)
+        && (state.contains(InteractionState::DISABLED)
+            || nativeview_engine::is_subtree_disabled(store, id))
+    {
+        state = state.difference(InteractionState::HOVER | InteractionState::ACTIVE);
     }
     state
 }

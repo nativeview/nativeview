@@ -1,7 +1,7 @@
 //! Shared `PublishedScene` test builder for `nativeview-accessibility-windows` integration tests.
 
 use nativeview_abi::table::NvTableView;
-use nativeview_abi::{NvLayoutRect, NvSceneView, NvScrollOffset};
+use nativeview_abi::{NvLayoutRect, NvSceneFact, NvSceneView, NvScrollOffset, SceneFact};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 pub struct PublishedScene {
@@ -13,6 +13,9 @@ pub struct PublishedScene {
     pub removed_ids: Vec<u32>,
     pub moved_indices: Vec<u32>,
     pub dirty_resources: Vec<u32>,
+    #[allow(dead_code)]
+    pub box_kinds: Box<[u8]>,
+    pub facts: Vec<NvSceneFact>,
     pub frame_id: u64,
     pub scene_epoch: u32,
 }
@@ -56,9 +59,26 @@ impl PublishedScene {
             removed_ids,
             moved_indices: Vec::new(),
             dirty_resources: Vec::new(),
+            box_kinds: Box::default(),
+            facts: Vec::new(),
             frame_id,
             scene_epoch,
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn with_box_kinds(mut self, kinds: Vec<u8>) -> Self {
+        self.box_kinds = kinds.into_boxed_slice();
+        self.facts.clear();
+        if !self.box_kinds.is_empty() {
+            self.facts.push(NvSceneFact {
+                fact_id: nativeview_abi::Key64(SceneFact::BoxKinds.spec().id),
+                stride: 1,
+                count: self.box_kinds.len() as u32,
+                data: self.box_kinds.as_ptr(),
+            });
+        }
+        self
     }
 
     pub fn view(&self, store: &NodeStore) -> NvSceneView {
@@ -75,6 +95,7 @@ impl PublishedScene {
             children_slab_len: store.children_slab().len() as u32,
             table_count: self.tables.len() as u32,
             scroll_count: self.scrolls.len() as u32,
+            fact_count: self.facts.len() as u32,
             rows: rows.as_ptr().cast(),
             rects: self.rects.as_ptr(),
             text_slab: store.text_slab().as_ptr(),
@@ -85,6 +106,7 @@ impl PublishedScene {
             dirty_resources: self.dirty_resources.as_ptr(),
             tables: self.tables.as_ptr(),
             scroll_offsets: self.scrolls.as_ptr(),
+            facts: self.facts.as_ptr(),
             ..NvSceneView::default()
         }
     }

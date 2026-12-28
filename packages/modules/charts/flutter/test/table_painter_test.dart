@@ -597,4 +597,36 @@ void main() {
 
     painter.dispose();
   });
+
+  test('NvChartPainter reuses Cartesian axis/bar cache across selection-only repaints', () async {
+    const spec = NvChartSpecData(
+      kind: NvChartKind.bar,
+      xLabels: <String>['Q1', 'Q2', 'Q3'],
+      series: <NvChartSeries>[
+        NvChartSeries(
+          name: 'Rev',
+          points: <NvChartDataPoint>[
+            NvChartDataPoint(x: 0, y: 40),
+            NvChartDataPoint(x: 1, y: 80),
+            NvChartDataPoint(x: 2, y: 60),
+          ],
+        ),
+      ],
+    );
+    final p = NvChartPainter();
+    const bounds = Rect.fromLTWH(0, 0, 240, 140);
+    await rasterize(240, 140, (c) => p.paint(c, bounds, spec, NvChartPalette.defaultDark));
+    expect(p.debugCartesianCacheRebuilds, 1);
+    await rasterize(
+      240,
+      140,
+      (c) => p.paint(c, bounds, spec, NvChartPalette.defaultDark, selected: const NvChartSelection(0, 1)),
+    );
+    await rasterize(
+      240,
+      140,
+      (c) => p.paint(c, bounds, spec, NvChartPalette.defaultDark, selected: const NvChartSelection(0, 2)),
+    );
+    expect(p.debugCartesianCacheRebuilds, 1, reason: 'selection-only repaints must hit Cartesian cache');
+  });
 }

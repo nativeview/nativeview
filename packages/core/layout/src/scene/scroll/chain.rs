@@ -108,6 +108,11 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
     }
 
     #[inline]
+    fn is_rtl(&self, store: &NodeStore, node: NodeId) -> bool {
+        cascade_of(self.layout, self.interaction).is_rtl(store, node)
+    }
+
+    #[inline]
     fn is_top_layer_boundary(&self, node: NodeId) -> bool {
         self.overlays.get(node).is_some()
     }
@@ -131,7 +136,7 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
         super::snap::resolve_scene_axis_snap(
             store,
             |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
+            cascade,
             is_rtl,
             node,
             axis,
@@ -170,6 +175,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
 
         let mut effective_start = start;
+        let inert_start = self.is_inert_under_modal(store, effective_start);
+        if inert_start {
+            if is_smooth_px
+                && matches!(
+                    touch_phase,
+                    ScrollTouchPhase::Moved | ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled
+                )
+                && self.scroll_physics.latched_target().is_some()
+            {
+                let end = ScrollGestureEnd {
+                    cancelled: true,
+                    release_velocity: None,
+                };
+                self.finish_scroll_gesture(store, now_ms, end);
+            }
+            return ScrollChainOutcome {
+                consumed_x: false,
+                consumed_y: false,
+                any_visual_changed: !self.scroll.chain_changed_scratch.is_empty(),
+                any_clamped_changed: !self.scroll.chain_clamped_scratch.is_empty(),
+                active_physics: self.scroll_physics.has_active(),
+            };
+        }
         if is_smooth_px {
             match touch_phase {
                 ScrollTouchPhase::Started => {
@@ -183,13 +211,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         .on_gesture_start(store, &bounds, start, now_ms);
                 }
                 ScrollTouchPhase::Moved | ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
-                    if let Some(latched) = self.scroll_physics.latched_target()
-                        && store.is_live(latched)
-                        && !self.is_inert_under_modal(store, latched)
-                    {
-                        let (ax, ay) = self.scroll_axes_allow(store, latched);
-                        if ax || ay {
-                            effective_start = latched;
+                    if let Some(latched) = self.scroll_physics.latched_target() {
+                        if !store.is_live(latched) || self.is_inert_under_modal(store, latched) {
+                            // Even when `start` itself is inside a newly opened modal, release any
+                            // latched gesture behind the modal so it springs back immediately.
+                            self.finish_scroll_gesture(
+                                store,
+                                now_ms,
+                                ScrollGestureEnd {
+                                    cancelled: true,
+                                    release_velocity: None,
+                                },
+                            );
+                        } else {
+                            let (ax, ay) = self.scroll_axes_allow(store, latched);
+                            if ax || ay {
+                                effective_start = latched;
+                            }
                         }
                     }
                 }
@@ -245,8 +283,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     remaining: (rem_x, rem_y),
                     ..Default::default()
                 };
+                let is_rtl = self.style_cascade().is_rtl(store, id);
                 self.scroll_physics
-                    .on_scroll_delta(&ctx, rem_x, rem_y, kind, &mut res);
+                    .on_scroll_delta_with_rtl(&ctx, rem_x, rem_y, kind, is_rtl, &mut res);
 
                 if res.clamped_changed {
                     self.scroll.set_raw(id, res.next_offset.0, res.next_offset.1);
@@ -293,22 +332,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if is_smooth_px {
             if rem_x.abs() > 1e-4
                 && let Some(target) = last_auto_x
-                && self.scroll_physics.on_outermost_overscroll(
+            {
+                let target_rtl = self.style_cascade().is_rtl(store, target.node);
+                if self.scroll_physics.on_outermost_overscroll_with_rtl(
                     &target.as_ctx(store),
                     ScrollAxis::X,
                     rem_x,
                     kind,
-                )
-            {
-                push_unique_node(&mut self.scroll.chain_changed_scratch, target.node);
+                    target_rtl,
+                ) {
+                    push_unique_node(&mut self.scroll.chain_changed_scratch, target.node);
+                }
             }
             if rem_y.abs() > 1e-4
                 && let Some(target) = last_auto_y
-                && self.scroll_physics.on_outermost_overscroll(
+                && self.scroll_physics.on_outermost_overscroll_with_rtl(
                     &target.as_ctx(store),
                     ScrollAxis::Y,
                     rem_y,
                     kind,
+                    false,
                 )
             {
                 push_unique_node(&mut self.scroll.chain_changed_scratch, target.node);
@@ -402,7 +445,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// `none` keep the delta, so the container counts as consuming), and top-layer isolation.
     /// Pure: the gesture arena asks it once at the slop.
     pub fn scroll_chain_can_consume(&self, store: &NodeStore, start: NodeId, dx: f32, dy: f32) -> bool {
-        let wants = |d: f32, offset: f32, max: f32| (d > 1e-4 && offset < max - 1e-3) || (d < -1e-4 && offset > 1e-3);
+        if self.is_inert_under_modal(store, start) {
+            return false;
+        }
+        let wants = |d: f32, offset: f32, lo: f32, hi: f32| {
+            (d > 1e-4 && offset < hi - 1e-3) || (d < -1e-4 && offset > lo + 1e-3)
+        };
         let mut cur = Some(start);
         for _ in 0..MAX_TREE_DEPTH {
             let Some(id) = cur else {
@@ -414,7 +462,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let (ax, ay) = self.scroll_axes_allow(store, id);
                 if ax || ay {
                     let (ox, oy) = self.scroll.get(id);
-                    if (ax && wants(dx, ox, max_x)) || (ay && wants(dy, oy, max_y)) {
+                    let (lo_x, hi_x) = if self.style_cascade().is_rtl(store, id) {
+                        (-max_x, 0.0)
+                    } else {
+                        (0.0, max_x)
+                    };
+                    if (ax && wants(dx, ox, lo_x, hi_x)) || (ay && wants(dy, oy, 0.0, max_y)) {
                         return true;
                     }
                     let (ob_x, ob_y, bounce) = match store.try_row::<Scroll>(id) {

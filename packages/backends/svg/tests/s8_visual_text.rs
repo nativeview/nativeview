@@ -83,6 +83,8 @@ fn svg_exports_conic_wedges_skew_transform_and_decoration_styles() {
     // Conic gradient renders clipped wedge fan (`<clipPath` + multiple `<path d="M...L...Z"`).
     assert!(svg.contains("<clipPath"), "conic must clip its wedge fan: {svg}");
     assert!(svg.matches(" Z\"").count() >= 36 || svg.matches("Z\"").count() >= 36, "expected conic wedge paths");
+    assert!(svg.contains("transform-box:fill-box"), "{svg}");
+    assert!(svg.contains("transform-origin:center"), "{svg}");
     // Skew transform appears in matrix(...)
     assert!(svg.contains("transform=\"matrix("), "skewed box must emit transform matrix");
     // Dotted/dashed/wavy decoration markers when system fonts are available.

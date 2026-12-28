@@ -355,7 +355,7 @@ impl RuntimeBuilder {
     /// Builds and initializes the configured [`SurfaceRuntime`] on the current owner thread.
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
-        let scene = if self.headless {
+        let mut scene = if self.headless {
             None
         } else {
             let layout: DynLayoutEngine = self
@@ -401,6 +401,9 @@ impl RuntimeBuilder {
             .direct_event_hub
             .unwrap_or_else(|| Arc::clone(crate::direct::DirectEventHub::global_arc()));
         let host_router = RuntimeHostRouter::new(Arc::clone(&wake), Arc::clone(&direct_event_hub));
+        if let Some(ref mut s) = scene {
+            let _ = s.set_display_corners(host_router.window_state().display_corners());
+        }
         // Unwind guard ensures `app` is unbound and dropped BEFORE `host_binding` if either
         // `bind_host` or `install_wake_bridge` panics during `build()`.
         let mut init_guard = crate::direct::AttachAppGuard {
@@ -427,6 +430,11 @@ impl RuntimeBuilder {
             init_guard.direct_binding = Some(direct);
             a.bind_host(Some(callbacks));
             a.bind_direct_host(Some(direct_env));
+            if let Some(ref s) = scene {
+                a.set_host_text_measurer(Some(nativeview_engine::HostTextMeasurer::new(
+                    Arc::clone(s.text_measurer()),
+                )));
+            }
             if a.install_wake_bridge(Arc::clone(&wake)) || seeded > 0 {
                 wake.trigger();
             }
@@ -485,6 +493,7 @@ impl RuntimeBuilder {
                         .as_ref()
                         .map_or(nativeview_abi::SurfaceToken::NULL.to_u64(), |b| b.token().to_u64()),
                 ),
+                paragraph_hooks: crate::c_api::paragraph_hooks::HostParagraphHookState::default(),
                 inner: UnsafeCell::new(RuntimeInner {
                 app,
                 app_tick_hooks: Vec::new(),

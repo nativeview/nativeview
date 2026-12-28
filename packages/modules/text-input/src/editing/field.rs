@@ -31,8 +31,12 @@ pub struct FieldText<'a> {
     shown: Cow<'a, str>,
     /// Text of an input method that is not in the value yet, in the text shown.
     preedit: Option<Range<usize>>,
+    /// Active IME preedit cursor/selection byte range relative to `preedit`, if reported by OS.
+    preedit_cursor: Option<(usize, usize)>,
     secure: bool,
     multiline: bool,
+    rtl: bool,
+    cell_width: Option<f32>,
     style: TextStyle<&'a str>,
     ranges: Vec<StyledRange>,
     layout: TextLayout,
@@ -64,7 +68,12 @@ impl<'a> FieldText<'a> {
         );
         let secure = is_secure_node(store, node);
         let multiline = is_multiline_node(store, node) && !secure;
-        let caret = focus.map(|f| clamp_grapheme_boundary(value, f.caret_byte_index));
+        let rtl = nativeview_tables::tables::is_node_rtl(store, node);
+        let cell_width = measurer
+            .cell_grid_size()
+            .map(|(w, _)| w)
+            .filter(|w| w.is_finite() && *w > 0.0);
+        let caret = focus.map(|f| clamp_grapheme_boundary(value, f.caret_byte_index.raw()));
         let mut shown = if secure {
             Cow::Owned(BULLET.repeat(grapheme_count(value)))
         } else {
@@ -86,6 +95,9 @@ impl<'a> FieldText<'a> {
                 shown.to_mut().insert_str(start, text);
                 start..start + text.len()
             });
+        let preedit_cursor = focus
+            .and_then(|f| f.ime_preedit_cursor)
+            .filter(|_| preedit.is_some());
         let spans = store
             .try_row::<TextInput>(node)
             .and_then(|row| painted_spans(store, row, secure));
@@ -96,8 +108,11 @@ impl<'a> FieldText<'a> {
             value,
             shown,
             preedit,
+            preedit_cursor,
             secure,
             multiline,
+            rtl,
+            cell_width,
             style,
             ranges,
             layout,
@@ -105,26 +120,68 @@ impl<'a> FieldText<'a> {
             scroll: (0.0, 0.0),
         };
         if let Some(caret) = caret {
-            out.scroll_to(measurer, caret);
+            out.scroll_to(caret);
         }
         out
     }
 
-    /// Scrolls as little as shows the caret (or the end of the text being composed).
-    fn scroll_to(&mut self, measurer: &dyn TextMeasurer, caret: usize) {
-        let shown = self
-            .preedit
-            .as_ref()
-            .map_or_else(|| self.to_shown(caret), |p| p.end);
+    /// Resolved byte offset in `self.shown` for the live caret: honors `preedit_cursor` while
+    /// composing (falling back to the end of preedit), else maps `offset` into `self.shown`.
+    /// Shared across scrolling, painting (`caret`), and geometry reporting (`selection_rect`).
+    fn resolved_caret_shown(&self, offset: usize) -> usize {
+        if let Some(p) = &self.preedit {
+            if let Some((_, ce)) = self.preedit_cursor {
+                let c = clamp_grapheme_boundary(&self.shown[p.clone()], ce.min(p.len()));
+                return p.start + c;
+            }
+            return p.end;
+        }
+        self.to_shown(offset)
+    }
+
+    /// Scrolls as little as shows the caret (or active preedit cursor).
+    fn scroll_to(&mut self, caret: usize) {
+        let shown = self.resolved_caret_shown(caret);
         let caret = self.layout.caret(&self.shown, shown);
         if self.multiline {
             self.scroll.1 = (caret.y + caret.height - self.rect.height.max(caret.height)).max(0.0);
         } else {
-            let room = match measurer.cell_grid_size() {
-                Some((cell, _)) if cell.is_finite() && cell > 0.0 => self.rect.width - cell,
-                _ => (self.rect.width - CARET_WIDTH - 2.0).max(1.0),
+            let room = match self.cell_width {
+                Some(cell) => {
+                    let caret_gw = if self.preedit.is_some() || self.secure {
+                        cell
+                    } else {
+                        self.layout
+                            .clusters
+                            .iter()
+                            .find(|c| c.start <= shown && shown < c.end)
+                            .map_or(cell, |c| c.width.max(cell))
+                            .min(self.rect.width.max(cell))
+                    };
+                    self.rect.width - caret_gw
+                }
+                None => (self.rect.width - CARET_WIDTH - 2.0).max(1.0),
             };
-            self.scroll.0 = (caret.x - room.max(0.0)).max(0.0);
+            let mut sx = (caret.x - room.max(0.0)).max(0.0);
+            // Snap discrete cell-grid horizontal scroll onto a grapheme boundary so wide CJK/emoji
+            // glyphs align identically with `tui/src/paint.rs`.
+            if sx > 0.0 && self.layout.cells && !self.secure {
+                for c in &self.layout.clusters {
+                    if c.width > 0.0 && c.x < sx && c.x + c.width > sx {
+                        let next_start = c.x + c.width;
+                        if next_start <= caret.x && caret.x <= next_start + room.max(0.0) {
+                            sx = next_start;
+                        } else {
+                            sx = c.x;
+                        }
+                        break;
+                    }
+                    if c.x >= sx {
+                        break;
+                    }
+                }
+            }
+            self.scroll.0 = sx;
         }
     }
 
@@ -198,18 +255,37 @@ impl<'a> FieldText<'a> {
         }
     }
 
-    fn caret_in(&self, shown: usize) -> LayoutRect {
-        let c = self.layout.caret(&self.shown, shown);
-        self.placed(c.x, c.y, CARET_WIDTH, c.height)
+    /// Right-alignment horizontal offset for discrete cell-grid RTL lines, matching `tui/src/paint.rs`.
+    fn cell_line_rtl_pad(&self, line_ix: usize) -> f32 {
+        if !(self.layout.cells && self.rtl && self.scroll.0 == 0.0) {
+            return 0.0;
+        }
+        let line_w = self.layout.lines.get(line_ix).map_or(0.0, |line| {
+            self.layout.clusters[line.clusters.clone()]
+                .last()
+                .map_or(0.0, |cl| cl.x + cl.width)
+        });
+        (self.rect.width - line_w).max(0.0)
     }
 
-    /// The caret at `offset`; while composing, behind the composed text.
+    fn caret_in(&self, shown: usize) -> LayoutRect {
+        let c = self.layout.caret(&self.shown, shown);
+        let cw = self.cell_width.unwrap_or(CARET_WIDTH);
+        let mut x = c.x;
+        if self.layout.cells && self.rtl {
+            if self.shown.is_empty() {
+                x = (self.rect.width - cw).max(0.0);
+            } else if self.scroll.0 == 0.0 {
+                let rtl_pad = self.cell_line_rtl_pad(self.layout.line_at(shown));
+                x = (rtl_pad + c.x).min((self.rect.width - cw).max(0.0));
+            }
+        }
+        self.placed(x, c.y, cw, c.height)
+    }
+
+    /// The caret at `offset`; while composing, at the active preedit cursor (else preedit end).
     pub fn caret(&self, offset: usize) -> LayoutRect {
-        self.caret_in(
-            self.preedit
-                .as_ref()
-                .map_or_else(|| self.to_shown(offset), |p| p.end),
-        )
+        self.caret_in(self.resolved_caret_shown(offset))
     }
 
     /// Where an input method puts its window: the first line of the text being composed, else the
@@ -239,6 +315,215 @@ impl<'a> FieldText<'a> {
     /// The boxes of a selection, line by line, cut at the sides of the field.
     pub fn boxes(&self, range: Range<usize>) -> Vec<LayoutRect> {
         self.boxes_in(self.to_shown(range.start)..self.to_shown(range.end))
+    }
+
+    /// Surface-space bounding rectangle covering `range` (collapsed caret when `start == end`,
+    /// union bounding box across all visual lines when `start < end`), with `clipped`, `rtl`, and
+    /// `composing` metadata. Reuses `boxes_scratch` so steady-state queries allocate zero heap
+    /// memory.
+    ///
+    /// When `live_composing` is `true` and an IME preedit is active, collapsed queries honor the
+    /// live `ime_preedit_cursor` inside the preedit span (falling back to the end of preedit).
+    /// Explicit committed-text queries (`live_composing == false`) always measure committed buffer
+    /// offsets even while a preedit is active.
+    pub fn selection_rect_with_scratch(
+        &self,
+        range: Range<usize>,
+        live_composing: bool,
+        composing: bool,
+        scale: f32,
+        query_gen: u32,
+        boxes_scratch: &mut Vec<nativeview_layout::CaretRect>,
+    ) -> crate::TextSelectionRect {
+        let start = clamp_grapheme_boundary(self.value, range.start);
+        let end = clamp_grapheme_boundary(self.value, range.end);
+        let (lo, hi) = if start <= end { (start, end) } else { (end, start) };
+        let rtl = self.reads_from_right(end);
+        let vp = self.rect;
+        let vp_right = vp.x + vp.width;
+        let vp_bottom = vp.y + vp.height;
+
+        if lo == hi {
+            if live_composing
+                && let Some(p) = &self.preedit
+                && let Some((cs, ce)) = self.preedit_cursor
+            {
+                let p_len = p.len();
+                let c0 = clamp_grapheme_boundary(&self.shown[p.clone()], cs.min(p_len));
+                let c1 = clamp_grapheme_boundary(&self.shown[p.clone()], ce.min(p_len));
+                let (clo, chi) = if c0 <= c1 { (c0, c1) } else { (c1, c0) };
+                if clo < chi {
+                    return self.union_shown_range(
+                        (p.start + clo)..(p.start + chi),
+                        rtl,
+                        composing,
+                        scale,
+                        query_gen,
+                        boxes_scratch,
+                    );
+                }
+                let raw = self.caret_in(p.start + chi);
+                let clipped = raw.x < vp.x - 0.5
+                    || raw.x + raw.width > vp_right + 0.5
+                    || raw.y < vp.y - 0.5
+                    || raw.y + raw.height > vp_bottom + 0.5;
+                let placed = super::geometry::snap_caret_rect(
+                    raw,
+                    vp,
+                    super::geometry::sanitize_scale(scale),
+                );
+                return crate::TextSelectionRect {
+                    x: placed.x,
+                    y: placed.y,
+                    width: placed.width,
+                    height: placed.height,
+                    is_range: false,
+                    clipped,
+                    rtl,
+                    composing,
+                    query_gen,
+                };
+            }
+            let raw = if live_composing {
+                self.caret(hi)
+            } else {
+                self.caret_in(self.to_shown(hi))
+            };
+            let clipped = raw.x < vp.x - 0.5
+                || raw.x + raw.width > vp_right + 0.5
+                || raw.y < vp.y - 0.5
+                || raw.y + raw.height > vp_bottom + 0.5;
+            let placed = super::geometry::snap_caret_rect(
+                raw,
+                vp,
+                super::geometry::sanitize_scale(scale),
+            );
+            return crate::TextSelectionRect {
+                x: placed.x,
+                y: placed.y,
+                width: placed.width,
+                height: placed.height,
+                is_range: false,
+                clipped,
+                rtl,
+                composing,
+                query_gen,
+            };
+        }
+
+        let shown_lo = self.to_shown(lo);
+        let shown_hi = self.to_shown(hi);
+        self.union_shown_range(
+            shown_lo..shown_hi,
+            rtl,
+            composing,
+            scale,
+            query_gen,
+            boxes_scratch,
+        )
+    }
+
+    fn union_shown_range(
+        &self,
+        shown_range: Range<usize>,
+        rtl: bool,
+        composing: bool,
+        scale: f32,
+        query_gen: u32,
+        boxes_scratch: &mut Vec<nativeview_layout::CaretRect>,
+    ) -> crate::TextSelectionRect {
+        let fallback_shown = shown_range.end;
+        let vp = self.rect;
+        let vp_right = vp.x + vp.width;
+        let vp_bottom = vp.y + vp.height;
+        boxes_scratch.clear();
+        self.layout.boxes_into(&self.shown, shown_range, boxes_scratch);
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        let mut clipped = false;
+        for &b in boxes_scratch.iter() {
+            let x_shift = if self.layout.cells && self.rtl && self.scroll.0 == 0.0 {
+                let line_ix = self
+                    .layout
+                    .lines
+                    .iter()
+                    .position(|l| (l.y - b.y).abs() < 0.5)
+                    .unwrap_or(0);
+                self.cell_line_rtl_pad(line_ix)
+            } else {
+                0.0
+            };
+            let placed = self.placed(b.x + x_shift, b.y, b.width, b.height);
+            let r_end = placed.x + placed.width;
+            let r_bot = placed.y + placed.height;
+            if placed.x < vp.x - 0.5
+                || r_end > vp_right + 0.5
+                || placed.y < vp.y - 0.5
+                || r_bot > vp_bottom + 0.5
+            {
+                clipped = true;
+            }
+            let cx0 = placed.x.max(vp.x);
+            let cx1 = r_end.min(vp_right);
+            let cy0 = placed.y.max(vp.y);
+            let cy1 = r_bot.min(vp_bottom);
+            if cx1 > cx0 && cy1 > cy0 {
+                min_x = min_x.min(cx0);
+                min_y = min_y.min(cy0);
+                max_x = max_x.max(cx1);
+                max_y = max_y.max(cy1);
+            }
+        }
+        if !min_x.is_finite() {
+            let fallback = super::geometry::snap_caret_rect(
+                self.caret_in(fallback_shown),
+                vp,
+                super::geometry::sanitize_scale(scale),
+            );
+            return crate::TextSelectionRect {
+                x: fallback.x,
+                y: fallback.y,
+                width: fallback.width,
+                height: fallback.height,
+                is_range: true,
+                clipped: true,
+                rtl,
+                composing,
+                query_gen,
+            };
+        }
+        crate::TextSelectionRect {
+            x: min_x,
+            y: min_y,
+            width: (max_x - min_x).max(0.0),
+            height: (max_y - min_y).max(0.0),
+            is_range: true,
+            clipped,
+            rtl,
+            composing,
+            query_gen,
+        }
+    }
+
+    /// Convenience wrapper over [`Self::selection_rect_with_scratch`] for one-shot callers.
+    pub fn selection_rect(
+        &self,
+        range: Range<usize>,
+        composing: bool,
+        scale: f32,
+        query_gen: u32,
+    ) -> crate::TextSelectionRect {
+        let mut scratch = Vec::new();
+        self.selection_rect_with_scratch(
+            range,
+            composing && query_gen == 0,
+            composing,
+            scale,
+            query_gen,
+            &mut scratch,
+        )
     }
 
     /// The boxes under the text being composed.
@@ -286,7 +571,7 @@ impl<'a> FieldText<'a> {
     /// Whether the line that `offset` stands on reads from right to left.
     pub fn reads_from_right(&self, offset: usize) -> bool {
         let line = self.layout.line_at(self.to_shown(offset));
-        self.layout.lines.get(line).is_some_and(|line| line.rtl)
+        self.layout.lines.get(line).is_some_and(|line| line.rtl) || (self.layout.cells && self.rtl)
     }
 
     /// Start and end of the visual line that `offset` stands on.

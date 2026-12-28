@@ -20,30 +20,30 @@ use nativeview_tables::tables::register_core_tables;
 
 use crate::projection::{ProjectionAnimation, WebProjection};
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> LayoutRect {
+pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> LayoutRect {
     LayoutRect { x, y, width: w, height: h }
 }
 
 /// A fake browser: committed store plus the rectangles `getBoundingClientRect()` returns.
-struct Page {
+pub(super) struct Page {
     store: NodeStore,
-    web: WebProjection,
+    pub(super) web: WebProjection,
     rects: RefCell<HashMap<NodeId, LayoutRect>>,
-    now_ms: f64,
+    pub(super) now_ms: f64,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         register_core_tables();
         Self { store: NodeStore::new(), web: WebProjection::default(), rects: RefCell::default(), now_ms: 0.0 }
     }
 
-    fn set(&self, id: NodeId, r: LayoutRect) {
+    pub(super) fn set(&self, id: NodeId, r: LayoutRect) {
         self.rects.borrow_mut().insert(id, r);
     }
 
     /// One live commit: `before` sees the old rects, `layout` moves boxes, `after` plans.
-    fn commit<R>(
+    pub(super) fn commit<R>(
         &mut self,
         animation_s: Option<f32>,
         f: impl FnOnce(&mut Transaction<'_>) -> R,
@@ -62,7 +62,7 @@ impl Page {
     }
 }
 
-fn child(tx: &mut Transaction<'_>, spec: Option<LayoutProjection>) -> NodeId {
+pub(super) fn child(tx: &mut Transaction<'_>, spec: Option<LayoutProjection>) -> NodeId {
     let n = tx.create();
     let mut kids = tx.store().children(NodeId::ROOT).to_vec();
     kids.push(n);
@@ -71,16 +71,16 @@ fn child(tx: &mut Transaction<'_>, spec: Option<LayoutProjection>) -> NodeId {
     n
 }
 
-fn shared(cfg: SharedElementConfig) -> Option<LayoutProjection> {
+pub(super) fn shared(cfg: SharedElementConfig) -> Option<LayoutProjection> {
     Some(LayoutProjection { layout_id: Key64::of("photo"), shared: cfg, ..LayoutProjection::new(LayoutAnimMode::None) })
 }
 
-fn anim(plan: &[ProjectionAnimation], id: NodeId) -> &ProjectionAnimation {
+pub(super) fn anim(plan: &[ProjectionAnimation], id: NodeId) -> &ProjectionAnimation {
     plan.iter().find(|a| a.node == id).expect("animated")
 }
 
 /// `(tx, ty, sx, sy)` parsed back from a planned `transform`.
-fn parse(t: &str) -> [f32; 4] {
+pub(super) fn parse(t: &str) -> [f32; 4] {
     let nums: Vec<f32> = t
         .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e'))
         .filter_map(|s| s.parse().ok())
@@ -625,69 +625,3 @@ fn shared_element_only_indicators_skip_measurement_on_unrelated_commits_and_stil
     assert!(plan.iter().any(|a| a.node == tab2), "shared-element handoff must still fly on swap");
 }
 
-#[test]
-fn zero_current_time_commits_advance_by_wall_time_and_settle() {
-    let mut p = Page::new();
-    let (a, _) = p.commit(
-        None,
-        |tx| child(tx, Some(LayoutProjection::new(LayoutAnimMode::Position))),
-        |p, &a| p.set(a, rect(0.0, 0.0, 40.0, 20.0)),
-    );
-    p.now_ms = 16.0;
-    let (_, plan0) = p.commit(
-        None,
-        |tx| tx.set_children(NodeId::ROOT, &[a]),
-        |p, _| p.set(a, rect(160.0, 0.0, 40.0, 20.0)),
-    );
-    let tx0 = parse(&anim(&plan0, a).frames[0].transform)[0];
-    assert!((tx0 + 160.0).abs() < 1e-2, "expected initial inversion -160px, got {tx0}");
-
-    // Simulate 60fps sibling commits where newly launched WAAPI animations report `currentTime == 0.0`.
-    let mut last_plan = plan0;
-    for _ in 0..80 {
-        p.now_ms += 16.666;
-        let (_, plan) = p.commit(
-            Some(0.0),
-            |tx| tx.set_children(NodeId::ROOT, &[a]),
-            |_, _| {},
-        );
-        last_plan = plan;
-    }
-    assert!(
-        last_plan.is_empty(),
-        "repeated 60fps commits with currentTime == 0.0 must advance by wall time and settle, got {last_plan:?}"
-    );
-}
-
-#[test]
-fn wall_time_fallback_respects_time_scale_and_ignores_non_finite_clocks() {
-    let mut p = Page::new();
-    p.web.set_time_scale(0.25);
-    let (a, _) = p.commit(
-        None,
-        |tx| child(tx, Some(LayoutProjection::new(LayoutAnimMode::Position))),
-        |p, &a| p.set(a, rect(0.0, 0.0, 40.0, 20.0)),
-    );
-    p.now_ms = 100.0;
-    let (_, plan0) = p.commit(
-        None,
-        |tx| tx.set_children(NodeId::ROOT, &[a]),
-        |p, _| p.set(a, rect(160.0, 0.0, 40.0, 20.0)),
-    );
-    let tx0 = parse(&anim(&plan0, a).frames[0].transform)[0];
-
-    // A non-finite timestamp must not poison `clock_ms` or stall subsequent commits.
-    p.now_ms = f64::NAN;
-    let (_, plan_nan) = p.commit(Some(0.0), |tx| tx.set_children(NodeId::ROOT, &[a]), |_, _| {});
-    let tx_nan = parse(&anim(&plan_nan, a).frames[0].transform)[0];
-    assert!((tx_nan - tx0).abs() < 1e-2, "NaN clock should advance by 0 without corrupting pose");
-
-    // 400ms of wall time at 0.25x = 100ms of flight time: must advance partway, not settle yet.
-    p.now_ms = 500.0;
-    let (_, plan_slow) = p.commit(Some(0.0), |tx| tx.set_children(NodeId::ROOT, &[a]), |_, _| {});
-    let tx_slow = parse(&anim(&plan_slow, a).frames[0].transform)[0];
-    assert!(
-        tx_slow > tx0 + 10.0 && tx_slow < -5.0,
-        "0.25x wall-time fallback should advance partway (tx0={tx0}, tx_slow={tx_slow})"
-    );
-}

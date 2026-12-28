@@ -429,8 +429,8 @@ fn transition_and_starting_utilities_lower_and_compose_via_cn() {
     .resolve(&theme, &env);
     let m = s.motion_style().expect("motion spec attached");
     assert_eq!(m.target, Some(TransitionTarget::Colors));
-    assert_eq!(m.duration_ms, Some(200));
-    assert_eq!(m.delay_ms, Some(50));
+    assert_eq!(m.duration_ms, Some(nativeview_abi::DurationMs(200)));
+    assert_eq!(m.delay_ms, Some(nativeview_abi::DurationMs(50)));
     assert_eq!(m.starting_opacity, Some(0.0));
     assert_eq!(m.starting_scale, Some(0.95));
     assert_eq!(m.starting_translate_x, Some(8.0));
@@ -441,8 +441,8 @@ fn transition_and_starting_utilities_lower_and_compose_via_cn() {
         .resolve(&theme, &env);
     let bm = bez.motion_style().expect("bezier motion spec");
     assert_eq!(bm.target, Some(TransitionTarget::Opacity));
-    assert_eq!(bm.duration_ms, Some(250));
-    assert_eq!(bm.delay_ms, Some(100));
+    assert_eq!(bm.duration_ms, Some(nativeview_abi::DurationMs(250)));
+    assert_eq!(bm.delay_ms, Some(nativeview_abi::DurationMs(100)));
 
     let overridden = cn((
         tw!("transition-all duration-300 ease-in-out"),
@@ -451,13 +451,13 @@ fn transition_and_starting_utilities_lower_and_compose_via_cn() {
     .resolve(&theme, &env);
     let om = overridden.motion_style().expect("overridden motion spec");
     assert_eq!(om.target, Some(TransitionTarget::None));
-    assert_eq!(om.duration_ms, Some(300));
+    assert_eq!(om.duration_ms, Some(nativeview_abi::DurationMs(300)));
 
     // `transition-shape` animates corner radii, corner shapes, and the corner curve.
     let shape = tw!("rounded-xl corner-bevel transition-shape duration-500").resolve(&theme, &env);
     let sm = shape.motion_style().expect("shape motion spec");
     assert_eq!(sm.target, Some(TransitionTarget::Shape));
-    assert_eq!(sm.duration_ms, Some(500));
+    assert_eq!(sm.duration_ms, Some(nativeview_abi::DurationMs(500)));
 }
 
 #[test]
@@ -484,13 +484,13 @@ fn animate_presets_lower_compose_via_cn_and_respect_guards() {
     let m = s.motion_style().expect("motion spec");
     assert_eq!(m.animation, Some(AnimationPreset::Ping));
     assert_eq!(m.target, Some(TransitionTarget::Opacity));
-    assert_eq!(m.duration_ms, Some(200));
+    assert_eq!(m.duration_ms, Some(nativeview_abi::DurationMs(200)));
 
     // `animate-none` in a later `cn(...)` layer overrides the merged preset.
     let overridden = cn((tw!("animate-spin duration-700"), tw!("animate-none"))).resolve(&theme, &env);
     let om = overridden.motion_style().expect("overridden motion spec");
     assert_eq!(om.animation, Some(AnimationPreset::None));
-    assert_eq!(om.duration_ms, Some(700));
+    assert_eq!(om.duration_ms, Some(nativeview_abi::DurationMs(700)));
     // A later layer without `animate-*` keeps the earlier preset.
     let kept = cn((tw!("animate-bounce"), tw!("bg-red-500 duration-100"))).resolve(&theme, &env);
     assert_eq!(kept.motion_style().and_then(|m| m.animation), Some(AnimationPreset::Bounce));
@@ -535,12 +535,12 @@ fn motion_preference_and_direction_guards_lower_cleanly() {
     let transition = tw!("transition-colors duration-200 motion-reduce:transition-none");
     assert!(!transition.is_theme_dependent());
     let base = transition.resolve(&theme, &env(false)).motion_style().copied().expect("base");
-    assert_eq!((base.target, base.duration_ms), (Some(TransitionTarget::Colors), Some(200)));
+    assert_eq!((base.target, base.duration_ms), (Some(TransitionTarget::Colors), Some(nativeview_abi::DurationMs(200))));
     assert_eq!(rule_motion(&transition, red_q).and_then(|m| m.target), Some(TransitionTarget::None));
 
     let timing = tw!("transition-opacity motion-safe:duration-500 motion-reduce:duration-0");
-    assert_eq!(rule_motion(&timing, safe_q).and_then(|m| m.duration_ms), Some(500));
-    assert_eq!(rule_motion(&timing, red_q).and_then(|m| m.duration_ms), Some(0));
+    assert_eq!(rule_motion(&timing, safe_q).and_then(|m| m.duration_ms), Some(nativeview_abi::DurationMs(500)));
+    assert_eq!(rule_motion(&timing, red_q).and_then(|m| m.duration_ms), Some(nativeview_abi::DurationMs(0)));
 
     let rtl = tw!("rtl:animate-spin");
     assert_eq!(rtl.resolve(&theme, &env(true)).motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));

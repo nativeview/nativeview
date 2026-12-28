@@ -346,16 +346,23 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
         r#"{{
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
         "workspace_members": [
-            "path+file:///repo/packages/core/core-app#0.1.0",
+            "path+file:///repo/packages/core/core-app-pm#0.1.0",
+            "path+file:///repo/packages/core/core-app-bd#0.1.0",
             "path+file:///repo/packages/core/core-derive#0.1.0",
             "path+file:///repo/packages/tools/build-helper#0.1.0"
         ],
         "packages": [
             {{
-                "id": "path+file:///repo/packages/core/core-app#0.1.0", "name": "nv-core-app", "version": "0.1.0",
-                "manifest_path": "/repo/packages/core/core-app/Cargo.toml", "targets": {t_app}, "features": {{}},
+                "id": "path+file:///repo/packages/core/core-app-pm#0.1.0", "name": "nv-core-app-pm", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/core-app-pm/Cargo.toml", "targets": {t_app_pm}, "features": {{}},
                 "dependencies": [
-                    {{"name": "nv-core-derive", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/core-derive"}},
+                    {{"name": "nv-core-derive", "req": "*", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/core/core-derive"}}
+                ]
+            }},
+            {{
+                "id": "path+file:///repo/packages/core/core-app-bd#0.1.0", "name": "nv-core-app-bd", "version": "0.1.0",
+                "manifest_path": "/repo/packages/core/core-app-bd/Cargo.toml", "targets": {t_app_bd}, "features": {{}},
+                "dependencies": [
                     {{"name": "nv-build-helper", "req": "*", "kind": "build", "optional": false, "uses_default_features": true, "features": [], "target": null, "path": "/repo/packages/tools/build-helper"}}
                 ]
             }},
@@ -378,15 +385,14 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
         "resolve": {{
             "nodes": [
                 {{
-                    "id": "path+file:///repo/packages/core/core-app#0.1.0",
-                    "dependencies": [
-                        "path+file:///repo/packages/core/core-derive#0.1.0",
-                        "path+file:///repo/packages/tools/build-helper#0.1.0"
-                    ],
-                    "deps": [
-                        {{"name": "nv_core_derive", "pkg": "path+file:///repo/packages/core/core-derive#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}},
-                        {{"name": "nv_build_helper", "pkg": "path+file:///repo/packages/tools/build-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}}
-                    ]
+                    "id": "path+file:///repo/packages/core/core-app-pm#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/core/core-derive#0.1.0"],
+                    "deps": [{{"name": "nv_core_derive", "pkg": "path+file:///repo/packages/core/core-derive#0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                }},
+                {{
+                    "id": "path+file:///repo/packages/core/core-app-bd#0.1.0",
+                    "dependencies": ["path+file:///repo/packages/tools/build-helper#0.1.0"],
+                    "deps": [{{"name": "nv_build_helper", "pkg": "path+file:///repo/packages/tools/build-helper#0.1.0", "dep_kinds": [{{"kind": "build", "target": null}}]}}]
                 }},
                 {{
                     "id": "path+file:///repo/packages/core/core-derive#0.1.0",
@@ -402,7 +408,8 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
             ]
         }}
     }}"#,
-        t_app = lib_target("nv_core_app", "/repo/packages/core/core-app"),
+        t_app_pm = lib_target("nv_core_app_pm", "/repo/packages/core/core-app-pm"),
+        t_app_bd = lib_target("nv_core_app_bd", "/repo/packages/core/core-app-bd"),
         t_derive = proc_macro_target("nv_core_derive", "/repo/packages/core/core-derive"),
         t_helper = lib_target("nv_build_helper", "/repo/packages/tools/build-helper"),
         t_mmap = lib_target("memmap2", "/cargo/memmap2"),
@@ -412,13 +419,13 @@ fn unit_guppy_dag_catches_iterative_workspace_proc_macro_and_build_chains() {
     let v_dx = dag::check_no_memmap2_dep(&graph);
     assert!(
         v_dx.iter()
-            .any(|v| v.snippet == "nv-core-app -> nv-core-derive -> memmap2"),
-        "expected full workspace proc-macro chain `nv-core-app -> nv-core-derive -> memmap2`: {v_dx:?}"
+            .any(|v| v.snippet == "nv-core-app-pm -> nv-core-derive -> memmap2"),
+        "expected full workspace proc-macro chain `nv-core-app-pm -> nv-core-derive -> memmap2`: {v_dx:?}"
     );
     assert!(
         v_dx.iter()
-            .any(|v| v.snippet == "nv-core-app -> nv-build-helper -> memmap2"),
-        "expected full workspace build-dep chain `nv-core-app -> nv-build-helper -> memmap2`: {v_dx:?}"
+            .any(|v| v.snippet == "nv-core-app-bd -> nv-build-helper -> memmap2"),
+        "expected full workspace build-dep chain `nv-core-app-bd -> nv-build-helper -> memmap2`: {v_dx:?}"
     );
 }
 

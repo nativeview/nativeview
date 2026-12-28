@@ -15,6 +15,7 @@
 #include <d2d1effects.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <ranges>
 
@@ -240,6 +241,7 @@ void D2DPaintCache::release() noexcept {
   dot_stroke_.Reset();
   dash_stroke_.Reset();
   for (auto& s : border_strokes_) s.Reset();
+  custom_strokes_.clear();
   mask_bitmaps_.clear();
   conic_wedge_opaque_.Reset();
   conic_wedge_alpha_.Reset();
@@ -355,6 +357,44 @@ ID2D1StrokeStyle* D2DPaintCache::border_stroke(ID2D1Factory* factory, uint8_t st
   return slot.Get();
 }
 
+ID2D1StrokeStyle* D2DPaintCache::border_stroke(ID2D1Factory* factory, uint8_t style, float stroke_width,
+                                               float perimeter, bool has_dash, const host::DashPattern& dash,
+                                               bool round_join, float render_stroke_width) noexcept {
+  if (factory == nullptr) return nullptr;
+  if (style != NV_BORDER_STYLE_DASHED && style != NV_BORDER_STYLE_DOTTED) {
+    return round_join ? border_stroke(factory, style, true) : nullptr;
+  }
+  const auto resolved = host::resolve_dash_with_dot_eps(style, stroke_width, perimeter, has_dash, dash);
+  if (!resolved) return round_join ? border_stroke(factory, NV_BORDER_STYLE_SOLID, true) : nullptr;
+  const float rw = render_stroke_width > 0.0f ? render_stroke_width : stroke_width;
+  const float denom = std::max(rw, 1e-3f);
+  // Direct2D multiplies custom `dashes[]` entries by the actual `DrawGeometry` strokeWidth (`rw`).
+  const float dashes[2] = {resolved->on / denom, resolved->off / denom};
+  const CustomStrokeKey key{std::bit_cast<uint32_t>(dashes[0]), std::bit_cast<uint32_t>(dashes[1]),
+                            resolved->cap, round_join};
+  for (size_t i = 0u; i < custom_strokes_.size(); ++i) {
+    if (custom_strokes_[i].key == key) {
+      if (i != 0u) {
+        std::rotate(custom_strokes_.begin(), custom_strokes_.begin() + static_cast<ptrdiff_t>(i),
+                    custom_strokes_.begin() + static_cast<ptrdiff_t>(i + 1u));
+      }
+      return custom_strokes_[0].stroke.Get();
+    }
+  }
+  const D2D1_CAP_STYLE cap = resolved->cap == NV_STROKE_CAP_ROUND    ? D2D1_CAP_STYLE_ROUND
+                             : resolved->cap == NV_STROKE_CAP_SQUARE ? D2D1_CAP_STYLE_SQUARE
+                                                                     : D2D1_CAP_STYLE_FLAT;
+  const D2D1_LINE_JOIN join = round_join ? D2D1_LINE_JOIN_ROUND : D2D1_LINE_JOIN_MITER;
+  const D2D1_STROKE_STYLE_PROPERTIES props =
+      D2D1::StrokeStyleProperties(cap, cap, cap, join, 10.0f, D2D1_DASH_STYLE_CUSTOM, 0.0f);
+  ComPtr<ID2D1StrokeStyle> created;
+  if (FAILED(factory->CreateStrokeStyle(props, dashes, 2u, &created)) || !created) return nullptr;
+  constexpr size_t kMaxCustomStrokes = 64u;
+  if (custom_strokes_.size() >= kMaxCustomStrokes) custom_strokes_.pop_back();
+  custom_strokes_.insert(custom_strokes_.begin(), CustomStrokeEntry{key, created});
+  return created.Get();
+}
+
 ID2D1Bitmap* D2DPaintCache::cached_mask_bitmap(ID2D1RenderTarget* rt, std::string_view uri, bool& hit) noexcept {
   bind_target(rt);
   for (size_t i = 0u; i < mask_bitmaps_.size(); ++i) {
@@ -412,5 +452,86 @@ void D2DPaintCache::draw_3d_transform(ID2D1DeviceContext* dc, ID2D1CommandList* 
   (void)fx->SetValue(kPropInterpolationMode, kInterpLinear);
   dc->DrawImage(fx.Get(), nullptr, nullptr, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
 }
+
+namespace d2d_internal {
+
+void draw_text_highlights(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteTextLayout* layout,
+                          const WinNodeVisual& n, const Rect& r, bool clip,
+                          std::vector<std::pair<host::SelectionHandleGeom, uint32_t>>& handles) {
+  if (rt == nullptr || brush == nullptr || layout == nullptr ||
+      (n.highlights.empty() && !n.live_selection.has_value())) {
+    return;
+  }
+  thread_local std::vector<DWRITE_HIT_TEST_METRICS> metrics;
+  thread_local std::vector<host::HighlightRect> rects;
+  metrics.clear();
+  rects.clear();
+  bool clipped = false;
+  auto emit_span = [&](const host::TextHighlightSpan& hl) {
+    if (hl.start_byte >= hl.end_byte) return;
+    const UINT32 u16_s = host::utf8_byte_to_utf16_index(n.text, hl.start_byte);
+    const UINT32 u16_e = host::utf8_byte_to_utf16_index(n.text, hl.end_byte);
+    if (u16_s >= u16_e) return;
+    UINT32 count = 0u;
+    const HRESULT probe = layout->HitTestTextRange(u16_s, u16_e - u16_s, r.x, r.y, nullptr, 0u, &count);
+    if (!((probe == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || SUCCEEDED(probe)) && count > 0u)) return;
+    metrics.resize(count);
+    if (FAILED(layout->HitTestTextRange(u16_s, u16_e - u16_s, r.x, r.y, metrics.data(), count, &count)) || count == 0u) {
+      return;
+    }
+    metrics.resize(count);
+    if (!clipped && clip) {
+      rt->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+      clipped = true;
+    }
+    const bool dark = n.dark_scheme || hl.is_dark();
+    brush->SetColor(to_d2d(host::resolve_highlight_color(hl.kind, hl.color, dark)));
+    rects.clear();
+    for (const auto& hm : metrics) {
+      const float w = hm.width > 0.0f ? hm.width : std::max(1.0f, hm.height * 0.25f);
+      if (hm.height > 0.0f) {
+        rt->FillRectangle(D2D1::RectF(hm.left, hm.top, hm.left + w, hm.top + hm.height), brush);
+        rects.push_back(host::HighlightRect{hm.left, hm.top, w, hm.height});
+      }
+    }
+    FLOAT sx = 0.0f, sy = 0.0f, ex = 0.0f, ey = 0.0f;
+    DWRITE_HIT_TEST_METRICS shm{}, ehm{};
+    const bool got_s = hl.show_start_handle() && SUCCEEDED(layout->HitTestTextPosition(u16_s, FALSE, &sx, &sy, &shm));
+    const bool got_e = hl.show_end_handle() && u16_e > 0u && SUCCEEDED(layout->HitTestTextPosition(u16_e - 1u, TRUE, &ex, &ey, &ehm));
+    const host::SelectionHandles sh =
+        (got_s || got_e)
+            ? host::compute_selection_handles_at(r.x + sx, r.y + shm.top, r.y + shm.top + shm.height,
+                                                 (shm.bidiLevel & 1u) != 0u, r.x + ex, r.y + ehm.top,
+                                                 r.y + ehm.top + ehm.height, (ehm.bidiLevel & 1u) != 0u, got_s, got_e)
+            : host::compute_selection_handles(rects, (metrics.front().bidiLevel & 1u) != 0u,
+                                              (metrics.back().bidiLevel & 1u) != 0u, hl.show_start_handle(),
+                                              hl.show_end_handle());
+    const uint32_t hcol = host::selection_handle_color(dark);
+    if (sh.has_start) handles.emplace_back(sh.start, hcol);
+    if (sh.has_end) handles.emplace_back(sh.end, hcol);
+  };
+  for (const uint8_t pass : {host::kTextHighlightKindFindPassive, host::kTextHighlightKindFindActive,
+                             host::kTextHighlightKindSelection}) {
+    for (const host::TextHighlightSpan& hl : n.highlights) {
+      if (hl.kind == pass) emit_span(hl);
+    }
+    if (n.live_selection.has_value() && n.live_selection->kind == pass) emit_span(*n.live_selection);
+  }
+  if (clipped) rt->PopAxisAlignedClip();
+}
+
+void draw_selection_handles(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                            std::span<const std::pair<host::SelectionHandleGeom, uint32_t>> handles) {
+  if (rt == nullptr || brush == nullptr) return;
+  for (const auto& [h, col] : handles) {
+    brush->SetColor(to_d2d(col));
+    rt->FillRectangle(D2D1::RectF(h.x - h.stem_width * 0.5f, h.top_y, h.x + h.stem_width * 0.5f,
+                                  std::max(h.top_y + 1.0f, h.bottom_y)),
+                      brush);
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(h.knob_cx, h.knob_cy), h.knob_radius, h.knob_radius), brush);
+  }
+}
+
+}  // namespace d2d_internal
 
 }  // namespace nv::win

@@ -32,24 +32,7 @@ pub struct WsSubprotocolInfo<'a> {
 /// `!#$%&'*+-.^_`|~` or ASCII alphanumeric (`0-9`, `A-Z`, `a-z`).
 #[inline]
 pub const fn is_ws_subprotocol_tchar(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
-        || matches!(
-            byte,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
+    nativeview_codec::is_http_tchar(byte)
 }
 
 /// Returns `true` when `token` is non-empty, `<= MAX_WS_AUTH_TICKET_BYTES`, and consists strictly

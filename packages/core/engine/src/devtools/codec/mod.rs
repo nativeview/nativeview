@@ -8,12 +8,10 @@ mod tests;
 
 use core::fmt;
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 
-use super::types::{
-    DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue,
-};
 use super::origin::{ComponentUse, SourcePlace};
+use super::types::{DevToolsRequest, WireFieldSnapshot, WireTableSnapshot, WireValue};
 use crate::LayoutRect;
 
 /// 16-byte wire magic identifying a binary `NV_DEVTOOLS` frame.
@@ -90,7 +88,10 @@ pub(super) fn read_place(r: &mut ByteReader<'_>) -> Result<SourcePlace, CodecErr
     SourcePlace::decode(r)
 }
 
-pub(super) fn write_components(w: &mut ByteWriter, list: &[ComponentUse]) -> Result<(), CodecError> {
+pub(super) fn write_components(
+    w: &mut ByteWriter,
+    list: &[ComponentUse],
+) -> Result<(), CodecError> {
     w.write_len_max(list.len(), MAX_LIST)?;
     for c in list {
         w.write_str_max(&c.name, DEFAULT_MAX_BYTES)?;
@@ -121,34 +122,87 @@ pub(super) fn read_components(r: &mut ByteReader<'_>) -> Result<Vec<ComponentUse
 fn write_value(w: &mut ByteWriter, v: &WireValue) -> Result<(), CodecError> {
     match v {
         WireValue::None => w.write_u8(0),
-        WireValue::Bool(b) => { w.write_u8(1); w.write_bool(*b); }
-        WireValue::U32(x) => { w.write_u8(2); w.write_u32(*x); }
-        WireValue::I32(x) => { w.write_u8(3); w.write_i32(*x); }
-        WireValue::F32(x) => { w.write_u8(4); w.write_f32(*x); }
-        WireValue::U64(x) => { w.write_u8(5); w.write_u64(*x); }
-        WireValue::I64(x) => { w.write_u8(6); w.write_i64(*x); }
-        WireValue::F64(x) => { w.write_u8(7); w.write_f64(*x); }
-        WireValue::Color(bits) => { w.write_u8(8); w.write_u32(*bits); }
-        WireValue::Length(bits) => { w.write_u8(9); w.write_u32(*bits); }
-        WireValue::GridLine(bits) => { w.write_u8(10); w.write_u32(*bits); }
-        WireValue::Enum { raw, variant, set_name } => {
+        WireValue::Bool(b) => {
+            w.write_u8(1);
+            w.write_bool(*b);
+        }
+        WireValue::U32(x) => {
+            w.write_u8(2);
+            w.write_u32(*x);
+        }
+        WireValue::I32(x) => {
+            w.write_u8(3);
+            w.write_i32(*x);
+        }
+        WireValue::F32(x) => {
+            w.write_u8(4);
+            w.write_f32(*x);
+        }
+        WireValue::U64(x) => {
+            w.write_u8(5);
+            w.write_u64(*x);
+        }
+        WireValue::I64(x) => {
+            w.write_u8(6);
+            w.write_i64(*x);
+        }
+        WireValue::F64(x) => {
+            w.write_u8(7);
+            w.write_f64(*x);
+        }
+        WireValue::Color(bits) => {
+            w.write_u8(8);
+            w.write_u32(*bits);
+        }
+        WireValue::Length(bits) => {
+            w.write_u8(9);
+            w.write_u32(*bits);
+        }
+        WireValue::GridLine(bits) => {
+            w.write_u8(10);
+            w.write_u32(*bits);
+        }
+        WireValue::Enum {
+            raw,
+            variant,
+            set_name,
+        } => {
             w.write_u8(11);
             w.write_u32(*raw);
-            w.write_opt(variant.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
-            w.write_opt(set_name.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+            w.write_opt(variant.as_deref(), |w, s| {
+                w.write_str_max(s, DEFAULT_MAX_BYTES)
+            })?;
+            w.write_opt(set_name.as_deref(), |w, s| {
+                w.write_str_max(s, DEFAULT_MAX_BYTES)
+            })?;
         }
-        WireValue::Flags { raw, set_name, active } => {
+        WireValue::Flags {
+            raw,
+            set_name,
+            active,
+        } => {
             w.write_u8(12);
             w.write_u32(*raw);
-            w.write_opt(set_name.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+            w.write_opt(set_name.as_deref(), |w, s| {
+                w.write_str_max(s, DEFAULT_MAX_BYTES)
+            })?;
             w.write_len_max(active.len(), MAX_LIST)?;
             for item in active {
                 w.write_str_max(item, DEFAULT_MAX_BYTES)?;
             }
         }
-        WireValue::Str(s) => { w.write_u8(13); w.write_str_max(s, DEFAULT_MAX_BYTES)?; }
-        WireValue::Node(raw) => { w.write_u8(14); w.write_u32(*raw); }
-        WireValue::Resource(raw) => { w.write_u8(15); w.write_u32(*raw); }
+        WireValue::Str(s) => {
+            w.write_u8(13);
+            w.write_str_max(s, DEFAULT_MAX_BYTES)?;
+        }
+        WireValue::Node(raw) => {
+            w.write_u8(14);
+            w.write_u32(*raw);
+        }
+        WireValue::Resource(raw) => {
+            w.write_u8(15);
+            w.write_u32(*raw);
+        }
     }
     Ok(())
 }
@@ -222,7 +276,11 @@ pub(super) fn read_table(r: &mut ByteReader<'_>) -> Result<WireTableSnapshot, De
     let events = r.read_vec(MAX_LIST, 4, |r| r.read_string(DEFAULT_MAX_BYTES))?;
     let fields_len = r.read_u32()? as usize;
     if fields_len > MAX_LIST {
-        return Err(CodecError::LenOverflow { len: fields_len, max: MAX_LIST }.into());
+        return Err(CodecError::LenOverflow {
+            len: fields_len,
+            max: MAX_LIST,
+        }
+        .into());
     }
     let mut fields = Vec::with_capacity(fields_len.min(64));
     for _ in 0..fields_len {
@@ -272,10 +330,16 @@ impl DevToolsRequest {
         match self {
             Self::GetTree { root, max_depth } => {
                 w.write_u8(1);
-                w.write_opt(*root, |w, id| { w.write_u32(id); Ok(()) })?;
+                w.write_opt(*root, |w, id| {
+                    w.write_u32(id);
+                    Ok(())
+                })?;
                 w.write_u16(*max_depth);
             }
-            Self::GetNodeDetail { node_id, include_defaults } => {
+            Self::GetNodeDetail {
+                node_id,
+                include_defaults,
+            } => {
                 w.write_u8(2);
                 w.write_u32(*node_id);
                 w.write_bool(*include_defaults);
@@ -289,25 +353,56 @@ impl DevToolsRequest {
             Self::GetWarnings => {
                 w.write_u8(4);
             }
-            Self::SetOverlay { flags, selected, hovered } => {
+            Self::SetOverlay {
+                flags,
+                selected,
+                hovered,
+            } => {
                 w.write_u8(5);
-                w.write_opt(*flags, |w, b| { w.write_u8(b); Ok(()) })?;
-                w.write_opt(*selected, |w, opt_id| w.write_opt(opt_id, |w, id| { w.write_u32(id); Ok(()) }))?;
-                w.write_opt(*hovered, |w, opt_id| w.write_opt(opt_id, |w, id| { w.write_u32(id); Ok(()) }))?;
+                w.write_opt(*flags, |w, b| {
+                    w.write_u8(b);
+                    Ok(())
+                })?;
+                w.write_opt(*selected, |w, opt_id| {
+                    w.write_opt(opt_id, |w, id| {
+                        w.write_u32(id);
+                        Ok(())
+                    })
+                })?;
+                w.write_opt(*hovered, |w, opt_id| {
+                    w.write_opt(opt_id, |w, id| {
+                        w.write_u32(id);
+                        Ok(())
+                    })
+                })?;
             }
-            Self::SetFieldOverride { node_id, table, field, value, raw_text } => {
+            Self::SetFieldOverride {
+                node_id,
+                table,
+                field,
+                value,
+                raw_text,
+            } => {
                 w.write_u8(6);
                 w.write_u32(*node_id);
                 w.write_str_max(table, DEFAULT_MAX_BYTES)?;
                 w.write_str_max(field, DEFAULT_MAX_BYTES)?;
                 write_value(&mut w, value)?;
-                w.write_opt(raw_text.as_deref(), |w, s| w.write_str_max(s, DEFAULT_MAX_BYTES))?;
+                w.write_opt(raw_text.as_deref(), |w, s| {
+                    w.write_str_max(s, DEFAULT_MAX_BYTES)
+                })?;
             }
             Self::ResetOverrides { node_id } => {
                 w.write_u8(7);
-                w.write_opt(*node_id, |w, id| { w.write_u32(id); Ok(()) })?;
+                w.write_opt(*node_id, |w, id| {
+                    w.write_u32(id);
+                    Ok(())
+                })?;
             }
-            Self::SetForcedPseudo { node_id, pseudo_mask } => {
+            Self::SetForcedPseudo {
+                node_id,
+                pseudo_mask,
+            } => {
                 w.write_u8(8);
                 w.write_u32(*node_id);
                 w.write_u8(*pseudo_mask);

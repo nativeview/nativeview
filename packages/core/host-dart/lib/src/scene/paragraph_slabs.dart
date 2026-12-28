@@ -3,6 +3,9 @@ library;
 
 import 'dart:typed_data';
 
+/// `NvTextRun.run_flags`: run is an inline embedded widget box placeholder (`Display::InlineBlock` / `InlineFlex`).
+const int textRunFlagPlaceholder = 1 << 0;
+
 /// `NvTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role.
 const int textRunFlagInteractive = 1 << 1;
 
@@ -11,6 +14,9 @@ const int textRunFlagNowrap = 1 << 2;
 
 /// `NvTextRun.run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
 const int textRunFlagHidden = 1 << 3;
+
+/// `NvParagraphSpan.flags`: at least one run is an inline widget placeholder (`NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS`).
+const int paragraphFlagHasPlaceholders = 1 << 3;
 
 /// `NvTextRun.line_height_unit`: absolute line height in points.
 const int lineHeightPoints = 0;

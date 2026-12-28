@@ -40,6 +40,32 @@ use crate::direct::DirectEventHub;
 /// Default cap on concurrent in-flight calls per dispatcher.
 pub const DEFAULT_MAX_IN_FLIGHT: usize = 256;
 
+/// Caller-assigned 64-bit request identifier inside [`DirectCallTag`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DirectCallId(pub u64);
+
+impl DirectCallId {
+    /// Returns the raw `u64` caller request id.
+    #[inline(always)]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for DirectCallId {
+    #[inline(always)]
+    fn from(v: u64) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for DirectCallId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Caller-side identity of one call: `group` scopes batch cancellation (connection epoch,
 /// reload generation), `call_id` is the caller's own request id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,7 +73,7 @@ pub struct DirectCallTag {
     /// Cancellation scope, see [`DirectWireDispatcher::cancel_group`].
     pub group: u64,
     /// Caller request id, see [`DirectWireDispatcher::cancel_call`].
-    pub call_id: u64,
+    pub call_id: DirectCallId,
 }
 
 /// Receives a dispatcher's call replies and observed events. Called from arbitrary threads,
@@ -475,7 +501,7 @@ impl DirectWireDispatcher {
     /// Cancels the in-flight calls with `call_id`; returns how many were cancelled. Cancelled
     /// calls get no reply.
     pub fn cancel_call(&self, call_id: u64) -> usize {
-        self.cancel_where(|tag| tag.call_id == call_id)
+        self.cancel_where(|tag| tag.call_id.raw() == call_id)
     }
 
     /// Cancels every in-flight call in `group`; returns how many were cancelled.

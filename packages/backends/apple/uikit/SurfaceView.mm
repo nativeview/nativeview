@@ -6,6 +6,7 @@
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/scroll_sync.h>
+#import <nv/apple/text_fast_path.h>
 #import <nv/apple/text_layout.h>
 
 #include <nv/generated/nv_tables.generated.h>
@@ -16,109 +17,6 @@
 using nv::apple::NodeKind;
 using nv::apple::NodeView;
 
-/// Non-selectable label drawing its attributed text through `NvAppleTextLayout` (the zero-inset
-/// TextKit layout `native_paragraph_measure` sized it with, CSS baselines included) at its top-left
-/// instead of `UILabel`'s own vertically centered layout; also paints `NV_TEXT_DECORATION_OVERLINE`
-/// on its top edge.
-@interface NvIosLabelView : UILabel <NvRecyclableTextView, NvContentBoxView>
-/// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
-@property (nonatomic, assign) uint32_t nvMaxLines;
-@property (nonatomic, assign) BOOL nvOverline;
-@property (nonatomic, strong, nullable) UIColor *nvOverlineColor;
-@end
-
-@implementation NvIosLabelView {
-  CGRect _nvContentBox;
-  BOOL _nvHasContentBox;
-  NvAppleTextLayout *_layout;  // the last drawn layout, reused while text, draw width, line cap, and cache epoch hold
-  CGFloat _layoutDrawWidth;
-  uint64_t _layoutGen;
-}
-
-- (void)setNvContentBox:(CGRect)contentBox {
-  if (_nvHasContentBox && CGRectEqualToRect(_nvContentBox, contentBox)) return;
-  _nvContentBox = contentBox;
-  _nvHasContentBox = YES;
-  [self setNeedsDisplay];
-}
-
-- (void)drawTextInRect:(CGRect)rect {
-  (void)rect;
-  NSAttributedString *text = self.attributedText;
-  const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
-  const CGFloat width = box.size.width;
-  if (text.length == 0u || width <= 0.0) return;
-  const uint64_t gen = [NvAppleTextLayout cacheGeneration];
-  if (_layout == nil || _layoutGen != gen || _layoutDrawWidth != width ||
-      ![_layout matchesText:text maxLines:self.nvMaxLines]) {
-    _layout = [NvAppleTextLayout cachedLayoutForText:text width:width maxLines:self.nvMaxLines];
-    _layoutDrawWidth = width;
-    _layoutGen = gen;
-  }
-  [_layout drawAtPoint:box.origin];
-  if (self.nvOverline) {
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    if (ctx != nullptr) {
-      UIColor *col = self.nvOverlineColor ?: UIColor.labelColor;
-      CGContextSaveGState(ctx);
-      CGContextSetFillColorWithColor(ctx, col.CGColor);
-      CGContextFillRect(ctx, CGRectMake(box.origin.x, box.origin.y, width, 1.0));
-      CGContextRestoreGState(ctx);
-    }
-  }
-}
-
-- (void)nvResetForRecycle {
-  _nvHasContentBox = NO;
-  self.attributedText = nil;
-  self.text = nil;
-  self.numberOfLines = 0;
-  _layout = nil;
-  _layoutDrawWidth = 0.0;
-  _layoutGen = 0u;
-  self.nvMaxLines = 0u;
-  self.nvOverline = NO;
-  self.nvOverlineColor = nil;
-}
-@end
-
-/// Read-only, non-scrolling `UITextView` mounted strictly for `NodeKind::Text` nodes with
-/// `user-select: text | all` so iOS provides native touch selection handles, loupe, and Copy/Look Up
-/// without inflating every non-selectable label (`NvIosLabelView`).
-@interface NvIosSelectableTextView : UITextView <NvContentBoxView>
-@end
-
-@implementation NvIosSelectableTextView
-- (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)textContainer {
-  if ((self = [super initWithFrame:frame textContainer:textContainer])) {
-#if !TARGET_OS_TV
-    self.editable = NO;
-#endif
-    self.selectable = YES;
-    self.scrollEnabled = NO;
-    self.backgroundColor = UIColor.clearColor;
-    self.textContainerInset = UIEdgeInsetsZero;
-    self.textContainer.lineFragmentPadding = 0.0;
-    self.contentInset = UIEdgeInsetsZero;
-    self.showsVerticalScrollIndicator = NO;
-    self.showsHorizontalScrollIndicator = NO;
-#if !TARGET_OS_TV
-    self.dataDetectorTypes = UIDataDetectorTypeNone;
-#endif
-  }
-  return self;
-}
-
-/// The node's padding (and border) inset the text, as `NvIosLabelView` draws it.
-- (void)setNvContentBox:(CGRect)contentBox {
-  const CGRect b = self.bounds;
-  const UIEdgeInsets inset = UIEdgeInsetsMake(CGRectGetMinY(contentBox), CGRectGetMinX(contentBox),
-                                              b.size.height - CGRectGetMaxY(contentBox),
-                                              b.size.width - CGRectGetMaxX(contentBox));
-  if (!UIEdgeInsetsEqualToEdgeInsets(self.textContainerInset, inset)) self.textContainerInset = inset;
-}
-@end
-
 @interface NvIosScrollView : UIScrollView
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) float nvFadingEdgeLength;
@@ -127,6 +25,7 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) BOOL nvWantsScrollSnap;
 @property (nonatomic, assign) BOOL nvWantsScrollPrepare;
 @property (nonatomic, assign) BOOL nvScrollDisabled;
+@property (nonatomic, assign) BOOL nvIsRtl;
 - (void)nvSyncFadingEdgeMask;
 @end
 
@@ -184,13 +83,16 @@ using nv::apple::NodeView;
 - (BOOL)_pushWindowInsets:(UIEdgeInsets)insets {
   const BOOL saChanged = [_windowInsetsObserver pushSafeAreaInsets:insets];
   const BOOL cutoutChanged = [_windowInsetsObserver pushDisplayCutoutForView:self safeAreaInsets:insets];
-  return saChanged || cutoutChanged;
+  const BOOL cornersChanged = [_windowInsetsObserver pushDisplayCornersForView:self safeAreaInsets:insets];
+  return saChanged || cutoutChanged || cornersChanged;
 }
 
 - (BOOL)_syncCurrentSafeAreaRespectingSeed {
   const UIEdgeInsets sa = self.safeAreaInsets;
   const BOOL saNonZero = sa.top > 0.0 || sa.right > 0.0 || sa.bottom > 0.0 || sa.left > 0.0;
-  if (_hasSeededInitialSafeArea && !saNonZero) return NO;
+  if (_hasSeededInitialSafeArea && !saNonZero) {
+    return [_windowInsetsObserver pushDisplayCornersForView:self safeAreaInsets:sa];
+  }
   _hasSeededInitialSafeArea = NO;
   return [self _pushWindowInsets:sa];
 }
@@ -215,10 +117,26 @@ using nv::apple::NodeView;
   const BOOL insetsChanged = self.window != nil ? [self _syncCurrentSafeAreaRespectingSeed] : NO;
   _viewportRenderedInPass = NO;
   [super didMoveToWindow];
+  if (self.window != nil) {
+    [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
+  }
   if (insetsChanged && !_viewportRenderedInPass && [self _canRenderInsetsSync]) {
     [self.nvHost renderFrame];
   }
 }
+
+- (void)nvResetForRecycle {
+  _hasSeededInitialSafeArea = NO;
+  self.nvKeyboardResizeInset = 0.0;
+  [_windowInsetsObserver resetForRecycle];
+}
+
+#if defined(NV_WITH_RN_FABRIC) && NV_WITH_RN_FABRIC
+- (void)prepareForRecycle {
+  [super prepareForRecycle];
+  [self nvResetForRecycle];
+}
+#endif
 
 - (void)safeAreaInsetsDidChange {
   [super safeAreaInsetsDidChange];
@@ -263,11 +181,9 @@ using nv::apple::NodeView;
       const bool selectable = (node.style.user_select == NV_USER_SELECT_TEXT ||
                                node.style.user_select == NV_USER_SELECT_ALL);
       if (selectable) {
-        view = [[NvIosSelectableTextView alloc] initWithFrame:CGRectZero textContainer:nil];
+        view = [[NvIosSelectableTextView alloc] initWithFrame:CGRectZero];
       } else {
-        NvIosLabelView *label = [[NvIosLabelView alloc] initWithFrame:CGRectZero];
-        label.numberOfLines = 0;
-        view = label;
+        view = [[NvIosLabelView alloc] initWithFrame:CGRectZero];
       }
       break;
     }
@@ -306,33 +222,18 @@ using nv::apple::NodeView;
     c.nvNodeId = node.node_id;
     c.nvFocusHost = self.nvHost;
   }
-  if ([view isKindOfClass:[UILabel class]]) {
-    // The label draws its attributed string (font, color, alignment, wrap mode, line height all in
-    // its attributes) through `NvAppleTextLayout`; `UILabel`'s font / color / alignment setters
-    // would only rewrite that string on every update.
-    UILabel *label = (UILabel *)view;
-    UIColor *color = nv::apple::color_from_rgba(node.style.text_rgba);
+  if ([view isKindOfClass:[NvIosLabelView class]]) {
+    NvIosLabelView *lbl = (NvIosLabelView *)view;
     const nv::apple::TextSpec spec = nv::apple::text_spec_from_style(node.style);
-    if ([label isKindOfClass:[NvIosLabelView class]]) {
-      NvIosLabelView *lbl = (NvIosLabelView *)label;
-      if (lbl.nvMaxLines != node.style.max_lines) {
-        lbl.nvMaxLines = node.style.max_lines;
-        [lbl setNeedsDisplay];
-      }
-      const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
-      UIColor *nextOverlineColor = overline ? color : nil;
-      const BOOL overlineColorChanged =
-          overline && (lbl.nvOverlineColor == nil || ![lbl.nvOverlineColor isEqual:nextOverlineColor]);
-      if (lbl.nvOverline != overline || overlineColorChanged) {
-        lbl.nvOverline = overline;
-        lbl.nvOverlineColor = nextOverlineColor;
-        [lbl setNeedsDisplay];
-      }
-    }
+    lbl.nvMaxLines = node.style.max_lines;
+    lbl.nvNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP ? YES : NO;
+    const BOOL overline = (node.style.text_decoration & NV_TEXT_DECORATION_OVERLINE) != 0u;
+    lbl.nvOverline = overline;
+    lbl.nvOverlineRgba = overline ? node.style.text_rgba : 0xFF000000u;
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
-    if (![label.attributedText isEqualToAttributedString:attributed]) {
-      label.attributedText = attributed;
+    if (![lbl.attributedText isEqualToAttributedString:attributed]) {
+      lbl.attributedText = attributed;
     }
   } else if ([view isKindOfClass:[NvIosSelectableTextView class]]) {
     NvIosSelectableTextView *tv = (NvIosSelectableTextView *)view;
@@ -340,8 +241,9 @@ using nv::apple::NodeView;
     const bool singleLineNoWrap = node.style.white_space == NV_WHITE_SPACE_NO_WRAP;
     const NSLineBreakMode lb = nv::apple::line_break_mode_for(spec, false);
     const NSUInteger maxLines = singleLineNoWrap ? 1u : static_cast<NSUInteger>(node.style.max_lines);
-    if (tv.textContainer.lineBreakMode != lb) tv.textContainer.lineBreakMode = lb;
-    if (tv.textContainer.maximumNumberOfLines != maxLines) tv.textContainer.maximumNumberOfLines = maxLines;
+    tv.nvLineBreakMode = lb;
+    tv.nvMaxLines = maxLines;
+    tv.nvNoWrap = singleLineNoWrap ? YES : NO;
     NSAttributedString *attributed =
         node.attributed_text != nil ? node.attributed_text : nv::apple::attributed_text(node.text, spec);
     if (![tv.attributedText isEqualToAttributedString:attributed]) {
@@ -393,6 +295,7 @@ using nv::apple::NodeView;
       nvScroll.nvWantsScrollSnap = (node.scroll_events & NV_SCROLL_EVENT_SET_SNAP) != 0u ? YES : NO;
       nvScroll.nvWantsScrollPrepare = (node.scroll_events & NV_SCROLL_EVENT_SET_PREPARE) != 0u ? YES : NO;
       nvScroll.nvScrollDisabled = node.semantics.disabled ? YES : NO;
+      nvScroll.nvIsRtl = node.style.is_rtl ? YES : NO;
       [nvScroll nvSyncFadingEdgeMask];
     }
   }
@@ -449,8 +352,10 @@ using nv::apple::NodeView;
     const BOOL outOfBounds = cur.x < -0.5 || cur.x > maxX + 0.5 || cur.y < -0.5 || cur.y > maxY + 0.5;
     if (outOfBounds) return NO;
   }
-  const CGPoint target = CGPointMake(std::clamp(contentOffset.x, static_cast<CGFloat>(0.0), maxX),
-                                     std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
+  const BOOL isRtl = [scroll isKindOfClass:[NvIosScrollView class]] && ((NvIosScrollView *)scroll).nvIsRtl;
+  const CGFloat targetX = static_cast<CGFloat>(nv::host::core_scroll_x_to_native(
+      static_cast<float>(contentOffset.x), static_cast<float>(maxX), isRtl == YES));
+  const CGPoint target = CGPointMake(targetX, std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) {
     return YES;
   }
@@ -468,8 +373,11 @@ using nv::apple::NodeView;
   if (_updatingScrollFrame || [scrollView isKindOfClass:[NvIosSelectableTextView class]]) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
+  const BOOL isRtl = [scrollView isKindOfClass:[NvIosScrollView class]] && ((NvIosScrollView *)scrollView).nvIsRtl;
+  const float maxX = static_cast<float>(std::max<CGFloat>(0.0, scrollView.contentSize.width - scrollView.bounds.size.width));
+  const float coreX = nv::host::native_scroll_x_to_core(static_cast<float>(scrollView.contentOffset.x), maxX, isRtl == YES);
   [self.nvHost dispatchScrollOnNodeId:nodeId
-                                     x:static_cast<float>(scrollView.contentOffset.x)
+                                     x:coreX
                                      y:static_cast<float>(scrollView.contentOffset.y)
                           contentWidth:static_cast<float>(scrollView.contentSize.width)
                          contentHeight:static_cast<float>(scrollView.contentSize.height)];
@@ -482,32 +390,23 @@ using nv::apple::NodeView;
   if ((!nvScroll.nvScrollPaging && !hasItemSnap) || !nvScroll.nvWantsScrollSnap || nvScroll.nvScrollDisabled) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
-  const float ox = static_cast<float>(scrollView.contentOffset.x);
-  const float oy = static_cast<float>(scrollView.contentOffset.y);
+  const float vpW = static_cast<float>(scrollView.bounds.size.width);
+  const float vpH = static_cast<float>(scrollView.bounds.size.height);
   const float cw = static_cast<float>(scrollView.contentSize.width);
   const float ch = static_cast<float>(scrollView.contentSize.height);
+  const float maxX = std::max(0.0f, cw - vpW);
+  const float ox = nv::host::native_scroll_x_to_core(static_cast<float>(scrollView.contentOffset.x), maxX, nvScroll.nvIsRtl == YES);
+  const float oy = static_cast<float>(scrollView.contentOffset.y);
   uint32_t itemIndexPlusOne = 0u;
   if (hasItemSnap) {
     const auto resolved = [self.nvHost resolveScrollSnapForNodeId:nodeId
-                                                         currentX:ox
-                                                         currentY:oy
-                                                       projectedX:ox
-                                                       projectedY:oy
-                                                        velocityX:0.0f
-                                                        velocityY:0.0f
-                                                    viewportWidth:static_cast<float>(scrollView.bounds.size.width)
-                                                   viewportHeight:static_cast<float>(scrollView.bounds.size.height)
-                                                     contentWidth:cw
-                                                    contentHeight:ch
-                                                   forceMandatory:YES];
+                                                         currentX:ox currentY:oy projectedX:ox projectedY:oy
+                                                        velocityX:0.0f velocityY:0.0f
+                                                    viewportWidth:vpW viewportHeight:vpH
+                                                     contentWidth:cw contentHeight:ch forceMandatory:YES];
     itemIndexPlusOne = resolved.item_index_plus_one;
   }
-  [self.nvHost dispatchScrollSnapOnNodeId:nodeId
-                                        x:ox
-                                        y:oy
-                             contentWidth:cw
-                            contentHeight:ch
-                         itemIndexPlusOne:itemIndexPlusOne];
+  [self.nvHost dispatchScrollSnapOnNodeId:nodeId x:ox y:oy contentWidth:cw contentHeight:ch itemIndexPlusOne:itemIndexPlusOne];
 }
 
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
@@ -522,19 +421,21 @@ using nv::apple::NodeView;
   if (nodeId == 0u) return;
 
   if (nvScroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE) {
+    const float vpW = static_cast<float>(scrollView.bounds.size.width);
+    const float vpH = static_cast<float>(scrollView.bounds.size.height);
+    const float cw = static_cast<float>(scrollView.contentSize.width);
+    const float ch = static_cast<float>(scrollView.contentSize.height);
+    const float maxX = std::max(0.0f, cw - vpW);
+    const bool isRtl = nvScroll.nvIsRtl == YES;
     const auto snap = [self.nvHost resolveScrollSnapForNodeId:nodeId
-                                                     currentX:static_cast<float>(scrollView.contentOffset.x)
+                                                     currentX:nv::host::native_scroll_x_to_core(static_cast<float>(scrollView.contentOffset.x), maxX, isRtl)
                                                      currentY:static_cast<float>(scrollView.contentOffset.y)
-                                                   projectedX:static_cast<float>(targetContentOffset->x)
+                                                   projectedX:nv::host::native_scroll_x_to_core(static_cast<float>(targetContentOffset->x), maxX, isRtl)
                                                    projectedY:static_cast<float>(targetContentOffset->y)
                                                     velocityX:static_cast<float>(velocity.x * 1000.0)
                                                     velocityY:static_cast<float>(velocity.y * 1000.0)
-                                                viewportWidth:static_cast<float>(scrollView.bounds.size.width)
-                                               viewportHeight:static_cast<float>(scrollView.bounds.size.height)
-                                                 contentWidth:static_cast<float>(scrollView.contentSize.width)
-                                                contentHeight:static_cast<float>(scrollView.contentSize.height)
-                                               forceMandatory:NO];
-    if (snap.snapped_x) targetContentOffset->x = snap.x;
+                                                viewportWidth:vpW viewportHeight:vpH contentWidth:cw contentHeight:ch forceMandatory:NO];
+    if (snap.snapped_x) targetContentOffset->x = nv::host::core_scroll_x_to_native(snap.x, maxX, isRtl);
     if (snap.snapped_y) targetContentOffset->y = snap.y;
   }
 

@@ -562,3 +562,21 @@ fn noop_reconcile_allocates_nothing_and_leaves_children_unchanged() {
     assert_eq!(allocs, 0, "no-op Presence reconcile must allocate 0 times (got {allocs})");
     assert_eq!(h.items(), before);
 }
+
+#[test]
+fn parent_variants_stagger_unique_roots_and_preserve_explicit_children() {
+    let h = Harness::new(MotionPreference::Full, || {
+        let rows = Signal::new(vec![1u32, 1, 2, 3]);
+        container(Presence::for_keyed(PresenceMode::Sync, rows, |n: &u32| *n, |n| {
+            if n == 2 { Node::new().entering(FadeIn::new().delay_ms(5)) } else { Node::new() }
+        }).variants(FadeIn::new().delay_ms(10), FadeOut::new())
+          .stagger_children(nativeview_motion::StaggerSpec::new(25)))
+    });
+    let items = h.items();
+    assert_eq!(items.len(), 3);
+    for (node, delay) in items.into_iter().zip([10, 30, 60]) {
+        let motion = read_presence_motion(h.store(), node).unwrap();
+        assert_eq!(motion.enter.unwrap().delay_ms.0, delay);
+        assert!(motion.exit.is_some());
+    }
+}

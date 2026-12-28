@@ -258,7 +258,7 @@ fn production_config_fails_loudly_on_empty_endpoints_or_pubkeys() {
     let mut cfg_no_endpoints = UpdaterRuntimeConfig {
         app_id: "com.acme.test".into(),
         data_dir: Some(tmp.path().join("d1")),
-        pubkeys: vec![TrustedPublicKey { key_id: "k1".into(), public_key: [1u8; 32] }],
+        pubkeys: vec![TrustedPublicKey { key_id: "k1".into(), public_key: [1u8; 32].into() }],
         ..UpdaterRuntimeConfig::default()
     };
     assert!(matches!(
@@ -405,7 +405,7 @@ fn independent_native_vs_ota_release_identity_and_delta_selection() {
                 "https://updates.example.invalid/latest.json",
                 vec![TrustedPublicKey {
                     key_id: "k1".into(),
-                    public_key: pub_bytes,
+                    public_key: pub_bytes.into(),
                 }],
                 Arc::new(MemFetcher(native_env)),
             )))

@@ -4,6 +4,7 @@
 // stretched over the shadow as a nine-patch by `QPainter`, so a box's size never re-blurs.
 #pragma once
 
+#include <nv/generated/nv_tables.generated.h>
 #include <nv/host/core_resources.hpp>
 
 #include <QImage>
@@ -45,10 +46,12 @@ struct ShadowCanvas {
 
 /// Paints the outer shadows of `box` (CSS: offset, spread, Gaussian blur of `blur / 2`, never
 /// under the box itself; the first shadow on top).
-void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows);
+void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows,
+                         uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR);
 
 /// Paints the inset shadows cast into the padding box `box` (rounded by `radius`), clipped to it.
-void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows);
+void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows,
+                         uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR);
 
 /// Outer shadows of a box: along its `border_shape` when it has one, else its rounded rect.
 void paint_box_outer_shadows(QPainter& p, const QRectF& box, const BoxVisual& v);

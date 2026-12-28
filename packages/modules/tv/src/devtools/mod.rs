@@ -8,14 +8,14 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use nativeview_abi::TimestampMs;
 use nativeview_engine::devtools::{
     DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
 };
 use nativeview_view::devtools::ViewDevToolsPlugin;
 
-pub use inspect::{TvFocusableNodeInfo, TvStoreFocusSummary, inspect_tv_focus_nodes};
+pub use inspect::{TvFocusableNodeInfo, TvStoreFocusSummary, TvTabIndex, inspect_tv_focus_nodes};
 
 use crate::action::{FocusDirection, RemoteAction};
 
@@ -116,7 +116,7 @@ pub struct TvFocusLogEntry {
     /// Whether focus was trapped inside a modal scope.
     pub trapped: bool,
     /// Timestamp in milliseconds.
-    pub timestamp_ms: u64,
+    pub timestamp_ms: TimestampMs,
 }
 
 impl TvFocusLogEntry {
@@ -136,7 +136,7 @@ impl TvFocusLogEntry {
             ),
             ("wrapped", PluginValue::Bool(self.wrapped)),
             ("trapped", PluginValue::Bool(self.trapped)),
-            ("timestamp_ms", PluginValue::Int(self.timestamp_ms as i64)),
+            ("timestamp_ms", PluginValue::Int(self.timestamp_ms.0 as i64)),
         ])
     }
 }
@@ -150,6 +150,13 @@ struct TvRecorderInner {
     current_focus: Option<u32>,
     entries: VecDeque<TvFocusLogEntry>,
     dpad_handler: Option<DpadHandlerFn>,
+}
+
+impl nativeview_abi::RevDequeState for TvRecorderInner {
+    type Entry = TvFocusLogEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<TvFocusLogEntry>, &mut u64) {
+        (&mut self.entries, &mut self.version)
+    }
 }
 
 /// Thread-safe bounded ring buffer logging TV D-Pad actions and focus transitions for DevTools.
@@ -284,7 +291,7 @@ impl TvDevToolsRecorder {
             to_node,
             wrapped,
             trapped,
-            timestamp_ms,
+            timestamp_ms: TimestampMs(timestamp_ms),
         };
         if g.entries.len() >= g.capacity {
             g.entries.pop_front();
@@ -295,9 +302,7 @@ impl TvDevToolsRecorder {
 
     /// Clears all recorded focus history entries.
     pub fn clear(&self) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        g.entries.clear();
-        g.version = g.version.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.inner);
     }
 
     /// Number of retained history entries.
@@ -326,13 +331,7 @@ impl TvDevToolsRecorder {
 
     /// Returns a cloned snapshot of all retained focus history entries.
     pub fn entries(&self) -> Vec<TvFocusLogEntry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).entries)
     }
 }
 
@@ -344,7 +343,7 @@ fn simulate_dpad_step(
     let eligible: Vec<u32> = focusables
         .iter()
         .filter(|n| n.focusable && !n.disabled)
-        .map(|n| n.node_id)
+        .map(|n| n.node_id.raw())
         .collect();
     match action {
         TvDpadAction::Select => TvDpadOutcome {
@@ -422,11 +421,8 @@ fn simulate_dpad_step(
     }
 }
 
-fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
+use nativeview_abi::now_epoch_ms;
+use nativeview_view::devtools::plugin_arg as arg_lookup;
 
 fn tv_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {
@@ -456,9 +452,6 @@ fn tv_plugin_meta() -> DevToolsPluginMeta {
     }
 }
 
-fn arg_lookup<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
 
 /// Builds the Focus & TV Spatial Navigation DevTools plugin (`"nv.tv"`).
 pub fn tv_devtools_plugin(recorder: Arc<TvDevToolsRecorder>) -> ViewDevToolsPlugin {

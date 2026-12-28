@@ -26,7 +26,7 @@ pub enum TextRegionEvent {
 
 /// What the user asks for where one field cannot answer alone.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvAbi, nativeview_abi::ReprEnum)]
 #[nativeview_abi(name = "NvTextCommand", c_prefix = "NV_TEXT_COMMAND_")]
 pub enum TextCommand {
     /// Put the text in place of the range. A line break in it parts the field it falls into.
@@ -46,20 +46,10 @@ pub enum TextCommand {
 }
 
 impl TextCommand {
-    /// Every command, in the order of its number.
-    pub const ALL: [Self; 7] = [
-        Self::Insert,
-        Self::Delete,
-        Self::Undo,
-        Self::Redo,
-        Self::Copy,
-        Self::Cut,
-        Self::Paste,
-    ];
-
     /// The command with this number.
+    #[inline]
     pub fn from_word(word: u32) -> Option<Self> {
-        Self::ALL.get(word as usize).copied()
+        u8::try_from(word).ok().and_then(Self::try_from_u8)
     }
 }
 

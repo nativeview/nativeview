@@ -3,6 +3,7 @@
 // or honest `supported = false` / `NV_MOD_UNSUPPORTED` otherwise.
 #pragma once
 
+#include <nv/media_fit/placement.hpp>
 #include <nv/video/VideoHybridSpec.generated.hpp>
 
 #include <gtk/gtk.h>
@@ -19,9 +20,13 @@ class GtkVideoRegistry;
 [[nodiscard]] std::shared_ptr<GtkVideoRegistry> shared_registry();
 [[nodiscard]] std::shared_ptr<GtkVideoRegistry> create_isolated_registry();
 
-/// Binds a session's `GdkPaintable` (from `gtk4paintablesink`) onto `picture`.
-bool attach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, uint32_t session_id,
-                            GtkWidget* picture) noexcept;
+/// Binds a session's `GdkPaintable` (from `gtk4paintablesink`) onto `picture` under `framing`.
+bool attach_session_picture(
+    const std::shared_ptr<GtkVideoRegistry>& registry, uint32_t session_id, GtkWidget* picture,
+    const nv::media_fit::Framing& framing = nv::media_fit::Framing{NV_IMAGE_FIT_CONTAIN}) noexcept;
+
+/// Updates the shared `nv::media_fit::Framing` applied to `picture`.
+void update_picture_framing(GtkWidget* picture, const nv::media_fit::Framing& framing) noexcept;
 
 /// Detaches a session from `picture` (pausing playback if `allow_background_audio == false`).
 void detach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, uint32_t session_id,

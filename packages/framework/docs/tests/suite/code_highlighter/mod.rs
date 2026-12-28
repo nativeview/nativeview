@@ -102,6 +102,7 @@ fn sample_api_index() -> ApiIndex {
                 signature: "pub fn ping(&self) -> bool".into(),
                 summary: "Pings handle.".into(),
                 docs: "Returns true.".into(),
+                examples: Vec::new(),
             }],
         }],
     )

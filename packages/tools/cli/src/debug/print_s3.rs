@@ -58,13 +58,13 @@ pub(crate) fn print_a11y_audit(a: &A11yAuditSnapshot) {
     if !a.issues.is_empty() {
         println!("Issues:");
         for i in &a.issues {
-            println!("  [{}] #{} {} — {}", i.severity.as_str(), i.node_id, i.code, i.message);
+            println!("  [{}] #{} {} — {}", i.severity.as_str(), i.node_id.raw(), i.code, i.message);
         }
     }
     println!("Semantic Tree:");
     for n in &a.nodes {
         let indent = "  ".repeat(usize::from(n.depth));
-        print!("  {indent}#{} [{}", n.node_id, n.role);
+        print!("  {indent}#{} [{}", n.node_id.raw(), n.role);
         if let Some(lvl) = n.level {
             print!(" h{lvl}");
         }
@@ -90,14 +90,14 @@ pub(crate) fn print_timeline(t: &TimelineSnapshot) {
         "Timeline: paused={}  scale={:.2}x  elapsed={:.1}ms  animations={}  flushes={}",
         t.time_control.paused,
         t.time_control.time_scale,
-        t.time_control.elapsed_ms,
+        t.time_control.elapsed_ms.raw(),
         t.animations.len(),
         t.flushes.len()
     );
     for a in &t.animations {
         println!(
             "  anim #{} {:?}  {:.2} -> {:.2} ({:.0}% settled={})",
-            a.node_id,
+            a.node_id.raw(),
             a.label,
             a.current_value,
             a.target_value,

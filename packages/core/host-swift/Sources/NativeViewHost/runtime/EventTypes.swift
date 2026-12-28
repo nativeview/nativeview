@@ -74,7 +74,7 @@ public enum InteractionEventId: UInt32, Sendable, CaseIterable {
     case press = 0, contextMenu = 1, focus = 2, blur = 3, keyDown = 4, keyUp = 5
     case pointerDown = 6, pointerMove = 7, pointerUp = 8, pointerEnter = 9, pointerLeave = 10, wheel = 11
     case pointerCancel = 12, gotPointerCapture = 13, lostPointerCapture = 14
-    case magnify = 15, rotate = 16
+    case magnify = 15, rotate = 16, paste = 17
 
     /// Corresponding bit in `NvTables.Interaction.eventsWord` (`NvInteractionEventSet`).
     public var eventBit: UInt32 { UInt32(1) << rawValue }
@@ -94,6 +94,7 @@ public enum ScrollEventId: UInt32, Sendable, CaseIterable {
 public enum LayoutEventId: UInt32, Sendable, CaseIterable {
     case layout = 0
     case resize = 1
+    case visibility = 2
 
     /// Corresponding bit in `NvTables.Layout.eventsWord` (`NvLayoutEventSet`).
     public var eventBit: UInt32 { UInt32(1) << rawValue }
@@ -130,6 +131,9 @@ public enum EventValidationError: Error, Equatable, Sendable {
     case invalidPointerExt(index: Int)
     case invalidTrackpad(index: Int)
     case invalidGesture(index: Int)
+    case invalidPaste(index: Int)
+    case pastePayloadTooLarge(index: Int, len: Int, max: Int)
+    case invalidVisibility(index: Int)
 }
 
 /// Canonicalizes a raw generational handle (`SurfaceId` / `NodeId`) so index `0` is always `0`.
@@ -244,5 +248,92 @@ public struct PointerExt: Equatable, Sendable {
         guard bytes.count >= Int(nvPointerExtSize) else { return nil }
         func f(_ o: Int) -> Float { Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: o, as: UInt32.self))) }
         self.init(pressure: f(0), tangentialPressure: f(4), tiltX: f(8), tiltY: f(12), twist: f(16), width: f(20), height: f(24))
+    }
+}
+
+/// One file or image entry carried in a clipboard paste event (`InteractionEventId.paste`).
+public struct PasteFileInput: Sendable {
+    public let name: String
+    public let mime: String
+    public let bytes: [UInt8]
+    public init(name: String, mime: String, bytes: [UInt8]) {
+        self.name = name; self.mime = mime; self.bytes = bytes
+    }
+}
+
+/// Clipboard paste & viewport visibility helpers for `EventBatchBuilder` (direct arena writes).
+public extension EventBatchBuilder {
+    mutating func pushPaste(
+        surface: UInt32, node: UInt32, timestamp: UInt64,
+        text: String? = nil, html: String? = nil, files: [PasteFileInput] = [],
+        truncated: Bool = false, flags: EventFlags = []
+    ) {
+        let maxPayload = Int(nvPasteMaxPayloadBytes)
+        let hdrBytes = Int(nvPasteHeaderBytes)
+        let fileHdrBytes = Int(nvPasteFileHeaderBytes)
+        let tLen = text?.utf8.count ?? 0
+        let hLen = html?.utf8.count ?? 0
+        guard tLen <= maxPayload - hdrBytes, hLen <= maxPayload - hdrBytes - tLen else { return }
+        var total = hdrBytes + tLen + hLen
+        var isTruncated = truncated
+        var kept = 0
+        for f in files {
+            if kept >= Int(nvPasteMaxFiles) { isTruncated = true; break }
+            let rem = maxPayload - total
+            let nLen = f.name.utf8.count
+            let mLen = f.mime.utf8.count
+            let dLen = f.bytes.count
+            if rem < fileHdrBytes || nLen > rem - fileHdrBytes || mLen > rem - fileHdrBytes - nLen
+                || dLen > rem - fileHdrBytes - nLen - mLen
+            {
+                isTruncated = true
+                break
+            }
+            total += fileHdrBytes + nLen + mLen + dLen
+            kept += 1
+        }
+        let pf = (text != nil ? nvPasteFlagHasText : 0) | (html != nil ? nvPasteFlagHasHtml : 0)
+            | (kept > 0 ? nvPasteFlagHasFiles : 0) | (isTruncated ? nvPasteFlagTruncated : 0)
+        let clean = flags.withoutInternalFraming.subtracting(.pointerBuilderBits)
+        if tLen == 0 && hLen == 0 && kept == 0 {
+            pushTableEvent(table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
+                           event: InteractionEventId.paste.rawValue, flags: clean, p0: pf)
+            return
+        }
+        appendDirectArenaEvent(reserveExtra: total, writeArena: { arena in
+            @inline(__always) func putU32(_ v: UInt32) {
+                var le = v.littleEndian
+                withUnsafeBytes(of: &le) { arena.append(contentsOf: $0) }
+            }
+            putU32(nvPasteWireMagic); putU32(UInt32(tLen)); putU32(UInt32(hLen)); putU32(UInt32(kept))
+            if let t = text { arena.append(contentsOf: t.utf8) }
+            if let h = html { arena.append(contentsOf: h.utf8) }
+            for i in 0..<kept {
+                let f = files[i]
+                putU32(UInt32(f.name.utf8.count)); putU32(UInt32(f.mime.utf8.count)); putU32(UInt32(f.bytes.count))
+                arena.append(contentsOf: f.name.utf8)
+                arena.append(contentsOf: f.mime.utf8)
+                arena.append(contentsOf: f.bytes)
+            }
+        }, makeRecord: { off, len in
+            EventRecord(
+                timestamp: timestamp, table: Key64(nvTableInteraction), surface: surface, node: node,
+                event: InteractionEventId.paste.rawValue, flags: clean,
+                p0: pf, p1: UInt32(kept), p2: UInt32(tLen), p3: UInt32(hLen),
+                bytesOffset: off, bytesLen: len
+            )
+        })
+    }
+
+    mutating func pushVisibility(
+        surface: UInt32, node: UInt32, timestamp: UInt64,
+        visible: Bool, ratio: Float, width: Float, height: Float, initial: Bool = false
+    ) {
+        let vf = (visible ? nvVisibilityFlagVisible : 0) | (initial ? nvVisibilityFlagInitial : 0)
+        let r = ratio.isFinite ? min(1, max(0, ratio)) : 0
+        let w = width.isFinite && width > 0 ? width : 0
+        let h = height.isFinite && height > 0 ? height : 0
+        pushTableEvent(table: Key64(nvTableLayout), surface: surface, node: node, timestamp: timestamp,
+                       event: LayoutEventId.visibility.rawValue, p0: vf, p1: r.bitPattern, p2: w.bitPattern, p3: h.bitPattern)
     }
 }

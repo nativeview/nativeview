@@ -58,15 +58,30 @@ Changes made in one event handler make one history entry together. Browsers limi
 
 The screen passed to `RouterProvider::new` or `Outlet::nested` is built once per view. Read query parameters with `use_url_state` or `use_params` there, not from the route argument.
 
+For a single string field, `use_search_param` selects it by the name used in links.
+
+```rust file=../example/src/app.rs region=search
+```
+
+Call `set(Some("Plan"))` to replace the value, `push(Some("Plan"))` to create a history entry, or `set(None)` to clear it. A value the route cannot represent leaves the address unchanged.
+
+## Keep a screen mounted
+
+Use `RetentionPolicy::Pause` for screens that should keep their views and run dirty effects once on return. Choose `Keep` for a screen whose effects need to run in the background. Both keep up to seven inactive screens. Memory pressure releases older screens first. Choose `Unmount` to dispose of each screen after it leaves.
+
+`Tabs::with_browser_history` takes the app's base path and a function that maps a route to its tab key. Give each tab a distinct address so the same link selects the right tab after a reload. Back and Forward follow the order of visits across tabs.
+
 ## Link to a place
 
 `Link` renders `<a href>` on the web, so the browser's own ways to open, copy, and announce a link work. It is announced as the current one while its page is shown, whatever is selected there; `exact(true)` is for links that are the tabs of one page. Register `nativeview_linking_web::register_linking_web_tables` on the web backend.
 
 `Navigator::current_link()` returns the link to the current place, and `open_link(link)` goes to one. On hosts without an address bar, links use the scheme or universal host given to `with_deep_links`.
 
+A link to a split route starts loading the chunk when a pointer enters or presses it. Pass `QueryClient::prefetch_on_intent` to `Link::prefetch` to warm the data as well. Its closure maps the destination to the arguments of a query. A touch starts the same work on pointer down.
+
 ## Back and Forward
 
-Back and Forward restore the route and every scroll offset of the entry, in inner scroll containers too. A list whose data is still loading gets its offset when it is long enough. Offsets survive a reload. Set `ScrollProps::restore_scroll(false)` for a container that manages its own offset.
+Back and Forward restore the route and every scroll offset of the entry, including the browser window and virtual lists. A list whose data is still loading gets its offset when it is long enough. Offsets survive a reload. Set `ScrollProps::restore_scroll(false)` for a container that manages its own offset.
 
 ## Ask before leaving
 

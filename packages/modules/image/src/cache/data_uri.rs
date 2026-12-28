@@ -62,6 +62,16 @@ impl DataUriMeta<'_> {
     }
 }
 
+/// Zero-allocation syntax split of `rest` (the text after `data:`) requiring a comma and `;base64`.
+#[inline]
+pub(crate) fn parse_base64_data_uri_syntax(rest: &str) -> Option<(DataUriMeta<'_>, &str)> {
+    let (header, payload) = rest.split_once(',')?;
+    match parse_media_type(header) {
+        (meta, true) => Some((meta, payload)),
+        (_, false) => None,
+    }
+}
+
 /// Splits `rest` (the text after `data:`) into its parsed header and base64 payload.
 pub(crate) fn parse_data_uri(rest: &str) -> Result<(DataUriMeta<'_>, &str), ImageDecodeError> {
     let (header, payload) = rest.split_once(',').ok_or(ImageDecodeError::InvalidDataUri)?;
@@ -94,6 +104,66 @@ pub(crate) fn parse_media_type(header: &str) -> (DataUriMeta<'_>, bool) {
         }
     }
     (DataUriMeta { mime, raw_w, raw_h }, is_base64)
+}
+
+/// Sniffs a safe raster MIME type from encoded image header bytes with zero allocations.
+///
+/// Recognizes PNG, JPEG, WebP, AVIF, GIF, BMP, and ICO. Returns `None` for unrecognized, empty,
+/// or non-raster payloads (including SVG/HTML) so callers never mislabel untrusted bytes.
+#[must_use]
+#[inline]
+pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if is_avif_header(bytes) {
+        return Some("image/avif");
+    }
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        return Some("image/bmp");
+    }
+    if bytes.len() >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0x01 && bytes[3] == 0x00 {
+        return Some("image/x-icon");
+    }
+    None
+}
+
+#[inline]
+fn is_avif_header(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let major = &bytes[8..12];
+    if major == b"avif" || major == b"avis" {
+        return true;
+    }
+    if major != b"mif1" && major != b"msf1" {
+        return false;
+    }
+    let box_len = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let end = if box_len >= 16 {
+        box_len.min(bytes.len()).min(64)
+    } else {
+        bytes.len().min(64)
+    };
+    let mut i = 16usize;
+    while i + 4 <= end {
+        let brand = &bytes[i..i + 4];
+        if brand == b"avif" || brand == b"avis" {
+            return true;
+        }
+        i += 4;
+    }
+    false
 }
 
 /// Peeks natural `(width, height)` from PNG (`IHDR`), JPEG (`SOF`), WebP (`VP8`/`VP8L`/`VP8X`),
@@ -301,4 +371,37 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, ImageDecodeError> {
     LENIENT_STANDARD
         .decode(&cleaned)
         .map_err(|_| ImageDecodeError::InvalidBase64)
+}
+
+/// Zero-allocation syntax check verifying that `input` is a non-empty valid standard/URL-safe
+/// base64 payload (matching [`decode_base64`] alphabet & padding rules without allocating).
+#[must_use]
+pub fn is_valid_base64_syntax(input: &str) -> bool {
+    let mut data_chars = 0usize;
+    let mut pad_chars = 0usize;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            pad_chars += 1;
+            if pad_chars > 2 {
+                return false;
+            }
+            continue;
+        }
+        if pad_chars > 0 {
+            return false;
+        }
+        let ok = b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_');
+        if !ok {
+            return false;
+        }
+        data_chars += 1;
+    }
+    // Need >= 2 base64 digits to decode >= 1 byte, and `data_chars % 4 != 1`.
+    if data_chars < 2 || (data_chars % 4) == 1 {
+        return false;
+    }
+    pad_chars == 0 || ((data_chars + pad_chars) % 4) == 0
 }

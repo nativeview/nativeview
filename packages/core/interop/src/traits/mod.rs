@@ -2,7 +2,7 @@
 //!
 //! Combines SwiftUI `EnvironmentValues`, Jetpack Compose `CompositionLocal`, and CSS
 //! `@media`/`@container` queries into a binary, zero-allocation fast-path trait engine:
-//! - 18 built-in traits live directly inside a compact `Copy` [`BuiltinTraits`] struct (`O(1)`
+//! - 23 built-in traits live directly inside a compact `Copy` [`BuiltinTraits`] struct (`O(1)`
 //!   field access, zero hashing/boxing).
 //! - User-defined [`TraitKey`]s live in a persistent copy-on-write `TypeId` overlay map.
 //! - [`TraitStore`] tracks per-trait `u64` revision counters with breakpoint-only viewport updates
@@ -43,16 +43,18 @@ pub use host::RealizedTables;
 pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};
 pub use window::{
-    decode_display_cutout_payload, decode_host_environment_payload, decode_keyboard_insets_payload,
-    decode_pointer_kind_payload, decode_reduced_motion_payload, decode_safe_area_insets_payload, dispatch_window_records,
-    WindowEventSink, WindowTraitDispatch,
+    decode_color_scheme_payload, decode_display_corners_payload, decode_display_cutout_payload,
+    decode_high_contrast_payload, decode_host_environment_payload, decode_keyboard_insets_payload,
+    decode_pointer_kind_payload, decode_printing_payload, decode_reduced_motion_payload,
+    decode_safe_area_insets_payload, dispatch_window_records, WindowEventSink, WindowTraitDispatch,
 };
 pub use types::{
-    clear_runtime_platform_os, effective_bottom_inset,
-    scoped_runtime_platform_os, set_runtime_platform_os, CanHover, ColorScheme, ContainerSize,
-    DeviceFormFactor, DeviceTier, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
-    DisplayCutoutKind, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
-    KeyboardInsets, Locale, NvDisplayCutoutRect, PlatformOs, PointerKind, Printing, ReducedMotion,
-    RuntimePlatformOsGuard, SafeAreaEdges, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
-    UiDensity, VerticalSizeClass, ViewportOrientation,
+    clear_runtime_platform_os, effective_bottom_inset, infer_browser_viewport_alignment,
+    scoped_runtime_platform_os, set_runtime_platform_os, BrowserViewportAlignment, CanHover,
+    ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier, DisplayCornerRadii, DisplayCutout,
+    DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, FoldableDisplayMode,
+    HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale,
+    NvDisplayCutoutRect, PlatformOs, PointerKind, Printing, ReducedMotion, RuntimePlatformOsGuard,
+    SafariToolbarMode, SafariViewportInput, SafeAreaEdges, SafeAreaInsets, ScaleFactor,
+    ScreenOrientationKind, SizeClass, TextScale, UiDensity, VerticalSizeClass, ViewportOrientation,
 };

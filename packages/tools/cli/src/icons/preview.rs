@@ -280,7 +280,7 @@ fn render_scratch_to_pixmap(root: &mut Pixmap, scratch: &LottieEvalScratch, ts: 
                 let mut paint = Paint::default();
                 paint.anti_alias = true;
                 paint.set_color(to_color(color));
-                pix.fill_path(&path, &paint, to_fill_rule(rule), ts, None);
+                pix.fill_path(&path, &paint, match rule { LottieFillRule::NonZero => FillRule::Winding, LottieFillRule::EvenOdd => FillRule::EvenOdd }, ts, None);
             }
             DrawPaint::Stroke {
                 color,
@@ -321,7 +321,7 @@ fn render_scratch_to_pixmap(root: &mut Pixmap, scratch: &LottieEvalScratch, ts: 
                     focal,
                     scratch.gradient_stops_for(stop_start, stop_end),
                 ) {
-                    pix.fill_path(&path, &paint, to_fill_rule(rule), ts, None);
+                    pix.fill_path(&path, &paint, match rule { LottieFillRule::NonZero => FillRule::Winding, LottieFillRule::EvenOdd => FillRule::EvenOdd }, ts, None);
                 }
             }
             DrawPaint::GradientStroke {
@@ -382,13 +382,6 @@ fn build_path(cmds: &[PathCmd]) -> Option<tiny_skia::Path> {
 
 fn to_color(c: ColorRgba) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a)
-}
-
-fn to_fill_rule(rule: LottieFillRule) -> FillRule {
-    match rule {
-        LottieFillRule::NonZero => FillRule::Winding,
-        LottieFillRule::EvenOdd => FillRule::EvenOdd,
-    }
 }
 
 fn to_stroke(

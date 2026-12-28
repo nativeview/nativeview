@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +41,7 @@ import io.github.nativeview.mediafit.generated.NvMediaFitValues
 import io.github.nativeview.modules.image.ImageFraming
 import io.github.nativeview.modules.image.ImageSource
 import io.github.nativeview.modules.image.NvBitmapCache
+import io.github.nativeview.modules.image.NvBitmapDecoder
 import io.github.nativeview.modules.image.generated.NvImageTables
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -156,7 +158,7 @@ class NvImageComposeComponent(
         }
         val quality = filterQuality(img.sampling, resolved.width, resolved.height, reqW, reqH)
         val painter = remember(resolved, img.framing, quality) {
-            FramedBitmapPainter(resolved.asImageBitmap(), img.framing, quality)
+            FramedBitmapPainter(resolved, img.framing, quality)
         }
         val colorFilter = img.tint?.let { ColorFilter.tint(Color(Rgba.toArgb(it)), BlendMode.SrcIn) }
         val desc = if (node.semantics.label.isEmpty() && img.alt.isNotEmpty()) img.alt else null
@@ -233,10 +235,12 @@ internal suspend fun NvBitmapCache.awaitBitmap(
  * The natural size is the bitmap's pixel size in `dp`, as on the other hosts.
  */
 internal class FramedBitmapPainter(
-    private val image: ImageBitmap,
+    private val bitmap: Bitmap,
     private val framing: MediaFitPlacement.Framing,
     private val quality: FilterQuality,
 ) : Painter() {
+    private val hardwareImage: ImageBitmap = bitmap.asImageBitmap()
+    private var softwareImage: ImageBitmap? = null
     private var alpha = 1f
     private var colorFilter: ColorFilter? = null
 
@@ -252,7 +256,17 @@ internal class FramedBitmapPainter(
         return true
     }
 
+    private fun resolveForCanvas(hardwareAccelerated: Boolean): ImageBitmap? {
+        if (hardwareAccelerated || !NvBitmapDecoder.isHardwareBitmap(bitmap)) return hardwareImage
+        val cached = softwareImage
+        if (cached != null) return cached
+        val converted = NvBitmapDecoder.ensureSoftwareBitmap(bitmap)?.asImageBitmap()
+        if (converted != null) softwareImage = converted
+        return converted
+    }
+
     override fun DrawScope.onDraw() {
+        val image = resolveForCanvas(drawContext.canvas.nativeCanvas.isHardwareAccelerated) ?: return
         val p = MediaFitPlacement.compute(
             0f, 0f, size.width, size.height, image.width * density, image.height * density, framing,
         ) ?: return

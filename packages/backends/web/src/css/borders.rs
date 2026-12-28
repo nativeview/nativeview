@@ -3,14 +3,19 @@
 //! decoupled focus rings via multi-layer CSS `box-shadow` (never colliding with `outline`).
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeStore, ResourceId, SemanticColorSlot};
+use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, SemanticColorSlot};
 use nativeview_tables::tables::{
-    BorderStyle, BoxBorders, BoxBordersView, BoxShadows, CornerShapeKind, SEM_SLOT_RING,
-    SEM_SLOT_RING_OFFSET,
+    BorderStyle, BoxBorders, BoxBordersView, BoxShadows, CornerShapeKind, Layout, Position, Visual,
+    VisualRef, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
 };
 
+use crate::caps::WebCap;
+use crate::css::box_shape::{
+    native_border_supports_condition, node_border_shape_for, write_border_color, BORDER_COLOR_VAR,
+};
+use crate::css::resolved_style::ResolvedNodeStyle;
 use crate::css::tokens::write_semantic_color_var;
-use crate::css::WriteCss;
+use crate::css::{format_plugin_class, CssClassNaming, WriteCss};
 
 /// CSS keyword for [`BorderStyle`].
 #[inline]
@@ -52,11 +57,14 @@ fn write_slot_or_rgba(
 }
 
 /// Emits per-side `border-{top,right,bottom,left,inline-start,inline-end}-{width,style,color}`
-/// declarations for a [`BoxBorders`] payload.
+/// declarations for a [`BoxBorders`] payload. When `suppress_colors` is `true` (custom SVG
+/// `DashPattern` border), concrete `border-*-color:` declarations are omitted so native CSS dashes
+/// never double-stroke under the SVG overlay.
 pub(crate) fn write_box_borders_sides_css(
     bb: &BoxBorders,
     inherited_style: BorderStyle,
     has_palette: bool,
+    suppress_colors: bool,
     out: &mut String,
 ) {
     if !bb.has_sides() {
@@ -68,10 +76,9 @@ pub(crate) fn write_box_borders_sides_css(
         ["border-top", "border-right", "border-bottom", "border-left"]
     };
     for (idx, prop) in names.iter().enumerate() {
-        let bit = 1u8 << idx;
-        let has_w = (bb.side_width_mask & bit) != 0;
-        let has_c = (bb.side_color_mask & bit) != 0;
-        let has_s = (bb.side_style_mask & bit) != 0;
+        let has_w = bb.side_width_mask.has_side(idx);
+        let has_c = bb.side_color_mask.has_side(idx);
+        let has_s = bb.side_style_mask.has_side(idx);
         if !has_w && !has_c && !has_s {
             continue;
         }
@@ -95,7 +102,7 @@ pub(crate) fn write_box_borders_sides_css(
             out.push_str(border_style_keyword(bb.styles[idx]));
             out.push(';');
         }
-        if has_c {
+        if has_c && !suppress_colors {
             out.push_str(prop);
             out.push_str("-color:");
             write_slot_or_rgba(bb.semantic_slots[idx], bb.colors[idx], has_palette, out);
@@ -146,7 +153,7 @@ pub(crate) fn write_ring_box_shadow_layers(
     crate::css::write_px(offset + bb.ring_width, out);
     out.push(' ');
     let ring_slot = bb.semantic_slots[SEM_SLOT_RING];
-    let ring_color = if (bb.ring_flags & nativeview_abi::NV_BOX_BORDERS_FLAG_RING_COLOR) != 0
+    let ring_color = if bb.ring_flags.intersects_bits(nativeview_abi::NV_BOX_BORDERS_FLAG_RING_COLOR)
         || ring_slot.is_some()
     {
         bb.ring_color
@@ -195,6 +202,92 @@ pub(crate) fn write_combined_box_shadow_css(
     out.push(';');
 }
 
+/// Resolves the effective `(width, style)` of a custom [`nativeview_tables::tables::DashPattern`]
+/// border stroke from either scalar `Visual::border_width` or per-side [`BoxBorders`], returning
+/// `None` when no dashed/dotted stroke with custom dash is active.
+#[inline]
+pub(crate) fn effective_dash_border(
+    v: VisualRef<'_>,
+    bb: Option<&BoxBorders>,
+) -> Option<(f32, BorderStyle)> {
+    let b = bb.filter(|b| b.dash.is_some())?;
+    let scalar_w = v.border_width();
+    let scalar_s = v.border_style();
+    if scalar_w.is_finite()
+        && scalar_w > 0.0
+        && matches!(scalar_s, BorderStyle::Dashed | BorderStyle::Dotted)
+    {
+        return Some((scalar_w, scalar_s));
+    }
+    if !b.has_sides() {
+        return None;
+    }
+    for idx in 0..4 {
+        let sw = if b.side_width_mask.has_side(idx) { b.widths[idx] } else { scalar_w };
+        let ss = if b.side_style_mask.has_side(idx) { b.styles[idx] } else { scalar_s };
+        if sw.is_finite() && sw > 0.0 && matches!(ss, BorderStyle::Dashed | BorderStyle::Dotted) {
+            return Some((sw, ss));
+        }
+    }
+    None
+}
+
+/// Returns `true` when `v` + `bb` configure a custom [`nativeview_tables::tables::DashPattern`]
+/// border stroke (scalar or per-side `BoxBorders`) that cannot be expressed by native CSS
+/// `border-style: dashed|dotted`.
+#[inline]
+pub(crate) fn has_custom_dash_border(v: VisualRef<'_>, bb: Option<&BoxBorders>) -> bool {
+    effective_dash_border(v, bb).is_some()
+}
+
+/// Returns `true` when `rid` resolves to a [`BoxShadows`] list containing at least one visible
+/// `inset` shadow layer.
+#[inline]
+pub(crate) fn has_inset_box_shadow(store: &NodeStore, rid: ResourceId) -> bool {
+    !rid.is_none()
+        && store
+            .resource::<BoxShadows>(rid)
+            .is_some_and(|sh| sh.iter().any(|s| s.inset && s.color.a() > 0))
+}
+
+/// Emits `box-shadow:...;` containing only focus-ring layers and non-inset shadows (`none` when
+/// every shadow layer was inset), used under `@supports not (corner-shape: ...)` on Safari/Firefox
+/// while `BoxShapeOverlayManager` paints curved SVG `<filter>` inset shadows.
+pub(crate) fn write_non_inset_box_shadow_css(
+    ring_bb: Option<&BoxBorders>,
+    shadows_rid: ResourceId,
+    store: &NodeStore,
+    out: &mut String,
+) {
+    let has_palette = store.tokens().has_any_palette();
+    let has_ring = ring_bb.is_some_and(|bb| bb.has_ring() && bb.ring_width > 0.0);
+    let shadows = (!shadows_rid.is_none())
+        .then(|| store.resource::<BoxShadows>(shadows_rid))
+        .flatten();
+    let has_outer = shadows.is_some_and(|sh| sh.iter().any(|s| !s.inset));
+    if !has_ring && !has_outer {
+        out.push_str("box-shadow:none;");
+        return;
+    }
+    out.push_str("box-shadow:");
+    let mut need_comma = false;
+    if let Some(bb) = ring_bb
+        && write_ring_box_shadow_layers(bb, has_palette, out)
+    {
+        need_comma = true;
+    }
+    if let Some(sh) = shadows {
+        for s in sh.iter().filter(|s| !s.inset) {
+            if need_comma {
+                out.push_str(", ");
+            }
+            s.write_css(out);
+            need_comma = true;
+        }
+    }
+    out.push(';');
+}
+
 /// Decodes a `Visual::box_borders` [`ResourceId`] from `store` into an owned stack [`BoxBorders`].
 #[inline]
 pub(crate) fn load_box_borders(store: &NodeStore, rid: ResourceId) -> Option<BoxBorders> {
@@ -234,7 +327,8 @@ impl ShapePatchCtx {
             radius_patched: written(|m| nativeview_store::prop_written(m, Visual::BORDER_RADIUS)),
             corner_shape_patched: written(|m| nativeview_store::prop_written(m, Visual::CORNER_SHAPE)),
             corners_logical,
-            restore_border_color: node.custom_border_shape
+            restore_border_color: node.var_border_color
+                && !node.custom_dash
                 && !written(|m| nativeview_store::prop_written(m, Visual::BORDER_COLOR)),
         }
     }
@@ -277,5 +371,118 @@ pub(crate) fn write_border_shape_patch_decls(
     }
     if ctx.restore_border_color {
         out.push_str("border-color:var(--nv-bs-bc);");
+    }
+}
+
+/// Declarations of a custom-shaped node in browsers without native shape support.
+const FALLBACK_DECLS: &str = "border-radius:0px;";
+
+/// Pushes the `@supports` native upgrade rule (and its `@supports not` fallback rule) in
+/// `@layer nv-s` for a [`crate::css::box_shape::BoxShapeWebTier::CustomHybrid`] node.
+pub(crate) fn push_border_shape_supports_rule(
+    store: &NodeStore,
+    id: NodeId,
+    naming: CssClassNaming,
+    allow_new: bool,
+    has_rule: &impl Fn(&str) -> bool,
+    out: &mut ResolvedNodeStyle,
+) {
+    let Some(vis) = store.try_row::<Visual>(id) else { return };
+    let Some(cond) = node_border_shape_for(store, Some(id), vis)
+        .and_then(native_border_supports_condition)
+        .and_then(WebCap::css_condition)
+    else {
+        return;
+    };
+    let bb = load_box_borders(store, vis.box_borders());
+    let has_custom_dash = has_custom_dash_border(vis, bb.as_ref());
+    let has_inset_shadow = has_inset_box_shadow(store, vis.box_shadows());
+    let side_color_mask = bb.as_ref().map_or(0, |b| b.side_color_mask.bits());
+    let mut decls = String::new();
+    if !has_custom_dash {
+        if side_color_mask == 0 {
+            decls.push_str("border-color:var(--nv-bs-bc);");
+        } else if vis.border_width() > 0.0 {
+            let names = if bb.as_ref().is_some_and(|b| b.logical_inline) {
+                ["border-top", "border-inline-end", "border-bottom", "border-inline-start"]
+            } else {
+                ["border-top", "border-right", "border-bottom", "border-left"]
+            };
+            for (idx, prop) in names.iter().enumerate() {
+                if (side_color_mask & (1u8 << idx)) == 0 {
+                    decls.push_str(prop);
+                    decls.push_str("-color:var(--nv-bs-bc);");
+                }
+            }
+        }
+    }
+    if vis.clip_path().is_none() {
+        decls.push_str("clip-path:none;");
+    }
+    if !decls.is_empty() {
+        let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
+        if allow_new || has_rule(&cls) {
+            out.push_supports_class_rule(cls, cond, decls);
+        }
+    }
+    let mut fb_decls = String::new();
+    if vis.clip_path().is_none() {
+        fb_decls.push_str(FALLBACK_DECLS);
+    }
+    if has_inset_shadow {
+        write_non_inset_box_shadow_css(bb.as_ref(), vis.box_shadows(), store, &mut fb_decls);
+    }
+    if !fb_decls.is_empty() {
+        let fallback = format!("not {cond}");
+        let cls =
+            format_plugin_class(naming, "nv-bsf-", &[fallback.as_bytes(), b"\0", fb_decls.as_bytes()]);
+        if allow_new || has_rule(&cls) {
+            out.push_supports_class_rule(cls, &fallback, fb_decls);
+        }
+    }
+}
+
+/// Writes `--nv-bs-bc:<color>;` and, for a `position: static` node needing an SVG chrome overlay
+/// (border, custom dash, or inset shadow), the `position:relative;` the overlay anchors to.
+pub(crate) fn write_custom_border_decls(
+    store: &NodeStore,
+    id: NodeId,
+    v: VisualRef<'_>,
+    bb: Option<&BoxBorders>,
+    has_custom_dash: bool,
+    out: &mut String,
+) {
+    out.push_str(BORDER_COLOR_VAR);
+    out.push(':');
+    let has_sem_bc = store.tokens().has_any_palette()
+        && store
+            .semantic_color_bindings(id)
+            .is_some_and(|b| b.border_color.is_some());
+    if !has_sem_bc
+        && v.border_color() == Rgba::TRANSPARENT
+        && let Some(b) = bb.filter(|b| !b.side_color_mask.is_empty())
+    {
+        let idx = (0..4).find(|&i| b.side_color_mask.has_side(i)).unwrap_or(0);
+        write_slot_or_rgba(
+            b.semantic_slots[idx],
+            b.colors[idx],
+            store.tokens().has_any_palette(),
+            out,
+        );
+    } else {
+        write_border_color(store, id, v, out);
+    }
+    out.push(';');
+    let is_static = store
+        .try_row::<Layout>(id)
+        .is_none_or(|l| l.position() == Position::Static);
+    let has_side_width = bb.is_some_and(|b| (0..4).any(|i| b.side_width_mask.has_side(i) && b.widths[i] > 0.0));
+    if is_static
+        && (v.border_width() > 0.0
+            || has_custom_dash
+            || has_side_width
+            || has_inset_box_shadow(store, v.box_shadows()))
+    {
+        out.push_str("position:relative;");
     }
 }

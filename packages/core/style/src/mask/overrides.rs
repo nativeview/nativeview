@@ -107,6 +107,8 @@ pub const OVERRIDE_BOX_BORDERS: u64 = 1 << 44;
 pub const OVERRIDE_MIX_BLEND_MODE: u64 = 1 << 45;
 /// Standalone modifier override bit for `Visual::mask_image`.
 pub const OVERRIDE_MASK_IMAGE: u64 = 1 << 46;
+/// Standalone modifier override bit for `Scroll::scrollbars`.
+pub const OVERRIDE_SCROLLBARS: u64 = 1 << 47;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -137,7 +139,8 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_USER_SELECT
     | OVERRIDE_FONT_VARIATIONS;
 /// Combined extra override bits affecting the `Scroll` table.
-pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_OVERSCROLL_X
+pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_SCROLLBARS
+    | OVERRIDE_OVERSCROLL_X
     | OVERRIDE_OVERSCROLL_Y
     | OVERRIDE_OVERFLOW_ANCHOR
     | OVERRIDE_FADING_EDGE_LENGTH
@@ -187,6 +190,49 @@ pub const fn style_mask_from_color_channels(channels: u8) -> u32 {
         sm |= S_BORDER_COLOR;
     }
     sm
+}
+
+/// Typed 64-bit bitmask of extra standalone fast-lane modifier override bits (`OVERRIDE_*`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct ExtraOverrideMask(
+    /// Raw `OVERRIDE_*` bit flags.
+    pub u64,
+);
+
+impl ExtraOverrideMask {
+    /// Empty mask with no extra override bits set.
+    pub const EMPTY: Self = Self(0);
+
+    /// Wraps raw `OVERRIDE_*` bit flags into an [`ExtraOverrideMask`].
+    #[inline(always)]
+    pub const fn from_bits(bits: u64) -> Self {
+        Self(bits)
+    }
+
+    /// Returns the raw `u64` bit flags.
+    #[inline(always)]
+    pub const fn bits(self) -> u64 {
+        self.0
+    }
+
+    /// Returns `self` with `bits` set (`const fn`-friendly).
+    #[inline(always)]
+    pub const fn or_bits(self, bits: u64) -> Self {
+        Self(self.0 | bits)
+    }
+
+    /// Returns `true` if no extra override bits are set.
+    #[inline(always)]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns `true` if any bit in `bits` is set in `self`.
+    #[inline(always)]
+    pub const fn intersects(self, bits: u64) -> bool {
+        (self.0 & bits) != 0
+    }
 }
 
 /// Complete per-node standalone modifier override mask passed into [`crate::TypedStyle::apply_to_tx_with_prev`],
@@ -388,6 +434,12 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_mask_image(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_MASK_IMAGE)
+    }
+
+    /// Marks `Scroll::scrollbars` as overridden.
+    #[inline]
+    pub fn mark_scrollbars(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_SCROLLBARS)
     }
 
     /// Marks `font_variations` as overridden.

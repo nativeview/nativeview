@@ -95,6 +95,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { !events.is_empty() && self.app_mut().dispatch_events(events) }
     fn take_close_request(&mut self) -> bool { self.app_mut().take_close_request() }
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app_mut().take_key_outcome() }
+    fn take_default_prevented(&mut self) -> bool { self.app_mut().take_default_prevented() }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) { self.app_mut().drain_pointer_capture_requests(sink); }
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         let Ok(msg) = HotPatchMsg::from_bytes(patch) else { return false; };
@@ -114,6 +115,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn host_owner_tag(&self) -> u64 { self.hosted.host_owner_tag() }
     fn direct_surface_token(&self) -> SurfaceToken { self.hosted.direct_surface_token() }
     fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool { self.app_mut().set_color_scheme(scheme) }
+    fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) { self.app_mut().set_host_text_measurer(measurer); }
     fn tick(&mut self, now_ms: u64) -> bool { self.app_mut().tick(now_ms) }
     fn tick_demand(&self, now_ms: u64) -> nativeview_engine::TickDemand { self.app().tick_demand(now_ms) }
     #[cfg(feature = "devtools")]
@@ -214,7 +216,7 @@ pub fn run_reactive_app_with_bridge<V: View + 'static>(options: DesktopPreviewOp
 /// Headlessly renders one frame of an in-process reactive [`View`] using `host_bridge` and writes PNG or `P6` PPM.
 pub fn render_reactive_headless_screenshot_with_bridge<V: View + 'static>(options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>, root: impl FnOnce() -> V + 'static) -> Result<(), DesktopHostError> {
     let mut host = DesktopWindowHost::new_runtime_app_with_bridge(ReactiveRuntimeApp::from_view(options.surface_id, root), options, host_bridge)?;
-    host.session_mut().write_screenshot(&screenshot_path)?;
+    host.session_mut()?.write_screenshot(&screenshot_path)?;
     Ok(())
 }
 
@@ -354,10 +356,11 @@ mod tests {
         )
         .expect("DesktopWindowHost::new_runtime_app for ReactiveRuntimeApp");
         assert_eq!(host.window_count(), 0);
-        assert!(host.session().app().has_host_interface());
-        assert!(host.session().app().has_direct_host_interface());
-        assert_ne!(host.session().host_owner_tag(), 0);
-        assert_ne!(host.session().direct_surface_token(), SurfaceToken::NULL);
+        let session = host.session_mut().expect("headless host keeps its primary session");
+        assert!(session.app().has_host_interface());
+        assert!(session.app().has_direct_host_interface());
+        assert_ne!(session.host_owner_tag(), 0);
+        assert_ne!(session.direct_surface_token(), SurfaceToken::NULL);
 
         let ev = DesktopHostEvent::DirectEvent {
             service_id: HostServiceId(0x0044),
@@ -367,7 +370,7 @@ mod tests {
             reduce_animations: None,
             font_scale_x1000: None,
         };
-        let _ = host.session_mut().app_mut().dispatch_host_event(&ev);
+        let _ = session.app_mut().dispatch_host_event(&ev);
         assert_eq!(direct_seen.lock().unwrap().as_slice(), &[b"ping-skia".to_vec()]);
 
         // Live OS font_scale_x1000 changes delivered via `DesktopHostEvent::DirectEvent` must
@@ -380,8 +383,8 @@ mod tests {
             reduce_animations: None,
             font_scale_x1000: Some(1000),
         };
-        let _ = host.session_mut().dispatch_host_event(&scale_init);
-        let text_engine = host.session().backend().text_engine().clone();
+        let _ = session.dispatch_host_event(&scale_init);
+        let text_engine = session.backend().text_engine().clone();
         let _ = text_engine.measure_text("Scale invalidation probe", 16.0, None);
         assert!(text_engine.measure_cache_len() >= 1);
         let epoch_before = text_engine.font_epoch();
@@ -393,7 +396,7 @@ mod tests {
             reduce_animations: None,
             font_scale_x1000: Some(1500),
         };
-        assert!(host.session_mut().dispatch_host_event(&scale_bumped));
+        assert!(session.dispatch_host_event(&scale_bumped));
         assert_eq!(text_engine.font_epoch(), epoch_before + 1);
         let len_after_commit = text_engine.measure_cache_len();
         let _ = text_engine.measure_text("Scale invalidation probe", 16.0, None);
@@ -405,11 +408,11 @@ mod tests {
 
         // Without its places the app cannot show an edit of its source, and says so.
         let edits = HotPatchMsg::SourceEdits { generation: 2, edits: Vec::new() }.to_bytes().expect("encode edits");
-        assert!(!host.session_mut().app_mut().apply_hot_patch(&edits));
-        host.session_mut().render_and_rasterize().unwrap();
-        let lbl_id = host.session().replica().store().get_by_test_id("host-lbl").unwrap();
+        assert!(!session.app_mut().apply_hot_patch(&edits));
+        session.render_and_rasterize().unwrap();
+        let lbl_id = session.replica().store().get_by_test_id("host-lbl").unwrap();
         assert_eq!(
-            host.session()
+            session
                 .replica()
                 .store()
                 .try_row::<TextContent>(lbl_id)

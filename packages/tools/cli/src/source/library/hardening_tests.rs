@@ -25,7 +25,11 @@ fn h1_read_returns_editable_values_for_library_files_and_preview_refuses_without
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-h1-read-fixture");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
     let lib_src = r#"use nativeview_ui::{Badge, Button, Skin, UiProvider};
 use nativeview_view::{component, view, View};
 
@@ -45,13 +49,16 @@ pub fn App() -> impl View {
 
     let ui_root = ws.join("packages/framework/ui");
     let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     // 1. Read a class string inside `recipes/controls.rs` (`ButtonRecipe`).
     let controls_path = ui_root.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let needle = "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
+    let needle =
+        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
     let (line, col) = line_col(&controls_src, needle);
     let mut recipe_place = SourcePlace {
         file: controls_path.display().to_string(),
@@ -60,8 +67,7 @@ pub fn App() -> impl View {
         ..SourcePlace::default()
     };
     let q = SourceQuestion::about(&mut recipe_place).0;
-    let DevToolsResponse::Source(read_ans) =
-        sources.serve(SourceRequest::Read(vec![q]), &watch)
+    let DevToolsResponse::Source(read_ans) = sources.serve(SourceRequest::Read(vec![q]), &watch)
     else {
         panic!("expected Source answer");
     };
@@ -119,7 +125,11 @@ fn h2_m7_minimal_patches_survive_concurrent_save_on_undo_rollback_and_place_trac
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-h2-commutation");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview_ui::{Button, Skin, UiProvider};
 use nativeview_view::{component, view, Text, View};
@@ -146,13 +156,16 @@ pub fn Footer() -> impl View {
 
     let ui_root = ws.join("packages/framework/ui");
     let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root.clone()]);
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
 
     // (a) Level-2 recipe copy followed by an unrelated save in `Footer` -> `undo` STILL reverts
     //     the copy AND preserves the unrelated `Footer` edit, AND `Footer` place stays tracked!
     let controls_path = ui_root.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let needle = "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
+    let needle =
+        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
     let (line, col) = line_col(&controls_src, needle);
     let (footer_line, footer_col) = line_col(lib_src, "\"Original footer\"");
 
@@ -196,7 +209,10 @@ pub fn Footer() -> impl View {
 
     // Undo must succeed (not "nothing to undo") and preserve `"Edited footer"`!
     let undo_resp = sources.serve(SourceRequest::Undo, &watch);
-    assert!(matches!(undo_resp, DevToolsResponse::Source(_)), "undo failed: {undo_resp:?}");
+    assert!(
+        matches!(undo_resp, DevToolsResponse::Source(_)),
+        "undo failed: {undo_resp:?}"
+    );
     assert!(
         !dir.path().join("src/ui/recipes/button.rs").exists(),
         "undo must delete copied recipe file"
@@ -256,7 +272,10 @@ pub fn Footer() -> impl View {
     );
     let _ = reply.send(Err("simulated build failure".into()));
     let finished = started.finish();
-    assert!(matches!(finished, DevToolsResponse::Error { code: 422, .. }));
+    assert!(matches!(
+        finished,
+        DevToolsResponse::Error { code: 422, .. }
+    ));
     assert!(
         !dir.path().join("src/ui/button.rs").exists(),
         "rollback must delete copied component file"
@@ -381,7 +400,10 @@ pub fn WebApp() -> impl View {
     assert!(matches!(resp, DevToolsResponse::Source(_)), "{resp:?}");
     assert!(web_dir.join("src/ui/recipes/button.rs").is_file());
     assert!(!common_dir.join("src/ui").exists());
-    assert_eq!(fs::read_to_string(common_dir.join("src/lib.rs")).unwrap(), common_lib);
+    assert_eq!(
+        fs::read_to_string(common_dir.join("src/lib.rs")).unwrap(),
+        common_lib
+    );
 
     cargo_check(dir.path(), &ws);
 }
@@ -394,7 +416,11 @@ fn h5_button_and_icon_button_with_shared_variant_helper_compile_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-h5-shared-variant");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview_ui::{Button, ButtonVariant, IconButton, Skin, UiProvider};
 use nativeview_view::{component, view, Text, View};
@@ -427,7 +453,9 @@ pub fn ToolbarDemo() -> impl View {
         &[dir.path().join("src")],
         &[ws.join("packages/framework/ui")],
     );
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     let (line, col) = line_col(lib_src, "Button(label: \"Hero\"");
@@ -446,7 +474,10 @@ pub fn ToolbarDemo() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(resp, DevToolsResponse::Source(_)), "H5 AddVariant failed: {resp:?}");
+    assert!(
+        matches!(resp, DevToolsResponse::Source(_)),
+        "H5 AddVariant failed: {resp:?}"
+    );
 
     let updated = fs::read_to_string(&lib_rs).unwrap();
     assert!(
@@ -470,7 +501,11 @@ fn dual_lib_and_main_targets_and_first_copy_non_clashing_alias() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("src")).unwrap();
         write_fixture_cargo_toml(dir.path(), &ws, name);
-        fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+        fs::write(
+            dir.path().join("nativeview.toml"),
+            "[ui]\ndir = \"src/ui\"\n",
+        )
+        .unwrap();
         dir
     };
 
@@ -504,8 +539,11 @@ pub fn BinApp() -> impl View {
 }
 fn main() {}
 "#;
-    let (lib_rs, page_rs, main_rs) =
-        (dir.path().join("src/lib.rs"), dir.path().join("src/page.rs"), dir.path().join("src/main.rs"));
+    let (lib_rs, page_rs, main_rs) = (
+        dir.path().join("src/lib.rs"),
+        dir.path().join("src/page.rs"),
+        dir.path().join("src/main.rs"),
+    );
     fs::write(&lib_rs, lib_src).unwrap();
     fs::write(&page_rs, page_src).unwrap();
     fs::write(&main_rs, main_src).unwrap();
@@ -528,13 +566,23 @@ fn main() {}
     let (mline, mcol) = line_col(main_src, "Button(label: \"Cli\"");
     let bad = sources.serve(
         SourceRequest::Edit(SourceEdit {
-            place: SourcePlace { file: main_canon.display().to_string(), line: mline, col: mcol, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: main_canon.display().to_string(),
+                line: mline,
+                col: mcol,
+                ..SourcePlace::default()
+            },
             component: None,
-            change: SourceChange::AddVariant { name: "BinOnly".into() },
+            change: SourceChange::AddVariant {
+                name: "BinOnly".into(),
+            },
         }),
         &watch,
     );
-    assert!(matches!(bad, DevToolsResponse::Error { .. }), "expected sibling-target refusal: {bad:?}");
+    assert!(
+        matches!(bad, DevToolsResponse::Error { .. }),
+        "expected sibling-target refusal: {bad:?}"
+    );
     assert_eq!(fs::read_to_string(&main_rs).unwrap(), main_src);
 
     // 2. First copy (before `pub mod ui;` exists) of Badge rewrites sibling `crate::nv::Badge`
@@ -544,15 +592,25 @@ fn main() {}
     let (bline, bcol) = line_col(&badge_src, "\"badge-root\"");
     let badge_ok = sources.serve(
         SourceRequest::Edit(SourceEdit {
-            place: SourcePlace { file: badge_src_path.display().to_string(), line: bline, col: bcol, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: badge_src_path.display().to_string(),
+                line: bline,
+                col: bcol,
+                ..SourcePlace::default()
+            },
             component: None,
             change: SourceChange::Text("nv-first-copy".into()),
         }),
         &watch,
     );
-    assert!(matches!(badge_ok, DevToolsResponse::Source(_)), "first-copy `as nv` failed: {badge_ok:?}");
     assert!(
-        fs::read_to_string(&page_rs).unwrap().contains("crate::ui::badge::Badge(\"Live\")"),
+        matches!(badge_ok, DevToolsResponse::Source(_)),
+        "first-copy `as nv` failed: {badge_ok:?}"
+    );
+    assert!(
+        fs::read_to_string(&page_rs)
+            .unwrap()
+            .contains("crate::ui::badge::Badge(\"Live\")"),
         "sibling crate::nv::Badge must rewire on first copy"
     );
 
@@ -561,13 +619,23 @@ fn main() {}
     let (lline, lcol) = line_col(lib_src, "Button(label: \"Save\"");
     let ok = sources.serve(
         SourceRequest::Edit(SourceEdit {
-            place: SourcePlace { file: lib_canon.display().to_string(), line: lline, col: lcol, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: lib_canon.display().to_string(),
+                line: lline,
+                col: lcol,
+                ..SourcePlace::default()
+            },
             component: None,
-            change: SourceChange::AddVariant { name: "Accent".into() },
+            change: SourceChange::AddVariant {
+                name: "Accent".into(),
+            },
         }),
         &watch,
     );
-    assert!(matches!(ok, DevToolsResponse::Source(_)), "lib.rs AddVariant failed: {ok:?}");
+    assert!(
+        matches!(ok, DevToolsResponse::Source(_)),
+        "lib.rs AddVariant failed: {ok:?}"
+    );
     assert_eq!(
         fs::read_to_string(&main_rs).unwrap(),
         main_src,
@@ -577,7 +645,10 @@ fn main() {}
 
     // Part B: Level-2 recipe copy in dual lib.rs + main.rs wires lib.rs only, leaving main.rs intact.
     let dir2 = setup("dual_target_recipe");
-    let (lib2, main2) = (dir2.path().join("src/lib.rs"), dir2.path().join("src/main.rs"));
+    let (lib2, main2) = (
+        dir2.path().join("src/lib.rs"),
+        dir2.path().join("src/main.rs"),
+    );
     let lib2_src = lib_src.replace("pub mod page;\n", "");
     fs::write(&lib2, &lib2_src).unwrap();
     fs::write(&main2, main_src).unwrap();
@@ -587,7 +658,10 @@ fn main() {}
         &[dir2.path().join("src")],
         &[ws.join("packages/framework/ui")],
     );
-    sources2.lock().adopt_build([(&lib2_canon, &lib2_src), (&main2_canon, &main_src.to_owned())]);
+    sources2.lock().adopt_build([
+        (&lib2_canon, &lib2_src),
+        (&main2_canon, &main_src.to_owned()),
+    ]);
     let controls_rs = ws.join("packages/framework/ui/src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_rs).unwrap();
     let (rline, rcol) = line_col(
@@ -596,13 +670,24 @@ fn main() {}
     );
     let rok = sources2.serve(
         SourceRequest::Edit(SourceEdit {
-            place: SourcePlace { file: controls_rs.display().to_string(), line: rline, col: rcol, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: controls_rs.display().to_string(),
+                line: rline,
+                col: rcol,
+                ..SourcePlace::default()
+            },
             component: None,
-            change: SourceChange::Classes { remove: vec!["bg-primary".into()], add: vec!["bg-accent".into()] },
+            change: SourceChange::Classes {
+                remove: vec!["bg-primary".into()],
+                add: vec!["bg-accent".into()],
+            },
         }),
         &watch,
     );
-    assert!(matches!(rok, DevToolsResponse::Source(_)), "recipe copy failed: {rok:?}");
+    assert!(
+        matches!(rok, DevToolsResponse::Source(_)),
+        "recipe copy failed: {rok:?}"
+    );
     assert_eq!(
         fs::read_to_string(&main2).unwrap(),
         main_src,

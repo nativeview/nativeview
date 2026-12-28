@@ -139,7 +139,8 @@ pub use state_slab::{
     merge_three_way, slot_key, FlatRes, FlatSlice, FlatSliceIter, FlatState, FlatStateOwned,
     FlatStr, FlatVec, HydrationReport, MergeOutcome, ParsedStateSnapshot, SlabConflictPolicy,
     SlabData, SlotChange, SlotChangeKind, SlotHeader, SnapshotDiff, SnapshotError,
-    SnapshotSummary, StateSlab, MAX_ZST_VEC_LEN, SLOT_HEADER_BYTES, SLOT_LIVE, SLOT_PERSIST,
+    SnapshotSummary, StateSlab, WordCount, MAX_ZST_VEC_LEN, SLOT_HEADER_BYTES, SLOT_LIVE,
+    SLOT_PERSIST,
     SLOT_STORAGE_BYTES, SLOT_VOLATILE, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
 };
 pub use store::{FieldSignal, ReactiveStore};

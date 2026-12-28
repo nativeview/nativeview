@@ -2,14 +2,14 @@
 
 use nativeview_abi::FlexAlign;
 use nativeview_engine::devtools::WarningEntry;
-use nativeview_reactive::{untrack, ReadSignal};
+use nativeview_reactive::{ReadSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, Overflow};
 use nativeview_view::{For, Node, Show, Text, View};
 
+use crate::MONO_FONT;
 use crate::palette::DevToolsPalette;
 use crate::state::{DevToolsState, DevToolsTab};
-use crate::MONO_FONT;
 
 fn format_warning_flags(bits: u8) -> String {
     let mut parts = Vec::new();
@@ -67,24 +67,39 @@ pub(crate) fn warnings_pane_view(
             |w: &WarningEntry| (w.node_id, w.warnings),
             move |entry_sig: ReadSignal<WarningEntry>| {
                 let entry = untrack(|| entry_sig.get());
-                let nid = entry.node_id;
+                let nid = entry.node_id.raw();
                 let s_click = s_row.clone();
                 let header = format!("#{nid} <{}>", entry.primary_table);
                 let flags = format_warning_flags(entry.warnings);
                 let meta = match (&entry.component, &entry.test_id, entry.rect) {
                     (Some(c), Some(t), Some(r)) => {
-                        format!("[{c}] #{t}  ({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height)
+                        format!(
+                            "[{c}] #{t}  ({:.0}, {:.0} {:.0}×{:.0})",
+                            r.x, r.y, r.width, r.height
+                        )
                     }
                     (Some(c), None, Some(r)) => {
-                        format!("[{c}]  ({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height)
+                        format!(
+                            "[{c}]  ({:.0}, {:.0} {:.0}×{:.0})",
+                            r.x, r.y, r.width, r.height
+                        )
                     }
                     (None, Some(t), Some(r)) => {
-                        format!("#{t}  ({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height)
+                        format!(
+                            "#{t}  ({:.0}, {:.0} {:.0}×{:.0})",
+                            r.x, r.y, r.width, r.height
+                        )
                     }
-                    (_, _, Some(r)) => format!("({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height),
+                    (_, _, Some(r)) => {
+                        format!("({:.0}, {:.0} {:.0}×{:.0})", r.x, r.y, r.width, r.height)
+                    }
                     _ => String::new(),
                 };
-                let place = entry.place.as_ref().map(|p| p.to_string()).unwrap_or_default();
+                let place = entry
+                    .place
+                    .as_ref()
+                    .map(|p| p.to_string())
+                    .unwrap_or_default();
 
                 Node::new()
                     .test_id(format!("nv-dt-warn-{nid}"))

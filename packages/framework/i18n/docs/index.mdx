@@ -68,10 +68,12 @@ fn main() -> Result<(), I18nError> {
 
 ## Capabilities
 
-- **BCP-47 locales & RTL direction (`LocaleId`, `UnicodeExtensions`, `LocaleDirection`, `IconMirrorPolicy`)**: parses language tags with `-u-` calendar, first-day-of-week, hour-cycle, and numbering-system extensions, negotiates fallback chains, and determines directional icon mirroring.
-- **ICU MessageFormat & catalogs (`MessageCatalog`, `Translator`, `MessageArgs`, `parse_message`, `format_message`)**: parses and formats plural, select, and placeholder templates across locale fallback chains while reporting structured `MissingKeyDiagnostic` entries.
+- **BCP-47 locales, `Accept-Language` & RTL direction (`LocaleId`, `UnicodeExtensions`, `LocaleDirection`, `IconMirrorPolicy`, `negotiate_accept_language`)**: parses language tags with `-u-` calendar, first-day-of-week, hour-cycle, and numbering-system extensions, negotiates fallback chains and HTTP `Accept-Language` quality weights, and determines directional icon mirroring.
+- **IANA timezones & DST (`TimeZoneId`, `ZonedDateTime`, `Disambiguation`, `system_time_zone`, `list_time_zones`)**: resolves UTC offsets, DST transitions (including 30-minute shifts such as `Australia/Lord_Howe`), and RFC 5545 / Temporal `"compatible"` gap and fold disambiguation across OS timezone databases and built-in rules.
+- **ICU MessageFormat, catalogs & pluralized labels (`MessageCatalog`, `Translator`, `MessageArgs`, `PluralForms`, `format_plural`)**: parses and formats plural, select, and placeholder templates across locale fallback chains while reporting structured `MissingKeyDiagnostic` entries.
 - **CLDR plural rules (`plural_category`, `PluralKind`, `PluralOperands`, `PluralCategory`)**: evaluates cardinal and ordinal plural categories from integer and decimal operands.
-- **Locale-aware formatting (`format_number`, `format_currency`, `format_date`, `format_time`, `format_relative_time`)**: formats numbers, ISO currencies, calendar dates, times, and relative intervals for the active locale.
+- **Locale-aware formatting & parsing (`format_number`, `format_compact_number`, `format_currency`, `format_currency_minor_code`, `format_zoned_date_time`, `format_date_range`, `format_time_range`, `format_date_time_skeleton`, `format_duration`, `format_natural_relative_timestamp`, `format_timestamp_tooltip`, `parse_number`, `parse_currency`, `parse_date`)**: formats and parses numbers, ~170 ISO-4217 currencies, zoned dates and ranges, custom UTS #35 skeletons, durations, and natural relative timestamps with exact local + UTC tooltips.
+- **Locale-aware collation (`compare_localized`, `sort_localized`, `CollationOptions`)**: compares and sorts text using `Intl.Collator` sensitivity levels, natural numeric ordering, and locale tailorings.
 - **Platform-first backends (`NativeI18nBackend`, `BuiltinI18nBackend`, `I18nBackend`)**: uses OS or browser internationalization APIs where available and supports disabling `builtin-fallback` on `wasm32` to omit bundled CLDR tables.
 - **Pseudo-localization QA (`pseudo_localize`)**: expands copy and accents ASCII characters while preserving ICU `{placeholders}` intact to catch layout truncation.
 

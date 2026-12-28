@@ -404,3 +404,51 @@ fn canonical_decoded_css_does_not_rewrite_the_xml() {
         assert!(picture("unchanged.svg", &xml).has_current_color());
     }
 }
+
+#[test]
+fn fe_morphology_edge_cases_erode_spread_and_bounds_rejection() {
+    use nativeview_svg::{MAX_SVG_MORPHOLOGY_RADIUS, MorphologyOperator};
+    let lower = |defs: &str| {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>{defs}</defs><g filter="url(#f)"><rect x="10" y="10" width="40" height="40" fill="#ff0000"/></g></svg>"##
+        );
+        crate::lower::lower_via_usvg(&svg, &AppFonts::of("".as_ref()))
+    };
+    // Negative spread via erode on SourceAlpha lowers cleanly.
+    let pic = lower(
+        r##"<filter id="f"><feMorphology in="SourceAlpha" operator="erode" radius="2" result="sh"/><feOffset in="sh" dx="0" dy="3" result="o"/><feGaussianBlur in="o" stdDeviation="2" result="b"/><feFlood flood-color="#000000" flood-opacity="0.6" result="fl"/><feComposite in="fl" in2="b" operator="in" result="c"/><feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge></filter>"##,
+    )
+    .expect("erode shadow spread must lower");
+    let pic_items = pic.items();
+    let [SvgItem::Layer { effect, .. }] = pic_items.as_ref() else {
+        panic!("expected single layer");
+    };
+    assert!(effect.drop_shadow.is_some());
+    assert!((effect.shadow_spread - (-2.0)).abs() < 1e-3);
+
+    // Zero-radius morphology is a no-op (produces no morphology effect).
+    let noop = lower(r##"<filter id="f"><feMorphology operator="dilate" radius="0"/></filter>"##)
+        .expect("zero-radius morphology lowers as no-op");
+    assert!(!matches!(noop.items().as_ref(), [SvgItem::Layer { effect, .. }] if effect.morphology.is_some()));
+
+    // Anisotropic foreground morphology preserves distinct rx / ry.
+    let aniso = lower(r##"<filter id="f"><feMorphology operator="erode" radius="1 3"/></filter>"##)
+        .expect("anisotropic foreground morphology must lower");
+    let aniso_items = aniso.items();
+    let [SvgItem::Layer { effect: ae, .. }] = aniso_items.as_ref() else {
+        panic!("expected morphology layer");
+    };
+    let m = ae.morphology.expect("morphology effect");
+    assert_eq!(m.operator, MorphologyOperator::Erode);
+    assert!((m.rx - 1.0).abs() < 1e-3 && (m.ry - 3.0).abs() < 1e-3);
+
+    // Oversized radius and anisotropic shadow spread must be rejected cleanly.
+    let too_big = MAX_SVG_MORPHOLOGY_RADIUS + 4.0;
+    assert!(lower(&format!(r##"<filter id="f"><feMorphology operator="dilate" radius="{too_big}"/></filter>"##)).is_err());
+    assert!(
+        lower(
+            r##"<filter id="f"><feMorphology in="SourceAlpha" operator="dilate" radius="1 4" result="s"/><feMerge><feMergeNode in="s"/><feMergeNode in="SourceGraphic"/></feMerge></filter>"##
+        )
+        .is_err()
+    );
+}

@@ -103,7 +103,7 @@ fn blocks_view_reactive_anchor_mounts_through_later_hash_changes() {
                     .budget(Some(MountBudget {
                         initial_count: 4,
                         max_items_per_frame: 1,
-                        frame_budget_us: 1,
+                        frame_budget_us: nativeview_abi::DurationUs(1),
                         eager: false,
                     }))
                     .ensure_anchor(Some(Rc::new(move || hash.get()))),

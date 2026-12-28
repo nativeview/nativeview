@@ -12,6 +12,35 @@ use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
 use crate::{BackendApplyStats, BackendError, LayoutRect, Viewport};
 
+/// Type-erased handle to a backend or runtime's active text measurer (downcast by higher layers
+/// to `std::sync::Arc<dyn nativeview_layout::TextMeasurer>` without introducing a crate cycle).
+#[derive(Clone)]
+pub struct HostTextMeasurer(pub std::sync::Arc<dyn core::any::Any + Send + Sync>);
+
+impl HostTextMeasurer {
+    /// Wraps any `Send + Sync + 'static` measurer handle (typically `Arc<dyn TextMeasurer>`).
+    #[inline]
+    pub fn new<T: Send + Sync + 'static>(measurer: T) -> Self {
+        Self(std::sync::Arc::new(measurer))
+    }
+
+    /// Borrows the wrapped value when its concrete type matches `T`.
+    #[inline]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "HostTextMeasurer is a crate-boundary type-erased handle breaking the engine<->layout cycle"
+    )]
+    pub fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        self.0.downcast_ref::<T>()
+    }
+
+    /// Returns `true` when two handles share the same underlying allocation.
+    #[inline]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Structured error returned by [`StoreWireReplica::submit_frame0_nv02`] so `Frame0File`
 /// distinguishes corrupt wire/footer payloads from transient allocation or backend commit errors.
 pub(crate) enum Frame0SubmitError {
@@ -51,6 +80,13 @@ pub trait StoreBackend {
     /// `WebTableSystem`s when a code-split chunk mounts) before [`Self::commit`] runs.
     #[inline]
     fn apply_extension(&mut self, _ext: &mut dyn FnMut(&mut dyn core::any::Any)) {}
+
+    /// Returns the backend's active text measurer (type-erased `Arc<dyn TextMeasurer>`) when
+    /// available, allowing surfaces to share shaped geometry with layout without a crate cycle.
+    #[inline]
+    fn host_text_measurer(&self) -> Option<HostTextMeasurer> {
+        None
+    }
 
     /// Resets backend-retained state (e.g. surface teardown or full keyframe resync).
     fn reset(&mut self);

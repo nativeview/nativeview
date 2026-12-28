@@ -20,6 +20,14 @@ final class VideoPlayerSession: NSObject {
     private(set) var controlsEnabled: Bool = true
     private(set) var posterUri: String = ""
     private(set) var sampling: Int = 0
+    private(set) var positionX: Double = 0.5
+    private(set) var positionY: Double = 0.5
+    private(set) var viewX: Double = 0.0
+    private(set) var viewY: Double = 0.0
+    private(set) var viewW: Double = 1.0
+    private(set) var viewH: Double = 1.0
+    private(set) var pipEnabled: Bool = false
+    private(set) var pipRequestGen: Int = 0
     private(set) var presentationExplicitlySet: Bool = false
     private(set) var playbackRate: Float = 1.0
     private(set) var isPlaying: Bool = false
@@ -211,18 +219,58 @@ final class VideoPlayerSession: NSObject {
         resizeMode = mode
     }
 
-    func setPresentation(controls: Bool, posterUri: String, sampling: Int) {
+    func setPresentation(
+        controls: Bool,
+        posterUri: String,
+        sampling: Int,
+        positionX: Double? = nil,
+        positionY: Double? = nil,
+        viewX: Double? = nil,
+        viewY: Double? = nil,
+        viewW: Double? = nil,
+        viewH: Double? = nil,
+        pip: Bool? = nil,
+        pipRequestGen: Int? = nil
+    ) {
         self.controlsEnabled = controls
         self.posterUri = posterUri
         self.sampling = sampling
+        if let v = positionX { self.positionX = v }
+        if let v = positionY { self.positionY = v }
+        if let v = viewX { self.viewX = v }
+        if let v = viewY { self.viewY = v }
+        if let v = viewW { self.viewW = v }
+        if let v = viewH { self.viewH = v }
+        if let v = pip { self.pipEnabled = v }
+        if let v = pipRequestGen { self.pipRequestGen = v }
         self.presentationExplicitlySet = true
     }
 
-    func adoptInitialPresentation(controls: Bool, posterUri: String, sampling: Int) {
+    func adoptInitialPresentation(
+        controls: Bool,
+        posterUri: String,
+        sampling: Int,
+        positionX: Double = 0.5,
+        positionY: Double = 0.5,
+        viewX: Double = 0.0,
+        viewY: Double = 0.0,
+        viewW: Double = 1.0,
+        viewH: Double = 1.0,
+        pip: Bool = false,
+        pipRequestGen: Int = 0
+    ) {
         guard !presentationExplicitlySet else { return }
         self.controlsEnabled = controls
         self.posterUri = posterUri
         self.sampling = sampling
+        self.positionX = positionX
+        self.positionY = positionY
+        self.viewX = viewX
+        self.viewY = viewY
+        self.viewW = viewW
+        self.viewH = viewH
+        self.pipEnabled = pip
+        self.pipRequestGen = pipRequestGen
     }
 
     func release() {
@@ -280,6 +328,7 @@ final class VideoPlayerSession: NSObject {
         let h = sz.height > 0 ? Int(sz.height.rounded()) : 0
         lastVideoWidth = w
         lastVideoHeight = h
+        plugin?.notifyContainersVideoSize(sessionId: sessionId, width: w, height: h)
         plugin?.emitVideoEvent(
             "onPrepared",
             arguments: [
@@ -321,6 +370,7 @@ final class VideoPlayerSession: NSObject {
         guard w > 0, h > 0, (w != lastVideoWidth || h != lastVideoHeight) else { return }
         lastVideoWidth = w
         lastVideoHeight = h
+        plugin?.notifyContainersVideoSize(sessionId: sessionId, width: w, height: h)
         plugin?.emitVideoEvent(
             "onVideoSizeChanged",
             arguments: [

@@ -171,14 +171,8 @@ fn SelectionDemoInner(copied: LocalSignal<String>) -> impl nativeview_view::View
     if let Some(handle) = use_selection_controller() {
         handle.with_mut(|c| {
             c.set_paragraphs(vec![
-                SelectableParagraph {
-                    id: "p0".to_owned(),
-                    text: "First paragraph".to_owned(),
-                },
-                SelectableParagraph {
-                    id: "p1".to_owned(),
-                    text: "Second paragraph".to_owned(),
-                },
+                SelectableParagraph::new("p0", "First paragraph"),
+                SelectableParagraph::new("p1", "Second paragraph"),
             ]);
         });
     }

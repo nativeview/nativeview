@@ -9,11 +9,11 @@ use nativeview_lottie::{
     LottieAsset, LottieConfig, LottieEvalOptions, LottieEvalScratch, LottieEventBufExt,
     LottiePlaybackState, LottieSlotOverrides, TickDemand, LOTTIE_REDUCED_MOTION_BIT,
 };
-use nativeview_backend_web::table_system::reduced_motion::prefers_reduced_motion;
+use nativeview_backend_web::table_system::reduce_animations::prefers_reduce_animations as prefers_reduced_motion;
 use nativeview_store::NodeId;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{CanvasRenderingContext2d, Element, HtmlCanvasElement};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 use crate::canvas_paint::{render_scratch_to_canvas, MatteScratch};
 
@@ -97,16 +97,7 @@ pub(crate) fn set_event_sinks(system_id: u64, sinks: Option<WebRootEventSinks>) 
     });
 }
 
-pub(crate) fn ensure_canvas(existing: Option<Element>) -> Option<HtmlCanvasElement> {
-    if let Some(el) = existing
-        && let Ok(canvas) = el.dyn_into::<HtmlCanvasElement>()
-    {
-        return Some(canvas);
-    }
-    let doc = web_sys::window()?.document()?;
-    let el = doc.create_element("canvas").ok()?;
-    el.dyn_into::<HtmlCanvasElement>().ok()
-}
+pub(crate) use nativeview_backend_web::ensure_surface_element as ensure_canvas;
 
 fn measure_canvas_css(canvas: &HtmlCanvasElement) -> (f32, f32, f64) {
     let dpr = web_sys::window()

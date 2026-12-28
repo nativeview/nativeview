@@ -17,7 +17,7 @@ use nativeview_abi::{
     SERVICE_WINDOW,
 };
 use nativeview_codec::{ByteSink, ByteWriter};
-use nv_runtime::direct::wire_dispatch::{DirectCallTag, DirectWireDispatcher};
+use nv_runtime::direct::wire_dispatch::{DirectCallId, DirectCallTag, DirectWireDispatcher};
 
 use crate::error::{GuestLogBuffer, GuestLogLevel, MAX_LOG_MESSAGE_BYTES};
 use crate::policy::{OriginPolicyProxy, ProxyAction, SVC_NOTIFICATIONS};
@@ -26,6 +26,9 @@ use super::queues::{GuestAsyncQueues, PendingAsyncCall, MAX_PENDING_ASYNC_CALLS}
 
 /// Maximum queued deferred `METHOD_WINDOW_SET_INSPECTOR` calls from a dedicated guest worker.
 const MAX_DEFERRED_INSPECTOR_CALLS: usize = 64;
+
+/// Deferred inspector RPC requests queued from a worker thread for owner-thread execution.
+pub(crate) type DeferredInspectorQueue = Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>;
 
 /// Engine-agnostic mutable host state shared by all WASM execution backends.
 pub(crate) struct GuestHostCore {
@@ -39,7 +42,7 @@ pub(crate) struct GuestHostCore {
     /// When running on a dedicated worker thread, `METHOD_WINDOW_SET_INSPECTOR` requests are
     /// queued here for safe execution on the UI/owner thread instead of invoking raw
     /// `host_callbacks` from the worker thread.
-    pub(crate) deferred_inspector_calls: Option<Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>>,
+    pub(crate) deferred_inspector_calls: Option<DeferredInspectorQueue>,
     pub(crate) abi_validated: bool,
 }
 
@@ -318,7 +321,7 @@ pub(crate) fn handle_nv_host_call(
                 }
                 let tag = DirectCallTag {
                     group: proxy.reload_gen(),
-                    call_id: internal_call_id,
+                    call_id: DirectCallId(internal_call_id),
                 };
                 dispatcher.call(
                     tag,

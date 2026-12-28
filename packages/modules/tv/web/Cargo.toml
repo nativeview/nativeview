@@ -38,6 +38,7 @@ web-sys = { workspace = true, features = [
     "Document",
     "DomRect",
     "Element",
+    "Event",
     "FocusOptions",
     "Gamepad",
     "GamepadButton",

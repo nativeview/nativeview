@@ -33,7 +33,7 @@ impl LeafMeasureHook for SelectMeasureHook {
         style.font_weight = font_weight;
         let labels = ctx.measure_lines(row.sizing_labels(), &style);
         // The placeholder only shows (and so only sizes the trigger) without a valid selection.
-        let placeholder = if select_shows_placeholder(row.selected_index(), labels.count) {
+        let placeholder = if select_shows_placeholder(row.selected_index().raw(), labels.count) {
             ctx.measure_lines(row.placeholder(), &style)
         } else {
             LineWidths::default()
@@ -64,7 +64,7 @@ mod tests {
 
     use super::*;
     use crate::policy::{select_chevron_gap, select_chevron_size, select_padding_x};
-    use crate::{SelectOptionItem, SelectOptions, SelectValue};
+    use crate::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 
     /// Heuristic width of `text` at `font_size` (what `LaidOutScene` measures with by default).
     fn text_w(text: &str, font_size: f32) -> f32 {
@@ -114,7 +114,7 @@ mod tests {
             SelectValue {
                 sizing_labels: options.sizing_labels(),
                 options: Some(options),
-                selected_index: 0,
+                selected_index: SelectIndex(0),
                 placeholder: "Country".to_owned(),
                 ..SelectValue::default()
             }
@@ -122,7 +122,7 @@ mod tests {
             tx.edit::<Select>(narrow).placeholder("Choose").sizing_labels(&format!("Germany\n{long}"));
             tx.edit::<Select>(tiny)
                 .sizing_labels("A\nB")
-                .selected_index(1)
+                .selected_index(SelectIndex(1))
                 .placeholder("A placeholder only shown without a selection");
 
             tx.edit::<Select>(explicit_sz).placeholder("Explicit");

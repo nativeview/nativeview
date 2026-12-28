@@ -14,20 +14,6 @@ use super::direct::codec::{
 use super::direct::emitter::emit_swift_direct_module;
 use super::*;
 
-pub(super) fn swift_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
-    match ty {
-        HybridType::TaggedEnum(_) => false,
-        HybridType::Handle(name) => !spec.is_serializable_handle(name),
-        HybridType::Box(inner) | HybridType::FixedArray { elem: inner, .. } => {
-            swift_type_has_default(inner, spec)
-        }
-        HybridType::Struct(name) => spec
-            .find_struct(name)
-            .is_some_and(|s| s.fields.iter().all(|f| swift_type_has_default(&f.ty, spec))),
-        _ => true,
-    }
-}
-
 pub(super) fn emit_swift_handle(
     out: &mut CodeWriter,
     api: &mut GeneratedApi,
@@ -237,14 +223,14 @@ pub(super) fn emit_swift_struct(
     writeln!(out);
 
     // Public memberwise init
-    let all_fields_have_default = s.fields.iter().all(|f| swift_type_has_default(&f.ty, spec));
+    let all_fields_have_default = s.fields.iter().all(|f| crate::targets::hybrid_type_has_default(&f.ty, spec));
     write!(out, "    public init(");
     for (idx, f) in s.fields.iter().enumerate() {
         if idx > 0 {
             write!(out, ", ");
         }
         let fname = swift_ident(&f.name);
-        if swift_type_has_default(&f.ty, spec) {
+        if crate::targets::hybrid_type_has_default(&f.ty, spec) {
             write!(
                 out,
                 "{fname}: {} = {}",

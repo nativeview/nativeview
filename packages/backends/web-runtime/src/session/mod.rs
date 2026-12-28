@@ -307,9 +307,21 @@ impl WebAppSession {
         let timing = if self.dispatch_app_events(batch.as_validated()) {
             Some(self.render_and_submit()?)
         } else {
-            None
+            // Even when the app reports Clean (no store mutations), re-evaluate pure-Rust `@media`
+            // visibility transitions against the new viewport and pump any resulting events.
+            self.refresh_visibility_and_pump()?
         };
         Ok(timing)
+    }
+
+    /// Re-evaluates pure-Rust style-driven `LayoutEvent::Visibility` transitions against the
+    /// current `MediaEnv` and live `InteractionTracker`, pumping any newly emitted events.
+    pub fn refresh_visibility_and_pump(&mut self) -> Result<Option<FrameTiming>, BackendError> {
+        self.backend.refresh_visibility(self.app.store());
+        if self.backend.has_pending_events() {
+            return self.pump_events();
+        }
+        Ok(None)
     }
 
     /// Dispatches a `keydown` event on `ROOT_NODE_ID` and commits an incremental frame if handled.
@@ -345,7 +357,11 @@ impl WebAppSession {
             events.clear();
             self.backend.drain_events(&mut events);
             if events.is_empty() {
-                break;
+                self.backend.refresh_visibility(self.app.store());
+                self.backend.drain_events(&mut events);
+                if events.is_empty() {
+                    break;
+                }
             }
             if self.dispatch_app_events(events.as_validated()) {
                 last = Some(self.render_and_submit()?);
@@ -382,6 +398,8 @@ impl WebAppSession {
         let changed = self.app.dispatch_events(events);
         self.backend
             .report_key_outcome(self.app.take_key_outcome());
+        self.backend
+            .report_default_prevented(self.app.take_default_prevented());
         let backend = &mut self.backend;
         self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
         self.refresh_app_deadline();

@@ -477,3 +477,14 @@ pub extern "C" fn get_direct_host_ops(
 ) -> *const c_void {
     DirectHostRegistry::global().get_raw(interface_id, schema_hash, expected_size)
 }
+
+/// Builds a lightweight [`super::NvDirectHostEnv`] resolving ops from [`DirectHostRegistry::global`].
+#[must_use]
+#[inline]
+pub fn global_direct_env(surface: crate::SurfaceToken) -> super::NvDirectHostEnv {
+    super::NvDirectHostEnv {
+        surface,
+        get_host_ops: Some(get_direct_host_ops),
+        ..super::NvDirectHostEnv::EMPTY
+    }
+}

@@ -16,7 +16,10 @@ use nativeview_codec::{
 };
 use nativeview_store::{FlatResource, Rgba, ValidatedWords, words_as_le_bytes};
 
-use super::{ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages};
+use super::{
+    ColorMatrix, Filter, FilterKind, FilterList, FilterStage, FilterStages,
+    MAX_FILTER_BLUR_SIGMA, MAX_FILTER_MORPHOLOGY_RADIUS,
+};
 
 const MAX: u32 = FilterList::CAPACITY as u32;
 
@@ -152,6 +155,16 @@ impl FilterListRes {
     }
 }
 
+#[inline]
+fn valid_sigma(v: f32) -> bool {
+    v.is_finite() && (0.0..=MAX_FILTER_BLUR_SIGMA).contains(&v)
+}
+
+#[inline]
+fn valid_morph_radius(v: f32) -> bool {
+    v.is_finite() && (0.0..=MAX_FILTER_MORPHOLOGY_RADIUS).contains(&v)
+}
+
 /// Validates the function section, returning the word index where it ends.
 fn functions_end(words: &[u32], count: usize) -> Option<usize> {
     let mut at = HEADER;
@@ -163,9 +176,42 @@ fn functions_end(words: &[u32], count: usize) -> Option<usize> {
         if !floats.iter().all(|w| f32::from_bits(*w).is_finite()) {
             return None;
         }
+        let ok = match kind {
+            FilterKind::Blur => valid_sigma(f32::from_bits(params[0])),
+            FilterKind::DirectionalBlur => valid_sigma(f32::from_bits(params[1])),
+            FilterKind::DropShadow => {
+                let spread = f32::from_bits(params[3]);
+                valid_sigma(f32::from_bits(params[2]))
+                    && (-MAX_FILTER_MORPHOLOGY_RADIUS..=MAX_FILTER_MORPHOLOGY_RADIUS).contains(&spread)
+            }
+            FilterKind::Dilate | FilterKind::Erode => {
+                valid_morph_radius(f32::from_bits(params[0]))
+                    && valid_morph_radius(f32::from_bits(params[1]))
+            }
+            _ => true,
+        };
+        if !ok {
+            return None;
+        }
         at += 1 + n;
     }
     Some(at)
+}
+
+fn stages_bounded(words: &[u32], offset: usize, stage_count: usize) -> bool {
+    let Some(tail) = words.get(offset..) else { return false };
+    tail.as_chunks::<STAGE>().0.iter().take(stage_count).all(|rec| match rec[0] {
+        NV_FILTER_STAGE_BLUR | NV_FILTER_STAGE_DIRECTIONAL_BLUR => valid_sigma(f32::from_bits(rec[1])),
+        NV_FILTER_STAGE_DROP_SHADOW => {
+            let spread = f32::from_bits(rec[4]);
+            valid_sigma(f32::from_bits(rec[3]))
+                && (-MAX_FILTER_MORPHOLOGY_RADIUS..=MAX_FILTER_MORPHOLOGY_RADIUS).contains(&spread)
+        }
+        NV_FILTER_STAGE_MORPHOLOGY => {
+            valid_morph_radius(f32::from_bits(rec[2])) && valid_morph_radius(f32::from_bits(rec[3]))
+        }
+        _ => true,
+    })
 }
 
 impl FlatResource for FilterListRes {
@@ -178,9 +224,10 @@ impl FlatResource for FilterListRes {
     }
 
     fn validate(words: &[u32]) -> bool {
-        let [functions, _, offset, ..] = *words else { return false };
+        let [functions, stages, offset, ..] = *words else { return false };
         RULES.accept(words, words_as_le_bytes)
             && functions_end(words, functions as usize) == Some(offset as usize)
+            && stages_bounded(words, offset as usize, stages as usize)
     }
 
     #[inline]

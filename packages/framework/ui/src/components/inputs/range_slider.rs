@@ -6,35 +6,29 @@
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback, CopyProp, StoredValue};
+use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaOrientation, AriaRole};
 use nativeview_view::{
-    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
-    View,
+    AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
+    component,
+};
+
+use nativeview_primitives::slider::{
+    SliderKeyStep, SliderRange, parse_slider_key, pick_range_thumb,
 };
 
 use crate::parts::{
-    slider_fill_style, slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
-    SliderMetrics,
-};
-use crate::components::form_view::use_form_value_pair;
-#[cfg(feature = "text-input")]
-use crate::components::form_view::HiddenInput;
-use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
-use crate::components::layout::ScaledRow;
-use crate::components::pan::{PanNodeExt, PanPhase};
-use crate::components::slider_state::{
-    parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange,
-};
-use crate::components::tooltip::{
-    merge_aria_describedby, use_tooltip_trigger, TooltipTriggerContext,
+    InteractionProps, SliderMetrics, TooltipTriggerContext, custom_event_f64, hidden_input_view,
+    merge_aria_describedby, slider_fill_style, slider_rail_style, slider_thumb_style,
+    slider_track_style, use_form_value_pair, use_instance_id, use_is_rtl, use_tooltip_trigger,
 };
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, SliderRecipe, SliderRecipeProps, SliderSlots,
+    SliderRecipe, SliderRecipeProps, SliderSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::use_theme;
+use crate::{PanNodeExt, PanPhase, ScaledRow};
 
 /// Thumb index of the low / high value.
 const LOW: usize = 0;
@@ -67,7 +61,11 @@ impl RangePair {
     }
 
     pub(crate) fn normalize(&self, low: f64, high: f64) -> (f64, f64) {
-        let (lo, hi) = if low <= high { (low, high) } else { (high, low) };
+        let (lo, hi) = if low <= high {
+            (low, high)
+        } else {
+            (high, low)
+        };
         let hi = self
             .range
             .quantize(hi)
@@ -189,6 +187,7 @@ pub fn RangeSlider(
         CopyProp::from_derived(move || Cow::Owned(range.get().format(normalized.get().0))),
         high_name.clone(),
         CopyProp::from_derived(move || Cow::Owned(range.get().format(normalized.get().1))),
+        disabled_copy,
         move |draft_low, draft_high| {
             let dl = draft_low.and_then(|s| s.trim().parse::<f64>().ok());
             let dh = draft_high.and_then(|s| s.trim().parse::<f64>().ok());
@@ -196,8 +195,10 @@ pub fn RangeSlider(
                 && let Some(handler) = on_change
             {
                 let (cur_l, cur_h) = untrack(|| normalized.get());
-                let next =
-                    untrack(|| pair.get().normalize(dl.unwrap_or(cur_l), dh.unwrap_or(cur_h)));
+                let next = untrack(|| {
+                    pair.get()
+                        .normalize(dl.unwrap_or(cur_l), dh.unwrap_or(cur_h))
+                });
                 let _ = handler.try_call(next);
             }
         },
@@ -213,24 +214,26 @@ pub fn RangeSlider(
         }
     };
 
-    let on_thumb_key = move |thumb: usize, cx: &mut nativeview_view::EventCx<'_, nativeview_store::ValidatedEvent<'_>>| {
-        let ev = cx.event();
-        if untrack(|| disabled_copy.get())
-            || ev.is_composing()
-            || ev.meta()
-            || ev.ctrl()
-            || ev.alt()
-        {
-            return;
-        }
-        let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
-        let ps = untrack(|| page_steps_copy.get());
-        if let Some(action) = parse_slider_key(ev.key(), false, is_rtl, ps) {
-            cx.stop_propagation();
-            let next = untrack(|| pair.get().keyed(normalized.get(), thumb, action));
-            emit(next);
-        }
-    };
+    let on_thumb_key =
+        move |thumb: usize,
+              cx: &mut nativeview_view::EventCx<'_, nativeview_abi::ValidatedEvent<'_>>| {
+            let ev = cx.event();
+            if untrack(|| disabled_copy.get())
+                || ev.is_composing()
+                || ev.meta()
+                || ev.ctrl()
+                || ev.alt()
+            {
+                return;
+            }
+            let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
+            let ps = untrack(|| page_steps_copy.get());
+            if let Some(action) = parse_slider_key(ev.key(), false, is_rtl, ps) {
+                cx.stop_propagation();
+                let next = untrack(|| pair.get().keyed(normalized.get(), thumb, action));
+                emit(next);
+            }
+        };
 
     let label_id_header = label_id_str.clone();
     let header_view = Show::new(
@@ -271,32 +274,22 @@ pub fn RangeSlider(
         },
     );
 
-    #[cfg(feature = "text-input")]
     let low_hidden = low_name.map(|field| {
-        HiddenInput::builder()
-            .name(field)
-            .value(TextProp::Derived(Box::new(move || {
+        hidden_input_view(
+            field,
+            TextProp::Derived(Box::new(move || {
                 Cow::Owned(range.get().format(normalized.get().0))
-            })))
-            .build()
+            })),
+        )
     });
-    #[cfg(not(feature = "text-input"))]
-    let low_hidden = {
-        let _ = low_name;
-    };
-    #[cfg(feature = "text-input")]
     let high_hidden = high_name.map(|field| {
-        HiddenInput::builder()
-            .name(field)
-            .value(TextProp::Derived(Box::new(move || {
+        hidden_input_view(
+            field,
+            TextProp::Derived(Box::new(move || {
                 Cow::Owned(range.get().format(normalized.get().1))
-            })))
-            .build()
+            })),
+        )
     });
-    #[cfg(not(feature = "text-input"))]
-    let high_hidden = {
-        let _ = high_name;
-    };
 
     let slot_thumb_high = slot_thumb.clone();
     Node::new()
@@ -312,6 +305,7 @@ pub fn RangeSlider(
             Node::new()
                 .test_id(track_tid)
                 .data_slot("range-slider-track")
+                .with(InteractionProps::new().disabled(disabled_copy))
                 .class(move || resolve_slider().track.merge(slot_track.clone()))
                 .style(move || {
                     let theme = use_theme();
@@ -396,7 +390,7 @@ pub fn RangeSlider(
                 )
                 .child(
                     Node::new()
-                        .test_id(low_tid)
+                        .test_id(low_tid.clone())
                         .data_slot("range-slider-thumb-low")
                         .class(move || resolve_slider().thumb.merge(slot_thumb.clone()))
                         .aria(
@@ -446,18 +440,23 @@ pub fn RangeSlider(
                             )
                             .z_index(if low_on_top { 2 } else { 1 })
                         })
-                        .on_focus(move |_| {
-                            TooltipTriggerContext::notify_focus(
-                                tip_ctx,
-                                untrack(|| disabled_copy.get()),
-                            );
+                        .on_focus({
+                            let target = Some(low_tid);
+                            move |_| {
+                                TooltipTriggerContext::notify_focus_target(
+                                    tip_ctx,
+                                    untrack(|| disabled_copy.get()),
+                                    target.clone(),
+                                );
+                            }
                         })
                         .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
                         .on_custom("setnumericvalue", move |cx| {
                             if !untrack(|| disabled_copy.get())
                                 && let Some(v) = custom_event_f64(cx.event())
                             {
-                                let next = untrack(|| pair.get().with_thumb(normalized.get(), LOW, v));
+                                let next =
+                                    untrack(|| pair.get().with_thumb(normalized.get(), LOW, v));
                                 emit(next);
                             }
                         })
@@ -465,7 +464,7 @@ pub fn RangeSlider(
                 )
                 .child(
                     Node::new()
-                        .test_id(high_tid)
+                        .test_id(high_tid.clone())
                         .data_slot("range-slider-thumb-high")
                         .class(move || resolve_slider().thumb.merge(slot_thumb_high.clone()))
                         .aria(
@@ -518,11 +517,15 @@ pub fn RangeSlider(
                             )
                             .z_index(if !low_on_top { 2 } else { 1 })
                         })
-                        .on_focus(move |_| {
-                            TooltipTriggerContext::notify_focus(
-                                tip_ctx,
-                                untrack(|| disabled_copy.get()),
-                            );
+                        .on_focus({
+                            let target = Some(high_tid);
+                            move |_| {
+                                TooltipTriggerContext::notify_focus_target(
+                                    tip_ctx,
+                                    untrack(|| disabled_copy.get()),
+                                    target.clone(),
+                                );
+                            }
                         })
                         .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
                         .on_custom("setnumericvalue", move |cx| {

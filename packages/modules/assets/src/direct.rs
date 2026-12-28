@@ -346,14 +346,7 @@ impl DirectAssetsEngine {
     }
 
     fn cancel_request_impl(&self, request_id: u64) {
-        if let Some(flag) = self
-            .inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&request_id)
-        {
-            flag.store(true, Ordering::Release);
-        }
+        nativeview_abi::signal_cancel_flag(&self.inflight, request_id);
     }
 
     fn decode_manifest_impl(&self, bytes: &[u8]) -> Result<AssetManifestSummary, NvModStatus> {

@@ -6,10 +6,20 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace nv::gtk {
 
 using gtk_internal::positive_or;
+
+static double placeholder_ascent(double ph, uint8_t vertical_align) noexcept {
+  switch (vertical_align) {
+    case 2u: return ph * 0.65;
+    case 3u: case 4u: case 7u: return ph * 0.80;
+    case 1u: case 5u: case 6u: return ph * 0.85;
+    default: return ph;
+  }
+}
 
 std::span<const uint8_t> NvGtkHost::scene_resource(uint32_t id, host::Key64 kind) const noexcept {
   return host::scene_resource_bytes(scene_, id, kind);
@@ -27,6 +37,14 @@ uint32_t NvGtkHost::hit_test_trampoline(void* ctx, const NvTextParagraphView* pa
                                          float y) {
   if (para == nullptr) return 0u;
   return static_cast<const NvGtkHost*>(ctx)->hit_test_paragraph(*para, box_width, x, y);
+}
+
+void NvGtkHost::layout_placeholders_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
+                                               NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                               uint32_t* out_count, float* out_width, float* out_height) {
+  if (para == nullptr) return;
+  static_cast<const NvGtkHost*>(ctx)->layout_paragraph_placeholders(
+      *para, max_width, out_places, out_cap, out_count, out_width, out_height);
 }
 
 PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextParagraphView& para,
@@ -55,11 +73,32 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
 
   PangoAttrList* attrs = pango_attr_list_new();
   const uint32_t run_count = para.runs != nullptr ? para.run_count : 0u;
+  bool any_shift = false;
+  bool any_explicit_lh = false;
   for (uint32_t i = 0u; i < run_count; ++i) {
     const NvTextRun& run = para.runs[i];
+    if (run.text_len == 0u ||
+        static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > static_cast<size_t>(para.text.len)) {
+      continue;
+    }
     const guint start = run.text_off;
     const guint end = run.text_off + run.text_len;
-    if (end > para.text.len || run.text_len == 0u) continue;
+    if ((run.run_flags & host::kTextRunFlagPlaceholder) != 0u) {
+      const double pw = (std::isfinite(run.font_size) && run.font_size > 0.0f) ? static_cast<double>(run.font_size) : 0.0;
+      const double ph = (std::isfinite(run.line_height) && run.line_height > 0.0f) ? static_cast<double>(run.line_height) : 0.0;
+      const double asc = placeholder_ascent(ph, run.line_height_unit);
+      const PangoRectangle ink{0, 0, 0, 0};
+      const PangoRectangle logical{
+          0, -static_cast<int>(std::lround(asc * PANGO_SCALE)),
+          static_cast<int>(std::lround(pw * PANGO_SCALE)),
+          static_cast<int>(std::lround(ph * PANGO_SCALE)),
+      };
+      PangoAttribute* shape_attr = pango_attr_shape_new(&ink, &logical);
+      shape_attr->start_index = start;
+      shape_attr->end_index = end;
+      pango_attr_list_insert(attrs, shape_attr);
+      continue;
+    }
     const float fs = positive_or(run.font_size, 16.0f);
     if (for_paint || i > 0u) {
       PangoFontDescription* rd = make_desc(run);
@@ -70,26 +109,31 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
       pango_font_description_free(rd);
     }
     if (const double lh = host::line_height_points(run.line_height_unit, run.line_height, fs); lh > 0.0) {
+      any_explicit_lh = true;
       PangoAttribute* lh_attr = pango_attr_line_height_new_absolute(
           static_cast<int>(std::min(lh * PANGO_SCALE, static_cast<double>(std::numeric_limits<int>::max()))));
       lh_attr->start_index = start;
       lh_attr->end_index = end;
       pango_attr_list_insert(attrs, lh_attr);
     }
-    // OpenType features (`pango_attr_font_features_new` takes CSS `font-feature-settings` syntax)
-    // and core's superscript / subscript baseline shift shape measurement and paint alike.
+    // OpenType features (`pango_attr_font_features_new` takes CSS `font-feature-settings` syntax).
     if (const auto features = host::run_features(para, run); !features.empty()) {
       PangoAttribute* ff_attr = pango_attr_font_features_new(host::format_font_settings_css(features).c_str());
       ff_attr->start_index = start;
       ff_attr->end_index = end;
       pango_attr_list_insert(attrs, ff_attr);
     }
+    // Baseline shift is paint-only: omitted during measurement so raised superscripts never
+    // inflate line height, and paired with pinned unshifted line height on paint.
     if (run.baseline_shift != 0.0f && std::isfinite(run.baseline_shift)) {
-      PangoAttribute* rise_attr = pango_attr_rise_new(
-          static_cast<int>(std::clamp(static_cast<double>(run.baseline_shift) * PANGO_SCALE, -1e6, 1e6)));
-      rise_attr->start_index = start;
-      rise_attr->end_index = end;
-      pango_attr_list_insert(attrs, rise_attr);
+      any_shift = true;
+      if (for_paint) {
+        PangoAttribute* rise_attr = pango_attr_rise_new(
+            static_cast<int>(std::clamp(static_cast<double>(run.baseline_shift) * PANGO_SCALE, -1e6, 1e6)));
+        rise_attr->start_index = start;
+        rise_attr->end_index = end;
+        pango_attr_list_insert(attrs, rise_attr);
+      }
     }
     if (run.letter_spacing != 0.0f && std::isfinite(run.letter_spacing)) {
       PangoAttribute* ls_attr = pango_attr_letter_spacing_new(static_cast<int>(
@@ -146,6 +190,35 @@ PangoAttrList* NvGtkHost::build_paragraph_attrs(PangoContext* ctx, const NvTextP
       }
     }
   }
+  if (for_paint && any_shift && !any_explicit_lh && ctx != nullptr && run_count > 0u) {
+    // Pin natural line height on non-placeholder text runs only so taller inline widget
+    // `PangoAttrShape` boxes keep their full height on lines where widgets and superscripts coexist.
+    uint32_t first_idx = 0u;
+    while (first_idx < run_count && (para.runs[first_idx].run_flags & host::kTextRunFlagPlaceholder) != 0u) ++first_idx;
+    if (first_idx < run_count) {
+      PangoFontDescription* bd = make_desc(para.runs[first_idx]);
+      if (PangoFontMetrics* fm = pango_context_get_metrics(ctx, bd, nullptr)) {
+        const int natural_h = pango_font_metrics_get_height(fm);
+        const int fallback_h = pango_font_metrics_get_ascent(fm) + pango_font_metrics_get_descent(fm);
+        const int h = natural_h > 0 ? natural_h : fallback_h;
+        if (h > 0) {
+          for (uint32_t i = 0u; i < run_count; ++i) {
+            const NvTextRun& r = para.runs[i];
+            if ((r.run_flags & host::kTextRunFlagPlaceholder) != 0u || r.text_len == 0u ||
+                static_cast<size_t>(r.text_off) + static_cast<size_t>(r.text_len) > static_cast<size_t>(para.text.len)) {
+              continue;
+            }
+            PangoAttribute* pin = pango_attr_line_height_new_absolute(h);
+            pin->start_index = r.text_off;
+            pin->end_index = r.text_off + r.text_len;
+            pango_attr_list_insert(attrs, pin);
+          }
+        }
+        pango_font_metrics_unref(fm);
+      }
+      pango_font_description_free(bd);
+    }
+  }
   return attrs;
 }
 
@@ -157,7 +230,13 @@ bool NvGtkHost::configure_measure_layout(const NvTextParagraphView& para, float 
   PangoContext* ctx = pango_layout_get_context(layout);
   const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
   const NvTextRun fallback_run = host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
-  const NvTextRun& first = (para.run_count > 0u && para.runs != nullptr) ? para.runs[0] : fallback_run;
+  const NvTextRun* first_ptr = &fallback_run;
+  if (para.run_count > 0u && para.runs != nullptr) {
+    for (uint32_t i = 0u; i < para.run_count; ++i) {
+      if ((para.runs[i].run_flags & host::kTextRunFlagPlaceholder) == 0u) { first_ptr = &para.runs[i]; break; }
+    }
+  }
+  const NvTextRun& first = *first_ptr;
   PangoFontDescription* root_desc =
       base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
   pango_font_description_set_absolute_size(root_desc, static_cast<double>(positive_or(first.font_size, 16.0f)) * PANGO_SCALE);
@@ -193,10 +272,20 @@ bool NvGtkHost::configure_measure_layout(const NvTextParagraphView& para, float 
   pango_layout_set_ellipsize(layout, limited ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
   pango_layout_set_height(
       layout, limited ? -static_cast<int>(std::min<uint32_t>(para.max_lines, std::numeric_limits<int>::max())) : -1);
-  pango_layout_set_alignment(layout, para.text_align == NV_TEXT_ALIGN_CENTER ? PANGO_ALIGN_CENTER
-                                     : (para.text_align == NV_TEXT_ALIGN_RIGHT || para.text_align == NV_TEXT_ALIGN_END)
-                                         ? PANGO_ALIGN_RIGHT
-                                         : PANGO_ALIGN_LEFT);
+  const bool rtl = para.base_direction == NV_BASE_DIR_RTL;
+  if (ctx != nullptr) {
+    pango_context_set_base_dir(ctx, rtl ? PANGO_DIRECTION_RTL
+                                        : para.base_direction == NV_BASE_DIR_LTR ? PANGO_DIRECTION_LTR
+                                                                                 : PANGO_DIRECTION_NEUTRAL);
+  }
+  pango_layout_set_auto_dir(layout, para.base_direction == NV_BASE_DIR_AUTO ? TRUE : FALSE);
+  const PangoAlignment align =
+      para.text_align == NV_TEXT_ALIGN_CENTER ? PANGO_ALIGN_CENTER
+      : (para.text_align == NV_TEXT_ALIGN_RIGHT || (para.text_align == NV_TEXT_ALIGN_END && !rtl) ||
+         (para.text_align == NV_TEXT_ALIGN_START && rtl))
+          ? PANGO_ALIGN_RIGHT
+          : PANGO_ALIGN_LEFT;
+  pango_layout_set_alignment(layout, align);
   pango_layout_set_justify(layout, para.text_align == NV_TEXT_ALIGN_JUSTIFY ? TRUE : FALSE);
   return true;
 }
@@ -206,6 +295,53 @@ NvIntrinsicSize NvGtkHost::measure_paragraph(const NvTextParagraphView& para, fl
   PangoRectangle logical{};
   pango_layout_get_pixel_extents(measure_layout_, nullptr, &logical);
   return NvIntrinsicSize{static_cast<float>(std::max(0, logical.width)), static_cast<float>(std::max(0, logical.height))};
+}
+
+void NvGtkHost::layout_paragraph_placeholders(const NvTextParagraphView& para, float max_width,
+                                              NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                              uint32_t* out_count, float* out_width, float* out_height) const {
+  if (out_count != nullptr) *out_count = 0u;
+  if (out_width != nullptr) *out_width = 0.0f;
+  if (out_height != nullptr) *out_height = 0.0f;
+  if (!configure_measure_layout(para, max_width)) return;
+  PangoRectangle logical{};
+  pango_layout_get_pixel_extents(measure_layout_, nullptr, &logical);
+  if (out_width != nullptr) *out_width = static_cast<float>(std::max(0, logical.width));
+  if (out_height != nullptr) *out_height = static_cast<float>(std::max(0, logical.height));
+  if (para.runs == nullptr || out_places == nullptr || out_cap == 0u) return;
+  std::vector<int> line_baselines;
+  if (PangoLayoutIter* iter = pango_layout_get_iter(measure_layout_)) {
+    do {
+      line_baselines.push_back(pango_layout_iter_get_baseline(iter));
+    } while (pango_layout_iter_next_line(iter));
+    pango_layout_iter_free(iter);
+  }
+  uint32_t written = 0u;
+  for (uint32_t i = 0u; i < para.run_count && written < out_cap; ++i) {
+    const NvTextRun& run = para.runs[i];
+    if ((run.run_flags & host::kTextRunFlagPlaceholder) == 0u) continue;
+    if (run.text_off >= para.text.len) continue;
+    const int idx = static_cast<int>(run.text_off);
+    PangoRectangle pos{};
+    pango_layout_index_to_pos(measure_layout_, idx, &pos);
+    const float pw = (std::isfinite(run.font_size) && run.font_size > 0.0f) ? run.font_size : 0.0f;
+    const float ph = (std::isfinite(run.line_height) && run.line_height > 0.0f) ? run.line_height : 0.0f;
+    const double raw_x = pos.width < 0 ? static_cast<double>(pos.x + pos.width) : static_cast<double>(pos.x);
+    int line_idx = -1;
+    pango_layout_index_to_line_x(measure_layout_, idx, FALSE, &line_idx, nullptr);
+    const double top_pango = (line_idx >= 0 && static_cast<size_t>(line_idx) < line_baselines.size())
+                                 ? static_cast<double>(line_baselines[static_cast<size_t>(line_idx)]) -
+                                       placeholder_ascent(static_cast<double>(ph), run.line_height_unit) * PANGO_SCALE
+                                 : static_cast<double>(pos.y);
+    out_places[written++] = NvPlaceholderLayout{
+        run.node_id,
+        static_cast<float>(raw_x / PANGO_SCALE),
+        static_cast<float>(top_pango / PANGO_SCALE),
+        pw,
+        ph,
+    };
+  }
+  if (out_count != nullptr) *out_count = written;
 }
 
 uint32_t NvGtkHost::hit_test_paragraph(const NvTextParagraphView& para, float box_width, float x, float y) const {

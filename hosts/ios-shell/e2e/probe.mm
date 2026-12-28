@@ -37,6 +37,10 @@ NSString *label_text(UIView *view) {
     UILabel *lbl = (UILabel *)view;
     return lbl.attributedText.string ?: lbl.text ?: @"";
   }
+  if ([view respondsToSelector:@selector(attributedText)]) {
+    NSAttributedString *attr = [view valueForKey:@"attributedText"];
+    if ([attr isKindOfClass:[NSAttributedString class]]) return attr.string ?: @"";
+  }
   return @"";
 }
 

@@ -29,7 +29,7 @@ fn build_scene_with_video(session_id: u32) -> (NodeStore, NodeId, NodeId) {
     let video = tx.create();
     tx.set_children(NodeId::ROOT, &[plain, video]);
     tx.edit::<VideoPlayer>(video)
-        .session_id(session_id)
+        .session_id(crate::VideoSessionId(session_id))
         .fit(VideoResizeMode::Cover)
         .controls(true)
         .poster_uri("https://cdn.nv.dev/poster.jpg")

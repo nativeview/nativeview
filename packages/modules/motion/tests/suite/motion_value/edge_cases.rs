@@ -339,3 +339,39 @@ fn instant_animations_of_an_idle_bound_value_publish_their_target() {
         assert!(hook.take_publish_dirty(), "{preference:?}: the snapped value publishes");
     }
 }
+
+#[test]
+fn proximity_resets_touch_and_clip_reverses_without_relayout_or_allocation() {
+    use nativeview_engine::tracker::PointerType;
+    use nativeview_motion::{ClipUncover, ProximityField};
+    let arena = MotionValues::new();
+    let mut field = ProximityField::new(arena.create(0.0), 72.0, SpringSpec::snappy());
+    let clip = ClipUncover::new(arena.create(0.0), SpringSpec::gentle());
+    field.update(PointerType::Mouse, [0.0, 0.0], [0.0, 0.0]);
+    clip.set_open(true);
+    arena.tick(0.05);
+    assert!(field.value().get() > 0.0);
+    let at = clip.rect(160.0, 40.0, false);
+    assert!(at.width > 0.0 && at.width < 160.0);
+    assert_eq!(clip.rect(160.0, 40.0, true).x, 160.0 - at.width);
+    let v = clip.progress().velocity();
+    clip.set_open(false);
+    assert_eq!(clip.rect(160.0, 40.0, false), at);
+    assert_eq!(clip.progress().velocity(), v);
+    field.update(PointerType::Touch, [0.0; 2], [0.0; 2]);
+    assert_eq!(field.value().get(), 0.0);
+    let (_, allocations) = nativeview_test_support::count_allocs(|| {
+        for i in 0..100 {
+            field.update(PointerType::Mouse, [i as f32, 0.0], [50.0, 0.0]);
+            arena.tick(1.0 / 120.0);
+            std::hint::black_box(clip.rect(160.0, 40.0, false));
+        }
+    });
+    assert_eq!(allocations, 0);
+    arena.set_preference(REDUCE);
+    field.update(PointerType::Pen, [0.0; 2], [0.0; 2]);
+    assert_eq!(field.value().get(), 0.0);
+    clip.set_open(true);
+    assert_eq!(clip.rect(160.0, 40.0, true).width, 160.0);
+    arena.close();
+}

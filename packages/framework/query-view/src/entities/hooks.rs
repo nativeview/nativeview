@@ -40,17 +40,25 @@ impl<E: Entity> Clone for UseEntity<E> {
 impl<E: Entity> Copy for UseEntity<E> {}
 
 impl<E: Entity> UseEntity<E> {
-    /// Reads the current typed entity snapshot (zero heap allocations on warm reads, automatically
-    /// resolving promoted `tmp:` IDs).
     #[inline]
-    pub fn get(&self) -> Option<Shared<E>> {
+    fn with_tracked_entity<R>(
+        &self,
+        f: impl FnOnce(&nativeview_query::EntityStore, &str) -> R,
+    ) -> Option<R> {
         self.state.with(|st| {
             st.rebind_trigger.track();
             st.bridge.clear_trigger().track();
             let id = st.bound_id.as_ref()?;
             st.trigger.track();
-            st.bridge.entity_store().get::<E>(id.as_str())
+            Some(f(st.bridge.entity_store(), id.as_str()))
         })
+    }
+
+    /// Reads the current typed entity snapshot (zero heap allocations on warm reads, automatically
+    /// resolving promoted `tmp:` IDs).
+    #[inline]
+    pub fn get(&self) -> Option<Shared<E>> {
+        self.with_tracked_entity(|store, id| store.get::<E>(id)).flatten()
     }
 
     /// Reads a relational [`EntityRecord`] as a cached [`Shared<E>`] (zero heap allocations on
@@ -60,27 +68,14 @@ impl<E: Entity> UseEntity<E> {
     where
         E: EntityRecord,
     {
-        self.state.with(|st| {
-            st.rebind_trigger.track();
-            st.bridge.clear_trigger().track();
-            let id = st.bound_id.as_ref()?;
-            st.trigger.track();
-            st.bridge.entity_store().get_record::<E>(id.as_str())
-        })
+        self.with_tracked_entity(|store, id| store.get_record::<E>(id)).flatten()
     }
 
     /// Returns the zero-allocation optimistic and outbox status of this entity record.
     #[inline]
     pub fn status(&self) -> EntityRecordStatus {
-        self.state.with(|st| {
-            st.rebind_trigger.track();
-            st.bridge.clear_trigger().track();
-            let Some(id) = st.bound_id.as_ref() else {
-                return EntityRecordStatus::default();
-            };
-            st.trigger.track();
-            st.bridge.entity_store().record_status::<E>(id.as_str())
-        })
+        self.with_tracked_entity(|store, id| store.record_status::<E>(id))
+            .unwrap_or_default()
     }
 
     /// Returns `true` while any optimistic overlay or queued outbox mutation affects this record

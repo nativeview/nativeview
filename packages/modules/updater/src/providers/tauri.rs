@@ -13,6 +13,8 @@ use crate::error::UpdaterError;
 use crate::policy::MAX_MANIFEST_BYTES;
 use crate::semver::SemVer;
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
+
+use super::check_manifest_feed;
 use crate::spec::{PayloadFormat, UpdateInfo, UpdateKind};
 
 /// One platform entry inside a Tauri `latest.json` feed.
@@ -259,11 +261,7 @@ impl UpdateProvider for TauriJsonProvider {
     }
 
     fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
-        validate_update_url("endpoint_url", &self.endpoint_url)?;
-        let raw = self
-            .fetcher
-            .fetch_bytes(&self.endpoint_url, MAX_MANIFEST_BYTES as usize)?;
-        self.evaluate_manifest_bytes(&raw, ctx)
+        check_manifest_feed(&*self.fetcher, &self.endpoint_url, |b| self.evaluate_manifest_bytes(b, ctx))
     }
 }
 
@@ -489,8 +487,8 @@ pub fn sign_minisign_prehashed_from_seed(
     Ok((encoded, pub_bytes))
 }
 
-fn tauri_target_aliases(nve_target: &str) -> &'static [&'static str] {
-    match nve_target {
+fn tauri_target_aliases(nv_target: &str) -> &'static [&'static str] {
+    match nv_target {
         "macos-arm64" => &["darwin-aarch64", "darwin-universal"],
         "macos-x86_64" => &["darwin-x86_64", "darwin-universal"],
         "windows-x86_64" => &["windows-x86_64", "windows-x86_64-nsis", "windows-x86_64-msi"],

@@ -4,7 +4,7 @@ import NativeViewChartsApple
 import NativeViewHost
 import SwiftUI
 
-/// Canonical ordered list of all 7 `NvChartKind` visualizations matching `charts/example/src/state.rs`.
+/// Canonical ordered list of all 10 `NvChartKind` visualizations matching `charts/example/src/state.rs`.
 public let orderedChartKinds: [NvChartKind] = [
     .line,
     .area,
@@ -13,6 +13,9 @@ public let orderedChartKinds: [NvChartKind] = [
     .sparkline,
     .treemap,
     .heatmap,
+    .pie,
+    .donut,
+    .composed,
 ]
 
 public extension NvChartKind {
@@ -25,6 +28,9 @@ public extension NvChartKind {
         case .sparkline: "Sparkline"
         case .treemap: "Treemap"
         case .heatmap: "Heatmap"
+        case .pie: "Pie"
+        case .donut: "Donut"
+        case .composed: "Composed"
         }
     }
 
@@ -37,6 +43,9 @@ public extension NvChartKind {
         case .sparkline: "Frame Pacing Trend"
         case .treemap: "Workspace Module Footprint"
         case .heatmap: "Host Latency Matrix"
+        case .pie: "Traffic Distribution"
+        case .donut: "Plan Revenue Split"
+        case .composed: "Orders & Conversion Rate"
         }
     }
 
@@ -56,13 +65,19 @@ public extension NvChartKind {
             "Two-level squarified treemap with grouped tiles, KB details, and diagonal hatching."
         case .heatmap:
             "2D latency intensity matrix with host columns, kind rows, and annotated cells."
+        case .pie:
+            "Polar pie chart with proportional slices and semantic palette slots."
+        case .donut:
+            "Polar donut chart with inner cutout, slice padding, and center metric slot."
+        case .composed:
+            "Mixed bar and line series sharing categories with dual left/right Y-axes."
         }
     }
 
     var supportsYScale: Bool {
         switch self {
-        case .line, .area, .bar, .stackedBar: true
-        case .sparkline, .treemap, .heatmap: false
+        case .line, .area, .bar, .stackedBar, .composed: true
+        case .sparkline, .treemap, .heatmap, .pie, .donut: false
         }
     }
 

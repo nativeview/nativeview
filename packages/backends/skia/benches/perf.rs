@@ -310,12 +310,84 @@ mod native {
         });
     }
 
+    fn bench_filter_stage_hash_cache(c: &mut Criterion) {
+        use nativeview_abi::ColorRgba;
+        use nativeview_backend_skia::{CpuSkiaSurface, DisplayList, PaintOp};
+        use nativeview_engine::LayoutRect;
+        use nativeview_store::Rgba;
+        use nativeview_tables::filter::{Filter, FilterList};
+        use nativeview_tables::tables::CornerCurve;
+
+        let content = FilterList::from_slice(&[
+            Filter::Blur(3.0),
+            Filter::Grayscale(0.5),
+            Filter::DropShadow {
+                x: 2.0,
+                y: 4.0,
+                blur: 2.0,
+                spread: 1.5,
+                color: Rgba::new(0, 0, 0, 140),
+            },
+        ])
+        .lower();
+        let backdrop = FilterList::from_slice(&[Filter::Blur(6.0), Filter::Saturate(1.4)]).lower();
+
+        let mut ops = Vec::with_capacity(4 * 16 + 1);
+        ops.push(PaintOp::FillRoundedRect {
+            rect: LayoutRect { x: 0.0, y: 0.0, width: 320.0, height: 320.0 },
+            radius: 0.0,
+            color: ColorRgba::WHITE,
+        });
+        for i in 0..16u32 {
+            let x = ((i % 4) as f32) * 76.0 + 12.0;
+            let y = ((i / 4) as f32) * 76.0 + 12.0;
+            let rect = LayoutRect { x, y, width: 64.0, height: 64.0 };
+            ops.push(PaintOp::PaintBackdropFilter {
+                rect,
+                radius: 8.0,
+                curve: CornerCurve::Circular,
+                shape: None,
+                stages: backdrop,
+            });
+            ops.push(PaintOp::PushFilter(content));
+            ops.push(PaintOp::FillRoundedRect {
+                rect,
+                radius: 8.0,
+                color: ColorRgba::rgba(56, 189, 248, 200),
+            });
+            ops.push(PaintOp::PopFilter);
+        }
+        let dl = DisplayList { ops };
+        let mut cpu = CpuSkiaSurface::new(320, 320).expect("filter bench surface");
+        cpu.render_cached_with_plugins(&dl, 1.0, ColorRgba::WHITE, None)
+            .expect("warm filter bench");
+        cpu.reset_cache_stats();
+
+        c.bench_function("skia_filter_stage_hash_cache_warm_16_cards", |b| {
+            b.iter(|| {
+                cpu.render_cached_with_plugins(black_box(&dl), 1.0, ColorRgba::WHITE, None)
+                    .expect("warm filtered frame");
+                black_box(cpu.cache_stats().image_filter_hits)
+            });
+        });
+
+        c.bench_function("skia_filter_stage_hash_cache_cold_16_cards", |b| {
+            b.iter(|| {
+                cpu.renderer().clear_caches();
+                cpu.render_cached_with_plugins(black_box(&dl), 1.0, ColorRgba::WHITE, None)
+                    .expect("cold filtered frame");
+                black_box(cpu.cache_stats().image_filter_misses)
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_skia_backend,
         bench_hit_test_drop_zone_1000_nodes,
         bench_hover_state_patch_500_nodes,
-        bench_inset_shadow_path_cache_and_max_lines_shaping
+        bench_inset_shadow_path_cache_and_max_lines_shaping,
+        bench_filter_stage_hash_cache
     );
 }
 

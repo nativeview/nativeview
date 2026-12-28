@@ -130,10 +130,10 @@ impl WasmGuestApp {
                 )?;
                 let has_drain_emitted = vm.backend.has_drain_emitted();
                 (
-                    GuestRunnerInner::Inline(Box::new(InlineGuestRunner::new(
+                    GuestRunnerInner::Inline(InlineGuestRunner::new_boxed(
                         vm,
                         has_drain_emitted,
-                    ))),
+                    )),
                     has_drain_emitted,
                 )
             }

@@ -6,10 +6,10 @@ use nativeview_engine::devtools::{
     DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange, SourceEdit,
     SourcePlace, SourceQuestion, SourceRequest,
 };
-use nativeview_reactive::{untrack, LocalSignal, ReadSignal};
+use nativeview_reactive::{LocalSignal, ReadSignal, untrack};
 
 use super::component_page::ComponentPageControlState;
-use super::value::{source_values, Value};
+use super::value::{Value, source_values};
 use crate::state::DevToolsState;
 
 /// Gets the answer to a request about the source.
@@ -48,6 +48,8 @@ pub(crate) struct SourceEditing {
     variant_gen: LocalSignal<u32>,
     /// Component Page overlay toggle and surroundings state.
     pub(crate) component_page: ComponentPageControlState,
+    /// Structural editing overlays, component catalog, drag-drop, and focus tracking state.
+    pub(crate) structure: crate::structure::types::StructureUiState,
 }
 
 impl SourceEditing {
@@ -69,6 +71,7 @@ impl SourceEditing {
             variant_error: LocalSignal::new(None),
             variant_gen: LocalSignal::new(0),
             component_page: ComponentPageControlState::new(),
+            structure: crate::structure::types::StructureUiState::new(),
         }
     }
 }
@@ -88,7 +91,11 @@ impl DevToolsState {
 
     /// Asks `nv dev`. The DevTools of a host that has no connection of its own ask through the
     /// transport, which passes `nv dev` anyway.
-    fn ask_source(&self, request: SourceRequest, then: impl FnOnce(&Self, Result<SourceAnswer, String>) + 'static) {
+    pub(crate) fn ask_source(
+        &self,
+        request: SourceRequest,
+        then: impl FnOnce(&Self, Result<SourceAnswer, String>) + 'static,
+    ) {
         let state = self.clone();
         let reply = move |response| {
             let answer = match response {
@@ -105,7 +112,7 @@ impl DevToolsState {
     }
 
     /// Finds out whether `nv dev` is there, and what it can take back.
-    fn connect_source(&self) {
+    pub(crate) fn connect_source(&self) {
         self.ask_source(SourceRequest::Read(Vec::new()), |state, answer| {
             state.source.is_connected.set(answer.is_ok());
             if let Ok(answer) = answer {
@@ -118,11 +125,24 @@ impl DevToolsState {
     pub(crate) fn source_refreshed(&self) {
         if untrack(|| self.source.is_building.get()) {
             self.source.is_building.set(false);
+            self.source.structure.verifying.set(false);
             self.status_note.set(None);
         }
         if !untrack(|| self.source.is_connected.get()) {
             self.connect_source();
         }
+    }
+
+    pub(crate) fn is_source_building(&self) -> bool {
+        self.source.is_building.get()
+    }
+
+    pub(crate) fn source_clear_draft(&self) {
+        self.source.draft.set(None);
+    }
+
+    pub(crate) fn has_source_draft(&self) -> bool {
+        self.source.draft.with(Option::is_some)
     }
 
     /// Whether the source can be opened and changed from here.
@@ -182,7 +202,9 @@ impl DevToolsState {
         }
         self.source.variant_draft.set(String::new());
         self.source.variant_error.set(None);
-        self.source.variant_gen.set(untrack(|| self.source.variant_gen.get()).wrapping_add(1));
+        self.source
+            .variant_gen
+            .set(untrack(|| self.source.variant_gen.get()).wrapping_add(1));
         self.source.adding_variant.set(true);
     }
 
@@ -216,9 +238,9 @@ impl DevToolsState {
             .unwrap_or_else(|| untrack(|| self.source.variant_draft.get()));
         let name = name.trim().to_owned();
         if name.is_empty() {
-            self.source
-                .variant_error
-                .set(Some("Enter a PascalCase variant name (e.g. Compact)".into()));
+            self.source.variant_error.set(Some(
+                "Enter a PascalCase variant name (e.g. Compact)".into(),
+            ));
             return;
         }
         let target = untrack(|| {
@@ -230,15 +252,16 @@ impl DevToolsState {
             })
         });
         let Some((place, defined)) = target else {
-            self.source
-                .variant_error
-                .set(Some("Select a node inside a component to create a variant".into()));
+            self.source.variant_error.set(Some(
+                "Select a node inside a component to create a variant".into(),
+            ));
             return;
         };
         self.source.draft.set(None);
         self.source.variant_error.set(None);
         self.source.variant_submitting.set(true);
-        self.status_note.set(Some(format!("Building new variant `{name}`...")));
+        self.status_note
+            .set(Some(format!("Building new variant `{name}`...")));
         let edit = SourceEdit {
             place,
             change: SourceChange::AddVariant { name },
@@ -266,11 +289,14 @@ impl DevToolsState {
 
     /// Opens `place` in the developer's editor.
     pub fn open_source(&self, place: &SourcePlace) {
-        self.ask_source(SourceRequest::Open(place.clone()), |state, answer| state.status_error.set(answer.err()));
+        self.ask_source(SourceRequest::Open(place.clone()), |state, answer| {
+            state.status_error.set(answer.err())
+        });
     }
 
     /// Takes the last change of the source back.
     pub fn undo_source(&self) {
+        self.source.structure.verifying.set(false);
         self.change_source(SourceRequest::Undo);
     }
 
@@ -297,12 +323,12 @@ impl DevToolsState {
         });
     }
 
-    fn steps_changed(&self, answer: &SourceAnswer) {
+    pub(crate) fn steps_changed(&self, answer: &SourceAnswer) {
         self.source.can_undo.set(answer.can_undo);
         self.source.can_redo.set(answer.can_redo);
     }
 
-    fn source_changed(&self, answer: SourceAnswer) {
+    pub(crate) fn apply_source_answer_without_fetch(&self, answer: SourceAnswer) {
         self.steps_changed(&answer);
         self.status_error.set(None);
         self.source.shared.set(answer.shared.clone());
@@ -312,14 +338,24 @@ impl DevToolsState {
         self.source.is_building.set(answer.needs_build.is_some());
         let note = format_saved_note(&answer.saved, answer.needs_build.as_deref());
         self.status_note.set(note);
-        if let Some(id) = untrack(|| self.selected_id.get()) {
-            self.fetch_detail(id);
-        }
         self.source_answered();
     }
 
-    fn source_answered(&self) {
-        self.source.answers.set(untrack(|| self.source.answers.get()).wrapping_add(1));
+    fn source_changed(&self, answer: SourceAnswer) {
+        let focus = answer.focus_place.clone();
+        self.apply_source_answer_without_fetch(answer);
+        if let Some(place) = focus {
+            self.set_pending_focus_place(place);
+            self.refresh();
+        } else if let Some(id) = untrack(|| self.selected_id.get()) {
+            self.fetch_detail(id);
+        }
+    }
+
+    pub(crate) fn source_answered(&self) {
+        self.source
+            .answers
+            .set(untrack(|| self.source.answers.get()).wrapping_add(1));
     }
 
     /// Counts up when the inputs have to show what is in the source.
@@ -332,11 +368,15 @@ impl DevToolsState {
         if self.is_drafted(value, text) {
             return;
         }
-        self.source.draft.set(Some((value.clone(), text.to_owned())));
+        self.source
+            .draft
+            .set(Some((value.clone(), text.to_owned())));
         self.ask_source(SourceRequest::Preview(value.with(text)), |state, answer| {
             // Half a word is no class, and no reason to complain yet.
             let why = answer.map_or_else(Some, |answer| answer.needs_build);
-            state.status_note.set(why.map(|why| format!("Not on screen yet: {why}")));
+            state
+                .status_note
+                .set(why.map(|why| format!("Not on screen yet: {why}")));
         });
     }
 
@@ -363,18 +403,21 @@ impl DevToolsState {
         if untrack(|| self.source.draft.get()).is_some() {
             self.source.draft.set(None);
             self.status_note.set(None);
-            self.ask_source(SourceRequest::EndPreview, |state, _| state.source_answered());
+            self.ask_source(SourceRequest::EndPreview, |state, _| {
+                state.source_answered()
+            });
         }
     }
 
     fn is_drafted(&self, value: &Value, text: &str) -> bool {
-        untrack(|| self.source.draft.get()).map_or(text == value.text, |(v, t)| v.is_at(value) && t == text)
+        untrack(|| self.source.draft.get())
+            .map_or(text == value.text, |(v, t)| v.is_at(value) && t == text)
     }
 
     /// `detail` was read. Where the app was asked without passing `nv dev`, that is asked now for what
     /// stands at the places.
     pub(crate) fn read_source(&self, mut detail: NodeDetailInfo) {
-        let node = detail.node_id;
+        let node = detail.node_id.raw();
         if untrack(|| self.source.of.get()) != Some(node) {
             // What was typed belongs to the node before.
             self.cancel_source();
@@ -392,7 +435,10 @@ impl DevToolsState {
         let mut asked: Vec<SourceQuestion> = Vec::new();
         let mut answers = Vec::new();
         for (question, _) in detail.questions() {
-            let at = asked.iter().position(|known| *known == question).unwrap_or(asked.len());
+            let at = asked
+                .iter()
+                .position(|known| *known == question)
+                .unwrap_or(asked.len());
             if at == asked.len() {
                 asked.push(question);
             }
@@ -406,7 +452,8 @@ impl DevToolsState {
                 }
             }
             // Another node may be selected by now.
-            if untrack(|| state.detail.with(|d| d.as_ref().map(|d| d.node_id))) == Some(node) {
+            if untrack(|| state.detail.with(|d| d.as_ref().map(|d| d.node_id.raw()))) == Some(node)
+            {
                 state.source.values.set(source_values(&detail));
                 state.source.shared.set(answer.shared);
                 state.source.customized.set(answer.customized);
@@ -422,7 +469,11 @@ fn format_saved_note(saved: &[String], needs_build: Option<&str>) -> Option<Stri
             .iter()
             .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p.as_str()))
             .collect();
-        Some(format!("Saved {} files ({})", names.len(), names.join(", ")))
+        Some(format!(
+            "Saved {} files ({})",
+            names.len(),
+            names.join(", ")
+        ))
     } else {
         None
     };

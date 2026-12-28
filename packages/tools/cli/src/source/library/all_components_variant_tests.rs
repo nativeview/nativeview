@@ -12,12 +12,12 @@ use nativeview_engine::devtools::{
 };
 use nativeview_ui::source::COMPONENT_SOURCES;
 
+use super::RECIPE_SLOTS;
 use super::tests::{
     line_col_of, mock_watch_loop, resolve_test_target_dir, run_cargo_check, workspace_root,
     write_fixture_cargo_toml,
 };
-use super::RECIPE_SLOTS;
-use crate::source::{request_awaits_build_verify, SharedSources};
+use crate::source::{SharedSources, request_awaits_build_verify};
 
 #[test]
 fn h4_all_22_copyable_components_add_variant_and_compile_cleanly() {
@@ -46,7 +46,11 @@ fn h4_all_22_copyable_components_add_variant_and_compile_cleanly() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let dep = |rel: &str| ws.join(rel).display().to_string();
     let cargo_toml = format!(
@@ -115,7 +119,11 @@ nativeview-view = {{ path = "{view}" }}
             .find(&needle)
             .unwrap_or_else(|| panic!("could not find `{needle}` in {}", lib_file_path.display()));
         let fn_ident_off = off + "pub fn ".len();
-        let line = lib_content[..fn_ident_off].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+        let line = lib_content[..fn_ident_off]
+            .bytes()
+            .filter(|&b| b == b'\n')
+            .count() as u32
+            + 1;
         let line_start = lib_content[..fn_ident_off].rfind('\n').map_or(0, |i| i + 1);
         let col = lib_content[line_start..fn_ident_off].chars().count() as u32 + 1;
 
@@ -183,7 +191,11 @@ fn h6_m2_reactive_skin_closure_and_sequential_recipe_copies_compile_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-h6-reactive-skins");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview_reactive::LocalSignal;
 use nativeview_ui::{Badge, Button, Skin, UiProvider};
@@ -218,7 +230,9 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
 
     let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root]);
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     let (l1, c1) = line_col_of(
@@ -241,12 +255,21 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r1, DevToolsResponse::Source(_)), "copy 1 failed: {r1:?}");
+    assert!(
+        matches!(r1, DevToolsResponse::Source(_)),
+        "copy 1 failed: {r1:?}"
+    );
 
     let badge_start = controls_src.find("pub struct BadgeRecipe").unwrap();
-    let badge_off =
-        badge_start + controls_src[badge_start..].find("\"bg-primary border-primary\"").unwrap();
-    let l2 = controls_src[..badge_off].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let badge_off = badge_start
+        + controls_src[badge_start..]
+            .find("\"bg-primary border-primary\"")
+            .unwrap();
+    let l2 = controls_src[..badge_off]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count() as u32
+        + 1;
     let l2_start = controls_src[..badge_off].rfind('\n').map_or(0, |i| i + 1);
     let c2 = controls_src[l2_start..badge_off].chars().count() as u32 + 1;
     let r2 = sources.serve(
@@ -265,11 +288,22 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r2, DevToolsResponse::Source(_)), "copy 2 failed: {r2:?}");
+    assert!(
+        matches!(r2, DevToolsResponse::Source(_)),
+        "copy 2 failed: {r2:?}"
+    );
 
     let updated = fs::read_to_string(&lib_rs).unwrap();
-    assert_eq!(updated.matches(".with_button_recipe(").count(), 2, "{updated}");
-    assert_eq!(updated.matches(".with_badge_recipe(").count(), 2, "{updated}");
+    assert_eq!(
+        updated.matches(".with_button_recipe(").count(),
+        2,
+        "{updated}"
+    );
+    assert_eq!(
+        updated.matches(".with_badge_recipe(").count(),
+        2,
+        "{updated}"
+    );
     run_cargo_check(dir.path(), &ws);
 }
 
@@ -301,9 +335,7 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
         .find("define_recipe_theme_slots! {")
         .expect("define_recipe_theme_slots!");
     let mut theme_with_methods: Vec<&str> = Vec::new();
-    for tok in theme_rs[table_start..]
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-    {
+    for tok in theme_rs[table_start..].split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
         if tok.starts_with("with_") && tok.ends_with("_recipe") {
             theme_with_methods.push(tok);
         }
@@ -322,8 +354,16 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     fs::create_dir_all(dir.path().join(".nativeview/bases")).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"h8\"\nversion = \"0.1.0\"\n").unwrap();
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"h8\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
     let lib_src = "use nativeview_ui::Badge;\nuse nativeview_view::{component, view, View};\n#[component]\npub fn App() -> impl View { view! { Badge(\"Hi\") } }\n";
     let lib_rs = dir.path().join("src/lib.rs");
     fs::write(&lib_rs, lib_src).unwrap();
@@ -341,7 +381,11 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
         (&lib_canon, &lib_src.to_owned()),
         (&snap_canon, &fake_badge.to_owned()),
     ]);
-    assert_eq!(sources.lock().len(), 1, "H8: .nativeview/bases/*.rs must never be adopted");
+    assert_eq!(
+        sources.lock().len(),
+        1,
+        "H8: .nativeview/bases/*.rs must never be adopted"
+    );
 
     // M5: Version-skew guard refuses when library `Cargo.toml` version != `UI_CRATE_VERSION`.
     let skew_dir = tempfile::tempdir().unwrap();
@@ -358,7 +402,9 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     fs::write(&fake_controls, &controls_real).unwrap();
 
     let skew_sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[fake_ui]);
-    skew_sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    skew_sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let (l, c) = line_col_of(
         &controls_real,
         "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
@@ -382,7 +428,10 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     );
     match skew_resp {
         DevToolsResponse::Error { message, .. } => {
-            assert!(message.contains("9.9.9"), "M5: expected version mismatch, got: {message}");
+            assert!(
+                message.contains("9.9.9"),
+                "M5: expected version mismatch, got: {message}"
+            );
         }
         other => panic!("M5: expected version-skew refusal, got: {other:?}"),
     }
@@ -396,5 +445,8 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
         second_in_body,
         "\"card-header\"",
     );
-    assert_eq!(occ, 1, "M4: doc comment before component must not shift occurrence index");
+    assert_eq!(
+        occ, 1,
+        "M4: doc comment before component must not shift occurrence index"
+    );
 }

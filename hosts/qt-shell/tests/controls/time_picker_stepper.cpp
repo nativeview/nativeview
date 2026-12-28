@@ -157,13 +157,15 @@ void test_qt_widget_time_picker_behavior() {
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MIN, 32400u);
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_MAX, 61200u);
 
-  // Restore value + Rust `KeyDown` ownership.
+  // Restore value + Rust `KeyDown` prevent_default.
   w.set(kTp, NV_TABLE_TIME_PICKER_DESC, NV_TABLE_TIME_PICKER_VALUE, 52200u);
   subscribe(w, kTp, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_kd = app.events.size();
   QKeyEvent up_ev(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
   QCoreApplication::sendEvent(te, &up_ev);
+  app.prevent_default_keys = false;
   size_t kd_count = 0u, tp_ev_count = 0u;
   for (size_t i = before_kd; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kTp && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&

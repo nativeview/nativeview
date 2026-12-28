@@ -3,21 +3,9 @@
 use nativeview_abi::NvModStatus;
 use nativeview_crdt::{CrdtValue, OpId};
 
-use crate::client::RoomStatus as CoreRoomStatus;
 use crate::error::SyncError;
-use crate::spec::{RefusalReason, RoomStatus, SyncOpId, SyncValue};
+use crate::spec::{RefusalReason, SyncOpId, SyncValue};
 use crate::wire::SyncRejectReason;
-
-#[inline]
-pub(super) fn map_status(st: CoreRoomStatus) -> RoomStatus {
-    match st {
-        CoreRoomStatus::Offline => RoomStatus::Offline,
-        CoreRoomStatus::Connecting => RoomStatus::Connecting,
-        CoreRoomStatus::Syncing => RoomStatus::Syncing,
-        CoreRoomStatus::Connected => RoomStatus::Connected,
-        CoreRoomStatus::Refused => RoomStatus::Refused,
-    }
-}
 
 pub(super) fn map_reason(reason: SyncRejectReason) -> RefusalReason {
     match reason {

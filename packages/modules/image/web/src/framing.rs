@@ -7,13 +7,12 @@
 //! the replaced content itself is moved out of view. The element, its attributes and its
 //! accessible name stay the same in every browser.
 
-use nativeview_backend_web::css::write_pct;
 #[cfg(any(target_arch = "wasm32", test))]
 use nativeview_backend_web::css::write_px;
 use nativeview_backend_web::WebCap;
 #[cfg(any(target_arch = "wasm32", test))]
 use nativeview_image::compute_placement;
-use nativeview_image::{Framing, ObjectPosition};
+use nativeview_image::Framing;
 
 /// Declarations hiding the `<img>`'s own content in browsers without `object-view-box`, emitted
 /// under `@supports not (...)` so the uncropped image never flashes before the emulation runs.
@@ -26,28 +25,9 @@ pub(crate) fn unsupported_condition() -> String {
 }
 
 /// Appends `object-position` (when not centered) and `object-view-box` (when not the whole
-/// image) for `framing`; `object-fit` is written by the caller.
+/// image) for `framing` via the single-source `nativeview-media-fit` CSS formatter.
 pub(crate) fn write_framing_css(framing: Framing, out: &mut String) {
-    let pos = framing.position.sanitized();
-    if pos != ObjectPosition::CENTER {
-        out.push_str("object-position:");
-        write_pct(pos.x * 100.0, out);
-        out.push(' ');
-        write_pct(pos.y * 100.0, out);
-        out.push(';');
-    }
-    let vb = framing.view_box;
-    if !vb.is_full() {
-        out.push_str("object-view-box:xywh(");
-        write_pct(vb.x * 100.0, out);
-        out.push(' ');
-        write_pct(vb.y * 100.0, out);
-        out.push(' ');
-        write_pct(vb.w.max(0.0) * 100.0, out);
-        out.push(' ');
-        write_pct(vb.h.max(0.0) * 100.0, out);
-        out.push_str(");");
-    }
+    framing.write_css_position_and_view_box(out);
 }
 
 /// Measured geometry of an `<img>` for the emulation: border-box size, the author's border and
@@ -123,7 +103,7 @@ mod tests {
     use crate::ImageWebSystem;
     use nativeview_backend_web::WebBackend;
     use nativeview_engine::StoreBackend;
-    use nativeview_image::{Image, ImageFit, ImageSrc, ViewBox};
+    use nativeview_image::{Image, ImageFit, ImageSrc, ObjectPosition, ViewBox};
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn css(framing: Framing) -> String {

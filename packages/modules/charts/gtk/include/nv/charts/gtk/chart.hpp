@@ -4,7 +4,7 @@
 
 #include <cairo.h>
 #include <gtk/gtk.h>
-#include <nv/charts/chart_view_state.hpp>
+#include <nv/charts/view_state.hpp>
 
 #include <cstdint>
 #include <functional>

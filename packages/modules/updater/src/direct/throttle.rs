@@ -1,14 +1,20 @@
 //! Zero-allocation [`ProgressThrottle`] and independent [`NativeReleaseIdentity`].
 
+use nativeview_abi::TimestampMs;
+
 use crate::policy::{PROGRESS_MIN_BYTES_DELTA, PROGRESS_MIN_INTERVAL_MS};
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ThrottleIntervalMs(u64);
 
 /// Zero-allocation progress event throttle governed by `UPDATER_POLICY::{PROGRESS_MIN_INTERVAL_MS,
 /// PROGRESS_MIN_BYTES_DELTA}`.
 #[derive(Debug, Clone, Copy)]
 pub struct ProgressThrottle {
-    last_emit_ms: Option<u64>,
+    last_emit_ms: Option<TimestampMs>,
     last_emit_bytes: u64,
-    min_interval_ms: u64,
+    min_interval_ms: ThrottleIntervalMs,
     min_bytes_delta: u64,
 }
 
@@ -25,7 +31,7 @@ impl ProgressThrottle {
         Self {
             last_emit_ms: None,
             last_emit_bytes: initial_bytes,
-            min_interval_ms: PROGRESS_MIN_INTERVAL_MS as u64,
+            min_interval_ms: ThrottleIntervalMs(PROGRESS_MIN_INTERVAL_MS as u64),
             min_bytes_delta: PROGRESS_MIN_BYTES_DELTA as u64,
         }
     }
@@ -51,10 +57,10 @@ impl ProgressThrottle {
     pub fn should_emit_at(&mut self, now_ms: u64, current_bytes: u64, force: bool) -> bool {
         let elapsed_ok = self
             .last_emit_ms
-            .is_none_or(|prev| now_ms.saturating_sub(prev) >= self.min_interval_ms);
+            .is_none_or(|prev| now_ms.saturating_sub(prev.0) >= self.min_interval_ms.0);
         let bytes_ok = current_bytes.saturating_sub(self.last_emit_bytes) >= self.min_bytes_delta;
         if force || elapsed_ok || bytes_ok {
-            self.last_emit_ms = Some(now_ms);
+            self.last_emit_ms = Some(TimestampMs(now_ms));
             self.last_emit_bytes = current_bytes;
             true
         } else {

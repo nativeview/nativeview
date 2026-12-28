@@ -165,7 +165,9 @@ public struct NvRuntimeTables {
             && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && mixBlendMode(i) == .normal
             && maskImageResourceId(i) == 0 && !cornerCurveContinuous(i)
             && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && backgroundFillResourceId(i) == 0
-            && clipPathResourceId(i) == 0 && borderShapeResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
+            && clipPathResourceId(i) == 0 && borderShapeResourceId(i) == 0
+            && filterResourceId(i) == 0 && backdropFilterResourceId(i) == 0
+            && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
             && (visual.enumValue(r, NvTables.Visual.visibility) ?? 0) == NvVisibility.inherit.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue
@@ -186,6 +188,9 @@ public struct NvRuntimeTables {
     public func filterResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.filter) } ?? 0
     }
+    public func backdropFilterResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.backdropFilter) } ?? 0
+    }
     public func boxShadowsResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.boxShadows) } ?? 0
     }
@@ -205,6 +210,14 @@ public struct NvRuntimeTables {
         return NvTransform2D(transform, row: r)
     }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NvTables.Visual.zIndex) } ?? 0 }
+    public func isSticky(_ i: Int) -> Bool { nvIsStickyNode(scene, layout: layout, at: i) }
+    public func stickyOffset(_ i: Int, store: NvSceneStore) -> CGPoint {
+        let d = nvComputeSceneStickyOffset(scene, layout: layout, visual: visual, scroll: scroll, at: i) { id in
+            let o = store.scrollOffset(for: id)
+            return (Float(o.x), Float(o.y))
+        }
+        return CGPoint(x: CGFloat(d.dx), y: CGFloat(d.dy))
+    }
 
     /// True when the node is effectively `display: none` (the runtime's `box_kinds` fact: the full
     /// cascade incl. `show_on`, `@media`, `@container`, state rules, a closed `nv.overlay`), never
@@ -376,22 +389,48 @@ public struct NvRuntimeTables {
 
     // MARK: Tree
 
-    /// `true` when node `i` has at least one live non-inline, non-hoisted child that is not `display: none`.
+    /// `true` when node `i` has at least one live non-inline, non-hoisted child that is not
+    /// `display: none` (descending through inline span wrappers to match `paintOrderedChildren`).
     public func hasVisualChildren(_ i: Int) -> Bool {
-        scene.children(of: i)?.contains { scene.index(of: NodeId(raw: $0)).map { !isDisplayNone($0) && !scene.isInline($0) && !isHoisted($0) } == true } == true
+        guard let rootIds = scene.children(of: i) else { return false }
+        var stack: [UnsafeBufferPointer<UInt32>] = [rootIds]
+        while !stack.isEmpty {
+            let kids = stack.removeLast()
+            for raw in kids {
+                guard let c = scene.index(of: NodeId(raw: raw)), !isHoisted(c) else { continue }
+                if scene.isInline(c) {
+                    if stack.count < 64, let nested = scene.children(of: c) { stack.append(nested) }
+                    continue
+                }
+                if !isDisplayNone(c) { return true }
+            }
+        }
+        return false
     }
 
-    /// Live non-inline child slots of `i` in paint order (stable by `z_index`).
-    /// Paragraph roots own their inline descendants as compiled runs and return no box children.
+    /// Live non-inline child slots of `i` in paint order (stable by `z_index`), descending through
+    /// inline span wrappers so inline embedded widget boxes (`Display::InlineBlock | InlineFlex`)
+    /// inside paragraph roots paint and hit-test as box children.
     public func paintOrderedChildren(_ i: Int) -> [Int] {
-        if scene.paragraphSpan(forNode: i) != nil { return [] }
-        guard let ids = scene.children(of: i) else { return [] }
-        var out: [Int] = []; out.reserveCapacity(ids.count)
-        var needsSort = false; var lastZ: Int32 = .min
-        for raw in ids {
-            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !isHoisted(c) else { continue }
-            let z = zIndex(c); needsSort = needsSort || z < lastZ; lastZ = max(lastZ, z); out.append(c)
+        guard let rootIds = scene.children(of: i) else { return [] }
+        var out: [Int] = []; out.reserveCapacity(rootIds.count)
+        var needsSort = false; var lastRank: Int64 = .min
+        var stack: [UnsafeBufferPointer<UInt32>] = [rootIds]
+        while !stack.isEmpty {
+            let kids = stack.removeLast()
+            for raw in kids {
+                guard let c = scene.index(of: NodeId(raw: raw)), !isHoisted(c) else { continue }
+                if scene.isInline(c) {
+                    if stack.count < 64, let nested = scene.children(of: c) { stack.append(nested) }
+                    continue
+                }
+                let rank = nvStickyPaintRank(zIndex: zIndex(c), isSticky: isSticky(c))
+                needsSort = needsSort || rank < lastRank; lastRank = max(lastRank, rank); out.append(c)
+            }
         }
-        return needsSort ? out.enumerated().sorted { (zIndex($0.element), $0.offset) < (zIndex($1.element), $1.offset) }.map(\.element) : out
+        return needsSort ? out.enumerated().sorted {
+            (nvStickyPaintRank(zIndex: zIndex($0.element), isSticky: isSticky($0.element)), $0.offset)
+                < (nvStickyPaintRank(zIndex: zIndex($1.element), isSticky: isSticky($1.element)), $1.offset)
+        }.map(\.element) : out
     }
 }

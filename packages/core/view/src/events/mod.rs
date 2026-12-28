@@ -6,6 +6,7 @@ mod cx;
 mod dispatch;
 mod frame;
 mod frame_job;
+mod listeners;
 mod modifiers;
 mod post_dispatch;
 
@@ -29,11 +30,14 @@ pub use cx::{DragPayloadView, EventCx, ViewInputCtx};
 pub use frame::ViewFrameTick;
 pub(crate) use frame_job::FrameJobs;
 pub use frame_job::{
-    create_deferred_effect, register_frame_job, FrameJob, FrameJobHandle, FrameRank, FrameShare,
-    FrameStep,
+    FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, create_deferred_effect,
+    register_frame_job,
 };
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
-pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchModifier};
+pub use post_dispatch::{
+    PostDispatchHookId, PostDispatchModifier, ReconcileEndModifier, on_dispatch_batch_end,
+    on_reconcile_end,
+};
 
 /// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
 /// zero per-event wrapper allocations.
@@ -43,93 +47,12 @@ pub type EventListener = Rc<dyn for<'a, 'b> Fn(&mut EventCx<'a, ValidatedEvent<'
 /// [`crate::ReactiveSurface`].
 pub type ViewInputInterceptor = dyn for<'a> InputInterceptor<ViewInputCtx<'a>>;
 
-/// Opaque handle uniquely identifying one registered listener for O(1) removal on scope disposal.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ListenerToken(u64);
-
-pub(crate) type SyncListenersFn = fn(&mut Transaction<'_>, NodeId, u32);
-
-fn sync_typed_listeners<T: HasEvents>(tx: &mut Transaction<'_>, node: NodeId, mask: u32) {
-    if tx.store().is_live(node) {
-        tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(mask));
-    }
-}
-
-fn sync_typed_listeners_if_attached<T: HasEvents>(
-    tx: &mut Transaction<'_>,
-    node: NodeId,
-    mask: u32,
-) {
-    if tx.store().is_live(node) && tx.store().has::<T>(node) {
-        tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(mask));
-    }
-}
-
-pub(crate) struct PassiveSubscription {
-    pub(crate) token: ListenerToken,
-    pub(crate) table: TableKey,
-    pub(crate) event: EventId,
-    pub(crate) sync_fn: SyncListenersFn,
-}
-
-pub(crate) struct RegisteredListener {
-    pub(crate) token: ListenerToken,
-    pub(crate) scope: ScopeId,
-    pub(crate) handler: EventListener,
-}
-
-pub(crate) struct ListenerBucket {
-    pub(crate) table: TableKey,
-    pub(crate) event: EventId,
-    pub(crate) sync_fn: Option<SyncListenersFn>,
-    pub(crate) listeners: SmallVec<[RegisteredListener; 1]>,
-}
-
-pub(crate) struct CustomListenerBucket {
-    pub(crate) name: Cow<'static, str>,
-    pub(crate) listeners: SmallVec<[RegisteredListener; 1]>,
-}
-
-#[derive(Default)]
-pub(crate) struct NodeListeners {
-    pub(crate) buckets: SmallVec<[ListenerBucket; 2]>,
-    pub(crate) custom: SmallVec<[CustomListenerBucket; 1]>,
-    pub(crate) passive: SmallVec<[PassiveSubscription; 1]>,
-}
-
-impl NodeListeners {
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.buckets.is_empty() && self.custom.is_empty() && self.passive.is_empty()
-    }
-
-    pub(crate) fn table_mask_and_sync(&self, table: TableKey) -> (u32, Option<SyncListenersFn>) {
-        let mut mask = 0u32;
-        let mut sync_fn = None;
-        for b in &self.buckets {
-            if b.table == table && !b.listeners.is_empty() {
-                if b.event.raw() < 32 {
-                    mask |= 1u32 << b.event.raw();
-                }
-                if sync_fn.is_none() {
-                    sync_fn = b.sync_fn;
-                }
-            }
-        }
-        for p in &self.passive {
-            if p.table == table {
-                if p.event.raw() < 32 {
-                    mask |= 1u32 << p.event.raw();
-                }
-                if sync_fn.is_none() {
-                    sync_fn = Some(p.sync_fn);
-                }
-            }
-        }
-        (mask, sync_fn)
-    }
-}
+pub use listeners::ListenerToken;
+pub(crate) use listeners::{
+    CustomListenerBucket, ListenerBucket, NodeListeners, PassiveSubscription, RegisteredListener,
+    SyncListenersFn,
+};
+use listeners::{sync_typed_listeners, sync_typed_listeners_if_attached};
 
 /// Per-surface event listener registry backed by `NodeSlotTable<NodeListeners>` with zero-alloc
 /// stack bubbling, automatic `T::LISTENERS` synchronization, and reusable re-entrant buffering.
@@ -152,6 +75,7 @@ pub struct EventRegistry {
     pub(crate) post_dispatch: post_dispatch::PostDispatchQueue,
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
+    pub(crate) default_prevented: bool,
     pub(crate) key_outcome: nativeview_abi::KeyOutcome,
     pub(crate) reentrant_overflow_count: u64,
 }
@@ -170,7 +94,8 @@ impl EventRegistry {
         priority: InputPriority,
         interceptor: Box<ViewInputInterceptor>,
     ) -> InputHookId {
-        self.interceptors.push_with_priority(kinds, priority, interceptor)
+        self.interceptors
+            .push_with_priority(kinds, priority, interceptor)
     }
 
     /// Registers a pre-dispatch [`ViewInputInterceptor`] (X1) for both interaction `kinds` and
@@ -195,7 +120,13 @@ impl EventRegistry {
         priority: InputPriority,
         make: impl FnOnce() -> Box<ViewInputInterceptor>,
     ) -> bool {
-        self.ensure_input_interceptor_with_scroll_kinds(key, kinds, ScrollKinds::EMPTY, priority, make)
+        self.ensure_input_interceptor_with_scroll_kinds(
+            key,
+            kinds,
+            ScrollKinds::EMPTY,
+            priority,
+            make,
+        )
     }
 
     /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`]
@@ -220,12 +151,17 @@ impl EventRegistry {
     /// The surface-local state registered under `key`, created by `make` on first use (a
     /// capability module's modifiers and interceptor share it). `None` when `key` holds another
     /// type.
-    pub fn surface_state<T: 'static>(&mut self, key: u64, make: impl FnOnce() -> T) -> Option<Rc<T>> {
+    pub fn surface_state<T: 'static>(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> T,
+    ) -> Option<Rc<T>> {
         if let Some((_, state)) = self.surface_state.iter().find(|(k, _)| *k == key) {
             return Rc::clone(state).downcast().ok();
         }
         let state = Rc::new(make());
-        self.surface_state.push((key, Rc::clone(&state) as Rc<dyn Any>));
+        self.surface_state
+            .push((key, Rc::clone(&state) as Rc<dyn Any>));
         Some(state)
     }
 
@@ -236,7 +172,11 @@ impl EventRegistry {
 
     /// Registers a scope-owned post-dispatch batch flush hook (invoked once per batch when marked).
     #[inline]
-    pub fn add_post_dispatch_hook(&mut self, scope: ScopeId, handler: Rc<dyn Fn()>) -> PostDispatchHookId {
+    pub fn add_post_dispatch_hook(
+        &mut self,
+        scope: ScopeId,
+        handler: Rc<dyn Fn()>,
+    ) -> PostDispatchHookId {
         self.post_dispatch.add(scope, handler)
     }
 
@@ -533,12 +473,7 @@ impl EventRegistry {
 
     /// Re-attaches `T::LISTENERS` on `node` if this registry still holds any live listeners for
     /// `table` (used by [`crate::WhenTableModifier`] after detaching `T`).
-    pub fn resync_table_listeners(
-        &self,
-        tx: &mut Transaction<'_>,
-        node: NodeId,
-        table: TableKey,
-    ) {
+    pub fn resync_table_listeners(&self, tx: &mut Transaction<'_>, node: NodeId, table: TableKey) {
         self.resync_table_listeners_with_rect_observer(tx, node, table, false);
     }
 
@@ -641,4 +576,3 @@ impl EventRegistry {
         })
     }
 }
-

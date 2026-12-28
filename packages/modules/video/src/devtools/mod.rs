@@ -198,13 +198,13 @@ fn inspect_video_node(
 ) -> Option<VideoPlayerInspectEntry> {
     let row = store.try_row::<VideoPlayer>(node_id)?;
     let session_id = row.session_id();
-    let telemetry = recorder.and_then(|r| (session_id != 0).then(|| r.session(session_id)).flatten());
+    let telemetry = recorder.and_then(|r| (!session_id.is_none()).then(|| r.session(session_id.0)).flatten());
     let source_uri = match telemetry.as_ref().filter(|t| !t.source_uri.is_empty()) {
         Some(t) => t.source_uri.clone(),
         None => row.initial_src().to_owned(),
     };
     Some(VideoPlayerInspectEntry {
-        node_id: node_id.raw(),
+        node_id,
         session_id,
         source_uri,
         poster_uri: row.poster_uri().to_owned(),
@@ -224,7 +224,7 @@ fn collect_video_players(
         .live_nodes()
         .filter_map(|nid| inspect_video_node(store, nid, recorder))
         .collect();
-    out.sort_by_key(|p| p.node_id);
+    out.sort_by_key(|p| p.node_id.raw());
     out
 }
 
@@ -261,8 +261,8 @@ fn player_entry_value(p: &VideoPlayerInspectEntry) -> PluginValue {
     };
 
     PluginValue::map([
-        ("node_id", PluginValue::Int(i64::from(p.node_id))),
-        ("session_id", PluginValue::Int(i64::from(p.session_id))),
+        ("node_id", PluginValue::Int(i64::from(p.node_id.raw()))),
+        ("session_id", PluginValue::Int(i64::from(p.session_id.0))),
         ("source_uri", PluginValue::str(p.source_uri.clone())),
         ("poster_uri", PluginValue::str(p.poster_uri.clone())),
         ("fit", PluginValue::str(p.fit.as_str())),
@@ -292,7 +292,7 @@ fn player_entry_value(p: &VideoPlayerInspectEntry) -> PluginValue {
 
 fn build_snapshot(store: &NodeStore, recorder: Option<&VideoDevToolsRecorder>) -> PluginValue {
     let players = collect_video_players(store, recorder);
-    let attached_sessions: HashSet<u32> = players.iter().map(|p| p.session_id).collect();
+    let attached_sessions: HashSet<u32> = players.iter().map(|p| p.session_id.0).collect();
     let playing_count = players
         .iter()
         .filter(|p| p.playback.is_some_and(|s| s.state == VideoPlaybackState::Playing))
@@ -310,10 +310,10 @@ fn build_snapshot(store: &NodeStore, recorder: Option<&VideoDevToolsRecorder>) -
         .map(|r| {
             r.sessions()
                 .into_iter()
-                .filter(|s| !attached_sessions.contains(&s.session_id))
+                .filter(|s| !attached_sessions.contains(&s.session_id.0))
                 .map(|s| {
                     PluginValue::map([
-                        ("session_id", PluginValue::Int(i64::from(s.session_id))),
+                        ("session_id", PluginValue::Int(i64::from(s.session_id.0))),
                         ("source_uri", PluginValue::str(s.source_uri)),
                         ("state", PluginValue::str(playback_state_str(s.snapshot.state))),
                         ("position_ms", PluginValue::Int(s.snapshot.position_ms as i64)),
@@ -331,7 +331,7 @@ fn build_snapshot(store: &NodeStore, recorder: Option<&VideoDevToolsRecorder>) -
                 .map(|e| {
                     PluginValue::map([
                         ("seq", PluginValue::Int(e.seq as i64)),
-                        ("session_id", PluginValue::Int(i64::from(e.session_id))),
+                        ("session_id", PluginValue::Int(i64::from(e.session_id.0))),
                         ("kind", PluginValue::str(e.kind.as_str())),
                         ("detail", PluginValue::str(e.detail)),
                     ])

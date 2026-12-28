@@ -2,7 +2,7 @@
 //! [`GestureGraphRes`](crate::GestureGraphRes). A `0` threshold means "the live OS setting"
 //! (`NvGestureSettings`: touch / mouse slop, long-press time, double-tap window, fling velocity).
 
-use nativeview_abi::define_bitflags;
+use nativeview_abi::{DurationMs, define_bitflags};
 use nativeview_engine::tracker::PointerType;
 
 use crate::handle::RecognizerKindId;
@@ -223,9 +223,9 @@ pub struct TapConfig {
     /// Taps in the sequence.
     pub count: u8,
     /// Longest press of one tap (ms, `0` = 500).
-    pub max_duration_ms: u32,
+    pub max_duration_ms: DurationMs,
     /// Longest gap between taps (ms, `0` = OS double-tap time).
-    pub max_delay_ms: u32,
+    pub max_delay_ms: DurationMs,
     /// Travel (dp) before the contact stops being a tap (`0` = OS slop for the device).
     pub max_distance_dp: f32,
     /// Farthest a later tap may land from the first (dp, `0` = [`TapConfig::DEFAULT_SPACING_DP`]).
@@ -244,8 +244,8 @@ impl TapConfig {
     pub const fn new() -> Self {
         Self {
             count: 1,
-            max_duration_ms: 0,
-            max_delay_ms: 0,
+            max_duration_ms: DurationMs::ZERO,
+            max_delay_ms: DurationMs::ZERO,
             max_distance_dp: 0.0,
             max_spacing_dp: 0.0,
             pointers: PointerFilter::DEFAULT,
@@ -262,14 +262,14 @@ impl TapConfig {
     /// Longest press of one tap.
     #[must_use]
     pub const fn max_duration_ms(mut self, ms: u32) -> Self {
-        self.max_duration_ms = ms;
+        self.max_duration_ms = DurationMs(ms);
         self
     }
 
     /// Longest gap between taps.
     #[must_use]
     pub const fn max_delay_ms(mut self, ms: u32) -> Self {
-        self.max_delay_ms = ms;
+        self.max_delay_ms = DurationMs(ms);
         self
     }
 
@@ -285,7 +285,7 @@ impl TapConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LongPressConfig {
     /// Hold time (ms, `0` = OS long-press time).
-    pub min_duration_ms: u32,
+    pub min_duration_ms: DurationMs,
     /// Travel (dp) that fails the press (`0` = OS slop for the device).
     pub max_distance_dp: f32,
     /// Accepted contacts.
@@ -296,7 +296,7 @@ impl LongPressConfig {
     /// OS defaults.
     pub const fn new() -> Self {
         Self {
-            min_duration_ms: 0,
+            min_duration_ms: DurationMs::ZERO,
             max_distance_dp: 0.0,
             pointers: PointerFilter::DEFAULT,
         }
@@ -305,7 +305,7 @@ impl LongPressConfig {
     /// Hold time.
     #[must_use]
     pub const fn min_duration_ms(mut self, ms: u32) -> Self {
-        self.min_duration_ms = ms;
+        self.min_duration_ms = DurationMs(ms);
         self
     }
 
@@ -332,7 +332,7 @@ pub struct PanConfig {
     /// Vertical translation range the pan may move in before activating; leaving it fails.
     pub fail_offset_y: Option<OffsetRange>,
     /// Activate after holding this long (ms) instead of on travel; moving earlier fails.
-    pub activate_after_long_press_ms: Option<u32>,
+    pub activate_after_long_press_ms: Option<DurationMs>,
     /// Never activate by itself: wait for a `GestureCommand` (`GestureStateManager`).
     pub manual_activation: bool,
     /// Accepted contacts.
@@ -412,7 +412,7 @@ impl PanConfig {
     /// Activate after holding `ms` instead of on travel.
     #[must_use]
     pub const fn activate_after_long_press_ms(mut self, ms: u32) -> Self {
-        self.activate_after_long_press_ms = Some(ms);
+        self.activate_after_long_press_ms = Some(DurationMs(ms));
         self
     }
 
@@ -447,7 +447,7 @@ pub struct SwipeConfig {
     /// Travel (dp) along the direction (`0` = OS slop).
     pub min_distance_dp: f32,
     /// Longest swipe (ms, `0` = unlimited).
-    pub max_duration_ms: u32,
+    pub max_duration_ms: DurationMs,
     /// Accepted contacts.
     pub pointers: PointerFilter,
 }
@@ -462,7 +462,7 @@ impl SwipeConfig {
             directions,
             min_velocity_dp_s: 0.0,
             min_distance_dp: 0.0,
-            max_duration_ms: 0,
+            max_duration_ms: DurationMs::ZERO,
             pointers: PointerFilter::DEFAULT,
         }
     }
@@ -484,7 +484,7 @@ impl SwipeConfig {
     /// Longest swipe.
     #[must_use]
     pub const fn max_duration_ms(mut self, ms: u32) -> Self {
-        self.max_duration_ms = ms;
+        self.max_duration_ms = DurationMs(ms);
         self
     }
 }

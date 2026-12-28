@@ -4,14 +4,16 @@
 //! was written and how its signals are connected.
 
 use nativeview_abi::NodeId;
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 
 use super::codec::diagnostics::{read_reactivity_graph, write_reactivity_graph};
 use super::codec::{
-    read_components, read_place, write_components, write_place, DevToolsDecodeError, MAX_LIST,
-    MIN_PLACE_BYTES,
+    DevToolsDecodeError, MAX_LIST, MIN_PLACE_BYTES, read_components, read_place, write_components,
+    write_place,
 };
-use super::{ComponentPageRequest, ComponentPageStatus, FieldPlaces, NodeOrigin, ReactiveGraphWire};
+use super::{
+    ComponentPageRequest, ComponentPageStatus, FieldPlaces, NodeOrigin, ReactiveGraphWire,
+};
 
 const ORIGINS: u8 = 1;
 const ORIGINS_WITH_FIELDS: u8 = 2;
@@ -58,14 +60,18 @@ pub fn ask_component_page(
     req.encode(&mut query).map_err(|e| e.to_string())?;
     let reply = ask(&query.into_bytes());
     if reply.is_empty() {
-        return Err("the running app was built without `origins` (Component Page unavailable)".to_owned());
+        return Err(
+            "the running app was built without `origins` (Component Page unavailable)".to_owned(),
+        );
     }
     let mut r = ByteReader::new(&reply);
     let ok = r.read_bool().map_err(|e| e.to_string())?;
     let res = if ok {
         Ok(ComponentPageStatus::decode(&mut r).map_err(|e| e.to_string())?)
     } else {
-        Err(r.read_string(DEFAULT_MAX_BYTES).map_err(|e| e.to_string())?)
+        Err(r
+            .read_string(DEFAULT_MAX_BYTES)
+            .map_err(|e| e.to_string())?)
     };
     r.finish().map_err(|e| e.to_string())?;
     res
@@ -112,7 +118,9 @@ pub fn answer_app_query(
 
 fn write_origins(w: &mut ByteWriter, origins: &[NodeOrigin]) -> Result<(), CodecError> {
     w.write_len_max(origins.len(), MAX_LIST)?;
-    origins.iter().try_for_each(|origin| write_origin(w, origin))
+    origins
+        .iter()
+        .try_for_each(|origin| write_origin(w, origin))
 }
 
 fn read_origins(reply: &[u8]) -> Result<Vec<NodeOrigin>, CodecError> {
@@ -164,7 +172,12 @@ mod tests {
     use crate::devtools::{ComponentUse, SourcePlace};
 
     fn place(line: u32) -> SourcePlace {
-        SourcePlace { file: "src/app.rs".into(), line, col: 5, ..SourcePlace::default() }
+        SourcePlace {
+            file: "src/app.rs".into(),
+            line,
+            col: 5,
+            ..SourcePlace::default()
+        }
     }
 
     fn origins(nodes: &[NodeId], fields: bool) -> Vec<NodeOrigin> {
@@ -175,14 +188,24 @@ mod tests {
         };
         let origin = |&node: &NodeId| NodeOrigin {
             place: Some(place(node.raw())),
-            components: vec![ComponentUse { name: "Card".into(), ..ComponentUse::default() }],
-            fields: if fields { vec![field(node)] } else { Vec::new() },
+            components: vec![ComponentUse {
+                name: "Card".into(),
+                ..ComponentUse::default()
+            }],
+            fields: if fields {
+                vec![field(node)]
+            } else {
+                Vec::new()
+            },
         };
         nodes.iter().map(origin).collect()
     }
 
     fn graph() -> ReactiveGraphWire {
-        ReactiveGraphWire { total_flushes: 3, ..ReactiveGraphWire::default() }
+        ReactiveGraphWire {
+            total_flushes: 3,
+            ..ReactiveGraphWire::default()
+        }
     }
 
     fn app(query: &[u8]) -> Vec<u8> {
@@ -215,7 +238,10 @@ mod tests {
     #[test]
     fn an_app_without_devtools_gives_the_default() {
         let silent = |_: &[u8]| Vec::new();
-        assert_eq!(ask_origins(&nodes(2), true, silent), vec![NodeOrigin::default(); 2]);
+        assert_eq!(
+            ask_origins(&nodes(2), true, silent),
+            vec![NodeOrigin::default(); 2]
+        );
         assert_eq!(ask_reactivity_graph(silent), ReactiveGraphWire::default());
     }
 
@@ -231,7 +257,11 @@ mod tests {
         assert_eq!(ask_origins(&nodes(2), true, |_| longer), none);
         for other in [0, 1, 3] {
             let reply = ask_and_keep(&nodes(other));
-            assert_eq!(ask_origins(&nodes(2), true, |_| reply), none, "{other} origins for 2 nodes");
+            assert_eq!(
+                ask_origins(&nodes(2), true, |_| reply),
+                none,
+                "{other} origins for 2 nodes"
+            );
         }
     }
 
@@ -246,7 +276,14 @@ mod tests {
 
     #[test]
     fn unknown_queries_get_no_reply() {
-        for query in [&[][..], &[0], &[99], &[ORIGINS, 1], &[ORIGINS, 1, 2, 3], &[REACTIVITY, 0]] {
+        for query in [
+            &[][..],
+            &[0],
+            &[99],
+            &[ORIGINS, 1],
+            &[ORIGINS, 1, 2, 3],
+            &[REACTIVITY, 0],
+        ] {
             assert!(app(query).is_empty(), "{query:?}");
         }
     }

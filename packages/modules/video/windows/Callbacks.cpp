@@ -34,11 +34,141 @@ abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept {
   return kFn;
 }
 
-DWORD to_mf_aspect_mode(uint32_t fit) noexcept {
-  switch (fit) {
-    case NV_VIDEO_RESIZE_MODE_FILL: return abi::kMfVideoArModeNone;
-    case NV_VIDEO_RESIZE_MODE_COVER: return abi::kMfVideoArModeNonLinearStretch;
-    default: return abi::kMfVideoArModePreservePicture;
+DWORD to_mf_aspect_mode(const nv::media_fit::Framing& framing) noexcept {
+  if (!framing.is_plain() || framing.fit == NV_IMAGE_FIT_FILL || framing.fit == NV_IMAGE_FIT_COVER) {
+    return abi::kMfVideoArModeNone;
+  }
+  return abi::kMfVideoArModePreservePicture;
+}
+
+void apply_mf_framing(abi::IMFPMediaPlayer* player, HWND parent_hwnd, HWND video_hwnd,
+                      uint32_t nat_w, uint32_t nat_h,
+                      const nv::media_fit::Framing& framing, bool is_attached) noexcept {
+  if (player == nullptr) return;
+  const bool has_child = (video_hwnd != nullptr && ::IsWindow(video_hwnd));
+  if (!is_attached) {
+    if (has_child) (void)::ShowWindow(video_hwnd, SW_HIDE);
+    return;
+  }
+  RECT rc{};
+  const bool has_parent = (parent_hwnd != nullptr && ::IsWindow(parent_hwnd) &&
+                           ::GetClientRect(parent_hwnd, &rc) != FALSE);
+  const int pw = has_parent ? static_cast<int>(rc.right - rc.left) : 0;
+  const int ph = has_parent ? static_cast<int>(rc.bottom - rc.top) : 0;
+
+  abi::MfNormalizedRect src_rect{0.0f, 0.0f, 1.0f, 1.0f};
+  DWORD ar_mode = to_mf_aspect_mode(framing);
+  if (nat_w > 0u && nat_h > 0u && pw > 0 && ph > 0) {
+    const auto placed = nv::media_fit::compute_placement(
+        0.0f, 0.0f, static_cast<float>(pw), static_cast<float>(ph),
+        static_cast<float>(nat_w), static_cast<float>(nat_h), framing);
+    if (!placed) {
+      if (has_child) (void)::ShowWindow(video_hwnd, SW_HIDE);
+      return;
+    }
+    const float fw = static_cast<float>(nat_w);
+    const float fh = static_cast<float>(nat_h);
+    src_rect.left = std::clamp(placed->src_x / fw, 0.0f, 1.0f);
+    src_rect.top = std::clamp(placed->src_y / fh, 0.0f, 1.0f);
+    src_rect.right = std::clamp((placed->src_x + placed->src_w) / fw, src_rect.left, 1.0f);
+    src_rect.bottom = std::clamp((placed->src_y + placed->src_h) / fh, src_rect.top, 1.0f);
+    if (has_child) {
+      const int dx = static_cast<int>(std::lround(placed->dst_x));
+      const int dy = static_cast<int>(std::lround(placed->dst_y));
+      const int dw = std::max(1, static_cast<int>(std::lround(placed->dst_w)));
+      const int dh = std::max(1, static_cast<int>(std::lround(placed->dst_h)));
+      (void)::SetWindowPos(video_hwnd, nullptr, dx, dy, dw, dh, SWP_NOZORDER | SWP_NOACTIVATE);
+      (void)::ShowWindow(video_hwnd, SW_SHOWNA);
+      ar_mode = abi::kMfVideoArModeNone;
+    }
+  } else if (has_child && pw > 0 && ph > 0) {
+    (void)::SetWindowPos(video_hwnd, nullptr, 0, 0, pw, ph, SWP_NOZORDER | SWP_NOACTIVATE);
+    (void)::ShowWindow(video_hwnd, SW_SHOWNA);
+  }
+  (void)player->lpVtbl->SetVideoSourceRect(player, &src_rect);
+  (void)player->lpVtbl->SetAspectRatioMode(player, ar_mode);
+  (void)player->lpVtbl->UpdateVideo(player);
+}
+
+namespace {
+
+struct VideoHwndSubclassCtx {
+  WNDPROC orig_proc;
+  std::weak_ptr<WinVideoSession> session;
+};
+
+void apply_presentation_on_ui_thread(const std::shared_ptr<WinVideoSession>& s,
+                                     uint64_t expected_gen) noexcept {
+  if (!s || s->closed.load(std::memory_order_acquire)) return;
+  abi::IMFPMediaPlayer* player = nullptr;
+  HWND parent_hwnd = nullptr;
+  HWND video_hwnd = nullptr;
+  uint32_t nat_w = 0u;
+  uint32_t nat_h = 0u;
+  nv::media_fit::Framing framing{NV_IMAGE_FIT_CONTAIN};
+  bool attached = false;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    const uint64_t cur_gen = s->attach_gen.load(std::memory_order_acquire);
+    attached = s->is_attached;
+    video_hwnd = s->video_hwnd;
+    parent_hwnd = s->bound_hwnd;
+    if (!attached) {
+      if (video_hwnd != nullptr && ::IsWindow(video_hwnd)) {
+        (void)::ShowWindow(video_hwnd, SW_HIDE);
+      }
+      return;
+    }
+    if (expected_gen != 0u && cur_gen != expected_gen) return;
+    player = addref_player_locked(*s);
+    nat_w = s->snapshot.videoWidth;
+    nat_h = s->snapshot.videoHeight;
+    framing = s->framing;
+  }
+  if (player != nullptr) {
+    apply_mf_framing(player, parent_hwnd, video_hwnd, nat_w, nat_h, framing, attached);
+    player->lpVtbl->Release(player);
+  }
+}
+
+LRESULT CALLBACK video_hwnd_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  auto* ctx = reinterpret_cast<VideoHwndSubclassCtx*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == kMsgApplyPresentation && ctx != nullptr) {
+    const uint64_t expected_gen =
+        (static_cast<uint64_t>(static_cast<uint32_t>(lp)) << 32) |
+        static_cast<uint64_t>(static_cast<uint32_t>(wp));
+    if (auto s = ctx->session.lock()) {
+      apply_presentation_on_ui_thread(s, expected_gen);
+    }
+    return 0;
+  }
+  WNDPROC orig = (ctx != nullptr) ? ctx->orig_proc : ::DefWindowProcW;
+  if (msg == WM_NCDESTROY && ctx != nullptr) {
+    (void)::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(orig));
+    (void)::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    delete ctx;
+  }
+  return ::CallWindowProcW(orig, hwnd, msg, wp, lp);
+}
+
+}  // namespace
+
+void dispatch_presentation_update(const std::shared_ptr<WinVideoSession>& s,
+                                  uint64_t expected_gen) noexcept {
+  if (!s) return;
+  HWND video_hwnd = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(s->mu);
+    video_hwnd = s->video_hwnd;
+  }
+  if (video_hwnd == nullptr || !::IsWindow(video_hwnd)) return;
+  const DWORD owner_tid = ::GetWindowThreadProcessId(video_hwnd, nullptr);
+  if (owner_tid == ::GetCurrentThreadId()) {
+    apply_presentation_on_ui_thread(s, expected_gen);
+  } else {
+    const WPARAM lo = static_cast<WPARAM>(expected_gen & 0xFFFFFFFFu);
+    const LPARAM hi = static_cast<LPARAM>((expected_gen >> 32) & 0xFFFFFFFFu);
+    (void)::PostMessageW(video_hwnd, kMsgApplyPresentation, lo, hi);
   }
 }
 
@@ -205,7 +335,7 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
       float vol = 1.0f;
       bool muted = false;
       float rate = 1.0f;
-      uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
+      uint64_t expected_gen = 0u;
       bool do_seek = false;
       uint64_t seek_ms = 0u;
       abi::IMFPMediaPlayer* player = hdr->player;
@@ -215,7 +345,7 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
         vol = s->snapshot.volume;
         muted = s->snapshot.muted;
         rate = s->snapshot.playbackRate;
-        fit = s->fit;
+        expected_gen = s->attach_gen.load(std::memory_order_acquire);
         do_seek = std::exchange(s->has_pending_seek, false);
         seek_ms = s->pending_seek_ms;
         if (player == nullptr) player = addref_player_locked(*s);
@@ -225,7 +355,6 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
         (void)player->lpVtbl->SetVolume(player, vol);
         (void)player->lpVtbl->SetMute(player, muted ? TRUE : FALSE);
         (void)player->lpVtbl->SetRate(player, rate);
-        (void)player->lpVtbl->SetAspectRatioMode(player, to_mf_aspect_mode(fit));
         if (do_seek) {
           PROPVARIANT pv;
           ::PropVariantInit(&pv);
@@ -258,6 +387,8 @@ void STDMETHODCALLTYPE cb_on_event(abi::IMFPMediaPlayerCallback* base, abi::MfpE
           should_play = true;
         }
       }
+      // Serialize HWND visibility & framing onto the owning UI thread with attach-generation fencing.
+      dispatch_presentation_update(s, expected_gen);
       if (emit_ready) {
         const NvDirectEventSink sink = reg->sink();
         if (sink.emit_fn != nullptr && owner.surface_id != 0u) {
@@ -373,19 +504,24 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
   HANDLE old_timer = nullptr;
   abi::IMFPMediaPlayer* old_player = nullptr;
   abi::IMFPMediaPlayerCallback* old_cb = nullptr;
+  HWND old_video_hwnd = nullptr;
   std::string uri;
   float vol = 1.0f;
   bool muted = false;
-  uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
   {
     std::lock_guard<std::mutex> lock(s->mu);
     if (s->closed.load(std::memory_order_acquire) || s->creating_player) return;
     if (s->player != nullptr) {
-      if (s->bound_hwnd == hwnd && ::IsWindow(s->bound_hwnd)) return;
-      // Re-attaching to a new HWND after DestroyWindow: tear down the old player and restore state.
+      if (s->bound_hwnd == hwnd && ::IsWindow(s->bound_hwnd)) {
+        if (s->is_attached && s->video_hwnd != nullptr && ::IsWindow(s->video_hwnd)) {
+          (void)::ShowWindow(s->video_hwnd, SW_SHOWNA);
+        }
+        return;
+      }
       old_timer = std::exchange(s->timer_queue_timer, nullptr);
       old_player = std::exchange(s->player, nullptr);
       old_cb = std::exchange(s->callback, nullptr);
+      old_video_hwnd = std::exchange(s->video_hwnd, nullptr);
       s->bound_hwnd = nullptr;
       if (s->snapshot.state == hy::VideoPlaybackState::Playing) s->pending_play = true;
       if (s->snapshot.positionMs > 0u && !s->has_pending_seek) {
@@ -397,7 +533,6 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
     uri = s->source_uri;
     vol = s->snapshot.volume;
     muted = s->snapshot.muted;
-    fit = s->fit;
   }
 
   if (old_timer != nullptr) {
@@ -410,17 +545,33 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
   if (old_cb != nullptr) {
     old_cb->lpVtbl->Release(old_cb);
   }
+  if (old_video_hwnd != nullptr && ::IsWindow(old_video_hwnd)) {
+    (void)::DestroyWindow(old_video_hwnd);
+  }
+
+  RECT rc{};
+  const bool has_rc = ::GetClientRect(hwnd, &rc) != FALSE;
+  const int init_w = has_rc ? std::max(1, static_cast<int>(rc.right - rc.left)) : 1;
+  const int init_h = has_rc ? std::max(1, static_cast<int>(rc.bottom - rc.top)) : 1;
+  HWND video_hwnd = ::CreateWindowExW(
+      0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+      0, 0, init_w, init_h, hwnd, nullptr, nullptr, nullptr);
+  if (video_hwnd != nullptr) {
+    auto* sub_ctx = new VideoHwndSubclassCtx{::DefWindowProcW, s};
+    (void)::SetWindowLongPtrW(video_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(sub_ctx));
+    sub_ctx->orig_proc = reinterpret_cast<WNDPROC>(
+        ::SetWindowLongPtrW(video_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&video_hwnd_wndproc)));
+  }
+  HWND target_hwnd = (video_hwnd != nullptr) ? video_hwnd : hwnd;
 
   auto* cb_impl = new MfpCallbackImpl{&kCallbackVtbl, 1, s};
   abi::IMFPMediaPlayer* player = nullptr;
-  // Pass `pwszURL = nullptr` so `MFPCreateMediaPlayer` never blocks the UI thread on synchronous
-  // media I/O and never fails player creation when the initial URL is unreachable; load the source
-  // asynchronously via `CreateMediaItemFromURL(..., FALSE, ...)` below.
   const HRESULT hr = create_player(nullptr, FALSE, abi::kMfpOptionFreeThreadedCallback,
-                                   reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl), hwnd,
-                                   &player);
+                                   reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl),
+                                   target_hwnd, &player);
   if (FAILED(hr) || player == nullptr) {
     cb_release(reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl));
+    if (video_hwnd != nullptr && ::IsWindow(video_hwnd)) (void)::DestroyWindow(video_hwnd);
     std::lock_guard<std::mutex> lock(s->mu);
     s->creating_player = false;
     return;
@@ -437,10 +588,10 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
       s->player = player;
       s->callback = reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl);
       s->bound_hwnd = hwnd;
+      s->video_hwnd = video_hwnd;
       uri = s->source_uri;
       vol = s->snapshot.volume;
       muted = s->snapshot.muted;
-      fit = s->fit;
       local_ref = addref_player_locked(*s);
     }
   }
@@ -448,12 +599,13 @@ void ensure_mfplay_player(const std::shared_ptr<WinVideoSession>& s, HWND hwnd) 
     (void)player->lpVtbl->Shutdown(player);
     player->lpVtbl->Release(player);
     cb_release(reinterpret_cast<abi::IMFPMediaPlayerCallback*>(cb_impl));
+    if (video_hwnd != nullptr && ::IsWindow(video_hwnd)) (void)::DestroyWindow(video_hwnd);
     return;
   }
   (void)local_ref->lpVtbl->SetVolume(local_ref, vol);
   (void)local_ref->lpVtbl->SetMute(local_ref, muted ? TRUE : FALSE);
-  (void)local_ref->lpVtbl->SetAspectRatioMode(local_ref, to_mf_aspect_mode(fit));
-  (void)local_ref->lpVtbl->UpdateVideo(local_ref);
+  const uint64_t expected_gen = s->attach_gen.load(std::memory_order_acquire);
+  dispatch_presentation_update(s, expected_gen);
   if (!uri.empty()) {
     const std::wstring wuri = nv::host::utf8_to_wstring_lossy(uri);
     if (!wuri.empty()) {

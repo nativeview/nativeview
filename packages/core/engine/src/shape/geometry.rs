@@ -4,7 +4,10 @@
 //! - Positive/negative normal offsetting (`inset_px`) for inner borders & concentric focus outlines
 //! - Exact zero-allocation curved-path point-in-shape hit-testing (EvenOdd winding over cubics)
 
-use nativeview_tables::shape::{BoxShape, BoxShapeView, CornerSpec, DimCoord, ShapeCmd, ShapeCmdsView};
+use nativeview_tables::shape::{
+    BoxShape, BoxShapeView, CornerSpec, DimCoord, ShapeCmd, ShapeCmdsView, ShapeFillRule,
+};
+use nativeview_tables::tables::MaskImageView;
 
 use crate::shape::corner::{KAPPA_90, emit_rect_corners};
 use crate::shape::polygon::{emit_rounded_polygon_iter, emit_rounded_polygon_view};
@@ -13,7 +16,7 @@ use crate::shape::squircle::PathVerb;
 /// Resolves the CSS Shapes Level 1 pixel radius for a circle `radius` percentage on box `(w, h)`
 /// (reference length `hypot(w, h) / sqrt(2)`).
 #[inline]
-fn resolve_circle_radius_px(w: f32, h: f32, norm_radius: f32) -> f32 {
+pub fn resolve_circle_radius_px(w: f32, h: f32, norm_radius: f32) -> f32 {
     if !w.is_finite() || !h.is_finite() || !norm_radius.is_finite() || norm_radius <= 0.0 {
         return 0.0;
     }
@@ -122,7 +125,7 @@ pub fn box_shape_contains_point(shape: &BoxShape, px: f32, py: f32, w: f32, h: f
     if shape.is_none() {
         return px >= 0.0 && px <= w && py >= 0.0 && py <= h;
     }
-    let mut hit = RayCastHit::new(px, py);
+    let mut hit = RayCastHit::new(px, py, shape.fill_rule());
     emit_box_shape(shape, 0.0, 0.0, w, h, 0.0, |v| hit.feed(v));
     hit.finish()
 }
@@ -143,9 +146,77 @@ pub fn box_shape_view_contains_point(
     if shape.is_none() {
         return px >= 0.0 && px <= w && py >= 0.0 && py <= h;
     }
-    let mut hit = RayCastHit::new(px, py);
+    let fill_rule = match shape {
+        BoxShapeView::Path(cmds) => cmds.fill_rule(),
+        _ => ShapeFillRule::EvenOdd,
+    };
+    let mut hit = RayCastHit::new(px, py, fill_rule);
     emit_box_shape_view(shape, 0.0, 0.0, w, h, 0.0, |v| hit.feed(v));
     hit.finish()
+}
+
+/// Zero-allocation exact point-in-shape check for a stack-resident [`nativeview_tables::shape::RectShape`]
+/// (`Rect` or `Inset` with per-corner `CornerKind`, including concentric, squircle, bevel, scoop, notch).
+#[inline]
+pub fn rect_shape_contains_point(
+    shape: nativeview_tables::shape::RectShape,
+    px: f32,
+    py: f32,
+    w: f32,
+    h: f32,
+) -> bool {
+    if !px.is_finite() || !py.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0
+    {
+        return false;
+    }
+    let mut hit = RayCastHit::new(px, py, ShapeFillRule::EvenOdd);
+    match shape.insets {
+        None => emit_rect_corners(0.0, 0.0, w, h, shape.corners, 0.0, |v| hit.feed(v)),
+        Some([top, right, bottom, left]) => {
+            emit_inset(0.0, 0.0, w, h, top, right, bottom, left, shape.corners, 0.0, |v| {
+                hit.feed(v)
+            });
+        }
+    }
+    hit.finish()
+}
+
+/// Evaluates whether local point `(px, py)` inside a node box `(0..w, 0..h)` survives `mask`
+/// hit-testing with **zero heap allocations**.
+///
+/// - For [`MaskImageView::Cutout`]: rejects points outside `[0..w] × [0..h]` when `clip_to_box` is
+///   `true`, and rejects any point that falls inside any punched-out cutout shape.
+/// - For gradient and image masks (`Linear`, `Radial`, `Conic`, `Image`): returns `true` for any
+///   finite point and positive box size (alpha/luminance masks do not punch geometric holes).
+#[inline]
+pub fn mask_image_view_contains_point(
+    mask: &MaskImageView<'_>,
+    px: f32,
+    py: f32,
+    w: f32,
+    h: f32,
+) -> bool {
+    if !px.is_finite() || !py.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0
+    {
+        return false;
+    }
+    match mask {
+        MaskImageView::Cutout { clip_to_box, shapes, .. } => {
+            if *clip_to_box && (px < 0.0 || px > w || py < 0.0 || py > h) {
+                return false;
+            }
+            for shape in shapes.iter() {
+                if box_shape_view_contains_point(shape, px, py, w, h) {
+                    return false;
+                }
+            }
+            true
+        }
+        MaskImageView::Linear { .. }
+        | MaskImageView::Radial { .. }
+        | MaskImageView::Conic { .. }
+        | MaskImageView::Image { .. } => true,
+    }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -235,18 +306,19 @@ fn emit_inset(
 // -------------------------------------------------------------------------------------------------
 
 fn emit_path_slice(x: f32, y: f32, w: f32, h: f32, cmds: &[ShapeCmd], mut emit: impl FnMut(PathVerb)) {
-    let mut cur = (x, y);
+    let (mut cur, mut start) = ((x, y), (x, y));
     for &cmd in cmds {
-        emit_one_cmd(cmd, x, y, w, h, &mut cur, &mut emit);
+        emit_one_cmd(cmd, x, y, w, h, &mut cur, &mut start, &mut emit);
     }
 }
 
 fn emit_path_view(x: f32, y: f32, w: f32, h: f32, cmds: ShapeCmdsView<'_>, mut emit: impl FnMut(PathVerb)) {
-    let mut cur = (x, y);
-    cmds.for_each(|cmd| emit_one_cmd(cmd, x, y, w, h, &mut cur, &mut emit));
+    let (mut cur, mut start) = ((x, y), (x, y));
+    cmds.for_each(|cmd| emit_one_cmd(cmd, x, y, w, h, &mut cur, &mut start, &mut emit));
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn emit_one_cmd(
     cmd: ShapeCmd,
     ox: f32,
@@ -254,12 +326,14 @@ fn emit_one_cmd(
     w: f32,
     h: f32,
     cur: &mut (f32, f32),
+    subpath_start: &mut (f32, f32),
     emit: &mut impl FnMut(PathVerb),
 ) {
     match cmd {
         ShapeCmd::MoveTo(x, y) => {
             let p = (ox + x.resolve(w), oy + y.resolve(h));
             *cur = p;
+            *subpath_start = p;
             emit(PathVerb::MoveTo(p.0, p.1));
         }
         ShapeCmd::LineTo(x, y) => {
@@ -292,7 +366,10 @@ fn emit_one_cmd(
                 y: p.1,
             });
         }
-        ShapeCmd::Close => emit(PathVerb::Close),
+        ShapeCmd::Close => {
+            *cur = *subpath_start;
+            emit(PathVerb::Close);
+        }
     }
 }
 
@@ -306,13 +383,22 @@ struct RayCastHit {
     start: (f32, f32),
     cur: (f32, f32),
     has_subpath: bool,
-    inside: bool,
+    fill_rule: ShapeFillRule,
+    winding: i32,
 }
 
 impl RayCastHit {
     #[inline]
-    const fn new(px: f32, py: f32) -> Self {
-        Self { px, py, start: (0.0, 0.0), cur: (0.0, 0.0), has_subpath: false, inside: false }
+    const fn new(px: f32, py: f32, fill_rule: ShapeFillRule) -> Self {
+        Self {
+            px,
+            py,
+            start: (0.0, 0.0),
+            cur: (0.0, 0.0),
+            has_subpath: false,
+            fill_rule,
+            winding: 0,
+        }
     }
 
     #[inline]
@@ -320,7 +406,11 @@ impl RayCastHit {
         if (a.1 > self.py) != (b.1 > self.py) {
             let x_cross = a.0 + (self.py - a.1) * (b.0 - a.0) / (b.1 - a.1);
             if self.px < x_cross {
-                self.inside = !self.inside;
+                if b.1 > a.1 {
+                    self.winding += 1;
+                } else {
+                    self.winding -= 1;
+                }
             }
         }
     }
@@ -337,11 +427,19 @@ impl RayCastHit {
                 self.has_subpath = true;
             }
             PathVerb::LineTo(x, y) => {
+                if !self.has_subpath {
+                    self.start = self.cur;
+                    self.has_subpath = true;
+                }
                 let next = (x, y);
                 self.test_segment(self.cur, next);
                 self.cur = next;
             }
             PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+                if !self.has_subpath {
+                    self.start = self.cur;
+                    self.has_subpath = true;
+                }
                 let p0 = self.cur;
                 let p3 = (x, y);
                 // Fast vertical bounding-box reject before sampling the cubic.
@@ -385,6 +483,9 @@ impl RayCastHit {
         if self.has_subpath {
             self.test_segment(self.cur, self.start);
         }
-        self.inside
+        match self.fill_rule {
+            ShapeFillRule::EvenOdd => (self.winding & 1) != 0,
+            ShapeFillRule::NonZero => self.winding != 0,
+        }
     }
 }

@@ -1,0 +1,81 @@
+[package]
+name = "nativeview-fonts"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Dynamic OS font registration, pure-Rust OpenType/TrueType metadata inspection, and web-pack font manifest/subsetting helpers"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "fonts"
+java_package = "io.github.nativeview.fonts"
+swift_target = "NativeViewFontsApple"
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hash.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "fonts"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "fonts"
+guard_target = "nv_fonts_cxx"
+target = "nv::fonts_linux"
+raw_targets = ["nv_fonts_linux"]
+include = "<nv/fonts/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::FontsHostRegistration, nv::fonts::make_linux_host> fonts_;\n"
+set_sink = "    fonts_.set_event_sink(sink);\n"
+register = "    rc = fonts_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    fonts_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "fonts"
+guard_target = "nv_fonts_cxx"
+target = "nv::fonts_win"
+raw_targets = ["nv_fonts_win"]
+include = "<nv/fonts/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::FontsHostRegistration, nv::fonts::make_windows_host> fonts_;\n"
+set_sink = "    fonts_.set_event_sink(sink);\n"
+register = "    rc = fonts_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    fonts_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "fonts"
+guard_target = "nv_fonts_cxx"
+target = "nv::fonts_apple"
+raw_targets = ["nv_fonts_apple"]
+include = "<nv/fonts/apple/host.generated.hpp>"
+members = "  NvDirectEventSink fonts_sink_{};\n"
+set_sink = "    fonts_sink_ = sink;\n"
+register = "    rc = nv::fonts::bind_apple(reg, unreg, wire, fonts_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::fonts::unbind_apple();\n"

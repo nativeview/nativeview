@@ -4,6 +4,30 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live Structural Editing & DevTools Tree UX (Studio Slice 4)
+
+- **Live `view!` templates, O(1) reparenting & per-component literal prop remount (Slices 4A–4B)**: added keyed-slot `LiveTemplate` patching in `nativeview-view` / `nativeview-view-macros`, O(1) subtree reparenting that preserves reactive signal state across moves and removals, per-component literal prop remounts without rebuilding, and a 3-tier zero-linker component constructor registry covering built-in primitives, project `#[component]`s, and `nativeview-ui` components.
+- **Structural edit engine, verify-only rollback & CLI/MCP tools (Slices 4C–4D)**: added `Insert`, `Remove`, `Move`, `Wrap`, `Unwrap`, and `ExtractComponent` operations in `nativeview-edit` and `nativeview-cli`, debounced background verify-only `cargo check` with automatic rollback on failure, `SourceRequest::ListComponents` and `SourceAnswer.focus_place` in the DevTools protocol, seven `cargo nv debug source` subcommands (`insert`, `remove`, `move`, `wrap`, `unwrap`, `extract`, `components`), and seven strict-schema MCP tools (`nv_insert_element`, `nv_remove_element`, `nv_move_element`, `nv_wrap_element`, `nv_unwrap_element`, `nv_extract_component`, `nv_list_components`).
+- **DevTools structural tree UX (`nativeview-devtools`, Slice 4E)**: added pointer drag-to-reorder and reparent with insertion guides, cycle/leaf/cross-file guards, and 450 ms collapsed-container hover auto-expand; a compact Elements action strip and viewport-clamped right-click context menu; an inline searchable Insert picker with category filters and required-prop defaults; an inline Extract Component form with live PascalCase validation and build-in-flight locking; global toolbar Undo/Redo chips; scoped tree keyboard shortcuts; post-edit `focus_place` selection tracking; and a non-blocking verification pill with dismissible rollback banner.
+
+---
+
+## App-wide progress and Motion Pillars 1–4 follow-ups
+
+- **`AppScene::set_app_progress` (`nativeview-app-scene`, `tui-app`, `skia-desktop`, `guest-wasm`, `hybrid-spec`)**: added `AppProgress` (`Clear`, `Normal`, `Error`, `Indeterminate`, `Warning`) across Apple Dock, Windows taskbar (with serialized updates and STA teardown deferral until apartment calls unwind), Linux `LauncherEntry`, and terminal OSC 9;4 chrome; updated `hybrid-spec` browser host glue to pass tagged enum variants with the same field names as the TypeScript client, and restricted guest sandbox calls to display/title queries.
+- **Motion Pillars 1–4 & Web WAAPI (`nativeview-motion`, `nativeview-motion-web`, `nativeview-ui`, `nativeview-web-html`)**: added direct color timelines (`Timeline::to_color`/`at_color`, `TimelineValue`), `Presence::variants`/`stagger_children`, proximity/clipped-reveal/shared-surface morph helpers, text counter-scaling during bounds flights, lazy spring follower settle deferral, surface arena teardown (`MotionValues::close`), top-layer pointer normalization, animated `Disclosure`/`Accordion` height transitions with native `<details>` semantics, WAAPI `steps()` and eased mapping knees, mount-isolated authored transform caching, composed timed + scroll animation lists, placeholder-scroll lifted flight retargeting, and finite keyframe exit reversal.
+
+---
+
+## Transparent Cutout Masks, Dashed Borders, Concentric Radii & Mobile Craft
+
+- **True transparent cutout masking (`MaskImageKind::Cutout`, `NV_MASK_IMAGE_TAG_CUTOUT`)**: added `MaskImage::cutout` / `MaskImage::cutout_one` / `MaskImage::cutout_clipped` (`1..=64` arbitrary `BoxShape` holes) across core ABI/tables/layout/compositor/runtime and all 12 rendering backends (Skia, Web dual CSS radial-gradient / SVG data-URI fast paths, Apple AppKit/UIKit, watchOS/SwiftUI, Android Views, Jetpack Compose, Flutter, GTK4, Qt6, Windows Direct2D, SVG, Headless) with zero-`saveLayer` De Morgan subtractive clipping and zero-allocation hit-test exclusion.
+- **Dash pattern, continuous-corner shadow & full-pill SDF parity**: added optional length-framed 3-word `DashPattern` (`StrokeCap::{Butt,Round,Square}`, `DashAlign::{Raw,Even}`) to `nv.res.box_borders`, single-source closed-perimeter even-dash distribution and `rrect_perimeter` across Rust/C++/Swift/Java/Dart/TS, outer + inset `BoxShadow` parity on scalar `border_radius` and `CornerCurve::Continuous`, Apple first-frame shadowed `borderRadius` & clamped full-circle dash fixes, Web Chrome 139+ semicircular pill collapse for `CornerCurve::Continuous` pills, and `GlassSkiaSystem` continuous full-pill SDF alignment.
+- **Concentric nested radii (`CornerRadiusMode::Concentric`, `Radius::{inner,inner_min,outer}`)**: packed `CornerRadiusMode::Concentric` in `Visual` W8 bit 12 (`Visual::DESC.words() == 20`), added `rounded-concentric` / `rounded-concentric-[<len>]` style syntax, `LaidOutScene` ancestor radius propagation and `OverrideResources` `RectShape` publish, Web CSS-var SSR + sparse WASM `ResizeObserver`, `DisplayCornerRadii` trait plumbing (`BuiltinTraitSlot::DisplayCornerRadii`, `use_display_corner_radii()`), and concentric recipe upgrades in `SegmentedControl` and `TabListVariant::FloatingPill`.
+- **`nativeview-ui` craft primitives, `mobile-craft` demo & docs**: added `BadgeAnchor` + `IndicatorBadge` (`BadgeAnchorPlacement`), `IconTile` squircle pastel inner-glow primitive (`theme/icon_tile.rs`), `Avatar` (`inset_ring`, `AvatarRing`), `Image::inset_ring`, `AvatarGroup` (`AvatarItem`, true transparent crescent cutouts), `Badge` `leading` slot + `BadgeVariant::Glass`, `TabsRoot::on_reselect` with automatic `TabPanel` scroll-to-top, `TabListVariant::FloatingPill`, `IconSource::from_filled_current_color_paths`, the interactive `mobile-craft` demo (`examples/demos`, with custom `ripple_card.wesl` shader), compiled `cutouts_and_concentric.rs` snippets, and user guide sections in `docs/content/guides/shapes.mdx`.
+
+---
+
 ## Rolling OTP Input, Styled `PinInput` / `OtpInput`, and Enter/Exit Blur
 
 - **Enter/exit blur & Web motion timing (`nativeview-motion`, `nativeview-motion-web`, `nativeview-backend-web`)**: added `MotionPose::blur` and `.blur(f32)` on presence presets (skipped under reduced motion), fixed Skia/C-ABI `pending_exit_hold` blur parity when filter settles ahead of transform, added a zero-alloc no-op fast path in `Presence::reconcile`, scheduled unbound `MotionValue` completion timers and `time_scale` `playbackRate` on Web, and annotated `TARGET_LOCAL_NORM` on non-captured Web `PointerDown` events.
@@ -12,11 +36,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Text in Compiled SVG Artwork
+## Concentric Rounded Drawers, Screen Frames & Hardware Display Corners
 
-- **`<text>` in `svg!`, `include_svg!` and icon macros (`nativeview-svg-macros`, `nativeview-icons-macros`)** becomes outlines at build time, so a labelled diagram looks the same on every host and needs no font at run time. `<tspan>`, `<textPath>`, anchors, letter spacing, rotated text and text as a clip path work.
-- **The fonts are those of the app**: the `[[web.fonts]]` entries in the crate's `nativeview.toml`, with their weights and `unicode_range`, as TTF, OTF, WOFF or WOFF2. System fonts are never used, so a build gives the same picture on every machine.
-- **A missing family or character stops the build** and names it. Changing a font file or the manifest rebuilds the artwork.
+- **Floating concentric `Drawer`, `Sheet`, `BottomSheet`, and `RoundedScreen` (`nativeview-ui`, `nativeview-primitives`)**: added first-party `Drawer` (floating inset sheet with concentric outer corners, fitted `drawer_spring`, keyboard lift, and pinned `footer`), added `floating`, `inset_px`, `under_toolbar`, and `footer` support to `Sheet` / `BottomSheet`, added `RoundedScreen` for hardware-corner clipping and scoped `DisplayCornerRadii` propagation, and added `SheetPresenter` display-corner morphing with `SheetGeometryStyle` and `resolve_sheet_corners`.
+- **Hardware display corner reporting (`NV_EVENT_WINDOW_DISPLAY_CORNERS`, `DisplayCornerRadii`)**: wired live window display corner emitters across Apple UIKit/AppKit/watchOS, Android Views/Compose, Flutter, Web, Skia Desktop, Windows DWM, GTK4, and Qt6, alongside pure-Rust iOS 26+ Safari / PWA viewport alignment (`BrowserViewportAlignment`).
+- **Docs, live demo & kitchen-sink showcase**: added compiled `Drawer` / `RoundedScreen` snippets, the interactive `"rounded-drawer"` `<LiveDemo>` on `guides/ui-components`, screen-corner docs on `guides/shapes`, primitive catalog coverage on `guides/primitives`, and the Kitchen Sink rounded drawer card.
 
 ---
 
@@ -28,6 +52,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Universal Anchor-Glide Indicators & Collapsible Sidebar
+
+- **Universal gliding indicator primitive (`nativeview_primitives::glide`)**: added `glide::{Scope, Target, Indicator}`, zero-wrapper `glide_target_mod`, and zero-allocation `GlideTrackState` over the engine's cross-platform `anchor-fill` pipeline (`Responsive::anchor_name` / `anchor_target` / `anchor_scope_all`). Handles cold-appear snap (zero fly-in), warm-window spring glide, in-place exit fade, gap leave-grace, touch pointer suppression, collapsed-target unmount cleanup, `GlideFit::{Fill, TopBar, BottomBar, LeadingBar, TrailingBar}` with RTL mirroring, and `prefers-reduced-motion` instant snap.
+- **Headless & styled Sidebar (`nativeview_primitives::sidebar`, `nativeview_ui::SidebarLayout` / `Sidebar` / `SidebarRecipe`)**: added compound navigation sidebars with `Expanded`, compact `Rail`, `Hidden`, and responsive mobile drawer modes, collapsible `SidebarSubgroup` branches with collapsed-ancestor fallback anchoring, RTL-aware tree keyboard navigation (`ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight`/`Home`/`End`), `SidebarSearchTrigger`, and `Cmd/Ctrl+B` toggle shortcuts.
+- **Silo consolidation & live docs demo**: refactored `AnimatedTabsPill` (replacing equal-width percentage math with `glide`), refactored `SidebarShell` onto `SidebarLayout`, added `gliding` and `hover_glide` props to `TabList`, and added the live `"sidebar-glide"` docs playground.
+
+---
+
 ## Three-Level Library Ownership & Three-Way Updates (Studio Slice 3D)
 
 - **Three-level library ownership (`nativeview-cli::source::library`)**:
@@ -36,6 +68,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Origin tracking & three-way updates (`nv add --update` / `--update-all`)**: added `[ui.copied.*]` to `nativeview.toml` (`manifest::ui`), content-addressed base snapshots in `.nativeview/bases/<xxh64>.rs`, and linear-space Myers three-way merge `(base, local, upstream)` (`add::merge`) that merges non-overlapping edits cleanly (bumping `version` and `base_hash`) and emits standard `<<<<<<< local` / `=======` / `>>>>>>> upstream` conflict markers with non-zero exit on conflicts.
 - **DevTools customized status (`DEVTOOLS_WIRE_VERSION = 7`)**: added `SourceAnswer.customized` and a subtle customized-origin badge in the DevTools `Source` pane when inspecting a copied component or recipe.
 - **Enum re-export follow-up (`nativeview-edit`)**: `is_owned_tracked_item` now follows bounded `pub use` chains (including `self::`/`super::` inside inline modules) so tracked re-exported enum globs never trigger external-enum fallback.
+
+---
+
+## Text in Compiled SVG Artwork
+
+- **`<text>` in `svg!`, `include_svg!` and icon macros (`nativeview-svg-macros`, `nativeview-icons-macros`)** becomes outlines at build time, so a labelled diagram looks the same on every host and needs no font at run time. `<tspan>`, `<textPath>`, anchors, letter spacing, rotated text and text as a clip path work.
+- **The fonts are those of the app**: the `[[web.fonts]]` entries in the crate's `nativeview.toml`, with their weights and `unicode_range`, as TTF, OTF, WOFF or WOFF2. System fonts are never used, so a build gives the same picture on every machine.
+- **A missing family or character stops the build** and names it. Changing a font file or the manifest rebuilds the artwork.
+
+---
+
+## Live demos for Haptics and Notifications
+
+- The Haptics page has a guest counter: a tick on each step, a hard stop at 1 and at 8, and a success pattern for the booking. The Notifications page has a tea reminder that asks for permission and arrives after 5 seconds.
+- `nativeview_notifications_web::register_notifications_service_worker(path)` registers the Service Worker from Rust, for apps that show notifications without push. Android Chrome shows none without a worker.
+- 17 modules still have no demo. `tests/module_pages.rs` lists them and fails when a new module joins without one.
 
 ---
 
@@ -1103,7 +1151,7 @@ The watchOS backend carried its own copy of the Swift host runtime. It now uses 
 
 ---
 
-## Track 3A: NVE Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
+## Track 3A: NativeView Module Splitting, `wasm-split` DataSection Partitioning & SSG-Native `docs-site`
 
 - **Unified Core Split & Lazy-Extension Contract (`packages/core/{engine,view,app}/`, `packages/framework/router/`, `packages/backends/{web,web-runtime}/`)**:
   - Added `StoreBackend::apply_extension`, per-surface `pending_extensions` / `applied_extension_keys` / `mounted_split_chunks` on `ReactiveSurface`, and `MountCx::register_backend_extension_once` / `record_split_chunk`, drained in `ReactiveRuntimeApp::commit_to` between `reconcile(frame_id)` and `backend.commit(...)` so lazy `WebTableSystem`s activate on the exact frame a split chunk mounts.

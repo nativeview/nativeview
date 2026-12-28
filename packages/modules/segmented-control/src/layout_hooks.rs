@@ -63,7 +63,7 @@ mod tests {
 
     use super::*;
     use nativeview_layout::AvailableSpace;
-    use crate::{SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
+    use crate::{SegmentIndex, SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
 
     #[test]
     fn segmented_control_measure_hook_measures_segments_min_content_padding_and_children() {
@@ -98,7 +98,7 @@ mod tests {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: 0,
+                selected_index: SegmentIndex(0),
                 disabled: false,
                 label: "Period".to_owned(),
                 tint: None,
@@ -108,7 +108,7 @@ mod tests {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: 1,
+                selected_index: SegmentIndex(1),
                 disabled: false,
                 label: "Explicit".to_owned(),
                 tint: None,
@@ -121,7 +121,7 @@ mod tests {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: 0,
+                selected_index: SegmentIndex(0),
                 disabled: false,
                 label: "Padded".to_owned(),
                 tint: None,
@@ -137,7 +137,7 @@ mod tests {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: 0,
+                selected_index: SegmentIndex(0),
                 disabled: false,
                 label: "Hidden".to_owned(),
                 tint: None,
@@ -149,7 +149,7 @@ mod tests {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts),
-                selected_index: 0,
+                selected_index: SegmentIndex(0),
                 disabled: false,
                 label: "Visual".to_owned(),
                 tint: None,

@@ -59,6 +59,18 @@ pub(crate) enum Input<'a> {
     Deadline(TimestampUs, u64),
 }
 
+/// Active count of sorted instance indices in [`GestureEngineState::order`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct InstanceOrderLen(pub(crate) u8);
+
+impl InstanceOrderLen {
+    #[inline(always)]
+    pub(crate) const fn as_usize(self) -> usize {
+        self.0 as usize
+    }
+}
+
 /// The gesture recognition engine (see the module docs). Drive it from a [`GestureHost`]:
 /// samples through [`Self::on_pointer`] / [`Self::on_trackpad`], frames through [`Self::tick`]
 /// when [`Self::demand`] asks for them.
@@ -70,7 +82,7 @@ pub struct GestureEngineState {
     nodes: [Option<AttachedNode>; MAX_ATTACHED_NODES],
     pool: [Option<Instance>; MAX_INSTANCES],
     order: [u8; MAX_INSTANCES],
-    order_len: u8,
+    order_len: InstanceOrderLen,
     order_dirty: bool,
     deadlines: MultiDeadline<DEADLINE_SLOTS>,
     registry: RecognizerRegistry,
@@ -109,7 +121,7 @@ impl GestureEngineState {
             nodes: [None; MAX_ATTACHED_NODES],
             pool: [None; MAX_INSTANCES],
             order: [0; MAX_INSTANCES],
-            order_len: 0,
+            order_len: InstanceOrderLen(0),
             order_dirty: false,
             deadlines: MultiDeadline::new(),
             registry,

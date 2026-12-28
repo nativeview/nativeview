@@ -105,4 +105,38 @@ final class NvHostEnvironmentTests: XCTestCase {
         XCTAssertEqual(reports().count, 3)
         withExtendedLifetime(controller) {}
     }
+
+    func testDisplayCornersPushEncodesAndDeduplicates() throws {
+        let controller = try NvSurfaceController(
+            surfaceId: 22, getInterface: noApp, runtimeApi: MockRuntime.api, textMeasurer: nil
+        )
+        let cornerEvents = {
+            self.m.pushedEvents.filter { $0.0 == nvServiceWindow && $0.1 == nvEventWindowDisplayCorners }
+        }
+        // Surface attach emits initial corners once.
+        XCTAssertEqual(cornerEvents().count, 1)
+        XCTAssertEqual(cornerEvents().first?.2.count, Int(nvWindowDisplayCornersBytes))
+
+        let watch = DisplayCornerRadii.uniform(55, continuous: true)
+        XCTAssertTrue(controller.pushDisplayCorners(watch))
+        XCTAssertFalse(controller.pushDisplayCorners(watch), "identical payload is deduplicated")
+        XCTAssertEqual(cornerEvents().count, 2)
+        XCTAssertEqual(cornerEvents().last?.2, NvDisplayCorners.encode(watch))
+
+        // C-ABI NvDisplayCornerRadii overload encodes identically and updates when changed.
+        let cCorners = NvDisplayCornerRadii(
+            top_left: 0, top_right: 0, bottom_right: 16, bottom_left: 16, continuous: 1
+        )
+        XCTAssertTrue(controller.pushDisplayCorners(cCorners))
+        XCTAssertFalse(controller.pushDisplayCorners(cCorners))
+        XCTAssertEqual(cornerEvents().count, 3)
+        var reader = WireReader(cornerEvents().last!.2)
+        XCTAssertEqual(try reader.readF32(), 0)
+        XCTAssertEqual(try reader.readF32(), 0)
+        XCTAssertEqual(try reader.readF32(), 16)
+        XCTAssertEqual(try reader.readF32(), 16)
+        XCTAssertEqual(try reader.readU32(), 1)
+        XCTAssertEqual(reader.remaining, 0)
+        withExtendedLifetime(controller) {}
+    }
 }

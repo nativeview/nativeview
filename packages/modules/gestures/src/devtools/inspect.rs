@@ -6,7 +6,7 @@ use nativeview_store::{NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{DebugId, TouchAction};
 
 use crate::compose::{Composition, RelationKind, TreePriority};
-use crate::graph::NO_PARENT;
+use crate::graph::GestureGroupIndex;
 use crate::recognizer::Recognizer;
 use crate::table::{GestureNodeFlags, GestureTable, derived_touch_action};
 
@@ -22,7 +22,7 @@ pub struct GestureLeafSnapshot {
     /// Tree priority (`"Default"`, `"High"`, `"Simultaneous"`).
     pub priority: &'static str,
     /// Parent group index, or `None` if root.
-    pub parent: Option<u8>,
+    pub parent: Option<GestureGroupIndex>,
     /// Non-zero [`crate::GestureHandle`] raw id if assigned.
     pub handle: Option<u32>,
 }
@@ -35,7 +35,7 @@ pub struct GestureGroupSnapshot {
     /// Composition operator (`"Simultaneous"`, `"Exclusive"`, `"Race"`, `"Sequenced"`).
     pub op: &'static str,
     /// Parent group index, or `None` if root.
-    pub parent: Option<u8>,
+    pub parent: Option<GestureGroupIndex>,
     /// Whether this group is the implicit root `Race` joining multiple top-level gestures.
     pub implicit: bool,
 }
@@ -54,8 +54,8 @@ pub struct GestureRelationSnapshot {
 /// Complete inspected snapshot of one live node carrying [`GestureTable`] (`nv.gesture`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GestureNodeSnapshot {
-    /// Raw [`NodeId`] value.
-    pub node_id: u32,
+    /// Live scene [`NodeId`].
+    pub node_id: NodeId,
     /// Optional `DebugId::test_id` label.
     pub test_id: Option<String>,
     /// Derived CSS `touch-action` string (`"auto"`, `"none"`, `"pan-x"`, `"pan-y"`, `"manipulation"`).
@@ -88,7 +88,7 @@ impl GestureNodeSnapshot {
                     (
                         "parent",
                         l.parent
-                            .map_or(PluginValue::Null, |p| PluginValue::Int(i64::from(p))),
+                            .map_or(PluginValue::Null, |p| PluginValue::Int(i64::from(p.raw()))),
                     ),
                     (
                         "handle",
@@ -108,7 +108,7 @@ impl GestureNodeSnapshot {
                     (
                         "parent",
                         g.parent
-                            .map_or(PluginValue::Null, |p| PluginValue::Int(i64::from(p))),
+                            .map_or(PluginValue::Null, |p| PluginValue::Int(i64::from(p.raw()))),
                     ),
                     ("implicit", PluginValue::Bool(g.implicit)),
                 ])
@@ -126,7 +126,7 @@ impl GestureNodeSnapshot {
             })
             .collect();
         PluginValue::map([
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
             ("test_id", test_id),
             ("touch_action", PluginValue::str(self.touch_action)),
             (
@@ -259,7 +259,7 @@ pub fn inspect_gesture_node(store: &NodeStore, id: NodeId) -> Option<GestureNode
                 groups.push(GestureGroupSnapshot {
                     index: i,
                     op: composition_str(g.op),
-                    parent: (g.parent != NO_PARENT).then_some(g.parent),
+                    parent: (!g.parent.is_none()).then_some(g.parent),
                     implicit: g.implicit,
                 });
             }
@@ -271,7 +271,7 @@ pub fn inspect_gesture_node(store: &NodeStore, id: NodeId) -> Option<GestureNode
                 kind,
                 summary,
                 priority: priority_str(l.priority),
-                parent: (l.parent != NO_PARENT).then_some(l.parent),
+                parent: (!l.parent.is_none()).then_some(l.parent),
                 handle: (!l.handle.is_none()).then_some(l.handle.raw()),
             });
         }
@@ -285,7 +285,7 @@ pub fn inspect_gesture_node(store: &NodeStore, id: NodeId) -> Option<GestureNode
     }
 
     Some(GestureNodeSnapshot {
-        node_id: id.raw(),
+        node_id: id,
         test_id,
         touch_action,
         flags: summarize_flags(flags),
@@ -312,6 +312,6 @@ pub fn inspect_gesture_nodes(store: &NodeStore) -> Vec<GestureNodeSnapshot> {
             out.push(snap);
         }
     }
-    out.sort_by_key(|n| n.node_id);
+    out.sort_by_key(|n| n.node_id.raw());
     out
 }

@@ -1,3 +1,4 @@
 -keep class io.github.nativeview.share.** { *; }
 -keep class io.github.nativeview.hybrid.ShareHybridSpec** { *; }
 -keep class io.github.nativeview.hybrid.ShareProvider** { *; }
+-keep class io.github.nativeview.hybrid.ShareHostBridge { native <methods>; }

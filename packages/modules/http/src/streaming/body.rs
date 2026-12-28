@@ -143,7 +143,28 @@ impl<'a> PreparedBody<'a> {
         &self,
         writer: &mut W,
         guard: IoGuard<'_>,
+        on_progress: Option<&mut dyn FnMut(u64)>,
+    ) -> Result<u64, HttpError> {
+        self.write_impl(writer, guard, on_progress, true)
+    }
+
+    /// Streams raw unframed payload bytes (used by HTTP/2 `DATA` framing, where `ChunkedStream`
+    /// carries raw body chunks instead of HTTP/1.1 hex chunk delimiters).
+    pub(crate) fn write_raw_to<W: Write>(
+        &self,
+        writer: &mut W,
+        guard: IoGuard<'_>,
+        on_progress: Option<&mut dyn FnMut(u64)>,
+    ) -> Result<u64, HttpError> {
+        self.write_impl(writer, guard, on_progress, false)
+    }
+
+    fn write_impl<W: Write>(
+        &self,
+        writer: &mut W,
+        guard: IoGuard<'_>,
         mut on_progress: Option<&mut dyn FnMut(u64)>,
+        chunk_frame_stream: bool,
     ) -> Result<u64, HttpError> {
         let mut written_total = 0u64;
         match self {
@@ -230,21 +251,29 @@ impl<'a> PreparedBody<'a> {
                     if chunk.is_empty() {
                         continue;
                     }
-                    let hdr = format!("{:x}\r\n", chunk.len());
-                    writer.write_all(hdr.as_bytes()).map_err(into_http_err)?;
-                    writer.write_all(&chunk).map_err(into_http_err)?;
-                    writer.write_all(b"\r\n").map_err(into_http_err)?;
-                    writer.flush().map_err(into_http_err)?;
-                    written_total = written_total
-                        .saturating_add(hdr.len() as u64)
-                        .saturating_add(chunk.len() as u64)
-                        .saturating_add(2);
+                    if chunk_frame_stream {
+                        let hdr = format!("{:x}\r\n", chunk.len());
+                        writer.write_all(hdr.as_bytes()).map_err(into_http_err)?;
+                        writer.write_all(&chunk).map_err(into_http_err)?;
+                        writer.write_all(b"\r\n").map_err(into_http_err)?;
+                        writer.flush().map_err(into_http_err)?;
+                        written_total = written_total
+                            .saturating_add(hdr.len() as u64)
+                            .saturating_add(chunk.len() as u64)
+                            .saturating_add(2);
+                    } else {
+                        writer.write_all(&chunk).map_err(into_http_err)?;
+                        writer.flush().map_err(into_http_err)?;
+                        written_total = written_total.saturating_add(chunk.len() as u64);
+                    }
                     if let Some(cb) = on_progress.as_mut() {
                         cb(written_total);
                     }
                 }
-                writer.write_all(b"0\r\n\r\n").map_err(into_http_err)?;
-                written_total = written_total.saturating_add(5);
+                if chunk_frame_stream {
+                    writer.write_all(b"0\r\n\r\n").map_err(into_http_err)?;
+                    written_total = written_total.saturating_add(5);
+                }
                 Ok(written_total)
             }
         }

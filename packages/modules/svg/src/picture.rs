@@ -2,6 +2,7 @@
 //! `FillRule`, `SvgItem`), deterministic content hashing for O(1) GPU/raster cache lookup, and
 //! XSS-safe inline `<svg>` HTML emission.
 
+use core::mem::size_of;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -9,8 +10,8 @@ use nativeview_abi::num::write_f32;
 use nativeview_abi::ColorRgba;
 
 use crate::emit::{
-    format_hash_prefix, sanitize_view_box, view_box_transform, write_items_svg_children_into,
-    write_shapes_svg_children_into, write_view_box_into,
+    PaintEmitMode, format_hash_prefix, sanitize_view_box, view_box_transform,
+    write_items_svg_children_into, write_shapes_svg_children_into, write_view_box_into,
 };
 use crate::flat::{
     collect_shapes_from_items, compute_svg_content_hash, compute_svg_items_content_hash,
@@ -348,6 +349,28 @@ impl SvgPicture {
         }
     }
 
+    /// Estimated total memory footprint in bytes (struct + owned heap buffers/trees).
+    pub(crate) fn estimated_heap_bytes(&self) -> usize {
+        let base = size_of::<Self>();
+        let payload = match &self.repr {
+            SvgPictureRepr::Static { words, .. } => {
+                words.len().saturating_mul(size_of::<u32>())
+            }
+            SvgPictureRepr::OwnedWords { words, .. } => {
+                words.len().saturating_mul(size_of::<u32>())
+            }
+            SvgPictureRepr::Shapes(shapes) => {
+                let mut bytes = shapes.len().saturating_mul(size_of::<VectorShape>());
+                for s in shapes.iter() {
+                    bytes = bytes.saturating_add(s.extra_heap_bytes());
+                }
+                bytes
+            }
+            SvgPictureRepr::Items(items) => crate::shape::items_estimated_heap_bytes(items),
+        };
+        base.saturating_add(payload)
+    }
+
     /// Compact icon helper parsing one or more SVG `d="..."` path strings into `currentColor` filled shapes
     /// within `viewBox="0 0 width height"`.
     pub fn from_paths(width: f32, height: f32, paths: &[&str]) -> Self {
@@ -435,14 +458,20 @@ impl SvgPicture {
                     .write_svg_children_with_prefix_into(tint, id_prefix, out);
             }
             SvgPictureRepr::Shapes(shapes) => {
-                write_shapes_svg_children_into(shapes, self.has_defs, Some(tint), id_prefix, out);
+                write_shapes_svg_children_into(
+                    shapes,
+                    self.has_defs,
+                    PaintEmitMode::Inline(tint),
+                    id_prefix,
+                    out,
+                );
             }
             SvgPictureRepr::Items(items) => {
                 write_items_svg_children_into(
                     items,
                     self.view_box,
                     self.has_defs,
-                    Some(tint),
+                    PaintEmitMode::Inline(tint),
                     id_prefix,
                     out,
                 );
@@ -479,14 +508,20 @@ impl SvgPicture {
                     .write_svg_children_current_color_with_prefix_into(id_prefix, out);
             }
             SvgPictureRepr::Shapes(shapes) => {
-                write_shapes_svg_children_into(shapes, self.has_defs, None, id_prefix, out);
+                write_shapes_svg_children_into(
+                    shapes,
+                    self.has_defs,
+                    PaintEmitMode::CssVar,
+                    id_prefix,
+                    out,
+                );
             }
             SvgPictureRepr::Items(items) => {
                 write_items_svg_children_into(
                     items,
                     self.view_box,
                     self.has_defs,
-                    None,
+                    PaintEmitMode::CssVar,
                     id_prefix,
                     out,
                 );

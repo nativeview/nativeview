@@ -46,7 +46,10 @@ pub struct SurroundingsOverride {
 #[inline(always)]
 pub fn provide_surroundings_wrapper<F>(f: F)
 where
-    F: Fn(nativeview_reactive::ReadSignal<SurroundingsOverride>, crate::view::AnyView) -> crate::view::AnyView
+    F: Fn(
+            nativeview_reactive::ReadSignal<SurroundingsOverride>,
+            crate::view::AnyView,
+        ) -> crate::view::AnyView
         + 'static,
 {
     #[cfg(feature = "origins")]
@@ -55,9 +58,11 @@ where
     let _ = f;
 }
 #[cfg(feature = "origins")]
-pub use edits::{template_at, template_revision};
+pub(crate) use edits::{
+    ShownOps, edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits,
+};
 #[cfg(feature = "origins")]
-pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits, ShownOps};
+pub use edits::{template_at, template_revision};
 #[cfg(feature = "origins")]
 pub use recorded::*;
 #[cfg(feature = "origins")]
@@ -66,7 +71,7 @@ pub use template::{
     lookup_dev_component, register_dev_component,
 };
 #[cfg(feature = "origins")]
-pub use text::{interpolated, Interpolated, TextPart};
+pub use text::{Interpolated, TextPart, interpolated};
 
 /// Returns the caller's source [`Place`] (`const fn` helper for `quote_spanned!` in `view!`).
 #[cfg(feature = "origins")]
@@ -113,31 +118,50 @@ pub(crate) struct WrittenBy(#[cfg(feature = "origins")] Option<Writer>);
 
 /// Until this is dropped, writes belong to the [`WrittenBy`] it was made from.
 #[must_use = "the writer is only current until this is dropped"]
-pub(crate) struct Writing(#[cfg(feature = "origins")] #[expect(dead_code, reason = "dropped")] Option<Entered>);
+pub(crate) struct Writing(
+    #[cfg(feature = "origins")]
+    #[expect(dead_code, reason = "dropped")]
+    Option<Entered>,
+);
 
 impl WrittenBy {
     /// Whoever calls the store. A surface starts with this one: it may run inside another surface.
-    pub(crate) const CALLER: Self = Self(#[cfg(feature = "origins")] Some(Writer::Caller));
+    pub(crate) const CALLER: Self = Self(
+        #[cfg(feature = "origins")]
+        Some(Writer::Caller),
+    );
     /// Whoever writes when it is entered: the engine only passes on what somebody else wrote.
-    pub(crate) const PASSED_ON: Self = Self(#[cfg(feature = "origins")] None);
+    pub(crate) const PASSED_ON: Self = Self(
+        #[cfg(feature = "origins")]
+        None,
+    );
 
     /// The caller of this function.
     #[inline]
     #[crate::origins(callers)]
     pub(crate) fn here() -> Self {
-        Self(#[cfg(feature = "origins")] Some(Writer::At(core::panic::Location::caller())))
+        Self(
+            #[cfg(feature = "origins")]
+            Some(Writer::At(core::panic::Location::caller())),
+        )
     }
 
     /// Who writes now.
     #[inline]
     pub(crate) fn now() -> Self {
-        Self(#[cfg(feature = "origins")] Some(writer()))
+        Self(
+            #[cfg(feature = "origins")]
+            Some(writer()),
+        )
     }
 
     /// Makes this the writer until the result is dropped.
     #[inline]
     pub(crate) fn enter(self) -> Writing {
-        Writing(#[cfg(feature = "origins")] self.0.map(enter))
+        Writing(
+            #[cfg(feature = "origins")]
+            self.0.map(enter),
+        )
     }
 
     /// Runs `write` on `style` for an element that the engine adds. What it sets belongs to the

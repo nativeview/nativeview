@@ -251,6 +251,13 @@ pub(crate) fn cmake_configure_args(
         };
         push_cmake_dead_strip_args(&mut args, strip_target);
     }
+    if profile.is_release() && shell == HostShell::Macos {
+        args.push("-DNV_ALLOW_PRIVATE_APIS=OFF".to_owned());
+        args.push("-DCMAKE_C_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_CXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_OBJC_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_OBJCXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+    }
     if shell == HostShell::Windows
         && let Some((dll, implib)) = win_a11y
     {

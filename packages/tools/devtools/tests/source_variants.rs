@@ -8,8 +8,8 @@ use std::rc::Rc;
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_devtools::{
-    build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport,
-    SourceReply,
+    DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport, SourceReply,
+    build_devtools_app,
 };
 use nativeview_engine::devtools::{
     ComponentUse, DevToolsRequest, DevToolsResponse, NodeDetailInfo, SourceAnswer, SourceChange,
@@ -17,7 +17,7 @@ use nativeview_engine::devtools::{
     WireFieldSnapshot, WireTableSnapshot, WireValue,
 };
 use nativeview_tables::TestIdExt;
-use nativeview_test_support::text::{test_id_text, TextScope};
+use nativeview_test_support::text::{TextScope, test_id_text};
 use nativeview_text_input::TextInputEventBufExt;
 
 const PANEL: u32 = 101;
@@ -42,8 +42,8 @@ fn card_detail() -> NodeDetailInfo {
         ..place("app/src/card.rs", 4, 15, "\"p-4\"")
     };
     NodeDetailInfo {
-        node_id: 7,
-        parent_id: 0,
+        node_id: nativeview_abi::NodeId::from_raw_or_null(7),
+        parent_id: nativeview_abi::NodeId::NULL,
         children: Vec::new(),
         primary_table: "nv.visual".into(),
         test_id: Some("card".into()),
@@ -91,12 +91,12 @@ fn card_tree() -> TreeSnapshot {
         viewport_h: 300.0,
         scale_factor: 1.0,
         total_live_nodes: 1,
-        overlay_flags: 0,
+        overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
         selected_node: Some(7),
         hovered_node: None,
         nodes: vec![TreeNodeInfo {
-            node_id: 7,
-            parent_id: 0,
+            node_id: nativeview_abi::NodeId::from_raw_or_null(7),
+            parent_id: nativeview_abi::NodeId::NULL,
             depth: 0,
             child_count: 0,
             primary_table: "nv.visual".into(),
@@ -104,6 +104,7 @@ fn card_tree() -> TreeSnapshot {
             test_id: Some("card".into()),
             text_preview: None,
             place: None,
+            component_used: None,
             rect: None,
             warnings: 0,
             dirty_commits: 0,
@@ -154,7 +155,8 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
             };
             ans.places = asked.into_iter().map(|q| q.place).collect();
             if *shared_cb.borrow() {
-                ans.shared.push(place("app/src/card.rs", 5, 9, "TypedStyle::new().gap(4.0)"));
+                ans.shared
+                    .push(place("app/src/card.rs", 5, 9, "TypedStyle::new().gap(4.0)"));
             }
             reply(DevToolsResponse::Source(ans));
         }
@@ -176,12 +178,20 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
         _ => reply(DevToolsResponse::Source(SourceAnswer::default())),
     });
 
-    let transport = Rc::new(RefCell::new(FnTransport(|req: &DevToolsRequest| match req {
-        DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(card_tree()),
-        DevToolsRequest::GetNodeDetail { .. } => DevToolsResponse::NodeDetail(card_detail()),
-        _ => DevToolsResponse::Ack { ok: true, message: String::new() },
-    })));
-    let callbacks = DevToolsCallbacks { source: Some(source_fn), ..DevToolsCallbacks::default() };
+    let transport = Rc::new(RefCell::new(FnTransport(
+        |req: &DevToolsRequest| match req {
+            DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(card_tree()),
+            DevToolsRequest::GetNodeDetail { .. } => DevToolsResponse::NodeDetail(card_detail()),
+            _ => DevToolsResponse::Ack {
+                ok: true,
+                message: String::new(),
+            },
+        },
+    )));
+    let callbacks = DevToolsCallbacks {
+        source: Some(source_fn),
+        ..DevToolsCallbacks::default()
+    };
     let surface = SurfaceId::from_raw_or_null(PANEL);
     let (mut app, _state): (ReactiveRuntimeApp, DevToolsState) =
         build_devtools_app(surface, transport, DevToolsDockMode::Right, callbacks);
@@ -189,30 +199,72 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
     draw(&mut app, &mut time);
 
     // Initially shared section is visible.
-    assert!(app.surface().store().find_by_test_id("nv-dt-source-shared").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-source-shared")
+            .is_some()
+    );
 
     // Open New variant form and submit "Dense".
-    send(&mut app, surface, &mut time, "nv-dt-source-new-variant", &|b, s, n, ts| {
-        b.push_press(s, n, ts, 1.0, 1.0);
-    });
-    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
-        b.push_submit(s, n, ts, "Dense");
-    });
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-source-new-variant",
+        &|b, s, n, ts| {
+            b.push_press(s, n, ts, 1.0, 1.0);
+        },
+    );
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-variant-name",
+        &|b, s, n, ts| {
+            b.push_submit(s, n, ts, "Dense");
+        },
+    );
 
     // M9: While in flight, pending indicator is shown, Create/Cancel buttons are hidden, and a
     // second Enter MUST NOT send a duplicate AddVariant request!
     assert_eq!(*add_variant_count.borrow(), 1);
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-pending")
+            .is_some()
+    );
     assert_eq!(
-        test_id_text(app.surface().store(), "nv-dt-variant-pending", TextScope::All),
+        test_id_text(
+            app.surface().store(),
+            "nv-dt-variant-pending",
+            TextScope::All
+        ),
         "Building variant..."
     );
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-submit").is_none());
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-cancel").is_none());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-submit")
+            .is_none()
+    );
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-cancel")
+            .is_none()
+    );
 
-    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
-        b.push_submit(s, n, ts, "Dense");
-    });
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-variant-name",
+        &|b, s, n, ts| {
+            b.push_submit(s, n, ts, "Dense");
+        },
+    );
     assert_eq!(
         *add_variant_count.borrow(),
         1,
@@ -230,22 +282,41 @@ fn m9_and_m10_variant_form_locks_while_in_flight_and_clears_stale_shared_on_undo
         }));
     });
     draw(&mut app, &mut time);
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-form").is_none());
-    assert!(app.surface().store().find_by_test_id("nv-dt-source-shared").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-form")
+            .is_none()
+    );
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-source-shared")
+            .is_some()
+    );
 
     // M10: Undo returns empty `shared` -> stale "Shared by all variants" section MUST clear!
-    send(&mut app, surface, &mut time, "nv-dt-source-undo", &|b, s, n, ts| {
-        b.push_press(s, n, ts, 1.0, 1.0);
-    });
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-source-undo",
+        &|b, s, n, ts| {
+            b.push_press(s, n, ts, 1.0, 1.0);
+        },
+    );
     assert!(
-        app.surface().store().find_by_test_id("nv-dt-source-shared").is_none(),
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-source-shared")
+            .is_none(),
         "stale shared section must clear when Undo returns empty shared list"
     );
 }
 
 #[test]
 fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build() {
-    use std::sync::{mpsc, Arc};
+    use std::sync::{Arc, mpsc};
     use std::task::{Wake, Waker};
     use std::time::{Duration, Instant};
 
@@ -281,16 +352,21 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
         _ => DevToolsResponse::Source(SourceAnswer::default()),
     });
 
-    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| match req {
-        DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(card_tree()),
-        DevToolsRequest::GetNodeDetail { .. } => DevToolsResponse::NodeDetail(card_detail()),
-        DevToolsRequest::Source(_) => DevToolsResponse::Error {
-            code: 500,
-            message: "blocking transport must not be called when async_source_callback is set"
-                .into(),
+    let transport = Rc::new(RefCell::new(FnTransport(
+        move |req: &DevToolsRequest| match req {
+            DevToolsRequest::GetTree { .. } => DevToolsResponse::Tree(card_tree()),
+            DevToolsRequest::GetNodeDetail { .. } => DevToolsResponse::NodeDetail(card_detail()),
+            DevToolsRequest::Source(_) => DevToolsResponse::Error {
+                code: 500,
+                message: "blocking transport must not be called when async_source_callback is set"
+                    .into(),
+            },
+            _ => DevToolsResponse::Ack {
+                ok: true,
+                message: String::new(),
+            },
         },
-        _ => DevToolsResponse::Ack { ok: true, message: String::new() },
-    })));
+    )));
 
     let callbacks = DevToolsCallbacks {
         source: Some(source_fn),
@@ -308,35 +384,68 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
     while Instant::now() < deadline {
         app.poll_work(&waker);
         draw(&mut app, &mut time);
-        if app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some() {
+        if app
+            .surface()
+            .store()
+            .find_by_test_id("nv-dt-source-new-variant")
+            .is_some()
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-source-new-variant")
+            .is_some()
+    );
 
     // Open form and submit "Dense": MUST return immediately while background worker blocks!
-    send(&mut app, surface, &mut time, "nv-dt-source-new-variant", &|b, s, n, ts| {
-        b.push_press(s, n, ts, 1.0, 1.0);
-    });
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-source-new-variant",
+        &|b, s, n, ts| {
+            b.push_press(s, n, ts, 1.0, 1.0);
+        },
+    );
     let t0 = Instant::now();
-    send(&mut app, surface, &mut time, "nv-dt-variant-name", &|b, s, n, ts| {
-        b.push_submit(s, n, ts, "Dense");
-    });
+    send(
+        &mut app,
+        surface,
+        &mut time,
+        "nv-dt-variant-name",
+        &|b, s, n, ts| {
+            b.push_submit(s, n, ts, "Dense");
+        },
+    );
     assert!(
         t0.elapsed() < Duration::from_millis(500),
         "UI submit blocked instead of dispatching asynchronously"
     );
 
-    started_rx.recv_timeout(Duration::from_secs(3)).expect("worker received AddVariant");
+    started_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("worker received AddVariant");
     // Drain reactive work until `poll_work(&waker)` returns `false` (matching `DesktopWindowHost`'s
     // pump loop), guaranteeing `ReplyFuture` is polled AND `waker` is armed on `SurfaceWakeInner`.
     while app.poll_work(&waker) {
         draw(&mut app, &mut time);
     }
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-pending")
+            .is_some()
+    );
     assert_eq!(
-        test_id_text(app.surface().store(), "nv-dt-variant-pending", TextScope::All),
+        test_id_text(
+            app.surface().store(),
+            "nv-dt-variant-pending",
+            TextScope::All
+        ),
         "Building variant..."
     );
 
@@ -357,11 +466,30 @@ fn h3_async_source_callback_keeps_detached_ui_nonblocking_during_variant_build()
     while app.poll_work(&waker) {
         draw(&mut app, &mut time);
     }
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-form").is_none());
-    assert!(app.surface().store().find_by_test_id("nv-dt-variant-pending").is_none());
-    assert!(app.surface().store().find_by_test_id("nv-dt-source-new-variant").is_some());
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-form")
+            .is_none()
+    );
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-variant-pending")
+            .is_none()
+    );
+    assert!(
+        app.surface()
+            .store()
+            .find_by_test_id("nv-dt-source-new-variant")
+            .is_some()
+    );
     assert_eq!(
-        test_id_text(app.surface().store(), "nv-dt-source-customized", TextScope::All),
+        test_id_text(
+            app.surface().store(),
+            "nv-dt-source-customized",
+            TextScope::All
+        ),
         "Customized \u{00b7} nativeview-ui v0.1.0"
     );
     let _ = state;

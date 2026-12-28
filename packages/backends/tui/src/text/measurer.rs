@@ -229,7 +229,7 @@ impl TextMeasurer for CellTextMeasurer {
             });
         });
         if out.lines.is_empty() {
-            return TextLayout::empty(height);
+            return TextLayout::empty_cells(height);
         }
         out
     }

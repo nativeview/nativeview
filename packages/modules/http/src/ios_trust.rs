@@ -16,6 +16,8 @@ pub(crate) struct IosTrust {
     pub algorithms: WebPkiSupportedAlgorithms,
     /// Authorities trusted in addition to those of the system.
     pub extra: Vec<CertificateDer<'static>>,
+    /// Optional SPKI SHA-256 host pins checked against the OS-evaluated certificate chain.
+    pub pins: Option<Arc<crate::platform::config::HostPins>>,
 }
 
 impl ServerCertVerifier for IosTrust {
@@ -65,6 +67,22 @@ impl ServerCertVerifier for IosTrust {
             let detail = std::io::Error::other(format!("{err} ({})", err.code()));
             Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(detail))))
         })?;
+        if let Some(ref pins) = self.pins {
+            let allowed = pins.digests(&host);
+            if !allowed.is_empty() {
+                let matched = trust.chain().iter().any(|cert| {
+                    let der = CertificateDer::from(cert.to_der());
+                    crate::client::tls_pin::cert_matches_pins(&der, &allowed)
+                });
+                if !matched {
+                    return Err(Error::Other(OtherError(Arc::new(
+                        crate::client::tls_pin::PinMismatchError {
+                            host: host.into_owned(),
+                        },
+                    ))));
+                }
+            }
+        }
         Ok(ServerCertVerified::assertion())
     }
 

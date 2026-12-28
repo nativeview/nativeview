@@ -3,7 +3,8 @@
 use nativeview_style_syntax::{
     AlignItemsKind, AlignSelfKind, CssLength, CursorValue, DisplayKind, FlexWrapKind, FontSizeValue,
     GridLineValue, GridSpan, JustifyContentKind, LengthUnit, LineHeightValue, OverflowKind,
-    OverscrollKind, PositionKind, RadiusValue, ShadowKind, SizeValue, SpacingValue, StrokeWidth,
+    OverscrollKind, PositionKind, RadiusValue, ScrollbarsKind, ShadowKind, SizeValue, SpacingValue,
+    StrokeWidth,
     TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue,
     TransformOrigin, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
@@ -388,6 +389,8 @@ pub(crate) fn display_tokens(k: DisplayKind) -> TokenStream {
     match k {
         DisplayKind::Flex => quote! { #d::Flex },
         DisplayKind::InlineFlex => quote! { #d::InlineFlex },
+        DisplayKind::InlineBlock => quote! { #d::InlineBlock },
+        DisplayKind::Inline => quote! { #d::Inline },
         DisplayKind::Grid => quote! { #d::Grid },
         DisplayKind::Block => quote! { #d::Block },
         DisplayKind::Contents => quote! { #d::Contents },
@@ -544,6 +547,15 @@ pub(crate) fn overscroll_tokens(k: OverscrollKind) -> TokenStream {
         OverscrollKind::Auto => quote! { #o::Auto },
         OverscrollKind::Contain => quote! { #o::Contain },
         OverscrollKind::None => quote! { #o::None },
+    }
+}
+
+pub(crate) fn scrollbars_tokens(k: ScrollbarsKind) -> TokenStream {
+    let s = quote! { ::nativeview_style::__macro_support::Scrollbars };
+    match k {
+        ScrollbarsKind::Auto => quote! { #s::Auto },
+        ScrollbarsKind::Always => quote! { #s::Always },
+        ScrollbarsKind::Never => quote! { #s::Never },
     }
 }
 

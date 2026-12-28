@@ -19,6 +19,48 @@ pub const SEGMENT_OPTION_FLAG_DISABLED: u32 = OPTION_FLAG_DISABLED;
 /// Sentinel `u32` payload indicating no segment is selected (`None`).
 pub const SEGMENT_NONE: u32 = u32::MAX;
 
+nativeview_store::word_newtype! {
+    /// Zero-based selected segment index on [`crate::SegmentedControl`] (`< 0` = none selected).
+    pub struct SegmentIndex(pub i32);
+}
+
+impl SegmentIndex {
+    /// Sentinel value indicating no segment is selected (`-1`).
+    pub const NONE: Self = Self(-1);
+
+    /// Returns the raw signed segment index (`< 0` = none selected).
+    #[inline(always)]
+    #[must_use]
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// Returns the raw signed segment index (`< 0` = none selected).
+    #[inline(always)]
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+
+    /// Encodes the signed index into its wire `u32` word representation.
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_word(self) -> u32 {
+        self.0 as u32
+    }
+
+    /// Returns the zero-based segment index as `Option<usize>`, or `None` when unselected (`< 0`).
+    #[inline(always)]
+    #[must_use]
+    pub const fn as_usize(self) -> Option<usize> {
+        if self.0 < 0 {
+            None
+        } else {
+            Some(self.0 as usize)
+        }
+    }
+}
+
 /// Events emitted by the [`crate::SegmentedControl`] table (`nv.segmented_control`).
 ///
 /// Inline payload word `payload[0]` carries the zero-based selected segment index encoded via

@@ -14,10 +14,6 @@ use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform, Resolve
 use crate::build::signing::EnvLookup;
 use crate::build::target::ResolvedBuildPlan;
 
-pub(crate) use crate::build::package::android::{
-    android_package_aab_path as android_companion_aab_path,
-    android_package_apk_path as android_companion_apk_path,
-};
 #[cfg(test)]
 pub(crate) use crate::build::package::linux::stage_linux_appdir;
 pub(crate) use crate::build::package::linux::{build_appimagetool_command, linux_appimage_path};

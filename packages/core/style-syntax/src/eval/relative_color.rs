@@ -58,15 +58,20 @@ struct ChannelCalcParser<'a> {
     nest: usize,
 }
 
+impl super::UnaryCalcParser for ChannelCalcParser<'_> {
+    type Num = f64;
+    type Err = String;
+    fn consume_unary_signs(&mut self) -> bool {
+        super::consume_unary_neg(self.src, &mut self.pos)
+    }
+    fn parse_atom(&mut self) -> Result<f64, String> {
+        self.parse_primary()
+    }
+}
+
 impl<'a> ChannelCalcParser<'a> {
     fn skip_ws(&mut self) {
-        while let Some(&b) = self.src.as_bytes().get(self.pos) {
-            if b.is_ascii_whitespace() {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
+        super::skip_ascii_ws(self.src, &mut self.pos);
     }
 
     fn peek(&self) -> Option<u8> {
@@ -128,18 +133,7 @@ impl<'a> ChannelCalcParser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<f64, String> {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'+') => {
-                self.pos += 1;
-                self.parse_unary()
-            }
-            Some(b'-') => {
-                self.pos += 1;
-                Ok(-self.parse_unary()?)
-            }
-            _ => self.parse_primary(),
-        }
+        super::parse_unary_expr(self)
     }
 
     fn parse_primary(&mut self) -> Result<f64, String> {

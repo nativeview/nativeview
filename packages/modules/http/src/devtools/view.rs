@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_abi::FlexAlign;
 use nativeview_reactive::{LocalSignal, ReadSignal, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_view::devtools::PluginUiContext;
@@ -134,7 +134,7 @@ fn build_summary_bar(
                         "OFFLINE".to_owned()
                     } else if let Some(code) = f.force_status {
                         format!("FORCE {code}")
-                    } else if f.latency_ms > 0 {
+                    } else if f.latency_ms.0 > 0 {
                         format!("+{}ms", f.latency_ms)
                     } else {
                         "Online".to_owned()
@@ -374,25 +374,7 @@ fn render_request_row(
     row.into_any_view()
 }
 
-fn reactive_pill(
-    label: impl Fn() -> String + 'static,
-    colors: impl Fn() -> (ColorRgba, ColorRgba) + 'static,
-) -> AnyView {
-    Node::new()
-        .style(move || {
-            let (fg, bg) = colors();
-            TypedStyle::new()
-                .flex_shrink(0.0)
-                .padding_xy(6.0, 2.0)
-                .border_radius(4.0)
-                .bg(bg)
-                .text_color(fg)
-                .font_size(10.0)
-                .font_weight(600)
-        })
-        .child(Text(label))
-        .into_any_view()
-}
+use nativeview_view::devtools::kit::dt_badge_reactive as reactive_pill;
 
 fn format_bytes(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {

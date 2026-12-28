@@ -76,6 +76,7 @@ final class RuntimeSession {
       <Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>>{};
   ffi.NativeCallable<NvRuntimeMeasureParagraphNative>? _paragraphMeasure;
   ffi.NativeCallable<NvRuntimeHitTestParagraphNative>? _paragraphHitTest;
+  ffi.NativeCallable<NvRuntimeLayoutParagraphPlaceholdersNative>? _paragraphPlaceholders;
   ffi.DynamicLibrary? _appLibrary;
 
   // One zeroed scratch block holds every fixed-size out-parameter / argument record (8-byte
@@ -621,6 +622,7 @@ final class RuntimeSession {
     if (_wake != null) api.setWakeCallback(_handle, ffi.nullptr, ffi.nullptr);
     if (_intrinsicSize != null) api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);
     clearAllLeafMeasurers();
+    if (_paragraphPlaceholders != null) _installPlaceholderMeasurerSlot(_handle, ffi.nullptr);
     if (_paragraphMeasure != null) api.setParagraphMeasurer(_handle, ffi.nullptr, ffi.nullptr, ffi.nullptr);
     api.setHostEventCallback(_handle, ffi.nullptr, ffi.nullptr);
     api.setHostCallbacks(_handle, ffi.nullptr);

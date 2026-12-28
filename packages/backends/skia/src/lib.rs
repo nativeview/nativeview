@@ -90,6 +90,7 @@ pub(crate) use nativeview_text::cache as text_cache;
 pub use nativeview_engine::TextExchange;
 pub use nativeview_layout::{
     A11yEditOp, EditCtx, EditHandler, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+    StoreLayoutEngine,
 };
 pub use nativeview_text::paragraph as text_paragraph;
 
@@ -102,7 +103,7 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{LayoutRect, Viewport};
 #[cfg(doc)]
 use nativeview_engine::StoreBackend;
-use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
+use nativeview_layout::{TaffyStoreLayout, TextMeasurer};
 use nativeview_store::NodeStore;
 
 pub use nativeview_engine::InteractionTracker;
@@ -112,8 +113,8 @@ pub(crate) use nativeview_compositor::next_plugin_epoch;
 
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use nativeview_compositor::{
-    AppTickHooksCompositorHook, CompositorFrameHook, CompositorFrameHookList, NodeTargets,
-    RetainedEditHost, TargetsOf,
+    AppTickHooksCompositorHook, CompositorFrameHook, CompositorFrameHookList,
+    CompositorTableSystem, NodeTargets, RetainedEditHost, TargetsOf,
 };
 pub use gpu::d3d12::D3D12SwapchainConfig;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
@@ -147,22 +148,24 @@ pub use nativeview_tables::paint::{
     lerp_color_premul, sample_gradient_stops, BackgroundFill, GradientStop, LinearGradient,
     RadialGradient,
 };
+pub use nativeview_engine::shape::box_shape_contains_point;
 pub use nativeview_engine::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nativeview_tables::tables::{BoxShadow, Display};
 pub use nativeview_tables::transform::Transform2D;
 pub use nativeview_tables::{RowPatch, StylePatchExt};
-pub use nativeview_compositor::{DisplayList, PaintOp};
+pub use nativeview_compositor::{DisplayList, PaintOp, ReplayFilter};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{
-    CompositorScene, CompositorStackingStyleSource, DamageHistory, DamageRegion, SceneDirtyKind,
-    SceneSyncStats, SyncCommitParams,
+    snapshot_subtree_from_store, snapshot_subtree_from_store_into, CompositorScene,
+    CompositorStackingStyleSource, DamageHistory, DamageRegion, SceneDirtyKind, SceneSyncStats,
+    SubtreeCacheFingerprint, SubtreeScratch, SyncCommitParams,
 };
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
     retained_picture_bytes, DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode,
-    ExternalTextureBinding, ExternalTextureQuery, FramePaintLayers, PaintLayer, PluginCanvas,
-    PluginTextStyle, RemovedNodeCursor, RemovedNodeLog, SkiaPaintPhase, SkiaTableRegistry,
-    SkiaTableSystem, TextureFilter, TextureRects,
+    ExternalTextureBinding, ExternalTextureQuery, FramePaintLayers, LayerPaintCtx, PaintLayer,
+    PluginCanvas, PluginTextStyle, RemovedNodeCursor, RemovedNodeLog, SkiaPaintPhase,
+    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use text::{
     line_height_for, parse_font_weight, sanitize_font_weight, CosmicFontSource, CosmicTextEngine,
@@ -437,9 +440,23 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     /// Sets the `@media` environment; a change re-lays out and fully repaints on the next commit.
     pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
+        self.table_registry.set_reduce_animations(env.reduced_motion);
         let changed = self.layout_tree.set_media_env(env);
         self.viewport_dirty |= changed;
         changed
+    }
+
+    /// Updates the host display corner radii used as the root concentric radius seed.
+    pub fn set_display_corners(&mut self, corners: nativeview_abi::DisplayCornerRadii) -> bool {
+        let changed = self.layout_tree.set_display_corners(corners);
+        self.viewport_dirty |= changed;
+        changed
+    }
+
+    /// Returns the currently configured host display corner radii.
+    #[inline]
+    pub fn display_corners(&self) -> nativeview_abi::DisplayCornerRadii {
+        self.layout_tree.display_corners()
     }
 
     /// Returns the underlying [`HeadlessBackend`] maintaining layout, interaction, and scroll state.
@@ -468,17 +485,66 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         nativeview_compositor::is_node_display_contents_effective(store, self.layout_tree.scene(), id)
     }
 
+    /// Returns `true` when `id` is promoted to the compositor's top layer (popovers, dialogs,
+    /// modals), where inherited ancestor paint clips stop applying.
+    #[inline]
+    #[must_use]
+    pub fn is_node_top_layer(&self, id: NodeId) -> bool {
+        self.scene
+            .transform_for_node(id)
+            .is_some_and(|tf| tf.is_top_layer())
+    }
+
+    /// Returns `(clips_children, effective_hidden, opacity_zero)` for `id` using authoritative
+    /// compositor state (`display: none`, `EffectNode::effective_hidden`, `EffectNode::opacity`,
+    /// and `ClipNode::clips_children`). Separating `effective_hidden` (which descendants can
+    /// override via `Visibility::Visible`) from `opacity_zero` (which suppresses all non-top-layer
+    /// descendants) keeps capture bounds consistent with CSS/compositor visibility.
+    #[must_use]
+    pub fn node_paint_state(&self, store: &NodeStore, id: NodeId) -> (bool, bool, bool) {
+        if self.is_node_display_none_effective(store, id) {
+            return (false, true, true);
+        }
+        let (effective_hidden, opacity_zero) = self
+            .scene
+            .effect_for_node(id)
+            .map_or((false, false), |eff| (eff.effective_hidden, eff.opacity <= 0.001));
+        let clips = self
+            .scene
+            .clip_for_node(id)
+            .is_some_and(|c| c.clips_children);
+        (clips, effective_hidden, opacity_zero)
+    }
+
+    /// Returns `Some(paragraph_node)` when `filter` excludes a logical inline descendant folded
+    /// into a painted cached `DrawParagraph` chunk (so callers can reject or handle explicitly
+    /// instead of silently painting excluded inline text).
+    #[must_use]
+    pub fn has_excluded_folded_inline_run(
+        &self,
+        filter: nativeview_compositor::ReplayFilter<'_>,
+    ) -> Option<NodeId> {
+        if filter.excluded.is_empty() || filter.store.is_none() {
+            return None;
+        }
+        for meta in self.scene.chunks() {
+            if !meta.is_live() || !filter.has_excluded_descendant(meta.node_id) {
+                continue;
+            }
+            let has_para = self.scene.arenas().op_slice(meta).iter().any(|op| {
+                matches!(op, nativeview_compositor::chunks::LocalPaintOp::DrawParagraph { .. })
+            });
+            if has_para && filter.should_paint_node(&self.scene, meta.node_id) {
+                return Some(meta.node_id);
+            }
+        }
+        None
+    }
+
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,
     /// top-layer-adjusted) layout rectangle of `node_id` in logical viewport coordinates.
     pub fn visual_rect_of(&self, store: &NodeStore, node_id: NodeId) -> Option<LayoutRect> {
-        self.layout_tree
-            .scene()
-            .visual_rect_of_with_overrides(
-                store,
-                node_id,
-                |id, base| self.frame_hooks.resolve_transform(id, base),
-                |id, base| self.frame_hooks.resolve_rect(id, base),
-            )
+        self.frame_hooks.visual_rect(self.layout_tree.scene(), store, node_id)
     }
 
     /// Returns `true` when viewport-space `(x, y)` lies inside open top-layer overlay `ro`,

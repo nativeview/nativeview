@@ -263,11 +263,23 @@ public final class ScrollSnap {
             Config cfg, int axes, boolean paging,
             float curX, float curY, float projX, float projY, float velX, float velY,
             float vpW, float vpH, float cw, float ch, boolean forceMandatory) {
+        return resolve2D(cfg, axes, paging, curX, curY, projX, projY, velX, velY, vpW, vpH, cw, ch, forceMandatory,
+                cfg != null && cfg.isRtl);
+    }
+
+    /** Direction-aware 2D scroll-snap resolution supporting RTL horizontal scroll range {@code [-maxX, 0]}. */
+    public static Result resolve2D(
+            Config cfg, int axes, boolean paging,
+            float curX, float curY, float projX, float projY, float velX, float velY,
+            float vpW, float vpH, float cw, float ch, boolean forceMandatory, boolean isRtl) {
+        final boolean rtlX = isRtl || (cfg != null && cfg.isRtl);
         final float maxX = Math.max(0f, (Float.isFinite(cw) && Float.isFinite(vpW)) ? cw - vpW : 0f);
         final float maxY = Math.max(0f, (Float.isFinite(ch) && Float.isFinite(vpH)) ? ch - vpH : 0f);
-        final float cleanCurX = Float.isFinite(curX) ? Math.max(0f, Math.min(curX, maxX)) : 0f;
+        final float minX = rtlX ? -maxX : 0f;
+        final float hiX = rtlX ? 0f : maxX;
+        final float cleanCurX = Float.isFinite(curX) ? Math.max(minX, Math.min(curX, hiX)) : 0f;
         final float cleanCurY = Float.isFinite(curY) ? Math.max(0f, Math.min(curY, maxY)) : 0f;
-        float outX = Float.isFinite(projX) ? Math.max(0f, Math.min(projX, maxX)) : cleanCurX;
+        float outX = Float.isFinite(projX) ? Math.max(minX, Math.min(projX, hiX)) : cleanCurX;
         float outY = Float.isFinite(projY) ? Math.max(0f, Math.min(projY, maxY)) : cleanCurY;
         final boolean allowX = axes == NvTables.Values.ScrollAxes.HORIZONTAL || axes == NvTables.Values.ScrollAxes.BOTH;
         final boolean allowY = axes == NvTables.Values.ScrollAxes.VERTICAL || axes == NvTables.Values.ScrollAxes.BOTH;
@@ -276,13 +288,13 @@ public final class ScrollSnap {
             if (!paging) return new Result(outX, outY, false, false, 0);
             final boolean sx = allowX && vpW > 0f;
             final boolean sy = allowY && vpH > 0f;
-            if (sx) outX = SceneSemantics.pagingSnapAxis(outX, vpW, cw);
+            if (sx) outX = rtlX ? -SceneSemantics.pagingSnapAxis(-outX, vpW, cw) : SceneSemantics.pagingSnapAxis(outX, vpW, cw);
             if (sy) outY = SceneSemantics.pagingSnapAxis(outY, vpH, ch);
             return new Result(outX, outY, sx, sy, 0);
         }
 
         final AxisResult resX = (allowX && cfg.snapsX() && vpW > 0f)
-                ? resolveAxis(cfg, true, cleanCurX, outX, velX, vpW, 0f, maxX, forceMandatory) : null;
+                ? resolveAxis(cfg, true, cleanCurX, outX, velX, vpW, minX, hiX, forceMandatory) : null;
         final AxisResult resY = (allowY && cfg.snapsY() && vpH > 0f)
                 ? resolveAxis(cfg, false, cleanCurY, outY, velY, vpH, 0f, maxY, forceMandatory) : null;
         if (resX != null) outX = resX.offset;

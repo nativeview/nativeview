@@ -100,7 +100,8 @@ impl LeafMeasureHook for SelectTuiMeasureHook {
         }
         let row = ctx.store.try_row::<Select>(ctx.node)?;
         let opts = read_select_options(ctx.store, row.options());
-        let (display, _) = selected_or_placeholder(opts, row.selected_index(), row.placeholder());
+        let (display, _) =
+            selected_or_placeholder(opts, row.selected_index().raw(), row.placeholder());
 
         let (disp_cols, metrics) = measure_single_line_cols(ctx.text_measurer, display);
         let (ph_cols, _) = measure_single_line_cols(ctx.text_measurer, row.placeholder());
@@ -433,7 +434,7 @@ impl TuiTableSystem for SelectTuiSystem {
 
         let opts = read_select_options(store, row.options());
         let (display_text, is_placeholder) =
-            selected_or_placeholder(opts, row.selected_index(), row.placeholder());
+            selected_or_placeholder(opts, row.selected_index().raw(), row.placeholder());
         let is_open = select_is_expanded(store, node);
         let is_rtl = painter.is_rtl(store, node);
 
@@ -456,7 +457,7 @@ impl TuiTableSystem for SelectTuiSystem {
                     painter,
                     CellRect::new(inner.x, inner.y.saturating_add(1), inner.width, inner.height - 1),
                     view,
-                    row.selected_index(),
+                    row.selected_index().raw(),
                     is_rtl,
                     disabled,
                     &palette,

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 
-use nativeview_cargo::artifact::{parse_cdylib_artifact, ArtifactOwner};
+use nativeview_cargo::artifact::{ArtifactOwner, parse_cdylib_artifact};
 
 use crate::build::options::AppFeatureSelection;
 use crate::build::pipeline::app_cdylib_spec;
@@ -121,9 +121,7 @@ pub(crate) fn parse_compiler_diagnostics_from_json(stdout: &[u8]) -> Vec<Compile
             .get("rendered")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
-        let spans = msg_obj
-            .get("spans")
-            .and_then(serde_json::Value::as_array);
+        let spans = msg_obj.get("spans").and_then(serde_json::Value::as_array);
         let primary = spans.and_then(|arr| {
             arr.iter()
                 .find(|s| s.get("is_primary").and_then(serde_json::Value::as_bool) == Some(true))
@@ -173,7 +171,10 @@ pub(crate) fn build_package_cdylib_detailed(
     let spec = app_cdylib_spec(
         app,
         BuildProfile::Debug,
-        AppFeatureSelection { features: &app.dev_features, ..AppFeatureSelection::default() },
+        AppFeatureSelection {
+            features: &app.dev_features,
+            ..AppFeatureSelection::default()
+        },
         std::env::consts::DLL_SUFFIX,
     );
     let mut cmd = ProcessCommand::new("cargo");
@@ -188,15 +189,18 @@ pub(crate) fn build_package_cdylib_detailed(
     let args = spec.cargo_args();
     cmd.args(&args);
     let desc = format!("cargo {}", args.join(" "));
-    let out = run_cargo_json_command_detailed(&mut cmd, &desc, dev_log)
-        .map_err(|e| (e, Vec::new()))?;
+    let out =
+        run_cargo_json_command_detailed(&mut cmd, &desc, dev_log).map_err(|e| (e, Vec::new()))?;
     if !out.success {
         let mut diags = parse_compiler_diagnostics_from_json(&out.stdout);
         let msg = if let Some(first) = diags.first() {
             if first.file.is_empty() {
                 first.message.clone()
             } else {
-                format!("{}:{}:{}: {}", first.file, first.line, first.column, first.message)
+                format!(
+                    "{}:{}:{}: {}",
+                    first.file, first.line, first.column, first.message
+                )
             }
         } else {
             let tail = out.stderr_tail.trim();
@@ -227,7 +231,7 @@ pub(crate) fn build_package_cdylib_detailed(
         ArtifactOwner::PackageId(&app.package_id)
     };
     let dylib_path = parse_cdylib_artifact(&out.stdout, owner, std::env::consts::DLL_SUFFIX)
-    .map_err(|e| (e, Vec::new()))?;
+        .map_err(|e| (e, Vec::new()))?;
     Ok(dylib_path)
 }
 

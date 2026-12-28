@@ -343,8 +343,8 @@ pub fn format_zoned_date_time(
         return None;
     }
     let tag = locale.canonical_tag();
-    let ds = date_style.map_or(-1i8, |d| d.as_u8() as i8);
-    let ts = time_style.map_or(-1i8, |t| t.as_u8() as i8);
+    let ds = date_style.map_or(-1i8, |d| d as i8);
+    let ts = time_style.map_or(-1i8, |t| t as i8);
     let mut formatted = nv_intl_format_zoned(
         &tag,
         zdt.epoch_seconds() as f64,
@@ -375,7 +375,7 @@ pub fn format_date_range(
         end.year,
         end.month,
         end.day,
-        style.as_u8(),
+        style as u8,
     )
 }
 

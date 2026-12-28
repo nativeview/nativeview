@@ -335,7 +335,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     allow_x: active_x,
                     allow_y: active_y,
                     is_rtl,
-                    min_index: sc.maintain_min_index().as_usize(),
+                    min_index: sc.maintain_min_index(),
                     hint: None,
                     monotonic_1d: false,
                 },

@@ -327,10 +327,13 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
         evict_calls: Arc<AtomicU32>,
     }
 
-    impl SkiaTableSystem for SpyDirectSystem {
+    impl crate::CompositorTableSystem for SpyDirectSystem {
         fn slot(&self) -> TableSlot {
             SpyDirectPlugin::slot()
         }
+    }
+
+    impl SkiaTableSystem for SpyDirectSystem {
         fn paints_directly(&self) -> bool {
             true
         }

@@ -1,7 +1,9 @@
 //! Pure-spec widget domain, action metadata descriptors, and typed `#[widget_action]` /
 //! `#[widget_rpc]` call handles.
 
-use nativeview_codec::{NvDecode, NvEncode};
+use core::fmt;
+
+use nativeview_codec::{ByteReader, ByteSink, CodecError, NvDecode, NvEncode};
 use nativeview_rpc::Procedure;
 use nativeview_store::{NodeId, Transaction};
 
@@ -89,11 +91,65 @@ where
     }
 }
 
+/// Typed `u64` widget action identity (`xxh64(name, 0)`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct WidgetActionId(pub u64);
+
+impl WidgetActionId {
+    /// Returns the raw `u64` action identifier.
+    #[inline]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Returns the raw `u64` action identifier.
+    #[inline]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for WidgetActionId {
+    #[inline]
+    fn from(v: u64) -> Self {
+        Self(v)
+    }
+}
+
+impl fmt::Display for WidgetActionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl fmt::LowerHex for WidgetActionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::LowerHex::fmt(&self.0, f)
+    }
+}
+
+impl NvEncode for WidgetActionId {
+    #[inline]
+    fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
+        self.0.encode(w)
+    }
+}
+
+impl NvDecode for WidgetActionId {
+    const MIN_ENCODED_BYTES: usize = <u64 as NvDecode>::MIN_ENCODED_BYTES;
+
+    #[inline]
+    fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
+        u64::decode(r).map(Self)
+    }
+}
+
 /// Static compile-time descriptor emitted by `#[widget_action]` and `#[widget_rpc]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WidgetActionSpec {
     pub name: &'static str,
-    pub action_id: u64,
+    pub action_id: WidgetActionId,
     pub schema_hash: u64,
     pub reload_kind: &'static str,
     pub flags: u8,

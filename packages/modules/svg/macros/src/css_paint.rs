@@ -74,19 +74,6 @@ fn css(text: &str, sheet: bool, uses_current_color: &mut bool) -> Option<String>
     Some(output)
 }
 
-fn escape_xml(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-}
-
 pub(crate) struct NormalizedPaint {
     pub(crate) rewritten: Option<String>,
     pub(crate) uses_current_color: bool,
@@ -102,7 +89,7 @@ pub(crate) fn normalize(doc: &Document<'_>) -> NormalizedPaint {
     let mut replace = |span: Range<usize>, value: &str| {
         if &xml[span.clone()] != value {
             out.push_str(&xml[cursor..span.start]);
-            escape_xml(&mut out, value);
+            nativeview_svg::macro_support::write_xml_escaped(&mut out, value);
             cursor = span.end;
         }
     };

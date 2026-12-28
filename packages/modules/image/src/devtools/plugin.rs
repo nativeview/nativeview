@@ -306,7 +306,7 @@ fn render_image_tab(
                             )
                             .child(Text(format!(
                                 "#{} · {} · {:?}",
-                                n.node_id,
+                                n.node_id.raw(),
                                 n.dimensions_label(),
                                 n.sampling
                             )))
@@ -334,7 +334,7 @@ fn render_image_tab(
             .map(|f| {
                 let prefix = f
                     .node_id
-                    .map_or_else(String::new, |id| format!("#{id} "));
+                    .map_or_else(String::new, |id| format!("#{} ", id.raw()));
                 Node::new()
                     .style(
                         TypedStyle::new()

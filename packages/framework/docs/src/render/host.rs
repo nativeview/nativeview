@@ -20,6 +20,7 @@ use crate::primitives::lang::{
     lang_group_selection, language_for_label, parse_lang_only_list, LangOnly, LangTabs,
     LANG_ONLY_TAG, LANG_TABS_TAG,
 };
+use crate::registry::DocsComponentContext;
 use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::{icons, route_test_id_slug};
@@ -44,7 +45,8 @@ impl MarkdownHost for DocsMarkdownHost {
     fn resolve_link(&self, raw_href: &str) -> ResolvedMarkdownLink {
         let config = self.state.config();
         let target = DocsRoute::parse_link_target(raw_href).map(|(route, anchor)| {
-            let mapped = route.map(|r| config.docs_route_for_content(r.as_str()));
+            let mapped = route
+                .map(|r| self.state.with_untracked(|s| s.localized_route_for_content(r.as_str())));
             (mapped, anchor)
         });
         let href = match &target {
@@ -68,9 +70,9 @@ impl MarkdownHost for DocsMarkdownHost {
     }
 
     fn on_link(&self, raw_href: &str) -> bool {
-        let config = self.state.config();
         if let Some((route, anchor)) = DocsRoute::parse_link_target(raw_href) {
-            let mapped = route.map(|r| config.docs_route_for_content(r.as_str()));
+            let mapped = route
+                .map(|r| self.state.with_untracked(|s| s.localized_route_for_content(r.as_str())));
             navigate_to_target(self.state, mapped, anchor);
             return true;
         }
@@ -117,7 +119,7 @@ impl MarkdownHost for DocsMarkdownHost {
 
     fn inline_code_revision(&self) -> u64 {
         let rev = self.state.signals.api_index_rev().get();
-        let lang = u64::from(self.state.language().to_api() as u8);
+        let lang = u64::from(self.state.language().as_u8());
         rev.wrapping_shl(3) | lang
     }
 
@@ -134,7 +136,7 @@ impl MarkdownHost for DocsMarkdownHost {
         }
         let symbol = state.with_untracked(|s| {
             let content_route = s.config.content_route_for(s.active_route.as_str());
-            let language = s.language().to_api();
+            let language = s.language();
             s.current_page()
                 .and_then(|page| page.code_refs.as_ref())
                 .and_then(|stored| stored.inline_code(&s.api_index, language, code))
@@ -227,6 +229,17 @@ impl MarkdownHost for DocsMarkdownHost {
     }
 
     fn render_component(&self, comp: &ComponentNode, scope_key: &str) -> Option<AnyView> {
+        let custom = self
+            .state
+            .with_untracked(|s| s.config.custom_components.get(comp.name.as_str()).cloned());
+        if let Some(renderer) = custom {
+            let ctx = DocsComponentContext {
+                state: self.state,
+                component: comp,
+                scope_key,
+            };
+            return Some(renderer.render(&ctx));
+        }
         let prop = |name: &str| match comp.prop(name) {
             Some(PropValue::String(s)) => Some(s.clone()),
             _ => None,
@@ -271,15 +284,40 @@ pub fn DocsMarkdownHostProvider(
     children
 }
 
-const NATIVEVIEW_ORIGINS: [&str; 2] = ["https://nativeview.org", "http://nativeview.org"];
+/// Strips a configured same-origin `http(s)://<host>` prefix from `url`, returning the leading
+/// path + query/fragment remainder when `url` matches `origin` (matching either `https://` or
+/// `http://` of the same authority).
+fn strip_same_origin<'a>(url: &'a str, origin: &str) -> Option<&'a str> {
+    let origin = origin.trim().trim_end_matches('/');
+    let host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))?;
+    if host.is_empty() {
+        return None;
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let after_host = rest.strip_prefix(host)?;
+    if after_host.is_empty() || after_host.starts_with('/') {
+        Some(after_host)
+    } else {
+        None
+    }
+}
 
-/// Rewrites same-origin `https://nativeview.org/.../assets/...` URLs to `/assets/...` and
-/// delegates base-path prefixing, path-segment boundary checking, and `asset://` passthrough
-/// to [`crate::DocsSiteConfig::resolve_asset_href`].
+/// Rewrites same-origin `<site_url>/.../assets/...` (and any configured
+/// [`crate::DocsSiteConfig::asset_origins`]) URLs to `/assets/...` and delegates base-path
+/// prefixing, path-segment boundary checking, and `asset://` passthrough to
+/// [`crate::DocsSiteConfig::resolve_asset_href`].
 fn resolve_docs_image_url(config: &crate::DocsSiteConfig, url: &str) -> String {
     let trimmed = url.trim();
-    for origin in NATIVEVIEW_ORIGINS {
-        if let Some(rest) = trimmed.strip_prefix(origin) {
+    let origins = config
+        .site_url
+        .iter()
+        .chain(config.asset_origins.iter());
+    for origin in origins {
+        if let Some(rest) = strip_same_origin(trimmed, origin) {
             let path_part = rest.split(['?', '#']).next().unwrap_or(rest);
             if rest.starts_with("/assets/") {
                 return config.resolve_asset_href(rest);
@@ -375,8 +413,10 @@ mod tests {
     }
     #[test]
     fn resolve_docs_image_url_rewrites_same_origin_and_delegates_to_resolve_asset_href() {
-        let root = crate::DocsSiteConfig::new("NV");
-        let prefixed = crate::DocsSiteConfig::new("NV").with_base_path("/nv");
+        let root = crate::DocsSiteConfig::new("Acme").with_site_url("https://docs.acme.test");
+        let prefixed = crate::DocsSiteConfig::new("Acme")
+            .with_site_url("https://docs.acme.test")
+            .with_base_path("/nv");
 
         assert_eq!(
             resolve_docs_image_url(&prefixed, "/assets/docs/module-camera.svg"),
@@ -387,19 +427,19 @@ mod tests {
             "/assets/docs/module-camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            resolve_docs_image_url(&root, "https://docs.acme.test/assets/docs/bento/camera.svg"),
             "/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/assets/docs/bento/camera.svg"),
+            resolve_docs_image_url(&prefixed, "https://docs.acme.test/assets/docs/bento/camera.svg"),
             "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&prefixed, "https://nativeview.org/nv/assets/docs/bento/camera.svg"),
+            resolve_docs_image_url(&prefixed, "https://docs.acme.test/nv/assets/docs/bento/camera.svg"),
             "/nv/assets/docs/bento/camera.svg"
         );
         assert_eq!(
-            resolve_docs_image_url(&root, "https://nativeview.org/preview/assets/docs/bento/camera.svg"),
+            resolve_docs_image_url(&root, "https://docs.acme.test/preview/assets/docs/bento/camera.svg"),
             "/assets/docs/bento/camera.svg"
         );
         assert_eq!(

@@ -10,7 +10,7 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::Direction as NvDirection;
+use nativeview_tables::tables::{Direction as NvDirection, Display as NvDisplay, Responsive};
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
@@ -25,7 +25,53 @@ pub(super) const MAX_INHERIT_DIRTY_ROOTS: usize = 16;
 const _: () = assert!(MAX_INHERIT_DIRTY_ROOTS <= u16::BITS as usize);
 
 impl TaffyStoreLayout {
-    /// Schedules a full-tree inheritance walk from `root`.
+    /// Reconciles Flex/Grid `box_children` ordering after new `@container` environments commit.
+    pub(super) fn reconcile_cq_order_changes(&mut self, store: &NodeStore, root: NodeId, interaction: Option<&InteractionTracker>) -> bool {
+        let (mut changed, mut write) = (false, 0usize);
+        for read in 0..self.ordered_parents.len() {
+            let pid = self.ordered_parents[read];
+            let idx = pid.index();
+            if !store.is_live(pid) || store.is_inline(pid) || store.is_inline_context_root(pid)
+                || store.children(pid).is_empty()
+                || idx >= self.was_ordered.len()
+                || (!self.was_ordered[idx] && !self.box_children.is_flattened(pid))
+            {
+                if idx < self.ordered_parent_marks.len()
+                    && self.ordered_parent_marks[idx] == (self.ordered_parent_epoch, pid.generation())
+                {
+                    self.ordered_parent_marks[idx] = (0, 0);
+                }
+                continue;
+            }
+            self.ordered_parents[write] = pid;
+            write += 1;
+            self.resp_order_scratch.clear();
+            self.resp_order_scratch.extend_from_slice(self.box_children.get(store, pid));
+            {
+                let env = display_env!(self, interaction);
+                let extras = if pid == root { self.top_layer.hoisted() } else { &[] };
+                self.box_children.rebuild(store, &self.top_layer, pid, extras, &env);
+            }
+            if self.box_children.get(store, pid) != self.resp_order_scratch.as_slice() {
+                self.mark_dirty(store, pid);
+                changed = true;
+            }
+        }
+        self.ordered_parents.truncate(write);
+        changed
+    }
+
+    /// Nearest live non-`display: contents` ancestor of `id` (climbing through contents wrappers).
+    pub(super) fn nearest_box_parent(&self, store: &NodeStore, id: NodeId) -> Option<NodeId> {
+        let mut cur = store.parent(id).filter(|&p| p != id);
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            let p = cur.filter(|&p| store.is_live(p))?;
+            if !self.was_contents.get(p.index()).copied().unwrap_or(false) { return Some(p); }
+            cur = store.parent(p).filter(|&gp| gp != p);
+        }
+        None
+    }
+
     #[inline]
     pub(super) fn mark_inherit_full(&mut self) {
         self.inherit_dirty = true;
@@ -75,11 +121,8 @@ impl TaffyStoreLayout {
             }
         }
         if promote_box_parent {
-            // If `target` itself flipped `display: contents`, its parent owns the flattened list;
-            // if `target` or an ancestor is `display: contents`, keep climbing to the nearest
-            // box-generating ancestor (or `root_id`).
-            let flipped_contents =
-                self.display_change_reshapes_boxes(store, target, interaction);
+            let flipped_contents = display_env!(self, interaction).is_display_contents(store, target)
+                != self.was_contents.get(target.index()).copied().unwrap_or(false);
             if flipped_contents
                 && target != root_id
                 && let Some(p) = store.parent(target).filter(|&p| p != target)
@@ -162,52 +205,27 @@ impl TaffyStoreLayout {
         };
         for &r in &changes.removed {
             let ridx = r.index();
-            if ridx >= self.rect_gen.len() || (self.rect_gen[ridx] == 0 && !self.was_contents[ridx])
-            {
-                continue;
-            }
-            let Some(anc) = self.live_inherit_ancestor(store, r) else {
-                return false;
-            };
-            if !self.has_valid_boundary_at_or_above(store, anc, root) && !in_hidden_subtree(anc) {
-                return false;
-            }
+            if ridx >= self.rect_gen.len() || (self.rect_gen[ridx] == 0 && !self.was_contents[ridx]) { continue; }
+            let Some(anc) = self.live_inherit_ancestor(store, r) else { return false; };
+            if !self.has_valid_boundary_at_or_above(store, anc, root) && !in_hidden_subtree(anc) { return false; }
         }
         for &p in &changes.children {
-            if store.is_inline(p) || store.is_inline_context_root(p) {
-                continue;
-            }
-            if !store.is_live(p) {
-                return false;
-            }
+            if store.is_inline(p) || store.is_inline_context_root(p) { continue; }
+            if !store.is_live(p) { return false; }
             let pidx = p.index();
-            if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(p) {
-                return false;
-            }
-            if !self.has_valid_boundary_at_or_above(store, p, root) && !in_hidden_subtree(p) {
-                return false;
-            }
+            if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(p) { return false; }
+            if !self.has_valid_boundary_at_or_above(store, p, root) && !in_hidden_subtree(p) { return false; }
             let prev = self.prev_child_count.get(pidx).copied().unwrap_or(0) as usize;
             let mut kept = 0usize;
             for &c in store.children(p) {
-                if store.is_inline(c) {
-                    continue;
-                }
+                if store.is_inline(c) { continue; }
                 let cidx = c.index();
-                if cidx < self.node_gens.len()
-                    && self.node_gens[cidx] == gen_tag(c)
-                    && self.inherit_parent[cidx] == p
-                {
-                    kept += 1;
-                }
+                if cidx < self.node_gens.len() && self.node_gens[cidx] == gen_tag(c) && self.inherit_parent[cidx] == p { kept += 1; }
             }
             let mut removed_from_p = 0usize;
             for &r in &changes.removed {
                 let ridx = r.index();
-                if ridx < self.node_gens.len()
-                    && self.node_gens[ridx] == gen_tag(r)
-                    && self.inherit_parent[ridx] == p
-                {
+                if ridx < self.node_gens.len() && self.node_gens[ridx] == gen_tag(r) && self.inherit_parent[ridx] == p {
                     removed_from_p += 1;
                 }
             }
@@ -356,16 +374,22 @@ impl TaffyStoreLayout {
         self.resolved_rtl.get(id.index()).copied() != Some(rtl)
     }
 
-    /// A `display` / hidden-input / pseudo-state change on `id` reshapes box children only when
-    /// it flips whether `id` is `display: contents`.
-    pub(super) fn display_change_reshapes_boxes(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        display_env!(self, interaction).is_display_contents(store, id)
-            != self.was_contents.get(id.index()).copied().unwrap_or(false)
+    pub(super) fn display_change_reshapes_boxes(&self, store: &NodeStore, id: NodeId, interaction: Option<&InteractionTracker>) -> bool {
+        let env = display_env!(self, interaction);
+        let idx = id.index();
+        if env.is_display_contents(store, id) != self.was_contents.get(idx).copied().unwrap_or(false) {
+            return true;
+        }
+        if !store.children(id).is_empty() {
+            let now_ordered = matches!(env.display(store, id), NvDisplay::Flex | NvDisplay::InlineFlex | NvDisplay::Grid);
+            let kids = self.box_children.get(store, id);
+            let now_reordered = now_ordered && kids.iter().any(|&c| env.effective_order(store, c) != 0);
+            if now_reordered != self.box_children.is_ordered(id) { return true; }
+            if now_ordered && !self.was_ordered.get(idx).copied().unwrap_or(false)
+                && self.responsive_node_count > 0 && kids.iter().any(|&c| store.has::<Responsive>(c))
+            { return true; }
+        }
+        false
     }
 
     pub(super) fn propagate_inheritance(
@@ -386,6 +410,12 @@ impl TaffyStoreLayout {
         self.inherit_stack.clear();
         if do_full {
             self.inherit_dirty_roots.clear();
+            self.ordered_parents.clear();
+            self.ordered_parent_epoch = self.ordered_parent_epoch.wrapping_add(1);
+            if self.ordered_parent_epoch == 0 {
+                self.ordered_parent_marks.fill((0, 0));
+                self.ordered_parent_epoch = 1;
+            }
             self.inherit_walks = self.inherit_walks.wrapping_add(1);
             self.full_inherit_walks = self.full_inherit_walks.wrapping_add(1);
             self.inherit_stack.push((
@@ -461,48 +491,48 @@ impl TaffyStoreLayout {
                 store.parent(id).unwrap_or(NodeId::NULL)
             };
             self.resolved_rtl[idx] = rtl;
-            let contents = id != root
-                && display_env!(self, interaction).is_display_contents(store, id);
-            let contents_changed = !was_visited || self.was_contents[idx] != contents;
-            // A flip between `contents` and a box (`@media`, pseudo-state) reshapes this node's
-            // parent's box children and its own layout: cached Taffy outputs of either shape are
-            // stale. On a subtree walk, also climb to the nearest non-`contents` ancestor `p`
-            // and rebuild its flattened `box_children` in case `p` was outside the subtree.
-            if self.was_contents[idx] != contents {
-                self.was_contents[idx] = contents;
-                self.mark_dirty(store, id);
-                if !do_full && id != root {
-                    let mut anc = store.parent(id);
-                    for _ in 0..crate::MAX_TREE_DEPTH {
-                        match anc {
-                            Some(p)
-                                if p != root
-                                    && self.was_contents.get(p.index()).copied().unwrap_or(false) =>
-                            {
-                                anc = store.parent(p).filter(|&gp| gp != p);
-                            }
-                            _ => break,
+            let env = display_env!(self, interaction);
+            let contents = id != root && env.is_display_contents(store, id);
+            let now_ordered = matches!(
+                env.display(store, id),
+                NvDisplay::Flex | NvDisplay::InlineFlex | NvDisplay::Grid
+            );
+            let ordered_changed = !was_visited || self.was_ordered[idx] != now_ordered;
+            self.was_ordered[idx] = now_ordered;
+            let mark = (self.ordered_parent_epoch, id.generation());
+            if !contents
+                && !store.is_inline_context_root(id)
+                && !store.children(id).is_empty()
+                && (now_ordered || self.box_children.is_flattened(id))
+                && idx < self.ordered_parent_marks.len()
+                && self.ordered_parent_marks[idx] != mark
+            {
+                self.ordered_parent_marks[idx] = mark;
+                self.ordered_parents.push(id);
+            }
+            let contents_changed = !was_visited || self.was_contents[idx] != contents || ordered_changed;
+        if self.was_contents[idx] != contents {
+            self.was_contents[idx] = contents;
+            self.mark_dirty(store, id);
+            if !do_full && id != root {
+                let mut anc = store.parent(id);
+                for _ in 0..crate::MAX_TREE_DEPTH {
+                    match anc {
+                        Some(p) if p != root && self.was_contents.get(p.index()).copied().unwrap_or(false) => {
+                            anc = store.parent(p).filter(|&gp| gp != p);
                         }
-                    }
-                    if let Some(p) = anc
-                        && store.is_live(p)
-                        && !store.is_inline_context_root(p)
-                    {
-                        let env = display_env!(self, interaction);
-                        let extras = if p == root {
-                            self.top_layer.hoisted()
-                        } else {
-                            &[]
-                        };
-                        self.box_children
-                            .rebuild(store, &self.top_layer, p, extras, &env);
-                        if p == root {
-                            self.full_layout_needed = true;
-                        }
-                        self.mark_dirty(store, p);
+                        _ => break,
                     }
                 }
+                if let Some(p) = anc && store.is_live(p) && !store.is_inline_context_root(p) {
+                    let env = display_env!(self, interaction);
+                    let extras = if p == root { self.top_layer.hoisted() } else { &[] };
+                    self.box_children.rebuild(store, &self.top_layer, p, extras, &env);
+                    if p == root { self.full_layout_needed = true; }
+                    self.mark_dirty(store, p);
+                }
             }
+        }
             self.was_transformed[idx] =
                 has_effective_transform(store, id, &display_env!(self, interaction), interaction);
             self.resolved_text[idx] = text;
@@ -557,7 +587,7 @@ impl TaffyStoreLayout {
                 }
                 continue;
             }
-            if dir_changed {
+            if dir_changed || ordered_changed {
                 self.mark_dirty(store, id);
             }
             if id != root {

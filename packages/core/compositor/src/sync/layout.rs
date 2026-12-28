@@ -45,6 +45,11 @@ impl CompositorScene {
                 mark(self, target);
             }
         }
+        for &id in env.layout_scene.changed_concentric() {
+            if env.store.is_connected(id) {
+                mark(self, id);
+            }
+        }
         if let Some(paras) = env.layout_scene.paragraphs() {
             for &pid in paras
                 .dirty_layout_paragraphs()

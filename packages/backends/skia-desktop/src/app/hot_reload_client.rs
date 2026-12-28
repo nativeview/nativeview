@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use nativeview_engine::HotPatchMsg;
 
-pub use nv_runtime::{resolve_dylib_path, HotReloadClient};
+pub use nv_runtime::{HotReloadClient, resolve_dylib_path};
 
 impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
     /// Processes a 2-tier hot-reload message from `nv dev` and returns `true` when the app
@@ -64,7 +64,13 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                         return Err(err);
                     }
                 };
-                match self.app.reload(&resolved, self.surface_id, *generation, *base_generation, place_remap) {
+                match self.app.reload(
+                    &resolved,
+                    self.surface_id,
+                    *generation,
+                    *base_generation,
+                    place_remap,
+                ) {
                     Ok(new_gen) => {
                         self.reset_replica_after_reload(layout);
                         let swap_ms = t0.elapsed().as_millis();
@@ -86,6 +92,7 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
                 message,
                 latency_ms,
             } => {
+                self.pending_dev_statuses.push(message.clone());
                 self.status_banner = Some(if *latency_ms > 0 {
                     format!("{message} ({latency_ms}ms)")
                 } else {
@@ -121,48 +128,71 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
     #[cfg(feature = "devtools")]
     pub fn handle_devtools_request(&mut self, raw_req: &[u8]) -> (Vec<u8>, bool) {
         use nativeview_engine::devtools::{
-            DevToolsContext, DevToolsRequest, DevToolsResponse, NodeHeatInfo, ReadOnlyStore,
+            DevToolsContext, DevToolsRequest, DevToolsResponse, NodeHeatInfo, OverlayFlags,
+            ReadOnlyStore,
         };
-        use nativeview_layout::{compute_node_diagnostics, StoreLayoutEngine};
+        use nativeview_layout::{StoreLayoutEngine, compute_node_diagnostics};
 
         let req = match DevToolsRequest::from_bytes(raw_req) {
             Ok(r) => r,
             Err(err) => {
-                let b = DevToolsResponse::Error { code: 400, message: format!("invalid devtools request: {err}") }
-                    .to_bytes()
-                    .unwrap_or_default();
+                let b = DevToolsResponse::Error {
+                    code: 400,
+                    message: format!("invalid devtools request: {err}"),
+                }
+                .to_bytes()
+                .unwrap_or_default();
                 return (b, false);
             }
         };
 
-        let is_mutation = matches!(req, DevToolsRequest::SetFieldOverride { .. } | DevToolsRequest::ResetOverrides { .. });
+        let is_mutation = matches!(
+            req,
+            DevToolsRequest::SetFieldOverride { .. } | DevToolsRequest::ResetOverrides { .. }
+        );
         let vp = self.viewport;
         let (resp, effects) = if is_mutation {
-            self.devtools.handle(&req, &mut self.replica, &DevToolsContext::noop(vp))
+            self.devtools
+                .handle(&req, &mut self.replica, &DevToolsContext::noop(vp))
         } else {
             let overlay = &*self.debug_overlay;
             let lt = self.replica.backend().layout_tree();
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags: overlay.flags_bits(),
+                overlay_flags: OverlayFlags(overlay.flags_bits()),
                 selected_node: overlay.selected_node(),
                 hovered_node: overlay.hovered_node(),
                 layout_of: &|id| lt.layout_of(id),
-                background_of: &|store, id| Some(lt.scene().style_cascade().scalar(
-                    store, id, nativeview_tables::tables::Visual::BACKGROUND,
-                )),
-                diagnostics_of: &|s, id, rect| compute_node_diagnostics(s, id, rect, vp, lt.layout_engine().box_edges_of(id)),
+                background_of: &|store, id| {
+                    Some(lt.scene().style_cascade().scalar(
+                        store,
+                        id,
+                        nativeview_tables::tables::Visual::BACKGROUND,
+                    ))
+                },
+                diagnostics_of: &|s, id, rect| {
+                    compute_node_diagnostics(s, id, rect, vp, lt.layout_engine().box_edges_of(id))
+                },
                 hit_test: &|s, x, y| lt.scene().hit_test_painted(s, x, y),
                 heat_of: &|id| {
-                    overlay.heat_of(id).map_or_else(NodeHeatInfo::default, |(d, p, l)| NodeHeatInfo {
-                        dirty_commits: d, paint_reemits: p, layout_commits: l,
-                    })
+                    overlay
+                        .heat_of(id)
+                        .map_or_else(NodeHeatInfo::default, |(d, p, l)| NodeHeatInfo {
+                            dirty_commits: d,
+                            paint_reemits: p,
+                            layout_commits: l,
+                        })
                 },
                 origins_of: &|nodes, fields| self.app.origins_of(nodes, fields),
                 reactivity_graph: &|| self.app.reactivity_graph(),
                 animations: &|| {
                     let mut out = self.tick_hooks.collect_active_animations();
-                    out.extend(self.replica.backend().frame_hooks().collect_active_animations());
+                    out.extend(
+                        self.replica
+                            .backend()
+                            .frame_hooks()
+                            .collect_active_animations(),
+                    );
                     out
                 },
                 component_page: &|cp_req| self.app.component_page(cp_req),
@@ -172,13 +202,22 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         };
 
         let mut redraw = effects.mutated_store;
-        if let Some(bits) = effects.overlay_flags { self.set_debug_overlay_flags_bits(bits); redraw = true; }
-        if let Some(sel) = effects.selected_node { self.debug_overlay.set_selected_node(sel); redraw = true; }
-        if let Some(hov) = effects.hovered_node { self.debug_overlay.set_hovered_node(hov); redraw = true; }
+        if let Some(bits) = effects.overlay_flags {
+            self.set_debug_overlay_flags_bits(bits.bits());
+            redraw = true;
+        }
+        if let Some(sel) = effects.selected_node {
+            self.debug_overlay.set_selected_node(sel);
+            redraw = true;
+        }
+        if let Some(hov) = effects.hovered_node {
+            self.debug_overlay.set_hovered_node(hov);
+            redraw = true;
+        }
         if let Some(step_ms) = effects.step_ms
-            && step_ms > 0.0
+            && step_ms.raw() > 0.0
         {
-            let _ = self.scrub_animations_dt(step_ms * 1e-3);
+            let _ = self.scrub_animations_dt(step_ms.raw() * 1e-3);
             redraw = true;
         }
         if effects.component_page_changed {
@@ -207,7 +246,9 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         let layout = self
             .layout_choice
             .build_layout_engine_with(self.host_bridge.as_deref())?;
-        let new_gen = self.app.reload_from_module(new_module, base_generation, place_remap)?;
+        let new_gen = self
+            .app
+            .reload_from_module(new_module, base_generation, place_remap)?;
         self.reset_replica_after_reload(layout);
         let swap_ms = t0.elapsed().as_millis();
         self.status_banner = Some(format!(
@@ -247,4 +288,3 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         let _ = self.report_host_environment();
     }
 }
-

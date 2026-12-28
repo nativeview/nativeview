@@ -1,20 +1,18 @@
-//! Bounded, panic-free SVG path `d="..."` parser (every SVG 1.1 / 2 path command: `M/m`, `L/l`,
-//! `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `A/a`, `Z/z`, implicit repeated commands, compact
-//! signs/decimals/arc flags, scientific notation).
+//! Bounded, panic-free SVG path `d="..."` parser delegating to [`nativeview_abi::svg_path`]
+//! (single-source SVG 1.1 / 2 path parser shared with `BoxShape::from_svg_path`).
 
-use nativeview_abi::num::parse_f32;
+use nativeview_abi::svg_path;
 
 use super::VectorPathCmd;
-use crate::arc::push_arc;
 
 /// Maximum accepted SVG `d="..."` byte length (bounds adversarial inputs).
-pub const MAX_SVG_PATH_INPUT_BYTES: usize = 256 * 1024;
+pub const MAX_SVG_PATH_INPUT_BYTES: usize = svg_path::MAX_SVG_PATH_INPUT_BYTES;
 
 /// Maximum emitted [`VectorPathCmd`] count per parsed path string.
-pub const MAX_SVG_PATH_COMMANDS: usize = 16_384;
+pub const MAX_SVG_PATH_COMMANDS: usize = svg_path::MAX_SVG_PATH_COMMANDS;
 
 /// Maximum finite coordinate magnitude accepted from untrusted SVG path data.
-pub(super) const MAX_SVG_COORD_ABS: f32 = 1.0e7;
+pub(super) const MAX_SVG_COORD_ABS: f32 = svg_path::MAX_SVG_COORD_ABS;
 
 /// Parses an SVG `d="..."` path data string into absolute [`VectorPathCmd`]s.
 ///
@@ -39,350 +37,25 @@ pub(crate) fn parse_path_with_limits(
     max_bytes: usize,
     max_commands: usize,
 ) -> (Vec<VectorPathCmd>, bool) {
-    if d.len() > max_bytes {
-        return (Vec::new(), true);
-    }
-    let bytes = d.as_bytes();
-    let mut i = 0usize;
     let mut out = Vec::new();
-    let mut cmd: u8 = 0;
-    let mut cur_x = 0.0f32;
-    let mut cur_y = 0.0f32;
-    let mut start_x = 0.0f32;
-    let mut start_y = 0.0f32;
-    let mut last_ctrl_quad: Option<(f32, f32)> = None;
-    let mut last_ctrl_cubic: Option<(f32, f32)> = None;
-
-    while i < bytes.len() && out.len() < max_commands {
-        skip_separators(bytes, &mut i);
-        if i >= bytes.len() {
-            break;
-        }
-        let b = bytes[i];
-        if b.is_ascii_alphabetic() {
-            cmd = b;
-            i += 1;
-            if matches!(cmd, b'Z' | b'z') {
-                out.push(VectorPathCmd::Close);
-                cur_x = start_x;
-                cur_y = start_y;
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-                cmd = 0;
-                continue;
-            }
-            if !matches!(
-                cmd,
-                b'M' | b'm'
-                    | b'L'
-                    | b'l'
-                    | b'H'
-                    | b'h'
-                    | b'V'
-                    | b'v'
-                    | b'Q'
-                    | b'q'
-                    | b'T'
-                    | b't'
-                    | b'C'
-                    | b'c'
-                    | b'S'
-                    | b's'
-                    | b'A'
-                    | b'a'
-            ) {
-                break;
-            }
-        } else if cmd == 0 {
-            break;
-        }
-
-        let is_rel = cmd.is_ascii_lowercase();
-        match cmd {
-            b'M' | b'm' => {
-                let (Some(x), Some(y)) =
-                    (next_svg_number(bytes, &mut i), next_svg_number(bytes, &mut i))
-                else {
-                    break;
-                };
-                let (nx, ny) = if is_rel { (cur_x + x, cur_y + y) } else { (x, y) };
-                if !coord_valid(nx) || !coord_valid(ny) {
-                    break;
-                }
-                cur_x = nx;
-                cur_y = ny;
-                start_x = nx;
-                start_y = ny;
-                out.push(VectorPathCmd::MoveTo(nx, ny));
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-                // Per SVG spec, subsequent coordinate pairs after M/m are implicit L/l.
-                cmd = if is_rel { b'l' } else { b'L' };
-            }
-            b'L' | b'l' => {
-                let (Some(x), Some(y)) =
-                    (next_svg_number(bytes, &mut i), next_svg_number(bytes, &mut i))
-                else {
-                    break;
-                };
-                let (nx, ny) = if is_rel { (cur_x + x, cur_y + y) } else { (x, y) };
-                if !coord_valid(nx) || !coord_valid(ny) {
-                    break;
-                }
-                cur_x = nx;
-                cur_y = ny;
-                out.push(VectorPathCmd::LineTo(nx, ny));
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-            }
-            b'H' | b'h' => {
-                let Some(x) = next_svg_number(bytes, &mut i) else {
-                    break;
-                };
-                let nx = if is_rel { cur_x + x } else { x };
-                if !coord_valid(nx) {
-                    break;
-                }
-                cur_x = nx;
-                out.push(VectorPathCmd::LineTo(cur_x, cur_y));
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-            }
-            b'V' | b'v' => {
-                let Some(y) = next_svg_number(bytes, &mut i) else {
-                    break;
-                };
-                let ny = if is_rel { cur_y + y } else { y };
-                if !coord_valid(ny) {
-                    break;
-                }
-                cur_y = ny;
-                out.push(VectorPathCmd::LineTo(cur_x, cur_y));
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-            }
-            b'Q' | b'q' => {
-                let (Some(cx), Some(cy), Some(x), Some(y)) = (
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                ) else {
-                    break;
-                };
-                let (acx, acy, ax, ay) = if is_rel {
-                    (cur_x + cx, cur_y + cy, cur_x + x, cur_y + y)
-                } else {
-                    (cx, cy, x, y)
-                };
-                if !coord_valid(acx) || !coord_valid(acy) || !coord_valid(ax) || !coord_valid(ay) {
-                    break;
-                }
-                out.push(VectorPathCmd::QuadTo(acx, acy, ax, ay));
-                last_ctrl_quad = Some((acx, acy));
-                last_ctrl_cubic = None;
-                cur_x = ax;
-                cur_y = ay;
-            }
-            b'T' | b't' => {
-                let (Some(x), Some(y)) =
-                    (next_svg_number(bytes, &mut i), next_svg_number(bytes, &mut i))
-                else {
-                    break;
-                };
-                let (acx, acy) = match last_ctrl_quad {
-                    Some((px, py)) => (2.0 * cur_x - px, 2.0 * cur_y - py),
-                    None => (cur_x, cur_y),
-                };
-                let (ax, ay) = if is_rel { (cur_x + x, cur_y + y) } else { (x, y) };
-                if !coord_valid(acx) || !coord_valid(acy) || !coord_valid(ax) || !coord_valid(ay) {
-                    break;
-                }
-                out.push(VectorPathCmd::QuadTo(acx, acy, ax, ay));
-                last_ctrl_quad = Some((acx, acy));
-                last_ctrl_cubic = None;
-                cur_x = ax;
-                cur_y = ay;
-            }
-            b'C' | b'c' => {
-                let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) = (
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                ) else {
-                    break;
-                };
-                let (ax1, ay1, ax2, ay2, ax, ay) = if is_rel {
-                    (
-                        cur_x + x1,
-                        cur_y + y1,
-                        cur_x + x2,
-                        cur_y + y2,
-                        cur_x + x,
-                        cur_y + y,
-                    )
-                } else {
-                    (x1, y1, x2, y2, x, y)
-                };
-                if !coord_valid(ax1)
-                    || !coord_valid(ay1)
-                    || !coord_valid(ax2)
-                    || !coord_valid(ay2)
-                    || !coord_valid(ax)
-                    || !coord_valid(ay)
-                {
-                    break;
-                }
-                out.push(VectorPathCmd::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
-                last_ctrl_cubic = Some((ax2, ay2));
-                last_ctrl_quad = None;
-                cur_x = ax;
-                cur_y = ay;
-            }
-            b'S' | b's' => {
-                let (Some(x2), Some(y2), Some(x), Some(y)) = (
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                ) else {
-                    break;
-                };
-                let (ax1, ay1) = match last_ctrl_cubic {
-                    Some((px, py)) => (2.0 * cur_x - px, 2.0 * cur_y - py),
-                    None => (cur_x, cur_y),
-                };
-                let (ax2, ay2, ax, ay) = if is_rel {
-                    (cur_x + x2, cur_y + y2, cur_x + x, cur_y + y)
-                } else {
-                    (x2, y2, x, y)
-                };
-                if !coord_valid(ax1)
-                    || !coord_valid(ay1)
-                    || !coord_valid(ax2)
-                    || !coord_valid(ay2)
-                    || !coord_valid(ax)
-                    || !coord_valid(ay)
-                {
-                    break;
-                }
-                out.push(VectorPathCmd::CubicTo(ax1, ay1, ax2, ay2, ax, ay));
-                last_ctrl_cubic = Some((ax2, ay2));
-                last_ctrl_quad = None;
-                cur_x = ax;
-                cur_y = ay;
-            }
-            b'A' | b'a' => {
-                let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(x), Some(y)) = (
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_flag(bytes, &mut i),
-                    next_svg_flag(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                    next_svg_number(bytes, &mut i),
-                ) else {
-                    break;
-                };
-                let (ax, ay) = if is_rel { (cur_x + x, cur_y + y) } else { (x, y) };
-                if !coord_valid(ax) || !coord_valid(ay) {
-                    break;
-                }
-                push_arc(&mut out, (cur_x, cur_y), (rx, ry), rot, large, sweep, (ax, ay));
-                last_ctrl_quad = None;
-                last_ctrl_cubic = None;
-                cur_x = ax;
-                cur_y = ay;
-            }
-            _ => break,
-        }
-    }
-    // One arc appends up to 4 cubics past the loop's bound check.
-    skip_separators(bytes, &mut i);
-    let capped = out.len() > max_commands || (out.len() == max_commands && i < bytes.len());
-    out.truncate(max_commands);
+    let (_, capped) = svg_path::parse_svg_path_into(d, max_bytes, max_commands, |cmd| {
+        out.push(cmd);
+    });
     (out, capped)
 }
 
-/// Scans one arc flag: exactly one `0` or `1` character, so packed flags (`0 01`, `11`) split.
-fn next_svg_flag(bytes: &[u8], i: &mut usize) -> Option<bool> {
-    skip_separators(bytes, i);
-    let flag = match bytes.get(*i)? {
-        b'0' => false,
-        b'1' => true,
-        _ => return None,
-    };
-    *i += 1;
-    Some(flag)
-}
-
+/// Scans one SVG number token (delegating to [`nativeview_abi::svg_path::next_svg_number`]).
+#[cfg(feature = "markup")]
 #[inline]
-fn skip_separators(bytes: &[u8], i: &mut usize) {
-    while *i < bytes.len() {
-        let b = bytes[*i];
-        if b.is_ascii_whitespace() || b == b',' {
-            *i += 1;
-        } else {
-            break;
-        }
-    }
-}
-
-/// Scans one SVG number token (handles compact signs like `10-20`, adjacent decimals like
-/// `0.5.5`, leading dot `.5`, and scientific notation `1e-3`). Shared with the markup parser's
-/// number lists (`viewBox`, `points`, `transform`).
 pub(crate) fn next_svg_number(bytes: &[u8], i: &mut usize) -> Option<f32> {
-    skip_separators(bytes, i);
-    if *i >= bytes.len() {
-        return None;
-    }
-    let start = *i;
-    if matches!(bytes[*i], b'+' | b'-') {
-        *i += 1;
-    }
-    let mut saw_digit = false;
-    while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-        saw_digit = true;
-        *i += 1;
-    }
-    if *i < bytes.len() && bytes[*i] == b'.' {
-        *i += 1;
-        while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-            saw_digit = true;
-            *i += 1;
-        }
-    }
-    if !saw_digit {
-        *i = start;
-        return None;
-    }
-    if *i < bytes.len() && matches!(bytes[*i], b'e' | b'E') {
-        let exp_start = *i;
-        *i += 1;
-        if *i < bytes.len() && matches!(bytes[*i], b'+' | b'-') {
-            *i += 1;
-        }
-        let mut exp_digits = false;
-        while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-            exp_digits = true;
-            *i += 1;
-        }
-        if !exp_digits {
-            *i = exp_start;
-        }
-    }
-    let s = core::str::from_utf8(&bytes[start..*i]).ok()?;
-    let val = parse_f32(s)?;
-    coord_valid(val).then_some(val)
+    svg_path::next_svg_number(bytes, i)
 }
 
 /// Finite and within [`MAX_SVG_COORD_ABS`]: the range every picture coordinate must stay in.
+#[cfg(feature = "markup")]
 #[inline]
 pub(crate) fn coord_valid(v: f32) -> bool {
-    v.is_finite() && v.abs() <= MAX_SVG_COORD_ABS
+    svg_path::coord_valid(v)
 }
 
 #[cfg(test)]

@@ -84,7 +84,7 @@ impl ChronoArchiveCompiler<'_> {
         if let Some(gl) = scene.words_of::<Glass>(idx) {
             let variant = Glass::VARIANT.get(gl);
             if !variant.is_container() {
-                let flags = Glass::GLASS_FLAGS.get(gl);
+                let flags = Glass::GLASS_FLAGS.get(gl).0;
                 let optics = variant.resolve_optics(
                     Glass::REFRACTION.get(gl),
                     Glass::SPECULAR.get(gl),
@@ -166,7 +166,7 @@ impl ChronoArchiveCompiler<'_> {
         if let Some(gl) = scene.words_of::<Glass>(idx) {
             let variant = Glass::VARIANT.get(gl);
             if !variant.is_container() && w > 0.0 && h > 0.0 {
-                let flags = Glass::GLASS_FLAGS.get(gl);
+                let flags = Glass::GLASS_FLAGS.get(gl).0;
                 let optics = variant.resolve_optics(
                     Glass::REFRACTION.get(gl),
                     Glass::SPECULAR.get(gl),
@@ -336,7 +336,7 @@ impl ChronoArchiveCompiler<'_> {
 
         // WidgetStyle flags (`privacy_sensitive`, `accentable`).
         if let Some(ws) = scene.words_of::<WidgetStyle>(idx) {
-            let flags = WidgetStyle::STYLE_FLAGS.get(ws);
+            let flags = WidgetStyle::STYLE_FLAGS.get(ws).0;
             if (flags & WIDGET_STYLE_PRIVACY_SENSITIVE) != 0 {
                 node_items = vec![DlItem::effect(
                     self.alloc_id(),

@@ -240,6 +240,114 @@ impl BackDialogDismissFacts<'_> {
     }
 }
 
+/// Facts about an open plain `Overlay` element (`[data-nv-overlay="open"]`, neither `<dialog>`
+/// nor native `HtmlSemantics` `[popover]`) for Back dismissal.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BackPlainOverlayFacts<'a> {
+    /// `data-nv-overlay` attribute value (`"open"`).
+    pub overlay_state: Option<&'a str>,
+    /// `data-nv-overlay-close` attribute value (`"closerequest"`, `"any"`, `"none"`, or absent).
+    pub close_policy: Option<&'a str>,
+    /// `true` when the plain overlay is modal (`aria-modal="true"` or active focus trap).
+    pub modal: bool,
+    /// `true` when the element carries a native `HtmlSemantics` `popover="manual"` (not promoted
+    /// from a plain `Overlay` via `data-nv-plain-popover`), such as a toast viewport.
+    pub native_manual_popover: bool,
+    /// Self or an ancestor has `[inert]` / `[hidden]`.
+    pub inert_or_hidden: bool,
+    /// Element has a non-empty layout box (`width > 0 || height > 0`).
+    pub rendered: bool,
+}
+
+impl BackPlainOverlayFacts<'_> {
+    /// Returns `true` when this plain overlay is open, rendered, and not inert/hidden.
+    #[inline]
+    pub fn is_open_active(&self) -> bool {
+        self.overlay_state
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("open"))
+            && !self.inert_or_hidden
+            && self.rendered
+            && !self.native_manual_popover
+    }
+
+    /// Returns `true` when Back (`Escape`, TV remote Back, or gamepad B) may dismiss this plain
+    /// overlay: requires an explicit `data-nv-overlay-close` of `"closerequest"` or `"any"`.
+    /// Absent `data-nv-overlay-close` (`None`) means passive / `MANUAL` / `Toast` and never
+    /// swallows Back (matching non-modal `<dialog>` defaulting to `none`).
+    #[inline]
+    pub fn can_dismiss(&self) -> bool {
+        if !self.is_open_active() {
+            return false;
+        }
+        self.close_policy.map(str::trim).is_some_and(|v| {
+            v.eq_ignore_ascii_case("closerequest") || v.eq_ignore_ascii_case("any")
+        })
+    }
+
+    /// Returns `true` when this plain overlay is a non-dismissible modal that blocks Back from
+    /// reaching background routes or lower overlays.
+    #[inline]
+    pub fn blocks_back(&self) -> bool {
+        self.is_open_active() && self.modal && !self.can_dismiss()
+    }
+}
+
+/// CSS selector for non-dialog open overlays, gating `:popover-open` on [`WebCap::Popover`] so
+/// Chromium < 114 Smart TV engines never throw `SyntaxError` from `querySelectorAll`.
+#[inline]
+pub const fn non_dialog_overlay_selector(supports_popover: bool) -> &'static str {
+    if supports_popover {
+        "[popover]:popover-open,[data-nv-overlay=open]"
+    } else {
+        "[data-nv-overlay=open]"
+    }
+}
+
+/// Parses monotonic `data-nv-overlay-order` attribute values stamped by `nativeview-web-html-web`.
+#[inline]
+pub fn parse_overlay_order(attr: Option<&str>) -> Option<u64> {
+    attr?.trim().parse::<u64>().ok().filter(|&v| v > 0)
+}
+
+/// Stacking priority key for one open Back-overlay candidate across dialogs, popovers, and plain
+/// overlays: explicit top-layer show order (`data-nv-overlay-order`) wins when present; otherwise
+/// falls back to `fallback_tier` (`3` = nested inside modal dialog, `2` = modal dialog,
+/// `1` = popover/plain overlay, `0` = non-modal dialog) and document order (`dom_index`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BackOverlayRank {
+    /// `Some(order)` when stamped by the top-layer runtime (`0` when unstamped).
+    pub order: u64,
+    /// Fallback tier used when `order == 0`.
+    pub fallback_tier: u8,
+    /// Document order tie-breaker (later wins).
+    pub dom_index: usize,
+}
+
+impl BackOverlayRank {
+    /// Builds a rank key for a candidate with optional `order`, `fallback_tier`, and `dom_index`.
+    #[inline]
+    pub const fn new(order: Option<u64>, fallback_tier: u8, dom_index: usize) -> Self {
+        Self {
+            order: match order {
+                Some(v) => v,
+                None => 0,
+            },
+            fallback_tier,
+            dom_index,
+        }
+    }
+}
+
+/// Picks the index of the highest-ranked Back-overlay candidate (`None` when `ranks` is empty).
+#[inline]
+pub fn pick_topmost_back_overlay(ranks: &[BackOverlayRank]) -> Option<usize> {
+    ranks
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, rank)| rank)
+        .map(|(idx, _)| idx)
+}
+
 /// Where DOM focus is, relative to a Select's target element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DomFocus {

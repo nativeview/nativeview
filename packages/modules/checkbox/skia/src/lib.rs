@@ -17,7 +17,9 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_checkbox::policy::{
     checkbox_accent_color, checkbox_border_color, checkbox_border_width, checkbox_check_color,
     checkbox_corner_radius, checkbox_fill_color,
@@ -33,15 +35,10 @@ use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CheckboxSkiaSystem;
 
-impl SkiaTableSystem for CheckboxSkiaSystem {
+impl CompositorTableSystem for CheckboxSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Checkbox::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -52,6 +49,13 @@ impl SkiaTableSystem for CheckboxSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         TableSet::of([Visual::slot(), Interaction::slot(), Layout::slot()])
+    }
+}
+
+impl SkiaTableSystem for CheckboxSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

@@ -15,12 +15,12 @@ use core::marker::PhantomData;
 use core::panic::Location;
 
 use nativeview_reactive::{
-    create_child_scope, create_child_scope_at, create_effect_with_payload_in_scope,
-    current_scope_id, in_scope, provide_context_in_scope, try_use_context, untrack, ChildPlace,
-    ScopeId, SuspenseContext, SuspenseRegistry,
+    ChildPlace, ScopeId, SuspenseContext, SuspenseRegistry, create_child_scope,
+    create_child_scope_at, create_effect_with_payload_in_scope, current_scope_id, in_scope,
+    provide_context_in_scope, try_use_context, untrack,
 };
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::{AnyView, View};
 
@@ -32,19 +32,27 @@ pub use list::For;
 pub use progressive::{Deferred, MountBudget, ProgressiveHandle, ProgressiveMount};
 pub use range::ForKeyedRange;
 pub use retain::{
-    KeepAlive, KeepAliveSwitch, MemoryPressurePolicy, RetainPolicy, RetainSet, RetainSlot,
-    SuspendedHideMode, DEFAULT_MAX_HIDDEN, DEFAULT_MAX_SNAPSHOTS,
+    DEFAULT_MAX_HIDDEN, DEFAULT_MAX_SNAPSHOTS, KeepAlive, KeepAliveSwitch, MemoryPressurePolicy,
+    RetainPolicy, RetainSet, RetainSlot, SuspendedHideMode,
 };
 pub use split::{
-    clear_split_chunk_prefetcher, clear_wasm_chunk_loader, is_valid_chunk_id,
-    is_wasm_chunk_loaded, load_wasm_chunk, mark_split_chunk_loaded, prefetch_split_chunk,
-    reset_wasm_chunk_cache, set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
+    ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, LoadWasmChunkFuture, MAX_CHUNK_ID_LEN,
+    SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT, SPLIT_HOST_PREFETCH_FN,
+    SPLIT_SYMBOL_PREFIX, SplitChunk, SplitChunkError, clear_split_chunk_prefetcher,
+    clear_wasm_chunk_loader, is_valid_chunk_id, is_wasm_chunk_loaded, load_wasm_chunk,
+    mark_split_chunk_loaded, prefetch_split_chunk, reset_wasm_chunk_cache,
+    set_default_split_chunk_is_loaded, set_default_split_chunk_prefetcher,
     set_default_wasm_chunk_loader, set_split_chunk_prefetcher, set_wasm_chunk_loader,
     split_export_symbol, validate_chunk_id,
-    ChunkLoadFuture, ChunkLoaderFn, ChunkPrefetcherFn, LoadWasmChunkFuture, SplitChunk,
-    SplitChunkError, MAX_CHUNK_ID_LEN, SPLIT_CHUNK_FILE_PREFIX, SPLIT_HOST_FN, SPLIT_HOST_OBJECT,
-    SPLIT_HOST_PREFETCH_FN, SPLIT_SYMBOL_PREFIX,
 };
+
+#[inline]
+pub(crate) fn hash_scope_key<K: core::hash::Hash + ?Sized>(key: &K) -> u64 {
+    use core::hash::Hasher as _;
+    let mut hasher = nativeview_abi::Xxh64Hasher::new(0);
+    key.hash(&mut hasher);
+    hasher.finish()
+}
 
 // ===========================================================================
 // Show
@@ -91,6 +99,13 @@ impl<V: View + 'static, F: Fn() -> V + 'static, FB> Show<V, F, FB> {
             place: self.place,
             _marker: PhantomData,
         }
+    }
+
+    /// Overrides the callsite location used to key this [`Show`]'s shared child scope place.
+    #[inline]
+    pub(crate) fn with_place(mut self, place: &'static Location<'static>) -> Self {
+        self.place = place;
+        self
     }
 }
 
@@ -166,9 +181,11 @@ where
                     reactive_when,
                     self.place,
                     Box::new(move |cx, sub| (view_fn)().mount(cx, sub)),
-                    fb_fn.map(|fb| -> Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)> {
-                        Box::new(move |cx, sub| fb().mount(cx, sub))
-                    }),
+                    fb_fn.map(
+                        |fb| -> Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)> {
+                            Box::new(move |cx, sub| fb().mount(cx, sub))
+                        },
+                    ),
                 );
             }
         }
@@ -198,6 +215,13 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
             place: Location::caller(),
             _marker: PhantomData,
         }
+    }
+
+    /// Overrides the callsite location used to key this [`Match`]'s shared child scope place.
+    #[inline]
+    pub(crate) fn with_place(mut self, place: &'static Location<'static>) -> Self {
+        self.place = place;
+        self
     }
 }
 
@@ -449,6 +473,7 @@ fn mount_suspense_erased(
         });
     }
 
+    let fallback_place = ChildPlace::reserve(boundary_scope);
     let mut fallback_scope: Option<ScopeId> = None;
 
     create_effect_with_payload_in_scope(boundary_scope, move |payload| {
@@ -460,11 +485,10 @@ fn mount_suspense_erased(
                         if let Some(ref hook) = on_suspend_fn {
                             hook(&suspense_ctx);
                         }
-                        if let Some(fb_scope) = create_child_scope(boundary_scope) {
+                        if let Some(fb_scope) = fallback_place.create_scope() {
                             fallback_scope = Some(fb_scope);
                             in_scope(fb_scope, || {
-                                let mut sub =
-                                    ChildTarget::region(fallback_branch, palette);
+                                let mut sub = ChildTarget::region(fallback_branch, palette);
                                 fallback_fn(cx, &mut sub);
                             });
                         }

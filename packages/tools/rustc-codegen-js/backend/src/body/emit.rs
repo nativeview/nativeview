@@ -48,7 +48,7 @@ pub(crate) fn emit<'tcx>(
     (body, tmps)
 }
 
-fn label_name(label: Label) -> String {
+pub(crate) fn label_name(label: Label) -> String {
     format!("L{}", label.0)
 }
 
@@ -62,9 +62,31 @@ pub(crate) fn tmp_name(tmp: TmpId) -> String {
 pub(crate) type SwitchArms<C> = Vec<(Vec<u128>, Flow<Vec<Stmt>, C>)>;
 
 /// Hooks for emitting a structured [`Flow<Vec<Stmt>, C>`] tree into JavaScript statements.
-pub(crate) trait FlowEmitOps<C> {
-    fn emit_seq(&mut self, regions: Vec<Flow<Vec<Stmt>, C>>) -> Vec<Stmt>;
-    fn emit_loop(&mut self, label: Option<Label>, body: Flow<Vec<Stmt>, C>) -> Stmt;
+pub(crate) trait FlowEmitOps<C>: Sized {
+    fn emit_seq(&mut self, regions: Vec<Flow<Vec<Stmt>, C>>) -> Vec<Stmt> {
+        let mut out = Vec::new();
+        for r in regions {
+            let emitted = emit_flow_region(self, r);
+            if out.last().is_some_and(jsast::is_trap) && emitted.iter().all(jsast::is_trap) {
+                continue;
+            }
+            out.extend(emitted);
+        }
+        out
+    }
+    fn emit_loop(&mut self, label: Option<Label>, body: Flow<Vec<Stmt>, C>) -> Stmt {
+        let mut body = emit_flow_region(self, body);
+        // `for (;;) { if (c) { .. } else break; }` is the `while` the source had. Both forms run
+        // the body while `c` holds, and both capture the same `break`s and `continue`s, so the
+        // rewrite is local to this statement.
+        match as_while(&mut body) {
+            Some((test, inner)) => match label {
+                Some(label) => jsast::labeled(label_name(label), jsast::while_(test, inner)),
+                None => jsast::while_(test, inner),
+            },
+            None => Stmt::LoopForever(label.map(label_name), body),
+        }
+    }
     fn emit_let_tmp(&mut self, tmp: TmpId, value: C) -> Vec<Stmt>;
     fn emit_if(
         &mut self,
@@ -135,20 +157,6 @@ struct Emitter<'a, 'b, 'tcx> {
 }
 
 impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
-    fn emit_seq(&mut self, regions: Vec<JsFlow<'tcx>>) -> Vec<Stmt> {
-        let mut out = Vec::new();
-        for r in regions {
-            let emitted = self.region(r);
-            if out.last().is_some_and(jsast::is_trap) && emitted.iter().all(jsast::is_trap) {
-                continue;
-            }
-            out.extend(emitted);
-        }
-        out
-    }
-    fn emit_loop(&mut self, label: Option<Label>, body: JsFlow<'tcx>) -> Stmt {
-        self.loop_(label, body)
-    }
     fn emit_let_tmp(&mut self, tmp: TmpId, value: Scrutinee<'tcx>) -> Vec<Stmt> {
         self.tmps.insert(tmp.0, Some(value.ty));
         vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
@@ -193,20 +201,6 @@ impl<'tcx> FlowEmitOps<Scrutinee<'tcx>> for Emitter<'_, '_, 'tcx> {
 impl<'tcx> Emitter<'_, '_, 'tcx> {
     fn region(&mut self, region: JsFlow<'tcx>) -> Vec<Stmt> {
         emit_flow_region(self, region)
-    }
-
-    fn loop_(&mut self, label: Option<Label>, body: JsFlow<'tcx>) -> Stmt {
-        let mut body = self.region(body);
-        // `for (;;) { if (c) { .. } else break; }` is the `while` the source had. Both forms run
-        // the body while `c` holds, and both capture the same `break`s and `continue`s, so the
-        // rewrite is local to this statement.
-        match as_while(&mut body) {
-            Some((test, inner)) => match label {
-                Some(label) => jsast::labeled(label_name(label), jsast::while_(test, inner)),
-                None => jsast::while_(test, inner),
-            },
-            None => Stmt::LoopForever(label.map(label_name), body),
-        }
     }
 
     fn if_(

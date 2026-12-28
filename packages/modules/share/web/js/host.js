@@ -16,27 +16,7 @@ import { NvSharePolicy } from './nv_share_policy.generated.js';
 const OUTCOME_COMPLETED = /** @type {ShareOutcome} */ (1);
 const OUTCOME_DISMISSED = /** @type {ShareOutcome} */ (2);
 
-const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-
-/**
- * Returns the UTF-8 byte length of `str`.
- * @param {string} str
- * @returns {number}
- */
-function utf8ByteLength(str) {
-  if (UTF8_ENCODER) return UTF8_ENCODER.encode(str).byteLength;
-  let bytes = 0;
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      i += 1;
-    } else bytes += 3;
-  }
-  return bytes;
-}
+const UTF8_ENCODER = new TextEncoder();
 
 /**
  * @param {string} str
@@ -68,7 +48,7 @@ function hasDisallowedControls(str, allowMultiline) {
  * @returns {boolean}
  */
 function isAllowedShareUrl(url) {
-  if (!url || utf8ByteLength(url) > NvSharePolicy.maxShareUrlBytes) return false;
+  if (!url || UTF8_ENCODER.encode(url).byteLength > NvSharePolicy.maxShareUrlBytes) return false;
   if (hasDisallowedControls(url, false)) return false;
   if (/\s/.test(url)) return false;
   const lower = url.toLowerCase();
@@ -131,7 +111,7 @@ class WebShareHost {
 
     if (payload.title !== null && payload.title !== undefined) {
       if (
-        utf8ByteLength(payload.title) > this.maxTitleBytes ||
+        UTF8_ENCODER.encode(payload.title).byteLength > this.maxTitleBytes ||
         hasDisallowedControls(payload.title, false)
       ) {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid share title');
@@ -139,7 +119,7 @@ class WebShareHost {
     }
     if (payload.subject !== null && payload.subject !== undefined) {
       if (
-        utf8ByteLength(payload.subject) > this.maxSubjectBytes ||
+        UTF8_ENCODER.encode(payload.subject).byteLength > this.maxSubjectBytes ||
         hasDisallowedControls(payload.subject, false)
       ) {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid share subject');
@@ -149,7 +129,7 @@ class WebShareHost {
     let hasText = false;
     if (payload.text !== null && payload.text !== undefined) {
       if (
-        utf8ByteLength(payload.text) > this.maxTextBytes ||
+        UTF8_ENCODER.encode(payload.text).byteLength > this.maxTextBytes ||
         hasDisallowedControls(payload.text, true)
       ) {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid share text');
@@ -159,21 +139,21 @@ class WebShareHost {
 
     let hasUrl = false;
     if (payload.url !== null && payload.url !== undefined) {
-      if (utf8ByteLength(payload.url) > this.maxUrlBytes || !isAllowedShareUrl(payload.url)) {
+      if (UTF8_ENCODER.encode(payload.url).byteLength > this.maxUrlBytes || !isAllowedShareUrl(payload.url)) {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid or disallowed share URL');
       }
       hasUrl = true;
     }
 
     const filePaths = Array.isArray(payload.filePaths) ? payload.filePaths : [];
-    if (filePaths.length > this.maxFilePaths) {
+    if (filePaths.length + (payload.attachment ? 1 : 0) > this.maxFilePaths) {
       throw this.rt.fail(this.rt.InvalidArg, 'Too many share file paths');
     }
     for (const fp of filePaths) {
       if (
         !fp ||
         fp.trim().length === 0 ||
-        utf8ByteLength(fp) > this.maxFilePathBytes ||
+        UTF8_ENCODER.encode(fp).byteLength > this.maxFilePathBytes ||
         hasDisallowedControls(fp, false)
       ) {
         throw this.rt.fail(this.rt.InvalidArg, 'Invalid share file path');
@@ -181,8 +161,15 @@ class WebShareHost {
     }
 
     const hasFiles = filePaths.length > 0;
-    if (!hasText && !hasUrl && !hasFiles) {
-      throw this.rt.fail(this.rt.InvalidArg, 'Share payload must include text, url, or filePaths');
+    const file = payload.attachment;
+    if (file != null && (
+      !(file.data instanceof Uint8Array) || typeof file.name !== 'string' ||
+      !file.name.trim() || UTF8_ENCODER.encode(file.name).byteLength > NvSharePolicy.maxShareFileNameBytes || hasDisallowedControls(file.name, false) ||
+      /[<>:"/\\|?*]|[. ]$|^(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])( *\.|$)/i.test(file.name) ||
+      typeof file.mimeType !== 'string' || !/^[a-z0-9!#$&^_.+-]{1,127}\/[a-z0-9!#$&^_.+-]{1,127}$/i.test(file.mimeType)
+    )) throw this.rt.fail(this.rt.InvalidArg, 'Invalid share attachment');
+    if (!hasText && !hasUrl && !hasFiles && !file) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Share payload must include text, url, filePaths, or an attachment');
     }
 
     if (hasFiles) {
@@ -199,6 +186,12 @@ class WebShareHost {
 
     /** @type {ShareData} */
     const shareData = {};
+    if (file) {
+      if (typeof File !== 'function' || typeof nav.canShare !== 'function') {
+        throw this.rt.fail(this.rt.Unsupported, 'File sharing is unavailable');
+      }
+      shareData.files = [new File([/** @type {BlobPart} */ (file.data)], file.name, { type: file.mimeType })];
+    }
     const effectiveTitle =
       payload.title && payload.title.length > 0
         ? payload.title
@@ -232,7 +225,7 @@ class WebShareHost {
       const activity = 'web.share';
       return {
         outcome: OUTCOME_COMPLETED,
-        activityType: utf8ByteLength(activity) <= this.maxActivityTypeBytes ? activity : null,
+        activityType: UTF8_ENCODER.encode(activity).byteLength <= this.maxActivityTypeBytes ? activity : null,
       };
     } catch (err) {
       const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';

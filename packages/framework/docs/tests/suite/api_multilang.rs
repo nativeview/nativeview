@@ -80,6 +80,7 @@ fn multilang_api_index() -> ApiIndex {
                     signature: "pub fn read_text(&self) -> Option<String>".into(),
                     summary: "Reads clipboard text.".into(),
                     docs: "Reads UTF-8 clipboard text.".into(),
+                    examples: Vec::new(),
                 }],
             },
             ApiItem {
@@ -99,6 +100,7 @@ fn multilang_api_index() -> ApiIndex {
                     signature: "public func readText() async throws -> String?".into(),
                     summary: "Returns the current pasteboard text, if any.".into(),
                     docs: "Returns the current pasteboard text, if any.".into(),
+                    examples: Vec::new(),
                 }],
             },
             ApiItem {
@@ -118,6 +120,7 @@ fn multilang_api_index() -> ApiIndex {
                     signature: "suspend fun readText(): String?".into(),
                     summary: "Suspends until the clipboard string is available.".into(),
                     docs: "Suspends until the clipboard string is available.".into(),
+                    examples: Vec::new(),
                 }],
             },
         ],

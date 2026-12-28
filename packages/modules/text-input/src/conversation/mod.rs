@@ -209,6 +209,35 @@ impl ConversationParticipant {
     }
 }
 
+/// Zero-cost `#[repr(transparent)]` signed Unix epoch timestamp in milliseconds (`0` = unspecified).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnixTimestampMs(pub i64);
+
+impl UnixTimestampMs {
+    /// Unspecified / Unix epoch (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw signed `i64` millisecond timestamp.
+    #[inline(always)]
+    pub const fn raw(self) -> i64 {
+        self.0
+    }
+}
+
+impl From<i64> for UnixTimestampMs {
+    #[inline(always)]
+    fn from(v: i64) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for UnixTimestampMs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Owned single message or mail entry in a [`ConversationContext`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConversationEntry {
@@ -219,7 +248,7 @@ pub struct ConversationEntry {
     /// Plain-text body of the entry.
     pub text: String,
     /// Timestamp in milliseconds since the Unix epoch (`0` = unspecified).
-    pub sent_at_unix_ms: i64,
+    pub sent_at_unix_ms: UnixTimestampMs,
     /// Optional parent thread identifier when replying inline to a sub-thread.
     pub reply_thread_id: Option<String>,
     /// Primary recipient identifiers for this entry.
@@ -239,7 +268,7 @@ impl ConversationEntry {
             entry_id: entry_id.into(),
             sender_id: sender_id.into(),
             text: text.into(),
-            sent_at_unix_ms: 0,
+            sent_at_unix_ms: UnixTimestampMs::ZERO,
             reply_thread_id: None,
             primary_recipient_ids: Vec::new(),
         }
@@ -247,8 +276,8 @@ impl ConversationEntry {
 
     /// Sets the entry timestamp in milliseconds since the Unix epoch.
     #[inline]
-    pub fn sent_at_unix_ms(mut self, unix_ms: i64) -> Self {
-        self.sent_at_unix_ms = unix_ms;
+    pub fn sent_at_unix_ms(mut self, unix_ms: impl Into<UnixTimestampMs>) -> Self {
+        self.sent_at_unix_ms = unix_ms.into();
         self
     }
 
@@ -460,7 +489,7 @@ impl FlatResource for ConversationContext {
             if entry.primary_recipient_ids.len() > MAX_TEXT_INPUT_CONVERSATION_IDS {
                 return fail(out);
             }
-            let ts = entry.sent_at_unix_ms as u64;
+            let ts = entry.sent_at_unix_ms.raw() as u64;
             out.push(ts as u32);
             out.push((ts >> 32) as u32);
             out.push(entry.primary_recipient_ids.len() as u32);

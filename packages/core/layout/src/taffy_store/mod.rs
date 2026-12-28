@@ -4,30 +4,16 @@
 //! and `unsafe impl Send`. Holds only dense `Vec<taffy::Cache>`, 16 B unrounded boxes, 16 B absolute
 //! rounded rects, and resolved inherited direction/typography arrays.
 
-#[macro_use]
-mod display_env;
-mod boundary;
-mod box_edges;
-mod calc;
-pub(crate) mod container;
-mod contents;
-mod dry_run;
-mod flex1d;
-mod inherit;
-mod view;
-mod node;
-pub(crate) mod responsive;
-mod round;
-mod style;
-mod subgrid;
-mod sync;
-mod transform_cb;
+#[macro_use] mod display_env;
+mod boundary; mod box_edges; mod calc; mod concentric; pub(crate) mod container;
+mod contents; mod dry_run; mod flex1d; mod inherit; mod node; pub(crate) mod responsive;
+mod round; mod style; mod subgrid; mod subtree; mod sync; mod transform_cb; mod view;
 
 use std::{cell::RefCell, sync::Arc};
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport, ext::slot_registry::SlotRegistry};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::{media::MediaEnv, tables::ResolvedAnchorFallback};
-use taffy::{compute_root_layout, geometry::Size, style::AvailableSpace, tree::Cache};
+use taffy::{compute_root_layout, tree::Cache};
 use crate::pixel_grid::sanitize_scale_factor;
 use crate::{
     HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
@@ -70,7 +56,7 @@ struct RespMemoLen(usize);
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
     boxes: Vec<UnroundedBox>,
-    /// Opt-in resolved Taffy box edges (`capacity() == 0` when `capture_box_edges == false`).
+    placeholder_meta: Vec<view::PlaceholderBoxMeta>,
     box_edges: Vec<ResolvedBoxEdges>,
     capture_box_edges: bool,
     box_edges_valid_gen: u64,
@@ -80,48 +66,32 @@ pub struct TaffyStoreLayout {
     resolved_rtl: Vec<bool>,
     resolved_text: Vec<ResolvedTextStyle>,
     paragraphs: ParagraphStore,
-    /// Per slot: was `display: contents` at the last inheritance walk. A `display` / hidden-input
-    /// change reshapes flattened box-children lists only when this flips.
     was_contents: Vec<bool>,
-    /// Per slot: had a non-identity `Transform` row (CSS Transforms Level 1 containing block).
+    was_ordered: Vec<bool>,
+    was_hidden: Vec<bool>,
+    committed_hidden: Vec<bool>,
     was_transformed: Vec<bool>,
-    /// Top-layer roots hoisted to the layout root (the single "effectively open" definition).
     top_layer: TopLayerIndex,
-    /// Completed inheritance walks (full or subtree-scoped).
     inherit_walks: u64,
-    /// Completed full-tree inheritance walks from `root`.
     full_inherit_walks: u64,
-    /// Total box nodes visited across all inheritance walks.
     inherit_nodes_visited: u64,
-    /// Out-of-flow boxes per containing block, in one flat pooled-CSR buffer.
     hoisted: NodeLists,
-    /// Taffy-visible children of parents with `display: contents` / hoisted overlay children.
     box_children: BoxChildren,
-    /// Monotonic counter of completed layout passes (full-root or boundary-scoped).
     layout_gen: u64,
-    /// Validity epoch of `rect_gen`; bumped only on full-root passes (and dead root) so
-    /// boundary-scoped passes keep untouched nodes' `layout_of` valid in O(1).
     rect_valid_gen: u64,
-    /// Reusable buffer of exact reachable nodes whose committed `LayoutRect` changed in the
-    /// latest layout pass (cleared on clean frames).
     changed_rects: Vec<NodeId>,
-    /// Set only when `changed_rects` cannot cover the invalidation (e.g. dead root).
     all_rects_changed: bool,
     last_viewport: Option<(NodeId, f32, f32)>,
-    /// Validated `viewport.scale_factor` (normal and `>= 1e-3`, else `1.0`) used for pixel-grid rounding.
     last_scale_factor: f32,
+    root_sizing: subtree::RootSizing,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
-    /// Table-slot indexed intrinsic leaf measurement hooks (32 B inline when empty, 0 alloc).
     measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
-    /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text, force_resp)`).
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle, bool)>,
-    /// Reusable stack of the post-layout commit walk ([`round::RoundFrame`]).
     round_stack: Vec<round::RoundFrame>,
-    /// Active viewport & user-preference media environment for native `@media` evaluation.
     media_env: MediaEnv,
-    /// Exact per-slot tracking for live `Responsive` and query-container nodes (Patch #19).
     style_flags: Vec<NodeStyleFlags>,
+    concentric: concentric::ConcentricState,
     responsive_node_count: u32,
     container_env_consumer_count: u32,
     container_node_count: u32,
@@ -183,40 +153,34 @@ pub struct TaffyStoreLayout {
     /// typography (the committed store holds the runs of the last committed env).
     measure_paragraphs: MeasureParagraphs,
     resp_order_scratch: Vec<NodeId>,
-    /// Set when any structural / direction / typography change requires inheritance propagation.
+    ordered_parents: Vec<NodeId>,
+    ordered_parent_marks: Vec<(u32, u8)>,
+    ordered_parent_epoch: u32,
+    unrounded_origins: Vec<(f32, f32)>,
+    reconcile_stack: Vec<(NodeId, f32, f32, bool)>,
+    reconcile_vis: Vec<(NodeId, bool)>,
+    reconcile_spans: Vec<(u16, u32)>,
+    reconcile_layout_places: Vec<crate::PlaceholderLayout>,
+    reconcile_painted_places: Vec<crate::PlaceholderLayout>,
+    placeholder_scratch: Vec<view::PlaceholderScratch>,
+    placeholder_sizes_scratch: Vec<(NodeId, f32, f32)>,
+    reconcile_roots_scratch: Vec<(u32, f32)>,
     inherit_dirty: bool,
-    /// Set when inheritance propagation must walk the entire tree from `root`.
     inherit_full: bool,
-    /// Localized dirty roots for subtree-scoped `propagate_inheritance`.
     inherit_dirty_roots: Vec<NodeId>,
-    /// Last committed DOM parent seen during `propagate_inheritance` (detects reparenting so
-    /// untouched existing siblings are skipped in O(1) when appending children).
     inherit_parent: Vec<NodeId>,
-    /// Count of non-inline children observed at the last inheritance visit per slot (enables
-    /// pure child-append detection inside `ContainerType::Size` relayout boundaries).
     prev_child_count: Vec<u32>,
-    /// Per-slot epoch marks for descendants explicitly enqueued beneath another dirty inherit root.
     inherit_must_visit_marks: Vec<u32>,
     inherit_must_visit_epoch: u32,
-    /// Set when any cache entry was invalidated since the last full pass; when clear,
-    /// `compute_layout` is a no-op (Taffy 0.17 re-runs the root positioning pass for unclaimed
-    /// `position: fixed` boxes even on a full cache hit, allocating every frame).
     layout_dirty: bool,
-    /// Root of the layout pass in flight; still set on entry only when that pass unwound.
     pass_root: Option<NodeId>,
-    /// Isolated dry-run scratch so `measure_root` never mutates committed caches or state.
     dry: DryRunScratch,
     flex_scratch: flex1d::FlexScratch,
     subgrid_scratch: subgrid::SubgridScratch,
     calc_scratch: SyncOnlyMut<RefCell<calc::CalcScratch>>,
-    /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
     top_layer_rerun: bool,
-    /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.17.0 for differential parity.
-    #[cfg(test)]
-    pub(super) force_taffy_flexbox: bool,
-    /// Test-only counter of completed `SIMPLE_FLEX_1D` invocations (proves fast path ran).
-    #[cfg(test)]
-    pub(super) flex1d_hits: u64,
+    #[cfg(test)] pub(super) force_taffy_flexbox: bool,
+    #[cfg(test)] pub(super) flex1d_hits: u64,
 }
 
 // Compile-time guarantee: zero `unsafe impl Send`/`Sync` needed because no `CompactLength` is stored.
@@ -237,6 +201,7 @@ impl TaffyStoreLayout {
         Self {
             caches: Vec::new(),
             boxes: Vec::new(),
+            placeholder_meta: Vec::new(),
             box_edges: Vec::new(),
             capture_box_edges: false,
             box_edges_valid_gen: 0,
@@ -247,6 +212,9 @@ impl TaffyStoreLayout {
             resolved_text: Vec::new(),
             paragraphs: ParagraphStore::new(),
             was_contents: Vec::new(),
+            was_ordered: Vec::new(),
+            was_hidden: Vec::new(),
+            committed_hidden: Vec::new(),
             was_transformed: Vec::new(),
             top_layer: TopLayerIndex::new(),
             inherit_walks: 0,
@@ -260,6 +228,7 @@ impl TaffyStoreLayout {
             all_rects_changed: false,
             last_viewport: None,
             last_scale_factor: 1.0,
+            root_sizing: subtree::RootSizing::FillViewport,
             committed_store_rev: None,
             measurer: Arc::new(HeuristicTextMeasurer),
             measure_hooks: SlotRegistry::new(),
@@ -267,6 +236,7 @@ impl TaffyStoreLayout {
             round_stack: Vec::new(),
             media_env: MediaEnv::default(),
             style_flags: Vec::new(),
+            concentric: concentric::ConcentricState::default(),
             responsive_node_count: 0,
             container_env_consumer_count: 0,
             container_node_count: 0,
@@ -306,6 +276,18 @@ impl TaffyStoreLayout {
             para_last_env_hash: Vec::new(),
             measure_paragraphs: MeasureParagraphs::default(),
             resp_order_scratch: Vec::new(),
+            ordered_parents: Vec::new(),
+            ordered_parent_marks: Vec::new(),
+            ordered_parent_epoch: 1,
+            unrounded_origins: Vec::new(),
+            reconcile_stack: Vec::new(),
+            reconcile_vis: Vec::new(),
+            reconcile_spans: Vec::new(),
+            reconcile_layout_places: Vec::new(),
+            reconcile_painted_places: Vec::new(),
+            placeholder_scratch: Vec::new(),
+            placeholder_sizes_scratch: Vec::new(),
+            reconcile_roots_scratch: Vec::new(),
             inherit_dirty: true,
             inherit_full: true,
             inherit_dirty_roots: Vec::new(),
@@ -331,11 +313,17 @@ impl TaffyStoreLayout {
         if self.caches.len() < cap {
             self.caches.resize_with(cap, Cache::new);
             self.boxes.resize(cap, UnroundedBox::default());
+            self.unrounded_origins.resize(cap, (0.0, 0.0));
+            self.placeholder_meta.resize(cap, view::PlaceholderBoxMeta::default());
             self.rects.resize(cap, LayoutRect::default());
             self.rect_gen.resize(cap, 0);
             self.node_gens.resize(cap, 0);
             self.resolved_rtl.resize(cap, false);
             self.was_contents.resize(cap, false);
+            self.was_ordered.resize(cap, false);
+            self.ordered_parent_marks.resize(cap, (0, 0));
+            self.was_hidden.resize(cap, false);
+            self.committed_hidden.resize(cap, false);
             self.was_transformed.resize(cap, false);
             self.style_flags.resize(cap, NodeStyleFlags::empty());
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
@@ -379,18 +367,10 @@ impl TaffyStoreLayout {
         }
 
         if let Some(unwound) = self.pass_root.take() {
-            // The previous pass unwound (host `TextMeasurer` panic behind `ffi_catch_unwind`).
-            // Taffy caches the root's in-flow layout *before* its positioning pass records the
-            // root's hoisted `position: fixed` boxes, so a retry hitting that cache would skip
-            // them for good: drop the unwound root's cache and force a full pass.
-            if let Some(cache) = self.caches.get_mut(unwound.index()) {
-                cache.clear();
-            }
+            // Drop the unwound root's cache and force a full pass so fixed boxes re-record.
+            if let Some(cache) = self.caches.get_mut(unwound.index()) { cache.clear(); }
             self.full_layout_needed = true;
         }
-
-        // Unrounded layout runs in logical points, while committed `LayoutRect`s snap to the
-        // physical pixel grid (`viewport.scale_factor`), matching `YogaLayoutEngine`.
         let scale = sanitize_scale_factor(viewport.scale_factor);
         let vp_key = (root, viewport.width, viewport.height);
         let vp_changed = self.last_viewport != Some(vp_key);
@@ -407,6 +387,7 @@ impl TaffyStoreLayout {
             self.media_env.height_pt = viewport.height;
             self.media_signature_dirty = true;
             if self.responsive_node_count > 0 {
+                self.paragraphs.invalidate_marker_memo();
                 if self.media_change_reshapes_boxes() {
                     self.mark_inherit_full();
                 }
@@ -434,12 +415,16 @@ impl TaffyStoreLayout {
         self.rebuild_responsive_tree_if_needed(store, root);
         self.refresh_media_signature(store, responsive_tree_changed);
         if !self.layout_dirty {
-            // Nothing was invalidated since the last pass: every box and rounded rect is current.
             if !self.top_layer_rerun {
                 self.changed_rects.clear();
                 self.all_rects_changed = false;
             }
             self.dirty_boundaries.clear();
+            if self.concentric.dirty {
+                self.run_concentric_only_pass(store, root, viewport, interaction, !self.top_layer_rerun);
+            } else if !self.top_layer_rerun {
+                self.concentric.changed.clear();
+            }
             return false;
         }
         self.ensure_responsive_buffers(store.capacity());
@@ -469,12 +454,13 @@ impl TaffyStoreLayout {
                 Ok(envs_changed) => {
                     let resp_envs_changed = envs_changed && self.container_env_consumer_count > 0;
                     self.responsive_epoch += u64::from(resp_envs_changed);
-                    let top_layer_flipped = resp_envs_changed
-                        && self.refresh_top_layer_after_pass(store, root, interaction);
-                    if top_layer_flipped {
-                        // A nested container env flipped top-layer hoisting: promote to root and
-                        // run one top-layer re-run, signaling `None` (`all_rects_changed`) because
-                        // `self.rects` was already updated by the boundary pass.
+                    let cq_reordered =
+                        resp_envs_changed && self.reconcile_cq_order_changes(store, root, interaction);
+                    let top_layer_flipped =
+                        resp_envs_changed && self.refresh_top_layer_after_pass(store, root, interaction);
+                    if cq_reordered || top_layer_flipped {
+                        // A nested container env flipped top-layer hoisting or Flex/Grid `order`:
+                        // promote to root and run one re-run, signaling `all_rects_changed`.
                         self.promote_dirty_boundaries_to_root(store, root);
                         self.full_layout_needed = true;
                         self.layout_dirty = true;
@@ -503,6 +489,11 @@ impl TaffyStoreLayout {
                         {
                             self.sync_committed_responsive_paragraphs(store, interaction);
                         }
+                        self.sync_placeholder_run_sizes(store);
+                        self.reconcile_placeholder_text_overflow(store, interaction, true);
+                        if self.concentric.dirty {
+                            self.run_concentric_only_pass(store, root, viewport, interaction, false);
+                        }
                         self.boundary_passes = self.boundary_passes.wrapping_add(1);
                         self.dirty_boundaries.clear();
                         self.finish_layout_pass();
@@ -529,7 +520,7 @@ impl TaffyStoreLayout {
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,
-            root_fills_viewport: true,
+            root_fills_viewport: self.root_sizing.fills_viewport(),
             dry_run: false,
             viewport: (viewport.width, viewport.height),
             media_env: self.media_env,
@@ -556,6 +547,8 @@ impl TaffyStoreLayout {
             resp_pass_gen: self.resp_pass_gen,
             cache_gen: None,
             boxes: &mut self.boxes,
+            placeholder_meta: Some(&mut self.placeholder_meta),
+            placeholder_scratch: Some(&mut self.placeholder_scratch),
             box_edges: self
                 .capture_box_edges
                 .then_some(self.box_edges.as_mut_slice()),
@@ -577,12 +570,11 @@ impl TaffyStoreLayout {
         compute_root_layout(
             &mut view,
             taffy::NodeId::from(root.index() as u64),
-            Size {
-                width: AvailableSpace::Definite(viewport.width),
-                height: AvailableSpace::Definite(viewport.height),
-            },
+            self.root_sizing.available_space(viewport),
         );
         self.hoisted.compact_if_fragmented();
+        self.sync_placeholder_run_sizes(store);
+        self.reconcile_placeholder_text_overflow(store, interaction, false);
 
         let envs_changed = self.commit_round_pass(store, root, interaction);
         if self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty() {
@@ -590,23 +582,26 @@ impl TaffyStoreLayout {
         }
         let resp_envs_changed = envs_changed && self.container_env_consumer_count > 0;
         self.responsive_epoch += u64::from(resp_envs_changed);
-        if resp_envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
-            // New `@container` envs flipped a top-layer root's chain. Containment keeps each
-            // container's own env independent of its contents, but a re-hoisted root can still
-            // resize a sibling container and flip another env: re-run at most once, then defer.
-            self.pass_root = None;
-            if self.top_layer_rerun {
-                debug_assert!(false, "top-layer hoisting did not converge after one re-run");
+        if resp_envs_changed {
+            let cq_reordered = self.reconcile_cq_order_changes(store, root, interaction);
+            let top_layer_flipped = self.refresh_top_layer_after_pass(store, root, interaction);
+            if cq_reordered || top_layer_flipped {
+                // New `@container` envs flipped a top-layer root's chain or Flex/Grid item `order`;
+                // re-run at most once.
+                self.pass_root = None;
+                if self.top_layer_rerun {
+                    debug_assert!(false, "top-layer/CQ-order convergence did not settle after one re-run");
+                    self.all_rects_changed = true;
+                    self.changed_rects.clear();
+                    return true;
+                }
+                self.top_layer_rerun = true;
+                let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
+                self.top_layer_rerun = false;
                 self.all_rects_changed = true;
                 self.changed_rects.clear();
-                return true; // `layout_dirty` stays set: the next frame lays out the new set.
+                return true;
             }
-            self.top_layer_rerun = true;
-            let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
-            self.top_layer_rerun = false;
-            self.all_rects_changed = true;
-            self.changed_rects.clear();
-            return true;
         }
         if force_all_rects {
             self.all_rects_changed = true;
@@ -614,12 +609,12 @@ impl TaffyStoreLayout {
         }
         if self.responsive_node_count > 0 {
             self.sync_committed_responsive_paragraphs(store, interaction);
+            self.sync_placeholder_run_sizes(store);
+            self.reconcile_placeholder_text_overflow(store, interaction, true);
         }
         if self.capture_box_edges {
             self.box_edges_valid_gen = self.rect_valid_gen;
         }
-        // Cleared only once the pass completed: a pass unwinding out of a host `TextMeasurer`
-        // leaves the engine dirty (and `pass_root` armed) so the next frame retries cleanly.
         self.full_layout_passes = self.full_layout_passes.wrapping_add(1);
         self.dirty_boundaries.clear();
         self.finish_layout_pass();
@@ -633,7 +628,6 @@ impl TaffyStoreLayout {
         self.responsive_env_changed = false;
         self.pass_root = None;
     }
-
 }
 
 #[cfg(test)] mod tests;

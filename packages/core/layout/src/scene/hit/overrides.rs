@@ -44,6 +44,9 @@ impl HitOverrideSourceId {
 /// Live overrides a hit test layers over the laid-out scene. Every method defaults to "no
 /// override", so implementors only supply the channels they drive.
 pub trait HitOverrides {
+    /// Ignore this subtree, including descendants with explicit pointer events.
+    fn is_inert(&self, _node: NodeId) -> bool { false }
+
     /// `true` while any node's layout rect is overridden: static scroll-band culling is skipped
     /// so gliding nodes never fall outside their static band.
     #[inline]
@@ -154,6 +157,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> HitOverrides
 }
 
 impl<O: HitOverrides + ?Sized> HitOverrides for &O {
+    fn is_inert(&self, node: NodeId) -> bool { (**self).is_inert(node) }
     #[inline]
     fn has_rect_overrides(&self) -> bool {
         (**self).has_rect_overrides()

@@ -238,13 +238,13 @@ fn table_view_handles_headerless_and_jagged_rows_without_placeholders() {
             .try_row::<TableSemantics>(body_rows[0])
             .unwrap()
             .row_index(),
-        1
+        nativeview_accessibility::AriaTableIndex(1)
     );
     assert_eq!(
         store
             .try_row::<TableSemantics>(body_rows[1])
             .unwrap()
             .row_index(),
-        2
+        nativeview_accessibility::AriaTableIndex(2)
     );
 }

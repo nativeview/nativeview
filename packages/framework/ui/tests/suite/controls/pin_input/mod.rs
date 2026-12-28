@@ -416,8 +416,8 @@ fn pin_input_disabled_read_only_and_aria_label_helper_error_linkage() {
     assert_eq!(rel.described_by(), "verify-code-error");
     let err_node = surface.store().get_by_test_id("verify-code-error").unwrap();
     let err_a11y = surface.store().try_row::<Accessibility>(err_node).unwrap();
-    assert_eq!(err_a11y.role(), Some(AriaRole::Alert));
-    assert_eq!(err_a11y.live(), Some(AriaLive::Assertive));
+    assert_eq!(err_a11y.role(), Some(AriaRole::Status));
+    assert_eq!(err_a11y.live(), Some(AriaLive::Polite));
 
     // Read-only ignores text changes and Backspace.
     let ro_input = surface.store().get_by_test_id("ro-pin-input").unwrap();

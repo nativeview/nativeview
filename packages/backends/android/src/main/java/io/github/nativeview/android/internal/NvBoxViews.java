@@ -5,8 +5,10 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -41,7 +43,10 @@ public final class NvBoxViews {
     public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
     /** {@code box}: the view's box, {@code null} without one; {@code clips}: children end at its padding box. */
     public interface BoxClipTarget { void setBoxClip(NvBoxPainter box, boolean clips); }
-    public interface MaskImageTarget { void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask); }
+    public interface MaskImageTarget {
+        void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask);
+        default void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask, float density) { setMaskImage(mask); }
+    }
     /** A view that paints its box's borders itself, above its component's paint. */
     public interface BoxBorderTarget { void setBox(NvBoxPainter box); }
 
@@ -119,21 +124,110 @@ public final class NvBoxViews {
         return !POINTER_NONE_FALLBACK.isEmpty() && POINTER_NONE_FALLBACK.contains(view);
     }
 
+    public static final int CHILD_TRANSFORM_NONE = 0;
+    public static final int CHILD_TRANSFORM_INVERTED = 1;
+    public static final int CHILD_TRANSFORM_SINGULAR = -1;
+
+    /**
+     * Resolves the inverse of {@code child}'s effective transform ({@code getMatrix()} composed
+     * with API 29+ {@code getAnimationMatrix()}, including sheared {@code S * R} and 3D projective
+     * matrices). Allocates nothing.
+     */
+    public static int resolveChildTransformInverse(
+            View child, Matrix tmpMatrix, Matrix outInverse, float[] outForwardValues) {
+        final Matrix anim = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? child.getAnimationMatrix() : null;
+        final boolean hasAnim = anim != null && !anim.isIdentity();
+        final Matrix mat = child.getMatrix();
+        final boolean hasMat = mat != null && !mat.isIdentity();
+        if (!hasAnim && !hasMat) return CHILD_TRANSFORM_NONE;
+        if (hasMat) tmpMatrix.set(mat);
+        else tmpMatrix.reset();
+        if (hasAnim) tmpMatrix.postConcat(anim);
+        if (!tmpMatrix.invert(outInverse)) return CHILD_TRANSFORM_SINGULAR;
+        tmpMatrix.getValues(outForwardValues);
+        return CHILD_TRANSFORM_INVERTED;
+    }
+
+    /**
+     * Maps {@code (x, y)} in {@code parent}'s coordinates into {@code child}'s local coordinates
+     * using {@link NvTransformMatrix#unprojectPoint} for sheared/rotated/scaled/3D transforms.
+     * Returns {@code false} when {@code child}'s transform is singular or behind the eye.
+     */
+    public static boolean mapPointToChild(
+            ViewGroup parent,
+            View child,
+            float x,
+            float y,
+            Matrix tmpMatrix,
+            Matrix outInverse,
+            float[] outForwardValues,
+            float[] outXY) {
+        final int tfState = resolveChildTransformInverse(child, tmpMatrix, outInverse, outForwardValues);
+        if (tfState == CHILD_TRANSFORM_SINGULAR) return false;
+        if (tfState == CHILD_TRANSFORM_INVERTED) {
+            return NvTransformMatrix.unprojectPoint(
+                    outForwardValues, outInverse,
+                    x + parent.getScrollX() - child.getLeft(),
+                    y + parent.getScrollY() - child.getTop(),
+                    outXY);
+        }
+        outXY[0] = x + parent.getScrollX() - child.getLeft() - child.getTranslationX();
+        outXY[1] = y + parent.getScrollY() - child.getTop() - child.getTranslationY();
+        return true;
+    }
+
+    private static final Matrix GROUP_TMP_MATRIX = new Matrix();
+    private static final Matrix GROUP_INV_MATRIX = new Matrix();
+    private static final float[] GROUP_FWD_VALUES = new float[9];
+    private static final float[] GROUP_TOUCH_PT = new float[2];
+    private static final java.util.WeakHashMap<ViewGroup, java.lang.ref.WeakReference<View>> POINTER_NONE_TARGETS =
+            new java.util.WeakHashMap<>();
+
+    public static void clearPointerNoneTarget(ViewGroup g) {
+        if (g != null && !POINTER_NONE_TARGETS.isEmpty()) POINTER_NONE_TARGETS.remove(g);
+    }
+
+    private static boolean dispatchPointerNoneToChild(ViewGroup g, View c, MotionEvent ev) {
+        final int tfState = resolveChildTransformInverse(c, GROUP_TMP_MATRIX, GROUP_INV_MATRIX, GROUP_FWD_VALUES);
+        if (tfState == CHILD_TRANSFORM_SINGULAR) return false;
+        if (tfState == CHILD_TRANSFORM_INVERTED) {
+            final MotionEvent transformed = MotionEvent.obtain(ev);
+            transformed.offsetLocation(g.getScrollX() - c.getLeft(), g.getScrollY() - c.getTop());
+            transformed.transform(GROUP_INV_MATRIX);
+            try { return c.dispatchTouchEvent(transformed); } finally { transformed.recycle(); }
+        }
+        final float ox = g.getScrollX() - c.getLeft() - c.getTranslationX();
+        final float oy = g.getScrollY() - c.getTop() - c.getTranslationY();
+        ev.offsetLocation(ox, oy);
+        try { return c.dispatchTouchEvent(ev); } finally { ev.offsetLocation(-ox, -oy); }
+    }
+
     public static boolean dispatchPointerNoneGroup(ViewGroup g, MotionEvent ev) {
-        if (g.getVisibility() == View.GONE || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return false;
+        if (g.getVisibility() == View.GONE) { clearPointerNoneTarget(g); return false; }
+        final int action = ev.getActionMasked();
+        if (action != MotionEvent.ACTION_DOWN) {
+            final java.lang.ref.WeakReference<View> ref = POINTER_NONE_TARGETS.get(g);
+            final View target = ref != null ? ref.get() : null;
+            if (target == null || target.getParent() != g) { POINTER_NONE_TARGETS.remove(g); return false; }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) POINTER_NONE_TARGETS.remove(g);
+            return dispatchPointerNoneToChild(g, target, ev);
+        }
+        POINTER_NONE_TARGETS.remove(g);
         final float x = ev.getX(), y = ev.getY();
         for (int i = g.getChildCount() - 1; i >= 0; i--) {
             final View c = g.getChildAt(i);
             if (c.getVisibility() == View.GONE) continue;
             if (c.getVisibility() != View.VISIBLE && !(c instanceof BoxFrameLayout)) continue;
             if (c instanceof BoxFrameLayout && ((BoxFrameLayout) c).isBackfaceCulled()) continue;
-            final float ox = g.getScrollX() - c.getLeft() - c.getTranslationX();
-            final float oy = g.getScrollY() - c.getTop() - c.getTranslationY();
-            final float cx = x + ox, cy = y + oy;
-            if (cx < 0f || cy < 0f || cx >= c.getWidth() || cy >= c.getHeight()) continue;
             if (!(c instanceof BoxFrameLayout) && isFallbackPointerEventsNone(c)) continue;
-            ev.offsetLocation(ox, oy);
-            try { if (c.dispatchTouchEvent(ev)) return true; } finally { ev.offsetLocation(-ox, -oy); }
+            final boolean unclipped = c instanceof BoxFrameLayout && !((BoxFrameLayout) c).clipsOverflow();
+            if (!mapPointToChild(g, c, x, y, GROUP_TMP_MATRIX, GROUP_INV_MATRIX, GROUP_FWD_VALUES, GROUP_TOUCH_PT)) continue;
+            final float cx = GROUP_TOUCH_PT[0], cy = GROUP_TOUCH_PT[1];
+            if ((cx < 0f || cy < 0f || cx >= c.getWidth() || cy >= c.getHeight()) && !unclipped) continue;
+            if (dispatchPointerNoneToChild(g, c, ev)) {
+                POINTER_NONE_TARGETS.put(g, new java.lang.ref.WeakReference<>(c));
+                return true;
+            }
         }
         return false;
     }
@@ -237,8 +331,14 @@ public final class NvBoxViews {
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, 0f, 0f, superDraw);
         private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
+        private io.github.nativeview.host.generated.NvMaskImageView maskImage;
+        private float maskDensity = 1f;
         final NvViewBackdrop.State backdrop = new NvViewBackdrop.State();
         private final NvBoxContour paddingBox = new NvBoxContour();
+        private final Matrix childMatrix = new Matrix();
+        private final Matrix childInverse = new Matrix();
+        private final float[] childMatrixValues = new float[9];
+        private final float[] touchPoint = new float[2];
         private NvBoxPainter box;
         private boolean clipOverflow;
         private boolean pointerEventsNone;
@@ -264,9 +364,14 @@ public final class NvBoxViews {
         @Override
         public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
 
-        public boolean clipsOverflow() { return clipOverflow || clipHelper.isActive(); }
+        public boolean clipsOverflow() {
+            return clipOverflow || clipHelper.isActive() || NvMaskPainter.clipsToBox(maskImage);
+        }
 
-        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public void setPointerEventsNone(boolean none) {
+            pointerEventsNone = none;
+            if (!none) clearPointerNoneTarget(this);
+        }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         public void setBackfaceCulled(boolean culled) { backfaceCulled = culled; }
         public boolean isBackfaceCulled() { return backfaceCulled; }
@@ -291,6 +396,7 @@ public final class NvBoxViews {
                 final boolean inSelf = inBounds && (box == null || box.outline().contains(x, y, getWidth(), getHeight()));
                 if (clipOverflow && !inSelf) return false;
                 if (!clipHelper.containsTouch(this, ev)) return false;
+                if (!NvMaskPainter.containsPoint(maskImage, x, y, getWidth(), getHeight(), maskDensity)) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
                 if (!inSelf || pointerEventsNone || getVisibility() != View.VISIBLE) return false;
                 final boolean handled = dispatchToSelf(ev);
@@ -306,9 +412,7 @@ public final class NvBoxViews {
                     touchTarget = null;
                     return false;
                 }
-                return dispatchToChild(target, ev,
-                        getScrollX() - target.getLeft() - target.getTranslationX(),
-                        getScrollY() - target.getTop() - target.getTranslationY());
+                return dispatchToChild(target, ev);
             }
             if (touchSelf) {
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -376,27 +480,78 @@ public final class NvBoxViews {
             if (vis == View.GONE || (vis != View.VISIBLE && !(child instanceof BoxFrameLayout))) return false;
             if (child instanceof BoxFrameLayout && ((BoxFrameLayout) child).isBackfaceCulled()) return false;
             if (!(child instanceof BoxFrameLayout) && isFallbackPointerEventsNone(child)) return false;
+            final boolean unclipped = child instanceof BoxFrameLayout && !((BoxFrameLayout) child).clipsOverflow();
+            final int tfState = resolveChildInverse(child);
+            if (tfState == CHILD_TRANSFORM_SINGULAR) return false;
+            if (tfState == CHILD_TRANSFORM_INVERTED) {
+                if (!NvTransformMatrix.unprojectPoint(
+                        childMatrixValues, childInverse,
+                        x + getScrollX() - child.getLeft(),
+                        y + getScrollY() - child.getTop(),
+                        touchPoint)) {
+                    return false;
+                }
+                final float cx = touchPoint[0];
+                final float cy = touchPoint[1];
+                final boolean inChild = cx >= 0f && cy >= 0f && cx < child.getWidth() && cy < child.getHeight();
+                if (!inChild && !unclipped) return false;
+                if (dispatchToChildTransformed(child, ev, childInverse)) {
+                    touchTarget = child;
+                    return true;
+                }
+                return false;
+            }
             final float ox = getScrollX() - child.getLeft() - child.getTranslationX();
             final float oy = getScrollY() - child.getTop() - child.getTranslationY();
             final float cx = x + ox;
             final float cy = y + oy;
             final boolean inChild = cx >= 0f && cy >= 0f && cx < child.getWidth() && cy < child.getHeight();
-            final boolean unclipped = child instanceof BoxFrameLayout && !((BoxFrameLayout) child).clipsOverflow();
             if (!inChild && !unclipped) return false;
-            if (dispatchToChild(child, ev, ox, oy)) {
+            if (dispatchToChildOffset(child, ev, ox, oy)) {
                 touchTarget = child;
                 return true;
             }
             return false;
         }
 
-        private static boolean dispatchToChild(View child, MotionEvent ev, float ox, float oy) {
+        private int resolveChildInverse(View child) {
+            return resolveChildTransformInverse(child, childMatrix, childInverse, childMatrixValues);
+        }
+
+        private boolean dispatchToChild(View child, MotionEvent ev) {
+            final int tfState = resolveChildInverse(child);
+            if (tfState == CHILD_TRANSFORM_SINGULAR) return false;
+            if (tfState == CHILD_TRANSFORM_INVERTED) {
+                return dispatchToChildTransformed(child, ev, childInverse);
+            }
+            return dispatchToChildOffset(child, ev,
+                    getScrollX() - child.getLeft() - child.getTranslationX(),
+                    getScrollY() - child.getTop() - child.getTranslationY());
+        }
+
+        private boolean dispatchToChildTransformed(View child, MotionEvent ev, Matrix inverse) {
+            final MotionEvent transformed = MotionEvent.obtain(ev);
+            transformed.offsetLocation(getScrollX() - child.getLeft(), getScrollY() - child.getTop());
+            transformed.transform(inverse);
+            try { return child.dispatchTouchEvent(transformed); } finally { transformed.recycle(); }
+        }
+
+        private static boolean dispatchToChildOffset(View child, MotionEvent ev, float ox, float oy) {
             ev.offsetLocation(ox, oy);
             try { return child.dispatchTouchEvent(ev); } finally { ev.offsetLocation(-ox, -oy); }
         }
 
         @Override
-        public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
+        public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) {
+            setMaskImage(mask, 1f);
+        }
+
+        @Override
+        public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask, float density) {
+            maskImage = mask;
+            maskDensity = Float.isFinite(density) && density > 0f ? density : 1f;
+            maskHelper.set(this, mask, maskDensity);
+        }
 
         @Override
         public void draw(Canvas c) {
@@ -406,6 +561,8 @@ public final class NvBoxViews {
 
         @Override
         protected void onDetachedFromWindow() {
+            touchTarget = null;
+            clearPointerNoneTarget(this);
             NvViewBackdrop.detach(backdrop);
             super.onDetachedFromWindow();
         }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{Key64, NodeId};
-use nativeview_physics::{FlipFlight4D, SpringSpec};
+use nativeview_physics::{FlipFlight4D, HeroRect, SpringSpec};
 
 use super::engine::{Flight, ProjectionEngine};
 use super::observe::hero_differs;
@@ -26,7 +26,8 @@ impl ProjectionEngine {
                 continue;
             }
             let (id, key, seq) = (n.id, n.spec.layout_id, n.owner_seq);
-            self.nodes[slot as usize].as_mut().expect("tracked").pending_match = false;
+            let Some(n) = self.node_mut(slot) else { continue };
+            n.pending_match = false;
             if self.shared.lead(key).is_none_or(|o| o.id != id) {
                 continue;
             }
@@ -49,12 +50,12 @@ impl ProjectionEngine {
                 let Some(ss) = self.slot_of(src) else {
                     return;
                 };
-                let s = self.nodes[ss as usize].as_mut().expect("tracked");
+                let Some(s) = self.node_mut(ss) else { return };
                 let taken = s.flight.take();
                 if let Some(partner) = taken.map(|f| f.partner).filter(|p| !p.is_null()) {
                     self.release_follower(partner);
                 }
-                let s = self.nodes[ss as usize].as_mut().expect("tracked");
+                let Some(s) = self.node_mut(ss) else { return };
                 let carried = taken.filter(|f| !f.hold && f.fade.is_none()).map(|f| f.f);
                 let Some(view) = s.view else {
                     return;
@@ -63,7 +64,7 @@ impl ProjectionEngine {
             }
             Source::Departed(d) => (d.rect, d.flight, NodeId::NULL),
         };
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.nodes.get_mut(slot as usize).and_then(Option::as_mut) else { return };
         let cfg = n.spec.shared;
         let crossfade = cfg.transition == SharedTransitionMode::CrossFade && !partner.is_null();
         let fade = self.reduced.then_some(());
@@ -94,8 +95,9 @@ impl ProjectionEngine {
         });
         if !partner.is_null()
             && let Some(ps) = self.slot_of(partner)
+            && let Some(p) = self.node_mut(ps)
         {
-            self.nodes[ps as usize].as_mut().expect("tracked").follow = slot;
+            p.follow = slot;
         }
     }
 
@@ -111,7 +113,7 @@ impl ProjectionEngine {
         let Some(slot) = self.flying_lead(key) else {
             return false;
         };
-        let f = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut()).expect("flying");
+        let Some(f) = self.node_mut(slot).and_then(|n| n.flight.as_mut()) else { return false };
         match f.fade.as_mut() {
             // A reduced-motion cross-fade scrubs its opacity and pauses until released.
             Some(t) => {
@@ -155,7 +157,7 @@ impl ProjectionEngine {
         let Some(slot) = self.flying_lead(key) else {
             return false;
         };
-        let f = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut()).expect("flying");
+        let Some(f) = self.node_mut(slot).and_then(|n| n.flight.as_mut()) else { return false };
         if let Some(t) = f.fade.as_mut() {
             // Cross-fade: resume toward the target, or hold at the source.
             if !commit {
@@ -211,6 +213,48 @@ impl ProjectionEngine {
             }
         }
         self.resolve();
+    }
+
+    /// Starts or re-seeds a shared-element flight on `key`'s leading owner directly from `from`
+    /// to `to` with initial pointer velocity `(vel_x, vel_y)` in dp/s (including when `from == to`,
+    /// so high-velocity zero-displacement flings overshoot cleanly along the exact velocity vector).
+    pub fn launch_shared_with_velocity(
+        &mut self,
+        key: Key64,
+        from: HeroRect,
+        to: HeroRect,
+        vel_x: f32,
+        vel_y: f32,
+    ) -> bool {
+        let Some(slot) = self.shared.lead(key).and_then(|o| self.slot_of(o.id)) else {
+            return false;
+        };
+        let Some(n) = self.nodes[slot as usize].as_mut() else {
+            return false;
+        };
+        let vx = if vel_x.is_finite() { vel_x } else { 0.0 };
+        let vy = if vel_y.is_finite() { vel_y } else { 0.0 };
+        let has_vel = vx.abs() > 1e-3 || vy.abs() > 1e-3;
+        if self.reduced || (!hero_differs(from, to) && !has_vel) {
+            return false;
+        }
+        let spring = n.spec.spring_or_default();
+        let cfg = n.spec.shared;
+        let mut f = FlipFlight4D::new(from, to, spring);
+        if has_vel {
+            let _ = f.scrub(0.0, (0.0, 0.0));
+            f.release(vx, vy, true);
+        }
+        n.flight = Some(Flight {
+            f,
+            promote: cfg.layer == SharedLayer::TopLayer,
+            shared: true,
+            partner: NodeId::NULL,
+            fade: None,
+            hold: false,
+        });
+        self.resolve();
+        true
     }
 
     /// Live flight of `id` (viewport coordinates), for adapters that compile it elsewhere.

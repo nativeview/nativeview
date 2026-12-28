@@ -32,8 +32,8 @@ pub(crate) struct InlineGuestRunner {
 }
 
 impl InlineGuestRunner {
-    pub(crate) fn new(vm: GuestVm, has_drain_emitted: bool) -> Self {
-        Self {
+    pub(crate) fn new_boxed(vm: GuestVm, has_drain_emitted: bool) -> Box<Self> {
+        Box::new(Self {
             vm,
             primed_render_wire: Vec::new(),
             primed_followup_dirty: false,
@@ -44,7 +44,7 @@ impl InlineGuestRunner {
             needs_poll_async: true,
             emitted_dirty: has_drain_emitted,
             demand_initialized: false,
-        }
+        })
     }
 
     #[inline]

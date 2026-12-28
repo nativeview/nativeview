@@ -1,6 +1,5 @@
-//! Zero-copy scoped FFI measure hook (`YogaMeasureHook` + `ActiveYogaMeasureScope`), panic-safe
-//! `rust_measure_callback`, and CSS Flexbox §4.5 scroll-container intrinsic-size helper for
-//! [`crate::YogaLayoutEngine`].
+//! Zero-copy scoped FFI measure hook (`YogaMeasureHook` + `ActiveYogaMeasureScope`) and
+//! panic-safe `rust_measure_callback` for [`crate::YogaLayoutEngine`].
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -15,9 +14,7 @@ use nativeview_layout::{
     ResolvedTextStyle, Size, TextMeasurer,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{
-    Display, FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
-};
+use nativeview_tables::tables::Layout;
 
 use crate::ffi::{
     NvYogaMeasureHook, YGNodeRef, nv_yg_node_detach_and_clear, nv_yg_node_free,
@@ -29,6 +26,12 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) yoga_parent: Option<NodeId>,
     pub(crate) is_hoisted_overlay: bool,
     pub(crate) is_display_contents: bool,
+    pub(crate) had_flattened_contents: bool,
+    pub(crate) had_state_order: bool,
+    pub(crate) is_display_none: bool,
+    pub(crate) committed_hidden: bool,
+    pub(crate) pct_height_indefinite: bool,
+    pub(crate) deferred_stretch_host: Option<NodeId>,
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
@@ -37,6 +40,14 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) forms_cb: bool,
     /// Effective `display` under live pseudo-state, for nodes whose `StateRules` patch it.
     pub(crate) state_display: Option<nativeview_tables::tables::Display>,
+    /// Live pseudo-state resolved `(inset_left, inset_top, inset_right, inset_bottom)` (padding +
+    /// per-edge border widths) for Yoga props; `None` when no active state rule modifies insets.
+    pub(crate) state_insets: Option<(f32, f32, f32, f32)>,
+    /// Interaction-aware resolved 4-edge insets for nodes with base percentage padding (`None` when
+    /// base padding has no percentage edges).
+    pub(crate) resolved_pct_insets: Option<(f32, f32, f32, f32)>,
+    /// Live cascade-resolved `(inset_left, inset_top, inset_right, inset_bottom)` recorded during layout.
+    pub(crate) content_insets: (f32, f32, f32, f32),
     pub(crate) synced_epoch: u32,
     pub(crate) children_synced_epoch: u32,
     pub(crate) measure_hook: Option<YogaMeasureHook>,
@@ -49,11 +60,20 @@ impl YogaNodeEntry {
             yoga_parent: None,
             is_hoisted_overlay: false,
             is_display_contents: false,
+            had_flattened_contents: false,
+            had_state_order: false,
+            is_display_none: false,
+            committed_hidden: false,
+            pct_height_indefinite: false,
+            deferred_stretch_host: None,
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
             forms_cb: false,
             state_display: None,
+            state_insets: None,
+            resolved_pct_insets: None,
+            content_insets: (0.0, 0.0, 0.0, 0.0),
             synced_epoch: 0,
             children_synced_epoch: 0,
             measure_hook: None,
@@ -357,78 +377,4 @@ extern "C" fn rust_measure_callback(
         *out_width = w;
         *out_height = h;
     }
-}
-
-/// Returns `true` when `id` is an auto-sized, visible-overflow child along a scroll container's
-/// scrolling main axis.
-pub(crate) fn preserve_scroll_child_intrinsic_size(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    id: NodeId,
-) -> bool {
-    let is_contents = |nid: NodeId| {
-        store.try_row::<Layout>(nid).is_some_and(|l| l.display() == Display::Contents)
-    };
-    if top_layer.is_hoisted(id) || is_contents(id) {
-        return false;
-    }
-    let Some(mut parent) = store.parent(id) else {
-        return false;
-    };
-    let mut hops = 0usize;
-    while is_contents(parent) && hops < MAX_TREE_DEPTH {
-        let Some(next) = store.parent(parent) else {
-            return false;
-        };
-        parent = next;
-        hops += 1;
-    }
-    let p_dir = store
-        .try_row::<Layout>(parent)
-        .map_or(FlexDirection::Column, |l| l.flex_direction());
-    let is_col = matches!(p_dir, FlexDirection::Column | FlexDirection::ColumnReverse);
-    // Avoid disabling shrink on wrapping text children inside horizontal `Row` containers.
-    if !is_col && (store.is_inline_context_root(id) || store.has::<TextContent>(id)) {
-        return false;
-    }
-    let has_scroll_table = store.try_row::<Scroll>(parent).is_some_and(|s| match s.axes() {
-        ScrollAxes::Vertical => is_col,
-        ScrollAxes::Horizontal => !is_col,
-        ScrollAxes::Both => true,
-        ScrollAxes::None => false,
-    });
-    let scroll_main = has_scroll_table
-        || store.try_row::<Visual>(parent).is_some_and(|p_vis| {
-            if is_col {
-                matches!(p_vis.overflow_y(), Overflow::Scroll | Overflow::Auto)
-            } else {
-                matches!(p_vis.overflow_x(), Overflow::Scroll | Overflow::Auto)
-            }
-        });
-    if !scroll_main {
-        return false;
-    }
-    let child_overflow_visible = store.try_row::<Scroll>(id).is_none()
-        && store.try_row::<Visual>(id).is_none_or(|v| {
-            if is_col {
-                v.overflow_y() == Overflow::Visible
-            } else {
-                v.overflow_x() == Overflow::Visible
-            }
-        });
-    if !child_overflow_visible {
-        return false;
-    }
-    let Some(l) = store.try_row::<Layout>(id) else {
-        return true;
-    };
-    if l.aspect_ratio().is_some_and(|ar| ar.is_finite() && ar > 0.0) {
-        return false;
-    }
-    let (main_size, min_main) = if is_col {
-        (l.height(), l.min_height())
-    } else {
-        (l.width(), l.min_width())
-    };
-    main_size.is_auto() && l.flex_basis().is_auto() && min_main.is_auto()
 }

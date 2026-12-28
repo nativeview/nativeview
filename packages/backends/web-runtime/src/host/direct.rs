@@ -179,6 +179,22 @@ impl WebDirectState {
         self.surface
     }
 
+    /// Drains all queued Direct-FFI async completions and host events into `app`.
+    pub fn pump_into(&self, app: &mut nativeview_app::ReactiveRuntimeApp) {
+        use nativeview_engine::RuntimeApp as _;
+
+        let mut completions = Vec::new();
+        let mut events = Vec::new();
+        if self.drain_into(&mut completions, &mut events) > 0 {
+            for c in completions {
+                let _ = app.dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
+            }
+            for ev in events {
+                let _ = app.dispatch_direct_event(ev.service_id, ev.event_id, ev.flags, &ev.payload);
+            }
+        }
+    }
+
     /// Lazily appends one or more Direct-FFI ops tables (for example, when a split chunk mounts).
     pub fn register_ops(&self, extra: impl IntoIterator<Item = Box<dyn DirectOpsEntry>>) {
         let items: Vec<Arc<Box<dyn DirectOpsEntry>>> = extra.into_iter().map(Arc::new).collect();

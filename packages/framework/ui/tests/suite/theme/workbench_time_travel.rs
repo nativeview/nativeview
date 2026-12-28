@@ -17,9 +17,10 @@ use nativeview_reactive::{
 };
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{
-    use_theme, use_time_travel, use_workbench_state, ComponentWorkbench, ThemeProvider,
-    TimeTravelHandle, TimeTravelInspector, TimeTravelTimeline, WorkbenchHandle, WorkbenchPreset,
-    MAX_FRAME_LABEL_BYTES, TIMELINE_MAGIC, TIMELINE_VERSION,
+    use_theme, use_time_travel, use_workbench_catalog, use_workbench_state, ComponentWorkbench,
+    ThemeProvider, TimeTravelHandle, TimeTravelInspector, TimeTravelTimeline, WorkbenchCatalog,
+    WorkbenchCatalogHandle, WorkbenchHandle, WorkbenchPreset, WorkbenchStory,
+    WorkbenchStoryCatalog, MAX_FRAME_LABEL_BYTES, TIMELINE_MAGIC, TIMELINE_VERSION,
 };
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text};
 
@@ -337,5 +338,219 @@ fn component_workbench_and_time_travel_inspector_drive_live_ui_without_story_rem
     assert!(
         !html.contains("disabled aria-disabled=\"true\" tabindex=\"0\""),
         "disabled toolbar button must NOT have tabindex=\"0\": {html}"
+    );
+}
+
+#[test]
+fn workbench_story_catalog_indexes_filters_and_renders_large_story_sets() {
+    use std::sync::Arc;
+
+    let mut catalog = WorkbenchStoryCatalog::new();
+    for i in 0..120 {
+        let cat = match i % 3 {
+            0 => "Forms",
+            1 => "Navigation",
+            _ => "Overlay",
+        };
+        let preset = if i == 10 {
+            WorkbenchPreset::DESKTOP_DARK
+        } else {
+            WorkbenchPreset::DESKTOP_LIGHT
+        };
+        catalog.register(
+            WorkbenchStory::new(
+                format!("story-{i}"),
+                format!("Component {i}"),
+                cat,
+                move || {
+                    Node::new()
+                        .test_id("active-catalog-story")
+                        .child(Text(move || {
+                            let mode = if use_theme().is_dark() { "DARK" } else { "LIGHT" };
+                            format!("ACTIVE:{i}:{mode}")
+                        }))
+                        .into_any_view()
+                },
+            )
+            .with_description(format!("Interactive preview for component {i}"))
+            .with_tags([if i == 42 { "password" } else { "general" }, cat])
+            .with_preset(preset),
+        );
+    }
+    assert_eq!(catalog.len(), 120);
+    assert_eq!(
+        catalog.categories(),
+        &[
+            ("Forms".to_owned(), 40),
+            ("Navigation".to_owned(), 40),
+            ("Overlay".to_owned(), 40),
+        ]
+    );
+    assert_eq!(catalog.story_id_from_route("/stories/story-42"), Some("story-42"));
+    assert_eq!(
+        catalog.story_id_from_route("nv://open?route=%2Fstories%2Fstory-42"),
+        Some("story-42")
+    );
+    assert_eq!(catalog.story_id_from_route("nv://open?route=..%2Fsecret"), None);
+
+    let hits = catalog.search("password", None);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "story-42");
+
+    // Capture the exact unfiltered ordering (sorted by category, then title) before moving
+    // `catalog` into the surface so off-screen keyboard stepping asserts against the true 26th row.
+    let ordered_all = catalog.search("", None);
+    assert_eq!(ordered_all.len(), 120);
+    let first_ordered_id = ordered_all[0].id.clone();
+    let target_25_id = ordered_all[25].id.clone();
+
+    let handle_slot: Rc<RefCell<Option<WorkbenchCatalogHandle>>> = Rc::new(RefCell::new(None));
+    let handle_cap = Rc::clone(&handle_slot);
+    let shared_catalog = Arc::new(catalog);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::new(2, 0), move || {
+        // Invalid initial ID normalizes cleanly to the first registered story, then we select story-42.
+        let handle = use_workbench_catalog(Arc::clone(&shared_catalog), Some("nonexistent-story"));
+        assert_eq!(handle.active_story_id(), "story-0");
+        assert!(!handle.select_story("does-not-exist"));
+        assert!(handle.select_story("story-42"));
+        *handle_cap.borrow_mut() = Some(handle);
+        ThemeProvider::builder()
+            .children(
+                WorkbenchCatalog::builder()
+                    .handle(handle)
+                    .title("Catalog")
+                    .build(),
+            )
+            .build()
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let active = surface
+        .store()
+        .find_by_test_id("active-catalog-story")
+        .expect("active catalog story");
+    assert_eq!(subtree_text(surface.store(), active, TextScope::All), "ACTIVE:42:LIGHT");
+
+    let h = handle_slot.borrow().expect("catalog handle");
+    // Filter out active story-42 (Forms) by switching category to Navigation + ArrowDown must
+    // select index 0 of filtered results rather than skipping to index 1!
+    surface.runtime().run(|| {
+        h.set_category(Some("Navigation".to_owned()));
+        h.set_query("Component 10");
+    });
+    let _ = surface.reconcile(FrameId(2));
+    let sidebar = surface
+        .store()
+        .find_by_test_id("workbench-catalog-sidebar")
+        .expect("catalog sidebar");
+    let mut key_ev = EventBatchBuf::new();
+    key_ev.push_key(
+        InteractionEvent::KeyDown,
+        nativeview_abi::KeyEventInput {
+            surface: SurfaceId::new(2, 0),
+            node: sidebar,
+            timestamp: TimestampUs(10),
+            key: "ArrowDown",
+            code: "ArrowDown",
+            flags: EventFlags::EMPTY,
+            key_code: 0,
+        },
+    );
+    surface.dispatch_events(key_ev.as_validated());
+    let _ = surface.reconcile(FrameId(3));
+    assert_eq!(surface.runtime().run(|| h.active_story_id()), "story-10");
+    // Transitioning to story-10 applies its default_preset (DESKTOP_DARK).
+    let active2 = surface
+        .store()
+        .find_by_test_id("active-catalog-story")
+        .expect("switched catalog story");
+    assert_eq!(subtree_text(surface.store(), active2, TextScope::All), "ACTIVE:10:DARK");
+
+    // Clear filters to expose all 120 stories in catalog order, seed realistic viewport/scroll
+    // metrics for the 480px-tall catalog list and the actual 26th row (`target_25_id` at y=1200),
+    // then step past the visible portion with `ArrowDown` and verify explicit scroll-into-view.
+    surface.runtime().run(|| {
+        h.set_category(None);
+        h.set_query("");
+        assert!(h.select_story(&first_ordered_id));
+    });
+    let _ = surface.reconcile(FrameId(4));
+    let list_node = surface
+        .store()
+        .find_by_test_id("workbench-catalog-list")
+        .expect("catalog scroll list");
+    let row_25_tid = format!("workbench-story-{target_25_id}");
+    let row_25 = surface
+        .store()
+        .find_by_test_id(&row_25_tid)
+        .expect("off-screen 26th catalog row");
+    let mut metrics = EventBatchBuf::new();
+    metrics.push_layout(nativeview_abi::LayoutEventInput {
+        surface: SurfaceId::new(2, 0),
+        node: list_node,
+        timestamp: TimestampUs(20),
+        x: 0.0,
+        y: 0.0,
+        width: 268.0,
+        height: 480.0,
+    });
+    metrics.push_scroll(nativeview_abi::ScrollEventInput {
+        surface: SurfaceId::new(2, 0),
+        node: list_node,
+        timestamp: TimestampUs(21),
+        x: 0.0,
+        y: 0.0,
+        content_width: 268.0,
+        content_height: 5760.0,
+    });
+    metrics.push_layout(nativeview_abi::LayoutEventInput {
+        surface: SurfaceId::new(2, 0),
+        node: row_25,
+        timestamp: TimestampUs(22),
+        x: 0.0,
+        y: 1200.0,
+        width: 268.0,
+        height: 48.0,
+    });
+    surface.dispatch_events(metrics.as_validated());
+    let _ = surface.reconcile(FrameId(5));
+
+    let sidebar = surface
+        .store()
+        .find_by_test_id("workbench-catalog-sidebar")
+        .expect("catalog sidebar");
+    for step in 0..25u64 {
+        let mut down = EventBatchBuf::new();
+        down.push_key(
+            InteractionEvent::KeyDown,
+            nativeview_abi::KeyEventInput {
+                surface: SurfaceId::new(2, 0),
+                node: sidebar,
+                timestamp: TimestampUs(30 + step),
+                key: "ArrowDown",
+                code: "ArrowDown",
+                flags: EventFlags::EMPTY,
+                key_code: 0,
+            },
+        );
+        surface.dispatch_events(down.as_validated());
+    }
+    let _ = surface.reconcile(FrameId(6));
+    assert_eq!(surface.runtime().run(|| h.active_story_id()), target_25_id);
+    let scroll_row = surface
+        .store()
+        .try_row::<nativeview_tables::tables::Scroll>(list_node)
+        .expect("catalog list scroll row");
+    assert!(
+        scroll_row.requested_scroll_seq() > 0,
+        "keyboard navigation past visible catalog rows must emit a scroll-into-view request"
+    );
+    let req_y = scroll_row
+        .requested_scroll_y()
+        .expect("requested_scroll_y for off-screen 26th story row");
+    assert!(
+        req_y >= 700.0,
+        "expected scroll-into-view target y >= 700.0 for row at y=1200 in 480px viewport, got {req_y}"
     );
 }

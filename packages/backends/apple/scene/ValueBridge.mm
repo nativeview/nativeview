@@ -191,6 +191,7 @@ NSString *event_name(const NvEvent &ev, NvEventBatch batch) {
       case NV_INTERACTION_EVENT_POINTER_ENTER: return @"pointerEnter";
       case NV_INTERACTION_EVENT_POINTER_LEAVE: return @"pointerLeave";
       case NV_INTERACTION_EVENT_WHEEL: return @"wheel";
+      case NV_INTERACTION_EVENT_PASTE: return @"paste";
       default: break;
     }
   } else if (ev.table == NV_TABLE_SCROLL) {
@@ -200,6 +201,7 @@ NSString *event_name(const NvEvent &ev, NvEventBatch batch) {
   } else if (ev.table == NV_TABLE_LAYOUT) {
     if (ev.event == NV_LAYOUT_EVENT_LAYOUT) return @"layout";
     if (ev.event == NV_LAYOUT_EVENT_RESIZE) return @"resize";
+    if (ev.event == NV_LAYOUT_EVENT_VISIBILITY) return @"visibility";
   } else {
     return @"tableEvent";
   }

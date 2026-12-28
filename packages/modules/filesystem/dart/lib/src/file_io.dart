@@ -156,13 +156,6 @@ bool _isRfc3986Scheme(String scheme) {
   return true;
 }
 
-int _hexDigit(int codeUnit) {
-  if (codeUnit >= 0x30 && codeUnit <= 0x39) return codeUnit - 0x30;
-  if (codeUnit >= 0x61 && codeUnit <= 0x66) return codeUnit - 0x61 + 10;
-  if (codeUnit >= 0x41 && codeUnit <= 0x46) return codeUnit - 0x41 + 10;
-  return -1;
-}
-
 String _strictPercentDecode(String input) {
   final out = <int>[];
   var i = 0;
@@ -173,8 +166,8 @@ String _strictPercentDecode(String input) {
       if (i + 2 >= input.length) {
         throw DirectException(ModStatus.invalidArg.code, 'truncated percent-escape in file URI');
       }
-      final hi = _hexDigit(input.codeUnitAt(i + 1));
-      final lo = _hexDigit(input.codeUnitAt(i + 2));
+      final hi = nvHexDigit(input.codeUnitAt(i + 1));
+      final lo = nvHexDigit(input.codeUnitAt(i + 2));
       if (hi < 0 || lo < 0) {
         throw DirectException(ModStatus.invalidArg.code, 'invalid percent-escape in file URI');
       }

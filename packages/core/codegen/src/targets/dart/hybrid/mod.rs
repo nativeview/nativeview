@@ -8,6 +8,7 @@
 //! - Emits POD `ffi.Struct`s, private POD `_NvHybridOpt*`, Direct-FFI `<Name>Provider` /
 //!   `<Name>HostBridge`, unified `<Name>Client`, and pure view `<View>Props` / event classes.
 
+mod defaults;
 mod direct;
 mod pod_abi;
 mod type_helpers;
@@ -18,25 +19,20 @@ use std::collections::BTreeSet;
 use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::targets::direct_model::DirectClientModel;
 use crate::writer::CodeWriter;
+use defaults::*;
 use direct::client::emit_dart_unified_client;
 use direct::codec::{emit_dart_module_event_class, emit_dart_module_event_emitter};
 use direct::emitter::{emit_dart_direct_host_ffi_only, emit_dart_direct_module};
-use pod_abi::{
-    dart_ffi_array_annotation, emit_dart_pod_ffi_struct, emit_dart_pod_option_structs,
-};
+use pod_abi::{dart_ffi_array_annotation, emit_dart_pod_ffi_struct, emit_dart_pod_option_structs};
 use type_helpers::*;
-use types_emitter::{
-    emit_dart_enum, emit_dart_handle, emit_dart_struct, emit_dart_tagged_enum,
-};
+use types_emitter::{emit_dart_enum, emit_dart_handle, emit_dart_struct, emit_dart_tagged_enum};
 
 use crate::error::CodegenError;
-use crate::naming::{
-    dart_ident, escape_dart_single_quoted_string, to_camel_case, to_pascal_case,
-};
+use crate::naming::{dart_ident, escape_dart_single_quoted_string, to_camel_case, to_pascal_case};
 use crate::schema::export::GeneratedFile;
 use crate::schema::hybrid::{
-    DefaultLiteral, HybridDefaultValue, HybridFileSpec, HybridImpl, HybridMethodSpec,
-    HybridModuleSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec, PodOptionScope,
+    HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridStructSpec, HybridTarget,
+    HybridType, HybridViewSpec, PodOptionScope,
 };
 
 /// Emits `<stem>_hybrid.generated.dart` using `dart:ffi` and `package:nativeview_host`.
@@ -119,7 +115,10 @@ pub fn generate_hybrid_dart_with_api(
             writeln!(types_out, "import 'dart:typed_data';");
             writeln!(types_out);
         }
-        writeln!(types_out, "import 'package:nativeview_host/nativeview_host.dart';");
+        writeln!(
+            types_out,
+            "import 'package:nativeview_host/nativeview_host.dart';"
+        );
         writeln!(types_out);
         types_out.push_str(&types_str);
 
@@ -178,7 +177,10 @@ pub fn generate_hybrid_dart_with_api(
         if import_ffi || import_isolate || import_typed_data {
             writeln!(out);
         }
-        writeln!(out, "import 'package:nativeview_host/nativeview_host.dart';");
+        writeln!(
+            out,
+            "import 'package:nativeview_host/nativeview_host.dart';"
+        );
         if import_host_ffi {
             writeln!(out, "import 'package:nativeview_host/ffi.dart';");
         }
@@ -274,7 +276,10 @@ pub fn generate_hybrid_dart_with_api(
     if import_ffi || import_isolate || import_typed_data {
         writeln!(out);
     }
-    writeln!(out, "import 'package:nativeview_host/nativeview_host.dart';");
+    writeln!(
+        out,
+        "import 'package:nativeview_host/nativeview_host.dart';"
+    );
     if import_host_ffi {
         writeln!(out, "import 'package:nativeview_host/ffi.dart';");
     }

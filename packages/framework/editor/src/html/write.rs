@@ -8,15 +8,7 @@ use crate::fragment::Fragment;
 use crate::rich::RichText;
 
 pub(super) fn escape(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            c => out.push(c),
-        }
-    }
+    nativeview_codec::html_entity::write_escaped(out, text);
 }
 
 fn write_text(rules: &HtmlRules, text: &RichText, block: HtmlBlock, out: &mut String) {

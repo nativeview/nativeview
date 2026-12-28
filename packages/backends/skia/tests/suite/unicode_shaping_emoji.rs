@@ -135,7 +135,7 @@ fn cjk_han_unification_resolves_locale_specific_fonts_and_metrics() {
         );
         for (i, g) in runs.glyphs.iter().enumerate() {
             assert_ne!(
-                g.glyph_id, 0,
+                g.glyph_id.raw(), 0,
                 "tofu (.notdef) glyph at index {i} for Han sample under locale {locale}"
             );
         }
@@ -231,7 +231,7 @@ fn multi_script_fallback_produces_zero_tofu_for_latin_cjk_arabic_hebrew_indic_th
         assert!(!runs.glyphs.is_empty(), "empty glyph run for {label}: {text:?}");
         for (idx, g) in runs.glyphs.iter().enumerate() {
             assert_ne!(
-                g.glyph_id, 0,
+                g.glyph_id.raw(), 0,
                 "tofu (.notdef) glyph at index {idx} in {label} ({text:?}) family={:?}",
                 engine.face_family_name(g.font_id)
             );
@@ -261,11 +261,11 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     engine.shape_runs("ببب", 22.0, 400, TextAlign::Left, None, 0.0, &mut join_runs);
     assert_eq!(iso_runs.glyphs.len(), 1);
     assert_eq!(join_runs.glyphs.len(), 3);
-    let unique_joined: BTreeSet<u16> = join_runs.glyphs.iter().map(|g| g.glyph_id).collect();
+    let unique_joined: BTreeSet<u16> = join_runs.glyphs.iter().map(|g| g.glyph_id.raw()).collect();
     assert!(
         unique_joined.len() >= 2,
         "Arabic contextual joining for 'ببب' must emit distinct positional glyphs, got {:?}",
-        join_runs.glyphs.iter().map(|g| g.glyph_id).collect::<Vec<_>>()
+        join_runs.glyphs.iter().map(|g| g.glyph_id.raw()).collect::<Vec<_>>()
     );
     assert!(
         join_runs.glyphs.iter().any(|g| g.glyph_id != iso_runs.glyphs[0].glyph_id),
@@ -282,7 +282,7 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
         "Arabic mandatory lam-alef 'لا' must ligate into 1 glyph, got {}",
         la_runs.glyphs.len()
     );
-    assert_ne!(la_runs.glyphs[0].glyph_id, 0);
+    assert_ne!(la_runs.glyphs[0].glyph_id.raw(), 0);
 
     let style = TextStyle {
         font_size: 22.0,
@@ -313,7 +313,7 @@ fn arabic_rtl_contextual_shaping_ligatures_and_mixed_bidi_caret_hit_test() {
     let mut h_runs = ShapedRuns::default();
     engine.shape_runs(harakat, 22.0, 400, TextAlign::Left, None, 0.0, &mut h_runs);
     assert!(!h_runs.glyphs.is_empty());
-    assert!(h_runs.glyphs.iter().all(|g| g.glyph_id != 0));
+    assert!(h_runs.glyphs.iter().all(|g| g.glyph_id.raw() != 0));
     let mut h_bounds: Vec<usize> = harakat.grapheme_indices(true).map(|(i, _)| i).collect();
     h_bounds.push(harakat.len());
     let h_carets: Vec<f32> = h_bounds.iter().map(|&b| engine.caret_rect(harakat, &style, None, b).x).collect();
@@ -446,7 +446,7 @@ fn color_emoji_preserves_rgba_color_adjacent_text_tinting_and_inline_baseline_st
             "{name} ({emoji}) must shape into 1 color emoji glyph, got {}",
             runs.glyphs.len()
         );
-        assert_ne!(runs.glyphs[0].glyph_id, 0, "{name} shaped to .notdef");
+        assert_ne!(runs.glyphs[0].glyph_id.raw(), 0, "{name} shaped to .notdef");
     }
 
     // 2. Render mixed Latin + Color Emoji via BOTH `DrawText` (blue fg) and a true multi-run

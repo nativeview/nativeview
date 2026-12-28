@@ -128,7 +128,7 @@ fn CameraDemoContent(theme_mode: LocalSignal<ThemeMode>) -> impl View {
             },
             |tx, node, &(cur_sid, fit, mirror, orient, sampling)| {
                 tx.edit::<CameraPreviewTable>(node)
-                    .session_id(cur_sid)
+                    .session_id(nativeview_camera::CameraSessionId(cur_sid))
                     .fit(fit)
                     .mirror(mirror)
                     .orientation_lock(orient)

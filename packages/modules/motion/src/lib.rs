@@ -102,6 +102,8 @@ pub mod value;
 pub mod view_ext;
 
 pub use app_hooks::install_tick_hooks;
+pub use projection::SharedSurfaceMorph;
+pub use value::{ClipUncover, ProximityField};
 pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTransition};
 
 /// Minimum supported animation playback speed multiplier (`0.05x`).
@@ -129,7 +131,7 @@ pub use interpolate::{
 };
 pub use choreography::{
     stagger, FlightLaunch, FlightPoint, FlightSlot, StaggerFrom, StaggerSpec, TargetFlightPool,
-    TargetFlightSpec, Timeline, TimelineSegment,
+    TargetFlightSpec, Timeline, TimelineSegment, TimelineValue,
 };
 #[cfg(feature = "view")]
 pub use choreography::{target_flight_overlay, use_target_flight};

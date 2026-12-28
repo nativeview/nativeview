@@ -93,8 +93,8 @@ pub mod worker;
 
 pub use domain::{
     action_id, rpc_schema_hash, IntoRpcIntent, RpcWidgetIntent, WidgetActionBinding,
-    WidgetActionCall, WidgetActionDescriptor, WidgetActionSpec, WidgetDomain, WidgetRpcCall,
-    WidgetRpcDescriptor, WidgetToggleActionCall, WidgetToggleRpcCall,
+    WidgetActionCall, WidgetActionDescriptor, WidgetActionId, WidgetActionSpec, WidgetDomain,
+    WidgetRpcCall, WidgetRpcDescriptor, WidgetToggleActionCall, WidgetToggleRpcCall,
 };
 pub use ffi::{
     nv_widget_batch_begin, nv_widget_batch_end, nv_widget_batch_render,
@@ -182,9 +182,10 @@ pub use store::{
     WIDGET_OUTBOX_DIRNAME, WIDGET_STATE_FILENAME, WIDGET_STATE_SCHEMA_VERSION,
 };
 pub use tables::{
-    register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionPayload,
-    WidgetActionRow, WidgetAnimCurve, WidgetContentTransition, WidgetPresenceTransition,
-    WidgetStyle, WidgetStyleValue, MAX_ACTION_PAYLOAD_BYTES, MAX_WIDGET_ANIM_DURATION_MS,
+    register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionFlags,
+    WidgetActionPayload, WidgetActionRow, WidgetAnimCurve, WidgetAnimDurationMs,
+    WidgetContentTransition, WidgetPresenceTransition, WidgetStyle, WidgetStyleFlags,
+    WidgetStyleValue, MAX_ACTION_PAYLOAD_BYTES, MAX_WIDGET_ANIM_DURATION_MS,
     WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_MONOSPACED_DIGIT,

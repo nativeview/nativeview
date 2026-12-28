@@ -11,9 +11,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::sync::Arc;
 
-use bytes::Bytes;
 use http::{Request, Response, Version};
-use http_body_util::Full;
 use hyper::body::Incoming;
 use nativeview_http_hyper::{
     serve_service_with_config, HttpProtocol, HyperTransport, NvHyperService, ServeConfig,
@@ -77,14 +75,14 @@ impl<S> hyper::service::Service<Request<Incoming>> for VersionCountingService<S>
 where
     S: hyper::service::Service<
             Request<Incoming>,
-            Response = Response<Full<Bytes>>,
+            Response = Response<nativeview_http_hyper::HttpBody>,
             Error = Infallible,
         > + Clone
         + Send
         + 'static,
     S::Future: Send + 'static,
 {
-    type Response = Response<Full<Bytes>>;
+    type Response = Response<nativeview_http_hyper::HttpBody>;
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 

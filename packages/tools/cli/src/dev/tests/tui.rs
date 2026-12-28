@@ -4,12 +4,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::Mutex;
+#[cfg(unix)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -19,19 +19,21 @@ use crossbeam_channel::unbounded;
 #[cfg(unix)]
 use super::super::control::DevCoordinator;
 use super::super::control::WatchTrigger;
-use super::super::session::{now_unix_ms, DevSessionFiles};
+#[cfg(unix)]
+use super::super::live::Live;
+use super::super::session::{DevSessionFiles, now_unix_ms};
 use super::super::shutdown::DevShutdownCoordinator;
 #[cfg(unix)]
 use super::super::shutdown::SavedCookedStty;
 use super::super::tty::{
-    format_shortcut_legend, parse_dev_shortcut, plan_tui_handoff, DevLogSink, DevShortcut,
-    TuiHandoffMode, TuiShortcutSuspendGuard,
+    DevLogSink, DevShortcut, TuiHandoffMode, TuiShortcutSuspendGuard, format_shortcut_legend,
+    parse_dev_shortcut, plan_tui_handoff,
 };
-use super::super::tui::{run_tui_interactive_with_bin, TuiSessionConfig};
+use super::super::tui::{TuiSessionConfig, run_tui_interactive_with_bin};
 #[cfg(unix)]
 use super::super::tui::{prepare_tui_dev_runtime, render_headless_tui_snapshot};
 #[cfg(unix)]
-use super::super::watch_loop::{run_watch_loop, BuildOutcome, BuildRemap, WatchLoopState};
+use super::super::watch_loop::{BuildOutcome, BuildRemap, WatchLoopState, run_watch_loop};
 #[cfg(unix)]
 use super::super::ws::DevWsHub;
 #[cfg(unix)]
@@ -39,8 +41,6 @@ use crate::build::host_cache::HostShell;
 #[cfg(unix)]
 use crate::cargo_env::NvSdkRoot;
 use crate::dev::launch::DevLaunchTarget;
-#[cfg(unix)]
-use super::super::live::Live;
 
 #[cfg(unix)]
 static ENV_MUTEX: Mutex<()> = Mutex::new(());
@@ -100,14 +100,38 @@ impl Drop for EnvVarGuard {
 fn maps_expo_style_tty_shortcuts() {
     assert_eq!(parse_dev_shortcut(b'c'), Some(DevShortcut::LaunchCompanion));
     assert_eq!(parse_dev_shortcut(b'C'), Some(DevShortcut::LaunchCompanion));
-    assert_eq!(parse_dev_shortcut(b'p'), Some(DevShortcut::Launch(DevLaunchTarget::Ios)));
-    assert_eq!(parse_dev_shortcut(b'I'), Some(DevShortcut::Launch(DevLaunchTarget::IosSim)));
-    assert_eq!(parse_dev_shortcut(b'a'), Some(DevShortcut::Launch(DevLaunchTarget::Android)));
-    assert_eq!(parse_dev_shortcut(b'd'), Some(DevShortcut::Launch(DevLaunchTarget::Desktop)));
-    assert_eq!(parse_dev_shortcut(b's'), Some(DevShortcut::Launch(DevLaunchTarget::Skia)));
-    assert_eq!(parse_dev_shortcut(b't'), Some(DevShortcut::Launch(DevLaunchTarget::Tui)));
-    assert_eq!(parse_dev_shortcut(b'T'), Some(DevShortcut::Launch(DevLaunchTarget::Tui)));
-    assert_eq!(parse_dev_shortcut(b'w'), Some(DevShortcut::Launch(DevLaunchTarget::Web)));
+    assert_eq!(
+        parse_dev_shortcut(b'p'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Ios))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b'I'),
+        Some(DevShortcut::Launch(DevLaunchTarget::IosSim))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b'a'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Android))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b'd'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Desktop))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b's'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Skia))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b't'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Tui))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b'T'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Tui))
+    );
+    assert_eq!(
+        parse_dev_shortcut(b'w'),
+        Some(DevShortcut::Launch(DevLaunchTarget::Web))
+    );
     assert_eq!(parse_dev_shortcut(b'r'), Some(DevShortcut::ForceRebuild));
     assert_eq!(parse_dev_shortcut(b'q'), Some(DevShortcut::Quit));
     assert_eq!(parse_dev_shortcut(b'?'), Some(DevShortcut::Help));
@@ -165,13 +189,18 @@ fn dev_log_sink_overlapping_tokens_panic_unwind_and_concurrent_writers() {
     let panic_log = dir.join("panic.log");
     let sink_for_panic = Arc::clone(&sink);
     let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let _guard = sink_for_panic.redirect_to_file(&panic_log).expect("panic guard");
+        let _guard = sink_for_panic
+            .redirect_to_file(&panic_log)
+            .expect("panic guard");
         assert!(sink_for_panic.is_redirected());
         sink_for_panic.error("before-panic");
         panic!("simulated TUI launch panic");
     }));
     assert!(panic_res.is_err());
-    assert!(!sink.is_redirected(), "panic unwind must restore console target");
+    assert!(
+        !sink.is_redirected(),
+        "panic unwind must restore console target"
+    );
 
     // Concurrent multi-thread writers during redirect + teardown must not lose lines or deadlock.
     let conc_log = dir.join("concurrent.log");
@@ -221,7 +250,10 @@ fn tui_shortcut_suspend_guard_clears_busy_and_notifies_on_panic_unwind() {
         panic!("simulated panic during [t] TUI launch");
     }));
     assert!(res.is_err());
-    assert!(!busy.load(Ordering::SeqCst), "busy flag must be cleared on unwind");
+    assert!(
+        !busy.load(Ordering::SeqCst),
+        "busy flag must be cleared on unwind"
+    );
     // Must return immediately (not hang) because `tui_shortcut_active` was reset on Drop.
     shutdown.wait_for_tui_shortcut_exit();
     let _ = fs::remove_dir_all(&dir);
@@ -313,7 +345,10 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
             let rx_c = trigger_rx.clone();
             *slot = Some(std::thread::spawn(move || {
                 log_c.info("[watch-bg] running during interactive TUI");
-                if matches!(rx_c.recv_timeout(Duration::from_secs(2)), Ok(WatchTrigger::Shutdown)) {
+                if matches!(
+                    rx_c.recv_timeout(Duration::from_secs(2)),
+                    Ok(WatchTrigger::Shutdown)
+                ) {
                     saw_c.store(true, Ordering::SeqCst);
                     // Watch thread must still see redirected log sink while shutting down!
                     redir_c.store(log_c.is_redirected(), Ordering::SeqCst);
@@ -327,13 +362,19 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
         shutdown.has_registered_stty(),
         "interactive TUI launch must capture & register cooked stty with DevShutdownCoordinator"
     );
-    assert!(watch_handle.is_none(), "watch handle must be joined and cleared");
+    assert!(
+        watch_handle.is_none(),
+        "watch handle must be joined and cleared"
+    );
     assert!(watch_saw_shutdown.load(Ordering::SeqCst));
     assert!(
         logged_while_redirected.load(Ordering::SeqCst),
         "watch thread must stop before _log_guard drops"
     );
-    assert!(!dev_log.is_redirected(), "console logging must be restored on exit");
+    assert!(
+        !dev_log.is_redirected(),
+        "console logging must be restored on exit"
+    );
 
     let args_text = fs::read_to_string(&args_out).unwrap();
     assert!(args_text.contains("--dylib"));
@@ -355,14 +396,20 @@ fn tui_stub_interactive_handoff_redirects_logs_stops_watch_before_restore_and_ha
         |slot| {
             let stop_c = Arc::clone(&watch2_stopped);
             *slot = Some(std::thread::spawn(move || {
-                if matches!(rx2.recv_timeout(Duration::from_secs(2)), Ok(WatchTrigger::Shutdown)) {
+                if matches!(
+                    rx2.recv_timeout(Duration::from_secs(2)),
+                    Ok(WatchTrigger::Shutdown)
+                ) {
                     stop_c.store(true, Ordering::SeqCst);
                 }
             }));
         },
     )
     .expect_err("non-zero child exit must propagate error");
-    assert!(err.contains("42") || err.contains("exited with status"), "got: {err}");
+    assert!(
+        err.contains("42") || err.contains("exited with status"),
+        "got: {err}"
+    );
     assert!(watch2_stopped.load(Ordering::SeqCst));
     assert!(!dev_log.is_redirected());
 
@@ -435,8 +482,7 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     let (ws_ev_tx, _ws_ev_rx) = unbounded();
     let ws_hub = Arc::new(DevWsHub::bind("127.0.0.1:0", ws_ev_tx).unwrap());
     let (skia_ready_tx, skia_ready_rx) = bounded::<()>(1);
-    let initial_snapshot =
-        Live::snapshot(std::slice::from_ref(&src_dir), &[], &[], &[]);
+    let initial_snapshot = Live::snapshot(std::slice::from_ref(&src_dir), &[], &[], &[]);
 
     let watch_state = WatchLoopState {
         workspace_root: dir.clone(),
@@ -456,7 +502,10 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
         dev_log: Arc::clone(&dev_log),
     };
 
-    assert!(!shot_path.exists(), "failed initial build must not write snapshot");
+    assert!(
+        !shot_path.exists(),
+        "failed initial build must not write snapshot"
+    );
 
     let build_count = Arc::new(AtomicUsize::new(0));
     let build_count_c = Arc::clone(&build_count);
@@ -476,16 +525,27 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     });
 
     // 1st successful build after initial failure (via ForceRebuild): writes tui-screenshot.txt.
-    trigger_tx.send(WatchTrigger::ForceRebuild { why: "test".to_owned() }).unwrap();
+    trigger_tx
+        .send(WatchTrigger::ForceRebuild {
+            why: "test".to_owned(),
+        })
+        .unwrap();
     skia_ready_rx
         .recv_timeout(Duration::from_secs(3))
         .expect("first rebuild after failure signals ready");
     let first_shot = fs::read_to_string(&shot_path).expect("snapshot created on first success");
     assert!(first_shot.contains("render=1"), "got: {first_shot}");
-    assert!(first_shot.contains("libdemo-gen2.dylib"), "got: {first_shot}");
+    assert!(
+        first_shot.contains("libdemo-gen2.dylib"),
+        "got: {first_shot}"
+    );
 
     // 2nd rebuild in the watch loop: refreshes tui-screenshot.txt with new generation.
-    trigger_tx.send(WatchTrigger::ForceRebuild { why: "test".to_owned() }).unwrap();
+    trigger_tx
+        .send(WatchTrigger::ForceRebuild {
+            why: "test".to_owned(),
+        })
+        .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
     let mut second_shot = String::new();
     while std::time::Instant::now() < deadline {
@@ -504,8 +564,13 @@ fn headless_tui_snapshot_writes_after_initial_failure_and_refreshes_on_rebuild()
     assert_eq!(build_count.load(Ordering::SeqCst), 2);
 
     // Also verify direct render helper updates snapshot cleanly.
-    render_headless_tui_snapshot(&stub, &dir.join("libdemo-direct.dylib"), &shot_path, &dev_log)
-        .expect("direct headless snapshot");
+    render_headless_tui_snapshot(
+        &stub,
+        &dir.join("libdemo-direct.dylib"),
+        &shot_path,
+        &dev_log,
+    )
+    .expect("direct headless snapshot");
     let third_shot = fs::read_to_string(&shot_path).unwrap();
     assert!(third_shot.contains("render=3") && third_shot.contains("libdemo-direct.dylib"));
 
@@ -564,7 +629,10 @@ fn tui_interactive_skips_spawn_when_shutdown_already_requested_and_stops_watch_o
     let stopped = Arc::new(AtomicBool::new(false));
     let stopped_c = Arc::clone(&stopped);
     let mut handle = Some(std::thread::spawn(move || {
-        if matches!(rx2.recv_timeout(Duration::from_secs(2)), Ok(WatchTrigger::Shutdown)) {
+        if matches!(
+            rx2.recv_timeout(Duration::from_secs(2)),
+            Ok(WatchTrigger::Shutdown)
+        ) {
             stopped_c.store(true, Ordering::SeqCst);
         }
     }));
@@ -587,7 +655,13 @@ fn tui_interactive_skips_spawn_when_shutdown_already_requested_and_stops_watch_o
     )
     .expect_err("directory path must fail log open");
     assert!(err.contains("failed to open TUI dev log"), "got: {err}");
-    assert!(handle.is_none(), "pre-spawned watch handle must be joined on log error");
-    assert!(stopped.load(Ordering::SeqCst), "watch thread must receive Shutdown");
+    assert!(
+        handle.is_none(),
+        "pre-spawned watch handle must be joined on log error"
+    );
+    assert!(
+        stopped.load(Ordering::SeqCst),
+        "watch thread must receive Shutdown"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_reactive::{spawn_in_scope, ScopeId};
+use nativeview_reactive::{ScopeId, spawn_in_scope};
 
 use crate::surface::ReactiveSurface;
 
@@ -124,4 +124,66 @@ fn commit_to_with_no_queued_tasks_does_not_warn() {
     assert!(!surface.has_ready_tasks());
     assert!(!surface.has_unpolled_work_warning_emitted());
     assert_eq!(surface.unpolled_work_warning_count, 0);
+}
+
+#[test]
+fn commit_to_clears_and_restores_host_text_measurer_across_backends() {
+    struct NoMeasurerBackend;
+    impl nativeview_engine::StoreBackend for NoMeasurerBackend {
+        fn name(&self) -> &'static str {
+            "no-measurer"
+        }
+        fn set_viewport(&mut self, _: SurfaceId, _: nativeview_engine::Viewport) {}
+        fn commit(
+            &mut self,
+            _: &nativeview_store::NodeStore,
+            _: &nativeview_store::ChangeSet,
+        ) -> Result<nativeview_engine::BackendApplyStats, nativeview_engine::BackendError> {
+            Ok(nativeview_engine::BackendApplyStats::default())
+        }
+        fn reset(&mut self) {}
+    }
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
+    let mut with_meas = HeadlessBackend::new();
+    let mut without_meas = NoMeasurerBackend;
+
+    // Some: HeadlessBackend publishes its HostTextMeasurer into ScopeId::ROOT.
+    surface
+        .commit_to(FrameId(1), &mut with_meas)
+        .expect("frame 1");
+    let first = surface.in_root_scope(|| {
+        nativeview_reactive::try_use_context::<Option<nativeview_engine::HostTextMeasurer>>()
+            .flatten()
+    });
+    assert!(
+        first.is_some(),
+        "expected HostTextMeasurer after HeadlessBackend commit"
+    );
+
+    // None: switching to a backend without a measurer clears the stale root context.
+    surface
+        .commit_to(FrameId(2), &mut without_meas)
+        .expect("frame 2");
+    let cleared = surface.in_root_scope(|| {
+        nativeview_reactive::try_use_context::<Option<nativeview_engine::HostTextMeasurer>>()
+            .flatten()
+    });
+    assert!(
+        cleared.is_none(),
+        "expected stale HostTextMeasurer cleared on None backend"
+    );
+
+    // Some again: switching back restores the measurer.
+    surface
+        .commit_to(FrameId(3), &mut with_meas)
+        .expect("frame 3");
+    let restored = surface.in_root_scope(|| {
+        nativeview_reactive::try_use_context::<Option<nativeview_engine::HostTextMeasurer>>()
+            .flatten()
+    });
+    assert!(
+        restored.is_some(),
+        "expected HostTextMeasurer restored after switching back"
+    );
 }

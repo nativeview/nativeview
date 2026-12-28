@@ -42,7 +42,7 @@ fn instrumented_bundle_source_and_headless_actions() {
         kind: AssetKind::Image,
         byte_size: 12,
         cache_hit: true,
-        duration_us: 4,
+        duration_us: nativeview_abi::DurationUs(4),
         source_name: "memory-cache".into(),
         media_type: Some("image/png".into()),
     });
@@ -92,7 +92,7 @@ fn surface_roundtrip_filter_errors_and_clear_log_button() {
         kind: AssetKind::Font,
         byte_size: 4096,
         cache_hit: true,
-        duration_us: 22,
+        duration_us: nativeview_abi::DurationUs(22),
         source_name: "bundle-font".into(),
         media_type: Some("font/ttf".into()),
     });

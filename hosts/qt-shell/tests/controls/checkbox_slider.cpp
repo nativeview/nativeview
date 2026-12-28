@@ -112,15 +112,17 @@ void test_qt_widget_checkbox_behavior() {
   NV_CHECK(count_presses(before_mouse) == 1u);
   NV_CHECK(cb->checkState() == Qt::PartiallyChecked);
 
-  // Keyboard single-activation when `KeyDown` listener is attached (mirrors `NativeCheckbox`):
+  // Keyboard single-activation when `KeyDown` listener prevents default (mirrors `NativeCheckbox`):
   // Space dispatches `KeyDown` once and does NOT also trigger `QCheckBox::nextCheckState()` -> `Press`.
   subscribe(w, kCb, {NV_INTERACTION_EVENT_PRESS, NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_kd = app.events.size();
   QKeyEvent cb_space_down(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
   QKeyEvent cb_space_up(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
   QCoreApplication::sendEvent(cb, &cb_space_down);
   QCoreApplication::sendEvent(cb, &cb_space_up);
+  app.prevent_default_keys = false;
   size_t kd_count = 0u;
   for (size_t i = before_kd; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kCb && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
@@ -284,15 +286,17 @@ void test_qt_widget_slider_behavior() {
   QCoreApplication::sendEvent(sl, &fout);
   NV_CHECK(count_slider_ev(before_fout, NV_SLIDER_EVENT_COMMIT, 80.0f) == 1u);
 
-  // Keyboard single-step when `KeyDown` listener is attached (mirrors `NativeSlider`):
+  // Keyboard single-step when `KeyDown` listener prevents default (mirrors `NativeSlider`):
   // ArrowRight dispatches `KeyDown` once and does NOT also step `QSlider` -> `NV_SLIDER_EVENT_CHANGE`.
   subscribe(w, kSl, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_sk = app.events.size();
   QKeyEvent right_down(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
   QKeyEvent right_up(QEvent::KeyRelease, Qt::Key_Right, Qt::NoModifier);
   QCoreApplication::sendEvent(sl, &right_down);
   QCoreApplication::sendEvent(sl, &right_up);
+  app.prevent_default_keys = false;
   size_t sk_kd = 0u, sk_slider = 0u;
   for (size_t i = before_sk; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&

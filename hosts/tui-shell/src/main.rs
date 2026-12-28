@@ -5,7 +5,7 @@ mod demo;
 
 use nativeview_abi::ColorScheme;
 use nativeview_backend_tui::TuiBackend;
-use nativeview_tui_app::{run, snapshot, TuiAppOptions, TuiAppSource, TuiSystems};
+use nativeview_tui_app::{TuiAppOptions, TuiAppSource, TuiSystems, run, snapshot};
 
 use cli::{CliConfig, LaunchTarget};
 
@@ -34,6 +34,11 @@ fn launch(cfg: CliConfig) -> Result<(), String> {
                 .and_then(|raw| ColorScheme::parse(&raw))
         }),
         screen_mode: cfg.screen_mode(),
+        screen_reader: if cfg.screen_reader {
+            nativeview_tui_app::ScreenReaderMode::Linear
+        } else {
+            nativeview_tui_app::ScreenReaderMode::Auto
+        },
         ws_url: cfg.ws_url,
         props: cfg.props,
     };
@@ -51,6 +56,9 @@ fn launch(cfg: CliConfig) -> Result<(), String> {
     let is_svg = out
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    if is_svg && frame.svg.is_empty() {
+        return Err("Use a text path or - for a screen reader transcript".to_owned());
+    }
     let output = if is_svg { frame.svg } else { frame.text };
     if out.as_os_str() == "-" {
         print!("{output}");

@@ -527,3 +527,96 @@ impl SurfaceRuntime {
         Ok(outcome)
     }
 }
+
+#[cfg(test)]
+mod paste_disposition_tests {
+    use super::*;
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, PasteEventInput, TimestampUs,
+    };
+    use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
+
+    struct PasteTestApp {
+        prevent_paste: bool,
+        prevent_key: bool,
+        default_prevented: bool,
+        paste_seen: usize,
+    }
+
+    impl RuntimeApp for PasteTestApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            AppFrame::Clean
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            for ev in events.iter() {
+                if ev.interaction() == Some(InteractionEvent::Paste) {
+                    self.paste_seen += 1;
+                    if self.prevent_paste {
+                        self.default_prevented = true;
+                    }
+                } else if ev.interaction() == Some(InteractionEvent::KeyDown) && self.prevent_key {
+                    self.default_prevented = true;
+                }
+            }
+            true
+        }
+        fn take_default_prevented(&mut self) -> bool {
+            core::mem::take(&mut self.default_prevented)
+        }
+    }
+
+    #[test]
+    fn paste_prevent_default_propagates_to_consumed_prevent_default_and_isolates_batches() {
+        let mut rt = SurfaceRuntime::new(SurfaceId::ROOT, Viewport::default());
+        rt.attach_app(Box::new(PasteTestApp {
+            prevent_paste: true,
+            prevent_key: false,
+            default_prevented: false,
+            paste_seen: 0,
+        }))
+        .expect("attach");
+        let mut batch = EventBatchBuf::new();
+        batch
+            .try_push_paste(PasteEventInput::text(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "hi"))
+            .expect("push paste");
+        let out = rt.dispatch_events_with_outcome(batch.as_validated()).expect("dispatch");
+        assert_eq!(out.disposition, Disposition::ConsumedPreventDefault);
+        assert_eq!(disposition_to_abi(out.disposition), NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
+
+        // Without prevent_default on Paste -> PassThrough even when a preceding KeyDown prevented default.
+        let mut rt2 = SurfaceRuntime::new(SurfaceId::ROOT, Viewport::default());
+        rt2.attach_app(Box::new(PasteTestApp {
+            prevent_paste: false,
+            prevent_key: true,
+            default_prevented: false,
+            paste_seen: 0,
+        }))
+        .expect("attach 2");
+        batch.clear();
+        batch
+            .try_push_paste(PasteEventInput::text(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), "plain"))
+            .expect("push paste");
+        let out2 = rt2.dispatch_events_with_outcome(batch.as_validated()).expect("dispatch 2");
+        assert_eq!(out2.disposition, Disposition::PassThrough);
+
+        // Mixed [KeyDown(no key_outcome prevent), Paste(no prevent)] isolates Paste slice cleanly.
+        batch.clear();
+        batch.push_key(
+            InteractionEvent::KeyDown,
+            KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node: NodeId::ROOT,
+                timestamp: TimestampUs(3),
+                key: "v",
+                code: "KeyV",
+                flags: EventFlags::MOD_CTRL,
+                key_code: 0,
+            },
+        );
+        batch
+            .try_push_paste(PasteEventInput::text(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(4), "ok"))
+            .expect("push paste");
+        let out3 = rt2.dispatch_events_with_outcome(batch.as_validated()).expect("dispatch 3");
+        assert_ne!(out3.disposition, Disposition::ConsumedPreventDefault);
+    }
+}

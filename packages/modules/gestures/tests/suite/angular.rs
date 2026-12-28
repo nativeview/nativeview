@@ -208,7 +208,7 @@ fn unbounded_inertial_flick_coasts_crosses_detents_and_settles_on_detent() {
     assert!(crossed_during_coast >= 4, "expected detent crossings during coast");
     assert!(saw_settling, "expected spring settle phase onto final detent");
 
-    let idx = final_s.detent_index.expect("detent index");
+    let idx = final_s.detent_index.expect("detent index").raw();
     let expected = detents.angle_for(idx);
     assert!(
         (final_s.angle_rad - expected).abs() < 1e-3,

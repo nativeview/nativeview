@@ -1,0 +1,40 @@
+---
+title: "Get started"
+type: how-to
+description: "Connect your app to system printing and test print jobs without hardware."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-print` to your app dependencies. In a browser build, also add `nativeview-print-web`.
+
+## Connect to a host
+
+Use `DirectPrintClient` in a running application to inspect capabilities and submit jobs. Check `PrintCapabilities` before exposing PDF, HTML, or duplex controls in your UI.
+
+<LangTabs>
+
+```rust file=../examples/print_pdf.rs region=print
+```
+
+```swift file=../examples/swift/main.swift region=print
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=print
+```
+
+```dart file=../examples/dart/main.dart region=print
+```
+
+```cpp file=../examples/cpp/main.cpp region=print
+```
+
+```typescript file=../examples/typescript/main.ts region=print
+```
+
+</LangTabs>
+
+## Test without a printer
+
+Create `MemoryPrint` to record submitted jobs and verify paper size, margins, page ranges, and cancellation behavior in unit tests without opening an OS dialog.

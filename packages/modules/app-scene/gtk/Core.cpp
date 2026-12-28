@@ -236,15 +236,13 @@ nv::hybrid::AppSceneCapabilities GtkAppSceneHost::capabilities(NvSurfaceToken) {
       .supportsPip = false,
       .supportsBackdropMaterial = false,
       .supportsAppBadge = nv_as_linux_supports_app_badge() != 0u,
-      .reserved0 = 0u,
-      .reserved1 = 0u,
-      .reserved2 = 0u,
+      .reserved0 = 0u, .reserved1 = 0u, .reserved2 = 0u,
   };
 }
 
-void GtkAppSceneHost::setAppBadge(NvSurfaceToken, const std::optional<std::string>& label) {
-  apply_linux_launcher_badge(desktop_app_uri_, label);
-}
+void GtkAppSceneHost::apply_progress(const detail::Progress& p) noexcept { nv_as_linux_set_progress(desktop_app_uri_.c_str(), p.visible, p.failed, p.percent); }
+
+void GtkAppSceneHost::setAppBadge(NvSurfaceToken, const std::optional<std::string>& label) { apply_linux_launcher_badge(desktop_app_uri_, label); }
 
 std::vector<nv::hybrid::DisplayInfo> GtkAppSceneHost::listDisplays(NvSurfaceToken) {
   return nv::os_modules::run_sync_on_gtk_main(gate_, []() -> std::vector<nv::hybrid::DisplayInfo> {

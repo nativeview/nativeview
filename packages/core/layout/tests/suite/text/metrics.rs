@@ -205,3 +205,94 @@ fn paragraph_paint_only_and_noop_sync_allocate_zero_bytes() {
     assert_eq!(noop_allocs, 0, "empty ChangeSet sync must allocate 0 bytes");
     assert_eq!(paras.epoch(), epoch_before, "empty ChangeSet sync must not bump epoch");
 }
+
+#[test]
+fn heuristic_capitalize_eszett_and_transforms_allocate_zero_bytes() {
+    use nativeview_tables::tables::TextTransform;
+    let m = HeuristicTextMeasurer;
+    let char_w = 20.0 * HeuristicTextMeasurer::CHAR_WIDTH_FACTOR;
+    let line_h = 20.0 * HeuristicTextMeasurer::LINE_HEIGHT_FACTOR;
+    let cap = TextStyle { font_size: 20.0, text_transform: TextTransform::Capitalize, ..TextStyle::default() };
+    let up = TextStyle { font_size: 20.0, text_transform: TextTransform::Uppercase, ..TextStyle::default() };
+    let lo = TextStyle { font_size: 20.0, text_transform: TextTransform::Lowercase, ..TextStyle::default() };
+
+    let (_, stats) = measure_allocs(|| {
+        for _ in 0..32 {
+            // "aß" -> "Aß" (2 scalar advances, fits in 2*char_w + 1 without wrapping).
+            let (mw, mh) = m.measure("aß", &cap, Some(2.0 * char_w + 1.0));
+            assert!((mw - 2.0 * char_w).abs() < 1e-4 && (mh - line_h).abs() < 1e-4);
+            let (uw, _) = m.measure("straße", &up, None);
+            assert!((uw - 7.0 * char_w).abs() < 1e-4);
+            let (lw, _) = m.measure("ÜBER", &lo, None);
+            assert!((lw - 4.0 * char_w).abs() < 1e-4);
+        }
+    });
+    assert_eq!(
+        stats.allocs, 0,
+        "streaming TextTransform measure must perform 0 heap allocations, got {stats:?}"
+    );
+}
+
+#[test]
+fn non_root_block_flex_toggle_rebuilds_ordered_box_children_and_balanced_center_alignment() {
+    use nativeview_engine::Viewport;
+    use nativeview_layout::TaffyStoreLayout;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
+        core_realization_order, register_core_tables, Display, FlexDirection, Layout, TextAlign,
+        TextContent, TextWrap, Typography,
+    };
+
+    register_core_tables();
+    let vp = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    let (mut store, mut layout, mut changes) = (NodeStore::new(), TaffyStoreLayout::new(), ChangeSet::default());
+    store.set_realization_order(core_realization_order());
+    let (container, a, b, para, badge) = {
+        let mut tx = store.tx();
+        let [outer, mid, cont, a, b, para, t1, badge, t2] = [(); 9].map(|_| tx.create());
+        tx.edit::<Layout>(outer).display(Display::Block).width(Length::points(400.0));
+        tx.edit::<Layout>(mid).display(Display::Block).width(Length::points(300.0));
+        tx.edit::<Layout>(cont).display(Display::Block).flex_direction(FlexDirection::Row).width(Length::points(200.0));
+        tx.edit::<Layout>(a).width(Length::points(60.0)).height(Length::points(20.0)).order(2);
+        tx.edit::<Layout>(b).width(Length::points(60.0)).height(Length::points(20.0)).order(-1);
+        tx.set_children(cont, &[a, b]);
+        tx.edit::<Layout>(para).width(Length::points(240.0));
+        tx.edit::<Typography>(para).font_size(14.0).text_align(TextAlign::Center).text_wrap(TextWrap::Balance);
+        tx.edit::<TextContent>(para).text("");
+        tx.edit::<TextContent>(t1).text("Balanced heading words wrap cleanly ");
+        tx.edit::<Layout>(badge).display(Display::InlineBlock).width(Length::points(24.0)).height(Length::points(16.0));
+        tx.edit::<TextContent>(t2).text(" across two lines");
+        tx.set_children(para, &[t1, badge, t2]);
+        tx.set_children(mid, &[cont, para]);
+        tx.set_children(outer, &[mid]);
+        tx.set_children(NodeId::ROOT, &[outer]);
+        tx.commit_into(&mut changes);
+        (cont, a, b, para, badge)
+    };
+    layout.sync_changes(&store, &changes);
+    layout.compute_layout(&store, NodeId::ROOT, vp);
+    // Block container ignores CSS `order`: `a` comes before `b` in document order.
+    let (ra0, rb0) = (layout.layout_of(a).unwrap(), layout.layout_of(b).unwrap());
+    assert!(ra0.x < rb0.x, "Block must keep doc order: a={ra0:?} b={rb0:?}");
+
+    // Toggle non-root `container` Block -> Flex: localized inherit must visit `container` and reorder `b` before `a`.
+    { let mut tx = store.tx(); tx.edit::<Layout>(container).display(Display::Flex); tx.commit_into(&mut changes); }
+    layout.sync_changes(&store, &changes);
+    layout.compute_layout(&store, NodeId::ROOT, vp);
+    let (ra, rb) = (layout.layout_of(a).unwrap(), layout.layout_of(b).unwrap());
+    assert!(rb.x < ra.x, "non-root Block -> Flex must reorder b ({rb:?}) before a ({ra:?})");
+
+    // Toggle Flex -> Block: must restore document order (`a` before `b`).
+    { let mut tx = store.tx(); tx.edit::<Layout>(container).display(Display::Block); tx.commit_into(&mut changes); }
+    layout.sync_changes(&store, &changes);
+    layout.compute_layout(&store, NodeId::ROOT, vp);
+    let (ra2, rb2) = (layout.layout_of(a).unwrap(), layout.layout_of(b).unwrap());
+    assert!(ra2.x < rb2.x, "Flex -> Block must restore doc order: a={ra2:?} b={rb2:?}");
+
+    // Centered placeholder under `text-wrap: balance` must align inside the full 240px box width.
+    let v = layout.paragraphs().paragraph_view(&store, para).expect("para view");
+    let mut places = Vec::new();
+    let _ = nativeview_layout::heuristic_layout_paragraph_placeholders(&v, Some(240.0), &mut places);
+    let p = places.iter().find(|p| p.node_id == badge).expect("badge place");
+    assert!(p.x > 40.0 && p.x + p.width < 220.0, "centered balanced placeholder must center inside 240px box: {p:?}");
+}

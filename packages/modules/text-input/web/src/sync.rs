@@ -5,8 +5,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_text_input::{ControlledText, TextInputEvent, TextInputEventBufExt, TextSelection};
+use nativeview_text_input::{
+    ControlledText, TextInputEvent, TextInputEventBufExt, TextRectQuery, TextSelection,
+    TextSelectionRect,
+};
 
+use crate::rect::PlainFieldMetrics;
 use crate::rich::{change, merge};
 
 pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
@@ -102,6 +106,11 @@ pub struct InputSyncTracker {
     last_selections: HashMap<NodeId, TextSelection>,
     last_selection_gens: HashMap<NodeId, u32>,
     pending_selections: HashMap<NodeId, (TextSelection, u32)>,
+    last_rect_query_gens: HashMap<NodeId, u32>,
+    pending_rect_queries: Vec<(NodeId, TextRectQuery, u32)>,
+    last_emitted_rects: HashMap<NodeId, TextSelectionRect>,
+    field_metrics: HashMap<NodeId, PlainFieldMetrics>,
+    live_content_rev: u64,
 }
 
 impl InputSyncTracker {
@@ -325,14 +334,150 @@ impl InputSyncTracker {
         let ctrl = self.controlled.entry(node_id).or_default();
         if !existed && value.is_empty() {
             ctrl.sync_baseline("", None);
+            self.bump_content_rev();
             return Some(value);
         }
-        ctrl.user_edited(&value).then_some(value)
+        let changed = ctrl.user_edited(&value);
+        if changed {
+            self.bump_content_rev();
+        }
+        changed.then_some(value)
     }
 
     #[inline]
     pub fn on_change_event(&mut self, node_id: NodeId, value: String) -> Option<String> {
         self.on_input_event(node_id, value, false)
+    }
+
+    /// Updates cached typography/layout metrics for `node_id` in place (zero steady-state
+    /// allocations). Returns `true` when any metric changed.
+    #[inline]
+    pub(crate) fn update_field_metrics(
+        &mut self,
+        node_id: NodeId,
+        update: impl FnOnce(&mut PlainFieldMetrics) -> bool,
+    ) -> bool {
+        let entry = self.field_metrics.entry(node_id).or_default();
+        let changed = update(entry);
+        if changed {
+            self.bump_content_rev();
+        }
+        changed
+    }
+
+    /// Monotonic revision bumped whenever value, selection, metrics, or rect subscription changes.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn content_rev(&self) -> u64 {
+        self.live_content_rev
+    }
+
+    #[inline]
+    pub(crate) fn bump_content_rev(&mut self) {
+        self.live_content_rev = self.live_content_rev.wrapping_add(1);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn has_last_emitted_rect(&self, node_id: NodeId) -> bool {
+        self.last_emitted_rects.contains_key(&node_id)
+    }
+
+    /// Clears cached live rect deduplication when `node_id` stops listening to `SelectionRect`
+    /// so re-enabling tracking at an unchanged caret emits a fresh initial rect.
+    #[inline]
+    pub fn on_selection_rect_unsubscribed(&mut self, node_id: NodeId) {
+        if self.last_emitted_rects.remove(&node_id).is_some() {
+            self.bump_content_rev();
+        }
+    }
+
+    /// Borrows cached typography/layout metrics for `node_id` without cloning `font_family`.
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn with_field_metrics<R>(
+        &self,
+        node_id: NodeId,
+        f: impl FnOnce(&PlainFieldMetrics) -> R,
+    ) -> R {
+        if let Some(m) = self.field_metrics.get(&node_id) {
+            f(m)
+        } else {
+            let def = PlainFieldMetrics::default();
+            f(&def)
+        }
+    }
+
+    /// Evaluates whether a `rect_query_gen` publish requires answering an explicit query and,
+    /// when bumped, queues `(node_id, query, rect_query_gen)` for post-commit measurement.
+    #[inline]
+    pub fn on_backend_rect_query_commit_with_bounds(
+        &mut self,
+        node_id: NodeId,
+        query: TextRectQuery,
+        rect_query_gen: u32,
+    ) -> bool {
+        if !self.on_backend_rect_query_commit(node_id, rect_query_gen) {
+            return false;
+        }
+        if let Some(slot) = self
+            .pending_rect_queries
+            .iter_mut()
+            .find(|(id, _, _)| *id == node_id)
+        {
+            *slot = (node_id, query, rect_query_gen);
+        } else {
+            self.pending_rect_queries.push((node_id, query, rect_query_gen));
+        }
+        true
+    }
+
+    /// Returns `true` if any explicit rect query is queued for post-commit measurement.
+    #[inline]
+    pub fn has_pending_rect_queries(&self) -> bool {
+        !self.pending_rect_queries.is_empty()
+    }
+
+    /// Drains queued explicit rect queries into `out` without dropping buffer capacity.
+    #[inline]
+    pub fn take_pending_rect_queries(&mut self, out: &mut Vec<(NodeId, TextRectQuery, u32)>) {
+        out.clear();
+        out.append(&mut self.pending_rect_queries);
+    }
+
+    /// Evaluates whether a `rect_query_gen` publish requires answering an explicit query.
+    /// `rect_query_gen == 0` resets the tracked generation; a new non-zero generation advances the
+    /// baseline and returns `true`.
+    #[inline]
+    pub fn on_backend_rect_query_commit(&mut self, node_id: NodeId, rect_query_gen: u32) -> bool {
+        if rect_query_gen == 0 {
+            self.last_rect_query_gens.remove(&node_id);
+            self.pending_rect_queries.retain(|(id, _, _)| *id != node_id);
+            return false;
+        }
+        if self.last_rect_query_gens.get(&node_id).copied() == Some(rect_query_gen) {
+            return false;
+        }
+        self.last_rect_query_gens.insert(node_id, rect_query_gen);
+        true
+    }
+
+    /// Deduplicates live (`query_gen == 0`) [`TextSelectionRect`] emissions while always permitting
+    /// explicit (`query_gen != 0`) query answers.
+    #[inline]
+    pub fn should_emit_selection_rect(
+        &mut self,
+        node_id: NodeId,
+        rect: TextSelectionRect,
+    ) -> bool {
+        if rect.query_gen != 0 {
+            return true;
+        }
+        if self.last_emitted_rects.get(&node_id).copied() == Some(rect) {
+            return false;
+        }
+        self.last_emitted_rects.insert(node_id, rect);
+        true
     }
 
     #[inline]
@@ -341,6 +486,11 @@ impl InputSyncTracker {
         self.last_selections.remove(&node_id);
         self.last_selection_gens.remove(&node_id);
         self.pending_selections.remove(&node_id);
+        self.last_rect_query_gens.remove(&node_id);
+        self.pending_rect_queries.retain(|(id, _, _)| *id != node_id);
+        self.last_emitted_rects.remove(&node_id);
+        self.field_metrics.remove(&node_id);
+        self.bump_content_rev();
     }
 
     #[inline]
@@ -349,6 +499,11 @@ impl InputSyncTracker {
         self.last_selections.clear();
         self.last_selection_gens.clear();
         self.pending_selections.clear();
+        self.last_rect_query_gens.clear();
+        self.pending_rect_queries.clear();
+        self.last_emitted_rects.clear();
+        self.field_metrics.clear();
+        self.bump_content_rev();
     }
 }
 

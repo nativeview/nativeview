@@ -78,6 +78,9 @@ impl InteractionTracker {
             }
         }
         self.prev_dirty_scratch.sort_unstable();
+        if !self.prev_dirty_scratch.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         &self.prev_dirty_scratch
     }
 
@@ -172,12 +175,13 @@ impl InteractionTracker {
         if takes_active {
             let chain = if hovers { &self.hovered_chain } else { &self.next_chain_scratch };
             self.active_chain.clear();
-            for &id in chain {
-                if !self.disabled.contains(&id) {
-                    self.active_chain.push(id);
-                }
+            if chain.iter().any(|id| self.disabled.contains(id)) {
+                // Disabled node or disabled ancestor suppresses `:active` across the entire chain.
+                self.active_blocked = true;
+            } else {
+                self.active_chain.extend_from_slice(chain);
+                self.active_blocked = false;
             }
-            self.active_blocked = self.active_chain.len() != chain.len();
             self.active_key = Some(key);
         }
         let _ = self.finalize_dirty();

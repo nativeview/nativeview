@@ -222,7 +222,7 @@ fn schedule_reduced_motion<F>(
 ) where
     F: FnOnce(bool) + Send + 'static,
 {
-    let total = spec.reduced_motion_ms;
+    let total = spec.reduced_motion_ms.raw();
     let fade_in = if total == 0 {
         0
     } else {
@@ -283,11 +283,11 @@ fn schedule_full_flight<F>(
     F: FnOnce(bool) + Send + 'static,
 {
     let apex = FlightPoint::new(origin.x, origin.y - spec.lift_px).sanitized();
-    let pop_ms = spec.pop_ms;
+    let pop_ms = spec.pop_ms.raw();
     let pop_rise_ms = (((pop_ms as f32) * 0.65).round() as u32).min(pop_ms);
     let pop_settle_ms = pop_ms.saturating_sub(pop_rise_ms);
-    let hover_ms = spec.hover_ms;
-    let flight_ms = spec.flight_ms;
+    let hover_ms = spec.hover_ms.raw();
+    let flight_ms = spec.flight_ms.raw();
     let launch_delay_ms = pop_ms.saturating_add(hover_ms);
     let land_ms = launch_delay_ms.saturating_add(flight_ms);
 
@@ -361,13 +361,13 @@ fn schedule_full_flight<F>(
 
     // 5. Opacity: crisp fade-in -> hold visible until landing -> arrival dissolve over `arrival_fade_ms`.
     // Total duration == `spec.total_ms()`.
-    let eff_fade_in = spec.fade_in_ms.min(land_ms);
+    let eff_fade_in = spec.fade_in_ms.raw().min(land_ms);
     let hold_visible_ms = land_ms.saturating_sub(eff_fade_in);
     let opacity_anim = apply_override(with_sequence([
         with_timing(1.0, eff_fade_in, EasingCurve::EaseOut),
         with_delay(
             hold_visible_ms,
-            with_timing(0.0, spec.arrival_fade_ms, EasingCurve::EaseOut),
+            with_timing(0.0, spec.arrival_fade_ms.raw(), EasingCurve::EaseOut),
         ),
     ]));
     slot.opacity.set(0.0);
@@ -426,7 +426,4 @@ fn alternating_tilt(seq: u32, min_deg: f32, max_deg: f32) -> f32 {
     sign * (min_deg + (max_deg - min_deg) * frac)
 }
 
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
+use nativeview_abi::lerp_f32 as lerp;

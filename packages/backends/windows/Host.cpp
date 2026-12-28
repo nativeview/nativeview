@@ -48,6 +48,8 @@ std::unique_ptr<NvWinHost> NvWinHost::create(WinHostConfig config, std::string* 
   }
   (void)host->session_->runtime().set_paragraph_measurer(&DirectWriteTextMeasurer::measure_trampoline,
                                                          &DirectWriteTextMeasurer::hit_test_trampoline, &host->measurer_);
+  (void)host->session_->runtime().set_paragraph_placeholder_measurer(
+      &DirectWriteTextMeasurer::layout_placeholders_trampoline, &host->measurer_);
 #endif
   return host;
 }
@@ -147,23 +149,27 @@ bool NvWinHost::tick_live_paint() {
 
 size_t NvWinHost::pump() {
   if (syncing_) return 0u;  // re-entrant wake raised while mirroring
-  const auto alive = alive_;  // the event sink may destroy this host during the pump
+  const auto alive = alive_;  // event sink or post-sync callback may destroy this host
   (void)session_->pump();
   if (!alive->load(std::memory_order_acquire)) return 0u;
   const uint64_t before = tree_.updated_count() + tree_.created_count();
   sync_views();
+  if (!alive->load(std::memory_order_acquire)) return 0u;
   return static_cast<size_t>(tree_.updated_count() + tree_.created_count() - before);
 }
 
 void NvWinHost::sync_views() {
   if (syncing_) return;
+  const auto alive = alive_;  // callbacks (`on_scene_sync_`, `on_change_`, `on_post_sync_`) may destroy this host
+  const auto session = session_;  // outlives `RuntimeSceneGuard` if `on_scene_sync_` destroys `this`
+  if (!session) return;
   syncing_ = true;
   const uint64_t before = tree_.revision();
   bool synced = false;
   for (int pass = 0; pass < 2; ++pass) {
     bool had_scene = false;
     {
-      auto guard = session_->runtime().acquire_scene();
+      auto guard = session->runtime().acquire_scene();
       if (guard) {
         had_scene = true;
         (void)tree_.sync(*guard, &pending_scrolls_);
@@ -184,17 +190,17 @@ void NvWinHost::sync_views() {
         modal_focus_.update(tree_.top_layer(), focused_);
         synced = true;
         if (on_scene_sync_) on_scene_sync_(*guard);
+        if (!alive->load(std::memory_order_acquire)) return;
         for (const uint32_t id : tree_.scroll_seq_changed()) pending_scrolls_.erase(id);
       }
     }
-    if (pass == 0 && had_scene && tree_.drain_leaf_measure_dirty(leaf_measurers_, session_->runtime()) &&
-        session_->runtime().tick(0.0f) == NV_RUNTIME_OK) {
+    if (pass == 0 && had_scene && tree_.drain_leaf_measure_dirty(leaf_measurers_, session->runtime()) &&
+        session->runtime().tick(0.0f) == NV_RUNTIME_OK) {
       continue;
     }
     break;
   }
   syncing_ = false;
-  const auto alive = alive_;  // the change callback may destroy this host
   const uint64_t post_before = sync_post_count_;
   drain_pending_scrolls();
   if (!alive->load(std::memory_order_acquire)) return;
@@ -326,8 +332,10 @@ bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
   const auto [cw, ch] = tree_.content_size(node);
   const bool report = node.wants(NV_SCROLL_EVENT_SCROLL);
   const uint64_t before = tree_.revision();
+  const auto alive = alive_;
   tree_.set_scroll_offset(id, x, y);
   notify_if_changed(before);
+  if (!alive->load(std::memory_order_acquire)) return true;
   if (report) {
     (void)dispatch(session_->events().scroll(id, x, y, cw, ch));
   } else {

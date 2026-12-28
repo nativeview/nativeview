@@ -7,10 +7,13 @@
 
 use std::sync::Arc;
 
-pub use nativeview_abi::{NvSizeConstraints as SizeConstraints, NvSurfaceMeasure as SurfaceMeasure};
+pub use nativeview_abi::{
+    DisplayCornerRadii, NvSizeConstraints as SizeConstraints, NvSurfaceMeasure as SurfaceMeasure,
+};
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSlot};
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::shape::RectShape;
 use nativeview_tables::tables::ResolvedAnchorFallback;
 
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
@@ -90,6 +93,10 @@ pub trait StoreLayoutEngine: Send {
     fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
         None
     }
+
+    /// Reconciles committed rects of inline embedded widget placeholders after `text-overflow`
+    /// truncation so widgets clipped out by an ellipsis never paint or receive hit-test events.
+    fn reconcile_clipped_placeholders(&mut self, _store: &NodeStore) {}
 
     /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
     /// `true`) without mutating committed layout boxes, published rects, or viewport state.
@@ -171,6 +178,32 @@ pub trait StoreLayoutEngine: Send {
     /// Returns the active `@media` environment (`MediaEnv::default()` when unsupported).
     fn media_env(&self) -> MediaEnv {
         MediaEnv::default()
+    }
+
+    /// Updates the host display's physical corner radii (used as the root concentric corner seed).
+    /// Returns `true` when the sanitized radii changed.
+    fn set_display_corners(&mut self, _corners: DisplayCornerRadii) -> bool {
+        false
+    }
+
+    /// Returns the currently configured host display corner radii.
+    fn display_corners(&self) -> DisplayCornerRadii {
+        DisplayCornerRadii::ZERO
+    }
+
+    /// Returns the latest resolved concentric [`RectShape`] for `id`, if any.
+    fn resolved_concentric(&self, _id: NodeId) -> Option<RectShape> {
+        None
+    }
+
+    /// Exact set of nodes whose resolved concentric [`RectShape`] changed in the latest pass.
+    fn changed_concentric(&self) -> &[NodeId] {
+        &[]
+    }
+
+    /// Monotonic epoch bumped whenever any resolved concentric [`RectShape`] changes.
+    fn concentric_epoch(&self) -> u64 {
+        0
     }
 
     /// Visits `id`'s matching unified `StyleRules` patches (across `@media`, `@container`,
@@ -340,6 +373,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).paragraphs_mut()
     }
 
+    fn reconcile_clipped_placeholders(&mut self, store: &NodeStore) {
+        (**self).reconcile_clipped_placeholders(store);
+    }
+
     fn measure_root(
         &mut self,
         store: &NodeStore,
@@ -392,6 +429,26 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn media_env(&self) -> MediaEnv {
         (**self).media_env()
+    }
+
+    fn set_display_corners(&mut self, corners: DisplayCornerRadii) -> bool {
+        (**self).set_display_corners(corners)
+    }
+
+    fn display_corners(&self) -> DisplayCornerRadii {
+        (**self).display_corners()
+    }
+
+    fn resolved_concentric(&self, id: NodeId) -> Option<RectShape> {
+        (**self).resolved_concentric(id)
+    }
+
+    fn changed_concentric(&self) -> &[NodeId] {
+        (**self).changed_concentric()
+    }
+
+    fn concentric_epoch(&self) -> u64 {
+        (**self).concentric_epoch()
     }
 
     fn visit_style_rules<'a>(

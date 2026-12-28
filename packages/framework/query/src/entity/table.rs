@@ -150,10 +150,9 @@ pub(crate) fn upsert_recompute_job(
     }
 }
 
-/// Deduplicates `jobs` by [`RecordKey`], retaining only the last (latest-revision) job per record
-/// while preserving deterministic order.
-pub(crate) fn dedup_latest_recompute_jobs(
+fn dedup_latest_recompute_jobs_with(
     jobs: Vec<EntityRecomputeJob>,
+    mut drops: Option<&mut Vec<SharedAny>>,
 ) -> Vec<EntityRecomputeJob> {
     if jobs.len() <= 1 {
         return jobs;
@@ -163,10 +162,20 @@ pub(crate) fn dedup_latest_recompute_jobs(
     for job in jobs.into_iter().rev() {
         if seen.insert(job.key.clone()) {
             out.push(job);
+        } else if let Some(ref mut d) = drops {
+            job.drain_shared_any(d);
         }
     }
     out.reverse();
     out
+}
+
+/// Deduplicates `jobs` by [`RecordKey`], retaining only the last (latest-revision) job per record
+/// while preserving deterministic order.
+pub(crate) fn dedup_latest_recompute_jobs(
+    jobs: Vec<EntityRecomputeJob>,
+) -> Vec<EntityRecomputeJob> {
+    dedup_latest_recompute_jobs_with(jobs, None)
 }
 
 /// Deduplicates `jobs` by [`RecordKey`], moving displaced typed payloads into `drops`.
@@ -174,20 +183,7 @@ pub(crate) fn dedup_latest_recompute_jobs_collecting(
     jobs: Vec<EntityRecomputeJob>,
     drops: &mut Vec<SharedAny>,
 ) -> Vec<EntityRecomputeJob> {
-    if jobs.len() <= 1 {
-        return jobs;
-    }
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::with_capacity(jobs.len());
-    for job in jobs.into_iter().rev() {
-        if seen.insert(job.key.clone()) {
-            out.push(job);
-        } else {
-            job.drain_shared_any(drops);
-        }
-    }
-    out.reverse();
-    out
+    dedup_latest_recompute_jobs_with(jobs, Some(drops))
 }
 
 /// Folds all typed overlay steps in FIFO order outside the store lock.

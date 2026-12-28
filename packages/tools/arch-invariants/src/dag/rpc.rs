@@ -453,6 +453,9 @@ fn allowed_upstream_fnv_wrappers(dir: &str) -> &'static [&'static str] {
             | "packages/modules/shader/macros"
             | "packages/tools/cli"
             | "packages/tools/xtask"
+            | "examples/demos"
+            | "examples/nativeview-docs-site"
+            | "examples/nativeview-docs-site/cdylib"
     ) {
         return &["logos-codegen"];
     }

@@ -2,9 +2,10 @@
 //! Select activation targets, and multi-pad slot resets.
 
 use nativeview_tv_web::rules::{
-    ActivationFacts, BackDialogDismissFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts,
-    UNAVAILABLE_SELECTOR, absent_pad_slots, can_dismiss_popover, is_editable,
-    is_hidden_visibility, is_laid_out, is_text_like_input_type, parse_tabindex,
+    ActivationFacts, BackDialogDismissFacts, BackOverlayRank, BackPlainOverlayFacts,
+    FocusableFacts, MAX_GAMEPADS, TrapFacts, UNAVAILABLE_SELECTOR, absent_pad_slots,
+    can_dismiss_popover, is_editable, is_hidden_visibility, is_laid_out, is_text_like_input_type,
+    non_dialog_overlay_selector, parse_overlay_order, parse_tabindex, pick_topmost_back_overlay,
     should_synthetically_dismiss_back,
 };
 
@@ -485,4 +486,120 @@ fn back_overlay_dismissal_respects_native_escape_closedby_and_text_inputs() {
     for t in ["checkbox", "radio", "range", "RANGE", "button", "submit", "reset", "hidden", "COLOR"] {
         assert!(!is_text_like_input_type(t), "{t}");
     }
+
+    // Plain `Overlay` rows (`[data-nv-overlay="open"]`).
+    let plain = BackPlainOverlayFacts {
+        overlay_state: Some("open"),
+        close_policy: Some("closerequest"),
+        modal: false,
+        native_manual_popover: false,
+        inert_or_hidden: false,
+        rendered: true,
+    };
+    assert!(plain.is_open_active());
+    assert!(plain.can_dismiss());
+    assert!(!plain.blocks_back());
+
+    // Plain MANUAL / Toast / passive non-modal overlays omit `data-nv-overlay-close` and MUST NOT
+    // swallow TV Back (P0 #2 contract alignment with `PlainOverlayState::close_policy_attr`).
+    let passive_plain = BackPlainOverlayFacts {
+        close_policy: None,
+        modal: false,
+        ..plain
+    };
+    assert!(!passive_plain.can_dismiss(), "absent close_policy must not claim dismissal");
+    assert!(!passive_plain.blocks_back(), "passive non-modal plain overlay must not block Back");
+    let modal_no_policy = BackPlainOverlayFacts {
+        close_policy: None,
+        modal: true,
+        ..plain
+    };
+    assert!(!modal_no_policy.can_dismiss());
+    assert!(modal_no_policy.blocks_back(), "modal without close_policy blocks Back");
+    assert!(
+        BackPlainOverlayFacts {
+            close_policy: Some(" ANY "),
+            ..plain
+        }
+        .can_dismiss()
+    );
+    assert!(
+        !BackPlainOverlayFacts {
+            close_policy: Some("none"),
+            ..plain
+        }
+        .can_dismiss()
+    );
+    assert!(
+        !BackPlainOverlayFacts {
+            close_policy: Some("none"),
+            modal: false,
+            ..plain
+        }
+        .blocks_back(),
+        "non-modal non-escapable plain overlay passes Back through"
+    );
+    let blocking_modal = BackPlainOverlayFacts {
+        close_policy: Some("none"),
+        modal: true,
+        ..plain
+    };
+    assert!(!blocking_modal.can_dismiss());
+    assert!(blocking_modal.blocks_back(), "non-escapable plain modal blocks Back");
+    assert!(
+        !BackPlainOverlayFacts {
+            overlay_state: Some("closed"),
+            ..plain
+        }
+        .can_dismiss()
+    );
+    assert!(
+        !BackPlainOverlayFacts {
+            native_manual_popover: true,
+            ..plain
+        }
+        .can_dismiss(),
+        "native HtmlSemantics popover=manual (e.g. ToastViewport) is not dismissed as a plain overlay"
+    );
+    assert!(
+        !BackPlainOverlayFacts {
+            inert_or_hidden: true,
+            ..blocking_modal
+        }
+        .blocks_back()
+    );
+    assert!(
+        !BackPlainOverlayFacts {
+            rendered: false,
+            ..blocking_modal
+        }
+        .blocks_back()
+    );
+
+    // P0 #1: Chromium < 114 selector safety (`:popover-open` omitted when Popover unsupported).
+    assert_eq!(non_dialog_overlay_selector(true), "[popover]:popover-open,[data-nv-overlay=open]");
+    assert_eq!(non_dialog_overlay_selector(false), "[data-nv-overlay=open]");
+
+    // P1 #7: Top-layer show-order ranking beats DOM document order & modal-dialog fallback tier.
+    assert_eq!(parse_overlay_order(None), None);
+    assert_eq!(parse_overlay_order(Some("0")), None);
+    assert_eq!(parse_overlay_order(Some(" 42 ")), Some(42));
+    assert_eq!(parse_overlay_order(Some("abc")), None);
+
+    // Plain overlay opened at order 2 ABOVE a modal dialog at order 1 (even if earlier in DOM).
+    let ranks_show_order = [
+        BackOverlayRank::new(Some(2), 1, 0), // plain overlay opened second, earlier in DOM
+        BackOverlayRank::new(Some(1), 2, 5), // modal dialog opened first, later in DOM
+    ];
+    assert_eq!(pick_topmost_back_overlay(&ranks_show_order), Some(0));
+
+    // Unstamped legacy DOM fallback: nested inside modal (tier 3) > modal dialog (tier 2) >
+    // popover/plain (tier 1) > non-modal dialog (tier 0), ties by later dom_index.
+    let ranks_legacy = [
+        BackOverlayRank::new(None, 2, 0),
+        BackOverlayRank::new(None, 1, 4),
+        BackOverlayRank::new(None, 3, 2),
+    ];
+    assert_eq!(pick_topmost_back_overlay(&ranks_legacy), Some(2));
+    assert_eq!(pick_topmost_back_overlay(&[]), None);
 }

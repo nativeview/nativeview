@@ -30,6 +30,8 @@ web-sys = { workspace = true, features = [
     "CompositionEvent",
     "DataTransfer",
     "Document",
+    "DomRect",
+    "DomRectList",
     "Element",
     "Event",
     "HtmlElement",
@@ -43,6 +45,7 @@ web-sys = { workspace = true, features = [
     "MutationRecord",
     "Node",
     "NodeList",
+    "Range",
     "Selection",
     "ShadowRoot",
     "StaticRange",
@@ -87,6 +90,7 @@ web-sys = { workspace = true, features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-test-support = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[bench]]

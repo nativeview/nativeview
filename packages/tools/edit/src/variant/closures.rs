@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use nativeview_view_syntax::Lex;
 
 use super::copy_analysis::{format_string_idents, known_copy_bindings};
-use super::{collect_pat_ident_names, ComponentFn};
+use super::{ComponentFn, collect_pat_ident_names};
 
 /// Iterator adaptor method names whose direct closure argument does NOT need `move` inserted.
 const ITERATOR_ADAPTORS: &[&str] = &[
@@ -178,10 +178,21 @@ pub(crate) fn closure_borrows_shared_outer(
     // 2. Collect all bindings introduced inside `closure` (its own params, nested closure params,
     //    and inner `let`/`for` declarations) so shadowed names are never mistaken for outer captures.
     let mut closure_locals: BTreeSet<String> = BTreeSet::new();
-    collect_closure_param_names(lex, closure.params_toks.0, closure.params_toks.1, &mut closure_locals);
-    visit_local_decl_pats(lex, closure.body_toks.0, closure.body_toks.1, &[], |s, e| {
-        collect_pat_ident_names(lex, s, e, &mut closure_locals);
-    });
+    collect_closure_param_names(
+        lex,
+        closure.params_toks.0,
+        closure.params_toks.1,
+        &mut closure_locals,
+    );
+    visit_local_decl_pats(
+        lex,
+        closure.body_toks.0,
+        closure.body_toks.1,
+        &[],
+        |s, e| {
+            collect_pat_ident_names(lex, s, e, &mut closure_locals);
+        },
+    );
     for nested in all_closures {
         if nested.pipe_start >= closure.body_start && nested.body_end <= closure.body_end {
             collect_closure_param_names(
@@ -227,7 +238,10 @@ pub(crate) fn closure_borrows_shared_outer(
     for (loop_start, loop_end) in loop_bodies {
         if closure_full_start >= loop_start && closure_full_end <= loop_end {
             for id in &used_outer {
-                if enclosing_outer.get(id).is_some_and(|&decl| decl < loop_start) {
+                if enclosing_outer
+                    .get(id)
+                    .is_some_and(|&decl| decl < loop_start)
+                {
                     return true;
                 }
             }
@@ -383,9 +397,15 @@ fn can_start_closure(lex: &Lex<'_>, pipe: usize, body_start: usize) -> bool {
         return false;
     }
     if let Some(b) = lex.punct_byte(prev) {
-        return matches!(b, b'(' | b'[' | b'{' | b',' | b';' | b'=' | b':' | b'>' | b'&' | b'!');
+        return matches!(
+            b,
+            b'(' | b'[' | b'{' | b',' | b';' | b'=' | b':' | b'>' | b'&' | b'!'
+        );
     }
-    matches!(lex.ident(prev), Some("move" | "async" | "return" | "break" | "yield" | "static"))
+    matches!(
+        lex.ident(prev),
+        Some("move" | "async" | "return" | "break" | "yield" | "static")
+    )
 }
 
 fn find_closing_pipe(lex: &Lex<'_>, start: usize, end: usize) -> Option<usize> {
@@ -422,7 +442,11 @@ fn find_closure_expr_end_tok(lex: &Lex<'_>, start: usize, end: usize) -> usize {
 }
 
 fn is_iterator_adaptor_arg(lex: &Lex<'_>, pipe: usize, body_start: usize, is_move: bool) -> bool {
-    let first = if is_move { pipe.saturating_sub(1) } else { pipe };
+    let first = if is_move {
+        pipe.saturating_sub(1)
+    } else {
+        pipe
+    };
     if first <= body_start + 2 {
         return false;
     }

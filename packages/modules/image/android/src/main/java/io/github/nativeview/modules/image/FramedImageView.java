@@ -1,8 +1,10 @@
 package io.github.nativeview.modules.image;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
@@ -18,6 +20,10 @@ import io.github.nativeview.mediafit.MediaFitPlacement;
 class FramedImageView extends ImageView {
     private MediaFitPlacement.Framing framing = MediaFitPlacement.Framing.of(0);
     private final Matrix matrix = new Matrix();
+    private final Matrix softwareMatrix = new Matrix();
+    private final Paint softwarePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private Bitmap softwareSource;
+    private Bitmap softwareFallback;
     private float dstLeft;
     private float dstTop;
     private float dstRight;
@@ -51,6 +57,8 @@ class FramedImageView extends ImageView {
 
     @Override
     public void setImageDrawable(Drawable drawable) {
+        softwareSource = null;
+        softwareFallback = null;
         super.setImageDrawable(drawable);
         place();
     }
@@ -96,8 +104,43 @@ class FramedImageView extends ImageView {
     protected void onDraw(Canvas canvas) {
         if (!visible) return;
         final int save = canvas.save();
-        canvas.clipRect(dstLeft + getScrollX(), dstTop + getScrollY(), dstRight + getScrollX(), dstBottom + getScrollY());
-        super.onDraw(canvas);
-        canvas.restoreToCount(save);
+        try {
+            canvas.clipRect(dstLeft + getScrollX(), dstTop + getScrollY(), dstRight + getScrollX(), dstBottom + getScrollY());
+            final Drawable d = getDrawable();
+            final BitmapDrawable bd = d instanceof BitmapDrawable ? (BitmapDrawable) d : null;
+            final Bitmap bmp = bd != null ? bd.getBitmap() : null;
+            if (!canvas.isHardwareAccelerated() && NvBitmapDecoder.isHardwareBitmap(bmp)) {
+                if (softwareSource != bmp || softwareFallback == null || softwareFallback.isRecycled()) {
+                    softwareSource = bmp;
+                    softwareFallback = NvBitmapDecoder.ensureSoftwareBitmap(bmp);
+                }
+                if (softwareFallback == null || NvBitmapDecoder.isHardwareBitmap(softwareFallback)) {
+                    // Never fall through to super.onDraw(canvas) with a hardware bitmap on a software canvas;
+                    // leaving `softwareFallback == null` allows recovery on subsequent frames if copy succeeds.
+                    return;
+                }
+                final Paint srcPaint = bd.getPaint();
+                softwarePaint.setFilterBitmap(srcPaint != null && srcPaint.isFilterBitmap());
+                // ImageView.setImageAlpha already applies image alpha to the drawable's alpha.
+                softwarePaint.setAlpha(d.getAlpha());
+                softwarePaint.setColorFilter(getColorFilter() != null ? getColorFilter()
+                        : (srcPaint != null ? srcPaint.getColorFilter() : null));
+                // Preserve density scaling between drawable intrinsic size (`dw, dh`) and bitmap pixels.
+                final int dw = d.getIntrinsicWidth();
+                final int dh = d.getIntrinsicHeight();
+                final int bw = softwareFallback.getWidth();
+                final int bh = softwareFallback.getHeight();
+                softwareMatrix.set(matrix);
+                if (dw > 0 && dh > 0 && bw > 0 && bh > 0 && (dw != bw || dh != bh)) {
+                    softwareMatrix.preScale((float) dw / (float) bw, (float) dh / (float) bh);
+                }
+                canvas.translate(getPaddingLeft(), getPaddingTop());
+                canvas.drawBitmap(softwareFallback, softwareMatrix, softwarePaint);
+                return;
+            }
+            super.onDraw(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
     }
 }

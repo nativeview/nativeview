@@ -359,3 +359,83 @@ fn emit_group_stmt(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrollbar_utilities_lower_as_static_packed_and_state_rules() {
+        let stmt = class_statements("overflow-x-auto scrollbar-none")
+            .expect("lower overflow-x-auto scrollbar-none")
+            .to_string();
+        assert!(stmt.contains("overflow_x"), "expected overflow_x in `{stmt}`");
+        assert!(
+            stmt.contains("scrollbars (:: nativeview_style :: __macro_support :: Scrollbars :: Never)"),
+            "expected Scrollbars::Never in `{stmt}`"
+        );
+
+        let all = class_statements("scrollbar-auto scrollbar-always scrollbar-none")
+            .expect("lower all scrollbars")
+            .to_string();
+        assert!(all.contains("Scrollbars :: Auto"), "missing Auto in `{all}`");
+        assert!(all.contains("Scrollbars :: Always"), "missing Always in `{all}`");
+        assert!(all.contains("Scrollbars :: Never"), "missing Never in `{all}`");
+
+        let hover = class_statements("hover:scrollbar-none")
+            .expect("lower hover:scrollbar-none")
+            .to_string();
+        assert!(hover.contains("when_with"), "expected conditional patch in `{hover}`");
+        assert!(hover.contains("Scrollbars :: Never"), "expected Never in `{hover}`");
+
+        // Static non-const-packable (Scroll sync stays on `StyleSpec::Packed`, never `themed`).
+        let lowered = compile_tw_str("overflow-x-auto scrollbar-none", Span::call_site())
+            .expect("compile_tw_str")
+            .to_string();
+        assert!(
+            lowered.contains("StyleSpec :: Packed"),
+            "expected StyleSpec::Packed for scrollbars utility, got `{lowered}`"
+        );
+        assert!(
+            !lowered.contains("StyleSpec :: ConstPacked") && !lowered.contains("StyleSpec :: themed"),
+            "unexpected lowering path: `{lowered}`"
+        );
+    }
+
+    #[test]
+    fn concentric_radius_lowers_const_packed_themed_and_state_rules() {
+        let const_bare = compile_tw_str("rounded-concentric", Span::call_site())
+            .expect("compile rounded-concentric")
+            .to_string();
+        assert!(
+            const_bare.contains("StyleSpec :: ConstPacked")
+                && const_bare.contains("rounded_concentric ()"),
+            "expected const-packed rounded_concentric, got `{const_bare}`"
+        );
+
+        let const_min = compile_tw_str("rounded-concentric-[6px]", Span::call_site())
+            .expect("compile rounded-concentric-[6px]")
+            .to_string();
+        assert!(
+            const_min.contains("StyleSpec :: ConstPacked")
+                && const_min.contains("rounded_concentric_min (6"),
+            "expected const-packed rounded_concentric_min, got `{const_min}`"
+        );
+
+        let themed_rem = compile_tw_str("rounded-concentric-[0.5rem]", Span::call_site())
+            .expect("compile rounded-concentric-[0.5rem]")
+            .to_string();
+        assert!(
+            themed_rem.contains("StyleSpec :: themed")
+                && themed_rem.contains("rounded_concentric_min"),
+            "rem floor must fall through to themed lowering, got `{themed_rem}`"
+        );
+
+        let hover = class_statements("rounded-concentric hover:rounded-concentric-[4px]")
+            .expect("lower hover concentric")
+            .to_string();
+        assert!(hover.contains("rounded_concentric ()"), "missing base in `{hover}`");
+        assert!(hover.contains("when_with"), "missing hover rule in `{hover}`");
+        assert!(hover.contains("rounded_concentric_min"), "missing min in `{hover}`");
+    }
+}

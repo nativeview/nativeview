@@ -530,7 +530,7 @@ fn frame_payload_limited_into(
         kind,
         flags: NV_WIRE_FLAG_XXH64,
         sequence,
-        payload_len,
+        payload_len: nativeview_wire_core::ByteLen(payload_len),
     };
     let total = NV_WIRE_HEADER_SIZE + payload.len() + NV_WIRE_TRAILER_SIZE;
     out.clear();

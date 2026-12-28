@@ -1,10 +1,10 @@
 //! Control-flow lowering (`if`, `if let`, `if` let-chains, `match`, `for ... key ...`) for `view!`.
 
-use nativeview_view_syntax::{expr_has_reactive_read_call, ForNode, IfCond, IfNode, MatchNode};
+use nativeview_view_syntax::{ForNode, IfCond, IfNode, MatchNode, expr_has_reactive_read_call};
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 
-use super::{lower_block, FlatTokens};
+use super::{FlatTokens, lower_block};
 
 /// Lowers `if` / `else if` / `if let` / `else`:
 /// - Single-branch boolean `if cond { body }` -> `Show::new` (zero boxing / static short-circuit).

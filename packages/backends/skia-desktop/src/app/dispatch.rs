@@ -64,7 +64,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                         (r.x + r.width * 0.5, r.y + r.height * 0.5)
                     });
                 self.close_request_batch.clear();
-                if ov.try_open_at(
+                if ov.try_open_in_backend(
+                    backend,
                     store,
                     target,
                     ax,
@@ -123,10 +124,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let ts = TimestampUs(now_us());
         let empty = nativeview_store::ChangeSet::default();
         let (store, _, backend) = self.replica.parts_mut();
-        backend
-            .layout_tree_mut()
-            .scene_mut()
-            .push_changed_layout_events(store, &empty, self.surface_id, ts, &mut batch);
+        backend.push_changed_layout_events(store, &empty, self.surface_id, ts, &mut batch);
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         handled
@@ -165,15 +163,23 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         if frame_committed {
             let (store, changes, backend) = self.replica.parts_mut();
-            backend
-                .layout_tree_mut()
-                .scene_mut()
-                .push_changed_layout_events(store, changes, self.surface_id, ts, &mut batch);
+            backend.push_changed_layout_events(store, changes, self.surface_id, ts, &mut batch);
             if let Some(ov) = self.transient_overlay.as_mut()
-                && ov.sync_after_commit(store, self.surface_id, ts, &mut batch)
+                && ov.sync_after_commit_in_backend(backend, store, self.surface_id, ts, &mut batch)
             {
                 self.pixel_buffer_dirty = true;
             }
+        }
+        {
+            let store = self.replica.store();
+            let backend = self.replica.backend();
+            nativeview_backend_skia::RetainedEditHost::sync_edit_geometry_events(
+                backend,
+                store,
+                self.surface_id,
+                ts,
+                &mut batch,
+            );
         }
         self.pixel_buffer_dirty |= self.end_closed_overlay_scrub(&mut batch);
         let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());

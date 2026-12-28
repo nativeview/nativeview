@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-gauge-svg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Draws circular and linear gauges, including tinted tracks and outlined value labels."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-svg = { workspace = true }
+nativeview-gauge = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

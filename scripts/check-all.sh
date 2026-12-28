@@ -22,6 +22,7 @@ EOF
 }
 
 ONLY_SUITES=""
+CALLER_PWD="$PWD"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -101,7 +102,7 @@ cleanup() {
   # Background-lane suites (scripts/check-select.sh) must not outlive their BUILD_ROOT.
   [ -z "${BG_PIDS+x}" ] || [ "${#BG_PIDS[@]}" -eq 0 ] || kill "${BG_PIDS[@]}" 2>/dev/null || true
   if [ "$BUILD_ROOT_PERSISTENT" -eq 1 ]; then
-    rm -f "$BUILD_ROOT"/bg-*.log*
+    rm -f "$BUILD_ROOT"/bg-*.log* "$BUILD_ROOT"/rust-test-skips.tsv
   else
     rm -rf "$BUILD_ROOT"
   fi
@@ -202,6 +203,20 @@ trap on_gate_signal INT TERM HUP
 # --- Execution --------------------------------------------------------------
 
 GATE_START_S="$SECONDS"
+owned_skip_report=0
+if [ -z "${NV_SKIP_REPORT:-}" ]; then
+  NV_SKIP_REPORT="$BUILD_ROOT/rust-test-skips.tsv"
+  owned_skip_report=1
+fi
+case "$NV_SKIP_REPORT" in
+  /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+  *) NV_SKIP_REPORT="$CALLER_PWD/$NV_SKIP_REPORT" ;;
+esac
+mkdir -p "$(dirname "$NV_SKIP_REPORT")"
+if [ "$owned_skip_report" -eq 1 ]; then
+  : > "$NV_SKIP_REPORT"
+fi
+export NV_SKIP_REPORT
 printf 'NV Unified Verification Runner\n'
 printf '  Repo root  : %s\n' "$REPO_ROOT"
 printf '  Build root : %s\n' "$BUILD_ROOT"
@@ -564,6 +579,23 @@ done
 
 printf '%s\n' '------------------------------------------------------------------------'
 printf 'Totals: %d PASS, %d SKIP, %d FAIL in %ds wall (load average now: %s)\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT" "$((SECONDS - GATE_START_S))" "$(uptime | sed -E 's/.*load averages?: *//')"
+if [ -s "$NV_SKIP_REPORT" ]; then
+  rust_skip_total="$(wc -l < "$NV_SKIP_REPORT" | tr -d ' ')"
+  rust_skip_unique="$(sort -u "$NV_SKIP_REPORT" | wc -l | tr -d ' ')"
+  printf 'Rust test skips recorded (%s total, %s unique) via NV_SKIP_REPORT=%s:\n' \
+    "$rust_skip_total" "$rust_skip_unique" "$NV_SKIP_REPORT"
+  sort "$NV_SKIP_REPORT" | uniq -c | while IFS= read -r _entry; do
+    _trimmed="${_entry#"${_entry%%[![:space:]]*}"}"
+    _count="${_trimmed%% *}"
+    _rest="${_trimmed#* }"
+    IFS=$'\t' read -r _test _env _loc _reason <<< "$_rest"
+    if [ "$_count" -gt 1 ]; then
+      printf '  - %s [%s] (%s): %s (x%s)\n' "$_test" "$_env" "$_loc" "$_reason" "$_count"
+    else
+      printf '  - %s [%s] (%s): %s\n' "$_test" "$_env" "$_loc" "$_reason"
+    fi
+  done
+fi
 printf '%s\n' '========================================================================'
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

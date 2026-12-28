@@ -9,8 +9,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::borders::{
-    border_style_tokens, lower_ring_color, lower_ring_offset_color, lower_side_border_color,
-    lower_side_border_radius, lower_side_border_style, lower_side_border_width,
+    border_style_tokens, lower_concentric_radius, lower_ring_color, lower_ring_offset_color,
+    lower_side_border_color, lower_side_border_radius, lower_side_border_style,
+    lower_side_border_width,
 };
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::filter::lower_filter;
@@ -26,7 +27,8 @@ use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
     lower_line_height, lower_radius_px, lower_size_px, lower_spacing_px, lower_stroke_px,
-    lower_tracking_px, overflow_tokens, overscroll_tokens, position_tokens, semantic_shadow_tokens,
+    lower_tracking_px, overflow_tokens, overscroll_tokens, position_tokens, scrollbars_tokens,
+    semantic_shadow_tokens,
     text_align_tokens, text_decoration_tokens, text_transform_tokens, touch_action_tokens,
     transform_origin_coords, user_select_tokens, visibility_tokens, white_space_tokens,
     word_break_tokens,
@@ -130,6 +132,7 @@ pub(crate) fn lower_utility(
             ZIndexValue::Auto => quote! { #target.z_index_auto() },
             ZIndexValue::Int(v) => quote! { #target.z_index(#v) },
         },
+        UtilityDecl::Order(v) => quote! { #target.order(#v) },
         UtilityDecl::FlexDirection(d) => match d {
             FlexDir::Row => quote! { #target.flex_row() },
             FlexDir::Col => quote! { #target.flex_col() },
@@ -280,13 +283,9 @@ pub(crate) fn lower_utility(
         | UtilityDecl::DivideReverse(_)
         | UtilityDecl::DivideColor(_)
         | UtilityDecl::DivideStyle(_) => target,
-        UtilityDecl::BorderRadius(r) => {
-            let px = lower_radius_px(*r, themed);
-            quote! { #target.radius(#px) }
-        }
-        UtilityDecl::SideBorderRadius { target: side, value } => {
-            lower_side_border_radius(target, *side, *value, themed)
-        }
+        UtilityDecl::BorderRadius(r) => { let px = lower_radius_px(*r, themed); quote! { #target.radius(#px) } }
+        UtilityDecl::CornerRadiusConcentric(min) => lower_concentric_radius(target, *min, themed),
+        UtilityDecl::SideBorderRadius { target: side, value } => lower_side_border_radius(target, *side, *value, themed),
         UtilityDecl::CornerBorderRadius { corner, value } => {
             let c = corner_tokens(*corner);
             let px = lower_radius_px(*value, themed);
@@ -390,6 +389,12 @@ pub(crate) fn lower_utility(
             let w = white_space_tokens(*ws);
             quote! { #target.white_space(#w) }
         }
+        UtilityDecl::TextWrap(tw) => {
+            let ident = syn::Ident::new(&format!("{tw:?}"), span);
+            quote! { #target.text_wrap(#ms::TextWrap::#ident) }
+        }
+        UtilityDecl::ClipPathSvg(d) => quote! { #target.clip_path_svg(#d) },
+        UtilityDecl::ClipPathNone => quote! { #target.clip_path_none() },
         UtilityDecl::WordBreak(wb) => {
             let w = word_break_tokens(*wb);
             quote! { #target.overflow_wrap(#w) }
@@ -456,6 +461,10 @@ pub(crate) fn lower_utility(
                 Axis2D::X => quote! { #target.overscroll_behavior_x(#ob) },
                 Axis2D::Y => quote! { #target.overscroll_behavior_y(#ob) },
             }
+        }
+        UtilityDecl::Scrollbars(kind) => {
+            let sb = scrollbars_tokens(*kind);
+            quote! { #target.scrollbars(#sb) }
         }
         UtilityDecl::ScrollSnapAxis(axis) => match axis {
             ScrollSnapAxis::None => quote! { #target.scroll_snap_none() },
@@ -557,38 +566,21 @@ pub(crate) fn lower_utility(
             quote! { #target.transform_origin(#ox, #oy) }
         }
         UtilityDecl::Isolate(b) => {
-            let iso = if *b {
-                quote! { #ms::Isolation::Isolate }
-            } else {
-                quote! { #ms::Isolation::Auto }
-            };
+            let iso = if *b { quote! { #ms::Isolation::Isolate } } else { quote! { #ms::Isolation::Auto } };
             quote! { #target.isolation(#iso) }
         }
         UtilityDecl::MixBlendMode(mode) => {
             let m = super::mask::blend_mode_tokens(*mode);
             quote! { #target.mix_blend_mode(#m) }
         }
-        UtilityDecl::MaskNone
-        | UtilityDecl::MaskMode(_)
-        | UtilityDecl::MaskLinearAngle(_)
-        | UtilityDecl::MaskRadial { .. }
-        | UtilityDecl::MaskRadialAt { .. }
-        | UtilityDecl::MaskConicAngle(_)
-        | UtilityDecl::MaskEdgeStop { .. }
+        UtilityDecl::MaskNone | UtilityDecl::MaskMode(_) | UtilityDecl::MaskLinearAngle(_)
+        | UtilityDecl::MaskRadial { .. } | UtilityDecl::MaskRadialAt { .. }
+        | UtilityDecl::MaskConicAngle(_) | UtilityDecl::MaskEdgeStop { .. }
         | UtilityDecl::MaskUrl(_) => target,
-        UtilityDecl::Visibility(v) => {
-            let vis = visibility_tokens(*v);
-            quote! { #target.visibility(#vis) }
-        }
+        UtilityDecl::Visibility(v) => { let vis = visibility_tokens(*v); quote! { #target.visibility(#vis) } }
         UtilityDecl::Transition(preset) => lower_transition_preset(target, *preset),
-        UtilityDecl::DurationMs(ms) => {
-            let ms_u32 = lower_duration_or_delay_ms(*ms);
-            quote! { #target.duration_ms(#ms_u32) }
-        }
-        UtilityDecl::DelayMs(ms) => {
-            let ms_u32 = lower_duration_or_delay_ms(*ms);
-            quote! { #target.delay_ms(#ms_u32) }
-        }
+        UtilityDecl::DurationMs(ms) => { let ms_u32 = lower_duration_or_delay_ms(*ms); quote! { #target.duration_ms(#ms_u32) } }
+        UtilityDecl::DelayMs(ms) => { let ms_u32 = lower_duration_or_delay_ms(*ms); quote! { #target.delay_ms(#ms_u32) } }
         UtilityDecl::Ease(kind) => lower_easing(target, kind, span)?,
         UtilityDecl::Animate(preset) => lower_animation_preset(target, *preset),
     };
@@ -633,11 +625,10 @@ fn corner_tokens(corner: Corner) -> TokenStream {
 fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
     let ms = quote! { ::nativeview_style::__macro_support::CornerKind };
     match kind {
-        CornerCurveKind::Round => quote! { #ms::Round },
+        CornerCurveKind::Round | CornerCurveKind::Square => quote! { #ms::Round },
         CornerCurveKind::Squircle => quote! { #ms::Squircle },
         CornerCurveKind::Bevel => quote! { #ms::Bevel },
         CornerCurveKind::Scoop => quote! { #ms::Scoop },
         CornerCurveKind::Notch => quote! { #ms::Notch },
-        CornerCurveKind::Square => quote! { #ms::Round },
     }
 }

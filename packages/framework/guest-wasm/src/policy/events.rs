@@ -12,9 +12,9 @@ use nativeview_http::{
 
 use super::store::{Capability, PermissionDecision};
 use super::{
-    OriginPolicyProxy, PostReplyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_DESKTOP_MENU, SVC_HTTP,
-    SVC_LINKING, SVC_MEDIA_PICKER, SVC_NOTIFICATIONS, SVC_SYSTEM_ENV, SVC_VIDEO, SVC_WEBVIEW,
-    SVC_WIDGETS,
+    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_APP_SCENE, SVC_CAMERA, SVC_DESKTOP_MENU, SVC_HTTP,
+    SVC_LINKING, SVC_MEDIA_PICKER, SVC_NETWORK, SVC_NOTIFICATIONS, SVC_PERMISSIONS, SVC_SYSTEM_ENV,
+    SVC_VIDEO, SVC_WEBVIEW, SVC_WIDGETS,
 };
 
 /// Encoded empty `Vec<T>` (`u32` count = 0) returned fail-closed on notification filter errors.
@@ -27,6 +27,9 @@ impl OriginPolicyProxy {
     /// Undoes what [`Self::evaluate_call`] prepared for a forwarded call that failed, was
     /// cancelled, or never started.
     pub fn abandon_call(&self, action: &PostReplyAction) {
+        if let PostReplyAction::Route(route) = action {
+            self.sessions.finish(route, false, &[]);
+        }
         if matches!(action, PostReplyAction::RecordHttpStream) {
             self.http_streams.abandon();
         }
@@ -59,6 +62,11 @@ impl OriginPolicyProxy {
         payload: &'a [u8],
     ) -> Cow<'a, [u8]> {
         if status != NvModStatus::Ok.as_i32() {
+            if status == NvModStatus::NotFound.as_i32()
+                && let PostReplyAction::CloseSession { service, sid } = action
+            {
+                self.close_session(*service, *sid);
+            }
             self.abandon_call(action);
             return Cow::Borrowed(payload);
         }
@@ -70,16 +78,12 @@ impl OriginPolicyProxy {
                 }
                 Cow::Borrowed(payload)
             }
-            PostReplyAction::RecordWebViewSession { initial_url } => {
-                if let Some(sid) = read_u32_head(payload) {
-                    self.record_webview_session(sid, initial_url.clone());
-                }
+            PostReplyAction::Route(route) => {
+                self.sessions.finish(route, true, payload);
                 Cow::Borrowed(payload)
             }
-            PostReplyAction::RecordVideoSession => {
-                if let Some(sid) = read_u32_head(payload) {
-                    self.record_video_session(sid);
-                }
+            PostReplyAction::CloseSession { service, sid } => {
+                self.close_session(*service, *sid);
                 Cow::Borrowed(payload)
             }
             PostReplyAction::RecordMediaPicker => {
@@ -95,6 +99,36 @@ impl OriginPolicyProxy {
             PostReplyAction::FilterNotifications { method_id } => {
                 self.filter_notification_reply(*method_id, payload)
             }
+        }
+    }
+
+    /// Forwards `close_session(sid)` of an owned session. The guest keeps owning it until the
+    /// host replies, so a close the host rejected cannot orphan a running session or its route.
+    pub(crate) fn close_call<'a>(
+        &self,
+        service: u32,
+        req: &'a [u8],
+        owns: impl FnOnce(u32) -> bool,
+    ) -> ProxyAction<'a> {
+        let Ok(sid) = <[u8; 4]>::try_from(req).map(u32::from_le_bytes) else {
+            return ProxyAction::Deny(NvModStatus::Codec);
+        };
+        if !owns(sid) {
+            return ProxyAction::Deny(NvModStatus::PermissionDenied);
+        }
+        ProxyAction::Forward {
+            req: Cow::Borrowed(req),
+            post_reply: PostReplyAction::CloseSession { service, sid },
+        }
+    }
+
+    fn close_session(&self, service: u32, sid: u32) {
+        if service == SVC_CAMERA {
+            self.remove_camera_session(sid);
+        } else if service == SVC_MEDIA_PICKER {
+            self.remove_media_picker(sid);
+        } else {
+            self.sessions.close(service, sid);
         }
     }
 
@@ -182,13 +216,25 @@ impl OriginPolicyProxy {
     ) -> Option<Cow<'a, [u8]>> {
         match service_id.0 {
             // Unrouted / host-global broadcast services are never delivered to untrusted guests.
-            SVC_LINKING | SVC_DESKTOP_MENU | SVC_APP_SCENE | SVC_WIDGETS => None,
+            SVC_LINKING | SVC_DESKTOP_MENU | SVC_APP_SCENE | SVC_WIDGETS | SVC_PERMISSIONS => None,
 
             // Read-only theme & locale retained events are safe for all guests.
             SVC_SYSTEM_ENV => match event_id {
                 1 | 2 => Some(Cow::Borrowed(payload)),
                 _ => None,
             },
+
+            // Network: only retained `changed` snapshots with a valid `NetworkStatus` payload.
+            SVC_NETWORK => {
+                if event_id != nativeview_network::NV_MOD_NETWORK_EVENT_CHANGED
+                    || flags != NV_DIRECT_EVENT_FLAG_RETAINED
+                {
+                    return None;
+                }
+                nativeview_network::NetworkStatus::decode_exact(payload)
+                    .ok()
+                    .map(|_| Cow::Borrowed(payload))
+            }
 
             // Notifications: deny remote push events (3, 4); map opaque OS ID -> guest ID on (1, 2)
             // and populate this origin's isolated `poll_events` queue.
@@ -243,14 +289,6 @@ impl OriginPolicyProxy {
                 let sid = read_u32_head(payload)?;
                 if !self.owns_webview_session(sid) {
                     return None;
-                }
-                if matches!(event_id, 1 | 2) {
-                    let mut r = ByteReader::new(payload);
-                    if r.read_u32().is_ok()
-                        && let Ok(url) = r.read_str(DEFAULT_MAX_BYTES)
-                    {
-                        self.update_webview_url(sid, url);
-                    }
                 }
                 Some(Cow::Borrowed(payload))
             }

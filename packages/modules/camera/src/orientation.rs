@@ -1,9 +1,13 @@
 //! Orientation and coordinate mapping for the camera preview.
 //!
-//! Turns the sensor orientation, display rotation, camera facing and mirror mode into the rotation
-//! and mirroring needed for an upright preview. Also converts normalized points between view and
-//! sensor coordinates (for example a tap-to-focus point), taking `Cover`, `Contain` and `Fill`
-//! scaling into account.
+//! Turns the sensor orientation, display rotation, camera facing, and mirror mode into the
+//! rotation and mirroring needed for an upright preview. Converts normalized points and rects
+//! between view and sensor coordinates using [`nativeview_media_fit::compute_placement`] so all
+//! five [`CameraResizeMode`] modes (`Cover`, `Contain`, `Fill`, `None`, `ScaleDown`),
+//! [`nativeview_media_fit::ObjectPosition`], and [`nativeview_media_fit::ViewBox`] crops stay
+//! 100% consistent with rendering.
+
+use nativeview_media_fit::{compute_placement, Framing};
 
 use crate::table::{CameraMirrorMode, CameraResizeMode};
 
@@ -34,12 +38,7 @@ impl NormalizedRect {
     #[must_use]
     #[inline]
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
+        Self { x, y, width, height }
     }
 }
 
@@ -74,61 +73,42 @@ pub const fn resolve_preview_transform(
         CameraMirrorMode::Never => false,
         CameraMirrorMode::Always => true,
     };
-    ResolvedPreviewTransform {
-        rotation_deg,
-        mirror_x,
-    }
+    ResolvedPreviewTransform { rotation_deg, mirror_x }
 }
 
 #[inline]
-fn fit_scales(
+fn oriented_placement(
     view_size: (f32, f32),
     buffer_size: (u32, u32),
-    fit: CameraResizeMode,
+    framing: Framing,
     rotation_deg: u16,
-) -> Option<(f32, f32)> {
+) -> Option<nativeview_media_fit::ImagePlacement> {
     let (vw, vh) = view_size;
     let (bw, bh) = buffer_size;
     if !vw.is_finite() || !vh.is_finite() || vw <= 0.0 || vh <= 0.0 || bw == 0 || bh == 0 {
         return None;
     }
+    let aspect = vw / vh;
+    if !aspect.is_finite() || aspect <= 0.0 {
+        return None;
+    }
     let rot = normalize_right_angle(rotation_deg);
     let (ow, oh) = if rot == 90 || rot == 270 {
-        (f64::from(bh), f64::from(bw))
+        (bh as f32, bw as f32)
     } else {
-        (f64::from(bw), f64::from(bh))
+        (bw as f32, bh as f32)
     };
-    let view_aspect = f64::from(vw) / f64::from(vh);
-    let img_aspect = ow / oh;
-    if !view_aspect.is_finite()
-        || view_aspect <= 0.0
-        || !img_aspect.is_finite()
-        || img_aspect <= 0.0
+    let p = compute_placement(0.0, 0.0, vw, vh, ow, oh, framing)?;
+    if !p.image_w.is_finite()
+        || !p.image_h.is_finite()
+        || p.image_w <= 0.0
+        || p.image_h <= 0.0
+        || !(p.image_w / vw).is_finite()
+        || !(p.image_h / vh).is_finite()
     {
         return None;
     }
-    let (sx, sy) = match fit {
-        CameraResizeMode::Fill => (1.0f64, 1.0f64),
-        CameraResizeMode::Cover => {
-            if img_aspect >= view_aspect {
-                (img_aspect / view_aspect, 1.0)
-            } else {
-                (1.0, view_aspect / img_aspect)
-            }
-        }
-        CameraResizeMode::Contain => {
-            if img_aspect >= view_aspect {
-                (1.0, view_aspect / img_aspect)
-            } else {
-                (img_aspect / view_aspect, 1.0)
-            }
-        }
-    };
-    let (sx32, sy32) = (sx as f32, sy as f32);
-    if !sx32.is_finite() || !sy32.is_finite() || sx32 <= 0.0 || sy32 <= 0.0 {
-        return None;
-    }
-    Some((sx32, sy32))
+    Some(p)
 }
 
 #[inline]
@@ -152,7 +132,33 @@ fn rotate_ccw(x: f32, y: f32, rot: u16) -> (f32, f32) {
 }
 
 /// Maps a normalized sensor point `(sx, sy)` in `[0, 1]^2` into normalized preview view
-/// coordinates `(vx, vy)` (may fall outside `[0, 1]` when cropped by `Cover`).
+/// coordinates `(vx, vy)` using full shared [`Framing`] (fit,
+/// [`nativeview_media_fit::ObjectPosition`], [`nativeview_media_fit::ViewBox`]).
+#[must_use]
+pub fn map_sensor_point_to_view_framed(
+    sensor_point: (f32, f32),
+    view_size: (f32, f32),
+    buffer_size: (u32, u32),
+    framing: impl Into<Framing>,
+    transform: ResolvedPreviewTransform,
+) -> Option<(f32, f32)> {
+    let (sx, sy) = sensor_point;
+    if !sx.is_finite() || !sy.is_finite() {
+        return None;
+    }
+    let p = oriented_placement(view_size, buffer_size, framing.into(), transform.rotation_deg)?;
+    let (ux, uy) = rotate_cw(sx, sy, transform.rotation_deg);
+    let mx = if transform.mirror_x { 1.0 - ux } else { ux };
+    let vx = (p.image_x + mx * p.image_w) / view_size.0;
+    let vy = (p.image_y + uy * p.image_h) / view_size.1;
+    if !vx.is_finite() || !vy.is_finite() {
+        return None;
+    }
+    Some((vx, vy))
+}
+
+/// Maps a normalized sensor point `(sx, sy)` in `[0, 1]^2` into normalized preview view
+/// coordinates `(vx, vy)` (may fall outside `[0, 1]` when cropped by `Cover`/`None`).
 #[must_use]
 pub fn map_sensor_point_to_view(
     sensor_point: (f32, f32),
@@ -161,41 +167,44 @@ pub fn map_sensor_point_to_view(
     fit: CameraResizeMode,
     transform: ResolvedPreviewTransform,
 ) -> Option<(f32, f32)> {
-    let (sx, sy) = sensor_point;
-    if !sx.is_finite() || !sy.is_finite() {
-        return None;
-    }
-    let (scale_x, scale_y) = fit_scales(view_size, buffer_size, fit, transform.rotation_deg)?;
-    let (ux, uy) = rotate_cw(sx, sy, transform.rotation_deg);
-    let mx = if transform.mirror_x { 1.0 - ux } else { ux };
-    let vx = (mx - 0.5) * scale_x + 0.5;
-    let vy = (uy - 0.5) * scale_y + 0.5;
-    if !vx.is_finite() || !vy.is_finite() {
-        return None;
-    }
-    Some((vx, vy))
+    map_sensor_point_to_view_framed(
+        sensor_point,
+        view_size,
+        buffer_size,
+        Framing::new(fit.to_image_fit()),
+        transform,
+    )
 }
 
-/// Maps a normalized preview view point `(vx, vy)` (e.g. a user tap-to-focus gesture) into
-/// normalized sensor coordinates `(sx, sy)` in `[0, 1]^2`.
-///
-/// Returns `None` if inputs are degenerate/non-finite or if the tap lands inside letterbox/pillarbox
-/// bars outside the rendered image (`Contain` mode).
-#[must_use]
-pub fn map_view_point_to_sensor(
+#[inline]
+fn invert_view_point(
     view_point: (f32, f32),
     view_size: (f32, f32),
     buffer_size: (u32, u32),
-    fit: CameraResizeMode,
+    framing: Framing,
     transform: ResolvedPreviewTransform,
+    clip_to_visible_dst: bool,
 ) -> Option<(f32, f32)> {
     let (vx, vy) = view_point;
     if !vx.is_finite() || !vy.is_finite() {
         return None;
     }
-    let (scale_x, scale_y) = fit_scales(view_size, buffer_size, fit, transform.rotation_deg)?;
-    let mx = (vx - 0.5) / scale_x + 0.5;
-    let my = (vy - 0.5) / scale_y + 0.5;
+    let p = oriented_placement(view_size, buffer_size, framing, transform.rotation_deg)?;
+    let px = vx * view_size.0;
+    let py = vy * view_size.1;
+    if clip_to_visible_dst {
+        let eps_x = (view_size.0 * 1e-5).max(1e-5);
+        let eps_y = (view_size.1 * 1e-5).max(1e-5);
+        if px < p.dst_x - eps_x
+            || px > p.dst_x + p.dst_w + eps_x
+            || py < p.dst_y - eps_y
+            || py > p.dst_y + p.dst_h + eps_y
+        {
+            return None;
+        }
+    }
+    let mx = (px - p.image_x) / p.image_w;
+    let my = (py - p.image_y) / p.image_h;
     const EPS: f32 = 1e-5;
     if !(-EPS..=1.0 + EPS).contains(&mx) || !(-EPS..=1.0 + EPS).contains(&my) {
         return None;
@@ -207,14 +216,65 @@ pub fn map_view_point_to_sensor(
     Some((sx.clamp(0.0, 1.0), sy.clamp(0.0, 1.0)))
 }
 
-/// Maps a normalized sensor bounding box (e.g. face/barcode detection rect in `[0, 1]^2`) into
-/// normalized preview view coordinates, accounting for rotation, mirroring, and `fit`.
+/// Inverts a normalized preview view point `(vx, vy)` into normalized sensor coordinates
+/// `(sx, sy)` in `[0, 1]^2` under full shared [`Framing`].
+///
+/// Preserves exact roundtrip inversion for points projected outside `[0, 1]` by `Cover`/`None`
+/// while still returning `None` for letterbox/pillarbox points outside the rendered image. Use
+/// [`map_visible_view_point_to_sensor_framed`] when hit-testing user taps against the clipped
+/// visible viewport rectangle.
 #[must_use]
-pub fn map_sensor_rect_to_view(
-    sensor_rect: NormalizedRect,
+pub fn map_view_point_to_sensor_framed(
+    view_point: (f32, f32),
+    view_size: (f32, f32),
+    buffer_size: (u32, u32),
+    framing: impl Into<Framing>,
+    transform: ResolvedPreviewTransform,
+) -> Option<(f32, f32)> {
+    invert_view_point(view_point, view_size, buffer_size, framing.into(), transform, false)
+}
+
+/// Hit-tests a normalized tap `(vx, vy)` against the clipped visible preview region
+/// (`dst_x..dst_x+dst_w`, `dst_y..dst_y+dst_h`) and maps visible hits into sensor coordinates.
+///
+/// Returns `None` for taps outside the visible viewport or outside the cropped `ViewBox` region.
+#[must_use]
+pub fn map_visible_view_point_to_sensor_framed(
+    view_point: (f32, f32),
+    view_size: (f32, f32),
+    buffer_size: (u32, u32),
+    framing: impl Into<Framing>,
+    transform: ResolvedPreviewTransform,
+) -> Option<(f32, f32)> {
+    invert_view_point(view_point, view_size, buffer_size, framing.into(), transform, true)
+}
+
+/// Maps a normalized preview view point `(vx, vy)` into normalized sensor coordinates `(sx, sy)`.
+#[must_use]
+pub fn map_view_point_to_sensor(
+    view_point: (f32, f32),
     view_size: (f32, f32),
     buffer_size: (u32, u32),
     fit: CameraResizeMode,
+    transform: ResolvedPreviewTransform,
+) -> Option<(f32, f32)> {
+    map_view_point_to_sensor_framed(
+        view_point,
+        view_size,
+        buffer_size,
+        Framing::new(fit.to_image_fit()),
+        transform,
+    )
+}
+
+/// Maps a normalized sensor bounding box into normalized preview view coordinates under full
+/// shared [`Framing`].
+#[must_use]
+pub fn map_sensor_rect_to_view_framed(
+    sensor_rect: NormalizedRect,
+    view_size: (f32, f32),
+    buffer_size: (u32, u32),
+    framing: impl Into<Framing>,
     transform: ResolvedPreviewTransform,
 ) -> Option<NormalizedRect> {
     if !sensor_rect.x.is_finite()
@@ -226,20 +286,87 @@ pub fn map_sensor_rect_to_view(
     {
         return None;
     }
-    let x0 = sensor_rect.x;
-    let y0 = sensor_rect.y;
-    let x1 = sensor_rect.x + sensor_rect.width;
-    let y1 = sensor_rect.y + sensor_rect.height;
-    let c0 = map_sensor_point_to_view((x0, y0), view_size, buffer_size, fit, transform)?;
-    let c1 = map_sensor_point_to_view((x1, y1), view_size, buffer_size, fit, transform)?;
+    let f = framing.into();
+    let c0 = map_sensor_point_to_view_framed((sensor_rect.x, sensor_rect.y), view_size, buffer_size, f, transform)?;
+    let c1 = map_sensor_point_to_view_framed(
+        (sensor_rect.x + sensor_rect.width, sensor_rect.y + sensor_rect.height),
+        view_size,
+        buffer_size,
+        f,
+        transform,
+    )?;
     let min_x = c0.0.min(c1.0);
     let max_x = c0.0.max(c1.0);
     let min_y = c0.1.min(c1.1);
     let max_y = c0.1.max(c1.1);
-    Some(NormalizedRect {
-        x: min_x,
-        y: min_y,
-        width: max_x - min_x,
-        height: max_y - min_y,
-    })
+    Some(NormalizedRect { x: min_x, y: min_y, width: max_x - min_x, height: max_y - min_y })
+}
+
+/// Maps a normalized sensor bounding box into normalized preview view coordinates, accounting
+/// for rotation, mirroring, and `fit`.
+#[must_use]
+pub fn map_sensor_rect_to_view(
+    sensor_rect: NormalizedRect,
+    view_size: (f32, f32),
+    buffer_size: (u32, u32),
+    fit: CameraResizeMode,
+    transform: ResolvedPreviewTransform,
+) -> Option<NormalizedRect> {
+    map_sensor_rect_to_view_framed(
+        sensor_rect,
+        view_size,
+        buffer_size,
+        Framing::new(fit.to_image_fit()),
+        transform,
+    )
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+    use nativeview_media_fit::{ImageFit, ObjectPosition, ViewBox};
+
+    #[test]
+    fn all_five_resize_modes_cover_overflow_roundtrip_and_visible_hit_testing() {
+        let id = ResolvedPreviewTransform { rotation_deg: 0, mirror_x: false };
+        for mode in [
+            CameraResizeMode::Cover,
+            CameraResizeMode::Contain,
+            CameraResizeMode::Fill,
+            CameraResizeMode::None,
+            CameraResizeMode::ScaleDown,
+        ] {
+            let vp = map_sensor_point_to_view((0.5, 0.5), (100.0, 100.0), (200, 100), mode, id)
+                .expect("center maps");
+            assert!((vp.0 - 0.5).abs() < 1e-4 && (vp.1 - 0.5).abs() < 1e-4);
+            let sp = map_view_point_to_sensor(vp, (100.0, 100.0), (200, 100), mode, id)
+                .expect("center roundtrips");
+            assert!((sp.0 - 0.5).abs() < 1e-4 && (sp.1 - 0.5).abs() < 1e-4);
+        }
+
+        // Cover overflow point (`x < 0`): unrestricted roundtrip succeeds, visible hit-test rejects.
+        let vp_off = map_sensor_point_to_view((0.35, 0.6), (390.0, 844.0), (1920, 1080), CameraResizeMode::Cover, id)
+            .expect("cover projection");
+        assert!(vp_off.0 < 0.0);
+        let back = map_view_point_to_sensor(vp_off, (390.0, 844.0), (1920, 1080), CameraResizeMode::Cover, id)
+            .expect("unrestricted cover roundtrip");
+        assert!((back.0 - 0.35).abs() < 1e-4 && (back.1 - 0.6).abs() < 1e-4);
+        assert_eq!(
+            map_visible_view_point_to_sensor_framed(vp_off, (390.0, 844.0), (1920, 1080), ImageFit::Cover, id),
+            None
+        );
+
+        // Framed top-pinned Contain: 200x100 in 100x100 occupies y in [0, 0.5].
+        let top = Framing::new(ImageFit::Contain).with_position(ObjectPosition::TOP);
+        assert_eq!(map_view_point_to_sensor_framed((0.5, 0.75), (100.0, 100.0), (200, 100), top, id), None);
+        let sp = map_visible_view_point_to_sensor_framed((0.5, 0.25), (100.0, 100.0), (200, 100), top, id).unwrap();
+        assert!((sp.0 - 0.5).abs() < 1e-4 && (sp.1 - 0.5).abs() < 1e-4);
+
+        // Cropped right half (`x=0.5, w=0.5`) filled into 100x100: sensor (0.75, 0.5) -> view (0.5, 0.5).
+        let crop = Framing::new(ImageFit::Fill).with_view_box(ViewBox::new(0.5, 0.0, 0.5, 1.0));
+        let vp = map_sensor_point_to_view_framed((0.75, 0.5), (100.0, 100.0), (200, 100), crop, id).unwrap();
+        assert!((vp.0 - 0.5).abs() < 1e-4 && (vp.1 - 0.5).abs() < 1e-4);
+        let back = map_visible_view_point_to_sensor_framed(vp, (100.0, 100.0), (200, 100), crop, id).unwrap();
+        assert!((back.0 - 0.75).abs() < 1e-4 && (back.1 - 0.5).abs() < 1e-4);
+    }
 }

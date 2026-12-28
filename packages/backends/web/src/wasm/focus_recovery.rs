@@ -63,7 +63,7 @@ impl SemanticStyleOracle for CommittedDomOracle<'_> {
         let Some(el) = self.live_elements.get(&id) else {
             return false;
         };
-        if el.has_attribute("hidden") {
+        if el.has_attribute("hidden") || el.has_attribute("inert") {
             return true;
         }
         if !node_may_cascade_display_none(store, self.registry, id) {
@@ -345,7 +345,7 @@ pub(crate) fn focus_dom_node(
     let Some(el) = live_elements.get(&target) else {
         return false;
     };
-    if !el.is_connected() || el.has_attribute("hidden") || el.has_attribute("disabled") {
+    if !el.is_connected() || el.has_attribute("hidden") || el.has_attribute("disabled") || el.has_attribute("inert") {
         return false;
     }
     let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() else {
@@ -460,6 +460,29 @@ impl WebBackend {
             _ => None,
         };
         state
+    }
+}
+
+fn pick_focus_request_winner<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore, oracle: &O, scope_root: NodeId,
+    candidates: impl IntoIterator<Item = NodeId>, mut connected: impl FnMut(NodeId) -> bool,
+) -> Option<NodeId> {
+    candidates.into_iter().filter(|&id| {
+        store.try_row::<Interaction>(id).is_some_and(|i| i.focus_request().is_some())
+            && is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root) && connected(id)
+    }).last()
+}
+
+impl WebBackend {
+    /// Drains pending `Interaction::focus_request` candidates through [`CommittedDomOracle`] +
+    /// modal scope and focuses the final eligible winner with `prevent_scroll: true`.
+    pub(crate) fn flush_pending_focus_requests(&mut self, doc: &web_sys::Document, store: &NodeStore) -> bool {
+        if self.pending_focus_request.is_empty() { return false; }
+        let oracle = CommittedDomOracle { window: web_sys::window(), live_elements: &self.live_elements, registry: self.renderer.registry() };
+        let scope = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch).unwrap_or(NodeId::ROOT);
+        let live = &self.live_elements;
+        pick_focus_request_winner(store, &oracle, scope, self.pending_focus_request.drain(..), |id| live.get(&id).is_some_and(|el| el.is_connected()))
+            .is_some_and(|id| focus_dom_node(doc, &self.live_elements, id, true))
     }
 
     /// Runs AFTER Step 8 (`sync_connected_plugins`, `sync_roving_tabindex_focus`, `autofocus`):
@@ -601,5 +624,25 @@ mod tests {
         assert!(node_may_cascade_display_none(&store, &reg, media_none));
         assert!(!node_may_cascade_display_none(&store, &reg, hover_vis));
         assert!(node_may_cascade_visibility(&store, &reg, hover_vis));
+    }
+
+    #[wasm_bindgen_test]
+    fn focus_request_winner_skips_later_ineligible_candidates() {
+        use nativeview_tables::tables::{FocusRequestToken, Layout, Overlay, OverlayFlags, OverlayLayer};
+        let (mut store, mut changes, mut scratch) = (NodeStore::new(), nativeview_store::ChangeSet::default(), Vec::new());
+        let (modal, inside, hidden, disabled, outside) = {
+            let mut tx = store.tx();
+            let (m, i, h, d, o) = (tx.create(), tx.create(), tx.create(), tx.create(), tx.create());
+            tx.edit::<Overlay>(m).layer(OverlayLayer::Modal).options(OverlayFlags::OPEN);
+            for n in [i, h, o] { tx.edit::<Interaction>(n).focusable(true).focus_request(FocusRequestToken::A); }
+            tx.edit::<Layout>(h).display(Display::None);
+            tx.edit::<Interaction>(d).focusable(true).disabled(true).focus_request(FocusRequestToken::A);
+            tx.set_children(m, &[i, h, d]); tx.set_children(NodeId::ROOT, &[o, m]);
+            tx.commit_into(&mut changes);
+            (m, i, h, d, o)
+        };
+        let scope = topmost_open_modal(&store, &StaticSemanticOracle, &mut scratch).unwrap_or(NodeId::ROOT);
+        assert_eq!(scope, modal);
+        assert_eq!(pick_focus_request_winner(&store, &StaticSemanticOracle, scope, [inside, hidden, disabled, outside], |_| true), Some(inside));
     }
 }

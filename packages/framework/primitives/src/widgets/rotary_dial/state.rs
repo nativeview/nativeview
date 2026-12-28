@@ -161,7 +161,11 @@ impl RotaryDialMapping {
     /// Maps an unwrapped angle (radians) to a domain value (clamped & quantized in bounded mode).
     #[inline]
     pub fn value_for_angle(self, angle_rad: f32) -> f64 {
-        let a = if angle_rad.is_finite() { angle_rad } else { 0.0 };
+        let a = if angle_rad.is_finite() {
+            angle_rad
+        } else {
+            0.0
+        };
         if self.unbounded {
             let vpt = self.valid_value_per_turn();
             let raw = (f64::from(a) / core::f64::consts::TAU) * vpt;
@@ -180,7 +184,11 @@ impl RotaryDialMapping {
     /// - Unbounded mode: wrapped phase in `[0, 1)`.
     #[inline]
     pub fn ratio_for_angle(self, angle_rad: f32) -> f32 {
-        let a = if angle_rad.is_finite() { angle_rad } else { 0.0 };
+        let a = if angle_rad.is_finite() {
+            angle_rad
+        } else {
+            0.0
+        };
         if self.unbounded {
             nativeview_gestures::wrap_angle_0_tau(a) / TAU
         } else {
@@ -350,7 +358,7 @@ impl RotaryDialSnapshot {
             turns: sample.turns,
             velocity_rad_s: sample.velocity_rad_s,
             overscroll_rad: sample.overscroll_rad,
-            detent_index: sample.detent_index,
+            detent_index: sample.detent_index.map(|d| d.raw()),
             phase: sample.phase,
             dragging: sample.phase == AngularDragPhase::Dragging,
             animating: sample.animating,

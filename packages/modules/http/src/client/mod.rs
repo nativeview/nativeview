@@ -7,9 +7,12 @@ pub(crate) use auth::Auth;
 pub use auth::AuthResponse;
 mod dial;
 mod execute;
+pub(crate) mod h2;
 pub(crate) mod hop;
 #[cfg(feature = "https")]
 pub(crate) mod tls;
+#[cfg(feature = "https")]
+pub(crate) mod tls_pin;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -38,9 +41,7 @@ use crate::streaming::reader::HttpResponseStream;
 use crate::url::{ParsedUrl, parse_url, validate_header_name, validate_header_value};
 
 #[cfg(feature = "https")]
-pub(crate) use tls::tls_config_with_extra_pem;
-#[cfg(feature = "https")]
-pub use tls::tls_config_with_roots;
+pub use tls::{tls_config_from_spec, tls_config_with_roots};
 
 const UNBOUNDED_TIMEOUT: Duration = Duration::from_secs(10 * 365 * 86_400);
 const TRANSFER_IDLE_TIMEOUT: Duration =
@@ -141,14 +142,13 @@ impl Default for HttpClientConfig {
     }
 }
 
-/// Unified SSRF-hardened pooled HTTP/1.1 + `rustls` client.
+/// Unified SSRF-hardened pooled HTTP/1.1 + HTTP/2 + `rustls` client.
 #[derive(Debug, Clone)]
 pub struct HttpClient {
     pub(super) config: HttpClientConfig,
     pub(crate) auth: Auth,
-    #[cfg(feature = "https")]
-    pub(crate) pins: Arc<crate::platform::config::HostPins>,
     pub(super) pool: Arc<ConnectionPool>,
+    pub(super) h2_pool: Arc<h2::H2Pool>,
     pub(super) cache: Option<Arc<HttpCacheStore>>,
     pub(super) cookies: Option<Arc<CookieJar>>,
     /// Carries the requests instead of this client's own connections.
@@ -181,12 +181,11 @@ impl HttpClient {
         Self {
             config,
             pool,
+            h2_pool: Arc::new(h2::H2Pool::new()),
             cache,
             cookies,
             platform: None,
             auth: Auth::None,
-            #[cfg(feature = "https")]
-            pins: Arc::default(),
         }
     }
 
@@ -213,9 +212,10 @@ impl HttpClient {
         &self.config
     }
 
-    /// Drops all idle pooled keep-alive connections.
+    /// Drops all idle pooled keep-alive and multiplexed HTTP/2 connections.
     pub fn clear_pool(&self) {
         self.pool.clear();
+        self.h2_pool.clear();
     }
 
     /// Purges all cached HTTP responses in this client's cache store.

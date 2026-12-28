@@ -63,6 +63,7 @@ export async function runAppScene(m, ok) {
   ok(m.scene_presence(true).startsWith('Err(Unsupported)'), 'accessory presence');
   ok(m.scene_badge('42') === 'Ok(())' && m.scene_badge(' 9+ ') === 'Ok(())' && m.scene_badge('9007199254740992') === 'Ok(())' && m.scene_badge(undefined) === 'Ok(())', 'badges');
   await tick();
+  ok(m.scene_progress(), 'all progress variants are accepted without overwriting the badge');
   ok(JSON.stringify(state.badges) === '[42,"flag","flag","clear"]', 'navigator badge count / flag / clear: ' + JSON.stringify(state.badges));
   ok(m.scene_badge('a\0b').startsWith('Err(InvalidArg'), 'badge validated in Rust');
 

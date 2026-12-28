@@ -64,6 +64,14 @@ pub(crate) fn paint_border_rrect(
     body.push_str("/>");
 }
 
+#[inline]
+fn vector_fill_rule(shape: &BoxShape) -> &'static str {
+    match shape.fill_rule() {
+        nativeview_tables::ShapeFillRule::NonZero => "nonzero",
+        nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
+    }
+}
+
 pub(crate) fn paint_fill_shape(
     body: &mut String,
     rect: LayoutRect,
@@ -80,7 +88,9 @@ pub(crate) fn paint_fill_shape(
         body.truncate(mark);
         return;
     }
-    body.push_str("\" fill-rule=\"evenodd\"");
+    body.push_str("\" fill-rule=\"");
+    body.push_str(vector_fill_rule(shape));
+    body.push('"');
     write_fill_attrs(body, color);
     body.push_str("/>");
 }
@@ -125,7 +135,9 @@ pub(crate) fn paint_border_shape(
             out.push_str("><path d=\"");
             let mut first = true;
             has_outer = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
-            out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+            out.push_str("\" clip-rule=\"");
+            out.push_str(vector_fill_rule(shape));
+            out.push_str("\"/></clipPath>");
         });
         if !has_outer {
             return;
@@ -257,7 +269,9 @@ pub(crate) fn paint_fill_shape_gradient(
                 body.truncate(mark);
                 return;
             }
-            body.push_str("\" fill-rule=\"evenodd\" fill=\"");
+            body.push_str("\" fill-rule=\"");
+            body.push_str(vector_fill_rule(shape));
+            body.push_str("\" fill=\"");
             gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
         }
@@ -268,7 +282,9 @@ pub(crate) fn paint_fill_shape_gradient(
                     out.push_str("><path d=\"");
                     let mut first = true;
                     has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
-                    out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+                    out.push_str("\" clip-rule=\"");
+                    out.push_str(vector_fill_rule(shape));
+                    out.push_str("\"/></clipPath>");
                 });
                 if !has_path {
                     return;

@@ -35,6 +35,7 @@ pub const CORE_TABLES_ALLOWED_MODULES: &[(&str, &str)] = &[
     ("tables", "The 15 locked universal core #[derive(NvTable)] schemas and their direct FlatResource codecs"),
     ("test_id.rs", "DebugId::test_id lookup helper (TestIdExt)"),
     ("transform", "Transform2D/Transform3D field type, Mat4 projective math, and 2D affine helpers for the Transform core table"),
+    ("usage.rs", "Link-time UsageWitness statics and write-reachability queries for the 15 core NvTable schemas, #[witness(...)] fields, and StylePatchExt"),
     ("wide_color", "WideColor, ColorSpace, and f16 field codec for wide-gamut colors (BackgroundFill)"),
 ];
 

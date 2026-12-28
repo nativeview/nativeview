@@ -1,6 +1,7 @@
 //! `MotionStyleSpec` keyframe animation preset (`animate-*`) builders, merge/override semantics,
 //! equality, and color-channel clearing.
 
+use nativeview_abi::DurationMs;
 use nativeview_style::{
     AnimationPreset, MotionStyleSpec, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT,
     StyleExtension, TransitionTarget, TypedStyle,
@@ -71,7 +72,7 @@ fn later_builder_call_replaces_preset_and_keeps_transition_fields() {
     let m = s.motion_style().expect("spec");
     assert_eq!(m.animation, Some(AnimationPreset::Ping));
     assert_eq!(m.target, Some(TransitionTarget::Opacity));
-    assert_eq!(m.duration_ms, Some(300));
+    assert_eq!(m.duration_ms, Some(DurationMs(300)));
     assert_eq!(m.starting_opacity, Some(0.0));
 }
 
@@ -93,12 +94,15 @@ fn merge_animate_none_overrides_and_unset_layer_preserves_preset() {
         Some(TransitionTarget::Colors),
         "unrelated fields survive the override"
     );
-    assert_eq!(m.delay_ms, Some(40));
+    assert_eq!(m.delay_ms, Some(DurationMs(40)));
 
     // A later layer without an animation leaves the earlier preset in place.
     let kept = spin.clone().merged(&TypedStyle::new().duration_ms(500));
     assert_eq!(animation_of(&kept), Some(AnimationPreset::Spin));
-    assert_eq!(kept.motion_style().and_then(|m| m.duration_ms), Some(500));
+    assert_eq!(
+        kept.motion_style().and_then(|m| m.duration_ms),
+        Some(DurationMs(500))
+    );
 
     // A later layer with a different preset wins; merging into an empty style copies it.
     let swapped = spin.clone().merged(&TypedStyle::new().animate_bounce());

@@ -10,7 +10,7 @@
     if (script.nonce) module.nonce = script.nonce;
     document.head.append(module);
   };
-  if (script.dataset.nvHydrate === "paint") {
+  if (script.dataset.nvBootStrategy === "paint") {
     requestAnimationFrame(() => requestAnimationFrame(start));
   } else {
     for (const event of ["pointerdown", "touchstart", "keydown", "focusin", "click"]) {

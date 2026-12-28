@@ -522,7 +522,7 @@ fn print_tree(tree: &TreeSnapshot) {
     );
     for n in &tree.nodes {
         let indent = "  ".repeat(usize::from(n.depth));
-        print!("{indent}#{} <{}>", n.node_id, n.primary_table);
+        print!("{indent}#{} <{}>", n.node_id.raw(), n.primary_table);
         if let Some(ref c) = n.component {
             print!(" [{c}]");
         }
@@ -549,11 +549,11 @@ fn print_tree(tree: &TreeSnapshot) {
 }
 
 fn print_node_detail(d: &NodeDetailInfo) {
-    println!("Node #{} <{}> (parent=#{}, children={})", d.node_id, d.primary_table, d.parent_id, d.children.len());
+    println!("Node #{} <{}> (parent=#{}, children={})", d.node_id.raw(), d.primary_table, d.parent_id.raw(), d.children.len());
     if let Some(ref place) = d.place {
         println!("  element:    {}", format_place(place));
     }
-    if d.parent_id != 0 && d.place.is_none() && d.components.is_empty() {
+    if !d.parent_id.is_null() && d.place.is_none() && d.components.is_empty() {
         println!("  element:    not recorded (needs the `origins` feature; an app with its own `NvApp` forwards `inspect`)");
     }
     if let Some(last) = d.components.last() {
@@ -584,7 +584,7 @@ fn print_node_detail(d: &NodeDetailInfo) {
         println!("  warnings:   {}", format_warnings(d.warnings));
     }
     if d.stacking_reasons != 0 || d.z_index.is_some() {
-        println!("  stacking:   reasons=0x{:02x} z_index={:?}", d.stacking_reasons, d.z_index);
+        println!("  stacking:   reasons=0x{:02x} z_index={:?}", d.stacking_reasons, d.z_index.map(|z| z.raw()));
     }
     if d.dirty_commits > 0 || d.paint_reemits > 0 || d.layout_commits > 0 {
         println!(
@@ -622,7 +622,7 @@ fn print_warnings(list: &[WarningEntry]) {
         return;
     }
     for w in list {
-        print!("#{} <{}> [{}]", w.node_id, w.primary_table, format_warnings(w.warnings));
+        print!("#{} <{}> [{}]", w.node_id.raw(), w.primary_table, format_warnings(w.warnings));
         if let Some(ref c) = w.component {
             print!(" ({c})");
         }

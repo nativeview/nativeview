@@ -73,7 +73,7 @@ impl AppTickHook for DeclarativeMotionTickHook {
 
     /// Advances active animation slots without a `NodeStore`.
     fn tick(&mut self, dt_s: f32, now_ms: u64) -> TickDemand {
-        self.current_now_ms = Some(now_ms);
+        self.current_now_ms = Some(nativeview_abi::TimestampMs(now_ms));
         self.drain_storeless_commands();
         self.sync_pending_reduced_motion();
         self.sync_pending_time_scale(|_| true);

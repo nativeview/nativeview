@@ -15,8 +15,9 @@ use nativeview_tables::tables::{
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS,
     E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM,
-    E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
-    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START,
+    E_GRID_ROWS, E_GRID_ROW_ITEM,
+    E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_MAR_INLINE_END,
+    E_MAR_INLINE_START, E_ORDER, E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START,
     E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_X,
 };
 use crate::TypedStyle;
@@ -24,6 +25,14 @@ use crate::TypedStyle;
 #[origins(writes)]
 impl TypedStyle {
     // --- Extended Flexbox & Sizing ---
+
+    /// Sets CSS Flex/Grid item visual & paint order (`order`; default `0`, negative allowed).
+    #[inline]
+    pub fn order(mut self, order: i32) -> Self {
+        self.ext_mut().order = order;
+        self.layout_ext_mask |= E_ORDER;
+        self
+    }
 
     /// Sets `flex-basis`.
     #[inline]

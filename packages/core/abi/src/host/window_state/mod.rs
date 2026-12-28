@@ -1,7 +1,8 @@
 //! Zero-allocation coalescing latch for canonical `SERVICE_WINDOW` state push events
 //! (`NV_EVENT_WINDOW_KEYBOARD_INSETS`, `NV_EVENT_WINDOW_SAFE_AREA_INSETS`,
 //! `NV_EVENT_WINDOW_HOST_ENVIRONMENT`, `NV_EVENT_WINDOW_REDUCED_MOTION`,
-//! `NV_EVENT_WINDOW_DISPLAY_CUTOUT`, `NV_EVENT_WINDOW_POINTER_KIND`).
+//! `NV_EVENT_WINDOW_DISPLAY_CUTOUT`, `NV_EVENT_WINDOW_POINTER_KIND`,
+//! `NV_EVENT_WINDOW_DISPLAY_CORNERS`).
 //!
 //! The window state a host reports is a latest-wins value, not a stream: the latch keeps the
 //! last valid record of each kind (bit-identical dedup, latest-wins coalescing under 120 Hz
@@ -18,16 +19,21 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use crate::appearance::ColorScheme;
+use crate::display_corners::DisplayCornerRadii;
 use crate::display_cutout::{DisplayCutout, NvDisplayCutoutReport};
 use crate::keyboard::KeyboardInsets;
 use crate::safe_area::SafeAreaInsets;
 use super::batch::{NvHostEventBatchBuilder, NvHostEventBatchRef, NvHostEventKind};
 use super::{
-    HostEnvironmentRef, NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT,
-    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    HostEnvironmentRef, NV_EVENT_WINDOW_COLOR_SCHEME, NV_EVENT_WINDOW_DISPLAY_CORNERS,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT,
+    NV_EVENT_WINDOW_HIGH_CONTRAST, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_PRINTING,
+    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
     NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
+    NV_WINDOW_COLOR_SCHEME_BYTES, NV_WINDOW_HIGH_CONTRAST_BYTES, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_PRINTING_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
     NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
@@ -35,6 +41,9 @@ const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
 const REDUCED_MOTION_LEN: usize = NV_WINDOW_REDUCED_MOTION_BYTES as usize;
 const POINTER_KIND_LEN: usize = NV_WINDOW_POINTER_KIND_BYTES as usize;
+const COLOR_SCHEME_LEN: usize = NV_WINDOW_COLOR_SCHEME_BYTES as usize;
+const HIGH_CONTRAST_LEN: usize = NV_WINDOW_HIGH_CONTRAST_BYTES as usize;
+const PRINTING_LEN: usize = NV_WINDOW_PRINTING_BYTES as usize;
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
 
@@ -65,6 +74,10 @@ fn write_display_cutout(builder: &mut NvHostEventBatchBuilder, v: DisplayCutout)
     builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CUTOUT, &bytes[..len]).is_ok()
 }
 
+fn write_display_corners(builder: &mut NvHostEventBatchBuilder, v: DisplayCornerRadii) -> bool {
+    builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CORNERS, &v.to_le_bytes()).is_ok()
+}
+
 /// Result of offering a host push event to [`WindowStateLatch::try_intercept`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LatchIntercept {
@@ -91,6 +104,14 @@ struct LatchState {
     pointer_kind_dirty: bool,
     display_cutout: Option<DisplayCutout>,
     display_cutout_dirty: bool,
+    display_corners: Option<DisplayCornerRadii>,
+    display_corners_dirty: bool,
+    color_scheme: Option<[u8; COLOR_SCHEME_LEN]>,
+    color_scheme_dirty: bool,
+    high_contrast: Option<[u8; HIGH_CONTRAST_LEN]>,
+    high_contrast_dirty: bool,
+    printing: Option<[u8; PRINTING_LEN]>,
+    printing_dirty: bool,
 }
 
 /// Latest-wins latch of the `SERVICE_WINDOW` state a host reported (see the module docs).
@@ -122,6 +143,14 @@ impl WindowStateLatch {
             pointer_kind_dirty: false,
             display_cutout: None,
             display_cutout_dirty: false,
+            display_corners: None,
+            display_corners_dirty: false,
+            color_scheme: None,
+            color_scheme_dirty: false,
+            high_contrast: None,
+            high_contrast_dirty: false,
+            printing: None,
+            printing_dirty: false,
         });
         // Prime OS mutex storage eagerly so 120 Hz hot-path pushes never lazily allocate.
         drop(state.lock());
@@ -234,6 +263,67 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
+            NV_EVENT_WINDOW_DISPLAY_CORNERS => {
+                let Some(next) = DisplayCornerRadii::try_from_le_bytes(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.display_corners == Some(next) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.display_corners = Some(next);
+                g.display_corners_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
+            NV_EVENT_WINDOW_COLOR_SCHEME => {
+                let Ok(raw) = <[u8; COLOR_SCHEME_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let Some(scheme) = u8::try_from(u32::from_le_bytes(raw))
+                    .ok()
+                    .and_then(ColorScheme::try_from_u8)
+                else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let bytes = u32::from(scheme as u8).to_le_bytes();
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.color_scheme == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.color_scheme = Some(bytes);
+                g.color_scheme_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
+            NV_EVENT_WINDOW_HIGH_CONTRAST => {
+                let Ok(raw) = <[u8; HIGH_CONTRAST_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let bytes = u32::from(u32::from_le_bytes(raw) != 0).to_le_bytes();
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.high_contrast == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.high_contrast = Some(bytes);
+                g.high_contrast_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
+            NV_EVENT_WINDOW_PRINTING => {
+                let Ok(raw) = <[u8; PRINTING_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let bytes = u32::from(u32::from_le_bytes(raw) != 0).to_le_bytes();
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.printing == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.printing = Some(bytes);
+                g.printing_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
             _ => LatchIntercept::PassThrough,
         }
     }
@@ -287,6 +377,22 @@ impl WindowStateLatch {
             g.display_cutout_dirty = true;
             any = true;
         }
+        if g.display_corners.is_some() {
+            g.display_corners_dirty = true;
+            any = true;
+        }
+        if g.color_scheme.is_some() {
+            g.color_scheme_dirty = true;
+            any = true;
+        }
+        if g.high_contrast.is_some() {
+            g.high_contrast_dirty = true;
+            any = true;
+        }
+        if g.printing.is_some() {
+            g.printing_dirty = true;
+            any = true;
+        }
         if any {
             self.has_dirty.store(true, Ordering::Release);
         }
@@ -300,7 +406,7 @@ impl WindowStateLatch {
             return 0;
         }
         let mut written = 0usize;
-        let (kb, sa, rm, pk, dc) = {
+        let (kb, sa, rm, pk, dc, dcorners, cs, hc, pr) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             // The environment goes first: controls mounted by the same batch's re-render must
             // already see the host's toolkit and tables.
@@ -314,38 +420,17 @@ impl WindowStateLatch {
                     written += 1;
                 }
             }
-            let kb = if g.keyboard_dirty {
-                g.keyboard_dirty = false;
-                g.keyboard
-            } else {
-                None
-            };
-            let sa = if g.safe_area_dirty {
-                g.safe_area_dirty = false;
-                g.safe_area
-            } else {
-                None
-            };
-            let rm = if g.reduced_motion_dirty {
-                g.reduced_motion_dirty = false;
-                g.reduced_motion
-            } else {
-                None
-            };
-            let pk = if g.pointer_kind_dirty {
-                g.pointer_kind_dirty = false;
-                g.pointer_kind
-            } else {
-                None
-            };
-            let dc = if g.display_cutout_dirty {
-                g.display_cutout_dirty = false;
-                g.display_cutout
-            } else {
-                None
-            };
+            let kb = if g.keyboard_dirty { g.keyboard_dirty = false; g.keyboard } else { None };
+            let sa = if g.safe_area_dirty { g.safe_area_dirty = false; g.safe_area } else { None };
+            let rm = if g.reduced_motion_dirty { g.reduced_motion_dirty = false; g.reduced_motion } else { None };
+            let pk = if g.pointer_kind_dirty { g.pointer_kind_dirty = false; g.pointer_kind } else { None };
+            let dc = if g.display_cutout_dirty { g.display_cutout_dirty = false; g.display_cutout } else { None };
+            let dcorners = if g.display_corners_dirty { g.display_corners_dirty = false; g.display_corners } else { None };
+            let cs = if g.color_scheme_dirty { g.color_scheme_dirty = false; g.color_scheme } else { None };
+            let hc = if g.high_contrast_dirty { g.high_contrast_dirty = false; g.high_contrast } else { None };
+            let pr = if g.printing_dirty { g.printing_dirty = false; g.printing } else { None };
             self.has_dirty.store(false, Ordering::Release);
-            (kb, sa, rm, pk, dc)
+            (kb, sa, rm, pk, dc, dcorners, cs, hc, pr)
         };
         if let Some(bytes) = rm
             && builder
@@ -361,8 +446,30 @@ impl WindowStateLatch {
         {
             written += 1;
         }
+        if let Some(bytes) = cs
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_COLOR_SCHEME, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some(bytes) = hc
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HIGH_CONTRAST, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some(bytes) = pr
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_PRINTING, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
         written += usize::from(sa.is_some_and(|v| write_safe_area(builder, v)));
         written += usize::from(dc.is_some_and(|v| write_display_cutout(builder, v)));
+        written += usize::from(dcorners.is_some_and(|v| write_display_corners(builder, v)));
         written += usize::from(kb.is_some_and(|v| write_keyboard(builder, v)));
         written
     }
@@ -376,6 +483,7 @@ impl WindowStateLatch {
         }
         let _ = g.safe_area.is_some_and(|v| write_safe_area(builder, v));
         let _ = g.display_cutout.is_some_and(|v| write_display_cutout(builder, v));
+        let _ = g.display_corners.is_some_and(|v| write_display_corners(builder, v));
         let _ = g.keyboard.is_some_and(|v| write_keyboard(builder, v));
         if let Some(bytes) = g.reduced_motion {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_REDUCED_MOTION, &bytes);
@@ -383,6 +491,22 @@ impl WindowStateLatch {
         if let Some(bytes) = g.pointer_kind {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_POINTER_KIND, &bytes);
         }
+        if let Some(bytes) = g.color_scheme {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_COLOR_SCHEME, &bytes);
+        }
+        if let Some(bytes) = g.high_contrast {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_HIGH_CONTRAST, &bytes);
+        }
+        if let Some(bytes) = g.printing {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_PRINTING, &bytes);
+        }
+    }
+
+    /// Returns the most recently latched hardware display corner radii (`ZERO` before any report).
+    #[inline]
+    pub fn display_corners(&self) -> DisplayCornerRadii {
+        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.display_corners.unwrap_or(DisplayCornerRadii::ZERO)
     }
 
     /// Forgets all latched state (runtime shutdown).
@@ -400,6 +524,14 @@ impl WindowStateLatch {
         g.pointer_kind_dirty = false;
         g.display_cutout = None;
         g.display_cutout_dirty = false;
+        g.display_corners = None;
+        g.display_corners_dirty = false;
+        g.color_scheme = None;
+        g.color_scheme_dirty = false;
+        g.high_contrast = None;
+        g.high_contrast_dirty = false;
+        g.printing = None;
+        g.printing_dirty = false;
         self.has_dirty.store(false, Ordering::Release);
     }
 }

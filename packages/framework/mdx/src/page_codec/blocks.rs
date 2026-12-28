@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 use nativeview_codec::{ByteReader, ByteWriter};
 
-use crate::ast::{Block, CardItem, CodeBlock, DirectiveBlock, ListItem, StepItem, TabItem};
-use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode};
+use crate::ast::{
+    Block, CalloutKind, CardItem, CodeBlock, DirectiveBlock, IslandTrigger, ListItem,
+    MdxTableAlign, StepItem, TabItem,
+};
+use crate::highlight::{HighlightLine, HighlightSpan, HighlightedCode, MdxTokenKind};
 
 use super::inlines::{
-    decode_callout_kind, decode_island_trigger, decode_table_align, decode_token_kind,
-    encode_callout_kind, encode_island_trigger, encode_table_align, encode_token_kind,
+    decode_tag, encode_callout_kind, encode_island_trigger, encode_table_align, encode_token_kind,
     read_component, read_inlines, write_component, write_inlines,
 };
 use super::{
@@ -205,7 +207,7 @@ fn read_block(r: &mut ByteReader<'_>, depth: usize) -> Result<Block, PageCodecEr
             let align_count = read_count(r, 1)?;
             let mut alignments = Vec::with_capacity(align_count);
             for _ in 0..align_count {
-                alignments.push(decode_table_align(r.read_u8()?)?);
+                alignments.push(decode_tag(r.read_u8()?, "MdxTableAlign", MdxTableAlign::try_from_u32)?);
             }
             let header_count = read_count(r, 1)?;
             let mut headers = Vec::with_capacity(header_count);
@@ -329,7 +331,7 @@ pub(crate) fn read_highlighted(
         out.spans.reserve(span_count);
         let span_start = span_index(out.spans.len())?;
         for _ in 0..span_count {
-            let kind = decode_token_kind(r.read_u8()?)?;
+            let kind = decode_tag(r.read_u8()?, "MdxTokenKind", MdxTokenKind::try_from_u32)?;
             let start = cursor.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
             let end = start.checked_add(read_usize(r)?).ok_or(PageCodecError::InvalidSpan)?;
             if code.get(start..end).is_none() {
@@ -461,7 +463,7 @@ fn read_directive(
     let tag = r.read_u8()?;
     match tag {
         0 => Ok(DirectiveBlock::Callout {
-            kind: decode_callout_kind(r.read_u8()?)?,
+            kind: decode_tag(r.read_u8()?, "CalloutKind", CalloutKind::try_from_u32)?,
             title: read_opt_compact_string(r)?,
             blocks: read_blocks(r, next_depth)?,
             line: read_usize(r)?,
@@ -522,7 +524,9 @@ fn read_directive(
         }
         4 => {
             let id = read_compact_string(r)?;
-            let hydrate = decode_island_trigger(r.read_u8()?)?;
+            let hydrate = decode_tag(r.read_u8()?, "IslandTrigger", |v| {
+                IslandTrigger::ALL.get(v as usize).copied()
+            })?;
             let height = if r.read_bool()? {
                 Some(r.read_var_u32()?)
             } else {

@@ -55,12 +55,24 @@ NSAccessibilityRole appkit_role_for(A11yRole role) {
   }
 }
 #else
-bool uikit_has_interactive_descendant(UIView *view) {
+bool uikit_has_blocking_list_item_descendant(UIView *view) {
   UIAccessibilityTraits kInteractiveTraits =
       UIAccessibilityTraitButton | UIAccessibilityTraitLink | UIAccessibilityTraitAdjustable;
   if (@available(iOS 17.0, tvOS 17.0, *)) kInteractiveTraits |= UIAccessibilityTraitToggleButton;
   for (UIView *child in view.subviews) {
     if (child.hidden || child.accessibilityElementsHidden) continue;
+    if (child.accessibilityContainerType == UIAccessibilityContainerTypeList) return true;
+    if (NvAppliedAccessibility *childA11y = static_cast<NvAppliedAccessibility *>(
+            objc_getAssociatedObject(child, &kNvAppliedA11yKey));
+        childA11y != nil) {
+      const A11yRole r = childA11y->semantics.role;
+      if (r == A11yRole::List || r == A11yRole::Tree || r == A11yRole::ListItem ||
+          r == A11yRole::Button || r == A11yRole::Link || r == A11yRole::TextBox ||
+          r == A11yRole::CheckBox || r == A11yRole::Switch || r == A11yRole::Radio ||
+          r == A11yRole::Slider || childA11y->semantics.focusable) {
+        return true;
+      }
+    }
     if ([child isKindOfClass:[UIControl class]] ||
 #if !TARGET_OS_TV
         ([child isKindOfClass:[UITextView class]] && ((UITextView *)child).editable) ||
@@ -68,7 +80,7 @@ bool uikit_has_interactive_descendant(UIView *view) {
         (child.isAccessibilityElement && (child.accessibilityTraits & kInteractiveTraits) != 0u)) {
       return true;
     }
-    if (uikit_has_interactive_descendant(child)) return true;
+    if (uikit_has_blocking_list_item_descendant(child)) return true;
   }
   return false;
 }
@@ -88,6 +100,29 @@ bool dispatch_a11y_key(NvAppleComponentHost *host, uint32_t nodeId, std::string_
 }
 
 }  // namespace
+
+bool uikit_list_item_is_element(const NodeSemantics &sem, bool has_blocking_descendant) noexcept {
+  if (sem.hidden || sem.role != A11yRole::ListItem || has_blocking_descendant) return false;
+  const bool hasLive = sem.live.has_value() && *sem.live != NV_ARIA_LIVE_OFF;
+  const bool isSelected =
+      (sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value();
+  return sem.has_explicit_label || !sem.label.empty() || !sem.hint.empty() || sem.focusable ||
+         isSelected || sem.expanded.has_value() || hasLive || (sem.pos_in_set > 0u && sem.set_size > 0u);
+}
+
+std::string format_uikit_list_item_value(const NodeSemantics &sem, std::string_view combined_value) {
+  if (sem.role != A11yRole::ListItem || sem.pos_in_set == 0u || sem.set_size == 0u) {
+    return std::string(combined_value);
+  }
+  std::string posStr = std::to_string(sem.pos_in_set) + " of " + std::to_string(sem.set_size);
+  if (combined_value.empty()) return posStr;
+  std::string out;
+  out.reserve(combined_value.size() + 2u + posStr.size());
+  out.append(combined_value);
+  out.append(", ");
+  out.append(posStr);
+  return out;
+}
 
 void clear_node_accessibility_cache(NvPlatformView *_Nullable view) {
   if (view == nil) return;
@@ -111,6 +146,9 @@ void reset_node_accessibility_for_recycle(NvPlatformView *_Nullable view) {
   view.accessibilityRequired = NO;
   view.accessibilityMinValue = nil;
   view.accessibilityMaxValue = nil;
+  view.accessibilityRowCount = 0;
+  view.accessibilityIndex = 0;
+  view.accessibilityRowIndexRange = NSMakeRange(0, 0);
   if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
   view.isAccessibilityElement = NO;
@@ -141,9 +179,14 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   }
 #if !TARGET_OS_OSX
   const bool needsSubviewCheck = (sem.role == A11yRole::Group || sem.role == A11yRole::ListItem);
-  const bool hasSubviews = needsSubviewCheck ? (sem.has_children || view.subviews.count > 0u) : false;
-  const bool needsInteractiveCheck = (sem.role == A11yRole::ListItem && sem.focusable && hasSubviews);
-  const bool hasInteractiveDescendant = needsInteractiveCheck ? uikit_has_interactive_descendant(view) : false;
+  const bool isSelectableWrapper = [view isKindOfClass:[NvIosSelectableTextView class]];
+  const bool hasSubviews = needsSubviewCheck
+                               ? (sem.has_children || (!isSelectableWrapper && view.subviews.count > 0u))
+                               : false;
+  const bool needsInteractiveCheck = (sem.role == A11yRole::ListItem && hasSubviews);
+  const bool hasInteractiveDescendant =
+      needsInteractiveCheck ? (sem.has_blocking_list_descendant || uikit_has_blocking_list_item_descendant(view))
+                            : sem.has_blocking_list_descendant;
 #endif
   if (cached != nil && cached->kind == kind && cached->semantics == sem
 #if !TARGET_OS_OSX
@@ -193,6 +236,14 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityRequired = (isElement && sem.required) ? YES : NO;
   view.accessibilityMinValue = (isElement && sem.value_min.has_value()) ? @(*sem.value_min) : nil;
   view.accessibilityMaxValue = (isElement && sem.value_max.has_value()) ? @(*sem.value_max) : nil;
+  view.accessibilityRowCount = (isElement && sem.role == A11yRole::List) ? static_cast<NSInteger>(sem.list_item_count) : 0;
+  if (isElement && sem.role == A11yRole::ListItem && sem.pos_in_set > 0u) {
+    view.accessibilityIndex = static_cast<NSInteger>(sem.pos_in_set - 1u);
+    view.accessibilityRowIndexRange = NSMakeRange(sem.pos_in_set - 1u, 1u);
+  } else {
+    view.accessibilityIndex = 0;
+    view.accessibilityRowIndexRange = NSMakeRange(0, 0);
+  }
   if (isElement && (sem.role == A11yRole::Slider || sem.role == A11yRole::ProgressBar) && sem.value_now.has_value() && !sem.has_explicit_value) {
     view.accessibilityValue = @(*sem.value_now);
   } else if (isElement && sem.checked.has_value() && !sem.has_explicit_value &&
@@ -212,32 +263,48 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   const BOOL isSemanticLeafGroup =
       sem.role == A11yRole::Group && !hasSubviews && hasLeafSemantics;
   const BOOL isLeafOrInteractiveListItem =
-      sem.role == A11yRole::ListItem &&
-      ((!hasSubviews && hasLeafSemantics) || (sem.focusable && !hasInteractiveDescendant));
+      uikit_list_item_is_element(sem, hasInteractiveDescendant) ? YES : NO;
   const BOOL isContainerRole =
       isAlwaysContainer ||
       (sem.role == A11yRole::Group && !isSemanticLeafGroup) ||
       (sem.role == A11yRole::ListItem && !isLeafOrInteractiveListItem);
   const BOOL isUiKitElement = !sem.hidden && !isContainerRole;
-  view.isAccessibilityElement = isUiKitElement;
-  if (!isUiKitElement && !sem.hidden) {
-    if (sem.role == A11yRole::List || sem.role == A11yRole::Tree) view.accessibilityContainerType = UIAccessibilityContainerTypeList;
-    else if (sem.has_explicit_label) view.accessibilityContainerType = UIAccessibilityContainerTypeSemanticGroup;
-    else view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
-  } else {
-    view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+  // When a selectable text wrapper has materialized its child `UITextView`, route semantics to
+  // that child as the single stable accessibility owner instead of flipping the wrapper back on.
+  UIView *a11yTarget = view;
+  if ([view isKindOfClass:[NvIosSelectableTextView class]]) {
+    if (UITextView *childTv = ((NvIosSelectableTextView *)view).nvMaterializedTextView; childTv != nil) {
+      view.isAccessibilityElement = NO;
+      view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+      view.accessibilityElementsHidden = sem.hidden;
+      a11yTarget = childTv;
+    }
   }
-  view.accessibilityElementsHidden = sem.hidden;
-  view.accessibilityLabel = (!sem.hidden && (isUiKitElement || sem.has_explicit_label)) ? nsstring_or_nil_from_utf8(sem.label) : nil;
-  view.accessibilityHint = isUiKitElement ? hintStr : nil;
+  a11yTarget.isAccessibilityElement = isUiKitElement;
+  if (a11yTarget == view) {
+    if (!isUiKitElement && !sem.hidden) {
+      if (sem.role == A11yRole::List || sem.role == A11yRole::Tree) view.accessibilityContainerType = UIAccessibilityContainerTypeList;
+      else if (sem.has_explicit_label) view.accessibilityContainerType = UIAccessibilityContainerTypeSemanticGroup;
+      else view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+    } else {
+      view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+    }
+    view.accessibilityElementsHidden = sem.hidden;
+  }
+  a11yTarget.accessibilityLabel = (!sem.hidden && (isUiKitElement || sem.has_explicit_label)) ? nsstring_or_nil_from_utf8(sem.label) : nil;
+  a11yTarget.accessibilityHint = isUiKitElement ? hintStr : nil;
   if (isUiKitElement && sem.role == A11yRole::ProgressBar && sem.value_now.has_value() && !sem.has_explicit_value) {
-    view.accessibilityValue = [NSString stringWithFormat:@"%g", *sem.value_now];
+    a11yTarget.accessibilityValue = [NSString stringWithFormat:@"%g", *sem.value_now];
   } else if (isUiKitElement && sem.checked.has_value() && !sem.has_explicit_value &&
              (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
-    view.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";
+    a11yTarget.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";
+  } else if (isUiKitElement && sem.role == A11yRole::ListItem && sem.pos_in_set > 0u && sem.set_size > 0u) {
+    const std::string formatted = format_uikit_list_item_value(
+        sem, combinedVal != nil ? std::string_view(combinedVal.UTF8String) : std::string_view{});
+    a11yTarget.accessibilityValue = nsstring_or_nil_from_utf8(formatted);
   } else if (isUiKitElement && combinedVal != nil) {
-    view.accessibilityValue = combinedVal;
-  } else if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
+    a11yTarget.accessibilityValue = combinedVal;
+  } else if (![a11yTarget isKindOfClass:[UIControl class]]) a11yTarget.accessibilityValue = nil;
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
     case A11yRole::Button:
@@ -258,7 +325,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   if (isSelected || (sem.role == A11yRole::Radio && sem.checked.has_value() && *sem.checked == NV_ARIA_TRI_STATE_TRUE)) {
     traits |= UIAccessibilityTraitSelected;
   }
-  view.accessibilityTraits = traits;
+  a11yTarget.accessibilityTraits = traits;
   if ([view isKindOfClass:[UIControl class]]) ((UIControl *)view).enabled = !sem.disabled;
 #endif
   update_live_region_announcement(view, sem);

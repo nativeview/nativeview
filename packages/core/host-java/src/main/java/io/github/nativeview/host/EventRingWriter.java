@@ -279,6 +279,52 @@ public final class EventRingWriter {
         return key(NvAbi.INTERACTION_EVENT_KEY_UP, nodeId, timestampUs, key, code, flags, keyCode);
     }
 
+    /** One file or image entry carried inside a clipboard paste event. */
+    public static final class PasteFile {
+        public final String name, mime;
+        public final byte[] bytes;
+        public PasteFile(String name, String mime, byte[] bytes) {
+            this.name = name == null ? "" : name; this.mime = mime == null ? "" : mime; this.bytes = bytes == null ? new byte[0] : bytes;
+        }
+    }
+
+    /** Clipboard paste event carrying optional plain {@code text} and rich {@code html}. */
+    public EventRingWriter paste(int nodeId, long timestampUs, String text, String html, int flags) {
+        return paste(nodeId, timestampUs, text, html, null, false, flags);
+    }
+
+    /** Full clipboard paste event (text, HTML, files, truncation) written straight into the arena. */
+    public EventRingWriter paste(int nodeId, long timestampUs, String text, String html, PasteFile[] files, boolean truncated, int flags) {
+        final int tLen = text == null ? 0 : Utf8.encodedLength(text), hLen = html == null ? 0 : Utf8.encodedLength(html);
+        final int cleanFlags = flags & ~(INTERNAL_FRAMING_MASK | POINTER_BUILDER_BITS);
+        long total = (long) NvAbi.PASTE_HEADER_BYTES + tLen + hLen;
+        if (total > NvAbi.PASTE_MAX_PAYLOAD_BYTES) throw new IllegalArgumentException("paste payload exceeds cap");
+        int kept = 0; final int nFiles = files == null ? 0 : files.length;
+        for (int i = 0; i < nFiles; i++) {
+            if (kept >= NvAbi.PASTE_MAX_FILES) { truncated = true; break; }
+            final PasteFile f = files[i]; if (f == null) continue;
+            final long need = (long) NvAbi.PASTE_FILE_HEADER_BYTES + Utf8.encodedLength(f.name) + Utf8.encodedLength(f.mime) + f.bytes.length;
+            if (need > NvAbi.PASTE_MAX_PAYLOAD_BYTES - total) { truncated = true; break; }
+            total += need; kept++;
+        }
+        final int pf = (text != null ? NvAbi.PASTE_FLAG_HAS_TEXT : 0) | (html != null ? NvAbi.PASTE_FLAG_HAS_HTML : 0)
+                | (kept > 0 ? NvAbi.PASTE_FLAG_HAS_FILES : 0) | (truncated ? NvAbi.PASTE_FLAG_TRUNCATED : 0);
+        if (tLen == 0 && hLen == 0 && kept == 0) return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PASTE, nodeId, timestampUs, cleanFlags, pf, 0, 0, 0, 0, 0, 0, 0);
+        requireRoom(total); final int off = arenaLen; ensureArena(off + (int) total);
+        arenaBuf.putInt(off, NvAbi.PASTE_WIRE_MAGIC); arenaBuf.putInt(off + 4, tLen); arenaBuf.putInt(off + 8, hLen); arenaBuf.putInt(off + 12, kept);
+        arenaLen = off + NvAbi.PASTE_HEADER_BYTES;
+        if (tLen > 0) appendUtf8(text, tLen); if (hLen > 0) appendUtf8(html, hLen);
+        for (int i = 0, w = 0; i < nFiles && w < kept; i++) {
+            final PasteFile f = files[i]; if (f == null) continue;
+            final int nl = Utf8.encodedLength(f.name), ml = Utf8.encodedLength(f.mime), dl = f.bytes.length;
+            arenaBuf.putInt(arenaLen, nl); arenaBuf.putInt(arenaLen + 4, ml); arenaBuf.putInt(arenaLen + 8, dl);
+            arenaLen += NvAbi.PASTE_FILE_HEADER_BYTES;
+            if (nl > 0) appendUtf8(f.name, nl); if (ml > 0) appendUtf8(f.mime, ml); if (dl > 0) appendBytes(f.bytes, dl);
+            w++;
+        }
+        return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PASTE, nodeId, timestampUs, cleanFlags, pf, kept, tLen, hLen, 0, 0, off, (int) total);
+    }
+
     /** Pointer event ({@code NvAbi.INTERACTION_EVENT_POINTER_*}). */
     public EventRingWriter pointer(int interactionEvent, int nodeId, long timestampUs, float x, float y, int pointerId, int flags) {
         return pointer(interactionEvent, nodeId, timestampUs, x, y, pointerId, 0, 0, flags);
@@ -435,6 +481,18 @@ public final class EventRingWriter {
         return writeEvent(TABLE_LAYOUT, NvAbi.LAYOUT_EVENT_LAYOUT, nodeId, timestampUs, 0,
                 Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
                 Float.floatToRawIntBits(width), Float.floatToRawIntBits(height), 0, 0, 0, 0);
+    }
+
+    /** Viewport visibility transition report ({@code LAYOUT_EVENT_VISIBILITY}). */
+    public EventRingWriter visibility(
+            int nodeId, long timestampUs, boolean visible, float ratio, float width, float height, boolean initial) {
+        final int vf = (visible ? NvAbi.VISIBILITY_FLAG_VISIBLE : 0) | (initial ? NvAbi.VISIBILITY_FLAG_INITIAL : 0);
+        final float r = Float.isFinite(ratio) ? Math.min(1f, Math.max(0f, ratio)) : 0f;
+        final float w = Float.isFinite(width) && width > 0f ? width : 0f;
+        final float h = Float.isFinite(height) && height > 0f ? height : 0f;
+        return writeEvent(TABLE_LAYOUT, NvAbi.LAYOUT_EVENT_VISIBILITY, nodeId, timestampUs, 0,
+                vf, Float.floatToRawIntBits(r), Float.floatToRawIntBits(w), Float.floatToRawIntBits(h),
+                0, 0, 0, 0);
     }
 
     /** Named custom event with opaque {@code data} ({@code null} = none). */

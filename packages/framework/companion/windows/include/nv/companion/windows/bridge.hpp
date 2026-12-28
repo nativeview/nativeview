@@ -8,6 +8,7 @@
 #pragma once
 
 #include <nv/companion/api.h>
+#include <nv/companion/desktop_bridge.hpp>
 #include <nv/companion/session.hpp>
 
 #include <atomic>
@@ -80,8 +81,7 @@ struct BridgeConfig {
 
 /// Selects the initial Companion URI from launch options (`launch_url` takes precedence over
 /// `pair_uri`). Returns `std::nullopt` if neither is a valid Companion URI.
-[[nodiscard]] std::optional<std::string> select_initial_uri(
-    std::string_view launch_url, std::string_view pair_uri, bool allow_local_dev = true);
+using nv::companion::select_initial_uri;
 
 /// Scans CLI arguments for the first Companion-routable URI (`nv://open`, `nv://pair`,
 /// `nv://home`, `https://`, or `http://` when `allow_local_dev` is true).
@@ -97,10 +97,10 @@ struct BridgeConfig {
 
 /// Win32 Companion Shell bridge coordinating `NvCompanion`, URI/IPC routing, `Ctrl+Shift+K` +
 /// `Companion` menu actions, polling, and the isolated Dev Sheet window.
-class Bridge {
+class Bridge : public nv::companion::DesktopBridgeBase {
  public:
-  using OpenDevSheetFn = std::function<NvRuntimeHandle()>;
-  using VoidFn = std::function<void()>;
+  using DesktopBridgeBase::OpenDevSheetFn;
+  using DesktopBridgeBase::VoidFn;
 
   explicit Bridge(BridgeConfig config = {});
   ~Bridge() noexcept;
@@ -115,60 +115,17 @@ class Bridge {
   /// Detaches the Dev Sheet, stops IPC/timers, destroys native handles, and frees `NvCompanion`.
   void shutdown() noexcept;
 
-  [[nodiscard]] bool initialized() const noexcept { return session_.valid(); }
-  [[nodiscard]] bool allow_local_dev() const noexcept { return allow_local_dev_; }
-  [[nodiscard]] const std::string& data_root() const noexcept { return data_root_; }
-  [[nodiscard]] bool is_guest_active() const noexcept { return session_.is_guest_active(); }
-  [[nodiscard]] bool is_dev_sheet_open() const noexcept { return dev_sheet_open_; }
-  [[nodiscard]] NvCompanion* raw_handle() const noexcept { return session_.raw(); }
-
-  /// Routes a single Companion URI immediately on the owner thread (`nv_companion_open_url`).
-  [[nodiscard]] bool route_uri(std::string_view uri, std::string* out_error = nullptr);
-
   /// Extracts the first routable Companion URI from `args` and routes it on the owner thread.
   /// Returns `false` if no routable URI was present or if routing failed.
   [[nodiscard]] bool route_cli_args(
       std::span<const std::string_view> args, std::string* out_error = nullptr);
 
-  /// Thread-safely queues a validated Companion URI for owner-thread delivery in `poll()` and
-  /// triggers the registered wake callback.
-  [[nodiscard]] bool enqueue_uri(std::string_view uri);
-
   /// Decodes a `WM_COPYDATA` payload and enqueues it for owner-thread delivery in `poll()`.
   [[nodiscard]] bool handle_copydata_payload(
       uintptr_t dw_data, std::span<const uint8_t> payload);
 
-  /// Number of inbound URIs awaiting owner-thread `poll()`.
-  [[nodiscard]] size_t pending_uri_count() const;
-
-  /// Drains queued inbound URIs into `nv_companion_open_url` and calls `nv_companion_poll`.
-  /// Returns the total number of routed URIs + executed UI commands (>= 0), or `< 0` on error.
-  [[nodiscard]] int32_t poll(std::string* out_error = nullptr);
-
-  /// Executes a `CompanionAction` (`DevSheet`, `Reload`, `ReturnHome`).
-  [[nodiscard]] bool handle_action(CompanionAction action, std::string* out_error = nullptr);
-
   /// Dispatches a Win32 `WM_COMMAND` / `HACCEL` ID (`kCmdDevSheet`, `kCmdReload`, `kCmdReturnHome`).
   [[nodiscard]] bool handle_command(uint16_t cmd_id, std::string* out_error = nullptr);
-
-  /// Attaches or detaches a host-owned Dev Sheet `SurfaceRuntime` handle directly.
-  [[nodiscard]] bool attach_dev_sheet_runtime(
-      NvRuntimeHandle dev_sheet_runtime, std::string* out_error = nullptr);
-  [[nodiscard]] bool detach_dev_sheet_runtime(std::string* out_error = nullptr);
-
-  /// Registers host window callbacks for creating, closing, and focusing the Dev Sheet window.
-  void set_dev_sheet_factory(
-      OpenDevSheetFn open_fn, VoidFn close_fn, VoidFn focus_fn = {});
-
-  /// Registers a thread-safe callback invoked when background IPC enqueues an inbound URI.
-  void set_wake_callback(VoidFn wake_fn);
-
-  /// Opens (or focuses if already open) the host-owned Dev Sheet surface.
-  [[nodiscard]] bool open_dev_sheet(std::string* out_error = nullptr);
-  /// Closes and detaches the host-owned Dev Sheet surface.
-  void close_dev_sheet();
-  /// Toggles the Dev Sheet window open/closed.
-  [[nodiscard]] bool toggle_dev_sheet(std::string* out_error = nullptr);
 
   /// Notifies the bridge that the host closed the Dev Sheet window externally.
   void notify_dev_sheet_closed() noexcept;
@@ -198,23 +155,6 @@ class Bridge {
 
  private:
   BridgeConfig config_;
-  bool allow_local_dev_ = false;
-  std::string data_root_;
-  Session session_;
-  bool dev_sheet_open_ = false;
-  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-
-  mutable std::mutex pending_mu_;
-  std::vector<std::string> pending_uris_;
-
-  mutable std::mutex wake_mu_;
-  VoidFn wake_fn_;
-
-  static void on_session_wake(void* user_data) noexcept;
-
-  OpenDevSheetFn open_dev_sheet_fn_;
-  VoidFn close_dev_sheet_fn_;
-  VoidFn focus_dev_sheet_fn_;
 
 #if defined(NV_COMPANION_WITH_WIN32)
   static LRESULT CALLBACK poll_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);

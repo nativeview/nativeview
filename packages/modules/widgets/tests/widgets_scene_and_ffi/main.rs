@@ -122,7 +122,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
 
     let style = store.try_row::<WidgetStyle>(visible).expect("style row");
     assert_eq!(
-        style.style_flags(),
+        style.style_flags().0,
         WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE | WIDGET_STYLE_MONOSPACED_DIGIT
     );
     assert_eq!(style.image_accent_mode(), ImageAccentMode::Accented);
@@ -134,7 +134,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
         style.presence_transition(),
         WidgetPresenceTransition::BlurReplace
     );
-    assert_eq!(style.anim_duration_ms(), MAX_WIDGET_ANIM_DURATION_MS);
+    assert_eq!(style.anim_duration_ms().0, MAX_WIDGET_ANIM_DURATION_MS);
     assert_eq!(style.anim_curve(), WidgetAnimCurve::SpringSnappy);
     assert_eq!(style.node_key(), 0xCAFE_BABE_1234_5678);
 

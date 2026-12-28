@@ -610,6 +610,9 @@ final class VideoShowcaseController extends ChangeNotifier implements NvVideoPla
   }
 
   @override
+  void onBackendPipChanged(int sessionId, bool active, bool rejected, int requestGen) {}
+
+  @override
   void dispose() {
     _disposed = true;
     final active = _session;

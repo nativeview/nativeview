@@ -52,7 +52,19 @@ typedef enum NvAppleVideoResizeMode {
   NV_APPLE_VIDEO_FIT_CONTAIN = 0,
   NV_APPLE_VIDEO_FIT_COVER = 1,
   NV_APPLE_VIDEO_FIT_FILL = 2,
+  NV_APPLE_VIDEO_FIT_NONE = 3,
+  NV_APPLE_VIDEO_FIT_SCALE_DOWN = 4,
 } NvAppleVideoResizeMode;
+
+typedef struct NvAppleVideoFraming {
+  NvAppleVideoResizeMode fit;
+  float position_x;
+  float position_y;
+  float view_x;
+  float view_y;
+  float view_w;
+  float view_h;
+} NvAppleVideoFraming;
 
 typedef struct NvVideoAppleConfig {
   const char * _Nullable source_uri;
@@ -96,6 +108,9 @@ typedef struct NvVideoAppleEventCallbacks {
   void (* _Nullable on_error)(
       void * _Nullable ctx, uint32_t surface_id, uint32_t reload_gen,
       uint32_t session_id, int32_t code, const char * _Nullable msg_utf8, size_t msg_len);
+  void (* _Nullable on_pip_changed)(
+      void * _Nullable ctx, uint32_t surface_id, uint32_t reload_gen,
+      uint32_t session_id, bool active, bool rejected, uint32_t request_gen);
 } NvVideoAppleEventCallbacks;
 
 typedef struct NvVideoAppleRegistryOpaque *NvVideoAppleRegistryRef;
@@ -257,17 +272,33 @@ NS_ASSUME_NONNULL_BEGIN
 /// Note: `nvControls` records the `VideoPlayer` table's `controls` presentation hint for callers
 /// / overlays; the bare `AVPlayerLayer` itself does not render native transport chrome (NV apps
 /// compose declarative controls over the surface or opt into platform player chrome separately).
+/// Notification posted when an `NvAppleVideoPlayerView` enters, exits, or rejects PiP.
+/// `userInfo` contains `@"sessionId"` (`NSNumber`), `@"active"` (`NSNumber`), `@"rejected"` (`NSNumber`).
+extern NSString * const NvVideoPipChangedNotification;
+
 @interface NvAppleVideoPlayerView : NvVideoPlatformView
 @property (nonatomic, strong, readonly) AVPlayerLayer *nvPlayerLayer;
 @property (nonatomic, readonly) uint32_t nvSessionId;
 @property (nonatomic, readonly) NvAppleVideoResizeMode nvFit;
+@property (nonatomic, readonly) NvAppleVideoFraming nvFraming;
 @property (nonatomic, readonly) BOOL nvControls;
+@property (nonatomic, readonly) BOOL nvPip;
+@property (nonatomic, copy, nullable) void (^nvOnPipChanged)(BOOL active, BOOL rejected, uint32_t requestGen);
 
 - (instancetype)initWithFrame:(CGRect)frame
                      registry:(nullable NvVideoAppleRegistryRef)registry;
 - (void)attachSessionId:(uint32_t)sessionId
                     fit:(NvAppleVideoResizeMode)fit
                controls:(BOOL)controls;
+- (void)attachSessionId:(uint32_t)sessionId
+                framing:(NvAppleVideoFraming)framing
+               controls:(BOOL)controls
+                    pip:(BOOL)pip;
+- (void)attachSessionId:(uint32_t)sessionId
+                framing:(NvAppleVideoFraming)framing
+               controls:(BOOL)controls
+                    pip:(BOOL)pip
+          pipRequestGen:(uint32_t)pipRequestGen;
 - (void)detachSession;
 @end
 

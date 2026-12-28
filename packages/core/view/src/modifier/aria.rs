@@ -8,7 +8,7 @@ use nativeview_tables::tables::{
     AriaRelations, AriaRole, AriaTriState,
 };
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::{MountCx, with_mount_cx};
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
@@ -29,11 +29,7 @@ pub fn merge_aria_ids(a: Option<&str>, b: Option<&str>) -> Option<String> {
             }
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }
 
 /// Typed, optionally reactive WAI-ARIA properties applied directly to [`Accessibility`].
@@ -83,12 +79,16 @@ pub struct AriaProps {
     pub read_only: Option<Prop<bool>>,
     /// Whether user input is required before form submission (`aria-required`).
     pub required: Option<Prop<bool>>,
+    /// HTML `hidden="until-found"` collapsed-but-searchable visibility state.
+    pub until_found: Option<Prop<bool>>,
     /// Accessible name string (`aria-label`).
     pub label: Option<OptTextProp>,
     /// Accessible description or usage hint.
     pub hint: Option<OptTextProp>,
     /// Human-readable text alternative for a range value (`aria-valuetext`).
     pub value_text: Option<OptTextProp>,
+    /// Keyboard shortcuts activating or focusing this element (`aria-keyshortcuts`).
+    pub key_shortcuts: Option<OptTextProp>,
     /// Current numeric value for range widgets (`aria-valuenow`).
     pub value_now: Option<OptProp<f32>>,
     /// Minimum numeric value for range widgets (`aria-valuemin`).
@@ -267,6 +267,13 @@ impl AriaProps {
         self
     }
 
+    /// Sets HTML `hidden="until-found"` collapsed-but-searchable visibility state.
+    #[inline]
+    pub fn until_found<M>(mut self, v: impl IntoProp<bool, M>) -> Self {
+        self.until_found = Some(v.into_prop());
+        self
+    }
+
     /// Sets `aria-label`.
     #[inline]
     pub fn label<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
@@ -285,6 +292,13 @@ impl AriaProps {
     #[inline]
     pub fn value_text<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
         self.value_text = Some(v.into_opt_text_prop());
+        self
+    }
+
+    /// Sets `aria-keyshortcuts`.
+    #[inline]
+    pub fn key_shortcuts<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
+        self.key_shortcuts = Some(v.into_opt_text_prop());
         self
     }
 
@@ -422,7 +436,12 @@ enum RelationField {
     ActiveDescendant,
 }
 
-fn set_aria_relation(tx: &mut Transaction<'_>, node: NodeId, field: RelationField, value: Option<&str>) {
+fn set_aria_relation(
+    tx: &mut Transaction<'_>,
+    node: NodeId,
+    field: RelationField,
+    value: Option<&str>,
+) {
     let v = value.unwrap_or("");
     if v.is_empty() && !tx.store().has::<Accessibility>(node) {
         return;
@@ -433,7 +452,11 @@ fn set_aria_relation(tx: &mut Transaction<'_>, node: NodeId, field: RelationFiel
         .and_then(|a| {
             let r = a.relations();
             (!r.is_none())
-                .then(|| tx.store().resource::<AriaRelations>(r).map(|v| v.to_owned()))
+                .then(|| {
+                    tx.store()
+                        .resource::<AriaRelations>(r)
+                        .map(|v| v.to_owned())
+                })
                 .flatten()
         })
         .unwrap_or_default();
@@ -536,6 +559,9 @@ impl Modifier for AriaProps {
         bind_prop(cx, node, self.required, |tx, n, v| {
             tx.edit::<Accessibility>(n).required(v);
         });
+        bind_prop(cx, node, self.until_found, |tx, n, v| {
+            tx.edit::<Accessibility>(n).until_found(v);
+        });
         bind_opt_text(cx, node, self.label, |tx, n, v| {
             if v.is_some() || tx.store().has::<Accessibility>(n) {
                 tx.edit::<Accessibility>(n).label(v.unwrap_or(""));
@@ -549,6 +575,11 @@ impl Modifier for AriaProps {
         bind_opt_text(cx, node, self.value_text, |tx, n, v| {
             if v.is_some() || tx.store().has::<Accessibility>(n) {
                 tx.edit::<Accessibility>(n).value_text(v.unwrap_or(""));
+            }
+        });
+        bind_opt_text(cx, node, self.key_shortcuts, |tx, n, v| {
+            if v.is_some() || tx.store().has::<Accessibility>(n) {
+                tx.edit::<Accessibility>(n).key_shortcuts(v.unwrap_or(""));
             }
         });
         bind_opt_prop(cx, node, self.value_now, |tx, n, v| {

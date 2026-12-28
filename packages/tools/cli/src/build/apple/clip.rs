@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use nativeview_cli::manifest::{AppleAppClipSection, NvManifest};
+use nativeview_cli::manifest::{AppleAppClipSection, ModulePermission, NvManifest};
 
 use crate::build::options::AppFeatureSelection;
 use crate::build::static_leaf::StaticLeafSpec;
@@ -24,6 +24,7 @@ pub(crate) struct ResolvedAppClipCrate {
     pub lib_name: String,
     pub has_rlib: bool,
     pub host_modules: Vec<String>,
+    pub module_permissions: Vec<ModulePermission>,
 }
 
 /// Merges `[apple.app_clip]` Cargo feature settings with any CLI `--no-default-features` /
@@ -117,9 +118,9 @@ pub(crate) fn resolve_app_clip_crate(
     cwd: &Path,
 ) -> Result<ResolvedAppClipCrate, String> {
     let (eff_ndf, eff_features) = merge_app_clip_features(clip, cli);
-    let needs_metadata = clip.package.is_some()
-        || (clip.modules.is_none()
-            && (eff_ndf != cli.no_default_features || !same_feature_set(&eff_features, cli.features)));
+    let features_differ =
+        eff_ndf != cli.no_default_features || !same_feature_set(&eff_features, cli.features);
+    let needs_metadata = clip.package.is_some() || features_differ;
 
     if !needs_metadata {
         let host_modules = clip
@@ -127,6 +128,14 @@ pub(crate) fn resolve_app_clip_crate(
             .as_deref()
             .map(<[String]>::to_vec)
             .unwrap_or_else(|| app.host_modules.clone());
+        let module_permissions = if clip.modules.is_some() {
+            crate::build::hygiene::permissions::filter_module_permissions_for_modules(
+                &app.module_permissions,
+                &host_modules,
+            )
+        } else {
+            app.module_permissions.clone()
+        };
         return Ok(ResolvedAppClipCrate {
             package_name: app.package_name.clone(),
             manifest_path: app.manifest_path.clone(),
@@ -134,6 +143,7 @@ pub(crate) fn resolve_app_clip_crate(
             lib_name: app.lib_name.clone(),
             has_rlib: app.has_rlib,
             host_modules,
+            module_permissions,
         });
     }
 
@@ -164,6 +174,14 @@ pub(crate) fn resolve_app_clip_crate(
         clip_app.apply_manifest_host_modules(manifest);
         clip_app.host_modules
     };
+    let module_permissions = if clip.modules.is_some() {
+        crate::build::hygiene::permissions::filter_module_permissions_for_modules(
+            &clip_app.module_permissions,
+            &host_modules,
+        )
+    } else {
+        clip_app.module_permissions
+    };
     Ok(ResolvedAppClipCrate {
         package_name: clip_app.package_name,
         manifest_path: clip_app.manifest_path,
@@ -171,7 +189,27 @@ pub(crate) fn resolve_app_clip_crate(
         lib_name: clip_app.lib_name,
         has_rlib: clip_app.has_rlib,
         host_modules,
+        module_permissions,
     })
+}
+
+/// Resolves the effective [`ModulePermission`] slice for an iOS App Clip target directly from its
+/// feature+platform-resolved [`ResolvedAppClipCrate`] (falling back to filtering `app.module_permissions`
+/// against `clip_mods` only when no distinct [`ResolvedAppClipCrate`] was resolved).
+pub(crate) fn effective_app_clip_module_permissions<'a>(
+    app: &'a AppContext,
+    clip_mods: &[String],
+    clip_crate: Option<&'a ResolvedAppClipCrate>,
+) -> std::borrow::Cow<'a, [ModulePermission]> {
+    if let Some(cc) = clip_crate {
+        return std::borrow::Cow::Borrowed(&cc.module_permissions);
+    }
+    std::borrow::Cow::Owned(
+        crate::build::hygiene::permissions::filter_module_permissions_for_modules(
+            &app.module_permissions,
+            clip_mods,
+        ),
+    )
 }
 
 /// Resolves the `-DNV_MODULES` host module list for an App Clip target.

@@ -2,7 +2,7 @@
 /// derived from single-source [NvSliderPolicy] (VM and Web safe).
 library;
 
-import 'package:nativeview_host/nativeview_host.dart' show f32FromBits, f32ToBits;
+import 'package:nativeview_host/nativeview_host.dart' show f32FromBits, f32ToBits, nvToF32;
 
 import 'nv_slider_policy.generated.dart';
 
@@ -36,14 +36,17 @@ double get nvSliderFluidIconNudge => NvSliderPolicy.sliderFluidIconNudgePx.toDou
 /// Default circular tick mark diameter in logical px from [NvSliderPolicy].
 double get nvSliderTickDiameter => NvSliderPolicy.sliderTickDiameterPx.toDouble();
 
+/// Maximum rendered tick mark count per track from [NvSliderPolicy].
+int get nvSliderMaxRenderedTicks => NvSliderPolicy.sliderMaxRenderedTicks;
+
 /// Default disabled muted RGBA word from [NvSliderPolicy].
 int get nvSliderDefaultDisabledRgba => NvSliderPolicy.sliderDisabledRgba;
 
-/// Default dark-mode inactive track RGBA word (`#334155`, packed `0xAABBGGRR`), matching Skia.
-const int nvSliderDarkTrackRgba = 0xFF554133;
+/// Default dark-mode inactive track RGBA word from [NvSliderPolicy].
+const int nvSliderDarkTrackRgba = NvSliderPolicy.sliderDarkTrackRgba;
 
-/// Default dark-mode thumb border RGBA word (`#475569`, packed `0xAABBGGRR`), matching Skia.
-const int nvSliderDarkThumbBorderRgba = 0xFF695547;
+/// Default dark-mode thumb border RGBA word from [NvSliderPolicy].
+const int nvSliderDarkThumbBorderRgba = NvSliderPolicy.sliderDarkThumbBorderRgba;
 
 /// Encodes a slider value as an unsigned 32-bit IEEE-754 `f32` bit pattern (`payload[0]`).
 int encodeSliderValueBits(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
@@ -52,12 +55,6 @@ int encodeSliderValueBits(double v) => f32ToBits(v == 0.0 ? 0.0 : v);
 double? decodeSliderValueBits(int bits) {
   final v = f32FromBits(bits);
   return v.isFinite ? (v == 0.0 ? 0.0 : v) : null;
-}
-
-/// Rounds [v] through single-precision `f32` so Dart/JS values match Rust `f32` exactly.
-double _toF32(double v) {
-  final f = f32FromBits(f32ToBits(v));
-  return f == 0.0 ? 0.0 : f;
 }
 
 /// Normalizes `(min, max)` into a finite ordered pair `(lo, hi)` (mapping non-finite inputs to
@@ -93,7 +90,7 @@ double quantizeSliderValue(double value, double min, double max, double step) {
   if (grid < hi && (hi - clamped) < (clamped - grid).abs()) {
     grid = hi;
   }
-  return _toF32(grid);
+  return nvToF32(grid);
 }
 
 /// Computes normalized `[0.0, 1.0]` progress fraction matching `nativeview_slider::slider_fraction`.
@@ -206,7 +203,7 @@ double quantizeSliderTicks(
     final snapped = idx >= intervals
         ? hi
         : (idx <= 0.0 ? lo : lo + (hi - lo) * (idx / intervals));
-    return _toF32(snapped);
+    return nvToF32(snapped);
   }
   return quantizeSliderValue(value, min, max, step);
 }

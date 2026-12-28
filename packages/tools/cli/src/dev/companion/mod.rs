@@ -5,10 +5,10 @@ pub(crate) mod mdns;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use nativeview_wire::{parse_wire_uri, NvWireUri};
+use nativeview_wire::{NvWireUri, parse_wire_uri};
 
 use crate::build::android::run::posix_shell_quote;
 use crate::build::android::tools::{detect_adb, detect_android_sdk_root};
@@ -19,8 +19,8 @@ use super::session::discover_live_session;
 use super::shutdown::DevShutdownCoordinator;
 use super::tty::DevLogSink;
 use super::{
-    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
-    DEFAULT_PAIR_WS_PORT,
+    DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT, DevOptions,
 };
 
 const MAX_COMPANION_URI_BYTES: usize = 2048;
@@ -192,9 +192,10 @@ pub(crate) fn validate_device_selector(raw: &str) -> Result<&str, String> {
             "companion device selector '{raw}' must not start with '-'"
         ));
     }
-    if !raw.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b' ')
-    }) {
+    if !raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b' '))
+    {
         return Err(format!(
             "companion device selector '{raw}' contains disallowed characters"
         ));
@@ -254,10 +255,7 @@ pub(crate) fn build_companion_launch_command(
             // Invoke `rundll32.exe url.dll,FileProtocolHandler <uri>` directly so `cmd.exe` is
             // never spawned (zero shell parsing or `%VAR%` environment expansion).
             program: "rundll32.exe".to_owned(),
-            args: vec![
-                "url.dll,FileProtocolHandler".to_owned(),
-                uri.to_owned(),
-            ],
+            args: vec!["url.dll,FileProtocolHandler".to_owned(), uri.to_owned()],
         },
         CompanionTarget::Linux => CompanionLaunchCommand {
             program: "xdg-open".to_owned(),
@@ -345,11 +343,20 @@ pub(crate) fn launch_companion_uri(
         let out = Command::new(&adb_bin)
             .args(&spec.args)
             .output()
-            .map_err(|e| format!("failed to run `{}` for Android Companion: {e}", adb_bin.display()))?;
+            .map_err(|e| {
+                format!(
+                    "failed to run `{}` for Android Companion: {e}",
+                    adb_bin.display()
+                )
+            })?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
-            return Err(format_process_failure("`adb shell am start`", out.status, &stderr));
+            return Err(format_process_failure(
+                "`adb shell am start`",
+                out.status,
+                &stderr,
+            ));
         }
         return check_android_am_start_output(&stdout, &stderr);
     }
@@ -357,7 +364,13 @@ pub(crate) fn launch_companion_uri(
     let out = Command::new(&spec.program)
         .args(&spec.args)
         .output()
-        .map_err(|e| format!("failed to launch {} via `{}`: {e}", target.label(), spec.program))?;
+        .map_err(|e| {
+            format!(
+                "failed to launch {} via `{}`: {e}",
+                target.label(),
+                spec.program
+            )
+        })?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format_process_failure(
@@ -400,7 +413,9 @@ pub(crate) fn resolve_cli_companion_target(
 }
 
 /// Launches the Companion Shell against the active in-process `nv dev` pairing session.
-pub(crate) fn launch_companion_for_session(ctx: &DevLaunchContext) -> Result<CompanionTarget, String> {
+pub(crate) fn launch_companion_for_session(
+    ctx: &DevLaunchContext,
+) -> Result<CompanionTarget, String> {
     let target = resolve_active_companion_target(ctx.companion_target, std::env::consts::OS)?;
     let info = ctx
         .session_info
@@ -493,7 +508,9 @@ pub(crate) fn maybe_start_dev_mdns(
     let record = match mdns::MdnsServiceRecord::new(package_name, host, quic_port, wss_port) {
         Ok(rec) => rec,
         Err(err) => {
-            log.info(&format!("[mdns] skipping LAN discovery advertisement: {err}"));
+            log.info(&format!(
+                "[mdns] skipping LAN discovery advertisement: {err}"
+            ));
             return None;
         }
     };

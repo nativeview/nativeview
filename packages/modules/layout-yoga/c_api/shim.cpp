@@ -15,6 +15,10 @@ static inline float sanitize_non_neg(float v) noexcept {
   return (std::isfinite(v) && v >= 0.0f) ? v : 0.0f;
 }
 
+static inline float sanitize_avail(float v) noexcept {
+  return std::isfinite(v) ? (v >= 0.0f ? v : 0.0f) : YGUndefined;
+}
+
 static uint8_t encode_measure_mode(YGMeasureMode mode) noexcept {
   switch (mode) {
     case YGMeasureModeUndefined:
@@ -394,7 +398,7 @@ void nv_yg_node_calculate_layout(YGNodeRef root, float avail_width, float avail_
     return;
   }
   YGNodeCalculateLayout(
-      root, sanitize_non_neg(avail_width), sanitize_non_neg(avail_height), YGDirectionLTR);
+      root, sanitize_avail(avail_width), sanitize_avail(avail_height), YGDirectionLTR);
 }
 
 NvYogaRect nv_yg_node_get_layout_rect(YGNodeConstRef node) noexcept {

@@ -239,6 +239,7 @@ class SceneReader {
         span->overflow_wrap,
         span->base_direction,
         span->flags,
+        span->text_wrap,
         0u,
         NvStrSlice{txt.empty() ? nullptr : reinterpret_cast<const uint8_t*>(txt.data()), txt.size()},
         NvStrSlice{nullptr, 0u},

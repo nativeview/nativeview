@@ -3,35 +3,7 @@
 
 use core::fmt::Write as _;
 
-/// Axis numeric scale.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Linear)]
-pub enum AxisScale {
-    /// Standard linear coordinate mapping.
-    #[default]
-    Linear = 0,
-    /// Base-10 logarithmic coordinate mapping for strictly positive values.
-    Log10 = 1,
-}
-
-/// Axis tick label unit formatter.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Auto)]
-pub enum AxisFormat {
-    /// Compact automatic formatting (`k`/`M`/`B` suffixes when large).
-    #[default]
-    Auto = 0,
-    /// Plain numeric decimal formatting.
-    Number = 1,
-    /// Percentage suffix (`%`).
-    Percent = 2,
-    /// Nanosecond duration formatting (`ns`, `µs`, `ms`, `s`).
-    DurationNs = 3,
-    /// Binary byte size formatting (`B`, `KiB`, `MiB`, `GiB`).
-    Bytes = 4,
-}
+pub use crate::spec::{AxisFormat, AxisScale};
 
 /// One positioned tick along an axis (`position` in `[0.0, 1.0]` from min to max).
 #[derive(Debug, Clone, PartialEq)]

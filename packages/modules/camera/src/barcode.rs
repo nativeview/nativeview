@@ -87,11 +87,15 @@ impl DecodedBarcode {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct BarcodeThrottleMs(u64);
+
 /// Per-session deduplication throttle suppressing repeated detections of the same
 /// `(format, value)` pair within `throttle_ms`.
 #[derive(Debug, Clone)]
 pub struct BarcodeThrottle {
-    throttle_ms: u64,
+    throttle_ms: BarcodeThrottleMs,
     recent: Vec<(BarcodeFormat, String, u64)>,
 }
 
@@ -101,7 +105,7 @@ impl BarcodeThrottle {
     #[inline]
     pub const fn new(throttle_ms: u32) -> Self {
         Self {
-            throttle_ms: throttle_ms as u64,
+            throttle_ms: BarcodeThrottleMs(throttle_ms as u64),
             recent: Vec::new(),
         }
     }
@@ -118,13 +122,13 @@ impl BarcodeThrottle {
     #[must_use]
     #[inline]
     pub const fn throttle_ms(&self) -> u64 {
-        self.throttle_ms
+        self.throttle_ms.0
     }
 
     /// Returns `true` if `(format, value)` should be emitted at monotonic timestamp `now_ms`,
     /// recording the emission timestamp when accepted.
     pub fn should_emit(&mut self, format: BarcodeFormat, value: &str, now_ms: u64) -> bool {
-        if self.throttle_ms == 0 {
+        if self.throttle_ms.0 == 0 {
             return true;
         }
         if let Some(entry) = self
@@ -132,21 +136,20 @@ impl BarcodeThrottle {
             .iter_mut()
             .find(|(f, v, _)| *f == format && v == value)
         {
-            if now_ms.saturating_sub(entry.2) < self.throttle_ms {
+            if now_ms.saturating_sub(entry.2) < self.throttle_ms.0 {
                 return false;
             }
             entry.2 = now_ms;
             return true;
         }
-        if self.recent.len() >= MAX_THROTTLE_ENTRIES {
-            if let Some((oldest_idx, _)) = self
+        if self.recent.len() >= MAX_THROTTLE_ENTRIES
+            && let Some((oldest_idx, _)) = self
                 .recent
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, (_, _, ts))| *ts)
-            {
-                self.recent.swap_remove(oldest_idx);
-            }
+        {
+            self.recent.swap_remove(oldest_idx);
         }
         self.recent.push((format, value.to_owned(), now_ms));
         true
@@ -447,6 +450,12 @@ pub fn decode_qr_luma_wire_into(
 /// - `2` ([`NV_CAMERA_BARCODE_BUFFER_TOO_SMALL`]): `out_cap` is too small (`*out_written` holds
 ///   the exact required byte length).
 /// - `-4` (`NV_MOD_INVALID_ARG`): `out_written` is null.
+///
+/// # Safety
+///
+/// - When non-null, `luma_ptr` must be valid for reads of `luma_len` bytes.
+/// - When non-null, `out_buf` must be valid for writes of `out_cap` bytes.
+/// - `out_written` must be non-null and valid for writing a `usize`.
 #[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_camera_decode_qr_luma_strided_into(

@@ -79,15 +79,7 @@ pub struct SmokeReport {
 }
 
 /// Counts how many RGBA pixels differ between two equal-sized frames.
-#[must_use]
-pub fn diff_pixel_count(a: &[u8], b: &[u8]) -> usize {
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+pub use nativeview_abi::diff_rgba_pixel_count as diff_pixel_count;
 
 fn find_text_by_test_id(surface: &ReactiveSurface, test_id: &str) -> Option<String> {
     let store = surface.store();
@@ -108,7 +100,7 @@ fn find_surface_id(surface: &ReactiveSurface) -> Result<u32, String> {
         .store()
         .find_by_test_id("showcase-viewport")
         .and_then(|n| surface.store().try_row::<GpuSurface>(n))
-        .map(|g| g.surface_id())
+        .map(|g| g.surface_id().0)
         .ok_or_else(|| "missing GpuSurface row on showcase-viewport".to_owned())
 }
 
@@ -401,13 +393,13 @@ mod tests {
             .store()
             .find_by_test_id("showcase-viewport")
             .and_then(|n| s1.store().try_row::<GpuSurface>(n))
-            .map(|g| g.surface_id())
+            .map(|g| g.surface_id().0)
             .expect("surface 1 GpuSurface row");
         let id2 = s2
             .store()
             .find_by_test_id("showcase-viewport")
             .and_then(|n| s2.store().try_row::<GpuSurface>(n))
-            .map(|g| g.surface_id())
+            .map(|g| g.surface_id().0)
             .expect("surface 2 GpuSurface row");
         assert_ne!(id1, id2, "concurrent ShowcaseApp instances must not collide on surface_id");
         assert!(hub.acquire_latest_surface(id1).is_some(), "slot 1 must be published");

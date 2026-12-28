@@ -20,6 +20,31 @@ use nativeview_store::{NodeId, NodeStore, NvTable, Rgba};
 
 pub use builder::ParticleSpec;
 pub use pool::{Particle, ParticlePool};
+
+/// Per-node particle emitter runtime state shared across timed backends (Skia, TUI).
+#[cfg(not(target_arch = "wasm32"))]
+pub struct TimedNodeEmitter {
+    /// Deterministic fixed-capacity particle pool seeded from the node ID.
+    pub pool: ParticlePool,
+    /// Last simulation tick timestamp (`None` before first tick).
+    pub last_tick: Option<std::time::Instant>,
+    /// Cached active flag from the most recent step.
+    pub active_cache: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl TimedNodeEmitter {
+    /// Creates a fresh emitter state seeded deterministically from `node`.
+    #[inline]
+    #[must_use]
+    pub fn new(node: NodeId) -> Self {
+        Self {
+            pool: ParticlePool::with_salt(u64::from(node.raw())),
+            last_tick: None,
+            active_cache: false,
+        }
+    }
+}
 pub use types::{
     EmissionMode, EmitterShape, ParticleConfig, ParticlePalette, ParticleShape, COIN_PALETTE,
     CONFETTI_PALETTE, PARTICLE_FLAG_CLIP_TO_BOUNDS, PARTICLE_FLAG_PAUSED,
@@ -34,6 +59,96 @@ use crate::policy::{
     PARTICLES_DEFAULT_SPIN_DEG, PARTICLES_DEFAULT_SPREAD_DEG, PARTICLES_DEFAULT_VELOCITY_PX,
     PARTICLES_MAX_PALETTE_COLORS,
 };
+
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` particle emitter bitflags (`PARTICLE_FLAG_*`).
+    pub struct ParticleFlags(pub u8);
+}
+
+impl ParticleFlags {
+    /// No flags set (`0`).
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the raw `u8` bitmask.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` bitmask.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    /// Encodes the bitmask into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self.0 as u32
+    }
+}
+
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` base particle lifetime in milliseconds.
+    pub struct ParticleLifetimeMs(pub u32);
+}
+
+impl ParticleLifetimeMs {
+    /// Returns the raw millisecond lifetime.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the raw millisecond lifetime.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Encodes the lifetime into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self.0
+    }
+}
+
+impl core::fmt::Display for ParticleLifetimeMs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` active inline color palette length (`1..=6`).
+    pub struct ParticlePaletteLen(pub u8);
+}
+
+impl ParticlePaletteLen {
+    /// Returns the raw palette length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw palette length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    /// Encodes the palette length into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self.0 as u32
+    }
+}
 
 /// Declarative particle emitter table (`nv.particles`).
 ///
@@ -56,7 +171,7 @@ pub struct Particles {
     pub mode: EmissionMode,
     /// Bitflags (`PARTICLE_FLAG_REDUCED_MOTION`, `PARTICLE_FLAG_PAUSED`, `PARTICLE_FLAG_CLIP_TO_BOUNDS`).
     #[effect(paint)]
-    pub particle_flags: u8,
+    pub particle_flags: ParticleFlags,
     /// Monotonic one-shot burst trigger sequence (`0` = idle; increment to fire a new burst).
     #[effect(paint)]
     pub burst_seq: u32,
@@ -70,8 +185,8 @@ pub struct Particles {
     pub birth_rate: f32,
     /// Base particle lifetime in milliseconds.
     #[effect(paint)]
-    #[default(PARTICLES_DEFAULT_LIFETIME_MS)]
-    pub lifetime_ms: u32,
+    #[default(ParticleLifetimeMs(PARTICLES_DEFAULT_LIFETIME_MS))]
+    pub lifetime_ms: ParticleLifetimeMs,
     /// Initial launch speed in logical pixels per second.
     #[effect(paint)]
     #[default(PARTICLES_DEFAULT_VELOCITY_PX as f32)]
@@ -110,8 +225,8 @@ pub struct Particles {
     pub origin_y: f32,
     /// Number of active inline palette colors (`1..=6`).
     #[effect(paint)]
-    #[default(PARTICLES_MAX_PALETTE_COLORS as u8)]
-    pub palette_len: u8,
+    #[default(ParticlePaletteLen(PARTICLES_MAX_PALETTE_COLORS as u8))]
+    pub palette_len: ParticlePaletteLen,
     /// Inline palette color slot 0.
     #[effect(paint)]
     #[default(CONFETTI_PALETTE[0])]
@@ -151,17 +266,17 @@ pub fn read_particle_config(store: &NodeStore, node: NodeId) -> Option<ParticleC
             row.color4(),
             row.color5(),
         ],
-        row.palette_len(),
+        row.palette_len().0,
     );
     Some(ParticleConfig::sanitize(
         row.shape(),
         row.emitter_shape(),
         row.mode(),
-        row.particle_flags(),
+        row.particle_flags().0,
         row.burst_seq(),
         row.count(),
         row.birth_rate(),
-        row.lifetime_ms(),
+        row.lifetime_ms().0,
         row.velocity(),
         row.spread_deg(),
         row.direction_deg(),

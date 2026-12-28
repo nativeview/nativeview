@@ -6,21 +6,21 @@ use std::rc::Rc;
 
 use nativeview_abi::ScrollEvent;
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope, on_cleanup,
-    try_use_context, untrack, Signal, Trigger,
+    Signal, Trigger, create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope,
+    on_cleanup, try_use_context, untrack,
 };
 use nativeview_store::{NodeId, NvTable, Transaction};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS,
-    OVERRIDE_SCROLL_SNAP_STRICTNESS,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING,
+    OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS, OVERRIDE_SCROLLBARS,
 };
 use nativeview_tables::tables::{
     DragAcceptMask, DragDrop, DropEffect, MaintainVisibleContentPosition, OverflowAnchor,
     OverscrollBehavior, Scroll, ScrollAxes, ScrollSnapAxis, ScrollSnapStrictness, Scrollbars,
 };
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::{MountCx, with_mount_cx};
 use crate::events::TypedEventModifier;
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
@@ -292,6 +292,9 @@ impl Modifier for ScrollProps {
         if self.axes.is_some() {
             extra |= OVERRIDE_SCROLL_AXES;
         }
+        if self.scrollbars.is_some() {
+            extra |= OVERRIDE_SCROLLBARS;
+        }
         if self.overscroll_behavior_x.is_some() {
             extra |= OVERRIDE_OVERSCROLL_X;
         }
@@ -349,9 +352,15 @@ impl Modifier for ScrollProps {
         bind_prop(cx, node, self.bounce, |tx, n, v| {
             tx.edit::<Scroll>(n).bounce(v);
         });
-        bind_opt_prop(cx, node, self.maintain_visible_content_position, |tx, n, v| {
-            tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
-        });
+        bind_opt_prop(
+            cx,
+            node,
+            self.maintain_visible_content_position,
+            |tx, n, v| {
+                tx.edit::<Scroll>(n)
+                    .set_maintain_visible_content_position(v);
+            },
+        );
         bind_prop(cx, node, self.fading_edge_length, |tx, n, v| {
             let safe = if v.is_finite() { v.max(0.0) } else { 0.0 };
             tx.edit::<Scroll>(n).fading_edge_length(safe);
@@ -457,7 +466,11 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
                     saved_offset.set(next);
                 }
                 if let Some((container, memory)) = &memory {
-                    memory.moved(ScrollPosition { container: *container, x: next.0, y: next.1 });
+                    memory.moved(ScrollPosition {
+                        container: *container,
+                        x: next.0,
+                        y: next.1,
+                    });
                 }
             }
         }),

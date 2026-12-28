@@ -41,6 +41,10 @@ pub const TOGGLE_TABLE_KEY: TableKey = Key64::of("nv.toggle");
 
 const FACTS: usize = SceneFact::ALL.len();
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct StoreInstanceId(u64);
+
 /// Reusable zero-Taffy scene publisher producing `NvSceneView`s accepted by Rust, C++, Swift,
 /// and Java `SceneReader::open()` with zero steady-state allocations across batch entries.
 pub struct WidgetScenePublisher {
@@ -55,7 +59,7 @@ pub struct WidgetScenePublisher {
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
     empty_changes: ChangeSet,
-    last_store_id: u64,
+    last_store_id: StoreInstanceId,
     scene_epoch: u32,
     frame_id: nativeview_abi::FrameId,
     published_view: NvSceneView,
@@ -82,7 +86,7 @@ impl WidgetScenePublisher {
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
             empty_changes: ChangeSet::default(),
-            last_store_id: 0,
+            last_store_id: StoreInstanceId(0),
             scene_epoch: 1,
             frame_id: nativeview_abi::FrameId(0),
             published_view: NvSceneView::default(),
@@ -114,8 +118,8 @@ impl WidgetScenePublisher {
     pub fn publish<'a>(&'a mut self, store: &'a NodeStore) -> Result<&'a NvSceneView, WidgetError> {
         self.validate_budgets(store)?;
 
-        let store_id = store.instance_id();
-        if self.last_store_id != 0 && store_id != self.last_store_id {
+        let store_id = StoreInstanceId(store.instance_id());
+        if self.last_store_id.0 != 0 && store_id != self.last_store_id {
             self.bump_epoch();
         }
         self.last_store_id = store_id;

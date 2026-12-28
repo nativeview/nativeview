@@ -1,5 +1,7 @@
 //! [`stagger`]: per-item delays for list entrances and cascades.
 
+use nativeview_abi::DurationMs;
+
 /// Which item of a staggered group starts first; delays grow with the distance from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum StaggerFrom {
@@ -46,9 +48,9 @@ pub fn stagger(delay_ms: u32, index: usize, count: usize, from: StaggerFrom) -> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct StaggerSpec {
     /// Step between neighbouring items (ms).
-    pub delay_ms: u32,
+    pub delay_ms: DurationMs,
     /// Delay before the first item starts (ms).
-    pub start_delay_ms: u32,
+    pub start_delay_ms: DurationMs,
     /// Which item starts first.
     pub from: StaggerFrom,
 }
@@ -57,14 +59,18 @@ impl StaggerSpec {
     /// Steps of `delay_ms` from the first item, without a leading delay.
     #[inline]
     pub const fn new(delay_ms: u32) -> Self {
-        Self { delay_ms, start_delay_ms: 0, from: StaggerFrom::First }
+        Self {
+            delay_ms: DurationMs(delay_ms),
+            start_delay_ms: DurationMs::ZERO,
+            from: StaggerFrom::First,
+        }
     }
 
     /// Delay before the first item starts.
     #[must_use]
     #[inline]
     pub const fn start_delay_ms(mut self, ms: u32) -> Self {
-        self.start_delay_ms = ms;
+        self.start_delay_ms = DurationMs(ms);
         self
     }
 
@@ -79,6 +85,8 @@ impl StaggerSpec {
     /// The delay of item `index` of `count` (saturating).
     #[inline]
     pub fn delay_for(&self, index: usize, count: usize) -> u32 {
-        self.start_delay_ms.saturating_add(stagger(self.delay_ms, index, count, self.from))
+        self.start_delay_ms
+            .raw()
+            .saturating_add(stagger(self.delay_ms.raw(), index, count, self.from))
     }
 }

@@ -8,6 +8,7 @@
 #include <nv/qt/semantics.hpp>
 
 #include <nv/host/core_resources.hpp>
+#include <nv/host/detail/host_dispatch.hpp>
 #include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
@@ -32,8 +33,10 @@
 class QKeyEvent;
 class QNativeGestureEvent;
 class QObject;
+class QRectF;
 class QScreen;
 class QTimer;
+class QWindow;
 
 namespace nv::qt {
 
@@ -59,6 +62,7 @@ struct AppliedResources {
   uint32_t border_shape = 0u;
   uint32_t background_fill = 0u;
   uint32_t filter = 0u;
+  uint32_t backdrop_filter = 0u;
   uint32_t mask_image = 0u;
   std::optional<QColor> background_fill_override;
   std::optional<host::BoxBorders> box_borders_decoded;
@@ -116,9 +120,7 @@ class QtHost {
     return ok;
   }
   bool register_component(std::vector<QtNativeComponentBundle> bundles) {
-    bool ok = false;
-    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
-    return ok;
+    return host::register_component_bundles(*this, std::move(bundles));
   }
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
   [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
@@ -129,6 +131,12 @@ class QtHost {
   void push_host_environment() const {
     (void)host::push_host_environment(*session_, NV_HOST_TOOLKIT_QT, native_table_keys(paint_components_.table_keys()));
   }
+  /// Pushes deduplicated `NV_EVENT_WINDOW_DISPLAY_CORNERS` (`NV_SERVICE_WINDOW`) to the runtime.
+  bool set_display_corners(NvDisplayCornerRadii corners) noexcept {
+    return session_ && host::push_display_corners(*session_, corners, &last_display_corners_);
+  }
+  /// Computes platform floating-window display corner radii masked to `surface_in_win` inside `win`.
+  bool sync_window_display_corners(const QWindow* win, const QRectF& surface_in_win) noexcept;
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     if (session_) (void)session_->notify_memory_pressure(level);
@@ -194,12 +202,28 @@ class QtHost {
     if (alive->load(std::memory_order_acquire)) (void)sync();
     return changed;
   }
+  /// Dispatches one arbitrary table event and returns delivery success (`NV_RUNTIME_OK`), even when
+  /// the handler records the event without mutating the scene.
+  bool dispatch_table_event_ok(uint64_t table, uint32_t node_id, uint32_t event_id,
+                               std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
+    if (syncing_) return false;
+    const auto alive = alive_;
+    const bool ok = session_->dispatch_table_event_ok(table, node_id, event_id, flags, words);
+    if (alive->load(std::memory_order_acquire)) (void)sync();
+    return ok;
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u, std::array<uint32_t, 6> words = {});
   bool dispatch_focus(uint32_t node_id, bool focused);
   bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
+  bool dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                       uint32_t flags = 0u, uint32_t key_code = 0u, uint32_t* out_disposition = nullptr);
+  bool dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                         std::optional<std::string_view> html = std::nullopt,
+                         std::span<const host::PasteFileSpan> files = {}, bool truncated = false, uint32_t flags = 0u,
+                         uint32_t* out_disposition = nullptr);
   /// Generic hooks for `NativeViewComponent` / `QtPaintComponent` plugins (zero plugin-specific knowledge in core).
   void request_node_paint(uint32_t node_id) noexcept { invalidate_node_paint(node_id); }
   virtual void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
@@ -309,6 +333,7 @@ class QtHost {
   void clear_pending_scrolls() noexcept { pending_scrolls_.clear(); }
   void erase_pending_scroll(uint32_t node_id) { pending_scrolls_.erase(node_id); }
   [[nodiscard]] bool has_pending_scroll(uint32_t node_id) const noexcept { return pending_scrolls_.contains(node_id); }
+  void set_on_surface_recreated(std::function<void()> cb) { on_surface_recreated_ = std::move(cb); }
 
   using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
 
@@ -331,6 +356,8 @@ class QtHost {
     return tree.sync(scene, tables_, adapter);
   }
 
+  /// Bound core tables of the active scene (valid during `sync_views`).
+  [[nodiscard]] const host::SceneTables& scene_tables() const noexcept { return tables_; }
   /// Payload of published resource `id` of `kind` (empty when absent); valid only in `sync_views`.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;
   [[nodiscard]] bool syncing() const noexcept { return syncing_; }
@@ -383,6 +410,11 @@ class QtHost {
   static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
   static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y);
+  static void layout_placeholders_trampoline(void*, const NvTextParagraphView* para, float max_width,
+                                             NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                             uint32_t* out_count, float* out_width, float* out_height) {
+    if (para != nullptr) layout_paragraph_placeholders(*para, max_width, out_places, out_cap, out_count, out_width, out_height);
+  }
 
   QObject* ui_;
   QtHostConfig config_;
@@ -403,6 +435,8 @@ class QtHost {
   std::vector<host::PendingScroll> pending_scroll_scratch_;
   bool draining_pending_scrolls_ = false;
   bool syncing_ = false;
+  NvDisplayCornerRadii last_display_corners_{};
+  std::function<void()> on_surface_recreated_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 

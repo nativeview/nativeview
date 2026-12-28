@@ -1,16 +1,18 @@
 //! Server-backed pagination ([`PaginationState`], [`Pagination`]) and collapsible facet rail
 //! ([`FacetRailState`], [`FacetRail`]) primitives with zero-JS SSR link fallbacks.
 
-pub mod facet_group;
-pub mod facet_rail;
-pub mod facet_state;
-pub mod pagination_state;
-pub mod pagination_view;
+pub mod facet;
+pub mod pager_state;
 pub mod state;
+pub mod view;
+
+pub use facet::{group as facet_group, rail as facet_rail, state as facet_state};
+pub use pager_state as pagination_state;
+pub use view as pagination_view;
 
 pub use facet_rail::FacetRail;
 pub use facet_state::{
-    use_facet_rail, ActiveFilterChip, FacetGroup, FacetOption, FacetRailHandle, FacetRailState,
+    ActiveFilterChip, FacetGroup, FacetOption, FacetRailHandle, FacetRailState, use_facet_rail,
 };
-pub use pagination_state::{use_pagination, PageSlot, PaginationHandle, PaginationState};
+pub use pagination_state::{PageSlot, PaginationHandle, PaginationState, use_pagination};
 pub use pagination_view::Pagination;

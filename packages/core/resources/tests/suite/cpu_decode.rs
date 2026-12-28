@@ -6,6 +6,7 @@ use std::ffi::c_void;
 
 use nativeview_resources::external_frame::{
     with_decoded_cpu_frame, CpuFrameDesc, CpuPixelLayout, ExternalFrameLease, FrameBackingKind,
+    FrameSourceId,
     FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer, NvFramePlane,
     NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE, NV_VIDEO_FRAME_MAX_PLANES,
     NV_VIDEO_FRAME_VERSION,
@@ -94,7 +95,7 @@ fn make_p010_solid_lease(
             color_range: range,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 1,
             frame_seq: 1,
             planes,
@@ -180,7 +181,7 @@ fn make_yuv420_solid_lease(
             color_range: range,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 2,
+            source_id: FrameSourceId(2),
             timestamp_ns: 2,
             frame_seq: 2,
             planes,
@@ -450,7 +451,7 @@ fn p010_linear_transfer_and_video_range_out_of_gamut_clamping() {
                 width: 2, height: 2, pixel_format: FramePixelFormat::P010,
                 color_space: FrameColorSpace::Bt2020, transfer: FrameTransfer::Srgb,
                 color_range: FrameColorRange::Video, rotation_deg: 0, mirrored: false,
-                source_id: 3, timestamp_ns: 3, frame_seq: 3, planes,
+                source_id: FrameSourceId(3), timestamp_ns: 3, frame_seq: 3, planes,
             },
             buf.into_boxed_slice(),
         )

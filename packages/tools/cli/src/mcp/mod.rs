@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::dev::control::ControlRequest;
 use crate::dev::session::discover_live_session;
 use crate::dev::wait::{resolve_dev_client_workspace_dirs, send_control_request};
 
-use self::tools::{decode_tool_call, tool_definitions, DecodedToolCall};
+use self::tools::{DecodedToolCall, decode_tool_call, tool_definitions};
 
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
@@ -45,11 +45,8 @@ struct DevDaemonBackend {
 
 impl McpBackend for DevDaemonBackend {
     fn list_hosts(&mut self) -> Result<Value, String> {
-        let session = discover_live_session(
-            &self.target_dir,
-            &self.repo_root,
-            self.package.as_deref(),
-        )?;
+        let session =
+            discover_live_session(&self.target_dir, &self.repo_root, self.package.as_deref())?;
         let resp = send_control_request(
             &session,
             &ControlRequest::Status,
@@ -66,16 +63,12 @@ impl McpBackend for DevDaemonBackend {
         host: Option<&str>,
         request: DevToolsRequest,
     ) -> Result<DevToolsResponse, String> {
-        let session = discover_live_session(
-            &self.target_dir,
-            &self.repo_root,
-            self.package.as_deref(),
-        )?;
+        let session =
+            discover_live_session(&self.target_dir, &self.repo_root, self.package.as_deref())?;
         let host_id = host
             .map(str::to_owned)
             .or_else(|| self.default_host.clone());
-        let req_timeout_ms =
-            crate::source::effective_request_timeout_ms(&request, self.timeout_ms);
+        let req_timeout_ms = crate::source::effective_request_timeout_ms(&request, self.timeout_ms);
         let ctrl = send_control_request(
             &session,
             &ControlRequest::Debug {
@@ -174,11 +167,9 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
                 },
                 Ok(DecodedToolCall::ExportBundle { host, out }) => {
                     let host_ref = host.as_deref();
-                    match crate::debug::export::collect_diagnostic_bundle(
-                        None,
-                        host_ref,
-                        |req| backend.send_debug(host_ref, req),
-                    ) {
+                    match crate::debug::export::collect_diagnostic_bundle(None, host_ref, |req| {
+                        backend.send_debug(host_ref, req)
+                    }) {
                         Ok(bundle) => {
                             let pretty = serde_json::to_string_pretty(&bundle).unwrap_or_default();
                             if let Some(path) = out {
@@ -205,7 +196,10 @@ fn handle_jsonrpc_line(line: &str, backend: &mut dyn McpBackend) -> Option<Value
                     match backend.send_debug(host.as_deref(), request) {
                         Ok(resp) => {
                             let is_err = matches!(resp, DevToolsResponse::Error { .. });
-                            (serde_json::to_string_pretty(&resp).unwrap_or_default(), is_err)
+                            (
+                                serde_json::to_string_pretty(&resp).unwrap_or_default(),
+                                is_err,
+                            )
                         }
                         Err(err) => (err, true),
                     }
@@ -257,7 +251,7 @@ mod tests {
                     viewport_h: 600.0,
                     scale_factor: 1.0,
                     total_live_nodes: 0,
-                    overlay_flags: 0,
+                    overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
                     selected_node: None,
                     hovered_node: None,
                     nodes: Vec::new(),
@@ -307,11 +301,13 @@ mod tests {
         assert_eq!(init["result"]["protocolVersion"], MCP_PROTOCOL_VERSION);
 
         // 2. notification -> no reply
-        assert!(handle_jsonrpc_line(
-            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-            &mut mock
-        )
-        .is_none());
+        assert!(
+            handle_jsonrpc_line(
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                &mut mock
+            )
+            .is_none()
+        );
 
         // 3. tools/list exposes all DevTools tools (12 core + 4 source + 7 structural/catalog + 3 runtime plugin + 1 export bundle)
         let list = handle_jsonrpc_line(

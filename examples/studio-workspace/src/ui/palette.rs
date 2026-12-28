@@ -336,13 +336,6 @@ pub(crate) fn CommandPalette() -> impl View {
         .open(move || store.palette.with(|p| p.state.open))
         .test_id("command-palette")
         .accessibility_label("Command Palette")
-        .focusable_ids(move || {
-            let count = filtered.with(|(_, items)| items.len());
-            ["palette-input".to_owned(), "palette-close".to_owned()]
-                .into_iter()
-                .chain((0..count).map(|idx| format!("palette-item-{idx}")))
-                .collect()
-        })
         .close_on_escape(true)
         .close_on_backdrop(true)
         .class(tw!("w-full min-w-0 max-w-full p-2 gap-1.5 rounded-lg"))

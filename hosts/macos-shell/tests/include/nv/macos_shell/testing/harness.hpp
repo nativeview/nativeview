@@ -67,6 +67,11 @@ inline NSData *z_order_scene(uint64_t revision) {
   Nv02FrameBuilder b(revision);
   if (revision == 1u) {
     b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u});
+    // Node 2 creates a local stacking context so its `z_index` children restack inside `box`
+    // rather than promoting across the non-SC parent to root per CSS 2.1 Appendix E.
+    std::array<uint32_t, NV_TABLE_VISUAL_WORDS> vis{};
+    std::copy(std::begin(NV_TABLE_VISUAL_DEFAULTS), std::end(NV_TABLE_VISUAL_DEFAULTS), vis.begin());
+    b.patch(slot(NV_TABLE_VISUAL_KEY), 2u, set_field(vis, NV_TABLE_VISUAL_ISOLATION, NV_ISOLATION_ISOLATE), vis);
     b.set_children(1u, {2u});
     b.set_children(2u, {3u, 4u, 5u});
   } else if (revision == 2u) {

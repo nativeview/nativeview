@@ -188,7 +188,7 @@ pub(crate) fn CameraHuddleStage() -> impl View {
         move || (sid_preview.get(), fit.get()),
         |tx, node, &(sid, mode)| {
             tx.edit::<CameraPreviewTable>(node)
-                .session_id(sid)
+                .session_id(nativeview_camera::CameraSessionId(sid))
                 .fit(mode)
                 .mirror(CameraMirrorMode::Auto);
         },
@@ -409,7 +409,8 @@ mod tests {
                 .store()
                 .try_row::<CameraPreviewTable>(cam_node)
                 .expect("CameraPreviewTable row")
-                .session_id(),
+                .session_id()
+                .0,
             0
         );
 
@@ -424,7 +425,7 @@ mod tests {
             .store()
             .try_row::<CameraPreviewTable>(cam_node)
             .expect("active CameraPreviewTable row");
-        assert!(active_cam.session_id() > 0, "camera session should be live");
+        assert!(active_cam.session_id().0 > 0, "camera session should be live");
         assert_eq!(active_cam.fit(), CameraResizeMode::Contain);
 
         press_id(&mut app, "studio-camera-toggle");
@@ -437,7 +438,8 @@ mod tests {
                 .store()
                 .try_row::<CameraPreviewTable>(cam_node)
                 .expect("stopped CameraPreviewTable row")
-                .session_id(),
+                .session_id()
+                .0,
             0
         );
 

@@ -1,0 +1,40 @@
+---
+title: "Get started"
+type: how-to
+description: "Add nativeview-audio and run headless tests with MemoryAudio."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-audio` to your app dependencies. In browser builds, also add `nativeview-audio-web`.
+
+## Connect to a host
+
+Use `DirectAudioClient::new()` in a running host application. Check `capabilities()` before showing microphone capture or speech-to-text controls.
+
+<LangTabs>
+
+```rust file=../examples/play.rs region=play
+```
+
+```swift file=../examples/swift/main.swift region=play
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=play
+```
+
+```dart file=../examples/dart/main.dart region=play
+```
+
+```cpp file=../examples/cpp/main.cpp region=play
+```
+
+```typescript file=../examples/typescript/main.ts region=play
+```
+
+</LangTabs>
+
+## Test without hardware
+
+Create `MemoryAudio::default()` and wrap it with `AudioService::new`. Push deterministic PCM samples with `push_capture_pcm16` and extract peaks with `extract_peaks_pcm16_le_into`.

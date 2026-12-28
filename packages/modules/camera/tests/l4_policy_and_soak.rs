@@ -13,6 +13,7 @@ use nativeview_camera::{
     CameraInterruptionReason, CameraLensKind, CameraPixelFormatKind, CameraPosition,
     CameraSessionState, CameraStabilizationMode, CameraThermalState, CameraWhiteBalanceMode,
     CpuFrameDesc, DiskSpacePolicy, DiskStopDecision, FrameBackpressureGate, FrameColorRange,
+    FrameSourceId,
     FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
     NativeCamera, NvFramePlane, ThermalDegradationPolicy, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
     MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
@@ -377,7 +378,7 @@ fn make_cpu_lease(seq: u64) -> FrameLease {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: seq.saturating_mul(16_666_667),
             frame_seq: seq,
             planes: [

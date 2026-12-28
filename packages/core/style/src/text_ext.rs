@@ -12,7 +12,8 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, TextRes, Transaction};
 use nativeview_tables::font_settings::FontFeatures;
 use nativeview_tables::tables::{
-    ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, Typography, VerticalAlign,
+    ListStylePosition, ListStyleType, TextDecorationStyle, TextOverflow, TextWrap, Typography,
+    VerticalAlign,
 };
 
 use crate::payload::{scalars, TxTableSink};
@@ -39,6 +40,8 @@ pub struct TextExt {
     pub vertical_align: Option<VerticalAlign>,
     /// Decoration line stroke pattern (`text-decoration-style`).
     pub text_decoration_style: Option<TextDecorationStyle>,
+    /// Line-wrapping algorithm (`text-wrap: wrap | nowrap | balance | pretty`).
+    pub text_wrap: Option<TextWrap>,
     /// OpenType feature list (`font-feature-settings`; an empty list resets to `normal`).
     pub font_features: Option<FontFeatures>,
 }
@@ -54,6 +57,7 @@ macro_rules! text_ext_fields {
         $m!(text_overflow, text_overflow, clear_text_overflow, TEXT_OVERFLOW, |v| v);
         $m!(vertical_align, vertical_align, clear_vertical_align, VERTICAL_ALIGN, |v| v);
         $m!(text_decoration_style, text_decoration_style, clear_text_decoration_style, TEXT_DECORATION_STYLE, |v| v);
+        $m!(text_wrap, text_wrap, clear_text_wrap, TEXT_WRAP, |v| v);
     };
 }
 
@@ -195,6 +199,27 @@ impl TypedStyle {
         self.text_decoration_style(TextDecorationStyle::Wavy)
     }
 
+    /// Sets CSS `text-wrap` (`Wrap`, `NoWrap`, `Balance`, or `Pretty`).
+    pub fn text_wrap(mut self, mode: TextWrap) -> Self {
+        self.text_ext_mut().text_wrap = Some(mode);
+        self
+    }
+
+    /// Sets `text-wrap: balance` (equalizes line lengths for headings and short blocks).
+    pub fn text_balance(self) -> Self {
+        self.text_wrap(TextWrap::Balance)
+    }
+
+    /// Sets `text-wrap: pretty` (avoids short orphan final lines in prose paragraphs).
+    pub fn text_pretty(self) -> Self {
+        self.text_wrap(TextWrap::Pretty)
+    }
+
+    /// Sets `text-wrap: nowrap`.
+    pub fn text_nowrap(self) -> Self {
+        self.text_wrap(TextWrap::NoWrap)
+    }
+
     pub(crate) fn font_features_mut(&mut self) -> &mut Option<FontFeatures> {
         &mut self.text_ext_mut().font_features
     }
@@ -216,7 +241,9 @@ impl TypedStyle {
             || e.text_overflow.is_some_and(|_| p.is_none_or(|p| p.text_overflow != e.text_overflow))
             || e.vertical_align.is_some_and(|_| p.is_none_or(|p| p.vertical_align != e.vertical_align))
             || e.text_decoration_style
-                .is_some_and(|_| p.is_none_or(|p| p.text_decoration_style != e.text_decoration_style));
+                .is_some_and(|_| p.is_none_or(|p| p.text_decoration_style != e.text_decoration_style))
+            || e.text_wrap
+                .is_some_and(|_| p.is_none_or(|p| p.text_wrap != e.text_wrap));
         if has_scalar {
             let mut sink = TxTableSink::<Typography>::new(tx.edit_row_writer::<Typography>(node));
             scalars::lower_text_ext_scalars(e, p, &mut sink);
@@ -268,5 +295,50 @@ impl TypedStyle {
         text_ext_fields!(clear);
         text_ext_text_resources!(clear_text_res);
         text_ext_resources!(clear);
+    }
+}
+
+impl TypedStyle {
+    /// Returns the explicit `font_size` in logical pixels when authored on this style, else `None`.
+    #[inline]
+    pub const fn explicit_font_size(&self) -> Option<f32> {
+        if (self.style_mask.bits() & crate::S_FONT_SIZE) != 0 {
+            Some(self.style.font_size)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves the line height in logical pixels for this style, falling back to
+    /// `fallback_font_size` and `fallback_ratio` when `font_size` or `line_height` are unset.
+    ///
+    /// - `Length::points(px)` returns `px` (when finite and positive).
+    /// - `Length::percent(pct)` returns `font_size * (pct / 100.0)` (matching
+    ///   [`TypedStyle::line_height_ratio`]).
+    /// - Unset or auto falls back to `font_size * fallback_ratio`.
+    #[inline]
+    pub fn resolved_line_height_px(&self, fallback_font_size: f32, fallback_ratio: f32) -> f32 {
+        let fs = self
+            .explicit_font_size()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or_else(|| {
+                if fallback_font_size.is_finite() && fallback_font_size > 0.0 {
+                    fallback_font_size
+                } else {
+                    15.0
+                }
+            });
+        let ratio = if fallback_ratio.is_finite() && fallback_ratio > 0.0 {
+            fallback_ratio
+        } else {
+            1.4
+        };
+        match self.line_height {
+            Some(lh) if lh.is_points() && lh.value().is_finite() && lh.value() > 0.0 => lh.value(),
+            Some(lh) if lh.is_percent() && lh.value().is_finite() && lh.value() > 0.0 => {
+                fs * (lh.value() / 100.0)
+            }
+            _ => fs * ratio,
+        }
     }
 }

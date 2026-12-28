@@ -350,3 +350,103 @@ fn a_cutout_report_reaches_the_app_as_a_canonical_cutout() {
     // A paired server latches the canonical record its client forwards: no second report needed.
     assert_eq!(push(NV_EVENT_WINDOW_DISPLAY_CUTOUT, &canonical[..len]), LatchIntercept::Unchanged);
 }
+
+#[test]
+fn display_corners_is_latched_validated_deduped_and_replayed() {
+    let latch = WindowStateLatch::new();
+    assert_eq!(latch.display_corners(), DisplayCornerRadii::ZERO);
+
+    let push = |p: &[u8]| latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CORNERS, p);
+    let corners = DisplayCornerRadii::uniform(55.0, true);
+    let raw = corners.to_le_bytes();
+
+    // Wrong length and continuous > 1 are rejected without mutating state.
+    assert_eq!(push(&raw[..16]), LatchIntercept::IgnoredInvalid);
+    assert_eq!(push(&[0u8; 21]), LatchIntercept::IgnoredInvalid);
+    let mut bad_cont = raw;
+    bad_cont[16..20].copy_from_slice(&2u32.to_le_bytes());
+    assert_eq!(push(&bad_cont), LatchIntercept::IgnoredInvalid);
+    assert_eq!(latch.display_corners(), DisplayCornerRadii::ZERO);
+
+    // Valid push updates latch and deduplicates cleanly.
+    assert_eq!(push(&raw), LatchIntercept::Updated);
+    assert_eq!(push(&raw), LatchIntercept::Unchanged);
+    assert_eq!(latch.display_corners(), corners);
+
+    // Non-finite/negative/-0.0 inputs sanitize and dedup against clean form.
+    let mut dirty = [0u8; 20];
+    dirty[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    dirty[4..8].copy_from_slice(&(-4.0f32).to_le_bytes());
+    dirty[8..12].copy_from_slice(&f32::INFINITY.to_le_bytes());
+    dirty[12..16].copy_from_slice(&(-0.0f32).to_le_bytes());
+    dirty[16..20].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(push(&dirty), LatchIntercept::Updated);
+    assert_eq!(latch.display_corners(), DisplayCornerRadii::ZERO);
+    assert_eq!(push(&DisplayCornerRadii::ZERO.to_le_bytes()), LatchIntercept::Unchanged);
+
+    // Drain, snapshot, rearm, and clear.
+    assert_eq!(push(&raw), LatchIntercept::Updated);
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_DISPLAY_CORNERS, raw.to_vec())]);
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 0);
+    latch.write_current_into(&mut b);
+    assert_eq!(records(&b), vec![(NV_EVENT_WINDOW_DISPLAY_CORNERS, raw.to_vec())]);
+    b.clear();
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 1);
+    latch.clear();
+    assert_eq!(latch.display_corners(), DisplayCornerRadii::ZERO);
+    assert!(!latch.rearm());
+}
+
+#[test]
+fn appearance_preferences_are_latched_validated_deduped_and_replayed() {
+    let latch = WindowStateLatch::new();
+    let push = |ev, p: &[u8]| latch.try_intercept(SERVICE_WINDOW, ev, p);
+
+    // ColorScheme rejects invalid discriminants (0, 3) and wrong lengths without mutating state.
+    for bad in [&[][..], &[1, 0, 0][..], &[1, 0, 0, 0, 0][..], &0u32.to_le_bytes()[..], &3u32.to_le_bytes()[..]] {
+        assert_eq!(push(NV_EVENT_WINDOW_COLOR_SCHEME, bad), LatchIntercept::IgnoredInvalid);
+    }
+    let light = u32::from(ColorScheme::Light as u8).to_le_bytes();
+    let dark = u32::from(ColorScheme::Dark as u8).to_le_bytes();
+    assert_eq!(push(NV_EVENT_WINDOW_COLOR_SCHEME, &dark), LatchIntercept::Updated);
+    assert_eq!(push(NV_EVENT_WINDOW_COLOR_SCHEME, &dark), LatchIntercept::Unchanged);
+    assert_eq!(push(NV_EVENT_WINDOW_COLOR_SCHEME, &light), LatchIntercept::Updated);
+
+    // HighContrast and Printing reject bad lengths and normalize any non-zero u32 to 1.
+    for ev in [NV_EVENT_WINDOW_HIGH_CONTRAST, NV_EVENT_WINDOW_PRINTING] {
+        assert_eq!(push(ev, &[]), LatchIntercept::IgnoredInvalid);
+        assert_eq!(push(ev, &[1, 0, 0]), LatchIntercept::IgnoredInvalid);
+        assert_eq!(push(ev, &[1, 0, 0, 0, 0]), LatchIntercept::IgnoredInvalid);
+        assert_eq!(push(ev, &7u32.to_le_bytes()), LatchIntercept::Updated);
+        assert_eq!(push(ev, &1u32.to_le_bytes()), LatchIntercept::Unchanged);
+        assert_eq!(push(ev, &0u32.to_le_bytes()), LatchIntercept::Updated);
+        assert_eq!(push(ev, &0u32.to_le_bytes()), LatchIntercept::Unchanged);
+        assert_eq!(push(ev, &1u32.to_le_bytes()), LatchIntercept::Updated);
+    }
+
+    let expected = vec![
+        (NV_EVENT_WINDOW_COLOR_SCHEME, light.to_vec()),
+        (NV_EVENT_WINDOW_HIGH_CONTRAST, 1u32.to_le_bytes().to_vec()),
+        (NV_EVENT_WINDOW_PRINTING, 1u32.to_le_bytes().to_vec()),
+    ];
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 3);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 0);
+    latch.write_current_into(&mut b);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 3);
+    assert_eq!(records(&b), expected);
+    latch.clear();
+    b.clear();
+    latch.write_current_into(&mut b);
+    assert!(b.is_empty());
+    assert!(!latch.rearm());
+}

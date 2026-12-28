@@ -342,3 +342,271 @@ fn a_field_is_rich_exactly_when_it_was_given_spans() {
         assert_eq!(row.expect("field").rich(), rich, "{field}");
     }
 }
+
+#[test]
+fn auto_resize_textarea_min_max_rows_scroll_dynamic_type_and_rtl() {
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::layout_ext::LayoutDirection;
+    use nativeview_tables::tables::{Direction, Overflow, Typography, Visual};
+
+    let text_sig_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<String>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let font_sig_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<f32>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let width_sig_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<f32>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let dir_sig_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<LayoutDirection>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+    let theme_sig_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<Theme>>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
+
+    let t_slot = text_sig_slot.clone();
+    let f_slot = font_sig_slot.clone();
+    let w_slot = width_sig_slot.clone();
+    let d_slot = dir_sig_slot.clone();
+    let th_slot = theme_sig_slot.clone();
+
+    #[component]
+    fn RowsApp(
+        t_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<String>>>>,
+        f_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<f32>>>>,
+        w_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<f32>>>>,
+        d_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<LayoutDirection>>>>,
+        th_slot: std::rc::Rc<std::cell::RefCell<Option<LocalSignal<Theme>>>>,
+    ) -> impl View {
+        let value = LocalSignal::new(String::new());
+        let font_size = LocalSignal::new(16.0f32);
+        let width_px = LocalSignal::new(220.0f32);
+        let dir = LocalSignal::new(LayoutDirection::Ltr);
+        let theme = LocalSignal::new(Theme::LIGHT);
+        *t_slot.borrow_mut() = Some(value);
+        *f_slot.borrow_mut() = Some(font_size);
+        *w_slot.borrow_mut() = Some(width_px);
+        *d_slot.borrow_mut() = Some(dir);
+        *th_slot.borrow_mut() = Some(theme);
+
+        view! {
+            ThemeProvider(theme: theme) {
+                Node(style: move || TypedStyle::new().flex_col().width_px(width_px.get())) {
+                    AutoResizeTextarea(
+                        test_id: "bounded",
+                        value: value,
+                        min_rows: 2u16,
+                        max_rows: 5u16,
+                        text_style: move || TypedStyle::new()
+                            .font_size(font_size.get())
+                            .line_height_ratio(1.5)
+                            .direction(dir.get()),
+                    )
+                    AutoResizeTextarea(
+                        test_id: "inverted",
+                        value: "",
+                        min_rows: 4u16,
+                        max_rows: 2u16,
+                        text_style: TypedStyle::new().font_size(20.0).line_height_px(25.0),
+                    )
+                    AutoResizeTextarea(
+                        test_id: "unbounded",
+                        value: value,
+                        text_style: TypedStyle::new().font_size(16.0).line_height_ratio(1.5),
+                    )
+                    AutoResizeTextarea(
+                        test_id: "dynamic-type",
+                        value: "",
+                        min_rows: 3u16,
+                        max_rows: 6u16,
+                    )
+                }
+            }
+        }
+    }
+
+    let mut h = UiHarness::new(move || {
+        RowsApp::builder()
+            .t_slot(t_slot)
+            .f_slot(f_slot)
+            .w_slot(w_slot)
+            .d_slot(d_slot)
+            .th_slot(th_slot)
+            .build()
+    });
+    let value_sig = text_sig_slot.borrow().expect("value signal");
+    let font_sig = font_sig_slot.borrow().expect("font signal");
+    let width_sig = width_sig_slot.borrow().expect("width signal");
+    let dir_sig = dir_sig_slot.borrow().expect("dir signal");
+    let theme_sig = theme_sig_slot.borrow().expect("theme signal");
+
+    let bounded_field = h.find("bounded");
+    let bounded_root = h.surface.store().parent(bounded_field).expect("container");
+    let inverted_field = h.find("inverted");
+    let inverted_root = h.surface.store().parent(inverted_field).expect("container");
+    let unbounded_field = h.find("unbounded");
+    let unbounded_root = h.surface.store().parent(unbounded_field).expect("container");
+    let dt_field = h.find("dynamic-type");
+    let dt_root = h.surface.store().parent(dt_field).expect("container");
+
+    // 1. Empty text with min_rows=2, max_rows=5, 16px * 1.5 = 24px/row => laid-out height == 48px.
+    {
+        let store = h.surface.store();
+        let lay = store.try_row::<Layout>(bounded_root).expect("layout");
+        assert!((lay.min_height().value() - 48.0).abs() < 0.01);
+        assert!((lay.max_height().value() - 120.0).abs() < 0.01);
+        assert_eq!(store.try_row::<Visual>(bounded_root).expect("visual").overflow_y(), Overflow::Hidden);
+        assert_eq!(store.try_row::<Visual>(bounded_field).expect("visual").overflow_y(), Overflow::Auto);
+
+        let bounded_h = h.backend.layout_of(bounded_root).expect("laid-out bounded").height;
+        assert!((bounded_h - 48.0).abs() < 0.5, "empty bounded field must lay out at min_rows=48px, got {bounded_h}");
+
+        // Inverted min=4 > max=2 clamps max up to 4 (both 100px at 25px/row).
+        let inv_h = h.backend.layout_of(inverted_root).expect("laid-out inverted").height;
+        assert!((inv_h - 100.0).abs() < 0.5, "inverted min/max must lay out at 100px, got {inv_h}");
+
+        // Unbounded leaves min_height/max_height auto and disables internal scroll.
+        let unb_lay = store.try_row::<Layout>(unbounded_root).expect("unb layout");
+        assert!(unb_lay.min_height().is_auto());
+        assert!(unb_lay.max_height().is_auto());
+        assert_eq!(store.try_row::<Visual>(unbounded_field).expect("visual").overflow_y(), Overflow::Hidden);
+    }
+
+    // 2. Trailing newline opens a new visual row in laid-out height.
+    h.surface.in_root_scope(|| value_sig.set("Line 1\nLine 2".to_owned()));
+    h.render();
+    let h_two_lines = h.backend.layout_of(unbounded_root).expect("two lines").height;
+    h.surface.in_root_scope(|| value_sig.set("Line 1\nLine 2\n".to_owned()));
+    h.render();
+    let h_trailing_nl = h.backend.layout_of(unbounded_root).expect("trailing newline").height;
+    assert!(
+        h_trailing_nl > h_two_lines,
+        "trailing newline must increase laid-out height: two={h_two_lines}, trailing={h_trailing_nl}"
+    );
+
+    // 3. Soft wrapping + narrowing container width grows laid-out height.
+    h.surface.in_root_scope(|| {
+        value_sig.set("The quick brown fox jumps over the lazy dog repeatedly in a narrow column".to_owned());
+    });
+    h.render();
+    let h_wide = h.backend.layout_of(unbounded_root).expect("wide wrapped").height;
+    h.surface.in_root_scope(|| width_sig.set(100.0));
+    h.render();
+    let h_narrow = h.backend.layout_of(unbounded_root).expect("narrow wrapped").height;
+    assert!(
+        h_narrow > h_wide,
+        "narrowing width must wrap onto more rows: wide={h_wide}, narrow={h_narrow}"
+    );
+    h.surface.in_root_scope(|| width_sig.set(220.0));
+    h.render();
+
+    // 4. Rapid paste of 20 lines clamps laid-out height to max_rows=120px, then delete shrinks back to 48px.
+    h.surface.in_root_scope(|| value_sig.set(vec!["Paragraph line"; 20].join("\n")));
+    h.render();
+    let bounded_h = h.backend.layout_of(bounded_root).expect("clamped bounded").height;
+    let unbounded_h = h.backend.layout_of(unbounded_root).expect("unbounded 20 lines").height;
+    assert!((bounded_h - 120.0).abs() < 0.5, "20 lines must clamp to max_rows=120px, got {bounded_h}");
+    assert!(unbounded_h > bounded_h * 2.0);
+    h.surface.in_root_scope(|| value_sig.set(String::new()));
+    h.render();
+    assert!((h.backend.layout_of(bounded_root).expect("shrunk").height - 48.0).abs() < 0.5);
+
+    // 5. Font-size change updates row bounds & laid-out height reactively (24px * 1.5 = 36px/row => min=72, max=180).
+    h.surface.in_root_scope(|| font_sig.set(24.0));
+    h.render();
+    let lay = h.surface.store().try_row::<Layout>(bounded_root).expect("layout");
+    assert!((lay.min_height().value() - 72.0).abs() < 0.01 && (lay.max_height().value() - 180.0).abs() < 0.01);
+    assert!((h.backend.layout_of(bounded_root).expect("grown").height - 72.0).abs() < 0.5);
+    assert!((h.surface.store().try_row::<Typography>(bounded_field).expect("typo").font_size() - 24.0).abs() < 0.01);
+
+    // 6. Dynamic Type (TextScale) change updates theme-driven row bounds reactively.
+    let base_dt_min = h.surface.store().try_row::<Layout>(dt_root).expect("dt layout").min_height().value();
+    h.surface.in_root_scope(|| theme_sig.set(Theme::LIGHT.apply_trait_text_scale(1.5)));
+    h.render();
+    let scaled_dt_min = h.surface.store().try_row::<Layout>(dt_root).expect("dt layout").min_height().value();
+    assert!(scaled_dt_min > base_dt_min * 1.15);
+
+    // 7. RTL direction propagates via Layout::direction() without breaking row bounds.
+    h.surface.in_root_scope(|| dir_sig.set(LayoutDirection::Rtl));
+    h.render();
+    assert_eq!(h.surface.store().try_row::<Layout>(bounded_field).map(|l| l.direction()), Some(Direction::Rtl));
+    let lay = h.surface.store().try_row::<Layout>(bounded_root).expect("layout");
+    assert!((lay.min_height().value() - 72.0).abs() < 0.01 && (lay.max_height().value() - 180.0).abs() < 0.01);
+}
+
+#[test]
+fn native_text_input_and_editor_state_roundtrip_selection_rect_queries() {
+    use nativeview_text_input::{TextRectQuery, TextSelectionRect};
+    use nativeview_ui::text_editing::TextEditorState;
+    type Slot = std::rc::Rc<std::cell::RefCell<Option<TextEditorState>>>;
+
+    let state_slot: Slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let s_slot = state_slot.clone();
+
+    #[component]
+    fn RectQueryApp(s_slot: Slot) -> impl View {
+        let state = TextEditorState::new("hello @alice".to_owned(), None, None);
+        *s_slot.borrow_mut() = Some(state);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                {state.bind(NativeTextInput::new().test_id("editor-rect"), |_, _, _, _| None, |_, _, _| false)}
+            }
+        }
+    }
+
+    let mut h = UiHarness::new(move || RectQueryApp::builder().s_slot(s_slot).build());
+    let state = state_slot.borrow().expect("editor state");
+    let field = h.find("editor-rect");
+    // Unrequested editors do NOT subscribe SelectionRect until enable_selection_rect/query_rect.
+    let row = h.surface.store().try_row::<TextInputTable>(field).expect("row");
+    assert!(!row.listeners().contains(TextInputEvent::SelectionRect));
+    assert_eq!(row.rect_query_gen(), 0);
+
+    // Calling query_rect() AFTER bind() lazily installs SelectionRect and writes (6, 6).
+    h.surface.in_root_scope(|| state.query_rect(TextRectQuery::Caret(6)));
+    h.render();
+    let row = h.surface.store().try_row::<TextInputTable>(field).expect("row");
+    assert!(row.listeners().contains(TextInputEvent::SelectionRect));
+    assert_eq!((row.rect_query_start(), row.rect_query_end(), row.rect_query_gen()), (6, 6, 1));
+
+    // Stale gen=1 response must be rejected once gen=2 is active, and queried_selection_rect clears.
+    let g1 = TextSelectionRect { x: 64.0, y: 32.0, width: 2.0, height: 20.0, query_gen: 1, ..TextSelectionRect::default() };
+    let mut batch = EventBatchBuf::new();
+    batch.push_selection_rect(SurfaceId::ROOT, field, TimestampUs(15), g1);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    assert_eq!(h.surface.in_root_scope(|| state.queried_selection_rect()), Some(g1));
+
+    h.surface.in_root_scope(|| {
+        state.query_rect(TextRectQuery::Range { start: 6, end: 12 });
+        assert_eq!(state.queried_selection_rect(), None, "advancing query_rect must clear stale previous answer");
+    });
+    h.render();
+    batch.clear();
+    batch.push_selection_rect(SurfaceId::ROOT, field, TimestampUs(20), g1);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    assert_eq!(h.surface.in_root_scope(|| state.queried_selection_rect()), None);
+
+    // Matching gen=2 populates queried_selection_rect() and detaches the live SelectionRect
+    // listener since enable_selection_rect() was not called (no permanent live overhead!).
+    let expected = TextSelectionRect { x: 64.0, y: 32.0, width: 48.0, height: 20.0, is_range: true, query_gen: 2, ..TextSelectionRect::default() };
+    batch.clear();
+    batch.push_selection_rect(SurfaceId::ROOT, field, TimestampUs(42), expected);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    assert_eq!(h.surface.in_root_scope(|| state.peek_selection_rect()), Some(expected));
+    assert_eq!(h.surface.in_root_scope(|| state.queried_selection_rect()), Some(expected));
+    assert!(
+        !h.surface.store().try_row::<TextInputTable>(field).expect("row").listeners().contains(TextInputEvent::SelectionRect),
+        "explicit query must detach SelectionRect listener once answered when live tracking is off"
+    );
+
+    // Enabling live tracking re-subscribes SelectionRect and accepts live query_gen=0 reports.
+    let live_rect = TextSelectionRect { x: 12.0, y: 8.0, width: 2.0, height: 20.0, query_gen: 0, ..TextSelectionRect::default() };
+    h.surface.in_root_scope(|| { let _ = state.enable_selection_rect(); });
+    h.render();
+    assert!(h.surface.store().try_row::<TextInputTable>(field).expect("row").listeners().contains(TextInputEvent::SelectionRect));
+    batch.clear();
+    batch.push_selection_rect(SurfaceId::ROOT, field, TimestampUs(50), live_rect);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    assert_eq!(h.surface.in_root_scope(|| state.live_selection_rect()), Some(live_rect));
+    assert_eq!(h.surface.in_root_scope(|| state.queried_selection_rect()), Some(expected));
+}

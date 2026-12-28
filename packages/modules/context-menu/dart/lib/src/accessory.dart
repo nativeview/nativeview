@@ -175,11 +175,11 @@ final class NvContextMenuAccessory {
 }
 
 /// Default logical gap between sibling accessories sharing the same `(location, edge)`.
-const double nvContextMenuAccessoryStackGap = 8.0;
+const double nvAccessoryStackGap = 8.0;
 
 /// Fallback accessory dimensions when layout has not reported positive bounds yet.
-const double nvContextMenuAccessoryFallbackWidth = 120.0;
-const double nvContextMenuAccessoryFallbackHeight = 36.0;
+const double nvAccessoryFallbackWidth = 120.0;
+const double nvAccessoryFallbackHeight = 36.0;
 
 /// Pure-Dart axis-aligned logical rectangle for accessory geometry calculations.
 final class NvAccessoryRect {
@@ -289,7 +289,7 @@ List<NvAccessoryRect> nvComputeAccessoryRects(
   NvAccessoryRect? viewport,
   double? viewportMargin,
   bool isRtl = false,
-  double stackGap = nvContextMenuAccessoryStackGap,
+  double stackGap = nvAccessoryStackGap,
 }) {
   final margin = (viewportMargin ?? NvContextMenuPolicy.contextMenuViewportMarginPx.toDouble())
       .clamp(0.0, double.infinity);
@@ -302,8 +302,8 @@ List<NvAccessoryRect> nvComputeAccessoryRects(
   for (var i = 0; i < accessories.length; i++) {
     final acc = accessories[i];
     final sz = i < sizes.length ? sizes[i] : (width: 0.0, height: 0.0);
-    final baseW = (sz.width.isFinite && sz.width > 0.0) ? sz.width : nvContextMenuAccessoryFallbackWidth;
-    final baseH = (sz.height.isFinite && sz.height > 0.0) ? sz.height : nvContextMenuAccessoryFallbackHeight;
+    final baseW = (sz.width.isFinite && sz.width > 0.0) ? sz.width : nvAccessoryFallbackWidth;
+    final baseH = (sz.height.isFinite && sz.height > 0.0) ? sz.height : nvAccessoryFallbackHeight;
     final ox = acc.offsetX.isFinite ? acc.offsetX : 0.0;
     final oy = acc.offsetY.isFinite ? acc.offsetY : 0.0;
 

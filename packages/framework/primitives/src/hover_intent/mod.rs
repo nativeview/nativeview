@@ -11,19 +11,23 @@ mod group;
 mod state;
 
 pub use group::{
-    HoverIntentGroup, HoverIntentGroupConfig, default_hover_intent_group, last_close_ms,
-    provide_hover_intent_group, provide_hover_intent_group_for, record_close_ms, reset_warm_group,
+    HoverIntentGroup, HoverIntentGroupConfig, clear_focus_return_suppression,
+    consume_focus_return_suppression_any, consume_focus_return_suppression_at,
+    default_hover_intent_group, ensure_surface_focus_suppression, is_focus_return_suppressed_at,
+    last_close_ms, provide_hover_intent_group, provide_hover_intent_group_for, record_close_ms,
+    reset_warm_group, suppress_focus_return, suppress_focus_return_for, suppress_focus_return_ms,
     use_hover_intent_group,
 };
 pub use state::{
-    HoverGroupState, HoverIntent, HoverIntentAction, HoverIntentKind, HoverOpenKind, HoverReasons,
-    WARM_GROUP_WINDOW_MS, WarmGroupSnapshot, is_hover_pointer,
+    FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntent, HoverIntentAction, HoverIntentKind,
+    HoverOpenKind, HoverReasons, WARM_GROUP_WINDOW_MS, WarmGroupSnapshot, is_hover_pointer,
 };
 
 use nativeview_abi::InteractionEvent;
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
-    Callback, ReadSignal, Signal, StoredValue, Task, create_effect, on_cleanup, untrack,
+    Callback, LocalSignal, ReadSignal, Signal, StoredValue, Task, create_effect, on_cleanup,
+    untrack,
 };
 use nativeview_store::ValidatedEvent;
 use nativeview_view::{EventCx, Node, NodeRef, use_node_rect, use_node_ref, use_root_pointer_move};
@@ -47,6 +51,8 @@ pub struct HoverIntentController {
     group: StoredValue<HoverIntentGroup>,
     member_id: u64,
     instant: Signal<bool>,
+    morph_delta: LocalSignal<Option<(f32, f32)>>,
+    pointer_down_focus: StoredValue<bool>,
     is_open_fn: Callback<(), bool>,
     set_open: Callback<bool>,
     peer_close: Callback<()>,
@@ -78,6 +84,7 @@ pub fn use_hover_intent_with_kind(
     delays: impl Fn() -> (u32, u32) + 'static,
     set_open: Callback<bool>,
 ) -> HoverIntentController {
+    ensure_surface_focus_suppression();
     let resolved_group = use_hover_intent_group(kind);
     let member_id = group::next_member_id();
     let (od, cd) = untrack(&delays);
@@ -90,6 +97,7 @@ pub fn use_hover_intent_with_kind(
     let state = StoredValue::new(initial);
     let pending = StoredValue::new(Option::<Task>::None);
     let instant = Signal::new(false);
+    let morph_delta = LocalSignal::new(Option::<(f32, f32)>::None);
     let is_open_fn = Callback::new(move |()| untrack(is_open));
 
     let group_cleanup = resolved_group.clone();
@@ -120,6 +128,7 @@ pub fn use_hover_intent_with_kind(
             let was_open = state.try_with(|st| st.is_open).unwrap_or(false);
             if !was_open {
                 let _ = instant.try_set(false);
+                let _ = morph_delta.try_set(None);
                 let _ = state.try_write(|st| {
                     st.open_kind = HoverOpenKind::Delayed;
                     st.sync_open(true);
@@ -137,6 +146,7 @@ pub fn use_hover_intent_with_kind(
     });
 
     let group = StoredValue::new(resolved_group);
+    let pointer_down_focus = StoredValue::new(false);
     let trigger_ref = use_node_ref();
     let content_ref = use_node_ref();
     let hi = HoverIntentController {
@@ -145,6 +155,8 @@ pub fn use_hover_intent_with_kind(
         group,
         member_id,
         instant,
+        morph_delta,
+        pointer_down_focus,
         is_open_fn,
         set_open,
         peer_close,
@@ -169,22 +181,51 @@ fn cancel(pending: StoredValue<Option<Task>>) {
     }
 }
 
+fn compute_warm_morph_delta(
+    prev: Option<crate::positioning::Rect>,
+    cur: Option<crate::positioning::Rect>,
+) -> Option<(f32, f32)> {
+    let (p, c) = (prev?, cur?);
+    let dx = (p.x + p.width * 0.5) - (c.x + c.width * 0.5);
+    let dy = (p.y + p.height * 0.5) - (c.y + c.height * 0.5);
+    if !dx.is_finite() || !dy.is_finite() {
+        return None;
+    }
+    let dist = dx.abs() + dy.abs();
+    if dist < 1.0 || dist > 480.0 {
+        None
+    } else {
+        Some((dx, dy))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn commit_open(
     state: StoredValue<HoverIntent>,
     group: StoredValue<HoverIntentGroup>,
     member_id: u64,
     instant: Signal<bool>,
+    morph_delta: LocalSignal<Option<(f32, f32)>>,
+    trigger_rect: ReadSignal<Option<LayoutRect>>,
     is_open_fn: Callback<(), bool>,
     set_open: Callback<bool>,
     peer_close: Callback<()>,
 ) {
-    if let Ok(kind) = state.try_with(|st| st.open_kind) {
-        let _ = instant.try_set(kind.is_instant());
-    }
+    let is_inst = state
+        .try_with(|st| st.open_kind.is_instant())
+        .unwrap_or(false);
+    let _ = instant.try_set(is_inst);
+    let cur_rect = untrack(|| trigger_rect.get()).map(layout_to_rect);
     let group_handle = group.try_with(Clone::clone).ok();
-    if let Some(ref g) = group_handle {
-        g.activate(member_id, peer_close);
-    }
+    let prev_rect = group_handle
+        .as_ref()
+        .and_then(|g| g.activate_with_rect(member_id, cur_rect, peer_close));
+    let delta = if is_inst {
+        compute_warm_morph_delta(prev_rect, cur_rect)
+    } else {
+        None
+    };
+    let _ = morph_delta.try_set(delta);
     let _ = set_open.try_call(true);
     // If a controlled `open` prop vetoed the open, roll back internal and group active state.
     if is_open_fn.try_call(()) == Some(false) {
@@ -192,6 +233,7 @@ fn commit_open(
             g.unregister(member_id);
         }
         let _ = instant.try_set(false);
+        let _ = morph_delta.try_set(None);
         let _ = state.try_write(|st| st.sync_open(false));
     }
 }
@@ -234,6 +276,25 @@ impl HoverIntentController {
     #[inline]
     pub fn is_instant(&self) -> bool {
         self.instant.get()
+    }
+
+    /// Initial `(dx, dy)` offset from the previously active warm-group sibling's trigger center to
+    /// this trigger's center for smooth shared-geometry morphing (`None` on cold opens).
+    #[inline]
+    pub fn morph_delta(&self) -> Option<(f32, f32)> {
+        self.morph_delta.get()
+    }
+
+    /// Measured layout rect of the trigger bound by [`Self::bind_trigger`].
+    #[inline]
+    pub fn trigger_layout_rect(&self) -> Option<LayoutRect> {
+        self.trigger_rect.get()
+    }
+
+    /// Measured layout rect of the content bound by [`Self::bind_content`].
+    #[inline]
+    pub fn content_layout_rect(&self) -> Option<LayoutRect> {
+        self.content_rect.get()
     }
 
     /// The node ref bound by [`Self::bind_trigger`].
@@ -290,6 +351,8 @@ impl HoverIntentController {
                     self.group,
                     self.member_id,
                     self.instant,
+                    self.morph_delta,
+                    self.trigger_rect,
                     self.is_open_fn,
                     self.set_open,
                     self.peer_close,
@@ -297,6 +360,7 @@ impl HoverIntentController {
                 return;
             }
             HoverIntentAction::CloseNow => {
+                let _ = self.morph_delta.try_set(None);
                 commit_close(self.group, self.member_id, self.set_open, explicit_dismiss);
                 return;
             }
@@ -304,12 +368,25 @@ impl HoverIntentController {
             HoverIntentAction::ScheduleOpen(ms) => (ms, true),
             HoverIntentAction::ScheduleClose(ms) => (ms, false),
         };
-        let (state, pending, group, member_id, instant, is_open_fn, set_open, peer_close) = (
+        let (
+            state,
+            pending,
+            group,
+            member_id,
+            instant,
+            morph_delta,
+            trigger_rect,
+            is_open_fn,
+            set_open,
+            peer_close,
+        ) = (
             self.state,
             self.pending,
             self.group,
             self.member_id,
             self.instant,
+            self.morph_delta,
+            self.trigger_rect,
             self.is_open_fn,
             self.set_open,
             self.peer_close,
@@ -327,10 +404,19 @@ impl HoverIntentController {
             match fired {
                 Ok(HoverIntentAction::OpenNow) => {
                     commit_open(
-                        state, group, member_id, instant, is_open_fn, set_open, peer_close,
+                        state,
+                        group,
+                        member_id,
+                        instant,
+                        morph_delta,
+                        trigger_rect,
+                        is_open_fn,
+                        set_open,
+                        peer_close,
                     );
                 }
                 Ok(HoverIntentAction::CloseNow) => {
+                    let _ = morph_delta.try_set(None);
                     commit_close(group, member_id, set_open, false);
                 }
                 _ => {}
@@ -371,15 +457,48 @@ impl HoverIntentController {
         }
     }
 
-    /// Keyboard focus reached the trigger: opens at once (instantly when warm).
+    /// Marks a pointer press on the trigger so pointer-initiated focus does not falsely open it.
+    pub fn trigger_pointer_down(&self) {
+        self.pointer_down_focus.set(true);
+    }
+
+    /// Clears pointer-press focus suppression when the pointer gesture ends/cancels/leaves.
+    pub fn clear_pointer_down(&self) {
+        self.pointer_down_focus.set(false);
+    }
+
+    /// Keyboard focus reached the trigger: opens at once (instantly when warm), suppressing
+    /// focus-return false triggers right after an overlay closes (single-shot) or pointer-click focus.
     pub fn focus(&self) {
+        self.focus_for(None);
+    }
+
+    /// Target-aware variant of [`Self::focus`] checking surface+target-scoped focus-return
+    /// suppression against any candidate ID in `targets` (e.g. wrapper trigger ID and focused
+    /// child control ID).
+    pub fn focus_for_targets(&self, targets: &[&str]) {
         let now = nativeview_timer::now_ms();
         let snap = self.snapshot();
-        self.apply(|st| st.on_focus(now, snap));
+        let from_pointer = self.pointer_down_focus.get();
+        if from_pointer {
+            self.pointer_down_focus.set(false);
+        }
+        let suppressed = from_pointer || consume_focus_return_suppression_any(now, targets);
+        self.apply(|st| st.on_focus_checked(now, snap, suppressed));
+    }
+
+    /// Target-aware variant of [`Self::focus`] checking scoped focus-return suppression for
+    /// `trigger_id`.
+    pub fn focus_for(&self, trigger_id: Option<&str>) {
+        match trigger_id {
+            Some(id) => self.focus_for_targets(&[id]),
+            None => self.focus_for_targets(&[]),
+        }
     }
 
     /// Keyboard focus left the trigger.
     pub fn blur(&self) {
+        self.pointer_down_focus.set(false);
         self.apply(HoverIntent::on_blur);
     }
 
@@ -398,36 +517,63 @@ impl HoverIntentController {
         }
     }
 
-    /// Handles a trigger `KeyDown`: a plain `Escape` dismisses (and stops propagation while open
-    /// so an enclosing dialog does not close too). Returns whether the key was `Escape`.
+    /// Handles a trigger `KeyDown`: a plain `Escape` cancels any pending open timer without
+    /// consuming the event, and when open dismisses immediately while stopping propagation so an
+    /// enclosing dialog does not close too. Returns `true` only when open and consumed.
     pub fn escape_key(&self, cx: &mut EventCx<'_, ValidatedEvent<'_>>) -> bool {
         let ev = cx.event();
         if ev.is_composing()
             || ev.meta()
             || ev.ctrl()
             || ev.alt()
+            || ev.shift()
             || !matches!(ev.key(), "Escape" | "Esc")
         {
             return false;
         }
         if self.is_open() {
             cx.stop_propagation();
+            self.dismiss();
+            return true;
         }
-        self.dismiss();
-        true
+        let had_pending = self.pending.try_with(Option::is_some).unwrap_or(false);
+        if had_pending {
+            cancel(self.pending);
+            let _ = self.state.try_write(|st| {
+                st.reasons = HoverReasons::default();
+                st.corridor.reset();
+            });
+        }
+        false
     }
 
-    /// Binds the trigger: node ref (for the corridor geometry), hover enter/leave, focus/blur.
-    pub fn bind_trigger(self, node: Node) -> Node {
+    /// Binds the trigger with an optional `trigger_id` for target-scoped focus-return suppression.
+    pub fn bind_trigger_with_id(self, trigger_id: Option<String>, node: Node) -> Node {
         node.node_ref(self.trigger_ref)
+            .on_pointer(InteractionEvent::PointerDown, move |_| {
+                self.trigger_pointer_down();
+            })
+            .on_pointer(InteractionEvent::PointerUp, move |_| {
+                self.clear_pointer_down();
+            })
+            .on_pointer(InteractionEvent::PointerCancel, move |_| {
+                self.clear_pointer_down();
+            })
             .on_pointer(InteractionEvent::PointerEnter, move |cx| {
                 self.trigger_enter(cx.event())
             })
             .on_pointer(InteractionEvent::PointerLeave, move |cx| {
+                self.clear_pointer_down();
                 self.trigger_leave(cx.event())
             })
-            .on_focus(move |_| self.focus())
+            .on_focus(move |_| self.focus_for(trigger_id.as_deref()))
             .on_blur(move |_| self.blur())
+    }
+
+    /// Binds the trigger: node ref (for the corridor geometry), hover enter/leave, pointer-down
+    /// focus suppression (cleared on up/cancel/leave), and focus/blur.
+    pub fn bind_trigger(self, node: Node) -> Node {
+        self.bind_trigger_with_id(None, node)
     }
 
     /// Binds the floating content: node ref, hover enter/leave bridge, and the overlay `close`

@@ -12,10 +12,10 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{FnArg, GenericParam, ItemFn, Pat, ReturnType};
 
-use attrs::{extract_param_attrs, partition_fn_attrs, PropAttr};
+use attrs::{PropAttr, extract_param_attrs, partition_fn_attrs};
 use builder::generate_typestate_builder;
 use origins::OriginTokens;
-use props::{classify_prop_type, is_children_prop, ComponentProp};
+use props::{ComponentProp, classify_prop_type, is_children_prop};
 
 /// Expands `#[component]`. With `records` a component keeps the places in the source it comes from.
 pub(crate) fn expand_component(attr: TokenStream, item: TokenStream, records: bool) -> TokenStream {
@@ -355,7 +355,11 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
 fn extract_field_ident(pat: &Pat, idx: usize) -> syn::Result<Ident> {
     match pat {
         Pat::Ident(pi) => Ok(pi.ident.clone()),
-        Pat::Wild(w) => Ok(format_ident!("__nv_arg{}", idx, span = w.underscore_token.span)),
+        Pat::Wild(w) => Ok(format_ident!(
+            "__nv_arg{}",
+            idx,
+            span = w.underscore_token.span
+        )),
         other => Err(syn::Error::new_spanned(
             other,
             "`#[component]` parameters must be simple identifiers",
@@ -438,6 +442,8 @@ fn stream_has_reactive_ident(ts: TokenStream) -> bool {
                         | "use_shortcut"
                         | "use_safe_area_insets"
                         | "use_display_cutout"
+                        | "use_display_corner_radii"
+                        | "use_window_display_corner_radii"
                         | "create_signal"
                         | "create_effect"
                         | "create_effect_in_scope"
@@ -459,10 +465,8 @@ fn stream_has_reactive_ident(ts: TokenStream) -> bool {
                     return true;
                 }
             }
-            proc_macro2::TokenTree::Group(g) => {
-                if stream_has_reactive_ident(g.stream()) {
-                    return true;
-                }
+            proc_macro2::TokenTree::Group(g) if stream_has_reactive_ident(g.stream()) => {
+                return true;
             }
             _ => {}
         }
@@ -503,6 +507,31 @@ mod tests {
             badge_docs >= 4,
             "expected optional param doc on struct field, direct setter, builder field, and builder setter; got {badge_docs} in:\n{rendered}"
         );
+    }
+
+    #[test]
+    fn display_corner_radii_hooks_mark_component_non_static() {
+        for hook in [
+            "use_display_corner_radii",
+            "use_window_display_corner_radii",
+        ] {
+            let hook_ident = quote::format_ident!("{hook}");
+            let tokens = expand_component(
+                quote! {},
+                quote! {
+                    pub fn CornerAware() -> impl View {
+                        let _ = #hook_ident();
+                        Node::new()
+                    }
+                },
+                false,
+            );
+            let rendered = tokens.to_string();
+            assert!(
+                rendered.contains("const IS_STATIC : bool = false ;"),
+                "{hook} must force IS_STATIC = false, got:\n{rendered}"
+            );
+        }
     }
 
     #[test]

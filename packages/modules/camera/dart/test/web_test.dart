@@ -150,7 +150,7 @@ void main() {
 
   test('CameraPreviewNode, CameraPreviewTable metadata, and generated enums are web-safe', () {
     expect(NvCameraTables.all, isNotEmpty);
-    expect(CameraPreviewTable.words, 3);
+    expect(CameraPreviewTable.words, 9);
     const node = CameraPreviewNode(
       nodeIndex: 4,
       sessionId: 7,

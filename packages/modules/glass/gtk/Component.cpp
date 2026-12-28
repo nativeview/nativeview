@@ -85,14 +85,6 @@ void nv_gtk_glass_widget_dispose(GObject* object) {
   G_OBJECT_CLASS(nv_gtk_glass_widget_parent_class)->dispose(object);
 }
 
-void nv_gtk_glass_widget_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* natural,
-                                 int* minimum_baseline, int* natural_baseline) {
-  if (minimum != nullptr) *minimum = 0;
-  if (natural != nullptr) *natural = 0;
-  if (minimum_baseline != nullptr) *minimum_baseline = -1;
-  if (natural_baseline != nullptr) *natural_baseline = -1;
-}
-
 void nv_gtk_glass_widget_size_allocate(GtkWidget* widget, int width, int height, int baseline) {
   auto* self = reinterpret_cast<NvGtkGlassWidget*>(widget);
   if (self->child_fixed != nullptr && gtk_widget_should_layout(self->child_fixed)) {
@@ -114,7 +106,7 @@ void nv_gtk_glass_widget_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
 
 void nv_gtk_glass_widget_class_init(NvGtkGlassWidgetClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = &nv_gtk_glass_widget_dispose;
-  GTK_WIDGET_CLASS(klass)->measure = &nv_gtk_glass_widget_measure;
+  GTK_WIDGET_CLASS(klass)->measure = &nv::gtk::zero_measure;
   GTK_WIDGET_CLASS(klass)->size_allocate = &nv_gtk_glass_widget_size_allocate;
   GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_glass_widget_snapshot;
 }

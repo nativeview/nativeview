@@ -5,25 +5,25 @@ use std::cell::Cell;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::TableSemantics;
-use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Memo};
+use nativeview_reactive::{Callback, Memo, create_effect, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, table_effect, table_fn, AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp,
-    OptTextProp, Prop, View,
+    AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    component, table_effect, table_fn,
 };
 use nativeview_virtual_list::{
     CellCoord as VCellCoord, CellPin, Grid2DControllerConfig, Px16, RowContent, ScrollEdge,
     VirtualGrid2D, VirtualGrid2DController,
 };
 
-use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::theme::use_theme;
 
 use super::handle::DataGridHandle;
 use super::header::render_header_cell;
 use super::state::DataGridState;
-use super::types::{CellCoord, DataGridAction, DEFAULT_DATA_GRID_COL_WIDTH};
+use super::types::{CellCoord, DEFAULT_DATA_GRID_COL_WIDTH, DataGridAction};
 
 /// Callback rendering the content view of a single data cell `(row, col)`.
 ///
@@ -44,12 +44,15 @@ pub fn DataGrid(
     #[prop(into)] render_cell: DataGridCellRenderer,
     #[prop(default = 36u32)] header_height: Prop<u32>,
     /// What a cell shows while a scroll is faster than its content.
-    #[prop(default)] row_content: RowContent,
+    #[prop(default)]
+    row_content: RowContent,
     /// Content of a waiting cell with [`RowContent::Placeholder`]. Without it a waiting cell keeps
     /// its old content.
-    #[prop(optional, strip_option, into)] render_placeholder: Option<DataGridCellRenderer>,
+    #[prop(optional, strip_option, into)]
+    render_placeholder: Option<DataGridCellRenderer>,
     /// What happens when the browser scrolls past the placed rows.
-    #[prop(default)] scroll_edge: ScrollEdge,
+    #[prop(default)]
+    scroll_edge: ScrollEdge,
     #[prop(optional, strip_option, into)] on_action: Option<Callback<DataGridAction>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default = "Data grid")] accessibility_label: OptTextProp,
@@ -240,8 +243,8 @@ pub fn DataGrid(
                 }))
                 .with(table_fn(move |tx, node| {
                     tx.edit::<TableSemantics>(node)
-                        .row_index((row + 2) as u32)
-                        .col_index((col + 1) as u32);
+                        .row_index(nativeview_accessibility::AriaTableIndex((row + 2) as u32))
+                        .col_index(nativeview_accessibility::AriaTableIndex((col + 1) as u32));
                 }))
                 .style(move || {
                     let (selected, focused) = sel_state.get();
@@ -312,8 +315,9 @@ pub fn DataGrid(
                 .multiselectable(true)
                 .active_descendant(move || {
                     let _ = grid.selection_rev_signal().get();
-                    grid.selection()
-                        .map(|sel| format!("{active_base}-cell-{}-{}", sel.focus.row, sel.focus.col))
+                    grid.selection().map(|sel| {
+                        format!("{active_base}-cell-{}-{}", sel.focus.row, sel.focus.col)
+                    })
                 }),
         )
         .with(InteractionProps::new().focusable(true).tab_index(0i16))

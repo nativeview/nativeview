@@ -452,6 +452,10 @@ pub struct Accessibility {
     /// Indicates user input is required on a form control before submission (`aria-required`).
     #[effect(semantics)]
     pub required: bool,
+    /// HTML `hidden="until-found"`: visually collapsed & excluded from focus/a11y while closed,
+    /// but searchable by browser/host find-in-page (emitting `beforematch` when revealed).
+    #[effect(semantics, realize)]
+    pub until_found: bool,
     /// Explicit accessible label (`aria-label`).
     #[effect(semantics)]
     pub label: Str,
@@ -461,6 +465,9 @@ pub struct Accessibility {
     /// Human-readable text alternative for range values (`aria-valuetext`).
     #[effect(semantics)]
     pub value_text: Str,
+    /// Keyboard shortcuts that activate or give focus to this element (`aria-keyshortcuts`).
+    #[effect(semantics)]
+    pub key_shortcuts: Str,
     /// Optional `aria-valuenow`.
     #[effect(semantics)]
     pub value_now: Option<f32>,
@@ -476,9 +483,9 @@ pub struct Accessibility {
 }
 
 const _: () = {
-    // ARIA flags/enums, list `ordered` / `reversed` and the `Option` presence bits pack into
-    // bitfield words; `list_start` adds one `i32` word (13 words total).
-    assert!(Accessibility::DESC.defaults.len() == 13);
+    // ARIA flags/enums, list `ordered` / `reversed`, `until_found` and the `Option` presence bits
+    // pack into 2 bitfield words; `list_start` (1) + 4 `Str` (8) + 3 `Option<f32>` (3) + `relations` (1) = 15 words.
+    assert!(Accessibility::DESC.defaults.len() == 15);
 };
 
 /// Element identity & test automation handles (`testID`, DOM `id`, `slot`).

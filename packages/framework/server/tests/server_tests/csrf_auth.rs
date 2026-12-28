@@ -4,14 +4,14 @@
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
-use nativeview_rpc::{CborCodec, RpcCodec, RpcStatus, CONTENT_TYPE_CBOR};
+use nativeview_rpc::{CONTENT_TYPE_CBOR, CborCodec, RpcCodec, RpcStatus};
 use nativeview_server::{
-    build_session_cookie, extract_cookie_value, extract_credential, validate_same_origin_redirect,
     AnonymousAuth, AuthCredential, AuthResolver, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
+    build_session_cookie, extract_cookie_value, extract_credential, validate_same_origin_redirect,
 };
 use nativeview_test_support::count_allocs;
 
-use crate::{block_on, CookieFirstBuggyAuth, Ping, Rename, RenameReq, RenameRes};
+use crate::{CookieFirstBuggyAuth, Ping, Rename, RenameReq, RenameRes, block_on};
 
 #[test]
 fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization() {
@@ -36,7 +36,10 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     // 1. Same-origin + allowed Origin (with default :443 + mixed case) + Content-Type parameter -> OK.
     let mut h = HeaderMap::new();
     h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
-    h.insert(ORIGIN, HeaderValue::from_static("https://App.Example.com:443"));
+    h.insert(
+        ORIGIN,
+        HeaderValue::from_static("https://App.Example.com:443"),
+    );
     h.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
     assert!(check(h, Some("application/cbor; charset=utf-8")).is_ok());
 
@@ -60,7 +63,9 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     dup_origin.append(ORIGIN, HeaderValue::from_static("https://app.example.com"));
     dup_origin.append(ORIGIN, HeaderValue::from_static("https://evil.example.com"));
     assert_eq!(
-        check(dup_origin, Some(CONTENT_TYPE_CBOR)).unwrap_err().status,
+        check(dup_origin, Some(CONTENT_TYPE_CBOR))
+            .unwrap_err()
+            .status,
         RpcStatus::PermissionDenied
     );
 
@@ -136,7 +141,10 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     let mut bo_h = HeaderMap::new();
     bo_h.insert(ORIGIN, HeaderValue::from_static("https://app.example.com"));
     assert_eq!(
-        bearer_only.check_origin(&Method::POST, &bo_h).unwrap_err().status,
+        bearer_only
+            .check_origin(&Method::POST, &bo_h)
+            .unwrap_err()
+            .status,
         RpcStatus::PermissionDenied
     );
     let mut bo_cookie = HeaderMap::new();
@@ -176,7 +184,10 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
     // Split HTTP/2-style Cookie headers with a UTF-8 sibling in the second header.
     let mut split_utf8 = HeaderMap::new();
     split_utf8.append(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
-    split_utf8.append(COOKIE, HeaderValue::from_bytes(b"pref=\xe2\x9c\x93").unwrap());
+    split_utf8.append(
+        COOKIE,
+        HeaderValue::from_bytes(b"pref=\xe2\x9c\x93").unwrap(),
+    );
     assert_eq!(
         extract_cookie_value(&split_utf8, "nv_session"),
         Some("web-cookie")
@@ -184,7 +195,10 @@ fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization
 
     // Invalid non-UTF-8 bytes in the TARGET cookie itself still fail closed.
     let mut bad_target = HeaderMap::new();
-    bad_target.insert(COOKIE, HeaderValue::from_bytes(b"nv_session=\xff\xfe").unwrap());
+    bad_target.insert(
+        COOKIE,
+        HeaderValue::from_bytes(b"nv_session=\xff\xfe").unwrap(),
+    );
     assert_eq!(extract_cookie_value(&bad_target, "nv_session"), None);
 }
 
@@ -220,7 +234,10 @@ fn bearer_csrf_bypass_physically_strips_cookie_before_auth_and_handler() {
 
 #[test]
 fn redirect_and_cookie_helpers_reject_non_ascii_and_spaces() {
-    assert_eq!(validate_same_origin_redirect("/issues/42"), Ok("/issues/42"));
+    assert_eq!(
+        validate_same_origin_redirect("/issues/42"),
+        Ok("/issues/42")
+    );
     assert!(validate_same_origin_redirect("//evil.com").is_err());
     assert!(validate_same_origin_redirect("/\\evil.com").is_err());
     assert!(validate_same_origin_redirect("https://evil.com").is_err());
@@ -228,16 +245,17 @@ fn redirect_and_cookie_helpers_reject_non_ascii_and_spaces() {
     assert!(validate_same_origin_redirect("/issues/café").is_err());
     assert!(validate_same_origin_redirect("/issues/with space").is_err());
 
-    let cookie = build_session_cookie("__Host-nv_session", "tok_123", true, Some(3600)).unwrap();
+    let cookie =
+        build_session_cookie("__Host-nv_session", "tok_123", true, Some(3600), None).unwrap();
     assert_eq!(
         cookie,
         "__Host-nv_session=tok_123; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=3600"
     );
-    assert!(build_session_cookie("bad;name", "tok", true, None).is_err());
-    assert!(build_session_cookie("ok", "bad;val", true, None).is_err());
-    assert!(build_session_cookie("ok", "toké", true, None).is_err());
-    assert!(build_session_cookie("ok", "tok space", true, None).is_err());
-    assert!(build_session_cookie("ok", "", true, None).is_err());
+    assert!(build_session_cookie("bad;name", "tok", true, None, None).is_err());
+    assert!(build_session_cookie("ok", "bad;val", true, None, None).is_err());
+    assert!(build_session_cookie("ok", "toké", true, None, None).is_err());
+    assert!(build_session_cookie("ok", "tok space", true, None, None).is_err());
+    assert!(build_session_cookie("ok", "", true, None, None).is_err());
 }
 
 #[test]
@@ -264,7 +282,10 @@ fn registry_lookup_csrf_and_anonymous_auth_perform_zero_allocations() {
 
     let (found, lookup_allocs) = count_allocs(|| registry.lookup("demo.v1.Health/Ping").is_some());
     assert!(found);
-    assert_eq!(lookup_allocs, 0, "RpcRegistry::lookup must allocate 0 times");
+    assert_eq!(
+        lookup_allocs, 0,
+        "RpcRegistry::lookup must allocate 0 times"
+    );
 
     let policy = CsrfPolicy::allow_origins(["https://app.example.com"]);
     let mut headers = HeaderMap::new();

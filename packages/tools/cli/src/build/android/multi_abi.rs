@@ -1,6 +1,6 @@
 //! Universal multi-ABI (`arm64-v8a`, `x86_64`, `armeabi-v7a`, `x86`) Android NDK compilation,
 //! CMake JNI (`libnv_android_shell.so`) orchestration, and `jniLibs/<abi>/` + `libc++_shared.so`
-//! staging shared by all NVE Android apps and Companion builds.
+//! staging shared by all NativeView Android apps and Companion builds.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -205,7 +205,7 @@ pub(crate) fn android_jni_cache_dir_for_abi(
 }
 
 /// Builds CMake configure arguments for `libnv_android_shell.so` for any Android ABI (both
-/// regular NVE apps and Companion mode).
+/// regular NativeView apps and Companion mode).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn android_multi_abi_cmake_args(
     source_dir: &Path,
@@ -354,7 +354,7 @@ fn build_jni_shell_for_abi(
     Ok(shell_so)
 }
 
-/// Cross-compiles a standard NVE Android app's native libraries (`libnv_app.so` or static archive,
+/// Cross-compiles a standard NativeView Android app's native libraries (`libnv_app.so` or static archive,
 /// `libnativeview_image.so`, `libnv_android_shell.so`, and NDK `libc++_shared.so`) across every
 /// ABI in `abis`.
 #[allow(clippy::too_many_arguments)]
@@ -387,13 +387,12 @@ pub(crate) fn compile_multi_abi_android_app_libs(
         let payload_so = if pair_only || static_link {
             None
         } else {
-            let app_so = build_artifact(&android_app_cdylib_spec_for_target(
-                app,
-                triple,
-                profile,
-                features,
-                env_map.clone(),
-            ))?;
+            let mut app_args = Vec::new();
+            crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut app_args, triple);
+            let app_so = build_artifact_with_rustc_args(
+                &android_app_cdylib_spec_for_target(app, triple, profile, features, env_map.clone()),
+                &app_args,
+            )?;
             Some(("libnv_app.so".to_owned(), app_so))
         };
 
@@ -422,6 +421,8 @@ pub(crate) fn compile_multi_abi_android_app_libs(
             (rt, None)
         };
 
+        let mut img_args = android_image_cabi_rustc_args();
+        crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut img_args, triple);
         let image_so = build_artifact_with_rustc_args(
             &android_image_cabi_spec_for_target(
                 sdk_root.path(),
@@ -430,7 +431,7 @@ pub(crate) fn compile_multi_abi_android_app_libs(
                 profile,
                 env_map,
             ),
-            &android_image_cabi_rustc_args(),
+            &img_args,
         )?;
 
         let cache_dir = android_jni_cache_dir_for_abi(
@@ -459,6 +460,15 @@ pub(crate) fn compile_multi_abi_android_app_libs(
         );
         let shell_so = build_jni_shell_for_abi(&cfg_args, &cache_dir, abi)?;
         let libcxx_shared = ndk_libcxx_shared_for_abi(&toolchain.ndk, abi)?;
+        let mut abi_sos: Vec<(&str, &Path)> = vec![
+            (abi.as_str(), shell_so.as_path()),
+            (abi.as_str(), image_so.as_path()),
+            (abi.as_str(), libcxx_shared.as_path()),
+        ];
+        if let Some((_, ref app_so)) = payload_so {
+            abi_sos.push((abi.as_str(), app_so.as_path()));
+        }
+        crate::build::hygiene::elf_align::verify_android_so_list_16kb(abi_sos)?;
 
         out.push(AndroidAbiNativeLibs {
             abi: abi.clone(),
@@ -494,10 +504,14 @@ pub(crate) fn compile_multi_abi_android_companion_libs(
         let (triple, env_map) = ndk_cargo_env_for_abi(&toolchain.ndk, abi, min_sdk, cfg!(windows))?;
         crate::web_shell::ensure_rustup_target(sdk_root.path(), triple)?;
 
+        let mut comp_args = companion_rustc_args.to_vec();
+        crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut comp_args, triple);
         let comp_so = build_artifact_with_rustc_args(
             &companion_spec_fn(triple, env_map.clone()),
-            companion_rustc_args,
+            &comp_args,
         )?;
+        let mut img_args = android_image_cabi_rustc_args();
+        crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut img_args, triple);
         let img_so = build_artifact_with_rustc_args(
             &android_image_cabi_spec_for_target(
                 sdk_root.path(),
@@ -506,7 +520,7 @@ pub(crate) fn compile_multi_abi_android_companion_libs(
                 profile,
                 env_map,
             ),
-            &android_image_cabi_rustc_args(),
+            &img_args,
         )?;
 
         let cache_dir = android_jni_cache_dir_for_abi(
@@ -528,6 +542,12 @@ pub(crate) fn compile_multi_abi_android_companion_libs(
         );
         let shell_so = build_jni_shell_for_abi(&cfg_args, &cache_dir, abi)?;
         let libcxx_shared = ndk_libcxx_shared_for_abi(&toolchain.ndk, abi)?;
+        crate::build::hygiene::elf_align::verify_android_so_list_16kb([
+            (abi.as_str(), shell_so.as_path()),
+            (abi.as_str(), img_so.as_path()),
+            (abi.as_str(), comp_so.as_path()),
+            (abi.as_str(), libcxx_shared.as_path()),
+        ])?;
 
         out.push(AndroidAbiNativeLibs {
             abi: abi.clone(),

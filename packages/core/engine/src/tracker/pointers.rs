@@ -228,8 +228,15 @@ pub struct PointerSlot {
     pub down_button: u8,
     /// More than one button was pressed during this pointer's lifetime (chorded).
     pub chorded: bool,
+    /// Non-owning button downs consumed while cancelling a held-secondary menu scrub (cleared on
+    /// release so only those consumed buttons suppress orphan `PointerUp`).
+    pub scrub_consumed_buttons: u16,
+    /// `true` when this pointer's held-secondary menu scrub was cancelled by a chorded button.
+    pub scrub_chorded: bool,
     /// Hit target of the down (the press target; `NULL` when nothing was hit).
     pub down_target: NodeId,
+    /// Deepest painted node under the down point (preserves nested non-listening triggers).
+    pub down_painted: NodeId,
     /// Hit target of the latest uncaptured sample (per-pointer enter / leave).
     pub last_target: NodeId,
     /// Current capture target (`NULL` = none).

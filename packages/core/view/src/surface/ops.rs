@@ -4,11 +4,13 @@
 use std::collections::BTreeSet;
 
 use nativeview_abi::FrameId;
-use nativeview_engine::{LayoutRect, StoreBackend};
-use nativeview_reactive::{SlabConflictPolicy, SnapshotError, StateSlab};
-use nativeview_store::{NodeId, ValidatedEvents};
+use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend};
+use nativeview_reactive::{ScopeId, SlabConflictPolicy, SnapshotError, StateSlab};
+use nativeview_store::{ChangeSet, NodeId, ValidatedEvents};
 
-use super::ReactiveSurface;
+use super::{ReactiveSurface, diagnostics};
+use crate::context::MountCx;
+use crate::origins::WrittenBy;
 
 impl ReactiveSurface {
     /// Reconciles `frame_id` and encodes the resulting `ChangeSet` into `out` as `NV02` wire bytes.
@@ -81,6 +83,12 @@ impl ReactiveSurface {
     #[inline]
     pub fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
         self.events.take_key_outcome()
+    }
+
+    /// Takes and clears whether any listener called `prevent_default()` during [`Self::dispatch_events`].
+    #[inline]
+    pub fn take_default_prevented(&mut self) -> bool {
+        self.events.take_default_prevented()
     }
 
     /// Drains the W3C pointer capture requests listeners made during the last
@@ -200,5 +208,91 @@ impl ReactiveSurface {
         id: nativeview_engine::ext::input::InputHookId,
     ) -> bool {
         self.events.remove_input_interceptor(id)
+    }
+
+    /// Synchronizes the host's active [`nativeview_engine::HostTextMeasurer`] into the root scope.
+    pub fn set_host_text_measurer(
+        &mut self,
+        measurer: Option<nativeview_engine::HostTextMeasurer>,
+    ) {
+        if matches!((&self.last_host_measurer, &measurer), (Some(a), Some(b)) if a.ptr_eq(b))
+            || (self.last_host_measurer.is_none() && measurer.is_none())
+        {
+            return;
+        }
+        let _enter = self.runtime.enter();
+        nativeview_reactive::provide_context_in_scope(ScopeId::ROOT, measurer.clone());
+        self.last_host_measurer = measurer;
+    }
+
+    /// Convenience wrapper accepting [`FrameId`].
+    #[inline]
+    pub fn reconcile_frame(&mut self, frame_id: FrameId) -> &ChangeSet {
+        self.reconcile(frame_id)
+    }
+
+    /// Reconciles `frame_id` and commits directly into `backend` with zero wire serialization.
+    #[inline]
+    pub fn commit_to<B: StoreBackend>(
+        &mut self,
+        frame_id: FrameId,
+        backend: &mut B,
+    ) -> Result<BackendApplyStats, BackendError> {
+        self.set_host_text_measurer(backend.host_text_measurer());
+        let _ = self.reconcile(frame_id);
+        self.flush_pending_extensions(backend);
+        let stats = backend.commit(&self.store, &self.last_changes)?;
+        if !self.ever_polled_work && !self.warned_unpolled_work {
+            self.check_unpolled_work_warning();
+        }
+        Ok(stats)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_unpolled_work_warning(&mut self) {
+        if self.runtime.has_ready_tasks() {
+            self.warned_unpolled_work = true;
+            #[cfg(test)]
+            {
+                self.unpolled_work_warning_count += 1;
+            }
+            diagnostics::emit_unpolled_work_warning(self.surface_id);
+        }
+    }
+}
+
+impl Drop for ReactiveSurface {
+    fn drop(&mut self) {
+        // Enter this surface's runtime FIRST so `shared_bridge.clear_for_drop()` disposes this
+        // surface's triggers (never an outer active surface's runtime!) and all dropped closures,
+        // tasks, `on_cleanup`, and `on_node_cleanup` callbacks see this runtime.
+        let _enter = self.runtime.enter();
+        let _writer = WrittenBy::CALLER.enter();
+        self.runtime.set_end_of_wave_hook(None);
+        self.shared_bridge.clear_for_drop();
+        self.root_factory = None;
+        self.post_mount.clear();
+        self.pending_extensions.clear();
+        let tx = self.store.tx();
+        let mut mount_cx = MountCx {
+            tx,
+            regions: &mut self.regions,
+            events: &mut self.events,
+            style_overrides: &mut self.style_overrides,
+            node_scopes: &mut self.node_scopes,
+            post_mount: &mut self.post_mount,
+            node_rects: &mut self.node_rects,
+            pending_extensions: &mut self.pending_extensions,
+            applied_extension_keys: &mut self.applied_extension_keys,
+            mounted_split_chunks: &mut self.mounted_split_chunks,
+            #[cfg(feature = "devtools")]
+            component_trace: self.component_trace.as_deref_mut(),
+            #[cfg(any(test, feature = "probe"))]
+            probe: &mut self.probe,
+        };
+        mount_cx.dispose_scope(ScopeId::ROOT);
+        mount_cx.tx.commit_into(&mut self.last_changes);
+        self.post_mount.clear();
     }
 }

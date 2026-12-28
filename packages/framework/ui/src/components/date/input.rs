@@ -8,55 +8,53 @@
 
 pub use nativeview_i18n::days_in_month;
 use nativeview_i18n::{CalendarDate, LocaleId, Weekday};
+use nativeview_primitives::craft::{
+    CivilDate, civil_from_days as prim_civil_from_days, days_from_civil as prim_days_from_civil,
+};
 
-/// Howard Hinnant's exact civil-to-days algorithm (`1970-01-01 == 0`).
 #[inline]
-pub const fn days_from_civil(date: CalendarDate) -> i64 {
-    let y = (date.year as i64) - if date.month <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let m = date.month as i64;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + (date.day as i64) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+const fn to_civil(date: CalendarDate) -> CivilDate {
+    CivilDate {
+        year: date.year,
+        month: date.month,
+        day: date.day,
+    }
 }
 
-/// Howard Hinnant's exact days-to-civil inverse (`0 == 1970-01-01`).
+#[inline]
+const fn from_civil(date: CivilDate) -> CalendarDate {
+    CalendarDate {
+        year: date.year,
+        month: date.month,
+        day: date.day,
+    }
+}
+
+/// Howard Hinnant's exact civil-to-days algorithm (`1970-01-01 == 0`), delegating to the shared
+/// overflow-safe [`nativeview_primitives::craft::days_from_civil`] root.
+#[inline]
+pub const fn days_from_civil(date: CalendarDate) -> i64 {
+    prim_days_from_civil(to_civil(date))
+}
+
+/// Howard Hinnant's exact days-to-civil inverse (`0 == 1970-01-01`), delegating to the shared
+/// overflow-safe [`nativeview_primitives::craft::civil_from_days`] root.
 #[inline]
 pub const fn civil_from_days(days_since_epoch: i64) -> CalendarDate {
-    let z = days_since_epoch + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
-    CalendarDate {
-        year,
-        month: m as u8,
-        day: d as u8,
-    }
+    from_civil(prim_civil_from_days(days_since_epoch))
 }
 
 /// Adds `delta_days` (positive or negative) to `date` in pure civil calendar arithmetic.
 #[inline]
 pub const fn add_days(date: CalendarDate, delta_days: i64) -> CalendarDate {
-    civil_from_days(days_from_civil(date) + delta_days)
+    from_civil(to_civil(date).add_days(delta_days))
 }
 
 /// Adds `delta_months` to `date`, clamping `day` to the target month's length
 /// (e.g., `2024-01-31 + 1 month -> 2024-02-29`, `2025-01-31 + 1 month -> 2025-02-28`).
 #[inline]
 pub const fn add_months_clamped(date: CalendarDate, delta_months: i32) -> CalendarDate {
-    let total = (date.year as i64) * 12 + ((date.month - 1) as i64) + (delta_months as i64);
-    let year = total.div_euclid(12) as i32;
-    let month = (total.rem_euclid(12) + 1) as u8;
-    let max_day = days_in_month(year, month);
-    let day = if date.day > max_day { max_day } else { date.day };
-    CalendarDate { year, month, day }
+    from_civil(to_civil(date).add_months_clamped(delta_months))
 }
 
 /// Adds `delta_years` to `date`, clamping Feb 29 to Feb 28 on non-leap years.
@@ -64,7 +62,11 @@ pub const fn add_months_clamped(date: CalendarDate, delta_months: i32) -> Calend
 pub const fn add_years_clamped(date: CalendarDate, delta_years: i32) -> CalendarDate {
     let year = date.year.saturating_add(delta_years);
     let max_day = days_in_month(year, date.month);
-    let day = if date.day > max_day { max_day } else { date.day };
+    let day = if date.day > max_day {
+        max_day
+    } else {
+        date.day
+    };
     CalendarDate {
         year,
         month: date.month,
@@ -75,7 +77,8 @@ pub const fn add_years_clamped(date: CalendarDate, delta_years: i32) -> Calendar
 /// Returns the first day of `date`'s week according to `first_day_of_week`.
 #[inline]
 pub fn start_of_week(date: CalendarDate, first_day_of_week: Weekday) -> CalendarDate {
-    let offset = (date.weekday().index_from_sunday() + 7 - first_day_of_week.index_from_sunday()) % 7;
+    let offset =
+        (date.weekday().index_from_sunday() + 7 - first_day_of_week.index_from_sunday()) % 7;
     add_days(date, -(offset as i64))
 }
 
@@ -593,7 +596,8 @@ impl TimeOfDay {
     /// Returns a new [`TimeOfDay`] shifted by `delta_minutes` modulo 24 hours.
     #[inline]
     pub const fn add_minutes(self, delta_minutes: i32) -> Self {
-        let total = ((self.hour as i32) * 60 + (self.minute as i32) + delta_minutes).rem_euclid(1440);
+        let total =
+            ((self.hour as i32) * 60 + (self.minute as i32) + delta_minutes).rem_euclid(1440);
         Self {
             hour: (total / 60) as u8,
             minute: (total % 60) as u8,

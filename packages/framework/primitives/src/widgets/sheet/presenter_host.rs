@@ -1,13 +1,13 @@
 //! Reactive [`SheetPresenterContext`] and composable [`SheetPresenter`] / [`SheetHost`] wrapper.
 
-use nativeview_interop::traits::{use_trait, HostToolkit, ReducedMotion};
-use nativeview_reactive::{provide_context, try_use_context, untrack, LocalSignal};
+use nativeview_interop::traits::{DisplayCornerRadii, HostToolkit, ReducedMotion, use_trait};
+use nativeview_reactive::{LocalSignal, provide_context, try_use_context, untrack};
 #[cfg(feature = "overlays")]
-use nativeview_reactive::{on_cleanup, StoredValue, Task};
+use nativeview_reactive::{StoredValue, Task, on_cleanup};
 use nativeview_style::TypedStyle;
-use nativeview_tables::shape::CornerKind;
+use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{Overflow, Side};
-use nativeview_view::{component, AnyView, Node, OptProp, OptTextProp, Prop, View};
+use nativeview_view::{AnyView, Node, OptProp, OptTextProp, Prop, View, component};
 
 use super::presenter::{
     PresenterEffectConfig, PresenterTransform, SheetPresenterState, SheetToken,
@@ -46,11 +46,12 @@ impl SheetPresenterContext {
         progress: f32,
         effect_override: Option<PresenterEffectConfig>,
     ) {
-        let mut changed = false;
-        self.state.with_mut(|st| {
-            changed = st.update(token, side, progress, effect_override);
-        });
-        let _ = changed;
+        let Ok(mut next) = self.state.try_with_untracked(|st| *st) else {
+            return;
+        };
+        if next.update(token, side, progress, effect_override) {
+            let _ = self.state.try_set(next);
+        }
     }
 
     /// Unregisters a sheet; optionally spawns a smooth decay spring back to `progress = 0.0` on
@@ -70,10 +71,13 @@ impl SheetPresenterContext {
         }
     }
 
-    /// Evaluates the current combined [`PresenterTransform`] reactively.
+    /// Evaluates the current combined [`PresenterTransform`] reactively, incorporating live
+    /// hardware [`DisplayCornerRadii`] so corner rounding starts smoothly from the screen bezel.
     pub fn transform(self) -> PresenterTransform {
         let reduced = use_trait::<ReducedMotion>();
-        self.state.with(|st| st.evaluate(reduced))
+        let display_corners = use_trait::<DisplayCornerRadii>();
+        self.state
+            .with(|st| st.evaluate_with_display_corners(reduced, display_corners))
     }
 
     /// Returns the enclosing presenter's default [`PresenterEffectConfig`].
@@ -83,10 +87,7 @@ impl SheetPresenterContext {
 
     #[cfg(feature = "overlays")]
     fn ensure_decay_loop(self) {
-        let already_running = self
-            .decay_task
-            .try_with(|t| t.is_some())
-            .unwrap_or(false);
+        let already_running = self.decay_task.try_with(|t| t.is_some()).unwrap_or(false);
         if already_running {
             return;
         }
@@ -160,7 +161,9 @@ pub fn SheetPresenter(
 
     nativeview_reactive::create_effect(move || {
         let next = effect_copy.get();
-        state.with_mut(|st| st.set_default_effect(next));
+        if state.with_untracked(|st| st.default_effect() != next) {
+            state.with_mut(|st| st.set_default_effect(next));
+        }
     });
 
     let ctx = SheetPresenterContext {
@@ -175,10 +178,12 @@ pub fn SheetPresenter(
         let mut s = TypedStyle::new()
             .width_pct(100.0)
             .height_pct(100.0)
-            .flex_col()
-            .overflow(Overflow::Hidden);
-        if tf.active && tf.backdrop_color.a > 0 {
-            s = s.bg(tf.backdrop_color);
+            .flex_col();
+        if tf.active {
+            s = s.overflow(Overflow::Hidden);
+            if tf.backdrop_color.a > 0 {
+                s = s.bg(tf.backdrop_color);
+            }
         }
         s.merge_opt(nv_style_copy.get().as_ref())
     };
@@ -192,11 +197,28 @@ pub fn SheetPresenter(
         if let Some(t2d) = tf.to_transform_2d() {
             s = s.transform(t2d);
         }
-        if tf.active && tf.corner_radius_px > 0.1 {
-            s = s
-                .radius(tf.corner_radius_px)
-                .corner_shape(CornerKind::Squircle)
-                .overflow(Overflow::Hidden);
+        if tf.active && tf.corner_radii.iter().any(|&r| r > 0.1) {
+            let [tl, tr, br, bl] = tf.corner_radii;
+            let uniform =
+                (tl - tr).abs() < 1e-3 && (tr - br).abs() < 1e-3 && (br - bl).abs() < 1e-3;
+            if !tf.continuous_corners && uniform {
+                s = s.radius(tl).overflow(Overflow::Hidden);
+            } else {
+                let kind = if tf.continuous_corners {
+                    CornerKind::Squircle
+                } else {
+                    CornerKind::Round
+                };
+                s = s
+                    .radius(tf.corner_radius_px)
+                    .corners(
+                        CornerSpec::new(tl, kind),
+                        CornerSpec::new(tr, kind),
+                        CornerSpec::new(br, kind),
+                        CornerSpec::new(bl, kind),
+                    )
+                    .overflow(Overflow::Hidden);
+            }
         }
         if tf.active && tf.blur_px > 0.05 {
             s = s.blur(tf.blur_px);
@@ -204,9 +226,7 @@ pub fn SheetPresenter(
         s
     };
 
-    let mut outer = Node::new()
-        .data_slot("sheet-presenter")
-        .style(outer_style);
+    let mut outer = Node::new().data_slot("sheet-presenter").style(outer_style);
     if tid_copy.is_reactive() || untrack(|| tid_copy.get().is_some()) {
         outer = outer.test_id(move || {
             tid_copy

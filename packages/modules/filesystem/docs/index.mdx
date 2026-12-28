@@ -16,6 +16,18 @@ stage: module-filesystem
 - **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this module when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
 - **Use `nativeview-media-picker`** when selecting photos or videos from the OS photo library or capturing camera media without broad library permissions.
 
+<LangOnly lang="rust">
+
+## Read dropped files
+
+Choose a maximum file size in bytes before opening a file. On desktop, pass an entry from a trusted external drop to `DroppedFile::open(&entry, max_bytes)` on a worker thread. The reader checks the opened file and limits the stream to its original length. It rejects directories, special files, and final symlinks.
+
+On Web, capture `controller.dropped_file_resolver()` before handling events. In your drop callback, call `nativeview_filesystem_web::WebDroppedFile::resolve(&entry, max_bytes, resolver.clone())` while the surface still holds the file. The result retains the browser file even after the surface evicts the handle.
+
+On either platform, reuse a nonempty buffer with `file.read_chunk(&mut buffer).await` until it returns zero, or call `file.read_to_vec().await` for the remaining bytes. Desktop readers also implement `std::io::Read`. Web callers can use `stream()` or `bytes().await`. Headless tests can mock drops with `DroppedFile::from_bytes(bytes, max_bytes)`.
+
+</LangOnly>
+
 ## Quickstart
 
 Resolve a standard OS directory and open a non-blocking native file picker:

@@ -169,7 +169,7 @@ fn sample_full_page() -> CompiledPage {
             },
             Block::Table {
                 alignments: vec![
-                    MdxTableAlign::None,
+                    MdxTableAlign::Unset,
                     MdxTableAlign::Left,
                     MdxTableAlign::Center,
                     MdxTableAlign::Right,

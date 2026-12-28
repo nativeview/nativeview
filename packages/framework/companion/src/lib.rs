@@ -37,6 +37,6 @@ pub use ui::{
     FeaturedItem, FEATURED_SHOWCASE,
 };
 pub use uri::{
-    classify_uri_scheme, format_open_deep_link, percent_decode_utf8, CompanionUri, UriError,
-    UriSchemeKind, MAX_COMPANION_URI_BYTES,
+    classify_uri_scheme, format_open_deep_link, format_open_route_deep_link, percent_decode_utf8,
+    CompanionUri, UriError, UriSchemeKind, MAX_COMPANION_URI_BYTES,
 };

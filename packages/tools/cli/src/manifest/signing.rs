@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-use super::validate::{validate_env_var_name, validate_http_url};
+use super::validate::{opt_env, opt_label, validate_http_url};
 use super::{validate_apple_team_id, validate_non_empty_label, ManifestError};
 
 /// Top-level code-signing policy declared in `[signing].mode`.
@@ -485,14 +485,6 @@ fn validate_digest_algo(
         });
     };
     Ok(if uppercase { canonical.to_ascii_uppercase() } else { canonical.to_owned() })
-}
-
-fn opt_label(field: &'static str, v: Option<String>) -> Result<Option<String>, ManifestError> {
-    v.as_deref().map(|s| validate_non_empty_label(field, s)).transpose()
-}
-
-fn opt_env(field: &'static str, v: Option<String>) -> Result<Option<String>, ManifestError> {
-    v.as_deref().map(|s| validate_env_var_name(field, s)).transpose()
 }
 
 pub(super) fn parse_signing_section(

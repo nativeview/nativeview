@@ -13,14 +13,14 @@ pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
 }
 
 /// Exhaustive ordered list of every HTML attribute governed by the fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 31] = [
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 32] = [
     "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
     "aria-autocomplete", "aria-haspopup", "aria-current", "aria-checked", "aria-selected",
     "aria-expanded", "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable",
     "aria-busy", "aria-multiline", "aria-readonly", "aria-required", "aria-label",
-    "aria-description", "aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax",
-    "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant", "start",
-    "reversed",
+    "aria-description", "aria-valuetext", "aria-keyshortcuts", "aria-valuenow", "aria-valuemin",
+    "aria-valuemax", "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
+    "start", "reversed",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (any of
@@ -103,6 +103,10 @@ pub fn visit_aria_attrs_scoped(
         let value_text = a11y.value_text();
         if !value_text.is_empty() {
             emit("aria-valuetext", value_text);
+        }
+        let key_shortcuts = a11y.key_shortcuts();
+        if !key_shortcuts.is_empty() {
+            emit("aria-keyshortcuts", key_shortcuts);
         }
         for (attr, val) in [
             ("aria-valuenow", a11y.value_now()),

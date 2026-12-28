@@ -6,20 +6,21 @@ mod data;
 mod fast_lanes;
 mod fast_ops;
 mod list;
+mod style_lanes;
 pub(crate) mod template;
 
 use core::mem::ManuallyDrop;
 use core::ptr::NonNull;
 
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope, ScopeId,
+    ScopeId, create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope,
 };
 use nativeview_store::{NodeId, Transaction};
 use nativeview_style::{IntoStyleSpec, StyleOverrideMask, TypedStyle};
 use nativeview_tables::tables::TextContent;
 use smallvec::SmallVec;
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::modifier::{AnyModifier, Modifier};
 use crate::origins;
 use crate::origins::WrittenBy;
@@ -27,13 +28,13 @@ use crate::prop::{IntoTextProp, OptProp, Prop};
 use crate::region::RegionId;
 use crate::view::{AnyView, View};
 
+pub use self::data::NodeDataExt;
 #[doc(hidden)]
 pub use self::fast_ops::FastOp;
-pub use self::data::NodeDataExt;
-pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
-use self::fast_ops::{flush_reactive_fast_batch, ElementOp, ReactiveFastBatch};
 #[cfg(feature = "origins")]
 pub(crate) use self::fast_ops::SharedOp;
+use self::fast_ops::{ElementOp, ReactiveFastBatch, flush_reactive_fast_batch};
+pub use self::list::{ListItem, ListMarker, OrderedList, UnorderedList};
 
 /// Static, required-reactive, or optional-reactive style slot on [`ElementCore`].
 #[derive(Default)]
@@ -88,13 +89,8 @@ impl Drop for ErasedClass {
     }
 }
 
-pub(crate) type MountStyleHook = fn(
-    Option<ErasedClass>,
-    ElementStyle,
-    &mut MountCx<'_>,
-    NodeId,
-    ScopeId,
-);
+pub(crate) type MountStyleHook =
+    fn(Option<ErasedClass>, ElementStyle, &mut MountCx<'_>, NodeId, ScopeId);
 
 #[inline]
 pub(crate) fn resync_scroll_if_attached(cx: &mut MountCx<'_>, node: NodeId, had_scroll: bool) {
@@ -109,7 +105,10 @@ pub(crate) fn resync_scroll_if_attached(cx: &mut MountCx<'_>, node: NodeId, had_
 
 /// Applies `style` once: it does not change by itself.
 #[inline]
-#[cfg_attr(not(feature = "origins"), expect(unused_variables, reason = "nothing is edited"))]
+#[cfg_attr(
+    not(feature = "origins"),
+    expect(unused_variables, reason = "nothing is edited")
+)]
 pub(crate) fn mount_once<S: IntoStyleSpec>(
     cx: &mut MountCx<'_>,
     node: NodeId,
@@ -204,7 +203,12 @@ pub(crate) fn mount_static_style_only(
     }
 }
 
-pub(crate) fn mount_typed_once(cx: &mut MountCx<'_>, node: NodeId, scope: ScopeId, style: TypedStyle) {
+pub(crate) fn mount_typed_once(
+    cx: &mut MountCx<'_>,
+    node: NodeId,
+    scope: ScopeId,
+    style: TypedStyle,
+) {
     mount_once(cx, node, scope, style, |style, tx, overrides| {
         style.apply_initial_to_tx(tx, node, overrides);
     });
@@ -282,7 +286,10 @@ impl ElementCore {
     }
 
     /// Element that was not written as one. Everything on it leads to `by`.
-    #[cfg_attr(not(feature = "origins"), expect(unused_variables, reason = "nothing is recorded"))]
+    #[cfg_attr(
+        not(feature = "origins"),
+        expect(unused_variables, reason = "nothing is recorded")
+    )]
     pub(crate) fn added(by: WrittenBy) -> Self {
         Self {
             #[cfg(feature = "origins")]
@@ -307,7 +314,8 @@ impl ElementCore {
     pub(crate) fn push_static_mod<M: Modifier + 'static>(&mut self, modifier: M) {
         #[cfg(feature = "origins")]
         self.origin.op();
-        self.ops.push(ElementOp::StaticMod(AnyModifier::new(modifier)));
+        self.ops
+            .push(ElementOp::StaticMod(AnyModifier::new(modifier)));
     }
 
     /// Appends an arbitrary modifier that may register reactive effects.
@@ -324,11 +332,7 @@ impl ElementCore {
     /// and batches reactive fast-lane props into a single per-node reactive effect (keeping
     /// reactive `.style(...)`/`.class(...)` in its own effect) while preserving exact
     /// left-to-right ordering around arbitrary modifiers.
-    pub(crate) fn mount_node(
-        self,
-        cx: &mut MountCx<'_>,
-        target: &mut ChildTarget<'_>,
-    ) -> NodeId {
+    pub(crate) fn mount_node(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) -> NodeId {
         let node = {
             #[cfg(feature = "origins")]
             let _element = self.origin.enter();
@@ -432,7 +436,10 @@ impl Node {
     /// Box that a control needs around what the app wrote. Everything on it leads to `by`, the
     /// control in the source.
     pub(crate) fn added(by: WrittenBy) -> Self {
-        Self { core: ElementCore::added(by), children: SmallVec::new() }
+        Self {
+            core: ElementCore::added(by),
+            children: SmallVec::new(),
+        }
     }
 
     /// Appends one child [`View`] to this container.
@@ -572,5 +579,8 @@ pub fn Text<M>(content: impl IntoTextProp<M>) -> TextView {
 
 /// A string among the children of an element. It leads to where it was given.
 pub(crate) fn text_child<M>(content: impl IntoTextProp<M>) -> TextView {
-    TextView { core: ElementCore::added(WrittenBy::now()), ..Text(content) }
+    TextView {
+        core: ElementCore::added(WrittenBy::now()),
+        ..Text(content)
+    }
 }

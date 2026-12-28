@@ -1,2 +1,3 @@
 -keep class io.github.nativeview.hybrid.GraphLayoutClient { *; }
 -keep class io.github.nativeview.graphlayout.GraphLayoutModule { *; }
+-keep class io.github.nativeview.hybrid.GraphLayoutDirectClient { native <methods>; }

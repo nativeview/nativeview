@@ -12,7 +12,7 @@ use nativeview_backend_web::WebBackend;
 use nativeview_icons::{icon_key, IconDef, IconFlags, IconPackBuilder, IconRegistry, StaticIconPack};
 use nativeview_store::NodeId;
 use nativeview_svg::{
-    parse_svg_path_data, Paint, StrokeCap, StrokeJoin, Svg, SvgPicture, VectorShape,
+    parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, Svg, SvgPicture, VectorShape,
 };
 use nativeview_svg_web::SvgWebSystem;
 use nativeview_tables::tables::{Accessibility, AriaRole};
@@ -148,4 +148,139 @@ fn icon_renders_static_and_dynamic_packs_with_a11y_rtl_and_web_ssr() {
         "expected explicit tint CSS custom property: {}",
         ssr.style_css
     );
+}
+
+#[test]
+fn icon_source_from_linear_gradient_paths_renders_gradient_and_rejects_invalid_inputs() {
+    let heart_path = "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+    let stops = [
+        (0.0_f32, ColorRgba::rgb(255, 59, 92)),
+        (0.5_f32, ColorRgba::rgb(255, 112, 166)),
+        (1.0_f32, ColorRgba::rgb(255, 159, 67)),
+    ];
+
+    let source = IconSource::from_linear_gradient_paths(
+        24.0,
+        24.0,
+        (2.0, 3.0),
+        (22.0, 21.0),
+        &stops,
+        &[heart_path],
+    )
+    .expect("valid linear-gradient icon source");
+
+    let IconSource::Picture { ref picture, mirror_rtl } = source else {
+        panic!("expected IconSource::Picture");
+    };
+    assert!(!mirror_rtl);
+    assert_eq!(picture.view_box, (0.0, 0.0, 24.0, 24.0));
+    assert_eq!(picture.shape_count(), 1);
+    assert!(!picture.has_current_color(), "fixed gradient fill must not be currentColor");
+
+    let html = picture.to_inline_svg_html(48.0, 48.0, None);
+    assert!(html.contains("<linearGradient"), "expected <linearGradient in SVG HTML: {html}");
+    assert!(html.contains("x1=\"2\" y1=\"3\" x2=\"22\" y2=\"21\""), "expected gradient coords: {html}");
+    assert!(html.contains("#ff3b5c"), "expected first stop color: {html}");
+    assert!(html.contains("#ff70a6"), "expected middle stop color: {html}");
+    assert!(html.contains("#ff9f43"), "expected last stop color: {html}");
+    assert!(html.contains("fill=\"url(#"), "expected gradient url() fill: {html}");
+
+    // Mount through `Icon` and verify flat resource encoding + Web SSR output.
+    let src_for_view = source.clone();
+    let harness = UiHarness::new(move || {
+        let src = src_for_view.clone();
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Icon(icon: src, size: IconSize::Xl)
+            }
+        }
+    });
+    let mut web = WebBackend::new();
+    web.register_table_system(SvgWebSystem);
+    let ssr = web.render_ssr(harness.surface.store());
+    assert!(
+        ssr.html.contains("<linearGradient"),
+        "expected <linearGradient in mounted Icon SSR: {}",
+        ssr.html
+    );
+
+    // Invalid inputs must return None.
+    assert!(IconSource::from_linear_gradient_paths(0.0, 24.0, (0.0, 0.0), (24.0, 24.0), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, -1.0, (0.0, 0.0), (24.0, 24.0), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(f32::NAN, 24.0, (0.0, 0.0), (24.0, 24.0), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, f32::INFINITY, (0.0, 0.0), (24.0, 24.0), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (f32::NAN, 0.0), (24.0, 24.0), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, f32::INFINITY), &stops, &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, 24.0), &stops, &[]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, 24.0), &stops, &[""]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, 24.0), &stops, &["not-a-path"]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, 24.0), &[], &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(24.0, 24.0, (0.0, 0.0), (24.0, 24.0), &stops[..1], &[heart_path]).is_none());
+    assert!(IconSource::from_linear_gradient_paths(
+        24.0,
+        24.0,
+        (0.0, 0.0),
+        (24.0, 24.0),
+        &[(f32::NAN, ColorRgba::BLACK), (1.0, ColorRgba::WHITE)],
+        &[heart_path],
+    )
+    .is_none());
+}
+
+#[test]
+fn icon_source_from_filled_current_color_paths_uses_even_odd_and_validates_inputs() {
+    // Compound silhouette: outer 20x20 box with a concentric 8x8 interior cutout.
+    let compound = "M2 2 H22 V22 H2 Z M8 8 H16 V16 H8 Z";
+    let source = IconSource::from_filled_current_color_paths(24.0, 24.0, &[compound])
+        .expect("valid compound currentColor filled icon");
+
+    let IconSource::Picture { ref picture, mirror_rtl } = source else {
+        panic!("expected IconSource::Picture");
+    };
+    assert!(!mirror_rtl);
+    assert_eq!(picture.view_box, (0.0, 0.0, 24.0, 24.0));
+    assert_eq!(picture.shape_count(), 1);
+    assert!(picture.has_current_color(), "must inherit currentColor");
+    assert_eq!(
+        picture.shapes().first().expect("shape").fill_rule,
+        FillRule::EvenOdd
+    );
+
+    let html = picture.to_inline_svg_html(24.0, 24.0, None);
+    assert!(
+        html.contains(r#"fill-rule="evenodd""#),
+        "expected fill-rule=evenodd in inline SVG: {html}"
+    );
+    assert!(
+        html.contains(r#"fill="currentColor""#),
+        "expected currentColor fill in inline SVG: {html}"
+    );
+
+    let src_for_view = source.clone();
+    let harness = UiHarness::new(move || {
+        let src = src_for_view.clone();
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Icon(
+                    icon: src,
+                    size: IconSize::Md,
+                    tint: ColorRgba::rgb(0x55, 0x35, 0xEE),
+                )
+            }
+        }
+    });
+    let mut web = WebBackend::new();
+    web.register_table_system(SvgWebSystem);
+    let ssr = web.render_ssr(harness.surface.store());
+    assert!(ssr.html.contains(r#"fill-rule="evenodd""#), "SSR HTML: {}", ssr.html);
+    assert!(ssr.style_css.contains("--nv-svg-tint:#5535ee;"), "SSR CSS: {}", ssr.style_css);
+
+    assert!(IconSource::from_filled_current_color_paths(0.0, 24.0, &[compound]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, -2.0, &[compound]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(f32::NAN, 24.0, &[compound]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, f32::INFINITY, &[compound]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, 24.0, &[]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, 24.0, &[""]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, 24.0, &["invalid"]).is_none());
+    assert!(IconSource::from_filled_current_color_paths(24.0, 24.0, &[compound, ""]).is_none());
 }

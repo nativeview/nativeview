@@ -150,24 +150,39 @@ pub fn assert_generated_file_naming_and_optional_disk_parity(
     }
 }
 
-/// Whether `tool` runs. A missing tool returns `false` (the caller skips), unless the test run
-/// requires it: `NV_REQUIRE_<TOOL>` (`swiftc` -> `NV_REQUIRE_SWIFTC`), and for `clang` /
-/// `clang++` also `NV_REQUIRE_CLANG` or `CI` (every CI image has clang). Then the test fails.
+/// Recursively collects all `.java` source files under `dir` in deterministic sorted order.
+pub fn walk_java_sources(dir: &Path) -> Vec<PathBuf> {
+    fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                collect(&p, out);
+            } else if p.extension().is_some_and(|e| e == "java") {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(dir, &mut out);
+    out.sort();
+    out
+}
+
+/// Whether `tool` runs. A missing tool returns `false` (recording a visible skip via
+/// `nativeview_test_support::skip`), unless the test run requires it: `NV_REQUIRE_<TOOL>`
+/// (`swiftc` -> `NV_REQUIRE_SWIFTC`), and for `clang` / `clang++` also `NV_REQUIRE_CLANG` or `CI`
+/// (every CI image has clang). Then the test fails.
 pub fn require_tool(tool: &str) -> bool {
     if tool_available(tool) {
         return true;
     }
-    let var = format!(
-        "NV_REQUIRE_{}",
-        tool.to_uppercase().replace('+', "X").replace('-', "_")
-    );
-    let clang = tool.starts_with("clang")
-        && (std::env::var_os("NV_REQUIRE_CLANG").is_some() || std::env::var_os("CI").is_some());
-    assert!(
-        std::env::var_os(&var).is_none() && !clang,
-        "`{tool}` is required ({var} / CI) but was not found"
-    );
-    eprintln!("SKIP: `{tool}` not found");
+    let reason = format!("`{tool}` not found");
+    if tool.starts_with("clang") {
+        nativeview_test_support::skip_required_in_ci(tool, &reason);
+    } else {
+        nativeview_test_support::skip(tool, &reason);
+    }
     false
 }
 
@@ -187,7 +202,8 @@ pub fn kotlin_classpath(host_classes: &Path) -> String {
     format!("{}{sep}{}", host_classes.display(), coroutines.display())
 }
 
-/// Locates `kotlinx-coroutines-core-jvm` JAR from env override or local Gradle/Maven caches.
+/// Locates `kotlinx-coroutines-core-jvm` JAR from env override, active build/target dirs, or local
+/// Gradle/Maven caches.
 pub fn find_kotlinx_coroutines_jar() -> Option<std::path::PathBuf> {
     if let Ok(p) = std::env::var("NV_KOTLINX_COROUTINES_JAR") {
         let pb = std::path::PathBuf::from(p);
@@ -195,13 +211,39 @@ pub fn find_kotlinx_coroutines_jar() -> Option<std::path::PathBuf> {
             return Some(pb);
         }
     }
-    let home = std::env::var_os("HOME")
+    let mut roots = Vec::new();
+    if let Some(build_root) = std::env::var_os("BUILD_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+    {
+        roots.push(build_root.join("deps"));
+        roots.push(build_root.join("host-java-jni/deps"));
+    }
+    if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+    {
+        roots.push(target_dir.join("nv-host-java-jni/deps"));
+        roots.push(target_dir.join("nv-check-build/host-java-jni/deps"));
+        roots.push(target_dir.join("deps"));
+    }
+    let ws = workspace_root();
+    roots.push(ws.join("build/host-java-jni/deps"));
+    roots.push(ws.join("target/nv-host-java-jni/deps"));
+    roots.push(ws.join("target/nv-check-build/host-java-jni/deps"));
+    if let Some(gradle_home) = std::env::var_os("GRADLE_USER_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+    {
+        roots.push(gradle_home.join("caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm"));
+    }
+    if let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(std::path::PathBuf::from)?;
-    let roots = [
-        home.join(".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm"),
-        home.join(".m2/repository/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm"),
-    ];
+        .map(std::path::PathBuf::from)
+    {
+        roots.push(home.join(".gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm"));
+        roots.push(home.join(".m2/repository/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm"));
+    }
     fn walk(dir: &Path, best: &mut Option<std::path::PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for entry in rd.flatten() {
@@ -274,13 +316,12 @@ pub fn check_c11_syntax(source: &Path, include_dirs: &[&Path], work_dir: &Path) 
         return true;
     }
 
-    assert!(
-        !require_tool("clang"),
-        "unreachable: clang probe already returned false"
-    );
-    eprintln!(
-        "skipping C11 header check for {}: neither clang nor MSVC cl is installed",
-        source.display()
+    nativeview_test_support::skip_required_in_ci(
+        "clang",
+        &format!(
+            "C11 header check for {}: neither clang nor MSVC cl is installed",
+            source.display()
+        ),
     );
     false
 }
@@ -331,9 +372,12 @@ pub fn compile_and_run_cpp20(
             String::from_utf8_lossy(&out.stderr)
         );
     } else {
-        eprintln!(
-            "skipping C++20 compile-and-run for {}: neither clang++ nor MSVC cl is installed",
-            source.display()
+        nativeview_test_support::skip_required_in_ci(
+            "clang++",
+            &format!(
+                "C++20 compile-and-run for {}: neither clang++ nor MSVC cl is installed",
+                source.display()
+            ),
         );
         return false;
     }

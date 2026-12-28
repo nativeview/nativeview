@@ -417,10 +417,7 @@ fn norm_affine(a: Affine2D) -> Affine2D {
     )
 }
 
-#[inline]
-pub(crate) fn norm_zero(v: f32) -> f32 {
-    if v == 0.0 { 0.0 } else { v }
-}
+pub(crate) use nativeview_svg::norm_zero_f32 as norm_zero;
 
 #[inline]
 fn opacity_to_u8(op: f32) -> u8 {

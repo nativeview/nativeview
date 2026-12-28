@@ -13,6 +13,8 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.SceneAccName;
+import io.github.nativeview.host.SceneListSemantics;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Tables;
@@ -46,6 +48,9 @@ public final class NvViewA11y {
         float valueMax = Float.NaN;
         float valueNow = Float.NaN;
         boolean required = false;
+        int posInSet = 0;
+        int setSize = 0;
+        int listItemCount = 0;
         String hint = "";
         String valueText = "";
 
@@ -59,6 +64,12 @@ public final class NvViewA11y {
             if (checked >= 0) { info.setCheckable(true); setChecked(info, checked); }
             if (required) setFieldRequired(info, true);
             if (Build.VERSION.SDK_INT >= 28 && role == NvTables.Values.AriaRole.HEADING) info.setHeading(true);
+            if (role == NvTables.Values.AriaRole.LIST && listItemCount > 0) {
+                info.setCollectionInfo(collectionInfo(listItemCount));
+            }
+            if (role == NvTables.Values.AriaRole.LIST_ITEM && posInSet > 0) {
+                info.setCollectionItemInfo(collectionItemInfo(posInSet - 1));
+            }
             if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
             if (Build.VERSION.SDK_INT >= 30) {
                 final String sd = SceneSemantics.stateDescription(valueText, current, expanded);
@@ -189,11 +200,27 @@ public final class NvViewA11y {
     }
 
     @SuppressWarnings("deprecation")
-    private static AccessibilityNodeInfo.RangeInfo rangeInfo(float min, float max, float now) {
+    public static AccessibilityNodeInfo.RangeInfo rangeInfo(float min, float max, float now) {
         if (Build.VERSION.SDK_INT >= 30) {
             return new AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, now);
         }
         return AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, now);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static AccessibilityNodeInfo.CollectionInfo collectionInfo(int itemCount) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return new AccessibilityNodeInfo.CollectionInfo(itemCount, 1, false);
+        }
+        return AccessibilityNodeInfo.CollectionInfo.obtain(itemCount, 1, false);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static AccessibilityNodeInfo.CollectionItemInfo collectionItemInfo(int rowIndex) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return new AccessibilityNodeInfo.CollectionItemInfo(rowIndex, 1, 0, 1, false);
+        }
+        return AccessibilityNodeInfo.CollectionItemInfo.obtain(rowIndex, 1, 0, 1, false);
     }
 
     @SuppressWarnings("deprecation")
@@ -223,12 +250,14 @@ public final class NvViewA11y {
         d.nativeWidget = preserveDefaultLabel;
         final boolean dispNone = SceneSemantics.displayNone(s, index);
         final boolean visHidden = !dispNone && SceneSemantics.effectiveVisibilityHidden(s, t, index);
-        final boolean ancestorHidden = SceneSemantics.hasHiddenA11yAncestor(s, t, index);
+        final boolean ancestorHidden = SceneSemantics.hasHiddenA11yAncestor(s, t, index)
+                || SceneAccName.inert(s, t, index);
         if (row < 0) {
             if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
             d.role = -1; d.checked = -1; d.current = -1; d.expanded = -1; d.live = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
+            d.posInSet = 0; d.setSize = 0; d.listItemCount = 0;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
@@ -244,7 +273,8 @@ public final class NvViewA11y {
             return;
         }
         final TableReader a = t.accessibility;
-        final boolean subtreeHidden = a.bool(row, NvTables.Accessibility.HIDDEN) || dispNone || ancestorHidden;
+        final boolean subtreeHidden = a.bool(row, NvTables.Accessibility.HIDDEN)
+                || a.bool(row, NvTables.Accessibility.UNTIL_FOUND) || dispNone || ancestorHidden;
         final boolean presentation = SceneSemantics.isEffectivePresentation(s, t, index, row);
         final int rawRole = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
         d.role = (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) ? -1 : rawRole;
@@ -253,6 +283,7 @@ public final class NvViewA11y {
             d.checked = -1; d.current = -1; d.expanded = -1; d.live = -1;
             d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
             d.required = false;
+            d.posInSet = 0; d.setSize = 0; d.listItemCount = 0;
             d.hint = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE);
@@ -262,7 +293,17 @@ public final class NvViewA11y {
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             return;
         }
-        final String label = s.text(a, row, NvTables.Accessibility.LABEL);
+        String label = "";
+        final int relId = a.u32(row, NvTables.Accessibility.RELATIONS);
+        if (relId != 0 && surface != null && !preserveDefaultLabel) {
+            label = SceneAccName.computeAccessibleName(s, t, surface, index);
+        }
+        if (label.isEmpty()) {
+            label = s.text(a, row, NvTables.Accessibility.LABEL);
+        }
+        if (label.isEmpty() && !preserveDefaultLabel && SceneAccName.roleSupportsNameFromContent(d.role)) {
+            label = SceneAccName.computeAccessibleName(s, t, surface, index);
+        }
         d.hint = s.text(a, row, NvTables.Accessibility.HINT);
         d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
         d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
@@ -273,6 +314,17 @@ public final class NvViewA11y {
         d.valueMax = a.isPresent(row, NvTables.Accessibility.VALUE_MAX) ? a.f32(row, NvTables.Accessibility.VALUE_MAX) : Float.NaN;
         d.valueNow = a.isPresent(row, NvTables.Accessibility.VALUE_NOW) ? a.f32(row, NvTables.Accessibility.VALUE_NOW) : Float.NaN;
         d.required = a.bool(row, NvTables.Accessibility.REQUIRED);
+        if (d.role == NvTables.Values.AriaRole.LIST_ITEM) {
+            final long lp = SceneListSemantics.listItemSetPosition(s, a, index);
+            d.posInSet = SceneListSemantics.unpackPosInSet(lp);
+            d.setSize = SceneListSemantics.unpackSetSize(lp);
+            d.listItemCount = 0;
+        } else if (d.role == NvTables.Values.AriaRole.LIST) {
+            d.posInSet = 0; d.setSize = 0;
+            d.listItemCount = SceneListSemantics.listItemCount(s, a, index);
+        } else {
+            d.posInSet = 0; d.setSize = 0; d.listItemCount = 0;
+        }
         final int liveMode = d.live == NvTables.Values.AriaLive.ASSERTIVE
                 ? View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
                 : d.live == NvTables.Values.AriaLive.POLITE

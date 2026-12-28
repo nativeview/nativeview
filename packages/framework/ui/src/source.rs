@@ -58,6 +58,10 @@ pub const RECIPE_SOURCES: &[RecipeSourceFile] = &[
         content: include_str!("recipes/data.rs"),
     },
     RecipeSourceFile {
+        origin_path: "recipes/feedback.rs",
+        content: include_str!("recipes/feedback.rs"),
+    },
+    RecipeSourceFile {
         origin_path: "recipes/forms.rs",
         content: include_str!("recipes/forms.rs"),
     },
@@ -69,6 +73,10 @@ pub const RECIPE_SOURCES: &[RecipeSourceFile] = &[
         origin_path: "recipes/overlays.rs",
         content: include_str!("recipes/overlays.rs"),
     },
+    RecipeSourceFile {
+        origin_path: "recipes/sheets.rs",
+        content: include_str!("recipes/sheets.rs"),
+    },
 ];
 
 /// All recipe module source files in `nativeview-ui`.
@@ -78,6 +86,8 @@ pub const RECIPE_FILES: &[&str] = &[
     RECIPE_SOURCES[2].content,
     RECIPE_SOURCES[3].content,
     RECIPE_SOURCES[4].content,
+    RECIPE_SOURCES[5].content,
+    RECIPE_SOURCES[6].content,
 ];
 
 /// Every copyable component shipped by `nativeview-ui`, backed directly by the real compiled
@@ -226,15 +236,32 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
         files: &[
             SourceFile {
                 rel_path: "slider/mod.rs",
-                origin_path: "components/inputs/slider.rs",
-                content: include_str!("components/inputs/slider.rs"),
+                origin_path: "components/inputs/slider/mod.rs",
+                content: include_str!("components/inputs/slider/mod.rs"),
             },
             SourceFile {
                 rel_path: "slider/fluid.rs",
-                origin_path: "components/inputs/slider_fluid.rs",
-                content: include_str!("components/inputs/slider_fluid.rs"),
+                origin_path: "components/inputs/slider/fluid.rs",
+                content: include_str!("components/inputs/slider/fluid.rs"),
+            },
+            SourceFile {
+                rel_path: "slider/state.rs",
+                origin_path: "components/inputs/slider/state.rs",
+                content: include_str!("components/inputs/slider/state.rs"),
             },
         ],
+    },
+    ComponentSource {
+        name: "range_slider",
+        description: "Accessible dual-thumb RangeSlider with pointer capture, stacked-thumb tie-breaking, and form fields.",
+        recipe_name: Some("SliderRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "range_slider.rs",
+            origin_path: "components/inputs/range_slider.rs",
+            content: include_str!("components/inputs/range_slider.rs"),
+        }],
     },
     ComponentSource {
         name: "collapsible",
@@ -335,19 +362,24 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
                 content: include_str!("components/overlays/sheet/mod.rs"),
             },
             SourceFile {
-                rel_path: "sheet/dock.rs",
-                origin_path: "components/overlays/sheet/dock.rs",
-                content: include_str!("components/overlays/sheet/dock.rs"),
+                rel_path: "sheet/dock/mod.rs",
+                origin_path: "components/overlays/sheet/dock/mod.rs",
+                content: include_str!("components/overlays/sheet/dock/mod.rs"),
             },
             SourceFile {
-                rel_path: "sheet/dock_metrics.rs",
-                origin_path: "components/overlays/sheet/dock_metrics.rs",
-                content: include_str!("components/overlays/sheet/dock_metrics.rs"),
+                rel_path: "sheet/dock/metrics.rs",
+                origin_path: "components/overlays/sheet/dock/metrics.rs",
+                content: include_str!("components/overlays/sheet/dock/metrics.rs"),
             },
             SourceFile {
-                rel_path: "sheet/dock_morph.rs",
-                origin_path: "components/overlays/sheet/dock_morph.rs",
-                content: include_str!("components/overlays/sheet/dock_morph.rs"),
+                rel_path: "sheet/dock/morph.rs",
+                origin_path: "components/overlays/sheet/dock/morph.rs",
+                content: include_str!("components/overlays/sheet/dock/morph.rs"),
+            },
+            SourceFile {
+                rel_path: "sheet/floating.rs",
+                origin_path: "components/overlays/sheet/floating.rs",
+                content: include_str!("components/overlays/sheet/floating.rs"),
             },
             SourceFile {
                 rel_path: "sheet/parts.rs",
@@ -355,6 +387,30 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
                 content: include_str!("components/overlays/sheet/parts.rs"),
             },
         ],
+    },
+    ComponentSource {
+        name: "drawer",
+        description: "Floating concentric Drawer over Sheet adapting to hardware display corners and Safari toolbars.",
+        recipe_name: Some("SheetRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "drawer.rs",
+            origin_path: "components/overlays/drawer.rs",
+            content: include_str!("components/overlays/drawer.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "rounded_screen",
+        description: "Hardware-corner-aware RoundedScreen container clipping to DisplayCornerRadii and scoping overrides.",
+        recipe_name: None,
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "rounded_screen.rs",
+            origin_path: "components/layout/rounded_screen.rs",
+            content: include_str!("components/layout/rounded_screen.rs"),
+        }],
     },
     ComponentSource {
         name: "select",
@@ -414,6 +470,162 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
             rel_path: "toast.rs",
             origin_path: "components/feedback/toast/viewport.rs",
             content: include_str!("components/feedback/toast/viewport.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "sidebar",
+        description: "Responsive collapsible Sidebar with gliding active/hover indicators, nested subgroups, and icon-rail mode.",
+        recipe_name: Some("SidebarRecipe"),
+        item_filter: None,
+        non_copyable_reason: Some(
+            "Sidebar is a multi-file responsive navigation system and cannot be auto-copied on first edit; edit SidebarRecipe classes for styling overrides or run `nv add sidebar` explicitly",
+        ),
+        files: &[
+            SourceFile {
+                rel_path: "sidebar/mod.rs",
+                origin_path: "components/layout/sidebar/mod.rs",
+                content: include_str!("components/layout/sidebar/mod.rs"),
+            },
+            SourceFile {
+                rel_path: "sidebar/shell.rs",
+                origin_path: "components/layout/sidebar/shell.rs",
+                content: include_str!("components/layout/sidebar/shell.rs"),
+            },
+            SourceFile {
+                rel_path: "sidebar/chrome.rs",
+                origin_path: "components/layout/sidebar/chrome.rs",
+                content: include_str!("components/layout/sidebar/chrome.rs"),
+            },
+            SourceFile {
+                rel_path: "sidebar/items.rs",
+                origin_path: "components/layout/sidebar/items.rs",
+                content: include_str!("components/layout/sidebar/items.rs"),
+            },
+            SourceFile {
+                rel_path: "sidebar/subgroup.rs",
+                origin_path: "components/layout/sidebar/subgroup.rs",
+                content: include_str!("components/layout/sidebar/subgroup.rs"),
+            },
+        ],
+    },
+    ComponentSource {
+        name: "skeleton",
+        description: "Reduced-motion-safe Skeleton placeholder with Rect, Text, and Circle variants.",
+        recipe_name: Some("SkeletonRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "skeleton.rs",
+            origin_path: "components/feedback/skeleton.rs",
+            content: include_str!("components/feedback/skeleton.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "spinner",
+        description: "Accessible status Spinner with reduced-motion fallback and theme-token tinting.",
+        recipe_name: Some("SpinnerRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "spinner.rs",
+            origin_path: "components/feedback/spinner.rs",
+            content: include_str!("components/feedback/spinner.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "empty_state",
+        description: "Composable EmptyState layout for empty lists, search results, and onboarding.",
+        recipe_name: Some("EmptyStateRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "empty_state.rs",
+            origin_path: "components/feedback/empty_state.rs",
+            content: include_str!("components/feedback/empty_state.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "alert_dialog",
+        description: "Modal AlertDialog with non-dismissible backdrop by default and explicit focus placement.",
+        recipe_name: Some("AlertDialogRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "alert_dialog.rs",
+            origin_path: "components/overlays/alert_dialog.rs",
+            content: include_str!("components/overlays/alert_dialog.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "toggle",
+        description: "Accessible Toggle, ToggleGroup, and ToggleGroupItem (aria-pressed) with RTL roving focus.",
+        recipe_name: Some("ToggleRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "toggle.rs",
+            origin_path: "components/inputs/actions/toggle.rs",
+            content: include_str!("components/inputs/actions/toggle.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "password_input",
+        description: "Accessible PasswordInput with zero-layout-shift reveal toggle preserving caret/focus.",
+        recipe_name: Some("PasswordInputRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "password_input.rs",
+            origin_path: "components/inputs/password/mod.rs",
+            content: include_str!("components/inputs/password/mod.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "hold_to_confirm",
+        description: "Press-and-hold confirmation button supporting pointer and Space/Enter progress, cancellation, and reduced motion.",
+        recipe_name: Some("HoldToConfirmRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "hold_to_confirm.rs",
+            origin_path: "components/inputs/actions/hold_to_confirm.rs",
+            content: include_str!("components/inputs/actions/hold_to_confirm.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "breadcrumb",
+        description: "Accessible Breadcrumb trail with aria-current=page, hidden separators, and overflow collapse.",
+        recipe_name: Some("BreadcrumbRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "breadcrumb.rs",
+            origin_path: "components/navigation/breadcrumb.rs",
+            content: include_str!("components/navigation/breadcrumb.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "skip_link",
+        description: "Visually hidden SkipLink that reveals on focus and jumps to the target landmark.",
+        recipe_name: Some("SkipLinkRecipe"),
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "skip_link.rs",
+            origin_path: "components/navigation/skip_link.rs",
+            content: include_str!("components/navigation/skip_link.rs"),
+        }],
+    },
+    ComponentSource {
+        name: "linkified_text",
+        description: "Safe linear-time LinkifiedText splitting plain text into inline runs and sanitized links.",
+        recipe_name: None,
+        item_filter: None,
+        non_copyable_reason: None,
+        files: &[SourceFile {
+            rel_path: "linkified_text.rs",
+            origin_path: "components/primitives/linkified_text.rs",
+            content: include_str!("components/primitives/linkified_text.rs"),
         }],
     },
 ];

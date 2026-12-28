@@ -16,6 +16,18 @@
 
 #define NV_AS_WIN_MAX_BADGE_BYTES 64u
 
+#ifdef _WIN32
+#define NV_AS_WIN_WM_PROGRESS (WM_APP + 0x4F3)
+#ifdef NV_APP_SCENE_WIN_RUST_BUILD
+#define nv_as_win_flush_progress nv_as_win_rs_flush_progress
+#define nv_as_win_release_taskbar nv_as_win_rs_release_taskbar
+#define nv_as_win_end_taskbar_call nv_as_win_rs_end_taskbar_call
+#endif
+void nv_as_win_flush_progress(NvAsWinCore* core);
+void nv_as_win_release_taskbar(NvAsWinCore* core);
+void nv_as_win_end_taskbar_call(NvAsWinCore* core);
+#endif
+
 struct NvAsWinCore {
   void* owner_hwnd;
   uint8_t presence;
@@ -32,10 +44,22 @@ struct NvAsWinCore {
   uint8_t alive;
   HICON overlay_icon;
   uint8_t com_initialized;
+  uint8_t progress_visible, progress_busy, progress_failed, progress_paused, percent;
+  struct ITaskbarList3* taskbar;
+  uint8_t progress_pending, progress_flushing, destroy_deferred;
+  unsigned taskbar_depth;
+  HWND progress_hwnd;
 #endif
 };
 
 #ifdef _WIN32
+/* Caller holds core->lock. A running flush consumes changes before it returns. */
+static inline void nv_as_win_queue_progress(NvAsWinCore* core) {
+  if (core->alive && !core->progress_pending && core->ui_hwnd &&
+      (core->progress_flushing || PostMessageW(core->ui_hwnd, NV_AS_WIN_WM_PROGRESS, 0, 0)))
+    core->progress_pending = 1u;
+}
+
 static inline void nv_as_win_lock(const NvAsWinCore* core) {
   EnterCriticalSection((CRITICAL_SECTION*)&core->lock);
 }

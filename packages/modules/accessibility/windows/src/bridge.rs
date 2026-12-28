@@ -348,7 +348,7 @@ impl WinA11yBridge {
         }
 
         // SAFETY: caller guarantees `scene` slices are valid for this call.
-        let (rows, rects, text_slab, children_slab, tables_slice, scrolls, dirty, removed, moved, dirty_res, overlays) =
+        let (rows, rects, text_slab, children_slab, tables_slice, scrolls, dirty, removed, moved, dirty_res, overlays, facts) =
             unsafe {
                 (
                     raw_slice(scene.rows, scene.node_capacity),
@@ -362,6 +362,7 @@ impl WinA11yBridge {
                     raw_slice(scene.moved_indices, scene.moved_count),
                     raw_slice(scene.dirty_resources, scene.dirty_resource_count),
                     raw_slice(scene.overlays, scene.overlay_count),
+                    raw_slice(scene.facts, scene.fact_count),
                 )
             };
         // SAFETY: `tables_slice` belongs to the validated `scene`.
@@ -384,6 +385,7 @@ impl WinA11yBridge {
             self.store = NodeStore::replica();
             self.store.set_realization_order(core_realization_order());
             self.geo.sync_rects_full(rects);
+            let _ = unsafe { self.geo.sync_box_kinds_from_facts(facts) };
             self.geo.scroll_offsets.clear();
             self.geo.scroll_offsets.extend_from_slice(scrolls);
             self.geo.overlays.clear();
@@ -412,8 +414,9 @@ impl WinA11yBridge {
             }
         }
         self.geo.sync_scroll_offsets(scrolls, &mut self.extra_dirty);
-        self.overlays_changed = self.geo.overlays.as_slice() != overlays;
-        if self.overlays_changed {
+        let box_kinds_changed = unsafe { self.geo.sync_box_kinds_from_facts(facts) };
+        self.overlays_changed = self.geo.overlays.as_slice() != overlays || box_kinds_changed;
+        if self.geo.overlays.as_slice() != overlays {
             self.geo.overlays.clear();
             self.geo.overlays.extend_from_slice(overlays);
         }

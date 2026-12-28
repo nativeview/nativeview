@@ -407,7 +407,7 @@ fn prev_non_ws(bytes: &[u8], mut pos: usize) -> Option<u8> {
     None
 }
 
-fn next_non_ws(bytes: &[u8], mut pos: usize) -> Option<u8> {
+pub(super) fn next_non_ws(bytes: &[u8], mut pos: usize) -> Option<u8> {
     while pos < bytes.len() {
         if !matches!(bytes[pos], b' ' | b'\t' | b'\n' | b'\r') {
             return Some(bytes[pos]);

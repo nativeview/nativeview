@@ -524,8 +524,8 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         bytes.reserveCapacity(recordHeaderSize + key.count + value.count)
         bytes.append(contentsOf: recordMagic)
         bytes.append(recordVersion)
-        appendU32LE(UInt32(key.count), to: &bytes)
-        appendU32LE(UInt32(value.count), to: &bytes)
+        NvLittleEndian.appendU32(UInt32(key.count), to: &bytes)
+        NvLittleEndian.appendU32(UInt32(value.count), to: &bytes)
         bytes.append(contentsOf: key)
         bytes.append(contentsOf: value)
         return Data(bytes)
@@ -544,8 +544,8 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         else {
             throw DirectError.status(ModStatus.codec.rawValue)
         }
-        guard let keyLen = Int(exactly: readU32LE(bytes, offset: 5)),
-              let valLen = Int(exactly: readU32LE(bytes, offset: 9))
+        guard let keyLen = Int(exactly: NvLittleEndian.loadU32(bytes, at: 5)),
+              let valLen = Int(exactly: NvLittleEndian.loadU32(bytes, at: 9))
         else {
             throw DirectError.status(ModStatus.codec.rawValue)
         }
@@ -562,19 +562,5 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         let key = Array(bytes[keyStart..<keyEnd])
         let value = Array(bytes[keyEnd..<(keyEnd + valLen)])
         return StorageEntry(key: key, value: value)
-    }
-
-    private static func appendU32LE(_ value: UInt32, to bytes: inout [UInt8]) {
-        bytes.append(UInt8(value & 0xFF))
-        bytes.append(UInt8((value >> 8) & 0xFF))
-        bytes.append(UInt8((value >> 16) & 0xFF))
-        bytes.append(UInt8((value >> 24) & 0xFF))
-    }
-
-    private static func readU32LE(_ bytes: [UInt8], offset: Int) -> UInt32 {
-        UInt32(bytes[offset])
-            | (UInt32(bytes[offset + 1]) << 8)
-            | (UInt32(bytes[offset + 2]) << 16)
-            | (UInt32(bytes[offset + 3]) << 24)
     }
 }

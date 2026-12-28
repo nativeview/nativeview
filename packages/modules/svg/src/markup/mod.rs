@@ -16,6 +16,7 @@ mod defs;
 mod geometry;
 mod gradient;
 mod named_colors;
+mod prescan;
 mod style;
 mod values;
 
@@ -106,27 +107,53 @@ impl std::error::Error for SvgMarkupError {}
 
 /// Most parsed markup pictures [`SvgPicture::from_markup`] keeps per thread.
 pub(crate) const MARKUP_CACHE_ENTRIES: usize = 256;
-/// Most markup bytes (the cache keys) [`SvgPicture::from_markup`] keeps per thread.
+/// Most total bytes (markup keys + parsed picture heap footprint) [`SvgPicture::from_markup`]
+/// keeps per thread.
 pub(crate) const MARKUP_CACHE_BYTES: usize = 1 << 20;
+/// Maximum byte footprint (markup key + parsed picture heap bytes) of a single cached entry.
+/// Larger expansions bypass the cache so one small-markup/<use> bomb cannot evict or pin RAM.
+pub(crate) const MARKUP_CACHE_MAX_ENTRY_BYTES: usize = MARKUP_CACHE_BYTES / 4;
 
 /// Byte and geometry budgets are selected at the entry point, independently of Cargo
 /// feature unification. Enabling macro support must never relax runtime parsing.
+/// Maximum cumulative attribute bytes parsed across all visited elements and `<use>` expansions.
+pub(crate) const MAX_WORK_BYTES: usize = 4 * 1024 * 1024;
+
 pub(crate) struct MarkupLimits {
     pub(crate) bytes: usize,
     pub(crate) path_bytes: usize,
     pub(crate) path_commands: usize,
     pub(crate) picture_commands: usize,
+    pub(crate) work_bytes: usize,
 }
 
 impl SvgPicture {
+    /// Parses static `<svg>` XML markup without consulting or populating the per-thread LRU cache.
+    ///
+    /// Use this on untrusted or cross-origin boundaries (such as Direct-FFI guest handlers) so
+    /// parsed pictures never outlive the call or leak cache timing across callers.
+    pub fn from_markup_uncached(markup: &str) -> Result<Self, SvgMarkupError> {
+        Self::parse_markup(
+            markup,
+            MarkupLimits {
+                bytes: MAX_SVG_MARKUP_BYTES,
+                path_bytes: MAX_SVG_PATH_INPUT_BYTES,
+                path_commands: MAX_SVG_PATH_COMMANDS,
+                picture_commands: MAX_SVG_CMDS,
+                work_bytes: MAX_WORK_BYTES,
+            },
+        )
+    }
+
     /// Parses static `<svg>` XML markup (shapes, groups, `<defs>` gradients/clips/filters,
     /// `<use>`, dashed strokes, group opacity, and 2D transforms) into a content-hashed
     /// [`SvgPicture`].
     ///
     /// Parsed pictures are kept per thread in a bounded LRU keyed by the markup itself
-    /// ([`MARKUP_CACHE_ENTRIES`] / [`MARKUP_CACHE_BYTES`]): views that remount the same icon or
-    /// illustration (list rows, toggled panels) get the cached picture (an `Arc` clone) instead
-    /// of parsing the XML again. Errors are not cached.
+    /// ([`MARKUP_CACHE_ENTRIES`] / [`MARKUP_CACHE_BYTES`], charging both the markup bytes and the
+    /// parsed picture heap footprint): views that remount the same icon or illustration (list
+    /// rows, toggled panels) get the cached picture (an `Arc` clone) instead of parsing the XML
+    /// again. Errors and oversized expansions (`> MARKUP_CACHE_MAX_ENTRY_BYTES`) are not cached.
     pub fn from_markup(markup: &str) -> Result<Self, SvgMarkupError> {
         thread_local! {
             static PARSED: std::cell::RefCell<SlabLru<Box<str>, SvgPicture, FastBuildHasher>> =
@@ -140,13 +167,13 @@ impl SvgPicture {
         if let Some(hit) = PARSED.with_borrow_mut(|cache| cache.get_mut(markup).cloned()) {
             return Ok(hit);
         }
-        let picture = Self::parse_markup(markup, MarkupLimits {
-            bytes: MAX_SVG_MARKUP_BYTES,
-            path_bytes: MAX_SVG_PATH_INPUT_BYTES,
-            path_commands: MAX_SVG_PATH_COMMANDS,
-            picture_commands: MAX_SVG_CMDS,
-        })?;
-        PARSED.with_borrow_mut(|cache| cache.insert(markup.into(), picture.clone(), markup.len()));
+        let picture = Self::from_markup_uncached(markup)?;
+        let entry_bytes = markup.len().saturating_add(picture.estimated_heap_bytes());
+        if entry_bytes <= MARKUP_CACHE_MAX_ENTRY_BYTES {
+            PARSED.with_borrow_mut(|cache| {
+                cache.insert(markup.into(), picture.clone(), entry_bytes);
+            });
+        }
         Ok(picture)
     }
 
@@ -154,6 +181,12 @@ impl SvgPicture {
         if markup.len() > limits.bytes {
             return Err(SvgMarkupError::TooLarge);
         }
+        prescan::prescan_xml(
+            markup,
+            MAX_DEPTH + 1,
+            prescan::MAX_ATTRS_PER_ELEMENT,
+            MAX_XML_NODES,
+        )?;
         let options = ParsingOptions {
             allow_dtd: false,
             nodes_limit: MAX_XML_NODES,
@@ -176,15 +209,17 @@ impl SvgPicture {
                 by_id.entry(id).or_insert(node);
             }
         }
+        let work_bytes = limits.work_bytes;
         let mut builder = Builder {
             limits,
             view_box: vb,
             shape_count: 0,
             cmds: 0,
             clip_cmds: 0,
-            visits: 0,
+            budget: prescan::WorkBudget::new(work_bytes),
             by_id,
         };
+        builder.budget.charge_element(root)?;
         let style = Style::ROOT.inherit(root)?;
         if style.hidden || style.opacity == 0.0 {
             return Ok(Self::new(vb, Vec::new()));
@@ -269,7 +304,7 @@ struct Builder<'a> {
     shape_count: usize,
     cmds: usize,
     clip_cmds: usize,
-    visits: u32,
+    pub(super) budget: prescan::WorkBudget,
     by_id: HashMap<&'a str, Node<'a, 'a>>,
 }
 
@@ -280,6 +315,8 @@ type ScopeWrappers = (
 );
 
 impl<'a> Builder<'a> {
+
+
     fn clip_path(&mut self, id: &str, transform: Affine2D) -> Result<ResolvedClip, SvgMarkupError> {
         let clip = resolve_clip_path(id, self, transform)?;
         if let ResolvedClip::Path(path, _) = &clip {
@@ -306,7 +343,7 @@ impl<'a> Builder<'a> {
             None => None,
         };
         let mut layers = match style.filter {
-            Some(id) => resolve_filter(id, &self.by_id, style.transform, style.color)?,
+            Some(id) => resolve_filter(id, self, style.transform, style.color)?,
             None => Vec::new(),
         };
         if style.opacity < 1.0 {
@@ -334,7 +371,11 @@ impl<'a> Builder<'a> {
         if depth > MAX_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
-        for child in parent.children().filter(Node::is_element) {
+        for child in parent.children() {
+            if !child.is_element() {
+                self.budget.charge_visit()?;
+                continue;
+            }
             self.visit_element(child, style, depth, scope_depth, out)?;
         }
         Ok(())
@@ -351,10 +392,7 @@ impl<'a> Builder<'a> {
         if depth > MAX_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
-        self.visits = self.visits.saturating_add(1);
-        if self.visits > MAX_XML_NODES {
-            return Err(SvgMarkupError::TooLarge);
-        }
+        self.budget.charge_element(child)?;
         let name = child.tag_name().name();
         if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
             return Ok(());
@@ -422,7 +460,7 @@ impl<'a> Builder<'a> {
         let has_fill_paint = name != "line" && !matches!(s.fill, PaintValue::None);
         let has_stroke_paint = !matches!(s.stroke, PaintValue::None) && s.stroke_width > 0.0;
         let mut filter_layers = match s.filter {
-            Some(id) => resolve_filter(id, &self.by_id, s.transform, s.color)?,
+            Some(id) => resolve_filter(id, self, s.transform, s.color)?,
             None => Vec::new(),
         };
         let needs_layer_for_opacity =
@@ -441,8 +479,7 @@ impl<'a> Builder<'a> {
                     match resolve_gradient(
                         "fill",
                         id,
-                        &self.by_id,
-                        self.view_box,
+                        self,
                         local_bbox,
                         s.transform,
                         s.fill_opacity * fold_opacity,
@@ -465,8 +502,7 @@ impl<'a> Builder<'a> {
                     match resolve_gradient(
                         "stroke",
                         id,
-                        &self.by_id,
-                        self.view_box,
+                        self,
                         local_bbox,
                         s.transform,
                         s.stroke_opacity * fold_opacity,
@@ -508,11 +544,14 @@ impl<'a> Builder<'a> {
                 .ok_or_else(|| unsupported("transform"))?;
             let width = s.stroke_width * scale;
             let dash = match s.stroke_dasharray {
-                Some(raw) => dash_array("stroke-dasharray", raw)?.map(|pairs| {
+                Some(raw) => {
+                    self.budget.charge_bytes(raw.len())?;
+                    dash_array("stroke-dasharray", raw)?.map(|pairs| {
                     let scaled: Vec<(f32, f32)> =
                         pairs.into_iter().map(|(a, b)| (a * scale, b * scale)).collect();
                     StrokeDash::new(scaled, s.stroke_dashoffset * scale)
-                }),
+                })
+                }
                 None => None,
             };
             if let Some(ref d) = dash

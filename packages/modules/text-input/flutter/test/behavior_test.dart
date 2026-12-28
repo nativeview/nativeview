@@ -50,6 +50,8 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
 
   @override
   ValueListenable<int> get closeRequestTarget => _closeTarget;
+  @override
+  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
 
   @override
   ValueListenable<int> get focusedNode => _focused;
@@ -115,11 +117,16 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
 
   @override
-  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+
+  @override
+  int forwardKeyDisposition(String key, String code,
+      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) {
     dispatch(<RuntimeEvent>[
       RuntimeEvent.key(
         down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
-        focusedNodeId != 0 ? focusedNodeId : rootNodeId,
+        (nodeId ?? focusedNodeId) != 0 ? (nodeId ?? focusedNodeId) : rootNodeId,
         key,
         code,
         modifiers: modifiers,
@@ -127,13 +134,19 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
         keyCode: keyCode,
       ),
     ]);
-    return true;
+    return nvInputDispositionConsumed;
   }
+
+  @override
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>
+      forwardKeyDisposition(key, code, down: down, modifiers: modifiers, composing: composing, keyCode: keyCode) !=
+      nvInputDispositionPassThrough;
 
   @override
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    interceptsBack.dispose();
     _focused.dispose();
     super.dispose();
   }

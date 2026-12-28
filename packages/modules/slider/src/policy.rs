@@ -55,10 +55,14 @@ nativeview_abi::nv_policy! {
     pub const SLIDER_FILL_RGBA: u64 = 0xFFEB_6325;
     /// Default inactive track rail RGBA word (`#E2E8F0`).
     pub const SLIDER_TRACK_RGBA: u64 = 0xFFF0_E8E2;
+    /// Default dark-mode inactive track rail RGBA word (`#334155`).
+    pub const SLIDER_DARK_TRACK_RGBA: u64 = 0xFF55_4133;
     /// Default thumb fill RGBA word (`#FFFFFF`).
     pub const SLIDER_THUMB_RGBA: u64 = 0xFFFF_FFFF;
     /// Default thumb border stroke RGBA word (`#94A3B8`).
     pub const SLIDER_THUMB_BORDER_RGBA: u64 = 0xFFB8_A394;
+    /// Default dark-mode thumb border stroke RGBA word (`#475569`).
+    pub const SLIDER_DARK_THUMB_BORDER_RGBA: u64 = 0xFF69_5547;
     /// Default disabled muted RGBA word (`#94A3B8` at 50% alpha).
     pub const SLIDER_DISABLED_RGBA: u64 = 0x80B8_A394;
 }
@@ -66,8 +70,10 @@ nativeview_abi::nv_policy! {
 const _: () = {
     assert!(SLIDER_FILL_RGBA == Rgba::rgb(0x25, 0x63, 0xEB).to_word() as u64);
     assert!(SLIDER_TRACK_RGBA == Rgba::rgb(0xE2, 0xE8, 0xF0).to_word() as u64);
+    assert!(SLIDER_DARK_TRACK_RGBA == Rgba::rgb(0x33, 0x41, 0x55).to_word() as u64);
     assert!(SLIDER_THUMB_RGBA == Rgba::WHITE.to_word() as u64);
     assert!(SLIDER_THUMB_BORDER_RGBA == Rgba::rgb(0x94, 0xA3, 0xB8).to_word() as u64);
+    assert!(SLIDER_DARK_THUMB_BORDER_RGBA == Rgba::rgb(0x47, 0x55, 0x69).to_word() as u64);
     assert!(SLIDER_DISABLED_RGBA == Rgba::new(0x94, 0xA3, 0xB8, 0x80).to_word() as u64);
 };
 
@@ -149,6 +155,12 @@ pub const fn slider_track_color() -> Rgba {
     Rgba(SLIDER_TRACK_RGBA as u32)
 }
 
+/// Default dark-mode inactive track rail color.
+#[inline]
+pub const fn slider_dark_track_color() -> Rgba {
+    Rgba(SLIDER_DARK_TRACK_RGBA as u32)
+}
+
 /// Default circular thumb fill color.
 #[inline]
 pub const fn slider_thumb_color() -> Rgba {
@@ -159,6 +171,12 @@ pub const fn slider_thumb_color() -> Rgba {
 #[inline]
 pub const fn slider_thumb_border_color() -> Rgba {
     Rgba(SLIDER_THUMB_BORDER_RGBA as u32)
+}
+
+/// Default dark-mode circular thumb border stroke color.
+#[inline]
+pub const fn slider_dark_thumb_border_color() -> Rgba {
+    Rgba(SLIDER_DARK_THUMB_BORDER_RGBA as u32)
 }
 
 /// Default disabled muted color.

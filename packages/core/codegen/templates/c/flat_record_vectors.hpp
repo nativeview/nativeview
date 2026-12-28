@@ -52,6 +52,15 @@ inline std::optional<Words> read_{{ r.snake }}(std::span<const uint8_t> bytes) {
 {%- endfor %}
   }
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+  for (uint32_t i = 0u; i < v->{{ ws.count.name }}; ++i) {
+    const auto slice = v->{{ ws.name }}_bytes(i);
+    out.push_back(static_cast<uint32_t>(slice.size() / 4u));
+    for (size_t k = 0u; k < slice.size(); k += 4u) {
+      out.push_back(nv_load_u32_le(slice.data() + k));
+    }
+  }
+{%- endif %}
   return out;
 }
 

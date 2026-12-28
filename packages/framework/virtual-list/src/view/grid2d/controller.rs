@@ -106,6 +106,13 @@ pub struct VirtualGrid2DController {
     row_content: RowContent,
 }
 
+impl crate::view::PrepareRectEngine<Grid2DSignals> for Grid2DEngine {
+    #[inline]
+    fn prepare_rect(&mut self, signals: Grid2DSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
+        self.on_prepare_rect(signals, x, y, width, height, now_ms);
+    }
+}
+
 impl VirtualGrid2DController {
     /// Creates a [`VirtualGrid2DController`] from `config`.
     pub fn new(config: Grid2DControllerConfig) -> Self {
@@ -528,8 +535,7 @@ impl VirtualGrid2DController {
 
     /// Expands speculative row/column overscan for `ScrollEvent::Prepare` without moving scroll.
     pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        self.engine
-            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
+        crate::view::dispatch_prepare_rect(self.engine, self.signals, [x, y, width, height], now_ms);
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

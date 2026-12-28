@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_node_cleanup_in_scope, Callback,
-    LocalSignal, ReadSignal,
+    Callback, LocalSignal, ReadSignal, create_effect_with_payload_in_scope, current_scope_id,
+    on_node_cleanup_in_scope,
 };
 use nativeview_store::NodeId;
 
@@ -77,11 +77,16 @@ pub fn use_node_ref() -> NodeRef {
     NodeRef::new()
 }
 
-/// Observes the laid-out [`LayoutRect`] of the node bound to `node_ref`.
+/// Observes the laid-out [`LayoutRect`] of the node bound to `node_ref` only while `active`
+/// returns `true`.
 ///
-/// Automatically subscribes to `LayoutEvent::Layout` on the bound node (syncing `Layout::LISTENERS`)
-/// and unregisters cleanly when `node_ref` rebinds or the calling scope disposes.
-pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
+/// Lazily subscribes to `LayoutEvent::Layout` when `active` becomes `true` and unregisters
+/// immediately (clearing the cached rect) when `active` becomes `false`, `node_ref` rebinds, or
+/// the calling scope disposes.
+pub fn use_node_rect_when(
+    node_ref: NodeRef,
+    active: impl Fn() -> bool + 'static,
+) -> ReadSignal<Option<LayoutRect>> {
     let scope = current_scope_id();
     let rect_sig = LocalSignal::new_in_scope(scope, None::<LayoutRect>);
     let writer = rect_sig.write_only();
@@ -89,7 +94,7 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     let bound_for_effect = Rc::clone(&bound_node);
 
     create_effect_with_payload_in_scope(scope, move |payload| {
-        let next_node = node_ref.get();
+        let next_node = if active() { node_ref.get() } else { None };
         if next_node == bound_for_effect.get() {
             return;
         }
@@ -97,11 +102,10 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
         let _ = with_mount_cx(payload, |cx| {
             if let Some(old_id) = old {
                 cx.unregister_node_rect(old_id, writer);
+                let _ = writer.try_set(None);
             }
             if let Some(new_id) = next_node {
                 cx.register_node_rect(new_id, writer);
-            } else {
-                let _ = writer.try_set(None);
             }
         });
     });
@@ -115,6 +119,14 @@ pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
     });
 
     rect_sig.read_only()
+}
+
+/// Observes the laid-out [`LayoutRect`] of the node bound to `node_ref`.
+///
+/// Automatically subscribes to `LayoutEvent::Layout` on the bound node (syncing `Layout::LISTENERS`)
+/// and unregisters cleanly when `node_ref` rebinds or the calling scope disposes.
+pub fn use_node_rect(node_ref: NodeRef) -> ReadSignal<Option<LayoutRect>> {
+    use_node_rect_when(node_ref, || true)
 }
 
 /// Subscribes to bubbling `InteractionEvent::PointerMove` events on the surface root
@@ -152,9 +164,7 @@ pub fn use_root_pointer_move(
                     );
                 token_effect.set(Some(tok));
             });
-        } else if !should_listen
-            && let Some(tok) = token_effect.take()
-        {
+        } else if !should_listen && let Some(tok) = token_effect.take() {
             let _ = with_mount_cx(payload, |cx| {
                 nativeview_tables::usage::POINTER_EVENTS.mark();
                 let has_obs = cx.node_rects.has_observers(NodeId::ROOT);
@@ -266,5 +276,145 @@ pub fn use_controlled_signal<T: Clone + 'static>(
         external,
         internal,
         on_change,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::{FrameId, LayoutEvent, SurfaceId};
+    use nativeview_reactive::Signal;
+    use nativeview_tables::tables::Layout;
+
+    use crate::{Node, ReactiveSurface};
+
+    #[test]
+    fn use_node_rect_when_live_rebind_clears_stale_rect_and_stops_old_node_leaks() {
+        let nr_slot: Rc<Cell<Option<NodeRef>>> = Rc::default();
+        let active_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+        let rect_slot: Rc<Cell<Option<ReadSignal<Option<LayoutRect>>>>> = Rc::default();
+        let (cap_nr, cap_active, cap_rect) = (
+            Rc::clone(&nr_slot),
+            Rc::clone(&active_slot),
+            Rc::clone(&rect_slot),
+        );
+
+        let mut surf = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let nr = use_node_ref();
+            let active = Signal::new(true);
+            let rect = use_node_rect_when(nr, move || active.get());
+            cap_nr.set(Some(nr));
+            cap_active.set(Some(active));
+            cap_rect.set(Some(rect));
+            // Both siblings stay live for the entire test (no Match/unmount).
+            Node::new()
+                .child(Node::new().node_ref(nr))
+                .child(Node::new())
+        });
+
+        let _ = surf.reconcile(FrameId(1));
+        let root = surf.store().children(NodeId::ROOT)[0];
+        let children = surf.store().children(root);
+        let (n1, n2) = (children[0], children[1]);
+        assert_ne!(n1, n2);
+        assert!(surf.store().is_live(n1) && surf.store().is_live(n2));
+        assert!(
+            surf.store()
+                .row::<Layout>(n1)
+                .listeners()
+                .contains(LayoutEvent::Layout)
+        );
+        assert!(
+            surf.store()
+                .try_row::<Layout>(n2)
+                .is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout))
+        );
+
+        let rect_sig = rect_slot.get().unwrap();
+        assert!(surf.set_node_rect(
+            n1,
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 42.0
+            }
+        ));
+        let _ = surf.reconcile(FrameId(2));
+        assert_eq!(
+            surf.in_root_scope(|| rect_sig.get()).map(|r| r.height),
+            Some(42.0)
+        );
+
+        // Rebind NodeRef directly from live n1 -> live n2 without unmounting n1.
+        surf.in_root_scope(|| nr_slot.get().unwrap().bind(n2));
+        let _ = surf.reconcile(FrameId(3));
+        assert!(surf.store().is_live(n1) && surf.store().is_live(n2));
+        assert_eq!(
+            surf.in_root_scope(|| rect_sig.get()),
+            None,
+            "rebinding Some(live n1) -> Some(live n2) must immediately clear stale rect"
+        );
+        assert!(
+            surf.store()
+                .try_row::<Layout>(n1)
+                .is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout)),
+            "old live node n1 must unsubscribe from LayoutEvent::Layout"
+        );
+        assert!(
+            surf.store()
+                .row::<Layout>(n2)
+                .listeners()
+                .contains(LayoutEvent::Layout),
+            "new live node n2 must subscribe to LayoutEvent::Layout"
+        );
+
+        // Subsequent layout updates on still-live n1 must NOT leak into rect_sig.
+        assert!(!surf.set_node_rect(
+            n1,
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 99.0
+            }
+        ));
+        let _ = surf.reconcile(FrameId(4));
+        assert_eq!(surf.in_root_scope(|| rect_sig.get()), None);
+
+        // Layout update on n2 populates rect_sig cleanly.
+        assert!(surf.set_node_rect(
+            n2,
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 120.0,
+                height: 64.0
+            }
+        ));
+        let _ = surf.reconcile(FrameId(5));
+        assert_eq!(
+            surf.in_root_scope(|| rect_sig.get()).map(|r| r.height),
+            Some(64.0)
+        );
+
+        // Disabling `active` clears rect_sig and unsubscribes n2.
+        surf.in_root_scope(|| active_slot.get().unwrap().set(false));
+        let _ = surf.reconcile(FrameId(6));
+        assert_eq!(surf.in_root_scope(|| rect_sig.get()), None);
+        assert!(
+            surf.store()
+                .try_row::<Layout>(n2)
+                .is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout))
+        );
+        assert!(!surf.set_node_rect(
+            n2,
+            LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 120.0,
+                height: 80.0
+            }
+        ));
     }
 }

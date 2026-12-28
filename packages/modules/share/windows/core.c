@@ -101,6 +101,8 @@ static wchar_t* nv_utf8_to_wide(const uint8_t* bytes, size_t len, int* out_chars
   return out;
 }
 
+#include "attachments.h"
+
 static int nv_win_is_interactive_station(void) {
   HWINSTA station = GetProcessWindowStation();
   if (station == NULL) return 0;
@@ -133,26 +135,19 @@ static HWND nv_win_find_current_thread_window(void) {
 
 static int nv_win_has_mailto_handler(void) {
   HMODULE shlwapi = LoadLibraryW(L"shlwapi.dll");
-  if (shlwapi == NULL) return 0;
+  if (!shlwapi) return 0;
   FARPROC fn_raw = GetProcAddress(shlwapi, "AssocQueryStringW");
   int ok = 0;
-  if (fn_raw != NULL) {
+  if (fn_raw) {
     NvAssocQueryStringWFn assoc_fn = NULL;
     memcpy(&assoc_fn, &fn_raw, sizeof(fn_raw));
     const DWORD kFlags = ASSOCF_IS_PROTOCOL | ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS;
-    const DWORD kQueries[4] = {
-        (DWORD)ASSOCSTR_COMMAND,
-        (DWORD)ASSOCSTR_APPID,
-        (DWORD)ASSOCSTR_DELEGATEEXECUTE,
-        (DWORD)ASSOCSTR_EXECUTABLE,
-    };
-    for (size_t i = 0u; i < 4u; ++i) {
+    const DWORD kQueries[4] = { (DWORD)ASSOCSTR_COMMAND, (DWORD)ASSOCSTR_APPID,
+                                (DWORD)ASSOCSTR_DELEGATEEXECUTE, (DWORD)ASSOCSTR_EXECUTABLE };
+    for (size_t i = 0u; i < 4u && !ok; ++i) {
       DWORD len = 0u;
       HRESULT hr = assoc_fn(kFlags, kQueries[i], L"mailto", L"open", NULL, &len);
-      if ((hr == S_OK || hr == S_FALSE) && len > 1u) {
-        ok = 1;
-        break;
-      }
+      if ((hr == S_OK || hr == S_FALSE) && len > 1u) ok = 1;
     }
   }
   FreeLibrary(shlwapi);
@@ -231,82 +226,53 @@ static ULONG STDMETHODCALLTYPE nv_handler_release(NvDataRequestedHandler* self) 
   return rc;
 }
 
+static NvHString nv_hstr(NvCombaseRef* c, const wchar_t* s, int len) {
+  NvHString h = NULL;
+  return (s && len > 0 && SUCCEEDED(c->create_string(s, (UINT32)len, &h))) ? h : NULL;
+}
+
 static HRESULT STDMETHODCALLTYPE nv_handler_invoke(NvDataRequestedHandler* self,
                                                    NvIDataTransferManager* sender,
                                                    NvIDataRequestedEventArgs* args) {
-  if (args == NULL) {
-    nv_handler_revoke_once(self, sender);
-    return E_INVALIDARG;
-  }
   NvIDataRequest* req = NULL;
-  HRESULT hr = args->lpVtbl->get_Request(args, &req);
-  if (FAILED(hr) || req == NULL) {
-    nv_handler_revoke_once(self, sender);
-    return hr;
-  }
-
   NvIDataPackage* pkg = NULL;
+  HRESULT hr = args ? args->lpVtbl->get_Request(args, &req) : E_INVALIDARG;
+  if (FAILED(hr) || !req) { nv_handler_revoke_once(self, sender); return hr; }
   hr = req->lpVtbl->get_Data(req, &pkg);
   req->lpVtbl->Release(req);
-  if (FAILED(hr) || pkg == NULL) {
-    nv_handler_revoke_once(self, sender);
-    return hr;
-  }
+  if (FAILED(hr) || !pkg) { nv_handler_revoke_once(self, sender); return hr; }
 
   NvIDataPackagePropertySet* props = NULL;
-  if (SUCCEEDED(pkg->lpVtbl->get_Properties(pkg, &props)) && props != NULL) {
-    const wchar_t* title_src = (self->title != NULL && self->title_len > 0) ? self->title : L"Share";
-    int title_len = (self->title != NULL && self->title_len > 0) ? self->title_len : 5;
-    NvHString h_title = NULL;
-    if (SUCCEEDED(self->combase->create_string(title_src, (UINT32)title_len, &h_title))) {
-      (void)props->lpVtbl->put_Title(props, h_title);
-      (void)self->combase->delete_string(h_title);
-    }
-    if (self->text != NULL && self->text_len > 0) {
-      NvHString h_desc = NULL;
-      if (SUCCEEDED(self->combase->create_string(self->text, (UINT32)self->text_len, &h_desc))) {
-        (void)props->lpVtbl->put_Description(props, h_desc);
-        (void)self->combase->delete_string(h_desc);
-      }
+  if (SUCCEEDED(pkg->lpVtbl->get_Properties(pkg, &props)) && props) {
+    NvHString h = nv_hstr(self->combase, (self->title && self->title_len > 0) ? self->title : L"Share",
+                          (self->title && self->title_len > 0) ? self->title_len : 5);
+    if (h) { (void)props->lpVtbl->put_Title(props, h); (void)self->combase->delete_string(h); }
+    if ((h = nv_hstr(self->combase, self->text, self->text_len)) != NULL) {
+      (void)props->lpVtbl->put_Description(props, h);
+      (void)self->combase->delete_string(h);
     }
     props->lpVtbl->Release(props);
   }
+  NvHString h_text = nv_hstr(self->combase, self->text, self->text_len);
+  if (h_text) { (void)pkg->lpVtbl->SetText(pkg, h_text); (void)self->combase->delete_string(h_text); }
 
-  if (self->text != NULL && self->text_len > 0) {
-    NvHString h_text = NULL;
-    if (SUCCEEDED(self->combase->create_string(self->text, (UINT32)self->text_len, &h_text))) {
-      (void)pkg->lpVtbl->SetText(pkg, h_text);
-      (void)self->combase->delete_string(h_text);
-    }
-  }
-
-  if (self->url != NULL && self->url_len > 0) {
+  if (self->url && self->url_len > 0) {
     static const wchar_t kUriClass[] = L"Windows.Foundation.Uri";
-    NvHString h_uri_class = NULL;
-    if (SUCCEEDED(self->combase->create_string(
-            kUriClass, (UINT32)(sizeof(kUriClass) / sizeof(wchar_t) - 1u), &h_uri_class))) {
-      NvIUriRuntimeClassFactory* uri_factory = NULL;
-      if (SUCCEEDED(self->combase->ro_get_factory(
-              h_uri_class, &NV_IID_IUriRuntimeClassFactory, (void**)&uri_factory)) &&
-          uri_factory != NULL) {
-        NvHString h_url = NULL;
-        if (SUCCEEDED(self->combase->create_string(self->url, (UINT32)self->url_len, &h_url))) {
-          IUnknown* uri_obj = NULL;
-          if (SUCCEEDED(uri_factory->lpVtbl->CreateUri(uri_factory, h_url, &uri_obj)) &&
-              uri_obj != NULL) {
-            (void)pkg->lpVtbl->SetUri(pkg, uri_obj);
-            uri_obj->lpVtbl->Release(uri_obj);
-          }
-          (void)self->combase->delete_string(h_url);
-        }
-        uri_factory->lpVtbl->Release(uri_factory);
+    NvHString h_cls = nv_hstr(self->combase, kUriClass, (int)(sizeof(kUriClass) / sizeof(wchar_t) - 1u));
+    NvIUriRuntimeClassFactory* fac = NULL;
+    if (h_cls && SUCCEEDED(self->combase->ro_get_factory(h_cls, &NV_IID_IUriRuntimeClassFactory, (void**)&fac)) && fac) {
+      NvHString h_url = nv_hstr(self->combase, self->url, self->url_len);
+      IUnknown* uri_obj = NULL;
+      if (h_url && SUCCEEDED(fac->lpVtbl->CreateUri(fac, h_url, &uri_obj)) && uri_obj) {
+        (void)pkg->lpVtbl->SetUri(pkg, uri_obj);
+        uri_obj->lpVtbl->Release(uri_obj);
       }
-      (void)self->combase->delete_string(h_uri_class);
+      if (h_url) (void)self->combase->delete_string(h_url);
+      fac->lpVtbl->Release(fac);
     }
+    if (h_cls) (void)self->combase->delete_string(h_cls);
   }
-
   pkg->lpVtbl->Release(pkg);
-  /* Revoke registration once the Share UI has consumed our DataPackage. */
   nv_handler_revoke_once(self, sender);
   return S_OK;
 }
@@ -406,32 +372,18 @@ static int nv_win_try_share_ui(NvShareWinHost* host, const NvShareWinPayload* pa
   return shown;
 }
 
-static size_t nv_pct_encode_len(const uint8_t* src, size_t len) {
-  size_t out = 0u;
-  for (size_t i = 0u; i < len; ++i) {
-    uint8_t c = src[i];
-    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-        c == '-' || c == '_' || c == '.' || c == '~') {
-      out += 1u;
-    } else {
-      out += 3u;
-    }
-  }
-  return out;
-}
-
-static size_t nv_pct_encode_write(char* dst, const uint8_t* src, size_t len) {
+static size_t nv_pct_encode(char* dst, const uint8_t* src, size_t len) {
   static const char kHex[] = "0123456789ABCDEF";
   size_t w = 0u;
   for (size_t i = 0u; i < len; ++i) {
     uint8_t c = src[i];
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
         c == '-' || c == '_' || c == '.' || c == '~') {
-      dst[w++] = (char)c;
+      if (dst) dst[w] = (char)c;
+      w += 1u;
     } else {
-      dst[w++] = '%';
-      dst[w++] = kHex[(c >> 4) & 0x0Fu];
-      dst[w++] = kHex[c & 0x0Fu];
+      if (dst) { dst[w] = '%'; dst[w + 1] = kHex[(c >> 4) & 0x0Fu]; dst[w + 2] = kHex[c & 0x0Fu]; }
+      w += 3u;
     }
   }
   return w;
@@ -445,9 +397,9 @@ static int nv_win_try_mailto_fallback(const NvShareWinPayload* payload) {
        nv_share_ascii_eq_ci(payload->url, "mailto:", 7u));
 
   size_t base_len = url_is_mailto ? payload->url_len : 7u;
-  size_t extra_url_len = url_is_mailto ? 0u : nv_pct_encode_len(payload->url, payload->url_len);
-  size_t cap = base_len + 24u + nv_pct_encode_len(subj, subj_len) +
-               nv_pct_encode_len(payload->text, payload->text_len) + extra_url_len;
+  size_t extra_url_len = url_is_mailto ? 0u : nv_pct_encode(NULL, payload->url, payload->url_len);
+  size_t cap = base_len + 24u + nv_pct_encode(NULL, subj, subj_len) +
+               nv_pct_encode(NULL, payload->text, payload->text_len) + extra_url_len;
   char* uri = (char*)malloc(cap);
   if (uri == NULL) return 0;
 
@@ -473,24 +425,16 @@ static int nv_win_try_mailto_fallback(const NvShareWinPayload* payload) {
     has_query = 1;
     memcpy(uri + w, "subject=", 8u);
     w += 8u;
-    w += nv_pct_encode_write(uri + w, subj, subj_len);
+    w += nv_pct_encode(uri + w, subj, subj_len);
     has_param = 1;
   }
-  const int has_body = (payload->text_len > 0u) || (!url_is_mailto && payload->url_len > 0u);
-  if (has_body) {
+  if (payload->text_len > 0u || (!url_is_mailto && payload->url_len > 0u)) {
     uri[w++] = has_param ? '&' : '?';
     memcpy(uri + w, "body=", 5u);
     w += 5u;
-    if (payload->text_len > 0u) {
-      w += nv_pct_encode_write(uri + w, payload->text, payload->text_len);
-    }
-    if (payload->text_len > 0u && !url_is_mailto && payload->url_len > 0u) {
-      memcpy(uri + w, "%0A", 3u);
-      w += 3u;
-    }
-    if (!url_is_mailto && payload->url_len > 0u) {
-      w += nv_pct_encode_write(uri + w, payload->url, payload->url_len);
-    }
+    if (payload->text_len > 0u) w += nv_pct_encode(uri + w, payload->text, payload->text_len);
+    if (payload->text_len > 0u && !url_is_mailto && payload->url_len > 0u) { memcpy(uri + w, "%0A", 3u); w += 3u; }
+    if (!url_is_mailto && payload->url_len > 0u) w += nv_pct_encode(uri + w, payload->url, payload->url_len);
   }
   uri[w] = '\0';
 
@@ -578,14 +522,11 @@ int32_t nv_share_win_share(
   if (host == NULL) return NV_SHARE_WIN_UNSUPPORTED;
 
 #if defined(_WIN32)
-  if (payload->file_count > 0u) {
-    /* File sharing via SetStorageItems is not yet wired on Windows; refuse honestly. */
-    return NV_SHARE_WIN_UNSUPPORTED;
-  }
   if (!nv_win_is_interactive_station()) {
     return NV_SHARE_WIN_UNSUPPORTED;
   }
   HWND hwnd = nv_win_find_current_thread_window();
+  if (payload->file_count > 0u) return nv_share_win_attachments(hwnd, payload, out_res);
   if (hwnd != NULL && nv_win_try_share_ui(host, payload, hwnd)) {
     out_res->outcome = NV_SHARE_WIN_OUTCOME_COMPLETED;
     nv_share_win_set_activity(out_res, "windows.share_ui");

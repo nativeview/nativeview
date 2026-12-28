@@ -3,10 +3,12 @@
 use taffy::geometry::{AbsoluteAxis, Line, Point, Rect, Size};
 use taffy::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignmentSafety,
-    AvailableSpace, Contain, Direction, FlexDirection, Overflow,
+    AvailableSpace, Contain, Direction, FlexDirection, Overflow, Position,
 };
 use taffy::tree::{
-    LayoutInput, LayoutPartialTree, NodeId, RequestedAxis, RunMode, ScrollableOverflow, SizingMode,
+    AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, LayoutFlexboxContainer, LayoutInput,
+    LayoutPartialTree, NodeId, OofCandidate, OofCandidates, RequestedAxis, RunMode,
+    ScrollableOverflow, SizingMode,
 };
 
 use super::super::view::LayoutView;
@@ -547,4 +549,69 @@ pub(in crate::taffy_store) fn finalize_scrollable_overflow(
 pub(super) fn overflow_auto_min_main(overflow: Point<Overflow>, dir: FlexDirection) -> Option<f32> {
     let axis_overflow = if dir.is_row_dir() { overflow.x } else { overflow.y };
     axis_overflow.is_scroll_container().then_some(0.0)
+}
+
+/// Pushes a direct out-of-flow list-marker child into `candidates` with the exact static position
+/// Taffy 0.17.0's `collect_oof_candidates` computes for a non-reversed `NoWrap` 1D flex container.
+pub(super) fn push_flex1d_oof_marker(
+    tree: &LayoutView<'_>,
+    child: NodeId,
+    order: u32,
+    c: &Algo1D,
+    candidates: &mut OofCandidates,
+) {
+    use taffy::CoreStyle;
+    use taffy::style::FlexboxItemStyle;
+    let style = tree.get_flexbox_child_style(child);
+    let align_self = resolve_normal_alignment(style.align_self().unwrap_or(c.align_items))
+        .resolve_self_relative(style.direction(), c.layout_direction, c.is_column);
+    drop(style);
+    let dir = c.dir;
+    let main_is_rtl = c.is_row && c.layout_direction.is_rtl();
+    let cross_is_rtl = !c.is_row && c.layout_direction.is_rtl();
+    let main_area = Line {
+        start: c.content_box_inset.main_start_val(dir),
+        end: c.container_size.main_val(dir) - c.content_box_inset.main_end_val(dir),
+    };
+    let cross_area = Line {
+        start: c.content_box_inset.cross_start_val(dir),
+        end: c.container_size.cross_val(dir) - c.content_box_inset.cross_end_val(dir),
+    };
+    let main_edge = match (c.justify_content.keyword(), main_is_rtl) {
+        (AlignContentKeyword::SpaceBetween | AlignContentKeyword::Normal | AlignContentKeyword::Stretch | AlignContentKeyword::FlexStart, false)
+        | (AlignContentKeyword::FlexEnd, true)
+        | (AlignContentKeyword::Start, false)
+        | (AlignContentKeyword::End, true) => AxisStaticEdge::Start,
+        (AlignContentKeyword::SpaceEvenly | AlignContentKeyword::SpaceAround | AlignContentKeyword::Center, _) => {
+            AxisStaticEdge::Center
+        }
+        _ => AxisStaticEdge::End,
+    };
+    let cross_edge_for = |kw: AlignItemsKeyword| match (kw, cross_is_rtl) {
+        (AlignItemsKeyword::Start | AlignItemsKeyword::Baseline | AlignItemsKeyword::Stretch | AlignItemsKeyword::FlexStart, false)
+        | (AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd, true) => AxisStaticEdge::Start,
+        (AlignItemsKeyword::Center, _) => AxisStaticEdge::Center,
+        _ => AxisStaticEdge::End,
+    };
+    let main = AxisStaticPosition {
+        area: main_area,
+        align: AxisStaticAlign { keyword: main_edge, fallback: AxisStaticEdge::Start, safety: AlignmentSafety::Unsafe },
+    };
+    let cross = AxisStaticPosition {
+        area: cross_area,
+        align: AxisStaticAlign {
+            keyword: cross_edge_for(align_self.keyword),
+            fallback: match align_self.safety {
+                AlignmentSafety::Safe => AxisStaticEdge::Start,
+                AlignmentSafety::Default | AlignmentSafety::Unsafe => cross_edge_for(align_self.keyword),
+            },
+            safety: align_self.safety,
+        },
+    };
+    candidates.push(OofCandidate {
+        node: child,
+        order,
+        position: Position::Absolute,
+        static_position: if c.is_row { Point { x: main, y: cross } } else { Point { x: cross, y: main } },
+    });
 }

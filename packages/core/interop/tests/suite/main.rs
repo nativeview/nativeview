@@ -10,6 +10,10 @@ mod flyout_zero_alloc;
 mod reactive_traits;
 #[cfg(feature = "traits")]
 mod traits;
+#[cfg(feature = "traits")]
+mod traits_browser_alignment;
+#[cfg(feature = "traits")]
+mod traits_display_corners;
 #[cfg(feature = "window")]
 mod window_manager;
 mod zero_alloc;

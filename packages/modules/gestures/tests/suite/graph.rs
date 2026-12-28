@@ -172,23 +172,23 @@ fn the_graph_lays_out_groups_leaves_and_relations() {
     );
     let root = v.group(0).unwrap();
     assert!(
-        root.implicit && root.parent == NO_PARENT,
+        root.implicit && root.parent.is_none(),
         "several gestures share an implicit race root"
     );
     let excl = v.group(1).unwrap();
-    assert_eq!((excl.parent, excl.position, excl.implicit), (0, 0, false));
+    assert_eq!((excl.parent.raw(), excl.position, excl.implicit), (0, 0, false));
     let leaves: Vec<_> = v.leaves().collect();
     assert_eq!(
         leaves[0].recognizer,
         Recognizer::Tap(TapConfig::new().count(2))
     );
     assert_eq!(
-        (leaves[0].parent, leaves[0].position, leaves[0].handle),
+        (leaves[0].parent.raw(), leaves[0].position, leaves[0].handle),
         (1, 0, h1),
         "a group handle names its leaves"
     );
     assert_eq!(
-        (leaves[1].parent, leaves[1].position, leaves[1].handle),
+        (leaves[1].parent.raw(), leaves[1].position, leaves[1].handle),
         (1, 1, h1)
     );
     assert_eq!(
@@ -197,7 +197,7 @@ fn the_graph_lays_out_groups_leaves_and_relations() {
         "every pan field round-trips"
     );
     assert_eq!(
-        (leaves[2].parent, leaves[2].position, leaves[2].priority),
+        (leaves[2].parent.raw(), leaves[2].position, leaves[2].priority),
         (0, 1, TreePriority::High)
     );
     let rels: Vec<_> = v
@@ -216,7 +216,7 @@ fn the_graph_lays_out_groups_leaves_and_relations() {
     assert_eq!(
         (
             single.view().unwrap().group_count(),
-            single.view().unwrap().leaf(0).unwrap().parent
+            single.view().unwrap().leaf(0).unwrap().parent.raw()
         ),
         (0, NO_PARENT)
     );

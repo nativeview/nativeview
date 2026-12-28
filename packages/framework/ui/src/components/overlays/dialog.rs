@@ -1,37 +1,48 @@
 //! Accessible modal [`Dialog`] / [`Modal`] overlay emitting native HTML5 `<dialog closedby="...">`
 //! and Invoker Commands on Web while preserving native Skia/Headless [`FocusTrap`]
-//! (`Tab`/`Shift+Tab` wrap-around + focus restoration) and backdrop scrim dismissal.
+//! (`Tab`/`Shift+Tab` wrap-around + focus restoration), [`SheetPresenter`] subtle background
+//! scaling (honoring reduced motion), automatic bottom-sheet presentation below the compact
+//! breakpoint (`responsive: true`), and backdrop scrim dismissal.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
-use nativeview_interop::traits::{use_trait, SizeClass};
-use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal};
+use nativeview_abi::{EdgeInsets, InteractionEvent};
+use nativeview_interop::traits::{ContainerSize, HostToolkit, ReducedMotion, SizeClass, use_trait};
+use nativeview_primitives::sheet::{
+    DragHandoff, PresenterEffectConfig, SheetDetent, SheetEdge, SheetSnapOutcome, SheetState,
+    SheetToken, use_sheet_presenter,
+};
+use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Display};
+use nativeview_tables::shape::{CornerKind, CornerSpec};
+use nativeview_tables::tables::{AriaRole, Display, Side};
+use nativeview_tables::{LayoutDirection, PositionMode};
 use nativeview_view::{
-    component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    View, component, use_node_rect, use_node_ref, use_safe_area_insets,
 };
 
-use crate::parts::{register_trap_cleanup, TrapCleanupState};
-use crate::parts::OverlaySpec;
-use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::parts::use_modal_close_latch_with;
+use crate::components::interactive::{InteractionProps, use_instance_id};
+use crate::components::pan::{PanPhase, pan_modifier};
 use crate::focus::{
-    current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusTrapAction,
-    FocusableEntry,
+    FocusTrap, FocusTrapAction, current_focused_id, notify_focus_scope, use_focus_scope,
+};
+use crate::parts::{
+    OverlaySpec, TrapCleanupState, register_trap_cleanup, use_modal_close_latch_with,
 };
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, DialogRecipe, DialogRecipeProps, DialogSlots,
+    DialogRecipe, DialogRecipeProps, DialogSlots, merge_slot_and_class, try_use_recipe_theme,
 };
-use crate::theme::{use_theme, Layer};
+use crate::theme::{Layer, use_theme};
+use nativeview_primitives::LiveFocusTrapSync;
+use nativeview_primitives::focus::notify_focus_scope_restored;
 
 /// Accessible modal dialog emitting native HTML5 `<dialog closedby="...">` + Invoker Commands
 /// on Web while preserving native Skia/Headless [`FocusTrap`] (`Tab`/`Shift+Tab` wrap-around +
-/// focus restoration) and backdrop scrim dismissal.
+/// focus restoration), subtle [`SheetPresenter`] background scale (honoring reduced motion),
+/// responsive bottom-sheet presentation below the compact breakpoint, and backdrop scrim dismissal.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Dialog(
@@ -42,7 +53,8 @@ pub fn Dialog(
     #[prop(default)] trigger_label: OptTextProp,
     #[prop(default)] close_label: OptTextProp,
     #[prop(default = false)] keep_mounted: bool,
-    #[prop(default)] focusable_ids: Prop<Vec<String>>,
+    #[prop(default = true)] responsive: Prop<bool>,
+    #[prop(default)] presenter_effect: OptProp<PresenterEffectConfig>,
     #[prop(default)] previous_focus: OptTextProp,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = true)] close_on_backdrop: Prop<bool>,
@@ -58,11 +70,12 @@ pub fn Dialog(
     children: ChildrenFn,
 ) -> impl View {
     let open_copy = open.into_copy();
+    let responsive_copy = responsive.into_copy();
+    let presenter_eff_copy = presenter_effect.into_copy();
     let title_copy = title.into_copy();
     let desc_copy = description.into_copy();
     let trigger_copy = trigger_label.into_copy();
     let close_copy = close_label.into_copy();
-    let focusable_copy = focusable_ids.into_copy();
     let prev_focus_copy = previous_focus.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
     let close_bd_copy = close_on_backdrop.into_copy();
@@ -78,6 +91,9 @@ pub fn Dialog(
         close: slot_close,
         ..
     } = slots;
+
+    let is_bottom_sheet =
+        move || responsive_copy.get() && matches!(use_trait::<SizeClass>(), SizeClass::Compact);
 
     let resolve_dialog_slots = move || {
         let props = DialogRecipeProps {
@@ -102,67 +118,53 @@ pub fn Dialog(
     let title_id_str = format!("{base_id}-title");
     let desc_id_str = format!("{base_id}-description");
 
-    let focus_scope = use_focus_scope();
-    let cleanup = Rc::new(RefCell::new(TrapCleanupState::default()));
-    register_trap_cleanup(Rc::clone(&cleanup), focus_scope);
-
-    let trap = LocalSignal::new(untrack(|| {
-        focusable_copy.with(|ids| FocusTrap::from_ids(ids.iter().cloned()))
-    }));
-
-    create_effect(move || {
-        focusable_copy.with(|ids| {
-            let needs_sync = trap.with_untracked(|t| {
-                let existing = t.scope().items();
-                existing.len() != ids.len()
-                    || existing
-                        .iter()
-                        .zip(ids.iter())
-                        .any(|(entry, fid)| entry.disabled || entry.id != *fid)
-            });
-            if needs_sync {
-                trap.with_mut(|t| {
-                    t.scope_mut()
-                        .set_items(ids.iter().cloned().map(FocusableEntry::new).collect());
-                });
+    // Register with enclosing `SheetPresenter` so opening a Dialog subtly scales the background
+    // workspace (matching `Sheet`, honoring `ReducedMotion`).
+    let presenter = use_sheet_presenter();
+    let presenter_token = StoredValue::new(Option::<SheetToken>::None);
+    let sync_presenter = move |is_open: bool, drag_progress: Option<f32>| {
+        let Some(p) = presenter else { return };
+        let compact_sheet = untrack(is_bottom_sheet);
+        let eff = untrack(|| presenter_eff_copy.get()).or(Some(if compact_sheet {
+            PresenterEffectConfig::CARD
+        } else {
+            PresenterEffectConfig::DIALOG
+        }));
+        if is_open {
+            let prog = drag_progress.unwrap_or(1.0).clamp(0.0, 1.0);
+            if let Some(tok) = presenter_token.get() {
+                p.update(tok, Side::Bottom, prog, eff);
+            } else {
+                let tok = p.register(Side::Bottom, prog, eff);
+                presenter_token.set(Some(tok));
             }
-        });
+        } else if let Some(tok) = presenter_token.try_write(Option::take).ok().flatten() {
+            let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+            p.unregister(tok, is_live);
+        }
+    };
+    if untrack(|| open_copy.get()) {
+        sync_presenter(true, None);
+    }
+    on_cleanup(move || {
+        if let Some(p) = presenter
+            && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten()
+        {
+            p.unregister(tok, true);
+        }
     });
 
-    let cleanup_tr = Rc::clone(&cleanup);
+    let focus_scope = use_focus_scope();
+    let cleanup = Rc::new(RefCell::new(TrapCleanupState {
+        on_focus_change,
+        ..TrapCleanupState::default()
+    }));
+    let trap = LocalSignal::new(FocusTrap::default());
+
+    // `LiveFocusTrapSync` handles live `NodeStore` activation & `keep_mounted` close validation;
+    // `register_trap_cleanup` validates return focus against `cx.tx.store()` on unmount.
     let latch = use_modal_close_latch_with(open_copy, move |is_open| {
-        if is_open {
-            let prev = untrack(|| prev_focus_copy.get())
-                .map(Cow::into_owned)
-                .or_else(current_focused_id);
-            let initial_focus = trap.with_mut(|t| t.activate(prev.clone()).map(str::to_owned));
-            {
-                let mut c = cleanup_tr.borrow_mut();
-                c.active = true;
-                c.previous_focus = prev;
-                c.active_focus = initial_focus.clone();
-            }
-            if let Some(ref fid) = initial_focus {
-                notify_focus_scope(fid);
-            }
-            if let Some(handler) = on_focus_change {
-                let _ = handler.try_call(initial_focus);
-            }
-        } else if trap.with_untracked(|t| t.is_open()) {
-            let restored = trap.with_mut(|t| t.deactivate());
-            {
-                let mut c = cleanup_tr.borrow_mut();
-                c.active = false;
-                c.previous_focus = None;
-                c.active_focus = None;
-            }
-            if let Some(ref fid) = restored {
-                notify_focus_scope(fid);
-            }
-            if let Some(handler) = on_focus_change {
-                let _ = handler.try_call(restored);
-            }
-        }
+        sync_presenter(is_open, None);
     });
 
     let dismiss = Callback::new(move |()| {
@@ -191,6 +193,56 @@ pub fn Dialog(
         let st = slot_title.clone();
         let sd = slot_description.clone();
         let sc = slot_close.clone();
+        let panel_ref = use_node_ref();
+        let panel_rect = use_node_rect(panel_ref);
+        let inner_scroll = StoredValue::new(0.0f32);
+        let compact_sheet = LocalSignal::new(untrack(|| {
+            let cs = use_trait::<ContainerSize>();
+            let vp_h = if cs.height.is_finite() && cs.height > 100.0 {
+                cs.height
+            } else {
+                800.0
+            };
+            SheetState::new(SheetEdge::Bottom, &[SheetDetent::FitContent], 0, vp_h)
+                .with_dismissible(close_bd_copy.get())
+                .with_reduced_motion(use_trait::<ReducedMotion>())
+                .with_open_immediate(true)
+        }));
+        // Sync live viewport height, measured height, dismissibility, reduced motion, reset
+        // `compact_sheet` on every logical reopen (so keep_mounted / built-in trigger never
+        // reopens translated offscreen after an accepted swipe dismiss), and cancel active drags
+        // when leaving the compact breakpoint.
+        create_effect(move || {
+            let is_open = open_copy.get();
+            let cs = use_trait::<ContainerSize>();
+            let vp_h = if cs.height.is_finite() && cs.height > 100.0 {
+                cs.height
+            } else {
+                800.0
+            };
+            let measured = panel_rect.get().map(|r| r.height);
+            let dis = close_bd_copy.get();
+            let rm = use_trait::<ReducedMotion>();
+            let in_sheet = is_bottom_sheet();
+            compact_sheet.with_mut(|s| {
+                s.set_reduced_motion(rm);
+                s.set_content_extent(measured);
+                s.sync_config(
+                    SheetEdge::Bottom,
+                    &[SheetDetent::FitContent],
+                    vp_h,
+                    dis,
+                    None,
+                );
+                if is_open && (!s.is_open() || (!in_sheet && s.is_dragging())) {
+                    let _ = s.cancel_pending_drag();
+                    s.open_at(0, false);
+                }
+            });
+            if is_open {
+                sync_presenter(true, None);
+            }
+        });
 
         let dialog_mod = crate::parts::html_dialog_mod(move || {
             let theme = use_theme();
@@ -210,6 +262,81 @@ pub fn Dialog(
                 .with_return_focus_id(return_focus),
                 Vec::new(),
             )
+        });
+
+        let sheet_grabber = Show::new(is_bottom_sheet, move || {
+            Node::new()
+                .data_slot("dialog-handle")
+                .aria(AriaProps::new().hidden(true))
+                .style(move || {
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_row()
+                        .justify_content(nativeview_abi::FlexJustify::Center)
+                        .padding_y(4.0)
+                })
+                .child(Node::new().style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .min_width_px(36.0)
+                        .min_height_px(4.0)
+                        .border_radius(999.0)
+                        .bg(theme.border.strong)
+                }))
+        });
+
+        let compact_pan = pan_modifier(move |pan| {
+            if !untrack(is_bottom_sheet) || !untrack(|| close_bd_copy.get()) {
+                return;
+            }
+            match pan.phase {
+                PanPhase::Start => {
+                    compact_sheet.with_mut(|s| s.begin_drag(false));
+                }
+                PanPhase::Move => {
+                    let moved = compact_sheet.with_mut(|s| {
+                        matches!(
+                            s.update_drag_2d(
+                                LayoutDirection::Ltr,
+                                pan.total_dx,
+                                pan.total_dy,
+                                inner_scroll.get(),
+                            ),
+                            DragHandoff::SheetMoved { .. }
+                        )
+                    });
+                    if moved {
+                        let prog = compact_sheet.with_untracked(|s| s.progress());
+                        sync_presenter(true, Some(prog));
+                    }
+                }
+                PanPhase::Cancel => {
+                    compact_sheet.with_mut(|s| {
+                        let _ = s.cancel_pending_drag();
+                        s.open_at(0, false);
+                    });
+                    sync_presenter(true, Some(1.0));
+                }
+                PanPhase::End => {
+                    if !compact_sheet.with_untracked(|s| s.is_dragging()) {
+                        let _ = compact_sheet.with_mut(|s| s.cancel_pending_drag());
+                        return;
+                    }
+                    let outcome = compact_sheet
+                        .with_mut(|s| s.end_drag_2d(LayoutDirection::Ltr, pan.vx, pan.vy, false));
+                    if matches!(outcome, SheetSnapOutcome::Dismissed) {
+                        let _ = dismiss.try_call(());
+                        // If parent vetoed dismiss (`open` stays true), restore sheet cleanly.
+                        if untrack(|| open_copy.get()) {
+                            compact_sheet.with_mut(|s| s.open_at(0, false));
+                            sync_presenter(true, Some(1.0));
+                        }
+                    } else {
+                        compact_sheet.with_mut(|s| s.open_at(0, false));
+                        sync_presenter(true, Some(1.0));
+                    }
+                }
+            }
         });
 
         let tid_for_aria = tid_str.clone();
@@ -268,11 +395,61 @@ pub fn Dialog(
             },
         );
 
+        let cleanup_sync = Rc::clone(&cleanup);
+        // Register inside the panel scope so both `Show` unmount (`keep_mounted: false`) and
+        // full component unmount run store-validated return-focus cleanup cleanly.
+        register_trap_cleanup(trap, Rc::clone(&cleanup), focus_scope);
+        let focus_sync =
+            LiveFocusTrapSync::new(open_copy, panel_ref, move |store, root, is_open| {
+                if is_open && !trap.with_untracked(|t| t.is_open()) {
+                    let prev = untrack(|| prev_focus_copy.get())
+                        .filter(|pf| !pf.is_empty())
+                        .map(Cow::into_owned)
+                        .or_else(current_focused_id);
+                    let initial_focus =
+                        trap.with_mut(|t| t.activate_in_store(store, root, prev.clone()));
+                    let prev_node = trap.with_untracked(|t| t.previous_focus_node());
+                    {
+                        let mut c = cleanup_sync.borrow_mut();
+                        c.active = true;
+                        c.trap_root = Some(root);
+                        c.previous_focus = prev;
+                        c.previous_focus_node = prev_node;
+                        c.active_focus = initial_focus.clone();
+                    }
+                    if let Some(ref fid) = initial_focus {
+                        notify_focus_scope(fid);
+                    }
+                    if let Some(handler) = on_focus_change {
+                        let _ = handler.try_call(initial_focus);
+                    }
+                } else if !is_open && trap.with_untracked(|t| t.is_open()) {
+                    let restored = trap.with_mut(|t| t.deactivate_in_store(store));
+                    {
+                        let mut c = cleanup_sync.borrow_mut();
+                        c.active = false;
+                        c.trap_root = None;
+                        c.previous_focus = None;
+                        c.previous_focus_node = None;
+                        c.active_focus = None;
+                    }
+                    if let Some(ref fid) = restored {
+                        notify_focus_scope_restored(fid);
+                    }
+                    if let Some(handler) = on_focus_change {
+                        let _ = handler.try_call(restored);
+                    }
+                }
+            });
+
         let mut node = Node::new()
+            .node_ref(panel_ref)
             .debug_id(dialog_id_for_node.clone())
             .test_id(b_id)
             .data_slot("dialog-root")
             .with(dialog_mod)
+            .with(compact_pan)
+            .on_scroll(move |cx| inner_scroll.set(cx.event().y().max(0.0)))
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Dialog)
@@ -285,7 +462,7 @@ pub fn Dialog(
                         desc_copy.get().map(|_| Cow::Owned(did_for_aria.clone()))
                     })))
                     .controls(OptTextProp::Derived(Box::new(move || {
-                        trap.with(|t| t.active().map(|s| Cow::Owned(s.to_owned())))
+                        trap.with(|t| t.active_dom_id().map(|s| Cow::Owned(s.to_owned())))
                     }))),
             )
             .with(InteractionProps::new().focusable(true).tab_index(-1i16))
@@ -293,9 +470,33 @@ pub fn Dialog(
                 merge_slot_and_class(resolve_dialog_slots().root, sr.clone(), class_copy.get())
             })
             .style(move || {
-                TypedStyle::new()
-                    .z_index(Layer::Modal.z() + 1)
-                    .merge_opt(nv_style_copy.get().as_ref())
+                let mut s = TypedStyle::new().z_index(Layer::Modal.z() + 1);
+                if is_bottom_sheet() {
+                    let theme = use_theme();
+                    let safe = use_safe_area_insets();
+                    let r = CornerSpec::new(theme.radius.lg.max(16.0), CornerKind::Squircle);
+                    let sq = CornerSpec::new(0.0, CornerKind::Round);
+                    s = s
+                        .position(PositionMode::Fixed)
+                        .inset_left_px(0.0)
+                        .inset_right_px(0.0)
+                        .inset_bottom_px(0.0)
+                        .width_pct(100.0)
+                        .max_width_pct(100.0)
+                        .max_height_pct(90.0)
+                        .corners(r, r, sq, sq)
+                        .add_padding_insets(EdgeInsets {
+                            top: 0.0,
+                            right: safe.right,
+                            bottom: safe.bottom,
+                            left: safe.left,
+                        });
+                    let dy = compact_sheet.with(|sh| sh.translate_xy(LayoutDirection::Ltr).1);
+                    if dy > 0.5 && !use_trait::<ReducedMotion>() {
+                        s = s.translate_y(dy);
+                    }
+                }
+                s.merge_opt(nv_style_copy.get().as_ref())
             })
             .on_press(move |cx| cx.stop_propagation())
             .on_custom("close", move |_| {
@@ -308,7 +509,11 @@ pub fn Dialog(
                 let ev = cx.event();
                 if ev.key() == "Tab" {
                     let shift = ev.shift();
-                    let outcome = trap.with_mut(|t| t.handle_key("Tab", shift));
+                    let root = cx.current_target();
+                    let focused = Some(cx.target());
+                    let outcome = trap.with_mut(|t| {
+                        t.handle_key_in_store(cx.store(), root, focused, "Tab", shift)
+                    });
                     if let FocusTrapAction::FocusChanged(next_id) = outcome {
                         cx.stop_propagation();
                         cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
@@ -319,10 +524,12 @@ pub fn Dialog(
                     }
                 }
             })
+            .child(sheet_grabber)
             .child(title_view)
             .child(desc_view)
             .child(children.call())
-            .child(close_btn_view);
+            .child(close_btn_view)
+            .child(focus_sync);
         if let Some(m) = extra_with {
             node = node.with(m);
         }
@@ -352,7 +559,9 @@ pub fn Dialog(
                         resolve_dialog_slots().trigger.merge(strig.clone())
                     })))
                     .with(tinv)
-                    .children(Text(move || trigger_copy.get().unwrap_or(Cow::Borrowed(""))));
+                    .children(Text(move || {
+                        trigger_copy.get().unwrap_or(Cow::Borrowed(""))
+                    }));
                 if let Some(handler) = on_open_change {
                     pb = pb.on_press(move |()| {
                         let _ = handler.try_call(true);
@@ -364,11 +573,8 @@ pub fn Dialog(
         let dlg = build_dialog_node(Some(with));
         AnyView::new(Node::new().child(trig_view).child(dlg))
     } else if with.is_empty() {
-        // Zero in-flow backdrop wrapper: mount directly into region when `open` is true.
         AnyView::new(Show::new(open_copy, move || build_dialog_node(None)))
     } else {
-        // Keep caller `with` modifiers on a non-unmounting `display: contents` host so repeated
-        // open -> close -> open cycles preserve every modifier with zero extra layout boxes.
         AnyView::new(
             Node::new()
                 .style(TypedStyle::new().display(Display::Contents))

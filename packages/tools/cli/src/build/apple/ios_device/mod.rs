@@ -6,6 +6,7 @@ mod host;
 mod plan;
 #[cfg(test)]
 mod tests;
+pub(crate) mod validate;
 mod xcodebuild;
 
 use std::env;
@@ -35,7 +36,7 @@ use crate::cargo_env::{build_artifact_with_rustc_args, AppContext, BuildProfile,
 
 #[allow(unused_imports)]
 pub(crate) use config::{
-    apply_plist_build_number, resolve_asc_auth, resolve_asc_auth_from,
+    apply_plist_build_number, parse_ios_export_method, resolve_asc_auth, resolve_asc_auth_from,
     validate_build_number, AscAuthKey, IosExportMethod,
 };
 #[allow(unused_imports)]
@@ -47,6 +48,15 @@ pub(crate) use host::{
     IOS_STATIC_HOST_CMAKE_TARGET, NV_APP_FRAMEWORK_NAME,
 };
 pub(crate) use plan::format_ios_device_plan;
+#[allow(unused_imports)]
+pub(crate) use validate::{
+    extract_plist_cf_bundle_executable_from_bytes, inspect_macho_slices,
+    inspect_macho_slices_from_bytes, is_disallowed_ios_dylib_load_for_distribution,
+    reconcile_ios_framework_dir, validate_ios_device_bundle,
+    validate_ios_device_bundle_distribution_eligibility, validate_ios_device_link_manifest,
+    validate_ios_device_staging_frameworks, validate_ios_device_xcodeproj_distribution_eligibility,
+    IosBundleValidationMode,
+};
 
 /// Options controlling `nv build/run -t ios`.
 #[derive(Debug, Clone, Default)]
@@ -99,23 +109,13 @@ pub(crate) fn build_ios_device_app(
 ) -> Result<IosDeviceBuildOutput, String> {
     let release = profile.is_release();
     let clip_profile = clip_profile_opt.unwrap_or_else(|| {
-        resolve_build_profile(
-            release,
-            profile.is_size_opt(),
-            manifest.build.size_profile,
-            BuildTarget::Ios,
-            true,
-        )
+        resolve_build_profile(release, profile.is_size_opt(), manifest.build.size_profile, BuildTarget::Ios, true)
     });
     if opts.app_clip && manifest.apple.app_clip.is_none() {
-        return Err(
-            "--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned(),
-        );
+        return Err("--app-clip requires an `[apple.app_clip]` section in nativeview.toml".to_owned());
     }
     if !has_rust_target_installed(IOS_DEVICE_RUST_TARGET, &app.workspace_root) {
-        return Err(format!(
-            "Rust target '{IOS_DEVICE_RUST_TARGET}' is not installed. Run: rustup target add {IOS_DEVICE_RUST_TARGET}"
-        ));
+        return Err(format!("Rust target '{IOS_DEVICE_RUST_TARGET}' is not installed. Run: rustup target add {IOS_DEVICE_RUST_TARGET}"));
     }
     let sdkroot = resolve_apple_sdk("iphoneos")?;
     let min_ios = manifest.apple.min_ios.as_str();
@@ -124,72 +124,40 @@ pub(crate) fn build_ios_device_app(
     let display_name = manifest.resolved_name(&info);
     let bundle_id = manifest.resolved_id(&info);
     let framework_bundle_id = format!("{bundle_id}.nvapp");
-
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
-
-    let clip_merged_features = manifest
-        .apple
-        .app_clip
-        .as_ref()
-        .map(|c| merge_app_clip_features(c, features));
+    fs::create_dir_all(out_dir).map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
+    let clip_merged_features = manifest.apple.app_clip.as_ref().map(|c| merge_app_clip_features(c, features));
     let clip_distinct_fw = manifest
         .apple
         .app_clip
         .as_ref()
         .is_some_and(|c| app_clip_has_distinct_rust_config(c, features) || clip_profile != profile);
-    let (framework_dir, static_app_lib, clip_static_app_lib): (
-        Option<PathBuf>,
-        Option<BuiltStaticAppLib>,
-        Option<BuiltStaticAppLib>,
-    ) = if opts.pair_only {
-        println!(
-            "==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac)."
-        );
-        (None, None, None)
-    } else if static_link {
-        let env = ios_cargo_env(Some(&sdkroot), min_ios);
-        let leaf_spec = StaticLeafSpec::for_app(
-            app,
-            sdk_root.path(),
-            wire_enabled,
-            features,
-            profile,
-            Some(IOS_DEVICE_RUST_TARGET),
-            env.clone(),
-            false,
-        );
-        println!(
-            "==> Building unified static runtime+app archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
-            app.package_name
-        );
-        let main_static_lib = build_static_app_lib(&leaf_spec)?;
-        let clip_static_lib = if let Some(clip) = manifest.apple.app_clip.as_ref()
-            && let Some((clip_ndf, clip_feats)) = clip_merged_features.as_ref()
-            && clip_distinct_fw
-        {
-            let clip_leaf = app_clip_static_leaf_spec(
-                app,
-                clip_crate,
-                sdk_root.path(),
-                clip,
-                wire_enabled,
-                *clip_ndf,
-                clip_feats,
-                clip_profile,
-                IOS_DEVICE_RUST_TARGET,
-                env,
+    let (framework_dir, static_app_lib, clip_static_app_lib): (Option<PathBuf>, Option<BuiltStaticAppLib>, Option<BuiltStaticAppLib>) =
+        if opts.pair_only {
+            println!("==> Skipping iOS (aarch64-apple-ios) app cross-compile (live-pairing thin client; Rust app runs on Mac).");
+            (None, None, None)
+        } else if static_link {
+            let env = ios_cargo_env(Some(&sdkroot), min_ios);
+            let leaf_spec = StaticLeafSpec::for_app(
+                app, sdk_root.path(), wire_enabled, features, profile,
+                Some(IOS_DEVICE_RUST_TARGET), env.clone(), false,
             );
-            println!(
-                "==> Building unified static App Clip archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
-                clip_leaf.app_package_name
-            );
-            Some(build_static_app_lib(&clip_leaf)?)
+            println!("==> Building unified static runtime+app archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...", app.package_name);
+            let main_static_lib = build_static_app_lib(&leaf_spec)?;
+            let clip_static_lib = if let Some(clip) = manifest.apple.app_clip.as_ref()
+                && let Some((clip_ndf, clip_feats)) = clip_merged_features.as_ref()
+                && clip_distinct_fw
+            {
+                let clip_leaf = app_clip_static_leaf_spec(
+                    app, clip_crate, sdk_root.path(), clip, wire_enabled, *clip_ndf, clip_feats,
+                    clip_profile, IOS_DEVICE_RUST_TARGET, env,
+                );
+                println!("==> Building unified static App Clip archive '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...", clip_leaf.app_package_name);
+                Some(build_static_app_lib(&clip_leaf)?)
+            } else {
+                None
+            };
+            (None, Some(main_static_lib), clip_static_lib)
         } else {
-            None
-        };
-        (None, Some(main_static_lib), clip_static_lib)
-    } else {
         println!(
             "==> Building app cdylib '{}' ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
             app.package_name
@@ -211,10 +179,19 @@ pub(crate) fn build_ios_device_app(
             &dylib,
         )?;
         if release && cfg!(target_os = "macos") {
+            let bin = fw.join(NV_APP_FRAMEWORK_NAME);
+            let dsym_root = out_dir.join("FrameworkDSYMs");
+            fs::create_dir_all(&dsym_root)
+                .map_err(|e| format!("failed to create '{}': {e}", dsym_root.display()))?;
+            let dsym = dsym_root.join(format!("{NV_APP_FRAMEWORK_NAME}.framework.dSYM"));
+            if dsym.exists() {
+                let _ = fs::remove_dir_all(&dsym);
+            }
             run_checked(
-                "strip",
-                &["-x".to_owned(), fw.join(NV_APP_FRAMEWORK_NAME).display().to_string()],
+                "dsymutil",
+                &[bin.display().to_string(), "-o".to_owned(), dsym.display().to_string()],
             )?;
+            run_checked("strip", &["-x".to_owned(), bin.display().to_string()])?;
         }
         if let Some(clip) = manifest.apple.app_clip.as_ref()
             && clip_distinct_fw
@@ -229,7 +206,7 @@ pub(crate) fn build_ios_device_app(
                 min_ios,
             );
             let clip_rustc_args = if clip_profile.is_size_opt() {
-                ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, false)
+                ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, release)
             } else {
                 ios_device_app_clip_rustc_args(NV_APP_FRAMEWORK_NAME, clip, release)
             };
@@ -251,14 +228,26 @@ pub(crate) fn build_ios_device_app(
                 &clip_dylib,
             )?;
             if release && cfg!(target_os = "macos") {
+                let bin = clip_fw.join(NV_APP_FRAMEWORK_NAME);
+                let dsym_root = out_dir.join("ClipFrameworkDSYMs");
+                fs::create_dir_all(&dsym_root)
+                    .map_err(|e| format!("failed to create '{}': {e}", dsym_root.display()))?;
+                let dsym = dsym_root.join(format!("{NV_APP_FRAMEWORK_NAME}.framework.dSYM"));
+                if dsym.exists() {
+                    let _ = fs::remove_dir_all(&dsym);
+                }
                 run_checked(
-                    "strip",
-                    &["-x".to_owned(), clip_fw.join(NV_APP_FRAMEWORK_NAME).display().to_string()],
+                    "dsymutil",
+                    &[bin.display().to_string(), "-o".to_owned(), dsym.display().to_string()],
                 )?;
+                run_checked("strip", &["-x".to_owned(), bin.display().to_string()])?;
             }
         }
         (Some(fw), None, None)
     };
+    let keep_main_dsym = release && !opts.pair_only && !static_link;
+    let keep_clip_dsym = keep_main_dsym && manifest.apple.app_clip.is_some() && clip_distinct_fw;
+    crate::build::hygiene::privacy::reconcile_framework_dsym_dirs(out_dir, keep_main_dsym, keep_clip_dsym)?;
 
     let (merged_host_lib, link_manifest) = ensure_ios_static_host(
         sdk_root,
@@ -390,10 +379,17 @@ pub(crate) fn build_ios_device_app(
         true,
     )?;
 
+    let (pruned_main, main_prune_report) = crate::build::hygiene::permissions::prune_unreachable_permissions(
+        manifest, &app.host_modules, &app.module_permissions, wire_enabled,
+    );
+    if let Some(msg) = main_prune_report.summary_line() { println!("==> iOS packaging hygiene: {msg}"); }
+    crate::build::hygiene::permissions::verify_apple_purpose_strings(
+        &pruned_main, &app.host_modules, &app.module_permissions,
+    )?;
     let mut info_plist_xml = if !release || opts.pair_only {
-        manifest.emit_ios_sim_info_plist(&info)
+        pruned_main.emit_ios_sim_info_plist(&info)
     } else {
-        manifest.emit_ios_info_plist(&info)
+        pruned_main.emit_ios_info_plist(&info)
     };
     info_plist_xml = apply_plist_build_number(&info_plist_xml, opts.build_number.as_deref());
     if let Some(uri) = opts.pair_uri.as_deref().map(str::trim).filter(|s| !s.is_empty())
@@ -405,92 +401,85 @@ pub(crate) fn build_ios_device_app(
             &format!("  <key>NvPairURI</key>\n  <string>{escaped}</string>\n"),
         );
     }
-    let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
+    let entitlements_xml = pruned_main.emit_ios_entitlements_plist_with_team(team_id.as_deref());
 
     let clip_exe = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_executable(&info));
     let clip_disp = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_name(&info));
     let clip_bid = manifest.apple.app_clip.as_ref().map(|_| manifest.resolved_app_clip_id(&info));
     let clip_fw_bid = clip_bid.as_deref().map(|id| format!("{id}.nvapp"));
-    let clip_manifest_path = clip_crate
-        .map(|cc| cc.manifest_path.as_path())
-        .unwrap_or(app.manifest_path.as_path());
+    let clip_manifest_path = clip_crate.map_or(app.manifest_path.as_path(), |cc| cc.manifest_path.as_path());
     let clip_pkg = manifest.apple.app_clip.as_ref().map(|c| {
-        clip_crate
-            .map(|cc| cc.package_name.clone())
-            .or_else(|| c.package.clone())
-            .unwrap_or_else(|| app.package_name.clone())
+        clip_crate.map(|cc| cc.package_name.clone()).or_else(|| c.package.clone()).unwrap_or_else(|| app.package_name.clone())
     });
     let clip_lib = manifest.apple.app_clip.as_ref().map(|c| {
-        clip_crate
-            .map(|cc| cc.lib_name.clone())
-            .or_else(|| c.package.as_deref().map(|p| p.replace('-', "_")))
-            .unwrap_or_else(|| app.lib_name.clone())
+        clip_crate.map(|cc| cc.lib_name.clone()).or_else(|| c.package.as_deref().map(|p| p.replace('-', "_"))).unwrap_or_else(|| app.lib_name.clone())
     });
-    let clip_plist = manifest.apple.app_clip.as_ref().and_then(|_| {
-        let raw = if !release || opts.pair_only {
-            manifest.emit_ios_app_clip_sim_info_plist(&info)
+    let clip_mods_slice = resolved_clip_mods.as_deref().unwrap_or(&app.host_modules);
+    let clip_mod_perms = manifest.apple.app_clip.as_ref().map(|_| {
+        super::clip::effective_app_clip_module_permissions(app, clip_mods_slice, clip_crate)
+    });
+    let clip_mod_perms_slice: &[nativeview_cli::manifest::ModulePermission] =
+        clip_mod_perms.as_deref().unwrap_or(&[]);
+    let clip_plist = manifest.apple.app_clip.as_ref().map(|_| -> Result<Option<String>, String> {
+        let clip_manifest = if clip_mod_perms_slice != app.module_permissions.as_slice() {
+            NvManifest::load_for_app(&app.manifest_dir, clip_mod_perms_slice)
+                .map_err(|e| e.to_string())?
         } else {
-            manifest.emit_ios_app_clip_info_plist(&info)
+            manifest.clone()
         };
-        raw.map(|xml| apply_plist_build_number(&xml, opts.build_number.as_deref()))
-    });
+        let (pruned_clip, _) = crate::build::hygiene::permissions::prune_unreachable_permissions(
+            &clip_manifest, clip_mods_slice, clip_mod_perms_slice, wire_enabled,
+        );
+        crate::build::hygiene::permissions::verify_apple_purpose_strings(&pruned_clip, clip_mods_slice, clip_mod_perms_slice)?;
+        let raw = if !release || opts.pair_only {
+            pruned_clip.emit_ios_app_clip_sim_info_plist(&info)
+        } else {
+            pruned_clip.emit_ios_app_clip_info_plist(&info)
+        };
+        Ok(raw.map(|xml| apply_plist_build_number(&xml, opts.build_number.as_deref())))
+    }).transpose()?.flatten();
     let clip_ent = manifest.emit_ios_app_clip_entitlements_plist_for_xcode(&info);
-    let main_assets = manifest.resolved_assets(false);
-    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
-        manifest_dir: &app.manifest_dir,
-        bundle_root: out_dir,
-        cdn_out_dir: out_dir,
-        assets: &main_assets,
-        bundle_is_assets_dir: false,
-    })?;
-    crate::build::package::updater_config::stage_updater_config_if_needed(
-        manifest,
-        &info,
-        Some("ios"),
-        Some("arm64"),
-        &app.host_modules,
-        out_dir,
-    )?;
-    if !link_manifest.runtime_libs.is_empty() {
-        let fw_dir = out_dir.join("Frameworks");
-        fs::create_dir_all(&fw_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", fw_dir.display()))?;
-        for src_lib in &link_manifest.runtime_libs {
-            if let Some(name) = src_lib.file_name().and_then(|n| n.to_str()) {
-                let dst = fw_dir.join(name);
-                fs::copy(src_lib, &dst).map_err(|e| {
-                    format!(
-                        "failed to stage iOS runtime library '{}' -> '{}': {e}",
-                        src_lib.display(),
-                        dst.display()
-                    )
-                })?;
-                super::macos_bundle::set_mode(&dst, 0o755)?;
-                if cfg!(target_os = "macos")
-                    && crate::build::package::macos_universal::is_macho_binary(&dst)
-                {
-                    run_checked(
-                        "install_name_tool",
-                        &["-id".to_owned(), format!("@rpath/{name}"), dst.display().to_string()],
-                    )?;
-                }
-            }
-        }
-    }
-    let clip_assets_stage_rel = if manifest
+    let main_privacy_xml =
+        crate::build::hygiene::privacy::render_apple_privacy_manifest_xml(&app.host_modules);
+    let clip_privacy_xml = manifest
         .apple
         .app_clip
         .as_ref()
-        .is_some_and(|c| c.assets.is_some())
-    {
+        .map(|_| crate::build::hygiene::privacy::render_apple_privacy_manifest_xml(clip_mods_slice));
+    let main_assets = manifest.resolved_assets(false);
+    crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
+        manifest_dir: &app.manifest_dir, bundle_root: out_dir, cdn_out_dir: out_dir,
+        assets: &main_assets, bundle_is_assets_dir: false,
+    })?;
+    crate::build::package::updater_config::stage_updater_config_if_needed(
+        manifest, &info, Some("ios"), Some("arm64"), &app.host_modules, out_dir,
+    )?;
+    validate::validate_ios_device_link_manifest(&link_manifest)?;
+    let main_extra_fws = validate::reconcile_ios_framework_dir(
+        &out_dir.join("Frameworks"),
+        &link_manifest.framework_bundles,
+        !opts.pair_only && !static_link,
+    )?;
+    let clip_extra_fws = if manifest.apple.app_clip.is_some() {
+        let bundles = if let Some(cm) = clip_link_manifest.as_ref() {
+            validate::validate_ios_device_link_manifest(cm)?;
+            &cm.framework_bundles
+        } else {
+            &link_manifest.framework_bundles
+        };
+        validate::reconcile_ios_framework_dir(
+            &out_dir.join("ClipFrameworks"), bundles, !opts.pair_only && !static_link && clip_distinct_fw,
+        )?
+    } else {
+        Vec::new()
+    };
+    validate::validate_ios_device_staging_frameworks(out_dir)?;
+    let clip_assets_stage_rel = if manifest.apple.app_clip.as_ref().is_some_and(|c| c.assets.is_some()) {
         let clip_stage_dir = out_dir.join("clip-assets-stage");
         let clip_assets = manifest.resolved_assets(true);
         crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
-            manifest_dir: &app.manifest_dir,
-            bundle_root: &clip_stage_dir,
-            cdn_out_dir: &clip_stage_dir,
-            assets: &clip_assets,
-            bundle_is_assets_dir: false,
+            manifest_dir: &app.manifest_dir, bundle_root: &clip_stage_dir, cdn_out_dir: &clip_stage_dir,
+            assets: &clip_assets, bundle_is_assets_dir: false,
         })?;
         Some("clip-assets-stage")
     } else {
@@ -522,12 +511,14 @@ pub(crate) fn build_ios_device_app(
             app_lib_name: clip_lib.as_deref().ok_or_else(|| missing("library name"))?,
             no_default_features: *clip_ndf,
             features: clip_feats,
-            profile: clip.profile.as_deref(),
+            profile: clip.profile.as_deref().or_else(|| clip_profile.is_size_opt().then_some("nv-size")),
             distinct_framework: clip_distinct_fw,
             framework_bundle_id: clip_fw_bid.as_deref().ok_or_else(|| missing("framework bundle id"))?,
             host_lib_name: clip_host_lib_name,
             frameworks: clip_fws,
             link_flags: clip_flags,
+            extra_framework_bundles: &clip_extra_fws,
+            privacy_manifest_xml: clip_privacy_xml.as_deref(),
             assets_stage_rel_dir: clip_assets_stage_rel,
         })
     })
@@ -549,6 +540,8 @@ pub(crate) fn build_ios_device_app(
         static_app: static_link,
         frameworks: &link_manifest.frameworks,
         link_flags: &link_manifest.link_flags,
+        extra_framework_bundles: &main_extra_fws,
+        privacy_manifest_xml: Some(&main_privacy_xml),
         app_manifest_path: &app.manifest_path,
         app_package_name: &app.package_name,
         app_lib_name: &app.lib_name,

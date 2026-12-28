@@ -12,5 +12,6 @@ pub mod types;
 pub use rect::{RECT_SHAPE_WORDS, RectShape, RectShapeWords};
 pub use resource::{BoxShapeRes, BoxShapeView, PolyVerticesView, ShapeCmdsView};
 pub use types::{
-    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
+    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule,
+    ShapePath, pct, px,
 };

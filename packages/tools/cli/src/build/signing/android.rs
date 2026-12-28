@@ -65,6 +65,11 @@ impl ResolvedAndroidSigning {
 }
 
 /// Resolves Android signing configuration from CLI flags, env vars, and `nativeview.toml`.
+///
+/// Release builds (`release_profile == true`) ALWAYS require release keystore credentials under
+/// `auto` / `release` modes and NEVER silently fall back to the debug keystore. Pass
+/// `--sign-mode disabled` for an explicitly unsigned release artifact or `--sign-mode adhoc`
+/// to explicitly opt into debug keystore signing.
 pub(crate) fn resolve_android_signing(
     manifest: &NvManifest,
     cli: &SigningCliArgs,
@@ -114,7 +119,8 @@ pub(crate) fn resolve_android_signing(
         || explicit_key_password.is_some();
 
     let require_release = mode_cfg == SigningModeConfig::Release
-        || (any_release_input && (release_profile || cli.keystore.is_some() || cli.key_alias.is_some()));
+        || release_profile
+        || (any_release_input && (cli.keystore.is_some() || cli.key_alias.is_some()));
 
     if !require_release {
         return Ok(ResolvedAndroidSigning::Debug { keystore: debug_keystore });
@@ -132,16 +138,21 @@ pub(crate) fn resolve_android_signing(
     }
     if !missing.is_empty() {
         return Err(format!(
-            "Android release signing is incomplete; missing: {}",
+            "Android release signing is incomplete (refusing to fall back to debug keystore); missing: {}. \
+             Provide release credentials, pass `--sign-mode disabled` for an unsigned release artifact, \
+             or pass `--sign-mode adhoc` for local debug signing.",
             missing.join("; ")
         ));
     }
 
-    let store_pw = store_password.expect("validated store_password");
+    let (Some(keystore), Some(key_alias), Some(store_pw)) = (keystore, key_alias, store_password)
+    else {
+        return Err("Android release signing credentials incomplete".to_owned());
+    };
     let key_pw = explicit_key_password.unwrap_or_else(|| store_pw.clone());
     Ok(ResolvedAndroidSigning::Release(AndroidReleaseSigning {
-        keystore: keystore.expect("validated keystore"),
-        key_alias: key_alias.expect("validated key_alias"),
+        keystore,
+        key_alias,
         store_password: store_pw,
         key_password: key_pw,
         format: cfg.format,
@@ -171,7 +182,8 @@ pub(crate) fn build_android_apk_sign_commands(
 
     let mut align = ResolvedCommand::new(zipalign_bin.display().to_string());
     align.args([
-        "-p",
+        "-P",
+        "16",
         "-f",
         "4",
         &unsigned_apk.display().to_string(),
@@ -297,6 +309,17 @@ pub(crate) fn execute_android_apk_signing(
     Ok(())
 }
 
+/// Verifies an already-signed `.aab` strictly via `jarsigner -verify -strict`.
+pub(crate) fn verify_android_aab_signature(
+    jarsigner_bin: &Path,
+    aab_path: &Path,
+    jdk_env: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut verify = ResolvedCommand::new(jarsigner_bin.display().to_string());
+    verify.args(["-verify", "-strict", &aab_path.display().to_string()]);
+    run_resolved_command(&verify, jdk_env)
+}
+
 /// Executes `jarsigner` sign + verify for an Android App Bundle (`.aab`).
 pub(crate) fn execute_android_aab_signing(
     rel: &AndroidReleaseSigning,
@@ -313,18 +336,46 @@ pub(crate) fn execute_android_aab_signing(
     Ok(())
 }
 
-/// Returns environment variables injected into Compose `gradlew` for release signing so zero
-/// secrets are written into the cached `build.gradle.kts`.
+/// All Gradle signing environment variables scrubbed before applying resolved credentials so
+/// ambient shell `NV_GRADLE_KEYSTORE*` variables can never hijack signing mode.
+pub(crate) const GRADLE_SIGNING_ENV_KEYS: &[&str] = &[
+    "NV_GRADLE_KEYSTORE",
+    "NV_GRADLE_KEY_ALIAS",
+    "NV_GRADLE_STORE_PASS",
+    "NV_GRADLE_KEY_PASS",
+    "NV_GRADLE_DISABLE_SIGNING",
+];
+
+/// Returns environment variables injected into Compose `gradlew` for signing (`Release` secrets or
+/// `NV_GRADLE_DISABLE_SIGNING=1` for explicitly unsigned builds) so zero secrets are written into
+/// the cached `build.gradle.kts`.
 pub(crate) fn gradle_release_signing_env(
     config: &ResolvedAndroidSigning,
 ) -> Vec<(String, String)> {
-    let ResolvedAndroidSigning::Release(rel) = config else {
-        return Vec::new();
-    };
-    vec![
-        ("NV_GRADLE_KEYSTORE".to_owned(), rel.keystore.display().to_string()),
-        ("NV_GRADLE_KEY_ALIAS".to_owned(), rel.key_alias.clone()),
-        ("NV_GRADLE_STORE_PASS".to_owned(), rel.store_password.expose_secret().to_owned()),
-        ("NV_GRADLE_KEY_PASS".to_owned(), rel.key_password.expose_secret().to_owned()),
-    ]
+    match config {
+        ResolvedAndroidSigning::Release(rel) => vec![
+            ("NV_GRADLE_KEYSTORE".to_owned(), rel.keystore.display().to_string()),
+            ("NV_GRADLE_KEY_ALIAS".to_owned(), rel.key_alias.clone()),
+            ("NV_GRADLE_STORE_PASS".to_owned(), rel.store_password.expose_secret().to_owned()),
+            ("NV_GRADLE_KEY_PASS".to_owned(), rel.key_password.expose_secret().to_owned()),
+        ],
+        ResolvedAndroidSigning::Disabled => {
+            vec![("NV_GRADLE_DISABLE_SIGNING".to_owned(), "1".to_owned())]
+        }
+        ResolvedAndroidSigning::Debug { .. } => Vec::new(),
+    }
+}
+
+/// Scrubs any inherited `NV_GRADLE_*` signing variables from `cmd` and applies the exact resolved
+/// signing environment from [`gradle_release_signing_env`].
+pub(crate) fn apply_gradle_signing_env(
+    cmd: &mut std::process::Command,
+    config: &ResolvedAndroidSigning,
+) {
+    for key in GRADLE_SIGNING_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    for (k, v) in gradle_release_signing_env(config) {
+        cmd.env(k, v);
+    }
 }

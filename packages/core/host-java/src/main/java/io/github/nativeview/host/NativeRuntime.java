@@ -89,6 +89,20 @@ public final class NativeRuntime {
         default int hitTestParagraphView(ParagraphView p, float boxWidth, float x, float y) {
             return hitTestParagraph(p.toParagraphRuns(), boxWidth, x, y);
         }
+
+        /**
+         * Zero-copy direct-buffer inline placeholder layout entry point invoked by JNI.
+         *
+         * <p>Measures {@code p} at {@code maxWidth} (writing {@code width, height} dp into
+         * {@code outSize[0..2)}) and writes up to {@code outNodeIds.length} placeholder boxes
+         * ({@code nodeId} in {@code outNodeIds[k]}, {@code x, y, width, height} dp in
+         * {@code outRects[4*k..4*k+4)}). Returns the number of placeholder boxes written, or
+         * {@code -1} when unsupported.
+         */
+        default int layoutParagraphPlaceholdersView(
+                ParagraphView p, float maxWidth, float[] outSize, int[] outNodeIds, float[] outRects) {
+            return -1;
+        }
     }
 
     /**

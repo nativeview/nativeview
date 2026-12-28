@@ -1,0 +1,280 @@
+use super::*;
+use nativeview_abi::{InteractionEvent, ScrollEvent};
+use nativeview_tables::tables::{Interaction, Transform};
+
+fn drain_scroll_ys(backend: &mut WebBackend, scroller: NodeId) -> Vec<f32> {
+    let mut batch = EventBatchBuf::new();
+    backend.drain_events(&mut batch);
+    batch
+        .as_validated()
+        .iter()
+        .filter(|e| e.node() == scroller && e.scroll_event() == Some(ScrollEvent::Scroll))
+        .map(|e| e.y())
+        .collect()
+}
+
+#[wasm_bindgen_test]
+async fn scroll_ancestor_seeds_already_scrolled_offset_without_layout_events_and_delivers_programmatic_updates() {
+    let container = make_mount_container("nv-wasm-lo-scroll-seed");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    // Plain scroll container with ZERO LayoutEvent subscriptions (proving seeding is gated on
+    // `scroll_used()` independently of `layout_events_used()` / `LayoutObserver`).
+    let scroller = {
+        let mut tx = store.tx();
+        let (sc, tall) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.set_children(sc, &[tall]);
+        tx.edit::<Layout>(sc).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(tall).width(Length::points(180.0)).height(Length::points(400.0)).flex_shrink(0.0);
+        tx.commit_into(&mut changes);
+        sc
+    };
+    backend.commit(&store, &changes).expect("mount");
+    assert!(!backend.has_layout_observer(), "zero layout listeners must keep LayoutObserver idle");
+    wait_frames(2).await;
+
+    let scroller_el = container
+        .query_selector(&format!("[data-nv-id=\"{}\"]", scroller.raw()))
+        .expect("query")
+        .expect("scroller el");
+    scroller_el.set_scroll_top(40);
+    wait_frames(2).await;
+    assert_eq!(scroller_el.scroll_top(), 40);
+
+    // 1. Late ScrollEvent::Scroll subscription (ZERO Layout/Resize listeners) seeds y=40 once!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("subscribe scroll");
+    assert!(!backend.has_layout_observer(), "scroll-only subscription must not wake LayoutObserver");
+    let seeded = drain_scroll_ys(&mut backend, scroller);
+    assert_eq!(seeded.len(), 1, "expected 1 initial seed event, got {seeded:?}");
+    assert!((seeded[0] - 40.0).abs() <= 1.0, "expected y=40, got {seeded:?}");
+
+    // 2. Subsequent unclamped programmatic scroll delivers y=110 and suppresses async DOM echo!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).requested_scroll_y(Some(110.0)).requested_scroll_seq(1);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("programmatic scroll");
+    let prog = drain_scroll_ys(&mut backend, scroller);
+    assert_eq!(prog.len(), 1, "expected 1 programmatic scroll event, got {prog:?}");
+    assert!((prog[0] - 110.0).abs() <= 1.0, "expected y=110, got {prog:?}");
+    wait_frames(3).await;
+    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "async DOM echo must stay suppressed");
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn initial_subscribe_and_seek_in_one_commit_emits_once() {
+    let container = make_mount_container("nv-wasm-lo-sub-and-seek");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let scroller = {
+        let mut tx = store.tx();
+        let (sc, tall) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.set_children(sc, &[tall]);
+        tx.edit::<Layout>(sc).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .listeners(EventSet::one(ScrollEvent::Scroll))
+            .requested_scroll_y(Some(85.0))
+            .requested_scroll_seq(1);
+        tx.edit::<Layout>(tall).width(Length::points(180.0)).height(Length::points(400.0)).flex_shrink(0.0);
+        tx.commit_into(&mut changes);
+        sc
+    };
+    backend.commit(&store, &changes).expect("mount with initial subscribe + seek");
+    let ys = drain_scroll_ys(&mut backend, scroller);
+    assert_eq!(ys.len(), 1, "initial subscribe + seek in one commit must emit ONCE, got {ys:?}");
+    assert!((ys[0] - 85.0).abs() <= 1.0, "expected committed y=85, got {ys:?}");
+    wait_frames(3).await;
+    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "async DOM echo must stay suppressed");
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn held_scroll_request_emits_attained_offset_on_content_growth() {
+    let container = make_mount_container("nv-wasm-lo-held-growth");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let (scroller, content) = {
+        let mut tx = store.tx();
+        let (sc, body) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.set_children(sc, &[body]);
+        tx.edit::<Layout>(sc).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .listeners(EventSet::one(ScrollEvent::Scroll))
+            .requested_scroll_y(Some(180.0))
+            .requested_scroll_seq(1)
+            .requested_scroll_held_seq(1);
+        tx.edit::<Layout>(body).width(Length::points(180.0)).height(Length::points(160.0)).flex_shrink(0.0);
+        tx.commit_into(&mut changes);
+        (sc, body)
+    };
+    backend.commit(&store, &changes).expect("mount clamped held scroll");
+    let initial = drain_scroll_ys(&mut backend, scroller);
+    assert_eq!(initial.len(), 1, "initial clamped held request must emit once: {initial:?}");
+    assert!((initial[0] - 60.0).abs() <= 1.5, "clamped initial scroll should be ~60, got {initial:?}");
+
+    // Grow content from 160px -> 400px: held request advances from 60 -> 180 and delivers y=180
+    // while suppressing the browser's async DOM scroll echo.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(content).height(Length::points(400.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("grow content for held scroll");
+    let grown = drain_scroll_ys(&mut backend, scroller);
+    assert!(
+        grown.iter().any(|&y| (y - 180.0).abs() <= 1.5),
+        "held scroll progress after content growth must emit attained y=180, got {grown:?}"
+    );
+    wait_frames(3).await;
+    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "held progress echo must stay suppressed");
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn held_scroll_browser_growth_reentrant_on_event_commit_does_not_panic() {
+    use std::cell::RefCell;
+
+    let container = make_mount_container("nv-wasm-lo-held-reentrant");
+    let store = Rc::new(RefCell::new(NodeStore::new()));
+    let backend = Rc::new(RefCell::new(WebBackend::mount_into(container.clone())));
+    let mut changes = ChangeSet::default();
+    let (scroller, content) = {
+        let mut st = store.borrow_mut();
+        let mut tx = st.tx();
+        let (sc, body) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.set_children(sc, &[body]);
+        tx.edit::<Layout>(sc).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .listeners(EventSet::one(ScrollEvent::Scroll))
+            .requested_scroll_y(Some(180.0))
+            .requested_scroll_seq(1)
+            .requested_scroll_held_seq(1);
+        tx.edit::<Layout>(body).width(Length::points(180.0)).height(Length::points(160.0)).flex_shrink(0.0);
+        tx.commit_into(&mut changes);
+        (sc, body)
+    };
+    backend.borrow_mut().commit(&store.borrow(), &changes).expect("mount held");
+    let _ = drain_scroll_ys(&mut backend.borrow_mut(), scroller);
+    wait_frames(2).await;
+    let _ = drain_scroll_ys(&mut backend.borrow_mut(), scroller);
+
+    // Synchronous `set_on_event` callback drains events AND commits a real store mutation
+    // (re-entering `WebBackend::commit` -> `HeldScrolls::follow_commit`!). Mutate `scroller`
+    // (not `content`) so re-syncing `content` does not overwrite its DOM-driven `height: 400px`.
+    let attained = Rc::new(Cell::new(-1.0f32));
+    let committed_reentrant = Rc::new(Cell::new(false));
+    let (bk_cb, st_cb, att_cb, com_cb) = (
+        Rc::clone(&backend), Rc::clone(&store), Rc::clone(&attained), Rc::clone(&committed_reentrant),
+    );
+    backend.borrow_mut().set_on_event(move || {
+        let ys = drain_scroll_ys(&mut bk_cb.borrow_mut(), scroller);
+        if let Some(&y) = ys.last() {
+            att_cb.set(y);
+            if !com_cb.get() {
+                let mut ch = ChangeSet::default();
+                {
+                    let mut st = st_cb.borrow_mut();
+                    let mut tx = st.tx();
+                    tx.edit::<Visual>(scroller).opacity(0.75);
+                    tx.commit_into(&mut ch);
+                }
+                bk_cb.borrow_mut().commit(&st_cb.borrow(), &ch).expect("reentrant commit");
+                com_cb.set(true);
+            }
+        }
+    });
+
+    // Browser-driven content growth outside Rust commit fires `GrowthObserver`'s `ResizeObserver`.
+    let content_el = container
+        .query_selector(&format!("[data-nv-id=\"{}\"]", content.raw()))
+        .expect("query")
+        .expect("content el");
+    content_el
+        .dyn_ref::<web_sys::HtmlElement>()
+        .expect("html el")
+        .style()
+        .set_property("height", "400px")
+        .expect("grow via DOM");
+    wait_frames(3).await;
+
+    assert!(committed_reentrant.get(), "synchronous re-entrant commit inside on_event must succeed");
+    assert!((attained.get() - 180.0).abs() <= 1.5, "expected browser-growth attained y=180, got {}", attained.get());
+    assert!(drain_scroll_ys(&mut backend.borrow_mut(), scroller).is_empty(), "async DOM echo must stay suppressed");
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn non_origin_mount_transformed_node_reports_pre_transform_layout_and_surface_pointer_coords() {
+    let container = make_mount_container("nv-wasm-lo-non-origin-tf");
+    let _ = container.set_attribute("style", "position:relative;margin-left:30px;margin-top:50px;");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let (scroller, inner) = {
+        let mut tx = store.tx();
+        let (sc, spacer, box_id, tail) = (tx.create(), tx.create(), tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.set_children(sc, &[spacer, box_id, tail]);
+        tx.edit::<Layout>(sc).width(Length::points(360.0)).height(Length::points(180.0));
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(spacer).width(Length::points(360.0)).height(Length::points(40.0)).flex_shrink(0.0);
+        tx.edit::<Layout>(box_id)
+            .width(Length::points(200.0)).height(Length::points(100.0)).flex_shrink(0.0)
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.edit::<Layout>(tail).width(Length::points(360.0)).height(Length::points(240.0)).flex_shrink(0.0);
+        tx.edit::<Transform>(box_id).translate_x(40.0).translate_y(20.0).scale_x(1.2).scale_y(1.2);
+        tx.edit::<Interaction>(box_id).listeners(EventSet::one(InteractionEvent::PointerDown));
+        tx.commit_into(&mut changes);
+        (sc, box_id)
+    };
+    backend.commit(&store, &changes).expect("mount transformed");
+    wait_frames(3).await;
+    let scroller_el = container.query_selector(&format!("[data-nv-id=\"{}\"]", scroller.raw())).expect("q").expect("sc");
+    scroller_el.set_scroll_top(40);
+    wait_frames(2).await;
+    assert_eq!(scroller_el.scroll_top(), 40);
+
+    let layout_evs = drain_layout_events(&mut backend);
+    let (_, lx, ly, lw, lh) = layout_evs.iter().rev().find(|e| e.0 == inner).copied().expect("inner layout");
+    assert!((lx - 0.0).abs() <= 1.0 && (ly - 40.0).abs() <= 1.0, "Layout must report pre-transform/pre-scroll (0,40), got ({lx},{ly})");
+    assert!((lw - 200.0).abs() <= 1.0 && (lh - 100.0).abs() <= 1.0, "border-box size must stay (200,100), got ({lw},{lh})");
+
+    // Dispatch a browser PointerEvent at visual transformed point (mount_origin + (252.8, 118.0)):
+    // backend must normalize coordinates into mount-root surface space (~252.8, ~118.0).
+    let root_rect = container.get_bounding_client_rect();
+    let inner_el = container.query_selector(&format!("[data-nv-id=\"{}\"]", inner.raw())).expect("q").expect("in");
+    let dispatch = js_sys::Function::new_with_args(
+        "el,cx,cy",
+        "el.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,pointerType:'mouse',isPrimary:true,button:0,buttons:1,clientX:cx,clientY:cy}));",
+    );
+    let _ = dispatch.call3(
+        &wasm_bindgen::JsValue::UNDEFINED,
+        inner_el.as_ref(),
+        &wasm_bindgen::JsValue::from_f64((root_rect.left() + 252.8).round()),
+        &wasm_bindgen::JsValue::from_f64((root_rect.top() + 118.0).round()),
+    );
+    let mut ptr_batch = EventBatchBuf::new();
+    backend.drain_events(&mut ptr_batch);
+    let ev = ptr_batch.as_validated().iter().find(|e| e.interaction() == Some(InteractionEvent::PointerDown)).expect("pointerdown");
+    assert!((ev.x() - 252.8).abs() <= 1.5 && (ev.y() - 118.0).abs() <= 1.5, "Web pointer must be mount-root surface space ~(252.8,118), got ({},{})", ev.x(), ev.y());
+    drop(backend);
+    container.remove();
+}

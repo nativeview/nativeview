@@ -74,6 +74,10 @@ final class _PathSink implements NvSvgPictureSink {
   double startX = 0, startY = 0, curX = 0, curY = 0;
   int _activeGradientSlot = -1;
   double _dashOffset = 0.0;
+  int _morphOp = 0;
+  double _morphRx = 0.0;
+  double _morphRy = 0.0;
+  double _shadowSpread = 0.0;
   int _overflowDepth = 0;
 
   Canvas? get _activeCanvas => _shadowLayers.isNotEmpty ? _shadowLayers.last.canvas : rootCanvas;
@@ -111,6 +115,10 @@ final class _PathSink implements NvSvgPictureSink {
     _activeGradientSlot = -1;
     _dashIntervals.clear();
     _dashOffset = 0.0;
+    _morphOp = 0;
+    _morphRx = 0.0;
+    _morphRy = 0.0;
+    _shadowSpread = 0.0;
   }
 
   void unwindScopes({required bool composite}) {
@@ -384,8 +392,21 @@ final class _PathSink implements NvSvgPictureSink {
   }
 
   @override
+  void onSetLayerMorphology(int morphOp, double rx, double ry, double shadowSpread) {
+    _activeGradientSlot = -1;
+    _morphOp = morphOp;
+    _morphRx = rx;
+    _morphRy = ry;
+    _shadowSpread = shadowSpread;
+  }
+
+  @override
   void onPushLayer(double opacity, double blurSigma, double shadowDx, double shadowDy,
       double shadowSigma, int shadowColor) {
+    final mop = _morphOp;
+    final mrx = _morphRx;
+    final mry = _morphRy;
+    final mspread = _shadowSpread;
     _resetPendingPaint();
     final c = _activeCanvas;
     if (c == null || !drawable) return;
@@ -407,6 +428,10 @@ final class _PathSink implements NvSvgPictureSink {
           shadowDy: shadowDy,
           shadowSigma: shadowSigma,
           shadowColor: shadowColor,
+          morphOp: mop,
+          morphRx: mrx,
+          morphRy: mry,
+          shadowSpread: mspread,
         ),
       );
       _scopes.add(_scopeLayerShadow);
@@ -414,10 +439,11 @@ final class _PathSink implements NvSvgPictureSink {
     }
     final clampedOpacity = opacity.clamp(0.0, 1.0);
     final clampedBlur = blurSigma.isFinite ? blurSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
+    final morphFilter = svgMorphologyFilter(mop, mrx, mry);
     final hasOpacity = clampedOpacity < 1.0;
     final hasBlur = clampedBlur > 0.0;
     _scopes.add(_scopeLayerDirect);
-    if (!hasOpacity && !hasBlur) {
+    if (!hasOpacity && !hasBlur && morphFilter == null) {
       c.save();
       return;
     }
@@ -425,12 +451,19 @@ final class _PathSink implements NvSvgPictureSink {
     if (hasOpacity) {
       layerPaint.color = svgOpacityColor(clampedOpacity);
     }
-    if (hasBlur) {
+    if (hasBlur && morphFilter != null) {
+      layerPaint.imageFilter = ui.ImageFilter.compose(
+        outer: ui.ImageFilter.blur(sigmaX: clampedBlur, sigmaY: clampedBlur, tileMode: TileMode.decal),
+        inner: morphFilter,
+      );
+    } else if (hasBlur) {
       layerPaint.imageFilter = ui.ImageFilter.blur(
         sigmaX: clampedBlur,
         sigmaY: clampedBlur,
         tileMode: TileMode.decal,
       );
+    } else if (morphFilter != null) {
+      layerPaint.imageFilter = morphFilter;
     }
     c.saveLayer(null, layerPaint);
   }

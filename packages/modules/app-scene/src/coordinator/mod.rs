@@ -104,6 +104,17 @@ impl CoordinatorState {
         }
     }
 
+    fn record_closed(&mut self, closed: &[SurfaceId]) -> bool {
+        for &cid in closed {
+            if let Some(removed) = self.surfaces.remove(&cid)
+                && removed.singleton
+            {
+                self.singletons.remove(&removed.key);
+            }
+        }
+        !closed.is_empty() && self.surfaces.is_empty()
+    }
+
     pub(super) fn has_promoting_window(&self) -> bool {
         self.wm.effective_presence() == nativeview_interop::AppPresence::Standard
     }
@@ -357,7 +368,7 @@ impl HostAppScene {
         by_escape: bool,
         click_point: Option<(f32, f32)>,
     ) -> Option<AppSceneCommand> {
-        let (cmd, dismiss_kind, hibernated, closed_ids, promo_update) = {
+        let (cmd, dismiss_kind, hibernated, closed_ids, promo_update, clear_progress) = {
             let mut st = self.lock();
             let entry = st.surfaces.get(&surface_id)?.clone();
             if entry.role != SurfaceRole::AnchoredFlyout {
@@ -401,17 +412,12 @@ impl HostAppScene {
                     true,
                     Vec::new(),
                     promo,
+                    false,
                 )
             } else {
                 let closed = st.wm.close_window(surface_id).unwrap_or_default();
                 st.drain_wm_events();
-                for &cid in &closed {
-                    if let Some(removed) = st.surfaces.remove(&cid)
-                        && removed.singleton
-                    {
-                        st.singletons.remove(&removed.key);
-                    }
-                }
+                let clear_progress = st.record_closed(&closed);
                 let promo = (st.requested_presence, st.has_promoting_window());
                 (
                     AppSceneCommand::CloseSurface {
@@ -422,9 +428,11 @@ impl HostAppScene {
                     false,
                     closed,
                     promo,
+                    clear_progress,
                 )
             }
         };
+        if clear_progress { self.platform.set_app_progress(crate::AppProgress::Clear); }
         self.emit_lifecycle(surface_id, dismiss_kind);
         if hibernated {
             self.emit_state(surface_id, SceneState::Hibernated);
@@ -440,19 +448,14 @@ impl HostAppScene {
 
     /// Notifies the coordinator that an OS window was closed externally.
     pub fn on_os_surface_closed(&self, surface_id: SurfaceId) -> Vec<SurfaceId> {
-        let (closed, promo) = {
+        let (closed, promo, clear_progress) = {
             let mut st = self.lock();
             let closed = st.wm.close_window(surface_id).unwrap_or_default();
             st.drain_wm_events();
-            for &cid in &closed {
-                if let Some(removed) = st.surfaces.remove(&cid)
-                    && removed.singleton
-                {
-                    st.singletons.remove(&removed.key);
-                }
-            }
-            (closed, (st.requested_presence, st.has_promoting_window()))
+            let clear_progress = st.record_closed(&closed);
+            (closed, (st.requested_presence, st.has_promoting_window()), clear_progress)
         };
+        if clear_progress { self.platform.set_app_progress(crate::AppProgress::Clear); }
         for &cid in &closed {
             self.emit_lifecycle(cid, SurfaceLifecycleKind::Closed);
         }

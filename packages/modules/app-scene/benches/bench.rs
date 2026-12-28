@@ -7,7 +7,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_app_scene::{
-        validate_surface_open_spec, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f,
+        validate_surface_open_spec, AppProgress, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f,
         SurfaceOpenSpec,
     };
 
@@ -21,6 +21,11 @@ mod native {
 
         c.bench_function("app_scene/validate_surface_open_spec", |b| {
             b.iter(|| black_box(validate_surface_open_spec(black_box(&spec)).is_ok()));
+        });
+
+        c.bench_function("app_scene/memory_progress", |b| {
+            let scene = MemoryAppScene::new();
+            b.iter(|| black_box(scene.set_app_progress(black_box(AppProgress::Normal(90)))));
         });
 
         c.bench_function("app_scene/memory_toggle_cycle", |b| {

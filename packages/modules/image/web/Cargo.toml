@@ -25,18 +25,38 @@ js-sys = { workspace = true }
 nativeview-abi = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "Blob",
+    "BlobPropertyBag",
+    "CanvasRenderingContext2d",
+    "CssConditionRule",
+    "CssGroupingRule",
+    "CssMediaRule",
+    "CssRule",
+    "CssRuleList",
     "CssStyleDeclaration",
+    "CssStyleSheet",
+    "Document",
+    "DomRect",
     "Element",
     "Event",
     "EventTarget",
+    "HtmlCanvasElement",
     "HtmlElement",
     "HtmlImageElement",
+    "MediaList",
+    "MediaQueryList",
+    "Node",
+    "NodeList",
     "ResizeObserver",
     "ResizeObserverBoxOptions",
     "ResizeObserverEntry",
     "ResizeObserverOptions",
     "ResizeObserverSize",
+    "StyleSheet",
+    "StyleSheetList",
+    "Url",
     "Window",
+    "XmlSerializer",
 ] }
 
 [dev-dependencies]

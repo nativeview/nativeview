@@ -61,7 +61,7 @@
 //! - [`surface`] — generational surface registry ([`SurfaceOrchestrator`]), [`ThemeContext`],
 //!   [`SafeAreaInsets`], and [`SurfaceEnvironment`] inheritance/override propagation.
 //! - `channel` — O(N) binary pub/sub and retained state bus (`NvChannelBus`).
-//! - `traits` — 19 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
+//! - `traits` — 23 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
 //!   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
 //! - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
 //!   flyout geometry solver.
@@ -105,19 +105,20 @@ pub use window::{
 };
 #[cfg(feature = "traits")]
 pub use traits::{
-    BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ChromeRect, ContainerSize,
-    DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DeviceTier, DisplayCapabilities, DisplayColorGamut,
-    DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayHdrHeadroom,
-    DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    BUILTIN_TRAIT_COUNT, BrowserViewportAlignment, BuiltinTraitSlot, BuiltinTraits, CanHover,
+    ChromeRect, ContainerSize, DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DeviceTier,
+    DisplayCapabilities, DisplayColorGamut, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge,
+    DisplayCutoutFlags, DisplayCutoutKind, DisplayHdrHeadroom, DisplayRefreshRate,
+    FoldableDisplayMode, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
     KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
-    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, NvDisplayCutoutRect, PlatformOs, PointerKind, Printing, ReducedMotion,
-    RuntimePlatformOsGuard, ScaleFactor, SizeClass,
-    TextScale, TitlebarHitTestInput, TitlebarInsets, TraitEnvironment, TraitKey, TraitOverrides,
-    TraitResolver, TraitStore, UiDensity, VerticalSizeClass,
-    ViewportChangeMask, ViewportOrientation, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
+    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, NvDisplayCutoutRect, PlatformOs, PointerKind, Printing,
+    ReducedMotion, RuntimePlatformOsGuard, SafariToolbarMode, SafariViewportInput, ScaleFactor,
+    ScreenOrientationKind, SizeClass, TextScale, TitlebarHitTestInput, TitlebarInsets,
+    TraitEnvironment, TraitKey, TraitOverrides, TraitResolver, TraitStore, UiDensity,
+    VerticalSizeClass, ViewportChangeMask, ViewportOrientation, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
     WINDOWS_TITLEBAR_HEIGHT_DP, WindowChromeHit, WindowControlsSide, classify_window_chrome_hit,
     clear_runtime_platform_os, display_frame_budget_us, effective_bottom_inset,
-    sanitize_hdr_headroom, sanitize_refresh_rate_hz,
+    infer_browser_viewport_alignment, sanitize_hdr_headroom, sanitize_refresh_rate_hz,
     scoped_runtime_platform_os, set_runtime_platform_os,
 };
 

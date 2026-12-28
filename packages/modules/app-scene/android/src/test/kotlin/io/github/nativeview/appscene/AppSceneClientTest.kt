@@ -6,6 +6,7 @@ import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
+import io.github.nativeview.hybrid.AppProgress
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneClient
 import io.github.nativeview.hybrid.AppSceneDirectConstants
@@ -46,6 +47,9 @@ class AppSceneClientTest {
             NvServiceRegistry.registerProvider(AppSceneDirectConstants.SERVICE_ID, host)
             val client = AppSceneClient()
 
+            client.setAppProgress(AppProgress.Error(255))
+            client.setAppProgress(AppProgress.Indeterminate)
+            client.setAppProgress(AppProgress.Clear)
             val caps = client.capabilities()
             assertTrue(caps.supportsSheet)
             val displays = client.listDisplays()

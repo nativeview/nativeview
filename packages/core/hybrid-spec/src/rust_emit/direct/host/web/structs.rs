@@ -35,23 +35,37 @@ fn slot_conv(ty: &HybridType, spec: &HybridFileSpec, x: &str) -> Option<String> 
     })
 }
 
-/// `(extern parameter type, argument expression)` of field `f: ty` for `nv_mk_<s>`.
-fn mk_param(ty: &HybridType, field: &str, spec: &HybridFileSpec) -> (String, String) {
-    let v = format!("v.{field}");
+/// Extern parameter type and argument expression for a borrowed constructor field.
+fn mk_param(ty: &HybridType, borrow: &str, spec: &HybridFileSpec) -> (String, String) {
     match ty {
         HybridType::Bool | HybridType::U8 | HybridType::U16 | HybridType::U32 | HybridType::I32
         | HybridType::Usize | HybridType::F32 | HybridType::F64 | HybridType::U64 | HybridType::I64 => {
-            (crate::rust_emit::type_map::rust_owned_type(ty), v)
+            (crate::rust_emit::type_map::rust_owned_type(ty), format!("*{borrow}"))
         }
-        HybridType::String => ("&str".to_owned(), format!("&{v}")),
-        HybridType::Bytes => ("&[u8]".to_owned(), format!("&{v}")),
+        HybridType::String => ("&str".to_owned(), borrow.to_owned()),
+        HybridType::Bytes => ("&[u8]".to_owned(), borrow.to_owned()),
         HybridType::Enum(name) => {
             let repr = spec.find_enum(name).map_or("u32", |e| e.repr_str()).to_owned();
-            (repr.clone(), format!("{v}.as_{repr}()"))
+            (repr.clone(), format!("({borrow}).as_{repr}()"))
         }
-        HybridType::ModStatus => ("i32".to_owned(), format!("{v}.as_i32()")),
-        other => ("JsValue".to_owned(), to_js(other, &format!("&{v}"), spec)),
+        HybridType::ModStatus => ("i32".to_owned(), format!("({borrow}).as_i32()")),
+        other => ("JsValue".to_owned(), to_js(other, borrow, spec)),
     }
+}
+
+// A host can retain byte fields beyond the call, so the extern must copy slices.
+fn constructor_param(name: &str, ty: &str) -> String {
+    let attr = if ty == "&[u8]" { "#[wasm_bindgen(slice = copy)] " } else { "" };
+    format!("{attr}{name}: {ty}")
+}
+
+fn emit_externs(out: &mut CodeWriter, js: &str, externs: &[String]) {
+    writeln!(out, "{I}    #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, inline_js = {js:?})]");
+    writeln!(out, "{I}    extern \"C\" {{");
+    for decl in externs {
+        writeln!(out, "{I}        {decl}");
+    }
+    writeln!(out, "{I}    }}");
 }
 
 pub(super) fn emit_struct_converters(
@@ -78,14 +92,9 @@ pub(super) fn emit_struct_converters(
             .collect();
         js.push_str(&format!("export function nv_mk_{s}({}) {{ return {{ {} }}; }}\n", args.join(", "), props.join(", ")));
         let mk: Vec<(String, String)> =
-            st.fields.iter().map(|f| mk_param(&f.ty, &rust_ident(&f.name), spec)).collect();
-        // Bytes are copied into a fresh `Uint8Array` (the default `&[u8]` import is a live view of wasm
-        // memory, which a host keeping the struct would read after Rust freed it).
-        let mk_params: Vec<String> = mk
-            .iter()
-            .enumerate()
-            .map(|(i, (t, _))| if t == "&[u8]" { format!("#[wasm_bindgen(slice = copy)] a{i}: {t}") } else { format!("a{i}: {t}") })
-            .collect();
+            st.fields.iter().map(|f| mk_param(&f.ty, &format!("&v.{}", rust_ident(&f.name)), spec)).collect();
+        let mk_params: Vec<String> = mk.iter().enumerate()
+            .map(|(i, (ty, _))| constructor_param(&args[i], ty)).collect();
         externs.push(format!("fn nv_mk_{s}({}) -> JsValue;", mk_params.join(", ")));
         mk
     } else {
@@ -122,12 +131,7 @@ pub(super) fn emit_struct_converters(
     }
 
     writeln!(out);
-    writeln!(out, "{I}    #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, inline_js = \"{}\")]", js.replace('\\', "\\\\").replace('"', "\\\""));
-    writeln!(out, "{I}    extern \"C\" {{");
-    for e in &externs {
-        writeln!(out, "{I}        {e}");
-    }
-    writeln!(out, "{I}    }}");
+    emit_externs(out, &js, &externs);
     if dir.from_js {
         writeln!(out, "{I}    pub fn from_js_{s}(v: &JsValue) -> ::core::result::Result<$($spec)::+::{name}, {STATUS}> {{");
         writeln!(out, "{I}        // Fails closed: the type-error slot starts set and the reader clears it last.");
@@ -145,4 +149,60 @@ pub(super) fn emit_struct_converters(
         writeln!(out, "{I}        nv_mk_{s}({})", call_args.join(", "));
         writeln!(out, "{I}    }}");
     }
+}
+
+/// Construct the TypeScript discriminated union directly, with one import per variant.
+/// Only the active payload crosses the boundary, in a single call like a struct.
+pub(super) fn emit_tagged_constructor(
+    out: &mut CodeWriter,
+    te: &crate::schema::HybridTaggedEnumSpec,
+    spec: &HybridFileSpec,
+) {
+    use crate::schema::HybridTaggedVariantFields as Fields;
+
+    let name = &te.name;
+    let snake = to_snake_case(name);
+    let mut js = String::new();
+    let mut externs = Vec::new();
+    let mut arms = Vec::new();
+    for variant in &te.variants {
+        let tag = &variant.name;
+        let ctor = format!("nv_mk_{snake}_{}", to_snake_case(tag));
+        let types = variant.field_types();
+        let vars: Vec<_> = (0..types.len()).map(|i| format!("a{i}")).collect();
+        let pattern = match &variant.fields {
+            Fields::Unit => String::new(),
+            Fields::Tuple(_) => format!("({})", vars.join(", ")),
+            Fields::Struct(fields) => {
+                let pairs: Vec<_> = fields.iter().zip(&vars)
+                    .map(|(f, var)| format!("{}: {var}", rust_ident(&f.name))).collect();
+                format!(" {{ {} }}", pairs.join(", "))
+            }
+        };
+        let mut props = vec![format!("tag: '{tag}'")];
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for (i, (ty, var)) in types.iter().zip(&vars).enumerate() {
+            let key = match &variant.fields {
+                Fields::Struct(fields) => to_camel_case(&fields[i].name),
+                _ if types.len() == 1 => "value".to_owned(),
+                _ => format!("v{i}"),
+            };
+            props.push(format!("{key}: {var}"));
+            let (ty, arg) = mk_param(ty, var, spec);
+            params.push(constructor_param(var, &ty));
+            args.push(arg);
+        }
+        js.push_str(&format!("export function {ctor}({}) {{ return {{ {} }}; }}\n", vars.join(", "), props.join(", ")));
+        externs.push(format!("fn {ctor}({}) -> JsValue;", params.join(", ")));
+        arms.push(format!("$($spec)::+::{name}::{tag}{pattern} => {ctor}({}),", args.join(", ")));
+    }
+    emit_externs(out, &js, &externs);
+    writeln!(out, "{I}    fn to_js_{snake}(v: &$($spec)::+::{name}) -> JsValue {{");
+    writeln!(out, "{I}        match v {{");
+    for arm in arms {
+        writeln!(out, "{I}            {arm}");
+    }
+    writeln!(out, "{I}        }}");
+    writeln!(out, "{I}    }}");
 }

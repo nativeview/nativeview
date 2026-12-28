@@ -208,7 +208,7 @@ impl TuiTableSystem for CameraTuiSystem {
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<CameraPreviewTable>(node)
-            .is_some_and(|row| row.session_id() != 0 && self.hub.is_streaming(row.session_id()))
+            .is_some_and(|row| !row.session_id().is_none() && self.hub.is_streaming(row.session_id().0))
     }
 
     #[inline]
@@ -224,7 +224,7 @@ impl TuiTableSystem for CameraTuiSystem {
         if stage.is_empty() {
             return false;
         }
-        let session_id = row.session_id();
+        let session_id = row.session_id().0;
         let streaming = self.hub.is_streaming(session_id);
 
         if session_id != 0
@@ -234,7 +234,7 @@ impl TuiTableSystem for CameraTuiSystem {
             let frame_turns = ((raw_frame.rotation_deg / 90) & 3) as u8;
             let turns = row.orientation_lock().resolve_quarter_turns(frame_turns);
             let mirror_x = row.mirror().resolve_mirror(raw_frame.is_mirrored());
-            let fit = row.fit().to_image_fit();
+            let framing = row.framing();
             let metrics = painter.metrics();
             let cell_aspect = (metrics.cell_width / metrics.cell_height.max(1.0)).max(0.25);
             let stable_key = 0x4341_4D54_0000_0000u64 ^ u64::from(node.raw()).max(1);
@@ -249,7 +249,7 @@ impl TuiTableSystem for CameraTuiSystem {
                 };
                 let dst_w_px = f32::from(stage.width) * cell_aspect;
                 let dst_h_px = f32::from(stage.height);
-                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w as f32, ori_h as f32, fit)?;
+                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w as f32, ori_h as f32, framing)?;
                 let wx = (p.src_x.floor().max(0.0) as u32).min(ori_w.saturating_sub(1));
                 let wy = (p.src_y.floor().max(0.0) as u32).min(ori_h.saturating_sub(1));
                 let ww = (p.src_w.round().max(1.0) as u32).min(ori_w.saturating_sub(wx).max(1));

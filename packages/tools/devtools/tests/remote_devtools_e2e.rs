@@ -251,7 +251,7 @@ impl MockTargetApp {
             let backend = &self.backend;
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags: self.overlay_flags,
+                overlay_flags: nativeview_engine::devtools::OverlayFlags(self.overlay_flags),
                 selected_node: self.selected,
                 hovered_node: self.hovered,
                 layout_of: &|id| backend.layout_of(id),
@@ -275,7 +275,7 @@ impl MockTargetApp {
             let mut ro = ReadOnlyStore(self.surface.store());
             self.agent.handle(&req, &mut ro, &ctx)
         };
-        if let Some(f) = effects.overlay_flags { self.overlay_flags = f; }
+        if let Some(f) = effects.overlay_flags { self.overlay_flags = f.bits(); }
         if let Some(sel) = effects.selected_node { self.selected = sel; }
         if let Some(hov) = effects.hovered_node { self.hovered = hov; }
         resp.to_bytes().unwrap_or_default()
@@ -397,7 +397,7 @@ fn detached_remote_devtools_end_to_end_over_websocket() {
         assert!(filtered.iter().any(|n| n.test_id.as_deref() == Some("remote-app-root")));
         dt_state.search_query.set(String::new());
 
-        let first = dt_state.visible_tree_rows()[0].node_id;
+        let first = dt_state.visible_tree_rows()[0].node_id.raw();
         dt_state.select_node(first);
         let next = dt_state.select_next_visible_node().expect("next node");
         assert_ne!(next, first);
@@ -407,7 +407,7 @@ fn detached_remote_devtools_end_to_end_over_websocket() {
         dt_state.expand_or_descend_selected();
         assert!(!dt_state.collapsed.get().contains(&first));
 
-        let card_id = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("billing-card")).unwrap().node_id;
+        let card_id = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("billing-card")).unwrap().node_id.raw();
         dt_state.select_node(card_id);
         let detail = dt_state.detail.get().expect("card detail");
         assert!(detail.box_edges.is_some());
@@ -467,7 +467,7 @@ fn detached_remote_devtools_end_to_end_over_websocket() {
         assert!(rows.iter().any(|r| r.status == A11yParityStatus::RoleMismatch));
         assert!(rows.iter().any(|r| r.status == A11yParityStatus::NameMismatch));
         assert!(rows.iter().any(|r| r.status == A11yParityStatus::ExtraInOs));
-        audit.issues.iter().find(|i| i.code == "MISSING_NAME").unwrap().node_id
+        audit.issues.iter().find(|i| i.code == "MISSING_NAME").unwrap().node_id.raw()
     });
     let _ = dt_app.surface_mut().reconcile_frame(FrameId(5));
     assert!(dt_app.surface().store().find_by_test_id("nv-dt-a11y-compare-header").is_some());
@@ -532,7 +532,7 @@ fn detached_remote_devtools_renders_web_ssr_dark_and_light_all_panels() {
                 && let Some(tree) = dt_state.tree.get()
                 && let Some(card) = tree.nodes.iter().find(|n| n.test_id.as_deref() == Some("billing-card"))
             {
-                dt_state.select_node(card.node_id);
+                dt_state.select_node(card.node_id.raw());
                 dt_state.begin_edit("nv.visual".to_owned(), "background".to_owned(), "#2563eb".to_owned());
             } else if *tab == DevToolsTab::Reactivity {
                 dt_state.selected_reactive.set(Some(ReactiveNodeRef::Memo(0)));

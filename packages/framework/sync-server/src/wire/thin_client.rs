@@ -169,7 +169,7 @@ pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
             kind,
             flags: 0,
             sequence: seq,
-            payload_len,
+            payload_len: nativeview_wire_core::ByteLen(payload_len),
         };
         let Some(encoded) = encode_into_bytes(&mut encode_buf, header, &payload) else {
             continue;

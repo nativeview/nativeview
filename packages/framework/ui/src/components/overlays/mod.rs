@@ -1,56 +1,75 @@
-//! Accessible overlay components: [`Dialog`] / [`Modal`], [`Popover`], [`Tooltip`],
-//! and re-exported [`DropdownMenu`] / [`MenuItem`].
+//! Accessible overlay components: [`Dialog`] / [`Modal`], [`Popover`], [`PopoverAnchor`],
+//! [`PopoverArrow`], [`Tooltip`], [`TooltipArrow`], [`HoverCard`], [`ContextMenu`], and
+//! re-exported [`DropdownMenu`] / [`MenuItem`].
 
+#[cfg(feature = "button")]
+pub mod alert_dialog;
+pub mod arrow;
 pub mod bottom_sheet;
 pub(crate) mod close;
 pub mod context_menu;
 pub mod dialog;
+pub mod drawer;
 pub mod dropdown;
 pub(crate) mod dropdown_sub;
 pub mod helpers;
 pub mod hover_card;
+pub mod menu_row;
 pub mod sheet;
 
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback};
+use nativeview_interop::traits::{ContainerSize, use_trait};
+use nativeview_reactive::{Callback, CopyProp, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
-    component, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    View, component, use_node_rect, use_node_ref,
 };
 
+#[cfg(feature = "button")]
+pub use self::alert_dialog::AlertDialog;
+pub use self::arrow::{
+    OverlayArrowSurface, PopoverAnchor, PopoverArrow, TooltipArrow, lookup_popover_anchor_rect,
+};
 pub use self::context_menu::ContextMenu;
 pub use self::dialog::{Dialog, Modal};
+pub use self::drawer::Drawer;
 pub use self::helpers::{
-    anchored_position_data, apply_anchored_viewport_bounds, register_trap_cleanup,
-    resolve_anchored_position, TrapCleanupState,
+    TrapCleanupState, anchored_position_data, apply_anchored_viewport_bounds,
+    register_trap_cleanup, resolve_anchored_position,
 };
 pub use self::hover_card::{HoverCard, HoverCardGroup};
-pub use crate::components::feedback::tooltip::TooltipGroup;
-pub use nativeview_primitives::hover_intent::{HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
-use crate::parts::{use_close_latch, OverlaySpec};
-use crate::components::interactive::{use_instance_id, InteractionProps};
+pub use crate::components::feedback::tooltip::TooltipGroup;
+use crate::components::interactive::{InteractionProps, use_instance_id};
 pub use crate::components::tooltip::Tooltip;
+pub use crate::parts::MenuItemKind;
+use crate::parts::{
+    OverlayMotionConfig, OverlaySpec, provide_overlay_placement, use_close_latch, use_is_rtl,
+    use_overlay_motion,
+};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, PopoverRecipe, PopoverRecipeProps, PopoverSlots,
+    PopoverRecipe, PopoverRecipeProps, PopoverSlots, merge_slot_and_class, try_use_recipe_theme,
 };
-use crate::theme::{use_theme, Layer};
+use crate::theme::{Layer, use_theme};
+pub use nativeview_primitives::hover_intent::{
+    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+};
 
 /// Accessible anchored popover (`aria-expanded`, `aria-controls`, `Escape` dismiss) with
-/// automatic runtime anchor resolution via `Overlay::anchor_id` (CSS Anchor Positioning / JS
-/// fallback on Web; `LaidOutScene::compute_resolved_overlay` across Skia and all native hosts,
-/// including inline [`crate::TextSpan`] anchors). Pass `anchor_id` to anchor to an external node
-/// instead of the built-in trigger; `anchor_rect` and `viewport` are optional overrides.
+/// custom trigger body support (`trigger: AnyView` preserving `trigger_label` as accessible name),
+/// external anchoring (`anchor_id` / [`PopoverAnchor`]), [`PopoverArrow`] placement context,
+/// and origin-aware interruptible enter/exit motion.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Popover(
     open: Prop<bool>,
-    trigger_label: TextProp,
+    #[prop(default)] trigger_label: OptTextProp,
+    #[prop(optional, strip_option)] trigger: Option<AnyView>,
     #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(default = true)] close_on_escape: Prop<bool>,
     #[prop(default = false)] keep_mounted: bool,
@@ -68,6 +87,7 @@ pub fn Popover(
     children: ChildrenFn,
 ) -> impl View {
     let open_copy = open.into_copy();
+    let trigger_label_copy = trigger_label.into_copy();
     let close_esc_copy = close_on_escape.into_copy();
     let anchor_id_copy = anchor_id.into_copy();
     let placement_copy = placement.into_copy();
@@ -97,6 +117,11 @@ pub fn Popover(
     };
 
     let latch = use_close_latch(open_copy);
+    let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
+    let trigger_ref = use_node_ref();
+    let trigger_rect = use_node_rect(trigger_ref);
+    let content_ref = use_node_ref();
+    let content_rect = use_node_rect(content_ref);
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-popover", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
@@ -116,7 +141,7 @@ pub fn Popover(
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();
     let content_view = Show::new(
-        Prop::Derived(Box::new(move || keep_mounted || open_copy.get())),
+        Prop::Derived(Box::new(move || keep_mounted || motion.is_mounted())),
         move || {
             let tid_inner = trigger_id_panel.clone();
             let cid_inner = content_id_panel.clone();
@@ -131,18 +156,53 @@ pub fn Popover(
                         .unwrap_or_default()
                 });
                 let est_scale = theme.text_scale.clamp(1.0, 2.5);
+                let live_anchor = anchor_rect.get().or_else(|| {
+                    anchor_id_copy
+                        .get()
+                        .filter(|s| !s.is_empty())
+                        .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                        .or_else(|| {
+                            trigger_rect
+                                .get()
+                                .filter(|r| r.width > 0.0 || r.height > 0.0)
+                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                        })
+                });
+                let live_size = overlay_size.get().or_else(|| {
+                    content_rect
+                        .get()
+                        .filter(|r| r.width > 1.0 && r.height > 1.0)
+                        .map(|r| Size::new(r.width, r.height))
+                });
+                let live_vp = viewport.get().or_else(|| {
+                    let cs = use_trait::<ContainerSize>();
+                    (cs.width > 1.0 && cs.height > 1.0).then(|| Viewport::new(cs.width, cs.height))
+                });
                 let computed = resolve_anchored_position(
-                    anchor_rect.get(),
-                    overlay_size.get(),
-                    viewport.get(),
+                    live_anchor,
+                    live_size,
+                    live_vp,
                     Some(opts.clone()),
                     Size::new(240.0 * est_scale, 140.0 * est_scale),
                 );
                 (opts, computed)
             };
 
+            provide_overlay_placement(
+                CopyProp::from_derived(move || {
+                    let (opts, computed) = compute_pos();
+                    computed.map_or(opts.placement, |p| p.placement)
+                }),
+                CopyProp::from_derived(move || {
+                    let (_, computed) = compute_pos();
+                    computed.map(|p| (p.arrow_x, p.arrow_y))
+                }),
+            );
+
             let popover_mod = crate::parts::html_popover_mod(move || {
-                let is_open = open_copy.get();
+                let is_mounted = motion.is_mounted();
+                let is_logical_open = open_copy.get();
+                let is_exiting = is_mounted && !is_logical_open;
                 let (opts, computed) = compute_pos();
                 let data = anchored_position_data(opts.placement, computed);
                 let effective_anchor = anchor_id_copy
@@ -151,24 +211,34 @@ pub fn Popover(
                     .map(Cow::into_owned)
                     .unwrap_or_else(|| tid_inner.clone());
                 (
-                    is_open,
+                    is_mounted,
                     OverlaySpec::anchored(
                         OverlayLayer::Popover,
                         effective_anchor,
-                        is_open,
+                        is_mounted,
                         opts,
                     )
-                    .with_close_on_escape(close_esc_copy.get()),
+                    .with_close_on_escape(!is_exiting && close_esc_copy.get())
+                    .with_light_dismiss(!is_exiting)
+                    .with_manual(is_exiting),
                     data,
                 )
             });
 
             let sc = slot_content.clone();
             Node::new()
+                .node_ref(content_ref)
                 .debug_id(cid_inner.clone())
                 .test_id(cid_inner)
                 .data_slot("popover-content")
                 .with(popover_mod)
+                .with(motion.modifier(
+                    move || {
+                        let (opts, computed) = compute_pos();
+                        computed.map_or(opts.placement, |p| p.placement)
+                    },
+                    || use_is_rtl(None),
+                ))
                 .aria(AriaProps::new().role(AriaRole::Dialog))
                 .with(InteractionProps::new().focusable(true).tab_index(-1i16))
                 .class(move || resolve_popover().content.merge(sc.clone()))
@@ -186,6 +256,26 @@ pub fn Popover(
         },
     );
 
+    let has_custom_trigger = trigger.is_some();
+    let trigger_body = match trigger {
+        Some(custom) => custom,
+        None => AnyView::new(
+            Text(move || trigger_label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .data_slot("popover-trigger-label")
+                .class(move || {
+                    resolve_popover()
+                        .trigger_label
+                        .merge(slot_trigger_label.clone())
+                }),
+        ),
+    };
+
+    let trigger_aria_label = OptTextProp::Derived(Box::new(move || {
+        has_custom_trigger
+            .then(|| trigger_label_copy.get())
+            .flatten()
+    }));
+
     Node::new()
         .test_id(base_id)
         .data_slot("popover")
@@ -196,6 +286,7 @@ pub fn Popover(
         .style(move || TypedStyle::new().merge_opt(nv_style.get().as_ref()))
         .child(
             Node::new()
+                .node_ref(trigger_ref)
                 .debug_id(trigger_id.clone())
                 .test_id(trigger_id)
                 .data_slot("popover-trigger")
@@ -203,6 +294,7 @@ pub fn Popover(
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Button)
+                        .label(trigger_aria_label)
                         .expanded(move || {
                             Some(if open_copy.get() {
                                 AriaTriState::True
@@ -221,15 +313,7 @@ pub fn Popover(
                         latch.toggle_callback(on_open_change);
                     }
                 })
-                .child(
-                    Text(trigger_label)
-                        .data_slot("popover-trigger-label")
-                        .class(move || {
-                            resolve_popover()
-                                .trigger_label
-                                .merge(slot_trigger_label.clone())
-                        }),
-                ),
+                .child(trigger_body),
         )
         .child(content_view)
 }

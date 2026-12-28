@@ -1,0 +1,4 @@
+module AudioHybridAbi [system] {
+  header "nv/audio/AudioHybridAbi.generated.h"
+  export *
+}

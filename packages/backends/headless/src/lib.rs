@@ -144,6 +144,7 @@ pub enum HeadlessMutation {
 pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) surface_id: SurfaceId,
     pub(crate) scene: LaidOutScene<L>,
+    pub(crate) host_measurer: nativeview_engine::HostTextMeasurer,
     pub(crate) prev_rects: Vec<(u64, LayoutRect)>,
     pub(crate) rect_gen: u64,
     pub(crate) track_mutations: bool,
@@ -151,6 +152,7 @@ pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) pending_events: EventBatchBuf,
     pub(crate) pending_layout_entries: Vec<(NodeId, LayoutRect, nativeview_abi::EventSet<nativeview_abi::LayoutEvent>)>,
     pub(crate) pending_layout_slots: Vec<u32>,
+    pub(crate) resized_scrollers_scratch: Vec<NodeId>,
     pub(crate) walk_stack: Vec<(NodeId, usize)>,
 }
 
@@ -170,9 +172,13 @@ impl HeadlessBackend<TaffyStoreLayout> {
 impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     /// Creates a new [`HeadlessBackend`] backed by a custom [`StoreLayoutEngine`].
     pub fn with_layout(layout: L) -> Self {
+        let scene = LaidOutScene::new(layout);
+        let host_measurer =
+            nativeview_engine::HostTextMeasurer::new(Arc::clone(scene.text_measurer()));
         Self {
             surface_id: SurfaceId::ROOT,
-            scene: LaidOutScene::new(layout),
+            scene,
+            host_measurer,
             prev_rects: Vec::new(),
             rect_gen: 0,
             track_mutations: true,
@@ -180,6 +186,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             pending_events: EventBatchBuf::new(),
             pending_layout_entries: Vec::new(),
             pending_layout_slots: Vec::new(),
+            resized_scrollers_scratch: Vec::new(),
             walk_stack: Vec::new(),
         }
     }
@@ -237,6 +244,17 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.set_media_env(env)
     }
 
+    /// Updates the host display corner radii used as the root concentric radius seed.
+    pub fn set_display_corners(&mut self, corners: nativeview_abi::DisplayCornerRadii) -> bool {
+        self.scene.set_display_corners(corners)
+    }
+
+    /// Returns the currently configured host display corner radii.
+    #[inline]
+    pub fn display_corners(&self) -> nativeview_abi::DisplayCornerRadii {
+        self.scene.display_corners()
+    }
+
     /// Returns the active [`SurfaceId`] associated with this backend.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
@@ -245,6 +263,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
 
     /// Installs a custom [`TextMeasurer`] for intrinsic text layout computation.
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
+        self.host_measurer = nativeview_engine::HostTextMeasurer::new(Arc::clone(&measurer));
         self.scene.set_text_measurer(measurer);
     }
 
@@ -262,6 +281,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         HeadlessBackend {
             surface_id: self.surface_id,
             scene: self.scene.swap_layout_engine(new_layout),
+            host_measurer: self.host_measurer,
             prev_rects: self.prev_rects,
             rect_gen: self.rect_gen,
             track_mutations: self.track_mutations,
@@ -269,6 +289,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             pending_events: self.pending_events,
             pending_layout_entries: self.pending_layout_entries,
             pending_layout_slots: self.pending_layout_slots,
+            resized_scrollers_scratch: self.resized_scrollers_scratch,
             walk_stack: self.walk_stack,
         }
     }

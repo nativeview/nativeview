@@ -20,7 +20,7 @@ use crate::build::host_cache::{
 };
 use crate::build::options::AppFeatureSelection;
 use crate::build::signing::android::{
-    gradle_release_signing_env, resolve_android_signing, ResolvedAndroidSigning,
+    apply_gradle_signing_env, resolve_android_signing, ResolvedAndroidSigning,
 };
 use crate::build::signing::{OsEnv, SigningCliArgs};
 use crate::build::static_leaf::{build_static_app_lib, StaticLeafSpec};
@@ -84,6 +84,37 @@ pub(crate) fn android_apk_output_path(out_dir: &Path, lib_name: &str, release: b
     out_dir.join(format!("{lib_name}-{profile}.apk"))
 }
 
+/// Final APK output path resolved for the active signing mode so View, Compose, and dry-run plans
+/// share identical naming (`*-release.apk`, `*-debug.apk`, `*-release-unsigned.apk`, `*-debug-unsigned.apk`).
+pub(crate) fn android_apk_output_path_for_signing(
+    out_dir: &Path,
+    lib_name: &str,
+    release: bool,
+    signing: &ResolvedAndroidSigning,
+) -> PathBuf {
+    match signing {
+        ResolvedAndroidSigning::Release(_) => android_apk_output_path(out_dir, lib_name, true),
+        ResolvedAndroidSigning::Debug { .. } => android_apk_output_path(out_dir, lib_name, false),
+        ResolvedAndroidSigning::Disabled => out_dir.join(format!(
+            "{lib_name}-{}-unsigned.apk",
+            if release { "release" } else { "debug" }
+        )),
+    }
+}
+
+/// Resolves the Compose Gradle assemble task and output variant directory for `release` + `signing`.
+pub(crate) fn android_compose_gradle_task(
+    release: bool,
+    signing: &ResolvedAndroidSigning,
+) -> (&'static str, &'static str) {
+    let use_release = match signing {
+        ResolvedAndroidSigning::Release(_) => true,
+        ResolvedAndroidSigning::Disabled => release,
+        ResolvedAndroidSigning::Debug { .. } => false,
+    };
+    if use_release { ("assembleRelease", "release") } else { ("assembleDebug", "debug") }
+}
+
 pub(crate) fn ndk_cargo_env(ndk: &NdkTools) -> BTreeMap<String, String> {
     let clang = ndk.clang_aa64.display().to_string();
     let ar = ndk.ar.display().to_string();
@@ -123,15 +154,9 @@ pub(crate) fn android_runtime_spec_for_target(
 }
 
 pub(crate) fn android_runtime_spec(
-    sdk_root: &Path,
-    target_dir: &Path,
-    profile: BuildProfile,
-    wire_enabled: bool,
-    env: BTreeMap<String, String>,
+    sdk_root: &Path, target_dir: &Path, profile: BuildProfile, wire_enabled: bool, env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
-    android_runtime_spec_for_target(
-        sdk_root, target_dir, ANDROID_RUST_TARGET, profile, wire_enabled, env,
-    )
+    android_runtime_spec_for_target(sdk_root, target_dir, ANDROID_RUST_TARGET, profile, wire_enabled, env)
 }
 
 pub(crate) fn android_image_cabi_spec_for_target(
@@ -171,24 +196,7 @@ pub(crate) fn android_app_cdylib_spec(
     features: AppFeatureSelection<'_>,
     env: BTreeMap<String, String>,
 ) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: Some(ANDROID_RUST_TARGET.to_owned()),
-        no_default_features: features.no_default_features,
-        features: features.features.to_vec(),
-        profile,
-        custom_profile: None,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env,
-        expected_suffix: ".so".to_owned(),
-    }
+    super::multi_abi::android_app_cdylib_spec_for_target(app, ANDROID_RUST_TARGET, profile, features, env)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -241,11 +249,7 @@ pub(crate) fn android_cmake_configure_args(
 }
 
 fn paths_same_or_canonical(a: &Path, b: &Path) -> bool {
-    a == b
-        || match (fs::canonicalize(a), fs::canonicalize(b)) {
-            (Ok(ca), Ok(cb)) => ca == cb,
-            _ => false,
-        }
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
 }
 
 fn reset_stale_android_cmake_cache(
@@ -345,7 +349,9 @@ fn build_shared_android_native_libs(
         None
     } else {
         println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
-        Some(build_artifact(&android_app_cdylib_spec(app, profile, features, env.clone()))?)
+        let mut rargs = Vec::new();
+        crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut rargs, ANDROID_RUST_TARGET);
+        Some(build_artifact_with_rustc_args(&android_app_cdylib_spec(app, profile, features, env.clone()), &rargs)?)
     };
 
     if sdk_root.is_packaged_sdk() {
@@ -408,15 +414,11 @@ fn build_shared_android_native_libs(
     };
 
     println!("==> Prebuilding nativeview-image c-api cdylib ({ANDROID_RUST_TARGET})...");
+    let mut img_args = android_image_cabi_rustc_args();
+    crate::build::hygiene::elf_align::push_android_16kb_rustc_args(&mut img_args, ANDROID_RUST_TARGET);
     let image_so = build_artifact_with_rustc_args(
-        &android_image_cabi_spec_for_target(
-            sdk_root.path(),
-            &app.target_directory,
-            ANDROID_RUST_TARGET,
-            profile,
-            env,
-        ),
-        &android_image_cabi_rustc_args(),
+        &android_image_cabi_spec_for_target(sdk_root.path(), &app.target_directory, ANDROID_RUST_TARGET, profile, env),
+        &img_args,
     )?;
 
     let source_dir = sdk_root.path().join(ANDROID_JNI_CMAKE_DIR);
@@ -473,17 +475,9 @@ fn build_shared_android_native_libs(
 
     let shell_so = cache_dir.join("libnv_android_shell.so");
     if !shell_so.is_file() {
-        return Err(format!(
-            "CMake build succeeded but '{}' was not found",
-            shell_so.display()
-        ));
+        return Err(format!("CMake build succeeded but '{}' was not found", shell_so.display()));
     }
-    Ok(AndroidNativeLibs {
-        shell_so,
-        image_so,
-        app_so,
-        libcxx_shared: toolchain.ndk.libcxx_shared.clone(),
-    })
+    Ok(AndroidNativeLibs { shell_so, image_so, app_so, libcxx_shared: toolchain.ndk.libcxx_shared.clone() })
 }
 
 /// Locates the assembled APK in Gradle's output directory, preferring AGP's `output-metadata.json`
@@ -533,11 +527,7 @@ fn build_android_compose_apk(
     libs: &AndroidNativeLibs,
     signing: &ResolvedAndroidSigning,
 ) -> Result<PathBuf, String> {
-    let gradlew = sdk_root.path().join(if cfg!(windows) {
-        "packages/backends/compose/gradlew.bat"
-    } else {
-        "packages/backends/compose/gradlew"
-    });
+    let gradlew = sdk_root.path().join(if cfg!(windows) { "packages/backends/compose/gradlew.bat" } else { "packages/backends/compose/gradlew" });
     if !gradlew.is_file() {
         return Err(format!("missing Compose Gradle wrapper at '{}'", gradlew.display()));
     }
@@ -545,48 +535,32 @@ fn build_android_compose_apk(
     let project_dir = compose_project_dir(&app.target_directory, &app.lib_name);
     let info = app.manifest_app_info();
     println!("==> Synthesizing cached Android Compose project in {}...", project_dir.display());
-    let proj = synthesize_compose_project(
-        &project_dir, &app.manifest_dir, sdk_root.path(), &toolchain.sdk_root, manifest, &info,
-        &app.host_modules,
-    )?;
+    let proj = synthesize_compose_project(&project_dir, &app.manifest_dir, sdk_root.path(), &toolchain.sdk_root, manifest, &info, &app.host_modules)?;
 
     copy_if_changed(&libs.shell_so, &proj.jni_arm64_dir.join("libnv_android_shell.so"))?;
     copy_if_changed(&libs.image_so, &proj.jni_arm64_dir.join("libnativeview_image.so"))?;
     let dst_app_so = proj.jni_arm64_dir.join("libnv_app.so");
-    if let Some(app_so) = &libs.app_so {
-        copy_if_changed(app_so, &dst_app_so)?;
-    } else if dst_app_so.exists() {
-        let _ = fs::remove_file(&dst_app_so);
-    }
+    if let Some(app_so) = &libs.app_so { copy_if_changed(app_so, &dst_app_so)?; } else if dst_app_so.exists() { let _ = fs::remove_file(&dst_app_so); }
     copy_if_changed(&libs.libcxx_shared, &proj.jni_arm64_dir.join("libc++_shared.so"))?;
     let compose_assets_dir = proj.project_dir.join("src/main/assets");
     crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
-        manifest_dir: &app.manifest_dir, bundle_root: &compose_assets_dir,
-        cdn_out_dir: out_dir, assets: &manifest.assets, bundle_is_assets_dir: true,
+        manifest_dir: &app.manifest_dir, bundle_root: &compose_assets_dir, cdn_out_dir: out_dir, assets: &manifest.assets, bundle_is_assets_dir: true,
     })?;
     let abi = manifest.android.abis.first().map(String::as_str).or(Some("arm64-v8a"));
-    crate::build::package::updater_config::stage_updater_config_if_needed(
-        manifest, &info, Some("android"), abi, &app.host_modules, &compose_assets_dir,
-    )?;
+    crate::build::package::updater_config::stage_updater_config_if_needed(manifest, &info, Some("android"), abi, &app.host_modules, &compose_assets_dir)?;
 
-    let (task, variant_dir) = if release { ("assembleRelease", "release") } else { ("assembleDebug", "debug") };
+    let (task, variant_dir) = android_compose_gradle_task(release, signing);
     println!("==> Assembling Android Compose APK via gradlew ({task}, signing: {})...", signing.mode_summary());
     let mut cmd = Command::new(&gradlew);
     apply_jdk_env(&mut cmd, &toolchain.jdk);
-    for (k, v) in gradle_release_signing_env(signing) {
-        cmd.env(k, v);
-    }
-    cmd.env("ANDROID_HOME", &toolchain.sdk_root)
-        .env("ANDROID_SDK_ROOT", &toolchain.sdk_root)
-        .arg("-p")
-        .arg(&proj.project_dir)
-        .arg(task)
-        .arg("--no-daemon");
+    apply_gradle_signing_env(&mut cmd, signing);
+    cmd.env("ANDROID_HOME", &toolchain.sdk_root).env("ANDROID_SDK_ROOT", &toolchain.sdk_root)
+        .arg("-p").arg(&proj.project_dir).arg(task).arg("--no-daemon");
     run_checked(&mut cmd, &format!("gradlew {task}"))?;
-
     let gradle_apk = find_gradle_apk(&proj.project_dir.join("build/outputs/apk").join(variant_dir))?;
-    let final_apk = android_apk_output_path(out_dir, &app.lib_name, release);
+    let final_apk = android_apk_output_path_for_signing(out_dir, &app.lib_name, release, signing);
     copy_file_ensuring_parent(&gradle_apk, &final_apk)?;
+    crate::build::hygiene::elf_align::verify_android_archive_16kb(&final_apk, false)?;
     Ok(final_apk)
 }
 
@@ -609,41 +583,32 @@ pub(crate) fn build_android_apk(
     let info = app.manifest_app_info();
     let app_id = manifest.resolved_android_id(&info).map_err(|e| e.to_string())?;
     let debug_ks = android_debug_keystore(&app.target_directory);
-    let signing = resolve_android_signing(
-        manifest, signing_cli, debug_ks, release, &app.manifest_dir, &OsEnv,
-    )?;
+    let signing = resolve_android_signing(manifest, signing_cli, debug_ks, release, &app.manifest_dir, &OsEnv)?;
 
-    let jdk_req = match shell {
-        AndroidShell::View => JdkRequirement::HotSpotAny,
-        AndroidShell::Compose => JdkRequirement::HotSpotGradle,
-    };
-    let toolchain =
-        AndroidToolchain::discover(manifest.android.min_sdk, shell == AndroidShell::View, jdk_req)?;
-    if toolchain.jdk.switched
-        && let Some(home) = &toolchain.jdk.java_home
-    {
+    let jdk_req = if shell == AndroidShell::View { JdkRequirement::HotSpotAny } else { JdkRequirement::HotSpotGradle };
+    let toolchain = AndroidToolchain::discover(manifest.android.min_sdk, shell == AndroidShell::View, jdk_req)?;
+    if toolchain.jdk.switched && let Some(home) = &toolchain.jdk.java_home {
         println!("==> Selected HotSpot JDK for Android ({} build): {}", shell.as_str(), home.display());
     }
 
-    // The View shell registers only the app's module leaves, so its JNI is pruned to them. The
-    // Compose shell is the standard pack (`NvHostActivity`), which registers every pack Direct
-    // host (app-scene, clipboard, filesystem, share, ...) whatever the app uses, so it needs the
-    // full JNI set: a pruned one crashes at launch on the first unlinked bridge.
-    let jni_modules: &[String] = match shell {
-        AndroidShell::View => &app.host_modules,
-        AndroidShell::Compose => &[],
-    };
+    // View shell registers only app module leaves (pruned JNI); Compose shell registers the standard pack (full JNI).
+    let jni_modules: &[String] = if shell == AndroidShell::View { &app.host_modules } else { &[] };
+    let (pruned_manifest, prune_report) = crate::build::hygiene::permissions::prune_unreachable_permissions(
+        manifest, &app.host_modules, &app.module_permissions, wire_enabled,
+    );
+    if let Some(msg) = prune_report.summary_line() { println!("==> Android packaging hygiene: {msg}"); }
+    if !sdk_root.is_packaged_sdk() {
+        crate::build::hygiene::r8_rules::verify_sdk_android_r8_keep_rules(sdk_root.path(), jni_modules)?;
+    }
     let libs = build_shared_android_native_libs(
-        app, sdk_root, manifest.android.min_sdk, profile, wire_enabled, static_link, features,
-        pair_only, &toolchain, jni_modules,
+        app, sdk_root, pruned_manifest.android.min_sdk, profile, wire_enabled, static_link, features, pair_only, &toolchain, jni_modules,
     )?;
+    let mut so_check: Vec<(&str, &Path)> = vec![("arm64-v8a", &libs.shell_so), ("arm64-v8a", &libs.image_so), ("arm64-v8a", &libs.libcxx_shared)];
+    if let Some(ref app_so) = libs.app_so { so_check.push(("arm64-v8a", app_so.as_path())); }
+    crate::build::hygiene::elf_align::verify_android_so_list_16kb(so_check)?;
     let apk_path = match shell {
-        AndroidShell::View => {
-            build_android_view_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing)?
-        }
-        AndroidShell::Compose => {
-            build_android_compose_apk(app, sdk_root, manifest, out_dir, release, &toolchain, &libs, &signing)?
-        }
+        AndroidShell::View => build_android_view_apk(app, sdk_root, &pruned_manifest, out_dir, release, "arm64-v8a", &toolchain, &libs, &signing)?,
+        AndroidShell::Compose => build_android_compose_apk(app, sdk_root, &pruned_manifest, out_dir, release, &toolchain, &libs, &signing)?,
     };
     Ok(BuiltAndroidApk { apk_path, app_id, shell })
 }

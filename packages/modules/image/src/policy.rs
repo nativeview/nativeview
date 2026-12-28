@@ -26,6 +26,22 @@ nativeview_abi::nv_policy! {
     pub const MAX_IMAGE_URL_BYTES: usize = 256 * 1024;
 }
 
+nativeview_abi::nv_policy! {
+    /// Cross-host responsive image `srcset` / `sizes` / URL bounds shared by Rust and Web JS/TS.
+    pub policy IMAGE_RESPONSIVE_POLICY = "image-responsive" in PolicyHome::Module("image"), consumers [
+        PolicyConsumer { lang: PolicyLang::TypeScript, path: "packages/modules/image/js/" },
+    ];
+    /// Maximum byte length of an author `Image::srcset` string (`64 KiB`).
+    pub const MAX_IMAGE_SRCSET_BYTES: usize = 64 * 1024;
+    /// Maximum byte length of an author `Image::sizes` attribute string (`4 KiB`).
+    pub const MAX_IMAGE_SIZES_ATTR_BYTES: usize = 4 * 1024;
+    /// Maximum UTF-8 byte length of a responsive image candidate or placeholder URL (`256 KiB`).
+    pub const MAX_IMAGE_RESPONSIVE_URL_BYTES: usize = MAX_IMAGE_URL_BYTES;
+}
+
+/// Alias for [`MAX_IMAGE_SIZES_ATTR_BYTES`] (`4 KiB`).
+pub const MAX_IMAGE_SIZES_BYTES: usize = MAX_IMAGE_SIZES_ATTR_BYTES;
+
 /// Minimum opt-in `resize_multiplier` scaled by 100 (`0.25x`).
 pub const MIN_RESIZE_MULTIPLIER_X100: u32 = 25;
 /// Maximum opt-in `resize_multiplier` scaled by 100 (`4.0x`, e.g. zoomable images).

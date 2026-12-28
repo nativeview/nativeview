@@ -26,7 +26,8 @@ private func makeInput(
     meta: Bool = false,
     shift: Bool = false,
     alt: Bool = false,
-    inTextInput: Bool = false
+    inTextInput: Bool = false,
+    inInteractiveControl: Bool = false
 ) -> ShortcutInput {
     ShortcutInput(
         key: key,
@@ -37,6 +38,7 @@ private func makeInput(
         alt: alt,
         repeat: false,
         inTextInput: inTextInput,
+        inInteractiveControl: inInteractiveControl,
         isComposing: false,
         keyCode: 0
     )
@@ -98,6 +100,7 @@ final class ShortcutsClientTests: XCTestCase {
             mods: 1,
             trigger: .physical(.keyK),
             inputPolicy: .allowInTextInput,
+            controlPolicy: .blockOnInteractiveControl,
             preventDefault: true,
             allowRepeat: false
         )
@@ -109,6 +112,7 @@ final class ShortcutsClientTests: XCTestCase {
             mods: 0,
             trigger: .logicalChar(UInt32(UnicodeScalar("?").value)),
             inputPolicy: .blockInTextInput,
+            controlPolicy: .blockOnInteractiveControl,
             preventDefault: true,
             allowRepeat: false
         )
@@ -134,6 +138,7 @@ final class ShortcutsClientTests: XCTestCase {
             mods: 0,
             trigger: .named(.escape),
             inputPolicy: .allowInTextInput,
+            controlPolicy: .blockOnInteractiveControl,
             preventDefault: true,
             allowRepeat: false
         )
@@ -163,6 +168,7 @@ final class ShortcutsClientTests: XCTestCase {
             mods: 16,
             trigger: .logicalChar(UInt32(UnicodeScalar("a").value)),
             inputPolicy: .blockInTextInput,
+            controlPolicy: .blockOnInteractiveControl,
             preventDefault: true,
             allowRepeat: false
         )

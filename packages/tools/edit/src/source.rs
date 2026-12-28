@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use nativeview_view_syntax::{
-    is_rust_keyword, parse_arg, parse_call, scan_lex_view_sites, ByteSpan, CallNode, ElementNode, Lex,
-    ViewArg, ViewBlock, ViewNode,
+    ByteSpan, CallNode, ElementNode, Lex, ViewArg, ViewBlock, ViewNode, is_rust_keyword, parse_arg,
+    parse_call, scan_lex_view_sites,
 };
 
-use crate::change::{join_touching, Change};
+use crate::change::{Change, join_touching};
 use crate::edit::{EditError, Input};
 use crate::literal;
 
@@ -32,7 +32,13 @@ pub(crate) struct Method {
 
 impl<'a> Source<'a> {
     pub(crate) fn new(lex: Lex<'a>) -> Self {
-        let mut source = Self { lex, elements: Vec::new(), interpolated: Vec::new(), texts: Vec::new(), views: Vec::new() };
+        let mut source = Self {
+            lex,
+            elements: Vec::new(),
+            interpolated: Vec::new(),
+            texts: Vec::new(),
+            views: Vec::new(),
+        };
         let mut sites = Vec::new();
         scan_lex_view_sites(&source.lex, &mut sites);
         for site in sites {
@@ -51,12 +57,19 @@ impl<'a> Source<'a> {
             match node {
                 ViewNode::Element(mut element) => {
                     if element.is_primitive() && element.tag_name() == "Text" {
-                        let texts = element.args.iter().flatten().filter(|arg| matches!(arg, ViewArg::Positional { .. }));
+                        let texts = element
+                            .args
+                            .iter()
+                            .flatten()
+                            .filter(|arg| matches!(arg, ViewArg::Positional { .. }));
                         self.interpolated.extend(texts.map(|arg| arg.value().span));
                     }
                     if let Some(children) = element.children.take() {
                         // Whether there is a block matters, not what is in it.
-                        element.children = Some(ViewBlock { children: Vec::new(), span: children.span });
+                        element.children = Some(ViewBlock {
+                            children: Vec::new(),
+                            span: children.span,
+                        });
                         self.collect(children);
                     }
                     self.elements.push(element);
@@ -70,9 +83,13 @@ impl<'a> Source<'a> {
                     for branch in node.branches {
                         self.collect(branch.body);
                     }
-                    node.else_branch.into_iter().for_each(|block| self.collect(block));
+                    node.else_branch
+                        .into_iter()
+                        .for_each(|block| self.collect(block));
                 }
-                ViewNode::Match(node) => node.arms.into_iter().for_each(|arm| self.collect(arm.body)),
+                ViewNode::Match(node) => {
+                    node.arms.into_iter().for_each(|arm| self.collect(arm.body))
+                }
                 ViewNode::For(node) => self.collect(node.body),
             }
         }
@@ -91,17 +108,27 @@ impl<'a> Source<'a> {
     pub(crate) fn call(&self, at: usize) -> Result<CallNode, EditError> {
         let call = parse_call(&self.lex, at).map_err(|_| EditError::NoCode)?;
         let first = call.path_segments.first().map_or("", String::as_str);
-        let is_keyword = is_rust_keyword(first) && !matches!(first, "Self" | "self" | "crate" | "super");
+        let is_keyword =
+            is_rust_keyword(first) && !matches!(first, "Self" | "self" | "crate" | "super");
         // A name behind `fn` or `struct` is defined here, and one behind `::` belongs to the path
         // before it.
-        let behind_path = at > 1 && self.lex.is_punct(at - 1, b':') && self.lex.is_punct(at - 2, b':');
+        let behind_path =
+            at > 1 && self.lex.is_punct(at - 1, b':') && self.lex.is_punct(at - 2, b':');
         let is_defined = |word| at > 0 && self.lex.is_ident(at - 1, word);
         let is_part = behind_path || is_defined("fn") || is_defined("struct");
         let offset = self.lex.tokens[at].start;
-        let view = self.views.iter().rev().find(|(span, _)| (span.start..span.end).contains(&offset));
+        let view = self
+            .views
+            .iter()
+            .rev()
+            .find(|(span, _)| (span.start..span.end).contains(&offset));
         let is_readable = view.is_none_or(|&(_, readable)| readable);
         let is_call = call.args_span.is_some() || self.element(call.path_span).is_some();
-        if is_call && is_readable && !is_keyword && !is_part { Ok(call) } else { Err(EditError::NoCode) }
+        if is_call && is_readable && !is_keyword && !is_part {
+            Ok(call)
+        } else {
+            Err(EditError::NoCode)
+        }
     }
 
     /// The token that starts at `offset`, or the first one behind it.
@@ -127,7 +154,12 @@ impl<'a> Source<'a> {
         if let Ok(arg @ ViewArg::Named { .. }) = parse_arg(&self.lex, at) {
             return self.string_in(arg.value().span);
         }
-        let first = self.call(at)?.args.into_iter().flatten().find(|a| matches!(a, ViewArg::Positional { .. }));
+        let first = self
+            .call(at)?
+            .args
+            .into_iter()
+            .flatten()
+            .find(|a| matches!(a, ViewArg::Positional { .. }));
         self.string_in(first.ok_or(EditError::NoCode)?.value().span)
     }
 
@@ -152,10 +184,14 @@ impl<'a> Source<'a> {
             (old.clone(), now.clone()),
             (old.end..code.len(), now.end..new.len()),
         ];
-        let changed = parts.into_iter().filter(|(old, now)| code[old.clone()] != new[now.clone()]);
+        let changed = parts
+            .into_iter()
+            .filter(|(old, now)| code[old.clone()] != new[now.clone()]);
         join_touching(
             changed
-                .map(|(old, now)| Change::new(span.start + old.start..span.start + old.end, &new[now]))
+                .map(|(old, now)| {
+                    Change::new(span.start + old.start..span.start + old.end, &new[now])
+                })
                 .collect(),
         )
     }
@@ -180,17 +216,29 @@ impl<'a> Source<'a> {
         methods
     }
 
-    pub(crate) fn set(&self, at: usize, input: &Input, value: &str, required: &[String]) -> Result<Vec<Change>, EditError> {
+    pub(crate) fn set(
+        &self,
+        at: usize,
+        input: &Input,
+        value: &str,
+        required: &[String],
+    ) -> Result<Vec<Change>, EditError> {
         let replace = |span: ByteSpan| Ok(vec![Change::new(span.start..span.end, value)]);
         let name = match input {
             Input::Value => {
-                let (_, value) = self.named_at(self.lex.tokens[at].start).ok_or(EditError::NoCode)?;
+                let (_, value) = self
+                    .named_at(self.lex.tokens[at].start)
+                    .ok_or(EditError::NoCode)?;
                 return replace(value);
             }
             Input::At(index) => {
                 let args = self.call(at)?.args.unwrap_or_default();
-                let mut args = args.iter().filter(|a| matches!(a, ViewArg::Positional { .. }));
-                let arg = args.nth(*index).ok_or_else(|| EditError::NoInput(format!("argument {index}")))?;
+                let mut args = args
+                    .iter()
+                    .filter(|a| matches!(a, ViewArg::Positional { .. }));
+                let arg = args
+                    .nth(*index)
+                    .ok_or_else(|| EditError::NoInput(format!("argument {index}")))?;
                 return replace(arg.value().span);
             }
             Input::Named(name) => name,
@@ -204,15 +252,25 @@ impl<'a> Source<'a> {
         }
         let methods = self.chain(self.end(&call));
         let end = self.end(&call);
-        let gap = methods.first().map_or("", |m| &self.src()[end..self.lex.tokens[m.dot].start]);
+        let gap = methods
+            .first()
+            .map_or("", |m| &self.src()[end..self.lex.tokens[m.dot].start]);
         // The next call stands on its own line, so this one does too.
         let gap = if gap.trim().is_empty() { gap } else { "" };
-        Ok(vec![Change::new(end..end, format!("{gap}.{name}({value})"))])
+        Ok(vec![Change::new(
+            end..end,
+            format!("{gap}.{name}({value})"),
+        )])
     }
 
     /// The value that `call` gives the input `name`. An error when it takes the input in a way that
     /// has not one value.
-    pub(crate) fn given(&self, call: &CallNode, name: &str, required: &[String]) -> Result<Option<ByteSpan>, EditError> {
+    pub(crate) fn given(
+        &self,
+        call: &CallNode,
+        name: &str,
+        required: &[String],
+    ) -> Result<Option<ByteSpan>, EditError> {
         let missing = || EditError::NoInput(name.to_owned());
         let element = self.element(call.path_span);
         if let Some((arg, _)) = element.and_then(|element| self.named(element, name)) {
@@ -221,7 +279,9 @@ impl<'a> Source<'a> {
         if element.is_none() {
             let methods = self.chain(self.end(call));
             if let Some(method) = methods.iter().rev().find(|m| is_named(&m.call, name)) {
-                let [arg] = method.call.args.as_deref().unwrap_or_default() else { return Err(missing()) };
+                let [arg] = method.call.args.as_deref().unwrap_or_default() else {
+                    return Err(missing());
+                };
                 return Ok(Some(arg.value().span));
             }
             if call.path_segments.last().is_none_or(|last| last != "new") {
@@ -229,8 +289,14 @@ impl<'a> Source<'a> {
             }
         }
         // `Card::new(title, body)` and `Card(title, body)` take what every card needs by position.
-        let Some(index) = required.iter().position(|r| r == name) else { return Ok(None) };
-        let mut args = call.args.iter().flatten().filter(|arg| matches!(arg, ViewArg::Positional { .. }));
+        let Some(index) = required.iter().position(|r| r == name) else {
+            return Ok(None);
+        };
+        let mut args = call
+            .args
+            .iter()
+            .flatten()
+            .filter(|arg| matches!(arg, ViewArg::Positional { .. }));
         match args.nth(index) {
             Some(arg) => Ok(Some(arg.value().span)),
             None if element.is_some() => Ok(None),
@@ -250,18 +316,30 @@ impl<'a> Source<'a> {
     /// Name and value of the argument that starts at `offset` in an element. `name: Type` anywhere else
     /// is none.
     pub(crate) fn named_at(&self, offset: usize) -> Option<(&str, ByteSpan)> {
-        self.elements.iter().flat_map(|e| e.args.iter().flatten()).find_map(|arg| match arg {
-            ViewArg::Named { name, name_span, value, .. } if name_span.start == offset => {
-                Some((name.as_str(), value.span))
-            }
-            _ => None,
-        })
+        self.elements
+            .iter()
+            .flat_map(|e| e.args.iter().flatten())
+            .find_map(|arg| match arg {
+                ViewArg::Named {
+                    name,
+                    name_span,
+                    value,
+                    ..
+                } if name_span.start == offset => Some((name.as_str(), value.span)),
+                _ => None,
+            })
     }
 
     /// The argument `name` of `element`, and its number.
-    pub(crate) fn named<'e>(&self, element: &'e ElementNode, name: &str) -> Option<(&'e ViewArg, usize)> {
+    pub(crate) fn named<'e>(
+        &self,
+        element: &'e ElementNode,
+        name: &str,
+    ) -> Option<(&'e ViewArg, usize)> {
         let args = element.args.as_deref().unwrap_or_default();
-        let index = args.iter().rposition(|a| matches!(a, ViewArg::Named { name: n, .. } if n == name))?;
+        let index = args
+            .iter()
+            .rposition(|a| matches!(a, ViewArg::Named { name: n, .. } if n == name))?;
         Some((&args[index], index))
     }
 
@@ -273,10 +351,16 @@ impl<'a> Source<'a> {
         let src = self.src();
         let Some(last) = element.args.as_deref().and_then(<[_]>::last) else {
             // `()`, maybe with a comment inside.
-            return vec![Change::new(list.start + 1..list.start + 1, format!("{name}: {value}"))];
+            return vec![Change::new(
+                list.start + 1..list.start + 1,
+                format!("{name}: {value}"),
+            )];
         };
         let end = last.value().span.end;
-        let comma = self.lex.is_punct(self.token_from(end), b',').then(|| self.lex.tokens[self.token_from(end)].end);
+        let comma = self
+            .lex
+            .is_punct(self.token_from(end), b',')
+            .then(|| self.lex.tokens[self.token_from(end)].end);
         let line = crate::structure::line_start(src, arg_start(last));
         let indent = &src[line..arg_start(last)];
         if !indent.trim().is_empty() || line < list.start {
@@ -287,17 +371,35 @@ impl<'a> Source<'a> {
             }];
         }
         // One argument per line. A comment behind the last one stays with it.
-        let line_end = src[end..].find('\n').map_or(src.len(), |i| end + i).min(list.end - 1);
-        let line_end = if src[comma.unwrap_or(end)..line_end].trim_start().starts_with("//") || line_end < list.end - 1 {
+        let line_end = src[end..]
+            .find('\n')
+            .map_or(src.len(), |i| end + i)
+            .min(list.end - 1);
+        let line_end = if src[comma.unwrap_or(end)..line_end]
+            .trim_start()
+            .starts_with("//")
+            || line_end < list.end - 1
+        {
             src[..line_end].trim_end().len()
         } else {
             comma.unwrap_or(end)
         };
         // The new argument is written like the last one: with a comma behind it, or without.
-        let (before, after) = if comma.is_some() { ("", ",") } else { (",", "") };
-        let newline = if src[..line].ends_with("\r\n") { "\r\n" } else { "\n" };
+        let (before, after) = if comma.is_some() {
+            ("", ",")
+        } else {
+            (",", "")
+        };
+        let newline = if src[..line].ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let line = format!("{newline}{indent}{name}: {value}{after}");
-        let mut changes = vec![Change::new(end..end, before), Change::new(line_end..line_end, line)];
+        let mut changes = vec![
+            Change::new(end..end, before),
+            Change::new(line_end..line_end, line),
+        ];
         changes.retain(|c| !c.with.is_empty());
         join_touching(changes)
     }
@@ -307,7 +409,11 @@ impl<'a> Source<'a> {
         let call = self.call(at)?;
         if let Some(element) = self.element(call.path_span) {
             let (_, index) = self.named(element, name).ok_or_else(missing)?;
-            return Ok(self.argument(element, index).into_iter().map(|bytes| Change::new(bytes, "")).collect());
+            return Ok(self
+                .argument(element, index)
+                .into_iter()
+                .map(|bytes| Change::new(bytes, ""))
+                .collect());
         }
         let gone: Vec<Change> = self
             .chain(self.end(&call))
@@ -322,7 +428,11 @@ impl<'a> Source<'a> {
                 Change::new(if keeps_break { dot } else { start }..end, "")
             })
             .collect();
-        if gone.is_empty() { Err(missing()) } else { Ok(join_touching(gone)) }
+        if gone.is_empty() {
+            Err(missing())
+        } else {
+            Ok(join_touching(gone))
+        }
     }
 
     /// The bytes of argument `index` of `element` with its comma, and its line when it has one. A
@@ -335,7 +445,9 @@ impl<'a> Source<'a> {
         let is_blank = |bytes: Range<usize>| src[bytes].trim().is_empty();
         let comma = |behind: usize| {
             let token = self.token_from(behind);
-            self.lex.is_punct(token, b',').then(|| self.lex.tokens[token].start..self.lex.tokens[token].end)
+            self.lex
+                .is_punct(token, b',')
+                .then(|| self.lex.tokens[token].start..self.lex.tokens[token].end)
         };
         let own_comma = comma(end);
         let past_comma = own_comma.as_ref().map_or(end, |comma| comma.end);
@@ -349,12 +461,20 @@ impl<'a> Source<'a> {
             return vec![list.start..list.end];
         }
         let line = crate::structure::line_start(src, start);
-        let line_end = src[past_comma..].find('\n').map_or(src.len(), |i| past_comma + i + 1);
+        let line_end = src[past_comma..]
+            .find('\n')
+            .map_or(src.len(), |i| past_comma + i + 1);
         let behind = src[past_comma..line_end].trim();
-        if line > list.start && is_blank(line..start) && (behind.is_empty() || behind.starts_with("//")) {
+        if line > list.start
+            && is_blank(line..start)
+            && (behind.is_empty() || behind.starts_with("//"))
+        {
             return vec![line..line_end];
         }
-        let Some(before) = index.checked_sub(1).map(|before| args[before].value().span.end) else {
+        let Some(before) = index
+            .checked_sub(1)
+            .map(|before| args[before].value().span.end)
+        else {
             let next = args.get(1).map_or(past_comma, arg_start);
             return match own_comma {
                 Some(comma) if comma.start > end => vec![start..end, comma],

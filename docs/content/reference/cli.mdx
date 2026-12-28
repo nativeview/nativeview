@@ -551,6 +551,13 @@ Connects to a running NativeView app over the `NV_DEVTOOLS` control channel (aut
 - `cargo nv debug source edit <FILE:LINE:COLUMN>` — Change the source at a place and save it (see [Change a value in the source](/guides/devtools#change-a-value-in-the-source)). Takes one kind of change: `--add-class` / `--remove-class` (repeatable), `--text`, `--input NAME=EXPRESSION`, `--arg NUMBER=EXPRESSION`, `--remove-input NAME`, or `--new-variant NAME`. `--preview` shows it without saving.
 - `cargo nv debug source end-preview` / `undo` / `redo` / `open <FILE:LINE:COLUMN>` — Show what is saved again, step through the saved changes, or open a place in your editor.
 - `cargo nv debug source component <NAME|FILE:LINE:COLUMN>` — Print a component's props, recipe slots and axes, call sites across the project, and shared styles.
+- `cargo nv debug source insert <FILE:LINE:COLUMN> --tag <TAG> [--at before|after|first|last|<INDEX>] [--prop KEY=EXPR ...] [--text <TEXT>]` — Insert a new element or component relative to an existing place.
+- `cargo nv debug source remove <FILE:LINE:COLUMN>` — Remove the element at a place with undo support.
+- `cargo nv debug source move <FILE:LINE:COLUMN> --to <DEST:LINE:COLUMN> --at <PLACEMENT>` — Move an element within the same file while keeping live state.
+- `cargo nv debug source wrap <FILE:LINE:COLUMN> --tag <TAG> [--prop KEY=EXPR ...]` — Wrap an element inside a new container element.
+- `cargo nv debug source unwrap <FILE:LINE:COLUMN> [--force]` — Hoist a container's children into its parent. Pass `--force` to unwrap a container that carries props or classes.
+- `cargo nv debug source extract <FILE:LINE:COLUMN> --name <PascalCase>` — Extract a subtree into a new `#[component]` function and rebuild automatically.
+- `cargo nv debug source components` — List insertable primitives, project components, and UI library components with their props.
 - `cargo nv debug warnings` / `reactivity` / `a11y` / `timeline` — Dump layout anomalies, signal-to-effect causality graphs, WCAG audit findings, and active animations.
 - `cargo nv debug plugin list` — List all runtime-registered DevTools plugins and their actions.
 - `cargo nv debug plugin snapshot <PLUGIN_ID>` — Fetch a plugin's structured JSON state snapshot.
@@ -566,12 +573,15 @@ cargo nv debug export --out /tmp/nv-diagnostics.json
 
 ## `cargo nv mcp`
 
-Runs a stdio JSON-RPC Model Context Protocol (MCP) server for the app that `cargo nv dev` runs, with these tools:
+Runs a stdio JSON-RPC Model Context Protocol (MCP) server for the app that `cargo nv dev` runs.
 
-- **Look**: `nv_list_hosts`, `nv_get_tree`, `nv_inspect_node`, `nv_hit_test`, `nv_get_warnings`, `nv_get_reactivity`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_get_component`, `nv_export_bundle`.
-- **Change the source**: `nv_edit_source` changes classes, a text, or a value at a place (or derives/adds a component variant with `new_variant`) and saves the file, or shows it with `preview` until `nv_end_preview`. `nv_undo_source_edit` takes the last change back.
-- **Try out on the running app**: `nv_set_override`, `nv_reset_overrides`, `nv_set_forced_pseudo`, `nv_set_time_control`. Nothing of this is saved.
-- **Plugins**: `nv_list_plugins`, `nv_plugin_snapshot`, `nv_plugin_invoke`.
+| Group | Tools | Purpose |
+| --- | --- | --- |
+| Look | `nv_list_hosts`, `nv_get_tree`, `nv_inspect_node`, `nv_hit_test`, `nv_get_warnings`, `nv_get_reactivity`, `nv_get_a11y_audit`, `nv_get_timeline`, `nv_get_component`, `nv_list_components`, `nv_export_bundle` | Read live trees, node origins, component catalogs, audits, and diagnostic bundles |
+| Edit values | `nv_edit_source`, `nv_end_preview`, `nv_undo_source_edit` | Edit classes, text, props, or variants with live preview and undo |
+| Edit structure | `nv_insert_element`, `nv_remove_element`, `nv_move_element`, `nv_wrap_element`, `nv_unwrap_element`, `nv_extract_component` | Insert, remove, move, wrap, unwrap, and extract `view!` subtrees in source |
+| Ephemeral overrides | `nv_set_override`, `nv_reset_overrides`, `nv_set_forced_pseudo`, `nv_set_time_control` | Test unsaved style, pseudo-state, and animation changes on the running app |
+| Plugins | `nv_list_plugins`, `nv_plugin_snapshot`, `nv_plugin_invoke` | Inspect and invoke runtime DevTools plugins |
 
 ```bash title="Launch the NativeView MCP server on stdio"
 cargo nv mcp

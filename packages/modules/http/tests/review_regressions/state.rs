@@ -331,6 +331,8 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
 #[test]
 fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolation() {
     assert!(rust_engine_capabilities().auth_challenges);
+    assert_eq!(rust_engine_capabilities().http2, cfg!(feature = "https"));
+    assert!(!rust_engine_capabilities().http3);
 
     let mut engine = DirectHttpEngine::new();
 
@@ -353,9 +355,21 @@ fn p1_9_and_p1_10_session_fail_closed_manual_redirect_and_close_session_isolatio
 
     let mut c_tls13 = default_session_config();
     c_tls13.tls.min_version = HttpTlsVersion::Tls13;
+    if cfg!(feature = "https") {
+        assert!(engine.create_session(c_tls13).is_ok());
+    } else {
+        assert_eq!(
+            engine.create_session(c_tls13),
+            Err(NvModStatus::Unsupported)
+        );
+    }
+
+    let mut c_bad_tls_bounds = default_session_config();
+    c_bad_tls_bounds.tls.min_version = HttpTlsVersion::Tls13;
+    c_bad_tls_bounds.tls.max_version = HttpTlsVersion::Tls12;
     assert_eq!(
-        engine.create_session(c_tls13),
-        Err(NvModStatus::Unsupported)
+        engine.create_session(c_bad_tls_bounds),
+        Err(NvModStatus::InvalidArg)
     );
 
     let mut c_proxy = default_session_config();

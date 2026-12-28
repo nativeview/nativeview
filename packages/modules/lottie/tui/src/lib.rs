@@ -19,7 +19,7 @@ use nativeview_lottie::{
     compute_fit_transform, read_lottie_node, read_lottie_node_with_slots, DrawPaint, Lottie,
     LottieEvalOptions, LottieEvalScratch, LottiePlaybackState, PathCmd, TickDemand,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{is_node_rtl, Layout, Typography};
 
 struct TuiNodeLottie {
@@ -38,22 +38,7 @@ impl Default for TuiNodeLottie {
     }
 }
 
-#[inline]
-fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> ColorRgba {
-    let mut cur = Some(node);
-    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
-        let Some(n) = cur else {
-            break;
-        };
-        if let Some(row) = store.try_row::<Typography>(n)
-            && row.is_color_explicit()
-        {
-            return ColorRgba::from(row.color());
-        }
-        cur = store.parent(n).filter(|&p| p != n);
-    }
-    ColorRgba::from(Rgba::BLACK)
-}
+use nativeview_tables::resolve_inherited_text_color;
 
 /// [`TuiTableSystem`] rendering [`Lottie`] (`nv.lottie`) onto terminal cell grids.
 #[derive(Clone, Default)]

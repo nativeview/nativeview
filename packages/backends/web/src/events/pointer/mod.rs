@@ -79,15 +79,25 @@ struct Sample {
     ext: Option<NvPointerExt>,
 }
 
+/// Viewport origin of the mount root so pointer coordinates share the exact mount-root surface
+/// space used by `LayoutEvent::Layout` (matching Native/Skia/Headless).
+#[inline]
+pub(super) fn root_origin(root: &web_sys::Element) -> (f32, f32) {
+    let r = root.get_bounding_client_rect();
+    (r.left() as f32, r.top() as f32)
+}
+
 impl Sample {
     /// `button`: the W3C changed button (`-1` for none), carried as the pointer-button flag.
-    fn new(pe: &web_sys::PointerEvent, button: i16) -> Self {
+    /// Coordinates are normalized into mount-root surface space (`client - root_origin`).
+    pub(super) fn new(pe: &web_sys::PointerEvent, button: i16, root: &web_sys::Element) -> Self {
         let pointer_type = pointer_type_code(pe);
         let flags = EventFlags::from_modifiers(pe.meta_key(), pe.ctrl_key(), pe.shift_key(), pe.alt_key(), false)
             .with_pointer_button(button.clamp(0, 7) as u8);
+        let (ox, oy) = root_origin(root);
         Self {
-            x: pe.client_x() as f32,
-            y: pe.client_y() as f32,
+            x: pe.client_x() as f32 - ox,
+            y: pe.client_y() as f32 - oy,
             pointer_id: pe.pointer_id().max(0) as u32,
             buttons: pe.buttons(),
             pointer_type,
@@ -97,11 +107,12 @@ impl Sample {
         }
     }
 
-    /// A held contact, sampled outside a DOM event.
-    fn of_contact(c: scrub::Contact) -> Self {
+    /// A held contact, sampled outside a DOM event (normalized to mount-root surface space).
+    pub(super) fn of_contact(c: scrub::Contact, root: &web_sys::Element) -> Self {
+        let (ox, oy) = root_origin(root);
         Self {
-            x: c.at[0],
-            y: c.at[1],
+            x: c.at[0] - ox,
+            y: c.at[1] - oy,
             pointer_id: c.key.id,
             buttons: 1,
             pointer_type: c.key.kind.as_u8(),
@@ -179,24 +190,55 @@ fn bubbling_target(sinks: &EventSinks, chain: &[(NodeId, web_sys::Element)], kin
 }
 
 /// Core listeners: `pointerdown` / `pointermove`-less routing (`pointerup`, `pointercancel`),
-/// `gotpointercapture` / `lostpointercapture`, and the capture-phase window `scroll` / `resize`
-/// guards that invalidate cached capture-owner rects.
-pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> [DomListenerGuard; 7] {
+/// `gotpointercapture` / `lostpointercapture`, capture-phase window `scroll` / `resize` guards,
+/// and window-level `pointerup` / `pointercancel` / `blur` guards that clear `:active` on release
+/// outside the mount root or chorded button release.
+pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> [DomListenerGuard; 10] {
     let epoch = captures.borrow().rect_epoch();
+    let active_owner: Rc<std::cell::Cell<Option<i32>>> = Rc::new(std::cell::Cell::new(None));
+    let win_target = || -> web_sys::EventTarget {
+        web_sys::window().map_or_else(|| root.clone().into(), Into::into)
+    };
     let window_guard = |name: &'static str| {
         let epoch = Rc::clone(&epoch);
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| epoch.set(epoch.get().wrapping_add(1)));
-        let target: web_sys::EventTarget = web_sys::window().map_or_else(|| root.clone().into(), Into::into);
-        DomListenerGuard::attach(target, name, true, cb)
+        DomListenerGuard::attach(win_target(), name, true, cb)
+    };
+    let window_active_release = |name: &'static str| {
+        let owner = Rc::clone(&active_owner);
+        let sinks = sinks.clone();
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+            if owner.get() == Some(pe.pointer_id()) {
+                owner.set(None);
+                if sinks.interaction.borrow_mut().sync_active_chain(&[]) {
+                    sinks.notify_interaction_refresh();
+                }
+            }
+        });
+        DomListenerGuard::attach(win_target(), name, false, cb)
+    };
+    let window_blur_release = {
+        let owner = Rc::clone(&active_owner);
+        let sinks = sinks.clone();
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| {
+            if owner.take().is_some() && sinks.interaction.borrow_mut().sync_active_chain(&[]) {
+                sinks.notify_interaction_refresh();
+            }
+        });
+        DomListenerGuard::attach(win_target(), "blur", false, cb)
     };
     [
-        attach_pointerdown(root, sinks, captures),
-        attach_routed(root, sinks, captures, "pointerup", InteractionEvent::PointerUp),
-        attach_routed(root, sinks, captures, "pointercancel", InteractionEvent::PointerCancel),
+        attach_pointerdown(root, sinks, captures, &active_owner),
+        attach_routed(root, sinks, captures, &active_owner, "pointerup", InteractionEvent::PointerUp),
+        attach_routed(root, sinks, captures, &active_owner, "pointercancel", InteractionEvent::PointerCancel),
         attach_capture_change(root, sinks, captures, "gotpointercapture"),
         attach_capture_change(root, sinks, captures, "lostpointercapture"),
         window_guard("scroll"),
         window_guard("resize"),
+        window_active_release("pointerup"),
+        window_active_release("pointercancel"),
+        window_blur_release,
     ]
 }
 
@@ -208,8 +250,8 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
     let scratch = ChainScratch::default();
     on_root(root, "pointermove", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        let s = Sample::new(pe, pe.button());
-        let captured = captured_target(&captures.borrow(), pe.pointer_id(), s.x, s.y);
+        let s = Sample::new(pe, pe.button(), &r);
+        let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
             if sinks.state.borrow().listens::<Interaction>(cap, InteractionEvent::PointerMove) {
                 s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
@@ -227,11 +269,18 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
     })
 }
 
-fn attach_pointerdown(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> DomListenerGuard {
+fn attach_pointerdown(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    captures: &SharedCaptures,
+    active_owner: &Rc<std::cell::Cell<Option<i32>>>,
+) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
     let captures = Rc::clone(captures);
+    let active_owner = Rc::clone(active_owner);
     let scratch = ChainScratch::default();
+    let active_ids = RefCell::new(Vec::new());
     on_root(root, "pointerdown", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         if owned_chain(&ev, &r, &scratch).is_none() {
@@ -241,6 +290,19 @@ fn attach_pointerdown(root: &web_sys::Element, sinks: &EventSinks, captures: &Sh
         let pid = pe.pointer_id();
         let existing = captures.borrow().node_of(pid);
         let mut captured = false;
+        let mut tracker_changed = false;
+        if pe.is_primary() && pe.button() == 0 {
+            let blocked = chain.iter().any(|(_, el)| is_dom_disabled(el));
+            active_owner.set((!blocked).then_some(pid));
+            tracker_changed = {
+                let mut ids = active_ids.borrow_mut();
+                ids.clear();
+                if !blocked {
+                    ids.extend(chain.iter().map(|&(id, _)| id));
+                }
+                sinks.interaction.borrow_mut().sync_active_chain(&ids)
+            };
+        }
         if pe.button() == 0 {
             let owner = {
                 let st = sinks.state.borrow();
@@ -256,12 +318,17 @@ fn attach_pointerdown(root: &web_sys::Element, sinks: &EventSinks, captures: &Sh
         let st = sinks.state.borrow();
         let ids = chain.iter().map(|&(id, _)| id);
         let Some((target, extra)) = resolve_pointerdown_dispatch(&st, ids, existing, captured, pe.button()) else {
+            drop(st);
+            if tracker_changed {
+                sinks.notify_interaction_refresh();
+            }
             return;
         };
         drop(st);
-        let s = Sample::new(pe, pe.button());
+        let s = Sample::new(pe, pe.button(), &r);
+        let (cx, cy) = (pe.client_x() as f32, pe.client_y() as f32);
         let norm = if extra.contains(EventFlags::CAPTURE) {
-            captured_target(&captures.borrow(), pid, s.x, s.y).and_then(|(_, n)| n)
+            captured_target(&captures.borrow(), pid, cx, cy).and_then(|(_, n)| n)
         } else {
             chain.iter().find(|(id, _)| *id == target).and_then(|(_, el)| {
                 let r = el.get_bounding_client_rect();
@@ -270,8 +337,8 @@ fn attach_pointerdown(root: &web_sys::Element, sinks: &EventSinks, captures: &Sh
                     r.top() as f32,
                     r.width() as f32,
                     r.height() as f32,
-                    s.x,
-                    s.y,
+                    cx,
+                    cy,
                 )
             })
         };
@@ -301,29 +368,44 @@ fn attach_routed(
     root: &web_sys::Element,
     sinks: &EventSinks,
     captures: &SharedCaptures,
+    active_owner: &Rc<std::cell::Cell<Option<i32>>>,
     name: &'static str,
     kind: InteractionEvent,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
     let captures = Rc::clone(captures);
+    let active_owner = Rc::clone(active_owner);
     let scratch = ChainScratch::default();
     on_root(root, name, move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let button = if kind == InteractionEvent::PointerCancel { -1 } else { pe.button() };
-        let s = Sample::new(pe, button);
-        let captured = captured_target(&captures.borrow(), pe.pointer_id(), s.x, s.y);
+        let tracker_changed = if active_owner.get() == Some(pe.pointer_id()) {
+            active_owner.set(None);
+            sinks.interaction.borrow_mut().sync_active_chain(&[])
+        } else {
+            false
+        };
+        let s = Sample::new(pe, button, &r);
+        let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
             if sinks.state.borrow().listens::<Interaction>(cap, kind) {
                 s.emit(&sinks, cap, kind, CAPTURED, norm);
+            } else if tracker_changed {
+                sinks.notify_interaction_refresh();
             }
             return;
         }
         if owned_chain(&ev, &r, &scratch).is_none() {
+            if tracker_changed {
+                sinks.notify_interaction_refresh();
+            }
             return;
         }
         if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), kind) {
             s.emit(&sinks, leaf, kind, EventFlags::EMPTY, None);
+        } else if tracker_changed {
+            sinks.notify_interaction_refresh();
         }
     })
 }
@@ -367,7 +449,7 @@ fn attach_capture_change(
             None => return,
         };
         if sinks.find(&chain, |st, id| st.listens::<Interaction>(id, kind)).is_some() {
-            Sample::new(pe, -1).emit(&sinks, owner, kind, EventFlags::EMPTY, None);
+            Sample::new(pe, -1, &r).emit(&sinks, owner, kind, EventFlags::EMPTY, None);
         }
     })
 }
@@ -426,12 +508,13 @@ pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, ho
         // Where inside the listener it was requested: `Layout` rects do not follow scrolling.
         let r = owner.get_bounding_client_rect();
         let norm = nativeview_abi::target_local_norm(r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32, x, y);
+        let (ox, oy) = root_origin(&root_el);
         if let Some(contact) = request.held {
             let (root, trigger, sinks, hover) = (root_el.clone(), owner.clone(), sinks.clone(), Rc::clone(&hover));
             scrub::begin_scrub(contact, Rc::new(scrub::NodeMenu { root, trigger, sinks, hover, seen_open: Default::default() }));
         }
         sinks.emit(|q, sid, ts| {
-            q.push_context_menu(sid, *id, ts, x, y);
+            q.push_context_menu(sid, *id, ts, x - ox, y - oy);
             if let Some((nx, ny)) = norm {
                 q.set_target_local_norm(q.len() - 1, nx, ny);
             }
@@ -439,3 +522,68 @@ pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, ho
     })
 }
 
+/// Per-element non-passive `wheel` listener attached strictly to an individual node that
+/// subscribes to `InteractionEvent::Wheel`, keeping browser compositor wheel scrolling passive
+/// across the rest of the page. Dispatches synchronously and calls `ev.prevent_default()` iff
+/// the app invoked `EventCx::prevent_default()` during that dispatch.
+pub(crate) fn attach_wheel_on_element(
+    el: &web_sys::Element,
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+) -> DomListenerGuard {
+    let own_el = el.clone();
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let scratch = ChainScratch::default();
+    let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+        let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else { return };
+        if owned_chain(&ev, &r, &scratch).is_none() {
+            return;
+        }
+        let target = {
+            let chain = scratch.borrow();
+            if chain.iter().any(|(_, cel)| is_dom_disabled(cel)) {
+                return;
+            }
+            let st = sinks.state.borrow();
+            // Dispatch strictly on the innermost subscribed element in `chain` so nested
+            // per-element wheel listeners never double-dispatch, without swallowing un-prevented
+            // events from outer non-NativeView host JS listeners.
+            let innermost = chain
+                .iter()
+                .find(|&&(id, _)| st.listens::<Interaction>(id, InteractionEvent::Wheel));
+            if !innermost.is_some_and(|(_, cel)| cel.is_same_node(Some(&own_el))) {
+                return;
+            }
+            crate::events::resolve_wheel_dispatch(&st, chain.iter().map(|&(id, _)| id))
+        };
+        let Some(leaf) = target else { return };
+        let (vw, vh) = {
+            let chain = scratch.borrow();
+            chain.first().map_or((800.0, 600.0), |(_, el)| {
+                (el.client_width().max(1) as f64, el.client_height().max(1) as f64)
+            })
+        };
+        let (dx, dy) = crate::events::normalize_dom_wheel_delta(
+            we.delta_x(),
+            we.delta_y(),
+            we.delta_mode(),
+            vw,
+            vh,
+        );
+        let flags = EventFlags::from_modifiers(
+            we.meta_key(),
+            we.ctrl_key(),
+            we.shift_key(),
+            we.alt_key(),
+            false,
+        );
+        sinks.state.borrow_mut().app_default_prevented = false;
+        sinks.emit(|q, sid, ts| q.push_wheel(sid, leaf, ts, dx, dy, flags));
+        let prevented = core::mem::take(&mut sinks.state.borrow_mut().app_default_prevented);
+        if prevented {
+            ev.prevent_default();
+        }
+    });
+    DomListenerGuard::attach_active(el.clone().into(), "wheel", cb)
+}

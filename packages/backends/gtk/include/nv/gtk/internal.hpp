@@ -11,6 +11,10 @@
 #include <string_view>
 #include <vector>
 
+#ifndef NV_GTK_CHECK_VERSION
+#define NV_GTK_CHECK_VERSION(maj, min, mic) GTK_CHECK_VERSION(maj, min, mic)
+#endif
+
 namespace nv::gtk {
 
 /// `g_object_get_data` key of the `GtkNodeView` behind each retained widget.
@@ -38,7 +42,13 @@ struct GtkNodeView {
   GtkWidget* widget = nullptr;   // owned (ref-sunk)
   GtkWidget* content = nullptr;  // where children are placed (`GtkFixed`), null for leaves
   NvLayoutRect local{};
+  NvLayoutRect promoted_local{};  // host-relative box when `stacking_host_id != 0`
   host::Transform2D transform{};  // `nv.transform`, painted by `placement` about the local box
+  host::StickyConstraint sticky{};
+  float sticky_dx = 0.0f, sticky_dy = 0.0f, rtl_origin_shift = 0.0f;
+  int64_t paint_rank = 0; int32_t layout_order = 0; uint32_t sibling_order = 0u, stacking_host_id = 0u, scene_parent_id = 0u;
+  uint8_t stacking_barrier_bits = 0u; bool is_rtl = false, ordered_container = false, ordered_container_known = false;
+  [[nodiscard]] const NvLayoutRect& effective_local() const noexcept { return stacking_host_id != 0u ? promoted_local : local; }
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
   host::ResolvedBoxBorders resolved_borders{};
   std::optional<host::BoxBorders> box_borders;
@@ -51,6 +61,7 @@ struct GtkNodeView {
   }
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
+  host::FilterStages backdrop_filter;      // `Visual::backdrop_filter` lowered stages
   uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
   std::vector<uint8_t> mask_image_bytes;   // `Visual::mask_image` (`nv.res.mask_image`)
   std::vector<uint8_t> border_shape_bytes;
@@ -62,6 +73,7 @@ struct GtkNodeView {
   uint32_t applied_clip_path_res = 0u;
   uint32_t applied_border_shape_res = 0u;
   uint32_t applied_filter_res = 0u;
+  uint32_t applied_backdrop_filter_res = 0u;
   uint32_t applied_mask_image_res = 0u;
   uint32_t applied_background_fill_res = 0u;
   uint32_t applied_box_shadows_res = 0u;
@@ -87,6 +99,7 @@ struct GtkNodeView {
   bool wants_press = false;
   bool wants_key_down = false;
   bool wants_key_up = false;
+  bool wants_paste = false;
   bool focusable = false;
   bool captures_text_keys = false;
   bool inert = false;  // an overlay root below the topmost modal (`NvGtkHost::set_overlay_inert`)
@@ -97,7 +110,10 @@ struct GtkNodeView {
 
   // Scroll.
   GtkWidget* fade_bin = nullptr;
+  // Owned paragraph `GtkLabel` when a `WidgetKind::Fixed` paragraph root hosts inline widget boxes.
+  GtkWidget* own_label = nullptr;
   gulong h_handler = 0u;
+  gulong h_changed_handler = 0u;
   gulong v_handler = 0u;
   GtkEventController* scroll_ctrl = nullptr;
   uint32_t last_requested_seq = 0u;
@@ -107,6 +123,7 @@ struct GtkNodeView {
   float fading_edge_length = 0.0f;
   float pending_requested_x = NAN;
   float pending_requested_y = NAN;
+  double logical_scroll_x = 0.0, last_hadj_max = -1.0;
   bool request_pending = false;
   bool scrolling_programmatically = false;
   bool scroll_paging = false;
@@ -139,6 +156,18 @@ namespace gtk_internal {
   const auto channel = [rgba](uint32_t shift) { return static_cast<float>((rgba >> shift) & 0xFFu) / 255.0f; };
   return GdkRGBA{channel(0u), channel(8u), channel(16u), channel(24u)};
 }
+/// Sets Cairo's source color from packed RGBA8888 (`r | g << 8 | b << 16 | a << 24`).
+inline void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
+  const GdkRGBA c = gdk_rgba(rgba);
+  cairo_set_source_rgba(cr, c.red, c.green, c.blue, c.alpha);
+}
+/// Appends a resolved `nv.res.box_shape` path onto `cr` inside `box` with `inset_px` (`Borders.cpp`).
+bool append_box_shape_cairo(cairo_t* cr, std::span<const uint8_t> bytes, const graphene_rect_t& box, float inset_px);
+#if NV_GTK_CHECK_VERSION(4, 14, 0)
+[[nodiscard]] GskPath* build_box_shape_gsk_path(std::span<const uint8_t> bytes, float ox, float oy, float fw, float fh,
+                                                float inset_px);
+[[nodiscard]] GskPath* build_squircle_gsk_path(float ox, float oy, float fw, float fh, float radius);
+#endif
 
 using host::positive_or;
 
@@ -196,9 +225,29 @@ void detach_fade_bin(GtkWidget* bin) noexcept;
 /// Snapshots `child` under `parent`, pushing `clip-path` / continuous squircle masks around the
 /// full child render tree (CSS background, border, content, and descendants).
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot);
+/// Returns `true` when `stages` contains morphology, directional blur, or spread drop shadow.
+[[nodiscard]] bool filter_stages_need_cpu(const host::FilterStages& stages) noexcept;
+/// Renders `node` through `stages` on a Cairo ARGB32 surface and appends the resulting texture.
+void append_filtered_render_node_cpu(GtkSnapshot* snapshot, GskRenderNode* node,
+                                     const graphene_rect_t& bounds, const host::FilterStages& stages,
+                                     bool clamp_edges, double scale_factor = 1.0);
+/// Paints `v`'s `border_shape`-clipped background (Solid/WideSolid/Linear/Elliptical Radial/Conic) (`ClipFade.cpp`).
+void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+/// Paints outer (`inset == false`) or inset shadows along `v.border_shape_bytes` (`Borders.cpp`).
+void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& box, float bw,
+                             bool inset);
+/// Cairo-only shaped-shadow path used on GTK < 4.10 (no `gtk_snapshot_push_mask`) and directly unit-tested.
+void paint_box_shape_shadows_cairo(GtkSnapshot* snapshot, std::span<const uint8_t> shape_bytes,
+                                   std::span<const host::BoxShadow> shadows, const graphene_rect_t& box,
+                                   float bw, bool inset);
 void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void paint_squircle_outline(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+void append_background_fill(GtkSnapshot* snapshot, const graphene_rect_t& bounds,
+                            const std::optional<host::BackgroundFill>& bg_fill, uint32_t fallback_rgba);
+/// Paints circular rounded-rect borders with custom `DashPattern` via Cairo (`Borders.cpp`).
+void paint_rrect_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 /// Pushes an alpha mask for `nv.res.box_shape` (per-corner radii, squircle/scoop/notch/bevel) onto `snapshot`.
 void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                               float inset_px, int& pushed);
@@ -212,8 +261,9 @@ void set_root_blend_backdrop(GtkWidget* root, uint32_t bg_rgba, const std::optio
 void snapshot_children_with_blend(GtkWidget* parent, GtkSnapshot* snapshot);
 /// Syncs the `.nv-blend-host` CSS class on `container` when any direct child uses `mix-blend-mode`.
 void sync_blend_host_class(GtkWidget* container);
-/// Pushes `gtk_snapshot_push_mask` (`ALPHA` or `LUMINANCE`) for `nv.res.mask_image` (`BlendMask.cpp`).
-bool push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds);
+/// Pushes `gtk_snapshot_push_mask` (`ALPHA`, `LUMINANCE`, or `INVERTED_ALPHA` for `Cutout`)
+/// for `nv.res.mask_image` (`BlendMask.cpp`); returns the number of snapshot nodes to pop.
+int push_mask_image(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& bounds);
 /// Updates `v`'s `mix_blend_mode` and `mask_image_bytes`; returns `true` when snapshot redraw is needed.
 bool update_blend_mask_state(GtkNodeView& v, uint8_t blend_mode, uint32_t mask_res,
                              bool unchanged, std::span<const uint8_t> raw_bytes);
@@ -225,6 +275,53 @@ void on_focus_enter(GtkEventControllerFocus*, gpointer data);
 void on_focus_leave(GtkEventControllerFocus*, gpointer data);
 /// Cancels any pending scroll-paging settle timer on `v`.
 void cancel_scroll_settle(GtkNodeView& v) noexcept;
+[[nodiscard]] inline double hadj_core_to_native(double logical_x, double max_x, bool is_rtl) noexcept {
+  const double m = std::max(0.0, max_x);
+  return std::clamp(is_rtl ? (m + logical_x) : logical_x, 0.0, m);
+}
+[[nodiscard]] inline double hadj_native_to_core(double native_x, double max_x, bool is_rtl) noexcept {
+  const double m = std::max(0.0, max_x);
+  return is_rtl ? std::clamp(native_x - m, -m, 0.0) : std::clamp(native_x, 0.0, m);
+}
+/// Reconciles `hadj` from authoritative `v.logical_scroll_x` whenever native `max = upper - page_size` changes
+/// (both LTR and RTL).
+inline bool reconcile_hadj(GtkNodeView& v, GtkAdjustment* hadj) noexcept {
+  if (hadj == nullptr) return false;
+  const double cur_max = std::max(0.0, gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj));
+  if (v.last_hadj_max >= 0.0 && std::abs(cur_max - v.last_hadj_max) <= 1e-6) return false;
+  v.last_hadj_max = cur_max;
+  const double want = hadj_core_to_native(v.logical_scroll_x, cur_max, v.is_rtl);
+  if (std::abs(gtk_adjustment_get_value(hadj) - want) > 1e-6) {
+    host::ScopedBoolFlag guard(v.scrolling_programmatically);
+    gtk_adjustment_set_value(hadj, want);
+  }
+  return true;
+}
+/// Resolves the logical horizontal X to dispatch on a user `value-changed` signal (`false`: suppress echo/range-clamp).
+inline bool resolve_user_scroll_x(GtkNodeView& v, GtkAdjustment* adj, GtkAdjustment* ha, float& out_x) noexcept {
+  if (adj != ha || ha == nullptr) {
+    out_x = static_cast<float>(v.logical_scroll_x);
+    return true;
+  }
+  if (reconcile_hadj(v, ha)) return false;
+  const double cur_max = std::max(0.0, gtk_adjustment_get_upper(ha) - gtk_adjustment_get_page_size(ha));
+  const double cur_phys = gtk_adjustment_get_value(ha);
+  if (std::abs(cur_phys - hadj_core_to_native(v.logical_scroll_x, cur_max, v.is_rtl)) <= 1e-6) return false;
+  v.logical_scroll_x = hadj_native_to_core(cur_phys, cur_max, v.is_rtl);
+  v.last_hadj_max = cur_max;
+  out_x = static_cast<float>(v.logical_scroll_x);
+  return true;
+}
+inline void apply_rtl_direction_flip(GtkNodeView& v) noexcept {
+  v.logical_scroll_x = v.is_rtl ? std::min(0.0, v.logical_scroll_x) : std::max(0.0, v.logical_scroll_x);
+  if (GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(v.widget))) {
+    const double max_x = std::max(0.0, gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj));
+    v.last_hadj_max = max_x;
+    const double want = hadj_core_to_native(v.logical_scroll_x, max_x, v.is_rtl);
+    host::ScopedBoolFlag guard(v.scrolling_programmatically);
+    gtk_adjustment_set_value(hadj, want);
+  }
+}
 /// The `GtkNodeView` behind `widget` or its nearest ancestor (`nullptr` above every view).
 [[nodiscard]] GtkNodeView* view_at_or_above(GtkWidget* widget) noexcept;
 [[nodiscard]] int px(float v) noexcept;
@@ -307,6 +404,9 @@ inline bool is_backface_culled(const GtkNodeView& v) noexcept {
 /// Places `v` at `(x, y)` in `GtkFixed` `parent` with its `nv.transform` (re-inserting a child
 /// resets its position, so callers re-apply after `gtk_widget_insert_after`).
 inline void place_in_fixed(GtkWidget* parent, const GtkNodeView& v, float x, float y) {
+  if (const auto* sc = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(parent), kScrollOwnerKey))) {
+    x += sc->rtl_origin_shift;
+  }
   GskTransform* t = placement(v, x, y);
   gtk_fixed_set_child_transform(GTK_FIXED(parent), v.widget, t);
   gsk_transform_unref(t);

@@ -143,50 +143,59 @@ private final class NvParticlesCoordinator {
     }
 }
 
-#if os(macOS)
-private struct NvStandaloneParticlesRepresentable: NSViewRepresentable {
+private struct NvStandaloneParticlesRepresentable {
     let props: NvParticlesProps
     let opacity: Double
     let onBurstComplete: (@Sendable () -> Void)?
 
+    @MainActor
     func makeCoordinator() -> NvParticlesCoordinator { NvParticlesCoordinator() }
 
-    func makeNSView(context: Context) -> NvAppleParticlesView {
+    @MainActor
+    func makePlatformView(coordinator: NvParticlesCoordinator) -> NvAppleParticlesView {
         let view = NvAppleParticlesView(frame: .zero)
-        context.coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: view)
+        coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: view)
         return view
+    }
+
+    @MainActor
+    func updatePlatformView(_ view: NvAppleParticlesView, coordinator: NvParticlesCoordinator) {
+        coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: view)
+    }
+
+    @MainActor
+    static func dismantlePlatformView(_ view: NvAppleParticlesView, coordinator: NvParticlesCoordinator) {
+        coordinator.cancel()
+        view.stopEmission()
+    }
+}
+
+#if os(macOS)
+extension NvStandaloneParticlesRepresentable: NSViewRepresentable {
+    func makeNSView(context: Context) -> NvAppleParticlesView {
+        makePlatformView(coordinator: context.coordinator)
     }
 
     func updateNSView(_ nsView: NvAppleParticlesView, context: Context) {
-        context.coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: nsView)
+        updatePlatformView(nsView, coordinator: context.coordinator)
     }
 
     static func dismantleNSView(_ nsView: NvAppleParticlesView, coordinator: NvParticlesCoordinator) {
-        coordinator.cancel()
-        nsView.stopEmission()
+        dismantlePlatformView(nsView, coordinator: coordinator)
     }
 }
 #elseif canImport(UIKit)
-private struct NvStandaloneParticlesRepresentable: UIViewRepresentable {
-    let props: NvParticlesProps
-    let opacity: Double
-    let onBurstComplete: (@Sendable () -> Void)?
-
-    func makeCoordinator() -> NvParticlesCoordinator { NvParticlesCoordinator() }
-
+extension NvStandaloneParticlesRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> NvAppleParticlesView {
-        let view = NvAppleParticlesView(frame: .zero)
-        context.coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: view)
-        return view
+        makePlatformView(coordinator: context.coordinator)
     }
 
     func updateUIView(_ uiView: NvAppleParticlesView, context: Context) {
-        context.coordinator.sync(props: props, opacity: opacity, onBurstComplete: onBurstComplete, view: uiView)
+        updatePlatformView(uiView, coordinator: context.coordinator)
     }
 
     static func dismantleUIView(_ uiView: NvAppleParticlesView, coordinator: NvParticlesCoordinator) {
-        coordinator.cancel()
-        uiView.stopEmission()
+        dismantlePlatformView(uiView, coordinator: coordinator)
     }
 }
 #endif

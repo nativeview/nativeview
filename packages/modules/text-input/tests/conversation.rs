@@ -61,14 +61,14 @@ fn message_context_roundtrip_and_utf8() {
     assert!(entries[0].entry_id.starts_with("nv-0-"));
     assert_eq!(entries[0].sender_id, "sam@example.com");
     assert_eq!(entries[0].text, "Hey! Are we still on for 7pm? 🍜");
-    assert_eq!(entries[0].sent_at_unix_ms, 0);
+    assert_eq!(entries[0].sent_at_unix_ms.raw(), 0);
     assert_eq!(entries[0].reply_thread_id, None);
     assert_eq!(entries[0].primary_recipient_count(), 0);
 
     assert_eq!(entries[1].entry_id, "m-2");
     assert_eq!(entries[1].sender_id, "me@example.com");
     assert_eq!(entries[1].text, "Yes, see you there!");
-    assert_eq!(entries[1].sent_at_unix_ms, 1_744_000_123_456);
+    assert_eq!(entries[1].sent_at_unix_ms.raw(), 1_744_000_123_456);
     assert_eq!(entries[1].reply_thread_id, Some("sub-thread-1"));
     assert_eq!(
         entries[1].primary_recipient_ids().collect::<Vec<_>>(),
@@ -105,7 +105,7 @@ fn mail_context_roundtrip_all_fields() {
         vec!["cc@corp.dev"]
     );
     let e = view.entries().next().expect("entry");
-    assert_eq!(e.sent_at_unix_ms, -86_400_000);
+    assert_eq!(e.sent_at_unix_ms.raw(), -86_400_000);
     assert_eq!(
         e.primary_recipient_ids().collect::<Vec<_>>(),
         vec!["lead@corp.dev", "cc@corp.dev"]

@@ -77,7 +77,12 @@ void nv_video_apple_capabilities(
   if (hardware_decode) *hardware_decode = sup;
   if (external_texture) *external_texture = false;
   if (rate_control) *rate_control = sup;
-  if (pip) *pip = false;
+  if (pip) {
+    Class pipCls = NSClassFromString(@"AVPictureInPictureController");
+    SEL sel = NSSelectorFromString(@"isPictureInPictureSupported");
+    *pip = sup && pipCls != Nil && [pipCls respondsToSelector:sel] &&
+           ((BOOL (*)(id, SEL))[pipCls methodForSelector:sel])(pipCls, sel);
+  }
 }
 
 #if TARGET_OS_WATCH
@@ -220,45 +225,40 @@ NS_ASSUME_NONNULL_BEGIN
   return _sessions[@(sessionId)];
 }
 
-- (void)emitReadyForSession:(NvVideoAppleSession *)session
-                 durationMs:(uint64_t)durationMs
-                      width:(uint32_t)width
-                     height:(uint32_t)height {
+- (void)emitReadyForSession:(NvVideoAppleSession *)session durationMs:(uint64_t)durationMs
+                      width:(uint32_t)width height:(uint32_t)height {
   if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_ready == NULL) return;
-  _callbacks.on_ready(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                      session.sessionId, durationMs, width, height);
+  _callbacks.on_ready(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId, durationMs, width, height);
 }
 
 - (void)emitStateChangedForSession:(NvVideoAppleSession *)session state:(uint8_t)state {
   if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_state_changed == NULL) return;
-  _callbacks.on_state_changed(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                              session.sessionId, state);
+  _callbacks.on_state_changed(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId, state);
 }
 
-- (void)emitProgressForSession:(NvVideoAppleSession *)session
-                    positionMs:(uint64_t)posMs
-                    durationMs:(uint64_t)durMs
-                    bufferedMs:(uint64_t)bufMs {
+- (void)emitProgressForSession:(NvVideoAppleSession *)session positionMs:(uint64_t)posMs
+                    durationMs:(uint64_t)durMs bufferedMs:(uint64_t)bufMs {
   if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_progress == NULL) return;
-  _callbacks.on_progress(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                         session.sessionId, posMs, durMs, bufMs);
+  _callbacks.on_progress(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId, posMs, durMs, bufMs);
 }
 
 - (void)emitEndedForSession:(NvVideoAppleSession *)session {
   if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_ended == NULL) return;
-  _callbacks.on_ended(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                      session.sessionId);
+  _callbacks.on_ended(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId);
 }
 
-- (void)emitErrorForSession:(NvVideoAppleSession *)session
-                       code:(int32_t)code
-                    message:(NSString *)message {
+- (void)emitErrorForSession:(NvVideoAppleSession *)session code:(int32_t)code message:(NSString *)message {
   if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_error == NULL) return;
   NSData *utf8 = [message dataUsingEncoding:NSUTF8StringEncoding];
-  _callbacks.on_error(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                      session.sessionId, code,
-                      utf8 != nil ? (const char *)utf8.bytes : NULL,
-                      utf8 != nil ? utf8.length : 0u);
+  _callbacks.on_error(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId, code,
+                      utf8 != nil ? (const char *)utf8.bytes : NULL, utf8 != nil ? utf8.length : 0u);
+}
+
+- (void)emitPipChangedForSession:(NvVideoAppleSession *)session active:(BOOL)active
+                        rejected:(BOOL)rejected requestGen:(uint32_t)requestGen {
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_pip_changed == NULL) return;
+  _callbacks.on_pip_changed(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                            session.sessionId, active ? true : false, rejected ? true : false, requestGen);
 }
 
 - (void)closeAllSessionsOnMain {

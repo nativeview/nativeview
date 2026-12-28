@@ -136,7 +136,7 @@ fn code_links(
                     CodeLinkTarget::Api(ApiSymbol::from_link(s, &link))
                 }
                 CodeRefTarget::Crate(krate) => {
-                    let route = s.config.docs_route_for_content(&krate.route());
+                    let route = s.localized_route_for_content(&krate.route());
                     if active.as_deref() == Some(krate.route().as_str()) {
                         return None;
                     }
@@ -176,20 +176,20 @@ pub(crate) fn code_link_view(
 ) -> AnyView {
     match target {
         CodeLinkTarget::Api(symbol) => {
-            api_symbol_link(state, symbol, label, SymbolStyle::Token, quick_doc)
+            api_symbol_link(state, symbol, label, SymbolStyle::Token { external: false }, quick_doc)
         }
         CodeLinkTarget::Crate {
             route,
             href,
             label: a11y,
         } => AnyView::new(
-            plain_link(href, a11y, SymbolStyle::Token)
+            plain_link(href, a11y, SymbolStyle::Token { external: false })
                 .test_id("docs-code-crate-link")
                 .on_press(move |_| navigate_to_target(state, Some(route.clone()), None))
                 .child(label),
         ),
         CodeLinkTarget::External { url, label: a11y } => {
-            AnyView::new(external_link(url, a11y, SymbolStyle::Token, label))
+            AnyView::new(external_link(url, a11y, SymbolStyle::Token { external: true }, label))
         }
     }
 }
@@ -309,12 +309,15 @@ pub(crate) fn repo_file_link(
     font_size: nativeview_view::Prop<u32>,
 ) -> AnyView {
     let size = font_size.into_copy();
-    let label = inline_code_chip_label(code.clone(), size);
+    let label = inline_code_chip_label(code.clone(), size, true);
     AnyView::new(
         external_link(
             url,
             format!("{code} — source"),
-            SymbolStyle::Chip(size),
+            SymbolStyle::Chip {
+                font_size: size,
+                external: true,
+            },
             label,
         )
         .test_id("docs-inline-repo-link"),

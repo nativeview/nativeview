@@ -7,7 +7,7 @@ use std::fmt;
 use nativeview_abi::NvModStatus;
 
 use crate::contract::validate_share_payload_if_unchecked;
-use crate::spec::{ShareAsyncBackend, ShareBackend, ShareOutcome, SharePayload, ShareResult};
+use crate::spec::{ShareAsyncBackend, ShareBackend, SharePayload, ShareResult};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
@@ -24,15 +24,34 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
 
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+)))]
+mod platform {
+    use nativeview_abi::NvModStatus;
+    use crate::spec::{SharePayload, ShareResult};
+    pub struct OsHost;
+    impl OsHost {
+        pub fn new() -> Self { Self }
+        pub fn can_share(&self) -> Result<bool, NvModStatus> { Ok(false) }
+        pub fn share(
+            &self,
+            _payload: SharePayload,
+            on_done: Box<dyn FnOnce(Result<ShareResult, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Err(NvModStatus::Unsupported));
+            None
+        }
+        pub fn cancel_request(&self, _request_id: u64) {}
+    }
+}
+
 /// Native OS [`ShareBackend`] + [`ShareAsyncBackend`] backed by canonical Apple, Linux, and
 /// Windows C/ObjC cores.
 pub struct NativeShare {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "linux",
-        target_os = "windows"
-    ))]
     os_host: platform::OsHost,
 }
 
@@ -51,38 +70,13 @@ impl Default for NativeShare {
 impl NativeShare {
     /// Creates a native OS share backend handle.
     pub fn new() -> Self {
-        Self {
-            #[cfg(any(
-                target_os = "macos",
-                target_os = "ios",
-                target_os = "linux",
-                target_os = "windows"
-            ))]
-            os_host: platform::OsHost::new(),
-        }
+        Self { os_host: platform::OsHost::new() }
     }
 }
 
 impl ShareBackend for NativeShare {
     fn can_share(&self) -> Result<bool, NvModStatus> {
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        ))]
-        {
-            self.os_host.can_share()
-        }
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        )))]
-        {
-            Ok(false)
-        }
+        self.os_host.can_share()
     }
 }
 
@@ -103,7 +97,49 @@ impl ShareAsyncBackend for NativeShare {
             target_os = "windows"
         ))]
         {
-            self.os_host.share(&payload, on_done)
+            let mut payload = payload;
+            let Some(file) = payload.attachment.take() else {
+                return self.os_host.share(&payload, on_done);
+            };
+            let mut staging = tempfile::Builder::new();
+            staging.prefix("nv-share-");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                staging.permissions(std::fs::Permissions::from_mode(0o700));
+            }
+            #[cfg(target_os = "linux")]
+            let dir_res = prepare_linux_cache_root().and_then(|root| staging.tempdir_in(root));
+            #[cfg(not(target_os = "linux"))]
+            let dir_res = staging.tempdir();
+            let Ok(dir) = dir_res else {
+                on_done(Err(NvModStatus::IoError));
+                return None;
+            };
+            let path = dir.path().join(file.name);
+            if std::fs::write(&path, file.data).is_err() {
+                on_done(Err(NvModStatus::IoError));
+                return None;
+            }
+            let Some(path) = path.to_str() else {
+                on_done(Err(NvModStatus::IoError));
+                return None;
+            };
+            payload.file_paths.push(path.to_owned());
+            self.os_host.share(&payload, Box::new(move |result| {
+                #[cfg(target_os = "linux")]
+                if matches!(
+                    &result,
+                    Ok(res) if res.activity_type.as_deref().is_some_and(|a| a.starts_with("xdg-"))
+                ) {
+                    let _ = dir.keep();
+                } else {
+                    drop(dir);
+                }
+                #[cfg(not(target_os = "linux"))]
+                drop(dir);
+                on_done(result);
+            }))
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -119,25 +155,49 @@ impl ShareAsyncBackend for NativeShare {
     }
 
     fn cancel(&self, request_id: u64) {
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        ))]
-        {
-            self.os_host.cancel_request(request_id);
-        }
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        )))]
-        {
-            let _ = request_id;
+        self.os_host.cancel_request(request_id);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_linux_cache_root() -> std::io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::time::{Duration, SystemTime};
+
+    let root = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| std::path::Path::new(v).is_absolute())
+        .map(|v| std::path::PathBuf::from(v).join("nv-share"))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| std::path::Path::new(v).is_absolute())
+                .map(|v| std::path::PathBuf::from(v).join(".cache").join("nv-share"))
+        })
+        .unwrap_or_else(|| {
+            let uid = std::fs::metadata("/proc/self").ok().map_or(0, |m| m.uid());
+            std::env::temp_dir().join(format!("nv-share-{uid}"))
+        });
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700);
+    builder.create(&root)?;
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        let cutoff = SystemTime::now().checked_sub(Duration::from_secs(86_400));
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.to_string_lossy().starts_with("nv-share-") {
+                continue;
+            }
+            let expired = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .zip(cutoff)
+                .is_some_and(|(m, c)| m < c);
+            if expired {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
         }
     }
+    Ok(root)
 }
 
 #[cfg(any(

@@ -109,6 +109,53 @@ void main() {
     expect(botMid.$3 > 220 && botMid.$1 < 30 && botMid.$2 < 30, isTrue, reason: 'bottom blue: $botMid');
     expect(cornerOut.$1 > 235 && cornerOut.$2 > 235 && cornerOut.$3 > 235, isTrue, reason: 'corner clipped: $cornerOut');
   });
+
+  test('custom rounded-even DashPattern and continuous squircle outer/inset shadows paint cleanly', () async {
+    final dashMeta = nvStrokeCapRound | (nvDashAlignEven << nvBoxBordersDashAlignShift);
+    final bbDash = _words(<int>[0, _fbits(10.0), _fbits(6.0), dashMeta]);
+    final sh = encodeBoxShadows(<NvBoxShadow>[
+      NvBoxShadow(offsetX: 6.0, offsetY: 6.0, blurRadius: 6.0, color: packRgba(0, 0, 0, 255)),
+      NvBoxShadow(blurRadius: 6.0, spreadRadius: 2.0, color: packRgba(255, 0, 0, 255), inset: true),
+    ]);
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 140, 120));
+    final card = b.node(const Rect.fromLTWH(20, 20, 80, 60), parent: root);
+    b
+      ..bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255))
+      ..bits(visualShape, card, VisualTable.background, packRgba(255, 255, 255))
+      ..f32(visualShape, card, VisualTable.borderRadius, 16)
+      ..bits(visualShape, card, VisualTable.cornerCurve, NvCornerCurve.continuous)
+      ..f32(visualShape, card, VisualTable.borderWidth, 3)
+      ..bits(visualShape, card, VisualTable.borderColor, packRgba(0, 0, 255))
+      ..bits(visualShape, card, VisualTable.borderStyle, NvBorderStyle.dashed)
+      ..bits(visualShape, card, VisualTable.boxBorders, 801)
+      ..bits(visualShape, card, VisualTable.boxShadows, 802);
+
+    final px = await _paint(
+      b,
+      width: 140,
+      height: 120,
+      payloads: <int, (Key64, Uint8List)>{
+        801: (VisualTable.boxBordersResourceKind, bbDash),
+        802: (VisualTable.boxShadowsResourceKind, sh),
+      },
+    );
+    // Outer shadow darkens pixel just outside bottom-right of card (100, 80).
+    final outer = pixelAt(px, 140, 102, 82);
+    expect(outer.$1 < 245, isTrue, reason: 'continuous squircle outer shadow paints outside: $outer');
+    // Inset shadow tints inner edge near left padding edge red.
+    final inset = pixelAt(px, 140, 24, 50);
+    expect(inset.$1 > inset.$2 + 20, isTrue, reason: 'continuous squircle inset shadow tints inner edge red: $inset');
+    // Dashed blue border leaves both blue dashes and non-blue gaps along top edge.
+    var bluePx = 0, gapPx = 0;
+    for (var x = 36; x < 84; x++) {
+      final p = pixelAt(px, 140, x, 21);
+      if (p.$3 > 180 && p.$1 < 80) bluePx++;
+      if (p.$3 < 100 || p.$1 > 180) gapPx++;
+    }
+    expect(bluePx, greaterThan(4), reason: 'rounded-even dash border paints dashes');
+    expect(gapPx, greaterThan(4), reason: 'rounded-even dash border leaves gaps');
+  });
 }
 
 final class _ProbeSnapshot extends NvOverlayNodeSnapshot {

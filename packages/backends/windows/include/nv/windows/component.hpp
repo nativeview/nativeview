@@ -91,4 +91,11 @@ struct WinComponentBundle {
   std::unique_ptr<WinNativeViewComponent> native;
 };
 
+/// Registers both paint and native halves of `bundle` on `owner` (`NvWinHost` or `NvWinVisualTree`).
+template <typename Owner>
+inline bool register_win_component_bundle(Owner& owner, WinComponentBundle bundle) {
+  const bool p = bundle.paint && owner.register_paint_component(std::move(bundle.paint));
+  return (bundle.native && owner.register_native_view_component(std::move(bundle.native))) || p;
+}
+
 }  // namespace nv::win

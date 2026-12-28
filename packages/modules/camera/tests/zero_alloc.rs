@@ -20,6 +20,7 @@ use nativeview_camera::{
     CameraPixelFormatKind, CameraPosition, CameraResizeMode, CameraSessionConfig,
     CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode,
     CpuFrameDesc, DirectCameraClient, DiskSpacePolicy, FrameBackpressureGate, FrameColorRange,
+    FrameSourceId,
     FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
     LatestFrameSlot, MemoryCameraBackend, NormalizedRect, NvFramePlane, ThermalDegradationPolicy,
 };
@@ -51,7 +52,7 @@ fn frame_lease_slot_and_backpressure_allocate_zero_bytes() {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 1_000,
             frame_seq: 1,
             planes: [

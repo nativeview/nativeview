@@ -116,21 +116,23 @@ fn scalar_continuous_radius_takes_the_squircle_fallback() {
         tx.edit::<Visual>(round).border_radius(24.0);
         vec![card, round]
     });
-    // Transparent rectangular border + color var, `superellipse(2)` clip, native squircle
-    // decls, and the `@supports (corner-shape:squircle)` upgrade restoring the border and
-    // dropping the clip.
-    assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#0a141e;position:relative;clip-path:shape(from 24px 0px"), "{css}");
-    assert!(css.contains("border-radius:24px;corner-shape:squircle;}"), "{css}");
-    assert!(css.contains("@supports (corner-shape:squircle){") && css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
+    // Transparent rectangular border + color var, Apple G2-matched `superellipse(1.7)` clip &
+    // scaled `border-radius`, and the `@supports (corner-shape:scoop)` upgrade restoring the
+    // border and dropping the clip.
+    assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#0a141e;position:relative;clip-path:shape(from 36.688px 0px"), "{css}");
+    assert!(css.contains("border-radius:36.688px;corner-shape:superellipse(1.7);}"), "{css}");
+    assert!(css.contains("@supports (corner-shape:scoop){") && css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
     // Without `corner-shape` the clip is the shape: the background must not be rounded inside the
-    // squircle's squarer corners.
-    assert!(css.contains("@supports not (corner-shape:squircle){") && css.contains("{border-radius:0px;}"), "{css}");
+    // continuous corner.
+    assert!(css.contains("@supports not (corner-shape:scoop){") && css.contains("{border-radius:0px;}"), "{css}");
     // Circular corners keep the plain CSS border radius.
     assert!(css.contains("{border-radius:24px;}"), "{css}");
 }
 
 #[test]
 fn scalar_squircle_view_matches_the_authored_uniform_squircle() {
+    use nativeview_engine::shape::squircle::CONTINUOUS_CORNER_EXTENSION;
+
     register_core_tables();
     let mut store = NodeStore::new();
     let mut tx = store.tx();
@@ -141,7 +143,100 @@ fn scalar_squircle_view_matches_the_authored_uniform_squircle() {
     tx.set_children(NodeId::ROOT, &[a, zero, circ]);
     tx.commit_into(&mut ChangeSet::default());
     let shape_of = |id| node_border_shape(&store, store.try_row::<Visual>(id).unwrap()).map(BoxShapeView::to_owned);
-    assert_eq!(shape_of(a), Some(BoxShape::squircle(12.0)));
+    assert_eq!(
+        shape_of(a),
+        Some(BoxShape::Rect {
+            corners: [CornerSpec::superellipse(12.0 * CONTINUOUS_CORNER_EXTENSION, 1.7); 4]
+        })
+    );
     assert_eq!(shape_of(zero), None, "no radius, no shape");
     assert_eq!(shape_of(circ), None, "circular radius stays on border-radius");
+}
+
+#[test]
+fn continuous_icon_tile_emits_apple_g2_and_finite_circle_collapses_to_round() {
+    let tile_css = ssr_css(|tx| {
+        let tile = tx.create();
+        tx.edit::<Layout>(tile).width(Length::points(48.0)).height(Length::points(48.0));
+        tx.edit::<Visual>(tile)
+            .border_radius(13.92)
+            .corner_curve(CornerCurve::Continuous);
+        vec![tile]
+    });
+    assert!(
+        tile_css.contains("border-radius:21.279px;corner-shape:superellipse(1.7);"),
+        "48x48 IconTile r=13.92 must emit exact Apple G2 continuous superellipse:\n{tile_css}"
+    );
+
+    let circle_css = ssr_css(|tx| {
+        let circle = tx.create();
+        tx.edit::<Layout>(circle).width(Length::points(44.0)).height(Length::points(44.0));
+        tx.edit::<Visual>(circle)
+            .border_radius(22.0)
+            .corner_curve(CornerCurve::Continuous);
+        vec![circle]
+    });
+    assert!(
+        circle_css.contains("border-radius:22px;"),
+        "44x44 finite circle r=22 must keep border-radius:22px:\n{circle_css}"
+    );
+    assert!(
+        !circle_css.contains("corner-shape:"),
+        "44x44 finite circle r=22 must collapse to pure border-radius without corner-shape:\n{circle_css}"
+    );
+}
+
+#[test]
+fn continuous_partial_patches_collapse_pills_and_circles_to_round() {
+    use nativeview_tables::interaction::InteractionState;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::Responsive;
+    use nativeview_tables::{RowPatch, StylePatchExt};
+
+    // 1. Existing continuous card patched to BORDER_RADIUS = 999.0 -> collapses to round.
+    let cont_to_pill_css = ssr_css(|tx| {
+        let n = tx.create();
+        tx.edit::<Visual>(n)
+            .border_radius(16.0)
+            .corner_curve(CornerCurve::Continuous);
+        let p_pill = RowPatch::new().radius(999.0);
+        tx.edit::<Responsive>(n)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, p_pill)])));
+        vec![n]
+    });
+    assert!(
+        cont_to_pill_css.contains(":where(:hover){border-radius:999px;corner-shape:round;}"),
+        "patching BORDER_RADIUS=999 on continuous node must collapse cleanly without duplicate border-radius:\n{cont_to_pill_css}"
+    );
+
+    // 2. Existing 999.0 circular pill patched with CORNER_CURVE = Continuous -> stays round.
+    let pill_to_cont_css = ssr_css(|tx| {
+        let n = tx.create();
+        tx.edit::<Visual>(n).border_radius(999.0);
+        let mut p_cont = RowPatch::new();
+        p_cont.set(Visual::CORNER_CURVE, CornerCurve::Continuous);
+        tx.edit::<Responsive>(n)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, p_cont)])));
+        vec![n]
+    });
+    assert!(
+        pill_to_cont_css.contains(":where(:hover){corner-shape:round;}"),
+        "patching CORNER_CURVE=Continuous on 999px pill node must emit corner-shape:round:\n{pill_to_cont_css}"
+    );
+
+    // 3. Existing 44x44 r=22.0 circular button patched with CORNER_CURVE = Continuous -> stays round.
+    let circle_to_cont_css = ssr_css(|tx| {
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(44.0)).height(Length::points(44.0));
+        tx.edit::<Visual>(n).border_radius(22.0);
+        let mut p_cont = RowPatch::new();
+        p_cont.set(Visual::CORNER_CURVE, CornerCurve::Continuous);
+        tx.edit::<Responsive>(n)
+            .style_rules(Some(&StyleRules::new(vec![StyleRule::state(InteractionState::HOVER, p_cont)])));
+        vec![n]
+    });
+    assert!(
+        circle_to_cont_css.contains(":where(:hover){corner-shape:round;}"),
+        "patching CORNER_CURVE=Continuous on 44x44 r=22 circle node must emit corner-shape:round:\n{circle_to_cont_css}"
+    );
 }

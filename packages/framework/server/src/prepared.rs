@@ -3,13 +3,13 @@
 use bytes::Bytes;
 use http::HeaderMap;
 
-/// Lightweight `Copy` token carrying the validated CORS origin index of a [`PreparedRequest`]
+/// Server-bound token carrying the validated CORS origin of a [`PreparedRequest`]
 /// so adapters can attach CORS headers to post-preflight error responses (e.g. stalled futures)
 /// with zero heap allocation even after the [`PreparedRequest`] is moved into execution.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedCors {
     pub(crate) server_id: u64,
-    pub(crate) origin_idx: Option<usize>,
+    pub(crate) origin: Option<AdmittedOrigin>,
 }
 
 /// Validated pre-body dispatch token returned by [`crate::Server::preflight_request`].
@@ -43,22 +43,20 @@ impl<U> PreparedRequest<U> {
         matches!(self.kind, PreparedKind::Form { .. })
     }
 
-    /// Captures a `Copy`, zero-allocation [`PreparedCors`] token for post-preflight error paths.
+    /// Captures a zero-allocation [`PreparedCors`] token for post-preflight error paths.
     #[inline]
     pub fn cors_token(&self) -> PreparedCors {
         PreparedCors {
             server_id: self.server_id,
-            origin_idx: self.cors_origin_idx(),
+            origin: self.cors_origin(),
         }
     }
 
     #[inline]
-    fn cors_origin_idx(&self) -> Option<usize> {
+    fn cors_origin(&self) -> Option<AdmittedOrigin> {
         match &self.kind {
-            PreparedKind::Rpc {
-                cors_origin_idx, ..
-            } => *cors_origin_idx,
-            PreparedKind::CorsPreflight { origin_idx } => Some(*origin_idx),
+            PreparedKind::Rpc { cors_origin, .. } => cors_origin.clone(),
+            PreparedKind::CorsPreflight { origin } => Some(origin.clone()),
             PreparedKind::Form { .. } => None,
         }
     }
@@ -70,7 +68,7 @@ pub(crate) enum PreparedKind<U> {
         entry_idx: usize,
         principal: U,
         headers: HeaderMap,
-        cors_origin_idx: Option<usize>,
+        cors_origin: Option<AdmittedOrigin>,
         get_body: Option<Bytes>,
     },
     Form {
@@ -80,6 +78,12 @@ pub(crate) enum PreparedKind<U> {
         headers: HeaderMap,
     },
     CorsPreflight {
-        origin_idx: usize,
+        origin: AdmittedOrigin,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AdmittedOrigin {
+    Static(usize),
+    Dynamic(http::HeaderValue),
 }

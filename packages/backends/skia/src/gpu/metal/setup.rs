@@ -242,8 +242,9 @@ pub(super) unsafe fn render_mtk_view_with_overlays(
         None,
         Some(direct_context),
     );
+    let mut layer_ctx = crate::LayerPaintCtx::new_gpu(canvas, scale_factor, renderer, None, Some(direct_context));
     for layer in overlays.layers {
-        layer.paint(canvas, scale_factor);
+        layer.paint_with_ctx(&mut layer_ctx);
     }
     if let Some(banner) = overlays.hud_banner {
         renderer.paint_hud_banner(canvas, scale_factor, banner);

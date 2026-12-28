@@ -19,33 +19,41 @@ use nativeview_style::SlotRecipe;
 
 use crate::theme::Skin;
 
+use super::controls::{
+    BadgeRecipe, BadgeRecipeProps, BadgeRecipeSlots, CardRecipe, CardRecipeProps, CardRecipeSlots,
+    DialogRecipeProps, InputRecipe, InputRecipeProps, InputRecipeSlots, TabsRecipeProps,
+};
 #[cfg(feature = "button")]
 use super::controls::{
     ButtonRecipe, ButtonRecipeProps, ButtonRecipeSlots, IconButtonRecipe, IconButtonRecipeProps,
     IconButtonRecipeSlots,
 };
-use super::controls::{
-    BadgeRecipe, BadgeRecipeProps, BadgeRecipeSlots, CardRecipe, CardRecipeProps, CardRecipeSlots,
-    CheckboxRecipeProps, DialogRecipeProps, InputRecipe, InputRecipeProps, InputRecipeSlots,
-    SwitchRecipeProps, TabsRecipeProps,
-};
 use super::data::{
     AccordionRecipeProps, CollapsibleRecipeProps, DatePickerRecipeProps, SeparatorRecipeProps,
     TableRecipeProps,
 };
-use super::forms::{
-    GaugeRecipeProps, PinInputRecipeProps, ProgressRecipeProps, RadioGroupRecipeProps,
-    SliderRecipeProps,
+use super::feedback::{
+    AlertDialogRecipeProps, EmptyStateRecipeProps, HoldToConfirmRecipeProps, SkeletonRecipeProps,
+    SpinnerRecipeProps, ToggleRecipeProps,
 };
-use super::navigation::{AppShellRecipeProps, NavbarRecipeProps, ToolbarRecipeProps};
+use super::forms::{
+    CheckboxRecipeProps, GaugeRecipeProps, PasswordInputRecipeProps, PinInputRecipeProps,
+    ProgressRecipeProps, RadioGroupRecipeProps, SliderRecipeProps, SwitchRecipeProps,
+};
+use super::navigation::{
+    AppShellRecipeProps, BreadcrumbRecipeProps, NavbarRecipeProps, SidebarRecipeProps,
+    SkipLinkRecipeProps, ToolbarRecipeProps,
+};
 #[cfg(feature = "overlays")]
 use super::overlays::{
-    BottomSheetRecipeProps, ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeSlots,
-    ContextMenuRecipe, ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipe,
-    DropdownMenuRecipeProps, DropdownMenuRecipeSlots, HoverCardRecipeProps, PopoverRecipe,
-    PopoverRecipeProps, PopoverRecipeSlots, SelectRecipe, SelectRecipeProps, SelectRecipeSlots,
-    SheetDockRecipeProps, SheetRecipeProps, ToastRecipeProps, TooltipRecipeProps,
+    ComboboxRecipe, ComboboxRecipeProps, ComboboxRecipeSlots, ContextMenuRecipe,
+    ContextMenuRecipeProps, ContextMenuRecipeSlots, DropdownMenuRecipe, DropdownMenuRecipeProps,
+    DropdownMenuRecipeSlots, HoverCardRecipeProps, PopoverRecipe, PopoverRecipeProps,
+    PopoverRecipeSlots, SelectRecipe, SelectRecipeProps, SelectRecipeSlots, ToastRecipe,
+    ToastRecipeProps, ToastRecipeSlots, TooltipRecipeProps,
 };
+#[cfg(feature = "overlays")]
+use super::sheets::{BottomSheetRecipeProps, SheetDockRecipeProps, SheetRecipeProps};
 
 /// Injects the active [`super::RecipeTheme`] `(skin, terminal)` into recipes declaring those axes.
 pub(crate) trait TuneSkinLook: Clone {
@@ -103,6 +111,8 @@ impl_tune_skin_look!(
     DropdownMenuRecipeProps,
     #[cfg(feature = "overlays")]
     ContextMenuRecipeProps,
+    #[cfg(feature = "overlays")]
+    ToastRecipeProps,
 );
 
 impl_noop_skin_look!(
@@ -114,7 +124,16 @@ impl_noop_skin_look!(
     RadioGroupRecipeProps,
     ProgressRecipeProps,
     GaugeRecipeProps,
+    PasswordInputRecipeProps,
     PinInputRecipeProps,
+    SkeletonRecipeProps,
+    SpinnerRecipeProps,
+    EmptyStateRecipeProps,
+    AlertDialogRecipeProps,
+    ToggleRecipeProps,
+    HoldToConfirmRecipeProps,
+    BreadcrumbRecipeProps,
+    SkipLinkRecipeProps,
     AccordionRecipeProps,
     CollapsibleRecipeProps,
     TableRecipeProps,
@@ -123,6 +142,7 @@ impl_noop_skin_look!(
     NavbarRecipeProps,
     ToolbarRecipeProps,
     AppShellRecipeProps,
+    SidebarRecipeProps,
     #[cfg(feature = "overlays")]
     SheetRecipeProps,
     #[cfg(feature = "overlays")]
@@ -133,8 +153,6 @@ impl_noop_skin_look!(
     HoverCardRecipeProps,
     #[cfg(feature = "overlays")]
     TooltipRecipeProps,
-    #[cfg(feature = "overlays")]
-    ToastRecipeProps,
 );
 
 #[cfg(feature = "button")]
@@ -239,4 +257,10 @@ pub(crate) fn dropdown_menu(props: &DropdownMenuRecipeProps) -> DropdownMenuReci
 #[inline]
 pub(crate) fn context_menu(props: &ContextMenuRecipeProps) -> ContextMenuRecipeSlots {
     ContextMenuRecipe.resolve_slots(props)
+}
+
+#[cfg(feature = "overlays")]
+#[inline]
+pub(crate) fn toast(props: &ToastRecipeProps) -> ToastRecipeSlots {
+    ToastRecipe.resolve_slots(props)
 }

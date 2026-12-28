@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use nativeview_abi::DurationUs;
 use nativeview_resources::{AssetError, AssetPayload, AssetSource, FontFaceData, FontQuery, FontSource};
 
 use crate::BundleAssetSource;
@@ -119,7 +120,7 @@ pub struct AssetRecord {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub load_count: u64,
-    pub last_duration_us: u64,
+    pub last_duration_us: DurationUs,
     pub last_error: Option<String>,
 }
 
@@ -130,7 +131,7 @@ pub struct AssetLoadSample {
     pub kind: AssetKind,
     pub byte_size: u64,
     pub cache_hit: bool,
-    pub duration_us: u64,
+    pub duration_us: DurationUs,
     pub source_name: String,
     pub media_type: Option<String>,
 }
@@ -143,7 +144,7 @@ pub struct AssetLoadEvent {
     pub kind: AssetKind,
     pub byte_size: u64,
     pub cache_hit: bool,
-    pub duration_us: u64,
+    pub duration_us: DurationUs,
     pub error: Option<String>,
 }
 
@@ -261,7 +262,7 @@ impl AssetsDevToolsRecorder {
                 cache_hits: 0,
                 cache_misses: 0,
                 load_count: 0,
-                last_duration_us: 0,
+                last_duration_us: DurationUs::ZERO,
                 last_error: None,
             });
         guard.revision = guard.revision.wrapping_add(1);
@@ -297,7 +298,7 @@ impl AssetsDevToolsRecorder {
             cache_hits: 0,
             cache_misses: 0,
             load_count: 0,
-            last_duration_us: 0,
+            last_duration_us: DurationUs::ZERO,
             last_error: None,
         });
         entry.kind = kind;
@@ -359,14 +360,14 @@ impl AssetsDevToolsRecorder {
             cache_hits: 0,
             cache_misses: 0,
             load_count: 0,
-            last_duration_us: 0,
+            last_duration_us: DurationUs::ZERO,
             last_error: None,
         });
         entry.kind = kind;
         entry.source_name = source_name;
         entry.load_count = entry.load_count.saturating_add(1);
         entry.cache_misses = entry.cache_misses.saturating_add(1);
-        entry.last_duration_us = duration_us;
+        entry.last_duration_us = DurationUs(duration_us);
         entry.last_error = Some(error.clone());
 
         if guard.log.len() == guard.capacity {
@@ -378,7 +379,7 @@ impl AssetsDevToolsRecorder {
             kind,
             byte_size: 0,
             cache_hit: false,
-            duration_us,
+            duration_us: DurationUs(duration_us),
             error: Some(error),
         });
         guard.revision = guard.revision.wrapping_add(1);
@@ -415,13 +416,7 @@ impl AssetsDevToolsRecorder {
 
     /// Returns all currently retained load events in oldest-to-newest order.
     pub fn log(&self) -> Vec<AssetLoadEvent> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .log
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).log)
     }
 
     /// Returns aggregate asset/cache statistics.
@@ -516,7 +511,7 @@ impl<S: AssetSource> AssetSource for InstrumentedAssetSource<S> {
                     kind,
                     byte_size: payload.bytes.len() as u64,
                     cache_hit: false,
-                    duration_us: dur_us,
+                    duration_us: DurationUs(dur_us),
                     source_name: self.inner.name().to_owned(),
                     media_type: payload.media_type.as_deref().map(str::to_owned),
                 });
@@ -572,7 +567,7 @@ impl<S: FontSource> FontSource for InstrumentedFontSource<S> {
                     kind: AssetKind::Font,
                     byte_size: face.bytes.len() as u64,
                     cache_hit: false,
-                    duration_us: dur_us,
+                    duration_us: DurationUs(dur_us),
                     source_name: self.inner.name().to_owned(),
                     media_type: Some("font/sfnt".to_owned()),
                 });
@@ -601,7 +596,7 @@ impl<S: FontSource> FontSource for InstrumentedFontSource<S> {
                     kind: AssetKind::Font,
                     byte_size: face.bytes.len() as u64,
                     cache_hit: false,
-                    duration_us: dur_us,
+                    duration_us: DurationUs(dur_us),
                     source_name: self.inner.name().to_owned(),
                     media_type: Some("font/sfnt".to_owned()),
                 });

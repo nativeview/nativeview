@@ -365,7 +365,6 @@ impl SurfaceState {
                     .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
             }
         }
-        self.pass0_delta_carry.clear();
         if !self.tick_hooks.is_empty() {
             self.refresh_scroll_containers(store, Some(changes));
         }
@@ -410,11 +409,13 @@ impl SurfaceState {
             store,
             scene,
             changes,
+            &self.pass0_delta_carry.changed_concentric,
             &self.publish_overrides,
             &mut self.override_resources,
             &mut self.published_tables,
             &mut self.delta,
         );
+        self.pass0_delta_carry.clear();
 
         // Resource ids whose bytes changed this frame (created, recycled from the free list, or an
         // ephemeral rewrite in place): host caches keyed by id drop exactly these.
@@ -462,6 +463,7 @@ impl SurfaceState {
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
         scene.clear_pending_interaction_dirty();
+        scene.clear_pending_concentric_dirty();
         let text_slab = store.text_slab();
         let text_slab_epoch = store.text_slab_epoch();
         let children_slab = store.children_slab();

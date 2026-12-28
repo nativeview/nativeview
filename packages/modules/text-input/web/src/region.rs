@@ -22,9 +22,7 @@ impl TextRegionWebSystem {
     }
 }
 
-fn is_read_only(store: &NodeStore, region: NodeId) -> bool {
-    store.try_row::<TextRegion>(region).is_some_and(|r| r.read_only())
-}
+use nativeview_text_input::is_region_read_only as is_read_only;
 
 /// Whether the region of `node`, if it is in one, lets the user write.
 #[cfg(target_arch = "wasm32")]

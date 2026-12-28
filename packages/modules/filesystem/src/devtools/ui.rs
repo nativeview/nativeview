@@ -134,7 +134,7 @@ fn render_op_row(entry: FilesystemOpEntry, p: DtPalette) -> AnyView {
         "#{} · {} · {}",
         entry.seq,
         format_bytes(entry.bytes),
-        format_duration(entry.duration_us)
+        format_duration(entry.duration_us.0)
     );
     let mut row = Node::new()
         .style(
@@ -189,20 +189,6 @@ fn render_op_row(entry: FilesystemOpEntry, p: DtPalette) -> AnyView {
     row.into_any_view()
 }
 
-fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
-fn format_duration(us: u64) -> String {
-    if us < 1000 {
-        format!("{us} us")
-    } else {
-        format!("{:.2} ms", us as f64 / 1000.0)
-    }
-}
+use nativeview_view::devtools::kit::{
+    dt_format_bytes as format_bytes, dt_format_duration_us as format_duration,
+};

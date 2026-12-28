@@ -132,9 +132,11 @@ fn page_link(
     heading: bool,
 ) -> Node {
     // `folder` rows are folder headers sharing their line with the chevron toggle.
-    let config = state.config();
-    let target = config.docs_route_for_content(content_route);
-    let href = config.resolve_href(target.as_str());
+    let (target, href) = state.with_untracked(|s| {
+        let t = s.localized_route_for_content(content_route);
+        let h = s.config.resolve_href(t.as_str());
+        (t, h)
+    });
     let is_active = state.is_route_active_signal(&target);
     Node::new()
         .test_id(test_id)

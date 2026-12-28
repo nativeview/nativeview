@@ -216,3 +216,110 @@ fn desktop_window_host_new_with_bridge_configures_backend_once_cold_and_prewarme
         "prewarmed DesktopWindowHost::new_with_bridge must invoke configure_backend exactly once"
     );
 }
+
+#[test]
+fn desktop_session_and_nv_app_adapter_forward_host_text_measurer_without_manual_context() {
+    use std::sync::atomic::AtomicU32;
+    use nativeview_app::{ReactiveAppSpec, ReactiveRuntimeApp, ReactiveSurfaceApp};
+    use nativeview_engine::{HostTextMeasurer, NvApp};
+    use nativeview_layout::{TextMeasurer, TextStyle};
+    use nativeview_view::ReactiveSurface;
+    use nativeview_backend_skia_desktop::RuntimeAppDesktopBridge;
+
+    struct WideMeasurer;
+    impl TextMeasurer for WideMeasurer {
+        fn measure(&self, text: &str, _style: &TextStyle<&str>, _mw: Option<f32>) -> (f32, f32) {
+            (text.len() as f32 * 42.0, 33.0)
+        }
+    }
+
+    struct MeasurerBridge {
+        core: Arc<CoreHostServices>,
+        meas: Arc<dyn TextMeasurer>,
+    }
+    impl DesktopHostBridge for MeasurerBridge {
+        fn core_services(&self) -> &Arc<CoreHostServices> { &self.core }
+        fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+            backend.set_text_measurer(Arc::clone(&self.meas));
+        }
+    }
+
+    fn probe_measurer_width() -> u32 {
+        nativeview_reactive::try_use_context::<Option<HostTextMeasurer>>()
+            .flatten()
+            .and_then(|h| h.downcast_ref::<Arc<dyn TextMeasurer>>().cloned())
+            .map_or(0, |m| m.measure("ab", &TextStyle::sized(16.0), None).0.round() as u32)
+    }
+
+    // 1. DesktopSession + RuntimeAppDesktopBridge forwards custom bridge measurer automatically.
+    let seen_desktop = Arc::new(AtomicU32::new(0));
+    let seen_d = Arc::clone(&seen_desktop);
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        seen_d.store(probe_measurer_width(), Ordering::Relaxed);
+    });
+    let bridge: Arc<dyn DesktopHostBridge> = Arc::new(MeasurerBridge {
+        core: CoreHostServices::new(),
+        meas: Arc::new(WideMeasurer),
+    });
+    let mut session = DesktopSession::new_with_bridge(
+        RuntimeAppDesktopBridge::new(app),
+        SurfaceId::ROOT,
+        Viewport { width: 240.0, height: 160.0, scale_factor: 1.0 },
+        ColorRgba::rgb(0, 0, 0),
+        false,
+        LayoutEngineChoice::Taffy,
+        Some(bridge),
+    )
+    .expect("create desktop session");
+    session.ingest_frame().expect("desktop ingest");
+    assert_eq!(
+        seen_desktop.load(Ordering::Relaxed),
+        84,
+        "DesktopSession must forward SkiaBackend's TextMeasurer into RuntimeAppDesktopBridge"
+    );
+
+    // 2. Default DesktopSession forwards SkiaBackend's real CosmicTextEngine measurer.
+    let seen_cosmic = Arc::new(AtomicU32::new(0));
+    let seen_c = Arc::clone(&seen_cosmic);
+    let cosmic_app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        seen_c.store(probe_measurer_width(), Ordering::Relaxed);
+    });
+    let mut cosmic_session = DesktopSession::new(
+        RuntimeAppDesktopBridge::new(cosmic_app),
+        SurfaceId::ROOT,
+        Viewport { width: 240.0, height: 160.0, scale_factor: 1.0 },
+        ColorRgba::rgb(0, 0, 0),
+        false,
+    );
+    cosmic_session.ingest_frame().expect("cosmic ingest");
+    assert!(
+        seen_cosmic.load(Ordering::Relaxed) > 0,
+        "default DesktopSession must forward CosmicTextEngine HostTextMeasurer"
+    );
+
+    // 3. SurfaceRuntime + NvAppAdapter forwards TextMeasurer into ReactiveSurfaceApp.
+    static NV_APP_SEEN: AtomicU32 = AtomicU32::new(0);
+    struct ProbeSpec;
+    impl ReactiveAppSpec for ProbeSpec {
+        fn create_surface(surface_id: SurfaceId) -> ReactiveSurface {
+            ReactiveSurface::new(surface_id, || {
+                NV_APP_SEEN.store(probe_measurer_width(), Ordering::Relaxed);
+            })
+        }
+    }
+    NV_APP_SEEN.store(0, Ordering::Relaxed);
+    let mut rt = nv_runtime::RuntimeBuilder::new()
+        .surface_id(SurfaceId::ROOT)
+        .viewport(Viewport { width: 240.0, height: 160.0, scale_factor: 1.0 })
+        .text_measurer(Arc::new(WideMeasurer))
+        .app(Box::new(nv_runtime::NvAppAdapter::new(
+            ReactiveSurfaceApp::<ProbeSpec>::create(SurfaceId::ROOT),
+        )))
+        .build();
+    let _ = rt.tick_ex(0.016, 16).expect("runtime tick");
+    assert_eq!(
+        NV_APP_SEEN.load(Ordering::Relaxed),
+        84,
+        "SurfaceRuntime + NvAppAdapter must forward HostTextMeasurer into ReactiveSurfaceApp"
+    );
+}

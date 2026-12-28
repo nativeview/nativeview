@@ -25,8 +25,26 @@ use nativeview_store::NodeStore;
 use crate::TextInput;
 
 use field::FieldText;
-use geometry::raw_text_input_value;
+use geometry::{is_text_input_node, raw_text_input_value};
 use ops::{effective_value, effective_value_str};
+
+/// Borrows the effective text value of `node` using only `focus` and `store` (split-borrow safe).
+#[inline]
+pub(crate) fn effective_value_str_parts<'a>(
+    focus: &'a TextFocusState,
+    store: &'a NodeStore,
+    node: NodeId,
+) -> Option<&'a str> {
+    if !is_text_input_node(store, node) {
+        return None;
+    }
+    if focus.focused_node == Some(node)
+        && let Some(u) = focus.uncontrolled_value.as_deref()
+    {
+        return Some(u);
+    }
+    Some(raw_text_input_value(store, node))
+}
 
 pub use measure::RichTextMeasure;
 pub use region::TextRegionEditor;
@@ -45,12 +63,33 @@ pub(crate) struct PendingSelection {
     pub(crate) selection_gen: u32,
 }
 
+/// Steady-state cache key avoiding redundant `FieldText` layout rebuilds on unchanged live frames.
+/// Covers text content, spans, typography, direction, padding, border, layout rect, and DPI scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LiveRectKey {
+    pub(crate) node: NodeId,
+    pub(crate) focus_gen: u64,
+    pub(crate) value_gen: u32,
+    pub(crate) value_hash: u64,
+    pub(crate) spans_res: u32,
+    pub(crate) style_hash: u64,
+    pub(crate) sel_gen: u32,
+    pub(crate) rect_bits: [u32; 4],
+    pub(crate) scale_bits: u32,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TextInputEditState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
     pub(crate) last_value_gen: u32,
     pub(crate) last_selection_gens: HashMap<NodeId, u32>,
+    pub(crate) last_rect_query_gens: HashMap<NodeId, u32>,
+    pub(crate) pending_rect_queries: Vec<NodeId>,
+    pub(crate) pending_rect_scratch: Vec<NodeId>,
+    pub(crate) rect_boxes_scratch: Vec<nativeview_layout::CaretRect>,
+    pub(crate) last_emitted_rects: HashMap<NodeId, crate::TextSelectionRect>,
+    pub(crate) last_live_rect_key: Option<LiveRectKey>,
     pub(crate) pending_selection: Option<PendingSelection>,
     pub(crate) dragging_node: Option<NodeId>,
     /// Viewport x that moving up and down keeps to across shorter lines.
@@ -102,7 +141,7 @@ impl TextInputEditState {
         if let Some(p) = self.pending_selection.take() {
             if self.focus.focused_node == Some(p.node) {
                 self.focus.selection_anchor = p.anchor;
-                self.focus.caret_byte_index = p.caret;
+                self.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(p.caret);
             }
             self.record_selection_gen(p.node, p.selection_gen);
         }
@@ -113,6 +152,12 @@ impl TextInputEditState {
     #[inline]
     pub(crate) fn forget_node(&mut self, node: NodeId) {
         self.last_selection_gens.remove(&node);
+        self.last_rect_query_gens.remove(&node);
+        self.last_emitted_rects.remove(&node);
+        self.pending_rect_queries.retain(|&n| n != node);
+        if self.last_live_rect_key.is_some_and(|k| k.node == node) {
+            self.last_live_rect_key = None;
+        }
         if self.pending_selection.is_some_and(|p| p.node == node) {
             self.pending_selection = None;
         }
@@ -169,11 +214,13 @@ impl TextInputEditController {
         };
         let mut state = if caret { st.focus.clone() } else { TextFocusState::default() };
         state.focused_node = Some(node);
-        (state.selection_anchor, state.caret_byte_index) = if caret && state.caret_byte_index == range.start {
+        let (anchor, caret_idx) = if caret && state.caret_byte_index.raw() == range.start {
             (range.end, range.start)
         } else {
             (range.start, range.end)
         };
+        state.selection_anchor = anchor;
+        state.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret_idx);
         FieldFocus { state, caret, ring }
     }
 
@@ -214,6 +261,195 @@ impl TextInputEditController {
         Some(read(&FieldText::new(store, measurer, node, visual_rect, value, focus)))
     }
 
+    /// Computes the surface-space bounding rectangle of `query` on `node` (live caret/selection or
+    /// explicit UTF-8 byte offset/range). Returns `None` when `node` is not a text input.
+    pub fn selection_rect(
+        &self,
+        store: &NodeStore,
+        measurer: &dyn TextMeasurer,
+        node: NodeId,
+        visual_rect: LayoutRect,
+        query: crate::TextRectQuery,
+        scale_factor: f32,
+    ) -> Option<crate::TextSelectionRect> {
+        let mut st = self.lock_state();
+        let focused = st.focus.focused_node == Some(node);
+        let composing = focused && st.focus.ime_preedit.is_some();
+        let live_composing = composing && matches!(query, crate::TextRectQuery::LiveSelection);
+        let range = match query {
+            crate::TextRectQuery::LiveSelection => {
+                if focused {
+                    st.focus.selection_anchor..st.focus.caret_byte_index.raw()
+                } else {
+                    let row = store.try_row::<TextInput>(node)?;
+                    let value = effective_value_str(&st, store, node)?;
+                    let end = value.len();
+                    if row.selection_gen() != 0 {
+                        (row.selection_start() as usize)..(row.selection_end() as usize)
+                    } else {
+                        end..end
+                    }
+                }
+            }
+            crate::TextRectQuery::Caret(off) => (off as usize)..(off as usize),
+            crate::TextRectQuery::Range { start, end } => (start as usize)..(end as usize),
+        };
+        let state = &mut *st;
+        let value = effective_value_str_parts(&state.focus, store, node)?;
+        let focus = focused.then_some(&state.focus);
+        let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
+        Some(field.selection_rect_with_scratch(
+            range,
+            live_composing,
+            composing,
+            scale_factor,
+            0,
+            &mut state.rect_boxes_scratch,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn sync_geometry_events_inner(
+        &self,
+        store: &NodeStore,
+        focused: Option<NodeId>,
+        rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scale_factor: f32,
+        text_measurer: &dyn TextMeasurer,
+        surface_id: nativeview_abi::SurfaceId,
+        timestamp: nativeview_abi::TimestampUs,
+        out: &mut nativeview_abi::EventBatchBuf,
+    ) {
+        use crate::{TextInputEvent, TextInputEventBufExt};
+        let mut st = self.lock_state();
+        st.pending_rect_scratch.clear();
+        let mut pending = Vec::new();
+        std::mem::swap(&mut pending, &mut st.pending_rect_scratch);
+        std::mem::swap(&mut pending, &mut st.pending_rect_queries);
+
+        let mut emit_for = |st: &mut TextInputEditState, node: NodeId, force_query: bool| {
+            let Some(row) = store.try_row::<TextInput>(node) else {
+                return;
+            };
+            if !is_text_input_node(store, node) {
+                return;
+            }
+            let rqg = row.rect_query_gen();
+            let wants_live = row.listeners().contains(TextInputEvent::SelectionRect);
+            if !wants_live {
+                st.last_emitted_rects.remove(&node);
+                if st.last_live_rect_key.is_some_and(|k| k.node == node) {
+                    st.last_live_rect_key = None;
+                }
+            }
+            let query_bumped = rqg != 0 && st.last_rect_query_gens.get(&node).copied() != Some(rqg);
+            if rqg == 0 {
+                st.last_rect_query_gens.remove(&node);
+            }
+            if !query_bumped && !(wants_live && !force_query) {
+                return;
+            }
+            let Some(visual_rect) = rect_of(node) else {
+                if query_bumped && !st.pending_rect_queries.contains(&node) {
+                    st.pending_rect_queries.push(node);
+                }
+                return;
+            };
+            let is_focused = st.focus.focused_node == Some(node);
+            let value_hash = effective_value_str_parts(&st.focus, store, node)
+                .map_or(0, |v| nativeview_hash::xxh64(v.as_bytes(), 0));
+            let style_hash = field_style_hash(store, node);
+            let live_key = LiveRectKey {
+                node,
+                focus_gen: if is_focused { st.focus_gen } else { 0 },
+                value_gen: row.value_gen(),
+                value_hash,
+                spans_res: row.spans().raw(),
+                style_hash,
+                sel_gen: row.selection_gen(),
+                rect_bits: [
+                    visual_rect.x.to_bits(),
+                    visual_rect.y.to_bits(),
+                    visual_rect.width.to_bits(),
+                    visual_rect.height.to_bits(),
+                ],
+                scale_bits: scale_factor.to_bits(),
+            };
+            if !query_bumped
+                && st.last_live_rect_key == Some(live_key)
+                && st.last_emitted_rects.contains_key(&node)
+            {
+                return;
+            }
+            let (query, echo_gen) = if query_bumped {
+                (
+                    crate::TextRectQuery::from_table_bounds(
+                        row.rect_query_start(),
+                        row.rect_query_end(),
+                    ),
+                    rqg,
+                )
+            } else {
+                (crate::TextRectQuery::LiveSelection, 0)
+            };
+            let composing = is_focused && st.focus.ime_preedit.is_some();
+            let live_composing = composing && matches!(query, crate::TextRectQuery::LiveSelection);
+            let rect = {
+                let focus_ref = &st.focus;
+                let boxes_scratch = &mut st.rect_boxes_scratch;
+                let Some(value) = effective_value_str_parts(focus_ref, store, node) else {
+                    return;
+                };
+                let focus = is_focused.then_some(focus_ref);
+                let range = match query {
+                    crate::TextRectQuery::LiveSelection => {
+                        if is_focused {
+                            focus_ref.selection_anchor..focus_ref.caret_byte_index.raw()
+                        } else {
+                            let end = value.len();
+                            if row.selection_gen() != 0 {
+                                (row.selection_start() as usize)..(row.selection_end() as usize)
+                            } else {
+                                end..end
+                            }
+                        }
+                    }
+                    crate::TextRectQuery::Caret(off) => (off as usize)..(off as usize),
+                    crate::TextRectQuery::Range { start, end } => (start as usize)..(end as usize),
+                };
+                let field = FieldText::new(store, text_measurer, node, visual_rect, value, focus);
+                field.selection_rect_with_scratch(
+                    range,
+                    live_composing,
+                    composing,
+                    scale_factor,
+                    echo_gen,
+                    boxes_scratch,
+                )
+            };
+            if query_bumped {
+                st.last_rect_query_gens.insert(node, rqg);
+            } else {
+                st.last_live_rect_key = Some(live_key);
+            }
+            if query_bumped || st.last_emitted_rects.get(&node).copied() != Some(rect) {
+                if echo_gen == 0 {
+                    st.last_emitted_rects.insert(node, rect);
+                }
+                out.push_selection_rect(surface_id, node, timestamp, rect);
+            }
+        };
+
+        for &node in &pending {
+            emit_for(&mut st, node, true);
+        }
+        pending.clear();
+        st.pending_rect_scratch = pending;
+        if let Some(fnode) = focused {
+            emit_for(&mut st, fnode, false);
+        }
+    }
+
     /// Programmatically updates caret and selection anchor (clamped to UAX #29 grapheme bounds).
     pub fn set_caret_and_selection(&self, store: &NodeStore, caret: usize, anchor: usize) {
         let mut st = self.lock_state();
@@ -225,7 +461,7 @@ impl TextInputEditController {
             ))
         });
         if let Some((c, a)) = next {
-            st.focus.caret_byte_index = c;
+            st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(c);
             st.focus.selection_anchor = a;
             st.bump_focus_gen();
         }
@@ -261,23 +497,28 @@ impl TextInputEditController {
             }),
         };
         st.focus.uncontrolled_value = value;
-        st.focus.caret_byte_index = clamped;
+        st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(clamped);
         st.focus.selection_anchor = clamped;
         st.bump_focus_gen();
     }
 
-    /// Resets the stored `selection_gen` baseline of rows whose request went back to `0`.
+    /// Resets stored `selection_gen` / `rect_query_gen` baselines when cleared to `0` and queues
+    /// any newly bumped `rect_query_gen` nodes for geometry event emission.
     pub fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId]) {
         let mut st = self.lock_state();
-        if st.last_selection_gens.is_empty() {
-            return;
-        }
         for &id in dirty {
-            if store
-                .try_row::<TextInput>(id)
-                .is_some_and(|r| r.selection_gen() == 0)
-            {
-                st.last_selection_gens.remove(&id);
+            if let Some(r) = store.try_row::<TextInput>(id) {
+                if r.selection_gen() == 0 {
+                    st.last_selection_gens.remove(&id);
+                }
+                let rqg = r.rect_query_gen();
+                if rqg == 0 {
+                    st.last_rect_query_gens.remove(&id);
+                } else if st.last_rect_query_gens.get(&id).copied() != Some(rqg)
+                    && !st.pending_rect_queries.contains(&id)
+                {
+                    st.pending_rect_queries.push(id);
+                }
             }
         }
     }
@@ -286,4 +527,39 @@ impl TextInputEditController {
     pub fn forget_node(&self, node: NodeId) {
         self.lock_state().forget_node(node);
     }
+}
+
+/// Zero-allocation hash of every typography, direction, padding, and border word affecting caret
+/// geometry on `node`.
+fn field_style_hash(store: &NodeStore, node: NodeId) -> u64 {
+    use nativeview_store::WordValue;
+    use nativeview_tables::tables::{is_node_rtl, Layout, Typography, Visual};
+    let mut words = [0u32; 15];
+    let (fs, fw) = geometry::resolved_typography(store, node);
+    words[0] = fs.to_bits();
+    words[1] = u32::from(fw);
+    if let Some(t) = store.try_row::<Typography>(node) {
+        words[2] = WordValue::to_bits(t.line_height());
+        words[3] = t.font_style() as u32;
+        words[4] = t.font_family().raw();
+        words[5] = t.letter_spacing().to_bits();
+    }
+    if let Some(l) = store.try_row::<Layout>(node) {
+        words[6] = WordValue::to_bits(l.padding_left());
+        words[7] = WordValue::to_bits(l.padding_top());
+        words[8] = WordValue::to_bits(l.padding_right());
+        words[9] = WordValue::to_bits(l.padding_bottom());
+    }
+    if let Some(v) = store.try_row::<Visual>(node) {
+        words[10] = v.border_width().to_bits();
+    }
+    let flags = u32::from(is_node_rtl(store, node))
+        | (u32::from(geometry::is_secure_node(store, node)) << 1)
+        | (u32::from(geometry::is_multiline_node(store, node)) << 2);
+    words[11] = flags;
+    let fam_hash = nativeview_hash::xxh64(geometry::resolved_font_family(store, node).as_bytes(), 0);
+    words[12] = fam_hash as u32;
+    words[13] = (fam_hash >> 32) as u32;
+    words[14] = store.try_row::<TextInput>(node).map_or(0, |r| r.input_kind() as u32);
+    nativeview_hash::xxh64_words(&words, 0)
 }

@@ -99,7 +99,7 @@ pub fn WebViewShowcaseApp() -> impl View {
         move || snap_table.with(|st| (st.session_id, st.scrollable, st.selected_preset)),
         move |tx, node, &(sid, scrollable, preset_idx)| {
             tx.edit::<WebView>(node)
-                .session_id(sid)
+                .session_id(nativeview_webview::WebViewSessionId(sid))
                 .scrollable(scrollable)
                 .initial_url(WEBVIEW_URL_PRESETS[preset_idx].url);
         },

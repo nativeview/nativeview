@@ -181,8 +181,8 @@ impl WebTableSystem for TableSemanticsWebSystem {
         for (mask, attr, val) in [
             (ROW_COUNT_MASK, "aria-rowcount", ts.row_count()),
             (COL_COUNT_MASK, "aria-colcount", ts.col_count()),
-            (ROW_INDEX_MASK, "aria-rowindex", ts.row_index()),
-            (COL_INDEX_MASK, "aria-colindex", ts.col_index()),
+            (ROW_INDEX_MASK, "aria-rowindex", ts.row_index().raw()),
+            (COL_INDEX_MASK, "aria-colindex", ts.col_index().raw()),
         ] {
             if sync_all || (dirty_words & mask) != 0 {
                 if val > 0 {

@@ -111,9 +111,7 @@ pub(super) fn collect_qualified_symbol_rewrites(
             i += 7;
             continue;
         }
-        if !preceded_by_sep
-            && let Some(da) = displaced_root_alias
-        {
+        if !preceded_by_sep && let Some(da) = displaced_root_alias {
             if i + 6 < trees.len()
                 && matches!(&trees[i], TokenTree::Ident(id) if id == "crate")
                 && is_colons(&trees, i + 1)

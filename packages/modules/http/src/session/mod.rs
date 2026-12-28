@@ -32,7 +32,7 @@ pub use metrics::{MetricsTracker, generate_traceparent, inject_w3c_trace_headers
 #[must_use]
 pub const fn rust_engine_capabilities() -> HttpCapabilities {
     HttpCapabilities {
-        http2: false,
+        http2: cfg!(feature = "https"),
         http3: false,
         streaming_response: true,
         streaming_request: true,
@@ -266,44 +266,38 @@ impl SessionRegistry {
     fn rust_client(&self, id: u64, config: HttpSessionConfig) -> Result<HttpClient, NvModStatus> {
         // Fail closed when callers ask for protection this engine cannot provide: silently ignoring
         // a pin, a proxy, or a network restriction would send traffic the caller meant to prevent.
-        if config.tls.min_version != HttpTlsVersion::Tls12
-            || config.tls.max_version != HttpTlsVersion::Tls13
-            || (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
+        if (config.proxy == HttpProxyConfig::System && !cfg!(target_os = "linux"))
             || (config.proxy != HttpProxyConfig::Direct
                 && config.ssrf_policy != HttpSsrfPolicy::AllowAll)
             || config.constraints.restricts()
         {
             return Err(NvModStatus::Unsupported);
         }
+        if config.tls.min_version as u8 > config.tls.max_version as u8 {
+            return Err(NvModStatus::InvalidArg);
+        }
         ProxySelector::from_config(&config.proxy).map_err(|_| NvModStatus::InvalidArg)?;
-        #[cfg(not(feature = "https"))]
-        if !config.tls.extra_ca_pem.is_empty()
+        let custom_tls_requested = config.tls.min_version != HttpTlsVersion::Tls12
+            || config.tls.max_version != HttpTlsVersion::Tls13
+            || !config.tls.extra_ca_pem.is_empty()
             || !config.tls.spki_sha256_pins.is_empty()
-            || config.tls.client_identity.is_some()
-        {
+            || config.tls.client_identity.is_some();
+        #[cfg(not(feature = "https"))]
+        if custom_tls_requested {
             return Err(NvModStatus::Unsupported);
         }
         #[cfg(feature = "https")]
         let tls_options = config.tls.clone();
         #[allow(unused_mut)]
         let mut client_cfg = self.client_config(config);
-        // Propagate any extra PEM CA certs into rustls config when `https` is enabled.
         #[cfg(feature = "https")]
-        if !tls_options.extra_ca_pem.is_empty() {
-            let tls = crate::client::tls_config_with_extra_pem(&tls_options.extra_ca_pem)
-                .map_err(|_| NvModStatus::InvalidArg)?;
+        if custom_tls_requested {
+            let tls = crate::client::tls_config_from_spec(&tls_options)
+                .map_err(|e| crate::error::http_error_to_status(&e))?;
             client_cfg.tls_config = Some(tls);
-        }
-        #[cfg(feature = "https")]
-        if let Some(identity) = &tls_options.client_identity {
-            crate::client::tls::with_identity(&mut client_cfg, identity)?;
         }
         let mut client = HttpClient::with_config(client_cfg);
         client.auth = crate::client::Auth::Session(id, Arc::clone(&self.challenges));
-        #[cfg(feature = "https")]
-        {
-            client.pins = Arc::new(HostPins::new(&tls_options.spki_sha256_pins)?);
-        }
         Ok(client)
     }
 
@@ -316,7 +310,7 @@ impl SessionRegistry {
         };
         HttpClientConfig {
             ssrf_policy: map_ssrf_policy(config.ssrf_policy),
-            scheme_policy: config.scheme_policy.into(),
+            scheme_policy: config.scheme_policy,
             default_redirect_policy: config.redirect_policy,
             max_redirects,
             user_agent: config.user_agent.unwrap_or(base_cfg.user_agent),

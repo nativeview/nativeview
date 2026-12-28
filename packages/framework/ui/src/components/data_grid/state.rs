@@ -12,12 +12,12 @@
 
 use nativeview_accessibility::TableSortDirection;
 use nativeview_virtual_list::{
-    Grid2DConfig, Grid2DLayout, Px16, Px16Sum, ScrollAlign, Viewport2D, PX16_SCALE,
+    Grid2DConfig, Grid2DLayout, PX16_SCALE, Px16, Px16Sum, ScrollAlign, Viewport2D,
 };
 
 pub use super::types::{
-    CellCoord, CellRange, DataGridAction, DataGridColumn, DataGridSort, DataGridViewportSlice,
-    DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH,
+    CellCoord, CellRange, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
+    DataGridAction, DataGridColumn, DataGridSort, DataGridViewportSlice, MAX_DATA_GRID_COL_WIDTH,
     MIN_DATA_GRID_COL_WIDTH,
 };
 
@@ -26,6 +26,7 @@ pub use super::types::{
 pub struct DataGridState {
     layout: Grid2DLayout,
     columns: Vec<DataGridColumn>,
+    default_col_widths: Vec<u32>,
     auto_measure_rows: bool,
     has_custom_row_heights: bool,
     scroll_y: f64,
@@ -40,11 +41,7 @@ pub struct DataGridState {
 
 #[inline]
 fn clean_extent(v: f64) -> f64 {
-    if v.is_finite() {
-        v.max(0.0)
-    } else {
-        0.0
-    }
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
 }
 
 impl DataGridState {
@@ -73,9 +70,11 @@ impl DataGridState {
         for (i, col) in columns.iter().enumerate() {
             let _ = layout.set_col_width(i, Px16::from_px_u32(col.width_px));
         }
+        let default_col_widths: Vec<u32> = columns.iter().map(|c| c.width_px).collect();
         Self {
             layout,
             columns,
+            default_col_widths,
             auto_measure_rows: false,
             has_custom_row_heights: false,
             scroll_y: 0.0,
@@ -391,6 +390,15 @@ impl DataGridState {
         true
     }
 
+    /// Resets column `col` to its natural/initial width in **O(log C)** time with zero
+    /// allocations (used on resize handle double-click).
+    pub fn reset_column_width(&mut self, col: usize) -> bool {
+        let Some(&default_w) = self.default_col_widths.get(col) else {
+            return false;
+        };
+        self.resize_column(col, default_w)
+    }
+
     /// Resizes body row `row` to `new_height_px` (`>= 1`) in **O(log R)** time with zero allocations.
     pub fn resize_row(&mut self, row: usize, new_height_px: u32) -> bool {
         if row >= self.layout.row_count() {
@@ -422,9 +430,7 @@ impl DataGridState {
         if measured.abs_diff(cur).raw() <= Px16::HYSTERESIS.raw() {
             return false;
         }
-        let next_px = height_px
-            .ceil()
-            .clamp(1.0, (u32::MAX / PX16_SCALE) as f32) as u32;
+        let next_px = height_px.ceil().clamp(1.0, (u32::MAX / PX16_SCALE) as f32) as u32;
         let next = Px16::from_px_u32(next_px);
         if next == cur {
             return false;
@@ -558,9 +564,15 @@ impl DataGridState {
 
         let target = match key {
             "ArrowUp" => Some(CellCoord::new(cur.row.saturating_sub(1), cur.col)),
-            "ArrowDown" => Some(CellCoord::new(cur.row.saturating_add(1).min(max_r), cur.col)),
+            "ArrowDown" => Some(CellCoord::new(
+                cur.row.saturating_add(1).min(max_r),
+                cur.col,
+            )),
             "ArrowLeft" => Some(CellCoord::new(cur.row, cur.col.saturating_sub(1))),
-            "ArrowRight" => Some(CellCoord::new(cur.row, cur.col.saturating_add(1).min(max_c))),
+            "ArrowRight" => Some(CellCoord::new(
+                cur.row,
+                cur.col.saturating_add(1).min(max_c),
+            )),
             "PageUp" => Some(CellCoord::new(cur.row.saturating_sub(page_rows), cur.col)),
             "PageDown" => Some(CellCoord::new(
                 cur.row.saturating_add(page_rows).min(max_r),

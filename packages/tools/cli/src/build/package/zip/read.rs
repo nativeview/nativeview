@@ -1,6 +1,7 @@
 //! Bounded pure-Rust `.zip` verifier/reader with checked ZIP64 offset arithmetic and targeted
 //! `Seek`-based single-entry extraction (never loading full archives for manifest inspection).
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -53,6 +54,8 @@ pub(crate) struct ReadZipEntry {
     pub compression: ZipCompression,
     /// Verified CRC-32 checksum.
     pub crc32: u32,
+    /// Byte offset of the entry's payload inside the archive (right after the local header).
+    pub data_offset: u64,
 }
 
 struct ParsedCdEntry {
@@ -234,6 +237,7 @@ fn parse_central_directory_from_file(
 
     let mut pos = 0usize;
     let mut entries = Vec::with_capacity(total_entries.min(4096) as usize);
+    let mut seen_ci = HashSet::with_capacity(total_entries.min(4096) as usize);
     for _ in 0..total_entries {
         if entries.len() >= max_entries {
             return Err(format!("zip entry count exceeds max_entries budget ({max_entries})"));
@@ -266,6 +270,10 @@ fn parse_central_directory_from_file(
         let is_dir = raw_name.ends_with('/');
         let norm = normalize_archive_rel_path(raw_name)?;
         let path = if is_dir { format!("{norm}/") } else { norm };
+        let ci_key: String = path.chars().map(|c| c.to_ascii_lowercase()).collect();
+        if !seen_ci.insert(ci_key) {
+            return Err(format!("duplicate zip entry path '{path}' (case-insensitive collision)"));
+        }
 
         let extra_end = name_end
             .checked_add(extra_len)
@@ -302,6 +310,12 @@ fn parse_central_directory_from_file(
             external_attr,
         });
     }
+    if pos != cd_bytes.len() {
+        return Err(format!(
+            "zip central directory size mismatch (parsed {pos} bytes, declared {} bytes)",
+            cd_bytes.len()
+        ));
+    }
     Ok(entries)
 }
 
@@ -335,6 +349,13 @@ fn decode_single_entry(
     let lfh = read_exact_at(file, rec.local_offset, 30)?;
     if &lfh[0..4] != b"PK\x03\x04" {
         return Err(format!("invalid local file header signature for '{}'", rec.path));
+    }
+    let lfh_method = read_u16_le(&lfh, 8)?;
+    if lfh_method != rec.method_id {
+        return Err(format!(
+            "zip local header compression method ({lfh_method}) disagrees with central directory ({}) for '{}'",
+            rec.method_id, rec.path
+        ));
     }
     let lfh_name_len = u64::from(read_u16_le(&lfh, 26)?);
     let lfh_extra_len = u64::from(read_u16_le(&lfh, 28)?);
@@ -423,6 +444,7 @@ fn decode_single_entry(
         unix_mode: rec.external_attr >> 16,
         compression,
         crc32: actual_crc,
+        data_offset: data_start,
     })
 }
 

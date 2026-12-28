@@ -41,20 +41,12 @@ NvWebView::NvWebView(QWidget* container, std::shared_ptr<QtWebViewRegistry> regi
 NvWebView::~NvWebView() { detach(); }
 
 bool NvWebView::attach(uint32_t session_id, bool scrollable) noexcept {
-  if (session_id != session_id_) detach();
-  if (session_id == 0 || !container_) return false;
-  if (attach_session_widget(registry_, session_id, container_, scrollable)) {
-    session_id_ = session_id;
-    return true;
-  }
-  return false;
+  return nv::webview_cxx::attach_webview_session(
+      session_id_, registry_, container_, session_id, scrollable, attach_session_widget, detach_session_widget);
 }
 
 void NvWebView::detach() noexcept {
-  if (session_id_ != 0 && container_) {
-    detach_session_widget(registry_, session_id_, container_);
-  }
-  session_id_ = 0;
+  nv::webview_cxx::detach_webview_session(session_id_, registry_, container_, detach_session_widget);
 }
 
 std::unique_ptr<nv::qt::QtWidgetNativeViewComponent> make_webview_component(

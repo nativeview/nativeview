@@ -112,14 +112,26 @@ impl RichFields {
 
     /// The field on `el`, new when the node has none or another element.
     pub(crate) fn mount(&mut self, node: NodeId, el: &Element) -> &mut RichField {
-        if self.fields.get(&node).is_none_or(|f| f.el != *el) {
-            if let Some(observer) = &self.observer {
+        use std::collections::hash_map::Entry;
+        let observe_el = |observer: &Option<web_sys::MutationObserver>, nodes: &Elements| {
+            if let Some(observer) = observer {
                 observe(observer, el);
             }
-            self.nodes.0.set(el, &JsValue::from(node.raw()));
-            self.fields.insert(node, RichField::new(el.clone()));
+            nodes.0.set(el, &JsValue::from(node.raw()));
+        };
+        match self.fields.entry(node) {
+            Entry::Occupied(mut occ) => {
+                if occ.get().el != *el {
+                    observe_el(&self.observer, &self.nodes);
+                    occ.insert(RichField::new(el.clone()));
+                }
+                occ.into_mut()
+            }
+            Entry::Vacant(vac) => {
+                observe_el(&self.observer, &self.nodes);
+                vac.insert(RichField::new(el.clone()))
+            }
         }
-        self.fields.get_mut(&node).expect("just mounted")
     }
 
     pub(crate) fn remove(&mut self, node: NodeId) {
@@ -428,7 +440,7 @@ impl RichField {
         let selection = selection.clamp(&self.shown);
         if !self.has_focus() {
             // A region is asked for its own selection.
-            self.wanted = Some(selection).filter(|_| !self.in_region);
+            self.wanted = (!self.in_region).then_some(selection);
             return;
         }
         if self.selection() == Some(selection) {
@@ -447,9 +459,19 @@ impl RichField {
         if !self.el.contains(Some(node)) {
             return None;
         }
-        let mut units = 0;
-        units_before(&self.el, node, offset, &mut units);
+        let root_node: Node = self.el.clone().into();
+        let units = crate::rect::utf16_before_in_dom::<WebDomTree>(&root_node, node, offset);
         Some(utf16_offset_to_utf8_byte(text, units as usize) as u32)
+    }
+
+    /// Measures client-space bounds of `[lo, hi]` in this rich `<div contenteditable>` field.
+    /// Measures live DOM `Selection` directly during IME composition (`composing && live_query`),
+    /// else converts explicit offsets against `live_text` across live DOM text nodes.
+    pub(crate) fn selection_client_rect(
+        &self, live_text: &str, range: (usize, usize), composing: bool, live_query: bool,
+        line_metrics: (f32, f32),
+    ) -> Option<crate::rect::BoxRect> {
+        super::live::measure_rich_client_rect(&self.el, live_text, range, composing, live_query, line_metrics)
     }
 
     /// The place in the element before a byte of the text.
@@ -486,6 +508,14 @@ fn run_text(node: &Node) -> Option<Text> {
     let text = node.first_child()?.dyn_into::<Text>().ok()?;
     let ours = node.node_name() == "SPAN" && text.next_sibling().is_none();
     ours.then_some(text)
+}
+
+/// Walks live DOM nodes under `root` using the same `<br>` / block-boundary traversal as
+/// [`push_text`] to locate UTF-8 byte `offset` in `live_text`.
+pub(super) fn place_in_dom(root: &Element, live_text: &str, offset: usize) -> (Node, u32) {
+    let units = utf8_byte_to_utf16_offset(live_text, offset) as u32;
+    let root_node: Node = root.clone().into();
+    crate::rect::place_utf16_in_dom::<WebDomTree>(&root_node, units).unwrap_or((root_node, 0))
 }
 
 fn is_filler(node: &Node) -> bool {
@@ -528,46 +558,48 @@ fn is_block(node: &Node) -> bool {
     )
 }
 
-fn push_text(node: &Node, root: bool, out: &mut String) {
-    if let Some(text) = node.dyn_ref::<Text>() {
-        out.push_str(&text.data());
-        return;
+struct WebDomTree;
+
+impl crate::rect::DomTextTree for WebDomTree {
+    type Node = Node;
+    fn same_node(a: &Node, b: &Node) -> bool { a == b }
+    fn text_data(node: &Node, out: &mut String) -> bool {
+        let Some(t) = node.dyn_ref::<Text>() else { return false };
+        out.push_str(&t.data());
+        true
     }
-    if node.node_name() == "BR" {
-        if !is_filler(node) {
-            out.push('\n');
+    fn text_utf16_len(node: &Node) -> Option<u32> {
+        node.dyn_ref::<Text>().map(|text| text.length())
+    }
+    fn text_ends_with_nl(node: &Node) -> bool {
+        let Some(t) = node.dyn_ref::<Text>() else { return false };
+        let len = t.length();
+        len > 0 && t.substring_data(len - 1, 1).ok().as_deref() == Some("\n")
+    }
+    fn is_br(node: &Node) -> bool { node.node_name() == "BR" }
+    fn is_filler_br(node: &Node) -> bool { is_filler(node) }
+    fn is_block(node: &Node) -> bool { is_block(node) }
+    fn parent_and_index(node: &Node) -> Option<(Node, u32)> {
+        let parent = node.parent_node()?;
+        let mut ix = 0u32;
+        let mut sib = parent.first_child();
+        while let Some(c) = sib {
+            if c == *node { return Some((parent, ix)); }
+            ix += 1;
+            sib = c.next_sibling();
         }
-        return;
+        None
     }
-    if !root && is_block(node) && !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    let mut child = node.first_child();
-    while let Some(node) = child {
-        push_text(&node, false, out);
-        child = node.next_sibling();
+    fn for_each_child(node: &Node, f: &mut impl FnMut(Node) -> bool) -> bool {
+        let mut child = node.first_child();
+        while let Some(c) = child {
+            if !f(c.clone()) { return false; }
+            child = c.next_sibling();
+        }
+        true
     }
 }
 
-/// Counts the UTF-16 units before `(target, offset)` below `node`; `true` once it is reached.
-fn units_before(node: &Node, target: &Node, offset: u32, units: &mut u32) -> bool {
-    let here = node == target;
-    if let Some(text) = node.dyn_ref::<Text>() {
-        *units += if here {
-            offset.min(text.length())
-        } else {
-            text.length()
-        };
-        return here;
-    }
-    let mut child = node.first_child();
-    let mut ix = 0;
-    while let Some(node) = child {
-        if (here && ix == offset) || units_before(&node, target, offset, units) {
-            return true;
-        }
-        ix += 1;
-        child = node.next_sibling();
-    }
-    here
+fn push_text(node: &Node, _root: bool, out: &mut String) {
+    crate::rect::extract_dom_text::<WebDomTree>(node, out);
 }

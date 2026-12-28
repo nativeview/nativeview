@@ -103,17 +103,25 @@ int main() {
   @autoreleasepool {
     using nv::apple::CameraPreviewError;
 
-    static_assert(NV_TABLE_CAMERA_PREVIEW_WORDS == 3u, "slim 3-word CameraPreviewTable");
+    static_assert(NV_TABLE_CAMERA_PREVIEW_WORDS == 9u, "9-word CameraPreviewTable with framing");
     static_assert(NV_TABLE_CAMERA_PREVIEW_STR_WORDS == 0u, "zero strings in CameraPreviewTable");
 
-    // 1. Invalid enum validation on bound table row.
+    // 1. Enum validation on bound table row (0..=4 valid; 5+ invalid).
     SyntheticCameraScene synth;
     {
-      const auto scene = synth.open(1u, 3u, 0u, 0u, 0u);
+      const auto scene = synth.open(1u, 5u, 0u, 0u, 0u);
       nv::host::BoundTable bt;
       bt.bind(scene, NV_TABLE_CAMERA_PREVIEW_DESC);
       nv::apple::CameraPreviewProps props{};
       NV_CHECK(nv::apple::extract_camera_preview_props(bt.at(2u), props) == CameraPreviewError::InvalidEnum);
+    }
+    for (uint32_t valid_fit : {NV_CAMERA_RESIZE_MODE_NONE, NV_CAMERA_RESIZE_MODE_SCALE_DOWN}) {
+      const auto scene = synth.open(1u, valid_fit, 0u, 0u, 0u);
+      nv::host::BoundTable bt;
+      bt.bind(scene, NV_TABLE_CAMERA_PREVIEW_DESC);
+      nv::apple::CameraPreviewProps props{};
+      NV_CHECK(nv::apple::extract_camera_preview_props(bt.at(2u), props) == CameraPreviewError::Ok);
+      NV_CHECK(static_cast<uint32_t>(props.fit) == valid_fit);
     }
     {
       const auto scene = synth.open(1u, 0u, 3u, 0u, 0u);

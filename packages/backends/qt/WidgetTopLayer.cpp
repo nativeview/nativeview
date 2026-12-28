@@ -13,7 +13,10 @@
 
 #include <QAccessible>
 #include <QApplication>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QHoverEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
@@ -96,9 +99,8 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
       case QEvent::MouseButtonDblClick:
       case QEvent::MouseMove:
       case QEvent::MouseButtonRelease: {
+        if (host_->retargeting_mouse_) return false;
         auto* me = static_cast<QMouseEvent*>(event);
-        // Qt 6 propagates unaccepted mouse events to parents as fresh stack `QMouseEvent` copies,
-        // and pairs `HoverEnter`/`HoverMove` (`WA_Hover`) with `MouseMove(NoButton)` (`mouseTracking`).
         if (t == last_type_ && (me->timestamp() == last_ts_ || me->timestamp() == 0u) && is_propagated_to(w) &&
             me->globalPosition() == last_global_ && me->button() == last_button_ && me->buttons() == last_buttons_) return false;
         const bool paired_hover = t == QEvent::MouseMove && me->buttons() == Qt::NoButton &&
@@ -108,8 +110,8 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         last_global_ = me->globalPosition(); last_button_ = me->button(); last_buttons_ = me->buttons();
         last_move_type_ = (t == QEvent::MouseMove && me->buttons() == Qt::NoButton) ? QEvent::MouseMove : QEvent::None;
         if (last_move_type_ != QEvent::None) { last_move_ts_ = me->timestamp(); last_move_global_ = last_global_; }
-        if (paired_hover) return false;
         const QPointF p = host_->owner_->mapFromGlobal(me->globalPosition());
+        if (paired_hover) return host_->retarget_transformed_mouse(w, me, p, false);
         const NvInteractionEvent kind =
             (t == QEvent::MouseButtonPress || t == QEvent::MouseButtonDblClick) ? NV_INTERACTION_EVENT_POINTER_DOWN
             : t == QEvent::MouseButtonRelease ? NV_INTERACTION_EVENT_POINTER_UP : NV_INTERACTION_EVENT_POINTER_MOVE;
@@ -121,7 +123,7 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
           if (me->button() == Qt::LeftButton) host_->clear_pressed_node();
           event->accept(); return true;
         }
-        return false;
+        return host_->retarget_transformed_mouse(w, me, p);
       }
       case QEvent::HoverEnter:
       case QEvent::HoverMove: {
@@ -135,15 +137,22 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         (void)host_->dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_MOVE, static_cast<float>(p.x()),
                                           static_cast<float>(p.y()), 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr,
                                           static_cast<uint64_t>(he->timestamp()) * 1000ULL);
+        if (host_->has_transformed_nodes()) host_->update_transformed_hover(p);
         return false;
       }
       case QEvent::HoverLeave:
       case QEvent::Leave: {
         if (w != host_->owner_) return false;
         clear_propagation(); last_move_type_ = QEvent::None;
+        host_->clear_transformed_hover();
         (void)host_->dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, 0.0f, 0.0f, 1u,
                                           NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr, 0u);
         return false;
+      }
+      case QEvent::Wheel: {
+        if (host_->retargeting_wheel_ || !host_->has_transformed_nodes()) return false;
+        auto* we = static_cast<QWheelEvent*>(event);
+        return host_->retarget_transformed_wheel(w, we, host_->owner_->mapFromGlobal(we->globalPosition()));
       }
       case QEvent::TouchBegin:
       case QEvent::TouchUpdate:
@@ -201,20 +210,14 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
     return (!last_w_.isNull() && w != last_w_.data() && w->isAncestorOf(last_w_.data())) ||
            (!last_parent_.isNull() && (w == last_parent_.data() || w->isAncestorOf(last_parent_.data())));
   }
-  void record_propagation(QWidget* w, QEvent::Type t, quint64 ts) noexcept {
-    last_w_ = w; last_parent_ = w->parentWidget(); last_type_ = t; last_ts_ = ts;
-  }
+  void record_propagation(QWidget* w, QEvent::Type t, quint64 ts) noexcept { last_w_ = w; last_parent_ = w->parentWidget(); last_type_ = t; last_ts_ = ts; }
   void clear_propagation() noexcept { last_w_.clear(); last_parent_.clear(); }
-
-  Impl* host_;
-  QPointer<QWidget> last_w_, last_parent_;
+  Impl* host_; QPointer<QWidget> last_w_, last_parent_;
   QEvent::Type last_type_ = QEvent::None, last_move_type_ = QEvent::None;
   quint64 last_ts_ = 0u, last_move_ts_ = 0u, last_touch_fp_ = 0u;
   QPointF last_global_, last_move_global_;
-  Qt::MouseButton last_button_ = Qt::NoButton;
-  Qt::MouseButtons last_buttons_ = Qt::NoButton;
-  Qt::NativeGestureType last_gesture_ = Qt::BeginNativeGesture;
-  qreal last_gesture_value_ = 0.0;
+  Qt::MouseButton last_button_ = Qt::NoButton; Qt::MouseButtons last_buttons_ = Qt::NoButton;
+  Qt::NativeGestureType last_gesture_ = Qt::BeginNativeGesture; qreal last_gesture_value_ = 0.0;
 };
 
 void NvQtWidget::Impl::install_top_layer() {
@@ -234,22 +237,18 @@ void NvQtWidget::Impl::teardown_top_layer() {
 }
 
 bool NvQtWidget::Impl::owns_native_pointer_at(float x, float y, const QWidget* target_widget) const noexcept {
-  const auto check_chain = [&](const QWidget* start) noexcept -> bool {
+    const auto check_chain = [&](const QWidget* start) noexcept -> bool {
     for (const QWidget* cur = start; cur != nullptr && cur != owner_; cur = cur->parentWidget()) {
       if (const QVariant id = cur->property(kNodeIdProperty); id.isValid()) {
-        const auto nid = static_cast<uint32_t>(id.toULongLong());
-        if (const QtNodeView* v = const_cast<Impl*>(this)->find(nid);
+        if (const QtNodeView* v = const_cast<Impl*>(this)->find(static_cast<uint32_t>(id.toULongLong()));
             v != nullptr && v->kind == NativeKind::NativeComponent &&
-            native_components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) {
-          return true;
-        }
+            native_components_.owns_native_pointer(v->primary_slot, v->id, v->widget)) return true;
       }
     }
     return false;
   };
-  if (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_) {
-    return check_chain(target_widget);
-  }
+  if (has_transformed_nodes()) { const QtNodeView* p = pick(QPointF(x, y)); return p != nullptr && check_chain(p->widget); }
+  if (target_widget != nullptr && target_widget != owner_ && target_widget != content_root_) return check_chain(target_widget);
   uint32_t hit_id = 0u;
   auto* self = const_cast<Impl*>(this);
   if (self->session().runtime().hit_test_painted(x, y, &hit_id) == NV_RUNTIME_OK && hit_id != 0u) {
@@ -312,7 +311,124 @@ uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x
     raw_pointer_handled_release_ = false;
   }
   (void)sync();
+  if ((outcome & (NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CONSUMED)) == 0u) {
+    const bool is_touch = pointer_type == NV_POINTER_TYPE_TOUCH;
+    const bool shift = (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) != 0;
+    if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && button == 0u) {
+      handle_selection_pointer(kind, QPointF(x, y), timestamp_us, is_touch, shift);
+    } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE && selection_.dragging() && (is_touch || (buttons & 1u) != 0u)) {
+      handle_selection_pointer(kind, QPointF(x, y), timestamp_us, is_touch, false);
+    } else if ((kind == NV_INTERACTION_EVENT_POINTER_UP || kind == NV_INTERACTION_EVENT_POINTER_CANCEL) && selection_.dragging()) {
+      handle_selection_pointer(kind, QPointF(x, y), timestamp_us, is_touch, false);
+    }
+  }
   return outcome;
+}
+
+namespace {
+void collect_widget_text(NvQtWidget::Impl& impl, std::optional<uint32_t> scope_id) {
+  impl.sel_views_scratch_.clear();
+  size_t count = 0u;
+  auto walk = [&](auto&& self, QWidget* w) -> void {
+    if (w == nullptr || !w->isVisibleTo(impl.owner_)) return;
+    if (const QVariant id_var = w->property(kNodeIdProperty); id_var.isValid()) {
+      if (QtNodeView* v = impl.find(static_cast<uint32_t>(id_var.toULongLong()));
+          v != nullptr && v->visible && v->frame != nullptr && v->frame->content() == NodeContent::Text &&
+          !v->frame->paint().text_utf8.empty() &&
+          (!scope_id.has_value() || v->frame->paint().selection_area_id == *scope_id)) {
+        impl.sel_views_scratch_.push_back(v);
+        const auto& p = v->frame->paint();
+        push_selectable_node(impl.sel_nodes_scratch_, count, v->id, p.text_utf8, p.user_select);
+      }
+    }
+    for (QObject* child : w->children()) if (auto* cw = qobject_cast<QWidget*>(child)) self(self, cw);
+  };
+  walk(walk, impl.content_root_);
+  for (QtNodeView* ov : impl.open_overlays_) if (ov != nullptr) walk(walk, ov->widget);
+  impl.sel_nodes_scratch_.resize(count);
+}
+
+void sync_widget_selection_visuals(NvQtWidget::Impl& impl) {
+  for (QtNodeView* v : impl.sel_views_scratch_) {
+    auto& p = v->frame->edit_paint();
+    const auto sp = impl.selection_.span_for_node(impl.sel_nodes_scratch_, v->id, p.dark_scheme);
+    if (p.live_selection != sp) { p.live_selection = sp; v->frame->update(); }
+  }
+}
+}  // namespace
+
+void NvQtWidget::Impl::handle_selection_pointer(NvInteractionEvent kind, QPointF pos, uint64_t ts_us, bool is_touch,
+                                                bool shift_extend) {
+  if (owner_ == nullptr || content_root_ == nullptr) return;
+  if (const auto ep = tree_.scene_epoch()) selection_.sync_scene_epoch(*ep);
+  collect_widget_text(*this, selection_.scope_id());
+  auto& views = sel_views_scratch_; auto& nodes = sel_nodes_scratch_;
+  auto map_local = [&](const QtNodeView& v, QPointF p, QPointF& out) -> bool {
+    if (has_transformed_nodes()) return map_surface_to_view(v, p, out);
+    out = v.frame->mapFrom(owner_, p); return true;
+  };
+  auto hit_text = [&](QPointF p, QtNodeView** out_v = nullptr) -> std::optional<std::pair<uint32_t, uint32_t>> {
+    for (size_t ri = views.size(); ri > 0u; --ri) {
+      QtNodeView* v = views[ri - 1u]; QPointF loc;
+      if (!map_local(*v, p, loc) || !QRectF(v->frame->rect()).contains(loc)) continue;
+      if (out_v != nullptr) *out_v = v;
+      const int u16 = v->frame->paint().text_layout.hit_test_utf16(loc - v->frame->content_box().topLeft());
+      return std::make_pair(static_cast<uint32_t>(ri - 1u), host::utf16_index_to_utf8_byte(v->frame->paint().text_utf8, static_cast<uint32_t>(std::max(0, u16))));
+    }
+    return std::nullopt;
+  };
+  bool changed = false;
+  if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
+    bool hit_handle = false;
+    if ((is_touch || selection_.touch_handles()) && selection_.active()) {
+      for (QtNodeView* v : views) {
+        const host::SelectionHandles& sh = v->frame->paint().text_layout.painted_handles();
+        if (!sh.has_start && !sh.has_end) continue;
+        QPointF loc; if (!map_local(*v, pos, loc)) continue;
+        const QPointF rel = loc - v->frame->content_box().topLeft();
+        const float rx = static_cast<float>(rel.x()), ry = static_cast<float>(rel.y());
+        if (sh.has_start && host::hit_test_selection_handle(sh.start, rx, ry)) { changed = selection_.begin_handle_drag(nodes, true, rx - sh.start.x, ry - (sh.start.top_y + sh.start.bottom_y) * 0.5f); hit_handle = true; break; }
+        if (sh.has_end && host::hit_test_selection_handle(sh.end, rx, ry)) { changed = selection_.begin_handle_drag(nodes, false, rx - sh.end.x, ry - (sh.end.top_y + sh.end.bottom_y) * 0.5f); hit_handle = true; break; }
+      }
+    }
+    if (!hit_handle) {
+      QtNodeView* hit_v = nullptr;
+      collect_widget_text(*this, std::nullopt);
+      if (auto hit = hit_text(pos, &hit_v); hit.has_value() && hit_v != nullptr) {
+        const uint32_t new_scope = hit_v->frame->paint().selection_area_id;
+        const bool scope_changed = new_scope != selection_.scope_id();
+        if (scope_changed && selection_.active()) { selection_.clear(); sync_widget_selection_visuals(*this); }
+        selection_.set_scope_id(new_scope);
+        collect_widget_text(*this, new_scope);
+        hit = hit_text(pos);
+        if (hit) changed = selection_.begin_press(nodes, hit->first, hit->second, ts_us, static_cast<float>(pos.x()), static_cast<float>(pos.y()), is_touch, shift_extend && !scope_changed);
+      } else if (selection_.active()) { selection_.clear(); changed = true; }
+    }
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_MOVE) {
+    const auto [ax, ay] = selection_.adjust_drag_point(static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+    if (const auto hit = hit_text(QPointF(ax, ay))) changed = selection_.update_drag(nodes, hit->first, hit->second);
+  } else { selection_.end_drag(); }
+  if (changed) sync_widget_selection_visuals(*this);
+}
+
+bool NvQtWidget::Impl::handle_selection_key(const QKeyEvent& event) {
+  if (owner_ == nullptr || content_root_ == nullptr) return false;
+  if (const auto ep = tree_.scene_epoch()) selection_.sync_scene_epoch(*ep);
+  const Qt::KeyboardModifiers mods = event.modifiers();
+  const bool primary = (mods & (Qt::ControlModifier | Qt::MetaModifier)) != 0, shift = (mods & Qt::ShiftModifier) != 0;
+  collect_widget_text(*this, selection_.scope_id());
+  if (primary && event.key() == Qt::Key_A) { if (selection_.select_all(sel_nodes_scratch_)) { sync_widget_selection_visuals(*this); return true; } return false; }
+  if (primary && event.key() == Qt::Key_C && selection_.active()) {
+    if (const std::string copied = selection_.selected_text(sel_nodes_scratch_); !copied.empty()) {
+      if (QClipboard* cb = QGuiApplication::clipboard()) cb->setText(QString::fromUtf8(copied.data(), static_cast<qsizetype>(copied.size())));
+      return true;
+    }
+  }
+  if (event.key() == Qt::Key_Escape && selection_.active()) { selection_.clear(); sync_widget_selection_visuals(*this); return true; }
+  if (shift && selection_.has_anchor()) {
+    if (const std::string_view kn = qt_selection_move_key(event.key()); !kn.empty() && selection_.extend_shift_arrow(sel_nodes_scratch_, kn)) { sync_widget_selection_visuals(*this); return true; }
+  }
+  return false;
 }
 
 bool NvQtWidget::Impl::consume_raw_pointer_release() noexcept {
@@ -352,7 +468,7 @@ void NvQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEnt
       host::ScopedBoolFlag guard(v->scrolling_programmatically);
       v->scroll->setGeometry(0, 0, v->widget->width(), v->widget->height());
     }
-    v->widget->setVisible(v->visible);
+    v->widget->setVisible(v->widget_shown());
     if (v->shadow != nullptr) {
       v->shadow->set_shadow(v->visual, QRectF(ov.x, ov.y, ov.width, ov.height));
       v->shadow->setVisible(v->visible);

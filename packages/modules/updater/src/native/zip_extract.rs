@@ -219,17 +219,7 @@ fn read_u32(buf: &[u8], off: usize) -> Result<u32, UpdaterError> {
 }
 
 /// Standard IEEE 802.3 CRC-32 used by ZIP archives.
-pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
+pub(crate) use nativeview_codec::crc32_ieee;
 
 // --- Pure-Rust RFC 1951 raw Deflate decoder (Stored + Fixed + Dynamic Huffman) ---
 

@@ -46,7 +46,12 @@ pub struct SourceValue {
 
 impl From<&Location<'_>> for SourcePlace {
     fn from(at: &Location<'_>) -> Self {
-        Self { file: at.file().to_owned(), line: at.line(), col: at.column(), ..Self::default() }
+        Self {
+            file: at.file().to_owned(),
+            line: at.line(),
+            col: at.column(),
+            ..Self::default()
+        }
     }
 }
 

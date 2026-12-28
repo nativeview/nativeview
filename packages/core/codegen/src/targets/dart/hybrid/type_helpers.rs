@@ -1,13 +1,13 @@
-use crate::targets::direct_model::{
-    enum_repr, enum_repr_dart_ann, enum_repr_dart_ffi_type,
-};
+use crate::targets::direct_model::{enum_repr, enum_repr_dart_ann, enum_repr_dart_ffi_type};
 use crate::writer::CodeWriter;
 
 use super::*;
 
 pub(super) fn spec_needs_dart_ffi(spec: &HybridFileSpec) -> bool {
     !spec.modules.is_empty()
-        || !spec.collect_pod_option_types(PodOptionScope::Interfaces).is_empty()
+        || !spec
+            .collect_pod_option_types(PodOptionScope::Interfaces)
+            .is_empty()
         || spec.structs.iter().any(|s| s.is_pod(spec))
         || spec_any_type(spec, type_needs_dart_ffi)
 }
@@ -167,9 +167,7 @@ pub(super) fn dart_type(ty: &HybridType) -> String {
         | HybridType::TaggedEnum(name)
         | HybridType::Handle(name) => name.clone(),
         HybridType::Value => "DynamicValue".to_string(),
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
-            "ffi.Pointer<ffi.Void>".to_string()
-        }
+        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => "ffi.Pointer<ffi.Void>".to_string(),
         HybridType::Bool
         | HybridType::U8
         | HybridType::U16
@@ -209,7 +207,10 @@ pub(super) fn dart_ffi_field_annotation(ty: &HybridType, spec: &HybridFileSpec) 
     }
 }
 
-fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Result<String, CodegenError> {
+fn dart_ffi_array_element_type(
+    elem: &HybridType,
+    spec: &HybridFileSpec,
+) -> Result<String, CodegenError> {
     match elem {
         HybridType::Bool => Ok("ffi.Bool".to_string()),
         HybridType::U8 => Ok("ffi.Uint8".to_string()),
@@ -223,9 +224,10 @@ fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Resu
         HybridType::F32 => Ok("ffi.Float".to_string()),
         HybridType::F64 => Ok("ffi.Double".to_string()),
         HybridType::Struct(name) => Ok(format!("NvHybrid{name}")),
-        HybridType::FixedArray { elem, .. } => {
-            Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
-        }
+        HybridType::FixedArray { elem, .. } => Ok(format!(
+            "ffi.Array<{}>",
+            dart_ffi_array_element_type(elem, spec)?
+        )),
         other => Err(CodegenError::validation(format!(
             "unsupported Dart FFI fixed-array element type '{}'",
             other.canonical_signature()
@@ -233,15 +235,19 @@ fn dart_ffi_array_element_type(elem: &HybridType, spec: &HybridFileSpec) -> Resu
     }
 }
 
-pub(super) fn dart_ffi_struct_field_type(ty: &HybridType, spec: &HybridFileSpec) -> Result<String, CodegenError> {
+pub(super) fn dart_ffi_struct_field_type(
+    ty: &HybridType,
+    spec: &HybridFileSpec,
+) -> Result<String, CodegenError> {
     if let Some(scalar) = dart_scalar_type(ty, true) {
         return Ok(scalar.to_string());
     }
     match ty {
         HybridType::Struct(name) => Ok(format!("NvHybrid{name}")),
-        HybridType::FixedArray { elem, .. } => {
-            Ok(format!("ffi.Array<{}>", dart_ffi_array_element_type(elem, spec)?))
-        }
+        HybridType::FixedArray { elem, .. } => Ok(format!(
+            "ffi.Array<{}>",
+            dart_ffi_array_element_type(elem, spec)?
+        )),
         other => Err(CodegenError::validation(format!(
             "unsupported Dart FFI POD struct field type '{}'",
             other.canonical_signature()
@@ -312,135 +318,6 @@ pub(super) fn dart_key64_const(v: u64) -> String {
     format!("Key64(0x{lo:08X}, 0x{hi:08X})")
 }
 
-pub(super) fn dart_is_const_expr(
-    ty: &HybridType,
-    def: Option<&HybridDefaultValue>,
-    spec: &HybridFileSpec,
-) -> bool {
-    if matches!(ty, HybridType::Optional(_)) {
-        return match def {
-            None | Some(HybridDefaultValue::None) => true,
-            Some(_) => matches!(
-                ty,
-                HybridType::Optional(inner) if dart_is_const_expr(inner, def, spec)
-            ),
-        };
-    }
-    match ty {
-        HybridType::Bool
-        | HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::ModStatus
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::F32
-        | HybridType::F64
-        | HybridType::String
-        | HybridType::Enum(_) => true,
-        HybridType::Struct(name) => spec.find_struct(name).is_some_and(|s| {
-            s.fields
-                .iter()
-                .all(|f| dart_is_const_expr(&f.ty, None, spec))
-        }),
-        _ => false,
-    }
-}
-
-pub(super) fn dart_default_value(
-    ty: &HybridType,
-    def: Option<&HybridDefaultValue>,
-    spec: &HybridFileSpec,
-) -> String {
-    dart_default_value_ctx(ty, def, spec, false)
-}
-
-fn dart_default_value_ctx(
-    ty: &HybridType,
-    def: Option<&HybridDefaultValue>,
-    spec: &HybridFileSpec,
-    in_const: bool,
-) -> String {
-    if let Some(d) = def {
-        if let HybridType::Optional(inner) = ty {
-            return match d {
-                HybridDefaultValue::None => "null".to_string(),
-                other => dart_default_value_ctx(inner, Some(other), spec, in_const),
-            };
-        }
-        return match d.literal(ty) {
-            DefaultLiteral::Scalar(lit) => lit,
-            DefaultLiteral::String(s) => format!("'{}'", escape_dart_single_quoted_string(s)),
-            DefaultLiteral::EnumVariant { enum_name, variant } => {
-                format!("{enum_name}.{}", dart_ident(variant))
-            }
-            DefaultLiteral::None => "null".to_string(),
-        };
-    }
-
-    match ty {
-        HybridType::Bool => "false".to_string(),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::ModStatus
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64 => "0".to_string(),
-        HybridType::F32 | HybridType::F64 => "0.0".to_string(),
-        HybridType::String => "''".to_string(),
-        HybridType::Bytes => "Uint8List(0)".to_string(),
-        HybridType::Optional(_) => "null".to_string(),
-        HybridType::Vec(inner) => format!("<{}>[]", dart_type(inner)),
-        HybridType::FixedArray { elem, len } => format!(
-            "List<{}>.generate({len}, (_) => {})",
-            dart_type(elem),
-            dart_default_value_ctx(elem, None, spec, false),
-        ),
-        HybridType::Struct(name) => {
-            if let Some(s) = spec.find_struct(name) {
-                let is_const = dart_is_const_expr(ty, None, spec);
-                let child_in_const = in_const || is_const;
-                let args: Vec<String> = s
-                    .fields
-                    .iter()
-                    .map(|f| {
-                        format!(
-                            "{}: {}",
-                            dart_ident(&f.name),
-                            dart_default_value_ctx(&f.ty, None, spec, child_in_const)
-                        )
-                    })
-                    .collect();
-                if is_const && !in_const {
-                    format!("const {name}({})", args.join(", "))
-                } else {
-                    format!("{name}({})", args.join(", "))
-                }
-            } else {
-                format!("{name}()")
-            }
-        }
-        HybridType::Enum(name) => {
-            if let Some(first) = spec.find_enum(name).and_then(|e| e.variants.first()) {
-                format!("{name}.{}", dart_ident(&first.name))
-            } else {
-                format!("{name}.fromRaw(0)")
-            }
-        }
-        HybridType::Value => "DynamicValue.nullValue".to_string(),
-        HybridType::Handle(name) => format!("{name}(0)"),
-        HybridType::Box(inner) => dart_default_value_ctx(inner, None, spec, in_const),
-        HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
-            "ffi.nullptr".to_string()
-        }
-        HybridType::Void | HybridType::TaggedEnum(_) | HybridType::Result { .. } => "null".to_string(),
-    }
-}
-
 pub(super) fn emit_dart_bin_write(
     out: &mut CodeWriter,
     indent: &str,
@@ -485,7 +362,10 @@ pub(super) fn emit_dart_bin_write(
         }
         HybridType::Vec(inner) => {
             writeln!(out, "{indent}{{");
-            writeln!(out, "{indent}  final _nvArr{d} = {w}.beginArray({expr}.length);");
+            writeln!(
+                out,
+                "{indent}  final _nvArr{d} = {w}.beginArray({expr}.length);"
+            );
             writeln!(out, "{indent}  for (final _nvEl{d} in {expr}) {{");
             emit_dart_bin_write(
                 out,
@@ -566,13 +446,7 @@ pub(super) fn emit_dart_bin_read(
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else {{");
             writeln!(out, "{indent}  late final {} _nvOv{d};", dart_type(inner));
-            emit_dart_bin_read(
-                out,
-                &format!("{indent}  "),
-                r,
-                &format!("_nvOv{d}"),
-                inner,
-            );
+            emit_dart_bin_read(out, &format!("{indent}  "), r, &format!("_nvOv{d}"), inner);
             writeln!(out, "{indent}  {dst} = _nvOv{d};");
             writeln!(out, "{indent}}}");
         }
@@ -638,7 +512,10 @@ pub(super) fn emit_dart_bin_read(
             writeln!(out, "{indent}{r}.skipValue();");
             writeln!(out, "{indent}{dst} = {name}(0);");
         }
-        HybridType::Void | HybridType::TaggedEnum(_) | HybridType::Box(_) | HybridType::Result { .. } => {
+        HybridType::Void
+        | HybridType::TaggedEnum(_)
+        | HybridType::Box(_)
+        | HybridType::Result { .. } => {
             writeln!(out, "{indent}{r}.skipValue();")
         }
     }

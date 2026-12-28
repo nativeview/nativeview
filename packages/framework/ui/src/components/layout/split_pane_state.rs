@@ -265,6 +265,62 @@ impl SplitPaneState {
         }
     }
 
+    /// Canonical proportional snap detents (`25%`, `50%`, `75%`).
+    pub const SNAP_POINTS: [f32; 3] = [0.25, 0.50, 0.75];
+
+    /// Snaps `ratio` to the nearest [`Self::SNAP_POINTS`] entry when within `tolerance_ratio`.
+    #[inline]
+    pub fn snap_ratio(ratio: f32, tolerance_ratio: f32) -> f32 {
+        if !ratio.is_finite() || !tolerance_ratio.is_finite() || tolerance_ratio <= 0.0 {
+            return ratio;
+        }
+        for &pt in &Self::SNAP_POINTS {
+            if (ratio - pt).abs() <= tolerance_ratio {
+                return pt;
+            }
+        }
+        ratio
+    }
+
+    /// Snaps the primary pane to the nearest [`Self::SNAP_POINTS`] (`25%`, `50%`, `75%`) within
+    /// `tolerance` (in ratio units, e.g. `0.03` for ±3%) and effective bounds. Returns `true` if
+    /// snapping changed the primary extent.
+    pub fn snap_to_nearest_point(&mut self, tolerance: f32) -> bool {
+        if self.collapsed {
+            return false;
+        }
+        let cur = self.primary_ratio();
+        let snapped = Self::snap_ratio(cur, tolerance);
+        if (snapped - cur).abs() <= 1e-4 {
+            return false;
+        }
+        let prev = self.primary_px();
+        let next = self.set_primary_ratio(snapped);
+        (next - prev).abs() > 1e-4
+    }
+
+    /// Steps to the next (`forward == true`) or previous (`forward == false`) [`Self::SNAP_POINTS`]
+    /// detent beyond the current ratio. Returns `true` if the ratio moved.
+    pub fn step_snap_point(&mut self, forward: bool) -> bool {
+        let cur = self.primary_ratio();
+        let target = if forward {
+            Self::SNAP_POINTS.iter().copied().find(|&p| p > cur + 0.01)
+        } else {
+            Self::SNAP_POINTS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&p| p < cur - 0.01)
+        };
+        if let Some(pt) = target {
+            let prev = self.primary_px();
+            let next = self.set_primary_ratio(pt);
+            (next - prev).abs() > 1e-4
+        } else {
+            false
+        }
+    }
+
     /// Sets primary pane size in logical pixels, uncollapsing if needed and clamping to bounds.
     pub fn set_primary_px(&mut self, px: f32) -> f32 {
         let usable = self.usable_size();
@@ -387,7 +443,11 @@ impl SplitPaneState {
     }
 
     /// Integer percentage (`0..=100`) for `aria-valuemin`.
+    /// When collapse is enabled, `0` is reachable via collapse so `aria-valuemin` reports `0`.
     pub fn aria_value_min(&self) -> i32 {
+        if self.collapsible {
+            return 0;
+        }
         let usable = self.usable_size();
         if usable <= 0.0 {
             0

@@ -68,6 +68,13 @@ fn collect_structs(
         HybridType::Optional(inner) | HybridType::Vec(inner) => collect_structs(inner, spec, dir, order, dirs),
         HybridType::FixedArray { elem, .. } => collect_structs(elem, spec, dir, order, dirs),
         HybridType::Result { ok, .. } => collect_structs(ok, spec, dir, order, dirs),
+        HybridType::TaggedEnum(name) if dir.to_js => {
+            if let Some(te) = spec.find_tagged_enum(name) {
+                for ty in te.variants.iter().flat_map(|v| v.field_types()) {
+                    collect_structs(ty, spec, dir, order, dirs);
+                }
+            }
+        }
         HybridType::Struct(name) => {
             let entry = dirs.entry(name.clone()).or_default();
             let added_to = dir.to_js && !entry.to_js;
@@ -158,6 +165,10 @@ fn extern_param(name: &str, ty: &HybridType, spec: &HybridFileSpec) -> (String, 
             (repr.clone(), format!("{name}.as_{repr}()"))
         }
         HybridType::ModStatus => ("i32".to_owned(), format!("{name}.as_i32()")),
+        HybridType::TaggedEnum(te) => (
+            "wasm_bindgen::JsValue".to_owned(),
+            format!("to_js_{}(&{name})", to_snake_case(te)),
+        ),
         other => ("wasm_bindgen::JsValue".to_owned(), to_js(other, &format!("&{name}"), spec)),
     }
 }
@@ -187,7 +198,14 @@ fn module_unsupported(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Option<Str
         if !method.is_async && !matches!(method.return_type, HybridType::Result { .. }) {
             return Some(format!("`{}` has no error channel (return a `Result`)", method.name));
         }
-        let tys = method.params.iter().map(|p| &p.ty).chain(std::iter::once(&method.return_type));
+        // Top-level input unions have constructors. Keep refusing unions in return values,
+        // nested payloads and events until the corresponding readers exist.
+        let tys = method.params.iter().flat_map(|p| match &p.ty {
+            HybridType::TaggedEnum(name) => spec.find_tagged_enum(name)
+                .map(|te| te.variants.iter().flat_map(|v| v.field_types()).collect())
+                .unwrap_or_else(|| vec![&p.ty]),
+            other => vec![other],
+        }).chain(std::iter::once(&method.return_type));
         for ty in tys {
             if let Some(what) = unsupported(ty, spec) {
                 return Some(format!("`{}` uses {what}", method.name));

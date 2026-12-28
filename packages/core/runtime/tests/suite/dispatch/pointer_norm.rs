@@ -179,3 +179,42 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
     assert_eq!(entries[1].1, "pointerdown");
     assert!((entries[1].2.0 - 0.5).abs() < 1e-4 && (entries[1].2.1 - 0.5).abs() < 1e-4);
 }
+
+#[test]
+fn promoted_capture_owner_escapes_its_ancestor_transform_for_norms() {
+    use nativeview_engine::ext::frame::{
+        FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand,
+        OVERRIDE_TOP_LAYER_PROMOTE, OVERRIDE_TRANSLATE_X,
+    };
+    struct Flight;
+    impl FrameTickHook for Flight {
+        fn tick(&mut self, _: &mut nativeview_store::Transaction<'_>, _: f32, _: u64) -> TickDemand {
+            TickDemand::Idle
+        }
+        fn has_publish_overrides(&self) -> bool { true }
+        fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
+            let mut parent = NodePublishOverride::new(NodeId::ROOT);
+            parent.mask = OVERRIDE_TRANSLATE_X;
+            parent.transform.translate_x = 80.0;
+            out.entries.push(parent);
+            let mut child = NodePublishOverride::new(TRACK);
+            child.mask = OVERRIDE_TOP_LAYER_PROMOTE | OVERRIDE_TRANSLATE_X;
+            child.transform.translate_x = 10.0;
+            out.entries.push(child);
+        }
+    }
+    register_core_tables();
+    let log: Log = Arc::default();
+    let app = TrackApp { frame: Some(keyframe()), buf: Vec::new(), log: Arc::clone(&log) };
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .app(Box::new(app))
+        .build();
+    let _hook = rt.add_tick_hook(Box::new(Flight)).unwrap();
+    rt.tick(0.0).unwrap();
+    log.lock().unwrap().clear();
+    let mut buf = EventBatchBuf::new();
+    pointer(&mut buf, THUMB, InteractionEvent::PointerDown, 110.0, 40.0, EventFlags::EMPTY);
+    rt.dispatch_events(buf.as_validated()).unwrap();
+    assert_eq!(log.lock().unwrap()[0].1, Some((0.5, 0.5)));
+}

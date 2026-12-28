@@ -12,9 +12,24 @@ import {
   NvCameraPreviewElement,
 } from '../index.ts';
 
+class FakeStyle {
+  [key: string]: unknown;
+  readonly props = new Map<string, string>();
+  setProperty(name: string, value: string): void {
+    this.props.set(name, value);
+    this[name] = value;
+  }
+  removeProperty(name: string): string {
+    const prev = this.props.get(name) ?? '';
+    this.props.delete(name);
+    delete this[name];
+    return prev;
+  }
+}
+
 class FakeVideoElement {
   readonly attrs = new Map<string, string>();
-  readonly style: Record<string, string> = {};
+  readonly style = new FakeStyle();
   muted = false;
   playsInline = false;
   dispatchedEvents: string[] = [];
@@ -68,6 +83,29 @@ test('NvCameraPreviewElement mounts light-DOM <video> and dispatches nvcamerapre
     assert.equal(vid.getAttribute(CAMERA_SESSION_ATTR), '11');
     assert.equal(vid.style.objectFit, 'contain');
     assert.equal(vid.style.scale, '-1 1');
+
+    // Framing crop creation, replacement, and reset.
+    el.attributeChangedCallback('position-x', null, '0.2');
+    el.attributeChangedCallback('position-y', null, '0.8');
+    el.attributeChangedCallback('view-x', null, '0.1');
+    el.attributeChangedCallback('view-y', null, '0.15');
+    el.attributeChangedCallback('view-w', null, '0.5');
+    el.attributeChangedCallback('view-h', null, '0.5');
+    assert.equal(vid.style.objectPosition, '20% 80%');
+    assert.equal(vid.style.props.get('object-view-box'), 'xywh(10% 15% 50% 50%)');
+
+    el.viewY = 0.25;
+    el.viewH = 0.4;
+    assert.equal(vid.style.props.get('object-view-box'), 'xywh(10% 25% 50% 40%)');
+
+    el.viewX = 0;
+    el.viewY = 0;
+    el.viewW = 1;
+    el.viewH = 1;
+    el.positionX = 0.5;
+    el.positionY = 0.5;
+    assert.equal(vid.style.props.get('object-view-box'), undefined);
+    assert.equal(vid.style.objectPosition, '');
 
     el.disconnectedCallback();
     assert.equal(vid.getAttribute(CAMERA_SESSION_ATTR), '0');

@@ -302,3 +302,70 @@ fn display_cutout_window_event_updates_reactive_trait_and_dedups() {
     assert_eq!(seen.get().kind, DisplayCutoutKind::DynamicIsland);
     assert_eq!(seen.get(), di);
 }
+
+#[test]
+fn display_corners_window_event_updates_reactive_trait_and_dedups() {
+    use nativeview_abi::{DisplayCornerRadii, NV_EVENT_WINDOW_DISPLAY_CORNERS};
+
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let store = rt.run(|| ReactiveTraitStore::new_root(TraitStore::new()));
+    let seen = Rc::new(Cell::new(DisplayCornerRadii::ZERO));
+    let runs = Rc::new(Cell::new(0usize));
+    let seen_c = Rc::clone(&seen);
+    let runs_c = Rc::clone(&runs);
+    let store_c = store.clone();
+    rt.run(|| {
+        provide_root_trait_store(store_c);
+        create_effect(move || {
+            runs_c.set(runs_c.get() + 1);
+            seen_c.set(use_trait::<DisplayCornerRadii>());
+        });
+        flush();
+    });
+    assert_eq!(seen.get(), DisplayCornerRadii::ZERO);
+    assert_eq!(runs.get(), 1);
+
+    let batch_from = |payload: &[u8]| {
+        let mut b = NvHostEventBatchBuilder::with_capacity(64);
+        b.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CORNERS, payload)
+            .expect("push display corners");
+        b.into_bytes()
+    };
+
+    let continuous = DisplayCornerRadii::new(55.0, 55.0, 55.0, 55.0, true);
+    let continuous_bytes = batch_from(&continuous.to_le_bytes());
+    rt.run(|| {
+        let d = dispatch_window_events(&continuous_bytes, &store).expect("valid batch");
+        assert!(d.any_trait_changed && !d.has_other_records);
+        flush();
+        let d2 = dispatch_window_events(&continuous_bytes, &store).expect("valid batch");
+        assert!(!d2.any_trait_changed && !d2.has_other_records);
+        flush();
+    });
+    assert_eq!(seen.get(), continuous);
+    assert_eq!(runs.get(), 2);
+
+    // Changing only `continuous` (true -> false) must notify subscribers.
+    let circular = DisplayCornerRadii::new(55.0, 55.0, 55.0, 55.0, false);
+    let circular_bytes = batch_from(&circular.to_le_bytes());
+    rt.run(|| {
+        let d = dispatch_window_events(&circular_bytes, &store).expect("valid batch");
+        assert!(d.any_trait_changed && !d.has_other_records);
+        flush();
+    });
+    assert_eq!(seen.get(), circular);
+    assert_eq!(runs.get(), 3);
+
+    // Invalid length (16 bytes) and out-of-range `continuous` (2) are ignored cleanly.
+    let short_bytes = batch_from(&[0u8; 16]);
+    let mut bad_cont_payload = continuous.to_le_bytes();
+    bad_cont_payload[16..20].copy_from_slice(&2u32.to_le_bytes());
+    let bad_cont_bytes = batch_from(&bad_cont_payload);
+    rt.run(|| {
+        assert!(!dispatch_window_events(&short_bytes, &store).expect("valid batch").any_trait_changed);
+        assert!(!dispatch_window_events(&bad_cont_bytes, &store).expect("valid batch").any_trait_changed);
+        flush();
+    });
+    assert_eq!(seen.get(), circular);
+    assert_eq!(runs.get(), 3);
+}

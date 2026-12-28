@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use nativeview_codec::ByteReader;
 use nativeview_hash::Key64;
+use nativeview_resources::word_pack::{
+    iter_pack_names_typed, suggest_pack_names_in, WordPackHeaderLayout,
+};
 use nativeview_svg::SvgPicture;
 
 use crate::def::{IconFlags, ResolvedIcon};
@@ -132,15 +135,12 @@ impl<'a> IconPack<'a> {
     /// Copies the canonical `nv.res.svg_picture` `u32` words for `entry` into `out` (reusing
     /// `out`'s capacity for zero steady-state allocations).
     pub fn read_words_into(&self, entry: IconIndexEntry, out: &mut Vec<u32>) -> bool {
-        let byte_start = self.header.blobs_offset as usize + (entry.word_offset as usize) * 4;
-        let byte_len = entry.word_len.as_usize() * 4;
-        let Some(slice) = self.bytes.get(byte_start..byte_start + byte_len) else {
-            return false;
-        };
-        out.clear();
-        ByteReader::new(slice)
-            .read_u32_words_into(entry.word_len.as_usize(), out)
-            .is_ok()
+        nativeview_resources::word_pack::read_pack_entry_words_into(
+            self.bytes,
+            self.header.blobs_offset,
+            entry.into(),
+            out,
+        )
     }
 
     /// Resolves `key` into a validated [`ResolvedIcon`] (`SvgPicture` + `IconFlags`).
@@ -173,41 +173,13 @@ impl<'a> IconPack<'a> {
 
     /// Iterates over every `(short_name, IconIndexEntry)` in the pack (empty if `!has_names`).
     pub fn iter_names(&self) -> impl Iterator<Item = (&'a str, IconIndexEntry)> + '_ {
-        let names = if self.header.has_names() {
-            &self.bytes[self.header.names_offset as usize
-                ..self.header.names_offset as usize + self.header.names_len.as_usize()]
-        } else {
-            &[]
-        };
-        let count = if self.header.has_names() {
-            self.header.icon_count as usize
-        } else {
-            0
-        };
-        let base = self.header.index_offset as usize;
-        (0..count).filter_map(move |i| {
-            let entry = read_index_entry_bytes(self.bytes, base + i * NVIP_INDEX_ENTRY_BYTES)?;
-            let name = read_name_at(names, entry.name_offset)?;
-            Some((name, entry))
-        })
+        iter_pack_names_typed(self.bytes, self.header.names_span())
     }
 
     /// Returns up to `limit` closest short icon names to `query` (Levenshtein distance <= 3) for
     /// compile-time typo diagnostics and CLI search.
     pub fn suggest(&self, query: &str, limit: usize) -> Vec<&'a str> {
-        if !self.header.has_names() || limit == 0 {
-            return Vec::new();
-        }
-        let mut scored: Vec<(usize, &'a str)> = self
-            .iter_names()
-            .filter_map(|(name, _)| {
-                let d = levenshtein_bounded(query, name, 3)?;
-                Some((d, name))
-            })
-            .collect();
-        scored.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
-        scored.truncate(limit);
-        scored.into_iter().map(|(_, n)| n).collect()
+        suggest_pack_names_in(self.bytes, self.header.names_span(), query, limit)
     }
 }
 
@@ -222,31 +194,22 @@ pub struct OwnedIconPack {
 impl OwnedIconPack {
     /// Validates and wraps raw `NVIP` v1 bytes in an `OwnedIconPack`.
     pub fn from_bytes(bytes: impl Into<Arc<[u8]>>) -> Result<Self, IconPackError> {
-        let bytes: Arc<[u8]> = bytes.into();
-        let pack = IconPack::parse(&bytes)?;
-        let header = pack.header();
-        let prefix: Arc<str> = Arc::from(pack.prefix());
-        Ok(Self {
-            bytes,
-            header,
-            prefix,
-        })
+        let (bytes, header, prefix) =
+            nativeview_resources::word_pack::parse_owned_pack::<IconPack<'static>>(bytes)?;
+        Ok(Self { bytes, header, prefix })
     }
 
     /// Borrows this pack as a zero-copy [`IconPack`].
     #[inline]
     pub fn as_pack(&self) -> IconPack<'_> {
-        let meta = &self.bytes[self.header.meta_offset as usize
-            ..self.header.meta_offset as usize + self.header.meta_len.as_usize()];
-        let info = parse_metadata(meta, self.header.icon_count, self.header.has_names())
-            .unwrap_or(IconPackInfo {
-                prefix: &self.prefix,
-                license_spdx: "",
-                author: "",
-                version: "",
-                icon_count: self.header.icon_count,
-                has_names: self.header.has_names(),
-            });
+        let info = IconPackInfo::from(nativeview_resources::word_pack::owned_pack_meta(
+            &self.bytes,
+            self.header.meta_offset,
+            self.header.meta_len.as_usize(),
+            self.header.icon_count,
+            self.header.has_names(),
+            &self.prefix,
+        ));
         IconPack {
             bytes: &self.bytes,
             header: self.header,
@@ -479,28 +442,49 @@ fn validate_entry(
     Ok(())
 }
 
-/// Bounded Levenshtein edit distance returning `None` when distance exceeds `max_dist`.
-fn levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> Option<usize> {
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-    if a.len().abs_diff(b.len()) > max_dist {
-        return None;
+impl nativeview_resources::word_pack::WordPackLookup for IconPack<'_> {
+    #[inline]
+    fn pack_prefix(&self) -> &str {
+        self.prefix()
     }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut curr = vec![0usize; b.len() + 1];
-    for (i, &ca) in a.iter().enumerate() {
-        curr[0] = i + 1;
-        let mut row_min = curr[0];
-        for (j, &cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            let v = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
-            curr[j + 1] = v;
-            row_min = row_min.min(v);
-        }
-        if row_min > max_dist {
-            return None;
-        }
-        core::mem::swap(&mut prev, &mut curr);
+
+    #[inline]
+    fn pack_has_names(&self) -> bool {
+        self.info().has_names
     }
-    (prev[b.len()] <= max_dist).then_some(prev[b.len()])
+
+    fn pack_names(&self) -> Vec<&str> {
+        self.iter_names().map(|(n, _)| n).collect()
+    }
+
+    fn lookup_raw_name(&self, short_name: &str) -> Option<nativeview_resources::word_pack::RawPackIndexEntry> {
+        self.lookup_name(short_name).map(Into::into)
+    }
+
+    fn read_raw_words_into(&self, entry: nativeview_resources::word_pack::RawPackIndexEntry, out: &mut Vec<u32>) -> bool {
+        self.read_words_into(IconIndexEntry::from(entry), out)
+    }
+
+    fn suggest_raw(&self, query: &str, limit: usize) -> Vec<&str> {
+        self.suggest(query, limit)
+    }
+
+    fn into_pack_words(self) -> Vec<u32> {
+        self.to_words()
+    }
+}
+
+impl nativeview_resources::word_pack::WordPackFormat for IconPack<'static> {
+    type Pack<'a> = IconPack<'a>;
+    type Header = IconPackHeader;
+    type Error = IconPackError;
+
+    fn parse(bytes: &[u8]) -> Result<Self::Pack<'_>, Self::Error> {
+        IconPack::parse(bytes)
+    }
+
+    #[inline]
+    fn header_of(pack: &Self::Pack<'_>) -> Self::Header {
+        pack.header()
+    }
 }

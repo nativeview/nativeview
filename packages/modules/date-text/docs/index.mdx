@@ -141,16 +141,31 @@ export function CountdownBadge() {
 
 ## Formatting Modes (`DateTextMode`)
 
-Every `DateText` row stores `start_epoch_s: i64`, `target_epoch_s: i64`, `mode: DateTextMode`, and `fallback: Str`. An epoch value of `0` means unset.
+Every `DateText` row stores `start_epoch_s: i64`, `target_epoch_s: i64`, `mode: DateTextMode`, `relative_style: RelativeTimestampStyle`, `fallback: Str`, `time_zone: Str`, and `locale: Str`. An epoch value of `0` means unset; an empty `time_zone` defaults to UTC, and an empty `locale` defaults to English.
 
 | Mode | Wire Token (`as_str()`) | Behavior | Anchor & Fallback Rules | Example Output |
 | :--- | :--- | :--- | :--- | :--- |
 | `Timer` | `"timer"` | Unsigned distance to/from `target_epoch_s`, or elapsed time since `start_epoch_s` | Uses `target` if non-zero, else `start`; both `0` renders `fallback` (or `"0:00"`) | `1:05`, `1:01:05` |
 | `BoundedCountdown` | `"bounded-countdown"` | Remaining time clamped at `0:00` once `now >= target`; holds at `target - start` while `now < start` | Both `0` renders `fallback` (or `"0:00"`); `start >= target` stays `"0:00"` | `1:35`, `0:00` |
-| `Relative` | `"relative"` | Unsigned compact duration (`s`, `m`, `h`, `d`) | `target == 0` with non-empty `fallback` renders `fallback` | `45s`, `2h 15m`, `3d` |
+| `Relative` | `"relative"` | `Compact` (`45s`, `2h 15m`, `3d`) or `Natural` (`just now`, `4m ago`, `2h ago`, `yesterday`/`tomorrow`, `Mar 3`, `Mar 3, 2025`) | `target == 0` with non-empty `fallback` renders `fallback` | `45s`, `just now`, `4m ago`, `yesterday`, `Mar 3` |
 | `Offset` | `"offset"` | Signed compact relative offset (`+future`, `-past`, `now`) | `target == 0` with non-empty `fallback` renders `fallback` | `+5m`, `-2h`, `now` |
-| `Time` | `"time"` | Static UTC wall-clock time (`HH:MM`) | `target == 0` with non-empty `fallback` renders `fallback` | `14:05` |
-| `Date` | `"date"` | Static UTC calendar date (`YYYY-MM-DD`) | `target == 0` with non-empty `fallback` renders `fallback` | `2024-02-29` |
+| `Time` | `"time"` | Static wall-clock time (`HH:MM`) in `time_zone` (UTC when empty) | `target == 0` with non-empty `fallback` renders `fallback` | `14:05` |
+| `Date` | `"date"` | Static calendar date (`YYYY-MM-DD`) in `time_zone` (UTC when empty) | `target == 0` with non-empty `fallback` renders `fallback` | `2024-02-29` |
+
+### Natural Relative Timestamps, Timezones & Hover Tooltips
+
+Set `relative_style(RelativeTimestampStyle::Natural)` with `time_zone` (an IANA identifier such as `"Europe/Berlin"`, a fixed offset such as `"+02:00"`, or `"local"`) and `locale` (a BCP-47 tag such as `"en-US"`, `"de-DE"`, or `"ar-EG"`):
+
+- Under 60 seconds renders the localized `"just now"` label, followed by minutes (`4m ago`), same-day hours (`2h ago`), and DST-aware local calendar-day `"yesterday"` / `"tomorrow"`.
+- Older or further dates render a localized calendar date in `time_zone` (`"Mar 3"` in the current year, `"Mar 3, 2025"` in any other year), and `DateTextTickHook` automatically drops to `TickDemand::Idle` once the target is in a past year.
+- `DateText::format_tooltip_into` / `DateTextRef::resolve_tooltip_str` (and `<time title="...">` on Web, `.help(...)` on SwiftUI, and `setTooltipText` on Android API 26+) expose the localized exact local and UTC timestamp on hover (e.g. `Jun 15, 2026, 14:30:00 CEST (2026-06-15 12:30:00 UTC)`).
+
+<LangOnly lang="rust">
+
+```rust file=../src/tests.rs region=natural_relative_example
+```
+
+</LangOnly>
 
 <LangOnly lang="rust">
 
@@ -387,8 +402,8 @@ Pin the wall clock in tests so rendered text, HTML snapshots, and Skia frames ne
 
 ### Common Pitfalls
 
-- **Unset epoch sentinel (`0`)**: `start_epoch_s == 0` and `target_epoch_s == 0` mean unset. Provide a `fallback` string when an anchor is absent; prefer `DateTextRef::resolve_str` over writing into `StackTextBuf` directly so fallback strings longer than 64 bytes are borrowed verbatim without truncation.
+- **Unset epoch sentinel (`0`)**: `start_epoch_s == 0` and `target_epoch_s == 0` mean unset. Provide a `fallback` string when an anchor is absent; prefer `DateTextRef::resolve_str` over writing into `StackTextBuf` directly so fallback strings longer than 128 bytes are borrowed verbatim without truncation.
 - **Inverted `BoundedCountdown` bounds**: When `start_epoch_s != 0 && start_epoch_s >= target_epoch_s`, `BoundedCountdown` formats `"0:00"` and `DateTextTickHook` immediately returns `TickDemand::Idle`.
-- **UTC vs. OS-localized `Time` / `Date`**: Rust, Web, Skia, C++ (GTK/Qt/Windows/CoreText), Android Canvas, and Dart format `DateTextMode::Time` (`HH:MM`) and `DateTextMode::Date` (`YYYY-MM-DD`) in UTC. Apple's `NvDateTextView` delegates to SwiftUI `Text(_:style:)`, which formats in the device's locale and time zone and falls back to static text outside `0001-01-01`..`9999-12-31`.
+- **Timezones in `Time` / `Date` / `Natural` relative**: Setting `time_zone` (`"Europe/Berlin"`, `"+05:30"`, or `"local"`) formats wall-clock time, calendar dates, local-day `yesterday`/`tomorrow` boundaries, and hover tooltips in that timezone across all platforms. When `time_zone` is empty, `Time` (`HH:MM`) and `Date` (`YYYY-MM-DD`) default to UTC.
 
 A runnable cross-platform showcase exercising all 6 modes, 5 timestamp presets, 3 UTC reference epochs, and target nudges lives in `packages/modules/date-text/example/`.

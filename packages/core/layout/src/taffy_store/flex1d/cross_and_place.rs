@@ -1,10 +1,10 @@
 //! Cross-axis determination, alignment, and final document-order placement over `FlexScratch`.
 
 use taffy::geometry::{Line, Point, Rect, Size};
-use taffy::style::{AlignContent, AvailableSpace};
+use taffy::style::{AlignContent, AvailableSpace, BoxGenerationMode, CoreStyle};
 use taffy::tree::{
-    Layout, LayoutInput, LayoutOutput, LayoutPartialTree, OofCandidates, RequestedAxis, RunMode,
-    SizingMode,
+    Layout, LayoutFlexboxContainer, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId,
+    OofCandidates, RequestedAxis, RunMode, SizingMode, TraversePartialTree,
 };
 use taffy::util::MaybeMath;
 
@@ -12,7 +12,7 @@ use super::super::view::LayoutView;
 use super::helpers::{
     FlexDirExt, FlexRectExt, FlexRectSumExt, FlexSizeExt, OverflowContainer, align_item_cross,
     apply_alignment_fallback, child_first_baseline, compute_alignment_offset,
-    compute_scrollable_overflow_contribution, sum_axis_gaps,
+    compute_scrollable_overflow_contribution, push_flex1d_oof_marker, sum_axis_gaps,
 };
 use super::{Algo1D, FlexItem1D};
 
@@ -272,9 +272,14 @@ pub(super) fn resolve_cross_and_alignment(
 }
 
 /// Final layout pass: lay out each in-flow child in document order, record unrounded boxes,
-/// accumulate scrollable overflow, bubble any child OOF candidates, and compute first baseline.
+/// accumulate scrollable overflow, bubble any child OOF candidates (interleaved with direct
+/// outside list-marker OOF children in document order), and compute first baseline.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn final_layout_pass(
     tree: &mut LayoutView<'_>,
+    node: NodeId,
+    child_count: usize,
+    has_oof_markers: bool,
     c: &Algo1D,
     line_cross_size: f32,
     line_offset_cross: f32,
@@ -311,9 +316,26 @@ pub(super) fn final_layout_pass(
     let mut overflow_rect = Rect::ZERO;
     let mut candidates = OofCandidates::new();
     let mut first_baseline: Option<f32> = None;
+    let mut oof_cursor = 0usize;
+    let flush_oof_markers = |tree: &LayoutView<'_>, until: usize, cursor: &mut usize, out: &mut OofCandidates| {
+        while *cursor < until {
+            let child = tree.get_child_id(node, *cursor);
+            let is_oof = {
+                let st = tree.get_flexbox_child_style(child);
+                st.box_generation_mode() != BoxGenerationMode::None && st.position().is_out_of_flow()
+            };
+            if is_oof {
+                push_flex1d_oof_marker(tree, child, *cursor as u32, c, out);
+            }
+            *cursor += 1;
+        }
+    };
 
     for idx in base..base + count {
         let item = tree.flex_scratch.items[idx];
+        if has_oof_markers {
+            flush_oof_markers(tree, item.order as usize, &mut oof_cursor, &mut candidates);
+        }
         let known_def = item_known_dimension_definiteness(c, &item);
         let mut layout_output = tree.compute_child_layout(
             item.node,
@@ -399,6 +421,9 @@ pub(super) fn final_layout_pass(
             layout_output.oof_candidates.translate(location);
             candidates.append(&mut layout_output.oof_candidates);
         }
+        if has_oof_markers && oof_cursor == item.order as usize {
+            oof_cursor += 1;
+        }
 
         if is_rtl_row {
             total_offset_main -=
@@ -423,6 +448,9 @@ pub(super) fn final_layout_pass(
             item.margin,
         );
         overflow_rect = overflow_rect.union(contribution);
+    }
+    if has_oof_markers {
+        flush_oof_markers(tree, child_count, &mut oof_cursor, &mut candidates);
     }
 
     if is_rtl {
@@ -452,4 +480,57 @@ pub(super) fn final_layout_pass(
     }
 
     (overflow_rect, candidates, first_baseline)
+}
+
+#[cfg(test)]
+mod list_marker_fast_path_tests {
+    use nativeview_engine::Viewport;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
+        Accessibility, AriaRole, Direction, FlexDirection, GeneratedText, Layout, ListStyleType,
+        TextContent, Typography,
+    };
+
+    use crate::TaffyStoreLayout;
+
+    #[test]
+    fn outside_marker_list_items_stay_on_flex1d_fast_path_with_taffy_parity() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let list = tx.create();
+        tx.set_children(NodeId::ROOT, &[list]);
+        tx.edit::<Accessibility>(list).role(Some(AriaRole::List)).ordered(true);
+        tx.edit::<Typography>(list).list_style_type(ListStyleType::Decimal);
+        tx.edit::<Layout>(list).padding_left(Length::points(40.0)).width(Length::points(300.0));
+        let mut items = Vec::new();
+        for (i, dir) in [Direction::Ltr, Direction::Rtl, Direction::Inherit].into_iter().enumerate() {
+            let [li, marker, text] = [(); 3].map(|_| tx.create());
+            tx.set_children(li, &[marker, text]);
+            tx.edit::<Accessibility>(li).role(Some(AriaRole::ListItem));
+            tx.edit::<Layout>(li).direction(dir).flex_direction(if i == 1 { FlexDirection::Row } else { FlexDirection::Column });
+            tx.edit::<TextContent>(marker).generated(GeneratedText::ListMarker);
+            tx.edit::<Accessibility>(marker).hidden(true);
+            tx.edit::<TextContent>(text).text(if i == 0 { "A long wrapped line that spans multiple lines inside the item" } else { "Short" });
+            items.push(li);
+        }
+        tx.set_children(list, &items);
+        tx.commit_into(&mut changes);
+
+        let vp = Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 };
+        let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
+        reference.force_taffy_flexbox = true;
+        fast.sync_changes(&store, &changes);
+        reference.sync_changes(&store, &changes);
+        fast.compute_layout(&store, NodeId::ROOT, vp);
+        reference.compute_layout(&store, NodeId::ROOT, vp);
+
+        assert!(fast.flex1d_hits >= 5, "expected list + 3 outside-marker items on flex1d, got {}", fast.flex1d_hits);
+        assert_eq!(reference.flex1d_hits, 0);
+        for idx in 0..store.capacity() {
+            if let Some(id) = store.id_at(idx) {
+                assert_eq!(fast.layout_of(id), reference.layout_of(id), "rect parity for {id:?}");
+            }
+        }
+    }
 }

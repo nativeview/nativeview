@@ -1,6 +1,7 @@
 //! [`DevToolsResponse`] binary framing (`NV_DEVTOOLS`) and protocol roundtrip tests.
 
-use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
+use nativeview_abi::{NodeId, ZIndex};
+use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES, NvDecode, NvEncode};
 
 use super::diagnostics::{
     read_a11y_audit, read_reactivity_graph, read_timeline, write_a11y_audit,
@@ -11,13 +12,13 @@ use super::plugin::{
     write_plugin_value,
 };
 use super::{
+    DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION, DevToolsDecodeError, KIND_RESPONSE, MAX_LIST,
     read_components, read_place, read_rect, read_table, write_components, write_place, write_rect,
     write_table,
-    DevToolsDecodeError, DEVTOOLS_WIRE_MAGIC, DEVTOOLS_WIRE_VERSION, KIND_RESPONSE, MAX_LIST,
 };
 use crate::devtools::types::{
-    BoxEdgesWire, DevToolsResponse, HitTestResult, NodeDetailInfo, TreeNodeInfo, TreeSnapshot,
-    WarningEntry,
+    BoxEdgesWire, DevToolsResponse, HitTestResult, NodeDetailInfo, OverlayFlags, TreeNodeInfo,
+    TreeSnapshot, WarningEntry,
 };
 
 impl DevToolsResponse {
@@ -34,7 +35,7 @@ impl DevToolsResponse {
                 w.write_f32(tree.viewport_h);
                 w.write_f32(tree.scale_factor);
                 w.write_u32(tree.total_live_nodes);
-                w.write_u8(tree.overlay_flags);
+                w.write_u8(tree.overlay_flags.bits());
                 w.write_opt(tree.selected_node, |w, id| {
                     w.write_u32(id);
                     Ok(())
@@ -45,8 +46,8 @@ impl DevToolsResponse {
                 })?;
                 w.write_len_max(tree.nodes.len(), MAX_LIST)?;
                 for n in &tree.nodes {
-                    w.write_u32(n.node_id);
-                    w.write_u32(n.parent_id);
+                    w.write_u32(n.node_id.raw());
+                    w.write_u32(n.parent_id.raw());
                     w.write_u16(n.depth);
                     w.write_u32(n.child_count);
                     w.write_str_max(&n.primary_table, DEFAULT_MAX_BYTES)?;
@@ -60,6 +61,7 @@ impl DevToolsResponse {
                         w.write_str_max(s, DEFAULT_MAX_BYTES)
                     })?;
                     w.write_opt(n.place.as_ref(), write_place)?;
+                    w.write_opt(n.component_used.as_ref(), write_place)?;
                     w.write_opt(n.rect, |w, r| {
                         write_rect(w, r);
                         Ok(())
@@ -71,8 +73,8 @@ impl DevToolsResponse {
             }
             Self::NodeDetail(d) => {
                 w.write_u8(2);
-                w.write_u32(d.node_id);
-                w.write_u32(d.parent_id);
+                w.write_u32(d.node_id.raw());
+                w.write_u32(d.parent_id.raw());
                 w.write_len_max(d.children.len(), MAX_LIST)?;
                 for &c in &d.children {
                     w.write_u32(c);
@@ -88,9 +90,15 @@ impl DevToolsResponse {
                     Ok(())
                 })?;
                 w.write_opt(d.box_edges, |w, b| {
-                    for v in b.margin { w.write_f32(v); }
-                    for v in b.border { w.write_f32(v); }
-                    for v in b.padding { w.write_f32(v); }
+                    for v in b.margin {
+                        w.write_f32(v);
+                    }
+                    for v in b.border {
+                        w.write_f32(v);
+                    }
+                    for v in b.padding {
+                        w.write_f32(v);
+                    }
                     w.write_f32(b.content_w);
                     w.write_f32(b.content_h);
                     Ok(())
@@ -98,7 +106,7 @@ impl DevToolsResponse {
                 w.write_u8(d.warnings);
                 w.write_u8(d.stacking_reasons);
                 w.write_opt(d.z_index, |w, z| {
-                    w.write_i32(z);
+                    w.write_i32(z.raw());
                     Ok(())
                 })?;
                 w.write_u32(d.dirty_commits);
@@ -136,7 +144,7 @@ impl DevToolsResponse {
                 w.write_u8(4);
                 w.write_len_max(list.len(), MAX_LIST)?;
                 for item in list {
-                    w.write_u32(item.node_id);
+                    w.write_u32(item.node_id.raw());
                     w.write_str_max(&item.primary_table, DEFAULT_MAX_BYTES)?;
                     w.write_opt(item.component.as_deref(), |w, s| {
                         w.write_str_max(s, DEFAULT_MAX_BYTES)
@@ -222,7 +230,7 @@ impl DevToolsResponse {
                 let viewport_h = r.read_f32()?;
                 let scale_factor = r.read_f32()?;
                 let total_live_nodes = r.read_u32()?;
-                let overlay_flags = r.read_u8()?;
+                let overlay_flags = OverlayFlags(r.read_u8()?);
                 let selected_node = r.read_opt(ByteReader::read_u32)?;
                 let hovered_node = r.read_opt(ByteReader::read_u32)?;
                 let len = r.read_u32()? as usize;
@@ -231,8 +239,8 @@ impl DevToolsResponse {
                 }
                 let mut nodes = Vec::with_capacity(len.min(256));
                 for _ in 0..len {
-                    let node_id = r.read_u32()?;
-                    let parent_id = r.read_u32()?;
+                    let node_id = NodeId::from_raw_or_null(r.read_u32()?);
+                    let parent_id = NodeId::from_raw_or_null(r.read_u32()?);
                     let depth = r.read_u16()?;
                     let child_count = r.read_u32()?;
                     let primary_table = r.read_string(DEFAULT_MAX_BYTES)?;
@@ -240,7 +248,12 @@ impl DevToolsResponse {
                     let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let text_preview = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let place = r.read_opt(read_place)?;
-                    let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
+                    let component_used = r.read_opt(read_place)?;
+                    let rect = if r.read_bool()? {
+                        Some(read_rect(&mut r)?)
+                    } else {
+                        None
+                    };
                     let warnings = r.read_u8()?;
                     let dirty_commits = r.read_u32()?;
                     let has_overrides = r.read_bool()?;
@@ -254,6 +267,7 @@ impl DevToolsResponse {
                         test_id,
                         text_preview,
                         place,
+                        component_used,
                         rect,
                         warnings,
                         dirty_commits,
@@ -272,14 +286,18 @@ impl DevToolsResponse {
                 })
             }
             2 => {
-                let node_id = r.read_u32()?;
-                let parent_id = r.read_u32()?;
+                let node_id = NodeId::from_raw_or_null(r.read_u32()?);
+                let parent_id = NodeId::from_raw_or_null(r.read_u32()?);
                 let children = r.read_vec(MAX_LIST, 4, ByteReader::read_u32)?;
                 let primary_table = r.read_string(DEFAULT_MAX_BYTES)?;
                 let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                 let components = read_components(&mut r)?;
                 let place = r.read_opt(read_place)?;
-                let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
+                let rect = if r.read_bool()? {
+                    Some(read_rect(&mut r)?)
+                } else {
+                    None
+                };
                 let box_edges = if r.read_bool()? {
                     let margin = [r.read_f32()?, r.read_f32()?, r.read_f32()?, r.read_f32()?];
                     let border = [r.read_f32()?, r.read_f32()?, r.read_f32()?, r.read_f32()?];
@@ -298,7 +316,7 @@ impl DevToolsResponse {
                 };
                 let warnings = r.read_u8()?;
                 let stacking_reasons = r.read_u8()?;
-                let z_index = r.read_opt(ByteReader::read_i32)?;
+                let z_index = r.read_opt(ByteReader::read_i32)?.map(ZIndex);
                 let dirty_commits = r.read_u32()?;
                 let paint_reemits = r.read_u32()?;
                 let layout_commits = r.read_u32()?;
@@ -310,7 +328,11 @@ impl DevToolsResponse {
                 })?;
                 let tlen = r.read_u32()? as usize;
                 if tlen > MAX_LIST {
-                    return Err(CodecError::LenOverflow { len: tlen, max: MAX_LIST }.into());
+                    return Err(CodecError::LenOverflow {
+                        len: tlen,
+                        max: MAX_LIST,
+                    }
+                    .into());
                 }
                 let mut tables = Vec::with_capacity(tlen.min(32));
                 for _ in 0..tlen {
@@ -342,7 +364,11 @@ impl DevToolsResponse {
                 let ancestors = r.read_vec(MAX_LIST, 4, ByteReader::read_u32)?;
                 let components = read_components(&mut r)?;
                 let place = r.read_opt(read_place)?;
-                let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
+                let rect = if r.read_bool()? {
+                    Some(read_rect(&mut r)?)
+                } else {
+                    None
+                };
                 Self::HitTest(HitTestResult {
                     hit_node,
                     ancestors,
@@ -358,13 +384,17 @@ impl DevToolsResponse {
                 }
                 let mut list = Vec::with_capacity(len.min(64));
                 for _ in 0..len {
-                    let node_id = r.read_u32()?;
+                    let node_id = NodeId::from_raw_or_null(r.read_u32()?);
                     let primary_table = r.read_string(DEFAULT_MAX_BYTES)?;
                     let component = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let test_id = r.read_opt(|r| r.read_string(DEFAULT_MAX_BYTES))?;
                     let place = r.read_opt(read_place)?;
                     let warnings = r.read_u8()?;
-                    let rect = if r.read_bool()? { Some(read_rect(&mut r)?) } else { None };
+                    let rect = if r.read_bool()? {
+                        Some(read_rect(&mut r)?)
+                    } else {
+                        None
+                    };
                     list.push(WarningEntry {
                         node_id,
                         primary_table,

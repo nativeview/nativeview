@@ -20,6 +20,8 @@ enum class CameraResizeMode : uint8_t {
   Cover = 0,
   Contain = 1,
   Fill = 2,
+  None = 3,
+  ScaleDown = 4,
 };
 
 enum class CameraMirrorMode : uint8_t {
@@ -42,6 +44,12 @@ struct CameraPreviewProps {
   CameraMirrorMode mirror{CameraMirrorMode::Auto};
   CameraOrientationLock orientation_lock{CameraOrientationLock::Auto};
   uint8_t sampling{0u};
+  float position_x{0.5f};
+  float position_y{0.5f};
+  float view_x{0.0f};
+  float view_y{0.0f};
+  float view_w{1.0f};
+  float view_h{1.0f};
   uint32_t event_mask{0u};
 };
 

@@ -7,7 +7,6 @@ use std::rc::Rc;
 use nativeview_engine::semantics::query::SemanticTree;
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{Accessibility, AriaRole};
-use nativeview_ui::prelude::*;
 use nativeview_ui::{Avatar, AvatarGroup};
 use nativeview_view::{AnyView, Node, Text};
 

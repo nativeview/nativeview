@@ -31,118 +31,12 @@ pub use pack::{AnimatedIconPack, OwnedAnimatedIconPack};
 pub use registry::{AnimatedIconRegistry, DEFAULT_ANIMATED_ICON_ASSET_DIR};
 pub use static_pack::StaticAnimatedIconPack;
 
-use nativeview_hash::{Key64, Xxh64Hasher};
 use nativeview_lottie::LottieAsset;
 
-/// Splits a canonical animated icon identifier `"<prefix>:<name>"` into `(prefix, name)`.
-///
-/// Rejects empty prefixes, empty names, uppercase characters, whitespace, and path separators.
-#[inline]
-#[must_use]
-pub fn split_icon_id(id: &str) -> Option<(&str, &str)> {
-    let (prefix, name) = id.split_once(':')?;
-    if !is_valid_segment(prefix) || !is_valid_segment(name) {
-        return None;
-    }
-    Some((prefix, name))
-}
-
-/// Validates one animated icon identifier segment (`prefix` or `name`): non-empty ASCII
-/// `[a-z0-9_.-]`, up to 128 bytes, never containing `/` or `\`.
-#[inline]
-#[must_use]
-pub const fn is_valid_segment(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_ICON_NAME_BYTES {
-        return false;
-    }
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let valid = b.is_ascii_lowercase()
-            || b.is_ascii_digit()
-            || b == b'-'
-            || b == b'_'
-            || b == b'.';
-        if !valid {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
-/// Canonical `Key64` (`const fn xxh64`) for a full `"<prefix>:<name>"` identifier.
-#[inline]
-#[must_use]
-pub const fn icon_key(full_id: &str) -> Key64 {
-    Key64::of(full_id)
-}
-
-/// Canonical `Key64` (`const fn xxh64`) for a `(prefix, name)` pair without allocating.
-#[inline]
-#[must_use]
-pub const fn icon_key_parts(prefix: &str, name: &str) -> Key64 {
-    let mut h = Xxh64Hasher::new(0);
-    h.update(prefix.as_bytes());
-    h.update(b":");
-    h.update(name.as_bytes());
-    Key64(h.digest())
-}
-
-/// Heuristic for directional icon names (arrows, chevrons, undo/redo, reply/forward, login/logout,
-/// indent/outdent, media transport) that should default to [`AnimatedIconFlags::MIRROR_RTL`].
-#[must_use]
-pub fn is_directional_icon_name(name: &str) -> bool {
-    const EXACT: &[&str] = &[
-        "arrow-left",
-        "arrow-right",
-        "chevron-left",
-        "chevron-right",
-        "chevrons-left",
-        "chevrons-right",
-        "corner-up-left",
-        "corner-up-right",
-        "corner-down-left",
-        "corner-down-right",
-        "undo",
-        "redo",
-        "undo-2",
-        "redo-2",
-        "reply",
-        "reply-all",
-        "forward",
-        "log-in",
-        "log-out",
-        "sign-in",
-        "sign-out",
-        "external-link",
-        "indent",
-        "outdent",
-        "send",
-        "step-back",
-        "step-forward",
-        "skip-back",
-        "skip-forward",
-        "rewind",
-        "fast-forward",
-    ];
-    if EXACT.contains(&name) {
-        return true;
-    }
-    const SUFFIXES: &[&str] = &[
-        "-left",
-        "-right",
-        "-back",
-        "-forward",
-        "-previous",
-        "-next",
-        "-prev",
-        "-indent",
-        "-outdent",
-    ];
-    SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
-}
+pub use nativeview_resources::word_pack::{
+    is_directional_icon_name, is_valid_pack_segment as is_valid_segment, pack_key as icon_key,
+    pack_key_parts as icon_key_parts, split_pack_id as split_icon_id,
+};
 
 /// Infers [`AnimatedIconFlags`] from a compiled [`LottieAsset`] and short icon name:
 /// - [`AnimatedIconFlags::HAS_SLOTS`] when `asset.header().slot_count > 0`

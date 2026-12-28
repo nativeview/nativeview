@@ -38,11 +38,13 @@ struct EdgePluginTable {
 
 struct EdgePluginSystem;
 
-impl SkiaTableSystem for EdgePluginSystem {
+impl crate::CompositorTableSystem for EdgePluginSystem {
     fn slot(&self) -> TableSlot {
         EdgePluginTable::slot()
     }
+}
 
+impl SkiaTableSystem for EdgePluginSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<EdgePluginTable>(node) else {
             return false;

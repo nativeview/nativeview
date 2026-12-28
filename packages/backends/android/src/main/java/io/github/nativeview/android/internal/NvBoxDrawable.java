@@ -20,6 +20,8 @@ public final class NvBoxDrawable extends Drawable {
     /** The box to {@link NvBoxPainter#update}; {@link #invalidateSelf} after a change. */
     public NvBoxPainter painter() { return painter; }
 
+    public void setShadowMaskCache(NvShadowMaskCache cache) { painter.setShadowMaskCache(cache); }
+
     @Override
     public void draw(Canvas canvas) {
         final Rect b = getBounds();

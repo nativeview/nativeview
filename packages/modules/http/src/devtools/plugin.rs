@@ -8,6 +8,7 @@ use nativeview_engine::devtools::{
 };
 use nativeview_view::devtools::ViewDevToolsPlugin;
 
+use nativeview_abi::{DurationMs, TimestampMs};
 use super::recorder::{HttpDevToolsRecorder, HttpTraceEntry, HttpTraceInput};
 use super::view::build_network_view;
 
@@ -154,7 +155,7 @@ fn build_snapshot(recorder: &HttpDevToolsRecorder) -> PluginValue {
 
     PluginValue::map([
         ("offline", PluginValue::Bool(fault.offline)),
-        ("latency_ms", PluginValue::Int(i64::from(fault.latency_ms))),
+        ("latency_ms", PluginValue::Int(i64::from(fault.latency_ms.0))),
         (
             "force_status",
             fault
@@ -183,19 +184,17 @@ fn entry_to_value(e: HttpTraceEntry) -> PluginValue {
             e.status
                 .map_or(PluginValue::Null, |s| PluginValue::Int(i64::from(s))),
         ),
-        ("duration_ms", PluginValue::Int(i64::from(e.duration_ms))),
+        ("duration_ms", PluginValue::Int(i64::from(e.duration_ms.0))),
         ("req_bytes", PluginValue::Int(e.req_bytes as i64)),
         ("resp_bytes", PluginValue::Int(e.resp_bytes as i64)),
         ("headers_summary", PluginValue::str(e.headers_summary)),
         ("body_preview", PluginValue::str(e.body_preview)),
         ("error", e.error.map_or(PluginValue::Null, PluginValue::str)),
-        ("timestamp_ms", PluginValue::Int(e.timestamp_ms as i64)),
+        ("timestamp_ms", PluginValue::Int(e.timestamp_ms.0 as i64)),
     ])
 }
 
-fn find_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
+use nativeview_view::devtools::plugin_arg as find_arg;
 
 fn handle_action(
     recorder: &HttpDevToolsRecorder,
@@ -284,13 +283,13 @@ fn handle_action(
                 method,
                 url_or_proc: url,
                 status,
-                duration_ms,
+                duration_ms: DurationMs(duration_ms),
                 req_bytes,
                 resp_bytes,
                 headers_summary,
                 body_preview,
                 error,
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: None,
             });
             Ok(PluginValue::map([

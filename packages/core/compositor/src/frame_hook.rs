@@ -193,6 +193,9 @@ pub trait CompositorFrameHook: Send + 'static {
         false
     }
 
+    /// Whether the painted subtree should be excluded from pointer hits.
+    fn is_inert(&self, _node: NodeId) -> bool { false }
+
     /// Viewport-space rect promoted `node` is placed at directly (its own `OVERRIDE_RECT`),
     /// replacing its layout box carried by its ancestors' scroll, sticky, and overlay offsets.
     fn promoted_rect(&self, _node: NodeId) -> Option<LayoutRect> {
@@ -594,6 +597,7 @@ impl CompositorFrameHooks for CompositorFrameHookList {
     #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { CompositorFrameHookList::resolve_rect(self, node, base) }
     #[inline] fn has_top_layer_promotions(&self) -> bool { CompositorFrameHookList::has_top_layer_promotions(self) }
     #[inline] fn is_top_layer_promoted(&self, node: NodeId) -> bool { CompositorFrameHookList::is_top_layer_promoted(self, node) }
+    #[inline] fn is_inert(&self, node: NodeId) -> bool { self.hooks.iter().any(|(_, h)| h.is_inert(node)) }
     #[inline] fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> { CompositorFrameHookList::promoted_rect(self, node) }
     #[inline] fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> { CompositorFrameHookList::resolve_clip_rect(self, node) }
     #[inline] fn resolve_border_shape(&self, node: NodeId) -> Option<RectShape> { CompositorFrameHookList::resolve_border_shape(self, node) }

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    DispatchResult, EventBatchBuf, FocusMove, FrameId, InteractionEvent, KeyOutcome,
+    DispatchResult, EventBatchBuf, FocusMove, FrameId, InteractionEvent, KeyOutcome, TimestampUs,
     ValidatedEvents, CLOSE_KEY_ESCAPE,
 };
 use nativeview_engine::ext::vsync::{TimerVsyncPacer, VsyncPacer};
@@ -100,7 +100,7 @@ pub fn dispatch_with_close_request<L: StoreLayoutEngine>(
 pub struct RetainedFrameClock {
     pacer: TimerVsyncPacer,
     frame_id: FrameId,
-    last_frame_us: Option<u64>,
+    last_frame_us: Option<TimestampUs>,
 }
 
 impl RetainedFrameClock {
@@ -121,7 +121,7 @@ impl RetainedFrameClock {
         self.last_frame_us.is_none()
             || self
                 .pacer
-                .next_deadline_us(self.last_frame_us, now_us)
+                .next_deadline_us(self.last_frame_us.map(TimestampUs::raw), now_us)
                 .is_none_or(|deadline| now_us >= deadline)
     }
 
@@ -129,7 +129,7 @@ impl RetainedFrameClock {
     #[inline]
     pub fn next_frame(&mut self, now_us: u64) -> FrameId {
         self.frame_id = self.frame_id.next();
-        self.last_frame_us = Some(now_us);
+        self.last_frame_us = Some(TimestampUs(now_us));
         self.frame_id
     }
 
@@ -140,7 +140,7 @@ impl RetainedFrameClock {
             return idle_ms;
         }
         self.pacer
-            .next_deadline_us(self.last_frame_us, now_us)
+            .next_deadline_us(self.last_frame_us.map(TimestampUs::raw), now_us)
             .map_or(16, |d| ((d.saturating_sub(now_us)) / 1000).clamp(1, 33) as i32)
     }
 }

@@ -123,63 +123,7 @@ pub enum SplashError {
     Status(NvModStatus),
 }
 
-const SPLASH_ERROR_STATUS_MAP: &[(u8, SplashError, NvModStatus)] = &[
-    (1, SplashError::Validation, NvModStatus::InvalidArg),
-    (2, SplashError::Unsupported, NvModStatus::Unsupported),
-    (3, SplashError::PermissionDenied, NvModStatus::PermissionDenied),
-    (4, SplashError::Cancelled, NvModStatus::Cancelled),
-    (5, SplashError::Io, NvModStatus::IoError),
-    (6, SplashError::Internal, NvModStatus::InternalError),
-];
-
-impl SplashError {
-    #[inline]
-    const fn kind_id(self) -> u8 {
-        match self {
-            Self::Validation => 1,
-            Self::Unsupported => 2,
-            Self::PermissionDenied => 3,
-            Self::Cancelled => 4,
-            Self::Io => 5,
-            Self::Internal => 6,
-            Self::Status(_) => 0,
-        }
-    }
-
-    /// Converts this error back into its canonical [`NvModStatus`].
-    #[must_use]
-    #[inline]
-    pub const fn status(self) -> NvModStatus {
-        if let Self::Status(st) = self {
-            return st;
-        }
-        let target = self.kind_id();
-        let mut i = 0;
-        while i < SPLASH_ERROR_STATUS_MAP.len() {
-            let (id, _, st) = SPLASH_ERROR_STATUS_MAP[i];
-            if id == target {
-                return st;
-            }
-            i += 1;
-        }
-        NvModStatus::InternalError
-    }
-}
-
-impl From<NvModStatus> for SplashError {
-    #[inline]
-    fn from(status: NvModStatus) -> Self {
-        let mut i = 0;
-        while i < SPLASH_ERROR_STATUS_MAP.len() {
-            let (_, err, st) = SPLASH_ERROR_STATUS_MAP[i];
-            if st as i32 == status as i32 {
-                return err;
-            }
-            i += 1;
-        }
-        Self::Status(status)
-    }
-}
+nativeview_abi::impl_standard_mod_error!(SplashError);
 
 impl From<SplashError> for NvModStatus {
     #[inline]

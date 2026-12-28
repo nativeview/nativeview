@@ -234,7 +234,7 @@ pub fn run_inspect_animated(path: &Path) -> Result<(), String> {
     println!("pack:       {}", path.display());
     println!("format:     NVAP v{}", pack.header().version);
     println!("prefix:     {}", info.prefix);
-    println!("icons:      {}", info.icon_count);
+    println!("icons:      {}", info.item_count);
     println!(
         "size:       {} bytes ({:.1} KiB)",
         bytes.len(),
@@ -272,26 +272,7 @@ pub fn run_inspect_animated(path: &Path) -> Result<(), String> {
 }
 
 pub fn run_search_animated(path: &Path, query: &str, limit: usize) -> Result<(), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let pack = AnimatedIconPack::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !pack.info().has_names {
-        return Err(format!("{} was compiled with --no-names", path.display()));
-    }
-    let q = lower_owned(query.to_owned());
-    let mut matches: Vec<&str> = pack
-        .iter_names()
-        .map(|(n, _)| n)
-        .filter(|n| n.contains(&q))
-        .collect();
-    matches.sort_unstable();
-    matches.truncate(limit);
-    if matches.is_empty() {
-        matches = pack.suggest(&q, limit);
-    }
-    for name in matches {
-        println!("{}:{name}", pack.prefix());
-    }
-    Ok(())
+    super::search_pack_file::<AnimatedIconPack<'static>>(path, query, limit)
 }
 
 /// Compiles a directory, single `.json`/`.tgs`/`.lottie` file, or `.tgz` npm tarball into `NVAP` v1.

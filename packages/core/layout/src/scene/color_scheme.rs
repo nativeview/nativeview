@@ -12,8 +12,9 @@ use nativeview_abi::ColorScheme;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{ColorSchemeHint, Display, Layout, Overlay, Responsive, Visual};
 
+use super::style_cascade::{ResponsivePatches, StyleCascade};
 use super::LaidOutScene;
-use crate::StoreLayoutEngine;
+use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 const VISUAL_COLOR_SCHEME_MASK: u32 = 1u32 << Visual::COLOR_SCHEME.word();
 const LAYOUT_DISPLAY_MASK: u32 = 1u32 << Layout::DISPLAY.word();
@@ -61,6 +62,24 @@ pub fn color_scheme_inputs_touched(changes: &ChangeSet) -> bool {
         || changes.table(Responsive::slot()).is_some()
 }
 
+impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
+    /// Resolved inherited dark color-scheme state of `id` (`true` = dark, `false` = light),
+    /// walking ancestors through the cascade until an explicit `Light`/`Dark` hint is found,
+    /// falling back to `fallback_dark` (typically `media_env.dark_mode`). Zero allocations.
+    pub fn is_dark_color_scheme(&self, store: &NodeStore, id: NodeId, fallback_dark: bool) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(node) = cur else { break };
+            match self.scalar(store, node, Visual::COLOR_SCHEME) {
+                ColorSchemeHint::Dark => return true,
+                ColorSchemeHint::Light => return false,
+                ColorSchemeHint::Auto => cur = store.parent(node).filter(|&p| p != node),
+            }
+        }
+        fallback_dark
+    }
+}
+
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// The app's colour scheme under this scene's full style cascade (`@media`, `@container`,
     /// state rules, closed overlays): see [`outermost_color_scheme`].
@@ -69,5 +88,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         outermost_color_scheme(store, queue, |id| {
             (cascade.display(store, id) != Display::None).then(|| cascade.scalar(store, id, Visual::COLOR_SCHEME))
         })
+    }
+
+    /// Resolved inherited dark color-scheme state of `id` through this scene's style cascade,
+    /// falling back to `self.media_env().dark_mode`. Zero allocations.
+    #[inline]
+    pub fn is_dark_color_scheme(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style_cascade()
+            .is_dark_color_scheme(store, id, self.media_env().dark_mode)
     }
 }

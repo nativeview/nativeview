@@ -7,14 +7,11 @@ use nativeview_abi::NvModStatus;
 
 use crate::backend::I18nBackend;
 use crate::spec::{
-    CalendarDate as WireCalendarDate, CalendarTime as WireCalendarTime, DateStyle as WireDateStyle,
-    I18nHybrid, IconMirrorPolicy as WireIconMirrorPolicy, LocaleDirection as WireLocaleDirection,
-    LocaleInfo, LocaleMetadata as WireLocaleMetadata, MeasurementSystem as WireMeasurementSystem,
+    CalendarDate as WireCalendarDate, CalendarTime as WireCalendarTime, DateStyle, I18nHybrid,
+    IconMirrorPolicy, LocaleDirection, LocaleInfo, LocaleMetadata as WireLocaleMetadata,
     MessageArg, MessageEntry, MissingKeyDiagnostic as WireMissingKeyDiagnostic,
-    NumberFormatOptions as WireNumberFormatOptions, NumberStyle as WireNumberStyle,
-    PluralCategory as WirePluralCategory, PluralKind as WirePluralKind,
-    RelativeUnit as WireRelativeUnit, RoundingMode as WireRoundingMode,
-    TimeStyle as WireTimeStyle, TranslatorHandle, Weekday as WireWeekday,
+    NumberFormatOptions as WireNumberFormatOptions, PluralCategory, PluralKind, RelativeUnit,
+    TimeStyle, TranslatorHandle, Weekday,
 };
 use crate::{ArgLookup, LocaleId, MessageCatalog, MessageValue, PluralOperands, Translator};
 
@@ -93,122 +90,6 @@ impl DirectI18nEngine {
 }
 
 #[inline]
-const fn to_wire_direction(d: crate::LocaleDirection) -> WireLocaleDirection {
-    match d {
-        crate::LocaleDirection::Ltr => WireLocaleDirection::Ltr,
-        crate::LocaleDirection::Rtl => WireLocaleDirection::Rtl,
-    }
-}
-
-#[inline]
-const fn from_wire_direction(d: WireLocaleDirection) -> crate::LocaleDirection {
-    match d {
-        WireLocaleDirection::Ltr => crate::LocaleDirection::Ltr,
-        WireLocaleDirection::Rtl => crate::LocaleDirection::Rtl,
-    }
-}
-
-#[inline]
-const fn from_wire_mirror_policy(p: WireIconMirrorPolicy) -> crate::IconMirrorPolicy {
-    match p {
-        WireIconMirrorPolicy::Directional => crate::IconMirrorPolicy::Directional,
-        WireIconMirrorPolicy::Fixed => crate::IconMirrorPolicy::Fixed,
-    }
-}
-
-#[inline]
-const fn from_wire_date_style(s: WireDateStyle) -> crate::DateStyle {
-    match s {
-        WireDateStyle::Short => crate::DateStyle::Short,
-        WireDateStyle::Medium => crate::DateStyle::Medium,
-        WireDateStyle::Long => crate::DateStyle::Long,
-    }
-}
-
-#[inline]
-const fn from_wire_time_style(s: WireTimeStyle) -> crate::TimeStyle {
-    match s {
-        WireTimeStyle::Short => crate::TimeStyle::Short,
-        WireTimeStyle::Medium => crate::TimeStyle::Medium,
-    }
-}
-
-#[inline]
-const fn from_wire_number_style(s: WireNumberStyle) -> crate::NumberStyle {
-    match s {
-        WireNumberStyle::Decimal => crate::NumberStyle::Decimal,
-        WireNumberStyle::Percent => crate::NumberStyle::Percent,
-        WireNumberStyle::Scientific => crate::NumberStyle::Scientific,
-    }
-}
-
-#[inline]
-const fn from_wire_rounding_mode(m: WireRoundingMode) -> crate::RoundingMode {
-    match m {
-        WireRoundingMode::HalfAwayFromZero => crate::RoundingMode::HalfAwayFromZero,
-        WireRoundingMode::HalfEven => crate::RoundingMode::HalfEven,
-        WireRoundingMode::Floor => crate::RoundingMode::Floor,
-        WireRoundingMode::Ceiling => crate::RoundingMode::Ceiling,
-        WireRoundingMode::Truncate => crate::RoundingMode::Truncate,
-    }
-}
-
-#[inline]
-const fn to_wire_measurement(m: crate::MeasurementSystem) -> WireMeasurementSystem {
-    match m {
-        crate::MeasurementSystem::Metric => WireMeasurementSystem::Metric,
-        crate::MeasurementSystem::Uk => WireMeasurementSystem::Uk,
-        crate::MeasurementSystem::Us => WireMeasurementSystem::Us,
-    }
-}
-
-#[inline]
-const fn from_wire_relative_unit(u: WireRelativeUnit) -> crate::RelativeUnit {
-    match u {
-        WireRelativeUnit::Second => crate::RelativeUnit::Second,
-        WireRelativeUnit::Minute => crate::RelativeUnit::Minute,
-        WireRelativeUnit::Hour => crate::RelativeUnit::Hour,
-        WireRelativeUnit::Day => crate::RelativeUnit::Day,
-        WireRelativeUnit::Week => crate::RelativeUnit::Week,
-        WireRelativeUnit::Month => crate::RelativeUnit::Month,
-        WireRelativeUnit::Year => crate::RelativeUnit::Year,
-    }
-}
-
-#[inline]
-const fn from_wire_plural_kind(k: WirePluralKind) -> crate::PluralKind {
-    match k {
-        WirePluralKind::Cardinal => crate::PluralKind::Cardinal,
-        WirePluralKind::Ordinal => crate::PluralKind::Ordinal,
-    }
-}
-
-#[inline]
-const fn to_wire_plural_category(c: crate::PluralCategory) -> WirePluralCategory {
-    match c {
-        crate::PluralCategory::Zero => WirePluralCategory::Zero,
-        crate::PluralCategory::One => WirePluralCategory::One,
-        crate::PluralCategory::Two => WirePluralCategory::Two,
-        crate::PluralCategory::Few => WirePluralCategory::Few,
-        crate::PluralCategory::Many => WirePluralCategory::Many,
-        crate::PluralCategory::Other => WirePluralCategory::Other,
-    }
-}
-
-#[inline]
-const fn to_wire_weekday(w: crate::Weekday) -> WireWeekday {
-    match w {
-        crate::Weekday::Sunday => WireWeekday::Sunday,
-        crate::Weekday::Monday => WireWeekday::Monday,
-        crate::Weekday::Tuesday => WireWeekday::Tuesday,
-        crate::Weekday::Wednesday => WireWeekday::Wednesday,
-        crate::Weekday::Thursday => WireWeekday::Thursday,
-        crate::Weekday::Friday => WireWeekday::Friday,
-        crate::Weekday::Saturday => WireWeekday::Saturday,
-    }
-}
-
-#[inline]
 fn parse_locale_arg(tag: &str) -> Result<LocaleId, NvModStatus> {
     LocaleId::parse(tag).map_err(|_| NvModStatus::InvalidArg)
 }
@@ -221,7 +102,7 @@ impl I18nHybrid for DirectI18nEngine {
             language: loc.language().to_owned(),
             script: loc.script().map(str::to_owned),
             region: loc.region().map(str::to_owned),
-            direction: to_wire_direction(loc.text_direction()),
+            direction: loc.text_direction(),
             is_rtl: loc.is_rtl(),
         })
     }
@@ -258,10 +139,10 @@ impl I18nHybrid for DirectI18nEngine {
 
     fn should_mirror_icon(
         &mut self,
-        direction: WireLocaleDirection,
-        policy: WireIconMirrorPolicy,
+        direction: LocaleDirection,
+        policy: IconMirrorPolicy,
     ) -> bool {
-        crate::should_mirror_icon(from_wire_direction(direction), from_wire_mirror_policy(policy))
+        crate::should_mirror_icon(direction, policy)
     }
 
     fn create_translator(
@@ -381,8 +262,8 @@ impl I18nHybrid for DirectI18nEngine {
             use_grouping: opts.use_grouping,
             min_fraction_digits: opts.min_fraction_digits,
             max_fraction_digits: opts.max_fraction_digits,
-            style: from_wire_number_style(opts.style),
-            rounding_mode: from_wire_rounding_mode(opts.rounding_mode),
+            style: opts.style,
+            rounding_mode: opts.rounding_mode,
         };
         Ok(direct_backend().format_number(&loc, value, native_opts))
     }
@@ -404,69 +285,61 @@ impl I18nHybrid for DirectI18nEngine {
         &mut self,
         locale: &str,
         date: WireCalendarDate,
-        style: WireDateStyle,
+        style: DateStyle,
     ) -> Result<String, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
         let native_date =
             crate::CalendarDate::new(date.year, date.month, date.day).map_err(|_| NvModStatus::InvalidArg)?;
-        Ok(direct_backend().format_date(&loc, native_date, from_wire_date_style(style)))
+        Ok(direct_backend().format_date(&loc, native_date, style))
     }
 
     fn format_time(
         &mut self,
         locale: &str,
         time: WireCalendarTime,
-        style: WireTimeStyle,
+        style: TimeStyle,
     ) -> Result<String, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
         let native_time = crate::CalendarTime::new(time.hour, time.minute, time.second)
             .map_err(|_| NvModStatus::InvalidArg)?;
-        Ok(direct_backend().format_time(&loc, native_time, from_wire_time_style(style)))
+        Ok(direct_backend().format_time(&loc, native_time, style))
     }
 
     fn format_relative_time(
         &mut self,
         locale: &str,
         value: i64,
-        unit: WireRelativeUnit,
+        unit: RelativeUnit,
     ) -> Result<String, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
-        Ok(direct_backend().format_relative_time(&loc, value, from_wire_relative_unit(unit)))
+        Ok(direct_backend().format_relative_time(&loc, value, unit))
     }
 
     fn plural_category(
         &mut self,
         locale: &str,
-        kind: WirePluralKind,
+        kind: PluralKind,
         value: f64,
-    ) -> Result<WirePluralCategory, NvModStatus> {
+    ) -> Result<PluralCategory, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
         let ops = PluralOperands::from_f64(value).map_err(|_| NvModStatus::InvalidArg)?;
-        Ok(to_wire_plural_category(direct_backend().plural_category(
-            &loc,
-            from_wire_plural_kind(kind),
-            ops,
-        )))
+        Ok(direct_backend().plural_category(&loc, kind, ops))
     }
 
     fn plural_category_int(
         &mut self,
         locale: &str,
-        kind: WirePluralKind,
+        kind: PluralKind,
         value: i64,
-    ) -> Result<WirePluralCategory, NvModStatus> {
+    ) -> Result<PluralCategory, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
         let ops = PluralOperands::from_int(value);
-        Ok(to_wire_plural_category(direct_backend().plural_category(
-            &loc,
-            from_wire_plural_kind(kind),
-            ops,
-        )))
+        Ok(direct_backend().plural_category(&loc, kind, ops))
     }
 
-    fn first_day_of_week(&mut self, locale: &str) -> Result<WireWeekday, NvModStatus> {
+    fn first_day_of_week(&mut self, locale: &str) -> Result<Weekday, NvModStatus> {
         let loc = parse_locale_arg(locale)?;
-        Ok(to_wire_weekday(direct_backend().first_day_of_week(&loc)))
+        Ok(direct_backend().first_day_of_week(&loc))
     }
 
     fn locale_metadata(&mut self, locale: &str) -> Result<WireLocaleMetadata, NvModStatus> {
@@ -477,7 +350,7 @@ impl I18nHybrid for DirectI18nEngine {
             grouping_separator: meta.grouping_separator,
             currency_symbol: meta.currency_symbol,
             currency_code: meta.currency_code,
-            measurement_system: to_wire_measurement(meta.measurement_system),
+            measurement_system: meta.measurement_system,
         })
     }
 

@@ -49,26 +49,26 @@ impl Default for WireDecoder {
     }
 }
 
-struct R<'a> {
-    b: &'a [u8],
-    at: usize,
+pub(super) struct R<'a> {
+    pub(super) b: &'a [u8],
+    pub(super) at: usize,
 }
 
 impl<'a> R<'a> {
     #[inline(always)]
-    fn remaining(&self) -> usize {
+    pub(super) fn remaining(&self) -> usize {
         self.b.len().saturating_sub(self.at)
     }
 
     #[inline]
-    fn u32(&mut self) -> Result<u32, WireError> {
+    pub(super) fn u32(&mut self) -> Result<u32, WireError> {
         let end = self.at.checked_add(4).ok_or(WireError::Truncated)?;
         let s = self.b.get(self.at..end).ok_or(WireError::Truncated)?;
         self.at = end;
         Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
 
-    fn bytes(&mut self, len: usize) -> Result<&'a [u8], WireError> {
+    pub(super) fn bytes(&mut self, len: usize) -> Result<&'a [u8], WireError> {
         let end = self.at.checked_add(len).ok_or(WireError::Truncated)?;
         let next = pad4_checked(end).ok_or(WireError::Truncated)?;
         if next > self.b.len() {

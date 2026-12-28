@@ -6,6 +6,10 @@ import {
   NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS,
   NV_BOX_BORDERS_ANY_SIDE_MASK,
   NV_BOX_BORDERS_BORDER_STYLE_MAX,
+  NV_BOX_BORDERS_DASH_ALIGN_MASK,
+  NV_BOX_BORDERS_DASH_ALIGN_SHIFT,
+  NV_BOX_BORDERS_DASH_CAP_MASK,
+  NV_BOX_BORDERS_DASH_WORDS,
   NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
   NV_BOX_BORDERS_FLAG_LOGICAL_INLINE,
   NV_BOX_BORDERS_FLAG_RING_COLOR,
@@ -15,6 +19,7 @@ import {
   NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH,
   NV_BOX_BORDERS_FLAG_RING_WIDTH,
   NV_BOX_BORDERS_HEADER_WORDS,
+  NV_BOX_BORDERS_MAX_WORDS,
   NV_BOX_BORDERS_RING_ANY_MASK,
   NV_BOX_BORDERS_RING_WORDS,
   NV_BOX_BORDERS_SEMANTIC_WORDS,
@@ -25,12 +30,18 @@ import {
   NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
   NV_BOX_BORDERS_STYLE_BITS_SHIFT,
   NV_BOX_BORDERS_STYLE_MASK,
+  NV_DASH_ALIGN_EVEN,
+  NV_DASH_ALIGN_MAX,
+  NV_DASH_ALIGN_RAW,
   NV_SEMANTIC_COLOR_COUNT,
   NV_SEMANTIC_SLOT_ALPHA_FLAG,
   NV_SEMANTIC_SLOT_NONE_RAW,
   NV_SEMANTIC_SLOT_ROLE_MASK,
+  NV_STROKE_CAP_BUTT,
+  NV_STROKE_CAP_MAX,
+  NV_STROKE_CAP_ROUND,
 } from '../generated/nv_abi.generated.ts';
-import { NvBorderStyle, VisualTable } from '../generated/nv_tables.generated.ts';
+import { NvBorderStyle, NvCornerCurve, VisualTable } from '../generated/nv_tables.generated.ts';
 
 /** Resource kind key of `nv.res.box_borders` (`BoxBorders::KIND`). */
 export const NV_BOX_BORDERS_KIND = VisualTable.resourceKinds.boxBorders;
@@ -40,6 +51,19 @@ export const NV_DEFAULT_RING_COLOR_RGBA = 0x80f6823b;
 
 /** Minimum border/outline width (`1.5px`) required to render twin lines for `BorderStyle::Double`. */
 export const NV_BORDER_DOUBLE_MIN_WIDTH = NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS * 0.1;
+
+export interface DashPattern {
+  readonly on: number;
+  readonly off: number;
+  readonly cap: number;
+  readonly align: number;
+}
+
+export interface ResolvedDash {
+  readonly on: number;
+  readonly off: number;
+  readonly cap: number;
+}
 
 export interface BoxBorders {
   readonly sideWidthMask: number;
@@ -55,6 +79,7 @@ export interface BoxBorders {
   readonly ringOffsetWidth: number;
   readonly ringOffsetColor: number;
   readonly ringInset: boolean;
+  readonly dash: DashPattern | null;
 }
 
 export interface ResolvedSideBorder {
@@ -74,6 +99,7 @@ export interface ResolvedRing {
 export interface ResolvedBoxBorders {
   readonly sides: readonly [ResolvedSideBorder, ResolvedSideBorder, ResolvedSideBorder, ResolvedSideBorder];
   readonly ring: ResolvedRing | null;
+  readonly dash: DashPattern | null;
 }
 
 const NEG_ZERO_BITS = 0x80000000;
@@ -87,7 +113,6 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
   const hasSides = (flags & NV_BOX_BORDERS_ANY_SIDE_MASK) !== 0;
   const hasRing = (flags & NV_BOX_BORDERS_RING_ANY_MASK) !== 0;
   const hasSem = (flags & NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS) !== 0;
-  if (!hasSides && !hasRing) return null;
   if ((flags & NV_BOX_BORDERS_FLAG_RING_INSET) !== 0 && (flags & NV_BOX_BORDERS_FLAG_RING_INSET_SET) === 0) {
     return null;
   }
@@ -106,12 +131,14 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     }
   }
 
-  const expectedWords =
+  const baseWords =
     NV_BOX_BORDERS_HEADER_WORDS +
     (hasSides ? NV_BOX_BORDERS_SIDES_WORDS : 0) +
     (hasRing ? NV_BOX_BORDERS_RING_WORDS : 0) +
     (hasSem ? NV_BOX_BORDERS_SEMANTIC_WORDS : 0);
-  if (words !== expectedWords) return null;
+  const hasDash = words === baseWords + NV_BOX_BORDERS_DASH_WORDS;
+  if ((words !== baseWords && !hasDash) || words > NV_BOX_BORDERS_MAX_WORDS) return null;
+  if (!hasSides && !hasRing && !hasDash) return null;
 
   const sw = (flags >>> NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0f;
   const sc = (flags >>> NV_BOX_BORDERS_SIDE_COLOR_SHIFT) & 0x0f;
@@ -196,6 +223,27 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
       anyBound = true;
     }
     if (!anyBound) return null;
+    cursor += NV_BOX_BORDERS_SEMANTIC_WORDS;
+  }
+
+  let dash: DashPattern | null = null;
+  if (hasDash) {
+    const rawOn = view.getUint32(cursor * 4, true);
+    const rawOff = view.getUint32((cursor + 1) * 4, true);
+    const meta = view.getUint32((cursor + 2) * 4, true);
+    if (rawOn === NEG_ZERO_BITS || rawOff === NEG_ZERO_BITS) return null;
+    const on = view.getFloat32(cursor * 4, true);
+    const off = view.getFloat32((cursor + 1) * 4, true);
+    if (!Number.isFinite(on) || on < 0 || !Number.isFinite(off) || off < 0) return null;
+    const period = on + off;
+    if (!Number.isFinite(period) || !(period > 0)) return null;
+    const usedMask =
+      NV_BOX_BORDERS_DASH_CAP_MASK | (NV_BOX_BORDERS_DASH_ALIGN_MASK << NV_BOX_BORDERS_DASH_ALIGN_SHIFT);
+    if ((meta & ~usedMask) !== 0) return null;
+    const cap = meta & NV_BOX_BORDERS_DASH_CAP_MASK;
+    const align = (meta >>> NV_BOX_BORDERS_DASH_ALIGN_SHIFT) & NV_BOX_BORDERS_DASH_ALIGN_MASK;
+    if (cap > NV_STROKE_CAP_MAX || align > NV_DASH_ALIGN_MAX) return null;
+    dash = { on, off, cap, align };
   }
 
   return {
@@ -212,6 +260,7 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     ringOffsetWidth,
     ringOffsetColor,
     ringInset: (flags & NV_BOX_BORDERS_FLAG_RING_INSET) !== 0,
+    dash,
   };
 }
 
@@ -233,7 +282,7 @@ export function resolveBoxBorders(
   const effBaseW = effBaseStyle === NvBorderStyle.NONE ? 0 : rawBase;
   const def: ResolvedSideBorder = { width: effBaseW, color: baseColor >>> 0, style: effBaseStyle };
   if (borders === null) {
-    return { sides: [def, def, def, def], ring: null };
+    return { sides: [def, def, def, def], ring: null, dash: null };
   }
 
   const hasSides = (borders.sideWidthMask | borders.sideColorMask | borders.sideStyleMask) !== 0;
@@ -266,5 +315,136 @@ export function resolveBoxBorders(
   return {
     sides: [resolveSide(0), resolveSide(1), resolveSide(2), resolveSide(3)],
     ring,
+    dash: borders.dash,
   };
+}
+
+/**
+ * Effective uniform border width (`BorderStyle::None -> 0`); for non-uniform sides returns
+ * the minimum side width so inset geometry (such as inset shadows) never clips into thinner edges.
+ */
+export function uniformWidth(resolved: ResolvedBoxBorders): number {
+  const eff = (s: ResolvedSideBorder): number =>
+    s.style === NvBorderStyle.NONE || !Number.isFinite(s.width) || s.width <= 0 ? 0 : s.width;
+  const [t, r, b, l] = resolved.sides;
+  return Math.min(eff(t), eff(r), eff(b), eff(l));
+}
+
+/**
+ * Resolves a border's `BorderStyle` and optional custom `DashPattern` into path-level `ResolvedDash`
+ * intervals matching Rust `nativeview_engine::resolve_dash_pattern`, preserving
+ * `path_on + path_off == v_on + v_off` under round/square cap compensation.
+ */
+export function resolveDashPattern(
+  borderStyle: number,
+  strokeWidth: number,
+  perimeterPx: number,
+  pattern: DashPattern | null = null,
+): ResolvedDash | null {
+  if (!Number.isFinite(strokeWidth) || !(strokeWidth > 0)) return null;
+  if (borderStyle !== NvBorderStyle.DASHED && borderStyle !== NvBorderStyle.DOTTED) return null;
+  let vOn: number;
+  let vOff: number;
+  let cap: number;
+  let align: number;
+  if (pattern !== null) {
+    vOn = cleanNonNeg(pattern.on);
+    vOff = cleanNonNeg(pattern.off);
+    cap = pattern.cap >= 0 && pattern.cap <= NV_STROKE_CAP_MAX ? pattern.cap : NV_STROKE_CAP_BUTT;
+    align = pattern.align >= 0 && pattern.align <= NV_DASH_ALIGN_MAX ? pattern.align : NV_DASH_ALIGN_RAW;
+  } else if (borderStyle === NvBorderStyle.DASHED) {
+    vOn = Math.max(strokeWidth * 3, 3);
+    vOff = Math.max(strokeWidth * 2, 2);
+    cap = NV_STROKE_CAP_BUTT;
+    align = NV_DASH_ALIGN_RAW;
+  } else {
+    const step = Math.max(strokeWidth * 2, 2);
+    vOn = strokeWidth;
+    vOff = Math.max(step - strokeWidth, strokeWidth);
+    cap = NV_STROKE_CAP_ROUND;
+    align = NV_DASH_ALIGN_RAW;
+  }
+  if (!(vOff > 0)) return null;
+  const rawPeriod = vOn + vOff;
+  if (!Number.isFinite(rawPeriod) || !(rawPeriod > 0)) return null;
+
+  if (align === NV_DASH_ALIGN_EVEN && Number.isFinite(perimeterPx) && perimeterPx > 0) {
+    const count = Math.max(Math.round(perimeterPx / rawPeriod), 1);
+    if (Number.isFinite(count) && count > 0) {
+      const targetPeriod = perimeterPx / count;
+      if (Number.isFinite(targetPeriod) && targetPeriod > 0) {
+        const scale = targetPeriod / rawPeriod;
+        vOn *= scale;
+        vOff *= scale;
+      }
+    }
+  }
+
+  const period = vOn + vOff;
+  if (!Number.isFinite(period) || !(period > 0)) return null;
+
+  let on = vOn;
+  let off = vOff;
+  if (cap !== NV_STROKE_CAP_BUTT) {
+    on = Math.max(vOn - strokeWidth, 0);
+    off = Math.max(period - on, 0);
+  }
+  if (!Number.isFinite(on) || !Number.isFinite(off) || !(off > 0)) return null;
+  return { on, off, cap };
+}
+
+const GL_NODES = [0.04691008, 0.23076534, 0.5, 0.76923466, 0.95308992] as const;
+const GL_WEIGHTS = [0.11846344, 0.23931434, 0.28444444, 0.23931434, 0.11846344] as const;
+
+function cubicArcLength(
+  p0x: number, p0y: number, p1x: number, p1y: number,
+  p2x: number, p2y: number, p3x: number, p3y: number,
+): number {
+  const ax = p1x - p0x, ay = p1y - p0y;
+  const bx = p2x - p1x, by = p2y - p1y;
+  const cx = p3x - p2x, cy = p3y - p2y;
+  let sum = 0;
+  for (let i = 0; i < 5; i++) {
+    const t = GL_NODES[i]!;
+    const mt = 1 - t;
+    const dx = 3 * mt * mt * ax + 6 * mt * t * bx + 3 * t * t * cx;
+    const dy = 3 * mt * mt * ay + 6 * mt * t * by + 3 * t * t * cy;
+    sum += GL_WEIGHTS[i]! * Math.hypot(dx, dy);
+  }
+  return sum;
+}
+
+/** Exact perimeter in logical pixels of a rounded rectangle `(w x h)` with uniform radius `r`. */
+export function rrectPerimeter(
+  w: number,
+  h: number,
+  r: number,
+  cornerCurve: number = NvCornerCurve.CIRCULAR,
+): number {
+  if (!Number.isFinite(w) || !Number.isFinite(h) || !(w > 0) || !(h > 0)) return 0;
+  const rc = Number.isFinite(r) && r > 0 ? Math.min(r, 0.5 * w, 0.5 * h) : 0;
+  if (!(rc > 0)) return 2 * (w + h);
+  const circular = 2 * (w + h) - (8 - 2 * Math.PI) * rc;
+  if (cornerCurve !== NvCornerCurve.CONTINUOUS) return circular;
+  const ext = 1.528665;
+  const maxP = Math.min(w * 0.5, h * 0.5);
+  const s = Math.max(0, Math.min(1, (maxP / rc - 1) / (ext - 1)));
+  if (s <= 1e-4) return circular;
+  const alpha = s * ((27 * Math.PI) / 180);
+  const sinA = Math.sin(alpha);
+  const cosA = Math.cos(alpha);
+  const u1x = 1 - sinA;
+  const u1y = 1 - cosA;
+  const d = Math.tan(alpha * 0.5);
+  const xb = u1x + d * cosA;
+  const xa = xb + (1.5 * d * d) / sinA;
+  const p = (1 + (ext - 1) * s) * rc;
+  const delta = Math.PI * 0.5 - 2 * alpha;
+  const arcK = (4 / 3) * Math.tan(delta * 0.25);
+  const c2ax = (u1x - arcK * cosA) * rc;
+  const c2ay = (u1y + arcK * sinA) * rc;
+  const straight = 2 * Math.max(w - 2 * p, 0) + 2 * Math.max(h - 2 * p, 0);
+  const seg1 = cubicArcLength(p, 0, xa * rc, 0, xb * rc, 0, u1x * rc, u1y * rc);
+  const seg2 = cubicArcLength(u1x * rc, u1y * rc, c2ax, c2ay, c2ay, c2ax, u1y * rc, u1x * rc);
+  return straight + 4 * (2 * seg1 + seg2);
 }

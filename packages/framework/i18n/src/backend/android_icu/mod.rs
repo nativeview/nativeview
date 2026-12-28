@@ -270,8 +270,12 @@ fn active_ops() -> Option<BaseOpsGuard> {
 }
 
 #[inline]
-pub(super) fn call_utf8_into(out: &mut String, mut f: impl FnMut(*mut u8, usize) -> isize) -> bool {
-    let mut stack = [0u8; STACK_BUF_CAP];
+pub(super) fn call_utf8_capped_into<const STACK: usize>(
+    out: &mut String,
+    max_retry_cap: usize,
+    mut f: impl FnMut(*mut u8, usize) -> isize,
+) -> bool {
+    let mut stack = [0u8; STACK];
     let n = f(stack.as_mut_ptr(), stack.len());
     if n < 0 {
         return false;
@@ -284,7 +288,7 @@ pub(super) fn call_utf8_into(out: &mut String, mut f: impl FnMut(*mut u8, usize)
         out.push_str(s);
         return true;
     }
-    if len > MAX_RETRY_CAP {
+    if len > max_retry_cap {
         return false;
     }
     let mut heap = vec![0u8; len];
@@ -297,6 +301,11 @@ pub(super) fn call_utf8_into(out: &mut String, mut f: impl FnMut(*mut u8, usize)
     };
     out.push_str(s);
     true
+}
+
+#[inline]
+pub(super) fn call_utf8_into(out: &mut String, f: impl FnMut(*mut u8, usize) -> isize) -> bool {
+    call_utf8_capped_into::<STACK_BUF_CAP>(out, MAX_RETRY_CAP, f)
 }
 
 /// Queries the active OS default locale via Android `ULocale.getDefault()`.

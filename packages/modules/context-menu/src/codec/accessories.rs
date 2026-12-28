@@ -4,7 +4,7 @@
 use nativeview_abi::NodeId;
 
 use crate::types::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    AccessoryAlignment, AccessoryDelayMs, AccessoryEdge, AccessoryLocation, AccessoryTransition,
     CONTEXT_MENU_ACCESSORY_WORDS, CONTEXT_MENU_MAX_ACCESSORIES,
     CONTEXT_MENU_MAX_TRANSITION_DELAY_MS, MenuAccessory,
 };
@@ -30,7 +30,7 @@ pub struct ContextMenuAccessoryRef {
     /// Entrance/exit transition style.
     pub transition: AccessoryTransition,
     /// Entrance transition delay in milliseconds (`0..=1000`).
-    pub transition_delay_ms: u16,
+    pub transition_delay_ms: AccessoryDelayMs,
 }
 
 impl ContextMenuAccessoryRef {
@@ -151,7 +151,7 @@ pub(crate) fn pack_accessory_meta(acc: &MenuAccessory) -> u32 {
 
 #[inline]
 pub(crate) fn pack_accessory_transition(acc: &MenuAccessory) -> u32 {
-    (acc.transition as u32) | (u32::from(acc.transition_delay_ms) << 16)
+    (acc.transition as u32) | (u32::from(acc.transition_delay_ms.raw()) << 16)
 }
 
 #[inline]
@@ -193,7 +193,7 @@ pub(crate) fn decode_accessory_words(chunk: &[u32]) -> Option<ContextMenuAccesso
         offset_y,
         interactive: interactive_raw != 0,
         transition,
-        transition_delay_ms: delay_ms as u16,
+        transition_delay_ms: AccessoryDelayMs(delay_ms as u16),
     })
 }
 
@@ -204,7 +204,7 @@ pub(crate) fn write_accessories(accessories: &[MenuAccessory], out: &mut Vec<u32
     for acc in accessories {
         if !acc.offset_x.is_finite()
             || !acc.offset_y.is_finite()
-            || u32::from(acc.transition_delay_ms) > CONTEXT_MENU_MAX_TRANSITION_DELAY_MS
+            || u32::from(acc.transition_delay_ms.raw()) > CONTEXT_MENU_MAX_TRANSITION_DELAY_MS
         {
             return false;
         }

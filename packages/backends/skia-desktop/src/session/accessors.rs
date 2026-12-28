@@ -7,8 +7,8 @@ use nativeview_engine::{LayoutRect, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
 
 use crate::session::{DesktopSession, ShellSkiaBackend};
-use nativeview_engine::TextExchange;
 use crate::{DesktopApp, LayoutEngineChoice};
+use nativeview_engine::TextExchange;
 
 impl<A: DesktopApp> DesktopSession<A> {
     /// Records the [`LayoutEngineChoice`] associated with this session's replica.
@@ -81,6 +81,11 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.status_banner = banner;
             self.pixel_buffer_dirty = true;
         }
+    }
+
+    /// Drains queued `HotPatchMsg::DevStatus` messages received from `nv dev` for DevTools forwarding.
+    pub fn drain_dev_statuses(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_dev_statuses)
     }
 
     /// Returns the currently focused [`NodeId`], if any.
@@ -169,5 +174,44 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Marks the cached offscreen [`PixelBuffer`] dirty so the next raster pass repaints it.
     pub fn mark_pixel_buffer_dirty(&mut self) {
         self.pixel_buffer_dirty = true;
+    }
+
+    /// Updates host display/window corner radii on both the local layout engine (for
+    /// `CornerRadiusMode::Concentric`) and the mounted app via the canonical zero-alloc
+    /// `NV_EVENT_WINDOW_DISPLAY_CORNERS` host push event.
+    pub fn set_display_corners(&mut self, corners: nativeview_abi::DisplayCornerRadii) -> bool {
+        let clean = corners.sanitized();
+        let layout_changed = self.replica.backend_mut().set_display_corners(clean);
+        let payload = clean.to_le_bytes();
+        const BATCH_LEN: usize = match nativeview_abi::single_record_batch_len(
+            nativeview_abi::NV_WINDOW_DISPLAY_CORNERS_BYTES as usize,
+        ) {
+            Some(n) => n,
+            None => 0,
+        };
+        let mut buf = [0u8; BATCH_LEN];
+        let app_handled = match nativeview_abi::encode_single_push_into(
+            &mut buf,
+            nativeview_abi::NV_SERVICE_WINDOW,
+            nativeview_abi::NV_EVENT_WINDOW_DISPLAY_CORNERS,
+            &payload,
+        ) {
+            Ok(batch) => self.app.dispatch_host_batch(batch),
+            Err(_) => false,
+        };
+        if app_handled {
+            self.pixel_buffer_dirty = true;
+            if self.replica.store().frame() > 0 {
+                let _ = self.render_and_rasterize();
+            }
+        } else if layout_changed {
+            self.pixel_buffer_dirty = true;
+            if self.replica.store().frame() > 0 {
+                let _ = self
+                    .replica
+                    .commit_changes(&nativeview_store::ChangeSet::default());
+            }
+        }
+        layout_changed || app_handled
     }
 }

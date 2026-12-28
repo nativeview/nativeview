@@ -317,6 +317,14 @@ fn dom_maintain_scroll_vertical_zero_top_scrolled_chrome_no_double_adjust_and_no
         (sc, items)
     };
     backend.commit(&store, &changes).expect("initial commit");
+    let mut init_batch = EventBatchBuf::new();
+    backend.drain_events(&mut init_batch);
+    let init_y = init_batch
+        .as_validated()
+        .iter()
+        .find(|e| e.node() == scroller && e.scroll_event() == Some(ScrollEvent::Scroll))
+        .map(|e| e.y());
+    assert!(init_y.is_some_and(|y| y.abs() <= 1.0), "initial commit must seed scroll y=0, got {init_y:?}");
 
     let sc_el = query_node(&container, scroller).expect("scroller el");
     assert_eq!(sc_el.scroll_top(), 0);
@@ -818,3 +826,6 @@ mod scroll_probe;
 
 #[path = "wasm_dom/focus.rs"]
 mod focus;
+
+#[path = "wasm_dom/decorations.rs"]
+mod decorations;

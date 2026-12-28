@@ -137,15 +137,12 @@ impl BlurMaterial {
     /// Returns `Err(())` for out-of-range values (`> NV_BLUR_MATERIAL_MAX`).
     #[inline]
     pub const fn from_hint_word(word: u32) -> Result<Option<Self>, ()> {
-        match word {
-            NV_BLUR_MATERIAL_NONE => Ok(None),
-            NV_BLUR_MATERIAL_ULTRA_THIN => Ok(Some(Self::UltraThin)),
-            NV_BLUR_MATERIAL_THIN => Ok(Some(Self::Thin)),
-            NV_BLUR_MATERIAL_REGULAR => Ok(Some(Self::Regular)),
-            NV_BLUR_MATERIAL_THICK => Ok(Some(Self::Thick)),
-            NV_BLUR_MATERIAL_CHROME => Ok(Some(Self::Chrome)),
-            NV_BLUR_MATERIAL_SYSTEM_MATERIAL => Ok(Some(Self::SystemMaterial)),
-            _ => Err(()),
+        if word == NV_BLUR_MATERIAL_NONE {
+            return Ok(None);
+        }
+        match Self::try_from_word(word - 1) {
+            Some(mat) => Ok(Some(mat)),
+            None => Err(()),
         }
     }
 
@@ -153,9 +150,10 @@ impl BlurMaterial {
     /// [`nativeview_tables::filter::FilterListView::material_hint`].
     #[inline]
     pub const fn from_hint(hint: u8) -> Option<Self> {
-        match Self::from_hint_word(hint as u32) {
-            Ok(mat) => mat,
-            Err(()) => None,
+        if hint == 0 {
+            None
+        } else {
+            Self::try_from_word((hint - 1) as u32)
         }
     }
 

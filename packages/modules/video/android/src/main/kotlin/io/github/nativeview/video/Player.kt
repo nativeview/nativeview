@@ -59,17 +59,26 @@ class AndroidMediaBackend(
 
     @Volatile
     private var released: Boolean = false
+    private var loopbackDataSource: LoopbackMediaDataSource? = null
 
     override fun setDataSource(context: Context, uri: Uri) {
         synchronized(playerLock) {
             if (released) throw IllegalStateException("MediaPlayer already released")
+            runCatching { loopbackDataSource?.close() }
+            loopbackDataSource = null
             player.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            player.setDataSource(context, uri)
+            val loopback = LoopbackMediaDataSource.fromUri(uri)
+            if (loopback != null) {
+                loopbackDataSource = loopback
+                player.setDataSource(loopback)
+            } else {
+                player.setDataSource(context, uri)
+            }
         }
     }
 
@@ -99,6 +108,8 @@ class AndroidMediaBackend(
     override fun reset() {
         synchronized(playerLock) {
             if (released) return
+            runCatching { loopbackDataSource?.close() }
+            loopbackDataSource = null
             runCatching { player.reset() }
         }
     }
@@ -107,6 +118,8 @@ class AndroidMediaBackend(
         synchronized(playerLock) {
             if (released) return
             released = true
+            runCatching { loopbackDataSource?.close() }
+            loopbackDataSource = null
             runCatching {
                 player.setOnPreparedListener(null)
                 player.setOnCompletionListener(null)
@@ -297,6 +310,7 @@ interface VideoEventSink {
     fun emitProgress(surfaceToken: Long, sessionId: Int, positionMs: Long, durationMs: Long, bufferedMs: Long)
     fun emitEnded(surfaceToken: Long, sessionId: Int)
     fun emitError(surfaceToken: Long, sessionId: Int, code: Int, message: String)
+    fun emitPipChanged(surfaceToken: Long, sessionId: Int, active: Boolean, rejected: Boolean, requestGen: Int) {}
 }
 
 /** Default [VideoEventSink] forwarding to JNI [VideoHostBridge] when sink pointers are attached. */
@@ -353,5 +367,17 @@ class BridgeVideoEventSink(
         val p = pointers ?: return
         if (surfaceToken == 0L) return
         VideoHostBridge.emitError(p.fnPtr, p.ctxPtr, surfaceToken, sessionId, code, message)
+    }
+
+    override fun emitPipChanged(
+        surfaceToken: Long,
+        sessionId: Int,
+        active: Boolean,
+        rejected: Boolean,
+        requestGen: Int,
+    ) {
+        val p = pointers ?: return
+        if (surfaceToken == 0L) return
+        VideoHostBridge.emitPipChanged(p.fnPtr, p.ctxPtr, surfaceToken, sessionId, active, rejected, requestGen)
     }
 }

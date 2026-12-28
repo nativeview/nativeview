@@ -4,7 +4,11 @@ use std::collections::VecDeque;
 
 use crate::error::HttpError;
 
-use super::{DEFAULT_MAX_SSE_EVENT_BYTES, SseEvent, SseStreamError};
+use super::{DEFAULT_MAX_SSE_EVENT_BYTES, SseEvent, SseRetryMs, SseStreamError};
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Utf8TailLen(u8);
 
 /// Incremental WHATWG EventSource parser handling arbitrary chunk boundaries, UTF-8 BOM,
 /// split multi-byte UTF-8 sequences, CR/LF/CRLF endings, comments, multi-line `data:`,
@@ -15,7 +19,7 @@ pub struct SseParser {
     started: bool,
     pending_cr: bool,
     utf8_tail: [u8; 4],
-    utf8_tail_len: u8,
+    utf8_tail_len: Utf8TailLen,
     max_event_bytes: usize,
     overflowed: Option<(usize, usize)>,
     line_buf: String,
@@ -25,7 +29,7 @@ pub struct SseParser {
     pending_id: String,
     has_pending_id: bool,
     last_event_id: String,
-    retry_ms: Option<u64>,
+    retry_ms: Option<SseRetryMs>,
     pending_events: VecDeque<SseEvent>,
 }
 
@@ -49,7 +53,7 @@ impl SseParser {
             started: false,
             pending_cr: false,
             utf8_tail: [0u8; 4],
-            utf8_tail_len: 0,
+            utf8_tail_len: Utf8TailLen(0),
             max_event_bytes: max_event_bytes.max(1),
             overflowed: None,
             line_buf: String::new(),
@@ -93,12 +97,15 @@ impl SseParser {
     /// Returns the latest server-provided `retry:` delay in milliseconds, if any.
     #[must_use]
     pub const fn retry_ms(&self) -> Option<u64> {
-        self.retry_ms
+        match self.retry_ms {
+            Some(ms) => Some(ms.0),
+            None => None,
+        }
     }
 
     /// Sets the active server-provided `retry:` hint in milliseconds (used when restoring state).
     pub fn set_retry_ms(&mut self, retry_ms: Option<u64>) {
-        self.retry_ms = retry_ms;
+        self.retry_ms = retry_ms.map(SseRetryMs);
     }
 
     /// Returns the configured maximum buffered event size in bytes.
@@ -112,7 +119,7 @@ impl SseParser {
     pub fn reset_for_reconnect(&mut self) {
         self.started = false;
         self.pending_cr = false;
-        self.utf8_tail_len = 0;
+        self.utf8_tail_len = Utf8TailLen(0);
         self.overflowed = None;
         self.line_buf.clear();
         self.data_buf.clear();
@@ -156,8 +163,8 @@ impl SseParser {
 
         // Complete any pending BOM / multi-byte UTF-8 sequence using a tiny stack buffer
         // so we never concatenate or copy `chunk` onto the heap.
-        if !self.started || self.utf8_tail_len > 0 {
-            let tail_len = usize::from(self.utf8_tail_len);
+        if !self.started || self.utf8_tail_len.0 > 0 {
+            let tail_len = usize::from(self.utf8_tail_len.0);
             if !self.started {
                 let need_bom = 3usize.saturating_sub(tail_len);
                 let take = slice.len().min(need_bom);
@@ -167,17 +174,17 @@ impl SseParser {
                 let total = tail_len + take;
                 if total < 3 && bom_probe[..total] == [0xEF, 0xBB, 0xBF][..total] {
                     self.utf8_tail[..total].copy_from_slice(&bom_probe[..total]);
-                    self.utf8_tail_len = total as u8;
+                    self.utf8_tail_len = Utf8TailLen(total as u8);
                     return Ok(());
                 }
                 self.started = true;
                 if total == 3 && bom_probe == [0xEF, 0xBB, 0xBF] {
-                    self.utf8_tail_len = 0;
+                    self.utf8_tail_len = Utf8TailLen(0);
                     slice = &slice[take..];
                 }
             }
-            if self.utf8_tail_len > 0 {
-                let tail_len = usize::from(self.utf8_tail_len);
+            if self.utf8_tail_len.0 > 0 {
+                let tail_len = usize::from(self.utf8_tail_len.0);
                 let take = slice.len().min(4);
                 let mut probe = [0u8; 8];
                 probe[..tail_len].copy_from_slice(&self.utf8_tail[..tail_len]);
@@ -189,7 +196,7 @@ impl SseParser {
                     match core::str::from_utf8(&probe[pos..probe_len]) {
                         Ok(valid) => {
                             self.push_str(valid)?;
-                            self.utf8_tail_len = 0;
+                            self.utf8_tail_len = Utf8TailLen(0);
                             slice = &slice[take..];
                             finished_tail = true;
                             break;
@@ -204,7 +211,7 @@ impl SseParser {
                                 }
                                 pos += valid_len;
                                 if pos >= tail_len {
-                                    self.utf8_tail_len = 0;
+                                    self.utf8_tail_len = Utf8TailLen(0);
                                     slice = &slice[pos - tail_len..];
                                     finished_tail = true;
                                     break;
@@ -214,14 +221,14 @@ impl SseParser {
                                 None => {
                                     let rem = probe_len - pos;
                                     self.utf8_tail[..rem].copy_from_slice(&probe[pos..probe_len]);
-                                    self.utf8_tail_len = rem as u8;
+                                    self.utf8_tail_len = Utf8TailLen(rem as u8);
                                     return Ok(());
                                 }
                                 Some(invalid_len) => {
                                     self.push_str("\u{FFFD}")?;
                                     pos += invalid_len;
                                     if pos >= tail_len {
-                                        self.utf8_tail_len = 0;
+                                        self.utf8_tail_len = Utf8TailLen(0);
                                         slice = &slice[pos - tail_len..];
                                         finished_tail = true;
                                         break;
@@ -232,7 +239,7 @@ impl SseParser {
                     }
                 }
                 if !finished_tail {
-                    self.utf8_tail_len = 0;
+                    self.utf8_tail_len = Utf8TailLen(0);
                 }
             }
         }
@@ -256,7 +263,7 @@ impl SseParser {
                         None => {
                             let rem = slice.len() - pos;
                             self.utf8_tail[..rem].copy_from_slice(&slice[pos..]);
-                            self.utf8_tail_len = rem as u8;
+                            self.utf8_tail_len = Utf8TailLen(rem as u8);
                             break;
                         }
                         Some(invalid_len) => {
@@ -273,10 +280,10 @@ impl SseParser {
     /// Flushes any incomplete UTF-8 tail at stream EOF (does NOT dispatch an unterminated event
     /// without a blank line, matching WHATWG EventSource §9.2.6).
     pub fn finish(&mut self) {
-        if self.utf8_tail_len > 0 {
-            let len = usize::from(self.utf8_tail_len);
+        if self.utf8_tail_len.0 > 0 {
+            let len = usize::from(self.utf8_tail_len.0);
             let tail = self.utf8_tail;
-            self.utf8_tail_len = 0;
+            self.utf8_tail_len = Utf8TailLen(0);
             if !self.started {
                 self.started = true;
                 if len == 3 && tail[..3] == [0xEF, 0xBB, 0xBF] {
@@ -421,7 +428,7 @@ impl SseParser {
                     && value.bytes().all(|b| b.is_ascii_digit())
                     && let Ok(ms) = value.parse::<u64>()
                 {
-                    self.retry_ms = Some(ms);
+                    self.retry_ms = Some(SseRetryMs(ms));
                 }
             }
             _ => {}

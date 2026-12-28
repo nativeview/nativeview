@@ -69,6 +69,14 @@ template <class Map>
   return s != nullptr && host::leaf_owns_native_pointer(s->defer_to_children(), *s) ? s : nullptr;
 }
 
+/// True when `node_id` owns primary pointer handling and its range is non-degenerate (`slider`, `stepper`).
+template <class Map>
+[[nodiscard]] inline bool owns_non_degenerate_pointer(const Map& entries, uint32_t node_id,
+                                                      const nv::win::WinNativeViewHandle& handle) noexcept {
+  const auto* s = pointer_owner_state(entries, node_id, handle);
+  return s != nullptr && !s->has_degenerate_range();
+}
+
 #if defined(_WIN32)
 
 /// Tracks last-applied Win32 child-HWND bounds and clip region to avoid redundant `SetWindowPos`
@@ -273,6 +281,14 @@ inline bool route_notify(uint32_t msg, intptr_t lparam, intptr_t* out_result, No
   if (msg != WM_NOTIFY || !on_notify(static_cast<LPARAM>(lparam))) return false;
   if (out_result != nullptr) *out_result = 0;
   return true;
+}
+
+/// Updates `host_slot` from `ctx.host` and routes `WM_NOTIFY` to `(owner->*notify_fn)(lparam)`.
+template <class Host, class SyncCtx, class Owner>
+inline bool handle_parent_notify(Host*& host_slot, SyncCtx& ctx, uint32_t msg, intptr_t lparam,
+                                 intptr_t* out_result, Owner* owner, bool (Owner::*notify_fn)(LPARAM)) {
+  host_slot = ctx.host;
+  return route_notify(msg, lparam, out_result, [&](LPARAM l) { return (owner->*notify_fn)(l); });
 }
 
 /// Destroys a child HWND and releases its cached GDI brush/placement state.

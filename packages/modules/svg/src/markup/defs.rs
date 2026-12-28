@@ -1,7 +1,5 @@
 //! `<clipPath>` (`userSpaceOnUse`) and `<filter>` (`<feGaussianBlur>`, `<feDropShadow>`) resolution.
 
-use std::collections::HashMap;
-
 use roxmltree::Node;
 
 use super::geometry::{build_geometry_path, cmd_coords, transform_path};
@@ -21,11 +19,9 @@ pub(super) enum ResolvedClip {
     Empty,
 }
 
-fn norm_zero(v: f32) -> f32 {
-    if v == 0.0 { 0.0 } else { v }
-}
+use nativeview_abi::norm_zero_f32 as norm_zero;
 
-fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
+pub(super) fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
     node.attribute("href")
         .or_else(|| node.attribute((XLINK_NS, "href")))
 }
@@ -33,12 +29,13 @@ fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
 /// Resolves `clip-path="url(#id)"` into [`ResolvedClip`] in `viewBox` space.
 pub(super) fn resolve_clip_path<'a>(
     id: &str,
-    builder: &Builder<'a>,
+    builder: &mut Builder<'a>,
     element_transform: Affine2D,
 ) -> Result<ResolvedClip, SvgMarkupError> {
     let target = *builder.by_id
         .get(id)
         .ok_or_else(|| invalid("clip-path", &format!("url(#{id})")))?;
+    builder.budget.charge_element(target)?;
     if !is_svg(target, "clipPath") {
         return Err(invalid("clip-path", &format!("url(#{id})")));
     }
@@ -90,7 +87,7 @@ fn parse_clip_rule(n: Node<'_, '_>) -> Result<FillRule, SvgMarkupError> {
 
 fn collect_clip_children<'a>(
     parent: Node<'a, 'a>,
-    builder: &Builder<'a>,
+    builder: &mut Builder<'a>,
     base_transform: Affine2D,
     fill_rule: &mut FillRule,
     out: &mut Vec<VectorPathCmd>,
@@ -99,7 +96,12 @@ fn collect_clip_children<'a>(
     if depth > 16 {
         return Err(SvgMarkupError::TooLarge);
     }
-    for child in parent.children().filter(Node::is_element) {
+    for child in parent.children() {
+        builder.budget.charge_visit()?;
+        if !child.is_element() {
+            continue;
+        }
+        builder.budget.charge_attr_bytes(child)?;
         if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
             continue;
         }
@@ -143,12 +145,13 @@ fn collect_clip_children<'a>(
 
 fn collect_clip_node<'a>(
     node: Node<'a, 'a>,
-    builder: &Builder<'a>,
+    builder: &mut Builder<'a>,
     tr: Affine2D,
     fill_rule: &mut FillRule,
     out: &mut Vec<VectorPathCmd>,
     depth: usize,
 ) -> Result<(), SvgMarkupError> {
+    builder.budget.charge_element(node)?;
     let name = node.tag_name().name();
     match name {
         "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => {
@@ -177,13 +180,15 @@ fn collect_clip_node<'a>(
 /// innermost-first [`LayerEffect`]s preserving primitive execution order.
 pub(super) fn resolve_filter<'a>(
     id: &str,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    builder: &mut Builder<'a>,
     element_transform: Affine2D,
     inherited_color: Option<ColorRgba>,
 ) -> Result<Vec<LayerEffect>, SvgMarkupError> {
-    let target = *by_id
+    let target = *builder
+        .by_id
         .get(id)
         .ok_or_else(|| invalid("filter", &format!("url(#{id})")))?;
+    builder.budget.charge_element(target)?;
     if !is_svg(target, "filter") {
         return Err(invalid("filter", &format!("url(#{id})")));
     }
@@ -200,7 +205,12 @@ pub(super) fn resolve_filter<'a>(
 
     let mut layers: Vec<LayerEffect> = Vec::new();
 
-    for child in target.children().filter(Node::is_element) {
+    for child in target.children() {
+        builder.budget.charge_visit()?;
+        if !child.is_element() {
+            continue;
+        }
+        builder.budget.charge_attr_bytes(child)?;
         if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
             continue;
         }

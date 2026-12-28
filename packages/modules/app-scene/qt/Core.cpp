@@ -47,6 +47,10 @@ nv::hybrid::AppSceneCapabilities QtAppSceneHost::capabilities(NvSurfaceToken) {
   };
 }
 
+void QtAppSceneHost::apply_progress(const detail::Progress& p) noexcept {
+  nv_as_linux_set_progress(desktop_app_uri_.c_str(), p.visible, p.failed, p.percent);
+}
+
 void QtAppSceneHost::setAppBadge(NvSurfaceToken, const std::optional<std::string>& label) {
   apply_linux_launcher_badge(desktop_app_uri_, label);
 }

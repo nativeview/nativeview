@@ -8,6 +8,7 @@
 //! Cargo feature flags.
 
 use nativeview_abi::hash::{HashMap, HashSet};
+use nativeview_abi::DisplayCornerRadii;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{Overlay, Responsive};
 
@@ -17,7 +18,8 @@ use crate::overlay_anchor::{
 };
 use crate::table_system::shadow::DomShadow;
 use crate::wasm::anchors::reconcile_anchor_targets_inner;
-use crate::wasm::box_shape::BoxShapeOverlayManager;
+use crate::wasm::box_shape::{BoxShapeOverlayManager, ConcentricShapeSink};
+use crate::wasm::concentric::ConcentricManager;
 use crate::wasm::layout_observer::LayoutObserver;
 use crate::wasm::scroll_dom::MaintainScrollState;
 use crate::wasm::theme_color::DocumentColorScheme;
@@ -152,7 +154,8 @@ pub(crate) fn ensure_anchor_fallback(
     Some(&mut **slot.get_or_insert_with(|| Box::new(AnchorFallbackState::default())))
 }
 
-/// Lazy hook slot for sparse custom `Visual::border_shape` / `clip_path` SVG overlays.
+/// Lazy hook slot for sparse custom `Visual::border_shape` / `clip_path` / `DashPattern` /
+/// `Cutout` SVG overlays.
 pub(crate) trait BoxShapeHook {
     fn clear(&mut self);
     fn remove(&mut self, id: NodeId);
@@ -160,14 +163,18 @@ pub(crate) trait BoxShapeHook {
     fn is_chrome_element(&self, parent: NodeId, el: &web_sys::Element) -> bool;
     fn is_tracked(&self, id: NodeId) -> bool;
     fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element);
+    fn concentric_sink(&self) -> ConcentricShapeSink;
+    #[allow(clippy::too_many_arguments)]
     fn sync(
         &mut self,
         doc: &web_sys::Document,
+        id_scope: Option<&str>,
         store: &NodeStore,
         changes: &ChangeSet,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
         dom_shadow: &mut DomShadow,
+        resync: &mut Vec<NodeId>,
     );
 }
 
@@ -178,16 +185,19 @@ impl BoxShapeHook for BoxShapeOverlayManager {
     fn is_chrome_element(&self, parent: NodeId, el: &web_sys::Element) -> bool { BoxShapeOverlayManager::is_chrome_element(self, parent, el) }
     fn is_tracked(&self, id: NodeId) -> bool { BoxShapeOverlayManager::is_tracked(self, id) }
     fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) { BoxShapeOverlayManager::reapply_cached_inline(self, id, el); }
+    fn concentric_sink(&self) -> ConcentricShapeSink { BoxShapeOverlayManager::concentric_sink(self) }
     fn sync(
         &mut self,
         doc: &web_sys::Document,
+        id_scope: Option<&str>,
         store: &NodeStore,
         changes: &ChangeSet,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
         dom_shadow: &mut DomShadow,
+        resync: &mut Vec<NodeId>,
     ) {
-        BoxShapeOverlayManager::sync(self, doc, store, changes, live_elements, retagged, dom_shadow);
+        BoxShapeOverlayManager::sync(self, doc, id_scope, store, changes, live_elements, retagged, dom_shadow, resync);
     }
 }
 
@@ -195,10 +205,70 @@ impl BoxShapeHook for BoxShapeOverlayManager {
 pub(crate) fn ensure_box_shape(
     slot: &mut Option<Box<dyn BoxShapeHook>>,
 ) -> Option<&mut dyn BoxShapeHook> {
-    if !nativeview_tables::usage::box_shape_used() {
+    if !nativeview_tables::usage::box_shape_used()
+        && !nativeview_tables::usage::box_borders_used()
+        && !nativeview_tables::usage::mask_image_used()
+        && !nativeview_tables::usage::concentric_corners_used()
+    {
         return None;
     }
     Some(&mut **slot.get_or_insert_with(|| Box::new(BoxShapeOverlayManager::default())))
+}
+
+/// Lazy hook slot for sparse `CornerRadiusMode::Concentric` geometric radius resolution.
+pub(crate) trait ConcentricHook {
+    fn clear(&mut self);
+    fn remove(&mut self, id: NodeId);
+    fn is_tracked(&self, id: NodeId) -> bool;
+    fn set_display_corners(&mut self, corners: DisplayCornerRadii);
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element);
+    #[allow(clippy::too_many_arguments)]
+    fn sync(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+        dom_shadow: &mut DomShadow,
+        shape_sink: Option<ConcentricShapeSink>,
+        resync: &mut Vec<NodeId>,
+    );
+}
+
+impl ConcentricHook for ConcentricManager {
+    fn clear(&mut self) { ConcentricManager::clear(self); }
+    fn remove(&mut self, id: NodeId) { let _ = ConcentricManager::remove(self, id); }
+    fn is_tracked(&self, id: NodeId) -> bool { ConcentricManager::is_tracked(self, id) }
+    fn set_display_corners(&mut self, corners: DisplayCornerRadii) { ConcentricManager::set_display_corners(self, corners); }
+    fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) { ConcentricManager::reapply_cached_inline(self, id, el); }
+    fn sync(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+        dom_shadow: &mut DomShadow,
+        shape_sink: Option<ConcentricShapeSink>,
+        resync: &mut Vec<NodeId>,
+    ) {
+        ConcentricManager::sync(self, store, changes, live_elements, retagged, dom_shadow, shape_sink, resync);
+    }
+}
+
+#[inline(always)]
+pub(crate) fn ensure_concentric(
+    slot: &mut Option<Box<dyn ConcentricHook>>,
+    display_corners: DisplayCornerRadii,
+) -> Option<&mut dyn ConcentricHook> {
+    if !nativeview_tables::usage::concentric_corners_used() {
+        return None;
+    }
+    let hook = slot.get_or_insert_with(|| {
+        let mut mgr = ConcentricManager::default();
+        mgr.set_display_corners(display_corners);
+        Box::new(mgr)
+    });
+    Some(&mut **hook)
 }
 
 /// Lazy hook slot for page-surface document `color-scheme` and `<meta name="theme-color">`.
@@ -378,7 +448,18 @@ pub(crate) trait LayoutObserverHook {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
+        media: &nativeview_tables::media::MediaEnv,
+        interaction: Option<&nativeview_engine::InteractionTracker>,
     );
+    fn refresh_style_visibility(
+        &mut self,
+        store: &NodeStore,
+        state: &WebEventState,
+        media: &nativeview_tables::media::MediaEnv,
+        interaction: Option<&nativeview_engine::InteractionTracker>,
+    );
+    /// Emits any pending style-driven visibility transitions after caller `RefCell` borrows drop.
+    fn flush_visibility_transitions(&mut self);
 }
 
 impl LayoutObserverHook for LayoutObserver {
@@ -396,8 +477,22 @@ impl LayoutObserverHook for LayoutObserver {
         state: &WebEventState,
         live_elements: &HashMap<NodeId, web_sys::Element>,
         retagged: &[NodeId],
+        media: &nativeview_tables::media::MediaEnv,
+        interaction: Option<&nativeview_engine::InteractionTracker>,
     ) {
-        LayoutObserver::sync(self, store, changes, state, live_elements, retagged);
+        LayoutObserver::sync(self, store, changes, state, live_elements, retagged, media, interaction);
+    }
+    fn refresh_style_visibility(
+        &mut self,
+        store: &NodeStore,
+        state: &WebEventState,
+        media: &nativeview_tables::media::MediaEnv,
+        interaction: Option<&nativeview_engine::InteractionTracker>,
+    ) {
+        LayoutObserver::refresh_style_visibility(self, store, state, media, interaction);
+    }
+    fn flush_visibility_transitions(&mut self) {
+        LayoutObserver::flush_visibility_transitions(self);
     }
 }
 
@@ -423,6 +518,7 @@ pub(crate) trait StyleSheetHook {
     fn class_naming(&self) -> crate::CssClassNaming;
     fn clear(&mut self);
     fn rule_count(&self) -> usize;
+    #[cfg(feature = "hydrate")]
     fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str);
     fn resolve_node(
         &mut self,
@@ -459,6 +555,7 @@ impl StyleSheetHook for crate::StyleSheetCache {
     fn rule_count(&self) -> usize {
         crate::StyleSheetCache::rule_count(self)
     }
+    #[cfg(feature = "hydrate")]
     fn seed_ssr_hashes_csv(&mut self, hashes_csv: &str) {
         crate::StyleSheetCache::seed_ssr_hashes(self, hashes_csv.split(','));
     }

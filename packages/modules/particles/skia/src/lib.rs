@@ -2,78 +2,31 @@
 //!
 //! Steps each emitter node's zero-allocation [`ParticlePool`] on VSync via [`CoalescedWake`],
 //! paints Confetti (with 3D tumble foreshortening), Circle, Star, Sparkle, and Ring shapes in
-//! [`SkiaPaintPhase::Foreground`], and returns to **0 Hz at rest** (`is_time_varying == false`
+//! `SkiaPaintPhase::Foreground`, and returns to **0 Hz at rest** (`is_time_varying == false`
 //! and no further wakes once all active particles expire and streaming is off).
 
 #![warn(missing_docs)]
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
 
-use nativeview_backend_skia::{PluginCanvas, SkiaPaintPhase, SkiaTableSystem};
+use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
 use nativeview_particles::{
     read_particle_config, EmissionMode, Particle, ParticleConfig, ParticlePool, ParticleShape,
     Particles,
 };
-use nativeview_resources::CoalescedWake;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::Layout;
 use skia_safe::{Color, Paint, PaintStyle, PathBuilder, Rect};
 
-struct NodeEmitterState {
-    pool: ParticlePool,
-    last_tick: Option<Instant>,
-    active_cache: bool,
-}
+use nativeview_particles::TimedNodeEmitter as NodeEmitterState;
 
-impl NodeEmitterState {
-    #[inline]
-    fn new(node: NodeId) -> Self {
-        Self {
-            pool: ParticlePool::with_salt(u64::from(node.raw())),
-            last_tick: None,
-            active_cache: false,
-        }
-    }
-}
-
+#[derive(Default)]
 struct ParticlesSkiaState {
-    nodes: Mutex<HashMap<NodeId, NodeEmitterState>>,
-    has_nodes: AtomicBool,
-    wake: CoalescedWake,
-    test_offset_ns: std::sync::atomic::AtomicU64,
-}
-
-impl Default for ParticlesSkiaState {
-    fn default() -> Self {
-        Self {
-            nodes: Mutex::new(HashMap::new()),
-            has_nodes: AtomicBool::new(false),
-            wake: CoalescedWake::default(),
-            test_offset_ns: std::sync::atomic::AtomicU64::new(0),
-        }
-    }
+    inner: nativeview_resources::TimedNodeStates<NodeEmitterState>,
 }
 
 impl ParticlesSkiaState {
-    #[inline]
-    fn now(&self) -> Instant {
-        let extra = self.test_offset_ns.load(Ordering::Relaxed);
-        if extra == 0 {
-            Instant::now()
-        } else {
-            Instant::now() + Duration::from_nanos(extra)
-        }
-    }
-
-    fn advance_test_clock(&self, delta: Duration) {
-        self.test_offset_ns
-            .fetch_add(delta.as_nanos() as u64, Ordering::Relaxed);
-    }
-
     fn is_node_active(&self, store: &NodeStore, node: NodeId) -> bool {
         let Some(cfg) = read_particle_config(store, node) else {
             return false;
@@ -84,32 +37,14 @@ impl ParticlesSkiaState {
         if cfg.mode == EmissionMode::Stream && cfg.birth_rate > 0.0 {
             return true;
         }
-        if !self.has_nodes.load(Ordering::Acquire) {
+        if !self.inner.has_nodes() {
             return cfg.burst_seq > 0;
         }
-        let guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = self.inner.lock_nodes();
         match guard.get(&node) {
             Some(st) => st.active_cache || cfg.burst_seq > st.pool.last_burst_seq(),
             None => cfg.burst_seq > 0,
         }
-    }
-
-    fn remove_node(&self, node: NodeId) {
-        if !self.has_nodes.load(Ordering::Acquire) {
-            return;
-        }
-        let mut guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(&node);
-        if guard.is_empty() {
-            self.has_nodes.store(false, Ordering::Release);
-        }
-    }
-
-    fn clear(&self) {
-        if self.has_nodes.swap(false, Ordering::AcqRel) {
-            self.nodes.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        }
-        self.wake.clear_pending();
     }
 }
 
@@ -130,20 +65,19 @@ impl ParticlesSkiaSystem {
     /// Returns the number of currently active particles for `node` (0 if idle or unknown).
     #[must_use]
     pub fn active_count(&self, node: NodeId) -> usize {
-        if !self.state.has_nodes.load(Ordering::Acquire) {
+        if !self.state.inner.has_nodes() {
             return 0;
         }
         self.state
-            .nodes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .inner
+            .lock_nodes()
             .get(&node)
             .map_or(0, |st| st.pool.active_count())
     }
 
     #[doc(hidden)]
     pub fn advance_test_clock(&self, delta: Duration) {
-        self.state.advance_test_clock(delta);
+        self.state.inner.advance_test_clock(delta);
     }
 }
 
@@ -244,30 +178,18 @@ fn draw_particle(canvas: &skia_safe::Canvas, p: &Particle, paint: &mut Paint) {
     canvas.restore();
 }
 
-impl SkiaTableSystem for ParticlesSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for ParticlesSkiaSystem {
     fn slot(&self) -> TableSlot {
         Particles::slot()
-    }
-
-    fn paint_phase(&self) -> SkiaPaintPhase {
-        SkiaPaintPhase::Foreground
     }
 
     fn watched_slots(&self) -> TableSet {
         TableSet(Layout::slot().bit())
     }
 
-    fn may_be_time_varying(&self) -> bool {
-        true
-    }
-
-    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
-        self.state.is_node_active(store, node)
-    }
-
     fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
         for &node in detached {
-            self.state.remove_node(node);
+            self.state.inner.remove_node(node);
         }
         let mut any_wake = false;
         for &node in dirty {
@@ -279,11 +201,11 @@ impl SkiaTableSystem for ParticlesSkiaSystem {
                     any_wake = true;
                 }
             } else {
-                self.state.remove_node(node);
+                self.state.inner.remove_node(node);
             }
         }
         if any_wake {
-            self.state.wake.notify();
+            self.state.inner.wake().notify();
         }
     }
 
@@ -292,19 +214,29 @@ impl SkiaTableSystem for ParticlesSkiaSystem {
     }
 
     fn remove_node(&self, node: NodeId) {
-        self.state.remove_node(node);
+        self.state.inner.remove_node(node);
     }
 
     fn reset(&self) {
-        self.state.clear();
+        self.state.inner.clear();
+    }
+}
+
+impl SkiaTableSystem for ParticlesSkiaSystem {
+    fn may_be_time_varying(&self) -> bool {
+        true
+    }
+
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.state.is_node_active(store, node)
     }
 
     fn set_wake_sink(&self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
-        self.state.wake.set(sink);
+        self.state.inner.wake().set(sink);
     }
 
     fn clear_wake_pending(&self) {
-        self.state.wake.clear_pending();
+        self.state.inner.wake().clear_pending();
     }
 
     fn composites_src_over(&self) -> bool {
@@ -320,10 +252,10 @@ impl SkiaTableSystem for ParticlesSkiaSystem {
             return false;
         }
 
-        let now = self.state.now();
-        let mut guard = self.state.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        let now = self.state.inner.now();
+        let mut guard = self.state.inner.lock_nodes();
         let entry = guard.entry(node).or_insert_with(|| NodeEmitterState::new(node));
-        self.state.has_nodes.store(true, Ordering::Release);
+        self.state.inner.mark_has_nodes();
 
         let bursted = entry.pool.sync_config(&cfg, w, h);
         let dt_s = if bursted && entry.last_tick.is_none() {
@@ -364,7 +296,7 @@ impl SkiaTableSystem for ParticlesSkiaSystem {
         drop(guard);
 
         if still_active {
-            self.state.wake.notify();
+            self.state.inner.wake().notify();
         }
         drew
     }

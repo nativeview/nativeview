@@ -25,6 +25,9 @@ import java.util.function.LongSupplier;
  * {@link NvAndroidComponentRegistry} without editing {@code packages/backends/android}.
  */
 public interface NvAndroidPaintComponent extends NvAndroidComponent {
+    /** Current OS preference, including transitions without scene changes. */
+    default void setReducedMotion(boolean reduced) {}
+
     /** Which layer this component paints in (default {@link NvPaintLayer#BEFORE_BORDERS}). */
     default NvPaintLayer paintLayer() { return NvPaintLayer.BEFORE_BORDERS; }
 

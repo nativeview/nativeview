@@ -27,6 +27,7 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewCameraAppleCore",
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../media-fit/cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AVFoundation", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),

@@ -298,7 +298,8 @@ pub(crate) fn compute_rule_summary(
     let patches_box = patches_display
         || (patches_layout_table
             && (patch.get_prop(Layout::POSITION).is_some()
-                || patch.get_prop(Layout::CONTAINER_TYPE).is_some()));
+                || patch.get_prop(Layout::CONTAINER_TYPE).is_some()
+                || patch.get_prop(Layout::ORDER).is_some()));
     let patches_transform = patch.has_table::<Transform>();
     let patches_overlay = patch.has_table::<Overlay>();
     let patches_scroll_table = patch.has_table::<Scroll>();

@@ -219,7 +219,8 @@ pub fn run_java_driver(dir: &Path, vec_dir: &Path, java_code: &str) {
     let jout = jdir.join("out");
     std::fs::create_dir_all(&jgen).expect("jgen");
     std::fs::create_dir_all(&jout).expect("jout");
-    let host_java = workspace_root().join("packages/core/host-java/src/main/java/io/github/nativeview/host");
+    let host_java_root = workspace_root().join("packages/core/host-java/src/main/java");
+    let host_sources = super::walk_java_sources(&host_java_root);
     let jsrc = jgen.join("NvTextScene.java");
     let driver = jdir.join("Driver.java");
     std::fs::write(&jsrc, java_code).expect("write java gen");
@@ -321,10 +322,7 @@ public final class Driver {
     let compile = Command::new("javac")
         .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
         .arg(&jout)
-        .arg(host_java.join("Xxh64.java"))
-        .arg(host_java.join("Key64.java"))
-        .arg(host_java.join("BinCodecException.java"))
-        .arg(host_java.join("Utf8.java"))
+        .args(&host_sources)
         .arg(&jsrc)
         .arg(&driver)
         .output()

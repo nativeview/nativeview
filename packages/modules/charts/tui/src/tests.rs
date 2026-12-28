@@ -348,6 +348,7 @@ fn chart_title_is_not_duplicated_and_cartesian_pad_y_centers_top_and_bottom_grid
         spec: &spec,
         palette: &palette,
         selected: None,
+        hovered: None,
         cols: 48,
         rows: 10,
         rec_px_w: 48 * 18,
@@ -375,6 +376,7 @@ fn chart_title_is_not_duplicated_and_cartesian_pad_y_centers_top_and_bottom_grid
         spec: &spec,
         palette: &palette,
         selected: None,
+        hovered: None,
         cols: 48,
         rows: 10,
         rec_px_w: 48,
@@ -400,6 +402,7 @@ fn chart_title_is_not_duplicated_and_cartesian_pad_y_centers_top_and_bottom_grid
         spec: &hbar,
         palette: &palette,
         selected: None,
+        hovered: None,
         cols: 40,
         rows: 6,
         rec_px_w: 40 * 18,
@@ -415,5 +418,72 @@ fn chart_title_is_not_duplicated_and_cartesian_pad_y_centers_top_and_bottom_grid
     assert!(
         top_row_has_axis,
         "horizontal bar vertical axis must start at y=0 (no spurious pad_y offset)"
+    );
+
+    // Composed chart with Area series, smooth spline, selection, and hover crosshair renders
+    // distinct pixels when selected/hovered change.
+    let comp = ChartSpec::composed()
+        .show_crosshair(true)
+        .y2_format(nativeview_charts::AxisFormat::Percent)
+        .x_labels(["Q1", "Q2", "Q3", "Q4"])
+        .series(ChartSeries::from_ys("Bars", ChartColorSlot::Series0, [20.0, 40.0, 35.0, 50.0]).as_bar())
+        .series(
+            ChartSeries::from_ys("Trend", ChartColorSlot::Series1, [10.0, 30.0, 25.0, 45.0])
+                .as_area()
+                .y_axis(nativeview_charts::ChartYAxis::Right)
+                .smooth(true),
+        );
+    let base = render_chart_surface(ChartRenderParams {
+        spec: &comp,
+        palette: &palette,
+        selected: None,
+        hovered: None,
+        cols: 48,
+        rows: 12,
+        rec_px_w: 48 * 8,
+        rec_px_h: 12 * 16,
+        allow_inner_text: false,
+        mode_2027: true,
+    })
+    .expect("base composed");
+    assert!(
+        base.labels.iter().any(|l| l.x >= base.plot_rect.x + base.plot_rect.width && l.text.ends_with('%')),
+        "composed Y2 chart must stamp secondary right-margin tick labels"
+    );
+    let sel_hov = render_chart_surface(ChartRenderParams {
+        spec: &comp,
+        palette: &palette,
+        selected: Some(ChartSelection::new(0, 1)),
+        hovered: Some(ChartSelection::new(1, 2)),
+        cols: 48,
+        rows: 12,
+        rec_px_w: 48 * 8,
+        rec_px_h: 12 * 16,
+        allow_inner_text: false,
+        mode_2027: true,
+    })
+    .expect("sel+hov composed");
+    assert_ne!(base.rgba, sel_hov.rgba, "TUI selection/hover must visibly highlight composed chart");
+
+    // Single-slice 100% donut renders cleanly with slice legend stamps when show_legend is true.
+    let donut = ChartSpec::donut()
+        .show_legend(true)
+        .pie_slice("Full", 100.0, ChartColorSlot::Series0);
+    let dsurf = render_chart_surface(ChartRenderParams {
+        spec: &donut,
+        palette: &palette,
+        selected: None,
+        hovered: None,
+        cols: 40,
+        rows: 12,
+        rec_px_w: 40 * 8,
+        rec_px_h: 12 * 16,
+        allow_inner_text: true,
+        mode_2027: true,
+    })
+    .expect("donut surface");
+    assert!(
+        dsurf.labels.iter().any(|l| l.y == 0 && l.text.contains("Full")),
+        "donut with show_legend must stamp slice legend on row 0"
     );
 }

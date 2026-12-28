@@ -7,17 +7,18 @@ mod tests;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_gauge::Gauge;
-use nativeview_interop::traits::{use_trait, HighContrast};
+use nativeview_interop::traits::{HighContrast, use_trait};
 use nativeview_motion::value::{use_animated_signal, with_spring, with_timing};
 use nativeview_motion::{EasingCurve, SpringSpec};
-use nativeview_reactive::{untrack, Memo};
+use nativeview_reactive::{Memo, untrack};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_svg::{Paint, SvgPicture, SvgValue};
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::transform::Transform2D;
 use nativeview_view::{
-    component, table_value, AnyView, AriaProps, LeafNode, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    AnyView, AriaProps, LeafNode, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
+    table_value,
 };
 
 pub use nativeview_svg::GradientStop;
@@ -83,7 +84,8 @@ pub fn Dial(
     #[prop(default)] marker_gap_px: OptProp<f32>,
     #[prop(optional, strip_option)] caption: Option<AnyView>,
     /// How a changed value is approached; `None` shows it at once (it already moves on its own).
-    #[prop(default = Some(SpringSpec::gentle()))] spring: Option<SpringSpec>,
+    #[prop(default = Some(SpringSpec::gentle()))]
+    spring: Option<SpringSpec>,
     #[prop(default)] label: OptTextProp,
     #[prop(default)] value_text: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -91,7 +93,12 @@ pub fn Dial(
     #[prop(default)] with: ModifierList,
     #[prop(optional, strip_option)] children: Option<AnyView>,
 ) -> impl View {
-    let (value, min, max, origin) = (value.into_copy(), min.into_copy(), max.into_copy(), origin.into_copy());
+    let (value, min, max, origin) = (
+        value.into_copy(),
+        min.into_copy(),
+        max.into_copy(),
+        origin.into_copy(),
+    );
     let (size_px, thickness_px) = (size_px.into_copy(), thickness_px.into_copy());
     let (shape, scale) = (shape.into_copy(), scale.into_copy());
     let (track, major_track, fill, fill_below) = (
@@ -110,10 +117,16 @@ pub fn Dial(
     let geometry = Memo::new(move || {
         // Grows with the text in its middle (Dynamic Type).
         let theme = use_theme();
-        let scaled = |px: f32| theme.scaled_control_px(if px.is_finite() { px.max(0.0) } else { 0.0 });
+        let scaled =
+            |px: f32| theme.scaled_control_px(if px.is_finite() { px.max(0.0) } else { 0.0 });
         let size = scaled(size_px.get());
         let thickness = thickness_px.get().map_or(size * 0.1, scaled);
-        DialGeometry { size, thickness: thickness.clamp(0.0, size * 0.5), shape: shape.get(), scale: scale.get() }
+        DialGeometry {
+            size,
+            thickness: thickness.clamp(0.0, size * 0.5),
+            shape: shape.get(),
+            scale: scale.get(),
+        }
     });
     // Range as assistive technology may read it: finite, in order, with the value inside.
     let range = Memo::new(move || {
@@ -122,7 +135,15 @@ pub fn Dial(
             return (0.0, 1.0, 0.0);
         }
         let value = value.get();
-        (min, max, if value.is_finite() { value.clamp(min, max) } else { min })
+        (
+            min,
+            max,
+            if value.is_finite() {
+                value.clamp(min, max)
+            } else {
+                min
+            },
+        )
     });
     let approach = move |to: f32| match spring {
         Some(spec) => with_spring(to, spec),
@@ -142,21 +163,42 @@ pub fn Dial(
         origin.get().map_or(0.0, |o| Gauge::normalize(o, min, max))
     }));
 
-    let high_contrast = Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
-    let track_paint = Memo::new(move || track.get().unwrap_or_else(|| use_theme().border.default.into()));
-    let major_track_paint = Memo::new(move || major_track.get().unwrap_or_else(|| use_theme().text.primary.into()));
+    let high_contrast =
+        Memo::new(move || use_theme().is_high_contrast() || use_trait::<HighContrast>());
+    let track_paint = Memo::new(move || {
+        track
+            .get()
+            .unwrap_or_else(|| use_theme().border.default.into())
+    });
+    let major_track_paint = Memo::new(move || {
+        major_track
+            .get()
+            .unwrap_or_else(|| use_theme().text.primary.into())
+    });
     let fill_paint = Memo::new(move || {
-        let below = if at() < origin_at() { fill_below.get() } else { None };
-        below.or_else(|| fill.get()).unwrap_or_else(|| use_theme().status.accent.solid.into())
+        let below = if at() < origin_at() {
+            fill_below.get()
+        } else {
+            None
+        };
+        below
+            .or_else(|| fill.get())
+            .unwrap_or_else(|| crate::components::roles::accent_indicator(&use_theme()).into())
     });
     let has_fill = Memo::new(move || fill_paint.with(|p| *p != DialPaint::None));
     let track_shapes = Memo::new(move || {
         let role = if high_contrast.get() {
-            if has_fill.get() { DialLayerRole::HighContrastRail } else { DialLayerRole::HighContrastSolid }
+            if has_fill.get() {
+                DialLayerRole::HighContrastRail
+            } else {
+                DialLayerRole::HighContrastSolid
+            }
         } else {
             DialLayerRole::Normal
         };
-        track_paint.with(|p| major_track_paint.with(|mp| geometry.get().track_with_role(p, Some(mp), role)))
+        track_paint.with(|p| {
+            major_track_paint.with(|mp| geometry.get().track_with_role(p, Some(mp), role))
+        })
     });
     let gap = move || {
         let geom = geometry.get();
@@ -166,18 +208,29 @@ pub fn Dial(
             None if marker.get() == DialMarker::Dot => geom.thickness * GAP_RADIUS,
             None => 0.0,
         };
-        (radius > 0.0).then(|| DialGap { at: at(), radius, dot_paint: None })
+        (radius > 0.0).then(|| DialGap {
+            at: at(),
+            radius,
+            dot_paint: None,
+        })
     };
-    let picture_leaf = move |slot: &'static str, build: Box<dyn Fn() -> (SvgPicture, Option<Rgba>)>| {
-        LeafNode::new()
-            .data_slot(slot)
-            .aria(AriaProps::new().hidden(true))
-            .with(table_value::<SvgValue, _>(Prop::Derived(Box::new(move || {
-                let (picture, tint) = build();
-                SvgValue { picture: Some(picture), tint, mirror_directional: false }
-            }))))
-            .style(move || layer())
-    };
+    let picture_leaf =
+        move |slot: &'static str, build: Box<dyn Fn() -> (SvgPicture, Option<Rgba>)>| {
+            LeafNode::new()
+                .data_slot(slot)
+                .aria(AriaProps::new().hidden(true))
+                .with(table_value::<SvgValue, _>(Prop::Derived(Box::new(
+                    move || {
+                        let (picture, tint) = build();
+                        SvgValue {
+                            picture: Some(picture),
+                            tint,
+                            mirror_directional: false,
+                        }
+                    },
+                ))))
+                .style(layer)
+        };
     let track_layer = picture_leaf(
         "dial-track",
         Box::new(move || {
@@ -204,7 +257,11 @@ pub fn Dial(
             let geometry = geometry.get();
             let value = at();
             let hc = high_contrast.get();
-            let role = if hc { DialLayerRole::HighContrastSolid } else { DialLayerRole::Normal };
+            let role = if hc {
+                DialLayerRole::HighContrastSolid
+            } else {
+                DialLayerRole::Normal
+            };
             fill_paint.with(|fill| {
                 let show_dot = marker.get() == DialMarker::Dot;
                 let dot = gap().map(|gap| DialGap {
@@ -213,7 +270,9 @@ pub fn Dial(
                             Paint::CURRENT_COLOR
                         } else {
                             match fill {
-                                DialPaint::None => track_paint.with(|track| track.color_at(value)).into(),
+                                DialPaint::None => {
+                                    track_paint.with(|track| track.color_at(value)).into()
+                                }
                                 fill => fill.color_at(value).into(),
                             }
                         }
@@ -224,12 +283,17 @@ pub fn Dial(
                     let theme = use_theme();
                     let color = match *fill {
                         DialPaint::Solid(c) => c,
-                        DialPaint::Gradient(_) => theme.status.accent.solid,
+                        DialPaint::Gradient(_) => {
+                            crate::components::roles::accent_indicator(&theme)
+                        }
                         DialPaint::None => theme.text.primary,
                     };
                     color.into()
                 });
-                (geometry.picture(geometry.fill_with_role(fill, origin_at(), value, role), dot), tint)
+                (
+                    geometry.picture(geometry.fill_with_role(fill, origin_at(), value, role), dot),
+                    tint,
+                )
             })
         }),
     );
@@ -243,7 +307,11 @@ pub fn Dial(
                 let (value, half) = (at(), geometry.size * 0.5);
                 let (x, y) = arc.point_at(value, 0.0);
                 let heading = if arc.sweep_rad < 0.0 { 180.0 } else { 0.0 };
-                let turn = if marker_turns.get() { arc.angle_at(value).to_degrees() + 180.0 + heading } else { 0.0 };
+                let turn = if marker_turns.get() {
+                    arc.angle_at(value).to_degrees() + 180.0 + heading
+                } else {
+                    0.0
+                };
                 layer()
                     .flex_col()
                     .align_items(FlexAlign::Center)
@@ -257,7 +325,10 @@ pub fn Dial(
             .data_slot("dial-caption")
             .aria(AriaProps::new().hidden(true))
             .style(move || {
-                layer().flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::FlexEnd)
+                layer()
+                    .flex_col()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::FlexEnd)
             })
             .child(view)
     });
@@ -266,7 +337,10 @@ pub fn Dial(
             .data_slot("dial-center")
             .aria(AriaProps::new().hidden(true))
             .style(move || {
-                layer().flex_col().align_items(FlexAlign::Center).justify_content(FlexJustify::Center)
+                layer()
+                    .flex_col()
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::Center)
             })
             .child(view)
     });

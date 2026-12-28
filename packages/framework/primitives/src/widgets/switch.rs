@@ -3,12 +3,12 @@
 //! Emits WAI-ARIA `switch`, `aria-checked="true|false"`, `Enter`/`Space` keyboard activation,
 //! and `data-slot="switch-*"` with zero visual opinions.
 
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback};
+use nativeview_reactive::{Callback, provide_context, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, ControlledSignal, ModifierList, Node, OptProp,
-    OptTextProp, Prop, View,
+    AnyView, ControlledSignal, ModifierList, OptProp, OptTextProp, Prop, View, component,
+    use_controlled_signal,
 };
 
 use crate::pressable::{PressActivationKeys, Pressable};
@@ -86,13 +86,5 @@ pub fn Thumb(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .data_slot("switch-thumb")
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node
+    super::styled_slot_node("switch-thumb", class, nv_style, with)
 }

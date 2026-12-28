@@ -530,4 +530,35 @@ void run_basic_runtime_a11y_tests() {
     nv::apple::apply_node_accessibility(spy, nv::apple::NodeKind::Container, sem);
     CHECK(spy.labelWriteCount == 3u && spy.roleWriteCount == 3u);
   }
+
+  // 16. List & ListItem set-position semantics on AppKit + UIKit decision/value helper.
+  {
+    NSView *listView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    nv::apple::NodeSemantics listSem{};
+    listSem.role = nv::apple::A11yRole::List;
+    listSem.list_item_count = 3u;
+    nv::apple::apply_node_accessibility(listView, nv::apple::NodeKind::Container, listSem);
+    CHECK(listView.accessibilityRowCount == 3);
+
+    NSView *itemView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)];
+    nv::apple::NodeSemantics itemSem{};
+    itemSem.role = nv::apple::A11yRole::ListItem;
+    itemSem.label = "Second item";
+    itemSem.has_children = true;
+    itemSem.pos_in_set = 2u;
+    itemSem.set_size = 3u;
+    nv::apple::apply_node_accessibility(itemView, nv::apple::NodeKind::Container, itemSem);
+    CHECK(itemView.accessibilityIndex == 1);
+    CHECK(NSEqualRanges(itemView.accessibilityRowIndexRange, NSMakeRange(1u, 1u)));
+    nv::apple::reset_node_accessibility_for_recycle(itemView);
+    CHECK(itemView.accessibilityIndex == 0);
+    CHECK(NSEqualRanges(itemView.accessibilityRowIndexRange, NSMakeRange(0u, 0u)));
+
+    // UIKit: non-focusable `<li>` with marker + text subviews becomes an element and formats "X of Y".
+    CHECK(nv::apple::uikit_list_item_is_element(itemSem, false));
+    CHECK(nv::apple::format_uikit_list_item_value(itemSem, "") == "2 of 3");
+    CHECK(nv::apple::format_uikit_list_item_value(itemSem, "expanded") == "expanded, 2 of 3");
+    // UIKit: `<li>` containing interactive control or nested list stays a container.
+    CHECK(!nv::apple::uikit_list_item_is_element(itemSem, true));
+  }
 }

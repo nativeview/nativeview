@@ -38,6 +38,7 @@ pub struct ActiveAnimation {
     animation: MotionAnimation,
     spans: [ResolvedSpan; MAX_ANIMATION_NODES],
     reduced: bool,
+    deferred: bool,
     start: (f32, f32),
     elapsed_s: f32,
     value: f32,
@@ -57,6 +58,7 @@ impl ActiveAnimation {
             animation,
             spans: [ResolvedSpan::default(); MAX_ANIMATION_NODES],
             reduced: preference.is_reduced(),
+            deferred: false,
             start: (value, velocity),
             elapsed_s: 0.0,
             value,
@@ -65,6 +67,26 @@ impl ActiveAnimation {
         this.resolve(animation.root(), value, velocity);
         (this.value, this.velocity) = this.eval_at(0.0);
         this
+    }
+
+    // A follower usually gets replaced on the next sample. Its first frame needs only
+    // the closed-form solution, not a root search for the eventual settle time.
+    pub(super) fn follower(target: f32, spec: nativeview_physics::SpringSpec, value: f32, velocity: f32, preference: MotionPreference) -> Self {
+        let target = if target.is_finite() { target } else { 0.0 };
+        let animation = super::with_spring(target, spec);
+        if !value.is_finite() || !velocity.is_finite() || preference.is_reduced()
+            || SpringState::with_velocity(value, velocity, target).is_settled(&spec)
+        {
+            return animation.start(value, velocity, preference);
+        }
+        let mut spans = [ResolvedSpan::default(); MAX_ANIMATION_NODES];
+        spans[0] = ResolvedSpan { start: value, start_velocity: velocity, end: target, ..Default::default() };
+        Self { animation, spans, reduced: false, deferred: true, start: (value, velocity), elapsed_s: 0.0, value, velocity }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_settle(&self) -> bool {
+        self.deferred
     }
 
     /// The animation description.
@@ -76,7 +98,11 @@ impl ActiveAnimation {
     /// Resolved timing of node `idx` (see [`MotionAnimation::nodes`]).
     #[inline]
     pub fn span(&self, idx: u8) -> ResolvedSpan {
-        self.spans[usize::from(idx)]
+        let mut span = self.spans[usize::from(idx)];
+        if self.deferred && let AnimationNode::Spring { spec, .. } = self.animation.nodes()[usize::from(idx)] {
+            span.duration_s = SpringState::with_velocity(span.start, span.start_velocity, span.end).settle_duration_s(&spec);
+        }
+        span
     }
 
     /// Total duration in seconds (`f32::INFINITY` for an infinite repeat).
@@ -145,6 +171,20 @@ impl ActiveAnimation {
     /// Switching to [`MotionPreference::Reduce`] mid-flight re-resolves the animation from its
     /// original start with reduced timing (instant nodes take no time) at the same elapsed time.
     pub fn step(&mut self, dt_s: f32, preference: MotionPreference) -> bool {
+        if self.deferred {
+            // A long pause may exceed the physics settle cap. Resolve before seeking.
+            if !preference.is_reduced() && (self.elapsed_s == 0.0 || dt_s <= 0.0)
+                && dt_s.is_finite() && dt_s < 1.0
+                && let AnimationNode::Spring { spec, target, .. } = self.animation.nodes()[0]
+            {
+                self.elapsed_s += dt_s.max(0.0);
+                let state = SpringState::with_velocity(self.start.0, self.start.1, target);
+                (self.value, self.velocity) = state.eval_at(&spec, self.elapsed_s);
+                return self.value == target && self.velocity == 0.0;
+            }
+            self.spans[0] = self.span(0);
+            self.deferred = false;
+        }
         if preference.is_reduced() != self.reduced {
             self.reduced = preference.is_reduced();
             self.resolve(self.animation.root(), self.start.0, self.start.1);

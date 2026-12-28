@@ -54,5 +54,31 @@ final class NvAppleSurfaceRepresentableTests: XCTestCase {
         view.renderNvFrame()
         XCTAssertGreaterThan(view.nvNodeCount, 0, "fixture app must reconcile native views on Apple surface")
     }
+
+    #if os(macOS)
+    @MainActor
+    func testMacSurfaceViewWindowDisplayCornerLifecycle() {
+        for style: NSWindow.StyleMask in [
+            [.titled, .resizable],
+            [.titled, .resizable, .fullSizeContentView],
+            [.borderless],
+        ] {
+            let win = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                styleMask: style,
+                backing: .buffered,
+                defer: false
+            )
+            let view = NvAppleSurfaceView(frame: win.contentLayoutRect)
+            win.contentView = view
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            win.setContentSize(NSSize(width: 480, height: 360))
+            view.layoutSubtreeIfNeeded()
+            view.teardownNvSession()
+            win.contentView = nil
+        }
+    }
+    #endif
 }
 #endif

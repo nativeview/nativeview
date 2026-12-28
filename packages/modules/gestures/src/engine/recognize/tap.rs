@@ -46,7 +46,7 @@ impl TapRec {
 
     /// Longest press of one tap (ms).
     fn max_ms(&self) -> u32 {
-        match self.cfg.max_duration_ms {
+        match self.cfg.max_duration_ms.raw() {
             0 => TapConfig::DEFAULT_MAX_DURATION_MS,
             ms => ms,
         }
@@ -121,7 +121,7 @@ impl TapRec {
             return Step::Finish;
         }
         self.awaiting = true;
-        cx.rc.set_deadline(match self.cfg.max_delay_ms {
+        cx.rc.set_deadline(match self.cfg.max_delay_ms.raw() {
             0 => cx.rc.settings.double_tap_ms.0,
             ms => ms,
         });

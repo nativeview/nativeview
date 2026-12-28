@@ -128,7 +128,7 @@ pub fn register_skia_plugins(registry: &mut SkiaTableRegistry) {
 Native C++ and Objective-C++ hosts register their component factories from `packages/modules/button/`:
 
 - **macOS / iOS (AppKit & UIKit)**: `nv::button::apple::make_button_view_component` (`<nv/button/apple/plugin.h>`)
-- **SwiftUI**: `NvButtonOverlayComponent` and `NvPressableOverlayComponent` (`NativeViewButtonSwiftUI`)
+- **SwiftUI**: `NvButtonOverlayComponent` and `NvPressableOverlayComponent` (`NativeViewButtonWatchOS`)
 - **Windows (Win32)**: `nv::button_windows::make_button_components` (`<nv/button/windows/component.hpp>`)
 - **Linux (GTK4)**: `nv::button_gtk::make_button_components` (`<nv/button/gtk/component.hpp>`)
 - **Desktop (Qt 6)**: `nv::button_qt::make_button_components` (`<nv/button/qt/component.hpp>`)

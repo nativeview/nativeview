@@ -153,92 +153,73 @@ export function sanitizeParticlesProps(input: ParticlesPropsInput = {}): Particl
   };
 }
 
-export function confettiProps(overrides: ParticlesPropsInput = {}): ParticlesProps {
+function fromPresetTuple(
+  shape: ParticleShapeValue,
+  emitterShape: EmitterShapeValue,
+  tuple: readonly number[],
+  palette: readonly number[],
+  overrides: ParticlesPropsInput,
+): ParticlesProps {
+  const [cnt, rate, life, vel, spr, grav, drg, spn, scl, oy] = tuple;
   return sanitizeParticlesProps({
-    shape: NvParticleShape.CONFETTI,
-    emitterShape: NvEmitterShape.LINE,
+    shape,
+    emitterShape,
     mode: NvEmissionMode.BURST,
-    count: 72,
-    birthRate: 28,
-    lifetimeMs: 1700,
-    velocity: 380,
-    spreadDeg: 72,
+    count: cnt,
+    birthRate: rate,
+    lifetimeMs: life,
+    velocity: vel,
+    spreadDeg: spr,
     directionDeg: -90,
-    gravity: 460,
-    drag: 1.35,
-    spinSpeedDeg: 300,
-    scale: 1.05,
+    gravity: grav - NvParticlesPolicy.particlesPresetGravityBiasPx,
+    drag: drg / 100,
+    spinSpeedDeg: spn,
+    scale: scl / 100,
     originX: 0.5,
-    originY: 0.72,
-    palette: NvParticlesPolicy.particlesConfettiPaletteRgba,
+    originY: oy / 100,
+    palette,
     ...overrides,
   });
+}
+
+export function confettiProps(overrides: ParticlesPropsInput = {}): ParticlesProps {
+  return fromPresetTuple(
+    NvParticleShape.CONFETTI,
+    NvEmitterShape.LINE,
+    NvParticlesPolicy.particlesPresetConfetti,
+    NvParticlesPolicy.particlesConfettiPaletteRgba,
+    overrides,
+  );
 }
 
 export function sparklesProps(overrides: ParticlesPropsInput = {}): ParticlesProps {
-  return sanitizeParticlesProps({
-    shape: NvParticleShape.SPARKLE,
-    emitterShape: NvEmitterShape.CIRCLE,
-    mode: NvEmissionMode.BURST,
-    count: 48,
-    birthRate: 20,
-    lifetimeMs: 1250,
-    velocity: 110,
-    spreadDeg: 360,
-    directionDeg: -90,
-    gravity: -25,
-    drag: 1.8,
-    spinSpeedDeg: 140,
-    scale: 1.15,
-    originX: 0.5,
-    originY: 0.5,
-    palette: NvParticlesPolicy.particlesSparklePaletteRgba,
-    ...overrides,
-  });
+  return fromPresetTuple(
+    NvParticleShape.SPARKLE,
+    NvEmitterShape.CIRCLE,
+    NvParticlesPolicy.particlesPresetSparkles,
+    NvParticlesPolicy.particlesSparklePaletteRgba,
+    overrides,
+  );
 }
 
 export function celebrationBurstProps(overrides: ParticlesPropsInput = {}): ParticlesProps {
-  return sanitizeParticlesProps({
-    shape: NvParticleShape.STAR,
-    emitterShape: NvEmitterShape.POINT,
-    mode: NvEmissionMode.BURST,
-    count: 96,
-    birthRate: 36,
-    lifetimeMs: 1600,
-    velocity: 340,
-    spreadDeg: 360,
-    directionDeg: -90,
-    gravity: 300,
-    drag: 1.1,
-    spinSpeedDeg: 260,
-    scale: 1.1,
-    originX: 0.5,
-    originY: 0.48,
-    palette: NvParticlesPolicy.particlesConfettiPaletteRgba,
-    ...overrides,
-  });
+  return fromPresetTuple(
+    NvParticleShape.STAR,
+    NvEmitterShape.POINT,
+    NvParticlesPolicy.particlesPresetCelebration,
+    NvParticlesPolicy.particlesConfettiPaletteRgba,
+    overrides,
+  );
 }
 
 export function coinBurstProps(overrides: ParticlesPropsInput = {}): ParticlesProps {
-  return sanitizeParticlesProps({
-    shape: NvParticleShape.CIRCLE,
-    emitterShape: NvEmitterShape.POINT,
-    mode: NvEmissionMode.BURST,
-    count: 40,
-    birthRate: 18,
-    lifetimeMs: 1450,
-    velocity: 420,
-    spreadDeg: 56,
-    directionDeg: -90,
-    gravity: 680,
-    drag: 0.65,
-    spinSpeedDeg: 220,
-    scale: 1.15,
-    originX: 0.5,
-    originY: 0.75,
-    palette: NvParticlesPolicy.particlesCoinPaletteRgba,
-    ...overrides,
-  });
+  return fromPresetTuple(
+    NvParticleShape.CIRCLE,
+    NvEmitterShape.POINT,
+    NvParticlesPolicy.particlesPresetCoin,
+    NvParticlesPolicy.particlesCoinPaletteRgba,
+    overrides,
+  );
 }
 
 export function presetProps(preset: NvParticlesPreset, overrides: ParticlesPropsInput = {}): ParticlesProps {

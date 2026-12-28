@@ -19,6 +19,10 @@ pub const MAX_HEATMAP_DIM: u32 = 1024;
 pub const MAX_CHART_LABEL_BYTES: u32 = 256;
 /// Maximum UTF-8 byte length of compact heatmap cell labels.
 pub const MAX_HEATMAP_LABEL_BYTES: u32 = 128;
+/// Maximum inner-radius fraction for Donut charts (`0.0..=0.95`).
+pub const MAX_PIE_INNER_RADIUS: f32 = 0.95;
+/// Maximum slice padding angle in degrees for Pie/Donut charts (`0.0..=45.0`).
+pub const MAX_PIE_PADDING_ANGLE: f32 = 45.0;
 
 pub(crate) const OP_AXIS_LABEL: u32 = 1;
 pub(crate) const OP_SERIES_META: u32 = 2;
@@ -27,15 +31,26 @@ pub(crate) const OP_REFERENCE_LINE: u32 = 4;
 pub(crate) const OP_TREEMAP_GROUP: u32 = 5;
 pub(crate) const OP_TREEMAP_TILE: u32 = 6;
 pub(crate) const OP_HEATMAP_CELL: u32 = 7;
+pub(crate) const OP_SECONDARY_AXIS: u32 = 8;
+pub(crate) const OP_PIE_CONFIG: u32 = 9;
+pub(crate) const OP_POINT_COLOR: u32 = 10;
 
 /// Target X-axis category labels / reference lines.
 pub const AXIS_X: u32 = 0;
-/// Target Y-axis category labels / reference lines.
+/// Target primary (left) Y-axis category labels / reference lines.
 pub const AXIS_Y: u32 = 1;
 /// Target X-axis title string.
 pub const AXIS_X_TITLE: u32 = 2;
-/// Target Y-axis title string.
+/// Target primary (left) Y-axis title string.
 pub const AXIS_Y_TITLE: u32 = 3;
+/// Target secondary (right) Y-axis reference lines.
+pub const AXIS_Y2: u32 = 4;
+/// Target secondary (right) Y-axis title string.
+pub const AXIS_Y2_TITLE: u32 = 5;
+/// Target Donut center metric primary text.
+pub const AXIS_CENTER_METRIC: u32 = 6;
+/// Target Donut center metric subtitle label.
+pub const AXIS_CENTER_LABEL: u32 = 7;
 
 /// `ChartSpec` header flag: render bar charts horizontally.
 pub const CHART_FLAG_HORIZONTAL: u32 = 1 << 0;
@@ -45,22 +60,46 @@ pub const CHART_FLAG_SHOW_GRID: u32 = 1 << 1;
 pub const CHART_FLAG_SHOW_AXES: u32 = 1 << 2;
 /// `ChartSpec` header flag: draw series color legend.
 pub const CHART_FLAG_SHOW_LEGEND: u32 = 1 << 3;
-/// `ChartSpec` header flag: explicit `y_min` domain lower bound is set.
+/// `ChartSpec` header flag: explicit primary `y_min` domain lower bound is set.
 pub const CHART_FLAG_HAS_Y_MIN: u32 = 1 << 4;
-/// `ChartSpec` header flag: explicit `y_max` domain upper bound is set.
+/// `ChartSpec` header flag: explicit primary `y_max` domain upper bound is set.
 pub const CHART_FLAG_HAS_Y_MAX: u32 = 1 << 5;
+/// `ChartSpec` header flag: draw value labels at bar ends.
+pub const CHART_FLAG_SHOW_BAR_LABELS: u32 = 1 << 6;
+/// `ChartSpec` header flag: explicit secondary `y2_min` domain lower bound is set.
+pub const CHART_FLAG_HAS_Y2_MIN: u32 = 1 << 7;
+/// `ChartSpec` header flag: explicit secondary `y2_max` domain upper bound is set.
+pub const CHART_FLAG_HAS_Y2_MAX: u32 = 1 << 8;
+/// `ChartSpec` header flag: show hover/focus crosshair indicator.
+pub const CHART_FLAG_SHOW_CROSSHAIR: u32 = 1 << 9;
 pub(crate) const ALL_CHART_FLAGS: u32 = CHART_FLAG_HORIZONTAL
     | CHART_FLAG_SHOW_GRID
     | CHART_FLAG_SHOW_AXES
     | CHART_FLAG_SHOW_LEGEND
     | CHART_FLAG_HAS_Y_MIN
-    | CHART_FLAG_HAS_Y_MAX;
+    | CHART_FLAG_HAS_Y_MAX
+    | CHART_FLAG_SHOW_BAR_LABELS
+    | CHART_FLAG_HAS_Y2_MIN
+    | CHART_FLAG_HAS_Y2_MAX
+    | CHART_FLAG_SHOW_CROSSHAIR;
 
 /// `SeriesMeta.flags` bit: fill area beneath the series line.
 pub const SERIES_FLAG_AREA_FILL: u32 = 1 << 0;
 /// `SeriesMeta.flags` bit: stroke the series line with dashes.
 pub const SERIES_FLAG_DASHED: u32 = 1 << 1;
-pub(crate) const ALL_SERIES_FLAGS: u32 = SERIES_FLAG_AREA_FILL | SERIES_FLAG_DASHED;
+/// `SeriesMeta.flags` bit: interpolate line/area points with a monotone cubic spline.
+pub const SERIES_FLAG_SMOOTH: u32 = 1 << 2;
+/// `SeriesMeta.flags` bit: plot this series against the secondary (right) Y-axis.
+pub const SERIES_FLAG_SECONDARY_AXIS: u32 = 1 << 3;
+/// Bit shift of the 3-bit [`ChartSeriesKind`] discriminant inside `SeriesMeta.flags`.
+pub const SERIES_FLAG_KIND_SHIFT: u32 = 4;
+/// Bitmask of the 3-bit [`ChartSeriesKind`] discriminant inside `SeriesMeta.flags`.
+pub const SERIES_FLAG_KIND_MASK: u32 = 0x7 << SERIES_FLAG_KIND_SHIFT;
+pub(crate) const ALL_SERIES_FLAGS: u32 = SERIES_FLAG_AREA_FILL
+    | SERIES_FLAG_DASHED
+    | SERIES_FLAG_SMOOTH
+    | SERIES_FLAG_SECONDARY_AXIS
+    | SERIES_FLAG_KIND_MASK;
 
 /// `ReferenceLine.flags` bit: draw the reference line with dashes.
 pub const REF_LINE_FLAG_DASHED: u32 = 1 << 0;
@@ -70,27 +109,7 @@ pub(crate) const ALL_REF_LINE_FLAGS: u32 = REF_LINE_FLAG_DASHED;
 pub const TILE_FLAG_HATCHED: u32 = 1 << 0;
 pub(crate) const ALL_TILE_FLAGS: u32 = TILE_FLAG_HATCHED;
 
-/// Supported chart visualization kinds.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Bar)]
-pub enum ChartKind {
-    /// Grouped vertical or horizontal bar chart.
-    #[default]
-    Bar = 0,
-    /// Stacked vertical or horizontal bar chart.
-    StackedBar = 1,
-    /// Multi-series polyline chart.
-    Line = 2,
-    /// Multi-series filled area chart.
-    Area = 3,
-    /// Compact inline trendline without axes or chrome.
-    Sparkline = 4,
-    /// 2-level nested squarified treemap.
-    Treemap = 5,
-    /// 2D matrix / heatmap grid.
-    Heatmap = 6,
-}
+pub use crate::spec::{ChartKind, ChartSeriesKind, ChartYAxis};
 
 impl ChartKind {
     /// Stable kebab-case identifier used in DOM data attributes.
@@ -104,13 +123,37 @@ impl ChartKind {
             Self::Sparkline => "sparkline",
             Self::Treemap => "treemap",
             Self::Heatmap => "heatmap",
+            Self::Pie => "pie",
+            Self::Donut => "donut",
+            Self::Composed => "composed",
         }
     }
 
     /// Whether this chart kind uses Cartesian axes, grids, and series legends.
     #[inline]
     pub const fn is_cartesian(self) -> bool {
-        matches!(self, Self::Bar | Self::StackedBar | Self::Line | Self::Area)
+        matches!(
+            self,
+            Self::Bar | Self::StackedBar | Self::Line | Self::Area | Self::Composed
+        )
+    }
+
+    /// Default logical SVG `viewBox` `(width, height)` when no explicit layout box is supplied.
+    #[inline]
+    pub const fn default_viewbox(self) -> (f32, f32) {
+        match self {
+            Self::Sparkline => (120.0, 28.0),
+            Self::Treemap => (640.0, 360.0),
+            Self::Heatmap => (640.0, 240.0),
+            Self::Pie | Self::Donut => (280.0, 280.0),
+            Self::Bar | Self::StackedBar | Self::Line | Self::Area | Self::Composed => (640.0, 280.0),
+        }
+    }
+
+    /// Whether this chart kind uses polar slice geometry (`Pie` or `Donut`).
+    #[inline]
+    pub const fn is_polar(self) -> bool {
+        matches!(self, Self::Pie | Self::Donut)
     }
 }
 
@@ -235,6 +278,39 @@ pub const CHART_SPEC_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
                     name: "label",
                     ty: FlatOpFieldType::StrSlice { max_bytes: MAX_HEATMAP_LABEL_BYTES },
                 },
+            ],
+        },
+        FlatOpDesc {
+            name: "SecondaryAxis",
+            opcode: OP_SECONDARY_AXIS,
+            fields: &[
+                FlatOpFieldDesc { name: "y2_scale", ty: FlatOpFieldType::U32 },
+                FlatOpFieldDesc { name: "y2_format", ty: FlatOpFieldType::U32 },
+                FlatOpFieldDesc { name: "y2_min", ty: FlatOpFieldType::F32(FloatConstraint::Finite) },
+                FlatOpFieldDesc { name: "y2_max", ty: FlatOpFieldType::F32(FloatConstraint::Finite) },
+            ],
+        },
+        FlatOpDesc {
+            name: "PieConfig",
+            opcode: OP_PIE_CONFIG,
+            fields: &[
+                FlatOpFieldDesc {
+                    name: "inner_radius_ratio",
+                    ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+                },
+                FlatOpFieldDesc {
+                    name: "padding_angle",
+                    ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+                },
+            ],
+        },
+        FlatOpDesc {
+            name: "PointColor",
+            opcode: OP_POINT_COLOR,
+            fields: &[
+                FlatOpFieldDesc { name: "series_idx", ty: FlatOpFieldType::U32 },
+                FlatOpFieldDesc { name: "point_idx", ty: FlatOpFieldType::U32 },
+                FlatOpFieldDesc { name: "color_slot", ty: FlatOpFieldType::U32 },
             ],
         },
     ],

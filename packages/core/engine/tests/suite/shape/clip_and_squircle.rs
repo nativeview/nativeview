@@ -168,3 +168,50 @@ fn fading_edge_extents_and_stops_ramp_smoothly_and_clamp() {
     assert_eq!(alphas, [1.0, 1.0, 1.0, 0.0]);
     assert!(fading_edge_mask_stops(0.0, 0.0, 200.0).is_none());
 }
+
+#[test]
+fn svg_clip_path_all_commands_concave_and_fill_rules_zero_alloc() {
+    // 1. Self-intersecting 5-point star: NonZero fills center (50, 52), EvenOdd punches center hole.
+    let star_d = "M 50 0 L 80 100 L 0 38 L 100 38 L 20 100 Z";
+    let star_nz = BoxShape::from_svg_path(star_d);
+    let star_eo = BoxShape::from_svg_path(&format!("evenodd, {star_d}"));
+
+    let ((nz_center, nz_arm, nz_out, eo_center, eo_arm), allocs) = count_allocs(|| {
+        (
+            star_nz.contains_point(50.0, 52.0, 100.0, 100.0),
+            star_nz.contains_point(50.0, 20.0, 100.0, 100.0),
+            star_nz.contains_point(5.0, 5.0, 100.0, 100.0),
+            star_eo.contains_point(50.0, 52.0, 100.0, 100.0),
+            star_eo.contains_point(50.0, 20.0, 100.0, 100.0),
+        )
+    });
+    assert_eq!(allocs, 0, "SVG path contains_point must be zero-alloc");
+    assert!(nz_center, "NonZero star center must be inside");
+    assert!(nz_arm, "NonZero star top arm must be inside");
+    assert!(!nz_out, "outside star must be outside");
+    assert!(!eo_center, "EvenOdd star center hole must be excluded");
+    assert!(eo_arm, "EvenOdd star top arm must be inside");
+
+    // 2. Concave C-shape exercising relative & absolute M/L/H/V/C/S/Q/T/A/Z commands.
+    let concave = BoxShape::from_svg_path(
+        "M 10 10 H 90 v 20 h -50 V 70 l 50 0 v 20 H 10 Q 5 70 10 50 T 10 10 Z",
+    );
+    assert!(concave.contains_point(50.0, 20.0, 100.0, 100.0), "top bar inside");
+    assert!(concave.contains_point(20.0, 50.0, 100.0, 100.0), "left spine inside");
+    assert!(concave.contains_point(50.0, 80.0, 100.0, 100.0), "bottom bar inside");
+    assert!(!concave.contains_point(65.0, 50.0, 100.0, 100.0), "concave bay must be outside");
+
+    // 3. Smooth cubic (`C/S/c/s`) and elliptical arc (`A/a`) closed pill shape.
+    let pill = BoxShape::from_svg_path(
+        "M 25 10 H 75 A 20 20 0 0 1 75 50 h -50 a 20 20 0 0 1 0 -40 z",
+    );
+    assert!(pill.contains_point(50.0, 30.0, 100.0, 60.0), "arc pill center inside");
+    assert!(pill.contains_point(90.0, 30.0, 100.0, 60.0), "right semicircle inside");
+    assert!(!pill.contains_point(5.0, 10.0, 100.0, 60.0), "outside left arc");
+
+    let smooth_cubic = BoxShape::from_svg_path(
+        "M 10 50 C 10 10 50 10 50 50 S 90 90 90 50 L 90 90 H 10 Z",
+    );
+    assert!(smooth_cubic.contains_point(30.0, 75.0, 100.0, 100.0));
+    assert!(!smooth_cubic.contains_point(80.0, 15.0, 100.0, 100.0));
+}

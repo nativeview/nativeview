@@ -9,7 +9,8 @@ use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
 mod inline_rules;
 mod tables;
-pub(crate) use inline_rules::InlineRules;
+mod visibility;
+pub(crate) use inline_rules::{InlineBoxRule, InlineRules};
 pub(crate) mod types;
 
 pub(crate) use crate::node::read::NodeRef;
@@ -56,6 +57,7 @@ pub struct NodeStore {
     pub(crate) stacking_context_tables_epoch: u64,
     pub(crate) ephemeral_resource_epoch: u64,
     pub(crate) suppress_transitions: bool,
+    pub(crate) visibility_observers: Option<Box<visibility::VisibilityObservers>>,
     #[cfg(feature = "origins")]
     pub(crate) origins: crate::origins::Origins,
     /// Process-unique identity of this store (and its [`ResourceStore`], which never leaves it).
@@ -109,6 +111,7 @@ impl NodeStore {
             stacking_context_tables_epoch: 0,
             ephemeral_resource_epoch: 0,
             suppress_transitions: false,
+            visibility_observers: None,
             #[cfg(feature = "origins")]
             origins: Default::default(),
             instance: NEXT_STORE_INSTANCE.fetch_add(1, Ordering::Relaxed),
@@ -575,6 +578,12 @@ impl NodeStore {
         self.resources.get::<R>(id)
     }
 
+    /// Returns the store-owned `Arc<[u8]>` attached to live resource `id`, if any (0-copy).
+    #[inline]
+    pub fn resource_shared_bytes(&self, id: ResourceId) -> Option<std::sync::Arc<[u8]>> {
+        self.resources.shared_bytes(id)
+    }
+
     /// Zero-copy UTF-8 lookup for a [`crate::TextRes`] resource id (returns `""` if `id` is
     /// `ResourceId::NONE`, stale, or not a `TextRes`).
     #[inline]
@@ -618,13 +627,10 @@ impl NodeStore {
             );
             let d = table::desc(slot);
             self.register_slot_flags(slot, d.flags);
-            self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
-            // Column was just created empty, so zero live nodes can carry `slot`.
+            // Column is created empty, so zero live nodes can carry `slot`.
             self.insert_realizing_slot(slot, d.realization_priority, d.key);
         }
-        self.columns[slot_idx]
-            .as_mut()
-            .expect("column initialized above")
+        self.columns[slot_idx].get_or_insert_with(|| Column::new(TableMeta::Static(table::desc(slot))))
     }
 
     #[inline]

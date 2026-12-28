@@ -304,3 +304,23 @@ fn tick_hook_publishes_bindings_and_idles_at_rest() {
     x.animate(with_timing(0.0, 500, EasingCurve::Linear));
     assert_eq!(x.get(), 0.0, "reduced motion applies through the hook");
 }
+
+#[test]
+fn one_hundred_moving_followers_tick_without_allocating() {
+    let arena = MotionValues::new();
+    let mut followers = Vec::with_capacity(100);
+    for i in 0..100 {
+        let x = arena.create(0.0);
+        x.animate(with_repeat(with_timing(100.0, 400 + i, EasingCurve::EaseInOut), Repeat::Infinite, true));
+        followers.push(arena.spring(x, SpringSpec::snappy()));
+    }
+    for _ in 0..8 { arena.tick(DT); }
+    let before = followers[0].get();
+    let (_, allocations) = nativeview_test_support::count_allocs(|| {
+        for _ in 0..100 { assert!(arena.tick(DT)); }
+    });
+    assert_eq!(allocations, 0);
+    assert_ne!(before, followers[0].get());
+    assert!(followers.iter().all(|v| v.get().is_finite()));
+    arena.close();
+}

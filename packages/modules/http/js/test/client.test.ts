@@ -343,3 +343,224 @@ test('HttpClient.fromWasm + WasmServiceRouter execute live Rust wasm32 HttpHybri
     await srv.close();
   }
 });
+
+test('openStream streamChunk eliminates 3x WASM round-trip copies (single wire-frame copy + zero slice copies)', async (t) => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const wasmPath =
+    process.env.NV_HTTP_WASM ||
+    resolve(here, '../../../../../target/wasm32-unknown-unknown/debug/nativeview_http.wasm');
+  if (!existsSync(wasmPath)) {
+    t.skip(`WASM module not built (${wasmPath}); run cargo xtask module build http --target wasm32-unknown-unknown`);
+    return;
+  }
+
+  const CHUNKS = 16;
+  const CHUNK_BYTES = 4096;
+  const makeMockFetch = (): typeof fetch =>
+    (async (url: string | URL | Request) => {
+      let idx = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (idx < CHUNKS) {
+            const c = new Uint8Array(CHUNK_BYTES);
+            c.fill((idx + 1) & 0xff);
+            idx += 1;
+            ctrl.enqueue(c);
+          } else {
+            ctrl.close();
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'x-url': String(url) } });
+    }) as typeof fetch;
+
+  const router = new _nv.WasmServiceRouter();
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), router, makeMockFetch());
+  try {
+    const client = loaded.client;
+    const ac = new AbortController();
+
+    const origSet = Uint8Array.prototype.set;
+    const origSlice = Uint8Array.prototype.slice;
+    let setCalls = 0;
+    let setBytes = 0;
+    let sliceCalls = 0;
+    let counting = false;
+
+    Uint8Array.prototype.set = function (this: Uint8Array, array: ArrayLike<number>, offset?: number): void {
+      if (counting && array.length >= CHUNK_BYTES) {
+        setCalls += 1;
+        setBytes += array.length;
+      }
+      return origSet.call(this, array, offset);
+    };
+    Uint8Array.prototype.slice = function (this: Uint8Array, start?: number, end?: number): Uint8Array<ArrayBuffer> {
+      if (counting && this.byteLength >= CHUNK_BYTES) {
+        sliceCalls += 1;
+      }
+      return origSlice.call(this, start, end);
+    };
+
+    try {
+      const received: Uint8Array[] = [];
+      let streamId = 0n;
+      const chunkDone = (async () => {
+        for await (const ev of client.streamChunk(ac.signal)) {
+          if (ev.streamId !== streamId) continue;
+          if (ev.eof) break;
+          received.push(ev.chunk);
+          client.grantReadCredits(streamId, CHUNK_BYTES);
+        }
+      })();
+      const closedDone = (async () => {
+        for await (const ev of client.streamClosed(ac.signal)) {
+          if (ev.streamId === streamId) break;
+        }
+      })();
+
+      counting = true;
+      streamId = client.openStream(
+        0n,
+        makeReq({
+          method: HttpMethod.Get,
+          url: 'https://example.com/zero-copy-stream',
+          headers: [],
+          body: new Uint8Array(0),
+          timeoutMs: 5_000,
+          maxResponseBytes: CHUNKS * CHUNK_BYTES,
+          followRedirects: true,
+        }),
+        CHUNK_BYTES,
+      );
+      await Promise.all([chunkDone, closedDone]);
+      counting = false;
+      ac.abort();
+
+      assert.equal(received.length, CHUNKS);
+      for (let i = 0; i < CHUNKS; i += 1) {
+        const expected = (i + 1) & 0xff;
+        assert.equal(received[i]!.byteLength, CHUNK_BYTES);
+        assert.equal(received[i]![0], expected);
+        assert.equal(received[i]![CHUNK_BYTES - 1], expected);
+      }
+      // Exactly 1 copy per chunk into the event wire frame (down from 3x WASM round-trip copies)
+      // and 0 Uint8Array.slice copies out of WASM linear memory.
+      assert.equal(setCalls, CHUNKS, `expected 1 copy per chunk (${CHUNKS}), got ${setCalls}`);
+      assert.equal(setBytes, CHUNKS * CHUNK_BYTES);
+      assert.equal(sliceCalls, 0, `expected 0 WASM linear-memory slice copies, got ${sliceCalls}`);
+
+      // Without any active event subscriber, streaming emits perform 0 copies.
+      setCalls = 0;
+      sliceCalls = 0;
+      counting = true;
+      const silentId = client.openStream(
+        0n,
+        makeReq({
+          method: HttpMethod.Get,
+          url: 'https://example.com/silent-stream',
+          headers: [],
+          body: new Uint8Array(0),
+          timeoutMs: 5_000,
+          maxResponseBytes: CHUNKS * CHUNK_BYTES,
+          followRedirects: true,
+        }),
+        CHUNKS * CHUNK_BYTES,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      counting = false;
+      client.cancelStream(silentId);
+      assert.equal(setCalls, 0, 'unsubscribed stream must perform 0 chunk copies');
+      assert.equal(sliceCalls, 0, 'unsubscribed stream must perform 0 slice copies');
+    } finally {
+      Uint8Array.prototype.set = origSet;
+      Uint8Array.prototype.slice = origSlice;
+    }
+  } finally {
+    loaded.dispose();
+  }
+});
+
+test('openStream slices chunks exceeding WIRE_DEFAULT_MAX_BYTES (>16 MiB) into valid wire frames', async (t) => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const wasmPath =
+    process.env.NV_HTTP_WASM ||
+    resolve(here, '../../../../../target/wasm32-unknown-unknown/debug/nativeview_http.wasm');
+  if (!existsSync(wasmPath)) {
+    t.skip(`WASM module not built (${wasmPath}); run cargo xtask module build http --target wasm32-unknown-unknown`);
+    return;
+  }
+
+  const MAX = _nv.WIRE_DEFAULT_MAX_BYTES;
+  const TAIL = 4096;
+  const TOTAL = MAX + TAIL;
+  const bigChunk = new Uint8Array(TOTAL);
+  bigChunk[0] = 0x11;
+  bigChunk[MAX - 1] = 0x22;
+  bigChunk[MAX] = 0x33;
+  bigChunk[TOTAL - 1] = 0x44;
+
+  const mockFetch = (async (url: string | URL | Request) => {
+    let sent = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        if (!sent) {
+          sent = true;
+          ctrl.enqueue(bigChunk);
+        } else {
+          ctrl.close();
+        }
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'x-url': String(url) } });
+  }) as typeof fetch;
+
+  const router = new _nv.WasmServiceRouter();
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), router, mockFetch);
+  try {
+    const client = loaded.client;
+    const ac = new AbortController();
+    const frames: Array<{ len: number; first: number | undefined; last: number | undefined; eof: boolean }> = [];
+    let streamId = 0n;
+    const chunkDone = (async () => {
+      for await (const ev of client.streamChunk(ac.signal)) {
+        if (ev.streamId !== streamId) continue;
+        frames.push({
+          len: ev.chunk.byteLength,
+          first: ev.chunk[0],
+          last: ev.chunk[ev.chunk.byteLength - 1],
+          eof: ev.eof,
+        });
+        if (ev.eof) break;
+      }
+    })();
+    const closedDone = (async () => {
+      for await (const ev of client.streamClosed(ac.signal)) {
+        if (ev.streamId === streamId) break;
+      }
+    })();
+
+    streamId = client.openStream(
+      0n,
+      makeReq({
+        method: HttpMethod.Get,
+        url: 'https://example.com/oversized-chunk',
+        headers: [],
+        body: new Uint8Array(0),
+        timeoutMs: 5_000,
+        maxResponseBytes: 0,
+        followRedirects: true,
+      }),
+      TOTAL,
+    );
+    await Promise.all([chunkDone, closedDone]);
+    ac.abort();
+
+    assert.deepEqual(frames, [
+      { len: MAX, first: 0x11, last: 0x22, eof: false },
+      { len: TAIL, first: 0x33, last: 0x44, eof: false },
+      { len: 0, first: undefined, last: undefined, eof: true },
+    ]);
+  } finally {
+    loaded.dispose();
+  }
+});

@@ -85,7 +85,8 @@ pub(crate) fn trim_renderer_caches(
     level: MemoryPressureLevel,
 ) {
     use super::renderer_cache::{
-        MAX_INSET_SHADOW_PATH_BYTES, MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGIN_BYTES,
+        MAX_FILTER_CHAIN_BYTES, MAX_INSET_SHADOW_PATH_BYTES, MAX_SHADOW_TILE_BYTES,
+        MAX_SKIA_PLUGIN_BYTES,
     };
 
     for c in &mut caches.direct_caches {
@@ -98,6 +99,9 @@ pub(crate) fn trim_renderer_caches(
             caches
                 .inset_shadow_paths
                 .trim_to_bytes(MAX_INSET_SHADOW_PATH_BYTES / 2);
+            caches
+                .image_filters
+                .trim_to_bytes(MAX_FILTER_CHAIN_BYTES / 2);
         }
         MemoryPressureLevel::Background => {
             caches.evict_gpu_context_and_external_textures();
@@ -105,6 +109,7 @@ pub(crate) fn trim_renderer_caches(
             caches.plugins.clear();
             caches.shadow_tiles.clear();
             caches.inset_shadow_paths.clear();
+            caches.image_filters.clear();
         }
         MemoryPressureLevel::Critical => {
             caches.evict_gpu_context_and_external_textures();
@@ -112,6 +117,7 @@ pub(crate) fn trim_renderer_caches(
             caches.plugins.clear();
             caches.shadow_tiles.clear();
             caches.inset_shadow_paths.clear();
+            caches.image_filters.clear();
             caches.mask_filters.clear();
             caches.text_blobs.clear();
             caches.paragraph_blobs.clear();

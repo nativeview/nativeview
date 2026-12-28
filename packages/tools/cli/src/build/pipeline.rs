@@ -184,11 +184,18 @@ fn execute_build(
                 sdk, &app.target_directory, shell, plan.profile, plan.wire_enabled,
                 &app.host_modules, static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
             )?;
+            let (pruned_mac, prune_report) = super::hygiene::permissions::prune_unreachable_permissions(
+                manifest, &app.host_modules, &app.module_permissions, plan.wire_enabled,
+            );
+            if let Some(msg) = prune_report.summary_line() { println!("==> macOS packaging hygiene: {msg}"); }
+            super::hygiene::permissions::verify_apple_purpose_strings(
+                &pruned_mac, &app.host_modules, &app.module_permissions,
+            )?;
             let info = app.manifest_app_info();
             println!("==> Packaging macOS .app bundle (signing: {})...", apple_signing.mode_summary());
-            let auto_install_from_dmg = plan.dmg && should_enable_dmg_auto_install(manifest);
+            let auto_install_from_dmg = plan.dmg && should_enable_dmg_auto_install(&pruned_mac);
             let bundle = package_macos_app_bundle(&MacosBundleSpec {
-                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest, info: &info,
+                out_dir: &plan.out_dir, manifest_dir: &app.manifest_dir, manifest: &pruned_mac, info: &info,
                 shell, shell_binary: &host.binary_path, app_dylib: dylib.as_deref(),
                 runtime_libs: &host.runtime_libs, host_modules: &app.host_modules,
                 build_number: ios_opts.build_number.as_deref(), strip_symbols: plan.release,
@@ -429,10 +436,30 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
 }
 
 pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
+    let normalized_route = opts
+        .route
+        .as_deref()
+        .map(super::plan_format::normalize_run_route)
+        .transpose()?;
     let target_pre = match opts.target.as_deref() {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
+    if let Some(ref route) = normalized_route
+        && !matches!(
+            target_pre,
+            BuildTarget::Web | BuildTarget::WebPkg | BuildTarget::WasmGuest
+                | BuildTarget::Android | BuildTarget::AndroidSim
+        )
+    {
+        // Forward via `--prop route=<route>` for desktop/macOS/iOS host shells; Web and Android
+        // consume `normalized_route` natively (HTTP redirect / Intent extra `--es route`).
+        let prop = format!("route={route}");
+        if !opts.shell_args.iter().any(|a| a == &prop) {
+            opts.shell_args.push("--prop".to_owned());
+            opts.shell_args.push(prop);
+        }
+    }
     validate_run_target_flags(target_pre, &opts)?;
     let mut resolved_pair_uri = opts.pair_uri.clone();
     if opts.pair_dev && !opts.dry_run {
@@ -490,52 +517,29 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
 
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root, manifest, plan) = prepare_build_plan(
-        &selector,
-        opts.target.as_deref(),
-        opts.shell.as_deref(),
-        None,
-        opts.sdk_root.as_deref(),
-        None,
-        opts.release,
-        pair_only,
-        app_clip,
-        &opts.profile_args,
-        opts.signing,
-        cwd,
+        &selector, opts.target.as_deref(), opts.shell.as_deref(), None,
+        opts.sdk_root.as_deref(), None, opts.release, pair_only, app_clip,
+        &opts.profile_args, opts.signing, cwd,
     )?;
 
-    let resolved_clip_url = if app_clip {
+    let resolved_clip_url = app_clip.then(|| {
         opts.clip_url
             .clone()
             .or_else(|| manifest.apple.app_clip.as_ref().and_then(|c| c.invocation_url.clone()))
-    } else {
-        None
-    };
+    }).flatten();
     let ios_opts = IosDeviceBuildOptions {
-        pair_only,
-        pair_uri: resolved_pair_uri.clone(),
-        team_id: opts.team.clone(),
-        xcode_only: false,
-        open_xcode: false,
-        app_clip,
-        clip_url: resolved_clip_url.clone(),
+        pair_only, pair_uri: resolved_pair_uri.clone(), team_id: opts.team.clone(),
+        xcode_only: false, open_xcode: false, app_clip, clip_url: resolved_clip_url.clone(),
         ..IosDeviceBuildOptions::default()
     };
 
     if opts.dry_run {
         return format_app_plan(
-            &app,
-            sdk_root.as_ref(),
-            &manifest,
-            &plan,
+            &app, sdk_root.as_ref(), &manifest, &plan,
             Some(PlanRunOptions {
-                http_port: opts.http_port,
-                direct: opts.direct,
-                device: opts.device.as_deref(),
-                headless: opts.headless,
-                pair_only,
-                pair_uri: resolved_pair_uri.as_deref(),
-                shell_args: &opts.shell_args,
+                http_port: opts.http_port, direct: opts.direct, device: opts.device.as_deref(),
+                headless: opts.headless, pair_only, pair_uri: resolved_pair_uri.as_deref(),
+                route: normalized_route.as_deref(), shell_args: &opts.shell_args,
             }),
             &ios_opts,
         );
@@ -591,7 +595,13 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             Ok(String::new())
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
-            serve_web_bundle(pwa_dir, extension_dir, &manifest.web.index, opts.http_port)?;
+            serve_web_bundle(
+                pwa_dir,
+                extension_dir,
+                &manifest.web.index,
+                opts.http_port,
+                normalized_route.as_deref(),
+            )?;
             Ok(String::new())
         }
         BuiltAppArtifact::WasmGuest { .. } => Err(
@@ -602,12 +612,12 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             if plan.target == BuildTarget::AndroidSim {
                 run_android_apksim(
                     &apk_path, opts.device.as_deref(), opts.headless,
-                    resolved_pair_uri.as_deref(), &opts.shell_args,
+                    resolved_pair_uri.as_deref(), normalized_route.as_deref(), &opts.shell_args,
                 )?;
             } else {
                 run_android_apk(
                     &apk_path, &app_id, shell, opts.device.as_deref(),
-                    resolved_pair_uri.as_deref(),
+                    resolved_pair_uri.as_deref(), normalized_route.as_deref(),
                 )?;
             }
             Ok(String::new())

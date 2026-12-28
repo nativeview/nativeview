@@ -20,8 +20,9 @@ use nativeview_resources::AssetError;
 
 pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
-    peek_image_dimensions,
+    peek_image_dimensions, sniff_image_mime,
 };
+pub use lookup::InlineImageBytes;
 pub use lru::ImageCache;
 pub use crate::policy::{
     clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket,
@@ -318,6 +319,12 @@ impl DecodedImage {
     #[inline]
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
+    }
+
+    /// Consumes the image, handing its straight-alpha RGBA storage to the caller.
+    #[inline]
+    pub fn into_rgba(self) -> Vec<u8> {
+        self.rgba
     }
 
     /// Creates a validated natural-size [`DecodedImage`] from raw straight-alpha RGBA8888 bytes.

@@ -48,6 +48,7 @@ void runFfi(Check c) {
     'NvDisplayCutoutReport': ffi.sizeOf<NvDisplayCutoutReport>(),
     'NvKeyboardInsets': ffi.sizeOf<NvKeyboardInsets>(),
     'NvSafeAreaInsets': ffi.sizeOf<NvSafeAreaInsets>(),
+    'NvDisplayCornerRadii': ffi.sizeOf<NvDisplayCornerRadii>(),
   };
   // A record added to the ABI must be measured here too.
   c.eq(measured.length, nvAbiRecordSizes.length, 'every ABI record is measured');

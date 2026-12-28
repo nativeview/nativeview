@@ -2,10 +2,11 @@
 import { DEFAULT_COUNT } from './extra.js';
 
 export function createProbeHost(events, status, config) {
-  const state = { kept: null, ret: {}, events, status, config };
+  const state = { inputs: [], kept: null, ret: {}, events, status, config };
   globalThis.__nvProbe = state;
   const pick = (k, fallback) => (k in state.ret ? state.ret[k] : fallback);
   return {
+    submit: (_surface, input) => { state.inputs.push(input); },
     keepBytes: (_surface, data) => { state.kept = data; },
     keptSum: () => state.kept.reduce((a, b) => a + b, 0),
     volume: (_surface, v) => v,

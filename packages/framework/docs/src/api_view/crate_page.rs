@@ -38,7 +38,7 @@ pub fn ApiCrateView(
 ) -> impl View {
     let state = use_docs_state();
     let krate: ApiCrate = index.crates[crate_idx].clone();
-    let api_lang = language.to_api();
+    let api_lang = language;
     let is_rust = api_lang == ApiLanguage::Rust;
 
     let all_groups = CrateDocSource::query_in(&index, &krate.name, api_lang)
@@ -383,7 +383,7 @@ fn hairline_item_row(
     divided: bool,
     show_item_badge: bool,
 ) -> AnyView {
-    let target: DocsRoute = state.with_untracked(|s| s.config.docs_route_for_content(&item.route));
+    let target: DocsRoute = state.with_untracked(|s| s.localized_route_for_content(&item.route));
     let kind = item.kind;
     let divider = divided.then(|| {
         Node::new().style(move || {

@@ -2,7 +2,6 @@
 /// platform physics ([BouncingScrollPhysics] on Apple, [ClampingScrollPhysics] on Android/desktop).
 library;
 
-import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 

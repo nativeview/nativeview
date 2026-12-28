@@ -38,6 +38,11 @@ pub const DOCUMENT_HOST_PROTOCOL: u32 = 3;
 /// Attribute stamped (empty value) on every NV mount root. Event walks from a target stop at the
 /// first one they meet, so a parent never sees a nested surface's nodes.
 pub const MOUNT_ROOT_ATTR: &str = "data-nv-root";
+
+/// Sentinel attribute stamped on an `OverlayLayer::Toast` element while portaled inside a live
+/// `:modal` `<dialog>` so DOM reconciliation neither detaches it from the modal nor yanks it back
+/// into the inert background tree.
+pub const PORTALED_TOAST_ATTR: &str = "data-nv-portaled-toast";
 /// CSS selector matching any mount root ([`MOUNT_ROOT_ATTR`]).
 pub const MOUNT_ROOT_SELECTOR: &str = "[data-nv-root]";
 /// Mount-root attribute naming the surface's DOM id prefix ([`crate::id_scope`]); absent on the
@@ -85,6 +90,65 @@ pub fn plan_key_route(
 pub mod scope;
 
 #[cfg(target_arch = "wasm32")]
+mod portaled_toasts {
+    use std::cell::RefCell;
+
+    /// Thread-local set of live, connected DOM elements tracked entirely in Rust state
+    /// (`[INV:web-no-dom-readback]`), pruning disconnected entries on mutation.
+    pub struct ConnectedElementSet(RefCell<Vec<web_sys::Element>>);
+
+    impl ConnectedElementSet {
+        /// Creates an empty element set usable inside `thread_local!`.
+        pub const fn new() -> Self {
+            Self(RefCell::new(Vec::new()))
+        }
+
+        /// Inserts `el` if not already tracked and prunes disconnected elements.
+        pub fn insert(&self, el: &web_sys::Element) {
+            let mut list = self.0.borrow_mut();
+            list.retain(|e| e.is_connected());
+            if !list.iter().any(|e| e == el) {
+                list.push(el.clone());
+            }
+        }
+
+        /// Removes `el` and prunes disconnected elements.
+        pub fn remove(&self, el: &web_sys::Element) {
+            self.0.borrow_mut().retain(|e| e != el && e.is_connected());
+        }
+
+        /// Returns `true` when `el` is currently tracked.
+        pub fn contains(&self, el: &web_sys::Element) -> bool {
+            self.0.borrow().iter().any(|e| e == el)
+        }
+    }
+
+    thread_local! {
+        static PORTALED_TOASTS: ConnectedElementSet = const { ConnectedElementSet::new() };
+    }
+
+    /// Records `el` as an actively portaled modal toast element in Rust state (`[INV:web-no-dom-readback]`).
+    pub fn mark_portaled_toast(el: &web_sys::Element) {
+        PORTALED_TOASTS.with(|set| set.insert(el));
+    }
+
+    /// Clears `el` from the Rust-tracked portaled modal toast set.
+    pub fn unmark_portaled_toast(el: &web_sys::Element) {
+        PORTALED_TOASTS.with(|set| set.remove(el));
+    }
+
+    /// Returns `true` when `el` is currently tracked as a portaled modal toast (zero DOM attribute readback).
+    pub fn is_portaled_toast(el: &web_sys::Element) -> bool {
+        PORTALED_TOASTS.with(|set| set.contains(el))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use portaled_toasts::{
+    ConnectedElementSet, is_portaled_toast, mark_portaled_toast, unmark_portaled_toast,
+};
+
+#[cfg(target_arch = "wasm32")]
 mod cascade;
 #[cfg(target_arch = "wasm32")]
 mod keys;
@@ -97,7 +161,7 @@ pub(crate) use cascade::flush_document_styles;
 #[cfg(target_arch = "wasm32")]
 pub use cascade::create_style_element;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use keys::{register_key_surface, KeySurfaceRegistration};
+pub(crate) use keys::{is_surface_key_recipient, register_key_surface, KeySurfaceRegistration};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::{clear_shared_caps, publish_caps, shared_caps};
 #[cfg(target_arch = "wasm32")]

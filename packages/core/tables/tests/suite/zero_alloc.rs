@@ -11,9 +11,11 @@ use nativeview_store::{
 };
 use nativeview_tables::filter::{Filter, FilterList, FilterListRes};
 use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::shape::{BoxShape, DimCoord};
 use nativeview_tables::tables::{
-    register_core_tables, BackgroundFillRes, BackgroundFillView, BoxShadow, BoxShadows, GridLayout,
-    GridTracks, Layout as LayoutTable, MaskImage, MaskImageRes, MaskImageView, Typography, Visual,
+    register_core_tables, BackgroundFillRes, BackgroundFillView, BoxBorders, BoxShadow, BoxShadows,
+    DashPattern, GridLayout, GridTracks, Layout as LayoutTable, MaskImage, MaskImageRes,
+    MaskImageView, Typography, Visual,
 };
 use nativeview_tables::{
     affine_concat, affine_inverse_map_point, affine_map_point, effective_text_color,
@@ -208,23 +210,41 @@ fn descriptor_validated_resources_validate_and_read_without_allocating() {
         .collect();
     let gradient = words(&MaskImageRes(MaskImage::radial(0.5, 0.5, 1.0, 1.0, stops)));
     let image = words(&MaskImageRes(MaskImage::image("/masks/\u{fc}ml\u{e4}ut.png")));
+    let cutout = words(&MaskImageRes(MaskImage::cutout_clipped([
+        BoxShape::Capsule,
+        BoxShape::Circle {
+            cx: DimCoord::pct(50.0),
+            cy: DimCoord::pct(50.0),
+            radius: DimCoord::px(10.0),
+        },
+    ])));
+    let mut bb = BoxBorders::EMPTY;
+    bb.set_dash(DashPattern::rounded_even(8.0, 4.0));
+    let dash_borders = words(&bb);
     let shadows = words(&BoxShadows::new(vec![BoxShadow::new(1.0, 2.0, 1e6, Rgba(7)); 64]));
     let filters = words(&FilterListRes(FilterList::from_slice(&[Filter::Blur(4.0), Filter::Sepia(1.0)])));
     let truncated = &gradient[..gradient.len() - 1];
 
     let (read, allocs) = count_allocs(|| {
         let mut read = 0u64;
-        for mask in [&gradient, &image] {
+        for mask in [&gradient, &image, &cutout] {
             match ValidatedWords::<MaskImageRes>::try_new(mask).map(MaskImageRes::view) {
                 Some(MaskImageView::Radial { stops, .. }) => {
                     read += stops.iter().map(|s| u64::from(s.color.to_u32())).sum::<u64>();
                 }
                 Some(MaskImageView::Image { uri, .. }) => read += uri.len() as u64,
+                Some(MaskImageView::Cutout { shapes, .. }) => {
+                    for sh in shapes.iter().rev() {
+                        read += u64::from(!sh.is_none());
+                    }
+                }
                 _ => return None,
             }
         }
+        let bbv = ValidatedWords::<BoxBorders>::try_new(&dash_borders).map(BoxBorders::view)?;
+        read += u64::from(bbv.dash().is_some());
         let shadows = ValidatedWords::<BoxShadows>::try_new(&shadows).map(BoxShadows::view)?;
-        read += shadows.iter().filter(|s| s.blur_radius == 256.0).count() as u64;
+        read += shadows.iter().rev().filter(|s| s.blur_radius == 256.0).count() as u64;
         let filters = ValidatedWords::<FilterListRes>::try_new(&filters).map(FilterListRes::view)?;
         read += filters.stages().len() as u64;
         (!MaskImageRes::validate(truncated)).then_some(read)

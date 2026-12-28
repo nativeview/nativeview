@@ -1,23 +1,27 @@
 //! Synchronous mount/reconcile context ([`MountCx`]), child-insertion target ([`ChildTarget`]),
 //! and zero-TLS payload carrier for `nativeview_reactive::flush_with_payload`.
 
+mod carrier;
 mod child_target;
 mod side_tables;
 
+#[cfg(any(test, feature = "probe"))]
+pub use carrier::RenderProbe;
+pub(crate) use carrier::PayloadCarrier;
+pub use carrier::with_mount_cx;
 pub use child_target::ChildTarget;
 pub(crate) use side_tables::{NodeRectRegistry, PendingExtension, PostMountEntry};
 
-use core::any::Any;
 use core::panic::Location;
-use core::ptr::NonNull;
+use std::any::Any;
 use std::collections::BTreeSet;
 
 use nativeview_abi::{EventSet, ScrollEvent};
 use nativeview_engine::{BackendExtensionRegistrar, LayoutRect};
 use nativeview_reactive::{
-    catch_boundary_panic, create_child_scope_at, current_scope_id, current_scope_is_faulted,
-    dispose_scope_with_payload, in_scope, is_scope_alive, is_scope_faulted,
-    on_node_cleanup_in_scope, throw_error, with_component_mount, ScopeId, WriteSignal,
+    ScopeId, WriteSignal, catch_boundary_panic, create_child_scope_at, current_scope_id,
+    current_scope_is_faulted, dispose_scope_with_payload, in_scope, is_scope_alive,
+    is_scope_faulted, on_node_cleanup_in_scope, throw_error, with_component_mount,
 };
 use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NodeStore, Transaction};
 use nativeview_style::StyleOverrideMask;
@@ -28,74 +32,6 @@ use rustc_hash::FxHashSet;
 use crate::devtools::ComponentTrace;
 use crate::events::EventRegistry;
 use crate::region::ChildGroupTree;
-
-/// Optional instrumentation counters enabled under `#[cfg(any(test, feature = "probe"))]`.
-#[cfg(any(test, feature = "probe"))]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct RenderProbe {
-    /// Total number of `NodeStore` nodes mounted.
-    pub nodes_mounted: u64,
-    /// Total number of `NodeStore` nodes removed.
-    pub nodes_removed: u64,
-    /// Total number of parent child-list commits flushed.
-    pub parent_commits: u64,
-    /// Total number of events dispatched through `EventRegistry`.
-    pub events_dispatched: u64,
-    /// Total number of reactive effects executed during reconciliation.
-    pub effects_run: u64,
-}
-
-/// Stack-scoped `'static` pointer carrier passed through `flush_with_payload` and
-/// `dispose_scope_with_payload` so reactive effects and node cleanups access [`MountCx`] with
-/// zero thread-local `RefCell`s and zero heap allocations.
-pub(crate) struct PayloadCarrier(NonNull<MountCx<'static>>);
-
-impl PayloadCarrier {
-    /// Creates a carrier from an already-derived raw [`NonNull<MountCx<'static>>`].
-    ///
-    /// # Safety
-    /// The caller must ensure `ptr` remains valid for the lifetime of this carrier, is strictly
-    /// stack-scoped to the synchronous call that owns the pointee, and is never concurrently
-    /// dereferenced through another mutable reference while [`Self::with`] executes.
-    #[inline]
-    pub(crate) unsafe fn from_raw(ptr: NonNull<MountCx<'static>>) -> Self {
-        Self(ptr)
-    }
-
-    /// Creates a carrier pointing to `cx`.
-    ///
-    /// # Safety
-    /// The caller must ensure `PayloadCarrier` is strictly stack-scoped to the synchronous call
-    /// that owns `cx`, is never stored beyond `cx`'s lifetime, and `cx` is not concurrently
-    /// accessed through any other reference while `PayloadCarrier` is live.
-    #[inline]
-    pub(crate) unsafe fn from_mut(cx: &mut MountCx<'_>) -> Self {
-        let ptr = NonNull::from(cx).cast::<MountCx<'static>>();
-        // SAFETY: forwarded from caller's contract.
-        unsafe { Self::from_raw(ptr) }
-    }
-
-    /// Invokes `f` with an exclusive short-lived `&mut MountCx<'_>` borrow.
-    #[inline]
-    pub(crate) fn with<R>(&mut self, f: impl FnOnce(&mut MountCx<'_>) -> R) -> R {
-        // SAFETY: `PayloadCarrier` is only constructed on the stack during synchronous surface
-        // transactions (`mount`, `reconcile`, `Drop`), and `&mut self` guarantees exclusive
-        // access for the duration of `f`. The anonymous lifetime prevents escaping.
-        let cx: &mut MountCx<'_> = unsafe { self.0.as_mut() };
-        f(cx)
-    }
-}
-
-/// Extracts `&mut MountCx<'_>` from the type-erased payload passed to effects created with
-/// `nativeview_reactive::create_effect_with_payload_in_scope` (and node cleanups) during a
-/// surface flush. Returns `None` outside a surface transaction.
-#[inline]
-pub fn with_mount_cx<R>(
-    payload: &mut dyn Any,
-    f: impl FnOnce(&mut MountCx<'_>) -> R,
-) -> Option<R> {
-    payload.downcast_mut::<PayloadCarrier>().map(|c| c.with(f))
-}
 
 /// Mutable mount and reconcile context threaded directly into [`crate::View::mount`],
 /// [`crate::Modifier::apply`], and payload-receiving reactive effects.
@@ -192,7 +128,7 @@ impl<'a> MountCx<'a> {
         {
             #[cfg(feature = "origins")]
             if crate::origins::capture::in_component_page_mount() {
-                self.in_child_scope(f);
+                self.in_child_scope_at(loc, f);
                 return;
             }
             let parent_scope = current_scope_id();
@@ -242,7 +178,9 @@ impl<'a> MountCx<'a> {
         inputs: [&'static str; N],
     ) -> crate::origins::Entered {
         if let Some(trace) = self.component_trace.as_deref_mut() {
-            trace.note_places(crate::origins::ComponentPlaces::new(defined, origin, inputs));
+            trace.note_places(crate::origins::ComponentPlaces::new(
+                defined, origin, inputs,
+            ));
         }
         crate::origins::enter(crate::origins::Writer::Component(defined))
     }
@@ -262,7 +200,12 @@ impl<'a> MountCx<'a> {
     /// Records the owning component frame for a newly created `node`.
     #[cfg(feature = "devtools")]
     #[inline]
-    pub(crate) fn bind_component_node(&mut self, node: NodeId, scope: ScopeId, parent_node: NodeId) {
+    pub(crate) fn bind_component_node(
+        &mut self,
+        node: NodeId,
+        scope: ScopeId,
+        parent_node: NodeId,
+    ) {
         if let Some(trace) = self.component_trace.as_deref_mut() {
             trace.bind_node(node, scope, parent_node);
         }
@@ -370,7 +313,8 @@ impl<'a> MountCx<'a> {
         priority: nativeview_engine::ext::input::InputPriority,
         make: impl FnOnce() -> Box<crate::events::ViewInputInterceptor>,
     ) -> bool {
-        self.events.ensure_input_interceptor(key, kinds, priority, make)
+        self.events
+            .ensure_input_interceptor(key, kinds, priority, make)
     }
 
     /// [`Self::ensure_input_interceptor`] also subscribing to [`nativeview_engine::ext::input::ScrollKinds`].
@@ -383,8 +327,19 @@ impl<'a> MountCx<'a> {
         priority: nativeview_engine::ext::input::InputPriority,
         make: impl FnOnce() -> Box<crate::events::ViewInputInterceptor>,
     ) -> bool {
-        self.events
-            .ensure_input_interceptor_with_scroll_kinds(key, kinds, scroll_kinds, priority, make)
+        self.events.ensure_input_interceptor_with_scroll_kinds(
+            key,
+            kinds,
+            scroll_kinds,
+            priority,
+            make,
+        )
+    }
+
+    /// Last committed scroll offset `(x, y)` delivered to `node` on this surface, if any.
+    #[inline]
+    pub fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {
+        self.node_rects.last_scroll_offset(node)
     }
 
     /// Registers surface-local frame-clock work under `key` once per surface (see
@@ -401,7 +356,11 @@ impl<'a> MountCx<'a> {
     /// The surface-local state registered under `key` (see [`EventRegistry::surface_state`]),
     /// created by `make` on first use; `None` when `key` holds another type.
     #[inline]
-    pub fn surface_state<T: 'static>(&mut self, key: u64, make: impl FnOnce() -> T) -> Option<std::rc::Rc<T>> {
+    pub fn surface_state<T: 'static>(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> T,
+    ) -> Option<std::rc::Rc<T>> {
         self.events.surface_state(key, make)
     }
 
@@ -419,19 +378,23 @@ impl<'a> MountCx<'a> {
     ) {
         let cur_scope = current_scope_id();
         let node_scope = self.node_scope(node).unwrap_or(cur_scope);
-        let token = self
-            .events
-            .add_passive_subscription::<T>(&mut self.tx, node, event, only_if_attached);
-        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
-            let _ = with_mount_cx(payload, |cx| {
-                cx.events.remove_passive_subscription(
-                    &mut cx.tx,
-                    node,
-                    token,
-                    node_scope_disposing,
-                );
-            });
-        });
+        let token =
+            self.events
+                .add_passive_subscription::<T>(&mut self.tx, node, event, only_if_attached);
+        on_node_cleanup_in_scope(
+            cur_scope,
+            node_scope,
+            move |payload, node_scope_disposing| {
+                let _ = with_mount_cx(payload, |cx| {
+                    cx.events.remove_passive_subscription(
+                        &mut cx.tx,
+                        node,
+                        token,
+                        node_scope_disposing,
+                    );
+                });
+            },
+        );
     }
 
     /// Registers a passive `ScrollEvent::Snap` host subscription on `node` without attaching a
@@ -445,7 +408,11 @@ impl<'a> MountCx<'a> {
             if let Some(sc) = tx.store().try_row::<Scroll>(node) {
                 let cur = sc.listeners();
                 if !cur.contains(ScrollEvent::Snap) {
-                    tx.set(node, Scroll::LISTENERS, cur | EventSet::one(ScrollEvent::Snap));
+                    tx.set(
+                        node,
+                        Scroll::LISTENERS,
+                        cur | EventSet::one(ScrollEvent::Snap),
+                    );
                 }
             }
         });
@@ -510,26 +477,26 @@ impl<'a> MountCx<'a> {
         if cur_scope == node_scope {
             return;
         }
-        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, node_scope_disposing| {
-            if node_scope_disposing {
-                return;
-            }
-            let _ = with_mount_cx(payload, |cx| {
-                if cx.tx.store().is_live(node) {
-                    f(&mut cx.tx, node);
+        on_node_cleanup_in_scope(
+            cur_scope,
+            node_scope,
+            move |payload, node_scope_disposing| {
+                if node_scope_disposing {
+                    return;
                 }
-            });
-        });
+                let _ = with_mount_cx(payload, |cx| {
+                    if cx.tx.store().is_live(node) {
+                        f(&mut cx.tx, node);
+                    }
+                });
+            },
+        );
     }
 
     /// Registers a `LayoutRect` observer for `node` (used by [`crate::use_node_rect`]) and syncs
     /// `Layout::LISTENERS` without clobbering `EventRegistry` listeners.
     #[inline]
-    pub fn register_node_rect(
-        &mut self,
-        node: NodeId,
-        writer: WriteSignal<Option<LayoutRect>>,
-    ) {
+    pub fn register_node_rect(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
         self.node_rects.register(node, writer);
         let has_obs = self.node_rects.has_observers(node);
         self.events
@@ -539,11 +506,7 @@ impl<'a> MountCx<'a> {
     /// Unregisters a `LayoutRect` observer for `node` and re-syncs `Layout::LISTENERS` when the
     /// last observer is removed.
     #[inline]
-    pub fn unregister_node_rect(
-        &mut self,
-        node: NodeId,
-        writer: WriteSignal<Option<LayoutRect>>,
-    ) {
+    pub fn unregister_node_rect(&mut self, node: NodeId, writer: WriteSignal<Option<LayoutRect>>) {
         self.node_rects.unregister(node, writer);
         let has_obs = self.node_rects.has_observers(node);
         if !has_obs {
@@ -598,7 +561,7 @@ impl<'a> MountCx<'a> {
 
     /// Returns the owning reactive [`ScopeId`] recorded when `node` was mounted.
     #[inline]
-    pub(crate) fn node_scope(&self, node: NodeId) -> Option<ScopeId> {
+    pub fn node_scope(&self, node: NodeId) -> Option<ScopeId> {
         self.node_scopes.get(node).copied()
     }
 

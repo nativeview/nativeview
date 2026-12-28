@@ -3,39 +3,37 @@
 #[cfg(feature = "toggle")]
 use nativeview_abi::ColorRgba;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use nativeview_reactive::{untrack, Callback};
+use nativeview_reactive::{Callback, untrack};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 use nativeview_tables::tables::{AriaRole, AriaTriState};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+use nativeview_view::{AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, View, component};
 #[cfg(feature = "checkbox")]
 use nativeview_view::{ModifierList, Text};
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use nativeview_view::{
-    component, AnyView, ModifierFn, Node, OptProp, OptTextProp, Prop, View,
-};
 
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::presentation::PresentationPolicy;
-#[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
-#[cfg(feature = "toggle")]
-use crate::components::native_switch::NativeSwitch;
 #[cfg(feature = "toggle")]
 use crate::components::actions::PressHapticProp;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
+use crate::components::actions::{PressActivationKeys, Pressable, ToggleAction};
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
 use crate::components::form_view::CheckedFormField;
+#[cfg(feature = "text-input")]
+pub use crate::components::inputs::input::Input;
+#[cfg(feature = "toggle")]
+use crate::components::native_switch::NativeSwitch;
+#[cfg(any(feature = "checkbox", feature = "toggle"))]
+use crate::parts::{FieldText, field_base_id};
 #[cfg(feature = "checkbox")]
-use crate::parts::{checkbox_native_or_drawn, NativeCheckboxMount};
+use crate::parts::{NativeCheckboxMount, checkbox_native_or_drawn};
 #[cfg(feature = "toggle")]
 use crate::parts::{
     field_root, switch_haptic_prop, switch_leaf_presentation, switch_toggle_table_mod,
     toggle_on_label_press,
 };
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
-use crate::parts::{field_base_id, FieldText};
-#[cfg(feature = "text-input")]
-pub use crate::components::inputs::input::Input;
+use crate::presentation::PresentationPolicy;
 #[cfg(feature = "checkbox")]
 use crate::recipes::{CheckboxRecipe, CheckboxRecipeProps, CheckboxSlots};
 #[cfg(feature = "toggle")]
@@ -126,7 +124,11 @@ pub fn Checkbox(
             indicator: slot_indicator,
             label: slot_label,
         } = slots;
-        let field = FieldText::new(&field_base_id("nv-checkbox", id, test_id), label_copy, a11y_copy);
+        let field = FieldText::new(
+            &field_base_id("nv-checkbox", id, test_id),
+            label_copy,
+            a11y_copy,
+        );
 
         let mut mods = ModifierList::new();
         let action_invoke = if let Some(act) = action {
@@ -138,6 +140,9 @@ pub fn Checkbox(
         };
         mods.push(field.labelled_by_aria());
         mods.extend_list(with);
+        if let Some(focus) = crate::parts::form_focus_target(name.as_deref()) {
+            mods.push(focus);
+        }
 
         let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
 
@@ -164,6 +169,7 @@ pub fn Checkbox(
             let mut cf = CheckedFormField::builder()
                 .name(field_name)
                 .checked(move || checked.get().is_checked())
+                .disabled(disabled)
                 .value(value);
             if let Some(cb) = on_change {
                 cf = cf.on_change(cb);
@@ -276,7 +282,11 @@ pub fn Switch(
         let with = with.clone();
         let slots = slots.clone();
         move || {
-            let field = FieldText::new(&field_base_id("nv-switch", id, test_id), label_copy, a11y_copy);
+            let field = FieldText::new(
+                &field_base_id("nv-switch", id, test_id),
+                label_copy,
+                a11y_copy,
+            );
             let mut mods = with.call();
             mods.push(field.labelled_by_aria());
             let mut leaf = NativeSwitch::builder()
@@ -304,11 +314,17 @@ pub fn Switch(
                 on_change,
                 action.clone(),
             );
-            let SwitchSlots { root: slot_root, label: slot_label, .. } = slots.clone();
+            let SwitchSlots {
+                root: slot_root,
+                label: slot_label,
+                ..
+            } = slots.clone();
             // The leaf, then its label, which toggles it like an HTML `<label>`.
             field_root(
                 "switch-root",
-                move || merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get()),
+                move || {
+                    merge_slot_and_class(resolve_sw_slots().root, slot_root.clone(), class.get())
+                },
                 nv_style,
             )
             .child(leaf.build())
@@ -331,7 +347,11 @@ pub fn Switch(
             thumb: slot_thumb,
             label: slot_label,
         } = slots;
-        let field = FieldText::new(&field_base_id("nv-switch", id, test_id), label_copy, a11y_copy);
+        let field = FieldText::new(
+            &field_base_id("nv-switch", id, test_id),
+            label_copy,
+            a11y_copy,
+        );
 
         let mut mods = switch_toggle_table_mod(checked, disabled, label_copy, tint);
 
@@ -346,6 +366,9 @@ pub fn Switch(
         let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
         mods.push(field.labelled_by_aria());
         mods.extend_list(with);
+        if let Some(focus) = crate::parts::form_focus_target(name.as_deref()) {
+            mods.push(focus);
+        }
 
         let track_view = Node::new()
             .data_slot("switch-track")
@@ -374,7 +397,8 @@ pub fn Switch(
         let hidden_field = name.map(|field_name| {
             let mut cf = CheckedFormField::builder()
                 .name(field_name)
-                .checked(checked);
+                .checked(checked)
+                .disabled(disabled);
             if let Some(cb) = on_change {
                 cf = cf.on_change(cb);
             }

@@ -82,6 +82,13 @@ inline constexpr uint32_t kPointerBuilderBits =
 inline constexpr uint32_t kModifierFlags = NV_EVENT_FLAG_MOD_META | NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_SHIFT |
                                            NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_REPEAT;
 
+/// One borrowed file or image entry to serialize into an `NV_INTERACTION_EVENT_PASTE` event.
+struct PasteFileSpan {
+  std::string_view name;
+  std::string_view mime;
+  std::span<const uint8_t> bytes;
+};
+
 /// Validates one 64-byte event record against `arena` (exact mirror of Rust `validate_one_event`).
 [[nodiscard]] inline bool validate_event_record(const NvEvent& ev, std::span<const uint8_t> arena) noexcept {
   if (ev.bytes.offset > arena.size() || ev.bytes.len > arena.size() - ev.bytes.offset) return false;
@@ -114,6 +121,47 @@ inline constexpr uint32_t kModifierFlags = NV_EVENT_FLAG_MOD_META | NV_EVENT_FLA
     const uint32_t nlen = ev.payload[0];
     if (nlen > slice.size()) return false;
     if (nlen != 0u && nv_utf8_valid(slice.data(), nlen) == 0) return false;
+  }
+  if (ev.table == NV_TABLE_INTERACTION && ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PASTE)) {
+    if ((ev.flags & (kEventInternalFramingMask | kPointerBuilderBits)) != 0u) return false;
+    if (ev.payload[4] != 0u || ev.payload[5] != 0u || ev.payload[1] > NV_PASTE_MAX_FILES ||
+        slice.size() > NV_PASTE_MAX_PAYLOAD_BYTES) {
+      return false;
+    }
+    const uint32_t pf = ev.payload[0], fc = ev.payload[1], tl = ev.payload[2], hl = ev.payload[3];
+    if ((pf & ~(NV_PASTE_FLAG_HAS_TEXT | NV_PASTE_FLAG_HAS_HTML | NV_PASTE_FLAG_HAS_FILES | NV_PASTE_FLAG_TRUNCATED)) != 0u) return false;
+    if ((tl > 0u && (pf & NV_PASTE_FLAG_HAS_TEXT) == 0u) || (hl > 0u && (pf & NV_PASTE_FLAG_HAS_HTML) == 0u) ||
+        ((fc > 0u) != ((pf & NV_PASTE_FLAG_HAS_FILES) != 0u))) return false;
+    if (tl == 0u && hl == 0u && fc == 0u) return slice.empty();
+    if (slice.size() < NV_PASTE_HEADER_BYTES || nv_load_u32_le(slice.data()) != NV_PASTE_WIRE_MAGIC ||
+        nv_load_u32_le(slice.data() + 4u) != tl || nv_load_u32_le(slice.data() + 8u) != hl ||
+        nv_load_u32_le(slice.data() + 12u) != fc) return false;
+    size_t pos = NV_PASTE_HEADER_BYTES;
+    if (tl > slice.size() - pos || (tl != 0u && nv_utf8_valid(slice.data() + pos, tl) == 0)) return false;
+    pos += tl;
+    if (hl > slice.size() - pos || (hl != 0u && nv_utf8_valid(slice.data() + pos, hl) == 0)) return false;
+    pos += hl;
+    for (uint32_t i = 0u; i < fc; ++i) {
+      if (slice.size() - pos < NV_PASTE_FILE_HEADER_BYTES) return false;
+      const uint32_t nl = nv_load_u32_le(slice.data() + pos), ml = nv_load_u32_le(slice.data() + pos + 4u),
+                     dl = nv_load_u32_le(slice.data() + pos + 8u);
+      pos += NV_PASTE_FILE_HEADER_BYTES;
+      if (nl > slice.size() - pos || (nl != 0u && nv_utf8_valid(slice.data() + pos, nl) == 0)) return false;
+      pos += nl;
+      if (ml > slice.size() - pos || (ml != 0u && nv_utf8_valid(slice.data() + pos, ml) == 0)) return false;
+      pos += ml;
+      if (dl > slice.size() - pos) return false;
+      pos += dl;
+    }
+    return pos == slice.size();
+  }
+  if (ev.table == NV_TABLE_LAYOUT && ev.event == static_cast<uint32_t>(NV_LAYOUT_EVENT_VISIBILITY)) {
+    if (!slice.empty() || (ev.flags & (kEventInternalFramingMask | kPointerBuilderBits)) != 0u ||
+        (ev.payload[0] & ~(NV_VISIBILITY_FLAG_VISIBLE | NV_VISIBILITY_FLAG_INITIAL)) != 0u ||
+        ev.payload[4] != 0u || ev.payload[5] != 0u) return false;
+    const float r = std::bit_cast<float>(ev.payload[1]), w = std::bit_cast<float>(ev.payload[2]),
+                h = std::bit_cast<float>(ev.payload[3]);
+    return std::isfinite(r) && r >= 0.0f && r <= 1.0f && std::isfinite(w) && w >= 0.0f && std::isfinite(h) && h >= 0.0f;
   }
   if (ev.table == NV_TABLE_DRAG_DROP) {
     if (slice.size() > NV_DRAG_MAX_PAYLOAD_BYTES) return false;
@@ -339,6 +387,61 @@ class OwnedEvents {
     return true;
   }
 
+  /// Appends an `NV_INTERACTION_EVENT_PASTE` event directly into the arena (bounded by
+  /// `NV_PASTE_MAX_FILES` / `NV_PASTE_MAX_PAYLOAD_BYTES`, setting `NV_PASTE_FLAG_TRUNCATED` on overflow).
+  bool push_paste(uint32_t surface, uint32_t node, uint64_t ts, std::optional<std::string_view> text,
+                  std::optional<std::string_view> html = std::nullopt, std::span<const PasteFileSpan> files = {},
+                  bool truncated = false, uint32_t flags = 0u) {
+    if (events_.size() >= std::numeric_limits<uint32_t>::max()) return false;
+    if ((text && !utf8_ok(*text)) || (html && !utf8_ok(*html))) return false;
+    const size_t tlen = text ? text->size() : 0u, hlen = html ? html->size() : 0u;
+    size_t total = NV_PASTE_HEADER_BYTES + tlen + hlen;
+    if (total > NV_PASTE_MAX_PAYLOAD_BYTES) return false;
+    size_t kept_files = 0u;
+    for (const PasteFileSpan& f : files) {
+      if (kept_files >= NV_PASTE_MAX_FILES) { truncated = true; break; }
+      if (!utf8_ok(f.name) || !utf8_ok(f.mime)) return false;
+      const uint64_t need = uint64_t{NV_PASTE_FILE_HEADER_BYTES} + f.name.size() + f.mime.size() + f.bytes.size();
+      if (need > NV_PASTE_MAX_PAYLOAD_BYTES - total) { truncated = true; break; }
+      total += static_cast<size_t>(need);
+      ++kept_files;
+    }
+    uint32_t pflags = (text ? NV_PASTE_FLAG_HAS_TEXT : 0u) | (html ? NV_PASTE_FLAG_HAS_HTML : 0u) |
+                      (kept_files > 0u ? NV_PASTE_FLAG_HAS_FILES : 0u) | (truncated ? NV_PASTE_FLAG_TRUNCATED : 0u);
+    NvEvent ev = make_base(NV_TABLE_INTERACTION, surface, node, ts, static_cast<uint32_t>(NV_INTERACTION_EVENT_PASTE));
+    ev.flags = flags & ~(kEventInternalFramingMask | kPointerBuilderBits);
+    ev.payload[0] = pflags;
+    ev.payload[1] = static_cast<uint32_t>(kept_files);
+    ev.payload[2] = static_cast<uint32_t>(tlen);
+    ev.payload[3] = static_cast<uint32_t>(hlen);
+    if (tlen == 0u && hlen == 0u && kept_files == 0u) return push_raw(ev);
+    const uint64_t max32 = std::numeric_limits<uint32_t>::max();
+    if (bytes_.size() > max32 || total > max32 - bytes_.size()) return false;
+    const size_t off = bytes_.size();
+    bytes_.resize(off + total);
+    uint8_t* p = bytes_.data() + off;
+    nv_store_u32_le(p + 0u, NV_PASTE_WIRE_MAGIC);
+    nv_store_u32_le(p + 4u, static_cast<uint32_t>(tlen));
+    nv_store_u32_le(p + 8u, static_cast<uint32_t>(hlen));
+    nv_store_u32_le(p + 12u, static_cast<uint32_t>(kept_files));
+    p += NV_PASTE_HEADER_BYTES;
+    if (tlen != 0u) { std::memcpy(p, text->data(), tlen); p += tlen; }
+    if (hlen != 0u) { std::memcpy(p, html->data(), hlen); p += hlen; }
+    for (size_t i = 0u; i < kept_files; ++i) {
+      const PasteFileSpan& f = files[i];
+      nv_store_u32_le(p + 0u, static_cast<uint32_t>(f.name.size()));
+      nv_store_u32_le(p + 4u, static_cast<uint32_t>(f.mime.size()));
+      nv_store_u32_le(p + 8u, static_cast<uint32_t>(f.bytes.size()));
+      p += NV_PASTE_FILE_HEADER_BYTES;
+      if (!f.name.empty()) { std::memcpy(p, f.name.data(), f.name.size()); p += f.name.size(); }
+      if (!f.mime.empty()) { std::memcpy(p, f.mime.data(), f.mime.size()); p += f.mime.size(); }
+      if (!f.bytes.empty()) { std::memcpy(p, f.bytes.data(), f.bytes.size()); p += f.bytes.size(); }
+    }
+    ev.bytes = RawEventBytes{static_cast<uint32_t>(off), static_cast<uint32_t>(total)};
+    events_.push_back(ev);
+    return true;
+  }
+
   bool push_scroll(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float content_w, float content_h) {
     return push_scroll_kind(surface, node, ts, NV_SCROLL_EVENT_SCROLL, x, y, content_w, content_h);
   }
@@ -367,6 +470,16 @@ class OwnedEvents {
     ev.payload[1] = std::bit_cast<uint32_t>(0.0f);
     ev.payload[2] = std::bit_cast<uint32_t>(width);
     ev.payload[3] = std::bit_cast<uint32_t>(height);
+    return push_raw(ev);
+  }
+
+  bool push_visibility(uint32_t surface, uint32_t node, uint64_t ts, bool visible, float ratio,
+                       float visible_width, float visible_height, bool initial = false) {
+    NvEvent ev = make_base(NV_TABLE_LAYOUT, surface, node, ts, NV_LAYOUT_EVENT_VISIBILITY);
+    ev.payload[0] = (visible ? NV_VISIBILITY_FLAG_VISIBLE : 0u) | (initial ? NV_VISIBILITY_FLAG_INITIAL : 0u);
+    ev.payload[1] = std::bit_cast<uint32_t>(std::isfinite(ratio) ? std::clamp(ratio, 0.0f, 1.0f) : 0.0f);
+    ev.payload[2] = std::bit_cast<uint32_t>(std::isfinite(visible_width) && visible_width > 0.0f ? visible_width : 0.0f);
+    ev.payload[3] = std::bit_cast<uint32_t>(std::isfinite(visible_height) && visible_height > 0.0f ? visible_height : 0.0f);
     return push_raw(ev);
   }
 

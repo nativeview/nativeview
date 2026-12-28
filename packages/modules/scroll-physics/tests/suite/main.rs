@@ -12,5 +12,6 @@ mod isolation_and_reconcile;
 mod item_snap;
 mod overrides_and_custom_engine;
 mod platform_presets;
+mod rtl_and_modal;
 mod snap_events;
 mod zero_alloc;

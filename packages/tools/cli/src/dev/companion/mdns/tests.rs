@@ -5,14 +5,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::dev::control::WatchTrigger;
-use crate::dev::session::{now_unix_ms, DevSessionFiles};
+use crate::dev::session::{DevSessionFiles, now_unix_ms};
 use crate::dev::shutdown::DevShutdownCoordinator;
 
 use super::{
-    encode_mdns_announcement_packet, match_mdns_query, plan_mdns_command_for_os,
-    resolve_srv_target_labels, sanitize_instance_name, start_udp_mdns_on_socket,
-    MdnsAdvertisementGuard, MdnsQueryMatch, MdnsServiceRecord, MDNS_SERVICE_DOMAIN,
-    MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE,
+    MDNS_SERVICE_DOMAIN, MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE, MdnsAdvertisementGuard,
+    MdnsQueryMatch, MdnsServiceRecord, encode_mdns_announcement_packet, match_mdns_query,
+    plan_mdns_command_for_os, resolve_srv_target_labels, sanitize_instance_name,
+    start_udp_mdns_on_socket,
 };
 
 fn build_dns_query(id: u16, labels: &[&str], qtype: u16, qclass: u16) -> Vec<u8> {
@@ -131,25 +131,45 @@ fn mdns_txt_records_and_commands_advertise_only_public_fields_and_guard_leading_
 #[test]
 fn mdns_srv_target_uses_hostname_when_non_ipv4_and_sanitized_label_when_ipv4() {
     let ipv4_rec = MdnsServiceRecord::new("studio-app", "192.168.1.55", 8091, 8092).unwrap();
-    assert_eq!(resolve_srv_target_labels(&ipv4_rec), vec!["studio-app", "local"]);
+    assert_eq!(
+        resolve_srv_target_labels(&ipv4_rec),
+        vec!["studio-app", "local"]
+    );
 
     let fqdn_rec = MdnsServiceRecord::new("studio-app", "devbox.local", 8091, 8092).unwrap();
-    assert_eq!(resolve_srv_target_labels(&fqdn_rec), vec!["devbox", "local"]);
+    assert_eq!(
+        resolve_srv_target_labels(&fqdn_rec),
+        vec!["devbox", "local"]
+    );
 
-    let trailing_dot_rec = MdnsServiceRecord::new("studio-app", "DevBox.local.", 8091, 8092).unwrap();
-    assert_eq!(resolve_srv_target_labels(&trailing_dot_rec), vec!["devbox", "local"]);
+    let trailing_dot_rec =
+        MdnsServiceRecord::new("studio-app", "DevBox.local.", 8091, 8092).unwrap();
+    assert_eq!(
+        resolve_srv_target_labels(&trailing_dot_rec),
+        vec!["devbox", "local"]
+    );
 
     let bare_host_rec = MdnsServiceRecord::new("studio-app", "devbox", 8091, 8092).unwrap();
-    assert_eq!(resolve_srv_target_labels(&bare_host_rec), vec!["devbox", "local"]);
+    assert_eq!(
+        resolve_srv_target_labels(&bare_host_rec),
+        vec!["devbox", "local"]
+    );
 
-    let domain_host_rec = MdnsServiceRecord::new("studio-app", "workstation.lan", 8091, 8092).unwrap();
-    assert_eq!(resolve_srv_target_labels(&domain_host_rec), vec!["workstation", "lan"]);
+    let domain_host_rec =
+        MdnsServiceRecord::new("studio-app", "workstation.lan", 8091, 8092).unwrap();
+    assert_eq!(
+        resolve_srv_target_labels(&domain_host_rec),
+        vec!["workstation", "lan"]
+    );
 
     // Encoded packet for hostname must contain SRV target `\x06devbox\x05local\0`, NOT `\x0astudio-app\x05local\0`.
     let host_pkt = encode_mdns_announcement_packet(&fqdn_rec, 120);
     assert_eq!(&host_pkt[6..8], &3u16.to_be_bytes());
     let has_bytes = |needle: &[u8]| host_pkt.windows(needle.len()).any(|w| w == needle);
-    assert!(has_bytes(b"\x06devbox\x05local\0"), "SRV target must encode devbox.local");
+    assert!(
+        has_bytes(b"\x06devbox\x05local\0"),
+        "SRV target must encode devbox.local"
+    );
     assert!(
         !has_bytes(b"\x0astudio-app\x05local\0"),
         "SRV target must not fall back to <instance>.local when host is a hostname"
@@ -164,20 +184,36 @@ fn mdns_query_matcher_handles_ptr_srv_txt_a_qu_compression_and_malformed_packets
     let ptr_qm = build_dns_query(0, &["_nativeview-dev", "_udp", "local"], 12, 0x0001);
     assert_eq!(
         match_mdns_query(&ptr_qm, &record),
-        Some(MdnsQueryMatch { query_id: 0, unicast_response: false })
+        Some(MdnsQueryMatch {
+            query_id: 0,
+            unicast_response: false
+        })
     );
 
     // PTR query with QU bit set + case-insensitive labels.
     let ptr_qu = build_dns_query(0x1234, &["_NativeView-Dev", "_UDP", "LOCAL"], 12, 0x8001);
     assert_eq!(
         match_mdns_query(&ptr_qu, &record),
-        Some(MdnsQueryMatch { query_id: 0x1234, unicast_response: true })
+        Some(MdnsQueryMatch {
+            query_id: 0x1234,
+            unicast_response: true
+        })
     );
 
     // SRV and TXT queries for instance name.
-    let srv_q = build_dns_query(0, &["studio-app", "_nativeview-dev", "_udp", "local"], 33, 0x0001);
+    let srv_q = build_dns_query(
+        0,
+        &["studio-app", "_nativeview-dev", "_udp", "local"],
+        33,
+        0x0001,
+    );
     assert!(match_mdns_query(&srv_q, &record).is_some());
-    let txt_q = build_dns_query(0, &["studio-app", "_nativeview-dev", "_udp", "local"], 16, 0x0001);
+    let txt_q = build_dns_query(
+        0,
+        &["studio-app", "_nativeview-dev", "_udp", "local"],
+        16,
+        0x0001,
+    );
     assert!(match_mdns_query(&txt_q, &record).is_some());
 
     // A query for `<target>.local` when IPv4 record exists; rejected when host is a hostname.
@@ -225,13 +261,20 @@ fn mdns_udp_announcer_responds_to_queries_and_sends_goodbye_on_drop() {
 
     // 1. Initial announcement packet received immediately.
     let mut buf = [0u8; 1500];
-    let (n, _) = peer.recv_from(&mut buf).expect("receive initial announcement");
-    assert_eq!(&buf[..n], encode_mdns_announcement_packet(&record, 120).as_slice());
+    let (n, _) = peer
+        .recv_from(&mut buf)
+        .expect("receive initial announcement");
+    assert_eq!(
+        &buf[..n],
+        encode_mdns_announcement_packet(&record, 120).as_slice()
+    );
 
     // 2. Incoming PTR query receives an immediate unicast response preserving query ID.
     let query = build_dns_query(0x4242, &["_nativeview-dev", "_udp", "local"], 12, 0x0001);
     peer.send_to(&query, responder_addr).unwrap();
-    let (n2, _) = peer.recv_from(&mut buf).expect("receive PTR query response");
+    let (n2, _) = peer
+        .recv_from(&mut buf)
+        .expect("receive PTR query response");
     assert_eq!(&buf[0..2], &0x4242u16.to_be_bytes());
     assert_eq!(&buf[2..4], &0x8400u16.to_be_bytes());
     assert_eq!(&buf[6..8], &4u16.to_be_bytes());
@@ -245,8 +288,13 @@ fn mdns_udp_announcer_responds_to_queries_and_sends_goodbye_on_drop() {
         "UdpAnnouncer drop must stop promptly (took {:?})",
         t0.elapsed()
     );
-    let (n3, _) = peer.recv_from(&mut buf).expect("receive TTL=0 goodbye on drop");
-    assert_eq!(&buf[..n3], encode_mdns_announcement_packet(&record, 0).as_slice());
+    let (n3, _) = peer
+        .recv_from(&mut buf)
+        .expect("receive TTL=0 goodbye on drop");
+    assert_eq!(
+        &buf[..n3],
+        encode_mdns_announcement_packet(&record, 0).as_slice()
+    );
 }
 
 #[test]

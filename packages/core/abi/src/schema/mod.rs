@@ -12,14 +12,15 @@ mod hash;
 pub use hash::{compute_core_abi_schema_hash, hash_abi_descriptor_into};
 pub(crate) use hash::hash_tag_str;
 
+use crate::display_corners::DisplayCornerRadii;
 use crate::display_cutout::{
     DisplayCutoutEdge, DisplayCutoutKind, DisplayCutoutSource, NvDisplayCutoutRect,
     NvDisplayCutoutReport,
 };
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
-    ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
-    SCROLL_SNAP_ABI_CONSTS,
+    ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, PASTE_ABI_CONSTS,
+    POINTER_ABI_CONSTS, SCROLL_SNAP_ABI_CONSTS, VISIBILITY_ABI_CONSTS,
     NvPointerExt, NvPointerSample,
     EVENT_TABLE_ABI_CONSTS, GESTURE_ABI_CONSTS, GestureEventKind, NvGesturePhase, NvGestureTouch,
     NvGestureTouchPhase, NvPanExt, NvTrackpadPhase,
@@ -42,7 +43,7 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
-use crate::keyboard::{AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets};
+use crate::keyboard::{AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode};
 use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 use crate::safe_area::SafeAreaInsets;
 use crate::sink::{
@@ -372,6 +373,8 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
     DRAG_ABI_CONSTS,
+    PASTE_ABI_CONSTS,
+    VISIBILITY_ABI_CONSTS,
     POINTER_ABI_CONSTS,
     GESTURE_ABI_CONSTS,
     EXTERNAL_FRAME_ABI_CONSTS,
@@ -417,6 +420,7 @@ concat_abi_slices!(CORE_CALLBACKS: [AbiCallbackDescriptor] = [
 const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <NvGestureDisposition as NvEnumSchema>::SCHEMA,
     <NvValueTag as NvEnumSchema>::SCHEMA,
+    <KeyboardMode as NvEnumSchema>::SCHEMA,
     <InteractionEvent as NvEnumSchema>::SCHEMA,
     <ScrollEvent as NvEnumSchema>::SCHEMA,
     <LayoutEvent as NvEnumSchema>::SCHEMA,
@@ -471,6 +475,7 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvDisplayCutoutReport as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<KeyboardInsets as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<SafeAreaInsets as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<DisplayCornerRadii as NvStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[

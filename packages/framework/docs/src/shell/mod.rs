@@ -12,6 +12,7 @@ pub mod workbench;
 
 use crate::tokens::{surface, ARTICLE_MAX_WIDTH, DESKTOP_MIN_PX, WIDE_BLOCK_MAX_WIDTH};
 
+pub use crate::config::DocsShellOptions;
 pub use footer::{Breadcrumbs, PageFooter};
 pub use navbar::DocsNavbar;
 pub use search_modal::SearchModal;
@@ -30,6 +31,7 @@ use nativeview_reactive::{
 };
 use nativeview_markdown::recipes::{MarkdownRecipeTheme, MarkdownThemeProvider};
 use nativeview_style::{TypedStyle, tw};
+use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -40,7 +42,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{
     component, table_effect, with_mount_cx, AnyView, AriaProps, KeepAliveSwitch, Modifier,
-    MountCx, Node, RetainPolicy, Show, TraitValueScope, View, DEFAULT_MAX_SNAPSHOTS,
+    MountCx, Node, RetainPolicy, Show, Text, TraitValueScope, View, DEFAULT_MAX_SNAPSHOTS,
 };
 
 use crate::primitives::stage::{
@@ -265,7 +267,7 @@ fn DocsGlobalShortcuts() -> impl View {
 }
 
 #[component]
-fn DocsShellRoot() -> impl View {
+fn DocsShellRoot(#[prop(default = true)] show_navbar: bool) -> impl View {
     let state = use_docs_state();
     let site_title = state.with_untracked(|s| s.config.site_title.clone());
 
@@ -330,9 +332,17 @@ fn DocsShellRoot() -> impl View {
         let reduced_motion = state.reduced_motion();
         let text_scale = format!("{:.2}", state.text_scale());
         let language = state.language().as_str();
+        let locale = state.locale();
+        let dir = if state.with_untracked(|s| s.config.is_locale_rtl(&locale)) {
+            "rtl"
+        } else {
+            "ltr"
+        };
         let sidebar_collapsed = state.sidebar_collapsed();
         vec![
             ("language".to_owned(), language.to_owned()),
+            ("locale".to_owned(), locale),
+            ("dir".to_owned(), dir.to_owned()),
             ("sidebar-collapsed".to_owned(), sidebar_collapsed.to_string()),
             ("text-scale".to_owned(), text_scale),
             ("nv-inspector".to_owned(), inspector.to_string()),
@@ -444,6 +454,28 @@ fn DocsShellRoot() -> impl View {
                                             Node::new()
                                                 .test_id("docs-article-container")
                                                 .style(container_style)
+                                                .child(Show::new(
+                                                    move || state.is_current_page_locale_fallback(),
+                                                    move || {
+                                                        Node::new()
+                                                            .test_id("docs-locale-fallback-notice")
+                                                            .style(move || {
+                                                                let theme = use_theme();
+                                                                TypedStyle::new()
+                                                                    .width_pct(100.0)
+                                                                    .padding_xy(12.0, 8.0)
+                                                                    .radius(theme.radius.md)
+                                                                    .bg(theme.status.accent.subtle)
+                                                                    .border(1.0, theme.status.accent.border)
+                                                            })
+                                                            .child(Text(move || state.ui_strings().fallback_notice).style(move || {
+                                                                let theme = use_theme();
+                                                                TypedStyle::new()
+                                                                    .font_size(theme.typography.label.size)
+                                                                    .color(theme.text.primary)
+                                                            }))
+                                                    },
+                                                ))
                                                 .child(stage_host::PersistentStageArticle::new()),
                                         ),
                                 ),
@@ -461,16 +493,23 @@ fn DocsShellRoot() -> impl View {
         .with(root_data_attrs)
         .style(move || {
             let theme = use_theme();
+            let locale = state.locale();
+            let dir = if state.with_untracked(|s| s.config.is_locale_rtl(&locale)) {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            };
             TypedStyle::new()
+                .direction(dir)
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .flex_col()
                 .bg(theme.surface.canvas)
                 .color(theme.text.primary)
         })
-        // Sticky top navbar + single hairline separator
-        .child(DocsNavbar::new())
-        .child(Separator::new().nv_style(TypedStyle::new().flex_shrink(0.0)))
+        // Sticky top navbar + single hairline separator (omitted when embedded without navbar)
+        .child(show_navbar.then(DocsNavbar::new))
+        .child(show_navbar.then(|| Separator::new().nv_style(TypedStyle::new().flex_shrink(0.0))))
         // Body row: Full-bleed custom page OR 3-column Fumadocs layout.
         // `DocsNavbar` owns the top safe edge; consume `TOP` for body descendants and pad the
         // body container for remaining bottom + horizontal safe-area edges (home indicator / notch).
@@ -524,8 +563,12 @@ fn docs_markdown_recipe_theme() -> MarkdownRecipeTheme {
 }
 
 /// Full 3-column responsive Fumadocs × Linear shell wrapping the active compiled page.
+///
+/// Pass `.options(DocsShellOptions::embedded())` when embedding inside a host application that
+/// already provides root `ThemeProvider`, `FocusScopeProvider`, `PresentationPolicyProvider`, or
+/// `ShortcutProvider`.
 #[component]
-pub fn DocsShell() -> impl View {
+pub fn DocsShell(#[prop(default)] options: DocsShellOptions) -> impl View {
     let state = use_docs_state();
     crate::render::code_block::provide_defer_code_highlighting(false);
     match state.with_untracked(|s| s.config.code_highlighter.clone()) {
@@ -551,27 +594,42 @@ pub fn DocsShell() -> impl View {
 
     provide_stage_context(StageContext::new(state));
 
-    FocusScopeProvider::new().children(
-        PresentationPolicyProvider::builder()
-            .policy(PresentationPolicy::ADAPTIVE)
-            .children(AnyView::new(
-                ThemeProvider::new()
-                    .theme(move || state.theme())
-                    .children(
-                        MarkdownThemeProvider::new()
-                            .theme(docs_markdown_recipe_theme())
-                            .children(
-                                DocsMarkdownHostProvider::new(state).children(
-                                    ShortcutProvider::new().children((
-                                        DocsGlobalShortcuts::new(),
-                                        DocsShellRoot::new(),
-                                    )),
-                                ),
-                            ),
-                    ),
-            ))
-            .build(),
-    )
+    let inner = AnyView::new(
+        MarkdownThemeProvider::new()
+            .theme(docs_markdown_recipe_theme())
+            .children(DocsMarkdownHostProvider::new(state).children(
+                if options.provide_root_providers {
+                    AnyView::new(ShortcutProvider::new().children((
+                        DocsGlobalShortcuts::new(),
+                        DocsShellRoot::new().show_navbar(options.show_navbar),
+                    )))
+                } else {
+                    AnyView::new((
+                        DocsGlobalShortcuts::new(),
+                        DocsShellRoot::new().show_navbar(options.show_navbar),
+                    ))
+                },
+            )),
+    );
+
+    let themed = if options.inherit_theme {
+        inner
+    } else {
+        AnyView::new(ThemeProvider::new().theme(move || state.theme()).children(inner))
+    };
+
+    if options.provide_root_providers {
+        AnyView::new(
+            FocusScopeProvider::new().children(
+                PresentationPolicyProvider::builder()
+                    .policy(PresentationPolicy::ADAPTIVE)
+                    .children(themed)
+                    .build(),
+            ),
+        )
+    } else {
+        themed
+    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use nativeview_view_syntax::{is_macro_rules_at, Lex, LexTables};
+use nativeview_view_syntax::{Lex, LexTables, is_macro_rules_at};
 use syn::Pat;
 
 use super::extend::is_app_rust_path;
@@ -27,7 +27,9 @@ pub(crate) fn find_exhaustive_match(
         if !is_app_rust_path(path) {
             continue;
         }
-        let Ok(tables) = LexTables::tokenize(doc.text()) else { continue };
+        let Ok(tables) = LexTables::tokenize(doc.text()) else {
+            continue;
+        };
         let lex = tables.lex(doc.text());
         let enum_names = collect_enum_names(&lex, enum_name);
         let impl_ranges = collect_enum_impl_ranges(&lex, &enum_names);
@@ -121,7 +123,9 @@ fn rhs_is_enum_path(lex: &Lex<'_>, start: usize, end: usize, names: &BTreeSet<St
     }
     let mut last_ident = None;
     while cur < end {
-        let Some(id) = lex.ident(cur) else { return false };
+        let Some(id) = lex.ident(cur) else {
+            return false;
+        };
         last_ident = Some(id);
         cur += 1;
         if cur == end {
@@ -416,7 +420,13 @@ fn is_exhaustive_match_block(
         return false;
     }
     enum_mentioning.iter().any(|target| {
-        !pats_cover_new_variant(&unguarded_pats, target, enum_names, variants, unqualified_variants)
+        !pats_cover_new_variant(
+            &unguarded_pats,
+            target,
+            enum_names,
+            variants,
+            unqualified_variants,
+        )
     })
 }
 

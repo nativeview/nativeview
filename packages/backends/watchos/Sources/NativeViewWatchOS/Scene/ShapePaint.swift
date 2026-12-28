@@ -29,38 +29,6 @@ internal enum NvShapePaint {
         } ?? nil) ?? []
     }
 
-    /// `Visual.filter` as `GraphicsContext` filters: `.blur(radius:)` (the deviation),
-    /// `.colorMatrix` (the Rust-computed 4x5 matrix) and `.shadow`. The context applies them to
-    /// each later drawing operation of the node and its subtree.
-    static func addFilters(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore, into ctx: inout GraphicsContext) {
-        let resId = t.filterResourceId(i)
-        guard resId != 0 else { return }
-        _ = store.withFlatResource(resId, kind: NvFilterListView.resourceKind, in: t.scene) { raw in
-            guard let list = NvFilterListView.decode(raw) else { return }
-            for i in 0..<Int(list.stageCount) {
-                let f = { list.stageF(i, $0) }
-                switch list.stage(i).kind {
-                case nvFilterStageBlur:
-                    ctx.addFilter(.blur(radius: CGFloat(f(0))))
-                case nvFilterStageMatrix:
-                    var m = ColorMatrix()
-                    (m.r1, m.r2, m.r3, m.r4, m.r5) = (f(0), f(1), f(2), f(3), f(4))
-                    (m.g1, m.g2, m.g3, m.g4, m.g5) = (f(5), f(6), f(7), f(8), f(9))
-                    (m.b1, m.b2, m.b3, m.b4, m.b5) = (f(10), f(11), f(12), f(13), f(14))
-                    (m.a1, m.a2, m.a3, m.a4, m.a5) = (f(15), f(16), f(17), f(18), f(19))
-                    ctx.addFilter(.colorMatrix(m))
-                case nvFilterStageDropShadow:
-                    let c = list.stage(i).color
-                    let color = Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: Double(c.a) / 255)
-                    ctx.addFilter(.shadow(color: color, radius: CGFloat(f(2)), x: CGFloat(f(0)), y: CGFloat(f(1))))
-                default:
-                    // GraphicsContext has no morphology or directional blur filter.
-                    continue
-                }
-            }
-        }
-    }
-
     /// Builds a SwiftUI `Path` for borrowed `nv.res.box_shape` bytes anchored at `rect` with signed `inset`.
     static func boxShapePath(_ bytes: UnsafeRawBufferPointer, in rect: CGRect, inset: CGFloat = 0) -> Path? {
         guard rect.width > 0, rect.height > 0, rect.origin.x.isFinite, rect.origin.y.isFinite,
@@ -168,89 +136,93 @@ internal enum NvShapePaint {
         borderWidth > 0 ? (boxShapePath(bytes, in: rect, inset: borderWidth) ?? Path()) : outer
     }
 
-    /// Paints CSS outer drop shadows for a `border_shape` node, excluding the border-box interior.
-    static func drawOuterShadows(
-        _ shadows: [NvBoxShadow],
-        bytes: UnsafeRawBufferPointer,
-        outerPath: Path,
-        in rect: CGRect,
-        into ctx: inout GraphicsContext
-    ) {
-        guard !shadows.isEmpty else { return }
-        for s in shadows.reversed() where !s.inset {
-            guard let col = NvSceneRenderer.color(NvColor(s.color)) else { continue }
-            let shadowPath: Path
-            if s.spreadRadius != 0 {
-                guard let expanded = boxShapePath(bytes, in: rect, inset: -CGFloat(s.spreadRadius)) else { continue }
-                shadowPath = expanded
-            } else {
-                shadowPath = outerPath
-            }
-            let sigma = CGFloat(s.blurRadius) * CGFloat(NvBoxShadowsView.sigmaPerBlur)
-            let dx = CGFloat(s.offsetX), dy = CGFloat(s.offsetY)
-            ctx.drawLayer { layer in
-                var cast = layer
-                if sigma > 0 { cast.addFilter(.blur(radius: sigma)) }
-                if dx != 0 || dy != 0 { cast.translateBy(x: dx, y: dy) }
-                cast.fill(shadowPath, with: .color(col))
-                layer.blendMode = .destinationOut
-                layer.fill(outerPath, with: .color(.black))
-            }
+    @inline(__always)
+    private static func cubicArcLength(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint) -> CGFloat {
+        let ax = p1.x - p0.x, ay = p1.y - p0.y
+        let bx = p2.x - p1.x, by = p2.y - p1.y
+        let cx = p3.x - p2.x, cy = p3.y - p2.y
+        @inline(__always)
+        func term(_ t: CGFloat, _ w: CGFloat) -> CGFloat {
+            let mt = 1 - t
+            return w * hypot(3 * mt * mt * ax + 6 * mt * t * bx + 3 * t * t * cx,
+                             3 * mt * mt * ay + 6 * mt * t * by + 3 * t * t * cy)
         }
+        return term(0.046_910_08, 0.118_463_44)
+            + term(0.230_765_34, 0.239_314_34)
+            + term(0.5, 0.284_444_44)
+            + term(0.769_234_66, 0.239_314_34)
+            + term(0.953_089_92, 0.118_463_44)
     }
 
-    /// Paints CSS inset shadows clipped to `innerPath` (`inset = borderWidth`).
-    static func drawInsetShadows(
-        _ shadows: [NvBoxShadow],
-        bytes: UnsafeRawBufferPointer,
-        innerPath: Path,
-        borderWidth: CGFloat,
-        in rect: CGRect,
-        into ctx: inout GraphicsContext
-    ) {
-        guard !shadows.isEmpty, !innerPath.isEmpty else { return }
-        for s in shadows.reversed() where s.inset {
-            guard let col = NvSceneRenderer.color(NvColor(s.color)) else { continue }
-            let sigma = CGFloat(s.blurRadius) * CGFloat(NvBoxShadowsView.sigmaPerBlur)
-            let dx = CGFloat(s.offsetX), dy = CGFloat(s.offsetY)
-            let holeInset = borderWidth + CGFloat(s.spreadRadius)
-            let holePath = boxShapePath(bytes, in: rect, inset: holeInset)
-            var clipped = ctx
-            clipped.clip(to: innerPath)
-            guard let hole = holePath else {
-                clipped.fill(innerPath, with: .color(col))
-                continue
-            }
-            let pad = abs(dx) + abs(dy) + CGFloat(s.blurRadius) * 2 + abs(CGFloat(s.spreadRadius)) + 32
-            let outerBounds = rect.insetBy(dx: -pad, dy: -pad)
-            var inv = Path(outerBounds)
-            if dx != 0 || dy != 0 {
-                inv.addPath(hole, transform: CGAffineTransform(translationX: dx, y: dy))
-            } else {
-                inv.addPath(hole)
-            }
-            clipped.drawLayer { layer in
-                if sigma > 0 { layer.addFilter(.blur(radius: sigma)) }
-                layer.fill(inv, with: .color(col), style: FillStyle(eoFill: true))
+    /// Exact arc-length perimeter of a SwiftUI `Path` via 5-point Gauss-Legendre cubic quadrature (zero allocations).
+    static func pathPerimeter(_ path: Path) -> Float {
+        var start = CGPoint.zero
+        var cur = CGPoint.zero
+        var hasSubpath = false
+        var total: CGFloat = 0
+        path.cgPath.applyWithBlock { ptr in
+            let el = ptr.pointee
+            let pts = el.points
+            switch el.type {
+            case .moveToPoint:
+                start = pts[0]; cur = pts[0]; hasSubpath = true
+            case .addLineToPoint:
+                total += hypot(pts[0].x - cur.x, pts[0].y - cur.y); cur = pts[0]
+            case .addQuadCurveToPoint:
+                let c1 = CGPoint(x: cur.x + (2.0 / 3.0) * (pts[0].x - cur.x), y: cur.y + (2.0 / 3.0) * (pts[0].y - cur.y))
+                let c2 = CGPoint(x: pts[1].x + (2.0 / 3.0) * (pts[0].x - pts[1].x), y: pts[1].y + (2.0 / 3.0) * (pts[0].y - pts[1].y))
+                total += cubicArcLength(cur, c1, c2, pts[1])
+                cur = pts[1]
+            case .addCurveToPoint:
+                total += cubicArcLength(cur, pts[0], pts[1], pts[2])
+                cur = pts[2]
+            case .closeSubpath:
+                if hasSubpath {
+                    total += hypot(start.x - cur.x, start.y - cur.y)
+                    cur = start; hasSubpath = false
+                }
+            @unknown default:
+                break
             }
         }
+        return Float(total)
     }
 
-    /// Builds a `StrokeStyle` honoring `NvBorderStyle` (`solid`, `dashed`, `dotted`), computing
-    /// dash intervals from logical border width `dashWidth` (which differs from `lineWidth` on
-    /// `2 * w` clipped strokes).
+    /// Builds a `StrokeStyle` honoring `NvBorderStyle` (`solid`, `dashed`, `dotted`) and optional
+    /// custom `NvDashPattern` with perimeter alignment and round/square cap compensation.
     static func strokeStyle(
         _ style: NvBorderStyle,
         width: CGFloat,
         dashWidth: CGFloat? = nil,
+        perimeter: Float = 0,
+        dash: NvDashPattern? = nil,
         lineJoin: CGLineJoin = .miter
     ) -> StrokeStyle {
-        if let pat = NvResolvedBoxBorders.dashPattern(style: style, strokeWidth: Float(dashWidth ?? width)) {
+        let effW = Float(dashWidth ?? width)
+        if let res = NvResolvedBoxBorders.resolveDashPattern(
+            style: style, strokeWidth: effW, perimeterPx: perimeter, pattern: dash
+        ) {
+            let cap: CGLineCap
+            switch UInt32(res.cap) {
+            case nvStrokeCapRound: cap = .round
+            case nvStrokeCapSquare: cap = .square
+            default: cap = .butt
+            }
+            let on: Float
+            let off: Float
+            if res.on <= 0 && cap != .butt {
+                let eps = min(0.01, res.off * 0.25)
+                on = eps
+                off = max(res.off - eps, eps)
+            } else {
+                on = res.on
+                off = res.off
+            }
             return StrokeStyle(
                 lineWidth: width,
-                lineCap: style == .dotted ? .round : .butt,
+                lineCap: cap,
                 lineJoin: lineJoin,
-                dash: [CGFloat(pat.0), CGFloat(pat.1)]
+                dash: [CGFloat(on), CGFloat(off)]
             )
         }
         return StrokeStyle(lineWidth: width, lineJoin: lineJoin)
@@ -290,7 +262,8 @@ internal enum NvShapePaint {
                     return
                 }
                 var p = Path(); p.move(to: p0); p.addLine(to: p1)
-                ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: w))
+                let edgeLen = Float(hypot(p1.x - p0.x, p1.y - p0.y))
+                ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: w, perimeter: edgeLen, dash: rb.dash))
             }
             strokeEdge(rb.top, CGPoint(x: x0, y: y0 + CGFloat(rb.top.width) * 0.5), CGPoint(x: x1, y: y0 + CGFloat(rb.top.width) * 0.5), 0, 1)
             strokeEdge(rb.right, CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y0), CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y1), 1, 0)
@@ -309,9 +282,10 @@ internal enum NvShapePaint {
         into ctx: inout GraphicsContext
     ) {
         guard rb.hasVisibleBorder else { return }
+        let fillStyle = FillStyle(eoFill: bytes.map { !NvBoxShape.isNonZeroFillRule($0) } ?? true)
         if !rb.isUniformBorder {
             var clipped = ctx
-            clipped.clip(to: outerPath)
+            clipped.clip(to: outerPath, style: fillStyle)
             drawPerSideEdges(rb, rect: rect, into: &clipped)
             return
         }
@@ -320,7 +294,7 @@ internal enum NvShapePaint {
         guard width > 0, s.style != .none_, let color = NvSceneRenderer.color(NvColor(s.color)) else { return }
         func strokeSolidBand(_ p: Path, _ bw: CGFloat) {
             var borderCtx = ctx
-            borderCtx.clip(to: p)
+            borderCtx.clip(to: p, style: fillStyle)
             borderCtx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: bw * 2, lineJoin: .round))
         }
         if s.style == .double && width >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
@@ -333,12 +307,14 @@ internal enum NvShapePaint {
         }
         if s.style == .dashed || s.style == .dotted {
             if let bytes, let midPath = boxShapePath(bytes, in: rect, inset: width * 0.5) {
-                ctx.stroke(midPath, with: .color(color), style: strokeStyle(s.style, width: width, lineJoin: .round))
+                let perim = pathPerimeter(midPath)
+                ctx.stroke(midPath, with: .color(color), style: strokeStyle(s.style, width: width, perimeter: perim, dash: rb.dash, lineJoin: .round))
                 return
             }
             var borderCtx = ctx
-            borderCtx.clip(to: outerPath)
-            borderCtx.stroke(outerPath, with: .color(color), style: strokeStyle(s.style, width: width * 2, dashWidth: width, lineJoin: .round))
+            borderCtx.clip(to: outerPath, style: fillStyle)
+            let perim = pathPerimeter(outerPath)
+            borderCtx.stroke(outerPath, with: .color(color), style: strokeStyle(s.style, width: width * 2, dashWidth: width, perimeter: perim, dash: rb.dash, lineJoin: .round))
             return
         }
         strokeSolidBand(outerPath, width)
@@ -369,8 +345,13 @@ internal enum NvShapePaint {
             }
             let inset = bw * 0.5
             let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-            let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
-            ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: bw))
+            let cr = radius > 0 ? max(0, radius - inset) : 0
+            let p = cr > 0 ? Path(roundedRect: sr, cornerRadius: cr, style: cornerStyle) : Path(sr)
+            let perim = NvResolvedBoxBorders.rrectPerimeter(
+                width: Float(sr.width), height: Float(sr.height),
+                radius: Float(cr), continuous: cornerStyle == .continuous
+            )
+            ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: bw, perimeter: perim, dash: rb.dash))
             return
         }
         if radius > 0 {
@@ -435,7 +416,8 @@ internal enum NvShapePaint {
         if style == .dashed || style == .dotted {
             let mid = -(off + 0.5 * width)
             if mid.isFinite, let midPath = boxShapePath(bytes, in: rect, inset: mid) {
-                ctx.stroke(midPath, with: .color(color), style: strokeStyle(style, width: width, lineJoin: .round))
+                let perim = pathPerimeter(midPath)
+                ctx.stroke(midPath, with: .color(color), style: strokeStyle(style, width: width, perimeter: perim, lineJoin: .round))
                 return
             }
         }
@@ -444,7 +426,8 @@ internal enum NvShapePaint {
               let outlineOuter = boxShapePath(bytes, in: rect, inset: outerInset)
         else { return }
         var outlineCtx = ctx
-        outlineCtx.clip(to: outlineOuter)
-        outlineCtx.stroke(outlineOuter, with: .color(color), style: strokeStyle(style, width: width * 2, dashWidth: width, lineJoin: .round))
+        outlineCtx.clip(to: outlineOuter, style: FillStyle(eoFill: !NvBoxShape.isNonZeroFillRule(bytes)))
+        let perim = pathPerimeter(outlineOuter)
+        outlineCtx.stroke(outlineOuter, with: .color(color), style: strokeStyle(style, width: width * 2, dashWidth: width, perimeter: perim, lineJoin: .round))
     }
 }

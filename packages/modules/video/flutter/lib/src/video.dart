@@ -8,6 +8,8 @@ library;
 
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart'
+    show NvFraming, NvImageFit, NvObjectPosition, NvViewBox;
 import 'package:nativeview_video_dart/nativeview_video_dart.dart';
 
 import 'channel_backend.dart';
@@ -18,7 +20,18 @@ int _nextVideoViewToken = 1;
 BoxFit nvVideoResizeModeToBoxFit(int fitMode) => switch (fitMode) {
       NvVideoResizeMode.cover => BoxFit.cover,
       NvVideoResizeMode.fill => BoxFit.fill,
+      NvVideoResizeMode.none => BoxFit.none,
+      NvVideoResizeMode.scaleDown => BoxFit.scaleDown,
       _ => BoxFit.contain,
+    };
+
+/// Maps [NvVideoResizeMode] to `nativeview_media_fit_dart`'s [NvImageFit].
+int nvVideoResizeModeToImageFit(int fitMode) => switch (fitMode) {
+      NvVideoResizeMode.cover => NvImageFit.cover,
+      NvVideoResizeMode.fill => NvImageFit.fill,
+      NvVideoResizeMode.none => NvImageFit.none,
+      NvVideoResizeMode.scaleDown => NvImageFit.scaleDown,
+      _ => NvImageFit.contain,
     };
 
 /// Parameters passed to a custom [NvVideoWidgetBuilder] or native PlatformView factory.
@@ -28,7 +41,10 @@ final class NvVideoPlatformViewSpec {
     required this.sessionId,
     required this.fit,
     required this.boxFit,
+    required this.framing,
     required this.controls,
+    required this.pip,
+    this.pipRequestGen = 0,
     required this.sampling,
     required this.posterUri,
     required this.initialSrc,
@@ -43,7 +59,10 @@ final class NvVideoPlatformViewSpec {
   final int sessionId;
   final int fit;
   final BoxFit boxFit;
+  final NvFraming framing;
   final bool controls;
+  final bool pip;
+  final int pipRequestGen;
   final int sampling;
   final String posterUri;
   final String initialSrc;
@@ -67,7 +86,15 @@ class NvVideo extends StatefulWidget {
     required this.host,
     this.sessionId = 0,
     this.fit = NvVideoResizeMode.contain,
+    this.positionX = 0.5,
+    this.positionY = 0.5,
+    this.viewX = 0.0,
+    this.viewY = 0.0,
+    this.viewW = 1.0,
+    this.viewH = 1.0,
     this.controls = true,
+    this.pip = false,
+    this.pipRequestGen = 0,
     this.sampling = 0,
     this.posterUri = '',
     this.initialSrc = '',
@@ -84,11 +111,29 @@ class NvVideo extends StatefulWidget {
   /// Control-plane session handle (`0` uses unmanaged `initialSrc` bootstrap when non-empty).
   final int sessionId;
 
-  /// Single-source [NvVideoResizeMode] (`contain` = 0, `cover` = 1, `fill` = 2).
+  /// Single-source [NvVideoResizeMode] (`contain`=0, `cover`=1, `fill`=2, `none`=3, `scaleDown`=4).
   final int fit;
+
+  /// Horizontal alignment fraction (`0.0`..`1.0`, CSS `object-position`).
+  final double positionX;
+
+  /// Vertical alignment fraction (`0.0`..`1.0`, CSS `object-position`).
+  final double positionY;
+
+  /// Crop view-box origin X/Y and extent W/H fractions (CSS `object-view-box`).
+  final double viewX;
+  final double viewY;
+  final double viewW;
+  final double viewH;
 
   /// Whether native transport controls are enabled.
   final bool controls;
+
+  /// Whether Picture-in-Picture presentation is requested.
+  final bool pip;
+
+  /// Authoritative Picture-in-Picture request generation (`0` = none).
+  final int pipRequestGen;
 
   /// Single-source `NvImageSampling` filter preference.
   final int sampling;
@@ -118,13 +163,21 @@ class NvVideo extends StatefulWidget {
   State<NvVideo> createState() => _NvVideoState();
 }
 
-class _NvVideoState extends State<NvVideo> {
+class _NvVideoState extends NvHostOverlayState<NvVideo, NvVideoHost, NvVideo> {
   late final int _viewToken = _nextVideoViewToken++;
   int _boundSessionId = 0;
   bool _ownsBootstrap = false;
   String _bootstrapUri = '';
   int _fit = NvVideoResizeMode.contain;
+  double _positionX = 0.5;
+  double _positionY = 0.5;
+  double _viewX = 0.0;
+  double _viewY = 0.0;
+  double _viewW = 1.0;
+  double _viewH = 1.0;
   bool _controls = false;
+  bool _pip = false;
+  int _pipRequestGen = 0;
   String _posterUri = '';
   int _sampling = 0;
   int _videoWidth = 0;
@@ -132,25 +185,16 @@ class _NvVideoState extends State<NvVideo> {
   bool _syncing = false;
 
   @override
-  void initState() {
-    super.initState();
-    _syncBinding(widget.host, widget);
-  }
+  NvVideoHost hostOf(NvVideo w) => w.host;
 
   @override
-  void didUpdateWidget(covariant NvVideo oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.host, widget.host)) {
-      _releaseBinding(oldWidget.host);
-    }
-    _syncBinding(widget.host, widget);
-  }
+  NvVideo snapshotOf(NvVideo w) => w;
 
   @override
-  void dispose() {
-    _releaseBinding(widget.host);
-    super.dispose();
-  }
+  void syncBinding(NvVideoHost host, NvVideo w) => _syncBinding(host, w);
+
+  @override
+  void releaseBinding(NvVideoHost host) => _releaseBinding(host);
 
   void _onVideoSizeChanged(int width, int height) {
     if (_videoWidth == width && _videoHeight == height) return;
@@ -168,16 +212,44 @@ class _NvVideoState extends State<NvVideo> {
       host.updateSessionResizeMode(_boundSessionId, normFit);
       _fit = normFit;
     }
-    if (force || _controls != w.controls || _posterUri != safePoster || _sampling != w.sampling) {
+    final presentationChanged = force ||
+        _controls != w.controls ||
+        _posterUri != safePoster ||
+        _sampling != w.sampling ||
+        _positionX != w.positionX ||
+        _positionY != w.positionY ||
+        _viewX != w.viewX ||
+        _viewY != w.viewY ||
+        _viewW != w.viewW ||
+        _viewH != w.viewH ||
+        _pip != w.pip ||
+        _pipRequestGen != w.pipRequestGen;
+    if (presentationChanged) {
       host.updateSessionPresentation(
         _boundSessionId,
         controls: w.controls,
         posterUri: safePoster,
         sampling: w.sampling,
+        positionX: w.positionX,
+        positionY: w.positionY,
+        viewX: w.viewX,
+        viewY: w.viewY,
+        viewW: w.viewW,
+        viewH: w.viewH,
+        pip: w.pip,
+        pipRequestGen: w.pipRequestGen,
       );
       _controls = w.controls;
       _posterUri = safePoster;
       _sampling = w.sampling;
+      _positionX = w.positionX;
+      _positionY = w.positionY;
+      _viewX = w.viewX;
+      _viewY = w.viewY;
+      _viewW = w.viewW;
+      _viewH = w.viewH;
+      _pip = w.pip;
+      _pipRequestGen = w.pipRequestGen;
     }
   }
 
@@ -340,13 +412,26 @@ class _NvVideoState extends State<NvVideo> {
     final effectiveSid = _boundSessionId;
     final normFit = normalizeVideoResizeMode(widget.fit);
     final boxFit = nvVideoResizeModeToBoxFit(normFit);
+    final framing = NvFraming(
+      nvVideoResizeModeToImageFit(normFit),
+      position: NvObjectPosition(widget.positionX, widget.positionY),
+      viewBox: NvViewBox(widget.viewX, widget.viewY, widget.viewW, widget.viewH),
+    );
     final safePoster = widget.host.sanitizePosterUri(widget.posterUri);
     final safeInitialSrc = _ownsBootstrap ? _bootstrapUri : '';
     final params = <String, Object?>{
       'nodeId': widget.nodeId,
       'sessionId': effectiveSid,
       'fit': normFit,
+      'positionX': widget.positionX,
+      'positionY': widget.positionY,
+      'viewX': widget.viewX,
+      'viewY': widget.viewY,
+      'viewW': widget.viewW,
+      'viewH': widget.viewH,
       'controls': widget.controls,
+      'pip': widget.pip,
+      'pipRequestGen': widget.pipRequestGen,
       'sampling': widget.sampling,
       'posterUri': safePoster,
       'initialSrc': safeInitialSrc,
@@ -356,7 +441,10 @@ class _NvVideoState extends State<NvVideo> {
       sessionId: effectiveSid,
       fit: normFit,
       boxFit: boxFit,
+      framing: framing,
       controls: widget.controls,
+      pip: widget.pip,
+      pipRequestGen: widget.pipRequestGen,
       sampling: widget.sampling,
       posterUri: safePoster,
       initialSrc: safeInitialSrc,

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "app_state.hpp"
+#include "ascii.hpp"
 #include "urls.hpp"
 #include "utf16.hpp"
 
@@ -87,17 +88,7 @@ template <class T>
   return true;
 }
 
-[[nodiscard]] inline std::string_view trim_ascii_ws(std::string_view raw) noexcept {
-  while (!raw.empty() &&
-         (raw.front() == ' ' || raw.front() == '\t' || raw.front() == '\r' || raw.front() == '\n')) {
-    raw.remove_prefix(1u);
-  }
-  while (!raw.empty() &&
-         (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) {
-    raw.remove_suffix(1u);
-  }
-  return raw;
-}
+using ::nv::host::ascii_trim_line_ws;
 
 /// Locale-independent decimal parser for `--scale` in `[0.25, 8.0]`.
 [[nodiscard]] inline bool parse_scale_f32(std::string_view raw, float& out) noexcept {
@@ -153,7 +144,7 @@ template <class T>
 /// paths like `C:\foo` and plain unknown tokens.
 [[nodiscard]] inline std::optional<std::string_view> parse_positional_deep_link_url(
     std::string_view raw) noexcept {
-  raw = trim_ascii_ws(raw);
+  raw = ascii_trim_line_ws(raw);
   if (raw.empty() || raw.front() == '-' || ascii_has_control(raw)) return std::nullopt;
   const size_t colon = raw.find(':');
   if (colon == std::string_view::npos || colon < 2u || colon + 1u >= raw.size()) {
@@ -167,14 +158,14 @@ template <class T>
   return raw;
 }
 [[nodiscard]] inline std::optional<std::string_view> canonical_theme(std::string_view raw) noexcept {
-  raw = trim_ascii_ws(raw);
+  raw = ascii_trim_line_ws(raw);
   if (ascii_iequals(raw, "dark")) return std::string_view("dark");
   if (ascii_iequals(raw, "light")) return std::string_view("light");
   return std::nullopt;
 }
 
 [[nodiscard]] inline std::optional<std::string_view> canonical_chrome(std::string_view raw) noexcept {
-  raw = trim_ascii_ws(raw);
+  raw = ascii_trim_line_ws(raw);
   if (ascii_iequals(raw, "full")) return std::string_view("full");
   if (ascii_iequals(raw, "minimal")) return std::string_view("minimal");
   return std::nullopt;
@@ -215,7 +206,7 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
 /// Parses a presence name (`standard`=1, `accessory`=2, `adaptive`=3), trimming ASCII whitespace
 /// and matching ASCII case-insensitively. Returns `0` for invalid values.
 [[nodiscard]] inline uint8_t parse_presence(std::string_view raw) noexcept {
-  raw = launch_detail::trim_ascii_ws(raw);
+  raw = launch_detail::ascii_trim_line_ws(raw);
   if (ascii_iequals(raw, "standard")) return 1u;
   if (ascii_iequals(raw, "accessory")) return 2u;
   if (ascii_iequals(raw, "adaptive")) return 3u;
@@ -260,7 +251,7 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
       return o.has_presence = (o.presence != 0u);
     };
     const auto set_demo = [&](std::string_view raw) {
-      raw = launch_detail::trim_ascii_ws(raw);
+      raw = launch_detail::ascii_trim_line_ws(raw);
       if (raw.empty()) return false;
       o.demo.assign(raw);
       launch_detail::upsert_prop(o.props, "demo", o.demo);
@@ -289,7 +280,7 @@ inline void upsert_prop(std::vector<std::pair<std::string, std::string>>& props,
       if (key == "theme") {
         if (const auto canonical = launch_detail::canonical_theme(val)) o.theme.assign(*canonical);
       } else if (key == "demo") {
-        const auto trimmed = launch_detail::trim_ascii_ws(val);
+        const auto trimmed = launch_detail::ascii_trim_line_ws(val);
         if (!trimmed.empty()) o.demo.assign(trimmed);
       } else if (key == "chrome") {
         if (const auto canonical = launch_detail::canonical_chrome(val)) o.chrome.assign(*canonical);

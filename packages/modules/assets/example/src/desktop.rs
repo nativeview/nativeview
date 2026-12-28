@@ -141,17 +141,7 @@ pub fn run_window() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return usize::MAX;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_max as count_diff_pixels;
 
 fn wait_for_non_uniform_image(
     surface: &mut ReactiveSurface,

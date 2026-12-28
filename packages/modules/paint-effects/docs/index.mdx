@@ -38,8 +38,9 @@ let style = TypedStyle::new()
 
 ```swift title="Swift (no native leaf)"
 // `nativeview-paint-effects` has no SwiftUI/Apple host leaf.
-// Swift surfaces embedded via NativeViewSwiftUI ignore `nv.background_pattern` rows;
-// use `nativeview-glass`, `nativeview-shader`, or core `TypedStyle` effects instead.
+// Swift surfaces embedded via NativeViewApple or NativeViewWatchOS ignore
+// `nv.background_pattern` rows; use `nativeview-glass`, `nativeview-shader`,
+// or core `TypedStyle` effects instead.
 ```
 
 ```kotlin title="Kotlin / Android (no native leaf)"

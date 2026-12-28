@@ -7,10 +7,14 @@ use nativeview_cli::manifest::{EntitlementValue, NvManifest, WindowsArch};
 
 use super::android::companion_android_lib_rustc_args;
 use super::commands::{
-    android_companion_aab_path, android_companion_apk_path, build_appimagetool_command,
-    build_makeappx_command, linux_appimage_path, resolve_ios_companion_mode, windows_msix_path,
-    windows_portable_zip_path, IosCompanionPackageMode,
+    build_appimagetool_command, build_makeappx_command, linux_appimage_path,
+    resolve_ios_companion_mode, windows_msix_path, windows_portable_zip_path,
+    IosCompanionPackageMode,
 };
+use crate::build::package::android::{
+    android_package_aab_path_for, android_package_apk_path_for, resolve_gradle_package_tasks,
+};
+use crate::build::package::PackageFormat;
 use crate::build::apple::macos_dmg::{
     build_macos_dmg_convert_command, build_macos_dmg_create_command, resolved_dmg_volume_name,
     should_enable_dmg_auto_install,
@@ -469,9 +473,14 @@ fn format_android_plan(
 
     let proj = compose_project_dir(&app.target_directory, &app.lib_name);
     let gradlew = sdk_root.path().join("packages/backends/compose/gradlew");
-    let tasks = if is_release_signed { "assembleRelease bundleRelease" } else { "assembleDebug" };
-    let apk = android_companion_apk_path(&plan.out_dir, &exe, &info.package_version, !is_release_signed);
-    let aab = android_companion_aab_path(&plan.out_dir, &exe, &info.package_version, !is_release_signed);
+    let formats: &[PackageFormat] = if is_release_signed {
+        &[PackageFormat::Apk, PackageFormat::Aab]
+    } else {
+        &[PackageFormat::Apk]
+    };
+    let tasks = resolve_gradle_package_tasks(formats, &signing, plan.release).join(" ");
+    let apk = android_package_apk_path_for(&plan.out_dir, &exe, &info.package_version, &signing);
+    let aab = android_package_aab_path_for(&plan.out_dir, &exe, &info.package_version, &signing);
     let links: Vec<String> = manifest
         .android
         .app_links
@@ -493,10 +502,10 @@ fn format_android_plan(
         proj.display(),
         apk.display(),
     ));
-    if is_release_signed {
-        out.push_str(&format!("  aab   {}\n", aab.display()));
-    } else {
-        out.push_str("  fallback  debug-signed multi-ABI .apk fallback (set ANDROID_KEYSTORE_BASE64 / NV_SIGN_ANDROID_KEYSTORE for signed .apk + .aab)\n");
+    match &signing {
+        ResolvedAndroidSigning::Release(_) => out.push_str(&format!("  aab   {}\n", aab.display())),
+        ResolvedAndroidSigning::Debug { .. } => out.push_str("  fallback  debug-signed multi-ABI .apk fallback (set ANDROID_KEYSTORE_BASE64 / NV_SIGN_ANDROID_KEYSTORE for signed .apk + .aab)\n"),
+        ResolvedAndroidSigning::Disabled => out.push_str("  fallback  unsigned multi-ABI .apk (explicit --sign-mode disabled; set ANDROID_KEYSTORE_BASE64 / NV_SIGN_ANDROID_KEYSTORE for signed .apk + .aab)\n"),
     }
     out.push_str(&format!("  id    {app_id}\n"));
     append_android_signing_plan(out, manifest, &plan.signing, &ks, &apk, plan.release, &app.manifest_dir, env)

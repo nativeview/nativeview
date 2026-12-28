@@ -69,12 +69,12 @@ fn dom_rect_as_layout(el: &web_sys::Element) -> Option<LayoutRect> {
         .then_some(LayoutRect { x, y, width: w, height: h })
 }
 
-fn computed_style(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
+pub(crate) fn computed_style(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
     el.owner_document()?.default_view()?.get_computed_style(el).ok()?
 }
 
 // Compare CSSOM keywords on the JS side, avoiding temporary Rust strings during traversal.
-fn css_keyword(style: &web_sys::CssStyleDeclaration, property: &str) -> JsValue {
+pub(crate) fn css_keyword(style: &web_sys::CssStyleDeclaration, property: &str) -> JsValue {
     js_sys::Reflect::get(style, &JsValue::from_str(property)).unwrap_or(JsValue::UNDEFINED)
 }
 
@@ -158,82 +158,36 @@ impl MaintainScrollHook for MaintainScrollState {
                 list.swap_remove(i);
             }
         };
-        if !self.nodes.is_empty() {
-            for &id in &changes.removed {
-                remove(&mut self.nodes, id);
-            }
-        }
+        if !self.nodes.is_empty() { for &id in &changes.removed { remove(&mut self.nodes, id); } }
         if let Some(tc) = changes.table(Scroll::slot()) {
-            for &id in &tc.detached {
-                remove(&mut self.nodes, id);
-            }
+            for &id in &tc.detached { remove(&mut self.nodes, id); }
             for &id in &tc.nodes {
-                let on = store.is_live(id)
-                    && store
-                        .try_row::<Scroll>(id)
-                        .is_some_and(|s| s.maintain_visible_content_position());
+                let on = store.is_live(id) && store.try_row::<Scroll>(id).is_some_and(|s| s.maintain_visible_content_position());
                 match (on, self.nodes.iter().position(|&(n, _)| n == id)) {
                     (true, None) => self.nodes.push((id, None)),
-                    (false, Some(i)) => {
-                        self.nodes.swap_remove(i);
-                    }
+                    (false, Some(i)) => { self.nodes.swap_remove(i); }
                     _ => {}
                 }
             }
         }
     }
 
-    fn capture_anchors(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        pending_css: bool,
-        live_elements: &HashMap<NodeId, web_sys::Element>,
-    ) {
+    fn capture_anchors(&mut self, store: &NodeStore, changes: &ChangeSet, pending_css: bool, live_elements: &HashMap<NodeId, web_sys::Element>) {
         self.captured.clear();
-        if self.nodes.is_empty() {
-            return;
-        }
-        let has_layout_change = pending_css
-            || !changes.created.is_empty()
-            || !changes.removed.is_empty()
-            || !changes.children.is_empty()
-            || changes
-                .effects
-                .iter()
-                .any(|&fx| (fx & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0);
-        if !has_layout_change {
-            return;
-        }
+        if self.nodes.is_empty() { return; }
+        let has_layout_change = pending_css || !changes.created.is_empty() || !changes.removed.is_empty() || !changes.children.is_empty()
+            || changes.effects.iter().any(|&fx| (fx & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0);
+        if !has_layout_change { return; }
 
         for i in 0..self.nodes.len() {
             let (container, hint) = self.nodes[i];
-            if !store.is_live(container)
-                || !store_maintain_container_affected(store, changes, container, pending_css)
-            {
-                continue;
-            }
-            let Some(sc) = store
-                .try_row::<Scroll>(container)
-                .filter(|s| s.maintain_visible_content_position())
-            else {
-                continue;
-            };
+            if !store.is_live(container) || !store_maintain_container_affected(store, changes, container, pending_css) { continue; }
+            let Some(sc) = store.try_row::<Scroll>(container).filter(|s| s.maintain_visible_content_position()) else { continue; };
             let (ax, ay) = sc.axes().allow();
-            if !ax && !ay {
-                continue;
-            }
-            let Some(el) = live_elements.get(&container).filter(|e| e.is_connected()) else {
-                continue;
-            };
-            let Some(vp) = dom_rect_as_layout(el) else {
-                continue;
-            };
-            let fallback = StyleCascade {
-                responsive: &NoResponsivePatches,
-                interaction: None,
-                inert: None,
-            };
+            if !ax && !ay { continue; }
+            let Some(el) = live_elements.get(&container).filter(|e| e.is_connected()) else { continue; };
+            let Some(vp) = dom_rect_as_layout(el) else { continue; };
+            let fallback = StyleCascade { responsive: &NoResponsivePatches, interaction: None, inert: None };
             let connected_el = |id| live_elements.get(&id).filter(|e| e.is_connected());
             let style_of = |id| {
                 connected_el(id)
@@ -269,7 +223,7 @@ impl MaintainScrollHook for MaintainScrollState {
                     allow_x: ax,
                     allow_y: ay,
                     is_rtl,
-                    min_index: sc.maintain_min_index().as_usize(),
+                    min_index: sc.maintain_min_index(),
                     hint,
                     monotonic_1d,
                 },
@@ -411,9 +365,17 @@ impl WebBackend {
         self.programmatic_snap_guard.borrow_mut().remove(id);
     }
 
-    pub(crate) fn apply_scroll_f64(&self, id: NodeId, el: &web_sys::Element, nx: f64, ny: f64) -> bool {
+    pub(crate) fn apply_scroll_f64_after(
+        &self,
+        id: NodeId,
+        el: &web_sys::Element,
+        nx: f64,
+        ny: f64,
+    ) -> (bool, f64, f64) {
         let before = read_scroll_xy_f64(el);
-        if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 { return false; }
+        if (nx - before.0).abs() <= 1e-4 && (ny - before.1).abs() <= 1e-4 {
+            return (false, before.0, before.1);
+        }
         el.scroll_to_with_x_and_y(nx, ny);
         let after = read_scroll_xy_f64(el);
         if (after.0 - before.0).abs() > 1e-4 || (after.1 - before.1).abs() > 1e-4 {
@@ -424,9 +386,57 @@ impl WebBackend {
             if st.listens::<Scroll>(id, ScrollEvent::Snap) {
                 self.programmatic_snap_guard.borrow_mut().record(id, after.0, after.1);
             }
-            return true;
+            return (true, after.0, after.1);
         }
-        false
+        (false, after.0, after.1)
+    }
+
+    /// Per-document probe populating `:root` `--nv-sb-inline` / `--nv-sb-block` and
+    /// `data-nv-overlay-scrollbars` once per `(Document, viewport, scale, coarse_pointer)` state,
+    /// reusing the cached `MediaQueryList` handle (zero repeated `match_media` calls, zero
+    /// per-frame layout reads; respects explicit host-set `data-nv-sb-custom`).
+    fn ensure_overlay_scrollbar_css_vars(&mut self, el: &web_sys::Element) {
+        let Some(doc) = self.doc.clone().or_else(|| el.owner_document()) else { return; };
+        let (vw, vh, scale) = (self.viewport.width, self.viewport.height, self.viewport.scale_factor);
+        let mut cached_mql: Option<web_sys::MediaQueryList> = None;
+        if let Some((ref prev_doc, pw, ph, pscale, pcoarse, ref prev_mql)) = self.scrollbar_vars_init
+            && prev_doc == &doc
+        {
+            let coarse = prev_mql.as_ref().is_some_and(|mql| mql.matches());
+            if (pw - vw).abs() <= 0.5 && (ph - vh).abs() <= 0.5 && (pscale - scale).abs() <= 1e-3 && pcoarse == coarse {
+                return;
+            }
+            cached_mql = prev_mql.clone();
+        }
+        let mql = cached_mql.or_else(|| {
+            doc.default_view().and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+        });
+        let coarse = mql.as_ref().is_some_and(|q| q.matches());
+        let Some(root_el) = doc.document_element() else { return; };
+        let Some(body) = doc.body() else { return; };
+        let Ok(probe) = doc.create_element("div") else { return; };
+        let _ = probe.set_attribute(
+            "style",
+            "position:fixed;top:-999px;left:-999px;width:100px;height:100px;overflow:scroll;scrollbar-width:thin;visibility:hidden;pointer-events:none",
+        );
+        if body.append_child(&probe).is_err() { return; }
+        let classic_px = probe
+            .dyn_ref::<web_sys::HtmlElement>()
+            .map_or(0, |h| h.offset_width().saturating_sub(probe.client_width()));
+        let _ = body.remove_child(&probe);
+        if classic_px <= 0 {
+            let _ = root_el.set_attribute("data-nv-overlay-scrollbars", "true");
+        } else {
+            let _ = root_el.remove_attribute("data-nv-overlay-scrollbars");
+        }
+        if root_el.get_attribute("data-nv-sb-custom").is_none()
+            && let Some(style) = crate::events::wasm_helpers::inline_style(&root_el)
+        {
+            let val = crate::css::overlay_scrollbar_exemption_css(classic_px);
+            let _ = style.set_property("--nv-sb-inline", val);
+            let _ = style.set_property("--nv-sb-block", val);
+        }
+        self.scrollbar_vars_init = Some((doc, vw, vh, scale, coarse, mql));
     }
 
     /// Reconciles declarative `Scroll::requested_scroll_{x,y,seq}` to live DOM scroll offsets
@@ -436,6 +446,11 @@ impl WebBackend {
             return;
         }
         let Some(sc) = store.try_row::<Scroll>(id) else { self.clear_scroll_seq(id); return; };
+        if sc.fading_edge_length() > 0.0
+            && sc.scrollbars() != nativeview_tables::tables::Scrollbars::Never
+        {
+            self.ensure_overlay_scrollbar_css_vars(el);
+        }
         let seq = sc.requested_scroll_seq();
         let idx = id.index();
         if seq == 0 {
@@ -461,13 +476,32 @@ impl WebBackend {
             if is_rtl { (rx as f64).min(0.0) } else { (rx as f64).max(0.0) }
         });
         let ny = sc.requested_scroll_y().filter(|v| v.is_finite()).map_or(cur_y, |ry| (ry as f64).max(0.0));
-        let _ = self.apply_scroll_f64(id, el, nx, ny);
+        let (changed, after_x, after_y) = self.apply_scroll_f64_after(id, el, nx, ny);
+        let sinks = self.event_sinks();
+        if changed || (after_x - nx).abs() > 1e-4 || (after_y - ny).abs() > 1e-4 {
+            self.held_scrolls.queue_committed_scroll(id, el, &self.event_state.borrow(), &sinks);
+        }
         if sc.requested_scroll_held_seq() == seq {
-            self.held_scrolls.hold(id, el, (nx, ny), &self.programmatic_scroll_guard);
+            self.held_scrolls.hold(id, el, (nx, ny), &self.programmatic_scroll_guard, &sinks);
         } else {
             self.held_scrolls.release(id);
         }
     }
+}
+
+/// Allocation-free stack formatter for positive `u16` pixel lengths (e.g. `16 -> "16px"`).
+#[inline]
+fn fmt_u16_px(mut px: u16, buf: &mut [u8; 8]) -> &str {
+    buf[7] = b'x';
+    buf[6] = b'p';
+    let mut i = 6usize;
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (px % 10) as u8;
+        px /= 10;
+        if px == 0 { break; }
+    }
+    std::str::from_utf8(&buf[i..8]).unwrap_or("0px")
 }
 
 /// Applies `effect::COMPOSITE` properties (`opacity`, `z-index`, `transform`, `transform-origin`,
@@ -502,35 +536,24 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
             };
             if let Some(val) = snap_type { let _ = style.set_property("scroll-snap-type", val); }
             else { let _ = style.remove_property("scroll-snap-type"); }
+            let mut px_buf = [0u8; 8];
             for (prop, px) in [
-                ("scroll-padding-top", sc.scroll_padding_top()),
-                ("scroll-padding-right", sc.scroll_padding_right()),
-                ("scroll-padding-bottom", sc.scroll_padding_bottom()),
-                ("scroll-padding-left", sc.scroll_padding_left()),
+                ("scroll-padding-top", sc.scroll_padding_top()), ("scroll-padding-right", sc.scroll_padding_right()),
+                ("scroll-padding-bottom", sc.scroll_padding_bottom()), ("scroll-padding-left", sc.scroll_padding_left()),
             ] {
-                if px > 0 { let _ = style.set_property(prop, &format!("{px}px")); }
+                if px > 0 { let _ = style.set_property(prop, fmt_u16_px(px, &mut px_buf)); }
                 else { let _ = style.remove_property(prop); }
             }
         } else {
-            let _ = style.remove_property("overflow-anchor");
-            let _ = style.remove_property("scroll-snap-type");
-            let _ = style.remove_property("scroll-padding-top");
-            let _ = style.remove_property("scroll-padding-right");
-            let _ = style.remove_property("scroll-padding-bottom");
-            let _ = style.remove_property("scroll-padding-left");
+            for p in ["overflow-anchor", "scroll-snap-type", "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left"] {
+                let _ = style.remove_property(p);
+            }
         }
     }
     if crate::css::layout_ext::node_uses_stylesheet_compositor(store, id) {
-        let _ = style.remove_property("opacity");
-        let _ = style.remove_property("z-index");
-        let _ = style.remove_property("isolation");
-        let _ = style.remove_property("mix-blend-mode");
-        let _ = style.remove_property("transform");
-        let _ = style.remove_property("transform-origin");
-        let _ = style.remove_property("perspective");
-        let _ = style.remove_property("perspective-origin");
-        let _ = style.remove_property("transform-style");
-        let _ = style.remove_property("backface-visibility");
+        for p in ["opacity", "z-index", "isolation", "mix-blend-mode", "transform", "transform-origin", "perspective", "perspective-origin", "transform-style", "backface-visibility"] {
+            let _ = style.remove_property(p);
+        }
         return;
     }
     if let Some(v) = store.try_row::<Visual>(id) {
@@ -546,10 +569,7 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         if !v.mix_blend_mode().is_normal() { let _ = style.set_property("mix-blend-mode", crate::css::paint::blend_mode_css(v.mix_blend_mode())); }
         else { let _ = style.remove_property("mix-blend-mode"); }
     } else {
-        let _ = style.remove_property("opacity");
-        let _ = style.remove_property("z-index");
-        let _ = style.remove_property("isolation");
-        let _ = style.remove_property("mix-blend-mode");
+        for p in ["opacity", "z-index", "isolation", "mix-blend-mode"] { let _ = style.remove_property(p); }
     }
     if let Some(tf_row) = store.try_row::<Transform>(id) {
         use nativeview_tables::tables::{BackfaceVisibility, TransformStyle};
@@ -557,11 +577,7 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
         let tf = Transform2D::from_ref(tf_row);
         let mut val = String::with_capacity(64);
         let wrote_ops = crate::css::write_transform_value(&tf, &mut val);
-        if wrote_ops {
-            let _ = style.set_property("transform", &val);
-        } else {
-            let _ = style.remove_property("transform");
-        }
+        if wrote_ops { let _ = style.set_property("transform", &val); } else { let _ = style.remove_property("transform"); }
         if !wrote_ops && tf.has_perspective() {
             val.clear();
             crate::css::write_px(tf.perspective, &mut val);
@@ -573,9 +589,7 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
                 crate::css::write_compact_num(tf.perspective_origin_y.clamp(0.0, 1.0) * 100.0, &mut val);
                 val.push('%');
                 let _ = style.set_property("perspective-origin", &val);
-            } else {
-                let _ = style.remove_property("perspective-origin");
-            }
+            } else { let _ = style.remove_property("perspective-origin"); }
         } else {
             let _ = style.remove_property("perspective");
             let _ = style.remove_property("perspective-origin");
@@ -587,25 +601,14 @@ pub(crate) fn apply_compositor_properties_live(store: &NodeStore, id: NodeId, el
             crate::css::write_compact_num(tf.origin_y.clamp(0.0, 1.0) * 100.0, &mut val);
             val.push('%');
             let _ = style.set_property("transform-origin", &val);
-        } else {
-            let _ = style.remove_property("transform-origin");
-        }
-        if tf.transform_style == TransformStyle::Preserve3d {
-            let _ = style.set_property("transform-style", "preserve-3d");
-        } else {
-            let _ = style.remove_property("transform-style");
-        }
-        if tf.backface_visibility == BackfaceVisibility::Hidden {
-            let _ = style.set_property("backface-visibility", "hidden");
-        } else {
-            let _ = style.remove_property("backface-visibility");
-        }
+        } else { let _ = style.remove_property("transform-origin"); }
+        if tf.transform_style == TransformStyle::Preserve3d { let _ = style.set_property("transform-style", "preserve-3d"); }
+        else { let _ = style.remove_property("transform-style"); }
+        if tf.backface_visibility == BackfaceVisibility::Hidden { let _ = style.set_property("backface-visibility", "hidden"); }
+        else { let _ = style.remove_property("backface-visibility"); }
     } else {
-        let _ = style.remove_property("transform");
-        let _ = style.remove_property("transform-origin");
-        let _ = style.remove_property("perspective");
-        let _ = style.remove_property("perspective-origin");
-        let _ = style.remove_property("transform-style");
-        let _ = style.remove_property("backface-visibility");
+        for p in ["transform", "transform-origin", "perspective", "perspective-origin", "transform-style", "backface-visibility"] {
+            let _ = style.remove_property(p);
+        }
     }
 }

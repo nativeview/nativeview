@@ -25,7 +25,7 @@ nativeview-engine = { workspace = true }
 nativeview-image = { workspace = true, features = ["layout"] }
 nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
-skia-safe = { workspace = true }
+skia-safe = { workspace = true, features = ["webp"] }
 
 [dev-dependencies]
 flate2 = "1"

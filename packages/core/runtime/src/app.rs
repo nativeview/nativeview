@@ -73,6 +73,10 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.app.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(PointerCaptureRequest),
@@ -100,6 +104,10 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
 
     fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
         self.app.notify_memory_pressure(level);
+    }
+
+    fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) {
+        self.app.set_host_text_measurer(measurer);
     }
 
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
@@ -266,6 +274,10 @@ impl RuntimeApp for CAbiAppAdapter {
     fn poll_async_work(&mut self) -> bool {
         self.app.poll_work()
     }
+
+    // Wire-backed `CAbiAppAdapter` crosses a C ABI boundary and intentionally does not transport
+    // Rust `Arc<dyn TextMeasurer>` handles; C-ABI apps fall back to `HeuristicTextMeasurer`
+    // until a host range-query C-ABI service is introduced.
 
     /// Installs `wake` via `NvSurfaceApi::set_wake_callback` (clearing and draining any prior
     /// callback first).

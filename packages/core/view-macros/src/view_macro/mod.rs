@@ -8,16 +8,16 @@ mod live_template;
 mod template;
 
 use nativeview_view_syntax::{
-    parse_view_body, ElementNode, TextLitNode, ViewArg, ViewBlock, ViewNode,
+    ElementNode, TextLitNode, ViewArg, ViewBlock, ViewNode, parse_view_body,
 };
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 
 use self::args::{
-    apply_named_args, build_element_path, is_static_named_arg, lower_named_arg_value, split_args,
-    LoweredNamedArg,
+    LoweredNamedArg, apply_named_args, build_element_path, is_static_named_arg,
+    lower_named_arg_value, split_args,
 };
-pub(crate) use flat_tokens::{make_ident, FlatTokens};
+pub(crate) use flat_tokens::{FlatTokens, make_ident};
 
 /// Accumulator for eager/reactive interpolation captures hoisted just outside a `LazyChildren`
 /// closure so local non-`Copy` strings (`String`, `&str`) are borrowed instead of moved.
@@ -161,7 +161,10 @@ fn lower_text_lit(
 ) -> syn::Result<TokenStream> {
     let view = &flat.view_root;
     let span = flat.first_span(lit.span);
-    let is_static = matches!(lit.analysis, nativeview_view_syntax::StringAnalysis::Static(_));
+    let is_static = matches!(
+        lit.analysis,
+        nativeview_view_syntax::StringAnalysis::Static(_)
+    );
     let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist, flat)?;
     let text = at_span(quote! { #view::Text }, span);
     let text = quote_spanned! { span => #text(#prop_expr) };
@@ -358,9 +361,8 @@ fn lower_text_element(
     let at = flat.first_span(el.tag_span);
     let text_fn = at_span(quote! { #view::Text }, at);
     let all_named_static = named_args.iter().all(is_static_named_arg);
-    let can_witness = all_named_static
-        && lowered_pos.len() <= 1
-        && lowered_pos.iter().all(|(a, _)| a.is_empty());
+    let can_witness =
+        all_named_static && lowered_pos.len() <= 1 && lowered_pos.iter().all(|(a, _)| a.is_empty());
 
     if can_witness {
         let Some((_, val)) = lowered_pos.into_iter().next() else {
@@ -406,9 +408,15 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
     let is_static = pos_args.is_empty() && named_args.iter().all(is_static_named_arg);
     let at = flat.first_span(el.tag_span);
     let init_expr = if pos_args.is_empty() {
-        { let new = at_span(quote! { #view::LeafNode::new }, at); quote_spanned! { at => #new() } }
+        {
+            let new = at_span(quote! { #view::LeafNode::new }, at);
+            quote_spanned! { at => #new() }
+        }
     } else {
-        { let new = at_span(quote! { #view::LeafNode::new }, at); quote_spanned! { at => #new(#(#pos_args),*) } }
+        {
+            let new = at_span(quote! { #view::LeafNode::new }, at);
+            quote_spanned! { at => #new(#(#pos_args),*) }
+        }
     };
     let applied = apply_named_args(init_expr, named_args)?;
     if is_static {
@@ -429,12 +437,21 @@ fn lower_node_element(
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
     let at = flat.first_span(el.tag_span);
     let init_expr = if pos_args.is_empty() {
-        { let new = at_span(quote! { #view::Node::new }, at); quote_spanned! { at => #new() } }
+        {
+            let new = at_span(quote! { #view::Node::new }, at);
+            quote_spanned! { at => #new() }
+        }
     } else {
-        { let new = at_span(quote! { #view::Node::new }, at); quote_spanned! { at => #new(#(#pos_args),*) } }
+        {
+            let new = at_span(quote! { #view::Node::new }, at);
+            quote_spanned! { at => #new(#(#pos_args),*) }
+        }
     };
 
-    let children = el.children.as_ref().map_or(&[][..], |b| b.children.as_slice());
+    let children = el
+        .children
+        .as_ref()
+        .map_or(&[][..], |b| b.children.as_slice());
     let has_any_attrs = named_args.iter().any(|a| !a.attrs.is_empty())
         || children.iter().any(|c| !c.attrs().is_empty());
 
@@ -552,10 +569,15 @@ mod class_sugar_tests {
             quote! { LeafNode(class: "w-full h-[32px]") },
             quote! { MyComp(class: "bg-primary") },
         ];
-        for (ts, records) in cases.iter().flat_map(|ts| [(ts.clone(), false), (ts.clone(), true)]) {
+        for (ts, records) in cases
+            .iter()
+            .flat_map(|ts| [(ts.clone(), false), (ts.clone(), true)])
+        {
             let flat = FlatTokens::new(ts, records);
             let block = parse_view_body(&flat.src).expect("valid view!");
-            let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
+            let lowered = lower_block(&block, &flat, None)
+                .expect("lowered")
+                .to_string();
             assert!(
                 lowered.contains("__macro_support :: style :: tw !"),
                 "expected `__macro_support::style::tw!` in: {lowered}"
@@ -566,7 +588,9 @@ mod class_sugar_tests {
         let dyn_ts = quote! { Node(class: my_style_spec) };
         let flat = FlatTokens::new(dyn_ts, false);
         let block = parse_view_body(&flat.src).expect("valid view!");
-        let lowered = lower_block(&block, &flat, None).expect("lowered").to_string();
+        let lowered = lower_block(&block, &flat, None)
+            .expect("lowered")
+            .to_string();
         assert!(
             lowered.contains(". class (my_style_spec)") && !lowered.contains("tw !"),
             "dynamic class expr must pass through untouched: {lowered}"

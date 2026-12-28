@@ -1,7 +1,7 @@
 use super::*;
 use nativeview_abi::FocusMove;
 use nativeview_engine::StoreBackend;
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_backend_tui::contrast_ratio;
 use nativeview_tables::tables::{
@@ -34,7 +34,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
                 SelectOptionItem::new("us", "United States"),
                 SelectOptionItem::new("de", "Germany"),
             ])),
-            selected_index: 1,
+            selected_index: SelectIndex(1),
             placeholder: "Choose...".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -46,7 +46,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
         placeholder_node = tx.create();
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("a", "Alpha")])),
-            selected_index: -1,
+            selected_index: SelectIndex::NONE,
             placeholder: "Pick one".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -58,7 +58,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
         disabled_node = tx.create();
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("x", "Locked")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: true,
@@ -71,7 +71,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
         tx.edit::<Layout>(rtl_node).direction(Direction::Rtl);
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("ar", "RTL")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -83,7 +83,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
         with_child = tx.create();
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("s", "Suppressed")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -99,7 +99,7 @@ fn paints_closed_placeholder_focused_disabled_rtl_and_defers_on_children() {
         with_hidden = tx.create();
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("h", "VisibleLeaf")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -174,7 +174,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
                 SelectOptionItem::new("6", "Six"),
                 SelectOptionItem::new("7", "Seven"),
             ])),
-            selected_index: 5,
+            selected_index: SelectIndex(5),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -192,7 +192,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
                 "jp",
                 "東京都渋谷区",
             )])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -207,7 +207,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
             .height(Length::points(16.0));
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("a", "Alpha")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -222,7 +222,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
             .height(Length::points(16.0));
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("a", "Alpha")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -265,7 +265,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
             .height(Length::points(16.0));
         SelectValue {
             options: Some(SelectOptions::new(vec![SelectOptionItem::new("a", "Alpha")])),
-            selected_index: 0,
+            selected_index: SelectIndex(0),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -283,7 +283,7 @@ fn paints_expanded_popup_with_scroll_dark_mode_wide_chars_and_narrow_widths() {
                 SelectOptionItem::new("a", "One"),
                 SelectOptionItem::new("b", "Two"),
             ])),
-            selected_index: 1,
+            selected_index: SelectIndex(1),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,

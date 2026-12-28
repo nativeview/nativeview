@@ -173,23 +173,9 @@ pub fn percent_encode(raw: &str, out: &mut String) {
 }
 
 /// Percent-decodes a query component (`%XX` hex escapes, invalid escapes preserved verbatim).
+#[inline]
 pub fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (nativeview_abi::hex_nibble(bytes[i + 1]), nativeview_abi::hex_nibble(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    nativeview_abi::percent_decode_lossy(raw)
 }
 
 /// Unambiguous per-instance persistence storage key (`slug` for standalone; percent-encoded

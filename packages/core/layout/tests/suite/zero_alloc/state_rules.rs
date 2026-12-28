@@ -200,3 +200,63 @@ fn laid_out_scene_focus_within_group_hover_and_a11y_group_open_are_zero_alloc() 
         "steady-state group-open Accessibility sync must allocate 0 times, got {a11y_allocs}"
     );
 }
+
+
+/// Warmed `apply_text_overflow` across >= 17 clamped paragraphs with repeated width changes must
+/// allocate 0 heap bytes (reusing retained `text_overflow_roots` and `text_overflow_insets`).
+#[test]
+fn warmed_seventeen_clamped_paragraphs_apply_text_overflow_allocates_zero_bytes() {
+    use nativeview_tables::tables::{
+        core_realization_order, TextContent, TextOverflow, Typography,
+    };
+
+    assert_counts_only_this_thread();
+    register_core_tables();
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let mut paras = Vec::with_capacity(20);
+    {
+        let mut tx = store.tx();
+        for _ in 0..20 {
+            let p = tx.create();
+            tx.edit::<Layout>(p).width(Length::points(120.0));
+            tx.edit::<Typography>(p)
+                .font_size(16.0)
+                .max_lines(core::num::NonZeroU16::new(1))
+                .text_overflow(TextOverflow::Ellipsis);
+            tx.edit::<TextContent>(p)
+                .text("Long clamped paragraph text that always triggers ellipsis truncation");
+            paras.push(p);
+        }
+        tx.set_children(NodeId::ROOT, &paras);
+        tx.commit_into(&mut changes);
+    }
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 800.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    for w in [112.0f32, 128.0, 116.0] {
+        {
+            let mut tx = store.tx();
+            for &p in &paras {
+                tx.edit::<Layout>(p).width(Length::points(w));
+            }
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+    }
+    for i in 0..4u32 {
+        let w = 110.0 + (i as f32) * 4.0;
+        {
+            let mut tx = store.tx();
+            for &p in &paras {
+                tx.edit::<Layout>(p).width(Length::points(w));
+            }
+            tx.commit_into(&mut changes);
+        }
+        let (_, allocs) = count_allocs(|| {
+            scene.commit_frame(&store, &changes);
+        });
+        assert_eq!(allocs, 0, "warmed 20-paragraph clamped relayout frame {i} allocated {allocs} times");
+    }
+}

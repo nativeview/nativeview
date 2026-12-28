@@ -259,6 +259,20 @@ struct CoreGraphicsPathBackend {
   CGFloat base_sy = 1.0;
   std::vector<LayerFrame> layers;
 
+  ~CoreGraphicsPathBackend() noexcept {
+    while (!layers.empty()) {
+      LayerFrame frame = layers.back();
+      layers.pop_back();
+      if (frame.offscreen_ctx != nullptr) {
+        CGContextRelease(frame.offscreen_ctx);
+        ctx = frame.parent_ctx;
+      } else if (frame.transparency_layer) {
+        CGContextEndTransparencyLayer(ctx);
+        CGContextRestoreGState(ctx);
+      }
+    }
+  }
+
   void transform(const nv::svg::Transform &t) noexcept {
     xform = t;
     CGContextSaveGState(ctx);
@@ -365,7 +379,7 @@ struct CoreGraphicsPathBackend {
   }
 
   void push_layer(const nv::svg::LayerSpec &spec) noexcept {
-    if (!spec.has_blur() && !spec.has_shadow()) {
+    if (!spec.has_blur() && !spec.has_shadow() && !spec.has_morphology()) {
       CGContextSaveGState(ctx);
       CGContextSetAlpha(ctx, std::clamp(static_cast<CGFloat>(spec.opacity), CGFloat(0.0), CGFloat(1.0)));
       CGContextBeginTransparencyLayer(ctx, nullptr);
@@ -419,17 +433,51 @@ struct CoreGraphicsPathBackend {
       return;
     }
 
+    auto *raw_bytes = static_cast<uint8_t *>(CGBitmapContextGetData(frame.offscreen_ctx));
+    const int stride = static_cast<int>(CGBitmapContextGetBytesPerRow(frame.offscreen_ctx));
+    const double dev_scale = static_cast<double>(xform.scale) * static_cast<double>(std::max(base_sx, base_sy));
+    if (frame.spec.has_morphology()) {
+      const float rx_px = nv::svg::filter::clamp_morph_px(frame.spec.morph_rx, static_cast<double>(xform.scale) * static_cast<double>(base_sx));
+      const float ry_px = nv::svg::filter::clamp_morph_px(frame.spec.morph_ry, static_cast<double>(xform.scale) * static_cast<double>(base_sy));
+      nv::svg::filter::morph_rgba8_premul(raw_bytes, frame.width_px, frame.height_px, stride, frame.spec.morph_op, rx_px, ry_px);
+    }
+
+#if TARGET_OS_WATCH
+    if (frame.spec.has_blur()) {
+      nv::svg::filter::blur_rgba8_premul(raw_bytes, frame.width_px, frame.height_px, stride,
+                                         nv::svg::filter::clamp_sigma_px(frame.spec.blur_sigma, dev_scale));
+    }
+    if (frame.spec.has_shadow() && raw_bytes != nullptr && stride >= frame.width_px * 4) {
+      std::vector<uint8_t> shadow_buf(static_cast<size_t>(frame.height_px) * static_cast<size_t>(stride), 0u);
+      const double max_shift = static_cast<double>(nv::svg::filter::kMaxLayerDim) * 2.0;
+      const double raw_dx = static_cast<double>(frame.spec.shadow_dx) *
+                            static_cast<double>(xform.mirror ? -xform.scale : xform.scale) * static_cast<double>(base_sx);
+      // CGBitmapContext rows are flipped to top-down, so SVG downward +dy shifts downward in row index.
+      const double raw_dy = static_cast<double>(frame.spec.shadow_dy) * static_cast<double>(xform.scale) * static_cast<double>(base_sy);
+      const float dx_px = std::isfinite(raw_dx) ? static_cast<float>(std::clamp(raw_dx, -max_shift, max_shift)) : 0.0f;
+      const float dy_px = std::isfinite(raw_dy) ? static_cast<float>(std::clamp(raw_dy, -max_shift, max_shift)) : 0.0f;
+      const float spread_px =
+          std::copysign(nv::svg::filter::clamp_morph_px(std::fabs(frame.spec.shadow_spread), dev_scale), frame.spec.shadow_spread);
+      nv::svg::filter::drop_shadow_rgba8_premul(
+          raw_bytes, stride, shadow_buf.data(), stride, frame.width_px, frame.height_px, dx_px, dy_px,
+          nv::svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, dev_scale), frame.spec.shadow_color, spread_px);
+      nv::svg::filter::source_over_rgba8_premul(raw_bytes, stride, shadow_buf.data(), stride, frame.width_px, frame.height_px);
+      std::copy(shadow_buf.begin(), shadow_buf.end(), raw_bytes);
+    }
+    CGImageRef final_img = CGBitmapContextCreateImage(frame.offscreen_ctx);
+    CGContextRelease(frame.offscreen_ctx);
+    ctx = frame.parent_ctx;
+    if (final_img == nullptr) return;
+#else
     CGImageRef raw_img = CGBitmapContextCreateImage(frame.offscreen_ctx);
     CGContextRelease(frame.offscreen_ctx);
     ctx = frame.parent_ctx;
     if (raw_img == nullptr) return;
 
-#if !TARGET_OS_WATCH
     CGImageRef final_img = nullptr;
     @autoreleasepool {
       CGColorSpaceRef srgb = nv_cg_srgb_space();
       CIImage *ci = [CIImage imageWithCGImage:raw_img];
-      const double dev_scale = static_cast<double>(xform.scale) * static_cast<double>(std::max(base_sx, base_sy));
 
       if (frame.spec.has_blur()) {
         const CGFloat radius = static_cast<CGFloat>(nv::svg::filter::clamp_sigma_px(frame.spec.blur_sigma, dev_scale));
@@ -448,6 +496,17 @@ struct CoreGraphicsPathBackend {
         CIImage *flood = [CIImage imageWithColor:ci_color];
         CIImage *shadow =
             [flood imageByApplyingFilter:@"CISourceInCompositing" withInputParameters:@{kCIInputBackgroundImageKey : ci}];
+        if (std::isfinite(frame.spec.shadow_spread) && frame.spec.shadow_spread != 0.0f) {
+          const CGFloat sp_radius = static_cast<CGFloat>(
+              nv::svg::filter::clamp_morph_px(std::fabs(frame.spec.shadow_spread), dev_scale));
+          const NSInteger rect_dim = 2 * static_cast<NSInteger>(std::lround(sp_radius)) + 1;
+          if (rect_dim >= 3) {
+            NSString *morph_name =
+                frame.spec.shadow_spread > 0.0f ? @"CIMorphologyRectangleMaximum" : @"CIMorphologyRectangleMinimum";
+            shadow = [shadow imageByApplyingFilter:morph_name
+                               withInputParameters:@{@"inputWidth" : @(rect_dim), @"inputHeight" : @(rect_dim)}];
+          }
+        }
         const CGFloat sh_radius =
             static_cast<CGFloat>(nv::svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, dev_scale));
         if (sh_radius > 0.05) {
@@ -474,8 +533,6 @@ struct CoreGraphicsPathBackend {
     }
     CGImageRelease(raw_img);
     if (final_img == nullptr) return;
-#else
-    CGImageRef final_img = raw_img;
 #endif
 
     CGContextSaveGState(ctx);

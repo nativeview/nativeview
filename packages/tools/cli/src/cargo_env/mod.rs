@@ -22,7 +22,8 @@ pub use app_context::{
     resolve_app_and_sdk, resolve_sdk_root, AppContext, AppMetadataFeatures, AppSelector, NvSdkRoot,
 };
 pub use artifact::{
-    build_artifact, build_artifact_with_log_sink, build_artifact_with_rustc_args,
+    build_artifact, build_artifact_with_cargo_args_logged, build_artifact_with_log_sink,
+    build_artifact_with_rustc_args,
     build_artifact_with_siblings, build_package_cdylib, build_package_cdylib_in,
     build_workspace_bin_in, run_cargo_json_command,
     run_cargo_json_command_logged, run_command_output_logged, ArtifactKind, BuildArtifactSpec,

@@ -3,13 +3,12 @@
 //!   word buffers (always available under default features).
 //! - `SvgMarkupResourceDecoder`: parses static `<svg>` XML markup (behind feature `markup`).
 
-use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use nativeview_codec::{ByteReader, CodecError};
 use nativeview_resources::{DecodedResource, DecoderChain, ResourceDecodeError, ResourceDecoder};
 
-use crate::{SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_OPS};
+use crate::{SvgPicture, MAX_SVG_OPS};
 
 /// Minimum flat `nv.res.svg_picture` payload length in bytes (`7` header `u32` words).
 const FLAT_HEADER_BYTES: usize = 7 * 4;
@@ -41,17 +40,7 @@ impl SvgPicture {
 }
 
 fn estimate_picture_bytes(pic: &SvgPicture) -> usize {
-    if let Some(words) = pic.as_words() {
-        return size_of::<SvgPicture>()
-            .saturating_add(words.len().saturating_mul(size_of::<u32>()))
-            .max(1);
-    }
-    let shape_bytes: usize = pic
-        .shapes()
-        .iter()
-        .map(|s| size_of::<VectorShape>() + s.path.len().saturating_mul(size_of::<VectorPathCmd>()))
-        .sum();
-    size_of::<SvgPicture>().saturating_add(shape_bytes).max(1)
+    pic.estimated_heap_bytes().max(1)
 }
 
 /// [`ResourceDecoder`] decoding little-endian flat `nv.res.svg_picture` word buffers into

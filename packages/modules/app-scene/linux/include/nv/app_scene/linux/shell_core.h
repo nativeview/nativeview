@@ -28,6 +28,7 @@ extern "C" {
 #define nv_as_linux_has_session_bus nv_as_linux_rs_has_session_bus
 #define nv_as_linux_supports_app_badge nv_as_linux_rs_supports_app_badge
 #define nv_as_linux_parse_badge_count nv_as_linux_rs_parse_badge_count
+#define nv_as_linux_set_progress nv_as_linux_rs_set_progress
 #define nv_as_linux_set_app_badge nv_as_linux_rs_set_app_badge
 #endif
 
@@ -38,6 +39,8 @@ uint8_t nv_as_linux_supports_app_badge(void);
 /* Parses an all-ASCII-digit badge string into `[0, 999999]` (clamping on overflow without
  * truncating mid-string; returns `0` if empty or if any character is non-digit). */
 uint8_t nv_as_linux_parse_badge_count(const uint8_t* ptr, size_t len, int64_t* out_count);
+
+void nv_as_linux_set_progress(const char* app_uri, uint8_t visible, uint8_t failed, uint8_t percent);
 
 int32_t nv_as_linux_set_app_badge(
     const char* app_uri,

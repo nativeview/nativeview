@@ -402,7 +402,7 @@ struct BatchSyncState {
       copy_entry_table_set<Adapter>(e, &row);
       bool watch_typo = false;
       if constexpr (TableWatchAdapter<Adapter>) watch_typo = adapter.has_typography_watchers();
-      if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i) || watch_typo) on_style(was_live);
+      if (row.child_len != 0u || tables.typography.has(i) || watch_typo) on_style(was_live);
       return true;
     } else return false;
   }

@@ -980,3 +980,54 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-toc-title back at 100% (13px), got {toc_100}"
     );
 }
+
+#[test]
+fn docs_replays_retained_theme_published_before_frame_1_mount() {
+    use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBridge, ThemeSnapshot};
+
+    let mem_env = Arc::new(MemorySystemEnv::with_initial(
+        ThemeSnapshot {
+            color_scheme: None,
+            ..ThemeSnapshot::default()
+        },
+        nativeview_system_env::LocaleSnapshot::default(),
+    ));
+    let bus = Arc::new(nativeview_host_services::TypedEventBus::new());
+    let slots = nativeview_host_services::ServiceSlots::builder()
+        .set_value(SystemEnvService::new(Arc::clone(&mem_env)))
+        .build();
+    let services = DocsHostServices::from_parts(slots, Arc::clone(&bus));
+    let handle = nativeview_docs::DocsStateHandle::new();
+    let config = nativeview_docs::DocsSiteConfig::new("Theme Replay Test")
+        .with_state_handle(handle.clone());
+    let mut surface = create_docs_surface(
+        nativeview_abi::SurfaceId::new(21, 0),
+        config,
+        build_fixture_site(),
+        build_playgrounds(),
+        services,
+    );
+
+    // Host publishes Light appearance AFTER creating the unmounted surface and BEFORE Frame 1
+    // (exact startup order of `nativeview-skia-shell --theme light` via `bind_direct_host`).
+    let light_snap = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        ..ThemeSnapshot::default()
+    };
+    mem_env.set_theme(light_snap);
+    SystemEnvBridge::publish_theme(&bus, light_snap);
+
+    let mut headless = nativeview_backend_headless::HeadlessBackend::new();
+    surface
+        .commit_to(nativeview_abi::FrameId(1), &mut headless)
+        .expect("commit Frame 1");
+
+    let scheme = handle
+        .read_with(|s| s.appearance.scheme)
+        .expect("mounted state after Frame 1");
+    assert_eq!(
+        scheme,
+        ColorScheme::Light,
+        "Frame 1 must mount directly in Light when a retained theme snapshot was published pre-mount"
+    );
+}

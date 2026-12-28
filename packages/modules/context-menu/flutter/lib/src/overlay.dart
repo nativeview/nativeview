@@ -373,12 +373,12 @@ final class _NvContextMenuTriggerState extends State<_NvContextMenuTrigger> {
 
   ({double width, double height}) _measureAccessoryNode(int nodeId) {
     if (widget.controller.isDisposed) {
-      return (width: nvContextMenuAccessoryFallbackWidth, height: nvContextMenuAccessoryFallbackHeight);
+      return (width: nvAccessoryFallbackWidth, height: nvAccessoryFallbackHeight);
     }
     return widget.controller.withTree((t) {
       final idx = t.s.indexOf(nodeId);
       if (idx <= 0) {
-        return (width: nvContextMenuAccessoryFallbackWidth, height: nvContextMenuAccessoryFallbackHeight);
+        return (width: nvAccessoryFallbackWidth, height: nvAccessoryFallbackHeight);
       }
       final r = t.rectOf(idx);
       return (width: r.width, height: r.height);

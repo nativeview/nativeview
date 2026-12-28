@@ -25,8 +25,8 @@ Use `NodeStore`, `EventBatchBuf::push_select_change`, and `select_event_index` t
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_select::{
-    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
-    read_select_options, select_event_index,
+    Select, SelectEvent, SelectEventBufExt, SelectIndex, SelectOptionItem, SelectOptions,
+    SelectValue, read_select_options, select_event_index,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -45,11 +45,11 @@ fn apply_select_event(store: &mut NodeStore, node: NodeId, batch: &EventBatchBuf
                 let row = store.try_row::<Select>(node).unwrap();
                 let opts = read_select_options(store, row.options()).unwrap();
                 match opts.get(idx) {
-                    Some(opt) if !opt.disabled => idx as i32,
+                    Some(opt) if !opt.disabled => SelectIndex(idx as i32),
                     _ => continue, // Ignore disabled or out-of-range indices.
                 }
             }
-            None => -1,
+            None => SelectIndex::NONE,
         };
         let mut tx = store.tx();
         tx.edit::<Select>(node).selected_index(next);
@@ -70,7 +70,7 @@ fn main() {
     SelectValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 0,
+        selected_index: SelectIndex(0),
         placeholder: "Pick".to_owned(),
         disabled: false,
         label: "Letter".to_owned(),
@@ -84,19 +84,19 @@ fn main() {
     // Attempt to pick disabled index 1: ignored.
     batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(10), Some(1));
     apply_select_event(&mut store, node, &batch);
-    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 0);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), SelectIndex(0));
 
     // Pick enabled index 2: accepted.
     let mut batch = EventBatchBuf::new();
     batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(20), Some(2));
     apply_select_event(&mut store, node, &batch);
-    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 2);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), SelectIndex(2));
 
     // Clear selection with None (SELECT_NONE): resets to -1.
     let mut batch = EventBatchBuf::new();
     batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(30), None);
     apply_select_event(&mut store, node, &batch);
-    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), -1);
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), SelectIndex::NONE);
 }
 ```
 

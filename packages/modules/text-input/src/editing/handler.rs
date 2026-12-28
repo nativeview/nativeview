@@ -66,7 +66,7 @@ impl EditHandler for TextInputEditController {
         };
         st.focus = TextFocusState {
             focused_node: next,
-            caret_byte_index: caret,
+            caret_byte_index: nativeview_engine::editing::CaretByteIndex(caret),
             selection_anchor: anchor,
             ime_preedit: None,
             ime_preedit_cursor: None,
@@ -102,7 +102,7 @@ impl EditHandler for TextInputEditController {
     fn selection_bytes(&self, node: NodeId) -> Option<(usize, usize)> {
         let st = self.lock_state();
         (st.focus.focused_node == Some(node))
-            .then_some((st.focus.selection_anchor, st.focus.caret_byte_index))
+            .then_some((st.focus.selection_anchor, st.focus.caret_byte_index.raw()))
     }
 
     fn selected_text(&self, store: &NodeStore, node: NodeId) -> Option<String> {
@@ -140,7 +140,8 @@ impl EditHandler for TextInputEditController {
         text_measurer: &dyn TextMeasurer,
     ) -> Option<LayoutRect> {
         let caret = self.with_focus_state(|focus| {
-            (focus.focused_node == Some(node)).then_some((focus.caret_byte_index, focus.ime_preedit.is_some()))
+            (focus.focused_node == Some(node))
+                .then_some((focus.caret_byte_index.raw(), focus.ime_preedit.is_some()))
         });
         let (caret, composing) = caret?;
         self.with_field_text(store, text_measurer, node, visual_rect, |field| {
@@ -197,18 +198,18 @@ impl EditHandler for TextInputEditController {
             x,
             y,
         )
-        .unwrap_or(st.focus.caret_byte_index);
-        let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index);
+        .unwrap_or(st.focus.caret_byte_index.raw());
+        let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index.raw());
         let (range, drags) = clicked(
             effective_value_str(&st, ctx.store, node).unwrap_or(""),
             hit_idx,
             click_count,
         );
         st.focus.selection_anchor = range.start;
-        st.focus.caret_byte_index = range.end;
+        st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(range.end);
         st.dragging_node = drags.then_some(node);
 
-        let changed = (st.focus.selection_anchor, st.focus.caret_byte_index) != prev_sel;
+        let changed = (st.focus.selection_anchor, st.focus.caret_byte_index.raw()) != prev_sel;
         if changed {
             st.bump_focus_gen();
             ctx.events.push_selection_change(
@@ -217,7 +218,7 @@ impl EditHandler for TextInputEditController {
                 ctx.timestamp,
                 TextSelection::new(
                     st.focus.selection_anchor as u32,
-                    st.focus.caret_byte_index as u32,
+                    st.focus.caret_byte_index.raw() as u32,
                 ),
             );
         }
@@ -252,10 +253,10 @@ impl EditHandler for TextInputEditController {
             let val = effective_value_str(&st, ctx.store, node)?;
             clamp_grapheme_boundary(val, next_caret)
         };
-        if clamped == st.focus.caret_byte_index {
+        if clamped == st.focus.caret_byte_index.raw() {
             return None;
         }
-        st.focus.caret_byte_index = clamped;
+        st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(clamped);
         st.bump_focus_gen();
         ctx.events.push_selection_change(
             ctx.surface_id,
@@ -263,7 +264,7 @@ impl EditHandler for TextInputEditController {
             ctx.timestamp,
             TextSelection::new(
                 st.focus.selection_anchor as u32,
-                st.focus.caret_byte_index as u32,
+                st.focus.caret_byte_index.raw() as u32,
             ),
         );
         Some(node)
@@ -312,7 +313,7 @@ impl EditHandler for TextInputEditController {
                     return Some(EditOutcome::default());
                 }
                 let current = effective_value(&st, ctx.store, node).unwrap_or_default();
-                let caret = st.focus.caret_byte_index.min(current.len());
+                let caret = st.focus.caret_byte_index.raw().min(current.len());
                 let selection = st.focus.selection_range();
                 let sanitized = if is_multiline_node(ctx.store, node) {
                     sanitize_pasted_multiline(raw_val)
@@ -341,13 +342,13 @@ impl EditHandler for TextInputEditController {
                     &current,
                     char_index_to_byte_offset(&current, focus_char),
                 );
-                if (anchor, caret) == (st.focus.selection_anchor, st.focus.caret_byte_index) {
+                if (anchor, caret) == (st.focus.selection_anchor, st.focus.caret_byte_index.raw()) {
                     return Some(EditOutcome {
                         handled: true,
                         visual_changed: false,
                     });
                 }
-                st.focus.caret_byte_index = caret;
+                st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret);
                 st.focus.selection_anchor = anchor;
                 st.bump_focus_gen();
                 ctx.events.push_selection_change(
@@ -356,7 +357,7 @@ impl EditHandler for TextInputEditController {
                     ctx.timestamp,
                     TextSelection::new(
                         st.focus.selection_anchor as u32,
-                        st.focus.caret_byte_index as u32,
+                        st.focus.caret_byte_index.raw() as u32,
                     ),
                 );
                 Some(EditOutcome {
@@ -365,6 +366,29 @@ impl EditHandler for TextInputEditController {
                 })
             }
         }
+    }
+
+    fn sync_geometry_events(
+        &self,
+        store: &NodeStore,
+        focused: Option<NodeId>,
+        rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scale_factor: f32,
+        text_measurer: &dyn TextMeasurer,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) {
+        self.sync_geometry_events_inner(
+            store,
+            focused,
+            rect_of,
+            scale_factor,
+            text_measurer,
+            surface_id,
+            timestamp,
+            out,
+        );
     }
 }
 
@@ -413,7 +437,7 @@ pub(crate) fn sync_field(st: &mut TextInputEditState, store: &NodeStore, focused
                     selection_gen: cur_sel_gen,
                 };
                 (
-                    clamp_grapheme_boundary(current, st.focus.caret_byte_index),
+                    clamp_grapheme_boundary(current, st.focus.caret_byte_index.raw()),
                     clamp_grapheme_boundary(current, st.focus.selection_anchor),
                     Some(pending),
                 )
@@ -428,7 +452,7 @@ pub(crate) fn sync_field(st: &mut TextInputEditState, store: &NodeStore, focused
                 (end, end, None)
             } else {
                 (
-                    clamp_grapheme_boundary(current, st.focus.caret_byte_index),
+                    clamp_grapheme_boundary(current, st.focus.caret_byte_index.raw()),
                     clamp_grapheme_boundary(current, st.focus.selection_anchor),
                     None,
                 )
@@ -438,10 +462,10 @@ pub(crate) fn sync_field(st: &mut TextInputEditState, store: &NodeStore, focused
         if value_gen_changed
             || (apply_sel && !composing)
             || cleared
-            || st.focus.caret_byte_index != next_caret
+            || st.focus.caret_byte_index.raw() != next_caret
             || st.focus.selection_anchor != next_anchor
         {
-            st.focus.caret_byte_index = next_caret;
+            st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(next_caret);
             st.focus.selection_anchor = next_anchor;
             st.goal_x = None;
             if value_gen_changed {
@@ -453,7 +477,7 @@ pub(crate) fn sync_field(st: &mut TextInputEditState, store: &NodeStore, focused
     } else {
         st.last_value_gen = 0;
         st.forget_node(focused);
-        st.focus.caret_byte_index = 0;
+        st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex::ZERO;
         st.focus.selection_anchor = 0;
         st.focus.ime_preedit = None;
         st.focus.ime_preedit_cursor = None;
@@ -508,7 +532,7 @@ pub(crate) fn ime_in_field(
             }
             let had_preedit = st.focus.ime_preedit.is_some();
             let current = effective_value(st, ctx.store, node).unwrap_or_default();
-            let caret = st.focus.caret_byte_index;
+            let caret = st.focus.caret_byte_index.raw();
             let selection = st.focus.selection_range();
             let committed =
                 clamp_to_max_length(&current, selection, committed, max_length_of(ctx.store, node));

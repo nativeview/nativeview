@@ -348,14 +348,7 @@ pub(crate) fn write_pending_record(
     Ok(())
 }
 
-fn parse_opt_json_str(s: &mut JsonScanner<'_>) -> Result<Option<String>, UpdaterError> {
-    if s.peek_kind()? == JsonValueKind::Null {
-        s.parse_null()?;
-        Ok(None)
-    } else {
-        Ok(Some(s.parse_str()?.into_owned()))
-    }
-}
+use crate::error::parse_opt_json_str;
 
 fn parse_opt_json_u32(s: &mut JsonScanner<'_>, field: &str) -> Result<Option<u32>, UpdaterError> {
     if s.peek_kind()? == JsonValueKind::Null {

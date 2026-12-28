@@ -1,7 +1,9 @@
 #include <nv/qt/widget_internal.hpp>
+#include <nv/host/stacking.hpp>
 
 #include <QEvent>
 #include <QKeyEvent>
+#include <QOperatingSystemVersion>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScreen>
@@ -11,14 +13,62 @@
 #include <QWindow>
 #include <QtGlobal>
 
+#if defined(Q_OS_WIN)
+#include <nv/host/win32_display_corners.hpp>
+#endif
+
 #include <algorithm>
 #include <cmath>
 
 namespace nv::qt {
 
+bool QtHost::sync_window_display_corners(const QWindow* win, const QRectF& surface_in_win) noexcept {
+  if (win == nullptr || (win->windowStates() & (Qt::WindowMaximized | Qt::WindowFullScreen)) != 0) {
+    return set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u});
+  }
+#if defined(Q_OS_WIN)
+  if (win->handle() != nullptr && win->winId() != 0) {
+    return set_display_corners(host::query_win32_window_display_corners(
+        reinterpret_cast<HWND>(win->winId()),
+        static_cast<float>(win->devicePixelRatio()),
+        static_cast<float>(surface_in_win.x()),
+        static_cast<float>(surface_in_win.y()),
+        static_cast<float>(surface_in_win.width()),
+        static_cast<float>(surface_in_win.height())));
+  }
+  return set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u});
+#else
+  NvDisplayCornerRadii win_corners{0.0f, 0.0f, 0.0f, 0.0f, 0u};
+#if defined(Q_OS_MACOS)
+  const bool frameless = (win->flags() & Qt::FramelessWindowHint) != 0;
+  win_corners = host::infer_macos_window_display_corners(
+      false, frameless, !frameless, 0.0f, QOperatingSystemVersion::current().majorVersion());
+#endif
+  const QSize sz = win->size();
+  const QMargins fm = win->frameMargins();
+#if defined(Q_OS_MACOS)
+  // macOS windows have only a top titlebar (no left/right/bottom chrome); ignore synthetic
+  // side/bottom margins reported by offscreen QPA (`QMargins(2, 2, 2, 2)`).
+  const float win_w = static_cast<float>(sz.width());
+  const float win_h = static_cast<float>(sz.height() + fm.top());
+  const float sx = static_cast<float>(surface_in_win.x());
+  const float sy = static_cast<float>(surface_in_win.y() + fm.top());
+#else
+  const float win_w = static_cast<float>(sz.width() + fm.left() + fm.right());
+  const float win_h = static_cast<float>(sz.height() + fm.top() + fm.bottom());
+  const float sx = static_cast<float>(surface_in_win.x() + fm.left());
+  const float sy = static_cast<float>(surface_in_win.y() + fm.top());
+#endif
+  return set_display_corners(host::mask_display_corners_for_surface(
+      win_corners, win_w, win_h, sx, sy,
+      static_cast<float>(surface_in_win.width()), static_cast<float>(surface_in_win.height())));
+#endif
+}
+
 // --- Impl --------------------------------------------------------------------------------------
 
 NvQtWidget::Impl::Impl(NvQtWidget* owner, QtHostConfig config) : QtHost(owner, config), owner_(owner) {
+  set_on_surface_recreated([owner] { owner->syncDisplayCorners(); });
   install_accessible_factory();
   owner_->setAttribute(Qt::WA_Hover, true);
   owner_->setAttribute(Qt::WA_AcceptTouchEvents, true);
@@ -91,6 +141,16 @@ void NvQtWidget::Impl::clear_views() {
   modal_focus_.clear();
   virtual_focused_node_ = 0u;
   yielded_native_pointers_.clear();
+  transformed_nodes_.clear();
+  transformed_mouse_grab_.clear();
+  transformed_hover_widget_.clear();
+  promoted_nodes_.clear();
+  promoted_by_host_.clear();
+  stacking_candidates_.clear();
+  comp_anim_sc_nodes_.clear();
+  any_stacking_dirty_in_sync_ = false;
+  root_ordered_container_ = false;
+  root_ordered_known_ = false;
   restack_.clear();
   scroll_dirty_.clear();
   clear_pending_scrolls();
@@ -120,7 +180,15 @@ void NvQtWidget::Impl::on_frame0_booted() {
 
 size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
+  const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
+  any_stacking_dirty_in_sync_ =
+      has_stacking && (!scene.reader().moved_indices().empty() || !scene.reader().removed_ids().empty());
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_);
+  reconcile_stacking_promotions(scene.reader());
+  if (!restack_.empty()) {
+    for (QWidget* container : restack_) restack_with_scene(container, &scene.reader());
+    restack_.clear();
+  }
   if (virtual_focused_node_ != 0u) {
     const auto& r = scene.reader();
     const uint32_t idx = host::node_index(virtual_focused_node_);
@@ -132,6 +200,25 @@ size_t NvQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   modal_focus_.update(tree_.top_layer(), focused_before);
   const auto offs = scene.reader().scroll_offsets();
   published_scroll_offsets_.assign(offs.begin(), offs.end());
+  if (!sticky_index_.empty()) {
+    sticky_index_.refresh_all(
+        scene.reader(),
+        [&](uint32_t sc_id) -> std::pair<float, float> {
+          if (QtNodeView* sc = find(sc_id); sc != nullptr && sc->scroll != nullptr) {
+            QScrollBar* h = sc->scroll->horizontalScrollBar();
+            return {host::native_scroll_x_to_core(static_cast<float>(h->value()), static_cast<float>(h->maximum()), sc->is_rtl),
+                    static_cast<float>(sc->scroll->verticalScrollBar()->value())};
+          }
+          const NvScrollOffset off = scene.reader().scroll_offset(sc_id);
+          return {off.x, off.y};
+        },
+        [&](uint32_t nid, const host::StickyConstraint& c, float dx, float dy) {
+          if (QtNodeView* n = find(nid); n != nullptr && !n->top_layer && n->widget != nullptr) {
+            n->sticky = c; n->sticky_dx = dx; n->sticky_dy = dy;
+            place_node_widget(*n);
+          }
+        });
+  }
   return touched;
 }
 
@@ -141,12 +228,31 @@ void NvQtWidget::Impl::after_sync() {
   restack_.clear();
   const std::vector<QtNodeView*> dirty(scroll_dirty_.begin(), scroll_dirty_.end());
   scroll_dirty_.clear();
-  for (QtNodeView* v : dirty) update_scroll_extents(*v);
-  const auto apply = [](QScrollBar* bar, float target) {
+  std::vector<std::pair<QtNodeView*, float>> rtl_reconcile;
+  for (QtNodeView* v : dirty) {
+    if (v->is_rtl && v->scroll != nullptr) {
+      QScrollBar* h = v->scroll->horizontalScrollBar();
+      rtl_reconcile.emplace_back(v, host::native_scroll_x_to_core(static_cast<float>(h->value()), static_cast<float>(h->maximum()), true));
+    }
+    update_scroll_extents(*v);
+  }
+  const auto apply = [](QScrollBar* bar, float target, bool rtl_x) {
     if (!std::isnan(target)) {
-      bar->setValue(static_cast<int>(std::lround(std::clamp(target, 0.0f, float(bar->maximum())))));
+      const float max_v = static_cast<float>(bar->maximum());
+      const float clamped = rtl_x ? host::core_scroll_x_to_native(target, max_v, true)
+                                  : std::clamp(target, 0.0f, max_v);
+      bar->setValue(static_cast<int>(std::lround(clamped)));
     }
   };
+  for (const auto& [v, logical_x] : rtl_reconcile) {
+    if (v->request_pending || has_pending_scroll(v->id)) continue;
+    QScrollBar* h = v->scroll->horizontalScrollBar();
+    const float want = host::core_scroll_x_to_native(logical_x, static_cast<float>(h->maximum()), true);
+    if (std::abs(static_cast<float>(h->value()) - want) > 0.5f) {
+      host::ScopedBoolFlag guard(v->scrolling_programmatically);
+      apply(h, logical_x, true);
+    }
+  }
   std::vector<std::pair<uint32_t, QPointF>> moved;
   for (QtNodeView* v : dirty) {
     if (!v->request_pending) continue;
@@ -157,10 +263,11 @@ void NvQtWidget::Impl::after_sync() {
     QScrollBar* vert = v->scroll->verticalScrollBar();
     {
       host::ScopedBoolFlag guard(v->scrolling_programmatically);
-      apply(h, v->requested_x);
-      apply(vert, v->requested_y);
+      apply(h, v->requested_x, v->is_rtl);
+      apply(vert, v->requested_y, false);
     }
-    moved.emplace_back(v->id, QPointF(h->value(), vert->value()));
+    const float core_x = host::native_scroll_x_to_core(static_cast<float>(h->value()), static_cast<float>(h->maximum()), v->is_rtl);
+    moved.emplace_back(v->id, QPointF(core_x, vert->value()));
   }
   // Sync runtime `scroll_offsets` (e.g. Layer-1 scroll anchoring) back to native scrollbars.
   for (const NvScrollOffset& off : published_scroll_offsets_) {
@@ -169,13 +276,14 @@ void NvQtWidget::Impl::after_sync() {
     if (v == nullptr || v->scroll == nullptr) continue;
     QScrollBar* h = v->scroll->horizontalScrollBar();
     QScrollBar* vert = v->scroll->verticalScrollBar();
-    const bool diff_x = std::abs(static_cast<float>(h->value()) - off.x) > 0.5f;
+    const float want_x = host::core_scroll_x_to_native(off.x, static_cast<float>(h->maximum()), v->is_rtl);
+    const bool diff_x = std::abs(static_cast<float>(h->value()) - want_x) > 0.5f;
     const bool diff_y = std::abs(static_cast<float>(vert->value()) - off.y) > 0.5f;
     if (!diff_x && !diff_y) continue;
     if (v->scroll_settle_timer != nullptr) v->scroll_settle_timer->stop();
     host::ScopedBoolFlag guard(v->scrolling_programmatically);
-    if (diff_x) apply(h, off.x);
-    if (diff_y) apply(vert, off.y);
+    if (diff_x) apply(h, off.x, v->is_rtl);
+    if (diff_y) apply(vert, off.y, false);
   }
   published_scroll_offsets_.clear();
   for (const auto& [id, offset] : moved) {
@@ -213,6 +321,11 @@ uint32_t NvQtWidget::nodeIdForNativeWidget(const QWidget* widget) const {
   if (!id.isValid()) return 0u;
   const auto node = static_cast<uint32_t>(id.toULongLong());
   return impl_->find(node) != nullptr ? node : 0u;
+}
+
+uint32_t NvQtWidget::hitTestNode(QPointF surfacePos) const {
+  const QtNodeView* v = impl_->pick(surfacePos);
+  return v != nullptr ? v->id : 0u;
 }
 
 std::optional<NodeSemantics> NvQtWidget::accessibilityInfoForNodeId(uint32_t nodeId) const {
@@ -260,20 +373,40 @@ void NvQtWidget::syncDevicePixelRatio() {
                           static_cast<float>(devicePixelRatioF()));
 }
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
-// Qt < 6.6 has no `DevicePixelRatioChange`: follow the top-level `QWindow`'s `screenChanged`.
-// `QPointer` nulls itself and Qt drops the connection when that window is destroyed.
-void NvQtWidget::bindTopLevelWindowScreen() {
+void NvQtWidget::syncDisplayCorners() {
+  if (impl_ == nullptr) return;
+  QWidget* top = window();
+  QWindow* win = top != nullptr ? top->windowHandle() : nullptr;
+  const QPoint tl = top != nullptr ? mapTo(top, QPoint(0, 0)) : QPoint(0, 0);
+  (void)impl_->sync_window_display_corners(win, QRectF(tl, size()));
+}
+
+void NvQtWidget::bindTopLevelWindow() {
   QWidget* top = window();
   QWindow* win = top != nullptr ? top->windowHandle() : nullptr;
   if (win == bound_window_.data()) return;
+  if (QWindow* prev = bound_window_.data(); prev != nullptr) {
+    disconnect(prev, &QWindow::widthChanged, this, &NvQtWidget::syncDisplayCorners);
+    disconnect(prev, &QWindow::heightChanged, this, &NvQtWidget::syncDisplayCorners);
+  }
+  disconnect(window_state_conn_);
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
   disconnect(screen_conn_);
+#endif
   bound_window_ = win;
+  if (win != nullptr) {
+    window_state_conn_ = connect(win, &QWindow::windowStateChanged, this, &NvQtWidget::syncDisplayCorners);
+    connect(win, &QWindow::widthChanged, this, &NvQtWidget::syncDisplayCorners);
+    connect(win, &QWindow::heightChanged, this, &NvQtWidget::syncDisplayCorners);
+  } else {
+    window_state_conn_ = {};
+  }
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
   screen_conn_ = win != nullptr
                      ? connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); })
                      : QMetaObject::Connection{};
-}
 #endif
+}
 
 bool NvQtWidget::event(QEvent* event) {
   if (event == nullptr) return false;
@@ -283,21 +416,24 @@ bool NvQtWidget::event(QEvent* event) {
   }
   const bool handled = QWidget::event(event);
   switch (event->type()) {
+    case QEvent::Move:
+      syncDisplayCorners();
+      break;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     case QEvent::DevicePixelRatioChange:
 #else
     case QEvent::ScreenChangeInternal:
-    case QEvent::WinIdChange:
 #endif
+    case QEvent::WinIdChange:
     // Moving this widget OR an ancestor to another top-level window always hides it
     // (`setParent` hides) and re-showing delivers `Show` to every visible descendant, so `Show`
     // covers ancestor moves that never send this widget a `ParentChange`.
     case QEvent::Show:
     case QEvent::ParentChange:
-#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
-      bindTopLevelWindowScreen();
-#endif
+    case QEvent::WindowStateChange:
+      bindTopLevelWindow();
       syncDevicePixelRatio();  // idempotent: `set_surface_size` ignores unchanged size/scale
+      syncDisplayCorners();
       break;
     default:
       break;
@@ -312,6 +448,7 @@ void NvQtWidget::resizeEvent(QResizeEvent* event) {
     impl_->set_surface_size(static_cast<float>(event->size().width()), static_cast<float>(event->size().height()),
                             static_cast<float>(devicePixelRatioF()));
   }
+  syncDisplayCorners();
 }
 
 void NvQtWidget::paintEvent(QPaintEvent*) {
@@ -344,6 +481,19 @@ void NvQtWidget::keyPressEvent(QKeyEvent* event) {
       return;
     }
   }
+  if (event->matches(QKeySequence::Paste)) {
+    const uint32_t target = impl_->virtual_focused_node_ != 0u
+        ? impl_->virtual_focused_node_
+        : (impl_->focused_node() != 0u ? impl_->focused_node() : host::kRootIndex);
+    if (dispatch_qt_widget_clipboard_paste(*impl_, target, mapped.flags)) {
+      event->accept();
+      return;
+    }
+  }
+  if (impl_->handle_selection_key(*event)) {
+    event->accept();
+    return;
+  }
   QWidget::keyPressEvent(event);
 }
 
@@ -366,8 +516,9 @@ QtNodeView* NvQtWidget::Impl::Adapter::adopt_mounted(uint32_t id, uint8_t primar
   auto* v = new QtNodeView();
   v->host = host; v->id = id; v->kind = NativeKind::NativeComponent; v->primary_slot = primary_slot;
   v->widget = w != nullptr ? w : new QWidget();
-  v->content = native->child_container(v->widget);
-  if (v->content == nullptr) v->content = v->widget;
+  QWidget* child_box = native->child_container(v->widget);
+  v->native_has_child_container = child_box != nullptr;
+  v->content = child_box != nullptr ? child_box : v->widget;
   v->widget->setProperty(kNodeIdProperty, QVariant::fromValue<qulonglong>(id));
   return v;
 }
@@ -375,7 +526,11 @@ QtNodeView* NvQtWidget::Impl::Adapter::adopt_mounted(uint32_t id, uint8_t primar
 QWidget* NvQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
   QtNodeView* v = view;
   if (v == nullptr) return nullptr;
+  host->sticky_index_.erase(v->id);
+  host->forget_stacking_node(v->id, v);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   host->forget_overlay(v);
+  host->transformed_nodes_.erase(v->id);
   host->scroll_dirty_.erase(v);
   host->erase_pending_scroll(v->id);
   host->restack_.erase(v->content);
@@ -408,6 +563,36 @@ void NvQtWidget::Impl::Adapter::sync_node_chrome(const host::SceneReader& scene,
   if (v == nullptr) return;
   const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, index);
   update(v, host::read_node(scene, tables, index, ts));
+}
+
+void NvQtWidget::Impl::refresh_sticky(QtNodeView& v, uint32_t index) {
+  bool toggled = false;
+  const host::SceneReader* sr = active_scene() != nullptr ? &active_scene()->reader() : nullptr;
+  (void)host::refresh_node_sticky(sr, sticky_index_, v.id, index, v.sticky, v.sticky_dx, v.sticky_dy, toggled,
+                                  [&](uint32_t sc_id) {
+                                    if (QtNodeView* sc = find(sc_id); sc != nullptr && sc->scroll != nullptr) {
+                                      QScrollBar* h = sc->scroll->horizontalScrollBar();
+                                      return std::pair<float, float>{
+                                          host::native_scroll_x_to_core(static_cast<float>(h->value()), static_cast<float>(h->maximum()), sc->is_rtl),
+                                          static_cast<float>(sc->scroll->verticalScrollBar()->value())};
+                                    }
+                                    const NvScrollOffset off = sr != nullptr ? sr->scroll_offset(sc_id) : NvScrollOffset{};
+                                    return std::pair<float, float>{off.x, off.y};
+                                  });
+  if (toggled && v.widget != nullptr && v.widget->parentWidget() != nullptr) {
+    restack_.insert(v.widget->parentWidget());
+  }
+}
+
+void NvQtWidget::Impl::update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy) {
+  if (sticky_index_.empty()) return;
+  sticky_index_.update_scroller(scroller_id, sx, sy, [&](uint32_t nid, float dx, float dy) {
+    if (QtNodeView* n = find(nid); n != nullptr && !n->top_layer && n->widget != nullptr) {
+      n->sticky_dx = dx;
+      n->sticky_dy = dy;
+      place_node_widget(*n);
+    }
+  });
 }
 
 }  // namespace nv::qt

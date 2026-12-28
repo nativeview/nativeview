@@ -10,25 +10,25 @@
 //!   open closed library enums (e.g. `ButtonVariant`) when adding a variant, record origin
 //!   metadata, and apply the edit — all in one atomic `Project::apply_step`.
 
+#[cfg(test)]
+mod all_components_variant_tests;
 mod component_copy;
 mod enum_codegen;
+#[cfg(test)]
+mod hardening_tests;
 mod import_rewrite;
 mod open_enum;
 mod provider_wire;
 mod recipe_copy;
 mod root_alias;
-mod version_guard;
-mod workspace;
-#[cfg(test)]
-mod all_components_variant_tests;
-#[cfg(test)]
-mod hardening_tests;
 #[cfg(test)]
 mod round2_tests;
 #[cfg(test)]
 mod round3_tests;
 #[cfg(test)]
 mod tests;
+mod version_guard;
+mod workspace;
 
 use std::ffi::OsStr;
 use std::fs;
@@ -37,9 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_edit::{Document, StepId};
 use nativeview_engine::devtools::{SourceChange, SourceEdit, SourcePlace, SourceQuestion};
-use nativeview_ui::source::{
-    ComponentSource, RecipeSourceFile, COMPONENT_SOURCES, RECIPE_SOURCES,
-};
+use nativeview_ui::source::{COMPONENT_SOURCES, ComponentSource, RECIPE_SOURCES, RecipeSourceFile};
 
 use self::version_guard::{check_lockfile_ui_version, check_ui_crate_version_match};
 pub(crate) use self::workspace::{
@@ -50,7 +48,7 @@ pub(crate) use self::workspace::{
 
 use crate::manifest::NvManifest;
 
-use super::{component_name_at_call, Sources};
+use super::{Sources, component_name_at_call};
 
 /// Result of a Level-2 or Level-3 library ownership edit committed atomically in [`Sources`].
 pub(crate) struct LibraryEditResult {
@@ -279,8 +277,7 @@ pub(crate) fn try_library_edit(
                 || app_root_opt.as_deref().is_some_and(|root| {
                     crate_uses_any_symbol(&sources.project, root, &[comp_name.as_str()])
                 });
-            if !has_local_def && uses_from_ui
-            {
+            if !has_local_def && uses_from_ui {
                 if let Some(app_root) = app_root_opt
                     && let Err(err) = check_lockfile_ui_version(&app_root)
                 {
@@ -302,7 +299,10 @@ pub(crate) fn try_library_edit(
 /// Checks if `file` resolves to a non-watched `nativeview-ui` source file.
 pub(crate) fn resolve_library_file(sources: &Sources, file: &str) -> Option<LibraryFileMatch> {
     let norm = file.replace('\\', "/");
-    let found_disk = sources.roots.find(file).map(|p| canonicalize_preserving_missing(&p));
+    let found_disk = sources
+        .roots
+        .find(file)
+        .map(|p| canonicalize_preserving_missing(&p));
     // If the file is tracked inside the app's watched `Project`, it is editable directly (e.g.
     // monorepo dogfooding or an already-copied local file), never a read-only dependency.
     if let Some(ref p) = found_disk
@@ -372,15 +372,25 @@ pub(crate) fn customized_label_for(sources: &Sources, asked: &[SourceQuestion]) 
         .collect();
 
     for place in candidate_places {
-        let Ok(path) = sources.file_of(place) else { continue };
-        let Some(app_root) = detect_app_root_for(sources, Some(&path)) else { continue };
-        let Ok(manifest) = NvManifest::load_for_dir(&app_root) else { continue };
-        let Some(copied) = manifest.ui.map(|u| u.copied) else { continue };
+        let Ok(path) = sources.file_of(place) else {
+            continue;
+        };
+        let Some(app_root) = detect_app_root_for(sources, Some(&path)) else {
+            continue;
+        };
+        let Ok(manifest) = NvManifest::load_for_dir(&app_root) else {
+            continue;
+        };
+        let Some(copied) = manifest.ui.map(|u| u.copied) else {
+            continue;
+        };
         if copied.is_empty() {
             continue;
         }
         let canon_root = canonicalize_preserving_missing(&app_root);
-        let Ok(rel) = path.strip_prefix(&canon_root) else { continue };
+        let Ok(rel) = path.strip_prefix(&canon_root) else {
+            continue;
+        };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         for origin in copied.values() {
             if origin.files.iter().any(|f| f == &rel_str) {

@@ -39,8 +39,6 @@ internal fun resolveNvChartTap(
     y: Float,
     density: Float,
 ): ChartModel.Selection? {
-    val kind = model.spec.kind
-    if (kind != ChartModel.Kind.TREEMAP && kind != ChartModel.Kind.HEATMAP) return null
     if (width <= 0f || height <= 0f) return null
     return ChartLayout.hitTestChart(model.spec, width, height, x, y, density)
 }
@@ -64,7 +62,7 @@ fun NvChart(
 ) {
     val painter = remember { ChartPainter() }
     val desc = remember(model) { resolvedChartDescription(model) }
-    val tapModifier = if (onSelect != null && (model.spec.kind == ChartModel.Kind.TREEMAP || model.spec.kind == ChartModel.Kind.HEATMAP)) {
+    val tapModifier = if (onSelect != null) {
         Modifier.pointerInput(model, onSelect) {
             awaitPointerEventScope {
                 while (true) {

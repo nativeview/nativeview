@@ -216,16 +216,24 @@ fn scrollbar_thumb_axis(
     scroll: f32,
     overscroll: f32,
     corner_gap: f32,
+    is_rtl: bool,
 ) -> (f32, f32) {
     let (track, base) = scrollbar_track_and_thumb(view, content, corner_gap);
+    // In RTL horizontal mode, the vertical bar sits on the left edge, so reserve the corner gap on the left.
+    let start = origin + SCROLLBAR_MARGIN + if is_rtl { corner_gap } else { 0.0 };
     if overscroll.abs() > 0.25 {
         let len = (base * (view / (view + overscroll.abs() * 1.5)))
             .clamp((SCROLLBAR_THICKNESS * 2.0).min(base), base);
-        let pos = origin + SCROLLBAR_MARGIN + if overscroll < 0.0 { 0.0 } else { track - len };
+        let pos = start + if overscroll < 0.0 { 0.0 } else { track - len };
         (pos, len)
     } else {
-        let ratio = (scroll / (content - view).max(1.0)).clamp(0.0, 1.0);
-        (origin + SCROLLBAR_MARGIN + ratio * (track - base), base)
+        let max_scroll = (content - view).max(1.0);
+        let ratio = if is_rtl {
+            ((scroll + max_scroll) / max_scroll).clamp(0.0, 1.0)
+        } else {
+            (scroll / max_scroll).clamp(0.0, 1.0)
+        };
+        (start + ratio * (track - base), base)
     }
 }
 
@@ -247,9 +255,23 @@ pub fn for_each_scrollbar_thumb_geom(
     scroll: (f32, f32),
     content: (f32, f32),
     overscroll: (f32, f32),
+    emit: impl FnMut(LayoutRect, f32),
+) {
+    for_each_scrollbar_thumb_geom_rtl(rect, scroll, content, overscroll, false, emit);
+}
+
+/// Direction-aware [`for_each_scrollbar_thumb_geom`]: places the vertical thumb on the inline-end
+/// edge (left in RTL, right in LTR) and maps negative RTL horizontal scroll offsets onto `[0, 1]`.
+#[inline]
+pub fn for_each_scrollbar_thumb_geom_rtl(
+    rect: LayoutRect,
+    scroll: (f32, f32),
+    content: (f32, f32),
+    overscroll: (f32, f32),
+    is_rtl: bool,
     mut emit: impl FnMut(LayoutRect, f32),
 ) {
-    let (v, h) = scrollbar_thumbs(rect, scroll, content, overscroll);
+    let (v, h) = scrollbar_thumbs_rtl(rect, scroll, content, overscroll, is_rtl);
     for thumb in [v, h].into_iter().flatten() {
         emit(thumb, SCROLLBAR_THICKNESS * 0.5);
     }
@@ -275,9 +297,23 @@ pub fn effective_scrollbar_content(
 #[inline]
 pub fn scrollbar_thumbs(
     rect: LayoutRect,
+    scroll: (f32, f32),
+    content: (f32, f32),
+    overscroll: (f32, f32),
+) -> (Option<LayoutRect>, Option<LayoutRect>) {
+    scrollbar_thumbs_rtl(rect, scroll, content, overscroll, false)
+}
+
+/// Direction-aware [`scrollbar_thumbs`]: under `is_rtl == true`, places the vertical thumb along
+/// the left edge (`rect.x + SCROLLBAR_MARGIN`) and maps RTL horizontal `sx ∈ [-max_x, 0.0]` from
+/// right-start (`sx = 0.0`) to left-end (`sx = -max_x`).
+#[inline]
+pub fn scrollbar_thumbs_rtl(
+    rect: LayoutRect,
     (sx, sy): (f32, f32),
     (cw, ch): (f32, f32),
     (overscroll_x, overscroll_y): (f32, f32),
+    is_rtl: bool,
 ) -> (Option<LayoutRect>, Option<LayoutRect>) {
     let (has_v, has_h) = (ch > rect.height + 0.5, cw > rect.width + 0.5);
     let (mut v, mut h) = (None, None);
@@ -288,16 +324,23 @@ pub fn scrollbar_thumbs(
     let min_cross = SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0;
     let min_main = SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0;
     if has_v && rect.height > min_main && rect.width > min_cross {
-        let (y, height) = scrollbar_thumb_axis(rect.y, rect.height, ch, sy, overscroll_y, corner_gap);
+        let (y, height) =
+            scrollbar_thumb_axis(rect.y, rect.height, ch, sy, overscroll_y, corner_gap, false);
+        let x = if is_rtl {
+            rect.x + SCROLLBAR_MARGIN
+        } else {
+            rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN
+        };
         v = Some(LayoutRect {
-            x: rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
+            x,
             y,
             width: SCROLLBAR_THICKNESS,
             height,
         });
     }
     if has_h && rect.width > min_main && rect.height > min_cross {
-        let (x, width) = scrollbar_thumb_axis(rect.x, rect.width, cw, sx, overscroll_x, corner_gap);
+        let (x, width) =
+            scrollbar_thumb_axis(rect.x, rect.width, cw, sx, overscroll_x, corner_gap, is_rtl);
         h = Some(LayoutRect {
             x,
             y: rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
@@ -319,6 +362,19 @@ pub fn scrollbar_thumb_drag_offset(
     start: f32,
     delta: f32,
 ) -> f32 {
+    scrollbar_thumb_drag_offset_rtl(rect, content, vertical, start, delta, false)
+}
+
+/// Direction-aware [`scrollbar_thumb_drag_offset`]: clamps horizontal RTL drags to `[-max, 0.0]`.
+#[inline]
+pub fn scrollbar_thumb_drag_offset_rtl(
+    rect: LayoutRect,
+    content: (f32, f32),
+    vertical: bool,
+    start: f32,
+    delta: f32,
+    is_rtl: bool,
+) -> f32 {
     let (view, extent) = if vertical {
         (rect.height, content.1)
     } else {
@@ -330,7 +386,8 @@ pub fn scrollbar_thumb_drag_offset(
     }
     let (track, thumb) = scrollbar_track_and_thumb(view, extent, scrollbar_corner_gap(rect, content));
     let travel = (track - thumb).max(1.0);
-    (start + delta * (max / travel)).clamp(0.0, max)
+    let (lo, hi) = if !vertical && is_rtl { (-max, 0.0) } else { (0.0, max) };
+    (start + delta * (max / travel)).clamp(lo, hi)
 }
 
 /// Single-axis scroll anchor compensation outcome shared by core layout and live DOM backends.

@@ -55,7 +55,12 @@ const APPLE_CORE_PRIVATE_HEADERS: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("NativeViewSystemEnvAppleCore", "packages/modules/system-env/cxx/include", &["nv/system_env/theme_helpers_c.h"], ""),
     ("NativeViewVideoAppleCore", "packages/modules/video/cxx/include", &["nv/video/nv_video_policy.generated.h"], ""),
-    ("NativeViewWebViewAppleCore", "packages/modules/webview/cxx/include", &["nv/webview/nv_webview_policy.generated.h"], ""),
+    (
+        "NativeViewWebViewAppleCore",
+        "packages/modules/webview/cxx/include",
+        &["nv/webview/nv_webview_policy.generated.h", "nv/webview/proxy_c.h"],
+        "",
+    ),
 ];
 
 static RETROACTIVE_ABI: LazyLock<Regex> = LazyLock::new(|| {
@@ -124,7 +129,7 @@ fn stage_cnv_abi(repo: &Path, stage: &Path) -> Res<()> {
     if !private_api.is_file() {
         write(
             &private_api,
-            "#pragma once\n#ifndef NV_ALLOW_PRIVATE_APIS\n#define NV_ALLOW_PRIVATE_APIS 1\n#endif\n",
+            "#pragma once\n#ifndef NV_ALLOW_PRIVATE_APIS\n#define NV_ALLOW_PRIVATE_APIS 0\n#endif\n",
         )?;
     }
     let mut mod_headers: Vec<String> = CNV_ABI_HEADERS.iter().map(|h| format!("nv/generated/{h}")).collect();

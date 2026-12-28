@@ -478,45 +478,42 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         }
     }
 
-    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, variations, and decorations. */
+    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, variations, placeholders, and decorations. */
     static SpannableStringBuilder buildParagraphSpannable(
             ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density, float fontScale, FrameHost surface) {
         final SpannableStringBuilder sb = new SpannableStringBuilder();
         for (int k = 0; k < rLen; k++) {
             final int idx = rOff + k;
+            final int flags = ps.runFlags(idx);
+            if ((flags & PlaceholderSpan.TEXT_RUN_FLAG_PLACEHOLDER) != 0) {
+                final int start = sb.length();
+                sb.append('\uFFFC');
+                sb.setSpan(new PlaceholderSpan(ps.runFontSize(idx), ps.runLineHeight(idx), ps.runLineHeightUnit(idx), density, fontScale),
+                        start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                continue;
+            }
             final String piece = ps.runText(pSlot, idx);
             if (piece.isEmpty()) continue;
             final int start = sb.length();
             sb.append(piece);
             final int end = sb.length();
-            final boolean hidden = (ps.runFlags(idx) & NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0;
+            final boolean hidden = (flags & NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0;
             final int fg = hidden ? Color.TRANSPARENT : Rgba.toArgb(ps.runColor(idx));
             sb.setSpan(new ForegroundColorSpan(fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int bg = ps.runBackground(idx);
-            if (!hidden && (bg >>> 24) != 0) {
-                sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            sb.setSpan(
-                    new RunMetricSpan(
-                            ps.runFontSize(idx), ps.runFontWeight(idx),
-                            ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
-                            NvFontSettings.textRes(surface, ps.runFontFamily(idx)),
-                            NvFontSettings.settings(surface, ps.runFontVariations(idx), false),
-                            NvFontSettings.settings(surface, ps.runFontFeatures(idx), true),
-                            ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale),
+            if (!hidden && (bg >>> 24) != 0) sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new RunMetricSpan(ps.runFontSize(idx), ps.runFontWeight(idx),
+                    ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
+                    NvFontSettings.textRes(surface, ps.runFontFamily(idx)),
+                    NvFontSettings.settings(surface, ps.runFontVariations(idx), false),
+                    NvFontSettings.settings(surface, ps.runFontFeatures(idx), true),
+                    ps.runLetterSpacing(idx), ps.runBaselineShift(idx), density, fontScale),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            final int deco = ps.runTextDecoration(idx);
-            final int decoStyle = ps.runTextDecorationStyle(idx);
+            final int deco = ps.runTextDecoration(idx), decoStyle = ps.runTextDecorationStyle(idx);
             final boolean solidDeco = decoStyle == NvTables.Values.TextDecorationStyle.SOLID;
-            if (solidDeco && (deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) {
-                sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            if (solidDeco && (deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) {
-                sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            if (deco != 0 && (!solidDeco || (deco & NvTables.Values.TextDecoration.OVERLINE) != 0)) {
-                sb.setSpan(new StyledDecorationSpan(deco, decoStyle, fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
+            if (solidDeco && (deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) sb.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (solidDeco && (deco & NvTables.Values.TextDecoration.LINE_THROUGH) != 0) sb.setSpan(new StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (deco != 0 && (!solidDeco || (deco & NvTables.Values.TextDecoration.OVERLINE) != 0)) sb.setSpan(new StyledDecorationSpan(deco, decoStyle, fg), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
     }
@@ -551,7 +548,9 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             this.letterSpacingEm = ls != 0f && effSize > 0f ? ls / effSize : 0f;
         }
 
-        @Override public void updateDrawState(TextPaint tp) { apply(tp); }
+        // Paint-only baseline shift: `updateMeasureState` keeps unshifted line-box height,
+        // while `updateDrawState` shifts the drawn superscript/subscript glyphs.
+        @Override public void updateDrawState(TextPaint tp) { apply(tp); tp.baselineShift += baselineShiftPx; }
         @Override public void updateMeasureState(TextPaint tp) { apply(tp); }
 
         private void apply(TextPaint tp) {
@@ -560,7 +559,6 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) tp.setFontVariationSettings(fontVariations);
             tp.setFontFeatureSettings(fontFeatures);
             if (letterSpacingEm != 0f) tp.setLetterSpacing(letterSpacingEm);
-            tp.baselineShift += baselineShiftPx;
         }
     }
 
@@ -570,22 +568,25 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         final int n = v.runCount();
         for (int k = 0; k < n; k++) {
             final int start = sb.length();
+            if ((v.runFlags(k) & PlaceholderSpan.TEXT_RUN_FLAG_PLACEHOLDER) != 0) {
+                sb.append('\uFFFC');
+                sb.setSpan(new PlaceholderSpan(v.runFontSize(k), v.runLineHeight(k), v.runLineHeightUnit(k), density, fontScale),
+                        start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                continue;
+            }
             final String piece = v.runText(k);
             if (piece.isEmpty()) continue;
             sb.append(piece);
-            final int end = sb.length();
-            sb.setSpan(
-                    new RunMetricSpan(
-                            v.runFontSize(k), v.runFontWeight(k),
-                            v.runFontStyle(k) != NvTables.Values.FontStyle.NORMAL,
-                            v.runFontFamily(k), v.runVariationsCss(k), v.runFeaturesCss(k),
-                            v.runLetterSpacing(k), v.runBaselineShift(k), density, fontScale),
-                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new RunMetricSpan(v.runFontSize(k), v.runFontWeight(k),
+                    v.runFontStyle(k) != NvTables.Values.FontStyle.NORMAL,
+                    v.runFontFamily(k), v.runVariationsCss(k), v.runFeaturesCss(k),
+                    v.runLetterSpacing(k), v.runBaselineShift(k), density, fontScale),
+                    start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
     }
 
-    /** {@code p}'s text with one {@link RunMetricSpan} per run (what measurement shapes). */
+    /** {@code p}'s text with one {@link RunMetricSpan} or {@link PlaceholderSpan} per run. */
     static SpannableStringBuilder buildMeasureSpannable(ParagraphRuns p, float density, float fontScale) {
         final SpannableStringBuilder sb = new SpannableStringBuilder(p.text);
         final int len = p.text.length();
@@ -593,11 +594,12 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
             final int start = Math.max(0, Math.min(p.starts[k], len));
             final int end = Math.max(start, Math.min(p.ends[k], len));
             if (end <= start) continue;
-            sb.setSpan(
-                    new RunMetricSpan(p.fontSizes[k], p.fontWeights[k], p.fontStyles[k] != NvTables.Values.FontStyle.NORMAL,
+            final Object span = (p.flags[k] & PlaceholderSpan.TEXT_RUN_FLAG_PLACEHOLDER) != 0
+                    ? new PlaceholderSpan(p.fontSizes[k], p.lineHeights[k], p.lineHeightUnits[k], density, fontScale)
+                    : new RunMetricSpan(p.fontSizes[k], p.fontWeights[k], p.fontStyles[k] != NvTables.Values.FontStyle.NORMAL,
                             p.family(k), p.variations(k), p.features(k), p.letterSpacings[k], p.baselineShift(k),
-                            density, fontScale),
-                    start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            density, fontScale);
+            sb.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;
     }
@@ -614,20 +616,16 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
     }
 
     static TextDirectionHeuristic textDirection(int baseDirection) {
-        if (baseDirection == NvRuntimeAbi.BASE_DIR_RTL) return TextDirectionHeuristics.RTL;
-        if (baseDirection == NvRuntimeAbi.BASE_DIR_LTR) return TextDirectionHeuristics.LTR;
-        return TextDirectionHeuristics.FIRSTSTRONG_LTR;
+        return baseDirection == NvRuntimeAbi.BASE_DIR_RTL ? TextDirectionHeuristics.RTL
+                : (baseDirection == NvRuntimeAbi.BASE_DIR_LTR ? TextDirectionHeuristics.LTR : TextDirectionHeuristics.FIRSTSTRONG_LTR);
     }
 
     static float longestWordSpanned(TextPaint paint, SpannableStringBuilder sb, int maxWrapPx) {
         float longest = 0f;
-        int start = 0;
-        final int len = sb.length();
-        for (int i = 0; i <= len; i++) {
+        for (int start = 0, i = 0, len = sb.length(); i <= len; i++) {
             if (i == len || Character.isWhitespace(sb.charAt(i))) {
                 if (i > start) {
-                    final StaticLayout l = NvViewText.configureLayoutBuilder(
-                            StaticLayout.Builder.obtain(sb, start, i, paint, maxWrapPx)).build();
+                    final StaticLayout l = NvViewText.configureLayoutBuilder(StaticLayout.Builder.obtain(sb, start, i, paint, maxWrapPx)).build();
                     if (l.getLineCount() > 0) longest = Math.max(longest, l.getLineWidth(0));
                 }
                 start = i + 1;
@@ -638,9 +636,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
 
     static float longestWord(TextPaint paint, String text) {
         float longest = 0f;
-        int start = 0;
-        for (int i = 0; i <= text.length(); i++) {
-            if (i == text.length() || Character.isWhitespace(text.charAt(i))) {
+        for (int start = 0, i = 0, len = text.length(); i <= len; i++) {
+            if (i == len || Character.isWhitespace(text.charAt(i))) {
                 if (i > start) longest = Math.max(longest, paint.measureText(text, start, i));
                 start = i + 1;
             }

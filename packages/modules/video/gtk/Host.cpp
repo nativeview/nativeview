@@ -3,6 +3,7 @@
 // and `g_timeout_add` progress timer (completely disabled when `progress_interval_ms == 0`).
 #include <nv/video/gtk/host.hpp>
 
+#include <nv/media_fit/placement.hpp>
 #include <nv/video/helpers.hpp>
 #include <nv/video/validation.hpp>
 
@@ -332,7 +333,7 @@ std::shared_ptr<GtkVideoRegistry> create_isolated_registry() {
 }
 
 bool attach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, uint32_t session_id,
-                            GtkWidget* picture) noexcept {
+                            GtkWidget* picture, const nv::media_fit::Framing& framing) noexcept {
   if (!registry || picture == nullptr || !GTK_IS_PICTURE(picture) || session_id == 0u) {
     return false;
   }
@@ -341,8 +342,10 @@ bool attach_session_picture(const std::shared_ptr<GtkVideoRegistry>& registry, u
 #if defined(NV_HAS_GSTREAMER) && NV_HAS_GSTREAMER
   bind_session_picture(*s, picture);
   gtk_picture_set_paintable(GTK_PICTURE(picture), s->paintable);
+  update_picture_framing(picture, framing);
   return true;
 #else
+  (void)framing;
   return false;
 #endif
 }

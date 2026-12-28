@@ -7,27 +7,25 @@ use std::rc::Rc;
 
 use nativeview_abi::NodeId;
 use nativeview_context_menu::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuDeferred,
-    ContextMenuItem, ContextMenuSpec, DeferredResolution, MenuAccessory, MenuElementSize,
-    PreviewConfig, PreviewSize, CONTEXT_MENU_MAX_ACCESSORIES,
+    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    CONTEXT_MENU_MAX_ACCESSORIES, ContextMenuDeferred, ContextMenuItem, ContextMenuSpec,
+    DeferredResolution, MenuAccessory, MenuElementSize, PreviewConfig, PreviewSize,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_interop::traits::{try_use_trait, ContainerSize, Locale, PointerKind};
-use nativeview_reactive::{
-    try_use_context, untrack, Callback, CopyProp, LocalSignal, ReadSignal,
-};
+use nativeview_interop::traits::{ContainerSize, Locale, PointerKind, try_use_trait};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, ReadSignal, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_view::{ChildrenFn, ControlledSignal, NodeRef};
 
-use crate::focus::{current_focused_id, notify_focus_scope, use_focus_scope, FocusScope};
+use crate::focus::{FocusScope, current_focused_id, notify_focus_scope_restored, use_focus_scope};
 use crate::overlay::CloseLatch;
 use crate::presentation::PresentationMode;
 
 use super::layout::{
-    compute_custom_stack, AccessoryLayoutInput, CustomStackInput, CustomStackLayout,
-    DEFAULT_ACCESSORY_SIZE, DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE,
+    AccessoryLayoutInput, CustomStackInput, CustomStackLayout, DEFAULT_ACCESSORY_SIZE,
+    DEFAULT_MENU_SIZE, DEFAULT_PREVIEW_SIZE, compute_custom_stack,
 };
-pub(super) use super::level::{handle_menu_keydown, MenuEntry, MenuLevelContext, SubmenuContext};
+pub(super) use super::level::{MenuEntry, MenuLevelContext, SubmenuContext, handle_menu_keydown};
 
 /// Lifecycle state for a [`super::Deferred`] async menu element (`UIDeferredMenuElement`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -190,7 +188,10 @@ impl ContextMenuContext {
     /// Whether the lifted preview stands in for the trigger, which is then hidden: the stack moves
     /// away from it where the screen ends, and the page must not show it twice.
     pub fn replaces_trigger(&self) -> bool {
-        !self.is_native() && self.open.get() && self.lifts_preview() && self.preview_rect.get().is_some()
+        !self.is_native()
+            && self.open.get()
+            && self.lifts_preview()
+            && self.preview_rect.get().is_some()
     }
 
     pub fn compute_custom_layout(&self) -> CustomStackLayout {
@@ -225,8 +226,17 @@ impl ContextMenuContext {
         let viewport = self
             .content_viewport
             .get()
-            .or_else(|| self.backdrop_rect.get().map(|r| (r.width, r.height)).filter(usable))
-            .or_else(|| try_use_trait::<ContainerSize>().map(|cs| (cs.width, cs.height)).filter(usable));
+            .or_else(|| {
+                self.backdrop_rect
+                    .get()
+                    .map(|r| (r.width, r.height))
+                    .filter(usable)
+            })
+            .or_else(|| {
+                try_use_trait::<ContainerSize>()
+                    .map(|cs| (cs.width, cs.height))
+                    .filter(usable)
+            });
 
         let registered = self.accessories.get();
         let acc_inputs: Vec<AccessoryLayoutInput> = registered
@@ -268,15 +278,19 @@ impl ContextMenuContext {
     /// the host reports the position inside the trigger as well.
     pub fn set_anchor(&self, point: (f32, f32), norm: Option<(f32, f32)>) {
         let _ = self.anchor_point.try_set(Some(point));
-        let rect = norm.zip(untrack(|| self.trigger_rect.get())).map(|((nx, ny), r)| LayoutRect {
-            x: point.0 - nx * r.width,
-            y: point.1 - ny * r.height,
-            ..r
-        });
+        let rect = norm
+            .zip(untrack(|| self.trigger_rect.get()))
+            .map(|((nx, ny), r)| LayoutRect {
+                x: point.0 - nx * r.width,
+                y: point.1 - ny * r.height,
+                ..r
+            });
         let _ = self.pressed_rect.try_set(rect);
     }
 
-    fn clear_anchor(&self) {
+    /// Clears the pointer anchor once exit motion finishes unmounting (preserving pointer
+    /// coordinates during fade-out so the menu never jumps back to trigger geometry).
+    pub fn clear_anchor(&self) {
         let _ = self.anchor_point.try_set(None);
         let _ = self.pressed_rect.try_set(None);
     }
@@ -291,7 +305,7 @@ impl ContextMenuContext {
                     let _ = scope.focus(&prev_id);
                 });
             }
-            notify_focus_scope(&prev_id);
+            notify_focus_scope_restored(&prev_id);
         }
     }
 
@@ -323,6 +337,7 @@ impl ContextMenuContext {
                     let _ = cb.try_call(());
                 }
                 s.set(false);
+                #[cfg(not(feature = "overlays"))]
                 ctx_close.clear_anchor();
                 ctx_close.clear_local_deferred();
                 ctx_close.restore_focus();
@@ -342,7 +357,7 @@ impl ContextMenuContext {
         let next_rev = self.next_monotonic_rev(untrack(|| self.deferred_entries.with(|(r, _)| *r)));
         let _ = self.deferred_entries.try_write(|(rev, entries)| {
             *rev = next_rev;
-            if let Some(slot) = entries.iter_mut().find(|e| e.deferred_id == deferred_id) {
+            if let Some(slot) = entries.iter_mut().find(|e| e.deferred_id.raw() == deferred_id) {
                 slot.items = items;
             } else {
                 entries.push(DeferredResolution::new(deferred_id, items));
@@ -353,7 +368,7 @@ impl ContextMenuContext {
     pub fn remove_deferred_entry(&self, deferred_id: u32) {
         let present = untrack(|| {
             self.deferred_entries
-                .with(|(_, entries)| entries.iter().any(|e| e.deferred_id == deferred_id))
+                .with(|(_, entries)| entries.iter().any(|e| e.deferred_id.raw() == deferred_id))
         });
         if !present {
             return;
@@ -361,12 +376,15 @@ impl ContextMenuContext {
         let next_rev = self.next_monotonic_rev(untrack(|| self.deferred_entries.with(|(r, _)| *r)));
         let _ = self.deferred_entries.try_write(|(rev, entries)| {
             *rev = next_rev;
-            entries.retain(|e| e.deferred_id != deferred_id);
+            entries.retain(|e| e.deferred_id.raw() != deferred_id);
         });
     }
 
     pub fn clear_local_deferred(&self) {
-        let non_empty = untrack(|| self.deferred_entries.with(|(_, entries)| !entries.is_empty()));
+        let non_empty = untrack(|| {
+            self.deferred_entries
+                .with(|(_, entries)| !entries.is_empty())
+        });
         if !non_empty {
             return;
         }
@@ -492,7 +510,10 @@ impl ContextMenuContext {
                 break;
             }
             if let Some(nid) = acc.node_ref.get()
-                && !spec.accessories.iter().any(|existing| existing.node_id == nid)
+                && !spec
+                    .accessories
+                    .iter()
+                    .any(|existing| existing.node_id == nid)
             {
                 spec.accessories.push(
                     MenuAccessory::new(nid)

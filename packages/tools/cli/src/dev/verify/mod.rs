@@ -13,8 +13,8 @@ mod cargo;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -99,6 +99,7 @@ enum VerifyCmd {
 pub(crate) struct BgVerifier {
     shared_epoch: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
+    on_start: Arc<OnceLock<Arc<dyn Fn() + Send + Sync>>>,
     active_snapshot_hash: u64,
     pending_steps: Vec<(StepId, String)>,
     cmd_tx: Option<Sender<VerifyCmd>>,
@@ -114,12 +115,20 @@ impl BgVerifier {
         Self {
             shared_epoch: Arc::new(AtomicU64::new(0)),
             shutdown: Arc::new(AtomicBool::new(false)),
+            on_start: Arc::new(OnceLock::new()),
             active_snapshot_hash: 0,
             pending_steps: Vec::new(),
             cmd_tx: None,
             outcome_rx: crossbeam_channel::never(),
             worker: None,
         }
+    }
+
+    /// Installs a hook invoked on the worker thread right before each background check starts
+    /// (used by `nv dev` to broadcast `HotPatchMsg::DevStatus { message: "Verifying…" }`).
+    pub(crate) fn with_on_start(self, f: impl Fn() + Send + Sync + 'static) -> Self {
+        let _ = self.on_start.set(Arc::new(f));
+        self
     }
 
     /// Creates a live verifier running interruptible verify-only `cargo check` across every active
@@ -152,10 +161,12 @@ impl BgVerifier {
     fn spawn(debounce: Duration, verify_fn: impl VerifyFn) -> Self {
         let shared_epoch = Arc::new(AtomicU64::new(0));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let on_start: Arc<OnceLock<Arc<dyn Fn() + Send + Sync>>> = Arc::new(OnceLock::new());
         let (cmd_tx, cmd_rx) = unbounded::<VerifyCmd>();
         let (outcome_tx, outcome_rx) = unbounded::<VerifyOutcome>();
         let worker_epoch = Arc::clone(&shared_epoch);
         let worker_shutdown = Arc::clone(&shutdown);
+        let worker_on_start = Arc::clone(&on_start);
         let worker = std::thread::Builder::new()
             .name("nv-dev-bg-verify".to_owned())
             .spawn(move || {
@@ -163,6 +174,7 @@ impl BgVerifier {
                     debounce,
                     worker_epoch,
                     worker_shutdown,
+                    worker_on_start,
                     cmd_rx,
                     outcome_tx,
                     verify_fn,
@@ -172,6 +184,7 @@ impl BgVerifier {
         Self {
             shared_epoch,
             shutdown,
+            on_start,
             active_snapshot_hash: 0,
             pending_steps: Vec::new(),
             cmd_tx: Some(cmd_tx),
@@ -456,6 +469,7 @@ fn run_verify_worker(
     debounce: Duration,
     shared_epoch: Arc<AtomicU64>,
     shutdown: Arc<AtomicBool>,
+    on_start: Arc<OnceLock<Arc<dyn Fn() + Send + Sync>>>,
     cmd_rx: Receiver<VerifyCmd>,
     outcome_tx: Sender<VerifyOutcome>,
     verify_fn: impl VerifyFn,
@@ -503,6 +517,9 @@ fn run_verify_worker(
                 }
                 let cancel =
                     VerifyCancelToken::new(Arc::clone(&shared_epoch), Arc::clone(&shutdown), epoch);
+                if let Some(notify_start) = on_start.get() {
+                    notify_start();
+                }
                 let t0 = Instant::now();
                 let run_res = verify_fn.verify(VerifyContext {
                     epoch,

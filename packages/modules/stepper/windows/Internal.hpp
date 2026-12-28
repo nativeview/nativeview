@@ -44,8 +44,7 @@ class WinStepperComponent final : public nv::win::WinNativeViewComponent, public
     return nv::stepper::measure_stepper_leaf(input, out_w, out_h);
   }
   [[nodiscard]] bool owns_native_pointer(uint32_t node_id, const nv::win::WinNativeViewHandle& handle) const noexcept override {
-    const auto* s = nv::win_child::pointer_owner_state(entries_, node_id, handle);
-    return s != nullptr && !s->has_degenerate_range();
+    return nv::win_child::owns_non_degenerate_pointer(entries_, node_id, handle);
   }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }

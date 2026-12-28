@@ -140,6 +140,7 @@ impl IssuesHttpService {
             DEMO_WEB_COOKIE_TOKEN,
             secure,
             Some(DEMO_SESSION_MAX_AGE_SECS),
+            None,
         )
         .expect("static demo session cookie is valid");
         ready(see_other_redirect("/issues", Some(&cookie)))
@@ -207,8 +208,21 @@ where
 
     fn call(&self, req: Request<B>) -> Self::Future {
         let path = req.uri().path();
-        if *req.method() == Method::GET && path == "/" {
-            return self.serve_root_page(&req);
+        let is_get_or_head = matches!(*req.method(), Method::GET | Method::HEAD);
+        let is_head = *req.method() == Method::HEAD;
+        let strip_if_head = move |fut: ResponseFuture| -> ResponseFuture {
+            if !is_head {
+                return fut;
+            }
+            Box::pin(async move {
+                fut.await.map(|mut resp| {
+                    *resp.body_mut() = HttpBody::default();
+                    resp
+                })
+            })
+        };
+        if is_get_or_head && path == "/" {
+            return strip_if_head(self.serve_root_page(&req));
         }
         if *req.method() == Method::POST && path == "/demo-login" {
             return self.serve_demo_login(&req);
@@ -216,11 +230,11 @@ where
         if *req.method() == Method::POST && path == "/demo-logout" {
             return self.serve_demo_logout(&req);
         }
-        if *req.method() == Method::GET && path.starts_with(PKG_PREFIX) {
-            return self.serve_pkg_asset(path);
+        if is_get_or_head && path.starts_with(PKG_PREFIX) {
+            return strip_if_head(self.serve_pkg_asset(path));
         }
-        if *req.method() == Method::GET && path == "/issues" {
-            return self.serve_issues_page(&req);
+        if is_get_or_head && path == "/issues" {
+            return strip_if_head(self.serve_issues_page(&req));
         }
         if path.starts_with(TEST_ROUTE_PREFIX) {
             if !self.enable_test_hooks {

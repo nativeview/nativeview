@@ -117,19 +117,7 @@ pub(super) fn format_compile_report(report: &ShaderCompileReport) -> String {
     out
 }
 
-fn strip_windows_verbatim_drive_prefix(raw: &str) -> &str {
-    if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        let bytes = rest.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && (bytes[2] == b'\\' || bytes[2] == b'/')
-        {
-            return rest;
-        }
-    }
-    raw
-}
+use nativeview_shader_compiler::strip_windows_verbatim_drive as strip_windows_verbatim_drive_prefix;
 
 fn escape_depfile_path(path: &Path) -> Result<String, String> {
     let raw = path.to_string_lossy();

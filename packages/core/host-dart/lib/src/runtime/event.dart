@@ -5,6 +5,15 @@ import 'dart:typed_data';
 
 import '../generated/nv_abi_const.generated.dart';
 import '../codec/key64.dart';
+import '../scene/table_reader.dart' show f32ToBits;
+
+/// One borrowed file or image entry carried inside [RuntimeEvent.paste].
+final class PasteFile {
+  const PasteFile({required this.name, required this.mime, required this.bytes});
+  final String name;
+  final String mime;
+  final Uint8List bytes;
+}
 
 const int _modMask = 0x1F;
 const int _internalFramingMask =
@@ -38,6 +47,10 @@ final class RuntimeEvent {
     this.name = '',
     this.data,
     this.value,
+    this.pasteText,
+    this.pasteHtml,
+    this.pasteFiles,
+    this.pasteTruncated = false,
     List<int>? rawPayload,
     int p0 = 0,
     int p1 = 0,
@@ -294,6 +307,28 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
+  /// Zero-copy clipboard paste event (`nv.interaction` / `NvInteractionEvent.paste`); serialized
+  /// straight into the event arena during [EventBatch.encode] / [EventBatch.encodeInto].
+  const RuntimeEvent.paste(
+    int nodeId, {String? text, String? html, List<PasteFile>? files, bool truncated = false, int modifiers = 0, int surfaceId = 0, int timestampUs = 0, Key64? timestamp}
+  ) : this(
+        table: nvTableInteraction, event: 17, surfaceId: surfaceId, nodeId: nodeId,
+        flags: modifiers & _modMask, pasteText: text, pasteHtml: html, pasteFiles: files,
+        pasteTruncated: truncated, timestampUs: timestampUs, timestamp: timestamp,
+      );
+
+  /// Viewport visibility transition report (`nv.layout` / `NvLayoutEvent.visibility`).
+  factory RuntimeEvent.visibility(
+    int nodeId, {required bool visible, double ratio = 0, double width = 0, double height = 0, bool initial = false, int surfaceId = 0, int timestampUs = 0, Key64? timestamp}
+  ) => RuntimeEvent.table(
+        nvTableLayout, NvLayoutEvent.visibility.code, surfaceId: surfaceId, nodeId: nodeId,
+        payload: <int>[
+          (visible ? nvVisibilityFlagVisible : 0) | (initial ? nvVisibilityFlagInitial : 0),
+          f32ToBits(ratio.isFinite ? ratio.clamp(0.0, 1.0).toDouble() : 0.0),
+          f32ToBits(width.isFinite && width > 0 ? width : 0.0),
+          f32ToBits(height.isFinite && height > 0 ? height : 0.0), 0, 0,
+        ], timestampUs: timestampUs, timestamp: timestamp);
+
   /// `keyDown` / `keyUp`: [key] is the W3C key value (`<= 16 B` UTF-8 packed inline in `payload[2..6]`,
   /// longer keys split in the byte arena), [code] is the physical key code.
   RuntimeEvent.key(
@@ -392,46 +427,12 @@ final class RuntimeEvent {
         );
 
   const RuntimeEvent.layout(
-    int nodeId,
-    double x,
-    double y,
-    double width,
-    double height, {
-    int surfaceId = 0,
-    int timestampUs = 0,
-    Key64? timestamp,
-  }) : this(
-          table: nvTableLayout,
-          event: 0, // NvLayoutEvent.layout
-          surfaceId: surfaceId,
-          nodeId: nodeId,
-          x: x,
-          y: y,
-          width: width,
-          height: height,
-          timestampUs: timestampUs,
-          timestamp: timestamp,
-        );
+    int nodeId, double x, double y, double width, double height, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp}
+  ) : this(table: nvTableLayout, event: 0, surfaceId: surfaceId, nodeId: nodeId, x: x, y: y, width: width, height: height, timestampUs: timestampUs, timestamp: timestamp);
 
   const RuntimeEvent.resize(
-    int nodeId,
-    double width,
-    double height, {
-    int surfaceId = 0,
-    int timestampUs = 0,
-    Key64? timestamp,
-  }) : this(
-          table: nvTableLayout,
-          event: 1, // NvLayoutEvent.resize
-          surfaceId: surfaceId,
-          nodeId: nodeId,
-          x: 0.0,
-          y: 0.0,
-          width: width,
-          height: height,
-          timestampUs: timestampUs,
-          timestamp: timestamp,
-        );
+    int nodeId, double width, double height, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp}
+  ) : this(table: nvTableLayout, event: 1, surfaceId: surfaceId, nodeId: nodeId, x: 0.0, y: 0.0, width: width, height: height, timestampUs: timestampUs, timestamp: timestamp);
 
   /// Generic table event for any module-defined `EventEnum` with optional raw binary [data].
   const RuntimeEvent.table(
@@ -511,6 +512,10 @@ final class RuntimeEvent {
   final String name;
   final Uint8List? data;
   final Object? value;
+  final String? pasteText;
+  final String? pasteHtml;
+  final List<PasteFile>? pasteFiles;
+  final bool pasteTruncated;
   final List<int>? _rawPayload;
   final int payload0, payload1, payload2, payload3, payload4, payload5;
   final bool _hasFlatPayload;

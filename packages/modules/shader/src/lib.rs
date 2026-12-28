@@ -98,8 +98,10 @@ pub const SHADER_DEFAULT_FLAGS: u32 = SHADER_FLAG_CLIP_TO_BOUNDS;
 
 /// Typed bitflag wrapper over [`Shader::shader_flags`].
 #[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShaderFlags(pub u32);
+
+nativeview_store::__word_newtype_impl!(ShaderFlags, u32);
 
 impl Default for ShaderFlags {
     #[inline]
@@ -112,6 +114,12 @@ impl ShaderFlags {
     /// Raw bitmask value stored in [`Shader::shader_flags`].
     #[inline]
     pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Encodes the bitmask into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
         self.0
     }
 
@@ -194,8 +202,8 @@ pub struct Shader {
     pub time_s: f32,
     /// Packed [`ShaderFlags`] (`animate`, `clip_to_bounds`, `paused`).
     #[effect(paint)]
-    #[default(SHADER_DEFAULT_FLAGS)]
-    pub shader_flags: u32,
+    #[default(ShaderFlags(SHADER_DEFAULT_FLAGS))]
+    pub shader_flags: ShaderFlags,
 }
 
 /// Fluent builder for authoring a [`Shader`] node directly onto a `NodeStore` [`Transaction`]
@@ -347,7 +355,7 @@ impl ShaderView {
         let uniforms = (!self.uniform_buf.is_empty()).then_some(&self.uniform_buf);
         edit.uniforms(uniforms)
             .time_s(sanitize_f32(self.elapsed_s))
-            .shader_flags(self.behavior.bits());
+            .shader_flags(self.behavior);
     }
 
     /// Allocates a new node in `tx` and writes this shader view onto it.

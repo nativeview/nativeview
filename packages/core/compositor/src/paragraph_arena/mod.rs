@@ -10,8 +10,8 @@ use nativeview_abi::{
     NV_LINE_HEIGHT_AUTO,
 };
 use nativeview_layout::{
-    LaidOutScene, MAX_TREE_DEPTH, StackingNodeRole, StoreLayoutEngine, paragraph_runs,
-    paragraph_text_str,
+    LaidOutScene, MAX_TREE_DEPTH, StackingNodeRole, StoreLayoutEngine,
+    paragraph_runs, paragraph_text_str,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
@@ -112,8 +112,10 @@ pub(crate) fn is_plain_single_run_paragraph(
     resolved_text: ResolvedChunkText,
     has_focused_inline: bool,
     text_color_hooked: bool,
+    has_highlights: bool,
 ) -> bool {
     if has_focused_inline
+        || has_highlights
         || !store.children(id).is_empty()
         || view.run_count != 1
         || view.max_lines != 0
@@ -121,6 +123,7 @@ pub(crate) fn is_plain_single_run_paragraph(
         || WordBreak::from_word(u32::from(view.word_break)) != WordBreak::Normal
         || OverflowWrap::from_word(u32::from(view.overflow_wrap)) != OverflowWrap::Normal
         || view.base_direction != NV_BASE_DIR_AUTO
+        || view.text_wrap != 0
     {
         return false;
     }
@@ -195,6 +198,7 @@ pub fn build_oracle_paragraph<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     }
     let has_focused = has_focused_inline_run(store, id, runs, focused_node);
     let text_color_hooked = frame_hooks.overrides_text_color(id);
+    let highlights_res = layout_scene.effective_text_highlights_res(store, id);
     if is_plain_single_run_paragraph(
         store,
         id,
@@ -202,9 +206,12 @@ pub fn build_oracle_paragraph<L: StoreLayoutEngine, H: CompositorFrameHooks>(
         resolved_text,
         has_focused,
         text_color_hooked,
+        highlights_res.is_some(),
     ) {
         return None;
     }
+    let dark_scheme =
+        resolve_effective_is_dark_color_scheme(store, layout_scene, frame_hooks, Some(id));
     let mut snap = SceneParagraph::default();
     snap.update_from_view(
         store,
@@ -213,6 +220,8 @@ pub fn build_oracle_paragraph<L: StoreLayoutEngine, H: CompositorFrameHooks>(
         span,
         focused_node,
         text_color_hooked.then_some((id, resolved_text.text_color)),
+        highlights_res,
+        dark_scheme,
     );
     Some(snap)
 }
@@ -471,7 +480,17 @@ impl CompositorScene {
             {
                 let slot = *para_slot as usize;
                 if let Some(entry) = self.arenas.paragraphs.get_mut(slot) {
-                    entry.update_from_view(env.store, id, &view, span, env.focused_node, None);
+                    let highlights_res = env.layout_scene.effective_text_highlights_res(env.store, id);
+                    entry.update_from_view(
+                        env.store,
+                        id,
+                        &view,
+                        span,
+                        env.focused_node,
+                        None,
+                        highlights_res,
+                        meta.is_dark_color_scheme(),
+                    );
                     *paint_hash = entry.paint_hash;
                 }
             }

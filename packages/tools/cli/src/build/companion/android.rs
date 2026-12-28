@@ -2,7 +2,6 @@
 //! delegating multi-ABI NDK compilation, `jniLibs` staging, and Gradle packaging to
 //! `build/android/multi_abi.rs` and `build/package/android.rs`.
 
-use std::fs;
 use std::path::Path;
 
 use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
@@ -10,8 +9,8 @@ use nativeview_cli::manifest::{AndroidShell, ManifestAppInfo, NvManifest};
 use super::{companion_android_lib_spec, COMPANION_ANDROID_LIB_FILE};
 use crate::build::android::bundle::android_debug_keystore;
 use crate::build::android::compose::{
-    compose_project_dir, escape_kotlin_str, escape_properties_path, render_compose_build_gradle,
-    render_compose_gradle_properties, render_compose_settings_gradle, SynthesizedComposeProject,
+    compose_project_dir, escape_kotlin_str, render_compose_build_gradle,
+    render_compose_settings_gradle, write_compose_gradle_inputs, SynthesizedComposeProject,
 };
 #[cfg(test)]
 pub(crate) use crate::build::android::multi_abi::{
@@ -22,7 +21,6 @@ use crate::build::android::multi_abi::android_multi_abi_cmake_args;
 use crate::build::android::multi_abi::{
     compile_multi_abi_android_companion_libs, resolve_android_abis, stage_multi_abi_jnilibs,
 };
-use crate::build::android::resources::{sync_android_resources, write_if_changed};
 #[cfg(test)]
 use crate::build::android::tools::NinjaLocation;
 use crate::build::android::tools::{AndroidToolchain, JdkRequirement};
@@ -96,11 +94,11 @@ pub(crate) fn render_companion_compose_build_gradle(
     android_id: &str,
     manifest: &NvManifest,
     info: &ManifestAppInfo,
-) -> String {
-    render_compose_build_gradle(android_id, manifest, info, false).replace(
+) -> Result<String, String> {
+    Ok(render_compose_build_gradle(android_id, manifest, info, false)?.replace(
         "implementation(\"io.github.nativeview:nativeview-standard-android\")",
         "implementation(\"io.github.nativeview:nativeview-companion-android\")",
-    )
+    ))
 }
 
 /// Renders `MainActivity.kt` extending `NvCompanionActivity` (which hosts `libnv_companion_android.so`,
@@ -118,7 +116,8 @@ pub(crate) fn render_companion_compose_main_activity(android_id: &str, release: 
     )
 }
 
-/// Synthesizes or updates the cached Android Companion Compose Gradle project on disk.
+/// Synthesizes or updates the cached Android Companion Compose Gradle project on disk using
+/// [`write_compose_gradle_inputs`] so `proguard-rules.pro` and all shared Gradle inputs match.
 pub(crate) fn synthesize_companion_compose_project(
     project_dir: &Path,
     manifest_dir: &Path,
@@ -129,53 +128,21 @@ pub(crate) fn synthesize_companion_compose_project(
     release: bool,
 ) -> Result<SynthesizedComposeProject, String> {
     let android_id = manifest.resolved_android_id(info).map_err(|e| e.to_string())?;
-    let compile_sdk = manifest.android.target_sdk.max(36);
-
-    let settings_gradle = project_dir.join("settings.gradle.kts");
-    let build_gradle = project_dir.join("build.gradle.kts");
-    let gradle_properties = project_dir.join("gradle.properties");
-    let local_properties = project_dir.join("local.properties");
-    let manifest_xml = project_dir.join("src/main/AndroidManifest.xml");
-    let mut pkg_dir = project_dir.join("src/main/kotlin");
-    for seg in android_id.split('.') {
-        pkg_dir.push(seg);
-    }
-    let main_activity_kt = pkg_dir.join("MainActivity.kt");
-    let jni_arm64_dir = project_dir.join("src/main/jniLibs/arm64-v8a");
-
-    write_if_changed(
-        &settings_gradle,
-        &render_companion_compose_settings_gradle(sdk_root, &info.lib_name)?,
-    )?;
-    write_if_changed(
-        &build_gradle,
-        &render_companion_compose_build_gradle(&android_id, manifest, info),
-    )?;
-    write_if_changed(&gradle_properties, &render_compose_gradle_properties(compile_sdk))?;
-    write_if_changed(
-        &local_properties,
-        &format!("sdk.dir={}\n", escape_properties_path(android_sdk_root)),
-    )?;
+    let settings_src = render_companion_compose_settings_gradle(sdk_root, &info.lib_name)?;
+    let build_src = render_companion_compose_build_gradle(&android_id, manifest, info)?;
     let rendered_manifest = render_companion_android_manifest(manifest, info)?;
-    write_if_changed(&manifest_xml, &rendered_manifest)?;
-    sync_android_resources(manifest_dir, &manifest.app, &project_dir.join("src/main/res"))?;
-    write_if_changed(
-        &main_activity_kt,
-        &render_companion_compose_main_activity(&android_id, release),
-    )?;
-    fs::create_dir_all(&jni_arm64_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", jni_arm64_dir.display()))?;
-
-    Ok(SynthesizedComposeProject {
-        project_dir: project_dir.to_path_buf(),
-        settings_gradle,
-        build_gradle,
-        gradle_properties,
-        local_properties,
-        manifest_xml,
-        main_activity_kt,
-        jni_arm64_dir,
-    })
+    let main_kt = render_companion_compose_main_activity(&android_id, release);
+    write_compose_gradle_inputs(
+        project_dir,
+        manifest_dir,
+        android_sdk_root,
+        manifest,
+        &android_id,
+        &settings_src,
+        &build_src,
+        &rendered_manifest,
+        &main_kt,
+    )
 }
 
 /// Builds CMake configure arguments for `libnv_android_shell.so` in Companion mode for `abi`,

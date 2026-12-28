@@ -67,6 +67,21 @@ pub trait StackingStyleSource {
     fn has_mask_image(&self, _store: &NodeStore, _id: NodeId) -> bool {
         false
     }
+    /// Returns `true` if `id` is a scroll container whose effective scrollbar policy is not `Never`.
+    #[inline]
+    fn shows_scrollbars(&self, store: &NodeStore, id: NodeId) -> bool {
+        crate::scene::shows_scrollbars(store, id)
+    }
+    /// Returns the effective CSS `order` of Flex/Grid item `id` (defaults to `0`).
+    #[inline]
+    fn order_of(&self, _store: &NodeStore, _id: NodeId) -> i32 {
+        0
+    }
+    /// Returns `true` if Flex/Grid item `id` has non-zero cascaded `order` or `display: contents`.
+    #[inline]
+    fn has_order_or_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.order_of(store, id) != 0 || self.is_display_contents(store, id)
+    }
 }
 
 /// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
@@ -111,6 +126,12 @@ pub trait StackingOverrides {
     /// Returns `true` when a live resource override supplies a `mask-image` on `id`.
     #[inline]
     fn has_mask_image_override(&self, _id: NodeId) -> bool {
+        false
+    }
+
+    /// Returns `true` when a live frame hook overrides `border_shape` on `id`.
+    #[inline]
+    fn has_border_shape_override(&self, _id: NodeId) -> bool {
         false
     }
 }
@@ -158,6 +179,11 @@ impl<'a, F, R: ResponsivePatches + ?Sized> SceneStackingStyleSource<'a, F, R> {
 impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
     for SceneStackingStyleSource<'_, F, R>
 {
+    #[inline]
+    fn shows_scrollbars(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.cascade.shows_scrollbars(store, id)
+    }
+
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         !store.is_live(id) || self.display_of(store, id) == Display::None
@@ -233,7 +259,7 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
 
     #[inline]
     fn has_border_shape(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.style(store, id).has_border_shape
+        self.style(store, id).has_border_shape || self.overrides.has_border_shape_override(id)
     }
 
     #[inline]
@@ -250,6 +276,21 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
     #[inline]
     fn has_mask_image(&self, store: &NodeStore, id: NodeId) -> bool {
         self.style(store, id).has_mask_image || self.overrides.has_mask_image_override(id)
+    }
+
+    #[inline]
+    fn order_of(&self, store: &NodeStore, id: NodeId) -> i32 {
+        self.style(store, id).order
+    }
+
+    #[inline]
+    fn has_order_or_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        if let Some((last_id, style)) = self.last.get()
+            && last_id == id
+        {
+            return style.order != 0 || style.display == Display::Contents;
+        }
+        StyleCascade::<R>::may_have_order_or_contents(store, id)
     }
 }
 
@@ -397,7 +438,7 @@ impl StackingNodeRole {
         let position = style.position_of(store, id);
         let display = style.display_of(store, id);
         let has_scroll_table = store.has::<Scroll>(id);
-        let shows_scrollbars = crate::scene::shows_scrollbars(store, id);
+        let shows_scrollbars = style.shows_scrollbars(store, id);
         Self {
             absent,
             position,

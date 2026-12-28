@@ -5,10 +5,8 @@
 use core::convert::Infallible;
 use std::sync::{Arc, Mutex};
 
-use bytes::Bytes;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http::{Method, Request, Response};
-use http_body_util::Full;
 use hyper::body::Incoming;
 use nativeview_http_hyper::{serve_service_with_shutdown, HyperTransport, NvHyperService};
 use nativeview_rpc::{call, procedures, DEFAULT_MAX_GET_QUERY_BYTES};
@@ -28,7 +26,7 @@ struct RecordingService {
 }
 
 impl hyper::service::Service<Request<Incoming>> for RecordingService {
-    type Response = Response<Full<Bytes>>;
+    type Response = Response<nativeview_http_hyper::HttpBody>;
     type Error = Infallible;
     type Future =
         std::pin::Pin<Box<dyn core::future::Future<Output = Result<Self::Response, Infallible>> + Send>>;

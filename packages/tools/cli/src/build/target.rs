@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use nativeview_cli::manifest::{AndroidShell, LinkMode, NvManifest, WebEngine};
 
 use super::apple::ios_device::{
-    resolve_asc_auth_from, validate_build_number, AscAuthKey, IosExportMethod,
+    parse_ios_export_method, resolve_asc_auth_from, validate_build_number, AscAuthKey,
+    IosExportMethod,
 };
 use super::host_cache::HostShell;
 use super::options::{AppFeatureSelection, BuildProfileCliArgs};
@@ -144,6 +145,7 @@ pub(crate) struct AppRunOptions {
     pub pair_dev: bool,
     pub app_clip: bool,
     pub clip_url: Option<String>,
+    pub route: Option<String>,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
     pub profile_args: BuildProfileCliArgs,
@@ -366,53 +368,32 @@ pub(crate) fn resolve_target_and_shell_with_linux_default(
 
     let shell = match target {
         BuildTarget::Macos => Some(select(
-            target,
-            explicit_shell,
+            target, explicit_shell,
             manifest.app.shell.macos.as_deref().map(HostShell::parse).transpose()?,
-            || HostShell::Macos,
-            &[HostShell::Macos, HostShell::Skia, HostShell::Tui],
-            "macos, skia, tui",
+            || HostShell::Macos, &[HostShell::Macos, HostShell::Skia, HostShell::Tui], "macos, skia, tui",
         )?),
         BuildTarget::Linux => Some(select(
-            target,
-            explicit_shell,
+            target, explicit_shell,
             manifest.app.shell.linux.as_deref().map(HostShell::parse).transpose()?,
-            linux_default,
-            &[HostShell::Gtk, HostShell::Qt, HostShell::Skia, HostShell::Tui],
-            "gtk, qt, skia, tui",
+            linux_default, &[HostShell::Gtk, HostShell::Qt, HostShell::Skia, HostShell::Tui], "gtk, qt, skia, tui",
         )?),
         BuildTarget::Windows => Some(select(
-            target,
-            explicit_shell,
+            target, explicit_shell,
             manifest.app.shell.windows.as_deref().map(HostShell::parse).transpose()?,
-            || HostShell::Windows,
-            &[HostShell::Windows, HostShell::Skia, HostShell::Tui],
-            "windows, skia, tui",
+            || HostShell::Windows, &[HostShell::Windows, HostShell::Skia, HostShell::Tui], "windows, skia, tui",
         )?),
         BuildTarget::Android | BuildTarget::AndroidSim => Some(select(
-            target,
-            explicit_shell,
+            target, explicit_shell,
             manifest.app.shell.android.map(|s| match s {
                 AndroidShell::View => HostShell::View,
                 AndroidShell::Compose => HostShell::Compose,
             }),
-            || HostShell::View,
-            &[HostShell::View, HostShell::Compose],
-            "view, compose",
+            || HostShell::View, &[HostShell::View, HostShell::Compose], "view, compose",
         )?),
-        BuildTarget::Web
-        | BuildTarget::WasmGuest
-        | BuildTarget::IosSim
-        | BuildTarget::Ios
-        | BuildTarget::WebPkg
-        | BuildTarget::RnPkg
-        | BuildTarget::NitroUiPkg => {
+        BuildTarget::Web | BuildTarget::WasmGuest | BuildTarget::IosSim | BuildTarget::Ios
+        | BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             if let Some(s) = explicit_shell {
-                return Err(format!(
-                    "--shell '{}' is not applicable for --target {}",
-                    s.as_str(),
-                    target.as_str()
-                ));
+                return Err(format!("--shell '{}' is not applicable for --target {}", s.as_str(), target.as_str()));
             }
             None
         }
@@ -544,7 +525,7 @@ pub(crate) fn validate_build_target_flags_with_env(
     let effective_upload = opts.upload || opts.submit;
     let parsed_export = match opts.export.as_deref() {
         Some(raw) => {
-            let method = IosExportMethod::parse(raw)?;
+            let method = parse_ios_export_method(raw)?;
             if effective_upload && method != IosExportMethod::AppStoreConnect {
                 let flag = if opts.submit { "--submit" } else { "--upload" };
                 return Err(format!(
@@ -587,60 +568,35 @@ pub(crate) fn validate_build_target_flags_with_env(
     })
 }
 
-pub(crate) fn validate_run_target_flags(
-    target: BuildTarget,
-    opts: &AppRunOptions,
-) -> Result<(), String> {
+pub(crate) fn validate_run_target_flags(target: BuildTarget, opts: &AppRunOptions) -> Result<(), String> {
     if target.is_export_package() {
-        return Err(format!(
-            "--target {} builds an embeddable package and cannot be launched with `nv run`; use `nv build --target {}`",
-            target.as_str(),
-            target.as_str()
-        ));
+        return Err(format!("--target {} builds an embeddable package and cannot be launched with `nv run`; use `nv build --target {}`", target.as_str(), target.as_str()));
     }
     if target == BuildTarget::WasmGuest {
-        return Err(
-            "--target wasm-guest builds a Companion guest .wasm module and cannot be launched directly with `nv run`; use `nv build --target wasm-guest`"
-                .to_owned(),
-        );
+        return Err("--target wasm-guest builds a Companion guest .wasm module and cannot be launched directly with `nv run`; use `nv build --target wasm-guest`".to_owned());
     }
     if opts.device.is_some()
         && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android | BuildTarget::AndroidSim)
     {
-        return Err(format!(
-            "--device is only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--device is only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})", target.as_str()));
     }
     if (opts.app_clip || opts.clip_url.is_some())
         && !matches!(target, BuildTarget::IosSim | BuildTarget::Ios)
     {
-        return Err(format!(
-            "--app-clip and --clip-url are only supported with --target ios or --target ios-sim (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--app-clip and --clip-url are only supported with --target ios or --target ios-sim (got --target {})", target.as_str()));
     }
     if opts.team.is_some()
         && !matches!(target, BuildTarget::Ios | BuildTarget::Macos | BuildTarget::IosSim)
     {
-        return Err(format!(
-            "--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--team is only supported with Apple targets ios, ios-sim, or macos (got --target {})", target.as_str()));
     }
     if opts.headless && !matches!(target, BuildTarget::IosSim | BuildTarget::AndroidSim) {
-        return Err(format!(
-            "--headless is only supported with --target ios-sim or --target android-sim (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--headless is only supported with --target ios-sim or --target android-sim (got --target {})", target.as_str()));
     }
     if !matches!(target, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android | BuildTarget::AndroidSim)
         && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
     {
-        return Err(format!(
-            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})",
-            target.as_str()
-        ));
+        return Err(format!("--pair-only, --pair-uri, and --pair-dev are only supported with --target ios, --target ios-sim, --target android, or --target android-sim (got --target {})", target.as_str()));
     }
     Ok(())
 }
@@ -653,142 +609,9 @@ pub(crate) fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String>
         _ => return Ok(()),
     };
     if env::consts::OS != required {
-        return Err(format!(
-            "cannot build native --target {} on host OS '{}' (use --dry-run to inspect the plan)",
-            target.as_str(),
-            env::consts::OS
-        ));
+        return Err(format!("cannot build native --target {} on host OS '{}' (use --dry-run to inspect the plan)", target.as_str(), env::consts::OS));
     }
     Ok(())
 }
 
-/// Formats the post-build artifact summary for non-export app targets.
-pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
-    let mut summary = String::from("==> Build complete:\n");
-    match built {
-        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id, dmg_path } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
-                app_bundle.display(),
-                executable.display(),
-            ));
-            if let Some(d) = dylib {
-                summary.push_str(&format!("    dylib:     {}\n", d.display()));
-            } else {
-                summary.push_str("    link:      static (embedded in binary)\n");
-            }
-            if let Some(dmg) = dmg_path {
-                summary.push_str(&format!("    dmg:       {}\n", dmg.display()));
-            }
-        }
-        BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
-                app_bundle.display(),
-                executable.display(),
-            ));
-            if let Some(d) = dylib {
-                summary.push_str(&format!("    dylib:     {}\n", d.display()));
-            }
-        }
-        BuiltAppArtifact::IosDeviceApp {
-            xcodeproj_dir,
-            app_bundle,
-            archive_path,
-            export_dir,
-            ipa_path,
-            uploaded,
-            submission_id,
-            framework_dir,
-            bundle_id,
-            team_id,
-        } => {
-            summary.push_str(&format!(
-                "    xcodeproj: {}\n    bundle_id: {bundle_id}\n",
-                xcodeproj_dir.display(),
-            ));
-            if let Some(t) = team_id {
-                summary.push_str(&format!("    team_id:   {t}\n"));
-            }
-            if let Some(fw) = framework_dir {
-                summary.push_str(&format!("    framework: {}\n", fw.display()));
-            }
-            if let Some(b) = app_bundle {
-                summary.push_str(&format!("    bundle:    {}\n", b.display()));
-            }
-            if let Some(arch) = archive_path {
-                summary.push_str(&format!("    archive:   {}\n", arch.display()));
-            }
-            if let Some(exp) = export_dir {
-                summary.push_str(&format!("    export:    {}\n", exp.display()));
-            }
-            if let Some(ipa) = ipa_path {
-                summary.push_str(&format!("    ipa:       {}\n", ipa.display()));
-            }
-            if *uploaded {
-                summary.push_str("    upload:    App Store Connect (uploaded)\n");
-            }
-            if let Some(sub_id) = submission_id {
-                summary.push_str(&format!(
-                    "    submit:    App Store Review (submission {sub_id})\n"
-                ));
-            }
-        }
-        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
-            summary.push_str(&format!("    shell: {}\n", shell_binary.display()));
-            if let Some(d) = app_dylib {
-                summary.push_str(&format!("    dylib: {}\n", d.display()));
-            } else {
-                summary.push_str("    link:  static (embedded in shell)\n");
-            }
-        }
-        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
-            summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
-            if let Some(ext) = extension_dir {
-                summary.push_str(&format!("    ext: {}\n", ext.display()));
-            }
-        }
-        BuiltAppArtifact::WasmGuest {
-            wasm_path,
-            brotli_path,
-            meta_path,
-            sha256,
-            size_bytes,
-            brotli_size_bytes,
-            optimized,
-        } => {
-            summary.push_str(&format!(
-                "    wasm:      {} ({size_bytes} B, optimized={optimized})\n    sha256:    {sha256}\n",
-                wasm_path.display(),
-            ));
-            if let (Some(br), Some(br_bytes)) = (brotli_path, brotli_size_bytes) {
-                summary.push_str(&format!("    brotli:    {} ({br_bytes} B)\n", br.display()));
-            }
-            summary.push_str(&format!("    metadata:  {}\n", meta_path.display()));
-        }
-        BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
-            summary.push_str(&format!(
-                "    apk:    {}\n    app_id: {app_id}\n    shell:  {}\n",
-                apk_path.display(),
-                shell.as_str(),
-            ));
-        }
-        BuiltAppArtifact::CompanionPackage {
-            target,
-            primary_artifact,
-            secondary_artifacts,
-            signed,
-            signing_summary,
-        } => {
-            summary.push_str(&format!(
-                "    target:   {} (companion)\n    artifact: {}\n    signed:   {signed} ({signing_summary})\n",
-                target.as_str(),
-                primary_artifact.display(),
-            ));
-            for extra in secondary_artifacts {
-                summary.push_str(&format!("    extra:    {}\n", extra.display()));
-            }
-        }
-    }
-    summary
-}
+pub(crate) use super::summary::format_built_app_summary;

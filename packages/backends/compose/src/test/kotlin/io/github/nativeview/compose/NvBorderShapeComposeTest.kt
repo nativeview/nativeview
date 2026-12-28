@@ -183,4 +183,124 @@ class NvBorderShapeComposeTest {
         assertEquals("on borders that meet", s.id(3), pressedAt(110f, 30f))
         assertNull("beside the box", pressedAt(70f, 30f))
     }
+
+    @Test
+    fun roundedBoxWithoutOverflowKeepsCornerBadgeUnclippedWhileOverflowClipsIt() {
+        fun abgr(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (b shl 16) or (g shl 8) or r
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 240f, 120f)
+            // Unclipped rounded avatar (radius=30 on 60x60) at (20, 30) with red corner badge child overhanging top-right.
+            .node(3, 2, 20f, 30f, 60f, 60f)
+            .node(4, 3, 66f, 24f, 20f, 20f)
+            // Same rounded avatar with overflow: hidden at (130, 30) and identical overhanging red corner badge child.
+            .node(5, 2, 130f, 30f, 60f, 60f)
+            .node(6, 5, 176f, 24f, 20f, 20f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(vis, 2, NvTables.Visual.BACKGROUND, abgr(240, 240, 240))
+            .set(vis, 3, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+            .set(vis, 3, NvTables.Visual.BORDER_RADIUS, 30f)
+            .set(vis, 4, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
+            .set(vis, 5, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+            .set(vis, 5, NvTables.Visual.BORDER_RADIUS, 30f)
+            .set(vis, 5, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
+            .set(vis, 5, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.HIDDEN)
+            .set(vis, 6, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
+        for (i in 2..6) s.set(vis, i, NvTables.Visual.OPACITY, 1f)
+        s.setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(240.dp, 120.dp).testTag("surface"))
+        }
+        compose.waitForIdle()
+
+        val density = hostView!!.resources.displayMetrics.density
+        val bmp = android.graphics.Bitmap.createBitmap((240 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+        fun px(x: Int, y: Int): Triple<Int, Int, Int> {
+            val c = bmp.getPixel((x * density).toInt(), (y * density).toInt())
+            return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
+        }
+        val red = Triple(220, 38, 38); val blue = Triple(59, 130, 246); val bg = Triple(240, 240, 240)
+        // Badge pixel outside the unclipped circle (top-right corner at 82, 28) MUST be visible red!
+        assertEquals("unclipped rounded box preserves overflowing corner badge", red, px(82, 28))
+        // Identical badge pixel on the overflow: hidden rounded box MUST be clipped to background!
+        assertEquals("overflow: hidden rounded box clips overflowing corner badge", bg, px(192, 28))
+        // Interior pixel starts at exact avatar blue.
+        assertEquals("unpressed interior pixel is avatar blue", blue, px(50, 60))
+
+        // Press on unclipped rounded box: interior pixel MUST darken while rounded corner stays bg and badge stays red.
+        compose.onNodeWithTag("surface").performTouchInput { down(Offset(50f * density, 60f * density)) }
+        compose.waitForIdle()
+        fun snapPx(x: Int, y: Int): Triple<Int, Int, Int> {
+            val snap = android.graphics.Bitmap.createBitmap((240 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+            compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(snap)) }
+            val c = snap.getPixel((x * density).toInt(), (y * density).toInt())
+            return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
+        }
+        val pressedInterior = snapPx(50, 60)
+        assertTrue(
+            "press indication must visibly darken interior pixel (was $blue, got $pressedInterior)",
+            pressedInterior.third < blue.third - 20,
+        )
+        assertEquals("press indication must stay clipped inside rounded corner", bg, snapPx(22, 88))
+        assertEquals("overflowing corner badge remains unclipped during press", red, snapPx(82, 28))
+
+        // Release returns interior pixel to exact avatar blue and fires press event.
+        compose.onNodeWithTag("surface").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("released interior pixel restores avatar blue", blue, snapPx(50, 60))
+        assertTrue(host.rings.any { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS) && it.node(0) == s.id(3) })
+    }
+
+    @Test
+    fun squircleAndBorderShapeBoxesKeepOverflowingBadgesUnclippedUnlessOverflowClips() {
+        BoxShapeNative.setTestBackend(ConcaveShape)
+        fun abgr(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (b shl 16) or (g shl 8) or r
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 240f, 120f)
+            // Squircle (continuous corners, radius=24) with overflow visible + overhanging badge.
+            .node(3, 2, 20f, 30f, 60f, 60f)
+            .node(4, 3, 66f, 24f, 20f, 20f)
+            // Custom BoxShape border_shape with overflow visible + overhanging badge.
+            .node(5, 2, 130f, 30f, 60f, 60f)
+            .node(6, 5, 176f, 24f, 20f, 20f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s.set(vis, 2, NvTables.Visual.BACKGROUND, abgr(240, 240, 240))
+            .set(vis, 3, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+            .set(vis, 3, NvTables.Visual.BORDER_RADIUS, 24f)
+            .set(vis, 3, NvTables.Visual.CORNER_CURVE, NvTables.Values.CornerCurve.CONTINUOUS)
+            .set(vis, 4, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
+            .set(vis, 5, NvTables.Visual.BACKGROUND, abgr(59, 130, 246))
+            .set(vis, 5, NvTables.Visual.BORDER_SHAPE, 301)
+            .set(vis, 6, NvTables.Visual.BACKGROUND, abgr(220, 38, 38))
+        for (i in 2..6) s.set(vis, i, NvTables.Visual.OPACITY, 1f)
+
+        val host = FakeRuntimeHost(s)
+        host.resources[301] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(ConcaveShape.BYTES))
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(240.dp, 120.dp).testTag("surface"))
+        }
+        compose.waitForIdle()
+
+        val density = hostView!!.resources.displayMetrics.density
+        val bmp = android.graphics.Bitmap.createBitmap((240 * density).toInt(), (120 * density).toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+        fun px(x: Int, y: Int): Triple<Int, Int, Int> {
+            val c = bmp.getPixel((x * density).toInt(), (y * density).toInt())
+            return Triple(android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c))
+        }
+        val red = Triple(220, 38, 38)
+        assertEquals("unclipped squircle preserves overhanging badge", red, px(82, 28))
+        assertEquals("unclipped border_shape preserves overhanging badge", red, px(192, 28))
+    }
 }

@@ -128,8 +128,9 @@ pub use property_tree::{
 pub use replay::display_list::materialize_scene_display_list;
 pub use replay::{DeferredScope, DeferredScopes, PoppedScope};
 pub use replay::{
-    replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, ReplaySink,
-    SdfBatchSink, SdfQuadInstance, SDF_KIND_RECT, SDF_KIND_SHADOW, UNCLIPPED_RECT,
+    replay_scene_into, replay_scene_into_clipped, replay_scene_into_filtered, snap_world_rect,
+    translate_rect, ReplayFilter, ReplaySink, SdfBatchSink, SdfQuadInstance, SDF_KIND_RECT,
+    SDF_KIND_SHADOW, UNCLIPPED_RECT,
 };
 pub use scene::{CompositorScene, SceneSyncStats, SyncCommitParams};
 pub use sync::CompositorStackingStyleSource;

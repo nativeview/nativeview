@@ -77,7 +77,7 @@ assert_eq!(torn_down[1].surface_id, root);
 - [`surface`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=surface) — generational surface registry ([`SurfaceOrchestrator`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceOrchestrator)), [`ThemeContext`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=ThemeContext),
   [`SafeAreaInsets`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SafeAreaInsets), and [`SurfaceEnvironment`](https://docs.rs/nativeview-interop/latest/nativeview_interop/?search=SurfaceEnvironment) inheritance/override propagation.
 - `channel` — O(N) binary pub/sub and retained state bus (`NvChannelBus`).
-- `traits` — 19 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
+- `traits` — 23 compact `Copy` built-in traits (`BuiltinTraits`), extensible `TraitKey`,
   short-circuiting `TraitResolver`, and breakpoint-only `TraitStore`.
 - `window` — single-source `SurfaceId`-keyed `WindowManager`, `SurfacePresentation`, and
   flyout geometry solver.

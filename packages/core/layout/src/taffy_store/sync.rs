@@ -33,10 +33,9 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_capacity(store.capacity());
-        // Refresh `style_flags` and responsive/container/boundary counters BEFORE `top_layer.sync`,
-        // `enqueue_inherit_root`, and `paragraphs.sync_changes` so `0 -> 1` transitions enable
-        // `display_env!` media/container resolution on the very same commit.
+        // Refresh `style_flags` and counters BEFORE `top_layer.sync` / `paragraphs.sync_changes`.
         self.sync_style_flag_tables(store, changes);
+        self.sync_concentric_visual_changes(store, changes);
         self.sync_accessibility_state_rules(store, changes, interaction);
 
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
@@ -49,20 +48,32 @@ impl TaffyStoreLayout {
         let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         let dir_bit = 1u32 << NvLayout::DIRECTION.word();
         let disp_bit = 1u32 << NvLayout::DISPLAY.word();
-        let layout_bits = dir_bit | disp_bit;
+        let order_bit = 1u32 << NvLayout::ORDER.word();
+        let layout_bits = dir_bit | disp_bit | order_bit;
         if let Some(td) = changes.table(NvLayout::slot()) {
             for &id in &td.detached {
                 if store.inherits_into_boxes(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
                 }
+                if let Some(parent) = self.nearest_box_parent(store, id) {
+                    self.enqueue_inherit_root(store, parent, false, interaction);
+                    self.mark_dirty(store, parent);
+                }
                 self.invalidate_following_not_first_child_siblings(store, id, interaction);
             }
             for (&id, &m) in td.nodes.iter().zip(&td.masks) {
                 if store.is_inline(id) && m & dir_bit != 0 && store.inherits_into_boxes(id) {
-                    // An inline run's direction reaches the overlay cards nested in it.
                     self.enqueue_inherit_root(store, id, false, interaction);
                 }
                 if !store.is_inline(id) && m & layout_bits != 0 {
+                    if m & order_bit != 0
+                        && let Some(parent) = self.nearest_box_parent(store, id)
+                        && (self.box_children.is_ordered(parent)
+                            || display_env!(self, interaction).effective_order(store, id) != 0)
+                    {
+                        self.enqueue_inherit_root(store, parent, false, interaction);
+                        self.mark_dirty_ex(store, parent, true);
+                    }
                     if m & disp_bit != 0
                         && (self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty())
                     {
@@ -127,6 +138,15 @@ impl TaffyStoreLayout {
             for &id in td.nodes.iter().chain(&td.detached) {
                 if !store.is_inline(id) {
                     self.enqueue_inherit_root(store, id, true, interaction);
+                    // Even if the removed/edited responsive rule was the last `order` override on
+                    // a base-0 item, ensure an enclosing flattened/ordered box parent rebuilds.
+                    if let Some(p) = self.nearest_box_parent(store, id)
+                        && (self.box_children.is_flattened(p)
+                            || self.was_ordered.get(p.index()).copied().unwrap_or(false))
+                    {
+                        self.enqueue_inherit_root(store, p, false, interaction);
+                        self.mark_dirty(store, p);
+                    }
                 }
             }
             true
@@ -138,29 +158,18 @@ impl TaffyStoreLayout {
             || changes.children.iter().any(|&id| store.child_edit_reaches_boxes(id));
         if box_topology_changed && !self.inherit_full {
             for &id in &changes.children {
-                // An overlay card mounted or reparented under a link restarts from its paragraph
-                // root, which descends its runs to the card (`enqueue_inherit_root`).
-                if store.child_edit_reaches_boxes(id) {
-                    self.enqueue_inherit_root(store, id, true, interaction);
-                }
+                if store.child_edit_reaches_boxes(id) { self.enqueue_inherit_root(store, id, true, interaction); }
             }
             for &id in &changes.created {
-                // Once the walk covers the whole tree, searching changed parents for each
-                // new box cannot add a root. On a nested mount that search is quadratic.
-                if self.inherit_full {
-                    break;
-                }
+                if self.inherit_full { break; }
                 if store.is_live(id) && !store.is_inline(id) {
-                    if id == root_id {
-                        self.mark_inherit_full();
-                    } else if store.parent(id).is_none_or(|p| !changes.children.contains(&p)) {
+                    if id == root_id { self.mark_inherit_full(); }
+                    else if store.parent(id).is_none_or(|p| !changes.children.contains(&p)) {
                         self.enqueue_inherit_root(store, id, true, interaction);
                     }
                 }
             }
-            if !changes.removed.is_empty() && !self.inherit_dirty {
-                self.committed_store_rev = None;
-            }
+            if !changes.removed.is_empty() && !self.inherit_dirty { self.committed_store_rev = None; }
         }
         let has_box_children_edit = changes
             .children
@@ -224,6 +233,7 @@ impl TaffyStoreLayout {
                 }
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
+                if idx < self.placeholder_meta.len() { self.placeholder_meta[idx] = super::view::PlaceholderBoxMeta::default(); }
                 if self.capture_box_edges && idx < self.box_edges.len() {
                     self.box_edges[idx] = ResolvedBoxEdges::default();
                 }
@@ -232,6 +242,7 @@ impl TaffyStoreLayout {
                 self.node_gens[idx] = 0;
                 self.resolved_rtl[idx] = false;
                 self.was_contents[idx] = false;
+                self.was_ordered[idx] = false;
                 self.was_transformed[idx] = false;
                 if idx < self.cached_env_hash.len() {
                     self.cached_env_hash[idx] = 0;
@@ -255,6 +266,7 @@ impl TaffyStoreLayout {
             let idx = id.index();
             self.caches[idx].clear();
             self.boxes[idx] = UnroundedBox::default();
+            if idx < self.placeholder_meta.len() { self.placeholder_meta[idx] = super::view::PlaceholderBoxMeta::default(); }
             if self.capture_box_edges && idx < self.box_edges.len() {
                 self.box_edges[idx] = ResolvedBoxEdges::default();
             }
@@ -267,6 +279,7 @@ impl TaffyStoreLayout {
             self.inherit_parent[idx] = NodeId::NULL;
             self.prev_child_count[idx] = 0;
             self.was_contents[idx] = false;
+            self.was_ordered[idx] = false;
             self.was_transformed[idx] =
                 has_effective_transform(store, id, &display_env!(self, interaction), interaction);
             if idx < self.cached_env_hash.len() {
@@ -351,6 +364,7 @@ impl TaffyStoreLayout {
             if idx < self.caches.len() {
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
+                if idx < self.placeholder_meta.len() { self.placeholder_meta[idx] = super::view::PlaceholderBoxMeta::default(); }
                 self.rects[idx] = nativeview_engine::LayoutRect::default();
                 self.rect_gen[idx] = 0;
                 self.container_records.clear_slot(idx);
@@ -506,27 +520,23 @@ impl TaffyStoreLayout {
                 continue;
             }
             let idx = id.index();
-            let flags = self
-                .style_flags
-                .get(idx)
-                .copied()
-                .unwrap_or(NodeStyleFlags::empty());
+            let flags = self.style_flags.get(idx).copied().unwrap_or(NodeStyleFlags::empty());
             if flags.contains(NodeStyleFlags::HAS_STATE_LAYOUT) {
                 if state_rules_patch_box(store, id) {
-                    if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
+                    let order_patched = nativeview_tables::interaction::style_rules_of(store, id)
+                        .is_some_and(|r| r.iter().any(|rv| rv.predicate.has_state() && rv.patch.get_prop(NvLayout::ORDER).is_some()));
+                    if self.display_change_reshapes_boxes(store, id, Some(interaction)) || order_patched {
                         self.enqueue_inherit_root(store, id, true, Some(interaction));
+                        if order_patched && let Some(parent) = self.nearest_box_parent(store, id) {
+                            self.enqueue_inherit_root(store, parent, false, Some(interaction));
+                            self.mark_dirty(store, parent);
+                        }
                     }
                     self.mark_dirty(store, id);
-                    if let Some(parent) = store.parent(id) {
-                        self.mark_dirty(store, parent);
-                    }
+                    if let Some(parent) = store.parent(id) { self.mark_dirty(store, parent); }
                     self.invalidate_following_not_first_child_siblings(store, id, Some(interaction));
-                } else {
-                    self.mark_dirty(store, id);
-                }
-                if state_rules_patch_direction(store, id)
-                    && self.direction_changed(store, id, Some(interaction))
-                {
+                } else { self.mark_dirty(store, id); }
+                if state_rules_patch_direction(store, id) && self.direction_changed(store, id, Some(interaction)) {
                     self.enqueue_inherit_root(store, id, false, Some(interaction));
                     self.mark_dirty(store, id);
                 }
@@ -536,9 +546,7 @@ impl TaffyStoreLayout {
                 let env = display_env!(self, Some(interaction));
                 let now_tf = has_effective_transform(store, id, &env, Some(interaction));
                 if self.was_transformed.get(idx).copied().unwrap_or(false) != now_tf {
-                    if idx < self.was_transformed.len() {
-                        self.was_transformed[idx] = now_tf;
-                    }
+                    if idx < self.was_transformed.len() { self.was_transformed[idx] = now_tf; }
                     if subtree_has_out_of_flow(store, id, &env) {
                         self.mark_dirty(store, id);
                         self.dry.invalidate();
@@ -546,6 +554,8 @@ impl TaffyStoreLayout {
                 }
             }
         }
+        self.flush_pending_list_markers(store, Some(interaction));
+        self.mark_concentric_dirty_on_interaction(dirty_nodes);
         // The same patches on an overlay's chain re-hoist it.
         if self
             .top_layer
@@ -616,33 +626,18 @@ impl TaffyStoreLayout {
                 break;
             }
             let is_subgrid = store.try_row::<GridLayout>(id).is_some_and(|g| {
-                store
-                    .resource::<GridTracks>(g.template_columns())
-                    .is_some_and(|r| r.is_subgrid())
-                    || store
-                        .resource::<GridTracks>(g.template_rows())
-                        .is_some_and(|r| r.is_subgrid())
+                store.resource::<GridTracks>(g.template_columns()).is_some_and(|r| r.is_subgrid())
+                    || store.resource::<GridTracks>(g.template_rows()).is_some_and(|r| r.is_subgrid())
             }) || (self.responsive_node_count > 0 && store.has::<Responsive>(id));
             if matches!(cleared, ClearState::AlreadyEmpty)
-                && steps > 1
-                && !is_subgrid
-                && !self.was_contents[idx]
-                && !self
-                    .style_flags
-                    .get(idx)
-                    .is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX))
+                && steps > 1 && !is_subgrid && !self.was_contents[idx]
+                && !self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX))
                 && !display_env!(self, None).is_display_contents(store, id)
             {
                 break;
             }
-            if id == root {
-                self.full_layout_needed = true;
-                break;
-            }
-            let Some(p) = store.parent(id) else {
-                self.full_layout_needed = true;
-                break;
-            };
+            if id == root { self.full_layout_needed = true; break; }
+            let Some(p) = store.parent(id) else { self.full_layout_needed = true; break; };
             id = p;
         }
     }

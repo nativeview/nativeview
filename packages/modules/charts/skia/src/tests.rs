@@ -2,12 +2,13 @@ use super::*;
 use nativeview_abi::SurfaceId;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_charts::{
-    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine, ChartValue,
-    ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
+    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine,
+    ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem, ChartValue,
 };
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::Layout;
+use skia_safe::Color;
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -257,4 +258,45 @@ fn selected_treemap_tile_and_heatmap_cell_paint_distinct_focus_pixels() {
     let hm_none = paint_with_sel(hm.clone(), None);
     let hm_sel = paint_with_sel(hm, Some(ChartSelection::new(1, 1)));
     assert!(diff_pixels(&hm_none, &hm_sel) > 100, "selected heatmap cell must visibly repaint with focus border");
+
+    // Pie/Donut with center metric & selection pop-out + Composed dual-axis with smooth curve & crosshair.
+    let donut = ChartSpec::donut()
+        .padding_angle(2.5)
+        .center_metric("$128k", "Total")
+        .pie_slice("Pro", 60.0, ChartColorSlot::Series0)
+        .pie_slice("Team", 40.0, ChartColorSlot::Series1);
+    let dn_none = paint_with_sel(donut.clone(), None);
+    let dn_sel = paint_with_sel(donut, Some(ChartSelection::new(0, 0)));
+    assert!(diff_pixels(&dn_none, &dn_sel) > 100, "selected donut slice must visibly repaint with pop-out & focus border");
+
+    let composed = ChartSpec::composed()
+        .show_bar_labels(true)
+        .x_labels(["Q1", "Q2", "Q3", "Q4"])
+        .series(ChartSeries::from_ys("Orders", ChartColorSlot::Series0, [100.0, 160.0, 210.0, 250.0]).as_bar())
+        .series(ChartSeries::from_ys("Conv", ChartColorSlot::Series1, [14.0, 22.0, 27.0, 35.0]).as_line().smooth(true).secondary_axis(true));
+    let comp_none = paint_with_sel(composed.clone(), None);
+    let comp_bar_sel = paint_with_sel(composed.clone(), Some(ChartSelection::new(0, 2)));
+    let comp_line_sel = paint_with_sel(composed, Some(ChartSelection::new(1, 2)));
+    assert!(
+        count_non_bg_pixels(&comp_bar_sel, pal.bg) > 500,
+        "composed dual-axis chart must paint visible pixels"
+    );
+    assert!(
+        diff_pixels(&comp_none, &comp_bar_sel) > 20,
+        "controlled selection on Composed bar without hover must visibly repaint"
+    );
+    assert!(
+        diff_pixels(&comp_none, &comp_line_sel) > 20,
+        "controlled selection on Composed line point without hover must visibly repaint"
+    );
+
+    let line = ChartSpec::line()
+        .x_labels(["A", "B", "C", "D"])
+        .series(ChartSeries::from_ys("Latency", ChartColorSlot::Series2, [12.0, 18.0, 15.0, 24.0]));
+    let line_none = paint_with_sel(line.clone(), None);
+    let line_sel = paint_with_sel(line, Some(ChartSelection::new(0, 1)));
+    assert!(
+        diff_pixels(&line_none, &line_sel) > 20,
+        "controlled selection on standalone Line chart without hover must visibly repaint"
+    );
 }

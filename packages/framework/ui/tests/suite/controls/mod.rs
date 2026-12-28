@@ -8,6 +8,7 @@ mod core;
 mod core_alloc;
 #[cfg(feature = "overlays")]
 mod date_picker;
+mod dnd;
 mod icon;
 mod link_component;
 #[cfg(feature = "text-input")]
@@ -21,3 +22,7 @@ mod text_input_component;
 mod toggle_progress;
 mod widget_primitives;
 mod scroll_away;
+#[cfg(all(feature = "overlays", feature = "button", feature = "text-input"))]
+mod standard;
+#[cfg(feature = "button")]
+mod navigation;

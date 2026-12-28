@@ -97,13 +97,15 @@ const fn rust_leaf_vars(leaf: Leaf) -> [&'static str; 5] {
 fn rust_leaf_code(leaf: Leaf, pascal: &str) -> (&'static str, String) {
     match leaf {
         Leaf::Skia => (
-            "use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};\n\
+            "use nativeview_backend_skia::{CompositorTableSystem, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};\n\
              use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};",
             format!(
-                "impl SkiaTableSystem for {pascal}SkiaSystem {{\n\
+                "impl CompositorTableSystem for {pascal}SkiaSystem {{\n\
                  \x20   fn slot(&self) -> TableSlot {{\n\
                  \x20       {pascal}::slot()\n\
-                 \x20   }}\n\n\
+                 \x20   }}\n\
+                 }}\n\n\
+                 impl SkiaTableSystem for {pascal}SkiaSystem {{\n\
                  \x20   /// Draws nothing yet: returns `false` (\"nothing drawn\") for every node.\n\
                  \x20   fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {{\n\
                  \x20       false\n\
@@ -208,6 +210,7 @@ pub fn render_module(
                 ("leaf_impl", leaf_impl.as_str()),
             ]);
             let mut flags = base_flags.to_vec();
+            flags.push(("leaf_skia", leaf == Some(Leaf::Skia)));
             flags.push(("leaf_tui", leaf == Some(Leaf::Tui)));
             flags.push(("leaf_web", leaf == Some(Leaf::Web)));
             let ctx = Context { vars: &vars, flags: &flags };

@@ -23,6 +23,7 @@
 
 #include "../generated/nv_box_shadows.generated.hpp"
 #include "api.h"
+#include "box_shape.hpp"
 #include "le_bytes.hpp"
 #include "detail/background_fill.hpp"
 #include "font_settings.hpp"
@@ -226,71 +227,75 @@ struct ScrollFadingStops {
   return out;
 }
 
-/// G2 continuous corner geometry matching `nativeview_engine::shape::ContinuousCornerParams` (`kCACornerCurveContinuous`).
-struct ContinuousCornerParams {
-  static constexpr float kExtension = 1.528665f;
-  static constexpr float kMaxClothoidRad = 27.0f * 3.14159265358979323846f / 180.0f;
-  float p = 0.0f, c1a_x = 0.0f, c1b_x = 0.0f;
-  float p1x = 0.0f, p1y = 0.0f, c2ax = 0.0f, c2ay = 0.0f, c2bx = 0.0f, c2by = 0.0f, p2x = 0.0f, p2y = 0.0f;
-  bool is_circular = false;
+/// Fixed byte length of a flat `nv.res.box_shape` `BoxShape::Rect` payload (`1` tag + `4 × 4` corner words).
+inline constexpr size_t kContinuousRRectBoxShapeBytes = 68u;
 
-  [[nodiscard]] static std::optional<ContinuousCornerParams> compute(float w, float h, float radius) noexcept {
-    if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(radius) || w <= 0.0f || h <= 0.0f) return std::nullopt;
-    const float max_p = std::min(w * 0.5f, h * 0.5f);
-    const float r = std::clamp(radius, 0.0f, max_p);
-    if (r <= 0.0f) return std::nullopt;
-    const float s = std::clamp((max_p / r - 1.0f) / (kExtension - 1.0f), 0.0f, 1.0f);
-    if (s <= 1e-4f) {
-      const float k = r * 0.5522848f;
-      return ContinuousCornerParams{r, r, r, r, 0.0f, r - k, 0.0f, 0.0f, r - k, 0.0f, r, true};
-    }
-    const float alpha = s * kMaxClothoidRad;
-    const float sin_a = std::sin(alpha), cos_a = std::cos(alpha);
-    const float u1x = 1.0f - sin_a, u1y = 1.0f - cos_a;
-    const float d = std::tan(alpha * 0.5f);
-    const float xb = u1x + d * cos_a;
-    const float xa = xb + 1.5f * d * d / sin_a;
-    const float p_unit = 1.0f + (kExtension - 1.0f) * s;
-    const float delta = 1.5707963267948966f - 2.0f * alpha;
-    const float arc_k = (4.0f / 3.0f) * std::tan(delta * 0.25f);
-    const float c2ax = (u1x - arc_k * cos_a) * r, c2ay = (u1y + arc_k * sin_a) * r;
-    return ContinuousCornerParams{p_unit * r, xa * r, xb * r, u1x * r, u1y * r, c2ax, c2ay, c2ay, c2ax, u1y * r, u1x * r, false};
+/// Encodes a flat `nv.res.box_shape` `BoxShape::Rect` with four uniform `CornerKind::Squircle`
+/// corners of logical radius `radius` into a stack-allocated 68-byte array (zero heap allocations).
+[[nodiscard]] inline std::array<uint8_t, kContinuousRRectBoxShapeBytes> encode_continuous_rrect_box_shape(
+    float radius) noexcept {
+  std::array<uint8_t, kContinuousRRectBoxShapeBytes> out{};
+  const auto put_u32 = [&](size_t off, uint32_t w) noexcept {
+    out[off + 0u] = static_cast<uint8_t>(w & 0xFFu);
+    out[off + 1u] = static_cast<uint8_t>((w >> 8u) & 0xFFu);
+    out[off + 2u] = static_cast<uint8_t>((w >> 16u) & 0xFFu);
+    out[off + 3u] = static_cast<uint8_t>((w >> 24u) & 0xFFu);
+  };
+  const float r = (std::isfinite(radius) && radius > 0.0f) ? radius : 0.0f;
+  const uint32_t r_bits = std::bit_cast<uint32_t>(r);
+  put_u32(0u, 1u);  // TAG_RECT = 1
+  for (size_t i = 0u; i < 4u; ++i) {
+    const size_t base = (1u + i * 4u) * 4u;
+    // (pct = 0.0f, px = r, CornerKindTag::Squircle = 1, param = 0.0f)
+    put_u32(base + 4u, r_bits);
+    put_u32(base + 8u, 1u);
   }
-};
+  return out;
+}
 
-/// Emits a closed clockwise G2 continuous rounded-rectangle contour (zero allocations).
+/// Clamps `radius` to `[0, 0.5 * min(w, h)]` (handling huge / non-finite radii before encoding).
+[[nodiscard]] inline float clamp_continuous_rrect_radius(float w, float h, float radius) noexcept {
+  const float max_r = 0.5f * std::min(w, h);
+  if (std::isnan(radius) || radius <= 0.0f) return 0.0f;
+  return std::min(radius, max_r);
+}
+
+/// Emits a closed clockwise G2 continuous rounded-rectangle contour via single-sourced
+/// `nv_box_shape_resolve` (zero heap allocations).
 template <class MoveFn, class LineFn, class CubicFn, class CloseFn>
 inline void emit_continuous_rrect(float x, float y, float w, float h, float radius,
                                   MoveFn&& move_to, LineFn&& line_to, CubicFn&& cubic_to, CloseFn&& close_path) {
   if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
-  const auto opt = ContinuousCornerParams::compute(w, h, radius);
-  if (!opt) {
+  const float r = clamp_continuous_rrect_radius(w, h, radius);
+  if (r <= 0.0f) {
     move_to(x, y); line_to(x + w, y); line_to(x + w, y + h); line_to(x, y + h); close_path();
     return;
   }
-  const ContinuousCornerParams& c = *opt;
-  const float l = x, t = y, r = x + w, b = y + h;
-  auto corner = [&](auto&& map) {
-    if (c.is_circular) {
-      const auto [c1x, c1y] = map(c.c2ax, c.c2ay);
-      const auto [c2x, c2y] = map(c.c2bx, c.c2by);
-      const auto [ex, ey] = map(c.p2x, c.p2y);
-      cubic_to(c1x, c1y, c2x, c2y, ex, ey);
-    } else {
-      const auto [a1x, a1y] = map(c.c1a_x, 0.0f); const auto [a2x, a2y] = map(c.c1b_x, 0.0f); const auto [p1x, p1y] = map(c.p1x, c.p1y);
-      cubic_to(a1x, a1y, a2x, a2y, p1x, p1y);
-      const auto [b1x, b1y] = map(c.c2ax, c.c2ay); const auto [b2x, b2y] = map(c.c2bx, c.c2by); const auto [p2x, p2y] = map(c.p2x, c.p2y);
-      cubic_to(b1x, b1y, b2x, b2y, p2x, p2y);
-      const auto [d1x, d1y] = map(0.0f, c.c1b_x); const auto [d2x, d2y] = map(0.0f, c.c1a_x); const auto [p3x, p3y] = map(0.0f, c.p);
-      cubic_to(d1x, d1y, d2x, d2y, p3x, p3y);
+  alignas(4) const auto shape = encode_continuous_rrect_box_shape(r);
+  (void)resolve_box_shape(shape, x, y, w, h, 0.0f, [&](uint8_t verb, const float* c) {
+    switch (verb) {
+      case NV_PATH_VERB_MOVE_TO: move_to(c[0], c[1]); break;
+      case NV_PATH_VERB_LINE_TO: line_to(c[0], c[1]); break;
+      case NV_PATH_VERB_CUBIC_TO: cubic_to(c[0], c[1], c[2], c[3], c[4], c[5]); break;
+      case NV_PATH_VERB_CLOSE: close_path(); break;
+      default: break;
     }
-  };
-  move_to(l + c.p, t);
-  line_to(r - c.p, t); corner([&](float u, float v) { return std::pair{r - u, t + v}; });
-  line_to(r, b - c.p); corner([&](float u, float v) { return std::pair{r - v, b - u}; });
-  line_to(l + c.p, b); corner([&](float u, float v) { return std::pair{l + u, b - v}; });
-  line_to(l, t + c.p); corner([&](float u, float v) { return std::pair{l + v, t + u}; });
-  close_path();
+  });
+}
+
+/// Evaluates whether point `(px, py)` lies inside a continuous rounded rectangle at `(x, y, w, h)`
+/// with uniform corner `radius` via single-sourced `nv_box_shape_contains_point`.
+[[nodiscard]] inline bool continuous_rrect_contains_point(float x, float y, float w, float h, float radius,
+                                                          float px, float py) noexcept {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) ||
+      !std::isfinite(px) || !std::isfinite(py) || w <= 0.0f || h <= 0.0f) {
+    return false;
+  }
+  if (px < x || px > x + w || py < y || py > y + h) return false;
+  const float r = clamp_continuous_rrect_radius(w, h, radius);
+  if (r <= 0.0f) return true;
+  alignas(4) const auto shape = encode_continuous_rrect_box_shape(r);
+  return box_shape_contains_point(shape, px - x, py - y, w, h);
 }
 
 }  // namespace nv::host

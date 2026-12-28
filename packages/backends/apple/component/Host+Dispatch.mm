@@ -13,6 +13,18 @@
 #include <utility>
 #include <vector>
 
+namespace {
+struct ScopedActiveScene {
+  __unsafe_unretained NvAppleComponentHost *host;
+  const nv::host::RuntimeSceneGuard *_Nullable prev;
+  ScopedActiveScene(NvAppleComponentHost *h, const nv::host::RuntimeSceneGuard *_Nullable next) noexcept
+      : host(h), prev(h->_activeScene) {
+    h->_activeScene = next;
+  }
+  ~ScopedActiveScene() noexcept { host->_activeScene = prev; }
+};
+}  // namespace
+
 @implementation NvAppleComponentHost (Dispatch)
 
 - (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props {
@@ -83,6 +95,7 @@
   }
   auto guard = _session.acquire_scene();
   if (!guard) return NO;
+  const ScopedActiveScene activeScope(self, &*guard);
   fn(guard->reader());
   return YES;
 }
@@ -226,10 +239,12 @@
   (void)_session.scroll_to(ev.node_id, sx, sy, &rx, &ry);
   [_reconciler recordNativeScrollOffset:CGPointMake(rx, ry) forNodeId:ev.node_id];
   _reconciler.focusedNodeId = [self _focusedNodeId];
+  // Pass visual `(sx, sy)` (including rubber-band overscroll) for sticky placement & culling.
   if (_activeScene != nullptr) {
-    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:_activeScene->reader()];
+    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(sx, sy) scene:_activeScene->reader()];
   } else if (auto guard = _session.acquire_scene()) {
-    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(rx, ry) scene:guard->reader()];
+    const ScopedActiveScene activeScope(self, &*guard);
+    [_reconciler updateScrollViewportForNodeId:ev.node_id offset:CGPointMake(sx, sy) scene:guard->reader()];
   }
   if (ev.kind == NV_SCROLL_EVENT_SCROLL && !wantsScrollEvent) return std::nullopt;
   return ev.kind == NV_SCROLL_EVENT_SNAP ? f.scroll_snap(ev.node_id, rx, ry, scw, sch, ev.item_index_plus_one)

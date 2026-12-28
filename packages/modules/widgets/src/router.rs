@@ -12,7 +12,8 @@ use nativeview_codec::{NvCodec, NvEncode};
 use nativeview_rpc::{CborCodec, CodecFormat, Procedure, RpcCodec};
 
 use crate::domain::{
-    IntoRpcIntent, WidgetActionDescriptor, WidgetActionSpec, WidgetDomain, WidgetRpcDescriptor,
+    IntoRpcIntent, WidgetActionDescriptor, WidgetActionId, WidgetActionSpec, WidgetDomain,
+    WidgetRpcDescriptor,
 };
 use crate::store::{
     current_wall_ns, OpId, OutboxOpKind, WidgetOutboxStore, DEFAULT_PENDING_OP_TTL_NS,
@@ -23,7 +24,7 @@ use crate::tables::WIDGET_ACTION_OPENS_APP;
 /// `IWidgetProvider::OnActionInvoked`).
 #[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
 pub struct WidgetActionRequest {
-    pub action_id: u64,
+    pub action_id: WidgetActionId,
     pub schema_hash: u64,
     pub payload: Vec<u8>,
     pub toggle_value: Option<bool>,
@@ -130,7 +131,7 @@ type DispatchFn = dyn Fn(&WidgetOutboxStore, &WidgetActionRequest, u64, u64) -> 
     + 'static;
 
 struct RouterEntry {
-    action_id: u64,
+    action_id: WidgetActionId,
     spec: WidgetActionSpec,
     handler: Box<DispatchFn>,
 }
@@ -256,7 +257,7 @@ impl WidgetActionRouterBuilder {
         for pair in self.entries.windows(2) {
             if pair[0].action_id == pair[1].action_id {
                 return Err(DispatchError::DuplicateActionId {
-                    action_id: pair[1].action_id,
+                    action_id: pair[1].action_id.0,
                     name: pair[1].spec.name,
                 });
             }
@@ -304,7 +305,7 @@ impl WidgetActionRouter {
     pub fn lookup_spec(&self, action_id: u64) -> Option<&WidgetActionSpec> {
         let idx = self
             .entries
-            .binary_search_by_key(&action_id, |e| e.action_id)
+            .binary_search_by_key(&WidgetActionId(action_id), |e| e.action_id)
             .ok()?;
         Some(&self.entries[idx].spec)
     }
@@ -321,11 +322,11 @@ impl WidgetActionRouter {
         let idx = self
             .entries
             .binary_search_by_key(&req.action_id, |e| e.action_id)
-            .map_err(|_| DispatchError::UnknownAction(req.action_id))?;
+            .map_err(|_| DispatchError::UnknownAction(req.action_id.0))?;
         let entry = &self.entries[idx];
         if entry.spec.schema_hash != req.schema_hash {
             return Err(DispatchError::SchemaMismatch {
-                action_id: req.action_id,
+                action_id: req.action_id.0,
                 expected: entry.spec.schema_hash,
                 actual: req.schema_hash,
             });

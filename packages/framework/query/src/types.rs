@@ -257,6 +257,27 @@ pub struct QuerySnapshot<T, E> {
     pub optimistic_count: u32,
 }
 
+impl<T, E> QuerySnapshot<T, E> {
+    /// Returns an empty pending snapshot before the first fetch settles.
+    #[inline]
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            data: None,
+            error: None,
+            is_fetching: false,
+            is_stream_pending: false,
+            is_stale: true,
+            is_invalidated: false,
+            data_version: 0,
+            invalidation_version: 0,
+            completed_seq: 0,
+            completed_invalidation_version: 0,
+            optimistic_count: 0,
+        }
+    }
+}
+
 impl<T, E> Clone for QuerySnapshot<T, E> {
     fn clone(&self) -> Self {
         Self {

@@ -6,6 +6,10 @@ stage: module-glass
 
 `nativeview-glass` provides a declarative Liquid Glass material primitive (`GlassSpec` and `NodeGlassExt`), a grouping container (`GlassEffectContainer`) that merges nearby glass elements, and standalone native `NvGlass` components across SwiftUI, Jetpack Compose, Android Views, Flutter, C++20 (GTK4, Qt 6, Windows Direct2D), and Web / React (`@nativeview/glass`).
 
+The photo toolbar groups three round controls inside one glass container. Try changing the material, zooming the image, and marking it as a favorite. The controls share a continuous glass surface and keep independent focus and press targets.
+
+On the web, the nearest container supplies the merge spacing. An explicit group on a control overrides the inherited group and spacing. A spacing of zero keeps edges sharp where shapes meet.
+
 ## Quickstart
 
 <LangOnly lang="rust">
@@ -114,9 +118,9 @@ Widget buildGlassCard() => const NvGlass(
 ```
 
 ```cpp title="C++20 (standalone GTK4 / Qt 6 GlassWidget or Windows GlassRenderer)"
-#include <nv/glass/qt/glass_widget.hpp>
-// GTK4:    #include <nv/glass/gtk/glass_widget.hpp>      (nv::glass_gtk::GlassWidget)
-// Windows: #include <nv/glass/windows/glass_renderer.hpp> (nv::glass_windows::GlassRenderer)
+#include <nv/glass/qt/widget.hpp>
+// GTK4:    #include <nv/glass/gtk/widget.hpp>      (nv::glass_gtk::GlassWidget)
+// Windows: #include <nv/glass/windows/renderer.hpp> (nv::glass_windows::GlassRenderer)
 
 nv::glass_qt::GlassWidget* make_glass_card(QWidget* parent) {
   auto* card = new nv::glass_qt::GlassWidget(parent);

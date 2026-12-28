@@ -214,6 +214,31 @@ pub fn decode(text: &str) -> Option<(char, usize)> {
     Some((named_or_numeric(&rest[..end])?, end + 2))
 }
 
+fn write_escaped_inner(out: &mut String, text: &str, escape_apos: bool) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' if escape_apos => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+}
+
+/// Appends `text` to `out` with HTML special characters (`&`, `<`, `>`, `"`) escaped.
+#[inline]
+pub fn write_escaped(out: &mut String, text: &str) {
+    write_escaped_inner(out, text, false);
+}
+
+/// Appends `text` to `out` with XML special characters (`&`, `<`, `>`, `"`, `'`) escaped.
+#[inline]
+pub fn write_xml_escaped(out: &mut String, text: &str) {
+    write_escaped_inner(out, text, true);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

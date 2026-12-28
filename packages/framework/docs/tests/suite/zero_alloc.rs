@@ -255,3 +255,81 @@ fn query_search_into_scroll_spy_and_match_segments_are_zero_alloc() {
         "query_search_into / active_heading_for_scroll / search_match_segments must allocate 0 bytes (got {allocs})"
     );
 }
+
+#[test]
+fn multi_locale_query_search_into_is_zero_alloc() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let mut src = SiteSource::new();
+    src.insert(
+        "index.mdx",
+        "---\ntitle: \"Overview\"\ndescription: \"English overview and billing guide.\"\n---\n\n# Overview\n\nBinary ABI frames.\n",
+    );
+    src.insert(
+        "guides/auth.mdx",
+        "---\ntitle: \"Authentication\"\ndescription: \"Sign in with passkeys.\"\n---\n\n# Authentication\n\nEnglish auth.\n",
+    );
+    src.insert(
+        "guides/billing.mdx",
+        "---\ntitle: \"Billing\"\ndescription: \"Manage invoices and billing plans.\"\n---\n\n# Billing\n\nEnglish billing fallback.\n",
+    );
+    src.insert(
+        "de/index.mdx",
+        "---\ntitle: \"Übersicht\"\ndescription: \"Deutsche Übersicht.\"\n---\n\n# Übersicht\n\nBinäre ABI-Frames.\n",
+    );
+    src.insert(
+        "de/guides/auth.mdx",
+        "---\ntitle: \"Authentifizierung\"\ndescription: \"Mit Passkeys anmelden.\"\n---\n\n# Authentifizierung\n\nDeutsche Authentifizierung.\n",
+    );
+    let (site, diags) = compile_site_with_validation(
+        &src,
+        &CompileOptions::default(),
+        &default_component_registry(),
+    );
+    assert!(diags.is_empty(), "multi-locale zero-alloc diagnostics: {diags:?}");
+    let site = Arc::new(site);
+
+    let cfg = DocsSiteConfig::new("NV Docs")
+        .with_docs_prefix("/docs")
+        .with_locales(
+            vec![
+                nativeview_docs::DocsLocaleConfig::english(),
+                nativeview_docs::DocsLocaleConfig::german(),
+            ],
+            "en",
+        );
+    let mut state = DocsAppState::new(
+        cfg,
+        site,
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/de"),
+        DocsViewport::desktop_default(),
+    );
+    state.switch_locale("de");
+
+    let mut hits: Vec<SearchHitRef<'_>> = Vec::with_capacity(16);
+    // Warm buffers once before measuring steady-state allocations.
+    state.query_search_into("billing", 8, &mut hits);
+    state.query_search_into("authentifizierung", 8, &mut hits);
+    state.query_search_into("", 8, &mut hits);
+
+    let (summary, allocs) = count_allocs(|| {
+        let mut total = 0usize;
+        for _ in 0..32 {
+            state.query_search_into(black_box("billing"), 8, &mut hits);
+            total += hits.len();
+            state.query_search_into(black_box("authentifizierung"), 8, &mut hits);
+            total += hits.len();
+            state.query_search_into(black_box(""), 8, &mut hits);
+            total += hits.len();
+        }
+        black_box(total)
+    });
+
+    assert!(summary > 0, "multi-locale German + fallback search must return hits");
+    assert_eq!(
+        allocs, 0,
+        "configured multi-locale query_search_into must allocate 0 bytes (got {allocs})"
+    );
+}

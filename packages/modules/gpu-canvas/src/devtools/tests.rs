@@ -24,7 +24,7 @@ fn make_gpu_surface_store() -> (NodeStore, NodeId, NodeId) {
         let gpu_node = tx.create();
         let plain_node = tx.create();
         tx.set_children(NodeId::ROOT, &[gpu_node, plain_node]);
-        tx.edit::<GpuSurface>(gpu_node).surface_id(7).frame_rev(12);
+        tx.edit::<GpuSurface>(gpu_node).surface_id(GpuSurfaceId(7)).frame_rev(12);
         tx.commit_into(&mut changes);
         (gpu_node, plain_node)
     };
@@ -47,13 +47,13 @@ fn gpu_canvas_plugin_records_scene_passes_and_handles_headless_actions() {
     ));
     rec.record_scene_snapshot(7, 11, &scene);
     rec.record_pass(GpuCanvasPassEvent {
-        surface_id: 7,
+        surface_id: GpuSurfaceId(7),
         frame_rev: 12,
         draw_calls: 3,
         vertices: 420,
         instances: 70,
         render_passes: 2,
-        pass_time_us: 350,
+        pass_time_us: GpuPassTimeUs(350),
         label: "wgpu-sdf".to_owned(),
     });
 
@@ -92,13 +92,13 @@ fn gpu_canvas_plugin_surface_view_roundtrip_and_node_inspector_section() {
     let (store, gpu_node, plain_node) = make_gpu_surface_store();
     let rec = GpuCanvasDevToolsRecorder::new();
     rec.record_pass(GpuCanvasPassEvent {
-        surface_id: 7,
+        surface_id: GpuSurfaceId(7),
         frame_rev: 12,
         draw_calls: 4,
         vertices: 960,
         instances: 160,
         render_passes: 1,
-        pass_time_us: 180,
+        pass_time_us: GpuPassTimeUs(180),
         label: "wgpu-sdf".to_owned(),
     });
 

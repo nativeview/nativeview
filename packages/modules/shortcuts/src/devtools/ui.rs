@@ -76,7 +76,7 @@ fn render_binding_row(
     } else {
         "block-in-input"
     };
-    let detail = format!("id=#{} scope=#{} (p={}) · {policy}", b.id, b.scope_id, b.scope_priority);
+    let detail = format!("id=#{} scope=#{} (p={}) · {policy}", b.id, b.scope_id.0, b.scope_priority);
     let mut row = Node::new()
         .style(move || {
             let p = pal();
@@ -117,11 +117,11 @@ fn render_conflict_row(
         "{} / {} — #{} (scope #{}, p={}) shadows #{} (scope #{}, p={})",
         c.apple_label,
         c.standard_label,
-        c.winner_binding_id,
-        c.winner_scope_id,
+        c.winner_binding_id.0,
+        c.winner_scope_id.0,
         c.winner_priority,
-        c.shadowed_binding_id,
-        c.shadowed_scope_id,
+        c.shadowed_binding_id.0,
+        c.shadowed_scope_id.0,
         c.shadowed_priority
     );
     Node::new()
@@ -156,8 +156,8 @@ fn render_store_node_row(
 ) -> impl View {
     let p_now = pal();
     let tag = match &node.test_id {
-        Some(tid) => format!("#{} ({tid})", node.node_id),
-        None => format!("#{}", node.node_id),
+        Some(tid) => format!("#{} ({tid})", node.node_id.raw()),
+        None => format!("#{}", node.node_id.raw()),
     };
     let summary = node
         .rules
@@ -330,7 +330,7 @@ pub(super) fn build_shortcuts_tab<R: ShortcutRegistryAccess>(
                         let (_, _, conflicts) = r.with_registry(snapshot_registry);
                         conflicts
                     },
-                    |c| (c.winner_binding_id, c.shadowed_binding_id),
+                    |c| (c.winner_binding_id.0, c.shadowed_binding_id.0),
                     move |item| render_conflict_row(item.get(), pal),
                 )
             },
@@ -357,7 +357,7 @@ pub(super) fn build_shortcuts_tab<R: ShortcutRegistryAccess>(
                         let _ = ctx.refresh_tick.get();
                         nodes.borrow().clone()
                     },
-                    |n| n.node_id,
+                    |n| n.node_id.raw(),
                     move |item| render_store_node_row(item.get(), pal),
                 )
             },
@@ -377,7 +377,7 @@ pub(super) fn build_shortcuts_tab<R: ShortcutRegistryAccess>(
                     "{} ({}) -> matched #{} ({} / {}) preventDefault={}",
                     res.query,
                     res.platform,
-                    id,
+                    id.0,
                     res.apple_label.as_deref().unwrap_or(""),
                     res.standard_label.as_deref().unwrap_or(""),
                     res.prevent_default
@@ -466,8 +466,8 @@ mod tests {
 
         let conflicts = detect_shortcut_conflicts(&reg);
         assert_eq!(conflicts.len(), 1);
-        assert_eq!(conflicts[0].winner_binding_id, b2.0);
-        assert_eq!(conflicts[0].shadowed_binding_id, b1.0);
+        assert_eq!(conflicts[0].winner_binding_id, b2);
+        assert_eq!(conflicts[0].shadowed_binding_id, b1);
         assert_eq!(conflicts[0].apple_label, "⌘K");
         assert_eq!(conflicts[0].standard_label, "Ctrl+K");
         assert!(!conflicts[0].same_scope);
@@ -482,8 +482,8 @@ mod tests {
         let same_scope_conflicts = detect_shortcut_conflicts(&reg);
         assert_eq!(same_scope_conflicts.len(), 1);
         assert!(same_scope_conflicts[0].same_scope);
-        assert_eq!(same_scope_conflicts[0].winner_binding_id, b4.0);
-        assert_eq!(same_scope_conflicts[0].shadowed_binding_id, b2.0);
+        assert_eq!(same_scope_conflicts[0].winner_binding_id, b4);
+        assert_eq!(same_scope_conflicts[0].shadowed_binding_id, b2);
     }
 
     #[test]

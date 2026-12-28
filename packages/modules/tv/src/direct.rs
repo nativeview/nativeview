@@ -5,30 +5,18 @@
 use nativeview_store::NodeId;
 
 use crate::spec::{
-    FocusDirection as WireFocusDirection, FocusOutcome as WireFocusOutcome,
+    FocusDirection, FocusOutcome as WireFocusOutcome,
     GamepadFrame as WireGamepadFrame, RemoteAction as WireRemoteAction,
     RemoteInput as WireRemoteInput, ScrollAdjustment as WireScrollAdjustment,
     ScrollRegion as WireScrollRegion, SpatialFocusNode as WireSpatialFocusNode,
-    SpatialRect as WireSpatialRect, TextInputContext as WireTextInputContext,
-    TvHybrid, TvOverscanInsets as WireTvOverscanInsets, WebKeyInput as WireWebKeyInput,
-    WebTvPlatform as WireWebTvPlatform,
+    SpatialRect as WireSpatialRect, TvHybrid, TvOverscanInsets as WireTvOverscanInsets,
+    WebKeyInput as WireWebKeyInput, WebTvPlatform,
 };
 use crate::{
-    map_web_tv_key, FocusDirection, FocusOutcome, GamepadFrame, GamepadRepeater, RemoteAction,
-    RemoteInput, RemoteTimestampUs, ScrollAdjustment, ScrollRegion, SpatialFocusEngine,
-    SpatialFocusGroupId, SpatialFocusNode, SpatialRect, TextInputContext, TvOverscanInsets,
-    WebKeyInput, WebTvPlatform,
+    map_web_tv_key, FocusOutcome, GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput,
+    RemoteTimestampUs, ScrollAdjustment, ScrollRegion, SpatialFocusEngine, SpatialFocusGroupId,
+    SpatialFocusNode, SpatialRect, TvOverscanInsets, WebKeyInput,
 };
-
-#[inline]
-const fn from_wire_dir(dir: WireFocusDirection) -> FocusDirection {
-    match dir {
-        WireFocusDirection::Up => FocusDirection::Up,
-        WireFocusDirection::Down => FocusDirection::Down,
-        WireFocusDirection::Left => FocusDirection::Left,
-        WireFocusDirection::Right => FocusDirection::Right,
-    }
-}
 
 #[inline]
 const fn from_wire_action(action: WireRemoteAction) -> Option<RemoteAction> {
@@ -38,28 +26,6 @@ const fn from_wire_action(action: WireRemoteAction) -> Option<RemoteAction> {
 #[inline]
 const fn to_wire_action(action: RemoteAction) -> Option<WireRemoteAction> {
     WireRemoteAction::try_from_u32(action.code() as u32)
-}
-
-#[inline]
-const fn from_wire_platform(platform: WireWebTvPlatform) -> WebTvPlatform {
-    WebTvPlatform::from_u8(platform as u8)
-}
-
-#[inline]
-const fn to_wire_platform(platform: WebTvPlatform) -> WireWebTvPlatform {
-    match WireWebTvPlatform::try_from_u32(platform.as_u8() as u32) {
-        Some(v) => v,
-        None => WireWebTvPlatform::Standard,
-    }
-}
-
-#[inline]
-const fn from_wire_text_ctx(ctx: WireTextInputContext) -> TextInputContext {
-    match ctx {
-        WireTextInputContext::None => TextInputContext::None,
-        WireTextInputContext::SingleLine => TextInputContext::SingleLine,
-        WireTextInputContext::MultiLine => TextInputContext::MultiLine,
-    }
 }
 
 #[inline]
@@ -224,10 +190,8 @@ impl TvHybrid for DirectTvEngine {
     }
 
     #[inline]
-    fn move_focus(&mut self, direction: WireFocusDirection) -> Option<u32> {
-        self.focus
-            .move_focus(from_wire_dir(direction))
-            .map(NodeId::raw)
+    fn move_focus(&mut self, direction: FocusDirection) -> Option<u32> {
+        self.focus.move_focus(direction).map(NodeId::raw)
     }
 
     #[inline]
@@ -292,14 +256,14 @@ impl TvHybrid for DirectTvEngine {
     }
 
     #[inline]
-    fn detect_web_tv_platform(&mut self, user_agent: &str) -> WireWebTvPlatform {
-        to_wire_platform(WebTvPlatform::from_user_agent(user_agent))
+    fn detect_web_tv_platform(&mut self, user_agent: &str) -> WebTvPlatform {
+        WebTvPlatform::from_user_agent(user_agent)
     }
 
     #[inline]
     fn map_web_tv_key(
         &mut self,
-        platform: WireWebTvPlatform,
+        platform: WebTvPlatform,
         input: WireWebKeyInput,
     ) -> Option<WireRemoteAction> {
         let borrowed = WebKeyInput {
@@ -308,9 +272,9 @@ impl TvHybrid for DirectTvEngine {
             key_code: input.key_code,
             is_composing: input.is_composing,
             command_modifier: input.command_modifier,
-            text_input: from_wire_text_ctx(input.text_input),
+            text_input: input.text_input,
         };
-        map_web_tv_key(from_wire_platform(platform), &borrowed).and_then(to_wire_action)
+        map_web_tv_key(platform, &borrowed).and_then(to_wire_action)
     }
 
     fn poll_gamepad(&mut self, frame: WireGamepadFrame, now_us: u64) -> Vec<WireRemoteInput> {

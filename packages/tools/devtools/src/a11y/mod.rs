@@ -5,9 +5,7 @@ pub mod view;
 
 use std::collections::BTreeMap;
 
-use nativeview_engine::devtools::{
-    A11yNodeWire, DevToolsRequest, DevToolsResponse, PluginValue,
-};
+use nativeview_engine::devtools::{A11yNodeWire, DevToolsRequest, DevToolsResponse, PluginValue};
 use nativeview_reactive::untrack;
 
 use crate::state::DevToolsState;
@@ -249,7 +247,7 @@ pub fn project_os_a11y_fallback(internal: &[A11yNodeWire]) -> OsA11yTreeSnapshot
     let nodes = internal
         .iter()
         .map(|n| OsA11yNode {
-            node_id: n.node_id,
+            node_id: n.node_id.raw(),
             depth: n.depth,
             os_role: aria_to_projected_os_role(&n.role).to_owned(),
             normalized_role: n.role.clone(),
@@ -282,7 +280,7 @@ pub fn compute_a11y_comparison(
 
     for int_n in internal {
         let matched_idx = os_indices_by_id
-            .get(&int_n.node_id)
+            .get(&int_n.node_id.raw())
             .and_then(|indices| indices.iter().copied().find(|&i| !consumed[i]));
         match matched_idx {
             Some(os_idx) => {
@@ -302,14 +300,14 @@ pub fn compute_a11y_comparison(
                     }
                 };
                 rows.push(A11yComparisonRow {
-                    node_id: int_n.node_id,
+                    node_id: int_n.node_id.raw(),
                     internal: Some(int_n.clone()),
                     os: Some(os_n.clone()),
                     status,
                 });
             }
             None => rows.push(A11yComparisonRow {
-                node_id: int_n.node_id,
+                node_id: int_n.node_id.raw(),
                 internal: Some(int_n.clone()),
                 os: None,
                 status: if os_tree.is_live {
@@ -409,7 +407,10 @@ pub fn os_a11y_to_plugin_value(snap: &OsA11yTreeSnapshot) -> PluginValue {
                 ("node_id", PluginValue::Int(i64::from(n.node_id))),
                 ("depth", PluginValue::Int(i64::from(n.depth))),
                 ("os_role", PluginValue::Str(n.os_role.clone())),
-                ("normalized_role", PluginValue::Str(n.normalized_role.clone())),
+                (
+                    "normalized_role",
+                    PluginValue::Str(n.normalized_role.clone()),
+                ),
                 ("name", PluginValue::Str(n.name.clone())),
                 ("focusable", PluginValue::Bool(n.focusable)),
                 (
@@ -475,20 +476,48 @@ mod tests {
     fn a11y_comparison_detects_all_parity_states_duplicate_os_ids_and_projected_fallback() {
         let internal = vec![
             A11yNodeWire {
-                node_id: 1, depth: 0, role: "button".to_owned(), name: "Save".to_owned(),
-                focusable: true, disabled: false, level: None, states: vec![], rect: None,
+                node_id: nativeview_abi::NodeId::from_raw_or_null(1),
+                depth: 0,
+                role: "button".to_owned(),
+                name: "Save".to_owned(),
+                focusable: true,
+                disabled: false,
+                level: None,
+                states: vec![],
+                rect: None,
             },
             A11yNodeWire {
-                node_id: 2, depth: 1, role: "heading".to_owned(), name: "Settings".to_owned(),
-                focusable: false, disabled: false, level: Some(1), states: vec![], rect: None,
+                node_id: nativeview_abi::NodeId::from_raw_or_null(2),
+                depth: 1,
+                role: "heading".to_owned(),
+                name: "Settings".to_owned(),
+                focusable: false,
+                disabled: false,
+                level: Some(1),
+                states: vec![],
+                rect: None,
             },
             A11yNodeWire {
-                node_id: 3, depth: 1, role: "button".to_owned(), name: "Close".to_owned(),
-                focusable: true, disabled: false, level: None, states: vec![], rect: None,
+                node_id: nativeview_abi::NodeId::from_raw_or_null(3),
+                depth: 1,
+                role: "button".to_owned(),
+                name: "Close".to_owned(),
+                focusable: true,
+                disabled: false,
+                level: None,
+                states: vec![],
+                rect: None,
             },
             A11yNodeWire {
-                node_id: 4, depth: 1, role: "link".to_owned(), name: "Docs".to_owned(),
-                focusable: true, disabled: false, level: None, states: vec![], rect: None,
+                node_id: nativeview_abi::NodeId::from_raw_or_null(4),
+                depth: 1,
+                role: "link".to_owned(),
+                name: "Docs".to_owned(),
+                focusable: true,
+                disabled: false,
+                level: None,
+                states: vec![],
+                rect: None,
             },
         ];
 
@@ -496,18 +525,62 @@ mod tests {
         let proj = project_os_a11y_fallback(&internal);
         assert!(!proj.is_live);
         let proj_rows = compute_a11y_comparison(&internal, &proj);
-        assert!(proj_rows.iter().all(|r| r.status == A11yParityStatus::Projected));
+        assert!(
+            proj_rows
+                .iter()
+                .all(|r| r.status == A11yParityStatus::Projected)
+        );
 
         // Live OS tree with duplicate node_id=1 surfaces second entry as ExtraInOs
         let os = OsA11yTreeSnapshot {
             platform: "macOS NSAccessibility".to_owned(),
             is_live: true,
             nodes: vec![
-                OsA11yNode { node_id: 1, depth: 0, os_role: "AXButton".to_owned(), normalized_role: "button".to_owned(), name: "Save".to_owned(), focusable: true, traits: vec![] },
-                OsA11yNode { node_id: 1, depth: 0, os_role: "AXButton".to_owned(), normalized_role: "button".to_owned(), name: "Duplicate Save".to_owned(), focusable: true, traits: vec![] },
-                OsA11yNode { node_id: 2, depth: 1, os_role: "AXStaticText".to_owned(), normalized_role: "text".to_owned(), name: "Settings".to_owned(), focusable: false, traits: vec![] },
-                OsA11yNode { node_id: 3, depth: 1, os_role: "AXButton".to_owned(), normalized_role: "button".to_owned(), name: "".to_owned(), focusable: true, traits: vec![] },
-                OsA11yNode { node_id: 0, depth: 1, os_role: "AXScrollBar".to_owned(), normalized_role: "scrollbar".to_owned(), name: "".to_owned(), focusable: false, traits: vec![] },
+                OsA11yNode {
+                    node_id: 1,
+                    depth: 0,
+                    os_role: "AXButton".to_owned(),
+                    normalized_role: "button".to_owned(),
+                    name: "Save".to_owned(),
+                    focusable: true,
+                    traits: vec![],
+                },
+                OsA11yNode {
+                    node_id: 1,
+                    depth: 0,
+                    os_role: "AXButton".to_owned(),
+                    normalized_role: "button".to_owned(),
+                    name: "Duplicate Save".to_owned(),
+                    focusable: true,
+                    traits: vec![],
+                },
+                OsA11yNode {
+                    node_id: 2,
+                    depth: 1,
+                    os_role: "AXStaticText".to_owned(),
+                    normalized_role: "text".to_owned(),
+                    name: "Settings".to_owned(),
+                    focusable: false,
+                    traits: vec![],
+                },
+                OsA11yNode {
+                    node_id: 3,
+                    depth: 1,
+                    os_role: "AXButton".to_owned(),
+                    normalized_role: "button".to_owned(),
+                    name: "".to_owned(),
+                    focusable: true,
+                    traits: vec![],
+                },
+                OsA11yNode {
+                    node_id: 0,
+                    depth: 1,
+                    os_role: "AXScrollBar".to_owned(),
+                    normalized_role: "scrollbar".to_owned(),
+                    name: "".to_owned(),
+                    focusable: false,
+                    traits: vec![],
+                },
             ],
         };
         let decoded = parse_os_a11y_plugin(&os_a11y_to_plugin_value(&os));
@@ -524,16 +597,30 @@ mod tests {
 
         // Every projected AX role round-trips through normalize_os_role
         for role in [
-            "root", "button", "link", "heading", "text", "textbox", "checkbox", "switch",
-            "radio", "slider", "img", "dialog", "tab", "tablist", "list", "listitem", "generic",
+            "root", "button", "link", "heading", "text", "textbox", "checkbox", "switch", "radio",
+            "slider", "img", "dialog", "tab", "tablist", "list", "listitem", "generic",
         ] {
             let os_role = aria_to_projected_os_role(role);
-            assert_eq!(normalize_os_role(os_role), role, "roundtrip failed for {role} -> {os_role}");
+            assert_eq!(
+                normalize_os_role(os_role),
+                role,
+                "roundtrip failed for {role} -> {os_role}"
+            );
         }
 
         // Polarity-aware LOW_CONTRAST and jump-only unknown diagnostic
-        assert_eq!(diagnostic_spec_for_code("LOW_CONTRAST", true).repair_suggested, "#f8fafc");
-        assert_eq!(diagnostic_spec_for_code("LOW_CONTRAST", false).repair_suggested, "#0f172a");
-        assert!(diagnostic_spec_for_code("UNKNOWN_RULE", true).repair_table.is_empty());
+        assert_eq!(
+            diagnostic_spec_for_code("LOW_CONTRAST", true).repair_suggested,
+            "#f8fafc"
+        );
+        assert_eq!(
+            diagnostic_spec_for_code("LOW_CONTRAST", false).repair_suggested,
+            "#0f172a"
+        );
+        assert!(
+            diagnostic_spec_for_code("UNKNOWN_RULE", true)
+                .repair_table
+                .is_empty()
+        );
     }
 }

@@ -2,21 +2,26 @@
 //! whitespace clamping), inline bounding-box queries, and backend-neutral shaped paragraph
 //! geometry powered by `cosmic-text` (`Buffer::set_rich_text`).
 
+mod highlights;
+mod inline_flow;
+mod inline_flow_break;
 mod shape;
+mod wrap;
+pub(crate) use inline_flow::{CachedInlineFlow, InlineFlowScratch};
 #[cfg(test)]
 mod features_tests;
 
 use cosmic_text::{Align, Attrs, Buffer, Metrics, Shaping, Style, Wrap};
 use nativeview_abi::{
     ColorRgba, NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_LTR,
-    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO,
+    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
 };
 use nativeview_compositor::paragraph_arena::is_same_or_inline_descendant;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    heuristic_hit_test_paragraph, heuristic_measure_paragraph, paragraph_run_features,
-    paragraph_run_variations, paragraph_runs, paragraph_text_str, paragraph_wraps,
-    run_font_family, run_line_height_points, run_text_slice,
+    SelectionHandleGeometry, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
+    paragraph_run_features, paragraph_run_variations, paragraph_runs, paragraph_text_str,
+    paragraph_wraps_with, run_font_family, run_line_height_points, run_text_slice,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
@@ -100,6 +105,7 @@ fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u6
         view.word_break,
         view.overflow_wrap,
         view.base_direction,
+        view.text_wrap,
     ]);
     for r in runs {
         h.update_u32(r.text_off.raw());
@@ -135,7 +141,7 @@ pub struct ParagraphGlyph {
     /// `fontdb` face identifier for this glyph.
     pub font_id: cosmic_text::fontdb::ID,
     /// Font-specific glyph index.
-    pub glyph_id: u16,
+    pub glyph_id: crate::GlyphId,
     /// Logical font size in points/pixels.
     pub font_size: f32,
     /// Resolved CSS font weight (`100..=900`).
@@ -173,6 +179,11 @@ pub struct ShapedParagraph {
     pub decor_rects: Vec<TextDecorStroke>,
     /// Focus ring rectangles around focused inline elements.
     pub focus_rects: Vec<LayoutRect>,
+    /// Selection and find-in-page highlight rectangles painted behind glyphs (ordered passive ->
+    /// active -> selection).
+    pub highlight_rects: Vec<(LayoutRect, ColorRgba)>,
+    /// Touch selection drag handles painted above glyphs.
+    pub handles: Vec<(SelectionHandleGeometry, ColorRgba)>,
 }
 
 impl ShapedParagraph {
@@ -182,6 +193,8 @@ impl ShapedParagraph {
         self.bg_rects.clear();
         self.decor_rects.clear();
         self.focus_rects.clear();
+        self.highlight_rects.clear();
+        self.handles.clear();
     }
 }
 
@@ -277,7 +290,7 @@ pub(super) fn build_paragraph_buffer(
     let first_lh = run_line_height_points(&runs[0]).unwrap_or_else(|| line_height_for(first_fs));
     let mut buffer = Buffer::new_empty(Metrics::new(first_fs, first_lh));
 
-    let wraps = paragraph_wraps(view.white_space);
+    let wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
     let word_break = WordBreak::from_word(u32::from(view.word_break));
     let overflow_wrap = OverflowWrap::from_word(u32::from(view.overflow_wrap));
     let min_content = wraps && is_min_content_probe(wrap_width);
@@ -309,10 +322,8 @@ pub(super) fn build_paragraph_buffer(
     } else {
         first_lh
     };
-    buffer.set_size(
-        effective_w,
-        crate::font_source::max_lines_shape_height(view.max_lines, max_run_lh),
-    );
+    let max_h = crate::font_source::max_lines_shape_height(view.max_lines, max_run_lh);
+    buffer.set_size(effective_w, max_h);
 
     {
         let slot: &FontSystemSlot = font_system;
@@ -358,12 +369,19 @@ pub(super) fn build_paragraph_buffer(
         }
     }
     buffer.shape_until_scroll(&mut font_system.fs, false);
+    if !min_content && wraps {
+        wrap::refine_buffer_text_wrap(font_system, &mut buffer, view, effective_w, max_h);
+    }
     Some(buffer)
 }
 
 #[inline]
 fn is_fast_single_run_measure(view: &NvTextParagraphView) -> bool {
-    if view.run_count != 1 || view.max_lines != 0 {
+    if view.run_count != 1
+        || view.max_lines != 0
+        || view.text_wrap != 0
+        || (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0
+    {
         return false;
     }
     let Some(run) = paragraph_runs(view).first() else {
@@ -378,73 +396,80 @@ fn is_fast_single_run_measure(view: &NvTextParagraphView) -> bool {
         && OverflowWrap::from_word(u32::from(view.overflow_wrap)) != OverflowWrap::Anywhere
 }
 
+fn fallback_first_baseline(runs: &[NvTextRun], height: f32) -> Option<f32> {
+    let run = runs.first()?;
+    if !height.is_finite() || height <= 0.0 { return None; }
+    let fs = sanitize_font_size(run.font_size);
+    let lh = run_line_height_points(run).unwrap_or_else(|| line_height_for(fs));
+    Some(((lh - fs) * 0.5 + fs * 0.80).clamp(0.0, lh).min(height))
+}
+
 impl CosmicTextEngine {
     /// Measures a multi-run [`NvTextParagraphView`] under an optional `max_width` wrapping bound.
-    pub fn measure_paragraph_view(
-        &self,
-        view: &NvTextParagraphView,
-        max_width: Option<f32>,
-    ) -> (f32, f32) {
-        let text = paragraph_text_str(view);
-        let runs = paragraph_runs(view);
-        if text.is_empty() || runs.is_empty() {
-            return (0.0, 0.0);
+    pub fn measure_paragraph_view(&self, view: &NvTextParagraphView, max_width: Option<f32>) -> (f32, f32) {
+        let (w, h, _) = self.measure_paragraph_view_with_baseline(view, max_width);
+        (w, h)
+    }
+
+    /// Measures `view` and returns `(width, height, first_baseline)` where `first_baseline` is
+    /// the first line's alphabetic baseline from the content-box top (`None` when empty).
+    pub fn measure_paragraph_view_with_baseline(
+        &self, view: &NvTextParagraphView, max_width: Option<f32>,
+    ) -> (f32, f32, Option<f32>) {
+        let (text, runs) = (paragraph_text_str(view), paragraph_runs(view));
+        if text.is_empty() || runs.is_empty() { return (0.0, 0.0, None); }
+        if (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0 {
+            let (w, h) = self.layout_placeholder_paragraph(view, max_width, &mut Vec::new());
+            return (w, h, fallback_first_baseline(runs, h));
         }
-        let wraps = paragraph_wraps(view.white_space);
+        let wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
         let effective_mw = max_width.filter(|_| wraps);
         if is_fast_single_run_measure(view) {
-            return self.measure_text_with_weight(
-                text,
-                runs[0].font_size,
-                runs[0].font_weight,
-                effective_mw,
-            );
+            let style = nativeview_layout::single_run_text_style(view, &runs[0]);
+            let m = self.measure_metrics_styled(text, &style, effective_mw);
+            return (m.width, m.height, (m.line_count > 0 && m.first_baseline.is_finite()).then_some(m.first_baseline));
         }
         if !self.has_system_fonts() {
-            return heuristic_measure_paragraph(view, max_width);
+            let (w, h) = heuristic_measure_paragraph(view, max_width);
+            return (w, h, fallback_first_baseline(runs, h));
         }
         // A min-content probe shapes at the probe width and is never clamped to it.
         let norm_mw = effective_mw.map(canonical_f32);
         let clamp_mw = norm_mw.filter(|_| !is_min_content_probe(effective_mw));
-        let has_variations = paragraph_runs(view).iter().any(|r| r.font_var_len > 0);
+        let has_variations = runs.iter().any(|r| r.font_var_len > 0);
         let buffer = {
             let mut font_system = self.lock_font_system();
             let buf = build_paragraph_buffer(&mut font_system, view, norm_mw);
             self.sync_loaded_font_count(&font_system);
             buf
         };
-        let Some(buffer) = buffer else {
-            return (0.0, 0.0);
-        };
+        let Some(buffer) = buffer else { return (0.0, 0.0, None); };
         if has_variations {
-            return self.measure_varied_paragraph_buffer(view, &buffer, clamp_mw);
+            let (w, h) = self.measure_varied_paragraph_buffer(view, &buffer, clamp_mw);
+            let fb = buffer.layout_runs().next().map(|lr| lr.line_y)
+                .filter(|y| y.is_finite()).map(|y| y.clamp(0.0, h))
+                .or_else(|| fallback_first_baseline(runs, h));
+            return (w, h, fb);
         }
-
-        let mut max_line_w = 0.0f32;
-        let mut total_h = 0.0f32;
-        let mut line_count = 0usize;
+        let (mut max_line_w, mut total_h, mut first_baseline, mut line_count) = (0.0f32, 0.0f32, None, 0usize);
         for layout_run in buffer.layout_runs() {
-            if view.max_lines > 0 && line_count >= view.max_lines as usize {
-                break;
-            }
-            if layout_run.line_w.is_finite() {
-                max_line_w = max_line_w.max(layout_run.line_w);
-            }
+            if view.max_lines > 0 && line_count >= view.max_lines as usize { break; }
+            if line_count == 0 && layout_run.line_y.is_finite() { first_baseline = Some(layout_run.line_y); }
+            if layout_run.line_w.is_finite() { max_line_w = max_line_w.max(layout_run.line_w); }
             let bottom = layout_run.line_top + layout_run.line_height;
-            if bottom.is_finite() {
-                total_h = total_h.max(bottom);
-            }
+            if bottom.is_finite() { total_h = total_h.max(bottom); }
             line_count += 1;
         }
         let fallback_lh = run_line_height_points(&runs[0])
             .unwrap_or_else(|| line_height_for(sanitize_font_size(runs[0].font_size)));
         if line_count == 0 {
-            let explicit_lines = text.split('\n').count().max(1) as f32;
-            return (1.0, (explicit_lines * fallback_lh).ceil());
+            let h = (text.split('\n').count().max(1) as f32 * fallback_lh).ceil();
+            return (1.0, h, fallback_first_baseline(runs, h));
         }
-        let ceiled_w = (max_line_w + 1.0).ceil().max(1.0);
-        let final_w = clamp_mw.map_or(ceiled_w, |mw| ceiled_w.min(mw));
-        (final_w, total_h.max(fallback_lh).ceil())
+        let final_w = clamp_mw.map_or((max_line_w + 1.0).ceil().max(1.0), |mw| (max_line_w + 1.0).ceil().max(1.0).min(mw));
+        let final_h = total_h.max(fallback_lh).ceil();
+        let fb = first_baseline.map(|y| y.clamp(0.0, final_h)).or_else(|| fallback_first_baseline(runs, final_h));
+        (final_w, final_h, fb)
     }
 
     /// Strictly hit-tests `(local_x, local_y)` against visual glyph bounds of `view`.
@@ -472,6 +497,9 @@ impl CosmicTextEngine {
         }
         if !self.has_system_fonts() {
             return heuristic_hit_test_paragraph(view, box_width, local_x, local_y);
+        }
+        if (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0 {
+            return self.hit_test_placeholder_paragraph(view, box_width, local_x, local_y);
         }
 
         let width_bits = canonical_f32((box_width * 4.0).round() * 0.25).to_bits();
@@ -552,6 +580,9 @@ impl CosmicTextEngine {
         let runs = paragraph_runs(view);
         if runs.is_empty() || paragraph_text_str(view).is_empty() || !self.has_system_fonts() {
             return None;
+        }
+        if (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0 {
+            return self.inline_node_bounds_placeholder(view, box_width, target, store);
         }
         let wrap_w = wrap_width_from_rect(box_width);
         let align = effective_paragraph_align(view.text_align, view.base_direction);

@@ -108,4 +108,114 @@ void runBoxShapeFfi(Check c, RuntimeApi api, RuntimeSession session) {
   standalone.dispose();
   c.that(standalone.isDisposed, 'standalone marked disposed');
   c.that(!standalone.containsPoint(card, 120, 60, 200, 120), 'disposed resolver returns false');
+
+  // Single-source `nvEmitContinuousRRect` & `nvResolveContinuousRRect` via `nv_box_shape_resolve`:
+  // matches Rust `squircle.rs` golden coordinates within 1e-4 (also via auto-registered default resolver).
+  var sqMoves = 0, sqLines = 0, sqCubics = 0, sqCloses = 0;
+  late (double, double) sqMovePt, sqLinePt;
+  final sqCubicPts = <(double, double, double, double, double, double)>[];
+  nvEmitContinuousRRect(
+    10, 20, 200, 120, 20,
+    moveTo: (x, y) { sqMoves++; sqMovePt = (x, y); },
+    lineTo: (x, y) { if (sqLines == 0) sqLinePt = (x, y); sqLines++; },
+    cubicTo: (c1x, c1y, c2x, c2y, x, y) {
+      sqCubics++;
+      sqCubicPts.add((c1x, c1y, c2x, c2y, x, y));
+    },
+    close: () => sqCloses++,
+  );
+  c.eq((sqMoves, sqLines, sqCubics, sqCloses), (1, 4, 12, 1), 'FFI continuous rrect emits 12 cubics');
+  c.closeTo(sqMovePt.$1, 40.57330, 1e-4, 'FFI squircle movePt.x');
+  c.closeTo(sqMovePt.$2, 20.0, 1e-4, 'FFI squircle movePt.y');
+  c.closeTo(sqLinePt.$1, 179.42670, 1e-4, 'FFI squircle linePt.x');
+  c.closeTo(sqCubicPts[0].$1, 190.99283, 1e-4, 'FFI squircle cubic[0].c1x');
+  c.closeTo(sqCubicPts[0].$3, 194.80157, 1e-4, 'FFI squircle cubic[0].c2x');
+  c.closeTo(sqCubicPts[0].$5, 199.07981, 1e-4, 'FFI squircle cubic[0].x');
+  c.closeTo(sqCubicPts[0].$6, 22.17987, 1e-4, 'FFI squircle cubic[0].y');
+  c.closeTo(sqCubicPts[1].$1, 202.84305, 1e-4, 'FFI squircle cubic[1].c1x');
+  c.closeTo(sqCubicPts[1].$2, 24.09734, 1e-4, 'FFI squircle cubic[1].c1y');
+  c.closeTo(sqCubicPts[1].$5, 207.82013, 1e-4, 'FFI squircle cubic[1].x');
+  c.closeTo(sqCubicPts[1].$6, 30.92019, 1e-4, 'FFI squircle cubic[1].y');
+  c.closeTo(sqCubicPts[2].$2, 35.19842, 1e-4, 'FFI squircle cubic[2].c1y');
+  c.closeTo(sqCubicPts[2].$4, 39.00717, 1e-4, 'FFI squircle cubic[2].c2y');
+  c.closeTo(sqCubicPts[2].$6, 50.57330, 1e-4, 'FFI squircle cubic[2].y');
+
+  // Pill clamping collapses to 4 circular corner cubics; containsPoint delegates to kernel.
+  var pillCubics = 0;
+  c.that(
+    nvResolveContinuousRRect(
+      resolver, 0, 0, 200, 120, 60,
+      moveTo: (_, __) {},
+      lineTo: (_, __) {},
+      cubicTo: (_, __, ___, ____, _____, ______) => pillCubics++,
+      close: () {},
+    ),
+    'pill clamping resolves',
+  );
+  c.eq(pillCubics, 4, 'pill clamping emits 4 circular cubics');
+  c.that(nvContinuousRRectContainsPoint(resolver, 10, 20, 200, 120, 20, 110, 80), 'continuous rrect center hits');
+  c.that(!nvContinuousRRectContainsPoint(resolver, 10, 20, 200, 120, 20, 11, 21), 'continuous rrect corner misses');
+
+  // P1 #8: Huge radius clamps cleanly in FFI (`double.maxFinite`, `double.infinity`).
+  for (final huge in <double>[double.maxFinite, double.infinity]) {
+    var hugeCubics = 0;
+    c.that(
+      nvResolveContinuousRRect(
+        resolver, 0, 0, 200, 120, huge,
+        moveTo: (_, __) {}, lineTo: (_, __) {},
+        cubicTo: (_, __, ___, ____, _____, ______) => hugeCubics++,
+        close: () {},
+      ),
+      'huge radius $huge resolves',
+    );
+    c.eq(hugeCubics, 4, 'huge radius $huge clamps to capsule');
+    c.that(nvContinuousRRectContainsPoint(resolver, 0, 0, 200, 120, huge, 100, 60), 'huge radius center hits');
+    c.that(!nvContinuousRRectContainsPoint(resolver, 0, 0, 200, 120, huge, 2, 2), 'huge radius corner misses');
+  }
+
+  // P1 #8: Re-entrant `resolver.resolve` inside a callback does not corrupt outer scratch buffers.
+  var outerCubics = 0;
+  var innerCubics = 0;
+  final reOk = nvResolveContinuousRRect(
+    resolver, 10, 20, 200, 120, 20,
+    moveTo: (_, __) {
+      nvResolveContinuousRRect(
+        resolver, 0, 0, 200, 120, 60,
+        moveTo: (_, __) {}, lineTo: (_, __) {},
+        cubicTo: (_, __, ___, ____, _____, ______) => innerCubics++,
+        close: () {},
+      );
+    },
+    lineTo: (_, __) {},
+    cubicTo: (_, __, ___, ____, _____, ______) => outerCubics++,
+    close: () {},
+  );
+  c.that(reOk, 're-entrant FFI resolve succeeds');
+  c.eq(innerCubics, 4, 'inner re-entrant resolve emitted 4 pill cubics');
+  c.eq(outerCubics, 12, 'outer resolve still emitted all 12 squircle cubics uncorrupted');
+
+  // P1 #8: Single-sourced `NvResolvedBoxBorders.rrectPerimeter` matches G2 squircle contour.
+  final contP = NvResolvedBoxBorders.rrectPerimeter(120, 80, 16, continuous: true, resolver: resolver);
+  final circP = NvResolvedBoxBorders.rrectPerimeter(120, 80, 16, continuous: false);
+  c.that(contP > circP - 5.0 && contP < 400.0 && (contP - circP).abs() > 0.05,
+      'FFI rrectPerimeter uses single-sourced G2 squircle contour ($contP vs $circP)');
+
+  // P1 #8: Multi-session default resolver stack promotes next live resolver when earlier one disposes.
+  final savedDefault = nvDefaultBoxShapeResolver;
+  nvSetDefaultBoxShapeResolver(null);
+  final s1 = BoxShapeFfiResolver(api);
+  final s2 = BoxShapeFfiResolver(api);
+  c.that(identical(nvDefaultBoxShapeResolver, s1), 'first live resolver becomes default');
+  s1.dispose();
+  c.that(identical(nvDefaultBoxShapeResolver, s2), 'disposing s1 promotes s2 to default');
+  var promoCubics = 0;
+  nvEmitContinuousRRect(
+    10, 20, 200, 120, 20,
+    moveTo: (_, __) {}, lineTo: (_, __) {},
+    cubicTo: (_, __, ___, ____, _____, ______) => promoCubics++,
+    close: () {},
+  );
+  c.eq(promoCubics, 12, 'promoted default resolver emits 12 squircle cubics');
+  s2.dispose();
+  nvSetDefaultBoxShapeResolver(savedDefault);
 }

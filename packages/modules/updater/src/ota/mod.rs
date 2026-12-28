@@ -2,10 +2,10 @@
 
 pub mod applier;
 mod boot;
-mod boot_assets_c_api;
-pub mod boot_c_api;
-mod boot_registry;
-pub mod boot_tx;
+pub(crate) use boot::assets_c_api as boot_assets_c_api;
+pub use boot::c_api as boot_c_api;
+pub(crate) use boot::registry as boot_registry;
+pub use boot::tx as boot_tx;
 pub mod compliance;
 pub mod hot_swap;
 pub mod manifest;

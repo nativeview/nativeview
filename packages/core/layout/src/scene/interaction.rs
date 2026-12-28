@@ -311,6 +311,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().visual_res(store, id, Visual::BORDER_SHAPE, |v| v.border_shape())
     }
 
+    /// Resolves the effective `TextHighlights` resource id (`Visual::text_highlights`) for `id`.
+    #[inline]
+    pub fn effective_text_highlights_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.style_cascade().visual_res(store, id, Visual::TEXT_HIGHLIGHTS, |v| v.text_highlights())
+    }
+
     /// Dynamically composes a [`nativeview_tables::shape::RectShape`] from `(border_radius,
     /// corner_shape, corner_curve, corners_logical, border_shape)` in exact cascade order.
     #[inline]
@@ -344,6 +350,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .effective_resolved_box_borders(store, id, visual)
     }
 
+    /// Resolves whether `id` shows scrollbars after applying cascaded `Scroll::SCROLLBARS` patches.
+    #[inline]
+    pub fn effective_shows_scrollbars(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style_cascade().shows_scrollbars(store, id)
+    }
+
     /// Resolves the effective `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
     #[inline]
     pub fn effective_fading_edge_length(&self, store: &NodeStore, id: NodeId) -> f32 {
@@ -361,24 +373,44 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         point_in_box_shape(store, self.effective_clip_path_res(store, id), lx, ly, w, h)
     }
 
-    /// Zero-allocation hit-test check against `id`'s cascaded `Visual::border_shape` (`true` if no
-    /// border-shape is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
+    /// Zero-allocation hit-test check against `id`'s effective `border_shape` (including
+    /// concentric, squircle, bevel, scoop, notch, and RTL-mirrored composed rect shapes; `true`
+    /// when no shape clips local `(lx, ly)` for `(w, h)`).
     #[inline]
     pub fn point_in_border_shape(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        if let Some(rect) = self.effective_composed_rect_shape(store, id) {
+            return nativeview_engine::shape::rect_shape_contains_point(rect, lx, ly, w, h);
+        }
         point_in_box_shape(store, self.effective_border_shape_res(store, id), lx, ly, w, h)
     }
 
-    /// Resolves the effective `(left, top, right, bottom)` paragraph content insets
-    /// (`padding + border_width`) at width `box_w` through the full style cascade.
+    /// Zero-allocation hit-test check against `id`'s cascaded `Visual::mask_image` cutout holes.
     #[inline]
-    pub fn paragraph_content_insets(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        box_w: f32,
-    ) -> (f32, f32, f32, f32) {
-        self.style_cascade()
-            .paragraph_content_insets(store, id, box_w)
+    pub fn point_in_mask_image(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        if !nativeview_tables::usage::mask_image_used() {
+            return true;
+        }
+        self.effective_mask_image_res(store, id)
+            .is_none_or(|rid| self.point_in_mask_image_res(store, rid, lx, ly, w, h))
+    }
+
+    #[inline]
+    pub(crate) fn point_in_mask_image_res(&self, store: &NodeStore, rid: ResourceId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        store
+            .resource::<nativeview_tables::tables::MaskImageRes>(rid)
+            .is_none_or(|m| nativeview_engine::mask_image_view_contains_point(&m, lx, ly, w, h))
+    }
+
+    /// Resolves the effective `(left, top, right, bottom)` paragraph content insets using the CSS
+    /// containing-block content-box width when laid out (falling back to `box_w` before layout).
+    #[inline]
+    pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
+        let cascade = self.style_cascade();
+        let basis = if self.layout.layout_of(id).is_some() {
+            let vp_w = if self.viewport.width.is_finite() && self.viewport.width > 0.0 { self.viewport.width } else { box_w };
+            cascade.containing_block_content_width(store, id, vp_w, |n| self.layout.layout_of(n).map(|r| r.width))
+        } else { box_w };
+        cascade.paragraph_content_insets(store, id, basis)
     }
 
     /// Resolves `(allow_x, allow_y)` permitted scroll axes for `id` through the full style cascade.

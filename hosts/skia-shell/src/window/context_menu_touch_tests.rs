@@ -95,25 +95,25 @@ impl Fx {
         let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || view(presentation, &for_app));
         let opts = DesktopPreviewOptions { width: 640.0, height: 480.0, scale_factor: 1.0, show_hud: false, ..Default::default() };
         let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, opts, SkiaHostServices::new()).expect("host");
-        host.session_mut().render_and_rasterize().expect("initial render");
+        host.session_mut().expect("session").render_and_rasterize().expect("initial render");
         let mut f = Self { host, log, now_ms: 1_000, at: (0.0, 0.0) };
         f.at = f.center("trigger");
         f
     }
 
     fn center(&self, test_id: &str) -> (f32, f32) {
-        let id = self.host.session().store().find_by_test_id(test_id).expect("mounted");
-        let r = self.host.session().layout_of(id).expect("laid out");
+        let id = self.host.session().expect("session").store().find_by_test_id(test_id).expect("mounted");
+        let r = self.host.session().expect("session").layout_of(id).expect("laid out");
         (r.x + r.width * 0.5, r.y + r.height * 0.5)
     }
 
     fn touch(&mut self, phase: nativeview_backend_skia_desktop::pointer::TouchPhase, id: u64, (x, y): (f32, f32)) {
-        self.host.session_mut().handle_touch_logical(phase, id, x, y, None).expect("touch");
+        self.host.session_mut().expect("session").handle_touch_logical(phase, id, x, y, None).expect("touch");
     }
 
     fn wait(&mut self, ms: u64) {
         self.now_ms += ms;
-        let _ = self.host.session_mut().tick_demand_dt(ms as f32 / 1_000.0, self.now_ms, false);
+        let _ = self.host.session_mut().expect("session").tick_demand_dt(ms as f32 / 1_000.0, self.now_ms, false);
     }
 
     /// The finger rests on the trigger until the menu is open.
@@ -139,7 +139,7 @@ impl Fx {
     }
 
     fn popup_open(&self) -> bool {
-        self.host.session().has_open_transient_overlay()
+        self.host.session().expect("session").has_open_transient_overlay()
     }
 
     /// The point of the painted popup that answers `want` to a scrub.
@@ -147,7 +147,7 @@ impl Fx {
         for y in (0..480).step_by(4) {
             for x in (0..640).step_by(4) {
                 let p = (x as f32, y as f32);
-                if self.host.session().transient_overlay_target(p.0, p.1).is_some_and(&want) {
+                if self.host.session().expect("session").transient_overlay_target(p.0, p.1).is_some_and(&want) {
                     return (p.0 + 3.0, p.1 + 3.0);
                 }
             }
@@ -174,7 +174,7 @@ fn a_finger_opens_the_popup_and_goes_on_to_a_row_or_an_accessory() {
     assert!(!f.popup_open());
 
     f.hold();
-    let button = f.host.session().store().find_by_test_id("like").expect("mounted");
+    let button = f.host.session().expect("session").store().find_by_test_id("like").expect("mounted");
     let like = f.popup_point(|t| t == nativeview_abi::ScrubTarget::Node(button));
     f.drag(like);
     f.touch(Ended, FINGER, like);
@@ -241,5 +241,5 @@ fn a_finger_goes_on_into_the_custom_menu() {
     let at = f.at;
     f.touch(Ended, FINGER, at);
     f.wait(16);
-    assert!(f.take().is_empty() && f.host.session().store().find_by_test_id("content").is_some(), "still finger");
+    assert!(f.take().is_empty() && f.host.session().expect("session").store().find_by_test_id("content").is_some(), "still finger");
 }

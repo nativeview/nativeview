@@ -14,6 +14,8 @@ pub(crate) mod commands;
 pub(crate) mod desktop;
 pub(crate) mod plan;
 #[cfg(test)]
+mod android_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use cache::{

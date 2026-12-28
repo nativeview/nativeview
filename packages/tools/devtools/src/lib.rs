@@ -11,7 +11,6 @@ pub mod a11y;
 mod box_model;
 pub mod dock;
 pub mod inspector;
-mod inspector_pane;
 pub mod palette;
 pub mod perf;
 mod plugin;
@@ -22,6 +21,7 @@ pub mod remote;
 pub mod skia_dock;
 mod source;
 pub mod state;
+pub mod structure;
 mod tables_view;
 mod timeline_pane;
 mod toolbar;
@@ -30,34 +30,34 @@ mod warnings_pane;
 
 use nativeview_abi::{InteractionEvent, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
-use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_ui::{Theme, ThemeProvider};
-use nativeview_view::{view, AnyView, IntoAnyView, Node, Show, View};
+use nativeview_view::{AnyView, IntoAnyView, Node, Show, View, view};
 
 pub use dock::{
-    DevToolsDockMode, DockSplitRects, DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH,
-    DOCK_DIVIDER_THICKNESS, MIN_APP_EXTENT, MIN_PANEL_EXTENT,
+    DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH, DOCK_DIVIDER_THICKNESS, DevToolsDockMode,
+    DockSplitRects, MIN_APP_EXTENT, MIN_PANEL_EXTENT,
 };
-pub use nativeview_view::devtools::{kit, PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin};
+pub use nativeview_view::devtools::{PluginSurfaceView, PluginUiContext, ViewDevToolsPlugin, kit};
 pub use palette::DevToolsPalette;
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::ws_transport::{SharedWsTransport, WsDevToolsTransport};
 pub use remote::{ConnectionStatus, ReconnectFn, RemoteConnectionInfo};
-#[cfg(not(target_arch = "wasm32"))]
-pub use source::async_source::async_source_callback;
-pub use source::edit::{SourceFn, SourceReply};
 #[cfg(feature = "skia")]
 pub use skia_dock::{
-    run_detached_devtools_window, run_detached_devtools_window_with_callbacks, DockedSkiaSession,
+    DockedSkiaSession, run_detached_devtools_window, run_detached_devtools_window_with_callbacks,
 };
+pub use source::edit::{SourceFn, SourceReply};
+#[cfg(not(target_arch = "wasm32"))]
+pub use source::loader::async_source_callback;
 pub use state::{
-    DevToolsCallbacks, DevToolsState, DevToolsTab, FieldEditDraft, FnTransport, SharedTransport,
-    OVERLAY_BOX_MODEL, OVERLAY_PAINT_FLASHES, OVERLAY_PICKER, OVERLAY_STACKING, OVERLAY_WARNINGS,
+    DevToolsCallbacks, DevToolsState, DevToolsTab, FieldEditDraft, FnTransport, OVERLAY_BOX_MODEL,
+    OVERLAY_PAINT_FLASHES, OVERLAY_PICKER, OVERLAY_STACKING, OVERLAY_WARNINGS, SharedTransport,
 };
 
-pub(crate) const MONO_FONT: &str = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+pub(crate) const MONO_FONT: &str =
+    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
 /// Top-level Elements & Styles DevTools panel view backed by [`DevToolsState`].
 pub fn devtools_view(state: DevToolsState) -> impl View {
@@ -87,11 +87,19 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
     let s_plug = state.clone();
 
     let s_key = state.clone();
+    let s_root_sz = state.clone();
+    let s_drag_up = state.clone();
+    let s_drag_cancel = state.clone();
+    let s_ctx = state.clone();
+    let s_ghost = state.clone();
+    state.install_structure_frame_jobs();
+
     let root = Node::new()
         .test_id("nv-devtools-root")
         .style(move || {
             let p = pal();
             TypedStyle::new()
+                .position_relative()
                 .flex_col()
                 .width_pct(100.0)
                 .height_pct(100.0)
@@ -99,16 +107,23 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
                 .bg(p.bg)
                 .text_color(p.text)
         })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            if !cx.event().is_composing()
-                && cx.event().key() == nativeview_abi::key_names::ESCAPE
-                && untrack(|| s_key.editing.get().is_some())
-            {
-                cx.prevent_default();
-                s_key.cancel_edit();
-            }
+        .on_layout(move |cx| {
+            let ev = cx.event();
+            s_root_sz.record_root_size(ev.width(), ev.height());
         })
-        .child(remote::connection_bar::connection_bar_view(state.clone(), pal))
+        .on_pointer(InteractionEvent::PointerUp, move |_| {
+            s_drag_up.finish_tree_drag();
+        })
+        .on_pointer(InteractionEvent::PointerCancel, move |_| {
+            s_drag_cancel.cancel_tree_drag();
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let _ = crate::structure::shortcuts::handle_root_keydown(&s_key, cx);
+        })
+        .child(remote::connection_bar::connection_bar_view(
+            state.clone(),
+            pal,
+        ))
         .child(toolbar::toolbar_view(state.clone(), pal))
         .child(Show::new(
             move || s_tab_el.active_tab.get() == DevToolsTab::Elements,
@@ -137,7 +152,7 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
                         }
                     })
                     .child(tree_pane::tree_pane_view(s_t, pal))
-                    .child(inspector_pane::inspector_pane_view(s_i, pal))
+                    .child(inspector::pane::inspector_pane_view(s_i, pal))
             },
         ))
         .child(Show::new(
@@ -159,7 +174,11 @@ pub fn devtools_view(state: DevToolsState) -> impl View {
         .child(Show::new(
             move || matches!(s_tab_plug.active_tab.get(), DevToolsTab::Plugin(_)),
             move || plugin::pane::plugin_pane_view(s_plug.clone(), pal),
-        ));
+        ))
+        .child(crate::structure::context_menu::tree_context_menu_view(
+            s_ctx, pal,
+        ))
+        .child(crate::structure::drag_view::drag_ghost_view(s_ghost, pal));
 
     let root_view = root.into_any_view();
     view! {

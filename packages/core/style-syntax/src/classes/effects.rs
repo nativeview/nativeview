@@ -94,22 +94,8 @@ pub enum RoundedSideTarget {
 }
 
 /// Corner curve / shape geometry (`corner-squircle`, `corner-round`, `corner-bevel`,
-/// `corner-scoop`, `corner-notch`, `corner-square`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CornerCurveKind {
-    /// `corner-squircle` (continuous superellipse corner).
-    Squircle,
-    /// `corner-round` (standard circular arc corner).
-    Round,
-    /// `corner-bevel` (straight chamfered corner).
-    Bevel,
-    /// `corner-scoop` (concave circular arc corner).
-    Scoop,
-    /// `corner-notch` (concave 90° rectangular step corner).
-    Notch,
-    /// `corner-square` (sharp 90° square corner).
-    Square,
-}
+/// `corner-scoop`, `corner-notch`, `corner-square`), unified onto [`nativeview_tables::CornerShapeKind`].
+pub use nativeview_tables::CornerShapeKind as CornerCurveKind;
 
 /// Font size scale or arbitrary length (`text-xs`..`text-9xl`, `text-[14px]`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,6 +211,10 @@ pub use nativeview_tables::tables::TextTransform as TextTransformKind;
 /// Whitespace handling policy (`whitespace-*`, alias of canonical [`nativeview_tables::tables::WhiteSpace`]).
 pub use nativeview_tables::tables::WhiteSpace as WhiteSpaceKind;
 
+/// Line-wrapping algorithm (`text-wrap`, `text-nowrap`, `text-balance`, `text-pretty`, alias of
+/// canonical [`nativeview_tables::tables::TextWrap`]).
+pub use nativeview_tables::tables::TextWrap as TextWrapKind;
+
 /// Word-breaking / overflow-wrap policy (`break-*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WordBreakKind {
@@ -275,6 +265,9 @@ pub enum ShadowKind {
 
 /// Overflow mode (`overflow-*`, alias of canonical [`nativeview_tables::tables::Overflow`]).
 pub use nativeview_tables::tables::Overflow as OverflowKind;
+/// Scrollbar visibility mode (`scrollbar-auto`, `scrollbar-always`, `scrollbar-none`, alias of
+/// canonical [`nativeview_tables::tables::Scrollbars`]).
+pub use nativeview_tables::tables::Scrollbars as ScrollbarsKind;
 /// Scroll-snap container axis (`snap-none`, `snap-x`, `snap-y`, `snap-both`).
 pub use nativeview_tables::tables::ScrollSnapAxis;
 /// Scroll-snap container strictness (`snap-proximity`, `snap-mandatory`).

@@ -26,7 +26,6 @@ import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvTables
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.mediafit.generated.NvMediaFitValues
 import io.github.nativeview.modules.image.ImageSource
@@ -264,7 +263,7 @@ class NvImageComposeComponentTest {
         for (x in 0 until 4) for (y in 0 until 2) src.setPixel(x, y, if (x < 2) red else blue)
         fun render(framing: MediaFitPlacement.Framing): Bitmap {
             val out = androidx.compose.ui.graphics.ImageBitmap(20, 20)
-            val painter = FramedBitmapPainter(src.asImageBitmap(), framing, FilterQuality.None)
+            val painter = FramedBitmapPainter(src, framing, FilterQuality.None)
             androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
                 Density(1f),
                 androidx.compose.ui.unit.LayoutDirection.Ltr,

@@ -500,6 +500,7 @@ fn layer_group_opacity_blur_and_drop_shadow_without_clipping() {
                     sigma: 2.5,
                     color: ColorRgba::rgba(0, 255, 0, 220),
                 }),
+                ..LayerEffect::default()
             },
             children: Arc::from([SvgItem::Shape(VectorShape::filled(
                 rect_cmds(25.0, 25.0, 36.0, 36.0),

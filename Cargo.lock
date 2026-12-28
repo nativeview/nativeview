@@ -4575,6 +4575,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-app-lifecycle"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-app-lifecycle-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-app-lifecycle",
+ "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-app-scene"
 version = "0.2.0"
 dependencies = [
@@ -4660,6 +4683,29 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-audio"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-audio-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-audio",
+ "nativeview-hybrid-web",
  "nativeview-workspace-hack",
 ]
 
@@ -4908,6 +4954,29 @@ dependencies = [
  "nativeview-workspace-hack",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "nativeview-biometrics"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-biometrics-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-biometrics",
+ "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -5194,6 +5263,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-charts-svg"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-svg",
+ "nativeview-charts",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-gauge-svg",
+ "nativeview-image",
+ "nativeview-image-svg",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "usvg",
+]
+
+[[package]]
 name = "nativeview-charts-tui"
 version = "0.2.0"
 dependencies = [
@@ -5315,6 +5405,7 @@ dependencies = [
  "nativeview-image",
  "nativeview-linking",
  "nativeview-lottie",
+ "nativeview-lsp",
  "nativeview-mdx",
  "nativeview-reactive",
  "nativeview-resources",
@@ -5329,6 +5420,7 @@ dependencies = [
  "nativeview-svg",
  "nativeview-system-env",
  "nativeview-tables",
+ "nativeview-test-driver",
  "nativeview-test-support",
  "nativeview-ui",
  "nativeview-updater",
@@ -5777,7 +5869,6 @@ name = "nativeview-demos"
 version = "0.2.0"
 dependencies = [
  "nativeview-abi",
- "nativeview-blocks",
  "nativeview-gestures",
  "nativeview-glass",
  "nativeview-haptics",
@@ -5787,12 +5878,15 @@ dependencies = [
  "nativeview-primitives",
  "nativeview-reactive",
  "nativeview-shader",
+ "nativeview-shader-macros",
+ "nativeview-shader-skia",
  "nativeview-style",
  "nativeview-tables",
  "nativeview-text-input",
  "nativeview-ui",
  "nativeview-view",
  "nativeview-workspace-hack",
+ "skia-safe",
 ]
 
 [[package]]
@@ -5913,6 +6007,8 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
  "nativeview-bench-schema",
+ "nativeview-biometrics",
+ "nativeview-biometrics-web",
  "nativeview-button-skia",
  "nativeview-button-web",
  "nativeview-camera",
@@ -5937,6 +6033,7 @@ dependencies = [
  "nativeview-date-picker-web",
  "nativeview-date-text",
  "nativeview-date-text-web",
+ "nativeview-demos",
  "nativeview-devtools",
  "nativeview-docs",
  "nativeview-document-extract",
@@ -5952,6 +6049,8 @@ dependencies = [
  "nativeview-golden",
  "nativeview-gpu-canvas",
  "nativeview-graph-layout",
+ "nativeview-haptics",
+ "nativeview-haptics-web",
  "nativeview-hash",
  "nativeview-host-services",
  "nativeview-i18n",
@@ -5974,10 +6073,16 @@ dependencies = [
  "nativeview-media-picker-web",
  "nativeview-motion",
  "nativeview-motion-web",
+ "nativeview-network",
+ "nativeview-network-web",
+ "nativeview-notifications",
+ "nativeview-notifications-web",
  "nativeview-paint-effects",
  "nativeview-paint-effects-web",
  "nativeview-particles",
  "nativeview-particles-web",
+ "nativeview-permissions",
+ "nativeview-permissions-web",
  "nativeview-progress-schema",
  "nativeview-progress-skia",
  "nativeview-progress-web",
@@ -6017,6 +6122,7 @@ dependencies = [
  "nativeview-text-input-web",
  "nativeview-time-picker-skia",
  "nativeview-time-picker-web",
+ "nativeview-timer",
  "nativeview-toggle-skia",
  "nativeview-toggle-web",
  "nativeview-ui",
@@ -6027,6 +6133,7 @@ dependencies = [
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-web-pack",
+ "nativeview-websocket",
  "nativeview-webview",
  "nativeview-webview-web",
  "nativeview-workspace-hack",
@@ -6059,6 +6166,29 @@ dependencies = [
  "nativeview-workspace-hack",
  "roxmltree 0.20.0",
  "tempfile",
+]
+
+[[package]]
+name = "nativeview-drag-out"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-drag-out-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-drag-out",
+ "nativeview-hybrid-web",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -6362,9 +6492,36 @@ name = "nativeview-filesystem-web"
 version = "0.2.0"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
  "nativeview-filesystem",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-resources",
+ "nativeview-workspace-hack",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-fonts"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hash",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-fonts-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-fonts",
  "nativeview-hybrid-web",
  "nativeview-workspace-hack",
 ]
@@ -6392,6 +6549,20 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-gauge-svg"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-svg",
+ "nativeview-gauge",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -6526,6 +6697,7 @@ dependencies = [
  "nativeview-glass",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
@@ -6671,18 +6843,24 @@ dependencies = [
  "criterion",
  "flate2",
  "httpdate",
+ "libc",
  "nativeview-abi",
  "nativeview-ai",
+ "nativeview-app-lifecycle",
  "nativeview-app-scene",
  "nativeview-assets",
+ "nativeview-audio",
+ "nativeview-biometrics",
  "nativeview-camera",
  "nativeview-charts",
  "nativeview-clipboard",
  "nativeview-codec",
  "nativeview-desktop-menu",
  "nativeview-document-extract",
+ "nativeview-drag-out",
  "nativeview-engine",
  "nativeview-filesystem",
+ "nativeview-fonts",
  "nativeview-gestures",
  "nativeview-gpu-canvas",
  "nativeview-graph-layout",
@@ -6693,23 +6871,30 @@ dependencies = [
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-linking",
+ "nativeview-location",
+ "nativeview-lottie",
  "nativeview-math",
  "nativeview-mdx",
  "nativeview-media-fit",
  "nativeview-media-picker",
  "nativeview-motion",
+ "nativeview-network",
  "nativeview-notifications",
+ "nativeview-permissions",
+ "nativeview-print",
  "nativeview-query",
  "nativeview-resources",
  "nativeview-router",
  "nativeview-runtime",
  "nativeview-secure-store",
+ "nativeview-sensors",
  "nativeview-share",
  "nativeview-shortcuts",
  "nativeview-splash",
  "nativeview-storage",
  "nativeview-store",
  "nativeview-style",
+ "nativeview-svg",
  "nativeview-sync",
  "nativeview-system-env",
  "nativeview-tables",
@@ -6719,11 +6904,13 @@ dependencies = [
  "nativeview-vault",
  "nativeview-video",
  "nativeview-web-auth",
+ "nativeview-websocket",
  "nativeview-webview",
  "nativeview-widgets",
  "nativeview-workspace-hack",
  "ring",
  "sha2 0.11.3",
+ "socket2",
  "tempfile",
  "wasmi",
  "wasmparser 0.228.0",
@@ -6908,6 +7095,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "tungstenite",
 ]
 
 [[package]]
@@ -7019,6 +7207,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-icons-lucide"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-icons",
+ "nativeview-icons-lucide",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-icons-macros"
 version = "0.2.0"
 dependencies = [
@@ -7068,6 +7270,22 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
+]
+
+[[package]]
+name = "nativeview-image-svg"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-svg",
+ "nativeview-image",
+ "nativeview-layout",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]
@@ -7278,6 +7496,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-location"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-permissions",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-location-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hybrid-web",
+ "nativeview-location",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-lottie"
 version = "0.2.0"
 dependencies = [
@@ -7346,6 +7588,20 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-lsp"
+version = "0.2.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-edit",
+ "nativeview-style",
+ "nativeview-style-live",
+ "nativeview-style-syntax",
+ "nativeview-view-syntax",
+ "nativeview-workspace-hack",
+ "serde_json",
 ]
 
 [[package]]
@@ -7602,6 +7858,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-network"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-network-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hybrid-web",
+ "nativeview-network",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-notifications"
 version = "0.2.0"
 dependencies = [
@@ -7725,6 +8004,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-permissions"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-permissions-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hybrid-web",
+ "nativeview-permissions",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-physics"
 version = "0.2.0"
 dependencies = [
@@ -7749,6 +8052,7 @@ dependencies = [
  "nativeview-haptics",
  "nativeview-interop",
  "nativeview-layout",
+ "nativeview-motion",
  "nativeview-physics",
  "nativeview-reactive",
  "nativeview-store",
@@ -7759,6 +8063,29 @@ dependencies = [
  "nativeview-timer",
  "nativeview-view",
  "nativeview-web-html",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-print"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-print-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hybrid-web",
+ "nativeview-print",
  "nativeview-workspace-hack",
 ]
 
@@ -7906,6 +8233,7 @@ dependencies = [
  "libc",
  "nativeview-hash",
  "nativeview-progress-schema",
+ "nativeview-test-support",
  "nativeview-web-pack",
  "nativeview-workspace-hack",
  "regex",
@@ -7927,6 +8255,7 @@ dependencies = [
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8082,6 +8411,7 @@ name = "nativeview-search"
 version = "0.2.0"
 dependencies = [
  "criterion",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
 
@@ -8235,6 +8565,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-sensors"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-hybrid-macros",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-sensors-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-hybrid-web",
+ "nativeview-sensors",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-server"
 version = "0.2.0"
 dependencies = [
@@ -8245,6 +8598,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "psl",
 ]
 
 [[package]]
@@ -8373,6 +8727,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-view",
  "nativeview-workspace-hack",
+ "tempfile",
 ]
 
 [[package]]
@@ -8650,6 +9005,7 @@ dependencies = [
  "nativeview-query-view",
  "nativeview-reactive",
  "nativeview-rpc",
+ "nativeview-server",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
@@ -8661,6 +9017,7 @@ dependencies = [
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-workspace-hack",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -9192,6 +9549,8 @@ dependencies = [
  "nativeview-system-env",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -9205,6 +9564,27 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "serde",
+]
+
+[[package]]
+name = "nativeview-test-driver"
+version = "0.2.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-headless",
+ "nativeview-engine",
+ "nativeview-interop",
+ "nativeview-layout",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -9235,6 +9615,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "sys-locale",
+ "unicode-bidi",
  "unicode-script",
  "unicode-segmentation",
 ]
@@ -9306,6 +9687,7 @@ dependencies = [
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-view",
  "nativeview-workspace-hack",
@@ -9571,6 +9953,7 @@ version = "0.2.0"
 dependencies = [
  "accesskit",
  "criterion",
+ "flate2",
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-accessibility-web",
@@ -9650,6 +10033,7 @@ dependencies = [
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-workspace-hack",
+ "ttf-parser",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -9658,6 +10042,7 @@ dependencies = [
 name = "nativeview-updater"
 version = "0.2.0"
 dependencies = [
+ "criterion",
  "nativeview-abi",
  "nativeview-assets",
  "nativeview-codec",
@@ -9888,6 +10273,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-codec",
+ "nativeview-island",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
@@ -9981,6 +10367,7 @@ dependencies = [
  "flate2",
  "nativeview-abi",
  "nativeview-hash",
+ "nativeview-test-support",
  "nativeview-web-delivery",
  "nativeview-workspace-hack",
  "oxc",
@@ -10136,6 +10523,42 @@ dependencies = [
  "talc",
  "tungstenite",
  "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nativeview-websocket"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "futures-util",
+ "getrandom 0.4.4",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-codegen",
+ "nativeview-http",
+ "nativeview-hybrid-macros",
+ "nativeview-workspace-hack",
+ "rcgen",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "url",
+]
+
+[[package]]
+name = "nativeview-websocket-web"
+version = "0.2.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-websocket",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 
@@ -10431,9 +10854,12 @@ dependencies = [
  "tinystr",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "toml",
  "toml_datetime",
+ "toml_edit",
  "toml_parser",
+ "toml_writer",
  "tower",
  "tracing",
  "ttf-parser",
@@ -13541,7 +13967,11 @@ checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite",
 ]
 
@@ -13844,6 +14274,8 @@ dependencies = [
  "httparse",
  "log",
  "rand",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.21",
 ]

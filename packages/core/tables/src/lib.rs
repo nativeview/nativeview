@@ -76,6 +76,7 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+pub use nativeview_abi::{keyboard, reveal};
 pub mod filter;
 pub mod container;
 pub mod font_settings;
@@ -96,7 +97,7 @@ pub mod wide_color;
 
 pub use shape::{
     BoxShape, BoxShapeRes, BoxShapeView, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex,
-    PolyVerticesView, ShapeCmd, ShapeCmdsView, pct, px,
+    PolyVerticesView, ShapeCmd, ShapeCmdsView, ShapeFillRule, ShapePath, pct, px,
 };
 pub use style_layers::{
     dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,
@@ -112,13 +113,15 @@ pub use font_settings::{
     FontVariations, FontVariationsView, MAX_FONT_FEATURE_VALUE, MAX_FONT_SETTINGS,
 };
 pub use tables::AnimationPreset;
+pub use tables::text::{resolve_inherited_text_color, text_of_test_id};
 pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
     node_selectors_of, resolve_focus_visible, style_rules_of, visit_state_style_rules_in_cascade,
     CursorKind, FocusModality, InteractionState,
 };
 pub use layout_ext::{
-    compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
+    clamp_sticky_axis, compute_sticky_offset, compute_sticky_offset_directed, GridItemPlacement,
+    GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
     PositionInsets, PositionMode, RepeatCount,
 };
@@ -146,13 +149,14 @@ pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
     calc_field, Alignment, BlendMode, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv,
     CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType,
-    CornerCurve, CornerShapeKind, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
+    CornerCurve, CornerRadiusMode, CornerShapeKind, CutoutShapesIter, CutoutShapesView, DashAlign,
+    DashPattern, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
     KeyboardDismissMode, MaintainVisibleContentPosition, MaskImage, MaskImageKind, MaskImageRes,
     MaskImageView, MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
     HeroTransitionMode, OverscrollBehavior, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder,
     SharedTransition, SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side,
-    TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
+    StrokeCap, TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
     fading_edge_mask_stops, is_translucent_opacity, ring_outset_extent,
 };
 pub use transform::{

@@ -116,6 +116,38 @@ export class DirectWasmHost {
     };
   }
 
+  /** Whether `serviceId` currently has any active event subscribers. */
+  hasEventListeners(serviceId: number): boolean {
+    const listeners = this.eventListeners.get(serviceId >>> 0);
+    return listeners !== void 0 && listeners.size > 0;
+  }
+
+  /** Delivers a wire-encoded event payload directly without bouncing it through WASM memory. */
+  emitHostEvent(serviceId: number, eventId: number, flags: number, payload: Uint8Array): void {
+    const sid = serviceId >>> 0;
+    const eid = eventId >>> 0;
+    const f = flags >>> 0;
+    const retained = (f & 1) !== 0;
+    const listeners = this.eventListeners.get(sid);
+    if (!retained && (!listeners || listeners.size === 0)) {
+      return;
+    }
+    const ev: NvRawHostEvent = { serviceId: sid, eventId: eid, flags: f, payload };
+    if (retained) {
+      let byEvent = this.retainedEvents.get(sid);
+      if (!byEvent) {
+        byEvent = new Map<number, NvRawHostEvent>();
+        this.retainedEvents.set(sid, byEvent);
+      }
+      byEvent.set(eid, ev);
+    }
+    if (listeners) {
+      for (const ch of Array.from(listeners)) {
+        ch.push(ev);
+      }
+    }
+  }
+
   /** Receives one push event emitted from Rust WASM (`nv_direct.nv_wasm_direct_event_emit`). */
   private emitDirectEvent(serviceId: number, eventId: number, flags: number, ptr: number, len: number): number {
     const view = this.bytesView();
@@ -123,25 +155,11 @@ export class DirectWasmHost {
       return ModStatus.InvalidArg;
     }
     const retained = (flags & 1) !== 0;
-    const listeners = this.eventListeners.get(serviceId);
-    if (!retained && (!listeners || listeners.size === 0)) {
+    if (!retained && !this.hasEventListeners(serviceId)) {
       return ModStatus.Ok;
     }
     const payload = len === 0 ? EMPTY_BYTES : view.slice(ptr, ptr + len);
-    const ev: NvRawHostEvent = { serviceId, eventId, flags, payload };
-    if (retained) {
-      let byEvent = this.retainedEvents.get(serviceId);
-      if (!byEvent) {
-        byEvent = new Map<number, NvRawHostEvent>();
-        this.retainedEvents.set(serviceId, byEvent);
-      }
-      byEvent.set(eventId, ev);
-    }
-    if (listeners) {
-      for (const ch of Array.from(listeners)) {
-        ch.push(ev);
-      }
-    }
+    this.emitHostEvent(serviceId, eventId, flags, payload);
     return ModStatus.Ok;
   }
 

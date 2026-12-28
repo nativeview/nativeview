@@ -32,6 +32,7 @@ struct MacDropTargetInfo {
   NSArray<NSString *> *_cachedDragFiles;
   NSString *_cachedDragText;
   nv::apple::WindowRecordSlot<NvDisplayCutoutReport> _cutout;
+  nv::apple::WindowRecordSlot<NvDisplayCornerRadii> _displayCorners;
   BOOL _viewportRenderedInPass;
 }
 @end

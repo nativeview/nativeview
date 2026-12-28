@@ -6,6 +6,8 @@ use nativeview_primitives::{
     CorridorConfig, FocusTrap, FocusableEntry, HoverCorridor, Orientation, PointerSample,
     PresentationPolicy, Rect, RovingFocus, TypeaheadBuffer,
 };
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{DebugId, Interaction};
 
 fn bench_primitives(c: &mut Criterion) {
     let env = TraitEnvironment::default()
@@ -28,10 +30,27 @@ fn bench_primitives(c: &mut Criterion) {
         b.iter(|| std::hint::black_box(roving.handle_key("ArrowRight")));
     });
 
-    let mut trap = FocusTrap::from_ids(["first", "middle", "last"]);
-    let _ = trap.activate(None);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let root = {
+        let mut tx = store.tx();
+        let r = tx.create();
+        let a = tx.create();
+        let b = tx.create();
+        let c_node = tx.create();
+        for (n, lbl) in [(a, "first"), (b, "middle"), (c_node, "last")] {
+            tx.edit::<DebugId>(n).id(lbl);
+            tx.edit::<Interaction>(n).focusable(true);
+        }
+        tx.set_children(r, &[a, b, c_node]);
+        tx.set_children(NodeId::ROOT, &[r]);
+        tx.commit_into(&mut changes);
+        r
+    };
+    let mut trap = FocusTrap::default();
+    let _ = trap.activate_in_store(&store, root, None);
     c.bench_function("focus_trap_tab_cycle", |b| {
-        b.iter(|| std::hint::black_box(trap.handle_key("Tab", false)));
+        b.iter(|| std::hint::black_box(trap.handle_key_in_store(&store, root, None, "Tab", false)));
     });
 
     let mut ta = TypeaheadBuffer::new();

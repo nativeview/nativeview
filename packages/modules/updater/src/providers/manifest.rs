@@ -22,6 +22,8 @@ use crate::semver::SemVer;
 use crate::spec::{InstallOrigin, PayloadFormat, UpdateInfo, UpdateKind};
 use crate::spi::{CheckContext, FeedFetcher, ProviderCapabilities, UpdateProvider};
 
+use super::check_manifest_feed;
+
 /// Selects whether [`NvManifestProvider`] parses a native release manifest or an OTA manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvManifestMode {
@@ -390,11 +392,7 @@ impl UpdateProvider for NvManifestProvider {
     }
 
     fn check(&self, ctx: &CheckContext) -> Result<Option<UpdateInfo>, UpdaterError> {
-        validate_update_url("endpoint_url", &self.endpoint_url)?;
-        let raw = self
-            .fetcher
-            .fetch_bytes(&self.endpoint_url, MAX_MANIFEST_BYTES as usize)?;
-        self.evaluate_manifest_bytes(&raw, ctx)
+        check_manifest_feed(&*self.fetcher, &self.endpoint_url, |b| self.evaluate_manifest_bytes(b, ctx))
     }
 }
 
@@ -630,20 +628,4 @@ fn parse_delta_entry(
     })
 }
 
-fn parse_opt_str(s: &mut JsonScanner<'_>) -> Result<Option<String>, UpdaterError> {
-    if s.peek_kind()? == JsonValueKind::Null {
-        s.parse_null()?;
-        Ok(None)
-    } else {
-        Ok(Some(s.parse_str()?.into_owned()))
-    }
-}
-
-fn parse_opt_u64(s: &mut JsonScanner<'_>) -> Result<Option<u64>, UpdaterError> {
-    if s.peek_kind()? == JsonValueKind::Null {
-        s.parse_null()?;
-        Ok(None)
-    } else {
-        Ok(Some(s.parse_u64()?))
-    }
-}
+use crate::error::{parse_opt_json_str as parse_opt_str, parse_opt_json_u64 as parse_opt_u64};

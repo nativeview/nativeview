@@ -36,8 +36,30 @@ use std::time::Duration;
 use nativeview_cli::manifest::{DeployChannel, NvManifest};
 
 use crate::net::{
-    send_with_retry, EnvLookup, HttpRequest, HttpResponse, HttpTransport, RetryPolicy, SecretValue,
+    send_with_retry, EnvLookup, HttpMethod, HttpRequest, HttpResponse, HttpTransport, RetryPolicy,
+    SecretValue,
 };
+
+/// Builds a JSON-accepting [`HttpRequest`] authorized with a secret `Bearer` token and optional
+/// timeout from `opts`.
+pub(crate) fn bearer_json_request(
+    method: HttpMethod,
+    url: &str,
+    access_token: &SecretValue,
+    opts: &DeployOptions,
+) -> HttpRequest {
+    let bearer = SecretValue::new(
+        access_token.source_env(),
+        format!("Bearer {}", access_token.expose_secret()),
+    );
+    let mut req = HttpRequest::new(method, url)
+        .header("Accept", "application/json")
+        .secret_header("Authorization", bearer);
+    if let Some(t) = opts.timeout {
+        req = req.timeout(t);
+    }
+    req
+}
 
 pub(crate) use collect::{
     collect_deploy_artifacts, ends_with_ignore_ascii_case, infer_content_type,

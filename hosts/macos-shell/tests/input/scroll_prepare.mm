@@ -410,6 +410,12 @@ static void test_mid_reconcile_same_transaction_drain() {
     if (strong == nil || injected || nodeId != kPrepScroll) return;
     sawReconciling = strong.nvHost.isReconciling == YES;
     injected = true;
+    // Initial newly-subscribed `Scroll(0, 0)` snapshot may already have been emitted on Frame 1;
+    // verify it (if present) and clear so assertions below strictly test mid-reconcile coalescing.
+    const auto initialScrolls = events_of(NV_SCROLL_EVENT_SCROLL, kPrepScroll);
+    CHECK(initialScrolls.size() <= 1u);
+    if (!initialScrolls.empty()) CHECK(std::abs(initialScrolls[0].y) <= 0.5f);
+    ScrollPrepareTestApp::g_events.clear();
     // Queue duplicate SCROLL and PREPARE events mid-reconcile: latest values must coalesce and drain inline.
     [strong.nvHost dispatchScrollOnNodeId:kPrepScroll x:0.0f y:50.0f contentWidth:300.0f contentHeight:2000.0f];
     [strong.nvHost dispatchScrollOnNodeId:kPrepScroll x:0.0f y:250.0f contentWidth:300.0f contentHeight:2000.0f];

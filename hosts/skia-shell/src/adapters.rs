@@ -6,7 +6,10 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Instant;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, ScrubTarget, SurfaceId, TimestampUs};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, NodeId, ScrubTarget, SurfaceId, TimestampUs,
+    MAX_PASTE_FILES, MAX_PASTE_PAYLOAD_BYTES, NV_PASTE_FILE_HEADER_BYTES, NV_PASTE_HEADER_BYTES,
+};
 use nativeview_app_scene::{
     AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
     FlyoutSizing as ModFlyoutSizing, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
@@ -18,6 +21,7 @@ use nativeview_backend_skia_desktop::{
     ShellSkiaBackend, SurfaceOpenRequest, TextExchange, TransientOverlayHost,
 };
 use nativeview_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
+use nativeview_engine::{PasteClipboardFile, PasteClipboardSnapshot};
 use nativeview_context_menu::ContextMenu;
 use nativeview_context_menu_skia::{ContextMenuPaintLayer, ContextMenuSkiaSystem};
 use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
@@ -286,9 +290,109 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
 
 pub(crate) struct ClipboardTextExchange(pub(crate) FallbackClipboard<Arc<NativeClipboard>>);
 
+fn guess_paste_mime(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|s| s.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("txt" | "md") => "text/plain",
+        Some("html" | "htm") => "text/html",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+impl ClipboardTextExchange {
+    fn read_paste_snapshot_once(&self) -> (PasteClipboardSnapshot, bool) {
+        use std::io::Read as _;
+        let (mut text, mut html) = match self.0.read_rich().ok().flatten() {
+            Some(r) => (r.plain_text, r.html),
+            None => (self.0.read_text().ok().flatten(), None),
+        };
+        let mut truncated = false;
+        let cap = MAX_PASTE_PAYLOAD_BYTES.saturating_sub(NV_PASTE_HEADER_BYTES as usize);
+        if text.as_ref().is_some_and(|t| t.len() > cap) {
+            text = None;
+            truncated = true;
+        }
+        let mut budget = cap.saturating_sub(text.as_ref().map_or(0, String::len));
+        if html.as_ref().is_some_and(|h| h.len() > budget) {
+            html = None;
+            truncated = true;
+        }
+        budget = budget.saturating_sub(html.as_ref().map_or(0, String::len));
+        let mut files = Vec::new();
+        let mut did_multi_format_read = false;
+        if let Ok(Some(paths)) = self.0.read_files() {
+            did_multi_format_read |= !paths.is_empty();
+            for p_str in paths {
+                if files.len() >= MAX_PASTE_FILES {
+                    truncated = true;
+                    break;
+                }
+                let path = std::path::Path::new(&p_str);
+                let Ok(file) = std::fs::File::open(path) else { continue };
+                let Ok(meta) = file.metadata() else { continue };
+                if !meta.is_file() { continue; }
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+                let mime = guess_paste_mime(path).to_owned();
+                let overhead = (NV_PASTE_FILE_HEADER_BYTES as usize)
+                    .saturating_add(name.len())
+                    .saturating_add(mime.len());
+                if overhead > budget || meta.len() > (budget - overhead) as u64 {
+                    truncated = true;
+                    continue;
+                }
+                let max_bytes = budget - overhead;
+                let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+                if file.take((max_bytes as u64).saturating_add(1)).read_to_end(&mut bytes).is_err() {
+                    continue;
+                }
+                if bytes.len() > max_bytes {
+                    truncated = true;
+                    continue;
+                }
+                budget -= overhead.saturating_add(bytes.len());
+                files.push(PasteClipboardFile { name, mime, bytes });
+            }
+        }
+        if files.is_empty()
+            && let Ok(Some(png)) = self.0.read_image_png()
+            && !png.is_empty()
+        {
+            did_multi_format_read = true;
+            let name = "clipboard.png".to_owned();
+            let mime = "image/png".to_owned();
+            let need = (NV_PASTE_FILE_HEADER_BYTES as usize)
+                .saturating_add(name.len())
+                .saturating_add(mime.len())
+                .saturating_add(png.len());
+            if need <= budget {
+                files.push(PasteClipboardFile { name, mime, bytes: png });
+            } else {
+                truncated = true;
+            }
+        }
+        (PasteClipboardSnapshot { text, html, files, truncated }, did_multi_format_read)
+    }
+}
+
 impl TextExchange for ClipboardTextExchange {
     fn get_text(&mut self) -> Option<String> { self.0.read_text().ok().flatten() }
     fn set_text(&mut self, text: &str) -> bool { self.0.write_text(text).is_ok() }
+    fn get_paste_snapshot(&mut self) -> PasteClipboardSnapshot {
+        // Best-effort coherence across OS clipboard APIs without a cross-format atomic
+        // transaction: when multi-format sub-reads ran (files/images), verify plain text did not
+        // change concurrently mid-read and retry once if it did.
+        let (snap, multi) = self.read_paste_snapshot_once();
+        if multi && self.0.read_text().ok().flatten() != snap.text {
+            return self.read_paste_snapshot_once().0;
+        }
+        snap
+    }
 }
 
 pub(crate) struct ContextMenuOverlayAdapter {
@@ -306,6 +410,9 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
     fn is_open(&self) -> bool { self.system.is_open() }
     fn try_open_at(&mut self, store: &NodeStore, target: NodeId, x: f32, y: f32, view_w: f32, view_h: f32, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf, touch: bool) -> bool {
         self.system.open_for_ancestor(store, target, x, y, view_w, view_h, surface, timestamp, events, touch)
+    }
+    fn try_open_in_backend(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, target: NodeId, x: f32, y: f32, view_w: f32, view_h: f32, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf, touch: bool) -> bool {
+        self.system.open_for_ancestor_in_backend(backend, store, target, x, y, view_w, view_h, surface, timestamp, events, touch)
     }
     fn long_press_trigger(&self) -> Option<fn(&NodeStore, NodeId) -> bool> {
         Some(|store, node| store.try_row::<ContextMenu>(node).is_some_and(|m| !m.disabled()))
@@ -335,9 +442,20 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
         let consumed = self.system.handle_pointer_down(x, y, surface, timestamp, events);
         OverlayInputOutcome { consumed, visual_changed: consumed }
     }
+    fn handle_pointer_down_in_backend(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, x: f32, y: f32, _button: u8, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
+        let consumed = self.system.handle_pointer_down_in_backend(backend, store, x, y, surface, timestamp, events);
+        OverlayInputOutcome { consumed, visual_changed: consumed }
+    }
     fn scrub_target(&self, x: f32, y: f32) -> Option<ScrubTarget> { self.system.scrub_target(x, y) }
+    fn scrub_target_in_backend(&self, backend: &ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<ScrubTarget> {
+        self.system.scrub_target_in_backend(backend, store, x, y)
+    }
     fn handle_key(&mut self, key: &str, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
         let consumed = self.system.handle_key(key, surface, timestamp, events);
+        OverlayInputOutcome { consumed, visual_changed: consumed }
+    }
+    fn handle_key_in_backend(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, key: &str, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> OverlayInputOutcome {
+        let consumed = self.system.handle_key_in_backend(backend, store, key, surface, timestamp, events);
         OverlayInputOutcome { consumed, visual_changed: consumed }
     }
     fn dismiss(&mut self, surface: SurfaceId, timestamp: TimestampUs, events: Option<&mut EventBatchBuf>) -> bool {
@@ -346,10 +464,11 @@ impl TransientOverlayHost for ContextMenuOverlayAdapter {
     fn sync_after_commit(&mut self, store: &NodeStore, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
         self.system.sync_from_store_with_events(store, surface, timestamp, events)
     }
+    fn sync_after_commit_in_backend(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, surface: SurfaceId, timestamp: TimestampUs, events: &mut EventBatchBuf) -> bool {
+        self.system.sync_from_store_in_backend(backend, store, surface, timestamp, events)
+    }
     fn prepare_paint(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, default_is_dark: bool) {
-        self.layer.prepare(&self.system, store, default_is_dark, |id| {
-            backend.layout_tree().scene().effective_visual(store, id)
-        });
+        self.layer.prepare_with_backend(&self.system, backend, store, default_is_dark);
     }
     fn paint_layer(&self) -> Option<&dyn PaintLayer> {
         self.layer.is_active().then_some(&self.layer as &dyn PaintLayer)

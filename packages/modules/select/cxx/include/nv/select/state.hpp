@@ -180,6 +180,14 @@ template <typename Probe>
       [&](float min_h) { return measure_select_leaf(input, out_w, out_h, min_h); });
 }
 
+template <typename Self>
+[[nodiscard]] inline bool measure_native_select_leaf(
+    const Self* self, bool (Self::*probe_fn)(const NvLeafMeasureInput&, float&, float&) const,
+    const NvLeafMeasureInput& input, host::LeafNativeHeight& last, float& out_w, float& out_h) noexcept {
+  return measure_native_select_leaf(
+      input, last, [&](float& w, float& h) { return (self->*probe_fn)(input, w, h); }, out_w, out_h);
+}
+
 /// Encodes an optional zero-based option index into `payload[0]` (`kSelectNone` for `nullopt`).
 [[nodiscard]] constexpr uint32_t encode_select_index(std::optional<size_t> index) noexcept {
   if (!index.has_value() || *index >= static_cast<size_t>(kSelectNone)) return kSelectNone;

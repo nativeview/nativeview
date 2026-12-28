@@ -17,7 +17,7 @@ use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout, Te
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_studio_workspace_app::{
-    AccentTheme, ActiveView, CornerRadiusMode, DensityMode, LayoutEngineMode, StudioWorkspaceModule,
+    AccentTheme, ActiveView, StudioCornerRadius, DensityMode, LayoutEngineMode, StudioWorkspaceModule,
 };
 
 #[test]
@@ -78,7 +78,7 @@ fn frame0_nv02_and_state_file_boot_restore_and_responsive_viewport() {
         ActiveView::ChannelEngineering
     );
     assert_eq!(expected_state.current.studio.accent, AccentTheme::Violet);
-    assert_eq!(expected_state.current.studio.radius, CornerRadiusMode::Pill);
+    assert_eq!(expected_state.current.studio.radius, StudioCornerRadius::Pill);
     assert!(expected_state.current.studio.xray);
 
     let saved_state_bytes = app.snapshot_state().to_vec();

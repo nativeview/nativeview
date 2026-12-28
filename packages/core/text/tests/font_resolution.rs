@@ -375,9 +375,9 @@ fn synchronous_full_system_fonts_loads_complete_db_without_async_race() {
     let mut runs = ShapedRuns::default();
     assert!(engine.shape_runs("Sync Export", 18.0, 700, TextAlign::Left, None, 0.0, &mut runs));
     assert!(!runs.glyphs.is_empty());
-    let g = runs.glyphs.iter().find(|g| g.glyph_id != 0).expect("glyph");
+    let g = runs.glyphs.iter().find(|g| g.glyph_id.raw() != 0).expect("glyph");
     let outline = engine
-        .glyph_outline(g.font_id, g.glyph_id, 700, &[])
+        .glyph_outline(g.font_id, g.glyph_id.raw(), 700, &[])
         .expect("outline");
     assert!(outline.units_per_em > 0 && !outline.commands.is_empty());
 
@@ -419,4 +419,84 @@ fn synchronous_full_system_fonts_loads_complete_db_without_async_race() {
     }
 
     let _ = fontdb::ID::dummy();
+}
+
+#[test]
+fn placeholder_rtl_emergency_break_newline_space_and_overline() {
+    use nativeview_layout::{paragraph_text_str, ParagraphStore, ResolvedTextStyle};
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{
+        core_realization_order, register_core_tables, Direction, Display, Layout, OverflowWrap,
+        TextContent, TextDecoration, Typography, WhiteSpace,
+    };
+
+    register_core_tables();
+    let engine = CosmicTextEngine::new();
+
+    // 1. RTL emergency word-breaking must produce monotonic `TextLine::start..end` (head on line 1, tail on line 2).
+    let (mut store, mut paras, mut changes) = (NodeStore::new(), ParagraphStore::new(), ChangeSet::default());
+    store.set_realization_order(core_realization_order());
+    let (para_rtl, para_nl) = {
+        let mut tx = store.tx();
+        let [p_rtl, w1, t_rtl, p_nl, w2, t_nl] = [(); 6].map(|_| tx.create());
+        tx.edit::<Layout>(p_rtl).direction(Direction::Rtl);
+        tx.edit::<Typography>(p_rtl).font_size(16.0).overflow_wrap(OverflowWrap::Anywhere).text_decoration(TextDecoration::OVERLINE);
+        tx.edit::<TextContent>(p_rtl).text("");
+        tx.edit::<Layout>(w1).display(Display::InlineBlock).width(Length::points(12.0)).height(Length::points(12.0));
+        tx.edit::<TextContent>(t_rtl).text("مرحبابالعالمالكبيرجدا");
+        tx.set_children(p_rtl, &[t_rtl, w1]);
+
+        tx.edit::<Typography>(p_nl).font_size(16.0).white_space(WhiteSpace::PreWrap).text_decoration(TextDecoration::OVERLINE);
+        tx.edit::<TextContent>(p_nl).text("");
+        tx.edit::<Layout>(w2).display(Display::InlineBlock).width(Length::points(12.0)).height(Length::points(12.0));
+        tx.edit::<TextContent>(t_nl).text("hi\n  indented");
+        tx.set_children(p_nl, &[t_nl, w2]);
+        tx.set_children(NodeId::ROOT, &[p_rtl, p_nl]);
+        tx.commit_into(&mut changes);
+        (p_rtl, p_nl)
+    };
+    let _ = paras.recompile_paragraph(&store, para_rtl, ResolvedTextStyle::default(), true, None, None);
+    let _ = paras.recompile_paragraph(&store, para_nl, ResolvedTextStyle::default(), false, None, None);
+
+    let span_of = |owner: NodeId, v: &nativeview_abi::NvTextParagraphView| nativeview_abi::NvParagraphSpan {
+        owner_node_id: owner,
+        max_lines: v.max_lines,
+        text_align: v.text_align,
+        white_space: v.white_space,
+        word_break: v.word_break,
+        overflow_wrap: v.overflow_wrap,
+        base_direction: v.base_direction,
+        text_wrap: v.text_wrap,
+        flags: v.flags,
+        ..nativeview_abi::NvParagraphSpan::default()
+    };
+
+    let v_rtl = paras.paragraph_view(&store, para_rtl).expect("rtl view");
+    let mut sp_rtl = nativeview_compositor::SceneParagraph::default();
+    sp_rtl.update_from_view(&store, para_rtl, &v_rtl, span_of(para_rtl, &v_rtl), None, None, None, false);
+    let tl_rtl = engine.paragraph_text_layout(&sp_rtl, 42.0);
+    assert!(tl_rtl.lines.len() >= 2, "narrow RTL word must wrap: {:?}", tl_rtl.lines);
+    assert!(
+        tl_rtl.lines[0].start < tl_rtl.lines[1].start && tl_rtl.lines[0].end <= tl_rtl.lines[1].start,
+        "RTL emergency break lines must be logically monotonic: {:?}",
+        tl_rtl.lines
+    );
+
+    // 2. Leading spaces directly after `\n` must be preserved (not stripped as soft-wrap spaces),
+    //    and `TextDecoration::OVERLINE` must emit decoration strokes on placeholder paragraphs.
+    let v_nl = paras.paragraph_view(&store, para_nl).expect("nl view");
+    let mut sp_nl = nativeview_compositor::SceneParagraph::default();
+    sp_nl.update_from_view(&store, para_nl, &v_nl, span_of(para_nl, &v_nl), None, None, None, false);
+    let tl_nl = engine.paragraph_text_layout(&sp_nl, 240.0);
+    assert!(tl_nl.lines.len() >= 2, "hard break must produce >=2 lines");
+    let nl_text = paragraph_text_str(&v_nl).as_bytes();
+    let line2_first_nonspace = tl_nl.clusters[tl_nl.lines[1].clusters.clone()]
+        .iter()
+        .find(|c| nl_text.get(c.start..c.end) != Some(b" "))
+        .expect("indented cluster");
+    assert!(line2_first_nonspace.x > 2.0, "leading spaces after \\n must indent line 2: {line2_first_nonspace:?}");
+
+    let mut shaped = nativeview_text::ShapedParagraph::default();
+    assert!(engine.shape_paragraph(&sp_nl, 240.0, &mut shaped));
+    assert!(!shaped.decor_rects.is_empty(), "TextDecoration::OVERLINE must emit decor strokes in placeholder path");
 }

@@ -44,7 +44,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_native_component::{
     placeholder_label, NativeComponent, NativeComponentProps, NATIVE_COMPONENT_MAX_NAME_BYTES,
     NATIVE_COMPONENT_PLACEHOLDER_FILL_RGBA, NATIVE_COMPONENT_PLACEHOLDER_STROKE_RGBA,
@@ -110,11 +112,13 @@ fn paint_placeholder(name: &str, target: &PluginCanvas<'_>) {
     target.draw_text(&placeholder_label(name), 4.0, 4.0, style);
 }
 
-impl SkiaTableSystem for NativeComponentSkiaSystem {
+impl CompositorTableSystem for NativeComponentSkiaSystem {
     fn slot(&self) -> TableSlot {
         NativeComponent::slot()
     }
+}
 
+impl SkiaTableSystem for NativeComponentSkiaSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<NativeComponent>(node) else {
             return false;

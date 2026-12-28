@@ -75,7 +75,7 @@ impl PanRec {
             GestureState::Undetermined => {
                 self.restart(cx.centroid(), cx.kind(), cx.ts);
                 if let Some(ms) = self.cfg.activate_after_long_press_ms {
-                    cx.rc.set_deadline(ms);
+                    cx.rc.set_deadline(ms.raw());
                 }
                 Step::Begin
             }

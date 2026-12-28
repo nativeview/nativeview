@@ -7,13 +7,13 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow};
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
+use crate::MONO_FONT;
 use crate::a11y::{
-    compute_a11y_comparison, diagnostic_spec_for_code, A11yComparisonRow, A11yParityStatus,
-    OsA11yTreeSnapshot,
+    A11yComparisonRow, A11yParityStatus, OsA11yTreeSnapshot, compute_a11y_comparison,
+    diagnostic_spec_for_code,
 };
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
-use crate::MONO_FONT;
 
 /// Renders the Accessibility Comparison Panel (`A11y` tab).
 pub(crate) fn a11y_pane_view(
@@ -304,7 +304,8 @@ fn a11y_body_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
         );
     } else {
         for (row_idx, row) in visible_rows {
-            compare_card = compare_card.child(comparison_row_view(state.clone(), pal, row_idx, row));
+            compare_card =
+                compare_card.child(comparison_row_view(state.clone(), pal, row_idx, row));
         }
     }
 
@@ -362,7 +363,7 @@ fn issue_row_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     issue: &A11yIssueWire,
     dark_mode: bool,
 ) -> impl View + use<P> {
-    let nid = issue.node_id;
+    let nid = issue.node_id.raw();
     let code = issue.code.clone();
     let spec = diagnostic_spec_for_code(&code, dark_mode);
     let is_err = issue.severity == A11ySeverity::Error;
@@ -515,7 +516,7 @@ fn comparison_row_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
             if n.focusable { flags.push("focusable".to_owned()); }
             if n.disabled { flags.push("disabled".to_owned()); }
             let fl = if flags.is_empty() { String::new() } else { format!(" ({})", flags.join(", ")) };
-            format!("#{} {role}{name}{fl}", n.node_id)
+            format!("#{} {role}{name}{fl}", n.node_id.raw())
         }
         None => "— (not in SemanticTree)".to_owned(),
     };

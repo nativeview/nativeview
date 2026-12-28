@@ -142,27 +142,27 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
     };
     let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, opts, SkiaHostServices::new())
         .expect("skia shell host");
-    host.session_mut().render_and_rasterize().expect("initial render");
-    assert!(!host.session().has_open_transient_overlay());
+    host.session_mut().expect("session").render_and_rasterize().expect("initial render");
+    assert!(!host.session().expect("session").has_open_transient_overlay());
 
-    let trigger_id = host.session().store().find_by_test_id("cm-trigger").expect("trigger");
-    let trig_rect = host.session().layout_of(trigger_id).expect("trigger rect");
-    let before_open = host.session().pixel_buffer().clone();
+    let trigger_id = host.session().expect("session").store().find_by_test_id("cm-trigger").expect("trigger");
+    let trig_rect = host.session().expect("session").layout_of(trigger_id).expect("trigger rect");
+    let before_open = host.session().expect("session").pixel_buffer().clone();
 
     // 1. Secondary click (button = 2) inside trigger opens the context menu and paints top-layer
     //    overlay pixels well outside the 140x44 trigger bounds.
     let cx = trig_rect.x + trig_rect.width * 0.5;
     let cy = trig_rect.y + trig_rect.height * 0.5;
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
             .expect("right click")
     );
-    assert!(host.session().has_open_transient_overlay());
+    assert!(host.session().expect("session").has_open_transient_overlay());
     assert!(log.lock().unwrap().contains(&"did_open"));
 
     // Verify top-layer paint actually drew outside the trigger rect (not clipped by trigger).
-    let after_open = host.session().pixel_buffer();
+    let after_open = host.session().expect("session").pixel_buffer();
     let mut changed_outside_trigger = 0usize;
     for y in (trig_rect.y as u32 + trig_rect.height as u32 + 4)..470 {
         for x in 10..630 {
@@ -178,13 +178,13 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
 
     // 2. Find the placed interactive accessory from the live `ContextMenuSkiaSystem` in registry
     //    or via deterministic stack coordinates; click first reaction button -> keeps menu open!
-    let store_ref = host.session().store();
+    let store_ref = host.session().expect("session").store();
     let acc_keep = store_ref.find_by_test_id("acc-keep").expect("acc-keep");
     let acc_dismiss = store_ref.find_by_test_id("acc-dismiss").expect("acc-dismiss");
     // Locate accessory button centers by computing the exact same stack layout used by Skia!
     let mut dummy_ev = nativeview_abi::EventBatchBuf::new();
     let probe = nativeview_context_menu_skia::ContextMenuPopupState::open(
-        host.session().store(),
+        host.session().expect("session").store(),
         trigger_id,
         cx,
         cy,
@@ -208,24 +208,24 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
 
     // Hover move while open does not leak or crash.
     let _ = host
-        .session_mut()
+        .session_mut().expect("session")
         .handle_pointer_move_logical(probe.origin_x + 20.0, probe.origin_y + 40.0)
         .expect("hover");
-    assert!(host.session().has_open_transient_overlay());
+    assert!(host.session().expect("session").has_open_transient_overlay());
 
     // Click "acc-keep": dispatches Press to acc-keep and keeps the menu open!
     let kx = keep_hit.x + keep_hit.width * 0.5;
     let ky = keep_hit.y + keep_hit.height * 0.5;
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(kx, ky, 0, ModifiersState::empty())
             .expect("click keep")
     );
     let _ = host
-        .session_mut()
+        .session_mut().expect("session")
         .handle_pointer_up_logical_ex(kx, ky, 0, ModifiersState::empty())
         .expect("up keep");
-    assert!(host.session().has_open_transient_overlay(), "interactive accessory click keeps menu open");
+    assert!(host.session().expect("session").has_open_transient_overlay(), "interactive accessory click keeps menu open");
     assert!(log.lock().unwrap().contains(&"acc:keep"));
 
     // 3. Click "acc-dismiss": invokes `use_context_menu_dismiss()` -> bumps `dismiss_revision` ->
@@ -233,35 +233,35 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
     let dx = dismiss_hit.x + dismiss_hit.width * 0.5;
     let dy = dismiss_hit.y + dismiss_hit.height * 0.5;
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(dx, dy, 0, ModifiersState::empty())
             .expect("click dismiss")
     );
     let _ = host
-        .session_mut()
+        .session_mut().expect("session")
         .handle_pointer_up_logical_ex(dx, dy, 0, ModifiersState::empty())
         .expect("up dismiss");
-    assert!(!host.session().has_open_transient_overlay(), "dismiss_revision bump must close menu");
+    assert!(!host.session().expect("session").has_open_transient_overlay(), "dismiss_revision bump must close menu");
     assert!(log.lock().unwrap().contains(&"acc:dismiss"));
     assert!(log.lock().unwrap().contains(&"did_close"));
 
     // 4. Reopen and light-dismiss over the background button: must close menu and NOT press bg-btn!
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
             .expect("reopen")
     );
-    assert!(host.session().has_open_transient_overlay());
+    assert!(host.session().expect("session").has_open_transient_overlay());
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(520.0, 400.0, 0, ModifiersState::empty())
             .expect("light dismiss down")
     );
     let _ = host
-        .session_mut()
+        .session_mut().expect("session")
         .handle_pointer_up_logical_ex(520.0, 400.0, 0, ModifiersState::empty())
         .expect("light dismiss up");
-    assert!(!host.session().has_open_transient_overlay());
+    assert!(!host.session().expect("session").has_open_transient_overlay());
     assert!(
         !log.lock().unwrap().contains(&"bg_press"),
         "light-dismiss pointer-up must not leak Press to underlying scene"
@@ -272,22 +272,22 @@ fn skia_shell_context_menu_right_click_top_layer_paint_accessories_and_dismiss_r
     //    and closes menu in one continuous gesture!
     log.lock().unwrap().clear();
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
             .expect("scrub reopen")
     );
-    assert!(host.session().has_open_transient_overlay());
+    assert!(host.session().expect("session").has_open_transient_overlay());
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_pointer_move_logical(dx, dy)
             .expect("scrub move onto dismiss")
     );
     let _ = host
-        .session_mut()
+        .session_mut().expect("session")
         .handle_pointer_up_logical_ex(dx, dy, 2, ModifiersState::empty())
         .expect("scrub release");
     assert!(log.lock().unwrap().contains(&"acc:dismiss"), "release over scrubbed accessory must fire Press");
-    assert!(!host.session().has_open_transient_overlay(), "dismiss accessory must close menu on scrub release");
+    assert!(!host.session().expect("session").has_open_transient_overlay(), "dismiss accessory must close menu on scrub release");
 }
 
 #[test]
@@ -353,47 +353,173 @@ fn skia_shell_context_menu_shift_f10_keyboard_navigation_and_deferred_resolution
     };
     let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, opts, SkiaHostServices::new())
         .expect("skia shell host");
-    host.session_mut().render_and_rasterize().expect("initial render");
+    host.session_mut().expect("session").render_and_rasterize().expect("initial render");
 
-    let trigger_id = host.session().store().find_by_test_id("kbd-trigger").expect("trigger");
-    assert!(host.session_mut().focus_node(Some(trigger_id)).expect("focus"));
+    let trigger_id = host.session().expect("session").store().find_by_test_id("kbd-trigger").expect("trigger");
+    assert!(host.session_mut().expect("session").focus_node(Some(trigger_id)).expect("focus"));
 
     // 1. Shift+F10 opens the context menu and resolves Deferred(77) -> Action(78) live!
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_keydown("F10", false, false, true, false)
             .expect("Shift+F10")
     );
-    assert!(host.session().has_open_transient_overlay(), "Shift+F10 must open context menu");
+    assert!(host.session().expect("session").has_open_transient_overlay(), "Shift+F10 must open context menu");
 
     // 2. ArrowDown moves from Copy (10) -> Translate (78, resolved from Deferred 77!), Enter activates 78 & closes!
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_keydown("ArrowDown", false, false, false, false)
             .expect("ArrowDown")
     );
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_keydown("Enter", false, false, false, false)
             .expect("Enter")
     );
-    assert!(!host.session().has_open_transient_overlay());
+    assert!(!host.session().expect("session").has_open_transient_overlay());
     assert_eq!(*actions.lock().unwrap(), vec![78], "resolved deferred item 78 must be navigable and activatable");
     assert_eq!(*closed_count.lock().unwrap(), 1);
 
     // 3. Reopen via Shift+F10 and dismiss via Escape without triggering any action.
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_keydown("F10", false, false, true, false)
             .expect("Shift+F10 reopen")
     );
-    assert!(host.session().has_open_transient_overlay());
+    assert!(host.session().expect("session").has_open_transient_overlay());
     assert!(
-        host.session_mut()
+        host.session_mut().expect("session")
             .handle_keydown("Escape", false, false, false, false)
             .expect("Escape")
     );
-    assert!(!host.session().has_open_transient_overlay());
+    assert!(!host.session().expect("session").has_open_transient_overlay());
     assert_eq!(*actions.lock().unwrap(), vec![78]);
     assert_eq!(*closed_count.lock().unwrap(), 2);
+}
+
+#[test]
+fn skia_shell_custom_context_menu_mouse_down_scrub_and_short_right_click() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let picked: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    let picked_a = Arc::clone(&picked);
+    let picked_b = Arc::clone(&picked);
+
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        let picked_a = Arc::clone(&picked_a);
+        let picked_b = Arc::clone(&picked_b);
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .width_px(640.0)
+                    .height_px(480.0)
+                    .padding_x(24.0)
+                    .padding_y(24.0),
+            )
+            .child(
+                context_menu::Root::builder()
+                    .presentation(PresentationPolicy::CUSTOM)
+                    .children(AnyView::new((
+                        context_menu::Trigger::builder()
+                            .test_id("custom-cm-trigger")
+                            .nv_style(
+                                TypedStyle::new()
+                                    .width_px(160.0)
+                                    .height_px(48.0)
+                                    .background(ColorRgba::rgb(30, 41, 59)),
+                            )
+                            .children(AnyView::new(Text("Custom Right-Click")))
+                            .build(),
+                        context_menu::Content::builder()
+                            .nv_style(
+                                TypedStyle::new()
+                                    .width_px(200.0)
+                                    .background(ColorRgba::rgb(255, 255, 255)),
+                            )
+                            .children(ChildrenFn::new(move || {
+                                let pa = Arc::clone(&picked_a);
+                                let pb = Arc::clone(&picked_b);
+                                AnyView::new((
+                                    context_menu::Item::builder()
+                                        .test_id("custom-item-a")
+                                        .nv_style(TypedStyle::new().height_px(36.0))
+                                        .on_select(move |()| pa.lock().unwrap_or_else(|e| e.into_inner()).push("a"))
+                                        .children(AnyView::new(Text("Rename")))
+                                        .build(),
+                                    context_menu::Item::builder()
+                                        .test_id("custom-item-b")
+                                        .nv_style(TypedStyle::new().height_px(36.0))
+                                        .on_select(move |()| pb.lock().unwrap_or_else(|e| e.into_inner()).push("b"))
+                                        .children(AnyView::new(Text("Duplicate")))
+                                        .build(),
+                                ))
+                            }))
+                            .build(),
+                    )))
+                    .build(),
+            )
+    });
+
+    let opts = DesktopPreviewOptions {
+        width: 640.0,
+        height: 480.0,
+        scale_factor: 1.0,
+        show_hud: false,
+        ..Default::default()
+    };
+    let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, opts, SkiaHostServices::new())
+        .expect("skia shell host");
+    host.session_mut().expect("session")
+        .replica_mut()
+        .backend_mut()
+        .layout_tree_mut()
+        .scene_mut()
+        .set_context_menu_on_secondary_down(true);
+    host.session_mut().expect("session").render_and_rasterize().expect("initial render");
+
+    let trigger_id = host.session().expect("session").store().find_by_test_id("custom-cm-trigger").expect("trigger");
+    let trig = host.session().expect("session").layout_of(trigger_id).expect("trigger rect");
+    let (cx, cy) = (trig.x + trig.width * 0.5, trig.y + trig.height * 0.5);
+
+    // 1. Short right-click opens on button-down and stays open on release without selecting anything.
+    let _ = host
+        .session_mut().expect("session")
+        .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
+        .expect("right down");
+    assert!(
+        host.session().expect("session").store().find_by_test_id("custom-item-b").is_some(),
+        "Custom context menu must open immediately on secondary button-down"
+    );
+    let _ = host
+        .session_mut().expect("session")
+        .handle_pointer_up_logical_ex(cx + 2.0, cy + 2.0, 2, ModifiersState::empty())
+        .expect("short right up");
+    assert!(picked.lock().unwrap_or_else(|e| e.into_inner()).is_empty(), "short right-click must not select an item");
+    assert!(
+        host.session().expect("session").store().find_by_test_id("custom-item-b").is_some(),
+        "short right-click must leave Custom menu open"
+    );
+
+    // Close via Escape.
+    let _ = host.session_mut().expect("session").handle_keydown("Escape", false, false, false, false).expect("esc");
+    assert!(host.session().expect("session").store().find_by_test_id("custom-item-b").is_none());
+
+    // 2. Continuous right button-down -> drag onto item B -> release activates item B and closes!
+    let _ = host
+        .session_mut().expect("session")
+        .handle_pointer_down_logical(cx, cy, 2, ModifiersState::empty())
+        .expect("scrub down");
+    let item_b = host.session().expect("session").store().find_by_test_id("custom-item-b").expect("item b");
+    let br = host.session().expect("session").layout_of(item_b).expect("item b rect");
+    let (bx, by) = (br.x + br.width * 0.5, br.y + br.height * 0.5);
+    let _ = host.session_mut().expect("session").handle_pointer_move_logical(bx, by).expect("scrub move");
+    let _ = host
+        .session_mut().expect("session")
+        .handle_pointer_up_logical_ex(bx, by, 2, ModifiersState::empty())
+        .expect("scrub up");
+    assert_eq!(*picked.lock().unwrap_or_else(|e| e.into_inner()), vec!["b"], "hold -> drag -> release must activate item B");
+    assert!(
+        host.session().expect("session").store().find_by_test_id("custom-item-b").is_none(),
+        "activating Custom menu item must close the menu"
+    );
 }

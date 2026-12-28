@@ -146,6 +146,11 @@ struct EventFactory {
   }
 };
 
+/// Returns `true` when `disposition` carries `NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT`.
+[[nodiscard]] constexpr bool key_default_prevented(uint32_t disposition) noexcept {
+  return (disposition & NV_INPUT_DISPOSITION_MASK) == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
+}
+
 class HostSession {
  public:
   /// Posts "call `pump()` soon" to the host UI thread. Invoked on ANY thread; must not block.
@@ -356,87 +361,94 @@ class HostSession {
     return changed;
   }
 
-  /// Dispatches one event batch and pumps; `true` when the scene changed.
-  bool dispatch(NvEventBatch batch) {
+  /// Dispatches one event batch with disposition (`NV_INPUT_DISPOSITION_*`) and pumps.
+  bool dispatch_ex(NvEventBatch batch, uint32_t* out_disposition = nullptr) {
     bool changed = false;
-    if (runtime_.dispatch_events(batch, &changed) != NV_RUNTIME_OK) return false;
+    uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    if (runtime_.dispatch_events_ex(batch, &changed, &disp, nullptr) != NV_RUNTIME_OK) {
+      if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+      return false;
+    }
+    if (out_disposition != nullptr) *out_disposition = disp;
     return pump() || changed;
   }
 
-  /// Dispatches one event batch and pumps; returns `true` iff `dispatch_events` succeeded
-  /// (`NV_RUNTIME_OK`), regardless of whether the handler mutated the scene.
+  /// Dispatches one event batch and pumps; `true` when the scene changed.
+  bool dispatch(NvEventBatch batch) { return dispatch_ex(batch, nullptr); }
   bool dispatch_ok(NvEventBatch batch) {
     bool changed = false;
     if (runtime_.dispatch_events(batch, &changed) != NV_RUNTIME_OK) return false;
     (void)pump();
     return true;
   }
-
-  /// Dispatches one byte-free event stack-aligned (0 heap allocations) and pumps; returns `true`
-  /// iff `dispatch_events` succeeded (`NV_RUNTIME_OK`).
-  bool dispatch_ok(const NvEvent& ev) {
-    alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev;
-    return dispatch_ok(NvEventBatch{&aligned, nullptr, 1u, 0u});
-  }
-
-  /// Dispatches an `OwnedEvents` batch and pumps; `true` when the scene changed.
+  bool dispatch_ok(const NvEvent& ev) { alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev; return dispatch_ok(NvEventBatch{&aligned, nullptr, 1u, 0u}); }
   bool dispatch(const OwnedEvents& batch) { return dispatch(batch.batch()); }
-
-  /// Dispatches one byte-free event (`press`, `pointer`, `focus`, `wheel`, `scroll`, `layout`)
-  /// with 64-byte stack alignment (zero heap allocations) and pumps.
-  bool dispatch(const NvEvent& ev) {
-    alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev;
-    return dispatch(NvEventBatch{&aligned, nullptr, 1u, 0u});
-  }
-
-  /// Dispatches one keyboard event (`KeyDown` / `KeyUp`) and pumps; zero-alloc for `key <= 16 B`.
-  bool dispatch_key(uint32_t node, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
-                    uint32_t flags = 0u, uint32_t key_code = 0u) {
+  bool dispatch(const NvEvent& ev) { alignas(NV_EVENT_ALIGN) const NvEvent aligned = ev; return dispatch(NvEventBatch{&aligned, nullptr, 1u, 0u}); }
+  /// Dispatches one keyboard event (`KeyDown` / `KeyUp`) returning scene-changed and optional
+  /// runtime disposition (`NV_INPUT_DISPOSITION_*`); zero-alloc for `key <= 16 B`.
+  bool dispatch_key_ex(uint32_t node, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                       uint32_t flags = 0u, uint32_t key_code = 0u, uint32_t* out_disposition = nullptr) {
     if (key.size() <= NV_EVENT_INLINE_KEY_CAP && code.size() <= std::numeric_limits<uint32_t>::max()) {
       alignas(NV_EVENT_ALIGN) NvEvent ev = events_.base(NV_TABLE_INTERACTION, node, static_cast<uint32_t>(kind));
       ev.payload[0] = key_code;
       (void)pack_inline_key(ev.payload, key);
       const auto clen = static_cast<uint32_t>(code.size());
-      ev.flags = (flags & ~kEventInternalFramingMask) | NV_EVENT_FLAG_INLINE_KEY_UTF8 |
-                 (clen != 0u ? NV_EVENT_FLAG_UTF8_BYTES : 0u);
+      ev.flags = (flags & ~kEventInternalFramingMask) | NV_EVENT_FLAG_INLINE_KEY_UTF8 | (clen != 0u ? NV_EVENT_FLAG_UTF8_BYTES : 0u);
       ev.bytes = RawEventBytes{0u, clen};
-      return dispatch(NvEventBatch{&ev, clen != 0u ? reinterpret_cast<const uint8_t*>(code.data()) : nullptr, 1u, clen});
+      return dispatch_ex(NvEventBatch{&ev, clen != 0u ? reinterpret_cast<const uint8_t*>(code.data()) : nullptr, 1u, clen}, out_disposition);
     }
     OwnedEvents tmp;
-    if (!tmp.push_key(events_.surface_id, node, EventFactory::now_us(), kind, key, code, flags, key_code)) return false;
-    return dispatch(tmp);
+    if (!tmp.push_key(events_.surface_id, node, EventFactory::now_us(), kind, key, code, flags, key_code)) {
+      if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+      return false;
+    }
+    return dispatch_ex(tmp.batch(), out_disposition);
   }
-
-  /// Dispatches one `nv.custom` named event and pumps.
-  bool dispatch_custom(uint32_t node, std::string_view name, std::span<const uint8_t> data = {},
-                       uint32_t flags = 0u) {
+  bool dispatch_key(uint32_t node, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                    uint32_t flags = 0u, uint32_t key_code = 0u) { return dispatch_key_ex(node, kind, key, code, flags, key_code, nullptr); }
+  bool dispatch_paste_ex(uint32_t node, std::optional<std::string_view> text, std::optional<std::string_view> html = std::nullopt,
+                         std::span<const PasteFileSpan> files = {}, bool truncated = false, uint32_t flags = 0u, uint32_t* out_disposition = nullptr) {
+    raw_.clear();
+    if (!raw_.push_paste(events_.surface_id, node, EventFactory::now_us(), text, html, files, truncated, flags)) {
+      if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+      return false;
+    }
+    return dispatch_ex(raw_.batch(), out_disposition);
+  }
+  bool dispatch_custom(uint32_t node, std::string_view name, std::span<const uint8_t> data = {}, uint32_t flags = 0u) {
     OwnedEvents tmp;
-    if (!tmp.push_custom(events_.surface_id, node, EventFactory::now_us(), name, data, flags)) return false;
-    return dispatch(tmp);
+    return tmp.push_custom(events_.surface_id, node, EventFactory::now_us(), name, data, flags) && dispatch(tmp);
   }
 
-  /// Dispatches one arbitrary table event zero-alloc and pumps.
+  /// Dispatches one arbitrary table event zero-alloc and pumps; `true` when the scene changed.
   bool dispatch_table_event(uint64_t table, uint32_t node, uint32_t event_id, uint32_t flags = 0u,
                             std::array<uint32_t, 6> words = {}, std::span<const uint8_t> data = {}) {
-    if (data.size() > std::numeric_limits<uint32_t>::max()) return false;
-    alignas(NV_EVENT_ALIGN) NvEvent ev = events_.base(table, node, event_id, flags & ~kEventInternalFramingMask);
-    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
-    const auto len = static_cast<uint32_t>(data.size());
-    ev.bytes = RawEventBytes{0u, len};
-    return dispatch(NvEventBatch{&ev, len != 0u ? data.data() : nullptr, 1u, len});
+    return dispatch_table_event_impl(table, node, event_id, flags, 0u, words, data, false);
   }
-
+  /// Dispatches one arbitrary table event zero-alloc and pumps; `true` when delivered (`NV_RUNTIME_OK`).
+  bool dispatch_table_event_ok(uint64_t table, uint32_t node, uint32_t event_id, uint32_t flags = 0u,
+                               std::array<uint32_t, 6> words = {}, std::span<const uint8_t> data = {}) {
+    return dispatch_table_event_impl(table, node, event_id, flags, 0u, words, data, true);
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` zero-alloc and pumps.
   bool dispatch_table_event_text(uint64_t table, uint32_t node, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u, std::array<uint32_t, 6> words = {}) {
-    if (text.size() > std::numeric_limits<uint32_t>::max()) return false;
-    if (!text.empty() && nv_utf8_valid(reinterpret_cast<const uint8_t*>(text.data()), text.size()) == 0) return false;
+    if (text.size() > std::numeric_limits<uint32_t>::max() ||
+        (!text.empty() && nv_utf8_valid(reinterpret_cast<const uint8_t*>(text.data()), text.size()) == 0)) return false;
+    return dispatch_table_event_impl(table, node, event_id, flags, NV_EVENT_FLAG_UTF8_BYTES, words,
+                                     std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), false);
+  }
+  bool dispatch_table_event_impl(uint64_t table, uint32_t node, uint32_t event_id, uint32_t flags,
+                                 uint32_t internal_flags, std::array<uint32_t, 6> words,
+                                 std::span<const uint8_t> data, bool want_ok) {
+    if (data.size() > std::numeric_limits<uint32_t>::max()) return false;
     alignas(NV_EVENT_ALIGN) NvEvent ev =
-        events_.base(table, node, event_id, (flags & ~kEventInternalFramingMask) | NV_EVENT_FLAG_UTF8_BYTES);
+        events_.base(table, node, event_id, (flags & ~kEventInternalFramingMask) | internal_flags);
     for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
-    const auto len = static_cast<uint32_t>(text.size());
+    const auto len = static_cast<uint32_t>(data.size());
     ev.bytes = RawEventBytes{0u, len};
-    return dispatch(NvEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
+    const NvEventBatch batch{&ev, len != 0u ? data.data() : nullptr, 1u, len};
+    return want_ok ? dispatch_ok(batch) : dispatch(batch);
   }
 
   /// Dispatches one untargeted OS pointer sample (`push_pointer_raw`) to the core pointer stage,
@@ -525,30 +537,13 @@ class HostSession {
   }
 
   /// Registers or clears (`nullptr`) the intrinsic-size invalidation callback.
-  [[nodiscard]] NvRuntimeStatus set_intrinsic_size_invalidated_callback(
-      NvRuntimeIntrinsicSizeInvalidatedFn cb, void* ctx) noexcept {
+  [[nodiscard]] NvRuntimeStatus set_intrinsic_size_invalidated_callback(NvRuntimeIntrinsicSizeInvalidatedFn cb, void* ctx) noexcept {
     return runtime_.set_intrinsic_size_invalidated_callback(cb, ctx);
   }
-
-  /// Atomically persists the active scene as a Frame-0 `frame0.nv02` file on disk.
-  bool save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
-    return runtime_.save_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
-  }
-
-  /// Boots a persisted `frame0.nv02` file immediately (`false` on miss/corrupt/mismatch).
-  bool boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
-    return runtime_.boot_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK;
-  }
-
-  /// Boots an in-memory `frame0.nv02` envelope immediately (`false` on corrupt/mismatch).
-  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
-    return runtime_.boot_frame0_bytes(envelope, app_build_id, env_hash) == NV_RUNTIME_OK;
-  }
-
-  /// Installs or clears (`nullptr`) the host's `NV_IFACE_HOST = 5` callback table.
-  [[nodiscard]] NvRuntimeStatus set_host_callbacks(const NvHostCallbacks* callbacks) noexcept {
-    return runtime_.set_host_callbacks(callbacks);
-  }
+  bool save_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) { return runtime_.save_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK; }
+  bool boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) { return runtime_.boot_frame0_file(path, app_build_id, env_hash) == NV_RUNTIME_OK; }
+  bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) { return runtime_.boot_frame0_bytes(envelope, app_build_id, env_hash) == NV_RUNTIME_OK; }
+  [[nodiscard]] NvRuntimeStatus set_host_callbacks(const NvHostCallbacks* callbacks) noexcept { return runtime_.set_host_callbacks(callbacks); }
 
   /// Completes an asynchronous `Pending` host request from ANY thread.
   [[nodiscard]] NvRuntimeStatus complete_host_request(uint64_t request_id, int32_t status,

@@ -146,6 +146,52 @@ final class BoxShapeAndEffectsTest {
         c.eq(BoxShapeNative.grownCapacity(128, 1000, 1 << 20), 1000, "grow to need");
         c.eq(BoxShapeNative.grownCapacity(1 << 30, 1 << 20, 1 << 20), 1 << 20, "grow clamps without overflow");
 
+        // P1 #8: Re-entrant Scratch.resolve inside PathSink must not corrupt the outer resolve's scratch buffers.
+        BoxShapeNative.setTestBackend(new BoxShapeNative.Backend() {
+            @Override
+            public int resolveBoxShape(
+                    byte[] shapeBytes, float x, float y, float w, float h, float insetPx,
+                    byte[] outVerbs, float[] outCoords, int[] outCounts) {
+                final float tag = shapeBytes[0];
+                outVerbs[0] = BoxShapeNative.VERB_MOVE_TO;
+                outCoords[0] = tag; outCoords[1] = 1f;
+                outVerbs[1] = BoxShapeNative.VERB_LINE_TO;
+                outCoords[2] = tag; outCoords[3] = 2f;
+                outVerbs[2] = BoxShapeNative.VERB_CLOSE;
+                outCounts[0] = 3; outCounts[1] = 4;
+                return BoxShapeNative.STATUS_OK;
+            }
+
+            @Override
+            public boolean boxShapeContainsPoint(byte[] shapeBytes, float px, float py, float w, float h) {
+                return true;
+            }
+        });
+        try {
+            final BoxShapeNative.Scratch reentrant = new BoxShapeNative.Scratch();
+            final byte[] outerShape = new byte[] { 11, 0, 0, 0 };
+            final byte[] innerShape = new byte[] { 22, 0, 0, 0 };
+            final float[] outerLineX = { -1f };
+            final float[] innerLineX = { -1f };
+            c.that(reentrant.resolve(outerShape, 0f, 0f, 10f, 10f, 0f, new BoxShapeNative.PathSink() {
+                @Override public void moveTo(float x, float y) {
+                    reentrant.resolve(innerShape, 0f, 0f, 10f, 10f, 0f, new BoxShapeNative.PathSink() {
+                        @Override public void moveTo(float ix, float iy) {}
+                        @Override public void lineTo(float ix, float iy) { innerLineX[0] = ix; }
+                        @Override public void cubicTo(float a, float b, float d, float e, float f, float g) {}
+                        @Override public void close() {}
+                    });
+                }
+                @Override public void lineTo(float x, float y) { outerLineX[0] = x; }
+                @Override public void cubicTo(float a, float b, float d, float e, float f, float g) {}
+                @Override public void close() {}
+            }), "re-entrant resolve succeeds");
+            c.that(innerLineX[0] == 22f, "inner re-entrant resolve saw inner tag 22");
+            c.that(outerLineX[0] == 11f, "outer resolve preserved tag 11 without scratch corruption");
+        } finally {
+            BoxShapeNative.setTestBackend(null);
+        }
+
         // NativeLeafMeasurer & LeafMeasure steady-state 0-byte allocation guards (#24).
         if (Alloc.supported()) {
             final NativeLeafMeasurer nlm = new NativeLeafMeasurer(36f);

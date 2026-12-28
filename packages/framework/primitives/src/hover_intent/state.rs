@@ -15,6 +15,10 @@ use crate::positioning::Rect;
 /// delay and skips entrance animations (moving along a toolbar of tooltips shows each one at once).
 pub const WARM_GROUP_WINDOW_MS: u32 = 400;
 
+/// Window after an overlay closes during which programmatic focus restoration back onto a trigger
+/// does not falsely open its tooltip (e.g. `Escape` closing a `Dialog` / `Popover`).
+pub const FOCUS_RETURN_SUPPRESS_MS: f64 = 180.0;
+
 /// Kind of hover-triggered overlay used to isolate default warm groups (tooltips vs. hover cards).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum HoverIntentKind {
@@ -277,11 +281,7 @@ impl HoverIntent {
     }
 
     /// The pointer entered the trigger at `now_ms`.
-    pub fn on_trigger_enter(
-        &mut self,
-        now_ms: f64,
-        group: WarmGroupSnapshot,
-    ) -> HoverIntentAction {
+    pub fn on_trigger_enter(&mut self, now_ms: f64, group: WarmGroupSnapshot) -> HoverIntentAction {
         self.reasons.over_trigger = true;
         self.corridor.reset();
         if self.is_open {
@@ -384,6 +384,21 @@ impl HoverIntent {
     /// Keyboard focus entered the trigger: opens at once, skipping entrance animation when the
     /// group is already warm (e.g. Tabbing across a toolbar).
     pub fn on_focus(&mut self, now_ms: f64, group: WarmGroupSnapshot) -> HoverIntentAction {
+        self.on_focus_checked(now_ms, group, false)
+    }
+
+    /// Keyboard focus entered the trigger with an optional `suppress_focus_open` guard
+    /// (e.g. focus returned after `Escape` closed an overlay, or pointer-initiated focus on click).
+    /// When suppressed and closed, no tooltip opens.
+    pub fn on_focus_checked(
+        &mut self,
+        now_ms: f64,
+        group: WarmGroupSnapshot,
+        suppress_focus_open: bool,
+    ) -> HoverIntentAction {
+        if suppress_focus_open && !self.is_open {
+            return HoverIntentAction::CancelTimers;
+        }
         self.reasons.focus = true;
         if self.is_open {
             return HoverIntentAction::CancelTimers;
@@ -470,7 +485,7 @@ const fn corridor_config(dwell_ms: u32) -> CorridorConfig {
         buffer_px: DEFAULT_CORRIDOR_BUFFER_PX,
         slop_px: DEFAULT_CORRIDOR_SLOP_PX,
         pen_slop_px: DEFAULT_CORRIDOR_PEN_SLOP_PX,
-        dwell_ms,
+        dwell_ms: nativeview_abi::DurationMs(dwell_ms),
         require_intent: true,
     }
 }

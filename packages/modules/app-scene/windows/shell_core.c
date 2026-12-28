@@ -74,6 +74,10 @@ static LRESULT CALLBACK nv_as_win_ui_msg_proc(
     if (cb != NULL) cb((void*)lparam);
     return 1;
   }
+  if (msg == NV_AS_WIN_WM_PROGRESS && core != NULL) {
+    nv_as_win_flush_progress(core);
+    return 0;
+  }
   if (msg == NV_AS_WIN_WM_WAKE && core != NULL) {
     nv_as_win_wake_cb cb = NULL;
     void* ctx = NULL;
@@ -103,13 +107,29 @@ static void nv_as_win_create_ui_hwnd(NvAsWinCore* core) {
       0, kNvAsUiMsgClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, hinst, core);
 }
 
+typedef struct {
+  NvAsWinCore* core;
+  uint8_t deferred;
+} NvAsWinTeardown;
+
 static void nv_as_win_teardown_on_ui(void* ctx) {
-  NvAsWinCore* core = (NvAsWinCore*)ctx;
-  if (core == NULL) return;
+  NvAsWinTeardown* request = (NvAsWinTeardown*)ctx;
+  NvAsWinCore* core = request->core;
+  if (GetCurrentThreadId() != core->ui_tid) return;
+  /* Only the apartment thread touches taskbar_depth. An STA call can dispatch
+   * this very message while the outer frame still borrows both core and COM. */
+  if (core->taskbar_depth) {
+    request->deferred = 1u;
+    core->destroy_deferred = 1u;
+    if (core->progress_flushing) core->progress_pending = 1u;
+    return;
+  }
+  nv_as_win_flush_progress(core);
   if (core->overlay_icon != NULL) {
     DestroyIcon(core->overlay_icon);
     core->overlay_icon = NULL;
   }
+  nv_as_win_release_taskbar(core);
   if (core->com_initialized != 0u) {
     CoUninitialize();
     core->com_initialized = 0u;
@@ -120,6 +140,23 @@ static void nv_as_win_teardown_on_ui(void* ctx) {
       DestroyWindow(core->ui_hwnd);
     }
     core->ui_hwnd = NULL;
+  }
+}
+
+static void nv_as_win_free_core(NvAsWinCore* core) {
+  DeleteCriticalSection(&core->lock);
+  free(core);
+}
+
+/* Must be the last use of core by a taskbar operation. */
+void nv_as_win_end_taskbar_call(NvAsWinCore* core) {
+  if (--core->taskbar_depth == 0u && core->destroy_deferred) {
+    NvAsWinTeardown request;
+    request.core = core;
+    request.deferred = 0u;
+    core->destroy_deferred = 0u;
+    nv_as_win_teardown_on_ui(&request);
+    nv_as_win_free_core(core);
   }
 }
 
@@ -210,7 +247,14 @@ NvAsWinCore* nv_as_win_core_create(void) {
 void nv_as_win_core_destroy(NvAsWinCore* core) {
   if (core == NULL) return;
 #ifdef _WIN32
+  NvAsWinTeardown request;
+  request.core = core;
+  request.deferred = 0u;
   nv_as_win_lock(core);
+  if (!core->alive) {
+    nv_as_win_unlock(core);
+    return;
+  }
   core->alive = 0u;
   core->wake_cb = NULL;
   core->wake_ctx = NULL;
@@ -219,13 +263,22 @@ void nv_as_win_core_destroy(NvAsWinCore* core) {
     WPARAM wp = 0u;
     nv_as_win_invoke_cb cb = nv_as_win_teardown_on_ui;
     memcpy(&wp, &cb, sizeof(cb));
-    (void)SendMessageW(core->ui_hwnd, NV_AS_WIN_WM_INVOKE, wp, (LPARAM)core);
+    (void)SendMessageW(core->ui_hwnd, NV_AS_WIN_WM_INVOKE, wp, (LPARAM)&request);
+  } else if (GetCurrentThreadId() == core->ui_tid) {
+    nv_as_win_teardown_on_ui(&request);
   } else {
-    nv_as_win_teardown_on_ui(core);
+    /* Off-thread teardown when ui_hwnd is gone: never touch STA COM or CoUninitialize. */
+    if (core->overlay_icon != NULL) {
+      DestroyIcon(core->overlay_icon);
+      core->overlay_icon = NULL;
+    }
   }
-  DeleteCriticalSection(&core->lock);
-#endif
+  /* After SendMessageW the apartment may already have freed core. Read only
+   * the caller-owned acknowledgement to determine who owns the final release. */
+  if (!request.deferred) nv_as_win_free_core(core);
+#else
   free(core);
+#endif
 }
 
 void nv_as_win_capabilities(const NvAsWinCore* core, NvAsWinCapabilities* out) {
@@ -249,6 +302,8 @@ void nv_as_win_set_owner_hwnd(NvAsWinCore* core, void* hwnd) {
 #ifdef _WIN32
   nv_as_win_lock(core);
   core->owner_hwnd = hwnd;
+  if (core->progress_visible || core->progress_hwnd || core->progress_flushing)
+    nv_as_win_queue_progress(core);
   nv_as_win_unlock(core);
 #else
   core->owner_hwnd = hwnd;

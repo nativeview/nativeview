@@ -228,6 +228,14 @@ fn skia_desktop_session_smooth_wheel_rubber_band_shift_wheel_chaining_and_prepen
     );
     session.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
     session.render_and_rasterize().unwrap();
+    // Initial mount emits one `(0, 0)` metrics snapshot per subscribed scroll container; clear
+    // those so we verify that stretching rubber-band emits zero additional `ScrollEvent::Scroll`.
+    assert!(
+        session.app().scroll_events.iter().all(|&(_, x, y)| x == 0.0 && y == 0.0),
+        "initial mount scroll snapshots must start at (0, 0): {:?}",
+        session.app().scroll_events
+    );
+    session.app_mut().scroll_events.clear();
 
     // 1. Trackpad drag past top edge of INNER stretches rubber-band without ScrollEvent::Scroll.
     assert_eq!(session.pixel_buffer().get_rgb(50, 20), Some((239, 68, 68)));
@@ -399,6 +407,7 @@ fn skia_desktop_session_touch_drag_scrolls_flings_and_pages_through_the_core_are
     );
     session.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
     session.render_and_rasterize().unwrap();
+    session.app_mut().scroll_events.clear();
 
     session.handle_touch_logical(T::Started, 1, 100.0, 110.0, None).unwrap();
     for (i, y) in [100.0, 85.0, 70.0, 55.0].into_iter().enumerate() {

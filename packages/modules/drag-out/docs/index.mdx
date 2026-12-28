@@ -1,0 +1,62 @@
+---
+title: "Drag out"
+type: how-to
+description: "Start a native OS drag-out session with files, images, URLs, text, and a custom preview."
+order: 0
+---
+
+# Drag out
+
+Start a cross-app drag from your window and export files, images, URLs, text, or MIME-typed bytes. Probe `capabilities()` first. A platform that cannot start a drag returns `Unsupported` instead of hanging.
+
+## Start a drag
+
+Build a drag request with file, image, URI, or text items, then start the session. File items take an absolute local path. A `file:` URL with an empty or localhost host is accepted and rewritten to that local path. Relative paths, parent segments, and other URI schemes are rejected.
+
+URI items allow only https, http, and mailto schemes. Filenames are a single path component of at most 255 bytes, with no slash, backslash, or colon.
+
+Attach a custom preview as RGBA pixels, encoded image bytes, or a label badge. The badge can show a count when you drag more than one item.
+
+<LangTabs>
+
+```rust file=../examples/drag_out.rs region=start
+```
+
+```swift file=../examples/swift/main.swift region=start
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=start
+```
+
+```dart file=../examples/dart/main.dart region=start
+```
+
+```cpp file=../examples/cpp/main.cpp region=start
+```
+
+```typescript file=../examples/typescript/main.ts region=start
+```
+
+</LangTabs>
+
+## Cancel a session
+
+Programmatic cancel returns `true` only when the host actually aborted a pending or live session. Windows, Qt, Android, and a staged iOS request can cancel. macOS and GTK4 have no public source-side cancel, so those hosts return `false` and the session ends from the OS callback. A request cancelled before it starts always completes as cancelled.
+
+## Check platform support
+
+| Platform | How the drag starts | Files | Programmatic cancel |
+| :--- | :--- | :--- | :--- |
+| macOS | Dragging session from the current mouse event | Local paths and in-memory file promises | Pending request only |
+| iOS | Attach a drag interaction, stage the request, then wait for the user drag | Local paths through an item provider | Staged request only |
+| Windows | OLE drag loop with file drop and file promises | Local paths | Yes, while the OLE loop is running |
+| Android | Stage copies on a worker thread, then start a global drag with content URIs | File provider under the drag-out cache | Yes |
+| GTK4 | Begin a GDK drag with a content provider | Local paths | No public source cancel |
+| Qt 6 | Modal drag exec | Local paths | Yes, while exec is running |
+| Web | Must run inside an active HTML5 dragstart | In-memory file bytes only | Yes |
+
+On Android, the package name is the runtime application id, including any suffix. The module file provider authority is that id plus `.nv.dragout.fileprovider`. Missing files report not found. A file provider failure reports permission denied.
+
+On the Web, the drag image must be set synchronously inside dragstart. RGBA canvases and already-decoded images can be used. Encoded bytes that are not decoded yet fall back to the browser default ghost. Path-only file items return unsupported.
+
+iOS cannot start a drag interaction without a user drag. Call start through the normal API. The host stages the payload and settles the future when the session ends.

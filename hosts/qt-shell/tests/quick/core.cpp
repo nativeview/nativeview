@@ -617,6 +617,9 @@ void nv_test_qt_quick_leaf_measure_pointer_parity();
 
 int main(int argc, char** argv) {
   QGuiApplication app(argc, argv);
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "transform") {
+    nv_test_qt_quick_transform(); std::cout << "nv_qt_quick_test (--only transform): ok\n"; return 0;
+  }
   test_scene_graph_pixels_and_retention();
   test_scene_graph_orphans_rebuild_and_clip_shape();
   test_unpolished_and_detached_records_repaint();

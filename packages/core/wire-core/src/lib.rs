@@ -17,8 +17,8 @@
 //! ```rust
 //! use nativeview_wire_core::{
 //!     parse_wire_uri, NvWireClientSession, NvWireFrame, NvWireFrameRef, NvWireHelloAck,
-//!     NvWireIngestRef, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
-//!     NV_WIRE_CAP_SCENE_ARCHIVE,
+//!     NvWireIngestRef, NvWireKind, WireSessionId, DEFAULT_MAX_WIRE_FRAME_BYTES,
+//!     DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_SCENE_ARCHIVE,
 //! };
 //!
 //! // Frame round-trip with automatic XXH64 integrity trailer:
@@ -31,7 +31,7 @@
 //! let mut client = NvWireClientSession::new("secret-token", "demo-client");
 //! let _hello_bytes = client.build_hello().unwrap();
 //! let ack_payload = NvWireHelloAck {
-//!     session_id: 7,
+//!     session_id: WireSessionId(7),
 //!     schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
 //!     server_capabilities: NV_WIRE_CAP_SCENE_ARCHIVE,
 //! }
@@ -81,7 +81,7 @@ pub use dispatch_outcome::{
     decode_dispatch_outcome_payload, encode_dispatch_outcome_frame,
     encode_dispatch_outcome_payload, DISPATCH_OUTCOME_PAYLOAD_LEN, DISPATCH_OUTCOME_WIRE_LEN,
 };
-pub use nativeview_abi::DispatchResult;
+pub use nativeview_abi::{ByteLen, DispatchResult};
 
 pub use frame::{
     decode_frame_ack_payload, encode_frame_ack_frame, encode_frame_ack_payload,

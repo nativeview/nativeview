@@ -73,7 +73,13 @@ public final class NvServiceRegistry: @unchecked Sendable {
         var defaultProviders: [UInt32: any Sendable] = [:]
         var defaultModuleLoaders: [UInt32: @Sendable () -> Void] = [:]
         var loadedModules: Set<UInt32> = []
-        var defaultTransport: (any NvServiceTransport)?
+        /// Single-slot explicit override set by `setDefaultTransport(_:)`; replacing it releases
+        /// the previous override immediately so callers that re-install transports never leak.
+        var explicitDefaultTransport: (any NvServiceTransport)?
+        /// Ordered stack of live runtime-session transports keyed by registration token; `.last`
+        /// is active whenever `explicitDefaultTransport` is `nil`.
+        var sessionTransports: [(token: UInt64, transport: any NvServiceTransport)] = []
+        var nextSessionToken: UInt64 = 1
         var eventTransports: [UInt32: any NvServiceTransport] = [:]
         var defaultEventFactories: [UInt32: @Sendable () -> any NvServiceTransport] = [:]
         var defaultEventTransports: [UInt32: any NvServiceTransport] = [:]
@@ -110,12 +116,14 @@ public final class NvServiceRegistry: @unchecked Sendable {
 
     /// Registers an explicit in-process provider override for `serviceId` (zero FFI hop).
     public func registerProvider(_ provider: any Sendable, for serviceId: UInt32) {
-        state.withLock { $0.providers[serviceId] = provider }
+        let prev = state.withLock { $0.providers.updateValue(provider, forKey: serviceId) }
+        _ = prev
     }
 
     /// Removes any explicit in-process provider override for `serviceId` (leaving defaults intact).
     public func unregisterProvider(for serviceId: UInt32) {
-        state.withLock { _ = $0.providers.removeValue(forKey: serviceId) }
+        let removed = state.withLock { $0.providers.removeValue(forKey: serviceId) }
+        _ = removed
     }
 
     /// Registers a lazy default provider factory (called at most once on first lookup).
@@ -153,33 +161,101 @@ public final class NvServiceRegistry: @unchecked Sendable {
         }
     }
 
-    /// Sets (or clears with `nil`) the default `NvServiceTransport`.
+    /// Sets or clears the single-slot explicit default `NvServiceTransport` override.
+    ///
+    /// Replaces (and releases) any previous explicit override without accumulating strong
+    /// references. Takes precedence over live session transports registered via
+    /// ``pushSessionTransport(_:)`` until cleared with `setDefaultTransport(nil)`.
     public func setDefaultTransport(_ transport: (any NvServiceTransport)?) {
-        state.withLock { $0.defaultTransport = transport }
+        let prev = state.withLock { s -> (any NvServiceTransport)? in
+            let old = s.explicitDefaultTransport
+            s.explicitDefaultTransport = transport
+            return old
+        }
+        _ = prev
     }
 
-    /// Clears the default transport only if it is identical (`===`) to `expected`.
-    public func clearDefaultTransportIf(_ expected: any NvServiceTransport & AnyObject) {
+    /// Registers a live runtime-session transport on the ordered session stack and returns a token
+    /// to pass to ``removeSessionTransport(token:)`` when the session ends.
+    @discardableResult
+    public func pushSessionTransport(_ transport: any NvServiceTransport) -> UInt64 {
         state.withLock { s in
-            if let cur = s.defaultTransport as AnyObject?, cur === expected {
-                s.defaultTransport = nil
-            }
+            let token = s.nextSessionToken
+            s.nextSessionToken &+= 1
+            if s.nextSessionToken == 0 { s.nextSessionToken = 1 }
+            s.sessionTransports.append((token: token, transport: transport))
+            return token
         }
     }
 
-    /// Returns the currently registered default `NvServiceTransport`, if any.
+    /// Removes the session transport registered under `token`, falling back to the most recent
+    /// remaining live session transport if any.
+    public func removeSessionTransport(token: UInt64) {
+        guard token != 0 else { return }
+        let removed: [any NvServiceTransport] = state.withLock { s in
+            var dropped: [any NvServiceTransport] = []
+            s.sessionTransports.removeAll { entry in
+                if entry.token == token {
+                    dropped.append(entry.transport)
+                    return true
+                }
+                return false
+            }
+            return dropped
+        }
+        _ = removed
+    }
+
+    private static func isSameTransportObject(
+        _ lhs: any NvServiceTransport,
+        _ rhs: any NvServiceTransport & AnyObject
+    ) -> Bool {
+        guard type(of: lhs) is AnyClass else { return false }
+        #if canImport(ObjectiveC)
+        return (lhs as AnyObject) === rhs
+        #else
+        return (lhs as? AnyObject) === rhs
+        #endif
+    }
+
+    /// Removes `expected` (matched by `===`) if it is the explicit default override or on the
+    /// live-session stack, falling back to the most recent remaining live transport if any.
+    public func clearDefaultTransportIf(_ expected: any NvServiceTransport & AnyObject) {
+        let removed: ((any NvServiceTransport)?, [any NvServiceTransport]) = state.withLock { s in
+            var droppedExplicit: (any NvServiceTransport)? = nil
+            if let cur = s.explicitDefaultTransport, Self.isSameTransportObject(cur, expected) {
+                droppedExplicit = cur
+                s.explicitDefaultTransport = nil
+            }
+            var droppedSession: [any NvServiceTransport] = []
+            s.sessionTransports.removeAll { entry in
+                if Self.isSameTransportObject(entry.transport, expected) {
+                    droppedSession.append(entry.transport)
+                    return true
+                }
+                return false
+            }
+            return (droppedExplicit, droppedSession)
+        }
+        _ = removed
+    }
+
+    /// Returns the active default `NvServiceTransport`: explicit override if set, else the most
+    /// recently registered live session transport.
     public func defaultTransport() -> (any NvServiceTransport)? {
-        state.withLock { $0.defaultTransport }
+        state.withLock { $0.explicitDefaultTransport ?? $0.sessionTransports.last?.transport }
     }
 
     /// Registers an explicit per-service event transport (used when no default transport is set).
     public func registerEventTransport(_ transport: any NvServiceTransport, for serviceId: UInt32) {
-        state.withLock { $0.eventTransports[serviceId] = transport }
+        let prev = state.withLock { $0.eventTransports.updateValue(transport, forKey: serviceId) }
+        _ = prev
     }
 
     /// Removes any explicit per-service event transport override for `serviceId`.
     public func unregisterEventTransport(for serviceId: UInt32) {
-        state.withLock { _ = $0.eventTransports.removeValue(forKey: serviceId) }
+        let removed = state.withLock { $0.eventTransports.removeValue(forKey: serviceId) }
+        _ = removed
     }
 
     /// Registers a lazy default per-service event transport factory (called only when subscribed
@@ -199,7 +275,9 @@ public final class NvServiceRegistry: @unchecked Sendable {
     /// event transport → lazy default per-service event hub.
     public func eventTransport(for serviceId: UInt32) -> (any NvServiceTransport)? {
         let factory: (@Sendable () -> any NvServiceTransport)? = state.withLock { s in
-            if s.defaultTransport != nil || s.eventTransports[serviceId] != nil { return nil }
+            if s.explicitDefaultTransport != nil || !s.sessionTransports.isEmpty || s.eventTransports[serviceId] != nil {
+                return nil
+            }
             if s.defaultsCleared || s.defaultEventTransports[serviceId] != nil { return nil }
             return s.defaultEventFactories[serviceId]
         }
@@ -212,7 +290,7 @@ public final class NvServiceRegistry: @unchecked Sendable {
             }
         }
         return state.withLock { s in
-            if let tx = s.defaultTransport { return tx }
+            if let tx = s.explicitDefaultTransport ?? s.sessionTransports.last?.transport { return tx }
             if let explicit = s.eventTransports[serviceId] { return explicit }
             guard !s.defaultsCleared else { return nil }
             return s.defaultEventTransports[serviceId]
@@ -222,15 +300,24 @@ public final class NvServiceRegistry: @unchecked Sendable {
     /// Clears all active providers, event transports, default transport, and suppresses default
     /// factories until `restoreDefaults()` is called (for tests).
     public func clear() {
-        state.withLock { s in
-            s.providers.removeAll()
-            s.defaultProviders.removeAll()
+        let dropped = state.withLock { s in
+            let oldProviders = s.providers
+            let oldDefaultProviders = s.defaultProviders
+            let oldExplicit = s.explicitDefaultTransport
+            let oldSessions = s.sessionTransports
+            let oldEvents = s.eventTransports
+            let oldDefaultEvents = s.defaultEventTransports
+            s.providers = [:]
+            s.defaultProviders = [:]
             s.loadedModules.removeAll()
-            s.defaultTransport = nil
-            s.eventTransports.removeAll()
-            s.defaultEventTransports.removeAll()
+            s.explicitDefaultTransport = nil
+            s.sessionTransports = []
+            s.eventTransports = [:]
+            s.defaultEventTransports = [:]
             s.defaultsCleared = true
+            return (oldProviders, oldDefaultProviders, oldExplicit, oldSessions, oldEvents, oldDefaultEvents)
         }
+        _ = dropped
     }
 
     /// Re-enables module-registered default factories after `clear()`.

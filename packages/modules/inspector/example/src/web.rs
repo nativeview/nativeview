@@ -56,18 +56,7 @@ fn is_clipped_overflow(val: &str) -> bool {
     matches!(val.trim(), "hidden" | "clip")
 }
 
-fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool {
-    let Some(parent) = el.parent_element() else {
-        return false;
-    };
-    let Ok(Some(pcs)) = win.get_computed_style(&parent) else {
-        return false;
-    };
-    matches!(
-        pcs.get_property_value("display").unwrap_or_default().as_str(),
-        "flex" | "inline-flex" | "grid" | "inline-grid"
-    )
-}
+use nativeview_inspector_web::dom_view::parent_is_flex_or_grid;
 
 /// Measures a live DOM + `nativeview-inspector-web` [`InspectorNodeSnapshot`] for `target`.
 ///

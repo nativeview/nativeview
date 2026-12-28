@@ -112,6 +112,23 @@ pub struct FocusAnchor {
 }
 
 impl FocusAnchor {
+    /// Copies `src` into `self` while reusing `self.trail`'s heap capacity (zero steady-state
+    /// allocations when syncing focus state across scratch scenes).
+    #[inline]
+    pub fn copy_from(&mut self, src: &Self) {
+        self.focused = src.focused;
+        self.prev_sibling = src.prev_sibling;
+        self.next_sibling = src.next_sibling;
+        self.trail.clear();
+        self.trail.extend_from_slice(&src.trail);
+        self.modal_stack = src.modal_stack;
+        self.active_modal = src.active_modal;
+        self.composite_group = src.composite_group;
+        self.was_roving_active = src.was_roving_active;
+        self.was_text_entry = src.was_text_entry;
+        self.modality = src.modality;
+    }
+
     /// Resets the anchor and modal stack to an empty unfocused state.
     #[inline]
     pub fn clear(&mut self) {

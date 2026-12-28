@@ -87,23 +87,17 @@ impl WebBackend {
             obs.detach();
         }
         self.native_event_bridges = crate::native_events::NativeEventBridges::default();
-        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
-            anchors.clear();
-        }
-        if let Some(shapes) = self.box_shapes.as_deref_mut() {
-            shapes.clear();
-        }
-        if let Some(vt) = self.view_transitions.as_deref_mut() {
-            vt.clear();
-        }
-        if let Some(ms) = self.maintain_scroll.as_deref_mut() {
-            ms.clear();
-        }
+        if let Some(a) = self.anchor_fallback.as_deref_mut() { a.clear(); }
+        if let Some(s) = self.box_shapes.as_deref_mut() { s.clear(); }
+        if let Some(c) = self.concentric.as_deref_mut() { c.clear(); }
+        if let Some(v) = self.view_transitions.as_deref_mut() { v.clear(); }
+        if let Some(m) = self.maintain_scroll.as_deref_mut() { m.clear(); }
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
         self.renderer.registry().reset();
         self.own_text.clear();
+        self.clear_focus_state();
         if let Some(sheet) = self.stylesheet.as_deref_mut() {
             sheet.release_palette_sheet();
         }
@@ -126,43 +120,32 @@ impl WebBackend {
                 suspended,
                 &self.event_state.borrow(),
                 self.renderer.registry(),
+                &self.live_elements,
             );
         }
     }
 
+    fn clear_focus_state(&mut self) {
+        self.pending_autofocus.clear(); self.last_focus_request.clear(); self.pending_focus_request.clear();
+        self.pending_roving_focus.clear(); self.focus_anchor.clear(); self.focus_dfs_scratch.clear();
+    }
+
     pub(crate) fn clear_live_dom(&mut self) {
-        if let Some(ref root) = self.mount_root {
-            root.set_inner_html("");
-        }
-        self.live_elements.clear();
-        self.renderer.dom_shadow.clear();
-        self.own_text.clear();
-        self.last_requested_scroll_seq.clear();
-        self.pending_scroll_sync.clear();
-        self.held_scrolls.clear();
-        if let Some(ms) = self.maintain_scroll.as_deref_mut() {
-            ms.clear();
-        }
-        self.pending_autofocus.clear();
-        self.pending_roving_focus.clear();
-        self.focus_anchor.clear();
-        self.focus_dfs_scratch.clear();
+        if let Some(ref root) = self.mount_root { root.set_inner_html(""); }
+        self.live_elements.clear(); self.renderer.dom_shadow.clear(); self.own_text.clear();
+        self.last_requested_scroll_seq.clear(); self.pending_scroll_sync.clear(); self.held_scrolls.clear();
+        if let Some(ms) = self.maintain_scroll.as_deref_mut() { ms.clear(); }
+        self.clear_focus_state();
         self.last_input_modality = nativeview_tables::FocusModality::Pointer;
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.programmatic_snap_guard.borrow_mut().clear();
-        if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
-            anchors.clear();
-        }
-        if let Some(shapes) = self.box_shapes.as_deref_mut() {
-            shapes.clear();
-        }
-        if let Some(vt) = self.view_transitions.as_deref_mut() {
-            vt.clear();
-        }
-        if let Some(obs) = self.layout_observer.as_deref_mut() {
-            obs.clear();
-        }
+        if let Some(a) = self.anchor_fallback.as_deref_mut() { a.clear(); }
+        if let Some(s) = self.box_shapes.as_deref_mut() { s.clear(); }
+        if let Some(c) = self.concentric.as_deref_mut() { c.clear(); }
+        if let Some(v) = self.view_transitions.as_deref_mut() { v.clear(); }
+        if let Some(o) = self.layout_observer.as_deref_mut() { o.clear(); }
         self.dropped_files.borrow_mut().clear();
+        self.interaction_tracker.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
         }
@@ -177,13 +160,16 @@ impl WebBackend {
             self.native_event_bridges
                 .refresh(self.renderer.registry(), &mount_root, &sinks);
         }
-        // Nothing the store owns changed, so no element, attribute, text or focus anchor needs a
-        // write: only overlay fallback geometry dirtied between commits (resize, scroll) moves.
+        // Empty commit: only reposition dirty overlay anchors and re-evaluate env-driven visibility.
         let has_pending_css = self.stylesheet.as_deref().is_some_and(|s| s.has_pending_rules());
         if changes.is_empty() && !has_pending_css {
-            if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
-                anchors.reposition_if_dirty();
+            if let Some(anchors) = self.anchor_fallback.as_deref_mut() { anchors.reposition_if_dirty(); }
+            if let Some(obs) = self.layout_observer.as_deref_mut() {
+                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.refresh_style_visibility(store, &st, &self.media_env, Some(&tr)); }
+                obs.flush_visibility_transitions();
             }
+            self.sync_dom_listeners();
+            if nativeview_tables::usage::list_style_used() { crate::wasm::list_markers::sync(&mount_root); }
             return 0;
         }
         // The mount's document, cached at mount (no global `window` / `document` lookups).
@@ -221,25 +207,24 @@ impl WebBackend {
         // DOM mutation per subtree instead of one per node).
         for &id in changes.removed.iter().rev() {
             self.clear_scroll_seq(id);
-            if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
-                let _ = anchors.remove(id);
-            }
-            if let Some(shapes) = self.box_shapes.as_deref_mut() {
-                shapes.remove(id);
-            }
+            let idx = id.index() as usize;
+            if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) { self.last_focus_request[idx] = (NodeId::NULL, 0); }
+            if let Some(a) = self.anchor_fallback.as_deref_mut() { let _ = a.remove(id); }
+            if let Some(s) = self.box_shapes.as_deref_mut() { s.remove(id); }
+            if let Some(c) = self.concentric.as_deref_mut() { c.remove(id); }
             self.renderer.dom_shadow.removed(id);
             self.own_text.set(id, None);
-            if let Some(el) = self.live_elements.remove(&id)
-                && el.is_connected()
-            {
-                el.remove();
-            }
+            if let Some(el) = self.live_elements.remove(&id) && el.is_connected() { el.remove(); }
             core_muts += 1;
         }
-        if nativeview_tables::usage::scroll_used() && let Some(tc) = changes.table(Scroll::slot()) {
+        if let Some(tc) = changes.table(Interaction::slot()) {
             for &id in &tc.detached {
-                self.clear_scroll_seq(id);
+                let idx = id.index() as usize;
+                if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) { self.last_focus_request[idx] = (NodeId::NULL, 0); }
             }
+        }
+        if nativeview_tables::usage::scroll_used() && let Some(tc) = changes.table(Scroll::slot()) {
+            for &id in &tc.detached { self.clear_scroll_seq(id); }
         }
         if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
             anchors.on_detached(changes, &mut self.renderer.dom_shadow);
@@ -396,19 +381,17 @@ impl WebBackend {
             let has_shape_chrome = self.box_shapes.as_deref().is_some_and(|s| s.has_chrome_element(parent));
             let mut cursor = parent_el.first_element_child();
             for &cid in wanted {
-                let Some(child_el) = self.live_elements.get(&cid) else {
-                    continue;
-                };
+                let Some(child_el) = self.live_elements.get(&cid) else { continue; };
+                if crate::dom_move::is_portaled_toast_in_modal(child_el) { continue; }
+                while cursor.as_ref().is_some_and(crate::document_host::is_portaled_toast) {
+                    cursor = cursor.and_then(|c| c.next_element_sibling());
+                }
                 if cursor.as_ref() == Some(child_el) {
                     cursor = cursor.and_then(|c| c.next_element_sibling());
                 } else {
                     let ref_node: Option<&web_sys::Node> = cursor.as_deref().map(AsRef::as_ref);
                     if !crate::dom_move::place_child(&parent_el, child_el, ref_node)
-                        && crate::table_system::needs_connected_sync_on_place(
-                            &self.created_scratch,
-                            store,
-                            cid,
-                        )
+                        && crate::table_system::needs_connected_sync_on_place(&self.created_scratch, store, cid)
                         && parent_el.is_connected()
                     {
                         let _ = self.renderer.queue_connected_sync_subtree(store, cid);
@@ -419,6 +402,7 @@ impl WebBackend {
                 cursor = extra.next_element_sibling();
                 if (has_decos && self.renderer.is_decoration_element(parent, &extra))
                     || (has_shape_chrome && self.box_shapes.as_deref().is_some_and(|s| s.is_chrome_element(parent, &extra)))
+                    || crate::document_host::is_portaled_toast(&extra)
                 {
                     continue;
                 }
@@ -467,34 +451,44 @@ impl WebBackend {
             sheet.flush_to_dom(&doc);
         }
 
-        // 6b. Reconcile lazy per-node `ResizeObserver` after children attach and CSS rules flush.
+        // 6b. Sync live interaction tracker (`removed`/`disabled`) and lazy visibility/resize observers.
+        if !changes.removed.is_empty() { self.interaction_tracker.borrow_mut().prune_disconnected(|id| store.is_live(id) && store.is_connected(id)); }
+        if let Some(tc) = changes.table(Interaction::slot()) {
+            let mut tr = self.interaction_tracker.borrow_mut();
+            for &id in tc.nodes.iter().chain(&tc.detached) { if store.is_live(id) { tr.set_disabled_slice(id, store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())); } }
+        }
         if nativeview_tables::usage::layout_events_used() {
             let need_attach = self.layout_observer.is_none();
             let sinks = need_attach.then(|| self.event_sinks());
             if let Some(obs) = crate::wasm::hooks::ensure_layout_observer(&mut self.layout_observer) {
-                if let Some(sinks) = sinks {
-                    obs.attach(mount_root.clone(), sinks);
-                }
-                obs.sync(
-                    store,
-                    changes,
-                    &self.event_state.borrow(),
-                    &self.live_elements,
-                    &self.retagged_scratch,
-                );
+                if let Some(sinks) = sinks { obs.attach(mount_root.clone(), sinks); }
+                { let (st, tr) = (self.event_state.borrow(), self.interaction_tracker.borrow()); obs.sync(store, changes, &st, &self.live_elements, &self.retagged_scratch, &self.media_env, Some(&tr)); }
+                obs.flush_visibility_transitions();
             }
         }
 
-        // 6c. Reconcile sparse custom `Visual::border_shape` `ResizeObserver` + `<svg>` overlays.
+        // 6c. Reconcile sparse custom `BoxShape` / `DashPattern` / `Cutout` `<svg>` overlays and
+        //     `CornerRadiusMode::Concentric` geometric radii, restoring any inline fallback style
+        //     on nodes whose WASM-managed cutout/clip/concentric inline properties just tore down.
+        let mut overlay_resync = Vec::new();
         if let Some(shapes) = crate::wasm::hooks::ensure_box_shape(&mut self.box_shapes) {
-            shapes.sync(
-                &doc,
-                store,
-                changes,
-                &self.live_elements,
-                &self.retagged_scratch,
-                &mut self.renderer.dom_shadow,
-            );
+            shapes.sync(&doc, self.id_scope.as_deref(), store, changes, &self.live_elements, &self.retagged_scratch, &mut self.renderer.dom_shadow, &mut overlay_resync);
+        }
+        let bs_sink = nativeview_tables::usage::concentric_corners_used()
+            .then(|| crate::wasm::hooks::ensure_box_shape(&mut self.box_shapes).map(|b| b.concentric_sink()))
+            .flatten();
+        if let Some(conc) = crate::wasm::hooks::ensure_concentric(&mut self.concentric, self.display_corners) {
+            conc.sync(store, changes, &self.live_elements, &self.retagged_scratch, &mut self.renderer.dom_shadow, bs_sink, &mut overlay_resync);
+        }
+        if !overlay_resync.is_empty() {
+            overlay_resync.sort_unstable();
+            overlay_resync.dedup();
+            for nid in overlay_resync {
+                if store.is_live(nid) && let Some(el) = self.live_elements.get(&nid).cloned() {
+                    let (tag, _) = self.renderer.registry().resolve_tag(store, nid);
+                    let _ = self.sync_full_element(store, nid, &el, tag, false);
+                }
+            }
         }
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
@@ -552,25 +546,14 @@ impl WebBackend {
         //    fallback positioning).
         self.renderer.sync_connected_plugins(store, &self.live_elements);
         self.sync_roving_tabindex_focus(&doc, store);
-        let pending_focus = std::mem::take(&mut self.pending_autofocus);
         let mut autofocus_moved = false;
-        for id in pending_focus {
-            if store.is_live(id)
-                && store
-                    .try_row::<Interaction>(id)
-                    .is_some_and(|i| i.autofocus() && !i.disabled())
-            {
-                autofocus_moved |=
-                    crate::focus_recovery::focus_dom_node(&doc, &self.live_elements, id, false);
+        for id in self.pending_autofocus.drain(..) {
+            if store.is_live(id) && store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus() && !i.disabled()) {
+                autofocus_moved |= crate::focus_recovery::focus_dom_node(&doc, &self.live_elements, id, false);
             }
         }
-        self.post_commit_focus_recovery(
-            &doc,
-            &mount_root,
-            store,
-            deferred_focus_recovery,
-            autofocus_moved,
-        );
+        autofocus_moved |= self.flush_pending_focus_requests(&doc, store);
+        self.post_commit_focus_recovery(&doc, &mount_root, store, deferred_focus_recovery, autofocus_moved);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         for id in pending_scroll {
             if store.is_live(id)
@@ -581,7 +564,17 @@ impl WebBackend {
                 scroll_synced = true;
             }
         }
-        self.held_scrolls.follow_commit(&self.programmatic_scroll_guard);
+        if nativeview_tables::usage::scroll_used() {
+            let sinks = self.event_sinks();
+            self.held_scrolls.seed_newly_subscribed(
+                store,
+                changes,
+                &self.event_state.borrow(),
+                &self.live_elements,
+                &sinks,
+            );
+            self.held_scrolls.follow_commit(&self.programmatic_scroll_guard, &sinks);
+        }
         // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
         // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
         if let Some(anchors) = self.anchor_fallback.as_deref_mut() {
@@ -593,7 +586,11 @@ impl WebBackend {
                 &mut self.renderer.dom_shadow,
             );
         }
-        // 9. Frame hooks observe the committed, styled DOM before the browser paints.
+        // 9. Attach root listeners (seeding any first-commit autofocus into `interaction_tracker`),
+        //    refresh visibility via its zero-alloc `EnvSig` fast-path, then notify frame hooks.
+        self.sync_dom_listeners();
+        self.refresh_visibility(store);
+        if nativeview_tables::usage::list_style_used() { crate::wasm::list_markers::sync(&mount_root); }
         self.renderer.registry().for_each_frame_hook(|sys| sys.after_live_commit(store, &self.live_elements));
         // 10. The page surface's colour scheme styles the browser's own chrome.
         if self.id_scope.is_none()

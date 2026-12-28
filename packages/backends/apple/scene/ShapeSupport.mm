@@ -21,7 +21,7 @@ NSDictionary<NSString *, id<CAAction>> *paint_layer_actions() {
     id<CAAction> none = static_cast<id<CAAction>>(NSNull.null);
     actions = @{
       @"path": none, @"fillColor": none, @"strokeColor": none, @"lineWidth": none,
-      @"lineJoin": none, @"lineCap": none, @"fillRule": none, @"position": none,
+      @"lineJoin": none, @"lineCap": none, @"lineDashPattern": none, @"fillRule": none, @"position": none,
       @"bounds": none, @"frame": none, @"hidden": none, @"opacity": none,
       @"zPosition": none, @"transform": none, @"sublayers": none, @"mask": none,
       @"shadowPath": none, @"shadowColor": none, @"shadowOpacity": none,
@@ -124,12 +124,26 @@ void nv_set_gradient_geometry(CAGradientLayer *g, const nv::host::BackgroundFill
   }
 }
 
+CGPathRef nv_create_box_path(NvAppliedLayerStyle *state, CGRect bounds, float inset) {
+  if (!state->borderShapeBytes.empty()) {
+    return create_box_shape_path(state->borderShapeBytes, bounds, inset);
+  }
+  const CGRect r = CGRectInset(bounds, static_cast<CGFloat>(inset), static_cast<CGFloat>(inset));
+  if (!(r.size.width > 0.0) || !(r.size.height > 0.0)) return nullptr;
+  const CGFloat baseR = std::fmax(0.0, std::fmin(static_cast<CGFloat>(state->borderRadius),
+                                                 std::fmin(bounds.size.width, bounds.size.height) * 0.5));
+  const CGFloat rad = baseR > 0.0
+      ? std::clamp(baseR - static_cast<CGFloat>(inset), 0.0, std::fmin(r.size.width, r.size.height) * 0.5)
+      : 0.0;
+  return create_rrect_path(r, rad, state->cornerCurve);
+}
+
 void nv_add_outer_shadows(NSMutableArray<CALayer *> *subs, NvAppliedLayerStyle *state, CGRect bounds,
                           CGPathRef outerPath) {
   for (auto it = state->boxShadows.rbegin(); it != state->boxShadows.rend(); ++it) {
     const nv::host::BoxShadow &s = *it;
     if (s.inset || (s.color >> 24u) == 0u) continue;
-    CGPathRef sPath = s.spread_radius != 0.0f ? create_box_shape_path(state->borderShapeBytes, bounds, -s.spread_radius)
+    CGPathRef sPath = s.spread_radius != 0.0f ? nv_create_box_path(state, bounds, -s.spread_radius)
                                               : CGPathRetain(outerPath);
     if (sPath == nullptr) continue;
     CALayer *sl = nv_shape_sublayer<CALayer>(bounds);
@@ -151,24 +165,51 @@ void nv_add_inset_shadows(NSMutableArray<CALayer *> *subs, NvAppliedLayerStyle *
   CGPathRef padding = nullptr;
   for (auto it = state->boxShadows.rbegin(); it != state->boxShadows.rend(); ++it) {
     const nv::host::BoxShadow &s = *it;
-    if (!s.inset || (s.color >> 24u) == 0u) continue;
+    const uint32_t alpha = (s.color >> 24u) & 0xFFu;
+    if (!s.inset || alpha == 0u) continue;
     if (padding == nullptr) {
-      padding = create_box_shape_path(state->borderShapeBytes, bounds, bw);
+      padding = nv_create_box_path(state, bounds, bw);
       if (padding == nullptr) return;  // border collapsed the padding box: nothing to shade
     }
-    // A solid frame around the spread-shrunk padding shape casts its shadow inward; masking to the
-    // padding shape keeps the spread band and the shadow, and drops the frame outside it.
-    CGPathRef hole = create_box_shape_path(state->borderShapeBytes, bounds, bw + s.spread_radius);
+    // Translate the spread-shrunk hole by `(offset_x, offset_y)` so both the spread band and the
+    // Gaussian blur shift together; fill and shadow with full-alpha geometry, then scale by the
+    // shadow color alpha so translucent inset shadows never double-compound at the spread rim.
+    CGPathRef rawHole = nv_create_box_path(state, bounds, bw + s.spread_radius);
+    CGPathRef hole = rawHole;
+    if (rawHole != nullptr && (s.offset_x != 0.0f || s.offset_y != 0.0f)) {
+      const CGAffineTransform tx = CGAffineTransformMakeTranslation(s.offset_x, s.offset_y);
+      hole = CGPathCreateCopyByTransformingPath(rawHole, &tx);
+      CGPathRelease(rawHole);
+    }
     CGPathRef frame = nv_create_surround_path(bounds, nv_shadow_margin(s), hole);
     if (hole != nullptr) CGPathRelease(hole);
+    const uint32_t opaqueColor = s.color | 0xFF000000u;
+    CGColorRef cgOpaque = color_from_rgba(opaqueColor).CGColor;
     CAShapeLayer *il = nv_shape_sublayer<CAShapeLayer>(bounds);
     il.path = frame;
     il.fillRule = kCAFillRuleEvenOdd;
-    il.fillColor = color_from_rgba(s.color).CGColor;
-    nv_apply_shadow_props(il, s, true);  // the frame's alpha already carries the color alpha
+    il.fillColor = cgOpaque;
+    if (s.blur_radius > 0.0f) {
+      il.shadowColor = cgOpaque;
+      il.shadowOpacity = 1.0f;
+      il.shadowRadius = static_cast<CGFloat>(s.blur_radius * nv::host::kBoxShadowSigmaPerBlur);
+      il.shadowOffset = CGSizeZero;
+    } else {
+      il.shadowOpacity = 0.0f;
+    }
     CGPathRelease(frame);
-    il.mask = nv_path_mask(bounds, padding);
-    [subs addObject:il];
+    const bool padEvenOdd = !nv::host::box_shape_is_nonzero(state->borderShapeBytes);
+    if (alpha < 255u) {
+      CALayer *wrap = nv_shape_sublayer<CALayer>(bounds);
+      wrap.allowsGroupOpacity = YES;
+      wrap.opacity = static_cast<float>(alpha) / 255.0f;
+      wrap.mask = nv_path_mask(bounds, padding, padEvenOdd);
+      [wrap addSublayer:il];
+      [subs addObject:wrap];
+    } else {
+      il.mask = nv_path_mask(bounds, padding, padEvenOdd);
+      [subs addObject:il];
+    }
   }
   if (padding != nullptr) CGPathRelease(padding);
 }
@@ -192,9 +233,11 @@ void nv_sync_conic_sublayer(CAGradientLayer *g, const nv::host::BackgroundFill &
   if (!CGRectEqualToRect(g.frame, sqFrame)) g.frame = sqFrame;
 }
 
-void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
+void nv_rebuild_box_paint_layers(NvAppliedLayerStyle *state) {
   const CGRect bounds = CGRectMake(0.0, 0.0, state->box.width, state->box.height);
-  CGPathRef outerPath = create_box_shape_path(state->borderShapeBytes, bounds, 0.0f);
+  const bool hasShape = !state->borderShapeBytes.empty();
+  const bool shapeEvenOdd = hasShape && !nv::host::box_shape_is_nonzero(state->borderShapeBytes);
+  CGPathRef outerPath = nv_create_box_path(state, bounds, 0.0f);
   if (outerPath == nullptr) {
     [state removePaint];
     return;
@@ -212,19 +255,20 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
       nv_set_gradient_stops(g, grad);
       nv_set_gradient_geometry(g, grad, state->box);
       [container addSublayer:g];
-      container.mask = nv_path_mask(bounds, outerPath);
+      container.mask = nv_path_mask(bounds, outerPath, shapeEvenOdd);
       state->conicGradientLayer = g;
       [subs addObject:container];
     } else {
       CAGradientLayer *g = nv_shape_sublayer<CAGradientLayer>(bounds);
       nv_set_gradient_stops(g, grad);
       nv_set_gradient_geometry(g, grad, state->box);
-      g.mask = nv_path_mask(bounds, outerPath);
+      g.mask = nv_path_mask(bounds, outerPath, shapeEvenOdd);
       [subs addObject:g];
     }
   } else if (CGColorRef fillColor = nv_copy_fill_cgcolor(state)) {
     CAShapeLayer *fill = nv_shape_sublayer<CAShapeLayer>(bounds);
     fill.path = outerPath;
+    fill.fillRule = shapeEvenOdd ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
     fill.strokeColor = nil;
     fill.fillColor = fillColor;
     CGColorRelease(fillColor);
@@ -232,10 +276,9 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
   }
 
   const auto &rb = state->resolvedBorders;
-  const float shapeBw = rb.is_uniform_border() && rb.sides[0].visible() ? rb.sides[0].width : 0.0f;
-  nv_add_inset_shadows(subs, state, bounds, shapeBw);
+  nv_add_inset_shadows(subs, state, bounds, rb.uniform_width());
 
-  if (rb.has_visible_border()) {
+  if (hasShape && rb.has_visible_border()) {
     if (rb.is_uniform_border()) {
       const auto &s0 = rb.sides[0];
       const auto add_band = [&](float inset, float bandW) {
@@ -249,7 +292,7 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
         border.path = bp;
         border.strokeColor = color_from_rgba(s0.color).CGColor;
         border.lineWidth = static_cast<CGFloat>(bandW * 2.0f);
-        border.mask = nv_path_mask(bounds, bp);
+        border.mask = nv_path_mask(bounds, bp, shapeEvenOdd);
         CGPathRelease(bp);
         [subs addObject:border];
       };
@@ -266,13 +309,13 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
         if (midPath != nullptr) {
           border.path = midPath;
           border.lineWidth = static_cast<CGFloat>(s0.width);
-          apply_border_dash_pattern(border, s0.style, s0.width);
+          apply_border_dash_pattern(border, s0.style, s0.width, cgpath_perimeter(midPath), rb.has_dash, rb.dash);
           CGPathRelease(midPath);
         } else {
           border.path = outerPath;
           border.lineWidth = static_cast<CGFloat>(s0.width * 2.0f);
-          apply_border_dash_pattern(border, s0.style, s0.width);
-          border.mask = nv_path_mask(bounds, outerPath);
+          apply_border_dash_pattern(border, s0.style, s0.width, cgpath_perimeter(outerPath), rb.has_dash, rb.dash);
+          border.mask = nv_path_mask(bounds, outerPath, shapeEvenOdd);
         }
         [subs addObject:border];
       } else if (s0.width > 0.0f) {
@@ -284,7 +327,7 @@ void nv_rebuild_box_shape_layers(NvAppliedLayerStyle *state) {
       NSMutableArray<CALayer *> *sideSubs = [NSMutableArray array];
       append_per_side_border_sublayers(sideSubs, state->box, rb);
       borderGroup.sublayers = sideSubs;
-      borderGroup.mask = nv_path_mask(bounds, outerPath);
+      borderGroup.mask = nv_path_mask(bounds, outerPath, shapeEvenOdd);
       [subs addObject:borderGroup];
     }
   }
@@ -359,38 +402,31 @@ void sync_box_paint_host(CALayer *layer) {
       if (layer.superlayer == host) [host insertSublayer:paint below:layer];
       else [host insertSublayer:paint atIndex:0u];
     }
-    // A flipped AppKit view's own geometryFlipped changes as it attaches to a
-    // flipped parent. The relative contents orientation is stable across mounting.
-    const BOOL flipped = layer.contentsAreFlipped != host.contentsAreFlipped;
-    if (paint.geometryFlipped != flipped) paint.geometryFlipped = flipped;
     mirror_layer_geometry(paint, layer);
+    sync_y_down_geometry(paint, host);
 #if TARGET_OS_OSX
-    if (state->paintOwner != layer) {
-      state->paintOwner = layer;
-      paint.delegate = state;
-    }
+    state->paintOwner = layer;
+    if (paint.delegate != state) paint.delegate = state;
     [paint setNeedsLayout];
 #else
     [state placePaintBelow:layer];
 #endif
   } else {
 #if TARGET_OS_OSX
-    if (state->paintOwner != nil) {
-      paint.delegate = nil;
-      state->paintOwner = nil;
-    }
+    if (paint.delegate == state) paint.delegate = nil;
+    [state clearPaintOwnerIfUnused];
 #endif
     if (paint.superlayer != layer) {
       [paint removeFromSuperlayer];
       [layer insertSublayer:paint atIndex:0u];
     }
-    if (paint.geometryFlipped != NO) paint.geometryFlipped = NO;
+    sync_y_down_geometry(paint, layer);
     const CGRect bounds = {layer.bounds.origin, state->box};
     if (!CGRectEqualToRect(paint.frame, bounds)) paint.frame = bounds;
     if (paint.opacity != 1.0f) paint.opacity = 1.0f;
     if (paint.hidden != NO) paint.hidden = NO;
-    // Behind every child (CSS paints a box's own shadows, background, and border before children).
-    constexpr CGFloat belowChildren = static_cast<CGFloat>(INT32_MIN) - 1.0;
+    // Behind customBorders (-1.0) and managed children (0.0), above backdropLayer (-3.0).
+    constexpr CGFloat belowChildren = -2.0;
     if (paint.zPosition != belowChildren) paint.zPosition = belowChildren;
     if (!CATransform3DEqualToTransform(paint.transform, CATransform3DIdentity)) {
       paint.transform = CATransform3DIdentity;
@@ -403,8 +439,9 @@ void sync_box_paint_host(CALayer *layer) {
 }
 
 void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_changed) {
-  if (!state->borderShapeBytes.empty()) {
-    nv_rebuild_box_shape_layers(state);
+  if (!state->borderShapeBytes.empty() || !state->boxShadows.empty()) {
+    layer.backgroundColor = nil;
+    nv_rebuild_box_paint_layers(state);
   } else if (state.needsGradientLayer) {
     const auto &grad = *state->backgroundGradient;
     const bool isConic = grad.kind == nv::host::BackgroundFill::Kind::Conic;
@@ -450,13 +487,18 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
     CGColorRelease(col);
     return;
   }
-  if (state->paintAsSibling) apply_clip_path_mask(state->paintHostLayer, state->clipPathBytes, state->box);
+  if (state->paintAsSibling) {
+    apply_clip_path_mask(state->paintHostLayer, state->clipPathBytes, state->box);
+    apply_mask_image_mask(state->paintHostLayer, state->maskImageBytes, state->box);
+  }
   sync_box_paint_host(layer);
 }
 
 void sync_box_paint(CALayer *layer, CGSize box) {
   NvAppliedLayerStyle *state = applied_layer_style(layer);
-  if (state == nil || (state->paintHostLayer == nil && state->borderShapeBytes.empty())) return;
+  if (state == nil || (state->paintHostLayer == nil && state->borderShapeBytes.empty() && state->boxShadows.empty())) {
+    return;
+  }
   if (!CGSizeEqualToSize(state->box, box)) {
     state->box = box;
     apply_box_paint(layer, state, false);
@@ -464,6 +506,7 @@ void sync_box_paint(CALayer *layer, CGSize box) {
              !CGPointEqualToPoint(state->paintHostLayer.frame.origin, layer.bounds.origin)) {
     state->paintHostLayer.frame = {layer.bounds.origin, box};  // follow the UIScrollView viewport
   }
+  refresh_uikit_ci_overlay(layer, box);
 }
 
 bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &style, CGSize box) {
@@ -483,7 +526,7 @@ bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &s
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
     outline.lineWidth = static_cast<CGFloat>(style.outline_width);
     outline.lineJoin = kCALineJoinRound;
-    apply_border_dash_pattern(outline, style.outline_style, style.outline_width);
+    apply_border_dash_pattern(outline, style.outline_style, style.outline_width, cgpath_perimeter(midPath));
     CGPathRelease(midPath);
     return true;
   }

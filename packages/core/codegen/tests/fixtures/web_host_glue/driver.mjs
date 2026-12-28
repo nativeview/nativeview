@@ -65,6 +65,11 @@ ok(m.probe_volume(5) === 'Ok(1.0)', 'the Rust contract transforms arguments befo
 ok(m.probe_config_scale() === 'Ok(3)', 'web_config reaches the factory: ' + m.probe_config_scale());
 ok(m.probe_returns() === 'Ok(7)|Ok("ok")|Ok(None)|Ok(true)', 'well-typed returns: ' + m.probe_returns());
 const probe = globalThis.__nvProbe;
+m.probe_submit();
+ok(JSON.stringify(probe.inputs) === JSON.stringify([
+  { tag: 'Clear' }, { tag: 'Value', value: 255 }, { tag: 'Range', v0: -1, v1: 2 },
+  { tag: 'Named', configName: 'a', enabled: true },
+]), 'tagged arguments match the generated TypeScript shape');
 probe.ret = { count: 300, label: 42, maybe: '1', flag: Promise.resolve(true) };
 ok(m.probe_returns() === 'Err(Codec)|Err(Codec)|Err(Codec)|Err(Codec)', 'wrong-typed returns are Codec: ' + m.probe_returns());
 probe.ret = { count: undefined, label: 'a\uD800b', maybe: 3.5, flag: 1 };

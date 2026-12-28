@@ -28,16 +28,25 @@ pub fn RegionPicker(region: LocalSignal<Option<String>>) -> impl View {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
+```swift title="Swift (iOS/macOS via NativeViewApple; watchOS via NativeViewWatchOS)"
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
-// Or import NativeViewSelectSwiftUI and call registry.register(NvSelectOverlayComponent()).
+// Or import NativeViewSelectWatchOS and call registry.register(NvSelectOverlayComponent()).
 // NativeViewSelectApple also exports NvSelectDisplayView, NvSelectModel, and NvSelectOptionsCodec.
 
 let controller = try NvSurfaceController(
     dylibPath: "/path/to/libmy_app.dylib",
     components: NvStandardComponents.makeRegistry()
 )
+#else
+import NativeViewApple
+
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "SelectDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
+)
+#endif
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose or Android Views)"
@@ -140,8 +149,8 @@ When building custom components or driving the engine directly, write a `SelectV
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_select::{
-    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
-    select_event_index,
+    Select, SelectEvent, SelectEventBufExt, SelectIndex, SelectOptionItem, SelectOptions,
+    SelectValue, select_event_index,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -162,7 +171,7 @@ fn main() {
         SelectValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index: 2,
+            selected_index: SelectIndex(2),
             placeholder: "Theme".to_owned(),
             disabled: false,
             label: "Color theme".to_owned(),
@@ -181,11 +190,14 @@ fn main() {
     let validated = batch.as_validated();
     if let Some(Some(next_idx)) = select_event_index(&validated.get(0).unwrap()) {
         let mut tx = store.tx();
-        tx.edit::<Select>(node).selected_index(next_idx as i32);
+        tx.edit::<Select>(node).selected_index(SelectIndex(next_idx as i32));
         tx.commit_into(&mut changes);
     }
 
-    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 1);
+    assert_eq!(
+        store.try_row::<Select>(node).unwrap().selected_index(),
+        SelectIndex(1)
+    );
 }
 ```
 
@@ -257,7 +269,7 @@ pub fn register_skia_tables(registry: &mut SkiaTableRegistry) {
 Native host shells wire the module's platform factory automatically from `[package.metadata.nativeview.component.*]` in `packages/modules/select/Cargo.toml`:
 
 - **Apple (AppKit / UIKit)**: `nv::select::apple::make_select_view_component` (`<nv/select/apple/plugin.h>`)
-- **SwiftUI**: `NativeViewSelectSwiftUI` overlay component
+- **SwiftUI**: `NativeViewSelectWatchOS` overlay component
 - **Android**: `NvSelectAndroidComponent` (Views) or `NvSelectComposeComponent` (Compose)
 - **Windows**: `nv::select_windows::make_select_component` (`<nv/select/windows/component.hpp>`)
 - **GTK4**: `nv::select_gtk::make_select_component` (`<nv/select/gtk/component.hpp>`)

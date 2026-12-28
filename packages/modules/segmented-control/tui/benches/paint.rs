@@ -5,7 +5,9 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_tui::TuiBackend;
 use nativeview_engine::StoreBackend;
-use nativeview_segmented_control::{SegmentOptionItem, SegmentedControl, SegmentedOptions};
+use nativeview_segmented_control::{
+    SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedOptions,
+};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{FlexDirection, Layout};
 
@@ -26,7 +28,7 @@ fn bench_segmented_control_tui_paint(c: &mut Criterion) {
         let mut ids = Vec::new();
         for i in 0..6 {
             let id = tx.create();
-            tx.edit::<SegmentedControl>(id).selected_index(i % 3);
+            tx.edit::<SegmentedControl>(id).selected_index(SegmentIndex(i % 3));
             tx.set_resource(id, SegmentedControl::OPTIONS, Some(&opts));
             ids.push(id);
         }

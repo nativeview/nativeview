@@ -3,39 +3,41 @@
 //! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and top-layer anchored
 //! `popover="auto"` + `OverlayLayer::Popover` geometry.
 
-mod range;
+pub mod range;
 
 pub use range::DateRangePicker;
 
 use std::rc::Rc;
 
+use crate::presentation::PresentationPolicy;
 use nativeview_abi::InteractionEvent;
 use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
-use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, Memo, StoredValue};
+use nativeview_reactive::{
+    Callback, CopyProp, LocalSignal, Memo, StoredValue, create_effect, untrack,
+};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierFn, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    AnyView, AriaProps, ModifierFn, Node, OptProp, OptTextProp, Prop, Show, Text, View, component,
 };
-use crate::presentation::PresentationPolicy;
 
 use crate::components::date_picker_calendar::{
-    dp_label_view, dp_pos, render_calendar_dialog, resolve_dp, CalendarCallbacks,
-    DEFAULT_FALLBACK_DATE,
+    CalendarCallbacks, DEFAULT_FALLBACK_DATE, dp_label_view, dp_pos, render_calendar_dialog,
+    resolve_dp,
 };
 pub use crate::components::date_picker_state::{
-    add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, end_of_week, start_of_week, CalendarCell, CalendarMonthGrid, DateConstraints,
-    DatePickerAction, DatePickerState, DateRange, DateRangeAction, DateRangePickerState,
-    DateSegment, DateSegmentInput, DateSegmentOrder, DisabledDatePredicate, HourCycle,
-    RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
+    CalendarCell, CalendarMonthGrid, DateConstraints, DatePickerAction, DatePickerState, DateRange,
+    DateRangeAction, DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder,
+    DisabledDatePredicate, HourCycle, RangeEndpoint, SegmentKeyOutcome, TimeOfDay, add_days,
+    add_months_clamped, add_years_clamped, civil_from_days, days_from_civil, days_in_month,
+    end_of_week, start_of_week,
 };
+use crate::components::interactive::InteractionProps;
 #[cfg(feature = "date-picker")]
 use crate::parts::field_root;
-use crate::parts::{field_base_id, FieldText};
-use crate::components::interactive::InteractionProps;
+use crate::parts::{FieldText, field_base_id};
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
-use crate::recipes::{merge_slot_and_class, DatePickerSlots};
+use crate::recipes::{DatePickerSlots, merge_slot_and_class};
 
 /// Accessible locale-aware single-date picker with segmented keyboard typing, localized
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
@@ -90,7 +92,13 @@ pub fn DatePicker(
     let has_disabled_dates = disabled_dates.is_some();
 
     let no_a11y_label = CopyProp::from_static(None);
-    let field_text = move || FieldText::new(&field_base_id("nv-date-picker", no_a11y_label, test_id), label_copy, no_a11y_label);
+    let field_text = move || {
+        FieldText::new(
+            &field_base_id("nv-date-picker", no_a11y_label, test_id),
+            label_copy,
+            no_a11y_label,
+        )
+    };
 
     #[cfg(feature = "date-picker")]
     let native = {
@@ -113,7 +121,11 @@ pub fn DatePicker(
             if let Some(cb) = on_change {
                 n = n.on_change(cb);
             }
-            let DatePickerSlots { root: slot_root, label: slot_label, .. } = slots.clone();
+            let DatePickerSlots {
+                root: slot_root,
+                label: slot_label,
+                ..
+            } = slots.clone();
             let root_class = move || {
                 let root = resolve_dp(false, disabled_copy.get()).root;
                 merge_slot_and_class(root, slot_root.clone(), class_copy.get())
@@ -267,97 +279,99 @@ pub fn DatePicker(
             Node::new()
                 .test_id(base_id)
                 .data_slot("date-picker")
-            .with(with)
-            .class(move || {
-                merge_slot_and_class(
-                    resolve_dp(state.with(|s| s.is_open()), disabled_copy.get()).root,
-                    slot_root.clone(),
-                    class_copy.get(),
-                )
-            })
-            .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
-            .child(label_view)
-            .child(
-                Node::new()
-                    .debug_id(trigger_id.clone())
-                    .test_id(trigger_id)
-                    .data_slot("date-picker-trigger")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::Button)
-                            .expanded(move || {
-                                Some(if state.with(|s| s.is_open()) {
-                                    AriaTriState::True
-                                } else {
-                                    AriaTriState::False
+                .with(with)
+                .class(move || {
+                    merge_slot_and_class(
+                        resolve_dp(state.with(|s| s.is_open()), disabled_copy.get()).root,
+                        slot_root.clone(),
+                        class_copy.get(),
+                    )
+                })
+                .style(move || TypedStyle::new().merge_opt(nv_style_copy.get().as_ref()))
+                .child(label_view)
+                .child(
+                    Node::new()
+                        .debug_id(trigger_id.clone())
+                        .test_id(trigger_id)
+                        .data_slot("date-picker-trigger")
+                        .aria(
+                            AriaProps::new()
+                                .role(AriaRole::Button)
+                                .expanded(move || {
+                                    Some(if state.with(|s| s.is_open()) {
+                                        AriaTriState::True
+                                    } else {
+                                        AriaTriState::False
+                                    })
                                 })
-                            })
-                            .controls(dialog_id)
-                            .labelled_by(field.labelled_by()),
-                    )
-                    .with(
-                        InteractionProps::new()
-                            .disabled(disabled_copy)
-                            .focusable(true)
-                            .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
-                    )
-                    .with(seg_data_mod)
-                    .class(move || {
-                        resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
-                            .trigger
-                            .merge(slot_trigger.clone())
-                    })
-                    .on_press(move |_| {
-                        if !untrack(|| disabled_copy.get()) {
-                            let act = state.with_mut(|s| s.toggle());
-                            if let Some(h) = on_open_change {
-                                let _ = h.try_call(matches!(act, DatePickerAction::Opened));
-                            }
-                        }
-                    })
-                    .on_key(InteractionEvent::KeyDown, move |cx| {
-                        if untrack(|| disabled_copy.get()) {
-                            return;
-                        }
-                        let ev = cx.event();
-                        let key = ev.key().to_owned();
-                        let shift = ev.shift();
-                        if matches!(key.as_str(), "Enter" | " " | "Space") {
-                            cx.stop_propagation();
-                            let act = state.with_mut(|s| s.toggle());
-                            if let Some(h) = on_open_change {
-                                let _ = h.try_call(matches!(act, DatePickerAction::Opened));
-                            }
-                        } else {
-                            let act = state.with_mut(|s| s.handle_segment_key(&key, shift));
-                            if act != DatePickerAction::None {
-                                cx.stop_propagation();
-                            }
-                            if let DatePickerAction::Selected(sel) = act
-                                && let Some(h) = on_change
-                            {
-                                let _ = h.try_call(Some(sel));
-                            }
-                        }
-                    })
-                    .child(
-                        Text(move || {
-                            let ds = date_style_copy.get();
-                            state.with(|s| {
-                                s.formatted_selected(ds)
-                                    .unwrap_or_else(|| s.segments().formatted_value())
-                            })
-                        })
-                        .test_id(value_tid)
-                        .data_slot("date-picker-value")
+                                .controls(dialog_id)
+                                .labelled_by(field.labelled_by()),
+                        )
+                        .with(
+                            InteractionProps::new()
+                                .disabled(disabled_copy)
+                                .focusable(true)
+                                .tab_index(move || {
+                                    Some(if disabled_copy.get() { -1i16 } else { 0i16 })
+                                }),
+                        )
+                        .with(seg_data_mod)
                         .class(move || {
                             resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
-                                .value
-                                .merge(slot_value.clone())
-                        }),
-                    ),
-            )
-            .child(dialog_view),
+                                .trigger
+                                .merge(slot_trigger.clone())
+                        })
+                        .on_press(move |_| {
+                            if !untrack(|| disabled_copy.get()) {
+                                let act = state.with_mut(|s| s.toggle());
+                                if let Some(h) = on_open_change {
+                                    let _ = h.try_call(matches!(act, DatePickerAction::Opened));
+                                }
+                            }
+                        })
+                        .on_key(InteractionEvent::KeyDown, move |cx| {
+                            if untrack(|| disabled_copy.get()) {
+                                return;
+                            }
+                            let ev = cx.event();
+                            let key = ev.key().to_owned();
+                            let shift = ev.shift();
+                            if matches!(key.as_str(), "Enter" | " " | "Space") {
+                                cx.stop_propagation();
+                                let act = state.with_mut(|s| s.toggle());
+                                if let Some(h) = on_open_change {
+                                    let _ = h.try_call(matches!(act, DatePickerAction::Opened));
+                                }
+                            } else {
+                                let act = state.with_mut(|s| s.handle_segment_key(&key, shift));
+                                if act != DatePickerAction::None {
+                                    cx.stop_propagation();
+                                }
+                                if let DatePickerAction::Selected(sel) = act
+                                    && let Some(h) = on_change
+                                {
+                                    let _ = h.try_call(Some(sel));
+                                }
+                            }
+                        })
+                        .child(
+                            Text(move || {
+                                let ds = date_style_copy.get();
+                                state.with(|s| {
+                                    s.formatted_selected(ds)
+                                        .unwrap_or_else(|| s.segments().formatted_value())
+                                })
+                            })
+                            .test_id(value_tid)
+                            .data_slot("date-picker-value")
+                            .class(move || {
+                                resolve_dp(state.with(|s| s.is_open()), disabled_copy.get())
+                                    .value
+                                    .merge(slot_value.clone())
+                            }),
+                        ),
+                )
+                .child(dialog_view),
         )
     };
 

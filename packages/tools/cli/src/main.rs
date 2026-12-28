@@ -25,6 +25,8 @@ mod args;
 mod args_release;
 mod build;
 mod cache;
+mod cmd_check;
+mod cmd_verify;
 mod cmd_deploy;
 mod cmd_package;
 mod cmd_release;
@@ -74,6 +76,10 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    /// Check utility spelling, accessibility and platform compatibility in Rust sources.
+    Check(cmd_check::Args),
+    /// Run the app's nv_verify example across viewport, theme and text-size combinations.
+    Verify(cmd_verify::Args),
     /// Check local toolchain, mobile SDKs, compilation caches, and React Native sources.
     Doctor,
     /// Serve a directory over local HTTP (e.g. a prebuilt `hosts/web-shell` bundle).
@@ -151,9 +157,22 @@ pub(crate) enum Commands {
     },
 }
 
+fn finish_check(result: Result<bool, String>) {
+    match result {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(1),
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2)
+        }
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Check(args) => finish_check(cmd_check::run(args)),
+        Commands::Verify(args) => finish_check(cmd_verify::run(args)),
         Commands::Doctor => doctor::cmd_doctor(),
         Commands::Serve(ServeArgs { dir, port, bind, release }) => {
             static_http::cmd_serve(dir, &bind, port, release)
@@ -162,6 +181,7 @@ fn main() {
         Commands::New { action } => new::cmd_new(action),
         Commands::Init(InitArgs {
             name,
+            template,
             sdk_version,
             cache_endpoint,
             cache_bucket,
@@ -170,6 +190,7 @@ fn main() {
             no_cache,
         }) => new::cmd_init(
             name,
+            template,
             &sdk_version,
             ScaffoldCacheOptions {
                 endpoint: cache_endpoint,
@@ -309,11 +330,11 @@ fn main() {
         Commands::Run(RunArgs {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
             device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
-            dry_run, shell_args, profile_args, signing,
+            route, dry_run, shell_args, profile_args, signing,
         }) => build::cmd_run(AppRunOptions {
             app_path, package, target, shell, release, sdk_root, http_port, direct,
             device, team, headless, pair_only, pair_uri, pair_dev, app_clip, clip_url,
-            dry_run, shell_args, profile_args, signing,
+            route, dry_run, shell_args, profile_args, signing,
         }),
         Commands::Xcframework(XcframeworkArgs {
             targets, package, lib_name, release, xcframework, headers, target_dir, dry_run,

@@ -4,18 +4,18 @@
 use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use clap::Subcommand;
 
 use super::control::{ControlRequest, ControlResponse, DevCoordinator, WaitForMode};
-use super::session::{discover_live_session, DevSessionInfo};
+use super::session::{DevSessionInfo, discover_live_session};
 use super::settle::make_error_resp;
 use super::{
-    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
-    DEFAULT_PAIR_WS_PORT,
+    DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT, DevOptions,
 };
 
 /// Client subcommands under `nv dev` (`nv dev wait`, `nv dev status`).
@@ -176,7 +176,9 @@ pub(crate) fn send_control_request(
     stream
         .write_all(&payload)
         .map_err(|e| format!("write control request: {e}"))?;
-    stream.flush().map_err(|e| format!("flush control request: {e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("flush control request: {e}"))?;
 
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -298,7 +300,10 @@ pub(crate) fn run_dev_status(
                     println!("{text}");
                 }
             } else {
-                println!("nv dev session '{}' (pid {}):", session.package, session.pid);
+                println!(
+                    "nv dev session '{}' (pid {}):",
+                    session.package, session.pid
+                );
                 println!("  ws:      {}", session.ws_url);
                 if let Some(ref web) = session.web_url {
                     println!("  web:     {web}");
@@ -359,7 +364,10 @@ fn print_human_wait_response(resp: &ControlResponse) {
                 eprintln!("{rendered}");
             }
         } else {
-            eprintln!("  {}:{}:{}: {}: {}", d.file, d.line, d.column, d.level, d.message);
+            eprintln!(
+                "  {}:{}:{}: {}: {}",
+                d.file, d.line, d.column, d.level, d.message
+            );
         }
     }
     if let Some(ref hint) = resp.hint {
@@ -388,7 +396,10 @@ pub(crate) fn validate_dev_subcommand_flags(
         ("--shell", opts.shell.is_some()),
         ("--pair", opts.pair),
         ("--no-pair", opts.no_pair),
-        ("--pair-udp-port", opts.pair_udp_port != DEFAULT_PAIR_UDP_PORT),
+        (
+            "--pair-udp-port",
+            opts.pair_udp_port != DEFAULT_PAIR_UDP_PORT,
+        ),
         ("--pair-ws-port", opts.pair_ws_port != DEFAULT_PAIR_WS_PORT),
         ("--pair-token", opts.pair_token.is_some()),
         ("--auto-ports", opts.auto_ports),
@@ -417,7 +428,10 @@ fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
     if path.is_dir() {
         return Some(path.to_path_buf());
     }
-    path.ancestors().skip(1).find(|a| a.is_dir()).map(Path::to_path_buf)
+    path.ancestors()
+        .skip(1)
+        .find(|a| a.is_dir())
+        .map(Path::to_path_buf)
 }
 
 /// Resolves `(session_root, target_dir)` for `nv dev wait` / `nv dev status`, checking

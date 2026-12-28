@@ -15,6 +15,8 @@ pub(crate) mod plan;
 pub(crate) mod windows;
 
 #[cfg(test)]
+mod platform_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -151,7 +153,7 @@ pub(crate) struct SigningOutcome {
 }
 
 /// Drop-guarded temporary file (mode `0o600` on Unix) used for transient secret files or plists.
-pub(crate) struct TempSecretFile(Option<PathBuf>);
+pub(crate) struct TempSecretFile(PathBuf);
 
 impl TempSecretFile {
     pub(crate) fn create(dir: &Path, name: &str, content: &[u8]) -> Result<Self, String> {
@@ -176,19 +178,17 @@ impl TempSecretFile {
             fs::write(&path, content)
                 .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
         }
-        Ok(Self(Some(path)))
+        Ok(Self(path))
     }
 
     pub(crate) fn path(&self) -> &Path {
-        self.0.as_deref().expect("TempSecretFile active")
+        &self.0
     }
 }
 
 impl Drop for TempSecretFile {
     fn drop(&mut self) {
-        if let Some(p) = self.0.take() {
-            let _ = fs::remove_file(p);
-        }
+        let _ = fs::remove_file(&self.0);
     }
 }
 

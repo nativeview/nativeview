@@ -11,6 +11,7 @@ use nativeview_store::{ChangeSet, Rgba};
 fn sample_line_spec() -> ChartSpec {
     ChartSpec::line()
         .show_legend(true)
+        .show_crosshair(true)
         .y_format(AxisFormat::Percent)
         .y_bounds(Some(0.0), Some(100.0))
         .x_labels(["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"])
@@ -51,6 +52,7 @@ fn chart_web_owns_children_emits_csp_safe_svg_and_live_commits() {
         aria_label: "Treemap".to_owned(),
         selected_group: Some(0),
         selected_item: Some(0),
+        ..Default::default()
     }.write(&mut tx, tree_n);
     tx.edit::<Chart>(tree_n).listen(ChartEvent::Select);
     ChartValue {
@@ -99,6 +101,23 @@ fn chart_web_owns_children_emits_csp_safe_svg_and_live_commits() {
             .iter()
             .any(|(k, v)| k == "data-nv-chart-kind" && v == "line")
     );
+
+    // Explicitly disabling crosshairs omits `.nv-ch-band` even with no hover listener.
+    let mut no_xh_store = NodeStore::new();
+    let mut tx2 = no_xh_store.tx();
+    let plain_n = tx2.create();
+    tx2.set_children(NodeId::ROOT, &[plain_n]);
+    ChartValue {
+        spec: Some(sample_line_spec().show_crosshair(false)),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Plain".to_owned(),
+        ..Default::default()
+    }
+    .write(&mut tx2, plain_n);
+    let mut c2 = ChangeSet::default();
+    tx2.commit_into(&mut c2);
+    let ssr2 = web.render_ssr(&no_xh_store);
+    assert!(!ssr2.html.contains("class=\"nv-ch-band\""), "{}", ssr2.html);
 }
 
 #[test]
@@ -218,6 +237,7 @@ fn chart_web_selection_only_dirty_words_and_heatmap_row_col_aria_label() {
         aria_label: "Matrix".to_owned(),
         selected_group: Some(0),
         selected_item: Some(0),
+        ..Default::default()
     }.write(&mut tx, hm);
     tx.edit::<Chart>(hm).listen(ChartEvent::Select);
     let mut changes = ChangeSet::default();
@@ -228,7 +248,12 @@ fn chart_web_selection_only_dirty_words_and_heatmap_row_col_aria_label() {
     web.commit(&store, &changes).expect("initial commit");
     let svg0 = web.renderer().plugin_inner_html(hm).expect("initial svg");
     assert!(svg0.contains("aria-label=\"Charts · Web — L2\""), "{svg0}");
-    assert!(svg0.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\" role=\"button\" aria-pressed=\"true\""), "{svg0}");
+    let tag0 = svg0
+        .split("<g ")
+        .find(|s| s.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"0\""))
+        .and_then(|s| s.split('>').next())
+        .expect("cell (0,0) opening tag");
+    assert!(tag0.contains("role=\"button\" aria-pressed=\"true\""), "{tag0}");
 
     // Selection-only update dirties ONLY `SELECTED_WORD_MASK` (zero `SVG_DIRTY_MASK` bits).
     let mut tx = store.tx();
@@ -244,5 +269,101 @@ fn chart_web_selection_only_dirty_words_and_heatmap_row_col_aria_label() {
     assert_eq!(dirty & SVG_DIRTY_MASK, 0, "selection-only edit must not dirty SVG_DIRTY_MASK");
     web.commit(&store, &changes).expect("selection commit");
     let svg1 = web.renderer().plugin_inner_html(hm).expect("updated mirror svg");
-    assert!(svg1.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg1}");
+    let tag1 = svg1
+        .split("<g ")
+        .find(|s| s.contains("data-nv-chart-group=\"0\" data-nv-chart-item=\"1\""))
+        .and_then(|s| s.split('>').next())
+        .expect("cell (0,1) opening tag");
+    assert!(tag1.contains("role=\"button\" aria-pressed=\"true\""), "{tag1}");
+}
+
+fn plugin_attr<'a>(w: &'a WebBackend, node: NodeId, name: &str) -> Option<&'a str> {
+    w.renderer()
+        .plugin_attrs(node)
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn controlled_hover_mirror_clears_across_fast_path_and_full_svg_rebuild() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let ch = tx.create();
+    tx.set_children(NodeId::ROOT, &[ch]);
+    ChartValue {
+        spec: Some(sample_line_spec()),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Latency".to_owned(),
+        aria_label: "Latency".to_owned(),
+        ..Default::default()
+    }
+    .write(&mut tx, ch);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.register_table_system(ChartWebSystem);
+    web.commit(&store, &changes).expect("initial commit");
+    assert_eq!(plugin_attr(&web, ch, "data-nv-band-ctrl"), None);
+
+    // Hover-only update records `data-nv-band-ctrl` in the backend mirror (`SVG_DIRTY_MASK == 0`).
+    let mut tx = store.tx();
+    tx.edit::<Chart>(ch).hovered_group(Some(0)).hovered_item(Some(1));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    let dirty = changes
+        .table(Chart::slot())
+        .and_then(|tc| tc.iter().find(|&(id, _)| id == ch))
+        .map(|(_, mask)| mask)
+        .expect("dirty chart row");
+    assert_ne!(dirty & HOVERED_WORD_MASK, 0);
+    assert_eq!(dirty & SVG_DIRTY_MASK, 0);
+    web.commit(&store, &changes).expect("hover commit");
+    assert_eq!(plugin_attr(&web, ch, "data-nv-band-ctrl"), Some("1"));
+
+    // Full SVG rebuild clearing hover removes `data-nv-band-ctrl` cleanly from the mirror.
+    let updated_spec = sample_line_spec().x_labels(["X0", "X1", "X2", "X3"]);
+    let mut tx = store.tx();
+    tx.edit::<Chart>(ch)
+        .spec(Some(&updated_spec))
+        .hovered_group(None)
+        .hovered_item(None);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("rebuild clearing hover");
+    assert_eq!(
+        plugin_attr(&web, ch, "data-nv-band-ctrl"),
+        None,
+        "full SVG rebuild clearing hover must remove data-nv-band-ctrl from the mirror"
+    );
+    let svg = web.renderer().plugin_inner_html(ch).expect("rebuilt svg");
+    assert!(!svg.contains("data-hovered=\"true\""), "{svg}");
+
+    // `Some(spec) -> None -> Some(spec)` with unchanged controlled hover restores `data-nv-band-ctrl`
+    // even when only `SPEC_WORD_MASK` dirties on restore of an already-interned spec.
+    let mut tx = store.tx();
+    tx.edit::<Chart>(ch).hovered_group(Some(0)).hovered_item(Some(2));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("set controlled hover 2");
+    assert_eq!(plugin_attr(&web, ch, "data-nv-band-ctrl"), Some("2"));
+
+    let mut tx = store.tx();
+    tx.edit::<Chart>(ch).spec(None);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("clear spec");
+    assert_eq!(plugin_attr(&web, ch, "data-nv-band-ctrl"), None);
+
+    let mut tx = store.tx();
+    tx.edit::<Chart>(ch).spec(Some(&updated_spec));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("restore interned spec with unchanged hover");
+    assert_eq!(
+        plugin_attr(&web, ch, "data-nv-band-ctrl"),
+        Some("2"),
+        "restoring spec must re-sync unchanged controlled hover attribute in mirror"
+    );
 }

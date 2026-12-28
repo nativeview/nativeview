@@ -20,7 +20,6 @@ use nativeview_tables::tables::TextOverflow;
 
 use crate::measure::TextMeasurer;
 
-use super::measure::paragraph_wraps;
 use super::{ParagraphMeta, ParagraphStore};
 
 /// The mark of [`TextOverflow::Ellipsis`].
@@ -43,11 +42,11 @@ pub(crate) struct Display {
 /// Last computed cut of one paragraph and the inputs it was computed from.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CutMemo {
-    /// Hash of the cut's inputs (`0` = never computed).
     key: u64,
-    /// Byte length of the kept prefix (before trailing whitespace is trimmed), `None` when the
-    /// text fits.
     cut: Option<u32>,
+    width: f32,
+    inset_left: f32,
+    inset_top: f32,
 }
 
 impl ParagraphMeta {
@@ -72,6 +71,26 @@ impl ParagraphStore {
             let span = meta.display.as_ref().map_or(&self.spans[slot], |d| &d.source);
             meta.cuts_in_core(span).then_some((slot as u32, span.owner_node_id))
         })
+    }
+
+    /// Records the `(left, top)` padding+border insets used for `text-overflow` cuts on `slot`.
+    #[inline]
+    pub fn set_overflow_content_insets(&mut self, slot: u32, left: f32, top: f32) {
+        if let Some(meta) = self.meta.get_mut(slot as usize) {
+            meta.cut.inset_left = if left.is_finite() { left.max(0.0) } else { 0.0 };
+            meta.cut.inset_top = if top.is_finite() { top.max(0.0) } else { 0.0 };
+        }
+    }
+    /// Returns `(inset_left, inset_top, content_width)` from the last overflow cut of `id`.
+    #[inline]
+    pub fn last_overflow_content_box(&self, id: NodeId) -> Option<(f32, f32, f32)> {
+        let memo = self.meta.get(self.paragraph_slot(id)? as usize)?.cut;
+        (memo.key != 0 && memo.width.is_finite()).then_some((memo.inset_left, memo.inset_top, memo.width))
+    }
+    /// Returns the content width from the last computed overflow cut of `id`.
+    #[inline]
+    pub fn last_overflow_content_width(&self, id: NodeId) -> Option<f32> {
+        self.last_overflow_content_box(id).map(|(_, _, w)| w)
     }
 
     /// Forgets every computed cut (the text measurer changed), so the next
@@ -127,10 +146,13 @@ impl ParagraphStore {
         h.update(token.as_bytes());
         let key = h.digest() | 1;
         let cut = if meta.cut.key == key {
+            self.meta[slot].cut.width = width;
             meta.cut.cut
         } else {
             let cut = self.measure_cut(store, measurer, slot, source, width, token, meta.cut.cut);
-            self.meta[slot].cut = CutMemo { key, cut };
+            self.meta[slot].cut = CutMemo {
+                key, cut, width, inset_left: meta.cut.inset_left, inset_top: meta.cut.inset_top,
+            };
             cut
         };
         let Some(cut) = cut else {
@@ -161,7 +183,7 @@ impl ParagraphStore {
         let run_span = self.meta[slot].run_span;
         let settings_span = self.meta[slot].settings_span;
         let full = self.build_view(store, &source, run_span, settings_span);
-        let wraps = paragraph_wraps(source.white_space);
+        let wraps = super::measure::paragraph_wraps_with(source.white_space, source.text_wrap);
         let Probe { fits, unclamped, clamped } = probe(measurer, &full, width, wraps);
         if fits {
             return None;
@@ -308,15 +330,37 @@ fn cut_runs(runs: &[NvTextRun], kept: usize, token_len: usize, out: &mut Vec<NvT
     let style = out
         .iter()
         .rev()
-        .find(|r| r.text_len.raw() > 0 && !r.run_flags.contains(TextRunFlags::HIDDEN))
-        .or_else(|| runs.first())
+        .find(|r| {
+            r.text_len.raw() > 0
+                && !r.run_flags.contains(TextRunFlags::HIDDEN)
+                && !r.run_flags.contains(TextRunFlags::PLACEHOLDER)
+        })
+        .or_else(|| {
+            runs.iter()
+                .find(|r| !r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+        })
         .copied();
     if let Some(style) = style {
         out.push(NvTextRun {
             text_off: ArenaOffset(kept32),
             text_len: ByteLen(token_len as u32),
-            run_flags: TextRunFlags(style.run_flags.raw() & !TextRunFlags::HIDDEN.raw()),
+            run_flags: TextRunFlags(
+                style.run_flags.raw() & !(TextRunFlags::HIDDEN.raw() | TextRunFlags::PLACEHOLDER.raw()),
+            ),
             ..style
+        });
+    } else if let Some(first) = runs.first() {
+        // Paragraph contained only placeholder runs: synthesize a genuine text ellipsis run.
+        out.push(NvTextRun {
+            text_off: ArenaOffset(kept32),
+            text_len: ByteLen(token_len as u32),
+            node_id: first.node_id,
+            color: 0xFF00_0000,
+            font_size: 16.0,
+            font_weight: 400,
+            line_height_unit: nativeview_abi::NV_LINE_HEIGHT_AUTO,
+            run_flags: TextRunFlags::EMPTY,
+            ..NvTextRun::default()
         });
     }
 }
@@ -377,6 +421,202 @@ fn gallop_last_true(guess: usize, end: usize, fits: &mut impl FnMut(usize) -> bo
         }
     }
     Some(l)
+}
+
+#[derive(Clone, Copy)]
+enum HeuristicTok {
+    Word { w: f32, h: f32, nowrap: bool },
+    Space { w: f32, h: f32 },
+    Break { h: f32 },
+    Widget { id: nativeview_abi::NodeId, w: f32, h: f32, va: nativeview_tables::tables::VerticalAlign },
+}
+#[derive(Default)]
+struct HeuristicPlaceholderScratch {
+    tokens: Vec<HeuristicTok>,
+    lines: Vec<(f32, f32, usize, usize)>,
+    widgets: Vec<(nativeview_abi::NodeId, f32, f32, f32, nativeview_tables::tables::VerticalAlign)>,
+}
+thread_local! {
+    static HEURISTIC_PLACEHOLDER_SCRATCH: std::cell::RefCell<HeuristicPlaceholderScratch> =
+        std::cell::RefCell::new(HeuristicPlaceholderScratch::default());
+}
+
+pub(crate) fn heuristic_measure_paragraph_placeholders(view: &NvTextParagraphView, max_width: Option<f32>) -> (f32, f32) {
+    heuristic_layout_paragraph_placeholders_opt(view, max_width, None)
+}
+/// Measures a paragraph containing inline placeholders and writes their rects into `out`.
+pub fn heuristic_layout_paragraph_placeholders(view: &NvTextParagraphView, max_width: Option<f32>, out: &mut Vec<crate::measure::PlaceholderLayout>) -> (f32, f32) {
+    heuristic_layout_paragraph_placeholders_opt(view, max_width, Some(out))
+}
+
+fn heuristic_layout_paragraph_placeholders_opt(
+    view: &NvTextParagraphView,
+    max_width: Option<f32>,
+    mut out: Option<&mut Vec<crate::measure::PlaceholderLayout>>,
+) -> (f32, f32) {
+    use nativeview_abi::NV_BASE_DIR_RTL;
+    use nativeview_tables::tables::{TextAlign, TextWrap, VerticalAlign};
+    use super::measure::{line_align_offset, paragraph_runs, paragraph_text_str, paragraph_wraps_with, run_metrics, run_text_slice};
+
+    if let Some(buf) = out.as_deref_mut() { buf.clear(); }
+    let (text, runs) = (paragraph_text_str(view), paragraph_runs(view));
+    if runs.is_empty() { return (0.0, 0.0); }
+    HEURISTIC_PLACEHOLDER_SCRATCH.with(|cell| {
+        let mut sc = cell.borrow_mut();
+        sc.tokens.clear();
+        let (mut fallback_text_h, mut fallback_any_h) = (0.0f32, 0.0f32);
+        for run in runs {
+            if run.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+                let w = if run.font_size.is_finite() && run.font_size > 0.0 { run.font_size } else { 0.0 };
+                let h = if run.line_height.is_finite() && run.line_height > 0.0 { run.line_height } else { 0.0 };
+                fallback_any_h = fallback_any_h.max(h);
+                sc.tokens.push(HeuristicTok::Widget {
+                    id: run.node_id, w, h, va: VerticalAlign::from_word(u32::from(run.line_height_unit)),
+                });
+                continue;
+            }
+            let (char_w, lh) = run_metrics(run);
+            fallback_text_h = fallback_text_h.max(lh);
+            fallback_any_h = fallback_any_h.max(lh);
+            let nowrap = run.run_flags.contains(TextRunFlags::NOWRAP);
+            let mut word_w = 0.0f32;
+            for ch in run_text_slice(text, run).chars() {
+                if ch == '\n' {
+                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
+                    sc.tokens.push(HeuristicTok::Break { h: lh });
+                } else if ch.is_whitespace() && !matches!(ch, '\u{00A0}' | '\u{202F}' | '\u{2007}' | '\u{FEFF}') {
+                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
+                    sc.tokens.push(HeuristicTok::Space { w: char_w, h: lh });
+                } else if matches!(ch as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF) {
+                    if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); word_w = 0.0; }
+                    sc.tokens.push(HeuristicTok::Word { w: char_w, h: lh, nowrap });
+                } else { word_w += char_w; }
+            }
+            if word_w > 0.0 { sc.tokens.push(HeuristicTok::Word { w: word_w, h: lh, nowrap }); }
+        }
+        let fallback_h = if fallback_text_h > 0.0 { fallback_text_h } else { fallback_any_h };
+        let para_wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
+        let text_wrap = TextWrap::from_word(u32::from(view.text_wrap));
+        let effective_mw = if para_wraps { max_width.filter(|w| w.is_finite()) } else { None };
+        if let Some(mw) = effective_mw && mw <= 0.0 {
+            let (mut max_w, mut total_h, mut lines, mut y) = (0.0f32, 0.0f32, 0u32, 0.0f32);
+            for &tok in &sc.tokens {
+                match tok {
+                    HeuristicTok::Word { w, h, .. } => {
+                        max_w = max_w.max(w);
+                        if view.max_lines == 0 || lines < view.max_lines { total_h += h; y += h; lines += 1; }
+                    }
+                    HeuristicTok::Widget { id, w, h, .. } => {
+                        max_w = max_w.max(w);
+                        if let Some(buf) = out.as_deref_mut() {
+                            buf.push(crate::measure::PlaceholderLayout { node_id: id, x: 0.0, y, width: w, height: h });
+                        }
+                        if view.max_lines == 0 || lines < view.max_lines { total_h += h; y += h; lines += 1; }
+                    }
+                    HeuristicTok::Break { h } if view.max_lines == 0 || lines < view.max_lines => { total_h += h; y += h; lines += 1; }
+                    _ => {}
+                }
+            }
+            return (max_w, total_h.max(fallback_h));
+        }
+
+        let HeuristicPlaceholderScratch { tokens, lines, widgets } = &mut *sc;
+        let mut layout_at = |limit: Option<f32>, clamp: bool, mut out_places: Option<&mut Vec<crate::measure::PlaceholderLayout>>| -> (f32, f32, usize, f32, f32) {
+            if let Some(buf) = out_places.as_deref_mut() { buf.clear(); }
+            lines.clear();
+            widgets.clear();
+            let eps = limit.map_or(0.0, |mw| (mw * 1e-5).max(1e-5));
+            let (mut cur_w, mut cur_h, mut w_start, mut after_soft) = (0.0f32, 0.0f32, 0usize, false);
+            for &tok in tokens.iter() {
+                match tok {
+                    HeuristicTok::Break { h } => {
+                        lines.push((cur_w, cur_h.max(h), w_start, widgets.len()));
+                        (cur_w, cur_h, w_start, after_soft) = (0.0, 0.0, widgets.len(), false);
+                    }
+                    HeuristicTok::Space { w, h } => {
+                        if after_soft && cur_w == 0.0 && limit.is_some() { continue; }
+                        cur_w += w; cur_h = cur_h.max(h); after_soft = false;
+                    }
+                    HeuristicTok::Word { w, h, nowrap } => {
+                        if !nowrap && let Some(mw) = limit && cur_w > 0.0 && cur_w + w > mw + eps {
+                            lines.push((cur_w, cur_h.max(fallback_h), w_start, widgets.len()));
+                            (cur_w, cur_h, w_start) = (0.0, 0.0, widgets.len());
+                        }
+                        cur_w += w; cur_h = cur_h.max(h); after_soft = false;
+                    }
+                    HeuristicTok::Widget { id, w, h, va } => {
+                        if let Some(mw) = limit && cur_w > 0.0 && cur_w + w > mw + eps {
+                            lines.push((cur_w, cur_h.max(fallback_h), w_start, widgets.len()));
+                            (cur_w, cur_h, w_start) = (0.0, 0.0, widgets.len());
+                        }
+                        widgets.push((id, cur_w, w, h, va));
+                        cur_w += w; cur_h = cur_h.max(h); after_soft = false;
+                    }
+                }
+            }
+            if cur_w > 0.0 || w_start < widgets.len() || lines.is_empty() {
+                lines.push((cur_w, cur_h.max(fallback_h), w_start, widgets.len()));
+            }
+            let full_count = lines.len();
+            let (prev_w, last_w) = if full_count >= 2 { (lines[full_count - 2].0, lines[full_count - 1].0) } else { (0.0, lines[0].0) };
+            let used = if clamp && view.max_lines > 0 { full_count.min(view.max_lines as usize) } else { full_count };
+            let max_w = lines.iter().take(used).fold(0.0f32, |a, &(lw, ..)| a.max(lw));
+            let box_w = effective_mw.or(limit).map_or(max_w, |mw| mw.max(max_w));
+            let rtl = view.base_direction == NV_BASE_DIR_RTL;
+            let align = match TextAlign::from_word(u32::from(view.text_align)) {
+                TextAlign::Start => if rtl { TextAlign::Right } else { TextAlign::Left },
+                TextAlign::End => if rtl { TextAlign::Left } else { TextAlign::Right },
+                other => other,
+            };
+            let mut y = 0.0f32;
+            for &(lw, lh, ws, we) in lines.iter().take(used) {
+                if let Some(buf) = out_places.as_deref_mut() {
+                    let align_x = line_align_offset(align, box_w, lw);
+                    for &(nid, wx, ww, wh, va) in &widgets[ws..we] {
+                        let x = if rtl { align_x + (lw - wx - ww).max(0.0) } else { align_x + wx };
+                        let wy = match va {
+                            VerticalAlign::Top | VerticalAlign::TextTop | VerticalAlign::Super => y,
+                            VerticalAlign::Bottom | VerticalAlign::TextBottom | VerticalAlign::Sub => y + (lh - wh).max(0.0),
+                            VerticalAlign::Middle => y + (lh - wh).max(0.0) * 0.5,
+                            VerticalAlign::Baseline => (y + lh * 0.85 - wh).clamp(y, y + (lh - wh).max(0.0)),
+                        };
+                        buf.push(crate::measure::PlaceholderLayout { node_id: nid, x, y: wy, width: ww, height: wh });
+                    }
+                }
+                y += lh;
+            }
+            (limit.map_or(max_w, |mw| max_w.min(mw)).max(1.0), y.max(fallback_h), full_count, prev_w, last_w)
+        };
+
+        let (base_w, base_h, full_lines, prev_w, last_w) = layout_at(effective_mw, true, out.as_deref_mut());
+        if let Some(mw) = effective_mw && mw > 1.0 {
+            if text_wrap == TextWrap::Balance && (2..=6).contains(&full_lines) {
+                let (mut lo, mut hi) = ((mw * 0.25).max(1.0), mw);
+                for _ in 0..8 {
+                    let mid = 0.5 * (lo + hi);
+                    if layout_at(Some(mid), false, None).2 <= full_lines { hi = mid; } else { lo = mid; }
+                }
+                let (bw, bh, ..) = layout_at(Some(hi), true, out);
+                return (bw.min(mw), bh);
+            } else if text_wrap == TextWrap::Pretty && (2..=128).contains(&full_lines) && prev_w > 1.0 && last_w < prev_w * 0.35 {
+                let (mut best_w, mut best_last) = (mw, last_w);
+                for frac in [0.95f32, 0.90, 0.85, 0.80, 0.75, 0.70] {
+                    let cand = (mw * frac).max(1.0);
+                    let (_, _, n, pw, lw) = layout_at(Some(cand), false, None);
+                    if n < 2 || n > full_lines { break; }
+                    if pw > 0.0 && lw > best_last {
+                        best_last = lw; best_w = cand;
+                        if lw >= pw * 0.35 { break; }
+                    }
+                }
+                if best_w < mw {
+                    let (pw, ph, ..) = layout_at(Some(best_w), true, out);
+                    return (pw.min(mw), ph);
+                }
+            }
+        }
+        (base_w, base_h)
+    })
 }
 
 #[cfg(test)]

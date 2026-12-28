@@ -7,8 +7,9 @@ use nativeview_cli::manifest::{ManifestAppInfo, NvManifest};
 
 use super::archive::read_tar_zst_entries;
 use super::ios::{
-    build_ios_archive_command, build_ios_export_archive_command, build_ios_sim_zip_command,
-    export_method_from_manifest, find_exported_ipa, format_ios_package_plan, ios_sim_zip_path,
+    build_ios_archive_command, build_ios_archive_command_for, build_ios_export_archive_command,
+    build_ios_sim_zip_command,
+    find_exported_ipa, format_ios_package_plan, ios_sim_zip_path,
     package_ios_sim_zip_pure_rust, parse_mobileprovision_specifier, record_ios_package_manifest,
     render_ios_export_options_plist, resolve_ios_asc_auth_key,
     resolve_provisioning_profile_specifier, validate_archived_app_clip, IosArchiveSigningOptions,
@@ -238,10 +239,7 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
         <key>Name</key><string>Acme &amp; Dist</string></dict></plist>";
     assert_eq!(parse_mobileprovision_specifier(name_only).as_deref(), Some("Acme & Dist"));
     assert_eq!(parse_mobileprovision_specifier(b"not a plist"), None);
-    assert_eq!(
-        export_method_from_manifest(nativeview_cli::manifest::IosExportMethod::AdHoc),
-        IosExportMethod::AdHoc
-    );
+    assert_eq!(nativeview_cli::manifest::IosExportMethod::AdHoc, IosExportMethod::AdHoc);
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let prof_path = tmp.path().join("dist.mobileprovision");
@@ -296,6 +294,36 @@ fn ios_mobileprovision_export_options_commands_and_manifest_recording() {
     )
     .format_redacted();
     assert!(arch_str.contains("-allowProvisioningUpdates") && arch_str.contains("-authenticationKeyID KEY999"));
+    assert!(!arch_str.contains("SKIP_INSTALL=NO"), "embedded/main archive must not override SKIP_INSTALL: {arch_str}");
+
+    let embedded_clip_str = build_ios_archive_command_for(
+        Path::new("/out/Demo.xcodeproj"),
+        "Demo",
+        "Release",
+        Some(Path::new("/out/DerivedData")),
+        Path::new("/out/Demo.xcarchive"),
+        &auto_opts,
+        false,
+    )
+    .format_redacted();
+    assert!(!embedded_clip_str.contains("SKIP_INSTALL=NO"), "embedded Clip must keep SKIP_INSTALL = YES: {embedded_clip_str}");
+
+    let standalone_clip_str = build_ios_archive_command_for(
+        Path::new("/out/Demo.xcodeproj"),
+        "DemoClip",
+        "Release",
+        Some(Path::new("/out/DerivedData")),
+        Path::new("/out/DemoClip.xcarchive"),
+        &auto_opts,
+        true,
+    )
+    .format_redacted();
+    assert!(standalone_clip_str.contains("SKIP_INSTALL=NO"), "standalone Clip archive must pass SKIP_INSTALL=NO: {standalone_clip_str}");
+    assert!(
+        standalone_clip_str.find("SKIP_INSTALL=NO").unwrap()
+            < standalone_clip_str.rfind("archive").unwrap(),
+        "SKIP_INSTALL=NO must precede archive action: {standalone_clip_str}"
+    );
     let exp_str = build_ios_export_archive_command(
         Path::new("/out/Demo.xcarchive"),
         Path::new("/out/ExportOptions.plist"),

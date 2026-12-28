@@ -33,6 +33,42 @@ final class NvFlutterParagraphMeasurer {
     return NvLeafMeasureSize(p.width, p.height);
   }
 
+  /// Measures [paragraph] at [maxWidth] and extracts exact paragraph-content-local boxes for every
+  /// `WidgetSpan` / `Display::InlineBlock` placeholder directly from [TextPainter.inlinePlaceholderBoxes]
+  /// so laid-out widget positions match Flutter's painted `U+FFFC` holes across wrapped lines and RTL.
+  (NvLeafMeasureSize, List<NvPlaceholderBox>)? layoutPlaceholders(
+    NvMeasuredParagraph paragraph,
+    double maxWidth,
+  ) {
+    final shaped = _shape(paragraph);
+    if (shaped == null) return null;
+    final limit = maxWidth.isFinite ? maxWidth : double.infinity;
+    // Pass `minWidth: limit` so centered/right/RTL placeholder coordinates match `nvLayoutInBox`
+    // painting, while returning tight longest-line `outWidth` matching `TextWidthBasis.longestLine`.
+    final p = shaped.painter..layout(minWidth: limit.isFinite ? limit : 0.0, maxWidth: limit);
+    var tightWidth = 0.0;
+    for (final line in p.computeLineMetrics()) {
+      if (line.width > tightWidth) tightWidth = line.width;
+    }
+    final outWidth = tightWidth > 0.0 ? tightWidth : p.width;
+    final rawBoxes = p.inlinePlaceholderBoxes;
+    final out = <NvPlaceholderBox>[];
+    if (rawBoxes != null && rawBoxes.isNotEmpty) {
+      final n = rawBoxes.length < shaped.placeholderNodeIds.length ? rawBoxes.length : shaped.placeholderNodeIds.length;
+      for (var i = 0; i < n; i++) {
+        final b = rawBoxes[i];
+        out.add(NvPlaceholderBox(
+          nodeId: shaped.placeholderNodeIds[i],
+          x: b.left,
+          y: b.top,
+          width: (b.right - b.left).clamp(0.0, double.infinity),
+          height: (b.bottom - b.top).clamp(0.0, double.infinity),
+        ));
+      }
+    }
+    return (NvLeafMeasureSize(outWidth, p.height), out);
+  }
+
   /// Raw `NodeId` of the visible run whose glyph boxes contain paragraph-local ([x], [y]) when
   /// [paragraph] is laid out in a [boxWidth]-wide box the way [NvScenePainter] paints it (aligned
   /// across the box, unwrapped under `nowrap` / `pre`), or `0` (trailing whitespace, padding, hidden run).
@@ -66,18 +102,23 @@ final class NvFlutterParagraphMeasurer {
     final keys = <NvRunKey>[];
     final nodeIds = <int>[];
     final hidden = <bool>[];
+    final placeholderNodeIds = <int>[];
     for (final run in paragraph.runs) {
-      final text = paragraph.runText(run);
+      final isPh = (run.runFlags & textRunFlagPlaceholder) != 0;
+      final text = isPh ? '\uFFFC' : paragraph.runText(run);
       if (text.isEmpty) continue;
       keys.add(nvRunKey(text, run, paragraph.runFontFamily(run),
-          fallbackSize: 0,
+          fallbackSize: isPh ? 16.0 : 0,
           fallbackFamily: defaultFontFamily,
           variations: paragraph.runVariations(run),
           features: paragraph.runFeatures(run)));
       nodeIds.add(run.nodeId);
       hidden.add((run.runFlags & textRunFlagHidden) != 0);
+      if (isPh) placeholderNodeIds.add(run.nodeId);
     }
-    if (keys.isEmpty || keys.any((k) => !(k.size > 0))) return null;
+    // Placeholder runs encode outer widget width in `fontSize` (legally 0.0 for empty InlineBlock);
+    // only non-placeholder text runs require positive `size`.
+    if (keys.isEmpty || keys.any((k) => !k.placeholder && !(k.size > 0))) return null;
     final align = nvTextAlign(paragraph.textAlign);
     final dir = paragraph.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
     final maxLines = paragraph.maxLines == 0 ? null : paragraph.maxLines;
@@ -102,16 +143,18 @@ final class NvFlutterParagraphMeasurer {
       hidden,
       starts,
       ends,
+      placeholderNodeIds,
     );
   }
 }
 
 /// A cached painter with each visible run's owning node and UTF-16 range.
 final class _Shaped {
-  _Shaped(this.painter, this.nodeIds, this.hidden, this.starts, this.ends);
+  _Shaped(this.painter, this.nodeIds, this.hidden, this.starts, this.ends, this.placeholderNodeIds);
   final TextPainter painter;
   final List<int> nodeIds;
   final List<bool> hidden;
   final List<int> starts;
   final List<int> ends;
+  final List<int> placeholderNodeIds;
 }

@@ -121,4 +121,98 @@ final class NvGenericA11ySemanticsTests: XCTestCase {
         XCTAssertNil(byId[hiddenGroup], "aria-hidden ancestor must not be exposed")
         XCTAssertNil(byId[hiddenChild], "descendant of aria-hidden ancestor must not be exposed")
     }
+
+    func testListItemPositionAndSizeExcludeBoxKindNoneItems() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let list = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 320, height: 180))
+        let a = s.node(parent: list, rect: CGRect(x: 0, y: 0, width: 320, height: 40))
+        let b = s.node(parent: list, rect: CGRect(x: 0, y: 40, width: 320, height: 40))
+        let c = s.node(parent: list, rect: CGRect(x: 0, y: 80, width: 320, height: 40))
+        s.setChildren(root, [list])
+        s.setChildren(list, [a, b, c])
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, list) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.list.rawValue)
+        }
+        for (item, lbl) in [(a, "Alpha"), (b, "Beta"), (c, "Gamma")] {
+            let sid = s.str(lbl)
+            s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, item) {
+                SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.listItem.rawValue)
+                SceneBuilder.put(&$0, NvTables.Accessibility.label, sid)
+            }
+        }
+        s.boxKind(b, nvBoxKindNone)
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let byId = Dictionary(uniqueKeysWithValues: store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertNil(byId[b], "box_kind=NONE list item is omitted")
+        let ea = try XCTUnwrap(byId[a])
+        let ec = try XCTUnwrap(byId[c])
+        XCTAssertEqual(ea.posInSet, 1)
+        XCTAssertEqual(ea.setSize, 2)
+        XCTAssertEqual(ec.posInSet, 2)
+        XCTAssertEqual(ec.setSize, 2)
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: ea), "1 of 2")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: ec), "2 of 2")
+    }
+
+    func testListItemDeduplicatesPlainTextPreservesInteractiveControlsAndStopsAtNestedList() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let outerList = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 320, height: 200))
+        let outerLi = s.node(parent: outerList, rect: CGRect(x: 0, y: 0, width: 320, height: 120))
+        let outerText = s.node(parent: outerLi, rect: CGRect(x: 0, y: 0, width: 200, height: 30))
+        let actionBtn = s.node(parent: outerLi, rect: CGRect(x: 200, y: 0, width: 80, height: 30))
+        let innerList = s.node(parent: outerLi, rect: CGRect(x: 16, y: 40, width: 280, height: 60))
+        let innerLi = s.node(parent: innerList, rect: CGRect(x: 16, y: 40, width: 280, height: 30))
+        let innerText = s.node(parent: innerLi, rect: CGRect(x: 16, y: 40, width: 280, height: 30))
+        s.setChildren(root, [outerList])
+        s.setChildren(outerList, [outerLi])
+        s.setChildren(outerLi, [outerText, actionBtn, innerList])
+        s.setChildren(innerList, [innerLi])
+        s.setChildren(innerLi, [innerText])
+
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, outerList) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.list.rawValue)
+        }
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, outerLi) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.listItem.rawValue)
+        }
+        s.setParagraph(outerText, text: "Outer item", runs: [NvTextRun.sized(textLen: 10, size: 14)])
+        let btnLbl = s.str("Delete")
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, actionBtn) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.button.rawValue)
+            SceneBuilder.put(&$0, NvTables.Accessibility.label, btnLbl)
+        }
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, innerList) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.list.rawValue)
+        }
+        s.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, innerLi) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.listItem.rawValue)
+        }
+        s.setParagraph(innerText, text: "Inner child", runs: [NvTextRun.sized(textLen: 11, size: 14)])
+
+        m.scene = s
+        m.frameId = 1
+        let store = NvSceneStore(session: try makeSession())
+        store.sync()
+
+        let elems = store.accessibilityElements()
+        let byId = Dictionary(uniqueKeysWithValues: elems.map { ($0.id, $0) })
+        XCTAssertNil(byId[outerText], "plain text absorbed by outer ListItem must not be emitted twice")
+        XCTAssertNil(byId[innerText], "plain text absorbed by inner ListItem must not be emitted twice")
+        let outerEl = try XCTUnwrap(byId[outerLi])
+        XCTAssertFalse(outerEl.label.contains("Inner child"), "outer ListItem must not absorb nested list text: \(outerEl.label)")
+        XCTAssertTrue(outerEl.label.contains("Outer item"), "outer ListItem retains its own text: \(outerEl.label)")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: outerEl), "1 of 1")
+        let btnEl = try XCTUnwrap(byId[actionBtn])
+        XCTAssertEqual(btnEl.label, "Delete")
+        XCTAssertTrue(btnEl.isInteractive)
+        let innerEl = try XCTUnwrap(byId[innerLi])
+        XCTAssertEqual(innerEl.label, "Inner child")
+        XCTAssertEqual(NvSceneAccessibilityLayer.accessibilityValueText(for: innerEl), "1 of 1")
+    }
 }

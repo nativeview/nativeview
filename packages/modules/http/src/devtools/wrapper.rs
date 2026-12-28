@@ -17,6 +17,7 @@ use crate::direct::{HttpAsyncBackend, HttpDoneFn};
 use crate::error::HttpError;
 use crate::spec::{HttpHeader, HttpProtocol, HttpRequest, HttpResponse};
 
+use nativeview_abi::{DurationMs, TimestampMs};
 use super::recorder::{HttpDevToolsRecorder, HttpTraceInput, MAX_PREVIEW_BYTES};
 
 /// Instrumented HTTP client / backend wrapper that records outbound requests into an
@@ -75,7 +76,7 @@ impl DevToolsHttpClient<HttpClient> {
         let req_hdrs = summarize_headers(&req.headers);
 
         if fault.offline {
-            if !sleep_cancellable(fault.latency_ms, cancel) {
+            if !sleep_cancellable(fault.latency_ms.0, cancel) {
                 return Err(HttpError::Cancelled);
             }
             let err = HttpError::Unavailable("simulated offline (devtools)".to_owned());
@@ -84,20 +85,20 @@ impl DevToolsHttpClient<HttpClient> {
                 method,
                 url_or_proc: req.url.clone(),
                 status: None,
-                duration_ms: elapsed_ms(started),
+                duration_ms: DurationMs(elapsed_ms(started)),
                 req_bytes,
                 resp_bytes: 0,
                 headers_summary: req_hdrs,
                 body_preview: String::new(),
                 error: Some(err.to_string()),
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: None,
             });
             return Err(err);
         }
 
         if let Some(code) = fault.force_status {
-            if !sleep_cancellable(fault.latency_ms, cancel) {
+            if !sleep_cancellable(fault.latency_ms.0, cancel) {
                 return Err(HttpError::Cancelled);
             }
             let resp = synthetic_response(code, &req.url);
@@ -106,40 +107,40 @@ impl DevToolsHttpClient<HttpClient> {
                 method,
                 url_or_proc: req.url.clone(),
                 status: Some(resp.status),
-                duration_ms: elapsed_ms(started),
+                duration_ms: DurationMs(elapsed_ms(started)),
                 req_bytes,
                 resp_bytes: resp.body.len(),
                 headers_summary: summarize_headers(&resp.headers),
                 body_preview: preview_body(&resp.body),
                 error: (resp.status >= 400)
                     .then(|| format!("simulated HTTP {} (devtools)", resp.status)),
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: resp.metrics.clone(),
             });
             return Ok(resp);
         }
 
         let res = self.inner.send_cancellable(req, cancel);
-        if fault.latency_ms > 0 && !sleep_cancellable(fault.latency_ms, cancel) {
+        if fault.latency_ms.0 > 0 && !sleep_cancellable(fault.latency_ms.0, cancel) {
             let err = HttpError::Cancelled;
             self.recorder.record(HttpTraceInput {
                 kind,
                 method,
                 url_or_proc: req.url.clone(),
                 status: None,
-                duration_ms: elapsed_ms(started),
+                duration_ms: DurationMs(elapsed_ms(started)),
                 req_bytes,
                 resp_bytes: 0,
                 headers_summary: req_hdrs,
                 body_preview: String::new(),
                 error: Some(err.to_string()),
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: None,
             });
             return Err(err);
         }
 
-        let duration_ms = elapsed_ms(started);
+        let duration_ms = DurationMs(elapsed_ms(started));
         match &res {
             Ok(resp) => {
                 let hdrs = if resp.headers.is_empty() {
@@ -158,7 +159,7 @@ impl DevToolsHttpClient<HttpClient> {
                     headers_summary: hdrs,
                     body_preview: preview_body(&resp.body),
                     error: (resp.status >= 400).then(|| format!("HTTP {}", resp.status)),
-                    timestamp_ms: 0,
+                    timestamp_ms: TimestampMs::ZERO,
                     metrics: resp.metrics.clone(),
                 });
             }
@@ -174,7 +175,7 @@ impl DevToolsHttpClient<HttpClient> {
                     headers_summary: req_hdrs,
                     body_preview: String::new(),
                     error: Some(err.to_string()),
-                    timestamp_ms: 0,
+                    timestamp_ms: TimestampMs::ZERO,
                     metrics: None,
                 });
             }
@@ -195,23 +196,23 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
         let req_hdrs = summarize_headers(&req.headers);
 
         if fault.offline {
-            sleep_plain(fault.latency_ms);
+            sleep_plain(fault.latency_ms.0);
             self.recorder.record(HttpTraceInput {
                 kind,
                 method,
                 url_or_proc,
                 status: None,
-                duration_ms: elapsed_opt_ms(
+                duration_ms: DurationMs(elapsed_opt_ms(
                     #[cfg(not(target_arch = "wasm32"))]
                     started,
-                    fault.latency_ms,
-                ),
+                    fault.latency_ms.0,
+                )),
                 req_bytes,
                 resp_bytes: 0,
                 headers_summary: req_hdrs,
                 body_preview: String::new(),
                 error: Some("simulated offline (devtools)".to_owned()),
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: None,
             });
             on_done(Err(NvModStatus::IoError));
@@ -219,25 +220,25 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
         }
 
         if let Some(code) = fault.force_status {
-            sleep_plain(fault.latency_ms);
+            sleep_plain(fault.latency_ms.0);
             let resp = synthetic_response(code, &req.url);
             self.recorder.record(HttpTraceInput {
                 kind,
                 method,
                 url_or_proc,
                 status: Some(resp.status),
-                duration_ms: elapsed_opt_ms(
+                duration_ms: DurationMs(elapsed_opt_ms(
                     #[cfg(not(target_arch = "wasm32"))]
                     started,
-                    fault.latency_ms,
-                ),
+                    fault.latency_ms.0,
+                )),
                 req_bytes,
                 resp_bytes: resp.body.len(),
                 headers_summary: summarize_headers(&resp.headers),
                 body_preview: preview_body(&resp.body),
                 error: (resp.status >= 400)
                     .then(|| format!("simulated HTTP {} (devtools)", resp.status)),
-                timestamp_ms: 0,
+                timestamp_ms: TimestampMs::ZERO,
                 metrics: resp.metrics.clone(),
             });
             on_done(Ok(resp));
@@ -245,16 +246,16 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
         }
 
         let recorder = Arc::clone(&self.recorder);
-        let latency_ms = fault.latency_ms;
+        let latency_ms = fault.latency_ms.0;
         self.inner.send(
             req,
             Box::new(move |res| {
                 sleep_plain(latency_ms);
-                let duration_ms = elapsed_opt_ms(
+                let duration_ms = DurationMs(elapsed_opt_ms(
                     #[cfg(not(target_arch = "wasm32"))]
                     started,
                     latency_ms,
-                );
+                ));
                 match &res {
                     Ok(resp) => {
                         let hdrs = if resp.headers.is_empty() {
@@ -273,7 +274,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                             headers_summary: hdrs,
                             body_preview: preview_body(&resp.body),
                             error: (resp.status >= 400).then(|| format!("HTTP {}", resp.status)),
-                            timestamp_ms: 0,
+                            timestamp_ms: TimestampMs::ZERO,
                             metrics: resp.metrics.clone(),
                         });
                     }
@@ -289,7 +290,7 @@ impl<B: HttpAsyncBackend> HttpAsyncBackend for DevToolsHttpClient<B> {
                             headers_summary: req_hdrs,
                             body_preview: String::new(),
                             error: Some(format!("HTTP backend error ({status:?})")),
-                            timestamp_ms: 0,
+                            timestamp_ms: TimestampMs::ZERO,
                             metrics: None,
                         });
                     }
@@ -368,9 +369,7 @@ fn preview_body(body: &[u8]) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn elapsed_ms(started: Instant) -> u32 {
-    u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
-}
+use nativeview_abi::elapsed_ms_u32 as elapsed_ms;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn elapsed_opt_ms(started: Instant, _fallback: u32) -> u32 {

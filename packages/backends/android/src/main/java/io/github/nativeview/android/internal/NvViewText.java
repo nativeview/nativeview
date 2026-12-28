@@ -62,9 +62,13 @@ public final class NvViewText {
                 syncLeafText(tv, s, t, idx, density, fontScale, surface);
             }
         }
-        if (n.ownText instanceof NvTextView && ((NvTextView) n.ownText).hasDirtyStyleSettings(s)) {
-            {
-                applyText(n.ownText, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+        if (n.ownText instanceof NvTextView) {
+            final NvTextView tv = (NvTextView) n.ownText;
+            if (tv.hasDirtyStyleSettings(s)) {
+                applyText(tv, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+            }
+            if (s.paragraphSlot(idx) >= 0 && tv.hasDirtyRunSettings(s)) {
+                syncLeafText(tv, s, t, idx, density, fontScale, surface);
             }
         }
     }
@@ -103,12 +107,13 @@ public final class NvViewText {
         }
     }
 
-    /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
+    /** Keeps a container/scroll node's owned {@link TextView} synced with its paragraph or {@code nv.text} + {@code nv.typography}. */
     public static void syncOwnText(
             Context context, NvViewPreallocPool prealloc, NvViewNode n, SceneReader s, Tables t,
-            int index, TextStyle st, boolean pressable, float fontScale, FrameHost surface) {
-        final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
-        if (text.isEmpty()) {
+            int index, TextStyle st, boolean pressable, float density, float fontScale, FrameHost surface) {
+        final boolean isPara = n.content != null && s.paragraphSlot(index) >= 0;
+        final String text = isPara ? "" : (n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "");
+        if (!isPara && text.isEmpty()) {
             if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
             return;
         }
@@ -131,7 +136,8 @@ public final class NvViewText {
                 n.ownText.setFocusableInTouchMode(false);
             }
         }
-        if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
+        if (isPara) syncLeafText(n.ownText, s, t, index, density, fontScale, surface);
+        else if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
     }
 
     public static void applyText(TextView tv, TextStyle st, int layoutDir, float fontScale) {

@@ -88,17 +88,17 @@ impl Lifted {
     ///
     /// Creates the replacement WAAPI geometry hold before cancelling the previous one so no
     /// frame paints unpositioned.
-    pub(super) fn sync_to_placeholder(&mut self) {
+    pub(super) fn sync_to_placeholder(&mut self) -> bool {
         let Some((px, py)) = placeholder_origin(&self.placeholder) else {
-            return;
+            return false;
         };
         let Some((prev_x, prev_y)) = self.placeholder_origin else {
             self.placeholder_origin = Some((px, py));
-            return;
+            return false;
         };
         let (dx, dy) = (px - prev_x, py - prev_y);
         if dx.abs() < 0.05 && dy.abs() < 0.05 {
-            return;
+            return false;
         }
         let next = LayoutRect { x: self.rect.x + dx, y: self.rect.y + dy, ..self.rect };
         if let Some(replacement) = element_hold(&self.el, &geometry_frame(next, self.popover)) {
@@ -107,7 +107,13 @@ impl Lifted {
             }
             self.rect = next;
             self.placeholder_origin = Some((px, py));
+            return true;
         }
+        false
+    }
+
+    pub(super) fn rect(&self) -> LayoutRect {
+        self.rect
     }
 
     /// Returns the element to its slot and removes the placeholder.

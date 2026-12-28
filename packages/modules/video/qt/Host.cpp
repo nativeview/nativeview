@@ -3,11 +3,15 @@
 // or honest `supported = false` / `NV_MOD_UNSUPPORTED` otherwise.
 #include <nv/video/qt/host.hpp>
 
+#include <nv/media_fit/placement.hpp>
 #include <nv/video/helpers.hpp>
 #include <nv/video/nv_video_tables.generated.h>
 #include <nv/video/validation.hpp>
 
+#include <QEvent>
+#include <QObject>
 #include <QPointer>
+#include <QRegion>
 #include <QWidget>
 
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
@@ -31,6 +35,22 @@ namespace nv::video_qt {
 namespace hy = nv::hybrid;
 namespace vid = nv::video_cxx;
 
+struct QtVideoSession;
+
+#if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
+class QtVideoResizeFilter : public QObject {
+ public:
+  explicit QtVideoResizeFilter(std::weak_ptr<QtVideoSession> session, QObject* parent = nullptr)
+      : QObject(parent), session_(std::move(session)) {}
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
+ private:
+  std::weak_ptr<QtVideoSession> session_;
+};
+#endif
+
 struct QtVideoSession {
   uint32_t session_id = 0u;
   NvSurfaceToken owner{0u, 0u};
@@ -39,12 +59,14 @@ struct QtVideoSession {
   vid::ProgressThrottle progress_throttle{};
   bool autoplay = false;
   bool ready_emitted = false;
+  nv::media_fit::Framing framing{NV_IMAGE_FIT_CONTAIN};
   QPointer<QWidget> container;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   QElapsedTimer clock;
   QPointer<QMediaPlayer> player;
   QPointer<QAudioOutput> audio;
   QPointer<QVideoWidget> video_widget;
+  QPointer<QtVideoResizeFilter> resize_filter;
 #endif
 };
 
@@ -77,6 +99,11 @@ class QtVideoRegistry : public std::enable_shared_from_this<QtVideoRegistry> {
       s->audio->deleteLater();
       s->audio.clear();
     }
+    if (!s->resize_filter.isNull()) {
+      if (!s->container.isNull()) s->container->removeEventFilter(s->resize_filter.data());
+      s->resize_filter->deleteLater();
+      s->resize_filter.clear();
+    }
     if (!s->video_widget.isNull()) {
       QVideoWidget* vw = s->video_widget.data();
       if (QWidget* p = vw->parentWidget(); p != nullptr && p->layout() != nullptr) {
@@ -105,12 +132,48 @@ class QtVideoRegistry : public std::enable_shared_from_this<QtVideoRegistry> {
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
 namespace {
 
-Qt::AspectRatioMode to_qt_aspect(uint32_t fit) noexcept {
-  switch (fit) {
-    case NV_VIDEO_RESIZE_MODE_COVER: return Qt::KeepAspectRatioByExpanding;
-    case NV_VIDEO_RESIZE_MODE_FILL: return Qt::IgnoreAspectRatio;
+Qt::AspectRatioMode to_qt_aspect(uint32_t image_fit) noexcept {
+  switch (image_fit) {
+    case NV_IMAGE_FIT_COVER: return Qt::KeepAspectRatioByExpanding;
+    case NV_IMAGE_FIT_FILL: return Qt::IgnoreAspectRatio;
     default: return Qt::KeepAspectRatio;
   }
+}
+
+void apply_qt_video_framing(QtVideoSession& s, QWidget* container) noexcept {
+  if (s.video_widget.isNull() || container == nullptr) return;
+  QVideoWidget* vw = s.video_widget.data();
+  const auto& f = s.framing;
+  const bool plain_builtin =
+      f.is_plain() && (f.fit == NV_IMAGE_FIT_CONTAIN || f.fit == NV_IMAGE_FIT_COVER ||
+                       f.fit == NV_IMAGE_FIT_FILL);
+  QLayout* lay = container->layout();
+  if (plain_builtin || s.snapshot.videoWidth == 0u || s.snapshot.videoHeight == 0u) {
+    if (lay != nullptr && lay->indexOf(vw) < 0) lay->addWidget(vw);
+    vw->setAspectRatioMode(to_qt_aspect(f.fit));
+    vw->clearMask();
+    if (lay == nullptr) vw->setGeometry(container->rect());
+    return;
+  }
+  if (lay != nullptr && lay->indexOf(vw) >= 0) lay->removeWidget(vw);
+  const auto placed = nv::media_fit::compute_placement(
+      0.0f, 0.0f, static_cast<float>(container->width()), static_cast<float>(container->height()),
+      static_cast<float>(s.snapshot.videoWidth), static_cast<float>(s.snapshot.videoHeight), f);
+  if (!placed) {
+    vw->setGeometry(0, 0, 0, 0);
+    return;
+  }
+  vw->setAspectRatioMode(Qt::IgnoreAspectRatio);
+  const int ix = static_cast<int>(std::lround(placed->image_x));
+  const int iy = static_cast<int>(std::lround(placed->image_y));
+  const int iw = std::max(1, static_cast<int>(std::lround(placed->image_w)));
+  const int ih = std::max(1, static_cast<int>(std::lround(placed->image_h)));
+  vw->setGeometry(ix, iy, iw, ih);
+  const int dx = static_cast<int>(std::lround(placed->dst_x)) - ix;
+  const int dy = static_cast<int>(std::lround(placed->dst_y)) - iy;
+  const int dw = std::max(1, static_cast<int>(std::lround(placed->dst_w)));
+  const int dh = std::max(1, static_cast<int>(std::lround(placed->dst_h)));
+  vw->setMask(QRegion(dx, dy, dw, dh));
 }
 
 void sync_metadata(QtVideoSession& s) noexcept {
@@ -121,10 +184,21 @@ void sync_metadata(QtVideoSession& s) noexcept {
   if (res.isValid() && res.width() > 0 && res.height() > 0) {
     s.snapshot.videoWidth = static_cast<uint32_t>(res.width());
     s.snapshot.videoHeight = static_cast<uint32_t>(res.height());
+    if (!s.container.isNull()) apply_qt_video_framing(s, s.container.data());
   }
 }
 
 }  // namespace
+
+bool QtVideoResizeFilter::eventFilter(QObject* watched, QEvent* event) {
+  if (event != nullptr && event->type() == QEvent::Resize) {
+    if (auto sess = session_.lock(); sess && !sess->container.isNull() &&
+        watched == sess->container.data()) {
+      apply_qt_video_framing(*sess, sess->container.data());
+    }
+  }
+  return QObject::eventFilter(watched, event);
+}
 #endif  // NV_HAS_QT_MULTIMEDIA
 
 std::shared_ptr<QtVideoRegistry> shared_registry() {
@@ -139,29 +213,38 @@ std::shared_ptr<QtVideoRegistry> create_isolated_registry() {
 
 bool attach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,
                            QWidget* container, uint32_t fit) noexcept {
+  return attach_session_widget(registry, session_id, container,
+                               nv::media_fit::Framing{vid::video_fit_to_image_fit(fit)});
+}
+
+bool attach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,
+                           QWidget* container, const nv::media_fit::Framing& framing) noexcept {
   if (!registry || container == nullptr || session_id == 0u) return false;
   auto s = registry->sessions_.find_any(session_id);
   if (!s) return false;
+  s->framing = framing;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (s->video_widget.isNull()) return false;
   QVideoWidget* vw = s->video_widget.data();
-  vw->setAspectRatioMode(to_qt_aspect(fit));
   if (vw->parentWidget() != container) {
+    if (!s->resize_filter.isNull()) {
+      if (!s->container.isNull()) s->container->removeEventFilter(s->resize_filter.data());
+      s->resize_filter->deleteLater();
+      s->resize_filter.clear();
+    }
     if (QWidget* prev = vw->parentWidget(); prev != nullptr && prev->layout() != nullptr) {
       prev->layout()->removeWidget(vw);
     }
     vw->setParent(container);
-    if (QLayout* lay = container->layout(); lay != nullptr) {
-      lay->addWidget(vw);
-    } else {
-      vw->setGeometry(container->rect());
-    }
+    auto* filter = new QtVideoResizeFilter(s, container);
+    container->installEventFilter(filter);
+    s->resize_filter = filter;
     vw->show();
   }
   s->container = container;
+  apply_qt_video_framing(*s, container);
   return true;
 #else
-  (void)fit;
   return false;
 #endif
 }
@@ -173,6 +256,11 @@ void detach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uin
   if (!s) return;
 #if defined(NV_HAS_QT_MULTIMEDIA) && NV_HAS_QT_MULTIMEDIA
   if (!s->video_widget.isNull() && (container == nullptr || s->container == container)) {
+    if (!s->resize_filter.isNull()) {
+      if (!s->container.isNull()) s->container->removeEventFilter(s->resize_filter.data());
+      s->resize_filter->deleteLater();
+      s->resize_filter.clear();
+    }
     QVideoWidget* vw = s->video_widget.data();
     if (QWidget* prev = vw->parentWidget(); prev != nullptr && prev->layout() != nullptr) {
       prev->layout()->removeWidget(vw);

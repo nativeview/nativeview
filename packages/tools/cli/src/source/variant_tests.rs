@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crossbeam_channel::{unbounded, Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceRequest,
 };
@@ -34,7 +34,11 @@ fn mock_watch_loop() -> (Sender<WatchTrigger>, Receiver<Vec<PathBuf>>) {
 fn add_variant_via_source_request_updates_definition_call_site_imports_and_undoes_atomically() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\n[workspace]\n",
+    )
+    .unwrap();
     let card_src = r#"use nativeview_style::TypedStyle;
 use nativeview_view::{component, view, View};
 
@@ -55,9 +59,10 @@ fn page() -> impl View {
     let sources = SharedSources::new(&[dir.path().join("src")]);
     let card_p = dir.path().join("src/card.rs").canonicalize().unwrap();
     let page_p = dir.path().join("src/page.rs").canonicalize().unwrap();
-    sources
-        .lock()
-        .adopt_build([(&card_p, &card_src.to_owned()), (&page_p, &page_src.to_owned())]);
+    sources.lock().adopt_build([
+        (&card_p, &card_src.to_owned()),
+        (&page_p, &page_src.to_owned()),
+    ]);
 
     let (triggers, saved_rx) = mock_watch_loop();
     // Pass only the call site (as CLI `--new-variant` / MCP `new_variant` do).
@@ -69,24 +74,40 @@ fn page() -> impl View {
             now: Some((4, 5)),
             ..SourcePlace::default()
         },
-        change: SourceChange::AddVariant { name: "Compact".into() },
+        change: SourceChange::AddVariant {
+            name: "Compact".into(),
+        },
         component: None,
     };
     let DevToolsResponse::Source(answer) = sources.serve(SourceRequest::Edit(edit), &triggers)
     else {
         panic!("expected Source answer");
     };
-    assert_eq!(answer.saved.len(), 2, "both card.rs and page.rs saved atomically");
+    assert_eq!(
+        answer.saved.len(),
+        2,
+        "both card.rs and page.rs saved atomically"
+    );
     assert!(answer.can_undo);
-    assert!(!answer.shared.is_empty(), "shared TypedStyle reported: {:?}", answer.shared);
+    assert!(
+        !answer.shared.is_empty(),
+        "shared TypedStyle reported: {:?}",
+        answer.shared
+    );
     assert_eq!(saved_rx.recv().unwrap().len(), 2);
 
     let card_after = fs::read_to_string(&card_p).unwrap();
     let page_after = fs::read_to_string(&page_p).unwrap();
     assert!(card_after.contains("pub struct CardRecipe"), "{card_after}");
     assert!(card_after.contains("Compact =>"), "{card_after}");
-    assert!(page_after.contains("use crate::card::{Card, CardVariant};"), "{page_after}");
-    assert!(page_after.contains(".variant(CardVariant::Compact)"), "{page_after}");
+    assert!(
+        page_after.contains("use crate::card::{Card, CardVariant};"),
+        "{page_after}"
+    );
+    assert!(
+        page_after.contains(".variant(CardVariant::Compact)"),
+        "{page_after}"
+    );
 
     // Single undo restores both files byte-for-byte!
     let DevToolsResponse::Source(undone) = sources.serve(SourceRequest::Undo, &triggers) else {
@@ -99,12 +120,14 @@ fn page() -> impl View {
 
 #[test]
 fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never_success() {
-    use std::time::Duration;
     use nativeview_engine::devtools::DevToolsRequest;
+    use std::time::Duration;
 
     let add_req = DevToolsRequest::Source(SourceRequest::Edit(SourceEdit {
         place: SourcePlace::default(),
-        change: SourceChange::AddVariant { name: "Compact".into() },
+        change: SourceChange::AddVariant {
+            name: "Compact".into(),
+        },
         component: None,
     }));
     let read_req = DevToolsRequest::Source(SourceRequest::Read(Vec::new()));
@@ -118,12 +141,18 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
     // Server timeout on a verified build MUST return `Error { code: 504 }` (never false success).
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\n[workspace]\n",
+    )
+    .unwrap();
     let card_src = "#[component]\npub fn Card() -> impl View { view! { Node(class: \"p-4\") } }\n";
     fs::write(dir.path().join("src/card.rs"), card_src).unwrap();
     let sources = SharedSources::new(&[dir.path().join("src")]);
     let card_p = dir.path().join("src/card.rs").canonicalize().unwrap();
-    sources.lock().adopt_build([(&card_p, &card_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&card_p, &card_src.to_owned())]);
 
     // Channel whose receiver is held alive without ever replying (simulates build exceeding wait).
     let (triggers, _hold_rx) = unbounded::<WatchTrigger>();
@@ -136,7 +165,9 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
                 now: Some((2, 8)),
                 ..SourcePlace::default()
             },
-            change: SourceChange::AddVariant { name: "Compact".into() },
+            change: SourceChange::AddVariant {
+                name: "Compact".into(),
+            },
             component: None,
         }),
         &triggers,
@@ -154,7 +185,11 @@ fn h2_client_timeout_scales_for_add_variant_and_server_timeout_returns_504_never
 fn h7_refuses_unknown_or_aliased_external_component_instead_of_deriving_on_enclosing_page() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\n[workspace]\n",
+    )
+    .unwrap();
     let page_src = r#"use other_ui::FancyButton;
 use nativeview_view::{component, view, View};
 
@@ -170,7 +205,9 @@ pub fn SettingsPage() -> impl View {
     fs::write(dir.path().join("src/page.rs"), page_src).unwrap();
     let sources = SharedSources::new(&[dir.path().join("src")]);
     let page_p = dir.path().join("src/page.rs").canonicalize().unwrap();
-    sources.lock().adopt_build([(&page_p, &page_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&page_p, &page_src.to_owned())]);
 
     let (triggers, _) = mock_watch_loop();
     let edit = SourceEdit {
@@ -181,7 +218,9 @@ pub fn SettingsPage() -> impl View {
             now: Some((8, 13)), // `FancyButton("Save")` inside `SettingsPage`
             ..SourcePlace::default()
         },
-        change: SourceChange::AddVariant { name: "Compact".into() },
+        change: SourceChange::AddVariant {
+            name: "Compact".into(),
+        },
         component: None,
     };
     let resp = sources.serve(SourceRequest::Edit(edit), &triggers);
@@ -190,18 +229,25 @@ pub fn SettingsPage() -> impl View {
             assert!(message.contains("FancyButton"), "{message}");
             assert!(message.contains("not defined in this app"), "{message}");
         }
-        other => panic!("must refuse external FancyButton instead of deriving on SettingsPage, got {other:?}"),
+        other => panic!(
+            "must refuse external FancyButton instead of deriving on SettingsPage, got {other:?}"
+        ),
     }
     assert_eq!(fs::read_to_string(&page_p).unwrap(), page_src);
 }
 
 #[test]
-fn m8_and_m10_stale_call_site_errors_propagate_and_shared_styles_target_innermost_recipe_component() {
+fn m8_and_m10_stale_call_site_errors_propagate_and_shared_styles_target_innermost_recipe_component()
+{
     use nativeview_engine::devtools::SourceQuestion;
 
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("src")).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\n[workspace]\n",
+    )
+    .unwrap();
     let src = r#"use nativeview_style::{recipe, TypedStyle};
 use nativeview_view::{component, view, View};
 
@@ -240,7 +286,9 @@ pub fn OuterWithRecipe() -> impl View {
             code: Some("DifferentComp()".into()),
             ..SourcePlace::default()
         },
-        change: SourceChange::AddVariant { name: "Compact".into() },
+        change: SourceChange::AddVariant {
+            name: "Compact".into(),
+        },
         component: Some(SourcePlace {
             file: "src/ui.rs".into(),
             line: 12,
@@ -262,14 +310,34 @@ pub fn OuterWithRecipe() -> impl View {
     // `PlainComp` itself does not use a `recipe!`!
     let asked = vec![
         SourceQuestion {
-            place: SourcePlace { file: "src/ui.rs".into(), line: 21, col: 13, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: "src/ui.rs".into(),
+                line: 21,
+                col: 13,
+                ..SourcePlace::default()
+            },
             input: None,
-            component: Some(SourcePlace { file: "src/ui.rs".into(), line: 18, col: 8, ..SourcePlace::default() }),
+            component: Some(SourcePlace {
+                file: "src/ui.rs".into(),
+                line: 18,
+                col: 8,
+                ..SourcePlace::default()
+            }),
         },
         SourceQuestion {
-            place: SourcePlace { file: "src/ui.rs".into(), line: 14, col: 13, ..SourcePlace::default() },
+            place: SourcePlace {
+                file: "src/ui.rs".into(),
+                line: 14,
+                col: 13,
+                ..SourcePlace::default()
+            },
             input: None,
-            component: Some(SourcePlace { file: "src/ui.rs".into(), line: 12, col: 8, ..SourcePlace::default() }),
+            component: Some(SourcePlace {
+                file: "src/ui.rs".into(),
+                line: 12,
+                col: 8,
+                ..SourcePlace::default()
+            }),
         },
     ];
     assert!(
@@ -281,7 +349,11 @@ pub fn OuterWithRecipe() -> impl View {
     // returns both the `TypedStyle::new()` builder and the `style: outer_s` binding!
     let asked_outer = vec![asked[0].clone()];
     let outer_shared = sources.lock().shared_styles_for(&asked_outer);
-    assert_eq!(outer_shared.len(), 2, "expected TypedStyle builder + style arg: {outer_shared:?}");
+    assert_eq!(
+        outer_shared.len(),
+        2,
+        "expected TypedStyle builder + style arg: {outer_shared:?}"
+    );
 }
 
 #[test]
@@ -289,7 +361,11 @@ fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
     let dir = tempfile::tempdir().unwrap();
     let src_dir = dir.path().join("src");
     fs::create_dir_all(&src_dir).unwrap();
-    fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n[workspace]\n").unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\n[workspace]\n",
+    )
+    .unwrap();
     let img_path = src_dir.join("image.rs");
     let page_path = src_dir.join("page.rs");
     let img_src = "use nativeview_style::StyleSpec;\nuse nativeview_view::{component, view, View};\n\n#[component]\npub fn Image(src: &'static str) -> impl View {\n    view! { Node(class: \"rounded-md\") { Text(src) } }\n}\n";
@@ -300,9 +376,10 @@ fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
     let sources = SharedSources::new(std::slice::from_ref(&src_dir));
     let img_p = img_path.canonicalize().unwrap();
     let page_p = page_path.canonicalize().unwrap();
-    sources
-        .lock()
-        .adopt_build([(&img_p, &img_src.to_owned()), (&page_p, &page_src.to_owned())]);
+    sources.lock().adopt_build([
+        (&img_p, &img_src.to_owned()),
+        (&page_p, &page_src.to_owned()),
+    ]);
     let (triggers, _saved_rx) = mock_watch_loop();
 
     let use_col = page_src.lines().nth(4).unwrap().find("Image(").unwrap() as u32 + 1;
@@ -315,17 +392,28 @@ fn low_app_component_with_builtin_name_is_targeted_before_builtin_tags() {
                 now: Some((5, use_col)),
                 ..SourcePlace::default()
             },
-            change: SourceChange::AddVariant { name: "Hero".into() },
+            change: SourceChange::AddVariant {
+                name: "Hero".into(),
+            },
             component: None,
         }),
         &triggers,
     );
-    assert!(matches!(resp, DevToolsResponse::Source(ref a) if !a.saved.is_empty()), "{resp:?}");
+    assert!(
+        matches!(resp, DevToolsResponse::Source(ref a) if !a.saved.is_empty()),
+        "{resp:?}"
+    );
     let updated_img = fs::read_to_string(&img_path).unwrap();
     let updated_page = fs::read_to_string(&page_path).unwrap();
     assert!(updated_img.contains("struct ImageRecipe"), "{updated_img}");
-    assert!(updated_page.contains("ImageVariant::Hero"), "{updated_page}");
-    assert!(!updated_page.contains("PageRecipe"), "must not fall through to Page:\n{updated_page}");
+    assert!(
+        updated_page.contains("ImageVariant::Hero"),
+        "{updated_page}"
+    );
+    assert!(
+        !updated_page.contains("PageRecipe"),
+        "must not fall through to Page:\n{updated_page}"
+    );
 }
 
 #[test]
@@ -427,7 +515,19 @@ pub fn PillButton() -> impl View {
         panic!("expected Component response, got {resp_btn:?}");
     };
     let btn_rec = btn_info.recipe.expect("PillButtonRecipe");
-    assert!(btn_rec.slots.contains(&"spinner".to_owned()), "missing spinner slot: {:?}", btn_rec.slots);
-    assert!(btn_rec.axes.iter().any(|a| a.name == "skin"), "missing skin axis: {:?}", btn_rec.axes);
-    assert!(btn_rec.axes.iter().any(|a| a.name == "terminal"), "missing terminal axis: {:?}", btn_rec.axes);
+    assert!(
+        btn_rec.slots.contains(&"spinner".to_owned()),
+        "missing spinner slot: {:?}",
+        btn_rec.slots
+    );
+    assert!(
+        btn_rec.axes.iter().any(|a| a.name == "skin"),
+        "missing skin axis: {:?}",
+        btn_rec.axes
+    );
+    assert!(
+        btn_rec.axes.iter().any(|a| a.name == "terminal"),
+        "missing terminal axis: {:?}",
+        btn_rec.axes
+    );
 }

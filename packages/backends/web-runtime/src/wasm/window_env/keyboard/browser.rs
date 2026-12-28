@@ -4,6 +4,9 @@
 //! iOS Safari's keyboard pan, and where a focused field has to end to stay above the keyboard.
 
 use nativeview_abi::keyboard::{KeyboardInsetFlags, KeyboardInsets};
+pub use nativeview_abi::keyboard::{
+    keyboard_reveal_limit, KEYBOARD_DOCK_MIN_WIDTH_RATIO, KEYBOARD_REVEAL_MARGIN_PX,
+};
 use nativeview_abi::NvLayoutRect;
 
 /// Minimum vertical occlusion (CSS px) treated as a soft keyboard rather than browser chrome
@@ -13,13 +16,6 @@ pub const VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX: f32 = 80.0;
 /// `visualViewport.scale` above which the page counts as pinch-zoomed: a zoomed visual viewport
 /// is smaller than the layout viewport without any keyboard, so no tier reports one.
 pub const PINCH_ZOOM_SCALE: f32 = 1.05;
-
-/// Minimum keyboard width as a share of the layout width for a docked keyboard. Split and
-/// floating (iPad, foldables) keyboards are narrower and cover no full-width bottom band.
-pub const KEYBOARD_DOCK_MIN_WIDTH_RATIO: f32 = 0.9;
-
-/// Gap (CSS px) kept between a revealed focused field and the keyboard's top edge.
-pub const KEYBOARD_REVEAL_MARGIN_PX: f32 = 8.0;
 
 #[inline]
 fn zoomed(visual_scale: f32) -> bool {
@@ -132,17 +128,4 @@ pub fn keyboard_insets_from_virtual_keyboard(
 #[inline]
 pub fn keyboard_pan_to_undo(visual_offset_top: f32, visual_scale: f32, page_scrolls: bool) -> bool {
     !page_scrolls && visual_offset_top.is_finite() && visual_offset_top >= 1.0 && !zoomed(visual_scale)
-}
-
-/// The layout-viewport y (CSS px) a focused field's bottom edge has to stay above while
-/// `keyboard` shows: the keyboard's top edge minus [`KEYBOARD_REVEAL_MARGIN_PX`] for an overlaying
-/// keyboard, the layout bottom minus the margin when the browser already resized the page above
-/// it, and `None` while no keyboard shows (nothing to reveal).
-#[inline]
-pub fn keyboard_reveal_limit(layout_height: f32, keyboard: KeyboardInsets) -> Option<f32> {
-    if !keyboard.visible() || !layout_height.is_finite() || layout_height <= 0.0 {
-        return None;
-    }
-    let covered = if keyboard.os_adjusts_resize() { 0.0 } else { keyboard.height };
-    Some((layout_height - covered - KEYBOARD_REVEAL_MARGIN_PX).max(0.0))
 }

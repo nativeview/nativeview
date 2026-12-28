@@ -6,22 +6,39 @@
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_reactive::{untrack, Callback, ReadSignal};
+use nativeview_reactive::{Callback, ReadSignal, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{
-    component, AnyView, AriaProps, For, ModifierFn, Node, OptProp, OptTextProp, Prop, Text, View,
+    AnyView, AriaProps, For, ModifierFn, Node, OptProp, OptTextProp, Prop, Text, View, component,
 };
 
-use crate::components::interactive::{use_instance_id, InteractionProps};
-use crate::components::listbox::{
-    first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
-};
+use nativeview_primitives::choice_group::{choice_nav_index_any_axis, choice_tab_stop};
+
+use crate::components::interactive::{InteractionProps, use_instance_id};
+use crate::components::listbox::ListOption;
 #[cfg(feature = "segmented-control")]
 use crate::components::native_segmented_control::NativeSegmentedControl;
+use crate::parts::use_is_rtl;
 use crate::presentation::PresentationPolicy;
-use crate::theme::{cached_theme_style, ui_preset_key, use_theme};
+use crate::theme::{
+    PlatformLook, Radius, Skin, Theme, cached_theme_style, ui_preset_key, use_theme,
+};
+
+const TRACK_PADDING: f32 = 2.0;
+
+#[inline]
+const fn uses_squircle(theme: &Theme) -> bool {
+    !matches!(theme.look, PlatformLook::Terminal)
+        && (matches!(theme.look, PlatformLook::Apple) || matches!(theme.skin, Skin::Soft))
+}
+
+#[inline]
+const fn segment_radii(theme: &Theme) -> (f32, f32) {
+    let outer = theme.radius.md;
+    (outer, Radius::inner(outer, TRACK_PADDING))
+}
 
 /// Adaptive segmented control for selecting one option from a small inline set.
 #[component]
@@ -116,17 +133,13 @@ pub fn SegmentedControl(
                 Node::new()
                     .test_id(seg_tid)
                     .data_slot("segmented-option")
-                    .aria(
-                        AriaProps::new()
-                            .role(AriaRole::Radio)
-                            .checked(move || {
-                                Some(if is_selected() {
-                                    AriaTriState::True
-                                } else {
-                                    AriaTriState::False
-                                })
-                            }),
-                    )
+                    .aria(AriaProps::new().role(AriaRole::Radio).checked(move || {
+                        Some(if is_selected() {
+                            AriaTriState::True
+                        } else {
+                            AriaTriState::False
+                        })
+                    }))
                     .with(
                         InteractionProps::new()
                             .disabled(is_opt_disabled)
@@ -134,22 +147,19 @@ pub fn SegmentedControl(
                             .tab_index(move || {
                                 Some(if is_opt_disabled() {
                                     -1i16
-                                } else if is_selected() {
-                                    0i16
                                 } else {
                                     let cur = value_copy.get();
-                                    let any_sel = options_copy.with(|list| {
-                                        list.iter().any(|o| !o.disabled && cur.as_deref() == Some(o.value.as_str()))
+                                    let is_stop = options_copy.with(|list| {
+                                        let stop = choice_tab_stop(
+                                            list.len(),
+                                            |i| cur.as_deref() == Some(list[i].value.as_str()),
+                                            |i| list[i].disabled,
+                                        );
+                                        stop.is_some_and(|idx| {
+                                            row.with(|cur_opt| list[idx].value == cur_opt.value)
+                                        })
                                     });
-                                    let is_first_enabled = !any_sel
-                                        && options_copy.with(|list| {
-                                            row.with(|cur_opt| {
-                                                list.iter()
-                                                    .find(|o| !o.disabled)
-                                                    .is_some_and(|o| o.value == cur_opt.value)
-                                            })
-                                        });
-                                    if is_first_enabled { 0i16 } else { -1i16 }
+                                    if is_stop { 0i16 } else { -1i16 }
                                 })
                             }),
                     )
@@ -162,13 +172,14 @@ pub fn SegmentedControl(
                             (sel as u64) | ((dis as u64) << 1),
                         );
                         cached_theme_style(&theme, key, |theme| {
-                            let base = TypedStyle::new()
+                            let (_, inner_radius) = segment_radii(theme);
+                            let mut base = TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_row()
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::Center)
                                 .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                                .radius(theme.radius.sm)
+                                .radius(inner_radius)
                                 .border(1.0, nativeview_abi::ColorRgba::TRANSPARENT)
                                 .cursor(if dis {
                                     CursorKind::Default
@@ -176,6 +187,9 @@ pub fn SegmentedControl(
                                     CursorKind::Pointer
                                 })
                                 .opacity(if dis { 0.5 } else { 1.0 });
+                            if uses_squircle(theme) {
+                                base = base.squircle();
+                            }
                             if sel {
                                 base.bg(theme.surface.raised)
                                     .border(1.0, theme.border.strong)
@@ -187,7 +201,8 @@ pub fn SegmentedControl(
                     })
                     .on_press(move |_| {
                         if !untrack(is_opt_disabled)
-                            && untrack(|| value_copy.get()).as_deref() != Some(opt_val_press.as_str())
+                            && untrack(|| value_copy.get()).as_deref()
+                                != Some(opt_val_press.as_str())
                             && let Some(cb) = on_change
                         {
                             let _ = cb.try_call(opt_val_press.clone());
@@ -206,47 +221,38 @@ pub fn SegmentedControl(
                         let key = ev.key();
                         let next_val = match key {
                             "Enter" | " " | "Space" => {
-                                if untrack(is_opt_disabled) {
+                                if untrack(is_opt_disabled)
+                                    || untrack(|| value_copy.get()).as_deref()
+                                        == Some(opt_val_key.as_str())
+                                {
                                     None
                                 } else {
                                     Some(opt_val_key.clone())
                                 }
                             }
-                            "ArrowRight" | "ArrowDown" | "ArrowLeft" | "ArrowUp" | "Home" | "End" => {
-                                untrack(|| {
-                                    let cur = value_copy.get();
-                                    options_copy.with(|opts| {
-                                        let cur_idx = cur
-                                            .as_deref()
-                                            .and_then(|v| opts.iter().position(|o| o.value == v));
-                                        let next_idx = match key {
-                                            "ArrowRight" | "ArrowDown" => step_enabled_index(
-                                                opts.len(),
-                                                cur_idx,
-                                                true,
-                                                true,
-                                                |i| opts[i].disabled,
-                                            ),
-                                            "ArrowLeft" | "ArrowUp" => step_enabled_index(
-                                                opts.len(),
-                                                cur_idx,
-                                                false,
-                                                true,
-                                                |i| opts[i].disabled,
-                                            ),
-                                            "Home" => {
-                                                first_enabled_index(opts.len(), |i| opts[i].disabled)
-                                            }
-                                            "End" => {
-                                                last_enabled_index(opts.len(), |i| opts[i].disabled)
-                                            }
-                                            _ => None,
-                                        }?;
-                                        (Some(next_idx) != cur_idx)
-                                            .then(|| opts[next_idx].value.clone())
-                                    })
+                            "ArrowRight" | "ArrowDown" | "ArrowLeft" | "ArrowUp" | "Home"
+                            | "End" => untrack(|| {
+                                let is_rtl = use_is_rtl(direction.get());
+                                let cur = value_copy.get();
+                                options_copy.with(|opts| {
+                                    let cur_idx = cur
+                                        .as_deref()
+                                        .and_then(|v| opts.iter().position(|o| o.value == v))
+                                        .or_else(|| {
+                                            opts.iter().position(|o| o.value == opt_val_key)
+                                        });
+                                    let next_idx = choice_nav_index_any_axis(
+                                        opts.len(),
+                                        cur_idx,
+                                        key,
+                                        is_rtl,
+                                        true,
+                                        |i| opts[i].disabled,
+                                    )?;
+                                    (Some(next_idx) != cur_idx)
+                                        .then(|| opts[next_idx].value.clone())
                                 })
-                            }
+                            }),
                             _ => None,
                         };
                         if let Some(v) = next_val {
@@ -289,21 +295,31 @@ pub fn SegmentedControl(
                         .label(OptTextProp::Derived(Box::new(move || a11y_copy.get())))
                         .described_by(aria_describedby),
                 )
+                .with(
+                    InteractionProps::new()
+                        .disabled(disabled_copy)
+                        .roving_focus_group(true),
+                )
                 .class(move || {
                     let theme = use_theme();
                     let base = cached_theme_style(
                         &theme,
                         ui_preset_key("nv.ui.segmented.root", 0),
                         |theme| {
-                            TypedStyle::new()
+                            let (outer_radius, _) = segment_radii(theme);
+                            let mut style = TypedStyle::new()
                                 .width_pct(100.0)
                                 .flex_row()
                                 .align_items(FlexAlign::Center)
-                                .gap(2.0)
-                                .padding(2.0)
-                                .radius(theme.radius.md)
+                                .gap(TRACK_PADDING)
+                                .padding(TRACK_PADDING)
+                                .radius(outer_radius)
                                 .bg(theme.surface.sunken)
-                                .border(1.0, theme.border.subtle)
+                                .border(1.0, theme.border.subtle);
+                            if uses_squircle(theme) {
+                                style = style.squircle();
+                            }
+                            style
                         },
                     );
                     base.merge(class_copy.get())
@@ -324,5 +340,126 @@ pub fn SegmentedControl(
     {
         let _ = (presentation, name, tint, direction, focusable, tab_index);
         drawn()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_tables::TestIdExt;
+    use nativeview_tables::tables::{CornerCurve, Layout, Visual};
+    use nativeview_view::{ReactiveSurface, view};
+
+    use super::{SegmentedControl, TRACK_PADDING};
+    use crate::components::listbox::ListOption;
+    use crate::presentation::PresentationPolicy;
+    use crate::theme::{PlatformLook, Polarity, Radius, Skin, Theme, ThemeProvider};
+
+    #[test]
+    fn segmented_control_thumb_is_concentric_and_squircle_follows_look_and_skin() {
+        let cases = [
+            ("default", Theme::LIGHT, 6.0, 4.0, CornerCurve::Circular),
+            (
+                "apple",
+                Theme::LIGHT.with_platform_look(PlatformLook::Apple),
+                10.0,
+                8.0,
+                CornerCurve::Continuous,
+            ),
+            (
+                "fluent",
+                Theme::LIGHT.with_platform_look(PlatformLook::Fluent),
+                4.0,
+                2.0,
+                CornerCurve::Circular,
+            ),
+            (
+                "material",
+                Theme::LIGHT.with_platform_look(PlatformLook::Material),
+                12.0,
+                10.0,
+                CornerCurve::Circular,
+            ),
+            (
+                "soft",
+                Theme::preset(Polarity::Light, Skin::Soft),
+                12.0,
+                10.0,
+                CornerCurve::Continuous,
+            ),
+            (
+                "terminal",
+                Theme::DARK.with_platform_look(PlatformLook::Terminal),
+                0.0,
+                0.0,
+                CornerCurve::Circular,
+            ),
+            (
+                "soft_terminal",
+                Theme::preset(Polarity::Dark, Skin::Soft)
+                    .with_platform_look(PlatformLook::Terminal),
+                0.0,
+                0.0,
+                CornerCurve::Circular,
+            ),
+        ];
+
+        for (label, theme, expected_outer, expected_inner, expected_curve) in cases {
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                let opts = vec![ListOption::new("a", "Day"), ListOption::new("b", "Week")];
+                view! {
+                    ThemeProvider(theme: theme) {
+                        SegmentedControl(
+                            test_id: "seg",
+                            presentation: PresentationPolicy::CUSTOM,
+                            options: opts,
+                            value: "a",
+                        )
+                    }
+                }
+            });
+            let mut headless = HeadlessBackend::new();
+            surface
+                .commit_to(FrameId(1), &mut headless)
+                .expect("commit segmented control");
+            let store = surface.store();
+            let root_id = store.find_by_test_id("seg").expect("seg root");
+            let opt_id = store.find_by_test_id("seg-option-a").expect("seg option");
+            let root_vis = store.row::<Visual>(root_id);
+            let root_lay = store.row::<Layout>(root_id);
+            let opt_vis = store.row::<Visual>(opt_id);
+
+            assert_eq!(
+                root_lay.padding_left().value(),
+                TRACK_PADDING,
+                "{label} padding"
+            );
+            assert_eq!(
+                root_vis.border_radius(),
+                expected_outer,
+                "{label} outer radius"
+            );
+            assert_eq!(
+                opt_vis.border_radius(),
+                expected_inner,
+                "{label} inner radius"
+            );
+            assert_eq!(
+                opt_vis.border_radius(),
+                Radius::inner(root_vis.border_radius(), root_lay.padding_left().value()),
+                "{label} concentric invariant"
+            );
+            assert_eq!(
+                root_vis.corner_curve(),
+                expected_curve,
+                "{label} root curve"
+            );
+            assert_eq!(
+                opt_vis.corner_curve(),
+                expected_curve,
+                "{label} option curve"
+            );
+        }
     }
 }

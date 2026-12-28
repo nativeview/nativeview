@@ -2,17 +2,24 @@
 //! (`render_ssr`, `render_ssr_document`, `render_html`) directly over `NodeStore` + `WebTableRegistry`,
 //! sharing one recursive emitter with streaming shells and slot deltas (`crate::ssr_stream`).
 
-pub mod islands;
+mod head;
+pub use head::{DocumentHead, THEME_SCRIPT_CSP};
+pub mod partition;
 mod minify;
+pub mod soft_nav;
 pub mod ssg;
 pub mod stream;
 pub mod streaming;
 pub mod variants;
 
 pub use minify::minify_css;
+pub use soft_nav::{
+    NV_READER_ENHANCE_CSS, READER_ENHANCE_SCRIPT_FN, SOFT_NAV_SCRIPT_FN, SsrSoftNavigation,
+    reader_enhance_script_tag, soft_nav_script_tag,
+};
 
-pub use islands::{
-    decode_island_props, encode_island_props, DiscoveredIsland, SsrIslandMode, SsrRenderOptions,
+pub use partition::{
+    decode_root_props, encode_root_props, DiscoveredRoot, SsrPartitionMode, SsrRenderOptions,
 };
 
 use core::fmt::Write as _;
@@ -53,16 +60,16 @@ pub struct SsrOutput {
     pub html: String,
     /// Deterministic XXH64 structural tree hash (`data-nv-ssr-hash`).
     pub root_hash: u64,
-    /// Discovered or explicit interactive island roots (populated when rendered with
-    /// [`SsrIslandMode::Auto`]; empty for full-hydration or purely static pages).
-    pub discovered_islands: Vec<DiscoveredIsland>,
+    /// Discovered or explicit interactive roots (populated when rendered with
+    /// [`SsrPartitionMode::Auto`]; empty for full-hydration or purely static pages).
+    pub discovered_roots: Vec<DiscoveredRoot>,
 }
 
 impl SsrOutput {
-    /// Returns `true` when at least one interactive island boundary was discovered or emitted.
+    /// Returns `true` when at least one interactive boundary root was discovered or emitted.
     #[inline]
-    pub fn has_islands(&self) -> bool {
-        !self.discovered_islands.is_empty()
+    pub fn has_discovered_roots(&self) -> bool {
+        !self.discovered_roots.is_empty()
     }
 
     /// Serializes this output's `<style data-nv-ssr[ nonce] data-nv-hashes="...">...</style>`
@@ -106,6 +113,8 @@ pub struct ExternalSsrStylesheet {
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
+    /// Typed metadata, root attributes and pre-paint appearance.
+    pub head: crate::ssr::DocumentHead,
     /// HTML `<title>` text.
     pub title: String,
     /// Optional `<meta name="description">` content.
@@ -138,9 +147,21 @@ pub struct SsrDocumentOptions {
     pub disable_view_transitions: bool,
     /// Optional per-request CSP `nonce` stamped onto emitted `<style>` tags.
     pub style_nonce: Option<String>,
+    /// Progressive soft-navigation policy (defaults to [`SsrSoftNavigation::Auto`]).
+    pub soft_navigation: SsrSoftNavigation,
+    /// When `true`, omits automatic `<script type="speculationrules">` when soft navigation is active.
+    pub disable_speculation_rules: bool,
+    /// When `true`, omits automatic reader enhancement CSS/JS (`NV_READER_ENHANCE_CSS`, `reader_enhance.js`).
+    pub disable_reader_enhancements: bool,
 }
 
 impl SsrDocumentOptions {
+    /// Install escaped metadata and document attributes.
+    pub fn with_head(mut self, head: crate::ssr::DocumentHead) -> Self {
+        self.head = head;
+        self
+    }
+
     /// Links a trusted app stylesheet before `head_extra`. Blank URLs are ignored.
     /// The renderer escapes each URL as an HTML attribute and preserves call order.
     pub fn with_stylesheet_link(mut self, href: impl Into<String>) -> Self {
@@ -191,31 +212,7 @@ pub(crate) fn non_empty_string(value: impl Into<String>) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-pub(crate) fn sanitize_favicon_href(href: impl Into<String>) -> Option<String> {
-    let raw = href.into();
-    let trimmed = raw.trim();
-    (!trimmed.is_empty() && !trimmed.bytes().any(|b| b.is_ascii_control()))
-        .then(|| trimmed.to_owned())
-}
-
-pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> bool {
-    let Some(href) = favicon
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.bytes().any(|b| b.is_ascii_control()))
-    else {
-        return false;
-    };
-    out.push_str("<link rel=\"icon\"");
-    if let Some(mime) = nativeview_codec::media_type::for_url(&href).filter(|m| m.starts_with("image/")) {
-        out.push_str(" type=\"");
-        out.push_str(mime);
-        out.push('"');
-    }
-    out.push_str(" href=\"");
-    push_attr_escaped(href, out);
-    out.push_str("\">");
-    true
-}
+pub(crate) use head::{push_favicon_link_tag, sanitize_favicon_href};
 
 /// Appends `hashes` comma-joined and attribute-escaped (`data-nv-hashes="..."` payload).
 pub(crate) fn push_hashes_csv(hashes: &[String], out: &mut String) {
@@ -334,23 +331,23 @@ impl WebBackend {
     }
 
     /// Emits Semantic HTML5 + deduplicated CSS (`SsrOutput`) with configurable
-    /// [`SsrRenderOptions`] (full hydration, automatic island partitioning, or pure static HTML).
+    /// [`SsrRenderOptions`] (full hydration, automatic boundary partitioning, or pure static HTML).
     pub fn render_ssr_with_options(
         &self,
         store: &NodeStore,
         opts: &SsrRenderOptions,
     ) -> SsrOutput {
         let root_hash = self.compute_ssr_tree_hash(store);
-        let discovery = islands::discover_islands(store, self.renderer.registry(), opts);
+        let discovery = partition::discover_roots(store, self.renderer.registry(), opts);
         let mut sheet = StyleSheetCache::new();
         sheet.set_id_scope(self.id_scope.clone());
         sheet.set_class_naming(self.css_class_naming());
         sheet.sync_token_palettes(store);
         let mut html = String::with_capacity(1024);
         let mut vt_names = ViewTransitionNameScope::new();
-        let emit_ids = opts.island_mode == SsrIslandMode::Full;
+        let emit_ids = opts.mode == SsrPartitionMode::Full;
         // Infallible: streaming-slot validation only runs with a `StreamShellState`.
-        let _ = self.emit_ssr_node_with_islands(
+        let _ = self.emit_ssr_node_partitioned(
             store,
             NodeId::ROOT,
             root_hash,
@@ -369,7 +366,7 @@ impl WebBackend {
             rule_hashes,
             html,
             root_hash,
-            discovered_islands: discovery.islands,
+            discovered_roots: discovery.items,
         }
     }
 
@@ -386,8 +383,11 @@ impl WebBackend {
         let mut doc = String::with_capacity(ssr.html.len() + ssr.style_css.len() + 1024);
         doc.push_str("<!doctype html><html lang=\"");
         push_attr_escaped(lang, &mut doc);
-        doc.push_str("\"><head><meta charset=\"utf-8\">");
+        doc.push('"');
+        opts.head.write_attributes(&mut doc);
+        doc.push_str("><head><meta charset=\"utf-8\">");
         doc.push_str(DOCUMENT_HEAD_META);
+        opts.head.write(&mut doc);
         doc.push_str("<title>");
         push_text_escaped(&opts.title, &mut doc);
         doc.push_str("</title>");
@@ -444,6 +444,7 @@ impl WebBackend {
         if !opts.disable_view_transitions && nonce.is_none() {
             doc.push_str(&view_transition_script_tag(None));
         }
+        soft_nav::push_soft_nav_head_tags(opts, &ssr.html, &mut doc);
         doc.push_str("</head><body><div id=\"");
         doc.push_str(crate::PAGE_MOUNT_ID);
         doc.push_str("\">");
@@ -455,6 +456,7 @@ impl WebBackend {
                 ReplayScope::Page,
             ));
         }
+        soft_nav::push_soft_nav_body_scripts(opts, &ssr.html, &mut doc);
         if let Some(ref scripts) = opts.body_scripts {
             doc.push_str(scripts);
         }
@@ -482,8 +484,8 @@ impl WebBackend {
         out: &mut String,
         stream: Option<&mut StreamShellState<'s>>,
     ) -> Result<(), StreamingError> {
-        let empty = islands::IslandDiscovery::default();
-        self.emit_ssr_node_with_islands(
+        let empty = partition::RootDiscovery::default();
+        self.emit_ssr_node_partitioned(
             store,
             id,
             root_hash,
@@ -498,7 +500,7 @@ impl WebBackend {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_ssr_node_with_islands<'s>(
+    fn emit_ssr_node_partitioned<'s>(
         &self,
         store: &'s NodeStore,
         id: NodeId,
@@ -507,15 +509,15 @@ impl WebBackend {
         vt_names: &mut ViewTransitionNameScope,
         ancestor_hidden: bool,
         in_hydrated_subtree: bool,
-        discovery: &islands::IslandDiscovery,
+        discovery: &partition::RootDiscovery,
         out: &mut String,
         mut stream: Option<&mut StreamShellState<'s>>,
     ) -> Result<(), StreamingError> {
         if !store.is_live(id) {
             return Ok(());
         }
-        let island_root = discovery.root_for(id);
-        let emit_hydration_id = in_hydrated_subtree || island_root.is_some();
+        let boundary_root = discovery.root_for(id);
+        let emit_hydration_id = in_hydrated_subtree || boundary_root.is_some();
         let node_hidden = ancestor_hidden || is_node_display_none(store, id);
         let registry = self.renderer.registry();
         let active = registry.active_mask(store, id);
@@ -539,12 +541,16 @@ impl WebBackend {
                 let _ = write!(out, " data-nv-ssr-hash=\"{root_hash:016x}\"");
             }
         }
-        if let Some(island) = island_root {
-            if !island.explicit {
-                write_attr("data-nv-island", &island.id, out);
-                write_attr("data-nv-hydrate", &island.trigger, out);
+        if let Some(root) = boundary_root {
+            if !root.explicit {
+                if !discovery.root_attr.is_empty() {
+                    write_attr(discovery.root_attr, &root.id, out);
+                }
+                if !discovery.trigger_attr.is_empty() {
+                    write_attr(discovery.trigger_attr, &root.trigger, out);
+                }
             }
-            if let Some(ref props_b64) = island.props_b64 {
+            if let Some(ref props_b64) = root.props_b64 {
                 write_attr("data-nv-props", props_b64, out);
             }
         }
@@ -611,7 +617,7 @@ impl WebBackend {
                     push_text_escaped(tc.text(), out);
                 }
                 for &cid in store.children(id) {
-                    self.emit_ssr_node_with_islands(
+                    self.emit_ssr_node_partitioned(
                         store,
                         cid,
                         root_hash,

@@ -89,14 +89,7 @@ fn percent_decode_bytes(input: &str) -> Vec<u8> {
     out
 }
 
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
+use nativeview_abi::hex_nibble;
 
 fn parse_sigv4_url(url: &str) -> Result<(String, &str, &str), CryptoError> {
     let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {

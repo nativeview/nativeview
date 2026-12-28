@@ -56,6 +56,7 @@ mod native {
             repeat: false,
             is_composing: false,
             in_text_input: false,
+            in_interactive_control: false,
         };
 
         c.bench_function("shortcuts_active_prevent_default_hit", |b| {

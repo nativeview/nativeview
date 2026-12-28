@@ -7,7 +7,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent, PointerEventInput,
     ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
-use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener, nearest_listener};
+use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
 use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerSlot, PointerType};
 use nativeview_store::NodeStore;
 
@@ -15,7 +15,7 @@ use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::StoreLayoutEngine;
 use crate::scene::LaidOutScene;
 
-const CAPTURED_FLAGS: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
+pub(super) const CAPTURED_FLAGS: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
 /// One resolved-event emitter for one pointer: the sample being resolved, or (`ev: None`) a
 /// gesture deadline / host takeover firing between samples.
@@ -102,11 +102,7 @@ impl<'s, 'e> Emit<'s, 'e> {
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Applies probed raw sample `ev` to the tracker, appending the targeted events to `out`.
     pub fn apply_pointer(
-        &mut self,
-        store: &NodeStore,
-        ev: &ValidatedEvent<'_>,
-        p: &PointerProbe,
-        out: &mut EventBatchBuf,
+        &mut self, store: &NodeStore, ev: &ValidatedEvent<'_>, p: &PointerProbe, out: &mut EventBatchBuf,
     ) -> PointerResolution {
         self.apply_pointer_with_extra(store, ev, p, EventSet::EMPTY, out)
     }
@@ -114,12 +110,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// [`Self::apply_pointer`] emitting any additional interaction kinds in `extra_emit` (such as
     /// those watched by pre-dispatch runtime `InputInterceptor`s).
     pub fn apply_pointer_with_extra(
-        &mut self,
-        store: &NodeStore,
-        ev: &ValidatedEvent<'_>,
-        p: &PointerProbe,
-        extra_emit: EventSet<InteractionEvent>,
-        out: &mut EventBatchBuf,
+        &mut self, store: &NodeStore, ev: &ValidatedEvent<'_>, p: &PointerProbe,
+        extra_emit: EventSet<InteractionEvent>, out: &mut EventBatchBuf,
     ) -> PointerResolution {
         self.apply_pointer_with_overrides(store, ev, p, extra_emit, |_, b| b, |_, b| b, out)
     }
@@ -128,10 +120,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// overrides so overlay scrollbar thumb drags remain locked in transformed local space.
     #[allow(clippy::too_many_arguments)]
     pub fn apply_pointer_with_overrides(
-        &mut self,
-        store: &NodeStore,
-        ev: &ValidatedEvent<'_>,
-        p: &PointerProbe,
+        &mut self, store: &NodeStore, ev: &ValidatedEvent<'_>, p: &PointerProbe,
         extra_emit: EventSet<InteractionEvent>,
         resolve_transform: impl Fn(NodeId, Option<nativeview_tables::transform::Transform2D>) -> Option<nativeview_tables::transform::Transform2D>,
         resolve_rect: impl Fn(NodeId, Option<nativeview_engine::LayoutRect>) -> Option<nativeview_engine::LayoutRect>,
@@ -145,7 +134,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return r;
         }
         if p.phase == InteractionEvent::PointerDown {
+            let is_chord_down = self.scrub_trigger.is_some()
+                && self.interaction.scrub().contact() == Some(p.key)
+                && self.interaction.pointers().get(p.key).is_some_and(|s| s.buttons & button_bit(p.button) == 0);
             self.end_scrub(store, ev, extra_emit, out, &mut r);
+            if is_chord_down {
+                if let Some(s) = self.interaction.pointers_mut().get_mut(p.key) {
+                    s.buttons |= button_bit(p.button);
+                    s.chorded = true;
+                    s.scrub_consumed_buttons |= button_bit(p.button);
+                    s.scrub_chorded = true;
+                }
+                r.outcome.insert(PointerOutcomeFlags::CONSUMED);
+                return r;
+            }
         }
         let truncated = Cell::new(false);
         if self.apply_scrollbar_sample(store, ev, p, resolve_transform, resolve_rect, out, &mut r) {
@@ -167,15 +169,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// [`Self::apply_pointer`] minus the pseudo-state sync; returns whether the tracker ran a
-    /// transition.
+    /// [`Self::apply_pointer`] minus the pseudo-state sync; returns whether the tracker ran a transition.
     pub(super) fn apply_sample(
-        &mut self,
-        store: &NodeStore,
-        em: &Emit<'_, '_>,
-        out: &mut EventBatchBuf,
-        p: &PointerProbe,
-        r: &mut PointerResolution,
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
+        p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
         let presses = p.phase == InteractionEvent::PointerDown;
         let ends = matches!(p.phase, InteractionEvent::PointerUp | InteractionEvent::PointerCancel);
@@ -217,7 +214,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         transitioned
             | match p.phase {
-                InteractionEvent::PointerDown | InteractionEvent::PointerUp if p.button != 0 => {
+                InteractionEvent::PointerDown | InteractionEvent::PointerUp
+                    if p.button != 0
+                        || (p.phase == InteractionEvent::PointerUp
+                            && slot.is_some_and(|s| s.scrub_consumed_buttons & button_bit(p.button) != 0)) =>
+                {
                     self.apply_secondary_button(store, em, out, p, r)
                 }
                 InteractionEvent::PointerDown => self.apply_down(store, em, out, p, r),
@@ -257,12 +258,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// else joins its chord; the event goes to the capture target, else the hit. The release of
     /// the last held button ends the pointer (and its capture).
     fn apply_secondary_button(
-        &mut self,
-        store: &NodeStore,
-        em: &Emit<'_, '_>,
-        out: &mut EventBatchBuf,
-        p: &PointerProbe,
-        r: &mut PointerResolution,
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
+        p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
         let kind = p.phase;
         let active = self.interaction.pointers().get(p.key).is_some();
@@ -285,9 +282,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             } else {
                 let target = p.hit.unwrap_or(NodeId::NULL);
-                if self.interaction.pointers_mut().begin(p.key, p.button, [p.x, p.y], p.timestamp, target).is_err() {
-                    self.refuse(em, out, p, r);
-                    return false;
+                match self.interaction.pointers_mut().begin(p.key, p.button, [p.x, p.y], p.timestamp, target) {
+                    Ok(slot) => slot.down_painted = p.painted.unwrap_or(NodeId::NULL),
+                    Err(_) => { self.refuse(em, out, p, r); return false; }
                 }
             }
         }
@@ -295,27 +292,46 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let primary = slot_before.map_or(em.primary, |s| s.primary);
         let em = em.with(p.key, primary);
         let cap = self.settle_capture(store, &em, out);
-        if let Some(cap) = cap {
+        let scrub_consumed_up = kind == InteractionEvent::PointerUp
+            && slot_before.is_some_and(|s| s.scrub_consumed_buttons & button_bit(p.button) != 0);
+        let scrub_owner_up = kind == InteractionEvent::PointerUp
+            && slot_before.is_some_and(|s| s.scrub_chorded && p.button == s.down_button);
+        if scrub_consumed_up {
+            if let Some(s) = self.interaction.pointers_mut().get_mut(p.key) {
+                s.scrub_consumed_buttons &= !button_bit(p.button);
+            }
+            r.outcome.insert(PointerOutcomeFlags::CONSUMED);
+        } else if let Some(cap) = cap {
             self.mark_captured(p.key, cap, r);
             em.push(out, kind, cap, CAPTURED_FLAGS);
+        } else if scrub_owner_up {
+            let down = slot_before.map(|s| s.down_target).filter(|&n| !n.is_null() && store.is_connected(n));
+            if let Some(t) = down.or(p.hit) {
+                r.outcome.insert(PointerOutcomeFlags::TARGETED);
+                em.push(out, kind, t, EventFlags::EMPTY);
+            }
         } else if let Some(hit) = p.hit {
             r.outcome.insert(PointerOutcomeFlags::TARGETED);
             em.push(out, kind, hit, EventFlags::EMPTY);
         }
         let mut context_target = None;
-        if kind == InteractionEvent::PointerUp {
-            if p.button == 2
-                && cap.is_none()
-                && let Some(slot) = slot_before
-                && !slot.chorded
-                && slot.down_button == 2
-                && slot.buttons == button_bit(2)
-                && let Some(hit) = p.hit
-                && !slot.down_target.is_null()
+        let mut begin_scrub = false;
+        if kind == InteractionEvent::PointerDown
+            && self.context_menu_on_secondary_down
+            && p.button == 2
+            && !active
+            && cap.is_none()
+        {
+            context_target = p
+                .painted
+                .or(p.hit)
+                .and_then(|h| self.context_menu_listener_target(store, h));
+            begin_scrub = context_target.is_some();
+        } else if kind == InteractionEvent::PointerUp {
+            if !self.context_menu_on_secondary_down && p.button == 2 && cap.is_none()
+                && let Some(slot) = slot_before.filter(|s| !s.chorded && s.down_button == 2 && s.buttons == button_bit(2))
             {
-                context_target = Self::common_ancestor(store, slot.down_target, hit)
-                    .filter(|&t| !self.is_subtree_disabled(store, t))
-                    .and_then(|t| nearest_listener(store, t, InteractionEvent::ContextMenu));
+                context_target = self.resolve_secondary_up_context_target(store, slot, p);
             }
             if self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
                 let _ = self.interaction.pointers_mut().end(p.key);
@@ -327,6 +343,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if let Some(target) = context_target {
             self.push_context_menu(store, out, em.surface, target, p.timestamp, [p.x, p.y]);
             r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CONSUMED);
+            if begin_scrub {
+                self.begin_held_scrub(store, &em, target);
+            }
         }
         false
     }
@@ -340,12 +359,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     fn apply_down(
-        &mut self,
-        store: &NodeStore,
-        em: &Emit<'_, '_>,
-        out: &mut EventBatchBuf,
-        p: &PointerProbe,
-        r: &mut PointerResolution,
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
+        p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
         let at = [p.x, p.y];
         if p.press.is_some_and(|t| t.modal_barrier) {
@@ -410,12 +425,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     fn apply_move(
-        &mut self,
-        store: &NodeStore,
-        em: &Emit<'_, '_>,
-        out: &mut EventBatchBuf,
-        p: &PointerProbe,
-        r: &mut PointerResolution,
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
+        p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
         let primary = self.primary_of(p.key);
         let em = em.with(p.key, primary);
@@ -441,12 +452,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     fn apply_up(
-        &mut self,
-        store: &NodeStore,
-        em: &Emit<'_, '_>,
-        out: &mut EventBatchBuf,
-        p: &PointerProbe,
-        r: &mut PointerResolution,
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
+        p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
         self.arena_up(store, p, r);
         let primary = self.primary_of(p.key);
@@ -480,7 +487,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Deepest node shared by `a`'s and `b`'s ancestor chains (zero allocations).
-    fn common_ancestor(store: &NodeStore, a: NodeId, b: NodeId) -> Option<NodeId> {
+    pub(super) fn common_ancestor(store: &NodeStore, a: NodeId, b: NodeId) -> Option<NodeId> {
         let mut cur = b;
         for _ in 0..crate::MAX_TREE_DEPTH {
             if !store.is_connected(cur) {
@@ -499,6 +506,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     pub(super) fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {
         self.cancel_arenas(store, em.key, em.timestamp);
+        if em.key.id == NV_POINTER_ID_ALL || self.interaction.scrub().owns(em.key) {
+            self.scrub_trigger = None;
+        }
         if em.key.id != NV_POINTER_ID_ALL {
             // W3C order: `pointercancel`, `lostpointercapture`, then the boundary events.
             let end = self.interaction.pointer_cancel(em.key);
@@ -573,7 +583,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Drops `em.key`'s capture targets that became invalid (disconnected, disabled) and applies
     /// its pending capture, emitting `LostPointerCapture` for every capture it lost since its last
     /// sample (a pruned target included) and `GotPointerCapture`; returns its capture target.
-    fn settle_capture(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> Option<NodeId> {
+    pub(super) fn settle_capture(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> Option<NodeId> {
         self.interaction.pointers().get(em.key)?;
         let _ = self.prune_capture_of(store, em.key);
         if let Some(lost) = self.interaction.pointers_mut().take_lost(em.key) {
@@ -613,7 +623,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.pointers_mut().prune_capture_of(key, |n| (drop_cap && n == slot.capture) || (drop_pending && n == slot.pending_capture))
     }
 
-    fn mark_captured(&self, key: PointerKey, cap: NodeId, r: &mut PointerResolution) {
+    pub(super) fn mark_captured(&self, key: PointerKey, cap: NodeId, r: &mut PointerResolution) {
         r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CAPTURED);
         let claimed = self.interaction.pointers().get(key).is_some_and(|s| s.claimed);
         r.outcome.set(PointerOutcomeFlags::CLAIMED, claimed);

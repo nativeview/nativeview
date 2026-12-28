@@ -29,6 +29,10 @@
 //!   - word `+0`: `top_slot | (right_slot << 16)`
 //!   - word `+1`: `bottom_slot | (left_slot << 16)`
 //!   - word `+2`: `ring_slot | (ring_offset_slot << 16)`
+//! - Optional Dash Pattern section (`3` trailing words when `words.len() == base_words + 3`):
+//!   - word `+0`: `on` (`f32` bits, finite `>= 0.0`, no `-0.0`)
+//!   - word `+1`: `off` (`f32` bits, finite `>= 0.0`, no `-0.0`; `on + off` finite and `> 0.0`)
+//!   - word `+2`: `(cap & 0x3) | ((align & 0x1) << 2)` (`cap <= 2`, `align <= 1`, bits `3..32 == 0`)
 
 use nativeview_abi_macros::abi_consts;
 
@@ -104,8 +108,32 @@ abi_consts! {
     pub const NV_BOX_BORDERS_RING_WORDS: u32 = 4;
     /// Number of words in the optional trailing semantic color slot section (`6 × u16`).
     pub const NV_BOX_BORDERS_SEMANTIC_WORDS: u32 = 3;
-    /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 = 16`).
-    pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 16;
+    /// Number of words in the optional trailing custom dash pattern section (`on, off, meta`).
+    pub const NV_BOX_BORDERS_DASH_WORDS: u32 = 3;
+    /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 + 3 = 19`).
+    pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 19;
+    /// `DashPattern` stroke endcap: flat butt cap (`0`, default).
+    pub const NV_STROKE_CAP_BUTT: u32 = 0;
+    /// `DashPattern` stroke endcap: semicircular round cap (`1`).
+    pub const NV_STROKE_CAP_ROUND: u32 = 1;
+    /// `DashPattern` stroke endcap: projecting square cap (`2`).
+    pub const NV_STROKE_CAP_SQUARE: u32 = 2;
+    /// Largest valid `StrokeCap` discriminant (`2`).
+    pub const NV_STROKE_CAP_MAX: u32 = 2;
+    /// `DashPattern` perimeter alignment: raw unadjusted intervals (`0`, default).
+    pub const NV_DASH_ALIGN_RAW: u32 = 0;
+    /// `DashPattern` perimeter alignment: evenly scaled to an integer dash count around the perimeter (`1`).
+    pub const NV_DASH_ALIGN_EVEN: u32 = 1;
+    /// Largest valid `DashAlign` discriminant (`1`).
+    pub const NV_DASH_ALIGN_MAX: u32 = 1;
+    /// Bit mask extracting `StrokeCap` from the packed dash metadata word (`bits 0..2`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_DASH_CAP_MASK: u32 = 0x3;
+    /// Bit shift of `DashAlign` in the packed dash metadata word (`bit 2`).
+    pub const NV_BOX_BORDERS_DASH_ALIGN_SHIFT: u32 = 2;
+    /// 1-bit mask extracting `DashAlign` after shifting right by `NV_BOX_BORDERS_DASH_ALIGN_SHIFT`.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_DASH_ALIGN_MASK: u32 = 0x1;
     /// Number of semantic color palette slots (`SemanticColor::COUNT`, valid role indices are `0..COUNT`).
     pub const NV_SEMANTIC_COLOR_COUNT: u32 = crate::SEMANTIC_COLOR_COUNT as u32;
     /// Bit mask extracting the 7-bit role index from a packed 16-bit `SemanticColorSlot`.

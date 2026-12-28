@@ -332,6 +332,9 @@ pub struct Layout {
     #[effect(layout)]
     #[witness(crate::usage::CALC_EXPRS)]
     pub calc_exprs: Res<CalcTable>,
+    /// CSS Flex/Grid item visual & paint order (`order`, defaults to `0`; DOM/a11y order unchanged).
+    #[effect(layout)]
+    pub order: i32,
 }
 
 /// CSS `grid-auto-flow` placement algorithm for auto-placed grid items.
@@ -430,6 +433,6 @@ pub fn is_node_rtl(store: &NodeStore, node: NodeId) -> bool {
 pub const LAYOUT_WORDS: usize = Layout::DESC.defaults.len();
 
 const _: () = {
-    assert!(LAYOUT_WORDS == 30);
+    assert!(LAYOUT_WORDS == 31);
     assert!(GridItem::DESC.defaults.len() == 2);
 };

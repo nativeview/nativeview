@@ -25,7 +25,7 @@ struct StoredGraph {
 /// Stateful Direct-FFI engine owning precomputed [`Graph`], [`Forest`], and [`Adjacency`] tables
 /// behind opaque [`GraphHandle`] IDs.
 pub struct DirectGraphLayoutEngine {
-    next_id: u64,
+    next_id: GraphHandle,
     graphs: HashMap<u64, StoredGraph>,
 }
 
@@ -40,7 +40,7 @@ impl DirectGraphLayoutEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            next_id: 1,
+            next_id: GraphHandle(1),
             graphs: HashMap::new(),
         }
     }
@@ -159,11 +159,9 @@ impl GraphLayoutHybrid for DirectGraphLayoutEngine {
         let forest = Forest::new(&graph);
         let adj = Adjacency::new(&graph);
 
-        let id = self.next_id;
-        self.next_id = self.next_id.checked_add(1).unwrap_or(1);
-        if self.next_id == 0 {
-            self.next_id = 1;
-        }
+        let id = self.next_id.0;
+        let next = self.next_id.0.checked_add(1).unwrap_or(1);
+        self.next_id = GraphHandle(if next == 0 { 1 } else { next });
         self.graphs.insert(id, StoredGraph { graph, forest, adj });
         Ok(GraphHandle(id))
     }

@@ -1,0 +1,4 @@
+module FontsHybridAbi [system] {
+  header "nv/fonts/FontsHybridAbi.generated.h"
+  export *
+}

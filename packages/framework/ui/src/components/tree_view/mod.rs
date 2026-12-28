@@ -6,8 +6,8 @@
 //! keyboard navigation and `AriaRole::Tree` / `AriaRole::TreeItem` + `aria-expanded` +
 //! `aria-level` + `SetSemantics` (`aria-posinset` / `aria-setsize`) semantics.
 
-mod model;
-mod state;
+pub mod model;
+pub mod state;
 
 pub use model::{TreeKeyAction, TreeNode, VisibleTreeRow};
 pub use state::TreeViewState;
@@ -23,7 +23,7 @@ use nativeview_abi::{ColorRgba, FlexAlign, InteractionEvent};
 use nativeview_accessibility::SetSemantics;
 #[cfg(feature = "virtual-list")]
 use nativeview_reactive::{
-    batch, create_effect, untrack, Callback, LocalSignal, Memo, ReadSignal, Signal, StoredValue,
+    Callback, LocalSignal, Memo, ReadSignal, Signal, StoredValue, batch, create_effect, untrack,
 };
 #[cfg(feature = "virtual-list")]
 use nativeview_style::TypedStyle;
@@ -33,19 +33,17 @@ use nativeview_tables::tables::{
 };
 #[cfg(feature = "virtual-list")]
 use nativeview_view::{
-    component, table_effect, AnyView, AriaProps, ForKeyed, Match, ModifierList, Node, OptProp,
-    OptTextProp, Prop, ScrollProps, Show, Text, TextProp, View,
+    AnyView, AriaProps, ForKeyed, Match, ModifierList, Node, OptProp, OptTextProp, Prop,
+    ScrollProps, Show, Text, TextProp, View, component, table_effect,
 };
 
 #[cfg(feature = "virtual-list")]
 use nativeview_virtual_list::ScrollAlign;
 
 #[cfg(feature = "virtual-list")]
-use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::interactive::{InteractionProps, use_instance_id, with_pressable_states};
 #[cfg(feature = "virtual-list")]
-use crate::parts::{
-    clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow,
-};
+use crate::parts::{UniformVirtualWindow, clamp_scroll, next_nonzero_seq, sanitize_extent};
 #[cfg(feature = "virtual-list")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "virtual-list")]
@@ -200,7 +198,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         let cur = untrack(|| scroll_offset.get());
         let len = state.with_untracked(TreeViewState::visible_len);
         let rh = untrack(|| effective_row_height.get());
-        let next = untrack(|| window.scroll_to_index(len, rh, cur, vp, row_idx, ScrollAlign::Nearest));
+        let next =
+            untrack(|| window.scroll_to_index(len, rh, cur, vp, row_idx, ScrollAlign::Nearest));
         if (next - cur).abs() > f64::EPSILON {
             batch(|| {
                 scroll_offset.set(next);
@@ -212,7 +211,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
 
     let emit_selection = Callback::new(move |()| {
         if let Some(cb) = on_select {
-            let keys: Vec<K> = state.with_untracked(|s| s.selected_keys().iter().cloned().collect());
+            let keys: Vec<K> =
+                state.with_untracked(|s| s.selected_keys().iter().cloned().collect());
             let _ = cb.try_call(keys);
         }
     });
@@ -238,9 +238,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 })
             });
             let is_focused = Memo::new(move || focus_index.get() == Some(idx));
-            let is_disabled = Memo::new(move || {
-                row_meta.with(|m| m.as_ref().is_some_and(|r| r.disabled))
-            });
+            let is_disabled =
+                Memo::new(move || row_meta.with(|m| m.as_ref().is_some_and(|r| r.disabled)));
 
             let row_tid = format!("{row_base_id}-row-{idx}");
             let toggle_tid = format!("{row_base_id}-toggle-{idx}");
@@ -281,8 +280,9 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                                         .map(|r| r.key.clone())
                                 });
                                 row_key.map(|k| {
-                                    let now_exp = roots_copy
-                                        .with(|r| state.with_mut(|s| s.toggle_expand(k.clone(), r)));
+                                    let now_exp = roots_copy.with(|r| {
+                                        state.with_mut(|s| s.toggle_expand(k.clone(), r))
+                                    });
                                     (k, now_exp)
                                 })
                             });
@@ -295,8 +295,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                         })
                         .child(
                             Text(move || {
-                                let exp = row_meta
-                                    .with(|m| m.as_ref().is_some_and(|r| r.is_expanded));
+                                let exp =
+                                    row_meta.with(|m| m.as_ref().is_some_and(|r| r.is_expanded));
                                 if exp { "▾" } else { "▸" }
                             })
                             .style(move || {
@@ -329,7 +329,9 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::TreeItem)
-                        .level(move || row_meta.with(|m| m.as_ref().map(VisibleTreeRow::aria_level)))
+                        .level(move || {
+                            row_meta.with(|m| m.as_ref().map(VisibleTreeRow::aria_level))
+                        })
                         .expanded(move || {
                             row_meta.with(|m| {
                                 m.as_ref().and_then(|r| {
@@ -351,7 +353,10 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 )
                 .with(table_effect(
                     move || {
-                        row_meta.with(|m| m.as_ref().map_or((0u32, 0u32), |r| (r.pos_in_set, r.set_size)))
+                        row_meta.with(|m| {
+                            m.as_ref()
+                                .map_or((0u32, 0u32), |r| (r.pos_in_set, r.set_size))
+                        })
                     },
                     |tx, node, &(pos, size)| {
                         if pos > 0 || size > 0 {
@@ -456,7 +461,9 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
             AriaProps::new()
                 .role(AriaRole::Tree)
                 .multiselectable(multi_select)
-                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
+                .label(OptTextProp::Derived(Box::new(move || {
+                    Some(a11y_label.get())
+                })))
                 .active_descendant(OptTextProp::Derived(Box::new(move || {
                     let fidx = focus_index.get()?;
                     let w = slice_memo.get();

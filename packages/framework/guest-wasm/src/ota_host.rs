@@ -34,6 +34,17 @@ pub struct WasmGuestHotSwapHooks {
     config: WasmGuestConfig,
 }
 
+fn stage_guest_replacement(
+    staged: &mut Option<WasmGuestApp>,
+    wasm_bytes: &[u8],
+    snapshot: &[u8],
+    config: &WasmGuestConfig,
+) -> Result<(), UpdaterError> {
+    *staged = None;
+    *staged = Some(guest_prepare_replacement(wasm_bytes, snapshot, config)?);
+    Ok(())
+}
+
 impl WasmGuestHotSwapHooks {
     /// Wraps an already-running `live` [`WasmGuestApp`] and the `config` template used to
     /// instantiate replacement OTA guests.
@@ -87,9 +98,7 @@ impl HotSwapGuestHooks for WasmGuestHotSwapHooks {
         wasm_bytes: &[u8],
         snapshot: &[u8],
     ) -> Result<(), UpdaterError> {
-        self.staged = None;
-        self.staged = Some(guest_prepare_replacement(wasm_bytes, snapshot, &self.config)?);
-        Ok(())
+        stage_guest_replacement(&mut self.staged, wasm_bytes, snapshot, &self.config)
     }
 
     fn commit_replacement(&mut self) -> Result<(), UpdaterError> {
@@ -388,9 +397,7 @@ impl HotSwapGuestHooks for BorrowedWasmHotSwapHooks<'_> {
         wasm_bytes: &[u8],
         snapshot: &[u8],
     ) -> Result<(), UpdaterError> {
-        self.staged = None;
-        self.staged = Some(guest_prepare_replacement(wasm_bytes, snapshot, &self.config)?);
-        Ok(())
+        stage_guest_replacement(&mut self.staged, wasm_bytes, snapshot, &self.config)
     }
 
     fn commit_replacement(&mut self) -> Result<(), UpdaterError> {

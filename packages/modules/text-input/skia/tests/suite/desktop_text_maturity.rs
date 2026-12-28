@@ -233,15 +233,15 @@ fn grapheme_safe_editing_for_zwj_family_flag_skin_tone_and_combining_accent() {
     let none = ModifiersState::empty();
     let shift = ModifiersState::SHIFT;
 
-    assert_eq!(ti.focus_state().caret_byte_index, initial.len());
-    assert_eq!(grapheme_count(&initial[..ti.focus_state().caret_byte_index]), 4);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), initial.len());
+    assert_eq!(grapheme_count(&initial[..ti.focus_state().caret_byte_index.raw()]), 4);
 
     // ArrowLeft moves over the entire `e\u{0301}` combining cluster in ONE step.
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, none)
         .unwrap());
     assert_eq!(
-        ti.focus_state().caret_byte_index,
+        ti.focus_state().caret_byte_index.raw(),
         initial.len() - accent.len()
     );
 
@@ -274,7 +274,7 @@ fn grapheme_safe_editing_for_zwj_family_flag_skin_tone_and_combining_accent() {
         .handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none)
         .unwrap());
     assert_eq!(session.app().single_val, "");
-    assert_eq!(ti.focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 0);
 }
 
 #[test]
@@ -340,14 +340,14 @@ fn bidi_visual_navigation_and_backspace_never_panic_or_split_clusters() {
             .handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, none)
             .unwrap();
         let val = session.app().single_val.clone();
-        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index.raw()));
     }
     for _ in 0..30 {
         let _ = session
             .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
             .unwrap();
         let val = session.app().single_val.clone();
-        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(&val, ti.focus_state().caret_byte_index.raw()));
     }
 
     // Backspace across the entire mixed LTR+RTL string deletes one grapheme at a time cleanly.
@@ -361,7 +361,7 @@ fn bidi_visual_navigation_and_backspace_never_panic_or_split_clusters() {
             .unwrap());
         let val = &session.app().single_val;
         assert!(val.len() < before_len);
-        assert!(is_grapheme_boundary(val, ti.focus_state().caret_byte_index));
+        assert!(is_grapheme_boundary(val, ti.focus_state().caret_byte_index.raw()));
     }
 }
 

@@ -5,8 +5,9 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, Transaction};
 
 use crate::{
-    EmissionMode, EmitterShape, ParticleConfig, ParticlePalette, ParticleShape, Particles,
-    PARTICLE_FLAG_CLIP_TO_BOUNDS, PARTICLE_FLAG_PAUSED, PARTICLE_FLAG_REDUCED_MOTION,
+    EmissionMode, EmitterShape, ParticleConfig, ParticleFlags, ParticleLifetimeMs,
+    ParticlePalette, ParticlePaletteLen, ParticleShape, Particles, PARTICLE_FLAG_CLIP_TO_BOUNDS,
+    PARTICLE_FLAG_PAUSED, PARTICLE_FLAG_REDUCED_MOTION,
 };
 
 /// Fluent builder for authoring a [`Particles`] emitter (`nv.particles`).
@@ -27,7 +28,7 @@ pub struct ParticleSpec {
     /// Continuous stream rate in particles per second.
     pub birth_rate: f32,
     /// Base particle lifetime in milliseconds.
-    pub lifetime_ms: u32,
+    pub lifetime_ms: ParticleLifetimeMs,
     /// Initial launch speed in logical px/s.
     pub velocity: f32,
     /// Emission cone spread angle in degrees.
@@ -58,104 +59,77 @@ impl Default for ParticleSpec {
 }
 
 impl ParticleSpec {
-    /// Classic confetti cannon: colorful tumbling ribbons shooting upward with gravity and air drag.
     #[inline]
-    pub const fn confetti() -> Self {
+    const fn from_preset_tuple(
+        shape: ParticleShape,
+        emitter_shape: EmitterShape,
+        tuple: [u32; 10],
+        palette: ParticlePalette,
+    ) -> Self {
         Self {
-            shape: ParticleShape::Confetti,
-            emitter_shape: EmitterShape::Line,
+            shape,
+            emitter_shape,
             mode: EmissionMode::Burst,
             flags: 0,
             burst_seq: 0,
-            count: 72,
-            birth_rate: 28.0,
-            lifetime_ms: 1700,
-            velocity: 380.0,
-            spread_deg: 72.0,
+            count: tuple[0] as u16,
+            birth_rate: tuple[1] as f32,
+            lifetime_ms: ParticleLifetimeMs(tuple[2]),
+            velocity: tuple[3] as f32,
+            spread_deg: tuple[4] as f32,
             direction_deg: -90.0,
-            gravity: 460.0,
-            drag: 1.35,
-            spin_speed: 300.0,
-            scale: 1.05,
+            gravity: (tuple[5] as i32 - crate::policy::PARTICLES_PRESET_GRAVITY_BIAS_PX as i32) as f32,
+            drag: tuple[6] as f32 / 100.0,
+            spin_speed: tuple[7] as f32,
+            scale: tuple[8] as f32 / 100.0,
             origin_x: 0.5,
-            origin_y: 0.72,
-            palette: ParticlePalette::confetti(),
+            origin_y: tuple[9] as f32 / 100.0,
+            palette,
         }
+    }
+
+    /// Classic confetti cannon: colorful tumbling ribbons shooting upward with gravity and air drag.
+    #[inline]
+    pub const fn confetti() -> Self {
+        Self::from_preset_tuple(
+            ParticleShape::Confetti,
+            EmitterShape::Line,
+            crate::policy::PARTICLES_PRESET_CONFETTI,
+            ParticlePalette::confetti(),
+        )
     }
 
     /// Twinkling 4-point sparkles gently drifting across a circular region.
     #[inline]
     pub const fn sparkles() -> Self {
-        Self {
-            shape: ParticleShape::Sparkle,
-            emitter_shape: EmitterShape::Circle,
-            mode: EmissionMode::Burst,
-            flags: 0,
-            burst_seq: 0,
-            count: 48,
-            birth_rate: 20.0,
-            lifetime_ms: 1250,
-            velocity: 110.0,
-            spread_deg: 360.0,
-            direction_deg: -90.0,
-            gravity: -25.0,
-            drag: 1.8,
-            spin_speed: 140.0,
-            scale: 1.15,
-            origin_x: 0.5,
-            origin_y: 0.5,
-            palette: ParticlePalette::sparkles(),
-        }
+        Self::from_preset_tuple(
+            ParticleShape::Sparkle,
+            EmitterShape::Circle,
+            crate::policy::PARTICLES_PRESET_SPARKLES,
+            ParticlePalette::sparkles(),
+        )
     }
 
     /// Full 360-degree radial celebration burst with confetti and high energy.
     #[inline]
     pub const fn celebration_burst() -> Self {
-        Self {
-            shape: ParticleShape::Star,
-            emitter_shape: EmitterShape::Point,
-            mode: EmissionMode::Burst,
-            flags: 0,
-            burst_seq: 0,
-            count: 96,
-            birth_rate: 36.0,
-            lifetime_ms: 1600,
-            velocity: 340.0,
-            spread_deg: 360.0,
-            direction_deg: -90.0,
-            gravity: 300.0,
-            drag: 1.1,
-            spin_speed: 260.0,
-            scale: 1.1,
-            origin_x: 0.5,
-            origin_y: 0.48,
-            palette: ParticlePalette::confetti(),
-        }
+        Self::from_preset_tuple(
+            ParticleShape::Star,
+            EmitterShape::Point,
+            crate::policy::PARTICLES_PRESET_CELEBRATION,
+            ParticlePalette::confetti(),
+        )
     }
 
     /// Golden coin fountain burst shooting upward and arcing down under heavier gravity.
     #[inline]
     pub const fn coin_burst() -> Self {
-        Self {
-            shape: ParticleShape::Circle,
-            emitter_shape: EmitterShape::Point,
-            mode: EmissionMode::Burst,
-            flags: 0,
-            burst_seq: 0,
-            count: 40,
-            birth_rate: 18.0,
-            lifetime_ms: 1450,
-            velocity: 420.0,
-            spread_deg: 56.0,
-            direction_deg: -90.0,
-            gravity: 680.0,
-            drag: 0.65,
-            spin_speed: 220.0,
-            scale: 1.15,
-            origin_x: 0.5,
-            origin_y: 0.75,
-            palette: ParticlePalette::coins(),
-        }
+        Self::from_preset_tuple(
+            ParticleShape::Circle,
+            EmitterShape::Point,
+            crate::policy::PARTICLES_PRESET_COIN,
+            ParticlePalette::coins(),
+        )
     }
 
     /// Sets the particle shape.
@@ -219,7 +193,7 @@ impl ParticleSpec {
     #[inline]
     #[must_use]
     pub const fn lifetime_ms(mut self, ms: u32) -> Self {
-        self.lifetime_ms = ms;
+        self.lifetime_ms = ParticleLifetimeMs(ms);
         self
     }
 
@@ -351,7 +325,7 @@ impl ParticleSpec {
             self.burst_seq,
             self.count,
             self.birth_rate,
-            self.lifetime_ms,
+            self.lifetime_ms.0,
             self.velocity,
             self.spread_deg,
             self.direction_deg,
@@ -373,7 +347,7 @@ impl ParticleSpec {
             .shape(self.shape)
             .emitter_shape(self.emitter_shape)
             .mode(self.mode)
-            .particle_flags(self.flags)
+            .particle_flags(ParticleFlags(self.flags))
             .burst_seq(self.burst_seq)
             .count(self.count)
             .birth_rate(self.birth_rate)
@@ -387,7 +361,7 @@ impl ParticleSpec {
             .scale(self.scale)
             .origin_x(self.origin_x)
             .origin_y(self.origin_y)
-            .palette_len(p.len)
+            .palette_len(ParticlePaletteLen(p.len))
             .color0(p.colors[0])
             .color1(p.colors[1])
             .color2(p.colors[2])

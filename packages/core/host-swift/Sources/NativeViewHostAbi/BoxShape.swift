@@ -167,21 +167,40 @@ public enum NvBoxShape {
         return r != nil && c != nil
     }
 
-    /// Fast check whether `bytes` carries a non-`None` `nv.res.box_shape` payload (tag != 0).
+    /// Wire tag for `BoxShape::Path` with `ShapeFillRule::NonZero` (CSS `clip-path: path(...)` default).
+    public static let tagPathNonZero: UInt32 = 8
+
     @inline(__always)
-    public static func isActive(_ bytes: UnsafeRawBufferPointer) -> Bool {
-        guard bytes.count >= 4, (bytes.count & 3) == 0 else { return false }
-        let tag = UInt32(bytes[0])
+    private static func tag(_ bytes: UnsafeRawBufferPointer) -> UInt32 {
+        guard bytes.count >= 4, (bytes.count & 3) == 0 else { return 0 }
+        return UInt32(bytes[0])
             | (UInt32(bytes[1]) << 8)
             | (UInt32(bytes[2]) << 16)
             | (UInt32(bytes[3]) << 24)
-        return tag != 0
+    }
+
+    /// Fast check whether `bytes` carries a non-`None` `nv.res.box_shape` payload (tag != 0).
+    @inline(__always)
+    public static func isActive(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        tag(bytes) != 0
     }
 
     /// Fast check whether `bytes` carries a non-`None` `nv.res.box_shape` payload (tag != 0).
     @inline(__always)
     public static func isActive(_ bytes: [UInt8]) -> Bool {
         bytes.withUnsafeBytes { isActive($0) }
+    }
+
+    /// Returns `true` when `bytes` encodes a `BoxShape::Path` using the `NonZero` winding fill rule.
+    @inline(__always)
+    public static func isNonZeroFillRule(_ bytes: UnsafeRawBufferPointer) -> Bool {
+        tag(bytes) == tagPathNonZero
+    }
+
+    /// Returns `true` when `bytes` encodes a `BoxShape::Path` using the `NonZero` winding fill rule.
+    @inline(__always)
+    public static func isNonZeroFillRule(_ bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBytes { isNonZeroFillRule($0) }
     }
 
     @inline(__always)

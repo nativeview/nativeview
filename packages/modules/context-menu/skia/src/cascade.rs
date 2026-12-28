@@ -1,6 +1,5 @@
 //! Side-by-side cascading submenu panel for `nativeview-context-menu-skia`.
 
-use nativeview_context_menu::policy::menu_padding_y;
 use nativeview_context_menu::{MenuElementSize, MenuNode, flatten_menu_level_sized};
 use nativeview_layout::overlay::Rect;
 
@@ -29,7 +28,7 @@ impl CascadePanel {
     /// Builds a cascading submenu panel for `submenu_id` aligned to `trigger_y` beside
     /// `(parent_x, parent_w)` and clamped inside `(view_w, view_h)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn build(
+    pub(crate) fn build(
         submenu_id: u32,
         children: &[MenuNode],
         element_size: MenuElementSize,
@@ -43,17 +42,24 @@ impl CascadePanel {
         let item_h = metrics.item_height();
         let mut kinds = Vec::new();
         flatten_menu_level_sized(children, element_size, &mut kinds);
-        let laid = layout_rows(kinds, 14, metrics);
+        let laid = layout_rows(kinds, view_w, metrics);
         let rows = laid.rows;
         let width = laid.width;
-        let height = (laid.bottom + menu_padding_y()).max(item_h);
+        let height = (laid.bottom + metrics.padding_y()).max(item_h);
 
         let margin = 8.0;
         let right_x = parent_x + parent_w - 2.0;
-        let origin_x = if right_x + width + margin <= view_w {
+        let left_x = parent_x - width + 2.0;
+        let origin_x = if metrics.is_rtl {
+            if left_x >= margin {
+                left_x
+            } else {
+                right_x.min((view_w - width - margin).max(margin))
+            }
+        } else if right_x + width + margin <= view_w {
             right_x
         } else {
-            (parent_x - width + 2.0).max(margin)
+            left_x.max(margin)
         };
         let origin_y = trigger_y
             .clamp(margin, (view_h - height - margin).max(margin));
@@ -77,6 +83,6 @@ impl CascadePanel {
 
     /// Hit-tests `(x, y)` in surface logical px against this panel's rows.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<usize> {
-        hit_row(&self.rows, (self.origin_x, self.origin_y, self.width, self.height), x, y)
+        hit_row(&self.rows, self.rect(), x, y)
     }
 }

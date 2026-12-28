@@ -1,2 +1,3 @@
 -keep class io.github.nativeview.motion.** { *; }
 -keep class io.github.nativeview.hybrid.MotionClient { *; }
+-keep class io.github.nativeview.hybrid.MotionDirectClient { native <methods>; }

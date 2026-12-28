@@ -22,56 +22,8 @@ use super::recipes::{find_builtin_item, suggest_item};
 /// Current registry item schema version.
 pub const REGISTRY_SCHEMA_VERSION: u32 = 1;
 
-/// Category of an installable registry item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum RegistryItemKind {
-    /// Single UI control or compound component.
-    #[default]
-    Component,
-    /// Multi-component page or layout block (e.g. `auth-card`, `sidebar-shell`).
-    Block,
-    /// Reactive hook or composable state helper (e.g. `use-debounce`, `use-media-query`).
-    Hook,
-    /// Shared utility module or library helper.
-    Lib,
-    /// Design token / preset theme pack (e.g. `theme-shadcn-zinc`, `theme-rose`).
-    Theme,
-    /// Standalone `recipe!` skin override.
-    Recipe,
-    /// Curated motion or visual-effect component (e.g. `number-ticker`, `marquee`).
-    Effect,
-}
-
-impl RegistryItemKind {
-    /// Canonical lowercase label for CLI listings.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Component => "component",
-            Self::Block => "block",
-            Self::Hook => "hook",
-            Self::Lib => "lib",
-            Self::Theme => "theme",
-            Self::Recipe => "recipe",
-            Self::Effect => "effect",
-        }
-    }
-
-    /// Parses a catalog kind label (matching [`Self::as_str`]).
-    #[must_use]
-    pub fn from_label(label: &str) -> Self {
-        match label {
-            "block" => Self::Block,
-            "hook" => Self::Hook,
-            "lib" => Self::Lib,
-            "theme" => Self::Theme,
-            "recipe" => Self::Recipe,
-            "effect" => Self::Effect,
-            _ => Self::Component,
-        }
-    }
-}
+/// Category of an installable registry item (unified with [`crate::manifest::CopiedItemKind`]).
+pub type RegistryItemKind = crate::manifest::CopiedItemKind;
 
 /// One generated file inside a [`RegistryItem`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

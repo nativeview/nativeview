@@ -6,7 +6,7 @@ use nativeview_splash::{provide_splash, use_splash, SplashHandoff, SplashHandle}
 use nativeview_ui::{Skin, Appearance, ThemeConfig, ThemeProvider};
 use nativeview_view::{component, view, View};
 
-use crate::cards::{HandoffMode, NavTab, WalletCard, LAYOUT_GROUP_NAME};
+use crate::cards::{HandoffMode, SplashNavTab, WalletCard, LAYOUT_GROUP_NAME};
 use crate::home_view::home_screen;
 use crate::launch::splash_screen;
 
@@ -26,7 +26,7 @@ pub fn CoveSplashApp() -> impl View {
 
     let ready = LocalSignal::new(false);
     let selected_card = LocalSignal::new(WalletCard::Travel);
-    let active_nav = LocalSignal::new(NavTab::Home);
+    let active_nav = LocalSignal::new(SplashNavTab::Home);
     let dark_mode = LocalSignal::new(false);
     let handoff_mode = LocalSignal::new(HandoffMode::Instant);
 

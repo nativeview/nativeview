@@ -6,13 +6,9 @@ use std::collections::BTreeSet;
 use nativeview_edit::{Change, Patch};
 use syn::spanned::Spanned;
 
-use crate::add::rewrite::{collect_flat_use_leaves, LineIndex};
+use crate::add::rewrite::{LineIndex, collect_flat_use_leaves};
 
-fn push_unique(vec: &mut Vec<String>, val: String) {
-    if !vec.contains(&val) {
-        vec.push(val);
-    }
-}
+use nativeview_abi::push_unique;
 
 fn collect_self_aliases(tree: &syn::UseTree, default_name: &str, aliases: &mut Vec<String>) {
     match tree {
@@ -133,6 +129,18 @@ pub(in super::super) fn collect_explicit_imported_names(
     walk(tree, None, out);
 }
 
+/// Returns `true` when any item in `items` explicitly imports or defines `ident`.
+pub(in super::super) fn items_shadow_ident(items: &[syn::Item], ident: &str) -> bool {
+    let mut names = BTreeSet::new();
+    for item in items {
+        match item {
+            syn::Item::Use(u) => collect_explicit_imported_names(&u.tree, &mut names),
+            other => super::collect_local_defined_item_name(other, &mut names),
+        }
+    }
+    names.contains(ident)
+}
+
 /// Collects the identifier defined by a local item (`fn`, `struct`, `enum`, `type`, `const`,
 /// `static`, `mod`, `trait`, `union`, `trait_alias`) so glob-shadow insertion never introduces
 /// `E0255` and scope-aware alias rewrites respect local shadowing.
@@ -169,7 +177,9 @@ fn tree_has_glob(tree: &syn::UseTree) -> bool {
 /// Returns `true` when `items` contains `use <prefix>::*;` (e.g. `use super::*;` / `use crate::*;`).
 pub(in super::super) fn items_have_glob_prefix(items: &[syn::Item], prefix: &str) -> bool {
     items.iter().any(|item| {
-        let syn::Item::Use(u) = item else { return false };
+        let syn::Item::Use(u) = item else {
+            return false;
+        };
         matches!(&u.tree, syn::UseTree::Path(p) if p.ident == prefix && tree_has_glob(&p.tree))
     })
 }
@@ -258,7 +268,11 @@ fn normalize_kept_leaf(disp: String) -> String {
 fn line_indent_before(src: &str, offset: usize) -> &str {
     let line_start = src[..offset].rfind('\n').map_or(0, |i| i + 1);
     let prefix = &src[line_start..offset];
-    if prefix.bytes().all(|b| b == b' ' || b == b'\t') { prefix } else { "" }
+    if prefix.bytes().all(|b| b == b' ' || b == b'\t') {
+        prefix
+    } else {
+        ""
+    }
 }
 
 fn line_end_after(src: &str, offset: usize) -> usize {
@@ -353,7 +367,9 @@ fn ui_use_root<'a>(
     aliases: &[String],
     displaced_root_alias: Option<&str>,
 ) -> Option<(String, &'a syn::UseTree)> {
-    let syn::UseTree::Path(p1) = tree else { return None };
+    let syn::UseTree::Path(p1) = tree else {
+        return None;
+    };
     let first = p1.ident.to_string();
     if first == "nativeview_ui" {
         return Some(("nativeview_ui".to_owned(), p1.tree.as_ref()));

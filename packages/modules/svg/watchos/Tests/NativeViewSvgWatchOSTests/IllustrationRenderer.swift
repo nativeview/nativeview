@@ -60,6 +60,10 @@ final class NvSvgIllustrationRendererTests: XCTestCase {
             opCount += 1; words += [NvSvgPictureOpcode.pushClip.rawValue, evenOdd ? 1 : 0]
         }
         mutating func popClip() { opCount += 1; words.append(NvSvgPictureOpcode.popClip.rawValue) }
+        mutating func setLayerMorphology(morphOp: UInt32, rx: Float, ry: Float, shadowSpread: Float) {
+            opCount += 1
+            words += [NvSvgPictureOpcode.setLayerMorphology.rawValue, morphOp, rx.bitPattern, ry.bitPattern, shadowSpread.bitPattern]
+        }
         mutating func pushLayer(opacity: Float, blurSigma: Float = 0, sdx: Float = 0, sdy: Float = 0, ssigma: Float = 0, scolor: Rgba = Rgba(packed: 0)) {
             opCount += 1
             words += [
@@ -173,5 +177,25 @@ final class NvSvgIllustrationRendererTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sh.g, 180, "SwiftUI drop shadow must be green: \(sh)")
         XCTAssertGreaterThanOrEqual(sh.a, 100, "SwiftUI drop shadow must be visible: \(sh)")
         XCTAssertEqual(px(112, 65).a, 0)
+    }
+
+    @MainActor
+    func testSignedShadowSpreadInSwiftUICanvas() throws {
+        // Compare positive (+4) vs negative (-2) shadow spread on identical offset drop shadows.
+        let renderSpread: (Float) throws -> Int = { spread in
+            var b = Builder(vb: (0, 0, 80, 80))
+            b.setLayerMorphology(morphOp: 0, rx: 0, ry: 0, shadowSpread: spread)
+            b.pushLayer(opacity: 1.0, blurSigma: 0, sdx: 16, sdy: 0, ssigma: 0, scolor: Rgba(r: 0, g: 255, b: 0, a: 255))
+            b.rect(20, 25, 20, 20)
+            b.paintPath(flags: NvSvgPicture.paintFill, fill: Rgba(r: 255, g: 0, b: 0, a: 255))
+            b.popLayer()
+            let px = try self.renderCanvas(b.finish(), width: 80, height: 80)
+            var greenCount = 0
+            for y in 0..<80 { for x in 0..<80 { if px(x, y).g >= 180 && px(x, y).a >= 128 { greenCount += 1 } } }
+            return greenCount
+        }
+        let posCount = try renderSpread(4.0)
+        let negCount = try renderSpread(-2.0)
+        XCTAssertGreaterThan(posCount, negCount, "positive shadow spread must cover more pixels than negative spread")
     }
 }

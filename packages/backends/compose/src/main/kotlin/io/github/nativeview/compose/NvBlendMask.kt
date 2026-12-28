@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import io.github.nativeview.android.internal.NvBlendModes
 import io.github.nativeview.android.internal.NvMaskPainter
 import io.github.nativeview.host.generated.NvMaskImageView
+import io.github.nativeview.host.generated.NvRuntimeAbi
 
 private class NvMixBlendModeNode : Modifier.Node(), DrawModifierNode {
     private val paint = Paint()
@@ -44,8 +45,19 @@ private class NvMaskImageNode(mask: NvMaskImageView) : Modifier.Node(), DrawModi
     fun set(mask: NvMaskImageView) { if (painter.update(mask)) invalidateDraw() }
 
     override fun ContentDrawScope.draw() {
+        val canvas = drawContext.canvas.nativeCanvas
+        if (painter.isCutout()) {
+            val saved = canvas.save()
+            try {
+                painter.clipOut(canvas, 0f, 0f, size.width, size.height, density)
+                drawContent()
+            } finally {
+                canvas.restoreToCount(saved)
+            }
+            return
+        }
         drawContent()
-        painter.paint(drawContext.canvas.nativeCanvas, 0f, 0f, size.width, size.height)
+        painter.paint(canvas, 0f, 0f, size.width, size.height)
     }
 }
 
@@ -58,9 +70,13 @@ private data class NvMaskImageElement(val mask: NvMaskImageView) : ModifierNodeE
 /** Blends a node and its subtree with what is behind it (`Visual::mix_blend_mode`, not `NORMAL`). */
 internal fun Modifier.nvMixBlendMode(mode: Int): Modifier = then(NvMixBlendModeElement(mode))
 
-/** Applies `Visual::mask_image` to a layer that ends at the border box. */
+/** Applies `Visual::mask_image` (zero offscreen layer for `MASK_IMAGE_TAG_CUTOUT` subtractive masks). */
 internal fun Modifier.nvMaskImage(mask: NvMaskImageView): Modifier =
-    graphicsLayer {
-        compositingStrategy = CompositingStrategy.Offscreen
-        clip = true
-    }.then(NvMaskImageElement(mask))
+    if (mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT) {
+        then(NvMaskImageElement(mask))
+    } else {
+        graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+            clip = true
+        }.then(NvMaskImageElement(mask))
+    }

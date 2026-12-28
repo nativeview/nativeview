@@ -31,8 +31,8 @@ fn prop_label(prop: TransitionProperty) -> &'static str {
 pub(crate) fn collect_clock_animations(clock: &MotionClock, out: &mut Vec<ActiveAnimationInfo>) {
     clock.for_each_active_track(|key, track| {
         let (node_id, label) = match *key {
-            MotionKey::Node(id, prop) => (id.raw(), prop_label(prop).to_owned()),
-            MotionKey::Named(hash) => (0, format!("track:0x{:08x}", hash.0)),
+            MotionKey::Node(id, prop) => (id, prop_label(prop).to_owned()),
+            MotionKey::Named(hash) => (NodeId::NULL, format!("track:0x{:08x}", hash.0)),
         };
         let (progress, current_value, target_value, settled) = match *track {
             MotionTrack::Timed(t) => (t.progress().clamp(0.0, 1.0), t.value, t.to, t.is_settled()),
@@ -64,7 +64,7 @@ pub(crate) fn collect_node_channels_animations(
     channels: &NodeChannels,
     out: &mut Vec<ActiveAnimationInfo>,
 ) {
-    let nid = node.raw();
+    let nid = node;
     if let Some(a) = channels.opacity {
         out.push(ActiveAnimationInfo {
             node_id: nid,

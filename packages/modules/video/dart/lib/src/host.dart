@@ -362,12 +362,20 @@ final class NvVideoHost extends VideoProvider
     }
   }
 
-  /// Forwards live presentation props (`controls`, validated `posterUri`, `sampling`) for [sessionId].
+  /// Forwards live presentation props (`controls`, validated `posterUri`, `sampling`, framing, `pip`).
   void updateSessionPresentation(
     int sessionId, {
     required bool controls,
     required String posterUri,
     required int sampling,
+    double positionX = 0.5,
+    double positionY = 0.5,
+    double viewX = 0.0,
+    double viewY = 0.0,
+    double viewW = 1.0,
+    double viewH = 1.0,
+    bool pip = false,
+    int pipRequestGen = 0,
   }) {
     final s = _sessions[sessionId];
     if (s == null || s.released) return;
@@ -376,6 +384,14 @@ final class NvVideoHost extends VideoProvider
       controls: controls,
       posterUri: sanitizePosterUri(posterUri),
       sampling: sampling,
+      positionX: positionX,
+      positionY: positionY,
+      viewX: viewX,
+      viewY: viewY,
+      viewW: viewW,
+      viewH: viewH,
+      pip: pip,
+      pipRequestGen: pipRequestGen,
     );
   }
 
@@ -507,6 +523,36 @@ final class NvVideoHost extends VideoProvider
     final direct = _directEventSink;
     if (session.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
       emitVideoEnded(direct, token, VideoEndedEvent(sessionId: session.sessionId));
+    }
+  }
+
+  @override
+  void onBackendPipChanged(int sessionId, bool active, bool rejected, int requestGen) {
+    notifyPipChanged(sessionId, active: active, rejected: rejected, requestGen: requestGen);
+  }
+
+  /// Emits an authoritative Picture-in-Picture transition/rejection event on the direct event sink.
+  void notifyPipChanged(
+    int sessionId, {
+    required bool active,
+    required bool rejected,
+    int requestGen = 0,
+  }) {
+    if (_disposed) return;
+    final s = _sessions[sessionId];
+    if (s == null || s.released) return;
+    final direct = _directEventSink;
+    if (s.ownerSurfaceId != 0 && direct != null && direct.emitFn != ffi.nullptr) {
+      emitVideoPipChanged(
+        direct,
+        s.ownerToken,
+        VideoPipChangedEvent(
+          sessionId: s.sessionId,
+          active: active,
+          rejected: rejected,
+          requestGen: requestGen,
+        ),
+      );
     }
   }
 

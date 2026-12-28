@@ -260,6 +260,27 @@ fn static_tw_and_static_recipe_perform_zero_allocations_after_warmup() {
         prompt_stats.allocs
     );
 
+    // Scrollbars static tw! lowers to `StyleSpec::Packed` with 0 steady-state allocs after warmup.
+    let eval_scrollbars = || tw!("overflow-x-auto scrollbar-none");
+    let first_sb = eval_scrollbars();
+    let StyleSpec::Packed(first_sb_arc) = first_sb else {
+        panic!("expected StyleSpec::Packed for tw!(\"overflow-x-auto scrollbar-none\"), got {first_sb:?}");
+    };
+    let (_, sb_stats) = measure_allocs(|| {
+        for _ in 0..1_000 {
+            let spec = black_box(eval_scrollbars());
+            let StyleSpec::Packed(arc) = spec else {
+                panic!("expected StyleSpec::Packed");
+            };
+            assert!(std::sync::Arc::ptr_eq(&first_sb_arc, &arc));
+        }
+    });
+    assert_eq!(
+        sb_stats.allocs, 0,
+        "tw!(\"overflow-x-auto scrollbar-none\") 1,000x loop allocated {} times",
+        sb_stats.allocs
+    );
+
     // 3. Static tw! inside a generic function must compile and return StyleSpec::Packed.
     let g_u32 = generic_static_tw::<u32>();
     let g_str = generic_static_tw::<&str>();

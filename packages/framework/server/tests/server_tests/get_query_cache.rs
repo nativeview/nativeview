@@ -590,3 +590,40 @@ fn comma_combined_early_data_rejected_and_uniform_405_allow_and_post_skips_etag(
         assert_eq!(resp.headers().get(ALLOW).unwrap(), "GET, POST, OPTIONS");
     }
 }
+
+#[test]
+fn vary_and_cache_control_edits_keep_required_dimensions_on_conditional_get() {
+    let mut reg = RpcRegistry::<(), ()>::builder();
+    reg.register::<Ping, _, _>(|cx, n| async move {
+        cx.set_header(VARY, "X-Tenant".parse().unwrap()).unwrap();
+        cx.set_header(CACHE_CONTROL, "private, no-store".parse().unwrap())
+            .unwrap();
+        Ok(n)
+    });
+    let server = Server::new(
+        (),
+        reg.build(),
+        AnonymousAuth,
+        CsrfPolicy::bearer_only(),
+        ServerConfig::default().with_cors(CorsPolicy::allow_origins(["https://a.example"])),
+    );
+    let url = format_rpc_get_url("", "/rpc", "demo.v1.Health/Ping", &encode_u64(42));
+    let req = Request::get(url)
+        .header(IF_NONE_MATCH, "*")
+        .body(Bytes::new())
+        .unwrap();
+    let reply = block_on(server.handle_request(req));
+    assert_eq!(reply.status(), 200);
+    assert!(!reply.headers().contains_key(ETAG));
+    assert_eq!(reply.headers()[CACHE_CONTROL], "private, no-store");
+    let values = reply
+        .headers()
+        .get_all(VARY)
+        .iter()
+        .map(|h| h.to_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values,
+        ["Cookie, Authorization, Accept", "Origin", "X-Tenant"]
+    );
+}

@@ -23,55 +23,12 @@ use nativeview_style::TypedStyle;
 use nativeview_svg::{SvgPicture, SvgValue};
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
-    component, table_fn, table_value, AnyModifier, AriaProps, LeafNode, ModifierList, OptProp,
-    OptTextProp, Prop, View,
+    AnyModifier, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View, component,
+    table_fn, table_value,
 };
 
-use crate::theme::{use_theme, Theme};
-
-/// Semantic size scale for [`Icon`] (automatically scaled with Dynamic Type via
-/// `Theme::scaled_control_px`).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub enum IconSize {
-    /// 12px base.
-    Xs,
-    /// 16px base (inline text / compact controls).
-    Sm,
-    /// 20px base (default UI icon size).
-    #[default]
-    Md,
-    /// 24px base (toolbar / header / primary actions).
-    Lg,
-    /// 32px base (empty states / prominent callouts).
-    Xl,
-    /// Explicit base pixel dimension.
-    Px(f32),
-}
-
-impl IconSize {
-    /// Base logical pixel dimension before Dynamic Type scaling.
-    #[inline]
-    pub const fn base_px(self) -> f32 {
-        match self {
-            Self::Xs => 12.0,
-            Self::Sm => 16.0,
-            Self::Md => 20.0,
-            Self::Lg => 24.0,
-            Self::Xl => 32.0,
-            Self::Px(px) => px,
-        }
-    }
-
-    #[inline]
-    fn resolved_px(self, theme: &Theme) -> f32 {
-        let base = self.base_px();
-        if base.is_finite() && base > 0.0 {
-            theme.scaled_control_px(base)
-        } else {
-            theme.scaled_control_px(20.0)
-        }
-    }
-}
+pub use crate::IconSize;
+use crate::theme::{Theme, use_theme};
 
 /// Source of an [`Icon`]'s vector geometry.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,12 +60,7 @@ impl IconSource {
     /// Uses `nativeview-svg`'s zero-XML path parser directly so it works identically on every
     /// native and Web target without requiring runtime XML parsing.
     #[must_use]
-    pub fn from_stroked_paths(
-        width: f32,
-        height: f32,
-        stroke_width: f32,
-        paths: &[&str],
-    ) -> Self {
+    pub fn from_stroked_paths(width: f32, height: f32, stroke_width: f32, paths: &[&str]) -> Self {
         Self::Picture {
             picture: SvgPicture::from_stroked_paths(width, height, stroke_width, paths),
             mirror_rtl: false,
@@ -122,11 +74,7 @@ impl IconSource {
     /// Explicit fill colors are preserved intact when rendered by [`Icon`] (fixed paints never
     /// inherit `tint`), enabling crisp multicolor illustrations without runtime XML parsing.
     #[must_use]
-    pub fn from_filled_paths(
-        width: f32,
-        height: f32,
-        paths: &[(&str, ColorRgba)],
-    ) -> Option<Self> {
+    pub fn from_filled_paths(width: f32, height: f32, paths: &[(&str, ColorRgba)]) -> Option<Self> {
         if !width.is_finite()
             || !height.is_finite()
             || width <= 0.0
@@ -144,6 +92,109 @@ impl IconSource {
             shapes.push(nativeview_svg::VectorShape::filled(
                 cmds,
                 nativeview_svg::Paint::Color(color),
+            ));
+        }
+        Some(Self::Picture {
+            picture: SvgPicture::new((0.0, 0.0, width, height), shapes),
+            mirror_rtl: false,
+        })
+    }
+
+    /// Builds a monochrome `currentColor`-filled [`IconSource::Picture`] from one or more SVG
+    /// `d="..."` paths in a `0 0 width height` viewBox using [`nativeview_svg::FillRule::EvenOdd`],
+    /// returning `None` if dimensions are invalid, `paths` is empty, or any path string fails
+    /// parsing.
+    ///
+    /// Compound silhouettes with interior cutouts render cleanly with `FillRule::EvenOdd` and
+    /// inherit typography color or an explicit [`Icon`] `tint`.
+    #[must_use]
+    pub fn from_filled_current_color_paths(
+        width: f32,
+        height: f32,
+        paths: &[&str],
+    ) -> Option<Self> {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || paths.is_empty()
+        {
+            return None;
+        }
+        let mut shapes = Vec::with_capacity(paths.len());
+        for &d in paths {
+            let cmds = nativeview_svg::parse_svg_path_data(d);
+            if cmds.is_empty() {
+                return None;
+            }
+            shapes.push(
+                nativeview_svg::VectorShape::filled(cmds, nativeview_svg::Paint::CURRENT_COLOR)
+                    .with_fill_rule(nativeview_svg::FillRule::EvenOdd),
+            );
+        }
+        Some(Self::Picture {
+            picture: SvgPicture::new((0.0, 0.0, width, height), shapes),
+            mirror_rtl: false,
+        })
+    }
+
+    /// Builds a linear-gradient filled [`IconSource::Picture`] from one or more SVG `d="..."` paths
+    /// and `(offset, color)` stops across `start -> end` in the `0 0 width height` viewBox.
+    ///
+    /// Returns `None` if dimensions or gradient coordinates are non-finite/invalid, `paths` is empty,
+    /// `stops` has fewer than 2 entries (or exceeds [`nativeview_svg::MAX_SVG_GRADIENT_STOPS`]), any
+    /// stop offset is non-finite, or any path string fails parsing.
+    #[must_use]
+    pub fn from_linear_gradient_paths(
+        width: f32,
+        height: f32,
+        start: (f32, f32),
+        end: (f32, f32),
+        stops: &[(f32, ColorRgba)],
+        paths: &[&str],
+    ) -> Option<Self> {
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || !start.0.is_finite()
+            || !start.1.is_finite()
+            || !end.0.is_finite()
+            || !end.1.is_finite()
+            || paths.is_empty()
+            || stops.len() < 2
+            || stops.len() > nativeview_svg::MAX_SVG_GRADIENT_STOPS
+        {
+            return None;
+        }
+        let mut parsed_stops = Vec::with_capacity(stops.len());
+        let mut prev_offset = 0.0_f32;
+        for &(offset, color) in stops {
+            if !offset.is_finite() {
+                return None;
+            }
+            let clamped = offset.clamp(0.0, 1.0).max(prev_offset);
+            prev_offset = clamped;
+            parsed_stops.push(nativeview_svg::GradientStop::new(clamped, color));
+        }
+        let gradient = nativeview_svg::Gradient::Linear(nativeview_svg::LinearGradient {
+            x1: start.0,
+            y1: start.1,
+            x2: end.0,
+            y2: end.1,
+            stops: Arc::from(parsed_stops),
+            spread: nativeview_svg::SpreadMethod::Pad,
+            transform: nativeview_svg::Affine2D::IDENTITY,
+        });
+        let mut shapes = Vec::with_capacity(paths.len());
+        for &d in paths {
+            let cmds = nativeview_svg::parse_svg_path_data(d);
+            if cmds.is_empty() {
+                return None;
+            }
+            shapes.push(nativeview_svg::VectorShape::filled_gradient(
+                cmds,
+                gradient.clone(),
             ));
         }
         Some(Self::Picture {
@@ -280,7 +331,9 @@ pub fn Icon(
     let label_for_hidden = label_copy;
     let aria = AriaProps::new()
         .role(AriaRole::Image)
-        .hidden(Prop::Derived(Box::new(move || label_for_hidden.get().is_none())))
+        .hidden(Prop::Derived(Box::new(move || {
+            label_for_hidden.get().is_none()
+        })))
         .label(OptTextProp::Derived(Box::new(move || label_copy.get())));
 
     LeafNode::new()

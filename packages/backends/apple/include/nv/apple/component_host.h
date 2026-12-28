@@ -36,7 +36,7 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// The app's colour scheme, the `color_scheme` scene fact of the last frame (`NV_COLOR_SCHEME_*`:
 /// `NONE` when the app declares none). Hosts style the system chrome they own from it.
 @property (nonatomic, readonly) uint32_t colorScheme;
-#if !TARGET_OS_OSX
+#if !TARGET_OS_OSX && !TARGET_OS_TV
 /// The status bar style for `colorScheme`: light content over a dark app, dark content over a
 /// light one, `UIStatusBarStyleDefault` (follows the trait collection) when the app declares none.
 /// A view controller hosting the root view returns it from `preferredStatusBarStyle`; the host
@@ -222,6 +222,23 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
            keyCode:(uint32_t)keyCode
              flags:(uint32_t)flags
               down:(BOOL)down;
+/// Same as `forwardKey:code:keyCode:flags:down:`, returning the raw `NV_INPUT_DISPOSITION_*`
+/// value so native text controls can distinguish `NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT`.
+- (uint32_t)forwardKeyWithDisposition:(NSString *)key
+                                 code:(nullable NSString *)code
+                              keyCode:(uint32_t)keyCode
+                                flags:(uint32_t)flags
+                                 down:(BOOL)down;
+/// Dispatches `InteractionEvent::Paste` to the focused node (or root) and returns raw disposition.
+- (uint32_t)forwardPasteText:(nullable NSString *)text
+                        html:(nullable NSString *)html
+                       flags:(uint32_t)flags;
+/// Reads the system pasteboard snapshot and dispatches `InteractionEvent::Paste`; returns YES iff prevented.
+- (BOOL)forwardPasteFromPasteboardWithFlags:(uint32_t)flags;
+/// True when the active paste target (or enabled ancestor within modal bounds) accepts paste.
+- (BOOL)canAcceptPaste;
+/// True when a native text-input control owned by this host currently holds OS text focus.
+- (BOOL)isNativeTextInputFocused;
 /// One whole press of `key` (DOWN then UP), for platform actions without key events
 /// (`cancelOperation:`); returns whether it is consumed.
 - (BOOL)forwardCloseKeyPress:(NSString *)key;
@@ -236,6 +253,10 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 @end
 
 @interface NvAppleComponentHost (Session)
+
+/// Queues launch props applied via `set_props` right before the first synchronous `renderFrame`
+/// on the next `attachModule:` / `attachSymbol:` / `attachInterface:` / `loadDylibAtPath:`.
+- (void)setPendingInitialProps:(nullable NSDictionary<NSString *, id> *)props;
 
 /// Tier-2 hot swap: snapshots app state, attaches the rebuilt dylib, restores state. A failed
 /// reload keeps the running app.
@@ -283,8 +304,14 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
                error:(NSError *_Nullable *_Nullable)error;
 /// Forwards binary `NvBinValue` map bytes straight to `set_props` with zero `NSDictionary` boxing.
 - (BOOL)applyPropsBytes:(NSData *)nvBinMapBytes;
-/// Measures intrinsic content size via `NV_IFACE_LAYOUT = 2` (`measure_surface`); accepts `>= 0`
-/// dimensions for a live surface and returns `NO` when no app/scene is mounted or measure fails.
+/// Measures intrinsic content size via `NV_IFACE_LAYOUT = 2` (`measure_surface`) preserving
+/// explicit min/max bounds (`0` is a real zero bound; `INFINITY` / `CGFLOAT_MAX` is unconstrained).
+- (BOOL)measureSurfaceWithMinWidth:(CGFloat)minWidth
+                         minHeight:(CGFloat)minHeight
+                          maxWidth:(CGFloat)maxWidth
+                         maxHeight:(CGFloat)maxHeight
+                           outSize:(CGSize *)outSize;
+/// Convenience wrapper where `<= 0` or `CGFLOAT_MAX` on either axis means unconstrained.
 - (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize;
 /// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
 @property (nonatomic, copy, nullable) void (^onIntrinsicSizeInvalidated)(void);

@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
-import 'package:nativeview_flutter/src/canvas_keys.dart';
 import 'package:nativeview_flutter/src/scene_transform_3d.dart';
 
 import 'src/support.dart';
@@ -30,103 +29,56 @@ Future<Uint8List> _paint(
 
 final class _KeyFakeController extends ChangeNotifier implements NvCanvasController {
   _KeyFakeController(this._scene);
-
   final SceneReader _scene;
   final ValueNotifier<int> _close = ValueNotifier<int>(0);
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
   int traverseCount = 0;
   bool consumeKeys = true;
+  bool preventDefaultKeys = false;
   bool _disposed = false;
 
   void setFocused(int id) => _focused.value = id;
-
-  @override
-  bool get isDisposed => _disposed;
-  @override
-  bool get isAbsorbingFrame => false;
-  @override
-  bool get isPairConnected => false;
-  @override
-  bool get dispatchIsSynchronous => true;
-  @override
-  ValueListenable<int> get closeRequestTarget => _close;
-  @override
-  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
-  @override
-  ValueListenable<int> get focusedNode => _focused;
-  @override
-  int get focusedNodeId => _focused.value;
-  @override
-  String? get defaultFontFamily => null;
-  @override
-  NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
-  @override
-  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
-  @override
-  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
-  @override
-  void reportFocus(int nodeId, {required bool focused}) {
-    _focused.value = focused ? nodeId : (_focused.value == nodeId ? 0 : _focused.value);
-  }
-  @override
-  void setViewport(Size size, double devicePixelRatio) {}
-  @override
-  void setGestureSettings({required double touchSlop}) {}
-  @override
-  void setReducedMotion(bool reduced) {}
-  @override
-  int? pressHit(Offset point) => 0;
-  @override
-  void focusOnPress(int hit) {}
-  @override
-  int? scrollableAt(Offset point) => null;
-  @override
-  bool isBlockedByModalBackdrop(Offset point) => false;
-  @override
-  bool traverseFocus({required bool reverse, int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView}) {
-    traverseCount++;
+  @override bool get isDisposed => _disposed;
+  @override bool get isAbsorbingFrame => false;
+  @override bool get isPairConnected => false;
+  @override bool get dispatchIsSynchronous => true;
+  @override ValueListenable<int> get closeRequestTarget => _close;
+  @override final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
+  @override ValueListenable<int> get focusedNode => _focused;
+  @override int get focusedNodeId => _focused.value;
+  @override String? get defaultFontFamily => null;
+  @override NvSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  @override T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  @override void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  @override void reportFocus(int nodeId, {required bool focused}) { _focused.value = focused ? nodeId : (_focused.value == nodeId ? 0 : _focused.value); }
+  @override void setViewport(Size size, double devicePixelRatio) {}
+  @override void setGestureSettings({required double touchSlop}) {}
+  @override void setReducedMotion(bool reduced) {}
+  @override int? pressHit(Offset point) => 0;
+  @override void focusOnPress(int hit) {}
+  @override int? scrollableAt(Offset point) => null;
+  @override bool isBlockedByModalBackdrop(Offset point) => false;
+  @override bool traverseFocus({required bool reverse, int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView}) { traverseCount++; return true; }
+  @override bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) {
+    dispatched.add(RuntimeEvent.key(down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+        focusedNodeId != 0 ? focusedNodeId : rootNodeId, key, code, modifiers: repeat ? nvEventFlagModRepeat : 0));
     return true;
   }
-  @override
-  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) {
-    dispatched.add(RuntimeEvent.key(
-      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
-      focusedNodeId != 0 ? focusedNodeId : rootNodeId,
-      key,
-      code,
-      modifiers: repeat ? nvEventFlagModRepeat : 0,
-    ));
-    return true;
+  @override bool forwardCloseKeyPress(String key, {String code = ''}) { forwardCloseKey(key, code: code, down: true); return consumeKeys; }
+  @override bool isKeyDefaultPrevented(int disposition) => (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+  @override int forwardKeyDisposition(String key, String code,
+      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) {
+    dispatched.add(RuntimeEvent.key(down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+        (nodeId ?? focusedNodeId) != 0 ? (nodeId ?? focusedNodeId) : rootNodeId, key, code,
+        modifiers: modifiers, composing: composing, keyCode: keyCode));
+    if (preventDefaultKeys) return nvInputDispositionConsumedPreventDefault;
+    return consumeKeys ? nvInputDispositionConsumed : nvInputDispositionPassThrough;
   }
-  @override
-  bool forwardCloseKeyPress(String key, {String code = ''}) {
-    forwardCloseKey(key, code: code, down: true);
-    return consumeKeys;
-  }
-  @override
-  bool forwardKey(String key, String code,
-      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
-    dispatched.add(RuntimeEvent.key(
-      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
-      focusedNodeId != 0 ? focusedNodeId : rootNodeId,
-      key,
-      code,
-      modifiers: modifiers,
-      composing: composing,
-      keyCode: keyCode,
-    ));
-    return consumeKeys;
-  }
-  @override
-  void dispose() {
-    _disposed = true;
-    _close.dispose();
-    _focused.dispose();
-    super.dispose();
-  }
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  @override bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>
+      forwardKeyDisposition(key, code, down: down, modifiers: modifiers, composing: composing, keyCode: keyCode) != nvInputDispositionPassThrough;
+  @override void dispose() { _disposed = true; _close.dispose(); _focused.dispose(); super.dispose(); }
+  @override dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -537,10 +489,19 @@ void main() {
       final arrow = controller.dispatched.firstWhere((e) => e.key == 'ArrowDown');
       expect(arrow.code, 'ArrowDown');
 
-      expect(controller.traverseCount, 1, reason: 'Tab still routes through focus traversal');
-      expect(controller.dispatched.any((e) => e.key == 'Tab'), isFalse,
-          reason: 'Tab KeyUp must not leak as orphan forwardKey after handled Tab traversal');
+      expect(controller.traverseCount, 1, reason: 'Tab routes through focus traversal when permitted');
+      final tabDowns = controller.dispatched.where((e) => e.key == 'Tab' && e.interaction == NvInteractionEvent.keyDown).length;
+      final tabUps = controller.dispatched.where((e) => e.key == 'Tab' && e.interaction == NvInteractionEvent.keyUp).length;
+      expect(tabDowns, 1, reason: 'Tab dispatches one cancellable KeyDown before traversal');
+      expect(tabUps, 0, reason: 'Tab KeyUp must not leak as orphan forwardKey after handled Tab traversal');
       expect(controller.dispatched.any((e) => e.key == closeKeyEscape), isTrue, reason: 'Escape routes through close key');
+
+      // When KeyDown returns CONSUMED_PREVENT_DEFAULT, Tab dispatches KeyDown and skips traversal.
+      controller.preventDefaultKeys = true;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      expect(controller.traverseCount, 1, reason: 'prevented Tab skips focus traversal');
+      expect(controller.dispatched.where((e) => e.key == 'Tab' && e.interaction == NvInteractionEvent.keyDown).length, 2);
+      controller.preventDefaultKeys = false;
 
       // GoBack routes through forwardCloseKey (not forwardKey), with BrowserBack code.
       final focusWidget = tester.widget<Focus>(

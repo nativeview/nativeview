@@ -86,14 +86,15 @@ pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 #[cfg(feature = "markup")]
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
+pub use nativeview_abi::norm_zero_f32;
 pub use arc::CircularArc;
 pub use desc::{
     GRADIENT_SLOT_FILL, GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA,
-    MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH, PAINT_EVEN_ODD, PAINT_FILL,
-    PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT, PAINT_STROKE, PAINT_STROKE_CAP_BUTT,
-    PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT,
-    PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER, SPREAD_PAD, SPREAD_REFLECT, SPREAD_REPEAT,
-    SVG_PICTURE_CODEC_DESC,
+    MAX_SVG_GRADIENT_STOPS, MAX_SVG_MORPHOLOGY_RADIUS, MAX_SVG_SCOPE_DEPTH, MORPHOLOGY_DILATE,
+    MORPHOLOGY_ERODE, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT,
+    PAINT_STROKE, PAINT_STROKE_CAP_BUTT, PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR,
+    PAINT_STROKE_GRADIENT, PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER, SPREAD_PAD,
+    SPREAD_REFLECT, SPREAD_REPEAT, SVG_PICTURE_CODEC_DESC,
 };
 pub use direct::DirectSvgEngine;
 pub use emit::{view_box_transform, write_path_data_into};
@@ -106,8 +107,9 @@ pub use flat::{
     SvgPictureView, SvgStreamOp, VectorPathCmdsIter, VectorShapeView, VectorShapesIter,
 };
 pub use gradient::{
-    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, OpenGradientBuilder,
-    PathGradients, RadialGradient, SpreadMethod, StrokeDash,
+    Affine2D, DropShadow, Gradient, GradientStop, LayerEffect, LinearGradient, MorphologyEffect,
+    MorphologyOperator, OpenGradientBuilder, PathGradients, RadialGradient, SpreadMethod,
+    StrokeDash,
 };
 pub use picture::{
     parse_svg_path_data, FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, SvgPicture,
@@ -192,8 +194,12 @@ mod tests {
                 ("PopClip", 13),
                 ("PushLayer", 14),
                 ("PopLayer", 15),
+                ("SetLayerMorphology", 16),
             ]
         );
+        let morph = SVG_PICTURE_CODEC_DESC.ops.last().expect("SetLayerMorphology op");
+        let morph_fields: Vec<_> = morph.fields.iter().map(|f| f.name).collect();
+        assert_eq!(morph_fields, ["morph_op", "rx", "ry", "shadow_spread"]);
         assert_eq!(
             (PAINT_FILL, PAINT_STROKE, PAINT_EVEN_ODD, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE_CURRENT_COLOR),
             (1, 2, 4, 8, 16)

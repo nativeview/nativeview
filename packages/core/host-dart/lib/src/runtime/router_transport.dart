@@ -524,12 +524,13 @@ final class NvRuntimeRouterTransport implements NvDirectDecodeTransport, NvSchem
     NativeHeap.free(_outReqIdScratch);
     NativeHeap.free(_completeCtx);
     NativeHeap.free(_eventCtx);
-    // Defer closing the listener callables by one event-loop turn so any messages already posted
-    // to the Dart port before Rust drained are still delivered to `_onComplete`/`_onEvent` (which
-    // see `_closed == true` and deterministically call `_api.releaseBuf(payload)`).
-    Timer.run(() {
+    // Defer closing the listener callables by one real event-loop turn (in `Zone.root` so
+    // Flutter `FakeAsync` test zones never trap this FFI cleanup as a pending fake timer) so any
+    // messages already posted to the Dart port before Rust drained still reach `_onComplete`/
+    // `_onEvent` and deterministically call `_api.releaseBuf(payload)`.
+    Zone.root.run(() => Timer.run(() {
       _completeCallable.close();
       _eventCallable.close();
-    });
+    }));
   }
 }

@@ -48,7 +48,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
         NvWireKind::HelloAck,
         1,
         NvWireHelloAck {
-            session_id: 7,
+            session_id: nativeview_wire_core::WireSessionId(7),
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             server_capabilities: NV_WIRE_CAP_DATAGRAMS,
         }
@@ -109,7 +109,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
             kind: NvWireKind::Presence,
             flags: NV_WIRE_FLAG_DATAGRAM,
             sequence: 1,
-            payload_len: seed_plen as u32,
+            payload_len: nativeview_wire_core::ByteLen(seed_plen as u32),
         },
         &p_payload[..seed_plen],
         &mut in_wire,
@@ -195,7 +195,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
                     kind: NvWireKind::Presence,
                     flags: NV_WIRE_FLAG_DATAGRAM,
                     sequence: step,
-                    payload_len: plen as u32,
+                    payload_len: nativeview_wire_core::ByteLen(plen as u32),
                 },
                 &p_payload[..plen],
                 &mut in_wire,

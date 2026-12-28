@@ -5,6 +5,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:nativeview_flutter/web.dart' show nvPackFlutterColorRgba;
 
 import 'markup_compiler_stub.dart' if (dart.library.ffi) 'markup_compiler_ffi.dart';
 import 'picture_painter.dart';
@@ -85,14 +86,6 @@ class NvSvg extends StatefulWidget {
   State<NvSvg> createState() => _NvSvgState();
 }
 
-int _packFlutterColorRgba(Color c) {
-  final r = (c.r * 255.0).round().clamp(0, 255);
-  final g = (c.g * 255.0).round().clamp(0, 255);
-  final b = (c.b * 255.0).round().clamp(0, 255);
-  final a = (c.a * 255.0).round().clamp(0, 255);
-  return r | (g << 8) | (b << 16) | (a << 24);
-}
-
 class _NvSvgState extends State<NvSvg> {
   final NvSvgPicturePainter _painter = NvSvgPicturePainter();
   Uint8List? _resolvedBytes;
@@ -136,7 +129,7 @@ class _NvSvgState extends State<NvSvg> {
   Widget build(BuildContext context) {
     final isRtl = widget.mirrorDirectional &&
         Directionality.maybeOf(context) == TextDirection.rtl;
-    final tintPacked = widget.tint != null ? _packFlutterColorRgba(widget.tint!) : null;
+    final tintPacked = widget.tint != null ? nvPackFlutterColorRgba(widget.tint!) : null;
     final clampedOpacity = widget.opacity.isFinite ? widget.opacity.clamp(0.0, 1.0) : 1.0;
 
     Widget child = CustomPaint(

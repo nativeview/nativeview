@@ -57,9 +57,9 @@ fn text_of<A: nativeview_backend_skia_desktop::DesktopApp>(
 #[test]
 fn skia_desktop_kitchen_sink_hit_outset_and_hover_card() {
     let Some(dylib) = kitchen_sink_dylib() else {
-        eprintln!(
-            "skipping skia_desktop_kitchen_sink_hit_outset_and_hover_card: \
-             build `cargo build -p nativeview-example-kitchen-sink` or set NV_KITCHEN_SINK_LIB"
+        nativeview_test_support::skip(
+            "KITCHEN_SINK",
+            "build `cargo build -p nativeview-example-kitchen-sink` or set NV_KITCHEN_SINK_LIB",
         );
         return;
     };

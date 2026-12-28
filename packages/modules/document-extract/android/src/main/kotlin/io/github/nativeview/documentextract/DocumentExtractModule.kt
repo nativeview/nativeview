@@ -1,5 +1,7 @@
 package io.github.nativeview.documentextract
 
+import io.github.nativeview.host.NvNativeModuleLoader
+
 /**
  * Dynamic native loader for `libnativeview_document_extract.so` (and its shared `libnv_runtime.so`
  * / `libnv_android_shell.so` dependencies).
@@ -9,33 +11,15 @@ package io.github.nativeview.documentextract
  * zero per-module JNI bridge code.
  */
 object DocumentExtractModule {
-    @Volatile
-    private var loaded: Boolean = false
+    private val loader = NvNativeModuleLoader("nativeview_document_extract")
 
     /**
      * Loads the shared runtime, JNI shell, and `nativeview_document_extract` module library once.
      * Safe to call multiple times from any thread; a failed load leaves the module unloaded.
      */
-    fun load() {
-        if (loaded) return
-        synchronized(this) {
-            if (loaded) return
-            System.loadLibrary("nv_runtime")
-            System.loadLibrary("nv_android_shell")
-            System.loadLibrary("nativeview_document_extract")
-            loaded = true
-        }
-    }
+    fun load() = loader.load()
 
     /** Loads the libraries from explicit filesystem paths (for desktop JVM test suites). */
-    fun loadFromPaths(runtimePath: String, androidShellPath: String, modulePath: String) {
-        if (loaded) return
-        synchronized(this) {
-            if (loaded) return
-            System.load(runtimePath)
-            System.load(androidShellPath)
-            System.load(modulePath)
-            loaded = true
-        }
-    }
+    fun loadFromPaths(runtimePath: String, androidShellPath: String, modulePath: String) =
+        loader.loadFromPaths(runtimePath, androidShellPath, modulePath)
 }

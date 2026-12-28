@@ -348,13 +348,13 @@ pub fn run_delta(opts: &DeltaOptions, env: &dyn EnvLookup) -> Result<DeltaSummar
             }
 
             let delta_len = delta_bytes.len() as u64;
-            let target_len = header.target_len;
+            let target_len = header.target_len.raw();
             let report = DeltaArtifactReport {
                 from_path: from.clone(),
                 to_path: expected_to.clone(),
                 delta_path: delta.clone(),
                 sig_path,
-                base_bytes: header.base_len,
+                base_bytes: header.base_len.raw(),
                 target_bytes: target_len,
                 delta_bytes: delta_len,
                 savings_percent: compute_savings_percent(target_len, delta_len),

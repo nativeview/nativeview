@@ -8,14 +8,14 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
 #[cfg(feature = "overlays")]
 use nativeview_tables::tables::{
-    Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
-    DEFAULT_OVERLAY_BACKDROP,
+    DEFAULT_OVERLAY_BACKDROP, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    OverlayPresentation,
 };
-#[cfg(any(feature = "overlays", feature = "web-html"))]
-use nativeview_view::{table_effect, ModifierList, Prop};
 #[cfg(not(any(feature = "overlays", feature = "web-html")))]
 use nativeview_view::ModifierList;
 use nativeview_view::OptTextProp;
+#[cfg(any(feature = "overlays", feature = "web-html"))]
+use nativeview_view::{ModifierList, Prop, table_effect};
 #[cfg(feature = "web-html")]
 use nativeview_web_html::{
     ButtonType, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker,
@@ -111,6 +111,29 @@ impl OverlaySpec {
         }
     }
 
+    /// Interactive toast viewport hoisted above `OverlayLayer::Modal` (`OverlayLayer::Toast`,
+    /// `OverlayFlags::MANUAL`): never goes inert beneath modals and never hijacks Escape/light-dismiss.
+    pub fn toast(open: bool) -> Self {
+        Self {
+            layer: OverlayLayer::Toast,
+            ..Self::manual_popover(open)
+        }
+    }
+
+    /// Non-modal dialog/side-sheet (`OverlayLayer::Hint`, non-inert beside live lists & boards):
+    /// no modal barrier, no backdrop scrim, no outside light-dismiss, while routing Escape/GoBack
+    /// through `[INV:close-request-single-path]` (`ClosedBy::CloseRequest` / `ClosedBy::None`).
+    pub fn non_modal_dialog(open: bool, close_on_escape: bool) -> Self {
+        let mut options = OverlayFlags::empty();
+        options.set(OverlayFlags::OPEN, open);
+        options.set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
+        Self {
+            layer: OverlayLayer::Hint,
+            options,
+            ..Self::manual_popover(false)
+        }
+    }
+
     /// Anchored popover / menu / listbox / tooltip; closes on an unconsumed close request by
     /// default (HTML `popover="auto"` / `"hint"` semantics, see [`Self::with_close_on_escape`]).
     pub fn anchored(
@@ -150,7 +173,8 @@ impl OverlaySpec {
 
     /// Whether an unconsumed close request (`Escape` / `GoBack`) closes this overlay.
     pub fn with_close_on_escape(mut self, close_on_escape: bool) -> Self {
-        self.options.set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
+        self.options
+            .set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
         self
     }
 
@@ -158,6 +182,13 @@ impl OverlaySpec {
     /// `Popover` / `Menu` layers imply it, a `Hint` (hover card) opts in.
     pub fn with_light_dismiss(mut self, light_dismiss: bool) -> Self {
         self.options.set(OverlayFlags::LIGHT_DISMISS, light_dismiss);
+        self
+    }
+
+    /// Marks the overlay `OverlayFlags::MANUAL` (disables both light-dismiss and Escape close
+    /// while remaining mounted in the top layer, e.g. during exit animations).
+    pub fn with_manual(mut self, manual: bool) -> Self {
+        self.options.set(OverlayFlags::MANUAL, manual);
         self
     }
 
@@ -188,7 +219,11 @@ impl OverlaySpec {
     }
 
     /// Writes this overlay specification into the node's `Overlay` core table row.
-    pub fn apply(&self, tx: &mut nativeview_store::Transaction<'_>, node: nativeview_store::NodeId) {
+    pub fn apply(
+        &self,
+        tx: &mut nativeview_store::Transaction<'_>,
+        node: nativeview_store::NodeId,
+    ) {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
             .anchor_id(&self.anchor_id)
@@ -252,27 +287,30 @@ pub fn html_invoker_mod(
         } else {
             Prop::Derived(Box::new(move || pta.get()))
         };
-        mods.push(table_effect(prop, |tx, node, action: &Option<std::borrow::Cow<'static, str>>| {
-            if let Some(action) = action.as_deref() {
-                let pa = match action.trim() {
-                    "show" => PopoverAction::Show,
-                    "hide" => PopoverAction::Hide,
-                    _ => PopoverAction::Toggle,
-                };
-                tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
-            } else if let Some(row) = tx.store().try_row::<HtmlSemantics>(node) {
-                let only_popover_action = row.element().is_none()
-                    && !row.open()
-                    && row.closed_by().is_none()
-                    && row.popover().is_none()
-                    && !row.data_nv_open();
-                if only_popover_action {
-                    tx.detach::<HtmlSemantics>(node);
-                } else {
-                    tx.edit::<HtmlSemantics>(node).popover_action(None);
+        mods.push(table_effect(
+            prop,
+            |tx, node, action: &Option<std::borrow::Cow<'static, str>>| {
+                if let Some(action) = action.as_deref() {
+                    let pa = match action.trim() {
+                        "show" => PopoverAction::Show,
+                        "hide" => PopoverAction::Hide,
+                        _ => PopoverAction::Toggle,
+                    };
+                    tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
+                } else if let Some(row) = tx.store().try_row::<HtmlSemantics>(node) {
+                    let only_popover_action = row.element().is_none()
+                        && !row.open()
+                        && row.closed_by().is_none()
+                        && row.popover().is_none()
+                        && !row.data_nv_open();
+                    if only_popover_action {
+                        tx.detach::<HtmlSemantics>(node);
+                    } else {
+                        tx.edit::<HtmlSemantics>(node).popover_action(None);
+                    }
                 }
-            }
-        }));
+            },
+        ));
     }
 
     if button_type.is_reactive()
@@ -470,13 +508,16 @@ pub fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
     } else {
         Prop::Derived(Box::new(move || name.get()))
     };
-    ModifierList::new().with(table_effect(prop, |tx, node, name: &Option<std::borrow::Cow<'static, str>>| {
-        if let Some(name) = name.as_deref() {
-            tx.edit::<HtmlFormControl>(node).name(name);
-        } else if tx.store().has::<HtmlFormControl>(node) {
-            tx.detach::<HtmlFormControl>(node);
-        }
-    }))
+    ModifierList::new().with(table_effect(
+        prop,
+        |tx, node, name: &Option<std::borrow::Cow<'static, str>>| {
+            if let Some(name) = name.as_deref() {
+                tx.edit::<HtmlFormControl>(node).name(name);
+            } else if tx.store().has::<HtmlFormControl>(node) {
+                tx.detach::<HtmlFormControl>(node);
+            }
+        },
+    ))
 }
 
 /// No-op form-control `name` modifier when `web-html` is disabled.
@@ -489,9 +530,7 @@ pub fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
 
 /// Builds reactive HTML5 `data-*` attribute modifiers.
 #[cfg(feature = "web-html")]
-pub fn html_data_attrs_mod(
-    pairs: impl Fn() -> Vec<(String, String)> + 'static,
-) -> ModifierList {
+pub fn html_data_attrs_mod(pairs: impl Fn() -> Vec<(String, String)> + 'static) -> ModifierList {
     ModifierList::new().with(table_effect(
         Prop::Derived(Box::new(pairs)),
         |tx, node, pairs: &Vec<(String, String)>| {
@@ -510,9 +549,7 @@ pub fn html_data_attrs_mod(
 /// No-op `data-*` attribute modifier when `web-html` is disabled.
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub fn html_data_attrs_mod(
-    _pairs: impl Fn() -> Vec<(String, String)> + 'static,
-) -> ModifierList {
+pub fn html_data_attrs_mod(_pairs: impl Fn() -> Vec<(String, String)> + 'static) -> ModifierList {
     ModifierList::new()
 }
 
@@ -549,72 +586,5 @@ pub fn html_popover_mod(
 }
 
 #[cfg(all(test, feature = "overlays", feature = "web-html"))]
-mod tests {
-    use nativeview_tables::tables::OverlayLayer;
-    use nativeview_web_html::{ClosedBy, PopoverMode};
-
-    use super::OverlaySpec;
-    use crate::positioning::{Placement, PositionOptions};
-
-    fn anchored(layer: OverlayLayer) -> OverlaySpec {
-        OverlaySpec::anchored(
-            layer,
-            "t".to_owned(),
-            true,
-            PositionOptions::new(Placement::Bottom),
-        )
-    }
-
-    #[test]
-    fn popover_mode_derives_from_overlay_flags() {
-        assert_eq!(
-            anchored(OverlayLayer::Popover).html_popover_mode(),
-            PopoverMode::Auto
-        );
-        assert_eq!(
-            anchored(OverlayLayer::Menu).html_popover_mode(),
-            PopoverMode::Auto
-        );
-        assert_eq!(
-            anchored(OverlayLayer::Hint).html_popover_mode(),
-            PopoverMode::Hint
-        );
-        let sticky = anchored(OverlayLayer::Popover).with_close_on_escape(false);
-        assert_eq!(sticky.html_popover_mode(), PopoverMode::Manual);
-        assert!(sticky.options.light_dismiss_on(sticky.layer));
-        // A hover card: hint layer (opening it never closes an `auto` popover) that an outside
-        // press still closes.
-        let card = anchored(OverlayLayer::Hint).with_light_dismiss(true);
-        assert_eq!(card.html_popover_mode(), PopoverMode::Hint);
-        assert!(card.options.light_dismiss_on(card.layer));
-        assert!(!anchored(OverlayLayer::Hint).options.light_dismiss_on(OverlayLayer::Hint));
-        assert_eq!(
-            anchored(OverlayLayer::Hint)
-                .with_close_on_escape(false)
-                .html_popover_mode(),
-            PopoverMode::Manual
-        );
-        let toast = OverlaySpec::manual_popover(true);
-        assert_eq!(toast.html_popover_mode(), PopoverMode::Manual);
-        assert!(!toast.options.light_dismiss_on(toast.layer));
-    }
-
-    #[test]
-    fn dialog_closed_by_derives_from_overlay_flags() {
-        let cases = [
-            ((true, true), ClosedBy::Any),
-            ((false, true), ClosedBy::CloseRequest),
-            ((true, false), ClosedBy::None),
-            ((false, false), ClosedBy::None),
-        ];
-        for ((backdrop, escape), want) in cases {
-            let spec = OverlaySpec::modal(true, backdrop, escape, Default::default());
-            assert_eq!(
-                spec.html_closed_by(),
-                want,
-                "backdrop={backdrop} escape={escape}"
-            );
-            assert_eq!(spec.options.light_dismiss_on(spec.layer), backdrop);
-        }
-    }
-}
+#[path = "html_tables_tests.rs"]
+mod tests;

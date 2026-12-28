@@ -19,6 +19,7 @@ QRectF qrect(const NvLayoutRect& r) { return QRectF(r.x, r.y, r.width, r.height)
 // --- Impl --------------------------------------------------------------------------------------
 
 NvQtQuickItem::Impl::Impl(NvQtQuickItem* owner, QtHostConfig config) : QtHost(owner, config), owner_(owner) {
+  set_on_surface_recreated([owner] { owner->syncDisplayCorners(); });
   root_.id = host::kRootIndex;
   root_.paint.visual.background = Qt::transparent;
   scroll_settle_timer_ = new QTimer(owner_);
@@ -83,6 +84,7 @@ void unlink_from_parent(QuickNodeView& k) {
       (*after)->slot = static_cast<uint32_t>(after - siblings.begin());
     }
   }
+  std::erase(k.parent->paint_order, &k);
   k.parent = nullptr;
 }
 
@@ -128,7 +130,8 @@ void NvQtQuickItem::Impl::reset_scene_graph() {
 void NvQtQuickItem::Impl::bump_paint(QuickNodeView& v) {
   ++v.paint_generation;
   mark_dirty(v);
-  for (QuickNodeView* p = v.parent; p != nullptr; p = p->parent) {
+  for (QuickNodeView* p = v.paint_host != nullptr ? v.paint_host : v.parent; p != nullptr;
+       p = p->paint_host != nullptr ? p->paint_host : p->parent) {
     if (p->raster.captures_subtree || quick_captures_subtree(*p)) {
       ++p->paint_generation;
       mark_dirty(*p);
@@ -156,10 +159,12 @@ void NvQtQuickItem::Impl::clear_views() {
   native_components_.clear_plugins();
   native_components_.reset_binding();
   root_.children.clear();
+  clear_stacking_state();
   mark_children_dirty(root_);
   top_layers_.clear();
   top_layers_dirty_ = true;
   scrollers_.clear();
+  native_item_count_ = 0u;
   focused_ = 0u;
   yielded_native_pointers_.clear();
   modal_focus_.clear();
@@ -176,7 +181,9 @@ void NvQtQuickItem::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
 
 size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
+  begin_stacking_sync(scene.reader());
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_) + tree_.moved();
+  reconcile_stacking_promotions(scene.reader());
   modal_focus_.update(tree_.top_layer(), focused_before);
   if (const uint32_t n = scene.reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
     focusable_facts_.resize(n);
@@ -188,26 +195,22 @@ size_t NvQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
     const NvScrollOffset off = scene.reader().scroll_offset(v->id);
     const QPointF now(off.x, off.y);
     if (now != v->scroll) {
-      v->scroll = now;
-      if (v->fading_edge_length > 0.0f) bump_paint(*v);
-      else mark_dirty(*v);
+      v->scroll = now; update_sticky_for_scroller(v->id, static_cast<float>(now.x()), static_cast<float>(now.y()));
+      sync_subtree_native_items(*v);
+      if (v->fading_edge_length > 0.0f) bump_paint(*v); else mark_dirty(*v);
     }
   }
-  if (scene.reader().frame_id() != frame_id_) {
-    frame_id_ = scene.reader().frame_id();
-    scene_changed_ = scene_changed_ || touched > 0u;
-  }
+  refresh_all_sticky(scene.reader());
+  if (scene.reader().frame_id() != frame_id_) { frame_id_ = scene.reader().frame_id(); scene_changed_ = scene_changed_ || touched > 0u; }
   return touched;
 }
 
 void NvQtQuickItem::Impl::after_sync() {
   settle_overlay_focus();
-  // Programmatic scroll targets, once each: the runtime clamps and publishes the offset.
   std::vector<std::pair<uint32_t, QPointF>> requests;
   for (QuickNodeView* v : scrollers_) {
     if (!v->request_pending) continue;
-    v->request_pending = false;
-    erase_pending_scroll(v->id);
+    v->request_pending = false; erase_pending_scroll(v->id);
     requests.emplace_back(v->id, QPointF(std::isnan(v->requested_x) ? v->scroll.x() : v->requested_x,
                                          std::isnan(v->requested_y) ? v->scroll.y() : v->requested_y));
   }
@@ -215,16 +218,12 @@ void NvQtQuickItem::Impl::after_sync() {
     cancel_scroll_snap(id);
     if (const auto now = set_scroll_offset(id, static_cast<float>(target.x()), static_cast<float>(target.y()))) {
       if (QuickNodeView* v = find(id); v != nullptr && *now != v->scroll) {
-        v->scroll = *now;
-        if (v->fading_edge_length > 0.0f) bump_paint(*v);
-        else mark_dirty(*v);
+        v->scroll = *now; update_sticky_for_scroller(id, static_cast<float>(now->x()), static_cast<float>(now->y())); sync_subtree_native_items(*v);
+        if (v->fading_edge_length > 0.0f) bump_paint(*v); else mark_dirty(*v);
       }
     }
   }
-  if (scene_changed_ && !tearing_down_) {
-    scene_changed_ = false;
-    Q_EMIT owner_->sceneChanged();
-  }
+  if (scene_changed_ && !tearing_down_) { scene_changed_ = false; Q_EMIT owner_->sceneChanged(); }
 }
 
 // --- Adapter -----------------------------------------------------------------------------------
@@ -243,11 +242,8 @@ void NvQtQuickItem::Impl::Adapter::move(QuickNodeView*& v, const host::NodeGeome
   ++host->stats_.nodesMoved;
   host->move_record(*v, node);
   if (v->native_item != nullptr) {
-    v->native_item->setPosition(host->origin_of(*v));
-    v->native_item->setSize(v->local.size());
     if (auto* native = host->native_components_.native_for_slot(v->primary_slot)) {
-      QtQuickSyncContext ctx{host->owner_, host};
-      native->move(ctx, v->native_item, node);
+      QtQuickSyncContext ctx{host->owner_, host}; native->move(ctx, v->native_item, node);
     }
   }
 }
@@ -255,6 +251,7 @@ void NvQtQuickItem::Impl::Adapter::move(QuickNodeView*& v, const host::NodeGeome
 void NvQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
   QuickNodeView& r = host->root_;
   const bool was_synced = r.synced;
+  host->sync_stacking(r, node.index);
   const QColor bg = resolve_background_color(
       node.visual.background, host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
   if (bg != r.paint.visual.background || !was_synced) {
@@ -270,6 +267,9 @@ void NvQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
     rels = host::decode_aria_relations(host->scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   }
   NodeSemantics sem = node_semantics(node, rels);
+  if (host->active_scene() != nullptr) {
+    fill_computed_accessible_name(sem, host->active_scene()->reader(), host->scene_tables(), node, rels);
+  }
   if (!was_synced || !(sem == r.sem)) {
     const NodeSemantics before = std::move(r.sem);
     r.sem = std::move(sem);
@@ -279,6 +279,10 @@ void NvQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
 
 void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   if (v == nullptr) return;
+  host->sticky_index_.erase(id);
+  host->forget_stacking_node(id, v);
+  host->pending_paint_order_.erase(v);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   if (std::erase_if(host->top_layers_, [v](const TopLayerMount& m) { return m.view == v; }) > 0u) {
     host->top_layers_dirty_ = true;
   }
@@ -293,6 +297,7 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   }
   if (QuickNodeView* parent = v->parent; parent != nullptr) {
     unlink_from_parent(*v);
+    host->schedule_paint_order(*parent);
     mark_children_dirty(*parent);
     host->mark_dirty(*parent);
   }
@@ -310,11 +315,13 @@ void NvQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quick
   for (QuickNodeView* old : parent.children) {
     if (old->parent == &parent) old->parent = nullptr;
   }
+  std::erase_if(parent.paint_order, [](const QuickNodeView* p) { return p == nullptr || p->stacking_host_id == 0u; });
   parent.children.clear();
   for (uint32_t i = 0; i < kids.size(); ++i) {
     QuickNodeView* k = *kids[i];
     if (QuickNodeView* previous = k->parent; previous != nullptr && previous != &parent) {
       unlink_from_parent(*k);
+      host->schedule_paint_order(*previous);
       mark_children_dirty(*previous);
       host->mark_dirty(*previous);
     }
@@ -323,7 +330,10 @@ void NvQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quick
     k->slot = i;
     parent.children.push_back(k);
   }
+  host->schedule_paint_order(parent);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   mark_children_dirty(parent);
+  host->sync_subtree_native_items(parent);
   if (parent.fading_edge_length > 0.0f || parent.raster.captures_subtree || quick_captures_subtree(parent)) {
     host->bump_paint(parent);
   } else {
@@ -335,9 +345,9 @@ void NvQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry
   const QRectF local = qrect(node.local);
   const QRectF content = qrect(node.content);
   const bool repaint = local.size() != v.local.size() || content != v.paint.content_box;
-  v.local = local;
-  v.transform = node.transform;
-  v.paint.content_box = content;
+  if (local != v.base_local && !promoted_nodes_.empty()) any_stacking_dirty_in_sync_ = true;
+  v.base_local = local; v.local = local; v.transform = node.transform; v.paint.content_box = content;
+  sync_stacking(v, node.index); refresh_sticky(v, node.index); sync_subtree_native_items(v);
   if (repaint) {
     bump_paint(v);  // re-rasterized at the new size (text re-wraps in the new content box)
   } else {
@@ -349,14 +359,12 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   bool repaint = !v.synced;
   const QRectF local = qrect(node.local);
   if (local.size() != v.local.size()) repaint = true;
+  if (local != v.base_local && !promoted_nodes_.empty()) any_stacking_dirty_in_sync_ = true;
+  v.base_local = local;
   v.local = local;
   v.transform = node.transform;
-  if (v.parent != nullptr && v.z != node.visual.z_index) {  // paint order of the siblings changed
-    mark_children_dirty(*v.parent);
-    mark_dirty(*v.parent);
-  }
-  v.z = node.visual.z_index;
-  v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
+  const bool next_dn = node.display_none, next_vis = !node.display_none && !node.visibility_hidden;
+  if (v.display_none != next_dn || v.visible != next_vis) { v.display_none = next_dn; v.visible = next_vis; repaint = true; if (!next_vis && focused_ == v.id) focused_ = 0u; }
   v.opacity = node.visual.opacity;
 
   const bool visual_changed = resolve_visual(v.paint.visual, node, v.applied);
@@ -371,6 +379,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   if (resolve_content(v.paint, v.applied, node)) {
     repaint = true;
   }
+  sync_stacking(v, node.index);
 
   v.scrollable = node.scrollable();
   v.clips = overflow_clips || v.scrollable;
@@ -425,13 +434,16 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   v.keep_focus_on_press = node.interaction.keep_focus_on_press;
   const bool native_text = v.native_item != nullptr && native_components_.captures_text_keys(v.primary_slot, v.native_item);
   const bool scene_focus = native_text || (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u);
-  v.focusable = !v.disabled && (scene_focus || node.interaction.focusable ||
+  v.focusable = v.visible && !v.disabled && (scene_focus || node.interaction.focusable ||
                                 (v.tab_index.has_value() && *v.tab_index >= 0) ||
                                 v.wants_press);
   v.cursor = node.interaction.cursor;
   std::optional<host::AriaRelations> rels;
   if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
+  if (active_scene() != nullptr) {
+    fill_computed_accessible_name(sem, active_scene()->reader(), scene_tables(), node, rels);
+  }
   if (scene_focus) sem.focusable = true;
   if (!v.synced || !(sem == v.sem)) {
     const NodeSemantics before = std::move(v.sem);
@@ -439,6 +451,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
     if (v.synced) a11y_semantics_changed(v, before);
   }
   v.synced = true;
+  refresh_sticky(v, node.index); sync_subtree_native_items(v);
   if (repaint) {
     bump_paint(v);
   } else {
@@ -452,7 +465,7 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
   const NodeSemantics before = v->sem;
   fn(v->sem);
   v->disabled = v->sem.disabled;
-  v->focusable = !v->sem.disabled && v->sem.focusable;
+  v->focusable = v->visible && !v->sem.disabled && v->sem.focusable;
   if (v->synced && !(v->sem == before)) a11y_semantics_changed(*v, before);
 }
 
@@ -528,6 +541,7 @@ void NvQtQuickItem::setSurfaceId(quint32 id) {
   if (id == 0u || id == impl_->surface_id()) return;
   const bool was_loaded = impl_->is_loaded();
   impl_->set_surface_id(id);
+  syncDisplayCorners();
   impl_->dylib_path_.clear();
   Q_EMIT surfaceIdChanged();
   if (was_loaded) Q_EMIT appLoadedChanged();
@@ -552,30 +566,21 @@ QString NvQtQuickItem::nodeText(uint32_t node_id) const {
   const QuickNodeView* v = impl_->find(node_id);
   if (v == nullptr) return {};
   if (v->native_item != nullptr) {
-    const QVariant prop = v->native_item->property("nvDisplayText");
-    if (prop.isValid()) return prop.toString();
+    if (const QVariant prop = v->native_item->property("nvDisplayText"); prop.isValid()) return prop.toString();
   }
   return v->paint.text;
 }
 
 QPointF NvQtQuickItem::scrollOffsetForNode(uint32_t node_id) const {
-  const QuickNodeView* v = impl_->find(node_id);
-  return v != nullptr ? v->scroll : QPointF();
+  const QuickNodeView* v = impl_->find(node_id); return v != nullptr ? v->scroll : QPointF();
 }
-
 uint32_t NvQtQuickItem::focusedNodeId() const noexcept { return impl_->focused_; }
-
 SceneGraphStats NvQtQuickItem::sceneGraphStats() const noexcept {
-  SceneGraphStats s = impl_->stats_;
-  s.sceneGeneration = impl_->frame_id_;
-  return s;
+  SceneGraphStats s = impl_->stats_; s.sceneGeneration = impl_->frame_id_; return s;
 }
-
 uint64_t NvQtQuickItem::componentRedrawCountForNodeId(uint32_t node_id) const noexcept {
-  const QuickNodeView* v = impl_->find(node_id);
-  return v != nullptr ? v->component_redraws : 0u;
+  const QuickNodeView* v = impl_->find(node_id); return v != nullptr ? v->component_redraws : 0u;
 }
-
 const QSGNode* NvQtQuickItem::retainedSGNodeForNodeId(const QSGNode* root, uint32_t node_id) noexcept {
   return find_node_sg(root, node_id);
 }
@@ -595,28 +600,47 @@ void NvQtQuickItem::releaseResources() {
   if (window() != nullptr) impl_->schedule_frame();  // re-rasterize and rebuild every queued record
 }
 
+void NvQtQuickItem::syncDisplayCorners() {
+  if (impl_ == nullptr) return;
+  QQuickWindow* win = window();
+  if (win != bound_window_.data()) {
+    if (QWindow* prev = bound_window_.data(); prev != nullptr) {
+      disconnect(prev, &QWindow::widthChanged, this, &NvQtQuickItem::syncDisplayCorners);
+      disconnect(prev, &QWindow::heightChanged, this, &NvQtQuickItem::syncDisplayCorners);
+    }
+    disconnect(window_state_conn_);
+    bound_window_ = win;
+    window_state_conn_ = win != nullptr
+                             ? connect(win, &QWindow::windowStateChanged, this, &NvQtQuickItem::syncDisplayCorners)
+                             : QMetaObject::Connection{};
+    if (win != nullptr) {
+      connect(win, &QWindow::widthChanged, this, &NvQtQuickItem::syncDisplayCorners);
+      connect(win, &QWindow::heightChanged, this, &NvQtQuickItem::syncDisplayCorners);
+    }
+  }
+  const QPointF tl = win != nullptr ? mapToScene(QPointF(0.0, 0.0)) : QPointF(0.0, 0.0);
+  (void)impl_->sync_window_display_corners(win, QRectF(tl, QSizeF(width(), height())));
+}
+
 void NvQtQuickItem::geometryChange(const QRectF& new_geometry, const QRectF& old_geometry) {
   QQuickItem::geometryChange(new_geometry, old_geometry);
   if (new_geometry.size() != old_geometry.size() && new_geometry.width() > 0.0 && new_geometry.height() > 0.0) {
     const qreal dpr = window() != nullptr ? window()->effectiveDevicePixelRatio() : 0.0;
-    impl_->set_surface_size(static_cast<float>(new_geometry.width()), static_cast<float>(new_geometry.height()),
-                            static_cast<float>(dpr));
+    impl_->set_surface_size(static_cast<float>(new_geometry.width()), static_cast<float>(new_geometry.height()), static_cast<float>(dpr));
   }
+  syncDisplayCorners();
 }
 
 void NvQtQuickItem::itemChange(ItemChange change, const ItemChangeData& value) {
   QQuickItem::itemChange(change, value);
   if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) {
-    // Textures are rasterized per device pixel ratio: repaint every record on the new screen,
-    // also those detached right now (they may be re-attached without a content change).
+    // Textures are rasterized per DPR: repaint every record on the new screen (including detached).
     impl_->bump_paint(impl_->root_);
-    impl_->tree_.for_each_view([this](QuickNodeView*& v) {
-      if (v != nullptr) impl_->bump_paint(*v);
-    });
+    impl_->tree_.for_each_view([this](QuickNodeView*& v) { if (v != nullptr) impl_->bump_paint(*v); });
     if (window() != nullptr && width() > 0.0 && height() > 0.0) {
-      impl_->set_surface_size(static_cast<float>(width()), static_cast<float>(height()),
-                              static_cast<float>(window()->effectiveDevicePixelRatio()));
+      impl_->set_surface_size(static_cast<float>(width()), static_cast<float>(height()), static_cast<float>(window()->effectiveDevicePixelRatio()));
     }
+    syncDisplayCorners();
   }
 }
 

@@ -9,7 +9,9 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_backend_web::WebBackend;
-    use nativeview_segmented_control::{SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
+    use nativeview_segmented_control::{
+        SegmentIndex, SegmentOptionItem, SegmentedControlValue, SegmentedOptions,
+    };
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_segmented_control_web_ssr(c: &mut Criterion) {
@@ -26,7 +28,7 @@ mod native {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: i % 3,
+                selected_index: SegmentIndex(i % 3),
                 disabled: false,
                 label: "Period".to_owned(),
                 tint: None,

@@ -65,6 +65,8 @@ define_bitflags! {
         const HAS_STATE_BOX = 1 << 12;
         /// Has `@container` rules (`RuleSummaryMask::HAS_CONTAINER`).
         const HAS_CONTAINER_QUERY = 1 << 13;
+        /// Uses (or may via a rule use) `CornerRadiusMode::Concentric`.
+        const CONCENTRIC = 1 << 14;
     }
 }
 
@@ -157,6 +159,7 @@ impl NodeStyleFlags {
         let (has_cq, has_vp) = node_unit_flags(store, id);
         flags.set(Self::HAS_CQ_UNIT, has_cq);
         flags.set(Self::HAS_VP_UNIT, has_vp);
+        flags.set(Self::CONCENTRIC, super::super::concentric::node_may_be_concentric(store, id));
         flags
     }
 }
@@ -170,6 +173,7 @@ impl TaffyStoreLayout {
         self.media_env = env;
         self.media_signature_dirty = true;
         if self.responsive_node_count > 0 || self.counts_dirty {
+            self.paragraphs.invalidate_marker_memo();
             if self.media_change_reshapes_boxes() {
                 self.mark_inherit_full();
             }
@@ -289,6 +293,7 @@ impl TaffyStoreLayout {
         self.container_node_count = 0;
         self.boundary_candidate_count = 0;
         self.anchored_node_count = 0;
+        self.concentric.node_count = 0;
         self.responsive_tree_dirty = true;
         for i in 0..store.capacity().min(self.style_flags.len()) {
             if let Some(id) = store.id_at(i) {
@@ -369,6 +374,7 @@ impl TaffyStoreLayout {
                 self.anchor_fallbacks.clear_slot(idx);
             }
         }
+        self.sync_concentric_flag(idx, was, now);
     }
 
     pub(crate) fn rebuild_responsive_tree_if_needed(&mut self, store: &NodeStore, root: NodeId) {
@@ -421,10 +427,13 @@ impl TaffyStoreLayout {
             if parent_typo || own_typo {
                 self.has_responsive_typo[idx] = true;
             }
-            self.media_reshapes_boxes |= responsive_rules_any(store, id, RuleLists::Media, |pv| {
-                pv.get_prop(NvLayout::DISPLAY).is_some()
-                    || pv.get_prop(NvLayout::DIRECTION).is_some()
-            });
+            self.media_reshapes_boxes |= store.try_row::<Responsive>(id).is_some_and(|r| r.show_on().is_some())
+                || responsive_rules_any(store, id, RuleLists::Media, |pv| {
+                    pv.get_prop(NvLayout::DISPLAY).is_some() || pv.get_prop(NvLayout::DIRECTION).is_some() || pv.get_prop(NvLayout::ORDER).is_some()
+                });
+            crate::paragraph::marker::mark_responsive_list_markers(store, id, |c| {
+                self.style_flags.get(c.index()).is_some_and(|f| f.contains(NodeStyleFlags::LIST_ITEM | NodeStyleFlags::RESPONSIVE))
+            }, &mut self.has_responsive_typo);
             if self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES)) {
                 if self.resp_memo_slot.len() < cap {
                     self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
@@ -477,6 +486,7 @@ impl TaffyStoreLayout {
         if self.has_responsive_typo.is_empty() {
             return;
         }
+        self.paragraphs.invalidate_marker_memo();
         let scopes = &self.resolved_container_scope;
         let lookup = |n: NodeId| committed_container_scope(scopes, n);
         let env = ResponsiveTextEnv {
@@ -552,9 +562,7 @@ impl TaffyStoreLayout {
         if let Some(resp_td) = changes.table(Responsive::slot()) {
             self.responsive_dirty_epoch = self.responsive_dirty_epoch.wrapping_add(1).max(1);
             if self.responsive_dirty_epoch == 1 { self.responsive_dirty_marks.fill(0); }
-            if self.responsive_dirty_marks.len() < store.capacity() {
-                self.responsive_dirty_marks.resize(store.capacity(), 0);
-            }
+            if self.responsive_dirty_marks.len() < store.capacity() { self.responsive_dirty_marks.resize(store.capacity(), 0); }
             let r_epoch = self.responsive_dirty_epoch;
             let has_anchors = self.anchored_node_count > 0 || !self.active_in_tree_anchors.is_empty();
             let mut resp_may_affect_anchors = false;
@@ -568,19 +576,12 @@ impl TaffyStoreLayout {
                         resp_may_affect_anchors = both.contains(NodeStyleFlags::ANCHORED)
                             || (both.contains(NodeStyleFlags::LAYOUT_RULES) && store.has::<DebugId>(id));
                     }
-                    for &child in store.children(id) {
-                        if store.is_live(child) { self.sync_node_responsive_counters(store, child); }
-                    }
-                } else if has_anchors {
-                    resp_may_affect_anchors = true;
-                }
+                    for &child in store.children(id) { if store.is_live(child) { self.sync_node_responsive_counters(store, child); } }
+                } else if has_anchors { resp_may_affect_anchors = true; }
             }
             self.responsive_changed_this_pass = true;
             self.top_layer.invalidate();
-            if resp_may_affect_anchors {
-                self.layout_dirty = true;
-                self.full_layout_needed = true;
-            }
+            if resp_may_affect_anchors { self.layout_dirty = true; self.full_layout_needed = true; }
         }
         for &parent in &changes.children {
             if store.is_live(parent)
@@ -617,15 +618,12 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        // A role flip to / from `ListItem` or a node becoming a list marker changes containing
-        // blocks and marker boxes.
+        // Role/marker flips change containing blocks and marker boxes.
         for slot in [Accessibility::slot(), TextContent::slot()] {
             let Some(td) = changes.table(slot) else { continue };
             for &id in td.nodes.iter().chain(&td.detached) {
                 let idx = id.index();
-                if !store.is_live(id) || idx >= self.style_flags.len() {
-                    continue;
-                }
+                if !store.is_live(id) || idx >= self.style_flags.len() { continue; }
                 let list_bits = NodeStyleFlags::LIST_ITEM | NodeStyleFlags::LIST_MARKER;
                 let was = self.style_flags[idx] & list_bits;
                 self.sync_node_responsive_counters(store, id);

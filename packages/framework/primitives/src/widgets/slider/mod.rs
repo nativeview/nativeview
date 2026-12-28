@@ -81,22 +81,7 @@ fn abort_if_inactive_or_disabled(
     (true, is_active)
 }
 
-#[inline]
-fn parse_custom_f64(ev: &nativeview_store::ValidatedEvent<'_>) -> Option<f64> {
-    let raw = ev.custom_data();
-    if raw.len() == 8 {
-        let mut bytes = [0u8; 8];
-        bytes.copy_from_slice(raw);
-        let v = f64::from_le_bytes(bytes);
-        if v.is_finite() {
-            return Some(v);
-        }
-    }
-    core::str::from_utf8(raw)
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-}
+use crate::widgets::parse_custom_f64;
 
 /// Root container managing numeric value, range bounds, pointer drag, ARIA, and keyboard stepping
 /// for an unstyled Slider (`data-slot="slider-root"`).
@@ -168,8 +153,11 @@ pub fn Root(
     let active_pointer: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
     let captured_pointer: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
     let layout_rect: Rc<Cell<Option<(f32, f32, f32, f32)>>> = Rc::new(Cell::new(None));
-    let last_detent: Rc<Cell<Option<i32>>> =
-        Rc::new(Cell::new(slider_detent_index(init_range, init_current, init_detents)));
+    let last_detent: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(slider_detent_index(
+        init_range,
+        init_current,
+        init_detents,
+    )));
 
     // Keep snapshot synchronized with controlled value, range bounds, orientation, and disabled.
     let active_for_sync = Rc::clone(&active_pointer);
@@ -301,18 +289,21 @@ pub fn Root(
 
     let mut mods = ModifierList::new();
     let dis_prop = Prop::Derived(Box::new(move || disabled_copy.get()));
-    mods.push(AnyModifier::new(table_effect(dis_prop, move |tx, node, d: &bool| {
-        tx.edit::<Interaction>(node)
-            .focusable(!*d)
-            .disabled(*d)
-            .tab_index(Some(if *d { -1 } else { 0 }))
-            .capture_mode(if *d {
-                PointerCaptureMode::None
-            } else {
-                PointerCaptureMode::OnPrimaryDown
-            })
-            .touch_action(slider_touch_action(*d));
-    })));
+    mods.push(AnyModifier::new(table_effect(
+        dis_prop,
+        move |tx, node, d: &bool| {
+            tx.edit::<Interaction>(node)
+                .focusable(!*d)
+                .disabled(*d)
+                .tab_index(Some(if *d { -1 } else { 0 }))
+                .capture_mode(if *d {
+                    PointerCaptureMode::None
+                } else {
+                    PointerCaptureMode::OnPrimaryDown
+                })
+                .touch_action(slider_touch_action(*d));
+        },
+    )));
 
     // Track node layout rect so pointer coordinates work even when TARGET_LOCAL_NORM is absent.
     let rect_layout = Rc::clone(&layout_rect);
@@ -321,7 +312,12 @@ pub fn Root(
         listener: Rc::new(move |cx| {
             let ev = cx.event();
             let (x, y, w, h) = (ev.x(), ev.y(), ev.width(), ev.height());
-            if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0
+            if x.is_finite()
+                && y.is_finite()
+                && w.is_finite()
+                && h.is_finite()
+                && w > 0.0
+                && h > 0.0
             {
                 rect_layout.set(Some((x, y, w, h)));
             }
@@ -338,7 +334,9 @@ pub fn Root(
         event: InteractionEvent::PointerDown,
         listener: Rc::new(move |cx| {
             let ev = cx.event();
-            if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 || ap_down.get().is_some()
+            if untrack(|| disabled_copy.get())
+                || ev.pointer_button() != 0
+                || ap_down.get().is_some()
             {
                 return;
             }
@@ -474,7 +472,9 @@ pub fn Root(
         .value_min(move || Some(range_now().min() as f32))
         .value_max(move || Some(range_now().max() as f32))
         .value_now(move || Some(snapshot.get().value as f32))
-        .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get())));
+        .value_text(OptTextProp::Derived(Box::new(move || {
+            value_text_copy.get()
+        })));
 
     let apply_a11y = apply_value.clone();
     let apply_key = apply_value;
@@ -538,15 +538,7 @@ pub fn Track(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .data_slot("slider-track")
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(children)
+    super::styled_slot_node("slider-track", class, nv_style, with).child(children)
 }
 
 /// Unstyled active fill range element (`data-slot="slider-range"`).
@@ -556,15 +548,7 @@ pub fn Range(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .data_slot("slider-range")
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node
+    super::styled_slot_node("slider-range", class, nv_style, with)
 }
 
 /// Unstyled slider thumb element (`data-slot="slider-thumb"`).
@@ -574,13 +558,5 @@ pub fn Thumb(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
-        .data_slot("slider-thumb")
-        .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node
+    super::styled_slot_node("slider-thumb", class, nv_style, with)
 }

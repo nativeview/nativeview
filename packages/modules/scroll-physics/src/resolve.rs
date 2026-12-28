@@ -76,7 +76,7 @@ pub(crate) fn resolve_decay(
 ) -> Option<DecaySpec> {
     if let Some(d) = store
         .try_row::<ScrollPhysics>(node)
-        .map(|p| p.deceleration_per_ms())
+        .map(|p| p.deceleration_per_ms().0)
         .filter(|&d| d.is_finite() && d > 0.0 && d < 1.0)
     {
         let mut spec = behavior.decay_spec().unwrap_or_default();
@@ -130,6 +130,26 @@ pub(crate) fn resolve_smooth_wheel(
 }
 
 #[inline]
+fn snap_in_axis_space(
+    is_rtl_x: bool,
+    query: SnapQuery,
+    resolve: impl FnOnce(SnapQuery) -> Option<f32>,
+) -> Option<f32> {
+    if is_rtl_x {
+        let norm = SnapQuery {
+            position: -query.position,
+            velocity: -query.velocity,
+            projected_position: -query.projected_position,
+            viewport: query.viewport,
+            max_offset: query.max_offset,
+        };
+        resolve(norm).map(|t| -t)
+    } else {
+        resolve(query)
+    }
+}
+
+#[inline]
 pub(crate) fn resolve_snap_target(
     behavior: &impl ScrollBehavior,
     store: &NodeStore,
@@ -138,10 +158,11 @@ pub(crate) fn resolve_snap_target(
     axis: ScrollAxis,
     query: SnapQuery,
 ) -> Option<f32> {
+    let is_rtl_x = axis == ScrollAxis::X && bounds.is_rtl(store, node);
     let ov = store.try_row::<ScrollPhysics>(node);
     match ov.map_or(ScrollSnapMode::Inherit, |p| p.snap_mode()) {
         ScrollSnapMode::None => None,
-        ScrollSnapMode::Page => PageSnap.snap_target(query),
+        ScrollSnapMode::Page => snap_in_axis_space(is_rtl_x, query, |q| PageSnap.snap_target(q)),
         ScrollSnapMode::FixedExtent => {
             let ext = ov.map_or(0.0, |p| p.snap_extent());
             let item_extent = if ext.is_finite() && ext > 0.0 {
@@ -149,7 +170,9 @@ pub(crate) fn resolve_snap_target(
             } else {
                 query.viewport
             };
-            FixedExtentSnap::new(item_extent, 0.0).snap_target(query)
+            snap_in_axis_space(is_rtl_x, query, |q| {
+                FixedExtentSnap::new(item_extent, 0.0).snap_target(q)
+            })
         }
         ScrollSnapMode::Inherit => {
             if let Some(sc) = store.try_row::<Scroll>(node) {
@@ -171,10 +194,10 @@ pub(crate) fn resolve_snap_target(
                         .map(|r| r.offset);
                 }
                 if sc.paging() {
-                    return PageSnap.snap_target(query);
+                    return snap_in_axis_space(is_rtl_x, query, |q| PageSnap.snap_target(q));
                 }
             }
-            behavior.snap_target(query)
+            snap_in_axis_space(is_rtl_x, query, |q| behavior.snap_target(q))
         }
     }
 }

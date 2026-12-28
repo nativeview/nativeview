@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_engine::devtools::{PluginSurfaceFrame, PluginUiEvent, PluginUiEventKind};
-use nativeview_reactive::{create_effect_with_payload_in_scope, current_scope_id, LocalSignal};
+use nativeview_reactive::{LocalSignal, create_effect_with_payload_in_scope, current_scope_id};
 use nativeview_store::wire::SubtreeMirror;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{DebugId, Interaction, Overflow};
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::events::EventListener;
 use crate::view::View;
 
@@ -109,7 +109,10 @@ impl View for PluginSurfaceView {
                 .width_pct(100.0)
                 .overflow(Overflow::Hidden)
         } else {
-            TypedStyle::new().flex_col().width_pct(100.0).flex_shrink(0.0)
+            TypedStyle::new()
+                .flex_col()
+                .width_pct(100.0)
+                .flex_shrink(0.0)
         };
         base_style.apply_to_tx(&mut cx.tx, anchor);
         target.push_node(cx, anchor);
@@ -126,13 +129,18 @@ impl View for PluginSurfaceView {
             let handler: EventListener = Rc::new(move |ev| {
                 if let Some(remote) = m.borrow().local_to_remote(ev.target()) {
                     cb(PluginUiEvent {
-                        node_id: remote.raw(),
+                        node_id: remote,
                         kind: PluginUiEventKind::Press,
                     });
                 }
             });
-            cx.events
-                .add_typed_listener::<Interaction>(&mut cx.tx, anchor, InteractionEvent::Press, handler, scope);
+            cx.events.add_typed_listener::<Interaction>(
+                &mut cx.tx,
+                anchor,
+                InteractionEvent::Press,
+                handler,
+                scope,
+            );
         }
         {
             let m = Rc::clone(&mirror);
@@ -141,7 +149,7 @@ impl View for PluginSurfaceView {
                 if let Some(remote) = m.borrow().local_to_remote(ev.target()) {
                     let (x, y) = (ev.event().x(), ev.event().y());
                     cb(PluginUiEvent {
-                        node_id: remote.raw(),
+                        node_id: remote,
                         kind: PluginUiEventKind::PointerDown {
                             x,
                             y,
@@ -165,7 +173,7 @@ impl View for PluginSurfaceView {
                 if let Some(remote) = m.borrow().local_to_remote(ev.target()) {
                     let (x, y) = (ev.event().x(), ev.event().y());
                     cb(PluginUiEvent {
-                        node_id: remote.raw(),
+                        node_id: remote,
                         kind: PluginUiEventKind::PointerUp {
                             x,
                             y,
@@ -202,8 +210,11 @@ impl View for PluginSurfaceView {
                     }
                     let key = ev.event().key().to_owned();
                     cb(PluginUiEvent {
-                        node_id: remote.raw(),
-                        kind: PluginUiEventKind::KeyDown { key, modifiers: mods },
+                        node_id: remote,
+                        kind: PluginUiEventKind::KeyDown {
+                            key,
+                            modifiers: mods,
+                        },
                     });
                 }
             });
@@ -222,7 +233,7 @@ impl View for PluginSurfaceView {
                 if let Some(remote) = m.borrow().local_to_remote(ev.target()) {
                     let (dx, dy) = (ev.event().delta_x(), ev.event().delta_y());
                     cb(PluginUiEvent {
-                        node_id: remote.raw(),
+                        node_id: remote,
                         kind: PluginUiEventKind::Scroll { dx, dy },
                     });
                 }
@@ -237,8 +248,8 @@ impl View for PluginSurfaceView {
         }
 
         let apply_frame = move |mcx: &mut MountCx<'_>,
-                           mirror: &Rc<RefCell<SubtreeMirror>>,
-                           maybe_frame: Option<PluginSurfaceFrame>| {
+                                mirror: &Rc<RefCell<SubtreeMirror>>,
+                                maybe_frame: Option<PluginSurfaceFrame>| {
             let mut m = mirror.borrow_mut();
             match maybe_frame {
                 None => m.reset(&mut mcx.tx, anchor),
@@ -301,13 +312,17 @@ impl PluginTestHost {
             Rc::new(core::cell::Cell::new(None));
         let slot_init = Rc::clone(&slot_cell);
 
-        let mut host = crate::ReactiveSurface::new(nativeview_abi::SurfaceId::from_raw_or_null(1), move || {
-            let sig = LocalSignal::new_in_scope(nativeview_reactive::ScopeId::ROOT, Some(frame0));
-            slot_init.set(Some(sig));
-            PluginSurfaceView::new("plugin-test-host", sig, move |ev| {
-                *ev_sink.borrow_mut() = Some(ev);
-            })
-        });
+        let mut host = crate::ReactiveSurface::new(
+            nativeview_abi::SurfaceId::from_raw_or_null(1),
+            move || {
+                let sig =
+                    LocalSignal::new_in_scope(nativeview_reactive::ScopeId::ROOT, Some(frame0));
+                slot_init.set(Some(sig));
+                PluginSurfaceView::new("plugin-test-host", sig, move |ev| {
+                    *ev_sink.borrow_mut() = Some(ev);
+                })
+            },
+        );
         host.reconcile(nativeview_abi::FrameId(1));
         Self {
             host,
@@ -386,15 +401,15 @@ mod tests {
     use std::cell::Cell;
 
     use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-    use nativeview_engine::devtools::{DevToolsPlugin, DevToolsPluginMeta, PluginInspectContext};
     use nativeview_engine::Viewport;
+    use nativeview_engine::devtools::{DevToolsPlugin, DevToolsPluginMeta, PluginInspectContext};
     use nativeview_reactive::{LocalSignal, ScopeId};
     use nativeview_store::NodeStore;
     use nativeview_tables::tables::TextContent;
 
     use super::*;
-    use crate::devtools::kit::{dt_button, dt_scroll_pane, dt_section};
     use crate::devtools::ViewDevToolsPlugin;
+    use crate::devtools::kit::{dt_button, dt_scroll_pane, dt_section};
     use crate::{IntoAnyView, ReactiveSurface, Text};
 
     #[test]
@@ -416,19 +431,21 @@ mod tests {
                 let pal = move || ctx.palette();
                 dt_scroll_pane(
                     pal,
-                    vec![dt_section(
-                        "Counter Plugin",
-                        pal,
-                        vec![
-                            Text(move || format!("Count: {}", count.get())).into_any_view(),
-                            dt_button("inc-btn", "+1", pal, move || {
-                                let n = count.get() + 1;
-                                count.set(n);
-                                out.set(n);
-                            }),
-                        ],
-                    )
-                    .into_any_view()],
+                    vec![
+                        dt_section(
+                            "Counter Plugin",
+                            pal,
+                            vec![
+                                Text(move || format!("Count: {}", count.get())).into_any_view(),
+                                dt_button("inc-btn", "+1", pal, move || {
+                                    let n = count.get() + 1;
+                                    count.set(n);
+                                    out.set(n);
+                                }),
+                            ],
+                        )
+                        .into_any_view(),
+                    ],
                 )
                 .into_any_view()
             },
@@ -463,31 +480,51 @@ mod tests {
         });
         host.reconcile(FrameId(1));
 
-        let anchor = mirror_handle.remote_to_local(NodeId::ROOT).expect("root maps to anchor");
+        let anchor = mirror_handle
+            .remote_to_local(NodeId::ROOT)
+            .expect("root maps to anchor");
         assert_eq!(mirror_handle.local_to_remote(anchor), Some(NodeId::ROOT));
 
         // Verify mirrored text and button exist in host NodeStore.
-        let has_zero = host
-            .store()
-            .live_nodes()
-            .any(|id| host.store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Count: 0"));
+        let has_zero = host.store().live_nodes().any(|id| {
+            host.store()
+                .try_row::<TextContent>(id)
+                .is_some_and(|t| t.text() == "Count: 0")
+        });
         assert!(has_zero, "initial mirrored plugin text must be Count: 0");
 
         let btn_local = host
             .store()
             .live_nodes()
-            .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == "inc-btn"))
+            .find(|&id| {
+                host.store()
+                    .try_row::<DebugId>(id)
+                    .is_some_and(|d| d.test_id() == "inc-btn")
+            })
             .expect("mirrored inc-btn");
-        let btn_remote = mirror_handle.local_to_remote(btn_local).expect("btn local->remote");
+        let btn_remote = mirror_handle
+            .local_to_remote(btn_local)
+            .expect("btn local->remote");
         assert_eq!(mirror_handle.remote_to_local(btn_remote), Some(btn_local));
 
         // Simulate clicking the mirrored button in the host DevTools surface.
         let mut batch = EventBatchBuf::new();
-        batch.push_press(SurfaceId::from_raw_or_null(1), btn_local, TimestampUs(1), 5.0, 5.0);
+        batch.push_press(
+            SurfaceId::from_raw_or_null(1),
+            btn_local,
+            TimestampUs(1),
+            5.0,
+            5.0,
+        );
         host.dispatch_events(batch.as_validated());
 
-        let forwarded = pending_ev.borrow_mut().take().expect("forwarded PluginUiEvent");
-        let delta = plugin.dispatch_ui_event(&forwarded, &pctx).expect("delta frame");
+        let forwarded = pending_ev
+            .borrow_mut()
+            .take()
+            .expect("forwarded PluginUiEvent");
+        let delta = plugin
+            .dispatch_ui_event(&forwarded, &pctx)
+            .expect("delta frame");
         assert!(!delta.reset);
         assert!(!delta.nv02_bytes.is_empty());
         assert_eq!(count_out.get(), 1);
@@ -498,10 +535,14 @@ mod tests {
         });
         host.reconcile(FrameId(2));
 
-        let has_one = host
-            .store()
-            .live_nodes()
-            .any(|id| host.store().try_row::<TextContent>(id).is_some_and(|t| t.text() == "Count: 1"));
-        assert!(has_one, "mirrored plugin text must update to Count: 1 after click");
+        let has_one = host.store().live_nodes().any(|id| {
+            host.store()
+                .try_row::<TextContent>(id)
+                .is_some_and(|t| t.text() == "Count: 1")
+        });
+        assert!(
+            has_one,
+            "mirrored plugin text must update to Count: 1 after click"
+        );
     }
 }

@@ -9,13 +9,15 @@ use crate::naming::to_pascal_case;
 use crate::schema::api::{GeneratedApi, GeneratedApiKind};
 use crate::schema::hybrid::{HybridFileSpec, HybridImpl, HybridModuleSpec};
 use crate::targets::batch_model::DirectBatchSpec;
-use crate::targets::direct_model::{DirectClientModel, mod_schema_hash_const, mod_service_id_const};
+use crate::targets::direct_model::{
+    DirectClientModel, mod_schema_hash_const, mod_service_id_const,
+};
 use crate::writer::CodeWriter;
 
-use super::batch::emit_ts_batch_builder;
-use super::client::{emit_ts_module_events, emit_ts_unified_client};
-use super::host::emit_ts_web_host_interface;
 use super::super::{TsImports, format_key64};
+use super::batch::emit_ts_batch_builder;
+use super::client::emit_ts_unified_client;
+use super::host::{emit_ts_module_events, emit_ts_web_host_interface};
 
 pub(crate) fn emit_ts_direct_module(
     out: &mut CodeWriter,
@@ -28,8 +30,16 @@ pub(crate) fn emit_ts_direct_module(
     let svc_const = mod_service_id_const(&m.name);
     let hash_const = mod_schema_hash_const(&m.name);
 
-    writeln!(out, "export const {svc_const} = 0x{:08X} as const;", m.interface_id());
-    writeln!(out, "export const {hash_const} = {};", format_key64(m.schema_hash(spec)));
+    writeln!(
+        out,
+        "export const {svc_const} = 0x{:08X} as const;",
+        m.interface_id()
+    );
+    writeln!(
+        out,
+        "export const {hash_const} = {};",
+        format_key64(m.schema_hash(spec))
+    );
     writeln!(out);
 
     match m.implementation {
@@ -51,7 +61,7 @@ pub(crate) fn emit_ts_direct_module(
     }
 
     if let Some(model) = DirectClientModel::from_module(m, spec) {
-        emit_ts_module_events(out, imports, api, &model);
+        emit_ts_module_events(out, imports, api, &model, spec);
         emit_ts_unified_client(out, imports, api, &model, spec);
     }
 }

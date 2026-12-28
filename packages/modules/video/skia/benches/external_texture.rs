@@ -6,6 +6,7 @@ use nativeview_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTable
 use nativeview_engine::LayoutRect;
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameSourceId,
     FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -32,7 +33,7 @@ fn make_bgra_lease(seq: u64) -> ExternalFrameLease {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 2,
+            source_id: FrameSourceId(2),
             timestamp_ns: seq,
             frame_seq: seq,
             planes,
@@ -48,7 +49,7 @@ fn bench_video_external_texture(c: &mut Criterion) {
     let node_bound = tx.create();
     tx.set_children(NodeId::ROOT, &[node_bound]);
     tx.edit::<VideoPlayer>(node_bound)
-        .session_id(7)
+        .session_id(nativeview_video::VideoSessionId(7))
         .fit(VideoResizeMode::Contain);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);

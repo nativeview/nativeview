@@ -29,9 +29,11 @@ mod lift;
 mod skip;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_retarget;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::num::write_f32;
 use nativeview_abi::Key64;
@@ -239,7 +241,7 @@ pub fn plan_projection(engine: &ProjectionEngine) -> Vec<ProjectionAnimation> {
                 })
                 .collect::<Vec<_>>();
             // A cross-fading source or a covered owner: posed by someone else's flight.
-            let ghost = first.opacity.is_some() && !engine.is_flying(id);
+            let ghost = first.inert;
             let last = samples.last().map_or(first, |&(_, p)| p);
             ProjectionAnimation {
                 node: id,
@@ -259,14 +261,14 @@ pub fn plan_projection(engine: &ProjectionEngine) -> Vec<ProjectionAnimation> {
 /// lifted elements, and ghosts live in a thread-local registry under [`Self::id`].
 #[derive(Debug)]
 pub struct WebProjection {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     id: u64,
 }
 
 impl Default for WebProjection {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        Self { state: Mutex::default(), id: NEXT.fetch_add(1, Ordering::Relaxed) }
+        Self { state: Arc::default(), id: NEXT.fetch_add(1, Ordering::Relaxed) }
     }
 }
 
@@ -285,6 +287,10 @@ struct State {
 }
 
 impl State {
+    pub(super) fn set_time_scale(&mut self, scale: f32) {
+        self.time_scale = Some(if scale.is_finite() { scale.max(0.0) } else { 1.0 });
+    }
+
     /// Advances flights by the projection animations' `currentTime` (`animation_s`), or by scaled
     /// wall time when none ran or WAAPI has not ticked past `0.0`, and updates the TTL clock.
     fn advance(&mut self, now_ms: f64, animation_s: Option<f32>) {
@@ -456,7 +462,7 @@ impl WebProjection {
 
     /// Sets the playback time scale used for wall-time fallback advances (`1.0` = real time).
     pub fn set_time_scale(&self, scale: f32) {
-        self.state().time_scale = Some(if scale.is_finite() { scale.max(0.0) } else { 1.0 });
+        self.state().set_time_scale(scale);
     }
 
     /// Clears all state (and, on `wasm32`, cancels this instance's animations and restores
@@ -475,6 +481,7 @@ impl WebProjection {
 impl Drop for WebProjection {
     fn drop(&mut self) {
         dom::forget(self.id);
+        crate::waapi_value::forget_surface(self.id);
     }
 }
 

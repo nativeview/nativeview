@@ -66,7 +66,7 @@ fn pop_overshoot_apex_hover_curved_arc_landing_and_idle() {
     assert_eq!(id, 1);
 
     let slot = pool.slots()[0];
-    let pop_rise_ms = ((spec.pop_ms as f32) * 0.65).round() as u32; // 163ms
+    let pop_rise_ms = ((spec.pop_ms.raw() as f32) * 0.65).round() as u32; // 163ms
     let apex_y = origin.y - spec.lift_px; // 224.0
 
     let mut now = 0u32;
@@ -79,7 +79,7 @@ fn pop_overshoot_apex_hover_curved_arc_landing_and_idle() {
     };
 
     // 1. Fade-in complete by `fade_in_ms` (45ms).
-    step_to(&mut now, spec.fade_in_ms);
+    step_to(&mut now, spec.fade_in_ms.raw());
     approx(slot.opacity.get(), 1.0, 1e-3, "opacity after fade_in_ms");
     assert!(slot.scale.get() > spec.initial_scale, "scale grows during pop");
 
@@ -90,21 +90,21 @@ fn pop_overshoot_apex_hover_curved_arc_landing_and_idle() {
     approx(slot.x.get(), origin.x, 1e-3, "x still at origin during pop");
 
     // 3. Settled apex at `pop_ms` (250ms), holding during hover (`250..345ms`).
-    step_to(&mut now, spec.pop_ms);
+    step_to(&mut now, spec.pop_ms.raw());
     approx(slot.x.get(), origin.x, 1e-3, "x at apex");
     approx(slot.y.get(), apex_y, 0.1, "y lifted by lift_px at apex");
     approx(slot.scale.get(), spec.peak_scale, 0.01, "scale settled to peak_scale");
     approx(slot.rotate.get(), -16.0, 0.1, "rotate settled to tilt");
 
     // Mid-hover (300ms): holds steady at apex.
-    step_to(&mut now, spec.pop_ms + spec.hover_ms / 2);
+    step_to(&mut now, spec.pop_ms.raw() + spec.hover_ms.raw() / 2);
     approx(slot.x.get(), origin.x, 1e-3, "x holds during hover");
     approx(slot.y.get(), apex_y, 0.1, "y holds during hover");
     approx(slot.scale.get(), spec.peak_scale, 0.01, "scale holds during hover");
     approx(slot.opacity.get(), 1.0, 1e-3, "opacity holds during hover");
 
     // 4. Mid-flight (50% through flight_ms): curved upward arc above chord!
-    let mid_flight_ms = spec.pop_ms + spec.hover_ms + spec.flight_ms / 2;
+    let mid_flight_ms = spec.pop_ms.raw() + spec.hover_ms.raw() + spec.flight_ms.raw() / 2;
     step_to(&mut now, mid_flight_ms);
     let mid_x = slot.x.get();
     let mid_y = slot.y.get();
@@ -146,7 +146,7 @@ fn pop_overshoot_apex_hover_curved_arc_landing_and_idle() {
 #[test]
 fn curved_arc_deflects_across_all_four_quadrants_vertical_bow_and_straight_zero_bend() {
     let spec = TargetFlightSpec::pop_and_fly();
-    let mid_flight_ms = spec.pop_ms + spec.hover_ms + spec.flight_ms / 2;
+    let mid_flight_ms = spec.pop_ms.raw() + spec.hover_ms.raw() + spec.flight_ms.raw() / 2;
     let origin = FlightPoint::new(200.0, 260.0);
     let apex_y = origin.y - spec.lift_px;
 
@@ -270,7 +270,7 @@ fn sequential_launches_alternate_tilt_signs_within_spec_range() {
     for i in 0..8 {
         pool.launch(launch);
         let mut now = 0;
-        advance(values, &mut now, spec.pop_ms);
+        advance(values, &mut now, spec.pop_ms.raw());
         let angle = pool.slots()[i].rotate.get();
         tilts.push(angle);
         pool.reset();
@@ -355,7 +355,8 @@ fn reduced_motion_via_preference_and_override_blooms_in_place_and_fires_on_arriv
 
         let slot = pool.slots()[0];
         let mut now = 0u32;
-        let expected_fade_in = (spec.reduced_motion_ms / 4).max(40).min(spec.reduced_motion_ms);
+        let expected_fade_in =
+            (spec.reduced_motion_ms.raw() / 4).max(40).min(spec.reduced_motion_ms.raw());
 
         // Mid-fade-in: stays strictly at origin, zero rotation, opacity rising.
         advance(values, &mut now, expected_fade_in / 2);
@@ -376,7 +377,7 @@ fn reduced_motion_via_preference_and_override_blooms_in_place_and_fires_on_arriv
         approx(slot.y.get(), origin.y, 1e-3, "reduced y never translates to target");
 
         // At reduced_motion_ms: fades cleanly to 0.0 and idles at 0 Hz.
-        advance(values, &mut now, spec.reduced_motion_ms + 1);
+        advance(values, &mut now, spec.reduced_motion_ms.raw() + 1);
         approx(slot.opacity.get(), 0.0, 1e-3, "reduced opacity fades out");
         assert!(!values.tick(MS), "reduced motion returns to 0 Hz idle");
     }
@@ -416,15 +417,15 @@ fn from_surface_rects_and_degenerate_inputs_sanitize_cleanly() {
         overshoot_scale: -3.0,
         end_scale: f32::NEG_INFINITY,
         lift_px: f32::NAN,
-        pop_ms: 0,
-        hover_ms: 0,
-        flight_ms: 0,
-        fade_in_ms: 0,
-        arrival_fade_ms: 0,
+        pop_ms: nativeview_abi::DurationMs::ZERO,
+        hover_ms: nativeview_abi::DurationMs::ZERO,
+        flight_ms: nativeview_abi::DurationMs::ZERO,
+        fade_in_ms: nativeview_abi::DurationMs::ZERO,
+        arrival_fade_ms: nativeview_abi::DurationMs::ZERO,
         arc_bend: f32::INFINITY,
         tilt_min_deg: f32::NAN,
         tilt_max_deg: -5.0,
-        reduced_motion_ms: 0,
+        reduced_motion_ms: nativeview_abi::DurationMs::ZERO,
     };
     let pool = TargetFlightPool::new(values, 1, bad_spec);
     let arrived = Arc::new(AtomicBool::new(false));

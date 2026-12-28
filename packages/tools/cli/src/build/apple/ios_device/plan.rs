@@ -131,7 +131,7 @@ pub(crate) fn format_ios_device_plan(
         ));
         if clip_distinct_fw && let Some(clip) = manifest.apple.app_clip.as_ref() {
             let clip_rustc = if clip_profile.is_size_opt() {
-                ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, false)
+                ios_dynamic_framework_rustc_args(NV_APP_FRAMEWORK_NAME, plan.release)
             } else {
                 ios_device_app_clip_rustc_args(NV_APP_FRAMEWORK_NAME, clip, plan.release)
             };
@@ -327,8 +327,9 @@ pub(crate) fn format_ios_device_plan(
         ));
     } else if effective_archive {
         let archive_path = plan.out_dir.join(format!("{scheme_name}.xcarchive"));
+        let skip_install_flag = if ios_opts.app_clip { " SKIP_INSTALL=NO" } else { "" };
         out.push_str(&format!(
-            "\n[4/{total_steps}] xcodebuild archive (Automatic Signing)\n  cmd  xcodebuild -project {} -scheme {scheme_name} -configuration {config} -sdk iphoneos -destination generic/platform=iOS -derivedDataPath {}/DerivedData -archivePath {} -allowProvisioningUpdates{asc_flags} DEVELOPMENT_TEAM={team_display} NV_SKIP_CARGO_PHASE=1 archive\n  archive   {}\n",
+            "\n[4/{total_steps}] xcodebuild archive (Automatic Signing)\n  cmd  xcodebuild -project {} -scheme {scheme_name} -configuration {config} -sdk iphoneos -destination generic/platform=iOS -derivedDataPath {}/DerivedData -archivePath {} -allowProvisioningUpdates{asc_flags}{skip_install_flag} DEVELOPMENT_TEAM={team_display} NV_SKIP_CARGO_PHASE=1 archive\n  archive   {}\n",
             xcodeproj.display(),
             plan.out_dir.display(),
             archive_path.display(),

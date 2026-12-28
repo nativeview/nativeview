@@ -82,6 +82,7 @@ class TablePluginRegistry {
         entry.factory_ctx = nullptr;
       }
       if (!entry.plugin) continue;
+      entry.plugin->set_reduced_motion(reduced_);
       entry.plugin->bind(scene);
       const uint8_t s = static_cast<uint8_t>(tbl->slot());
       by_slot_[s] = &entry;
@@ -149,6 +150,11 @@ class TablePluginRegistry {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin) e.plugin->clear();
   }
+  void set_reduced_motion(bool reduced) noexcept {
+    if (reduced_ == reduced) return;
+    reduced_ = reduced;
+    for (const auto &entry : entries_) if (entry.plugin) entry.plugin->set_reduced_motion(reduced);
+  }
   void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin) e.plugin->on_memory_pressure(level);
@@ -181,6 +187,7 @@ class TablePluginRegistry {
   }
 
  private:
+  bool reduced_ = false;
   bool insert_entry(uint64_t key, int32_t priority, std::shared_ptr<ComponentPlugin> plugin,
                     std::shared_ptr<ComponentPlugin> (*factory)(void *), void *factory_ctx) {
     uint8_t tag_id = 0u;

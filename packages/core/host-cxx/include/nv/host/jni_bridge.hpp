@@ -41,6 +41,14 @@ inline std::optional<std::string> optional_bytes(JNIEnv* env, jbyteArray bytes) 
   return out;
 }
 
+/// Forwards a `(request_id, status, outcome, optional_bytes)` JNI completion onto `host.complete(...)`.
+template <typename Host>
+inline void complete_optional_bytes(
+    Host& host, JNIEnv* env, jlong request_id, jint status, jint outcome, jbyteArray bytes) {
+  host.complete(static_cast<uint64_t>(request_id), static_cast<int32_t>(status),
+                static_cast<int32_t>(outcome), optional_bytes(env, bytes));
+}
+
 /// Static methods of one Java class, bound once (`nativeRegister`) and called from any thread
 /// through that thread's env. Slot `i` is the `i`-th bound method.
 template <size_t N>

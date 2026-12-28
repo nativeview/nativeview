@@ -80,6 +80,7 @@ void AppleVideoHost::bindCallbacks(NvVideoAppleRegistryRef reg, NvDirectEventSin
     cb.on_progress = &AppleVideoHost::cbProgress;
     cb.on_ended = &AppleVideoHost::cbEnded;
     cb.on_error = &AppleVideoHost::cbError;
+    cb.on_pip_changed = &AppleVideoHost::cbPipChanged;
     nv_video_apple_set_callbacks(reg, &cb);
   } else {
     nv_video_apple_clear_callbacks(reg, this);
@@ -128,59 +129,57 @@ void AppleVideoHost::setEventSink(NvDirectEventSink sink) noexcept {
 
 void AppleVideoHost::cbReady(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
                              uint64_t durationMs, uint32_t width, uint32_t height) noexcept {
-  auto* self = static_cast<AppleVideoHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink s = self->loadSink();
-  if (s.emit_fn == nullptr) return;
-  (void)nv::hybrid::VideoHostRegistration::pushReady(
-      s, make_token(surfaceId, reloadGen), sessionId, durationMs, width, height);
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    (void)nv::hybrid::VideoHostRegistration::pushReady(
+        s, make_token(surfaceId, reloadGen), sessionId, durationMs, width, height);
+  });
 }
 
 void AppleVideoHost::cbStateChanged(void* ctx, uint32_t surfaceId, uint32_t reloadGen,
                                     uint32_t sessionId, uint8_t state) noexcept {
-  auto* self = static_cast<AppleVideoHost*>(ctx);
-  if (self == nullptr || state > static_cast<uint8_t>(nv::hybrid::VideoPlaybackState::Failed)) {
-    return;
-  }
-  const NvDirectEventSink s = self->loadSink();
-  if (s.emit_fn == nullptr) return;
-  (void)nv::hybrid::VideoHostRegistration::pushStateChanged(
-      s, make_token(surfaceId, reloadGen), sessionId,
-      static_cast<nv::hybrid::VideoPlaybackState>(state));
+  if (state > static_cast<uint8_t>(nv::hybrid::VideoPlaybackState::Failed)) return;
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    (void)nv::hybrid::VideoHostRegistration::pushStateChanged(
+        s, make_token(surfaceId, reloadGen), sessionId,
+        static_cast<nv::hybrid::VideoPlaybackState>(state));
+  });
 }
 
 void AppleVideoHost::cbProgress(void* ctx, uint32_t surfaceId, uint32_t reloadGen,
                                 uint32_t sessionId, uint64_t positionMs, uint64_t durationMs,
                                 uint64_t bufferedMs) noexcept {
-  auto* self = static_cast<AppleVideoHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink s = self->loadSink();
-  if (s.emit_fn == nullptr) return;
-  (void)nv::hybrid::VideoHostRegistration::pushProgress(
-      s, make_token(surfaceId, reloadGen), sessionId, positionMs, durationMs, bufferedMs);
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    (void)nv::hybrid::VideoHostRegistration::pushProgress(
+        s, make_token(surfaceId, reloadGen), sessionId, positionMs, durationMs, bufferedMs);
+  });
 }
 
 void AppleVideoHost::cbEnded(void* ctx, uint32_t surfaceId, uint32_t reloadGen,
                              uint32_t sessionId) noexcept {
-  auto* self = static_cast<AppleVideoHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink s = self->loadSink();
-  if (s.emit_fn == nullptr) return;
-  (void)nv::hybrid::VideoHostRegistration::pushEnded(
-      s, make_token(surfaceId, reloadGen), sessionId);
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    (void)nv::hybrid::VideoHostRegistration::pushEnded(
+        s, make_token(surfaceId, reloadGen), sessionId);
+  });
 }
 
 void AppleVideoHost::cbError(void* ctx, uint32_t surfaceId, uint32_t reloadGen, uint32_t sessionId,
                              int32_t code, const char* msgUtf8, size_t msgLen) noexcept {
-  auto* self = static_cast<AppleVideoHost*>(ctx);
-  if (self == nullptr) return;
-  const NvDirectEventSink s = self->loadSink();
-  if (s.emit_fn == nullptr) return;
-  const std::string_view msg = (msgUtf8 != nullptr && msgLen > 0u)
-                                   ? std::string_view(msgUtf8, msgLen)
-                                   : std::string_view("Video playback failed");
-  (void)nv::hybrid::VideoHostRegistration::pushError(
-      s, make_token(surfaceId, reloadGen), sessionId, code, msg);
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    const std::string_view msg = (msgUtf8 != nullptr && msgLen > 0u)
+                                     ? std::string_view(msgUtf8, msgLen)
+                                     : std::string_view("Video playback failed");
+    (void)nv::hybrid::VideoHostRegistration::pushError(
+        s, make_token(surfaceId, reloadGen), sessionId, code, msg);
+  });
+}
+
+void AppleVideoHost::cbPipChanged(void* ctx, uint32_t surfaceId, uint32_t reloadGen,
+                                  uint32_t sessionId, bool active, bool rejected,
+                                  uint32_t requestGen) noexcept {
+  emitWithSink(ctx, [&](NvDirectEventSink s) {
+    (void)nv::hybrid::VideoHostRegistration::pushPipChanged(
+        s, make_token(surfaceId, reloadGen), sessionId, active, rejected, requestGen);
+  });
 }
 
 nv::hybrid::VideoCapabilities AppleVideoHost::capabilities(NvSurfaceToken /*surface*/) {

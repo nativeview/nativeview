@@ -115,7 +115,7 @@ class GtkSegmentedControlComponent final : public GtkNativeViewComponent {
   /// falls back to the shared content measure at the last native height.
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
     return nv::segmented_control::measure_native_segmented_control_leaf(
-        input, native_h_, [&](float& w, float& h) { return probe_native_segments(input, w, h); }, out_w, out_h);
+        this, &GtkSegmentedControlComponent::probe_native_segments, input, native_h_, out_w, out_h);
   }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     const Entry* e = entries_.find_by_widget(widget);

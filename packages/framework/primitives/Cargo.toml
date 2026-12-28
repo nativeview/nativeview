@@ -15,14 +15,15 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["button", "checkbox", "context-menu", "haptics", "text-input", "overlays", "web-html", "web-dom"]
+default = ["button", "checkbox", "context-menu", "haptics", "motion", "text-input", "overlays", "web-html", "web-dom"]
 button = ["dep:nativeview-button"]
 checkbox = ["dep:nativeview-checkbox", "button"]
 context-menu = ["dep:nativeview-context-menu", "button"]
 haptics = ["dep:nativeview-haptics"]
+motion = ["dep:nativeview-motion"]
 text-input = ["dep:nativeview-text-input"]
-overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
-web-dom = ["nativeview-timer?/web-dom"]
+overlays = ["dep:nativeview-layout"]
+web-dom = ["nativeview-timer/web-dom"]
 web-html = ["dep:nativeview-web-html"]
 # Dev-only source origin tracking & zero-linker dev component constructor registry.
 origins = ["nativeview-view/origins"]
@@ -32,18 +33,19 @@ nativeview-abi = { workspace = true }
 nativeview-button = { workspace = true, optional = true }
 nativeview-checkbox = { workspace = true, optional = true }
 nativeview-context-menu = { workspace = true, optional = true }
-nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, features = ["editing"] }
 nativeview-gestures = { workspace = true, features = ["view"] }
 nativeview-haptics = { workspace = true, features = ["view"], optional = true }
 nativeview-interop = { version = "=0.2.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-layout = { workspace = true, optional = true }
+nativeview-motion = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-style = { workspace = true }
+nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true, optional = true }
-nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false, optional = true }
+nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false }
 nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 
@@ -78,6 +80,13 @@ required-features = ["context-menu", "overlays"]
 [[test]]
 name = "menu_submenu"
 required-features = ["button", "overlays"]
+
+[[test]]
+name = "glide"
+
+[[test]]
+name = "sidebar"
+required-features = ["button"]
 
 [[bench]]
 name = "primitives"

@@ -4,6 +4,39 @@ import Foundation
 /// is specified without an explicit `ring-<color>`.
 public let nvDefaultRingColorRgba = Rgba(packed: 0x80F6823B)
 
+/// Custom border dash pattern carried in the optional trailing 3-word section of `nv.res.box_borders`.
+public struct NvDashPattern: Equatable, Hashable, Sendable {
+    public let on: Float
+    public let off: Float
+    public let cap: UInt8
+    public let align: UInt8
+
+    public init(
+        on: Float,
+        off: Float,
+        cap: UInt8 = UInt8(nvStrokeCapButt),
+        align: UInt8 = UInt8(nvDashAlignRaw)
+    ) {
+        self.on = on
+        self.off = off
+        self.cap = cap
+        self.align = align
+    }
+}
+
+/// Path-level dash intervals and endcap ready for CoreGraphics / SwiftUI stroke APIs.
+public struct NvResolvedDash: Equatable, Hashable, Sendable {
+    public let on: Float
+    public let off: Float
+    public let cap: UInt8
+
+    public init(on: Float, off: Float, cap: UInt8) {
+        self.on = on
+        self.off = off
+        self.cap = cap
+    }
+}
+
 /// Decoded stack-resident `nv.res.box_borders` payload (zero heap allocations for side/ring values).
 public struct NvBoxBorders: Equatable, Hashable, Sendable {
     public let sideWidthMask: UInt8
@@ -28,9 +61,11 @@ public struct NvBoxBorders: Equatable, Hashable, Sendable {
     public let ringOffsetWidth: Float
     public let ringOffsetColor: Rgba
     public let ringInset: Bool
+    public let dash: NvDashPattern?
 
     public var hasSides: Bool { (sideWidthMask | sideColorMask | sideStyleMask) != 0 }
     public var hasRing: Bool { (ringFlags & nvBoxBordersRingAnyMask) != 0 }
+    public var hasDash: Bool { dash != nil }
 
     @inline(__always)
     public func width(at side: Int) -> Float {
@@ -106,26 +141,30 @@ public struct NvResolvedRing: Equatable, Hashable, Sendable {
     }
 }
 
-/// Fully resolved physical per-side borders (`Top, Right, Bottom, Left`) and optional focus ring.
+/// Fully resolved physical per-side borders (`Top, Right, Bottom, Left`), optional focus ring,
+/// and optional custom dash pattern.
 public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
     public let top: NvResolvedSideBorder
     public let right: NvResolvedSideBorder
     public let bottom: NvResolvedSideBorder
     public let left: NvResolvedSideBorder
     public let ring: NvResolvedRing?
+    public let dash: NvDashPattern?
 
     public init(
         top: NvResolvedSideBorder,
         right: NvResolvedSideBorder,
         bottom: NvResolvedSideBorder,
         left: NvResolvedSideBorder,
-        ring: NvResolvedRing?
+        ring: NvResolvedRing?,
+        dash: NvDashPattern? = nil
     ) {
         self.top = top
         self.right = right
         self.bottom = bottom
         self.left = left
         self.ring = ring
+        self.dash = dash
     }
 
     public var isUniformBorder: Bool {
@@ -138,6 +177,20 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
 
     public var hasVisibleRing: Bool {
         ring?.isVisible ?? false
+    }
+
+    public var hasDash: Bool {
+        dash != nil
+    }
+
+    /// Effective uniform border width (`BorderStyle.none_` -> `0`); for non-uniform sides returns
+    /// the minimum side width so inset geometry never clips into thinner edges.
+    public func uniformWidth() -> Float {
+        @inline(__always)
+        func eff(_ s: NvResolvedSideBorder) -> Float {
+            (s.style == .none_ || !s.width.isFinite || s.width <= 0) ? 0 : s.width
+        }
+        return min(min(eff(top), eff(right)), min(eff(bottom), eff(left)))
     }
 
     /// Minimum border/outline width (`1.5px`) required to render twin lines for `.double`.
@@ -153,19 +206,146 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
         case .solid, .double, .none_: return nil
         }
     }
+
+    /// Resolves `style` and optional custom `pattern` into path-level `(on, off, cap)` intervals
+    /// with closed-perimeter even distribution and round/square cap compensation preserving
+    /// `path_on + path_off == v_on + v_off` (exact mirror of Rust `resolve_dash_pattern`).
+    public static func resolveDashPattern(
+        style: NvBorderStyle,
+        strokeWidth: Float,
+        perimeterPx: Float = 0,
+        pattern: NvDashPattern? = nil
+    ) -> NvResolvedDash? {
+        guard strokeWidth.isFinite, strokeWidth > 0 else { return nil }
+        guard style == .dashed || style == .dotted else { return nil }
+
+        var vOn: Float
+        var vOff: Float
+        let cap: UInt8
+        let align: UInt8
+        if let p = pattern {
+            vOn = (p.on.isFinite && p.on > 0) ? p.on : 0
+            vOff = (p.off.isFinite && p.off > 0) ? p.off : 0
+            cap = UInt32(p.cap) <= nvStrokeCapMax ? p.cap : UInt8(nvStrokeCapButt)
+            align = UInt32(p.align) <= nvDashAlignMax ? p.align : UInt8(nvDashAlignRaw)
+        } else if style == .dashed {
+            vOn = max(strokeWidth * 3.0, 3.0)
+            vOff = max(strokeWidth * 2.0, 2.0)
+            cap = UInt8(nvStrokeCapButt)
+            align = UInt8(nvDashAlignRaw)
+        } else {
+            let step = max(strokeWidth * 2.0, 2.0)
+            vOn = strokeWidth
+            vOff = max(step - strokeWidth, strokeWidth)
+            cap = UInt8(nvStrokeCapRound)
+            align = UInt8(nvDashAlignRaw)
+        }
+
+        guard vOff > 0 else { return nil }
+        let rawPeriod = vOn + vOff
+        guard rawPeriod.isFinite, rawPeriod > 0 else { return nil }
+
+        if UInt32(align) == nvDashAlignEven && perimeterPx.isFinite && perimeterPx > 0 {
+            let count = max((perimeterPx / rawPeriod).rounded(), 1.0)
+            if count.isFinite && count > 0 {
+                let targetPeriod = perimeterPx / count
+                if targetPeriod.isFinite && targetPeriod > 0 {
+                    let scale = targetPeriod / rawPeriod
+                    vOn *= scale
+                    vOff *= scale
+                }
+            }
+        }
+
+        let period = vOn + vOff
+        guard period.isFinite, period > 0 else { return nil }
+
+        let on: Float
+        let off: Float
+        if UInt32(cap) == nvStrokeCapButt {
+            on = vOn
+            off = vOff
+        } else {
+            let pathOn = max(vOn - strokeWidth, 0.0)
+            on = pathOn
+            off = max(period - pathOn, 0.0)
+        }
+        guard on.isFinite, off.isFinite, off > 0 else { return nil }
+        return NvResolvedDash(on: on, off: off, cap: cap)
+    }
+
+    /// 5-point Gauss-Legendre quadrature for cubic Bézier arc length (`< 1e-6` relative error).
+    @inline(__always)
+    private static func cubicArcLength(
+        _ p0x: Float, _ p0y: Float,
+        _ p1x: Float, _ p1y: Float,
+        _ p2x: Float, _ p2y: Float,
+        _ p3x: Float, _ p3y: Float
+    ) -> Float {
+        let nodes: (Float, Float, Float, Float, Float) = (
+            0.046_910_08, 0.230_765_34, 0.5, 0.769_234_66, 0.953_089_92
+        )
+        let weights: (Float, Float, Float, Float, Float) = (
+            0.118_463_44, 0.239_314_34, 0.284_444_44, 0.239_314_34, 0.118_463_44
+        )
+        let ax = p1x - p0x, ay = p1y - p0y
+        let bx = p2x - p1x, by = p2y - p1y
+        let cx = p3x - p2x, cy = p3y - p2y
+        @inline(__always)
+        func term(_ t: Float, _ w: Float) -> Float {
+            let mt = 1.0 - t
+            let dx = 3.0 * mt * mt * ax + 6.0 * mt * t * bx + 3.0 * t * t * cx
+            let dy = 3.0 * mt * mt * ay + 6.0 * mt * t * by + 3.0 * t * t * cy
+            return w * hypot(dx, dy)
+        }
+        return term(nodes.0, weights.0)
+            + term(nodes.1, weights.1)
+            + term(nodes.2, weights.2)
+            + term(nodes.3, weights.3)
+            + term(nodes.4, weights.4)
+    }
+
+    /// Exact logical-pixel perimeter of a rounded rectangle `(w x h)` with uniform `radius` and
+    /// circular or G2 continuous squircle curvature (exact mirror of Rust `rrect_perimeter`).
+    public static func rrectPerimeter(
+        width w: Float,
+        height h: Float,
+        radius: Float,
+        continuous: Bool
+    ) -> Float {
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return 0 }
+        let maxP = min(0.5 * w, 0.5 * h)
+        let r: Float = (radius.isFinite && radius > 0) ? min(radius, maxP) : 0
+        guard r > 0 else { return 2.0 * (w + h) }
+        if !continuous {
+            return 2.0 * (w + h) - (8.0 - 2.0 * Float.pi) * r
+        }
+        let ext: Float = 1.528_665
+        let maxAlpha: Float = 27.0 * Float.pi / 180.0
+        let s = min(max((maxP / r - 1.0) / (ext - 1.0), 0.0), 1.0)
+        if s <= 1e-4 {
+            return 2.0 * (w + h) - (8.0 - 2.0 * Float.pi) * r
+        }
+        let alpha = s * maxAlpha
+        let sinA = sin(alpha), cosA = cos(alpha)
+        let p1x = 1.0 - sinA, p1y = 1.0 - cosA
+        let d = tan(alpha * 0.5)
+        let xb = p1x + d * cosA
+        let xa = xb + 1.5 * d * d / sinA
+        let p = (1.0 + (ext - 1.0) * s) * r
+        let delta = Float.pi * 0.5 - 2.0 * alpha
+        let arcK = (4.0 / 3.0) * tan(delta * 0.25)
+        let c2ax = (p1x - arcK * cosA) * r, c2ay = (p1y + arcK * sinA) * r
+        let straight = 2.0 * max(w - 2.0 * p, 0.0) + 2.0 * max(h - 2.0 * p, 0.0)
+        let seg1 = cubicArcLength(p, 0, xa * r, 0, xb * r, 0, p1x * r, p1y * r)
+        let seg2 = cubicArcLength(p1x * r, p1y * r, c2ax, c2ay, c2ay, c2ax, p1y * r, p1x * r)
+        return straight + 4.0 * (2.0 * seg1 + seg2)
+    }
 }
 
 /// Zero-copy validator/decoder and resolver for `nv.res.box_borders` (`Visual.boxBorders`).
 public enum NvBoxBordersView {
     public static let resourceKind: Key64 = NvTables.Visual.boxBordersResourceKind
-
-    @inline(__always)
-    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
-        UInt32(bytes[off])
-            | (UInt32(bytes[off + 1]) << 8)
-            | (UInt32(bytes[off + 2]) << 16)
-            | (UInt32(bytes[off + 3]) << 24)
-    }
 
     @inline(__always)
     private static func cleanNonNeg(_ v: Float) -> Float {
@@ -177,11 +357,10 @@ public enum NvBoxBordersView {
         let headerBytes = Int(nvBoxBordersHeaderWords) * 4
         guard (bytes.count & 3) == 0, bytes.count >= headerBytes else { return nil }
         let words = bytes.count / 4
-        let flags = loadU32(bytes, at: 0)
+        let flags = NvLittleEndian.loadU32(bytes, at: 0)
         let hasSides = (flags & nvBoxBordersAnySideMask) != 0
         let hasRing = (flags & nvBoxBordersRingAnyMask) != 0
         let hasSem = (flags & nvBoxBordersFlagHasSemanticSlots) != 0
-        guard hasSides || hasRing else { return nil }
         if (flags & nvBoxBordersFlagRingInset) != 0 && (flags & nvBoxBordersFlagRingInsetSet) == 0 {
             return nil
         }
@@ -207,11 +386,13 @@ public enum NvBoxBordersView {
             }
         }
 
-        let expectedWords = Int(nvBoxBordersHeaderWords)
+        let baseWords = Int(nvBoxBordersHeaderWords)
             + (hasSides ? Int(nvBoxBordersSidesWords) : 0)
             + (hasRing ? Int(nvBoxBordersRingWords) : 0)
             + (hasSem ? Int(nvBoxBordersSemanticWords) : 0)
-        guard words == expectedWords else { return nil }
+        let hasDash = words == baseWords + Int(nvBoxBordersDashWords)
+        guard (words == baseWords || hasDash), words <= Int(nvBoxBordersMaxWords) else { return nil }
+        guard hasSides || hasRing || hasDash else { return nil }
 
         let sw = (flags >> nvBoxBordersSideWidthShift) & 0x0F
         let sc = (flags >> nvBoxBordersSideColorShift) & 0x0F
@@ -222,7 +403,7 @@ public enum NvBoxBordersView {
         var c0 = Rgba(packed: 0), c1 = Rgba(packed: 0), c2 = Rgba(packed: 0), c3 = Rgba(packed: 0)
         if hasSides {
             for i in 0..<4 {
-                let rawW = loadU32(bytes, at: (cursor + i) * 4)
+                let rawW = NvLittleEndian.loadU32(bytes, at: (cursor + i) * 4)
                 if (sw & (1 << UInt32(i))) != 0 {
                     guard rawW != negZero else { return nil }
                     let v = Float(bitPattern: rawW)
@@ -236,7 +417,7 @@ public enum NvBoxBordersView {
                 } else if rawW != 0 {
                     return nil
                 }
-                let rawC = loadU32(bytes, at: (cursor + 4 + i) * 4)
+                let rawC = NvLittleEndian.loadU32(bytes, at: (cursor + 4 + i) * 4)
                 if (sc & (1 << UInt32(i))) != 0 {
                     switch i {
                     case 0: c0 = Rgba(packed: rawC)
@@ -256,7 +437,7 @@ public enum NvBoxBordersView {
         var ringOffsetWidth: Float = 0
         var ringOffsetColor = Rgba(packed: 0)
         if hasRing {
-            let rawRw = loadU32(bytes, at: cursor * 4)
+            let rawRw = NvLittleEndian.loadU32(bytes, at: cursor * 4)
             if (flags & nvBoxBordersFlagRingWidth) != 0 {
                 guard rawRw != negZero else { return nil }
                 let v = Float(bitPattern: rawRw)
@@ -265,13 +446,13 @@ public enum NvBoxBordersView {
             } else if rawRw != 0 {
                 return nil
             }
-            let rawRc = loadU32(bytes, at: (cursor + 1) * 4)
+            let rawRc = NvLittleEndian.loadU32(bytes, at: (cursor + 1) * 4)
             if (flags & nvBoxBordersFlagRingColor) != 0 {
                 ringColor = Rgba(packed: rawRc)
             } else if rawRc != 0 {
                 return nil
             }
-            let rawOw = loadU32(bytes, at: (cursor + 2) * 4)
+            let rawOw = NvLittleEndian.loadU32(bytes, at: (cursor + 2) * 4)
             if (flags & nvBoxBordersFlagRingOffsetWidth) != 0 {
                 guard rawOw != negZero else { return nil }
                 let v = Float(bitPattern: rawOw)
@@ -280,7 +461,7 @@ public enum NvBoxBordersView {
             } else if rawOw != 0 {
                 return nil
             }
-            let rawOc = loadU32(bytes, at: (cursor + 3) * 4)
+            let rawOc = NvLittleEndian.loadU32(bytes, at: (cursor + 3) * 4)
             if (flags & nvBoxBordersFlagRingOffsetColor) != 0 {
                 ringOffsetColor = Rgba(packed: rawOc)
             } else if rawOc != 0 {
@@ -290,9 +471,9 @@ public enum NvBoxBordersView {
         }
 
         if hasSem {
-            let s0 = loadU32(bytes, at: cursor * 4)
-            let s1 = loadU32(bytes, at: (cursor + 1) * 4)
-            let s2 = loadU32(bytes, at: (cursor + 2) * 4)
+            let s0 = NvLittleEndian.loadU32(bytes, at: cursor * 4)
+            let s1 = NvLittleEndian.loadU32(bytes, at: (cursor + 1) * 4)
+            let s2 = NvLittleEndian.loadU32(bytes, at: (cursor + 2) * 4)
             let noneRaw = UInt16(nvSemanticSlotNoneRaw)
             let roleMask = UInt16(nvSemanticSlotRoleMask)
             let alphaFlag = UInt16(nvSemanticSlotAlphaFlag)
@@ -316,6 +497,25 @@ public enum NvBoxBordersView {
             else {
                 return nil
             }
+            cursor += Int(nvBoxBordersSemanticWords)
+        }
+
+        var dash: NvDashPattern? = nil
+        if hasDash {
+            let rawOn = NvLittleEndian.loadU32(bytes, at: cursor * 4)
+            let rawOff = NvLittleEndian.loadU32(bytes, at: (cursor + 1) * 4)
+            let meta = NvLittleEndian.loadU32(bytes, at: (cursor + 2) * 4)
+            guard rawOn != negZero, rawOff != negZero else { return nil }
+            let on = Float(bitPattern: rawOn)
+            let off = Float(bitPattern: rawOff)
+            let period = on + off
+            guard on.isFinite, on >= 0, off.isFinite, off >= 0, period.isFinite, period > 0 else { return nil }
+            let usedMask = nvBoxBordersDashCapMask | (nvBoxBordersDashAlignMask << nvBoxBordersDashAlignShift)
+            guard (meta & ~usedMask) == 0 else { return nil }
+            let cap = meta & nvBoxBordersDashCapMask
+            let align = (meta >> nvBoxBordersDashAlignShift) & nvBoxBordersDashAlignMask
+            guard cap <= nvStrokeCapMax, align <= nvDashAlignMax else { return nil }
+            dash = NvDashPattern(on: on, off: off, cap: UInt8(cap), align: UInt8(align))
         }
 
         return NvBoxBorders(
@@ -340,7 +540,8 @@ public enum NvBoxBordersView {
             ringColor: ringColor,
             ringOffsetWidth: ringOffsetWidth,
             ringOffsetColor: ringOffsetColor,
-            ringInset: (flags & nvBoxBordersFlagRingInset) != 0
+            ringInset: (flags & nvBoxBordersFlagRingInset) != 0,
+            dash: dash
         )
     }
 
@@ -397,7 +598,8 @@ public enum NvBoxBordersView {
             right: side(1),
             bottom: side(2),
             left: side(3),
-            ring: ring
+            ring: ring,
+            dash: b.dash
         )
     }
 }

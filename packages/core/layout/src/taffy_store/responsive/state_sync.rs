@@ -33,6 +33,16 @@ impl TaffyStoreLayout {
             self.mark_dirty(store, id);
             if let Some(parent) = store.parent(id) {
                 self.mark_dirty(store, parent);
+                let is_list_item = self
+                    .style_flags
+                    .get(id.index())
+                    .is_some_and(|f| f.contains(super::sync::NodeStyleFlags::LIST_ITEM))
+                    || store
+                        .try_row::<Accessibility>(id)
+                        .is_some_and(|a| a.role() == Some(nativeview_tables::tables::AriaRole::ListItem));
+                if is_list_item && parent != id {
+                    self.paragraphs.queue_list_markers(parent);
+                }
             }
             self.invalidate_following_not_first_child_siblings(store, id, interaction);
         } else if sm.contains(RuleSummaryMask::HAS_STATE_LAYOUT) {
@@ -265,6 +275,38 @@ impl TaffyStoreLayout {
                 self.invalidate_state_rule_layout(store, anc, interaction);
             }
             cur = store.parent(anc).filter(|&p| p != anc);
+        }
+    }
+
+    /// Recompiles any sibling list markers queued during interaction-time state invalidation and
+    /// marks layout-dirty markers so counters renumber immediately.
+    pub(in crate::taffy_store) fn flush_pending_list_markers(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        if !self.paragraphs.has_queued_list_markers() {
+            return;
+        }
+        let prev = self.paragraphs.dirty_layout_paragraphs().len();
+        let scopes = &self.resolved_container_scope;
+        let lookup = |n: NodeId| super::super::container::scope::committed_container_scope(scopes, n);
+        let responsive = (self.responsive_node_count > 0).then_some(super::text::ResponsiveTextEnv {
+            media: &self.media_env,
+            container_scope_of: &lookup,
+            container_records: Some(&self.container_records),
+        });
+        let total = self.paragraphs.flush_queued_list_markers(
+            store,
+            crate::InheritedText { text: &self.resolved_text, rtl: &self.resolved_rtl, responsive },
+            interaction,
+        );
+        if total > prev {
+            for i in prev..total {
+                let pid = self.paragraphs.dirty_layout_paragraphs()[i];
+                self.mark_dirty(store, pid);
+            }
+            self.dry.invalidate();
         }
     }
 

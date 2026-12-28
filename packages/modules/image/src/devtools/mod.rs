@@ -25,8 +25,8 @@ pub const IMAGE_FAILURE_LOG_CAPACITY: usize = 128;
 /// One recorded failed image load diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageLoadFailure {
-    /// Optional `Image` node ID associated with the failure.
-    pub node_id: Option<u32>,
+    /// Optional `Image` [`NodeId`] associated with the failure.
+    pub node_id: Option<NodeId>,
     /// URL or source descriptor that failed to load/decode.
     pub source: String,
     /// Human-readable error or decode failure reason.
@@ -39,7 +39,7 @@ impl ImageLoadFailure {
             (
                 "node_id",
                 self.node_id
-                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id))),
+                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id.raw()))),
             ),
             ("source", PluginValue::str(self.source.clone())),
             ("reason", PluginValue::str(self.reason.clone())),
@@ -174,7 +174,7 @@ impl ImageDevToolsRecorder {
             guard.failed_loads.pop_front();
         }
         guard.failed_loads.push_back(ImageLoadFailure {
-            node_id: node_id.map(NodeId::raw),
+            node_id,
             source: source.into(),
             reason: reason.into(),
         });
@@ -217,8 +217,8 @@ impl ImageDevToolsRecorder {
 /// Decoded snapshot of one live [`Image`] node in a [`NodeStore`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageNodeInfo {
-    /// Raw [`NodeId`] value.
-    pub node_id: u32,
+    /// Live scene [`NodeId`].
+    pub node_id: NodeId,
     /// Source kind (`"url"`, `"encoded-bytes"`, or `"none"`).
     pub source_kind: &'static str,
     /// URL string or concise inline-bytes summary.
@@ -261,7 +261,7 @@ impl ImageNodeInfo {
 
     pub(crate) fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
             ("source_kind", PluginValue::str(self.source_kind)),
             ("source", PluginValue::str(self.source_label.clone())),
             ("inline_bytes", PluginValue::Int(self.inline_bytes as i64)),
@@ -316,7 +316,7 @@ pub fn inspect_image_node(store: &NodeStore, id: NodeId) -> Option<ImageNodeInfo
         _ => inline_bytes,
     };
     Some(ImageNodeInfo {
-        node_id: id.raw(),
+        node_id: id,
         source_kind,
         source_label,
         inline_bytes,

@@ -20,6 +20,10 @@ nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, 
 #[cfg(target_arch = "wasm32")]
 mod observe;
 #[cfg(target_arch = "wasm32")]
+mod media;
+#[cfg(target_arch = "wasm32")]
+pub use media::{match_media, MediaProbe, MediaSubscription};
+#[cfg(target_arch = "wasm32")]
 pub use observe::{observe, SystemEnvObservation};
 
 /// The browser system-env backend of this target.

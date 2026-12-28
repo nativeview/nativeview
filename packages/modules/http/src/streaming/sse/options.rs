@@ -60,6 +60,9 @@ impl SseCloseHandle {
     }
 }
 
+/// Callback invoked whenever an [`SseStreamError`] is observed by [`super::ReconnectingSseStream`].
+pub type SseErrorHandler = Box<dyn FnMut(&SseStreamError) + Send>;
+
 /// Configuration and observer callbacks for [`super::ReconnectingSseStream`].
 pub struct SseStreamOptions {
     /// Automatic reconnection and exponential backoff policy.
@@ -74,7 +77,7 @@ pub struct SseStreamOptions {
     pub on_state_change: Option<Box<dyn FnMut(SseConnectionState) + Send>>,
     /// Optional callback invoked whenever an [`SseStreamError`] is observed (both transient errors
     /// prior to backoff and terminal errors).
-    pub on_error: Option<Box<dyn FnMut(&SseStreamError) + Send>>,
+    pub on_error: Option<SseErrorHandler>,
 }
 
 impl Default for SseStreamOptions {
@@ -121,10 +124,7 @@ impl SseStreamOptions {
     /// Appends a custom request header (e.g. `Authorization`, `Cookie`, `X-Client`).
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.push(HttpHeader {
-            name: name.into(),
-            value: value.into(),
-        });
+        self.headers.push(HttpHeader::new(name, value));
         self
     }
 

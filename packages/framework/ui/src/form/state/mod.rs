@@ -7,7 +7,7 @@ mod field;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use field::{DynField, TypedFieldSlot};
+use field::{DynField, SyncValidator, TypedFieldSlot};
 pub use field::{FieldState, ValidationToken};
 
 type CrossValidatorFn = Rc<dyn Fn(&FormState) -> Result<(), String>>;
@@ -94,6 +94,33 @@ impl FormState {
         }
     }
 
+    /// Removes a previously registered field (for example when a conditional field unmounts),
+    /// clearing it from dirty/error tracking and re-evaluating remaining cross-field validators.
+    /// Returns `true` if a field with `id` was registered and removed.
+    pub fn unregister_field(&mut self, id: &str) -> bool {
+        if self.fields.remove(id).is_none() {
+            return false;
+        }
+        self.order.retain(|existing| existing != id);
+        self.run_cross_validators();
+        true
+    }
+
+    /// Returns `true` when any typed field with `id` is currently registered.
+    #[inline]
+    pub fn has_field(&self, id: &str) -> bool {
+        self.fields.contains_key(id)
+    }
+
+    /// Removes all cross-field validators targeting `target_field`.
+    pub fn remove_cross_validators_for(&mut self, target_field: &str) {
+        self.cross_validators
+            .retain(|cv| cv.target_field != target_field);
+        if let Some(field) = self.fields.get_mut(target_field) {
+            field.set_cross_error(None);
+        }
+    }
+
     /// Attaches a synchronous validator to an existing typed field. Returns `false` if the field
     /// is missing or has a different type `T`.
     pub fn add_field_validator<T, F>(&mut self, id: &str, validator: F) -> bool
@@ -124,6 +151,47 @@ impl FormState {
         });
     }
 
+    /// Promotes an existing `FieldState<String>` slot to `FieldState<T>`, preserving `touched`,
+    /// `submitted`, and every registered synchronous `String` validator (adapted via `to_wire`).
+    pub(crate) fn promote_string_field_to<T: Clone + PartialEq + 'static>(
+        &mut self,
+        id: &str,
+        next_initial: T,
+        next_value: T,
+        to_wire: fn(&T) -> String,
+    ) -> bool {
+        let Some(old_slot) = self
+            .fields
+            .get_mut(id)
+            .and_then(|f| f.as_any_mut().downcast_mut::<TypedFieldSlot<String>>())
+        else {
+            return false;
+        };
+        let touched = old_slot.state.is_touched();
+        let submitted = old_slot.state.is_submitted();
+        let old_validators = core::mem::take(&mut old_slot.validators);
+        let mut new_state = FieldState::new(id.to_owned(), next_initial.clone());
+        new_state.coerce_in_place(next_initial, next_value);
+        if touched {
+            new_state.mark_touched();
+        }
+        if submitted {
+            new_state.mark_submitted();
+        }
+        let adapted: Vec<SyncValidator<T>> = old_validators
+            .into_iter()
+            .map(|v| -> SyncValidator<T> { Box::new(move |val: &T| v(&to_wire(val))) })
+            .collect();
+        let mut new_slot = TypedFieldSlot {
+            state: new_state,
+            validators: adapted,
+        };
+        let _ = new_slot.run_sync_validators();
+        self.fields.insert(id.to_owned(), Box::new(new_slot));
+        self.run_cross_validators();
+        true
+    }
+
     /// Returns a typed reference to the [`FieldState<T>`] for `id`.
     #[expect(
         clippy::disallowed_methods,
@@ -134,6 +202,17 @@ impl FormState {
             .get(id)
             .and_then(|f| f.as_any().downcast_ref::<TypedFieldSlot<T>>())
             .map(|slot| &slot.state)
+    }
+
+    /// Returns a mutable typed reference to the [`FieldState<T>`] for `id`.
+    pub(crate) fn field_mut<T: Clone + PartialEq + 'static>(
+        &mut self,
+        id: &str,
+    ) -> Option<&mut FieldState<T>> {
+        self.fields
+            .get_mut(id)
+            .and_then(|f| f.as_any_mut().downcast_mut::<TypedFieldSlot<T>>())
+            .map(|slot| &mut slot.state)
     }
 
     /// Returns the current typed value for `id`.
@@ -207,9 +286,67 @@ impl FormState {
 
     /// Begins an async validation cycle on `id` and returns a generation-stamped token.
     pub fn begin_async_validation(&mut self, id: &str) -> Option<ValidationToken> {
-        self.fields
-            .get_mut(id)
-            .map(|f| f.begin_async_validation())
+        self.fields.get_mut(id).map(|f| f.begin_async_validation())
+    }
+
+    /// Cancels any in-flight async validation on `id` by advancing its generation counter.
+    pub fn cancel_async_validation(&mut self, id: &str) -> bool {
+        let Some(field) = self.fields.get_mut(id) else {
+            return false;
+        };
+        field.cancel_async_validation();
+        true
+    }
+
+    /// Returns the current async validation generation of `id`, if registered.
+    pub fn field_async_generation(&self, id: &str) -> Option<u64> {
+        self.fields.get(id).map(|f| f.async_generation())
+    }
+
+    /// Returns the active validation ID for `id` (`0` when idle, `None` when unregistered).
+    pub fn field_active_validation_id(&self, id: &str) -> Option<u64> {
+        self.fields.get(id).map(|f| f.active_validation_id())
+    }
+
+    /// Sets or clears an overflow-tolerant length error on `id` (orthogonal to schema errors).
+    pub fn set_length_error(&mut self, id: &str, error: Option<String>) -> bool {
+        let Some(field) = self.fields.get_mut(id) else {
+            return false;
+        };
+        field.set_length_error(error);
+        true
+    }
+
+    /// Sets or clears a runtime schema error on `id`.
+    pub fn set_schema_error(&mut self, id: &str, error: Option<String>) -> bool {
+        let Some(field) = self.fields.get_mut(id) else {
+            return false;
+        };
+        field.set_schema_error(error);
+        true
+    }
+
+    /// Clears all runtime schema errors across every registered field.
+    pub fn clear_all_schema_errors(&mut self) {
+        for field in self.fields.values_mut() {
+            field.set_schema_error(None);
+        }
+    }
+
+    /// Clears all length errors across every registered field.
+    pub fn clear_all_length_errors(&mut self) {
+        for field in self.fields.values_mut() {
+            field.set_length_error(None);
+        }
+    }
+
+    /// Returns all currently invalid field IDs in deterministic registration order.
+    pub fn error_fields_in_order(&self) -> Vec<&str> {
+        self.order
+            .iter()
+            .filter(|id| self.fields.get(*id).is_some_and(|f| f.error().is_some()))
+            .map(String::as_str)
+            .collect()
     }
 
     /// Applies an async validation result iff `token` matches the field's current generation.

@@ -98,6 +98,7 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _drainingPendingScrolls;
   uint32_t _renderFrameDepth;
   BOOL _hasCurrentTickOutcome;
+  NSDictionary<NSString *, id> *_Nullable _pendingInitialProps;
   NvTickOutcome _currentTickOutcome;
   /// Monotonic counter incremented on every completed `syncNativeViewsFromHost` pass.
   uint64_t _syncGeneration;
@@ -120,6 +121,11 @@ NS_ASSUME_NONNULL_BEGIN
   id _topLayerTabMonitor;
   /// `NSWindowDidResignKeyNotification` observer cancelling active trackpad gestures.
   id _trackpadResignObserver;
+  BOOL _hasLastInterceptedKey;
+  __weak NSEvent *_Nullable _lastInterceptedKeyEvent;
+  NSTimeInterval _lastInterceptedKeyTimestamp;
+  unsigned short _lastInterceptedKeyCode;
+  BOOL _lastInterceptedKeyConsumed;
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
@@ -177,6 +183,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)_registerPluginLeafMeasurer:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
 - (BOOL)_registerLazyLeafMeasurer:(uint64_t)tableKey fn:(NvRuntimeMeasureLeafFn _Nullable)fn;
 - (void)_clearPluginLeafMeasurers;
+- (void)_consumePendingInitialProps;
 @end
 
 /// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
@@ -200,6 +207,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (uint32_t)_focusedNodeId;
 /// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
 - (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
+#if TARGET_OS_OSX
+/// YES when `_interceptTextFieldKeyDown:` already dispatched `event` in this turn.
+- (BOOL)wasKeyDownAlreadyDispatched:(NSEvent *)event consumed:(BOOL *_Nullable)outConsumed;
+#endif
 /// Emits a non-bubbling `"close"` custom event to `nodeId` when an OS popover dismisses.
 - (void)_handleNativePopoverOsLightDismissForNodeId:(uint32_t)nodeId;
 /// Forwards the generated close-back key when an iOS 18+ zoom transition is interactively dismissed.
@@ -230,6 +241,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Ends the contacts that ended during a reconcile, before core sees any newer sample.
 - (void)_drainPendingPointerCancels;
 #if TARGET_OS_OSX
+/// W3C `KeyboardEvent.code` of a macOS virtual key code (`kVK_*`, layout independent), `nil` outside the table.
+NSString *_Nullable NvAppleW3cCode(unsigned short keyCode);
 /// Forwards one AppKit mouse or trackpad gesture event through the raw pointer pipeline.
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;
 /// Cancels the trackpad gestures in progress at their last focal point (window resign-key, teardown).

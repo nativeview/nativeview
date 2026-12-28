@@ -3,7 +3,7 @@
 //   - Rounded & G2 continuous squircle clipping when `clip_to_bounds == true`
 //   - Surface cache hit, memory pressure trimming, and clear
 #include <nv/shader/gtk/paint_component.hpp>
-#include <nv/shader/gtk/shader_widget.hpp>
+#include <nv/shader/gtk/widget.hpp>
 #include "../../cxx/tests/scene_helper.hpp"
 
 #include <cairo.h>

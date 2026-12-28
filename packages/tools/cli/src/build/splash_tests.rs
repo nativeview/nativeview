@@ -353,6 +353,8 @@ background = "#1E40FF"
         static_app: false,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: &dir.path().join("Cargo.toml"),
         app_package_name: "splash-app",
         app_lib_name: "splash_app",
@@ -404,7 +406,7 @@ fn live_actool_compiles_ios_xcassets_to_assets_car() {
         .output()
         .is_ok_and(|o| o.status.success());
     if !has_actool {
-        eprintln!("skipping live actool test: `xcrun --find actool` unavailable");
+        nativeview_test_support::skip("actool", "live actool test skipped: `xcrun --find actool` unavailable");
         return;
     }
 
@@ -517,11 +519,11 @@ hold = "manual"
 #[test]
 fn live_aapt2_links_launcher_icons_and_splash_resources() {
     let Ok(sdk_root) = detect_android_sdk_root() else {
-        eprintln!("skipping live aapt2 test: Android SDK not configured");
+        nativeview_test_support::skip("ANDROID_SDK", "live aapt2 test skipped: Android SDK not configured");
         return;
     };
     let (Ok(bt), Ok(android_jar)) = (detect_build_tools(&sdk_root), detect_android_jar(&sdk_root)) else {
-        eprintln!("skipping live aapt2 test: build-tools or android.jar missing");
+        nativeview_test_support::skip("ANDROID_SDK", "live aapt2 test skipped: build-tools or android.jar missing");
         return;
     };
 
@@ -601,37 +603,17 @@ dark_image = "assets/dark.png"
 
         let compiled_zip = case_dir.join("compiled_res.zip");
         let compile_out = Command::new(&bt.aapt2)
-            .args(["compile", "--dir"])
-            .arg(&res_dir)
-            .arg("-o")
-            .arg(&compiled_zip)
-            .output()
-            .expect("invoke aapt2 compile");
-        assert!(
-            compile_out.status.success(),
-            "aapt2 compile ({label}) failed:\n{}{}",
-            String::from_utf8_lossy(&compile_out.stdout),
-            String::from_utf8_lossy(&compile_out.stderr),
-        );
-
+            .args(["compile", "--dir"]).arg(&res_dir).arg("-o").arg(&compiled_zip)
+            .output().expect("invoke aapt2 compile");
+        assert!(compile_out.status.success(), "aapt2 compile ({label}) failed:\n{}{}",
+            String::from_utf8_lossy(&compile_out.stdout), String::from_utf8_lossy(&compile_out.stderr));
         let out_apk: PathBuf = case_dir.join("out.apk");
         let link_out = Command::new(&bt.aapt2)
-            .arg("link")
-            .arg("-I")
-            .arg(&android_jar)
-            .arg("--manifest")
-            .arg(&manifest_path)
-            .args(["--min-sdk-version", "24", "--target-sdk-version", "35", "-o"])
-            .arg(&out_apk)
-            .arg(&compiled_zip)
-            .output()
-            .expect("invoke aapt2 link");
-        assert!(
-            link_out.status.success(),
-            "aapt2 link ({label}) failed:\n{}{}",
-            String::from_utf8_lossy(&link_out.stdout),
-            String::from_utf8_lossy(&link_out.stderr),
-        );
+            .arg("link").arg("-I").arg(&android_jar).arg("--manifest").arg(&manifest_path)
+            .args(["--min-sdk-version", "24", "--target-sdk-version", "35", "-o"]).arg(&out_apk).arg(&compiled_zip)
+            .output().expect("invoke aapt2 link");
+        assert!(link_out.status.success(), "aapt2 link ({label}) failed:\n{}{}",
+            String::from_utf8_lossy(&link_out.stdout), String::from_utf8_lossy(&link_out.stderr));
         let dump = Command::new(&bt.aapt2)
             .args(["dump", "badging"]).arg(&out_apk).output().unwrap();
         assert!(dump.status.success(), "{label}: {}", String::from_utf8_lossy(&dump.stderr));

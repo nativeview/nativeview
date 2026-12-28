@@ -132,13 +132,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
     ) -> Option<LayoutRect> {
-        if let Some(ro) = self.overlays.get(node_id) {
-            let (mut x0, mut y0) = (ro.origin_x, ro.origin_y);
+        self.visual_rect_with_promotions(store, node_id, resolve_transform, resolve_rect, |_| None)
+    }
+
+    /// Computes viewport geometry through the nearest native overlay or promoted root.
+    /// The top-layer box replaces all transforms and scroll above that root, while the
+    /// root's own transform still applies to it and its descendants.
+    pub fn visual_rect_with_promotions(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        promoted: impl Fn(NodeId) -> Option<LayoutRect>,
+    ) -> Option<LayoutRect> {
+        let top = |id| self.overlays.get(id).map(|ro| LayoutRect {
+            x: ro.origin_x, y: ro.origin_y, width: ro.width, height: ro.height,
+        }).or_else(|| promoted(id));
+        if let Some(ro) = top(node_id) {
+            let (mut x0, mut y0) = (ro.x, ro.y);
             let (mut x1, mut y1) = (x0 + ro.width, y0 + ro.height);
             if let Some(tf) = resolve_transform(node_id, self.effective_transform(store, node_id))
                 && !tf.is_identity()
             {
-                let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
+                let m = tf.to_surface_matrix_2d(ro.x, ro.y, ro.width, ro.height);
                 (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
             }
             return Some(LayoutRect {
@@ -176,10 +193,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             x1 -= sx;
             y0 -= sy;
             y1 -= sy;
-            if let Some(ro) = self.overlays.get(pid) {
+            if let Some(ro) = top(pid) {
                 if let Some(base) = resolve_rect(pid, self.layout.layout_of(pid)) {
-                    let dx = ro.origin_x - base.x;
-                    let dy = ro.origin_y - base.y;
+                    let dx = ro.x - base.x;
+                    let dy = ro.y - base.y;
                     x0 += dx;
                     x1 += dx;
                     y0 += dy;
@@ -188,7 +205,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
                     && !tf.is_identity()
                 {
-                    let m = tf.to_surface_matrix_2d(ro.origin_x, ro.origin_y, ro.width, ro.height);
+                    let m = tf.to_surface_matrix_2d(ro.x, ro.y, ro.width, ro.height);
                     (x0, y0, x1, y1) = affine_map_aabb(&m, x0, y0, x1, y1);
                 }
                 break;

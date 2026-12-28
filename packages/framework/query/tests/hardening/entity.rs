@@ -134,10 +134,12 @@ fn relational_server_writes_preserve_typed_overlays_and_prevent_stale_resurrecti
         owner_tag: 1,
         table: "tasks".into(),
         id: EntityId::new("t3"),
-        kind: OverlayKind::Patch(patch(&[(
-            "title",
-            FieldOp::Set(EntityValue::Text("OptField".into())),
-        )])),
+        kind: OverlayKind::Patch {
+            patch: patch(&[(
+                "title",
+                FieldOp::Set(EntityValue::Text("OptField".into())),
+            )]),
+        },
     });
     assert!(cache.commit_mutation_batch(
         mid,

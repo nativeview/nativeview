@@ -14,14 +14,11 @@ use crate::spec::{
 };
 use crate::{IconPack, IconPackError, IconRegistry, OwnedIconPack};
 
-#[inline]
-const fn to_memory_pressure_level(level: MemoryPressure) -> MemoryPressureLevel {
-    match level {
-        MemoryPressure::Moderate => MemoryPressureLevel::Moderate,
-        MemoryPressure::Background => MemoryPressureLevel::Background,
-        MemoryPressure::Critical => MemoryPressureLevel::Critical,
-    }
-}
+const MEMORY_PRESSURE_LEVELS: [MemoryPressureLevel; 3] = [
+    MemoryPressureLevel::Moderate,
+    MemoryPressureLevel::Background,
+    MemoryPressureLevel::Critical,
+];
 
 #[inline]
 fn to_wire_info(info: crate::IconPackInfo<'_>) -> WireIconPackInfo {
@@ -30,7 +27,7 @@ fn to_wire_info(info: crate::IconPackInfo<'_>) -> WireIconPackInfo {
         license_spdx: info.license_spdx.to_owned(),
         author: info.author.to_owned(),
         version: info.version.to_owned(),
-        icon_count: info.icon_count,
+        icon_count: info.item_count,
         has_names: info.has_names,
     }
 }
@@ -252,7 +249,7 @@ impl DirectIconsEngine {
             if !flags.is_valid() {
                 return Err(NvModStatus::InvalidArg);
             }
-            let pic = SvgPicture::from_markup(&entry.svg_markup)
+            let pic = SvgPicture::from_markup_uncached(&entry.svg_markup)
                 .map_err(|_| NvModStatus::InvalidArg)?;
             builder
                 .add_icon(entry.name, &pic, flags)
@@ -285,7 +282,7 @@ impl DirectIconsEngine {
         level: MemoryPressure,
     ) -> Result<u32, NvModStatus> {
         let reg = self.get_registry(registry)?;
-        let outcome = reg.trim_memory(to_memory_pressure_level(level));
+        let outcome = reg.trim_memory(MEMORY_PRESSURE_LEVELS[level as usize]);
         Ok(u32::try_from(outcome.entries_evicted).unwrap_or(u32::MAX))
     }
 }

@@ -216,6 +216,35 @@ pub enum AccessoryTransition {
     Slide = 3,
 }
 
+/// Typed entrance transition delay in milliseconds (`0..=1000`) for [`MenuAccessory`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AccessoryDelayMs(pub u16);
+
+impl AccessoryDelayMs {
+    /// Zero delay (`0 ms`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw `u16` delay in milliseconds.
+    #[inline(always)]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the raw `u16` delay in milliseconds.
+    #[inline(always)]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl From<u16> for AccessoryDelayMs {
+    #[inline(always)]
+    fn from(v: u16) -> Self {
+        Self(v)
+    }
+}
+
 /// Companion overlay view anchored to a context menu's lifted preview or menu surface
 /// (for example a quick-reaction pill bar, action strip, or metadata badge).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -237,7 +266,7 @@ pub struct MenuAccessory {
     /// Entrance/exit transition animation style (default [`AccessoryTransition::FadeScale`]).
     pub transition: AccessoryTransition,
     /// Delay before starting the entrance transition in milliseconds (`0..=1000`).
-    pub transition_delay_ms: u16,
+    pub transition_delay_ms: AccessoryDelayMs,
 }
 
 impl MenuAccessory {
@@ -254,7 +283,7 @@ impl MenuAccessory {
             offset_y: 0.0,
             interactive: true,
             transition: AccessoryTransition::FadeScale,
-            transition_delay_ms: 0,
+            transition_delay_ms: AccessoryDelayMs::ZERO,
         }
     }
 
@@ -311,7 +340,7 @@ impl MenuAccessory {
     #[inline]
     #[must_use]
     pub const fn transition_delay_ms(mut self, delay_ms: u16) -> Self {
-        self.transition_delay_ms = delay_ms;
+        self.transition_delay_ms = AccessoryDelayMs(delay_ms);
         self
     }
 }

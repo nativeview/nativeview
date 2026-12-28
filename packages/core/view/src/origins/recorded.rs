@@ -13,7 +13,7 @@ use crate::context::{ChildTarget, MountCx};
 use crate::devtools::ComponentFrame;
 use crate::view::View;
 
-pub use nativeview_store::origins::{enter, writer, Entered, Place, Writer};
+pub use nativeview_store::origins::{Entered, Place, Writer, enter, writer};
 
 /// Place of an element and of the operations on it.
 #[derive(Default)]
@@ -28,13 +28,20 @@ pub(crate) struct ElementOrigin {
 impl ElementOrigin {
     #[track_caller]
     pub(crate) fn here() -> Self {
-        Self { place: Some(Location::caller()), ..Self::default() }
+        Self {
+            place: Some(Location::caller()),
+            ..Self::default()
+        }
     }
 
     /// An element that was not written as one: a string among the children, or a box that a control
     /// needs. Everything on it leads to `by`.
     pub(crate) fn added(by: WrittenBy) -> Self {
-        Self { place: by.place(), added: true, ..Self::default() }
+        Self {
+            place: by.place(),
+            added: true,
+            ..Self::default()
+        }
     }
 
     #[track_caller]
@@ -107,7 +114,10 @@ impl<const N: usize> ComponentOrigin<N> {
     /// A component used at the caller, which gives the inputs `given`.
     #[track_caller]
     pub fn here(given: &[usize]) -> Self {
-        let mut origin = Self { used: Some(Location::caller()), inputs: [None; N] };
+        let mut origin = Self {
+            used: Some(Location::caller()),
+            inputs: [None; N],
+        };
         for &input in given {
             origin.inputs[input] = origin.used;
         }
@@ -125,11 +135,20 @@ impl<const N: usize> ComponentOrigin<N> {
     pub fn used(self) -> Option<Place> {
         self.used
     }
+
+    /// Source places where each of the `N` inputs was given (`None` when using its default).
+    #[inline]
+    pub fn inputs(self) -> [Option<Place>; N] {
+        self.inputs
+    }
 }
 
 impl<const N: usize> Default for ComponentOrigin<N> {
     fn default() -> Self {
-        Self { used: None, inputs: [None; N] }
+        Self {
+            used: None,
+            inputs: [None; N],
+        }
     }
 }
 
@@ -178,7 +197,9 @@ impl ComponentPlaces {
         Self {
             defined,
             used: origin.used,
-            inputs: inputs.filter_map(|(name, place)| Some((name, place?))).collect(),
+            inputs: inputs
+                .filter_map(|(name, place)| Some((name, place?)))
+                .collect(),
         }
     }
 }

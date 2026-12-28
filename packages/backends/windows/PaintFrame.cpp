@@ -41,7 +41,9 @@ void compose_3d(PaintFrame& f, const host::Mat4& parent_child_mat, bool parent_h
 
 PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept {
   PaintFrame f;
-  f.rect = Rect{rect.x + node.local.x - sx, rect.y + node.local.y - sy, node.local.width, node.local.height};
+  const Rect& eff = node.effective_local();
+  f.rect = Rect{rect.x + eff.x + node.sticky_dx - sx, rect.y + eff.y + node.sticky_dy - sy,
+                eff.width, eff.height};
   f.clip = clip;
   f.clipped = clipped;
   f.clip_transform = clip_transform;
@@ -52,10 +54,15 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
     f.clip_transform = transform;
   }
   const uint8_t vis = node.visual.visibility;
+  const bool parent_vis =
+      node.stacking_host_id == 0u ? visible
+      : node.promoted_parent_visibility == NV_VISIBILITY_HIDDEN  ? false
+      : node.promoted_parent_visibility == NV_VISIBILITY_VISIBLE ? true
+                                                                  : visible;
   f.visible = node.display_none               ? false
               : vis == NV_VISIBILITY_HIDDEN  ? false
               : vis == NV_VISIBILITY_VISIBLE ? true
-                                              : visible;
+                                              : parent_vis;
   f.opacity = opacity * node.visual.opacity;
   f.transform = transform * own_matrix(node, f.rect);
   const host::Mat4 parent_mat = has_3d ? child_mat_3d : host::Mat4::from_affine_2d(transform);

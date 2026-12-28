@@ -165,6 +165,66 @@ class StreamsTest {
     }
 
     @Test
+    fun readTimeoutPausesWhileStreamHasZeroCreditsAndResumesOnGrant() {
+        val releaseMid = CountDownLatch(1)
+        val releaseStart = CountDownLatch(1)
+        val silentGate = CountDownLatch(1)
+        val server = fixture.closeLater(RawServer { socket, head ->
+            when {
+                head.startsWith("GET /mid ") -> {
+                    socket.send("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ndata")
+                    releaseMid.await(10, TimeUnit.SECONDS)
+                    socket.send("more")
+                }
+                head.startsWith("GET /start ") -> {
+                    socket.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+                    releaseStart.await(10, TimeUnit.SECONDS)
+                    socket.send("body")
+                }
+                else -> {
+                    socket.send("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n")
+                    silentGate.await(10, TimeUnit.SECONDS)
+                }
+            }
+        })
+
+        // 1. Mid-stream pause at 0 credits well past readTimeoutMs must not time out.
+        val pausedMid = open(4) { copy(url = server.url + "mid", readTimeoutMs = 150) }
+        eventually { events.received(pausedMid) == 4 }
+        // A zero-byte grant must not falsely arm the read timeout.
+        fixture.engine.grantReadCredits(pausedMid, 0)
+        Thread.sleep(400)
+        assertTrue("paused mid-stream must stay open", events.closed.none { it.streamId == pausedMid })
+        fixture.engine.grantReadCredits(pausedMid, 4)
+        releaseMid.countDown()
+        assertEquals(ModStatus.OK.code, events.awaitClosed(pausedMid).status)
+        assertEquals("datamore", events.body(pausedMid).decodeToString())
+
+        // 2. Initial 0-credit pause well past readTimeoutMs must not time out.
+        val pausedStart = open(0) { copy(url = server.url + "start", readTimeoutMs = 150) }
+        eventually { events.heads.any { it.streamId == pausedStart } }
+        Thread.sleep(400)
+        assertTrue("paused 0-credit stream must stay open", events.closed.none { it.streamId == pausedStart })
+        fixture.engine.grantReadCredits(pausedStart, 4)
+        releaseStart.countDown()
+        assertEquals(ModStatus.OK.code, events.awaitClosed(pausedStart).status)
+        assertEquals("body", events.body(pausedStart).decodeToString())
+
+        // 3. Resuming credits against a silent peer arms readTimeoutMs and fires promptly;
+        //    extra grants while waiting must not reset the armed timer.
+        val resumesToSilence = open(0) { copy(url = server.url + "silent", readTimeoutMs = 150) }
+        eventually { events.heads.any { it.streamId == resumesToSilence } }
+        Thread.sleep(350)
+        assertTrue("still paused before first grant", events.closed.none { it.streamId == resumesToSilence })
+        fixture.engine.grantReadCredits(resumesToSilence, 4)
+        Thread.sleep(60)
+        fixture.engine.grantReadCredits(resumesToSilence, 4)
+        assertEquals(ModStatus.IO_ERROR.code, events.awaitClosed(resumesToSilence).status)
+        silentGate.countDown()
+        eventually { Timers.pending == 0 }
+    }
+
+    @Test
     fun theHeadLimitExcludesTheConnection() {
         val signal = StopSignal()
         val timeline = Timeline(signal, TimeLimits(total = 0, head = 100, idle = 0), connectMillis = 10_000)

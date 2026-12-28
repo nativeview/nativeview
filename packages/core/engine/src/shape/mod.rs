@@ -7,6 +7,7 @@
 
 pub mod builders;
 mod corner;
+pub mod dash;
 pub mod geometry;
 pub mod morph;
 mod polygon;
@@ -15,8 +16,10 @@ pub mod squircle;
 
 pub use builders::{BoxShapeExt, BoxShapeViewExt, Callout, Cutout, EdgeNotch};
 pub use corner::superellipse_corner_cubics;
+pub use dash::{ResolvedDash, box_shape_perimeter, resolve_dash_pattern, rrect_perimeter};
 pub use geometry::{
     box_shape_contains_point, box_shape_view_contains_point, emit_box_shape, emit_box_shape_view,
+    mask_image_view_contains_point, rect_shape_contains_point, resolve_circle_radius_px,
 };
 pub use morph::{
     CornerKindExt, ShapeLerp, lerp_box_shape, superellipse_from_half_corner,

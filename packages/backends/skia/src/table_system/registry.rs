@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase, RetainedTableRegistry};
+use nativeview_compositor::RetainedTableRegistry;
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
 use nativeview_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 #[cfg(test)]
 use super::PluginCanvas;
@@ -18,49 +18,6 @@ pub type SkiaTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn SkiaTableSystem
 
 /// Zero-allocation iterator over plugins matching a `u128` mask in registration paint order.
 pub type SkiaMaskedSystemsIter<'a> = MaskedSlotsIter<'a, Arc<dyn SkiaTableSystem>>;
-
-impl CompositorTableSystem for dyn SkiaTableSystem {
-    #[inline]
-    fn slot(&self) -> TableSlot {
-        SkiaTableSystem::slot(self)
-    }
-    #[inline]
-    fn paint_phase(&self) -> PluginPaintPhase {
-        SkiaTableSystem::paint_phase(self)
-    }
-    #[inline]
-    fn watched_slots(&self) -> TableSet {
-        SkiaTableSystem::watched_slots(self)
-    }
-    #[inline]
-    fn invalidates_on_children(&self) -> bool {
-        SkiaTableSystem::invalidates_on_children(self)
-    }
-    #[inline]
-    fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
-        SkiaTableSystem::prepare_batch(self, store, dirty, detached);
-    }
-    #[inline]
-    fn may_handle_remove_node(&self) -> bool {
-        SkiaTableSystem::may_handle_remove_node(self)
-    }
-    #[inline]
-    fn remove_node(&self, node: NodeId) {
-        SkiaTableSystem::remove_node(self, node);
-    }
-    #[inline]
-    fn reset(&self) {
-        SkiaTableSystem::reset(self);
-    }
-    #[inline]
-    fn suppresses_text_content(&self) -> bool {
-        SkiaTableSystem::suppresses_text_content(self)
-    }
-    #[inline]
-    fn edit_handler(&self) -> Option<&dyn nativeview_layout::EditHandler> {
-        SkiaTableSystem::edit_handler(self)
-    }
-}
 
 /// Slot-indexed registry of [`SkiaTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
 ///
@@ -74,6 +31,7 @@ pub struct SkiaTableRegistry {
     paints_directly: u128,
     external_frames: Arc<ExternalFrameRegistry>,
     wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
+    reduced_motion: bool,
     removed: RemovedNodeLog,
 }
 
@@ -93,6 +51,7 @@ impl SkiaTableRegistry {
             paints_directly: 0,
             external_frames: Arc::new(ExternalFrameRegistry::new()),
             wake_sink: None,
+            reduced_motion: false,
             removed: RemovedNodeLog::new(),
         }
     }
@@ -138,9 +97,10 @@ impl SkiaTableRegistry {
         self.external_frames.register(source)
     }
 
-    /// Registers a [`SkiaTableSystem`] plugin for its [`SkiaTableSystem::slot`] and refreshes dispatch bitmasks.
+    /// Registers a [`SkiaTableSystem`] plugin for its [`nativeview_compositor::CompositorTableSystem::slot`] and refreshes dispatch bitmasks.
     pub fn register<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         system.register_companions(self);
+        system.set_reduce_animations(self.reduced_motion);
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
         let direct = system.paints_directly();
@@ -191,6 +151,15 @@ impl SkiaTableRegistry {
         self.inner.reset();
         self.removed = RemovedNodeLog::new();
     }
+    pub(crate) fn set_reduce_animations(&mut self, reduced: bool) {
+        if self.reduced_motion != reduced {
+            self.reduced_motion = reduced;
+            for system in self.inner.iter() {
+                system.set_reduce_animations(reduced);
+            }
+        }
+    }
+
     /// Forwards OS memory pressure `level` to every registered plugin.
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
         for sys in self.inner.iter() {

@@ -278,6 +278,10 @@ void test_scene_reader_and_session_mock() {
   mock_api.set_host_event_callback = [](NvRuntimeHandle, NvHostEventCallbackFn, void*) -> int32_t {
     return NV_RUNTIME_OK;
   };
+  mock_api.set_paragraph_placeholder_measurer = [](NvRuntimeHandle, NvRuntimeLayoutParagraphPlaceholdersFn,
+                                                   void*) -> int32_t {
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

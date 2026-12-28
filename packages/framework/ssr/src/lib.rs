@@ -67,10 +67,19 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+mod crawlers;
 mod links;
+pub use crawlers::{robots_txt, sitemap_xml};
 mod options;
+mod response;
+pub use nativeview_backend_web::{
+    StreamingDocumentOptions,
+    ssr::{DocumentHead, THEME_SCRIPT_CSP},
+};
+pub use nativeview_server::ResponseControl;
 mod route;
 pub use route::{HydrationStrategy, RenderMode, RouteDelivery};
+mod soft_nav;
 #[cfg(feature = "hyper")]
 mod pool;
 pub mod reactive;
@@ -89,8 +98,8 @@ use nativeview_query::DehydrateError;
 pub use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 pub use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyCacheMode, EarlyCredentials, EarlyFetchMethod,
-    EarlyFetchSpec, EarlySyncSpec, IslandAssetSpec, PreconnectOrigin, SpeculationPolicy,
-    WebBootPlan, WebHydrationMode,
+    EarlyFetchSpec, EarlySyncSpec, IslandAssetSpec, PreconnectOrigin, SoftNavigationPolicy,
+    SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 pub use options::{
     SsrLocalPoolConfig, SsrPageOptions, StreamPlan, DEFAULT_CHANNEL_CAPACITY,

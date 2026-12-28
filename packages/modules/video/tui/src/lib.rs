@@ -252,7 +252,7 @@ impl TuiTableSystem for VideoTuiSystem {
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<VideoPlayer>(node)
-            .is_some_and(|row| row.session_id() != 0 && self.hub.is_playing(row.session_id()))
+            .is_some_and(|row| !row.session_id().is_none() && self.hub.is_playing(row.session_id().0))
     }
 
     #[inline]
@@ -269,7 +269,7 @@ impl TuiTableSystem for VideoTuiSystem {
             return false;
         }
 
-        let session_id = row.session_id();
+        let session_id = row.session_id().0;
         let playing = self.hub.is_playing(session_id);
         let show_bar = row.controls() && inner.height >= 3;
         let stage = if show_bar {
@@ -285,7 +285,7 @@ impl TuiTableSystem for VideoTuiSystem {
             let raw_frame = lease.frame();
             let turns = ((raw_frame.rotation_deg / 90) & 3) as u8;
             let mirror_x = raw_frame.is_mirrored();
-            let fit = row.fit().to_image_fit();
+            let framing = row.framing();
             let metrics = painter.metrics();
             let cell_aspect = (metrics.cell_width / metrics.cell_height.max(1.0)).max(0.25);
             let stable_key = 0x5649_4454_0000_0000u64 ^ u64::from(node.raw()).max(1);
@@ -300,7 +300,7 @@ impl TuiTableSystem for VideoTuiSystem {
                 };
                 let dst_w_px = f32::from(stage.width) * cell_aspect;
                 let dst_h_px = f32::from(stage.height);
-                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w as f32, ori_h as f32, fit)?;
+                let p = compute_placement(0.0, 0.0, dst_w_px, dst_h_px, ori_w as f32, ori_h as f32, framing)?;
                 let sx = (p.src_x.floor().max(0.0) as u32).min(ori_w.saturating_sub(1));
                 let sy = (p.src_y.floor().max(0.0) as u32).min(ori_h.saturating_sub(1));
                 let sw = (p.src_w.round().max(1.0) as u32).min(ori_w.saturating_sub(sx).max(1));

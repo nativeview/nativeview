@@ -61,7 +61,10 @@ use {function, functions};
 type Names = HashMap<(&'static str, &'static str), Run>;
 
 static FUNCTIONS: LazyLock<Names> = LazyLock::new(|| {
-    let lists = [builders::OF_BOTH, builders::OF_ONE, types::CONSTANTS, types::FUNCTIONS, types::OTHERS];
+    let lists = [
+        builders::OF_BOTH, builders::OF_ONE, builders::VALIDATED,
+        types::CONSTANTS, types::FUNCTIONS, types::OTHERS,
+    ];
     let listed = lists.into_iter().flatten().copied().flatten();
     listed.map(|f| ((f.of, f.name), f.run)).collect()
 });

@@ -50,119 +50,110 @@ public struct NvParticlesProps: Equatable, Hashable, Sendable {
         NvParticlesPolicy.particlesCoinPaletteRgba.map { UInt32(truncatingIfNeeded: $0) }
     }
 
-    public static func confetti(
-        burstSeq: UInt32 = 0,
-        count: UInt32 = 72,
-        mode: NvEmissionMode = .burst,
-        flags: UInt32 = 0
+    private static func fromPresetTuple(
+        shape: NvParticleShape,
+        emitterShape: NvEmitterShape,
+        tuple: [Int],
+        palette: [UInt32],
+        burstSeq: UInt32,
+        count: UInt32?,
+        mode: NvEmissionMode,
+        flags: UInt32
     ) -> NvParticlesProps {
-        NvParticlesProps(
-            shape: .confetti,
-            emitterShape: .line,
+        let spr = Float(tuple[4])
+        let spn = Float(tuple[7])
+        return NvParticlesProps(
+            shape: shape,
+            emitterShape: emitterShape,
             mode: mode,
             flags: flags,
             burstSeq: burstSeq,
-            count: count,
-            birthRate: 28.0,
-            lifetimeMs: 1700,
-            velocity: 380.0,
-            spreadDeg: 72.0,
+            count: count ?? UInt32(tuple[0]),
+            birthRate: Float(tuple[1]),
+            lifetimeMs: UInt32(tuple[2]),
+            velocity: Float(tuple[3]),
+            spreadDeg: spr,
             directionDeg: -90.0,
-            gravity: 460.0,
-            drag: 1.35,
-            spinSpeed: 300.0,
-            scale: 1.05,
+            gravity: Float(tuple[5] - NvParticlesPolicy.particlesPresetGravityBiasPx),
+            drag: Float(tuple[6]) / 100.0,
+            spinSpeed: spn,
+            scale: Float(tuple[8]) / 100.0,
             originX: 0.5,
-            originY: 0.72,
+            originY: Float(tuple[9]) / 100.0,
             paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
-            palette: confettiPalette
+            palette: palette
+        )
+    }
+
+    public static func confetti(
+        burstSeq: UInt32 = 0,
+        count: UInt32? = nil,
+        mode: NvEmissionMode = .burst,
+        flags: UInt32 = 0
+    ) -> NvParticlesProps {
+        fromPresetTuple(
+            shape: .confetti,
+            emitterShape: .line,
+            tuple: NvParticlesPolicy.particlesPresetConfetti,
+            palette: confettiPalette,
+            burstSeq: burstSeq,
+            count: count,
+            mode: mode,
+            flags: flags
         )
     }
 
     public static func sparkles(
         burstSeq: UInt32 = 0,
-        count: UInt32 = 48,
+        count: UInt32? = nil,
         mode: NvEmissionMode = .burst,
         flags: UInt32 = 0
     ) -> NvParticlesProps {
-        NvParticlesProps(
+        fromPresetTuple(
             shape: .sparkle,
             emitterShape: .circle,
-            mode: mode,
-            flags: flags,
+            tuple: NvParticlesPolicy.particlesPresetSparkles,
+            palette: sparklePalette,
             burstSeq: burstSeq,
             count: count,
-            birthRate: 20.0,
-            lifetimeMs: 1250,
-            velocity: 110.0,
-            spreadDeg: 360.0,
-            directionDeg: -90.0,
-            gravity: -25.0,
-            drag: 1.8,
-            spinSpeed: 140.0,
-            scale: 1.15,
-            originX: 0.5,
-            originY: 0.5,
-            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
-            palette: sparklePalette
+            mode: mode,
+            flags: flags
         )
     }
 
     public static func celebrationBurst(
         burstSeq: UInt32 = 0,
-        count: UInt32 = 96,
+        count: UInt32? = nil,
         mode: NvEmissionMode = .burst,
         flags: UInt32 = 0
     ) -> NvParticlesProps {
-        NvParticlesProps(
+        fromPresetTuple(
             shape: .star,
             emitterShape: .point,
-            mode: mode,
-            flags: flags,
+            tuple: NvParticlesPolicy.particlesPresetCelebration,
+            palette: confettiPalette,
             burstSeq: burstSeq,
             count: count,
-            birthRate: 36.0,
-            lifetimeMs: 1600,
-            velocity: 340.0,
-            spreadDeg: 360.0,
-            directionDeg: -90.0,
-            gravity: 300.0,
-            drag: 1.1,
-            spinSpeed: 260.0,
-            scale: 1.1,
-            originX: 0.5,
-            originY: 0.48,
-            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
-            palette: confettiPalette
+            mode: mode,
+            flags: flags
         )
     }
 
     public static func coinBurst(
         burstSeq: UInt32 = 0,
-        count: UInt32 = 40,
+        count: UInt32? = nil,
         mode: NvEmissionMode = .burst,
         flags: UInt32 = 0
     ) -> NvParticlesProps {
-        NvParticlesProps(
+        fromPresetTuple(
             shape: .circle,
             emitterShape: .point,
-            mode: mode,
-            flags: flags,
+            tuple: NvParticlesPolicy.particlesPresetCoin,
+            palette: coinPalette,
             burstSeq: burstSeq,
             count: count,
-            birthRate: 18.0,
-            lifetimeMs: 1450,
-            velocity: 420.0,
-            spreadDeg: 56.0,
-            directionDeg: -90.0,
-            gravity: 680.0,
-            drag: 0.65,
-            spinSpeed: 220.0,
-            scale: 1.15,
-            originX: 0.5,
-            originY: 0.75,
-            paletteLen: UInt32(NvParticlesPolicy.particlesMaxPaletteColors),
-            palette: coinPalette
+            mode: mode,
+            flags: flags
         )
     }
 

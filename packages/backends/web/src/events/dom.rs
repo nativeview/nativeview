@@ -223,6 +223,9 @@ pub(crate) struct RootEventDelegator {
     keep_focus: Option<DomListenerGuard>,
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
+    paste: Option<DomListenerGuard>,
+    beforematch: Option<DomListenerGuard>,
+    window_blur: Option<DomListenerGuard>,
     /// Lazy trait-object slots (`None` until a writer marks the corresponding `UsageWitness`).
     scroll_events: Option<Box<dyn ScrollEventsHook>>,
     key_events: Option<Box<dyn KeyEventsHook>>,
@@ -255,14 +258,9 @@ impl RootEventDelegator {
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
             programmatic_snap_guard: Rc::clone(&backend.programmatic_snap_guard),
             dropped_files: Rc::clone(&backend.dropped_files),
-            click: None,
-            keep_focus: None,
-            focusin: None,
-            focusout: None,
-            scroll_events: None,
-            key_events: None,
-            pointer_events: None,
-            drag_events: None,
+            click: None, keep_focus: None, focusin: None, focusout: None, paste: None,
+            beforematch: None, window_blur: None,
+            scroll_events: None, key_events: None, pointer_events: None, drag_events: None,
             suspended: false,
         }
     }
@@ -272,12 +270,13 @@ impl RootEventDelegator {
         suspended: bool,
         st: &WebEventState,
         registry: &WebTableRegistry,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
     ) {
         if self.suspended == suspended {
             return;
         }
         self.suspended = suspended;
-        self.sync_listeners(st, registry);
+        self.sync_listeners(st, registry, live_elements);
     }
 
     #[inline]
@@ -324,7 +323,12 @@ impl RootEventDelegator {
 
     /// Synchronizes DOM listener attachment against the tracker's refcounts and the registered
     /// interceptors (`0 -> 1` attach, `1 -> 0` detach).
-    pub(crate) fn sync_listeners(&mut self, st: &WebEventState, registry: &WebTableRegistry) {
+    pub(crate) fn sync_listeners(
+        &mut self,
+        st: &WebEventState,
+        registry: &WebTableRegistry,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+    ) {
         if self.synced_registry_rev != registry.revision() {
             let mut list = self.control_systems.borrow_mut();
             list.clear();
@@ -349,15 +353,31 @@ impl RootEventDelegator {
             });
         }
 
+        let want_vis = st.want_visibility_observer();
         let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press);
-        let want_focusin = st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus);
-        let want_focusout =
-            st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur) || any_control_active;
+        let want_focusin =
+            st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus) || want_vis;
+        let want_focusout = st.tracker.has_active_of::<Interaction>(InteractionEvent::Blur)
+            || any_control_active
+            || want_vis;
+        let want_paste = st.want_paste_listener();
 
+        let was_focusin = self.focusin.is_some();
         sync_listener_slot!(self.click, want_click, self.attach_click());
         sync_listener_slot!(self.keep_focus, st.keep_focus_count > 0, self.attach_keep_focus_mousedown());
         sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
         sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
+        if want_focusin && !was_focusin {
+            self.seed_focus_from_dom();
+        } else if !want_focusin && was_focusin {
+            self.sinks
+                .interaction
+                .borrow_mut()
+                .sync_focus_chain(&[], nativeview_tables::FocusModality::Pointer);
+        }
+        sync_listener_slot!(self.paste, want_paste, crate::events::paste::attach_paste(&self.root, self.sinks.clone()));
+        sync_listener_slot!(self.beforematch, st.until_found_count > 0, self.attach_beforematch());
+        sync_listener_slot!(self.window_blur, st.global_key_target_count > 0, self.attach_window_unfocus());
         if let Some(scroll) = ensure_scroll_events(&mut self.scroll_events) {
             scroll.sync(
                 &self.root,
@@ -379,7 +399,7 @@ impl RootEventDelegator {
             );
         }
         if let Some(pointer) = ensure_pointer_events(&mut self.pointer_events) {
-            pointer.sync(&self.root, &self.sinks, st);
+            pointer.sync(&self.root, &self.sinks, st, live_elements);
         }
         if let Some(drag) = ensure_drag_events(&mut self.drag_events, &self.dropped_files) {
             drag.sync(&self.root, &self.sinks, st);
@@ -462,7 +482,12 @@ impl RootEventDelegator {
             if me.detail() > 0 {
                 crate::wasm::focus_recovery::focus_pressed(&el, &r);
             }
-            let (x, y, detail) = (me.client_x() as f32, me.client_y() as f32, me.detail().max(1) as u32);
+            let rr = r.get_bounding_client_rect();
+            let (x, y, detail) = (
+                me.client_x() as f32 - rr.left() as f32,
+                me.client_y() as f32 - rr.top() as f32,
+                me.detail().max(0) as u32,
+            );
             sinks.emit(|q, sid, ts| q.push_press_with_detail(sid, id, ts, x, y, detail));
         })
     }
@@ -470,6 +495,7 @@ impl RootEventDelegator {
     fn attach_focusin(&self) -> DomListenerGuard {
         let r = self.root.clone();
         let sinks = self.sinks.clone();
+        let ids = RefCell::new(Vec::new());
         self.on_root("focusin", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
             if !crate::events::owned_target(&el, &r) {
@@ -478,21 +504,55 @@ impl RootEventDelegator {
             // Before the listener lookup below: a swept close may unmount listeners.
             sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
+            let fv = el.matches(":focus-visible").unwrap_or(false);
+            let modality = if fv {
+                nativeview_tables::FocusModality::Keyboard
+            } else {
+                nativeview_tables::FocusModality::Pointer
+            };
+            let tracker_changed = {
+                let mut buf = ids.borrow_mut();
+                buf.clear();
+                buf.extend(chain.iter().map(|&(id, _)| id));
+                sinks.interaction.borrow_mut().sync_focus_chain(&buf, modality)
+            };
             let focus_id = crate::events::resolve_focus_dispatch(
                 &sinks.state.borrow(),
                 chain.iter().map(|&(id, _)| id),
                 InteractionEvent::Focus,
             );
             if let Some(id) = focus_id {
-                let fv = el.matches(":focus-visible").unwrap_or(false);
                 let flags = if fv {
                     nativeview_abi::EventFlags::FOCUS_VISIBLE
                 } else {
                     nativeview_abi::EventFlags::EMPTY
                 };
                 sinks.emit(|q, sid, ts| q.push_focus_with_flags(sid, id, ts, flags));
+            } else if tracker_changed {
+                sinks.notify_interaction_refresh();
             }
         })
+    }
+
+    /// Seeds `sinks.interaction`'s focus chain from `document.activeElement` (when owned by
+    /// `self.root`) so late-attached visibility listeners or first-commit `autofocus` never miss
+    /// an already-focused element.
+    pub(crate) fn seed_focus_from_dom(&self) -> bool {
+        if let Some(el) = crate::events::root_active_element(&self.root) {
+            let chain = collect_ancestors(&el, &self.root);
+            let ids: Vec<NodeId> = chain.iter().map(|&(id, _)| id).collect();
+            let modality = if el.matches(":focus-visible").unwrap_or(false) {
+                nativeview_tables::FocusModality::Keyboard
+            } else {
+                nativeview_tables::FocusModality::Pointer
+            };
+            self.sinks.interaction.borrow_mut().sync_focus_chain(&ids, modality)
+        } else {
+            self.sinks
+                .interaction
+                .borrow_mut()
+                .sync_focus_chain(&[], nativeview_tables::FocusModality::Pointer)
+        }
     }
 
     fn attach_focusout(&self) -> DomListenerGuard {
@@ -505,6 +565,16 @@ impl RootEventDelegator {
                 return;
             }
             sinks.flush_native_changes();
+            let leaving_root = target_to_element(
+                ev.dyn_ref::<web_sys::FocusEvent>()
+                    .and_then(|fe| fe.related_target()),
+            )
+            .is_none_or(|rel| !crate::events::owned_target(&rel, &r));
+            let tracker_changed = leaving_root
+                && sinks
+                    .interaction
+                    .borrow_mut()
+                    .sync_focus_chain(&[], nativeview_tables::FocusModality::Pointer);
             let chain = collect_ancestors(&el, &r);
             let blur_id = crate::events::resolve_focus_dispatch(
                 &sinks.state.borrow(),
@@ -514,19 +584,40 @@ impl RootEventDelegator {
             let any_composing = controls.borrow().iter().any(|s| s.is_composing());
             let composing = chain.first().filter(|_| any_composing);
             if composing.is_none() && blur_id.is_none() {
+                if tracker_changed {
+                    sinks.notify_interaction_refresh();
+                }
                 return;
             }
             sinks.emit(|q, sid, ts| {
                 if let Some((id, target)) = composing {
-                    for sys in controls.borrow().iter() {
-                        sys.on_focusout_cancel(*id, target, sid, ts, q);
-                    }
+                    for sys in controls.borrow().iter() { sys.on_focusout_cancel(*id, target, sid, ts, q); }
                 }
-                if let Some(id) = blur_id {
-                    q.push_blur(sid, id, ts);
-                }
+                if let Some(id) = blur_id { q.push_blur(sid, id, ts); }
             });
         })
+    }
+
+    /// Bridges native `beforematch` (`hidden="until-found"` reveal) to `"beforematch"` custom event.
+    fn attach_beforematch(&self) -> DomListenerGuard {
+        let (r, sinks) = (self.root.clone(), self.sinks.clone());
+        self.on_root("beforematch", false, move |ev| {
+            let Some(el) = target_to_element(ev.target()) else { return };
+            if !crate::events::owned_target(&el, &r) { return; }
+            if let Some(&(id, _)) = collect_ancestors(&el, &r).first() {
+                sinks.emit(|q, sid, ts| q.push_custom(sid, id, ts, "beforematch", &[]));
+            }
+        })
+    }
+
+    /// Bridges `window` `"blur"` to `"window_blur"` on `NodeId::ROOT` so shortcuts clear held keys/chords.
+    fn attach_window_unfocus(&self) -> DomListenerGuard {
+        let sinks = self.sinks.clone();
+        let Some(win) = web_sys::window() else { return self.on_root("blur", false, |_| {}); };
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
+            sinks.emit(|q, sid, ts| q.push_custom(sid, NodeId::ROOT, ts, "window_blur", &[]));
+        });
+        DomListenerGuard::attach(win.into(), "blur", false, cb)
     }
 }
 

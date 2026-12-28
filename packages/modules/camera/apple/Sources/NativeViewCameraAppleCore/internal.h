@@ -118,6 +118,7 @@ NV_CAMERA_APPLE_AVCAPTURE_API
 @property(nonatomic, assign) uint8_t resizeMode;
 @property(nonatomic, assign) uint8_t mirrorMode;
 @property(nonatomic, assign) uint8_t orientationLock;
+@property(nonatomic, assign) NvCameraApplePreviewFraming framing;
 @end
 
 @interface NvCameraAppleSessionObj : NSObject {

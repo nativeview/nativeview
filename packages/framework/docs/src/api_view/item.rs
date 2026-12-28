@@ -5,7 +5,10 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberKind};
+use nativeview_mdx::{
+    ApiIndex, ApiItem, ApiLanguage, ApiMember, ApiMemberExample, ApiMemberKind,
+    member_prose_for_display,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Link as UiLink, link_href_modifier, use_theme, with_subtle_nav_states};
@@ -41,7 +44,7 @@ pub fn ApiItemView(
     let state = use_docs_state();
     let config = state.config();
     let krate = index.crates[crate_idx].clone();
-    let api_lang = language.to_api();
+    let api_lang = language;
     let is_rust = api_lang == ApiLanguage::Rust;
 
     let source_link = config
@@ -312,9 +315,10 @@ fn ApiMemberRow(
     let anchor_id = member.anchor_id();
     let anchor_for_press = anchor_id.clone();
 
-    let docs = (!member.docs.trim().is_empty()).then(|| {
+    let prose_source = member_prose_for_display(&member.docs, !member.examples.is_empty());
+    let docs = (!prose_source.trim().is_empty()).then(|| {
         let compiled =
-            state.with_untracked(|s| s.api_index.compile_docs(&item_route, &member.docs));
+            state.with_untracked(|s| s.api_index.compile_docs(&item_route, prose_source.as_ref()));
         Node::new()
             .test_id("docs-api-member-docs")
             .style(
@@ -327,6 +331,9 @@ fn ApiMemberRow(
                 compiled.blocks,
                 format!("api-member-{anchor_id}"),
             ))
+    });
+    let examples_view = (!member.examples.is_empty()).then(|| {
+        member_examples_view(&member.name, &member.examples, language)
     });
 
     let head: AnyView = match member.declaration_after_name(language) {
@@ -410,8 +417,74 @@ fn ApiMemberRow(
                         )
                         .child(permalink),
                 )
-                .child(docs),
+                .child(docs)
+                .child(examples_view),
         )
+}
+
+fn member_examples_view(
+    member_name: &str,
+    examples: &[ApiMemberExample],
+    default_lang: ApiLanguage,
+) -> Node {
+    let cards: Vec<AnyView> = examples
+        .iter()
+        .enumerate()
+        .map(|(idx, ex)| {
+            let ex_lang = ex
+                .language
+                .as_deref()
+                .and_then(ApiLanguage::parse)
+                .unwrap_or(default_lang);
+            let caption = ex.label.clone().map(|label| {
+                Text(label).style(move || {
+                    let theme = use_theme();
+                    text(theme.typography.caption.size, 500, theme.text.secondary)
+                })
+            });
+            let body: AnyView = if ex.language.is_some() || ex.code.contains('\n') {
+                AnyView::new(
+                    ApiSignatureView::new(ex.code.clone())
+                        .language(ex_lang)
+                        .compact(true)
+                        .boxed(true),
+                )
+            } else {
+                AnyView::new(
+                    Node::new()
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding_xy(8.0, 4.0)
+                                .radius(row_radius(&theme))
+                                .bg(theme.surface.sunken)
+                                .border(1.0, theme.border.subtle)
+                        })
+                        .child(Text(ex.code.clone()).style(move || {
+                            let theme = use_theme();
+                            text(theme.typography.label.size, 500, theme.text.primary)
+                                .font_family(theme.typography.code.family.css())
+                        })),
+                )
+            };
+            AnyView::new(
+                Node::new()
+                    .test_id(format!("docs-api-member-example-{member_name}-{idx}"))
+                    .style(TypedStyle::new().flex_col().gap(4.0).min_width_px(0.0))
+                    .child(caption)
+                    .child(body),
+            )
+        })
+        .collect();
+
+    Node::new()
+        .test_id(format!("docs-api-member-examples-{member_name}"))
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(6.0).padding_top(4.0))
+        .child(Text("Examples").style(move || {
+            let theme = use_theme();
+            text(theme.typography.caption.size, 600, theme.text.tertiary)
+        }))
+        .children(cards)
 }
 
 fn member_head_view(name: String, rest: String, language: ApiLanguage) -> AnyView {

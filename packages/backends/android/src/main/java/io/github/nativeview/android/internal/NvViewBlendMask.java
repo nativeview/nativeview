@@ -36,9 +36,17 @@ public final class NvViewBlendMask {
     /** Draws a view's body under its {@code Visual::mask_image}. */
     public static final class MaskHelper {
         private final NvMaskPainter painter = new NvMaskPainter();
+        private float density = 1f;
 
         public void set(View view, NvMaskImageView next) {
-            if (!painter.update(next)) return;
+            set(view, next, 1f);
+        }
+
+        public void set(View view, NvMaskImageView next, float nextDensity) {
+            final float d = Float.isFinite(nextDensity) && nextDensity > 0f ? nextDensity : 1f;
+            final boolean changed = painter.update(next) || Float.floatToRawIntBits(density) != Float.floatToRawIntBits(d);
+            density = d;
+            if (!changed) return;
             if (next != null) view.setWillNotDraw(false);
             view.invalidate();
         }
@@ -47,6 +55,16 @@ public final class NvViewBlendMask {
             final float w = view.getWidth(), h = view.getHeight();
             if (!painter.isActive() || !(w > 0f) || !(h > 0f)) {
                 drawBody.accept(c);
+                return;
+            }
+            if (painter.isCutout()) {
+                final int save = c.save();
+                try {
+                    painter.clipOut(c, scrollX, scrollY, w, h, density);
+                    drawBody.accept(c);
+                } finally {
+                    c.restoreToCount(save);
+                }
                 return;
             }
             final int save = c.saveLayer(scrollX, scrollY, scrollX + w, scrollY + h, null);
@@ -64,7 +82,8 @@ public final class NvViewBlendMask {
     }
 
     static void apply(
-            View view, State st, NvViewFilters.State filters, TableReader v, int row, SceneReader s, FrameHost surface) {
+            View view, State st, NvViewFilters.State filters, TableReader v, int row,
+            SceneReader s, FrameHost surface, float density) {
         final int rawMode = row < 0 ? NvTables.Values.BlendMode.NORMAL : v.u32(row, NvTables.Visual.MIX_BLEND_MODE);
         final int mode = SceneSemantics.isValidBlendMode(rawMode) ? rawMode : NvTables.Values.BlendMode.NORMAL;
         st.blendMode = mode;
@@ -80,9 +99,9 @@ public final class NvViewBlendMask {
         st.lastMaskRes = maskRes;
         if (!Objects.equals(nextMask, st.mask)) {
             st.mask = nextMask;
-            if (view instanceof NvBoxViews.MaskImageTarget) {
-                ((NvBoxViews.MaskImageTarget) view).setMaskImage(nextMask);
-            }
+        }
+        if (view instanceof NvBoxViews.MaskImageTarget) {
+            ((NvBoxViews.MaskImageTarget) view).setMaskImage(nextMask, density);
         }
     }
 

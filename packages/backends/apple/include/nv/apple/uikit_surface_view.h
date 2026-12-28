@@ -17,6 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// cold-start layout avoids a zero-inset initial frame when window geometry is already known.
 - (void)seedInitialSafeAreaInsets:(UIEdgeInsets)insets;
 
+/// Resets view-scoped window and keyboard inset observer state for view recycling (called by
+/// Fabric's `prepareForRecycle`) so reattachment pushes canonical visible or hidden geometry.
+- (void)nvResetForRecycle;
+
 @end
 
 NS_ASSUME_NONNULL_END

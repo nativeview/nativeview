@@ -8,12 +8,13 @@ use nativeview_abi::NvTextParagraphView;
 use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba};
 use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, TextDecorationStyle, TextOverflow,
-    TextTransform, WhiteSpace, WordBreak,
+    TextTransform, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::paragraph::marker::ResolvedListStyle;
 use crate::paragraph::measure::{
-    default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
+    default_measure_paragraph, default_paragraph_first_baseline, heuristic_hit_test_paragraph,
+    heuristic_layout_paragraph_placeholders, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
 };
 use crate::text_layout::{StyledRange, TextLayout};
@@ -43,6 +44,8 @@ pub struct TextStyle<F> {
     pub line_height: Length,
     /// CSS `white-space` wrapping and collapsing mode.
     pub white_space: WhiteSpace,
+    /// CSS `text-wrap` line-wrapping algorithm (`Wrap`, `NoWrap`, `Balance`, `Pretty`).
+    pub text_wrap: TextWrap,
     /// CSS `word-break` line-breaking mode.
     pub word_break: WordBreak,
     /// CSS `overflow-wrap` fallback wrapping mode.
@@ -93,6 +96,7 @@ impl<F: Default> Default for TextStyle<F> {
             letter_spacing: 0.0,
             line_height: Length::AUTO,
             white_space: WhiteSpace::Normal,
+            text_wrap: TextWrap::Wrap,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Normal,
             text_align: TextAlign::Start,
@@ -122,6 +126,7 @@ impl<F> TextStyle<F> {
             letter_spacing: self.letter_spacing,
             line_height: self.line_height,
             white_space: self.white_space,
+            text_wrap: self.text_wrap,
             word_break: self.word_break,
             overflow_wrap: self.overflow_wrap,
             text_align: self.text_align,
@@ -137,10 +142,11 @@ impl<F> TextStyle<F> {
         }
     }
 
-    /// `false` for `white-space: nowrap | pre`: lines break only at `\n`, never at `max_width`.
+    /// `false` for `white-space: nowrap | pre` or `text-wrap: nowrap`: lines break only at `\n`.
     #[inline]
     pub fn wraps(&self) -> bool {
-        !matches!(self.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
+        self.text_wrap != TextWrap::NoWrap
+            && !matches!(self.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
     }
 
     /// The line height in points, `None` for `normal` (the font's own metrics).
@@ -167,6 +173,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.letter_spacing.to_bits() == other.letter_spacing.to_bits()
             && self.line_height == other.line_height
             && self.white_space == other.white_space
+            && self.text_wrap == other.text_wrap
             && self.word_break == other.word_break
             && self.overflow_wrap == other.overflow_wrap
             && self.text_transform == other.text_transform
@@ -216,6 +223,10 @@ impl ResolvedTextStyle {
         self.map_family(|&id| store.text_res(id))
     }
 }
+
+/// Paragraph-content-local placement of one inline embedded widget box (`WidgetSpan` /
+/// `Display::InlineBlock` / `Display::InlineFlex`) computed during inline paragraph layout.
+pub type PlaceholderLayout = nativeview_abi::NvPlaceholderLayout;
 
 /// Pluggable text & multi-run paragraph measurement / baseline / caret / hit-test provider used by
 /// layout engines and text editors.
@@ -302,9 +313,41 @@ pub trait TextMeasurer: Send + Sync {
         self.measure_paragraph(paragraph, max_width)
     }
 
+    /// Measures `paragraph` and returns `(width, height, first_baseline)`, where `first_baseline`
+    /// is the distance from the content-box top to the first line's alphabetic baseline (`None`
+    /// when empty).
+    #[inline]
+    fn measure_paragraph_with_baseline(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        layout_hash: Option<u64>,
+    ) -> (f32, f32, Option<f32>) {
+        let (w, h) = self.measure_paragraph_keyed(paragraph, max_width, layout_hash);
+        (w, h, default_paragraph_first_baseline(paragraph, h))
+    }
+
+    /// Measures a paragraph containing inline embedded widget placeholders
+    /// (`NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS`) and writes each placeholder's paragraph-content-local
+    /// placement into `out`.
+    fn layout_paragraph_placeholders(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        out: &mut Vec<PlaceholderLayout>,
+    ) -> (f32, f32) {
+        heuristic_layout_paragraph_placeholders(paragraph, max_width, out)
+    }
+
     /// Clears any internal measurement cache (e.g. when viewport DPR / font metrics change).
     #[inline]
     fn clear_cache(&self) {}
+
+    /// Monotonic font/locale/scale epoch bumped whenever font resolution or glyph metrics change.
+    #[inline]
+    fn font_epoch(&self) -> u64 {
+        0
+    }
 
     /// Hit-tests content-box local `(local_x, local_y)` inside a paragraph laid out to
     /// `box_width`, returning the hit run's owning `NodeId` (`None` on trailing whitespace/miss).
@@ -383,54 +426,11 @@ impl HeuristicTextMeasurer {
 
 impl TextMeasurer for HeuristicTextMeasurer {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
-        if text.is_empty() || style.font_size == 0.0 {
-            return (0.0, 0.0);
-        }
-        let fs = if style.font_size.is_finite() && style.font_size > 0.0 {
-            style.font_size
-        } else {
-            Self::DEFAULT_FONT_SIZE
-        };
-        let sized = TextStyle { font_size: fs, ..*style };
-        let char_w = (fs * Self::CHAR_WIDTH_FACTOR + style.letter_spacing).max(0.0);
-        let line_h = sized.line_height_points().unwrap_or(fs * Self::LINE_HEIGHT_FACTOR);
-        let height = |lines: f32| {
-            let lines = lines.max(1.0);
-            let capped = if style.max_lines > 0 { lines.min(style.max_lines as f32) } else { lines };
-            capped * line_h
-        };
-        let text_cow = style.text_transform.apply_cow(text);
-        let text = text_cow.as_ref();
-        let line_widths = || text.split('\n').map(|line| line.chars().count() as f32 * char_w);
+        crate::text_layout::heuristic_measure(text, style, max_width)
+    }
 
-        match max_width.filter(|_| style.wraps()) {
-            Some(mw) if !mw.is_finite() || mw <= 0.0 => {
-                // Min-content probe (e.g. Yoga `AtMost 0` or Taffy `MinContent`).
-                (0.0, height(text.split('\n').count() as f32))
-            }
-            Some(mw) => {
-                // Allow a few-ULP float32 tolerance (~1e-5 relative/absolute) so padding+border
-                // add/sub round-trips (e.g. `(6.38_f32 + 18.0) - 18.0 = 6.3799992 < 6.3800001`)
-                // do not spuriously wrap an exact-fit single line onto two lines.
-                let wrap_eps = (mw * 1e-5).max(1e-5);
-                let (mut max_line_w, mut total_lines) = (0.0f32, 0.0f32);
-                for raw_w in line_widths() {
-                    if raw_w > mw + wrap_eps {
-                        max_line_w = max_line_w.max(mw);
-                        total_lines += ((raw_w - wrap_eps) / mw).ceil().max(1.0);
-                    } else {
-                        max_line_w = max_line_w.max(raw_w);
-                        total_lines += 1.0;
-                    }
-                }
-                (max_line_w.max(1.0).min(mw), height(total_lines))
-            }
-            None => {
-                let (max_line_w, lines) =
-                    line_widths().fold((0.0f32, 0.0f32), |(w, n), lw| (w.max(lw), n + 1.0));
-                (max_line_w.max(1.0), height(lines))
-            }
-        }
+    fn text_layout(&self, text: &str, style: &TextStyle<&str>, _ranges: &[StyledRange], max_width: Option<f32>) -> TextLayout {
+        crate::text_layout::heuristic_text_layout(text, style, max_width)
     }
 
     fn measure_paragraph(
@@ -537,8 +537,32 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
     }
 
     #[inline]
+    fn measure_paragraph_with_baseline(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        layout_hash: Option<u64>,
+    ) -> (f32, f32, Option<f32>) {
+        (**self).measure_paragraph_with_baseline(paragraph, max_width, layout_hash)
+    }
+
+    fn layout_paragraph_placeholders(
+        &self,
+        paragraph: &NvTextParagraphView,
+        max_width: Option<f32>,
+        out: &mut Vec<PlaceholderLayout>,
+    ) -> (f32, f32) {
+        (**self).layout_paragraph_placeholders(paragraph, max_width, out)
+    }
+
+    #[inline]
     fn clear_cache(&self) {
         (**self).clear_cache();
+    }
+
+    #[inline]
+    fn font_epoch(&self) -> u64 {
+        (**self).font_epoch()
     }
 
     fn hit_test_paragraph(

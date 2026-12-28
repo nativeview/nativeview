@@ -260,10 +260,10 @@ fn copied_button_recipe_edits_win_under_all_providers_and_copied_tabs_interopera
     let btn_src = fs::read_to_string(&btn_path).expect("read copied button.rs");
     let edited_btn = btn_src
         .replace(
-            "root: \"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\",",
+            "root: \"bg-primary border-primary hc:border-2\",",
             "root: \"bg-destructive border-destructive rounded-none hc:border-2\",",
         )
-        .replace("root: \"rounded-full\",", "root: \"rounded-none\",");
+        .replace("root: \"rounded-full\"", "root: \"rounded-none\"");
     assert_ne!(btn_src, edited_btn, "button recipe edit must match copied source");
     fs::write(&btn_path, edited_btn).expect("write edited button.rs");
 

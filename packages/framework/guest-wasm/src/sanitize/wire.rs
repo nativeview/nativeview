@@ -65,12 +65,12 @@ impl Nv02Sanitizer {
                     match info.map(|i| i.key) {
                         Some(k) if k == VIDEO_PLAYER_TABLE_KEY => {
                             self.sanitize_table_strings(count, body, body_pos, |s| {
-                                self.sanitize_uri("nv.video_player", s)
+                                self.sanitize_uri("nv.video_player", s).map(omit_network_bootstrap)
                             })?
                         }
                         Some(k) if k == WEB_VIEW_TABLE_KEY => {
                             self.sanitize_table_strings(count, body, body_pos, |s| {
-                                self.sanitize_webview_initial_url(s)
+                                self.sanitize_webview_initial_url(s).map(omit_network_bootstrap)
                             })?
                         }
                         Some(k) if k == LINK_TABLE_KEY => {
@@ -383,17 +383,18 @@ impl Nv02Sanitizer {
                 reason: "nv.res.mask_image blob out of bounds",
             });
         }
+        let (chunks, _) = blob.as_chunks::<4>();
         let mut stack = [0u32; MASK_IMAGE_STACK_WORDS];
         let mut heap = Vec::new();
         let words: &[u32] = if word_count <= MASK_IMAGE_STACK_WORDS {
-            for (dst, chunk) in stack[..word_count].iter_mut().zip(blob.chunks_exact(4)) {
-                *dst = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            for (dst, chunk) in stack[..word_count].iter_mut().zip(chunks.iter()) {
+                *dst = u32::from_le_bytes(*chunk);
             }
             &stack[..word_count]
         } else {
             heap.reserve_exact(word_count);
-            for chunk in blob.chunks_exact(4) {
-                heap.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            for chunk in chunks {
+                heap.push(u32::from_le_bytes(*chunk));
             }
             &heap
         };
@@ -406,7 +407,8 @@ impl Nv02Sanitizer {
         match MaskImageRes::view(validated) {
             MaskImageView::Linear { .. }
             | MaskImageView::Radial { .. }
-            | MaskImageView::Conic { .. } => Ok(None),
+            | MaskImageView::Conic { .. }
+            | MaskImageView::Cutout { .. } => Ok(None),
             MaskImageView::Image { mode, uri } => match self.sanitize_uri("nv.res.mask_image", uri)? {
                 Cow::Borrowed(_) => Ok(None),
                 Cow::Owned(new_uri) => {
@@ -481,6 +483,17 @@ impl Nv02Sanitizer {
             return Err(WireError::TrailingBytes.into());
         }
         Ok(rewritten)
+    }
+}
+
+// SSR bootstrap URLs bypass the Direct-FFI session and its network route. They
+// must stay inert in native guest frames, even if a foreign session ID becomes 0.
+// Keep local assets and inline posters. Live sessions supply the actual source.
+fn omit_network_bootstrap(value: Cow<'_, str>) -> Cow<'_, str> {
+    if super::starts_with_ascii_ci(&value, "https://") || super::starts_with_ascii_ci(&value, "http://") {
+        Cow::Owned(String::new())
+    } else {
+        value
     }
 }
 

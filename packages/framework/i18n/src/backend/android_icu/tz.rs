@@ -183,35 +183,6 @@ fn active_ext_ops() -> Option<ExtOpsGuard> {
     Some(ExtOpsGuard { ops: unsafe { &*ptr } })
 }
 
-fn call_utf8_large_into(out: &mut String, mut f: impl FnMut(*mut u8, usize) -> isize) -> bool {
-    let mut stack = [0u8; 256];
-    let n = f(stack.as_mut_ptr(), stack.len());
-    if n < 0 {
-        return false;
-    }
-    let len = n as usize;
-    if len <= stack.len() {
-        let Ok(s) = std::str::from_utf8(&stack[..len]) else {
-            return false;
-        };
-        out.push_str(s);
-        return true;
-    }
-    if len > MAX_LIST_RETRY_CAP {
-        return false;
-    }
-    let mut heap = vec![0u8; len];
-    let n2 = f(heap.as_mut_ptr(), heap.len());
-    if n2 < 0 || (n2 as usize) > heap.len() {
-        return false;
-    }
-    let Ok(s) = std::str::from_utf8(&heap[..n2 as usize]) else {
-        return false;
-    };
-    out.push_str(s);
-    true
-}
-
 /// Queries the active Android system timezone ID via `AndroidIcuExtOps`.
 #[allow(dead_code)]
 pub(crate) fn system_time_zone() -> Option<String> {
@@ -232,7 +203,7 @@ pub(crate) fn list_time_zones() -> Option<Vec<String>> {
     let ops = active_ext_ops()?;
     let func = ops.list_time_zones?;
     let mut raw = String::new();
-    if !call_utf8_large_into(&mut raw, |ptr, cap| {
+    if !super::call_utf8_capped_into::<256>(&mut raw, MAX_LIST_RETRY_CAP, |ptr, cap| {
         // SAFETY: `ptr[..cap]` is valid writable memory.
         unsafe { func(ops.ctx, ptr, cap) }
     }) {

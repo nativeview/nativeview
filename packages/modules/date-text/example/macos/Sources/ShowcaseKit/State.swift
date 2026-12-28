@@ -127,11 +127,7 @@ public enum DateTextRenderMode: String, CaseIterable, Identifiable, Sendable {
 
 /// Saturating signed 64-bit addition matching Rust `i64::saturating_add`.
 public func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
-    let (result, overflow) = lhs.addingReportingOverflow(rhs)
-    if overflow {
-        return rhs >= 0 ? Int64.max : Int64.min
-    }
-    return result
+    NvDateTextModel.satAdd(lhs, rhs)
 }
 
 /// Saturating signed 64-bit subtraction matching Rust `i64::saturating_sub`.

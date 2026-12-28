@@ -32,7 +32,7 @@ impl LongPressRec {
                     pointer_type: s.key.kind,
                     ..Self::new(self.cfg)
                 };
-                cx.rc.set_deadline(match self.cfg.min_duration_ms {
+                cx.rc.set_deadline(match self.cfg.min_duration_ms.raw() {
                     0 => cx.rc.settings.long_press_ms.0,
                     ms => ms,
                 });
@@ -72,7 +72,7 @@ impl LongPressRec {
         let duration = (common.timestamp.0 / 1_000).saturating_sub(self.start_ms);
         LongPressEvent {
             common,
-            duration_ms: duration.min(u64::from(u32::MAX)) as u32,
+            duration_ms: nativeview_abi::DurationMs(duration.min(u64::from(u32::MAX)) as u32),
             pointer_type: self.pointer_type,
         }
     }

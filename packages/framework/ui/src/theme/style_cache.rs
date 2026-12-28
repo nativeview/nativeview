@@ -6,17 +6,15 @@
 //! reactivity across every `Skin`, `Polarity`, `TenantBrand`, `Accent`, `UiDensity`, `TextScale`,
 //! `PlatformLook`, and `ChromeMaterial` change.
 
-use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use nativeview_abi::hash::HashMap;
-use nativeview_abi::{xxh64, ColorRgba, ColorScheme, Xxh64Hasher};
+use nativeview_abi::{ColorRgba, ColorScheme, Xxh64Hasher, xxh64};
 #[cfg(feature = "charts")]
 use nativeview_charts::ChartPalette;
 use nativeview_physics::{CubicBezier, SpringSpec};
 use nativeview_store::Rgba;
 use nativeview_style::__macro_support::{ConstPackedStyle, ConstStyleBuilder};
-use nativeview_style::{PackedStyle, StyleSpec, TypedStyle};
+use nativeview_style::{ClockStyleCache, PackedStyle, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{BoxShadow, ColorSchemeHint, CursorKind, Display};
 
 use super::presets::Theme;
@@ -202,8 +200,7 @@ impl Theme {
     /// Deterministic 64-bit `xxh64` visual fingerprint exhaustively covering every field of this
     /// [`Theme`] (`polarity`, `skin`, `look`, `chrome_material`, `accent`, `surface`, `state`,
     /// `text`, `border`, `status`, `syntax`, `charts`, `scrim`, `elevation`, `typography`,
-    /// `spacing`, `radius`, `motion`, `density`, `text_scale`, `explicit_text_scale`,
-    /// `base_radius`).
+    /// `spacing`, `radius`, `motion`, `density`, `text_scale`, `base_radius`).
     ///
     /// Strictly zero heap allocations (`const fn`, streaming [`Xxh64Hasher`]). Adding any new
     /// field to [`Theme`] or any nested token group fails compilation until included here.
@@ -213,60 +210,67 @@ impl Theme {
             skin,
             look,
             chrome_material,
-            accent: Accent {
-                hue,
-                chroma,
-                solid_l,
-            },
-            surface: Surface {
-                canvas,
-                base,
-                raised,
-                overlay,
-                sunken,
-                subtle,
-            },
-            state: StateLayer {
-                hover,
-                active,
-                selected,
-            },
-            text: Text {
-                primary,
-                secondary,
-                tertiary,
-                link,
-                on_accent,
-            },
-            border: Border {
-                subtle: border_subtle,
-                default: border_default,
-                strong: border_strong,
-                focus: border_focus,
-            },
-            status: Status {
-                accent: status_accent,
-                success,
-                warning,
-                danger,
-                info,
-            },
-            syntax: Syntax {
-                plain,
-                keyword,
-                type_name,
-                string,
-                comment,
-                number,
-                function,
-                macro_name,
-                attribute,
-                punctuation,
-                diff_add,
-                diff_del,
-            },
+            accent:
+                Accent {
+                    hue,
+                    chroma,
+                    solid_l,
+                },
+            surface:
+                Surface {
+                    canvas,
+                    base,
+                    raised,
+                    overlay,
+                    sunken,
+                    subtle,
+                },
+            state:
+                StateLayer {
+                    hover,
+                    active,
+                    selected,
+                },
+            text:
+                Text {
+                    primary,
+                    secondary,
+                    tertiary,
+                    link,
+                    on_accent,
+                },
+            border:
+                Border {
+                    subtle: border_subtle,
+                    default: border_default,
+                    strong: border_strong,
+                    focus: border_focus,
+                },
+            status:
+                Status {
+                    accent: status_accent,
+                    success,
+                    warning,
+                    danger,
+                    info,
+                },
+            syntax:
+                Syntax {
+                    plain,
+                    keyword,
+                    type_name,
+                    string,
+                    comment,
+                    number,
+                    function,
+                    macro_name,
+                    attribute,
+                    punctuation,
+                    diff_add,
+                    diff_del,
+                },
             #[cfg(feature = "charts")]
-            charts:
+                charts:
                 ChartPalette {
                     bg: chart_bg,
                     surface: chart_surface,
@@ -279,45 +283,48 @@ impl Theme {
                     series: chart_series,
                 },
             scrim,
-            elevation: Elevation {
-                raised: elev_raised,
-                overlay: elev_overlay,
-                modal: elev_modal,
-            },
-            typography: Typography {
-                caption,
-                label,
-                ui,
-                body,
-                docs_body,
-                serif_body,
-                title,
-                heading,
-                display_sm,
-                display_md,
-                display_lg,
-                code,
-            },
-            spacing: Spacing {
-                xs,
-                sm,
-                md,
-                lg,
-                xl,
-                xxl,
-            },
+            elevation:
+                Elevation {
+                    raised: elev_raised,
+                    overlay: elev_overlay,
+                    modal: elev_modal,
+                },
+            typography:
+                Typography {
+                    caption,
+                    label,
+                    ui,
+                    body,
+                    docs_body,
+                    serif_body,
+                    title,
+                    heading,
+                    display_sm,
+                    display_md,
+                    display_lg,
+                    code,
+                },
+            spacing:
+                Spacing {
+                    xs,
+                    sm,
+                    md,
+                    lg,
+                    xl,
+                    xxl,
+                },
             radius,
-            motion: Motion {
-                fast_ms,
-                base_ms,
-                slow_ms,
-                ease_out,
-                ease_in_out,
-                drag,
-            },
+            motion:
+                Motion {
+                    fast_ms,
+                    base_ms,
+                    slow_ms,
+                    ease_out,
+                    ease_in_out,
+                    drag,
+                },
             density,
             text_scale,
-            explicit_text_scale,
             base_radius,
         } = *self;
 
@@ -326,8 +333,7 @@ impl Theme {
             | ((skin as u32) << 4)
             | ((look as u32) << 8)
             | ((chrome_material as u32) << 12)
-            | ((density as u32) << 16)
-            | ((explicit_text_scale as u32) << 20);
+            | ((density as u32) << 16);
         h.update_u32(header);
         h.update_f32(text_scale);
         h.update_f32(hue);
@@ -430,18 +436,10 @@ impl Theme {
     }
 }
 
-#[derive(Default)]
-struct UiCacheInner {
-    map: HashMap<(u64, u64), (Arc<PackedStyle>, Cell<bool>)>,
-    clock: Vec<(u64, u64)>,
-    hand: usize,
-}
-
 /// Bounded per-`(theme_key, preset_key)` cache of pre-baked `Arc<PackedStyle>` UI presets using
 /// O(1)-amortized Clock (second-chance) eviction and re-entrancy-safe `build` execution.
 pub struct UiStyleCache {
-    max_entries: usize,
-    inner: RefCell<UiCacheInner>,
+    cache: ClockStyleCache<(u64, u64)>,
 }
 
 impl UiStyleCache {
@@ -452,8 +450,7 @@ impl UiStyleCache {
     #[inline]
     pub fn with_capacity(max_entries: usize) -> Self {
         Self {
-            max_entries: max_entries.max(1),
-            inner: RefCell::new(UiCacheInner::default()),
+            cache: ClockStyleCache::with_capacity(max_entries),
         }
     }
 
@@ -467,74 +464,26 @@ impl UiStyleCache {
         preset_key: u64,
         build: impl FnOnce(&Theme) -> TypedStyle,
     ) -> Arc<PackedStyle> {
-        let key = (theme.style_cache_key(), preset_key);
-        if let Some((hit, used)) = self.inner.borrow().map.get(&key) {
-            used.set(true);
-            return Arc::clone(hit);
-        }
-        let packed = PackedStyle::new_arc(build(theme));
-        let mut inner = self.inner.borrow_mut();
-        if let Some((existing, used)) = inner.map.get(&key) {
-            used.set(true);
-            return Arc::clone(existing);
-        }
-        if inner.map.len() >= self.max_entries {
-            let len = inner.clock.len();
-            if len == 0 {
-                inner.map.clear();
-                inner.hand = 0;
-            } else {
-                let mut hand = inner.hand % len;
-                for _ in 0..(len * 2 + 1) {
-                    let candidate = inner.clock[hand];
-                    let evict = match inner.map.get(&candidate) {
-                        Some((_, used)) if used.get() => {
-                            used.set(false);
-                            false
-                        }
-                        _ => true,
-                    };
-                    if evict {
-                        inner.map.remove(&candidate);
-                        inner.clock[hand] = key;
-                        inner.hand = (hand + 1) % len;
-                        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-                        return packed;
-                    }
-                    hand = (hand + 1) % len;
-                }
-                let victim = inner.clock[hand];
-                inner.map.remove(&victim);
-                inner.clock[hand] = key;
-                inner.hand = (hand + 1) % len;
-                inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-                return packed;
-            }
-        }
-        inner.clock.push(key);
-        inner.map.insert(key, (Arc::clone(&packed), Cell::new(false)));
-        packed
+        self.cache
+            .get_or_insert_with((theme.style_cache_key(), preset_key), || build(theme))
     }
 
     /// Number of currently cached presets.
     #[inline]
     pub fn len(&self) -> usize {
-        self.inner.borrow().map.len()
+        self.cache.len()
     }
 
     /// Returns `true` when no presets are cached.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.inner.borrow().map.is_empty()
+        self.cache.is_empty()
     }
 
     /// Clears all cached presets while retaining backing capacity.
     #[inline]
     pub fn clear(&self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.map.clear();
-        inner.clock.clear();
-        inner.hand = 0;
+        self.cache.clear();
     }
 }
 

@@ -9,19 +9,20 @@ use nativeview_abi::{ColorRgba, ColorScheme, EventBatchBuf, FrameId, NodeId, Sur
 use nativeview_app_scene::AppSceneBackend;
 use nativeview_backend_tui::terminal::input::{TerminalInput, VtInputDecoder};
 use nativeview_backend_tui::terminal::probe::{
-    color_scheme_from_bg, run_startup_probe, TerminalCaps,
+    TerminalCaps, color_scheme_from_bg, run_startup_probe,
 };
 use nativeview_backend_tui::terminal::tty::{self, TtyDriver, TtyRead};
+use nativeview_backend_tui::{LinearReader, ScreenReaderMode};
 use nativeview_clipboard::Osc52Clipboard;
 use nativeview_engine::{HotPatchMsg, TickDemand};
 use nv_runtime::{PendingReloadAckTracker, RetainedSession};
 
-use crate::scene::{register_global_app_scene, TuiAppScene};
 use crate::clipboard::{
-    register_global_clipboard, Osc52TextExchange, TerminalIo, TtyOsc52Transport,
+    Osc52TextExchange, TerminalIo, TtyOsc52Transport, register_global_clipboard,
 };
 use crate::dispatch::handle_terminal_input;
-use crate::host::{register_global_system_env, AppHost, TuiSystemEnv};
+use crate::host::{AppHost, TuiSystemEnv, register_global_system_env};
+use crate::scene::{TuiAppScene, register_global_app_scene};
 use crate::{TuiAppOptions, TuiAppSource, TuiSystems};
 
 const ESC_TIMEOUT: Duration = Duration::from_millis(35);
@@ -53,6 +54,14 @@ pub(crate) fn snapshot(
     host.backend_mut().set_screen_mode(options.screen_mode);
     let _ = host.drain_async_and_direct();
     host.commit_frame(FrameId(1))?;
+    if options.screen_reader == ScreenReaderMode::Linear {
+        let mut bytes = Vec::new();
+        render_lines(&mut host, &mut LinearReader::default(), &mut bytes);
+        return Ok(TuiSnapshot {
+            text: String::from_utf8(bytes).map_err(|e| e.to_string())?,
+            svg: String::new(),
+        });
+    }
     host.ensure_painted();
     Ok(TuiSnapshot {
         text: host.backend().snapshot_text(),
@@ -60,12 +69,22 @@ pub(crate) fn snapshot(
     })
 }
 
+fn render_lines(host: &mut AppHost, reader: &mut LinearReader, out: &mut Vec<u8>) {
+    let (store, backend) = host.store_and_backend();
+    reader.render(
+        store,
+        backend.scene().style_cascade(),
+        backend.focused_node(),
+        out,
+    );
+}
+
 /// One frame of an app as a terminal shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TuiSnapshot {
     /// The characters, one line per row.
     pub text: String,
-    /// The same frame with its colors.
+    /// The same frame with its colors, empty for an explicit linear transcript.
     pub svg: String,
 }
 
@@ -74,14 +93,6 @@ struct ContentWakeGuard(TuiSystems);
 impl Drop for ContentWakeGuard {
     fn drop(&mut self) {
         (self.0.set_wake)(None);
-    }
-}
-
-#[inline]
-fn drain_pending_title(scene: &TuiAppScene, host: &mut AppHost) {
-    if let Some(title) = scene.take_pending_title() {
-        host.backend_mut()
-            .set_window_title(if title.is_empty() { None } else { Some(title) });
     }
 }
 
@@ -122,7 +133,7 @@ fn handle_suspend_resume(
         }
         let _ = tty::take_resize_flag();
         let sz = tty.window_size().ok();
-        if tty.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
+        if !tty.is_linear() && tty.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
             tty.note_queries(2);
         }
         sz
@@ -146,15 +157,26 @@ pub(crate) fn run(
         title,
         color_scheme: theme,
         screen_mode,
+        screen_reader,
         ws_url,
         props,
     } = options;
-    let mut tty = TtyDriver::enter_with_mode(screen_mode.is_alt_screen())
-        .map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
+    let linear = screen_reader.enabled();
+    let mut reader = linear.then(LinearReader::default);
+    let mut tty = if linear {
+        TtyDriver::enter_linear()
+    } else {
+        TtyDriver::enter_with_mode(screen_mode.is_alt_screen())
+    }
+    .map_err(|e| format!("failed to enter raw TTY mode: {e}"))?;
     let mut decoder = VtInputDecoder::new();
     let mut pending_inputs: Vec<TerminalInput> = Vec::new();
-    let caps = run_startup_probe(&mut tty, &mut decoder, &mut pending_inputs, PROBE_TIMEOUT)
-        .unwrap_or_else(|_| TerminalCaps::default());
+    let caps = if linear {
+        TerminalCaps::default()
+    } else {
+        run_startup_probe(&mut tty, &mut decoder, &mut pending_inputs, PROBE_TIMEOUT)
+            .unwrap_or_default()
+    };
 
     let size = tty.window_size().unwrap_or(tty::TerminalSize {
         cols: 80,
@@ -208,7 +230,11 @@ pub(crate) fn run(
         &props,
     )?;
     host.backend_mut().configure_from_caps(&caps, size);
-    host.backend_mut().set_screen_mode(screen_mode);
+    host.backend_mut().set_screen_mode(if linear {
+        nativeview_backend_tui::ScreenMode::Inline { max_rows: None }
+    } else {
+        screen_mode
+    });
     tui_app_scene.update_viewport(host.backend().viewport());
     if let Some(pinned) = theme
         && color_scheme_from_bg(host.backend().grid().default_bg()) != pinned
@@ -268,7 +294,7 @@ pub(crate) fn run(
                 tui_app_scene.update_viewport(host.backend().viewport());
                 dirty = true;
                 let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
-                if io.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
+                if !linear && io.write_all(CELL_PIXEL_REPROBE_SEQ).is_ok() {
                     io.tty.note_queries(2);
                 }
             }
@@ -281,7 +307,7 @@ pub(crate) fn run(
             dirty = true;
         }
 
-        drain_pending_title(&tui_app_scene, &mut host);
+        tui_app_scene.drain_chrome(&mut host);
 
         // Drain incoming hot-reload messages; queue ReloadAck until after the new frame flushes.
         if let Some(ws) = session.hot_reload() {
@@ -378,8 +404,8 @@ pub(crate) fn run(
         }
         #[cfg(not(unix))]
         let _ = suspend;
-        drain_pending_title(&tui_app_scene, &mut host);
-        if requery_osc11 {
+        tui_app_scene.drain_chrome(&mut host);
+        if !linear && requery_osc11 {
             let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
             if io.write_all(OSC11_QUERY_SEQ).is_ok() {
                 io.tty.note_query();
@@ -389,7 +415,7 @@ pub(crate) fn run(
         let now_us = start.elapsed().as_micros() as u64;
         let now_ms = now_us / 1_000;
         let was_animating = host.backend().needs_next_frame();
-        let pending_chrome = host.backend().has_pending_chrome();
+        let pending_chrome = !linear && host.backend().has_pending_chrome();
         let tick_due = matches!(host.tick_demand(now_ms), TickDemand::NextFrame);
         if (dirty || was_animating || pending_chrome || tick_due)
             && session.clock().is_frame_due(now_us)
@@ -408,15 +434,24 @@ pub(crate) fn run(
                 let _ = session.services().take_pending_app_wake();
                 let _ = host.drain_async_and_direct();
                 host.commit_frame(frame_id)?;
+                if host.flush_edit_geometry_events(
+                    nativeview_abi::TimestampUs(now_us),
+                    &mut session.events_buf,
+                    &mut session.close_buf,
+                ) {
+                    host.commit_frame(session.clock_mut().next_frame(now_us))?;
+                }
                 tui_app_scene.update_viewport(host.backend().viewport());
-                drain_pending_title(&tui_app_scene, &mut host);
+                tui_app_scene.drain_chrome(&mut host);
             }
             if host.backend().needs_next_frame() && dt_s > 0.0 {
                 let (store, backend) = host.store_and_backend();
                 let _ = backend.advance_animations(store, dt_s);
             }
             ansi_out.clear();
-            if dirty || was_animating {
+            if let Some(reader) = reader.as_mut() {
+                render_lines(&mut host, reader, &mut ansi_out);
+            } else if dirty || was_animating {
                 host.ensure_painted();
                 let hw_cursor = host.backend().hardware_cursor();
                 host.backend_mut().flush(hw_cursor, &mut ansi_out);
@@ -491,14 +526,14 @@ pub(crate) fn run(
             std::thread::yield_now();
             continue;
         }
-        drain_pending_title(&tui_app_scene, &mut host);
+        tui_app_scene.drain_chrome(&mut host);
 
         // Compute poll sleep timeout: short while ESC ambiguity timer or dirty/animating pacer is
         // active; `-1` (infinite wait) when completely idle for zero-wakeup parking.
         let tick_demand = host.tick_demand(start.elapsed().as_millis() as u64);
         let active_render = dirty
             || host.backend().needs_next_frame()
-            || host.backend().has_pending_chrome()
+            || (!linear && host.backend().has_pending_chrome())
             || matches!(tick_demand, TickDemand::NextFrame);
         let poll_ms = if esc_since.is_some() {
             10
@@ -518,7 +553,7 @@ pub(crate) fn run(
                 || tty::resize_pending()
                 || tty::suspend_pending()
                 || tui_app_scene.quit_requested()
-                || tui_app_scene.has_pending_title()
+                || tui_app_scene.has_pending_chrome()
                 || session.has_pending_hot_reload()
             {
                 continue;
@@ -569,9 +604,9 @@ pub(crate) fn run(
     // status while preserving Done/Error and OSC 7577 resume), disable input reporting so pointer
     // motion cannot flood the drain, and drain in-flight queries.
     ansi_out.clear();
-    host.backend_mut().finish_inline(&mut ansi_out);
-    host.backend_mut().flush_exit_chrome(&mut ansi_out);
-    {
+    if !linear {
+        host.backend_mut().finish_inline(&mut ansi_out);
+        host.backend_mut().flush_exit_chrome(&mut ansi_out);
         let mut io = term_io.lock().unwrap_or_else(|e| e.into_inner());
         let TerminalIo { tty, decoder, .. } = &mut *io;
         if !ansi_out.is_empty() {

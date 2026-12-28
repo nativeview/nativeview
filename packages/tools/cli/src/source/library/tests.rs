@@ -154,12 +154,15 @@ pub fn App() -> impl View {
         &[dir.path().join("src")],
         std::slice::from_ref(&ui_crate_dir),
     );
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
 
     // Locate `ButtonRecipe`'s Primary root class string inside `packages/framework/ui/src/recipes/controls.rs`.
     let controls_path = ui_crate_dir.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let target_lit = "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
+    let target_lit =
+        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
     let (line, col) = line_col_of(&controls_src, target_lit);
 
     let triggers = mock_watch_loop();
@@ -181,7 +184,9 @@ pub fn App() -> impl View {
     };
     assert!(ans.can_undo);
     assert!(
-        ans.customized.as_deref().is_some_and(|s| s.contains("nativeview-ui")),
+        ans.customized
+            .as_deref()
+            .is_some_and(|s| s.contains("nativeview-ui")),
         "expected customized badge, got {:?}",
         ans.customized
     );
@@ -250,7 +255,10 @@ pub fn App() -> impl View {
         panic!("expected Source read answer");
     };
     assert!(
-        read_ans.customized.as_deref().is_some_and(|s| s.contains("Customized")),
+        read_ans
+            .customized
+            .as_deref()
+            .is_some_and(|s| s.contains("Customized")),
         "expected customized status on read: {:?}",
         read_ans.customized
     );
@@ -263,8 +271,14 @@ pub fn App() -> impl View {
         panic!("expected undo response");
     };
     assert!(!undone.saved.is_empty());
-    assert!(!copied_recipe_path.exists(), "undo must delete created recipe file");
-    assert!(!dir.path().join("src/ui").exists(), "undo must prune empty created dirs");
+    assert!(
+        !copied_recipe_path.exists(),
+        "undo must delete created recipe file"
+    );
+    assert!(
+        !dir.path().join("src/ui").exists(),
+        "undo must prune empty created dirs"
+    );
     assert!(
         !dir.path().join(".nativeview").exists(),
         "undo must prune created base snapshot dir"
@@ -307,7 +321,9 @@ pub fn App() -> impl View {
         &[dir.path().join("src")],
         std::slice::from_ref(&ui_crate_dir),
     );
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
 
     let triggers = mock_watch_loop();
     let (btn_line, btn_col) = line_col_of(lib_src, "Button(variant:");
@@ -335,7 +351,10 @@ pub fn App() -> impl View {
     assert!(btn_after.contains("pub enum ButtonVariant"), "{btn_after}");
     assert!(btn_after.contains("Spotlight,"), "{btn_after}");
     assert!(btn_after.contains("Spotlight =>"), "{btn_after}");
-    assert!(btn_after.contains("pub fn to_native_variant"), "{btn_after}");
+    assert!(
+        btn_after.contains("pub fn to_native_variant"),
+        "{btn_after}"
+    );
     assert!(
         !btn_after.contains("struct ButtonRecipe for "),
         "opened enum component must use standalone recipe!:\n{btn_after}"
@@ -345,12 +364,18 @@ pub fn App() -> impl View {
     let lib_after = fs::read_to_string(&lib_path).unwrap();
     assert!(lib_after.contains("pub mod ui;"), "{lib_after}");
     assert!(lib_after.contains("crate::ui::button::"), "{lib_after}");
-    assert!(lib_after.contains("ButtonVariant::Spotlight"), "{lib_after}");
+    assert!(
+        lib_after.contains("ButtonVariant::Spotlight"),
+        "{lib_after}"
+    );
 
     // Verify `[ui.copied.button]` recorded in `nativeview.toml`.
     let manifest = NvManifest::load_for_dir(dir.path()).unwrap();
     let copied = &manifest.ui.unwrap().copied;
-    assert!(copied.contains_key("button"), "expected button in copied: {copied:?}");
+    assert!(
+        copied.contains_key("button"),
+        "expected button in copied: {copied:?}"
+    );
 
     // Real `cargo check --offline` proves copied Button + opened ButtonVariant compiles cleanly!
     run_cargo_check(dir.path(), &ws_root);
@@ -360,7 +385,10 @@ pub fn App() -> impl View {
         panic!("expected undo response");
     };
     assert!(!btn_path.exists(), "undo must delete src/ui/button.rs");
-    assert!(!dir.path().join("src/ui").exists(), "undo must prune src/ui");
+    assert!(
+        !dir.path().join("src/ui").exists(),
+        "undo must prune src/ui"
+    );
     assert_eq!(fs::read_to_string(&lib_path).unwrap(), lib_src);
     assert_eq!(
         fs::read_to_string(dir.path().join("nativeview.toml")).unwrap(),
@@ -388,11 +416,17 @@ pub fn App() -> impl View {
     assert!(badge_ans.can_undo);
     let badge_path = dir.path().join("src/ui/badge.rs");
     let badge_after = fs::read_to_string(&badge_path).unwrap();
-    assert!(badge_after.contains("pub enum BadgeVariant"), "{badge_after}");
+    assert!(
+        badge_after.contains("pub enum BadgeVariant"),
+        "{badge_after}"
+    );
     assert!(badge_after.contains("Featured,"), "{badge_after}");
     assert!(badge_after.contains("Featured =>"), "{badge_after}");
     let lib_badge_after = fs::read_to_string(&lib_path).unwrap();
-    assert!(lib_badge_after.contains("BadgeVariant::Featured"), "{lib_badge_after}");
+    assert!(
+        lib_badge_after.contains("BadgeVariant::Featured"),
+        "{lib_badge_after}"
+    );
     run_cargo_check(dir.path(), &ws_root);
 
     let DevToolsResponse::Source(_) = sources.serve(SourceRequest::Undo, &triggers) else {
@@ -425,7 +459,10 @@ pub fn App() -> impl View {
         panic!("expected Source answer from Level 3 body edit");
     };
     let body_copied = fs::read_to_string(&badge_path).unwrap();
-    assert!(body_copied.contains("\"custom-badge-root\""), "{body_copied}");
+    assert!(
+        body_copied.contains("\"custom-badge-root\""),
+        "{body_copied}"
+    );
     assert!(
         !body_copied.contains("pub enum BadgeVariant"),
         "body edit alone must keep library BadgeVariant untouched:\n{body_copied}"
@@ -474,7 +511,9 @@ pub fn App() -> impl View {
         &[dir.path().join("src")],
         std::slice::from_ref(&ui_crate_dir),
     );
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let triggers = mock_watch_loop();
 
     // 1. Refusal for `Sheet`
@@ -486,14 +525,19 @@ pub fn App() -> impl View {
                 now: Some((sheet_l, sheet_c)),
                 ..SourcePlace::default()
             },
-            change: SourceChange::AddVariant { name: "Drawer".into() },
+            change: SourceChange::AddVariant {
+                name: "Drawer".into(),
+            },
             component: None,
         }),
         &triggers,
     );
     match sheet_resp {
         DevToolsResponse::Error { message, .. } => {
-            assert!(message.contains("Sheet") && message.contains("SheetRecipe"), "{message}");
+            assert!(
+                message.contains("Sheet") && message.contains("SheetRecipe"),
+                "{message}"
+            );
         }
         other => panic!("expected Sheet refusal, got {other:?}"),
     }
@@ -507,14 +551,19 @@ pub fn App() -> impl View {
                 now: Some((slider_l, slider_c)),
                 ..SourcePlace::default()
             },
-            change: SourceChange::AddVariant { name: "Thick".into() },
+            change: SourceChange::AddVariant {
+                name: "Thick".into(),
+            },
             component: None,
         }),
         &triggers,
     );
     match slider_resp {
         DevToolsResponse::Error { message, .. } => {
-            assert!(message.contains("Slider") && message.contains("SliderRecipe"), "{message}");
+            assert!(
+                message.contains("Slider") && message.contains("SliderRecipe"),
+                "{message}"
+            );
         }
         other => panic!("expected Slider refusal, got {other:?}"),
     }
@@ -589,7 +638,9 @@ pub fn App() -> impl View {
                 now: Some((btn_call_l, btn_call_c)),
                 ..SourcePlace::default()
             },
-            change: SourceChange::AddVariant { name: "Pill".into() },
+            change: SourceChange::AddVariant {
+                name: "Pill".into(),
+            },
             component: None,
         }),
         &triggers,

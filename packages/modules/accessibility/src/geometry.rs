@@ -221,9 +221,15 @@ pub(crate) fn is_node_excluded(
     {
         return true;
     }
+    if store
+        .try_row::<nativeview_tables::tables::Interaction>(id)
+        .is_some_and(|i| i.inert())
+    {
+        return true;
+    }
     store
         .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.hidden())
+        .is_some_and(|a| a.hidden() || a.until_found())
 }
 
 /// Returns `true` when `id` or any ancestor up to [`NodeId::ROOT`] is excluded from the

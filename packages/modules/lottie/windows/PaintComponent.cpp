@@ -1,4 +1,4 @@
-#include <nv/lottie/windows/lottie_view.hpp>
+#include <nv/lottie/windows/view.hpp>
 #include <nv/lottie/windows/paint_component.hpp>
 
 #if defined(_WIN32)

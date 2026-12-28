@@ -301,6 +301,8 @@ std::optional<charts::ChartSelection> NvChartRenderer::hit_test(double width, do
 
 struct NvChartWidget::Impl {
   GtkWidget* drawing_area = nullptr;
+  GtkEventController* click_controller = nullptr;
+  gulong click_handler_id = 0u;
   NvChartRenderer renderer;
   SelectCallback on_select;
 
@@ -326,12 +328,22 @@ NvChartWidget::NvChartWidget() : impl_(std::make_unique<Impl>()) {
   g_object_ref_sink(impl_->drawing_area);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(impl_->drawing_area), &Impl::on_draw, impl_.get(), nullptr);
   GtkGesture* click = gtk_gesture_click_new();
-  g_signal_connect(click, "released", G_CALLBACK(&Impl::on_click_released), impl_.get());
-  gtk_widget_add_controller(impl_->drawing_area, GTK_EVENT_CONTROLLER(click));
+  impl_->click_controller = GTK_EVENT_CONTROLLER(click);
+  impl_->click_handler_id =
+      g_signal_connect(click, "released", G_CALLBACK(&Impl::on_click_released), impl_.get());
+  gtk_widget_add_controller(impl_->drawing_area, impl_->click_controller);
 }
 
 NvChartWidget::~NvChartWidget() {
   if (impl_ && impl_->drawing_area != nullptr) {
+    if (impl_->click_controller != nullptr) {
+      if (impl_->click_handler_id != 0u) {
+        g_signal_handler_disconnect(impl_->click_controller, impl_->click_handler_id);
+        impl_->click_handler_id = 0u;
+      }
+      gtk_widget_remove_controller(impl_->drawing_area, impl_->click_controller);
+      impl_->click_controller = nullptr;
+    }
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(impl_->drawing_area), nullptr, nullptr, nullptr);
     g_object_unref(impl_->drawing_area);
     impl_->drawing_area = nullptr;

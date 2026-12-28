@@ -255,7 +255,7 @@ fn write_list<T>(name: &str, items: &[T], each: impl Fn(&T, &mut String), out: &
 /// One animation's longhands under reduced motion.
 struct ReducedEntry<'a> {
     name: Option<&'a str>,
-    duration_ms: u32,
+    duration_ms: Option<u32>,
     delay_ms: u32,
     paused: bool,
 }
@@ -267,6 +267,12 @@ pub fn compile_animations(
     specs: AnimationsView<'_>,
     authored: Transform2D,
     naming: CssClassNaming,
+) -> Option<CompiledAnimationRule> {
+    compile_with_scroll(specs, authored, naming, &[])
+}
+
+pub(super) fn compile_with_scroll(
+    specs: AnimationsView<'_>, authored: Transform2D, naming: CssClassNaming, scroll: &[bool],
 ) -> Option<CompiledAnimationRule> {
     if specs.is_empty() {
         return None;
@@ -294,6 +300,9 @@ pub fn compile_animations(
         fades.push(fade);
     }
 
+    // Scroll names are defined only by the @supports rule. Their fallback is inert
+    // without scroll timelines, while ordinary animations continue to run.
+    let scroll_names: Vec<_> = (0..scroll.len()).map(|i| format!("var(--nv-scroll-name-{i},none)")).collect();
     let mut decls = String::new();
     let legacy = specs.iter().any(|s| legacy_fallback(s.default_easing()).is_some());
     for pass in [true, false] {
@@ -307,16 +316,34 @@ pub fn compile_animations(
             }
             write_animation_entry(spec, name, pass, &mut decls);
         }
+        // A var() in the shorthand would defer syntax validation until computed
+        // value time, losing the legacy fallback when linear() is unsupported.
+        for _ in scroll {
+            decls.push_str(",0ms linear both none");
+        }
+        decls.push(';');
+    }
+    if !scroll.is_empty() {
+        decls.push_str("animation-name:");
+        decls.push_str(&names.join(","));
+        decls.push(',');
+        decls.push_str(&scroll_names.join(","));
+        decls.push_str(";animation-duration:");
+        for spec in specs.iter() {
+            write_u64(&mut decls, u64::from(spec.duration_ms().0));
+            decls.push_str("ms,");
+        }
+        decls.push_str(&vec!["var(--nv-scroll-duration,0ms)"; scroll.len()].join(","));
         decls.push(';');
     }
 
-    let reduced: Vec<ReducedEntry<'_>> = specs
+    let mut reduced: Vec<ReducedEntry<'_>> = specs
         .iter()
         .zip(names.iter().zip(&fades))
         .map(|(spec, (name, fade))| {
             let mut e = ReducedEntry {
                 name: Some(name.as_str()),
-                duration_ms: spec.duration_ms().0,
+                duration_ms: Some(spec.duration_ms().0),
                 delay_ms: spec.delay_ms().0,
                 paused: spec.play_state() == AnimationPlayState::Paused,
             };
@@ -324,7 +351,7 @@ pub fn compile_animations(
                 ReducedMotionBehavior::InstantEnd => {
                     let finite = matches!(spec.iteration_count(), IterationCount::Finite(_));
                     if finite && spec.fill_mode().fills_forwards() {
-                        (e.duration_ms, e.delay_ms) = (0, 0);
+                        (e.duration_ms, e.delay_ms) = (Some(0), 0);
                     } else {
                         e.name = None;
                     }
@@ -336,7 +363,11 @@ pub fn compile_animations(
             e
         })
         .collect();
-    let reduced_motion_rule = specs.iter().any(|s| s.reduced_motion() != ReducedMotionBehavior::Keep).then(|| {
+    reduced.extend(scroll_names.iter().zip(scroll).map(|(name, &instant)| ReducedEntry {
+        name: (!instant).then_some(name.as_str()), duration_ms: None, delay_ms: 0, paused: false,
+    }));
+    let reduce = specs.iter().any(|s| s.reduced_motion() != ReducedMotionBehavior::Keep) || scroll.contains(&true);
+    let reduced_motion_rule = reduce.then(|| {
         let rm = if reduced.iter().all(|e| e.name.is_none()) {
             REDUCED_MOTION_ALL_NONE.to_owned()
         } else {
@@ -346,7 +377,10 @@ pub fn compile_animations(
                 write_u64(o, u64::from(v));
                 o.push_str("ms");
             };
-            write_list("animation-duration", &reduced, |e, o| ms(e.duration_ms, o), &mut rm);
+            write_list("animation-duration", &reduced, |e, o| match e.duration_ms {
+                Some(d) => ms(d, o),
+                None => o.push_str("var(--nv-scroll-duration,0ms)"),
+            }, &mut rm);
             write_list("animation-delay", &reduced, |e, o| ms(e.delay_ms, o), &mut rm);
             write_list(
                 "animation-play-state",

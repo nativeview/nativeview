@@ -115,16 +115,14 @@ public struct NvChart: View {
     }
 
     private var isInteractive: Bool {
-        guard onSelect != nil, let kind = model?.spec.kind else { return false }
-        return kind == .treemap || kind == .heatmap
+        onSelect != nil && model != nil
     }
 
-    /// Resolves a tap at `point` inside `size` and invokes `onSelect` when a selectable tile/cell is hit.
+    /// Resolves a tap at `point` inside `size` and invokes `onSelect` when any chart element is hit.
     @discardableResult
     public nonisolated func handleTap(at point: CGPoint, in size: CGSize) -> NvChartSelection? {
         guard let onSelect,
               let spec = model?.spec,
-              spec.kind == .treemap || spec.kind == .heatmap,
               size.width > 0, size.height > 0
         else { return nil }
         guard let hit = NvChartLayout.hitTestChart(

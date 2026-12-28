@@ -178,14 +178,17 @@ fn cross_fade_flies_both_elements_with_compensated_alpha_then_hides_the_covered_
     let fade = cfg().transition(SharedTransitionMode::CrossFade);
     let a = with_source(&mut t, fade);
     let b = mount_target(&mut t, fade, None);
+    let morph = crate::SharedSurfaceMorph::new(Key64::of("card")).bridge_blur(true);
     let mut saw_mid = false;
     for _ in 0..200 {
         if !t.eng.needs_tick() {
             break;
         }
         assert_hero(t.visual(a), t.visual(b), 1e-2);
-        assert!(t.eng.pose(a).is_some_and(|p| p.promote));
+        assert!(t.eng.pose(a).is_some_and(|p| p.promote && p.inert));
+        assert!(!t.eng.pose(b).is_some_and(|p| p.inert));
         let p = t.eng.flight_of(b).unwrap().sample().progress.clamp(0.0, 1.0);
+        assert_eq!(morph.blur_px(&t.eng, a), morph.blur_px(&t.eng, b));
         let (src, dst) = alpha_compensated_crossfade(p);
         assert!((t.opacity(a) - src).abs() < 1e-5 && (t.opacity(b) - dst).abs() < 1e-5);
         let coverage = 1.0 - (1.0 - t.opacity(a)) * (1.0 - t.opacity(b));
@@ -195,6 +198,7 @@ fn cross_fade_flies_both_elements_with_compensated_alpha_then_hides_the_covered_
     }
     assert!(saw_mid);
     assert_eq!(t.opacity(a), 0.0, "the covered owner stays hidden");
+    assert!(t.eng.pose(a).unwrap().inert);
     assert!(t.eng.pose(b).is_none());
     // Popping the top owner reveals the source, which flies back from the departed target.
     remove(&mut t, b);
@@ -300,4 +304,46 @@ fn reduced_motion_shared_modes() {
     assert!(!t.eng.needs_tick());
     assert_eq!((t.opacity(a), t.opacity(b)), (0.0, 1.0));
     assert!(t.eng.pose(b).is_none_or(|p| !p.promote), "no movement, no promotion");
+}
+
+#[test]
+fn closing_flight_tracks_scaled_scroll_without_teleporting_the_live_surface() {
+    use nativeview_tables::tables::Transform;
+    let mut t = Harness::new();
+    let (page, thumb) = t.commit(|tx| {
+        let page = node(tx, NodeId::ROOT, None);
+        tx.edit::<Transform>(page).scale_x(1.5).scale_y(2.0);
+        (page, node(tx, page, shared("card", cfg())))
+    });
+    t.rects.insert(page, rect(0.0, 0.0, 300.0, 600.0));
+    t.rects.insert(thumb, OTHER);
+    t.layout();
+    let detail = mount_target(&mut t, cfg(), None);
+    t.settle();
+    t.scroll(page, 8.0, 120.0);
+    let mut destination = t.visual(thumb);
+    remove(&mut t, detail);
+    assert_hero(t.visual(thumb), h(HERO), 0.001);
+    t.tick(7);
+    let (before, velocity) = (t.visual(thumb), t.velocity(thumb));
+    t.scroll(page, 16.0, 145.0);
+    destination.x -= 12.0;
+    destination.y -= 50.0;
+    assert_hero(t.visual(thumb), before, 0.001);
+    assert_eq!(t.velocity(thumb), velocity);
+    t.eng.scrub_shared(Key64::of("card"), 1.0, (0.0, 0.0));
+    assert_hero(t.visual(thumb), destination, 0.001);
+}
+
+#[test]
+fn shared_surface_blur_uses_the_scrubbed_flight_clock() {
+    let mut t = Harness::new();
+    let morph = crate::SharedSurfaceMorph::new(Key64::of("card")).bridge_blur(true);
+    let source = with_source(&mut t, cfg());
+    let target = mount_target(&mut t, cfg(), Some(source));
+    assert_eq!(morph.blur_px(&t.eng, target), 0.0);
+    assert!(t.eng.scrub_shared(morph.projection().layout_id, 0.5, (0.0, 0.0)));
+    assert!((morph.blur_px(&t.eng, target) - 2.0).abs() < 0.001);
+    t.eng.set_preference(MotionPreference::Reduce);
+    assert_eq!(morph.blur_px(&t.eng, target), 0.0);
 }

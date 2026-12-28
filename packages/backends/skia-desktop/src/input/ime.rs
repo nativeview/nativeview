@@ -50,6 +50,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         if outcome.visual_changed {
             self.mark_a11y_dirty(focused_id);
         }
+        {
+            let store = self.replica.store();
+            let backend = self.replica.backend();
+            let _ = backend.sync_edit_geometry_events(store, surface_id, ts, &mut events);
+        }
         if !events.is_empty() {
             self.dispatch_and_redraw(&events)?;
         } else if outcome.visual_changed {

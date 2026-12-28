@@ -96,7 +96,7 @@ pub(crate) fn resolve_stepper_state(
     let dec_disabled = !can_decrement(value, min, max, wraps, disabled);
     let inc_disabled = !can_increment(value, min, max, wraps, disabled);
     let button_tab_index = if let Some(ti) = core.tab_index {
-        Some(ti)
+        Some(ti.raw())
     } else if !core.focusable {
         Some(-1)
     } else {

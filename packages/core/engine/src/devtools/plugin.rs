@@ -49,12 +49,7 @@ impl PluginValue {
     /// Builds a map value from key-value pairs.
     #[inline]
     pub fn map(entries: impl IntoIterator<Item = (impl Into<String>, PluginValue)>) -> Self {
-        Self::Map(
-            entries
-                .into_iter()
-                .map(|(k, v)| (k.into(), v))
-                .collect(),
-        )
+        Self::Map(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
     }
 
     /// Builds a list value.
@@ -242,8 +237,8 @@ pub enum PluginUiEventKind {
 /// Targeted UI event forwarded from a mirrored DevTools plugin view back to the plugin surface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginUiEvent {
-    /// Remote plugin [`NodeId`] raw value (resolved via `SubtreeMirror::local_to_remote`).
-    pub node_id: u32,
+    /// Remote plugin [`NodeId`] (resolved via `SubtreeMirror::local_to_remote`).
+    pub node_id: NodeId,
     /// Concrete event payload.
     pub kind: PluginUiEventKind,
 }
@@ -423,7 +418,11 @@ impl PluginRegistry {
             for entry in &guard.1 {
                 let needs_install = match self.plugins.iter().find(|p| p.id == entry.id) {
                     None => true,
-                    Some(existing) if existing.from_global && existing.global_gen != entry.generation => true,
+                    Some(existing)
+                        if existing.from_global && existing.global_gen != entry.generation =>
+                    {
+                        true
+                    }
                     Some(_) => false,
                 };
                 if needs_install {
@@ -432,9 +431,8 @@ impl PluginRegistry {
             }
             out
         });
-        let live_global_ids: Vec<String> = GLOBAL_PLUGINS.with(|cell| {
-            cell.borrow().1.iter().map(|e| e.id.clone()).collect()
-        });
+        let live_global_ids: Vec<String> =
+            GLOBAL_PLUGINS.with(|cell| cell.borrow().1.iter().map(|e| e.id.clone()).collect());
         self.plugins
             .retain(|p| !p.from_global || live_global_ids.iter().any(|id| id == &p.id));
         for (id, epoch, plugin) in to_install {

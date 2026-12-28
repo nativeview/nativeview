@@ -70,35 +70,19 @@ public struct NvFontSettingsView: Equatable, Sendable {
         self.count = count
     }
 
-    @inline(__always)
-    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
-        UInt32(bytes[off])
-            | (UInt32(bytes[off + 1]) << 8)
-            | (UInt32(bytes[off + 2]) << 16)
-            | (UInt32(bytes[off + 3]) << 24)
-    }
-
-    @inline(__always)
-    private static func loadU32(_ bytes: [UInt8], at off: Int) -> UInt32 {
-        UInt32(bytes[off])
-            | (UInt32(bytes[off + 1]) << 8)
-            | (UInt32(bytes[off + 2]) << 16)
-            | (UInt32(bytes[off + 3]) << 24)
-    }
-
     private static func validate(_ bytes: UnsafeRawBufferPointer, features: Bool) -> Int? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
-        let countU32 = loadU32(bytes, at: 0)
+        let countU32 = NvLittleEndian.loadU32(bytes, at: 0)
         guard countU32 <= UInt32(maxAxes) else { return nil }
         let count = Int(countU32)
         guard bytes.count == (1 + count * 2) * 4 else { return nil }
         var prevTag: UInt32 = 0
         for i in 0..<count {
             let off = (1 + i * 2) * 4
-            let tag = loadU32(bytes, at: off)
+            let tag = NvLittleEndian.loadU32(bytes, at: off)
             guard NvOpenTypeSetting.isValidTag(tag), (i == 0 || tag > prevTag) else { return nil }
             prevTag = tag
-            let bits = loadU32(bytes, at: off + 4)
+            let bits = NvLittleEndian.loadU32(bytes, at: off + 4)
             let v = Float(bitPattern: bits)
             guard bits != negZeroBits, v.isFinite else { return nil }
             if features, v < 0 || v > maxFeatureValue || v.rounded(.towardZero) != v { return nil }
@@ -115,8 +99,8 @@ public struct NvFontSettingsView: Equatable, Sendable {
         out.reserveCapacity(count)
         for i in 0..<count {
             let off = (1 + i * 2) * 4
-            let tag = loadU32(bytes, at: off)
-            let v = Float(bitPattern: loadU32(bytes, at: off + 4))
+            let tag = NvLittleEndian.loadU32(bytes, at: off)
+            let v = Float(bitPattern: NvLittleEndian.loadU32(bytes, at: off + 4))
             out.append(NvOpenTypeSetting(tagBeU32: tag, value: v)!)
         }
         return out
@@ -132,12 +116,12 @@ public struct NvFontSettingsView: Equatable, Sendable {
 
     public func tagWord(at index: Int) -> UInt32 {
         precondition(index >= 0 && index < count)
-        return Self.loadU32(bytes, at: (1 + index * 2) * 4)
+        return NvLittleEndian.loadU32(bytes, at: (1 + index * 2) * 4)
     }
 
     public func value(at index: Int) -> Float {
         precondition(index >= 0 && index < count)
-        return Float(bitPattern: Self.loadU32(bytes, at: (1 + index * 2) * 4 + 4))
+        return Float(bitPattern: NvLittleEndian.loadU32(bytes, at: (1 + index * 2) * 4 + 4))
     }
 
     public func setting(at index: Int) -> NvOpenTypeSetting {
@@ -194,14 +178,10 @@ public struct NvFontSettingsView: Equatable, Sendable {
         list.sort { $0.tagBeU32 < $1.tagBeU32 }
         var out: [UInt8] = []
         out.reserveCapacity((1 + list.count * 2) * 4)
-        func putU32(_ v: UInt32) {
-            out.append(UInt8(v & 0xFF)); out.append(UInt8((v >> 8) & 0xFF))
-            out.append(UInt8((v >> 16) & 0xFF)); out.append(UInt8((v >> 24) & 0xFF))
-        }
-        putU32(UInt32(list.count))
+        NvLittleEndian.appendU32(UInt32(list.count), to: &out)
         for a in list {
-            putU32(a.tagBeU32)
-            putU32(a.value.bitPattern)
+            NvLittleEndian.appendU32(a.tagBeU32, to: &out)
+            NvLittleEndian.appendU32(a.value.bitPattern, to: &out)
         }
         return out
     }

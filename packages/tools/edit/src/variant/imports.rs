@@ -23,12 +23,19 @@ pub(crate) fn active_variant_at_call(
 ) -> Option<String> {
     let tables = LexTables::tokenize(use_text).ok()?;
     let source = Source::new(tables.lex(use_text));
-    let at = source.lex.tokens.binary_search_by_key(&use_offset, |t| t.start).ok()?;
+    let at = source
+        .lex
+        .tokens
+        .binary_search_by_key(&use_offset, |t| t.start)
+        .ok()?;
     let call = source.call(at).ok()?;
     let span = source.given(&call, prop_name, &[]).ok()??;
     let expr = span.slice(use_text).trim();
     let variant = expr.rsplit("::").next()?.trim();
-    axis.arms.iter().any(|a| a.key == variant).then(|| variant.to_owned())
+    axis.arms
+        .iter()
+        .any(|a| a.key == variant)
+        .then(|| variant.to_owned())
 }
 
 /// Plans edits to switch `(use_path, use_offset)` to pass `<prop_name>: <Enum>::<variant_name>`
@@ -49,10 +56,14 @@ pub(crate) fn plan_call_site_and_imports(
         .document(use_path)
         .ok_or_else(|| EditError::MissingFile(use_path.to_path_buf()))?;
     let use_text = use_doc.text();
-    let tables =
-        LexTables::tokenize(use_text).map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
+    let tables = LexTables::tokenize(use_text)
+        .map_err(|e| EditError::Syntax(SyntaxError::from(e).to_string()))?;
     let source = Source::new(tables.lex(use_text));
-    let at = source.lex.tokens.binary_search_by_key(&use_offset, |t| t.start).map_err(|_| EditError::NoCode)?;
+    let at = source
+        .lex
+        .tokens
+        .binary_search_by_key(&use_offset, |t| t.start)
+        .map_err(|_| EditError::NoCode)?;
     let call = source.call(at)?;
 
     // Determine whether the call uses a module prefix (e.g. `metrics::KpiCard(...)` or
@@ -68,14 +79,25 @@ pub(crate) fn plan_call_site_and_imports(
         .document(def_path)
         .and_then(|d| {
             let off = crate::signature::component(d.text(), comp_name)?;
-            Some(params(d.text(), off)?.into_iter().filter(|p| !p.optional).map(|p| p.name).collect())
+            Some(
+                params(d.text(), off)?
+                    .into_iter()
+                    .filter(|p| !p.optional)
+                    .map(|p| p.name)
+                    .collect(),
+            )
         })
         .unwrap_or_default();
 
-    let edit = Edit::Set { input: Input::Named(prop_name.to_owned()), value: variant_expr };
+    let edit = Edit::Set {
+        input: Input::Named(prop_name.to_owned()),
+        value: variant_expr,
+    };
     let patch = use_doc.patch(use_offset, &required, &edit)?;
     if !patch.is_empty() {
-        out.entry(use_path.to_path_buf()).or_default().extend(patch.changes().iter().cloned());
+        out.entry(use_path.to_path_buf())
+            .or_default()
+            .extend(patch.changes().iter().cloned());
     }
 
     // If call site is in a different file, ensure `<enum_name>` is imported alongside `<comp_name>`
@@ -101,7 +123,9 @@ pub(crate) fn plan_call_site_and_imports(
                 if updated_reexports.contains(path) {
                     continue;
                 }
-                let Ok(re_tables) = LexTables::tokenize(text) else { continue };
+                let Ok(re_tables) = LexTables::tokenize(text) else {
+                    continue;
+                };
                 let re_lex = re_tables.lex(text);
                 let cur_mod = module_path_of(path);
                 let filter = |prefix: &[String]| {
@@ -136,7 +160,9 @@ pub(crate) fn plan_call_site_and_imports(
                 matches_exporting_module(use_mod.as_deref(), prefix, &exporting_modules)
             };
             let change = add_sibling_to_use(&source.lex, comp_name, enum_name, false, &filter)
-                .or_else(|| add_sibling_to_use(&source.lex, comp_name, enum_name, false, &|_| true));
+                .or_else(|| {
+                    add_sibling_to_use(&source.lex, comp_name, enum_name, false, &|_| true)
+                });
             if let Some(change) = change {
                 out.entry(use_path.to_path_buf()).or_default().push(change);
             }
@@ -414,7 +440,11 @@ fn find_leaf_in_use_tree(
                 full_prefix.extend(cur_segs.iter().cloned());
                 if prefix_matches(&full_prefix) {
                     let in_direct_group = in_group_depth > 0 && cur_segs.is_empty();
-                    return Some(UseLeafMatch { tok: i, leaf_end_tok, in_direct_group });
+                    return Some(UseLeafMatch {
+                        tok: i,
+                        leaf_end_tok,
+                        in_direct_group,
+                    });
                 }
             }
             cur_segs.clear();
@@ -443,6 +473,9 @@ fn insert_into_use_tree(
         let leaf_start = lex.tokens[m.tok].start;
         let leaf_end = lex.tokens[m.leaf_end_tok].end;
         let leaf_text = &lex.src[leaf_start..leaf_end];
-        Some(Change::new(leaf_start..leaf_end, format!("{{{leaf_text}, {enum_name}}}")))
+        Some(Change::new(
+            leaf_start..leaf_end,
+            format!("{{{leaf_text}, {enum_name}}}"),
+        ))
     }
 }

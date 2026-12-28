@@ -11,6 +11,7 @@ const noopEvents: HybridVideoEvents = {
   progress: () => _nv.ModStatus.Ok,
   ended: () => _nv.ModStatus.Ok,
   error: () => _nv.ModStatus.Ok,
+  pipChanged: () => _nv.ModStatus.Ok,
 };
 
 function main(): void {

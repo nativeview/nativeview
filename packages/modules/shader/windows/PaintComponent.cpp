@@ -2,7 +2,7 @@
 // `D2D1_ALPHA_MODE_PREMULTIPLIED`) evaluated via `nv::shader_cxx` with rounded / squircle clip-to-bounds
 // and COM-referenced render-target / device-lost cleanup.
 #include <nv/shader/windows/paint_component.hpp>
-#include <nv/shader/windows/shader_renderer.hpp>
+#include <nv/shader/windows/renderer.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>

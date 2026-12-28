@@ -303,7 +303,7 @@ impl NodeGestures {
             entries => {
                 c.groups.push(GroupDesc {
                     op: Composition::Race,
-                    parent: NO_PARENT,
+                    parent: crate::graph::GestureGroupIndex::NONE,
                     position: 0,
                     implicit: true,
                 });
@@ -412,7 +412,7 @@ impl Compiler {
                 self.leaves.push(LeafDesc {
                     recognizer: *r,
                     priority,
-                    parent,
+                    parent: crate::graph::GestureGroupIndex(parent),
                     position,
                     handle,
                 });
@@ -437,7 +437,7 @@ impl Compiler {
                 }
                 self.groups.push(GroupDesc {
                     op: *op,
-                    parent,
+                    parent: crate::graph::GestureGroupIndex(parent),
                     position,
                     implicit: false,
                 });

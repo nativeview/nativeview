@@ -1,6 +1,7 @@
 #import <nv/apple/scene_nodes.h>
 #import <nv/apple/component_view_base.h>
 #include <nv/host/box_shape.hpp>
+#include <nv/host/core_resources.hpp>
 
 #import <objc/runtime.h>
 
@@ -168,7 +169,7 @@ NodeView node_view(const NodeData &n) {
     if (std::isfinite(n.a11y.value_now)) a.value_now = n.a11y.value_now;
     if (std::isfinite(n.a11y.value_min)) a.value_min = n.a11y.value_min;
     if (std::isfinite(n.a11y.value_max)) a.value_max = n.a11y.value_max;
-    a.hidden = n.a11y.hidden || n.display_none || n.visibility_hidden;
+    a.hidden = n.a11y.hidden || n.a11y.until_found || n.interaction.inert || n.display_none || n.visibility_hidden;
     a.modal = n.a11y.modal;
     a.required = n.a11y.required;
     a.current = n.a11y.current;
@@ -176,6 +177,11 @@ NodeView node_view(const NodeData &n) {
     a.checked = n.a11y.checked;
     a.expanded = n.a11y.expanded;
     a.live = n.a11y.live;
+    a.pos_in_set = n.a11y.pos_in_set;
+    a.set_size = n.a11y.set_size;
+    a.list_item_count = n.a11y.list_item_count;
+  } else if (n.interaction.inert) {
+    a.hidden = true;
   }
   return v;
 }
@@ -211,8 +217,13 @@ bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
   uint32_t cur = nv::host::node_index(row->parent);
   const uint32_t cap = scene.node_capacity();
   for (uint32_t hops = 0u; hops < cap && cur != index && scene.is_live(cur); ++hops) {
-    const nv::host::RowRef r = tables.accessibility.at(cur);
-    if (r.present() && r.bits(NV_TABLE_ACCESSIBILITY_HIDDEN) != 0u) return true;
+    const nv::host::RowRef ar = tables.accessibility.at(cur);
+    if (ar.present() && (ar.bits(NV_TABLE_ACCESSIBILITY_HIDDEN) != 0u ||
+                         ar.bits(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND) != 0u)) {
+      return true;
+    }
+    const nv::host::RowRef ir = tables.interaction.at(cur);
+    if (ir.present() && ir.bits(NV_TABLE_INTERACTION_INERT) != 0u) return true;
     const NvNodeRow *pr = scene.row(cur);
     if (pr == nullptr || cur == nv::host::kRootIndex) break;
     const uint32_t parent = nv::host::node_index(pr->parent);
@@ -224,12 +235,88 @@ bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
 
 }  // namespace
 
+NodeView node_view_with_semantics(const nv::host::SceneReader &scene,
+                                  const nv::host::SceneTables &tables,
+                                  const nv::host::NodeData &d,
+                                  ResourceSpanProvider span_resources) {
+  NodeView v = node_view(d);
+  if (!v.semantics.hidden && has_hidden_a11y_ancestor(scene, tables, d.index)) v.semantics.hidden = true;
+  if (!v.semantics.hidden) {
+    thread_local nv::host::AccNameScratch acc_scratch;
+    std::string_view labelled_by;
+    std::optional<nv::host::AriaRelations> rels;
+    if (d.a11y.relations != 0u && span_resources) {
+      const auto bytes = span_resources(d.a11y.relations, nv::host::kAriaRelationsKind.value);
+      rels = nv::host::decode_aria_relations(bytes);
+      if (rels.has_value()) labelled_by = rels->labelled_by;
+    }
+    const bool filtered_para =
+        d.paragraph.has_value() &&
+        nv::host::detail::has_hidden_inline_descendant(scene, tables, d.index, acc_scratch.inline_stack);
+    if (filtered_para) {
+      nv::host::collect_filtered_text_content_into(scene, tables, d.index, v.semantics.text, acc_scratch);
+      if (!labelled_by.empty() || !v.semantics.has_explicit_label) {
+        std::string computed;
+        nv::host::compute_accessible_name_into(scene, tables, d.index, computed, acc_scratch, labelled_by);
+        v.semantics.label = std::move(computed);
+      }
+    } else if (!labelled_by.empty() ||
+               (v.semantics.label.empty() && d.kind != nv::host::NodeKind::Text &&
+                !d.paragraph.has_value() && nv::host::role_supports_name_from_content(nv::host::aria_role(d)))) {
+      std::string computed;
+      nv::host::compute_accessible_name_into(scene, tables, d.index, computed, acc_scratch, labelled_by);
+      if (!computed.empty()) v.semantics.label = std::move(computed);
+    }
+  }
+  if (v.semantics.role == A11yRole::ListItem && v.semantics.has_children) {
+    std::vector<uint32_t> stack;
+    const auto root_kids = scene.node_children(d.index).value_or(std::span<const uint32_t>());
+    stack.assign(root_kids.begin(), root_kids.end());
+    uint32_t visited = 0u;
+    const uint32_t cap = scene.node_capacity();
+    while (!stack.empty() && visited < cap) {
+      const uint32_t cid = stack.back();
+      stack.pop_back();
+      const uint32_t ci = nv::host::node_index(cid);
+      if (ci == 0u || ci >= cap || !scene.is_live(ci) || scene.box_kind(ci) == NV_BOX_KIND_NONE) continue;
+      ++visited;
+      const auto ar = tables.accessibility.at(ci);
+      if (ar.present() && (ar.boolean(NV_TABLE_ACCESSIBILITY_HIDDEN) || ar.boolean(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND))) continue;
+      const auto ir = tables.interaction.at(ci);
+      if (ir.present() && ir.boolean(NV_TABLE_INTERACTION_INERT)) continue;
+      const auto vr = tables.visual.at(ci);
+      if (vr.present() && static_cast<uint8_t>(vr.bits(NV_TABLE_VISUAL_VISIBILITY)) == NV_VISIBILITY_HIDDEN) continue;
+      const auto opt_role = ar.present() ? ar.opt_u32(NV_TABLE_ACCESSIBILITY_ROLE) : std::nullopt;
+      const bool role_blocks =
+          opt_role.has_value() &&
+          (*opt_role == NV_ARIA_ROLE_LIST || *opt_role == NV_ARIA_ROLE_TREE || *opt_role == NV_ARIA_ROLE_LIST_ITEM ||
+           *opt_role == NV_ARIA_ROLE_BUTTON || *opt_role == NV_ARIA_ROLE_LINK || *opt_role == NV_ARIA_ROLE_TEXT_BOX ||
+           *opt_role == NV_ARIA_ROLE_SEARCH_BOX || *opt_role == NV_ARIA_ROLE_CHECKBOX || *opt_role == NV_ARIA_ROLE_SWITCH ||
+           *opt_role == NV_ARIA_ROLE_RADIO || *opt_role == NV_ARIA_ROLE_SLIDER || *opt_role == NV_ARIA_ROLE_TAB ||
+           *opt_role == NV_ARIA_ROLE_MENU_ITEM || *opt_role == NV_ARIA_ROLE_OPTION);
+      const auto opt_tab = ir.present() ? ir.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX) : std::nullopt;
+      const bool inter_blocks =
+          ir.present() && !ir.boolean(NV_TABLE_INTERACTION_DISABLED) &&
+          ((ir.events(NV_TABLE_INTERACTION_EVENTS_WORD) & NV_INTERACTION_EVENT_SET_PRESS) != 0u ||
+           ir.boolean(NV_TABLE_INTERACTION_FOCUSABLE) ||
+           (opt_tab.has_value() && *opt_tab >= 0));
+      if (role_blocks || inter_blocks) {
+        v.semantics.has_blocking_list_descendant = true;
+        break;
+      }
+      const auto kids = scene.node_children(ci).value_or(std::span<const uint32_t>());
+      stack.insert(stack.end(), kids.begin(), kids.end());
+    }
+  }
+  return v;
+}
+
 NodeChrome read_node_chrome(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
-                            uint32_t index, bool resolve_typography) {
+                            uint32_t index, bool resolve_typography,
+                            ResourceSpanProvider span_resources) {
   nv::host::NodeData d = nv::host::read_node_chrome(scene, tables, index);
   if (resolve_typography) d.text_style = nv::host::resolve_inherited_text_style(scene, tables, index);
-  NodeView v = node_view(d);
-  if (!v.semantics.hidden && has_hidden_a11y_ancestor(scene, tables, index)) v.semantics.hidden = true;
+  NodeView v = node_view_with_semantics(scene, tables, d, span_resources);
   return NodeChrome{std::move(d), std::move(v)};
 }
 
@@ -381,24 +468,64 @@ void resolve_node_style_resources(NodeView &v,
       para);
 }
 
+}  // namespace nv::apple
+
+@interface NvWeakLogicalParentRef : NSObject {
+ @public
+  __weak NvPlatformView *parent;
+}
+@end
+@implementation NvWeakLogicalParentRef
+@end
+
+namespace nv::apple {
 namespace {
 
 char kNvLiveStateKey = 0;
 char kNvA11yHiddenKey = 0;
+char kNvLogicalParentViewKey = 0;
 std::atomic<void (*)(const char *, bool)> g_live_observer{nullptr};
 
 bool has_hidden_view_ancestor(NvPlatformView *view) {
-  for (NvPlatformView *p = view; p != nil; p = p.superview) {
+  int depth = 0;
+  for (NvPlatformView *p = view; p != nil && depth < 512; ++depth) {
     if (p.hidden || objc_getAssociatedObject(p, &kNvA11yHiddenKey) != nil) return true;
     if ([p isKindOfClass:[NvAppleContainerView class]] && ((NvAppleContainerView *)p).nvVisibilityHidden) return true;
 #if !TARGET_OS_OSX
     if (p.accessibilityElementsHidden) return true;
 #endif
+    NvPlatformView *next = logical_parent_view(p) ?: p.superview;
+    if (next == p) break;
+    p = next;
   }
   return false;
 }
 
 }  // namespace
+
+void set_logical_parent_view(NvPlatformView *_Nullable view, NvPlatformView *_Nullable logicalParent) {
+  if (view == nil) return;
+  if (logicalParent == nil) {
+    if (objc_getAssociatedObject(view, &kNvLogicalParentViewKey) != nil) {
+      objc_setAssociatedObject(view, &kNvLogicalParentViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return;
+  }
+  NvWeakLogicalParentRef *ref =
+      static_cast<NvWeakLogicalParentRef *>(objc_getAssociatedObject(view, &kNvLogicalParentViewKey));
+  if (ref == nil) {
+    ref = [[NvWeakLogicalParentRef alloc] init];
+    objc_setAssociatedObject(view, &kNvLogicalParentViewKey, ref, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  ref->parent = logicalParent;
+}
+
+NvPlatformView *_Nullable logical_parent_view(NvPlatformView *_Nullable view) {
+  if (view == nil) return nil;
+  NvWeakLogicalParentRef *ref =
+      static_cast<NvWeakLogicalParentRef *>(objc_getAssociatedObject(view, &kNvLogicalParentViewKey));
+  return ref != nil ? ref->parent : nil;
+}
 
 void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive)) {
   g_live_observer.store(observer, std::memory_order_release);
@@ -408,6 +535,7 @@ void reset_live_announcement_tracking(NvPlatformView *_Nullable view) {
   if (view == nil) return;
   objc_setAssociatedObject(view, &kNvLiveStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   objc_setAssociatedObject(view, &kNvA11yHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(view, &kNvLogicalParentViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem) {

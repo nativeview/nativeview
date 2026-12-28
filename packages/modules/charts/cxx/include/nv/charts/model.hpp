@@ -34,17 +34,22 @@ inline constexpr uint32_t kAxisX = 0u;
 inline constexpr uint32_t kAxisY = 1u;
 inline constexpr uint32_t kAxisXTitle = 2u;
 inline constexpr uint32_t kAxisYTitle = 3u;
+inline constexpr uint32_t kAxisY2 = 4u;
+inline constexpr uint32_t kAxisY2Title = 5u;
+inline constexpr uint32_t kAxisCenterMetric = 6u;
+inline constexpr uint32_t kAxisCenterLabel = 7u;
 
-/// `ChartSpec` header `flags` bitmask constants.
 inline constexpr uint32_t kChartFlagHorizontal = 1u << 0u;
 inline constexpr uint32_t kChartFlagShowGrid = 1u << 1u;
 inline constexpr uint32_t kChartFlagShowAxes = 1u << 2u;
 inline constexpr uint32_t kChartFlagShowLegend = 1u << 3u;
 inline constexpr uint32_t kChartFlagHasYMin = 1u << 4u;
 inline constexpr uint32_t kChartFlagHasYMax = 1u << 5u;
-inline constexpr uint32_t kAllChartFlags =
-    kChartFlagHorizontal | kChartFlagShowGrid | kChartFlagShowAxes | kChartFlagShowLegend | kChartFlagHasYMin |
-    kChartFlagHasYMax;
+inline constexpr uint32_t kChartFlagShowBarLabels = 1u << 6u;
+inline constexpr uint32_t kChartFlagHasY2Min = 1u << 7u;
+inline constexpr uint32_t kChartFlagHasY2Max = 1u << 8u;
+inline constexpr uint32_t kChartFlagShowCrosshair = 1u << 9u;
+inline constexpr uint32_t kAllChartFlags = (1u << 10u) - 1u;
 
 /// Op-level validation limits matching `packages/modules/charts/src/desc.rs`.
 inline constexpr uint32_t kMaxChartSeries = 256u;
@@ -56,20 +61,17 @@ inline constexpr uint32_t kColorSlotCount = 14u;
 /// Per-op flag bitmask constants.
 inline constexpr uint32_t kSeriesFlagAreaFill = 1u << 0u;
 inline constexpr uint32_t kSeriesFlagDashed = 1u << 1u;
-inline constexpr uint32_t kAllSeriesFlags = kSeriesFlagAreaFill | kSeriesFlagDashed;
+inline constexpr uint32_t kSeriesFlagSmooth = 1u << 2u;
+inline constexpr uint32_t kSeriesFlagSecondaryAxis = 1u << 3u;
+inline constexpr uint32_t kAllSeriesFlags = 0x7Fu;
 inline constexpr uint32_t kRefLineFlagDashed = 1u << 0u;
 inline constexpr uint32_t kAllRefLineFlags = kRefLineFlagDashed;
 inline constexpr uint32_t kTileFlagHatched = 1u << 0u;
 inline constexpr uint32_t kAllTileFlags = kTileFlagHatched;
 
 enum class ChartKind : uint8_t {
-  Bar = 0u,
-  StackedBar = 1u,
-  Line = 2u,
-  Area = 3u,
-  Sparkline = 4u,
-  Treemap = 5u,
-  Heatmap = 6u,
+  Bar = 0u, StackedBar = 1u, Line = 2u, Area = 3u, Sparkline = 4u, Treemap = 5u, Heatmap = 6u,
+  Pie = 7u, Donut = 8u, Composed = 9u,
 };
 
 enum class AxisScale : uint8_t {
@@ -224,6 +226,7 @@ struct ChartRowData {
   std::string_view title{};
   std::string_view aria_label{};
   std::optional<ChartSelection> selected;
+  std::optional<ChartSelection> hovered;
   friend bool operator==(const ChartRowData&, const ChartRowData&) = default;
 };
 
@@ -245,6 +248,8 @@ class ChartTable {
         r.str(NV_TABLE_CHART_ARIA_LABEL, *scene_),
         decode_chart_selection_opt(r.opt_u32(NV_TABLE_CHART_SELECTED_GROUP),
                                    r.opt_u32(NV_TABLE_CHART_SELECTED_ITEM)),
+        decode_chart_selection_opt(r.opt_u32(NV_TABLE_CHART_HOVERED_GROUP),
+                                   r.opt_u32(NV_TABLE_CHART_HOVERED_ITEM)),
     };
   }
 
@@ -260,12 +265,12 @@ struct OpValidator {
   void on_header(const spec_codec::Header&) noexcept {}
 
   void on_axis_label(const spec_codec::AxisLabelOp& op) noexcept {
-    if (op.axis > kAxisYTitle || op.idx >= kMaxAxisLabels) valid = false;
+    if (op.axis > kAxisCenterLabel || op.idx >= kMaxAxisLabels) valid = false;
   }
 
   void on_series_meta(const spec_codec::SeriesMetaOp& op) noexcept {
     if (op.series_idx >= kMaxChartSeries || op.color_slot >= kColorSlotCount ||
-        (op.flags & ~kAllSeriesFlags) != 0u) {
+        (op.flags & ~kAllSeriesFlags) != 0u || ((op.flags >> 4u) & 0x7u) > 4u) {
       valid = false;
     }
   }
@@ -275,7 +280,8 @@ struct OpValidator {
   }
 
   void on_reference_line(const spec_codec::ReferenceLineOp& op) noexcept {
-    if (op.axis > kAxisY || op.color_slot >= kColorSlotCount || (op.flags & ~kAllRefLineFlags) != 0u) {
+    if ((op.axis != kAxisX && op.axis != kAxisY && op.axis != kAxisY2) || op.color_slot >= kColorSlotCount ||
+        (op.flags & ~kAllRefLineFlags) != 0u) {
       valid = false;
     }
   }
@@ -299,6 +305,15 @@ struct OpValidator {
       valid = false;
     }
   }
+  void on_secondary_axis(const spec_codec::SecondaryAxisOp& op) noexcept {
+    if (op.y2_scale > static_cast<uint32_t>(AxisScale::Log10) || op.y2_format > static_cast<uint32_t>(AxisFormat::Bytes)) valid = false;
+  }
+  void on_pie_config(const spec_codec::PieConfigOp& op) noexcept {
+    if (op.inner_radius_ratio > 0.95f || op.padding_angle > 45.0f) valid = false;
+  }
+  void on_point_color(const spec_codec::PointColorOp& op) noexcept {
+    if (op.series_idx >= kMaxChartSeries || op.color_slot >= kColorSlotCount) valid = false;
+  }
 };
 }  // namespace detail
 
@@ -315,7 +330,7 @@ struct OpValidator {
   if (!spec_codec::validate(bytes).ok()) return std::nullopt;
   spec_codec::Header h{};
   if (spec_codec::decode_header(bytes, h) != spec_codec::Error::Ok) return std::nullopt;
-  if (h.kind > static_cast<uint32_t>(ChartKind::Heatmap)) return std::nullopt;
+  if (h.kind > static_cast<uint32_t>(ChartKind::Composed)) return std::nullopt;
   if ((h.flags & ~kAllChartFlags) != 0u) return std::nullopt;
   if (h.y_scale > static_cast<uint32_t>(AxisScale::Log10)) return std::nullopt;
   if (h.y_format > static_cast<uint32_t>(AxisFormat::Bytes)) return std::nullopt;
@@ -343,6 +358,7 @@ struct ChartPointView {
   float x = 0.0f;
   float y = 0.0f;
   std::string_view label{};
+  std::optional<ColorSlot> color_slot = std::nullopt;
 };
 
 struct ChartSeriesView {
@@ -350,7 +366,17 @@ struct ChartSeriesView {
   ColorSlot color_slot = ColorSlot::Series0;
   bool area_fill = false;
   bool dashed = false;
+  bool smooth = false;
+  bool secondary_axis = false;
+  uint8_t series_kind = 0u;
   std::vector<ChartPointView> points;
+
+  [[nodiscard]] bool is_bar_in_composed() const noexcept {
+    return series_kind == 1u || series_kind == 2u;
+  }
+  [[nodiscard]] bool is_stacked_bar_in_composed() const noexcept {
+    return series_kind == 2u;
+  }
 };
 
 struct ChartReferenceLineView {
@@ -390,24 +416,48 @@ struct ChartSpecModelView {
   bool show_grid = false;
   bool show_axes = false;
   bool show_legend = false;
+  bool show_crosshair = false;
   AxisScale y_scale = AxisScale::Linear;
   AxisFormat y_format = AxisFormat::Auto;
   TreemapWeighting weighting = TreemapWeighting::Sqrt;
   std::optional<float> y_min;
   std::optional<float> y_max;
+  AxisScale y2_scale = AxisScale::Linear;
+  AxisFormat y2_format = AxisFormat::Auto;
+  std::optional<float> y2_min;
+  std::optional<float> y2_max;
+  bool has_pie_config = false;
+  float inner_radius_ratio = 0.0f;
+  float padding_angle = 0.0f;
+  std::string_view center_metric{};
+  std::string_view center_label{};
   std::string_view x_title{};
   std::string_view y_title{};
+  std::string_view y2_title{};
   std::vector<std::string_view> x_labels;
   std::vector<std::string_view> y_labels;
   std::vector<ChartSeriesView> series;
   std::vector<ChartReferenceLineView> reference_lines;
   std::vector<ChartTreemapGroupView> treemap_groups;
   std::vector<ChartHeatmapCellView> heatmap_cells;
+
+  [[nodiscard]] bool has_secondary_y_axis() const noexcept {
+    for (const auto& s : series) if (s.secondary_axis) return true;
+    for (const auto& r : reference_lines) if (r.axis == kAxisY2) return true;
+    return !y2_title.empty() || y2_min.has_value() || y2_max.has_value();
+  }
 };
+
+[[nodiscard]] inline size_t category_count(const ChartSpecModelView& spec) noexcept {
+  size_t n = spec.x_labels.size();
+  for (const auto& s : spec.series) n = std::max(n, s.points.size());
+  return n;
+}
 
 namespace detail {
 struct ModelViewCollector {
   ChartSpecModelView out;
+  uint32_t header_flags = 0u;
 
   static void set_indexed(std::vector<std::string_view>& vec, uint32_t idx, std::string_view v) {
     if (idx >= kMaxAxisLabels) return;
@@ -432,6 +482,7 @@ struct ModelViewCollector {
   }
 
   void on_header(const spec_codec::Header& h) noexcept {
+    header_flags = h.flags;
     out.content_hash =
         static_cast<uint64_t>(h.content_hash_lo) | (static_cast<uint64_t>(h.content_hash_hi) << 32u);
     out.kind = static_cast<ChartKind>(h.kind);
@@ -439,6 +490,7 @@ struct ModelViewCollector {
     out.show_grid = (h.flags & kChartFlagShowGrid) != 0u;
     out.show_axes = (h.flags & kChartFlagShowAxes) != 0u;
     out.show_legend = (h.flags & kChartFlagShowLegend) != 0u;
+    out.show_crosshair = (h.flags & (1u << 9u)) != 0u;
     out.y_scale = static_cast<AxisScale>(h.y_scale);
     out.y_format = static_cast<AxisFormat>(h.y_format);
     out.weighting = static_cast<TreemapWeighting>(h.weighting);
@@ -452,6 +504,9 @@ struct ModelViewCollector {
       case kAxisY: set_indexed(out.y_labels, op.idx, op.label); break;
       case kAxisXTitle: out.x_title = op.label; break;
       case kAxisYTitle: out.y_title = op.label; break;
+      case kAxisY2Title: out.y2_title = op.label; break;
+      case kAxisCenterMetric: out.center_metric = op.label; break;
+      case kAxisCenterLabel: out.center_label = op.label; break;
       default: break;
     }
   }
@@ -464,12 +519,15 @@ struct ModelViewCollector {
     s.color_slot = color_slot_from_u32(op.color_slot);
     s.area_fill = (op.flags & kSeriesFlagAreaFill) != 0u;
     s.dashed = (op.flags & kSeriesFlagDashed) != 0u;
+    s.smooth = (op.flags & kSeriesFlagSmooth) != 0u;
+    s.secondary_axis = (op.flags & kSeriesFlagSecondaryAxis) != 0u;
+    s.series_kind = static_cast<uint8_t>((op.flags >> 4u) & 0x7u);
   }
 
   void on_data_point(const spec_codec::DataPointOp& op) {
     if (op.series_idx >= kMaxChartSeries) return;
     ensure_series(op.series_idx);
-    out.series[op.series_idx].points.push_back(ChartPointView{op.x, op.y, op.label});
+    out.series[op.series_idx].points.push_back(ChartPointView{op.x, op.y, op.label, std::nullopt});
   }
 
   void on_reference_line(const spec_codec::ReferenceLineOp& op) {
@@ -502,13 +560,23 @@ struct ModelViewCollector {
   }
 
   void on_heatmap_cell(const spec_codec::HeatmapCellOp& op) {
-    out.heatmap_cells.push_back(ChartHeatmapCellView{
-        op.row,
-        op.col,
-        op.value,
-        color_slot_from_u32(op.color_slot),
-        op.label,
-    });
+    out.heatmap_cells.push_back(ChartHeatmapCellView{op.row, op.col, op.value, color_slot_from_u32(op.color_slot), op.label});
+  }
+  void on_secondary_axis(const spec_codec::SecondaryAxisOp& op) noexcept {
+    out.y2_scale = static_cast<AxisScale>(op.y2_scale);
+    out.y2_format = static_cast<AxisFormat>(op.y2_format);
+    if ((header_flags & kChartFlagHasY2Min) != 0u && std::isfinite(op.y2_min)) out.y2_min = op.y2_min;
+    if ((header_flags & kChartFlagHasY2Max) != 0u && std::isfinite(op.y2_max)) out.y2_max = op.y2_max;
+  }
+  void on_pie_config(const spec_codec::PieConfigOp& op) noexcept {
+    out.has_pie_config = true;
+    out.inner_radius_ratio = op.inner_radius_ratio;
+    out.padding_angle = op.padding_angle;
+  }
+  void on_point_color(const spec_codec::PointColorOp& op) noexcept {
+    if (op.series_idx < out.series.size() && op.point_idx < out.series[op.series_idx].points.size()) {
+      out.series[op.series_idx].points[op.point_idx].color_slot = color_slot_from_u32(op.color_slot);
+    }
   }
 };
 }  // namespace detail

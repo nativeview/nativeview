@@ -21,52 +21,11 @@ import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.WebViewProvider
 import io.github.nativeview.hybrid.WebViewCapabilities
 import io.github.nativeview.hybrid.WebViewConfig
-import io.github.nativeview.hybrid.WebViewHostBridge
 import io.github.nativeview.hybrid.WebViewNavigationState
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
-
-/** Sink receiving host-originated WebView lifecycle and script-message events. */
-interface WebViewEventSink {
-    fun onLoadStart(surfaceToken: Long, sessionId: Int, url: String)
-    fun onLoadEnd(surfaceToken: Long, sessionId: Int, url: String, canGoBack: Boolean, canGoForward: Boolean)
-    fun onError(surfaceToken: Long, sessionId: Int, code: Int, message: String)
-    fun onMessage(surfaceToken: Long, sessionId: Int, body: String)
-}
-
-/** Default [WebViewEventSink] forwarding events through generated [WebViewHostBridge] JNI emitters. */
-class NativeWebViewEventSink(
-    private val sinkFnPtr: Long,
-    private val sinkCtxPtr: Long
-) : WebViewEventSink {
-    override fun onLoadStart(surfaceToken: Long, sessionId: Int, url: String) {
-        if (sinkFnPtr == 0L) return
-        WebViewHostBridge.emitLoadStart(sinkFnPtr, sinkCtxPtr, surfaceToken, sessionId, url)
-    }
-
-    override fun onLoadEnd(
-        surfaceToken: Long,
-        sessionId: Int,
-        url: String,
-        canGoBack: Boolean,
-        canGoForward: Boolean
-    ) {
-        if (sinkFnPtr == 0L) return
-        WebViewHostBridge.emitLoadEnd(sinkFnPtr, sinkCtxPtr, surfaceToken, sessionId, url, canGoBack, canGoForward)
-    }
-
-    override fun onError(surfaceToken: Long, sessionId: Int, code: Int, message: String) {
-        if (sinkFnPtr == 0L) return
-        WebViewHostBridge.emitError(sinkFnPtr, sinkCtxPtr, surfaceToken, sessionId, code, message)
-    }
-
-    override fun onMessage(surfaceToken: Long, sessionId: Int, body: String) {
-        if (sinkFnPtr == 0L) return
-        WebViewHostBridge.emitMessage(sinkFnPtr, sinkCtxPtr, surfaceToken, sessionId, body)
-    }
-}
 
 /**
  * Real Android `android.webkit.WebView` host implementing generated [WebViewProvider].
@@ -109,6 +68,7 @@ class AndroidWebViewHost(
         var allowsBackForward: Boolean,
         val javascriptEnabled: Boolean,
         val webView: WebView,
+        val proxy: ProxyLease,
         val dataPartition: String? = null,
         val ephemeral: Boolean = false,
         val ephemeralProfileName: String? = null,
@@ -148,6 +108,7 @@ class AndroidWebViewHost(
             (webView.parent as? ViewGroup)?.removeView(webView)
             mountedContainer = null
             webView.destroy()
+            proxy.release()
             if (ephemeralProfileName != null) {
                 onProfileCleanup?.invoke(ephemeralProfileName)
             }
@@ -194,7 +155,8 @@ class AndroidWebViewHost(
             UrlPolicy.validateUrl(config.initialUrl)
                 ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid initial URL")
         }
-        val validatedPartition = if (config.dataPartition == null) {
+        val route = ProxyLease.parse(config.dataPartition, config.ephemeral)
+        val validatedPartition = if (route != null) route.lastPathSegment else if (config.dataPartition == null) {
             null
         } else {
             UrlPolicy.validateDataPartition(config.dataPartition)
@@ -221,13 +183,39 @@ class AndroidWebViewHost(
                     userAgentString = config.userAgent
                 }
             }
-
+            var sessionRef: Session? = null
+            val teardownThis: () -> Unit = {
+                val target = sessionRef
+                if (target != null && !target.cleanedUp) {
+                    sessions.remove(sid)
+                    target.teardown()
+                    cancelPendingForSession(sid)
+                }
+            }
+            val proxy = try {
+                ProxyLease.acquire(
+                    view = wv,
+                    route = route,
+                    javascriptEnabled = config.javascriptEnabled,
+                    onPreempt = if (route != null) teardownThis else null,
+                    onDeferredFailure = { message ->
+                        if (surfaceToken != 0L) {
+                            eventSink?.onError(surfaceToken, sid, WireCodec.ModStatus.UNSUPPORTED.code, message)
+                        }
+                        teardownThis()
+                    },
+                )
+            } catch (error: Throwable) {
+                wv.destroy()
+                ephemeralProfileName?.let { WebViewProfileIsolation.releaseEphemeralProfile(profileBinder, it) }
+                throw error
+            }
             val session = Session(
                 sessionId = sid,
                 ownerSurfaceToken = surfaceToken,
                 allowsBackForward = config.allowsBackForward,
                 javascriptEnabled = config.javascriptEnabled,
-                webView = wv,
+                webView = wv, proxy = proxy,
                 dataPartition = validatedPartition,
                 ephemeral = config.ephemeral,
                 ephemeralProfileName = ephemeralProfileName,
@@ -235,6 +223,7 @@ class AndroidWebViewHost(
                     { name -> WebViewProfileIsolation.releaseEphemeralProfile(profileBinder, name) }
                 }
             )
+            sessionRef = session
             wv.addJavascriptInterface(JsBridge(session), JS_BRIDGE_NAME)
             wv.webViewClient = createWebViewClient(session)
             wv.webChromeClient = createWebChromeClient(session)
@@ -242,7 +231,7 @@ class AndroidWebViewHost(
 
             if (trimmedInitial != null) {
                 session.lastRequestedUrl = trimmedInitial
-                wv.loadUrl(trimmedInitial)
+                proxy.whenReady { wv.loadUrl(trimmedInitial) }
             }
             sid
         }
@@ -271,7 +260,7 @@ class AndroidWebViewHost(
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             s.lastRequestedUrl = trimmed
-            s.webView.loadUrl(trimmed)
+            s.proxy.whenReady { s.webView.loadUrl(trimmed) }
         }
     }
 
@@ -285,13 +274,14 @@ class AndroidWebViewHost(
         runOnMainSync {
             val s = requireSession(surfaceToken, sessionId)
             s.lastRequestedUrl = trimmedBase ?: "about:blank"
-            s.webView.loadDataWithBaseURL(trimmedBase, html, "text/html", "UTF-8", null)
+            s.proxy.whenReady { s.webView.loadDataWithBaseURL(trimmedBase, html, "text/html", "UTF-8", null) }
         }
     }
 
     override fun reload(surfaceToken: Long, sessionId: Int) {
         runOnMainSync {
-            requireSession(surfaceToken, sessionId).webView.reload()
+            val s = requireSession(surfaceToken, sessionId)
+            if (s.proxy.canNavigate()) s.webView.reload()
         }
     }
 
@@ -309,7 +299,7 @@ class AndroidWebViewHost(
             if (!s.allowsBackForward) {
                 throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
             }
-            if (s.webView.canGoBack()) s.webView.goBack()
+            if (s.proxy.canNavigate() && s.webView.canGoBack()) s.webView.goBack()
         }
     }
 
@@ -319,7 +309,7 @@ class AndroidWebViewHost(
             if (!s.allowsBackForward) {
                 throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
             }
-            if (s.webView.canGoForward()) s.webView.goForward()
+            if (s.proxy.canNavigate() && s.webView.canGoForward()) s.webView.goForward()
         }
     }
 
@@ -522,13 +512,18 @@ class AndroidWebViewHost(
     }
 
     private fun createWebViewClient(session: Session): WebViewClient = object : WebViewClient() {
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: android.webkit.HttpAuthHandler, host: String?, realm: String?) =
+            session.proxy.authenticate(handler, host, realm)
+
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            if (!session.proxy.canNavigate()) return true
             val url = request?.url?.toString() ?: return true
             return !UrlPolicy.isSafeUrl(url)
         }
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (session.cleanedUp) return
+            session.proxy.resetAuthAttempts()
             session.isLoading = true
             session.progressBps = 0
             val effective = url?.takeIf { it.isNotEmpty() } ?: session.lastRequestedUrl
@@ -538,6 +533,7 @@ class AndroidWebViewHost(
 
         override fun onPageFinished(view: WebView?, url: String?) {
             if (session.cleanedUp) return
+            session.proxy.resetAuthAttempts()
             session.isLoading = false
             session.progressBps = 10_000
             val effective = url?.takeIf { it.isNotEmpty() } ?: session.lastRequestedUrl
@@ -569,8 +565,8 @@ class AndroidWebViewHost(
             eventSink?.onError(session.ownerSurfaceToken, session.sessionId, status, reason)
         }
     }
-
     private fun createWebChromeClient(session: Session): WebChromeClient = object : WebChromeClient() {
+        override fun onPermissionRequest(request: android.webkit.PermissionRequest) = request.deny()
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
             if (session.cleanedUp) return
             session.progressBps = newProgress.coerceIn(0, 100) * 100

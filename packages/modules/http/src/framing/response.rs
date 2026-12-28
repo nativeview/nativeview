@@ -240,7 +240,9 @@ pub(crate) fn classify_response_body(
     } else {
         ContentEncoding::Identity
     };
-    let framing = if head.chunked {
+    let framing = if head.protocol == crate::spec::HttpProtocol::Http2 {
+        BodyFraming::UntilEof
+    } else if head.chunked {
         BodyFraming::Chunked
     } else if let Some(len) = head.content_length {
         BodyFraming::Fixed(len)
@@ -276,7 +278,7 @@ pub(crate) fn read_body<R: WireRead>(
             ContentEncoding::Identity => params.max_bytes as u64,
             _ => (params.max_bytes as u64).saturating_add(COMPRESSED_BODY_SLACK_BYTES),
         };
-        if let BodyFraming::Fixed(len) = framing
+        if let Some(len) = head.content_length
             && len > raw_cap
         {
             return Err(HttpError::ResponseTooLarge {

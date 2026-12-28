@@ -92,6 +92,7 @@ sealed interface NvComposeComponent {
 
 /** Per-node reusable painter remembered in composition for an [NvComposePaintComponent]. */
 interface NvComposeComponentPainter {
+    fun setReducedMotion(reduced: Boolean) {}
     fun draw(scope: DrawScope, snapshot: NvComponentSnapshot)
 }
 

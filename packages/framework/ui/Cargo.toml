@@ -84,7 +84,7 @@ overlays = [
     "context-menu",
     "button",
 ]
-motion = ["dep:nativeview-motion", "nativeview-motion/view"]
+motion = ["dep:nativeview-motion", "nativeview-motion/view", "nativeview-primitives/motion"]
 web-html = ["dep:nativeview-web-html", "nativeview-primitives/web-html"]
 spatial-focus = ["dep:nativeview-tv"]
 # Browser DOM bindings (`wasm-bindgen` / `web-sys`) on `wasm32`. Disable for non-browser
@@ -103,6 +103,8 @@ source-catalog = []
 origins = ["nativeview-view/origins", "nativeview-primitives/origins"]
 
 [dependencies]
+flate2 = { workspace = true }
+ttf-parser = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-adaptive-paint = { workspace = true, features = ["view"], optional = true }

@@ -14,7 +14,6 @@ use nativeview_backend_skia_desktop::{
 };
 pub use nativeview_backend_skia_desktop::{has_non_uniform_pixels, press_test_id};
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::TextContent;
 use nativeview_text_input::{
     TextInput as TextInputTable, TextInputEventBufExt, effective_multiline, is_password_input,
 };
@@ -72,17 +71,7 @@ pub struct SmokeReport {
     pub events_verified: bool,
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return 0;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_zero as count_diff_pixels;
 
 /// Renders `surface` and crops the RGBA8 output strictly to `showcase-input`'s laid-out interior.
 pub fn render_input_interior(
@@ -104,17 +93,7 @@ pub fn render_input_interior(
     )
 }
 
-fn text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
-    let id = surface
-        .store()
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id '{test_id}'"))?;
-    let row = surface
-        .store()
-        .try_row::<TextContent>(id)
-        .ok_or_else(|| format!("missing TextContent for '{test_id}'"))?;
-    Ok(row.text().to_owned())
-}
+use nativeview_view::surface_text_of as text_of;
 
 /// Default [`DesktopPreviewOptions`] for the interactive desktop showcase window.
 #[must_use]

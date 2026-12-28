@@ -317,7 +317,18 @@ ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> lookupAppInterface(
 /// Allocates its native input/output scratch buffers once (growing on demand for complex paths),
 /// performs zero allocations on steady frames, and frees all native memory in [dispose].
 final class BoxShapeFfiResolver implements NvBoxShapeResolver {
-  BoxShapeFfiResolver(this._api);
+  static final List<BoxShapeFfiResolver> _liveResolvers = <BoxShapeFfiResolver>[];
+
+  BoxShapeFfiResolver(this._api) : _registered = true {
+    _liveResolvers.add(this);
+    if (nvDefaultBoxShapeResolver == null) {
+      nvSetDefaultBoxShapeResolver(this);
+    }
+  }
+
+  BoxShapeFfiResolver._ephemeral(this._api) : _registered = false;
+
+  final bool _registered;
 
   static const int _initialShapeBytes = 256;
   static const int _initialVerbs = 128;
@@ -353,6 +364,7 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
 
   ffi.Pointer<ffi.Uint32> _counts = NativeHeap.zeroed<ffi.Uint32>(8);
   bool _disposed = false;
+  bool _inUse = false;
 
   bool get isDisposed => _disposed;
 
@@ -410,50 +422,67 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
     required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
     required void Function() close,
   }) {
-    if (!_stageShape(shapeBytes)) return false;
-    var status = _api.boxShapeResolve(
-      _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
-      _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,
-    );
-    if (status == 2) {
-      final needV = _counts[0];
-      final needC = _counts[1];
-      if (!_growOutput(needV, needC)) return false;
-      status = _api.boxShapeResolve(
+    if (_disposed) return false;
+    if (_inUse) {
+      final tmp = BoxShapeFfiResolver._ephemeral(_api);
+      try {
+        return tmp.resolve(
+          shapeBytes, x, y, width, height, insetPx,
+          moveTo: moveTo, lineTo: lineTo, cubicTo: cubicTo, close: close,
+        );
+      } finally {
+        tmp.dispose();
+      }
+    }
+    _inUse = true;
+    try {
+      if (!_stageShape(shapeBytes)) return false;
+      var status = _api.boxShapeResolve(
         _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
         _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,
       );
-    }
-    if (status != 1) return false;
-    final vCount = _counts[0];
-    final cCount = _counts[1];
-    if (vCount <= 0 || vCount > _verbCap || cCount > _coordCap) return false;
-    var ci = 0;
-    for (var vi = 0; vi < vCount; vi++) {
-      switch (_verbView[vi]) {
-        case nvPathVerbMoveTo:
-          if (ci + 2 > cCount) return false;
-          moveTo(_coordView[ci], _coordView[ci + 1]);
-          ci += 2;
-        case nvPathVerbLineTo:
-          if (ci + 2 > cCount) return false;
-          lineTo(_coordView[ci], _coordView[ci + 1]);
-          ci += 2;
-        case nvPathVerbCubicTo:
-          if (ci + 6 > cCount) return false;
-          cubicTo(
-            _coordView[ci], _coordView[ci + 1],
-            _coordView[ci + 2], _coordView[ci + 3],
-            _coordView[ci + 4], _coordView[ci + 5],
-          );
-          ci += 6;
-        case nvPathVerbClose:
-          close();
-        default:
-          return false;
+      if (status == 2) {
+        final needV = _counts[0];
+        final needC = _counts[1];
+        if (!_growOutput(needV, needC)) return false;
+        status = _api.boxShapeResolve(
+          _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
+          _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,
+        );
       }
+      if (status != 1) return false;
+      final vCount = _counts[0];
+      final cCount = _counts[1];
+      if (vCount <= 0 || vCount > _verbCap || cCount > _coordCap) return false;
+      var ci = 0;
+      for (var vi = 0; vi < vCount; vi++) {
+        switch (_verbView[vi]) {
+          case nvPathVerbMoveTo:
+            if (ci + 2 > cCount) return false;
+            moveTo(_coordView[ci], _coordView[ci + 1]);
+            ci += 2;
+          case nvPathVerbLineTo:
+            if (ci + 2 > cCount) return false;
+            lineTo(_coordView[ci], _coordView[ci + 1]);
+            ci += 2;
+          case nvPathVerbCubicTo:
+            if (ci + 6 > cCount) return false;
+            cubicTo(
+              _coordView[ci], _coordView[ci + 1],
+              _coordView[ci + 2], _coordView[ci + 3],
+              _coordView[ci + 4], _coordView[ci + 5],
+            );
+            ci += 6;
+          case nvPathVerbClose:
+            close();
+          default:
+            return false;
+        }
+      }
+      return true;
+    } finally {
+      _inUse = false;
     }
-    return true;
   }
 
   @override
@@ -462,10 +491,16 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
     return _api.boxShapeContainsPoint(_shapeBuf, shapeBytes.length, px, py, width, height) != 0;
   }
 
-  /// Frees all native scratch buffers (idempotent).
+  /// Frees all native scratch buffers (idempotent) and promotes the next live resolver if any.
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    if (_registered) {
+      _liveResolvers.remove(this);
+      if (identical(nvDefaultBoxShapeResolver, this)) {
+        nvSetDefaultBoxShapeResolver(_liveResolvers.isNotEmpty ? _liveResolvers.last : null);
+      }
+    }
     NativeHeap.free(_shapeBuf);
     _shapeBuf = ffi.nullptr;
     _shapeCap = 0;

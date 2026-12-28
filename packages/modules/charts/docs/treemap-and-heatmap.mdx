@@ -1,0 +1,337 @@
+---
+title: "Treemaps, heatmaps, and axes"
+description: "Hierarchical treemaps, 2D heatmaps, and axis-scaling utilities in nativeview-charts."
+type: reference
+order: 3
+---
+
+# Treemaps, heatmaps, and axes
+
+This guide covers hierarchical treemaps, 2D heatmaps, and shared axis-layout utilities in `nativeview-charts`. For Cartesian, pie, donut, and composed charts, see [Chart types and styling](./types-and-styling.mdx).
+
+## Treemaps
+
+`ChartSpec::treemap()` lays out two-level hierarchical groups using deterministic squarified packing. Configure group items with `ChartTreemapGroup` and choose raw, square-root, or equal weighting.
+
+<LangTabs>
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=treemap_example
+```
+
+```swift
+let charts = ChartsClient()
+
+let spec = ChartSpec(
+    kind: .treemap,
+    horizontal: false,
+    showGrid: false,
+    showAxes: false,
+    showLegend: false,
+    showBarLabels: false,
+    showCrosshair: false,
+    yScale: .linear,
+    yFormat: .auto,
+    y2Scale: .linear,
+    y2Format: .auto,
+    weighting: .sqrt,
+    yMin: nil,
+    yMax: nil,
+    y2Min: nil,
+    y2Max: nil,
+    innerRadiusRatio: 0,
+    paddingAngle: 0,
+    centerMetric: "",
+    centerLabel: "",
+    xTitle: "",
+    yTitle: "",
+    y2Title: "",
+    xLabels: [],
+    yLabels: [],
+    series: [],
+    referenceLines: [],
+    treemapGroups: [
+        ChartTreemapGroup(
+            label: "Compute",
+            colorSlot: .series0,
+            items: [
+                ChartTreemapItem(label: "API Nodes", detail: "480 GiB", weight: 480, colorSlot: .series0, hatched: false),
+                ChartTreemapItem(label: "Workers", detail: "210 GiB", weight: 210, colorSlot: .series1, hatched: true),
+            ]
+        ),
+        ChartTreemapGroup(
+            label: "Storage",
+            colorSlot: .series2,
+            items: [
+                ChartTreemapItem(label: "Postgres", detail: "320 GiB", weight: 320, colorSlot: .series2, hatched: false),
+            ]
+        ),
+    ],
+    heatmapCells: []
+)
+
+let svg = try charts.renderStandaloneSvgThemed(spec: spec, theme: .light, width: 640, height: 360)
+let hit = try charts.hitTestChart(spec: spec, width: 640, height: 360, x: 120, y: 120)
+```
+
+```kotlin
+val charts = ChartsClient()
+
+val spec = ChartSpec(
+    kind = ChartKind.Treemap,
+    horizontal = false,
+    showGrid = false,
+    showAxes = false,
+    showLegend = false,
+    showBarLabels = false,
+    showCrosshair = false,
+    yScale = AxisScale.Linear,
+    yFormat = AxisFormat.Auto,
+    y2Scale = AxisScale.Linear,
+    y2Format = AxisFormat.Auto,
+    weighting = TreemapWeighting.Sqrt,
+    yMin = null,
+    yMax = null,
+    y2Min = null,
+    y2Max = null,
+    innerRadiusRatio = 0f,
+    paddingAngle = 0f,
+    centerMetric = "",
+    centerLabel = "",
+    xTitle = "",
+    yTitle = "",
+    y2Title = "",
+    xLabels = emptyList(),
+    yLabels = emptyList(),
+    series = emptyList(),
+    referenceLines = emptyList(),
+    treemapGroups = listOf(
+        ChartTreemapGroup(
+            label = "Compute",
+            colorSlot = ChartColorSlot.Series0,
+            items = listOf(
+                ChartTreemapItem("API Nodes", "480 GiB", 480f, ChartColorSlot.Series0, false),
+                ChartTreemapItem("Workers", "210 GiB", 210f, ChartColorSlot.Series1, true),
+            ),
+        ),
+        ChartTreemapGroup(
+            label = "Storage",
+            colorSlot = ChartColorSlot.Series2,
+            items = listOf(
+                ChartTreemapItem("Postgres", "320 GiB", 320f, ChartColorSlot.Series2, false),
+            ),
+        ),
+    ),
+    heatmapCells = emptyList(),
+)
+
+val svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Light, 640f, 360f)
+val hit = charts.hitTestChart(spec, 640f, 360f, 120f, 120f)
+```
+
+```dart
+final charts = ChartsClient();
+
+const spec = ChartSpec(
+  kind: ChartKind.treemap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: false,
+  showLegend: false,
+  showBarLabels: false,
+  showCrosshair: false,
+  yScale: AxisScale.linear,
+  yFormat: AxisFormat.auto,
+  y2Scale: AxisScale.linear,
+  y2Format: AxisFormat.auto,
+  weighting: TreemapWeighting.sqrt,
+  yMin: null,
+  yMax: null,
+  y2Min: null,
+  y2Max: null,
+  innerRadiusRatio: 0,
+  paddingAngle: 0,
+  centerMetric: '',
+  centerLabel: '',
+  xTitle: '',
+  yTitle: '',
+  y2Title: '',
+  xLabels: <String>[],
+  yLabels: <String>[],
+  series: <ChartSeries>[],
+  referenceLines: <ChartReferenceLine>[],
+  treemapGroups: <ChartTreemapGroup>[
+    ChartTreemapGroup(
+      label: 'Compute',
+      colorSlot: ChartColorSlot.series0,
+      items: <ChartTreemapItem>[
+        ChartTreemapItem(label: 'API Nodes', detail: '480 GiB', weight: 480, colorSlot: ChartColorSlot.series0, hatched: false),
+        ChartTreemapItem(label: 'Workers', detail: '210 GiB', weight: 210, colorSlot: ChartColorSlot.series1, hatched: true),
+      ],
+    ),
+    ChartTreemapGroup(
+      label: 'Storage',
+      colorSlot: ChartColorSlot.series2,
+      items: <ChartTreemapItem>[
+        ChartTreemapItem(label: 'Postgres', detail: '320 GiB', weight: 320, colorSlot: ChartColorSlot.series2, hatched: false),
+      ],
+    ),
+  ],
+  heatmapCells: <ChartHeatmapCell>[],
+);
+
+final svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.light, 640, 360);
+final hit = charts.hitTestChart(spec, 640, 360, 120, 120);
+```
+
+```cpp
+nv::hybrid::ChartsClient charts;
+
+nv::hybrid::ChartSpec spec{};
+spec.kind = nv::hybrid::ChartKind::Treemap;
+spec.weighting = nv::hybrid::TreemapWeighting::Sqrt;
+spec.treemapGroups.push_back({
+    "Compute",
+    nv::hybrid::ChartColorSlot::Series0,
+    {
+        {"API Nodes", "480 GiB", 480.0f, nv::hybrid::ChartColorSlot::Series0, false},
+        {"Workers", "210 GiB", 210.0f, nv::hybrid::ChartColorSlot::Series1, true},
+    },
+});
+spec.treemapGroups.push_back({
+    "Storage",
+    nv::hybrid::ChartColorSlot::Series2,
+    {{"Postgres", "320 GiB", 320.0f, nv::hybrid::ChartColorSlot::Series2, false}},
+});
+
+auto svg = charts.render_standalone_svg_themed(spec, nv::hybrid::ChartTheme::Light, 640.0f, 360.0f);
+auto hit = charts.hit_test_chart(spec, 640.0f, 360.0f, 120.0f, 120.0f);
+```
+
+```typescript
+const charts = new ChartsClient();
+
+const spec: ChartSpec = {
+  kind: ChartKind.Treemap,
+  horizontal: false,
+  showGrid: false,
+  showAxes: false,
+  showLegend: false,
+  showBarLabels: false,
+  showCrosshair: false,
+  yScale: AxisScale.Linear,
+  yFormat: AxisFormat.Auto,
+  y2Scale: AxisScale.Linear,
+  y2Format: AxisFormat.Auto,
+  weighting: TreemapWeighting.Sqrt,
+  yMin: null,
+  yMax: null,
+  y2Min: null,
+  y2Max: null,
+  innerRadiusRatio: 0,
+  paddingAngle: 0,
+  centerMetric: '',
+  centerLabel: '',
+  xTitle: '',
+  yTitle: '',
+  y2Title: '',
+  xLabels: [],
+  yLabels: [],
+  series: [],
+  referenceLines: [],
+  treemapGroups: [
+    {
+      label: 'Compute',
+      colorSlot: ChartColorSlot.Series0,
+      items: [
+        { label: 'API Nodes', detail: '480 GiB', weight: 480, colorSlot: ChartColorSlot.Series0, hatched: false },
+        { label: 'Workers', detail: '210 GiB', weight: 210, colorSlot: ChartColorSlot.Series1, hatched: true },
+      ],
+    },
+    {
+      label: 'Storage',
+      colorSlot: ChartColorSlot.Series2,
+      items: [
+        { label: 'Postgres', detail: '320 GiB', weight: 320, colorSlot: ChartColorSlot.Series2, hatched: false },
+      ],
+    },
+  ],
+  heatmapCells: [],
+};
+
+const svg = charts.renderStandaloneSvgThemed(spec, ChartTheme.Light, 640, 360);
+const hit = charts.hitTestChart(spec, 640, 360, 120, 120);
+```
+
+</LangTabs>
+
+## Heatmaps
+
+`ChartSpec::heatmap()` renders a 2D matrix of `ChartHeatmapCell` entries indexed by row and column with optional axis labels. Each cell selects a semantic `ChartColorSlot` and an optional short text label.
+
+<LangTabs>
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=heatmap_example
+```
+
+```swift
+let hit = try charts.hitTestChart(spec: spec, width: 480, height: 220, x: 200, y: 100)
+```
+
+```kotlin
+val hit = charts.hitTestChart(spec, 480f, 220f, 200f, 100f)
+```
+
+```dart
+final hit = charts.hitTestChart(spec, 480, 220, 200, 100);
+```
+
+```cpp
+auto hit = charts.hit_test_chart(spec, 480.0f, 220.0f, 200.0f, 100.0f);
+```
+
+```typescript
+const hit = charts.hitTestChart(spec, 480, 220, 200, 100);
+```
+
+</LangTabs>
+
+## Axes, scales, and tick formatting
+
+The `axes` module exposes the same layout helpers used by every renderer:
+
+- `AxisScale::Linear` and `AxisScale::Log10` for strictly positive domains.
+- `AxisFormat` presets for automatic numbers, percentages, nanosecond durations, and byte sizes.
+- Explicit primary and secondary bounds via `y_bounds` and `y2_bounds`.
+- `compute_nice_axis` and `format_axis_value` for custom tooltips and overlays, alongside X-tick thinning and label truncation helpers.
+
+<LangTabs>
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=axes_helpers
+```
+
+```swift
+let axis = try charts.computeNiceAxis(dataMin: 0, dataMax: 84, scale: .linear, format: .percent, maxTicks: 5, forcedMin: nil, forcedMax: nil)
+let bytesLabel = try charts.formatAxisValue(value: 2048.0, format: .bytes)
+```
+
+```kotlin
+val axis = charts.computeNiceAxis(0f, 84f, AxisScale.Linear, AxisFormat.Percent, 5, null, null)
+val bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.Bytes)
+```
+
+```dart
+final axis = charts.computeNiceAxis(0, 84, AxisScale.linear, AxisFormat.percent, 5, null, null);
+final bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.bytes);
+```
+
+```cpp
+auto axis = charts.compute_nice_axis(0.0f, 84.0f, nv::hybrid::AxisScale::Linear, nv::hybrid::AxisFormat::Percent, 5u, std::nullopt, std::nullopt);
+auto bytes_label = charts.format_axis_value(2048.0, nv::hybrid::AxisFormat::Bytes);
+```
+
+```typescript
+const axis = charts.computeNiceAxis(0, 84, AxisScale.Linear, AxisFormat.Percent, 5, null, null);
+const bytesLabel = charts.formatAxisValue(2048.0, AxisFormat.Bytes);
+```
+
+</LangTabs>

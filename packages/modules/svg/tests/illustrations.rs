@@ -117,6 +117,7 @@ fn rich_illustration() -> SvgPicture {
                 sigma: 5.0,
                 color: ColorRgba::rgba(10, 20, 30, 153),
             }),
+            ..LayerEffect::default()
         },
         children: Arc::from([inner_clip]),
     };

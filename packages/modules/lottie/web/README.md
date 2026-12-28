@@ -14,8 +14,9 @@ Web DOM & Canvas2D [`WebTableSystem`](https://docs.rs/nativeview-lottie-web/late
 
 Attaches a DPR-scaled `<canvas data-nv-decoration>` driven by `requestAnimationFrame` **only**
 while at least one Lottie node is actively playing (**0 Hz at rest** when paused, scrubbed,
-completed, or under `prefers-reduced-motion`), and dispatches [`LottieEvent::Complete`](https://docs.rs/nativeview-lottie-web/latest/nativeview_lottie_web/?search=LottieEvent%3A%3AComplete) back
-into the Web runtime's event queue.
+completed, or under `prefers-reduced-motion`), supports Lottie 2.0 property slots, inherited
+text color, RTL mirroring, gradients, dashed strokes, and track mattes, and dispatches
+[`LottieEvent::Complete`](https://docs.rs/nativeview-lottie-web/latest/nativeview_lottie_web/?search=LottieEvent%3A%3AComplete) back into the Web runtime's event queue.
 
 ## License
 

@@ -65,12 +65,7 @@ fn relativize_to(base_dir: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(base_dir).map(Path::to_path_buf).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn ends_with_ci(s: &str, suffix: &str) -> bool {
-    let Some(start) = s.len().checked_sub(suffix.len()) else {
-        return false;
-    };
-    s.is_char_boundary(start) && s[start..].eq_ignore_ascii_case(suffix)
-}
+use nativeview_abi::ends_with_ignore_ascii_case as ends_with_ci;
 
 /// Returns `true` when `filename` is a shared runtime library (`.dylib`, `.so`, `.so.<ver>`, `.dll`).
 #[must_use]

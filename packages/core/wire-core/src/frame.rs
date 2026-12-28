@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use nativeview_abi::xxh64;
+use nativeview_abi::{xxh64, ByteLen};
 use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError, NvCodec, SliceWriter};
 
 /// 2-byte ASCII magic identifying `NvWireFrame` v2 packets (`"NW"`).
@@ -139,7 +139,7 @@ pub fn encode_frame_ack_frame(
         kind: NvWireKind::FrameAck,
         flags: NV_WIRE_FLAG_XXH64,
         sequence,
-        payload_len: FRAME_ACK_PAYLOAD_LEN as u32,
+        payload_len: ByteLen(FRAME_ACK_PAYLOAD_LEN as u32),
     };
     let mut buf = [0u8; FRAME_ACK_WIRE_LEN];
     encode_wire_frame_into_slice(header, &payload, &mut buf)?;
@@ -299,7 +299,7 @@ pub struct NvWireHeader {
     /// Monotonic per-direction frame sequence number.
     pub sequence: u32,
     /// Payload length in bytes (excluding the 16-byte header and optional 8-byte trailer).
-    pub payload_len: u32,
+    pub payload_len: ByteLen,
 }
 
 impl NvWireHeader {
@@ -319,7 +319,7 @@ impl NvWireHeader {
     #[inline]
     pub const fn total_wire_len(&self) -> usize {
         NV_WIRE_HEADER_SIZE
-            + self.payload_len as usize
+            + self.payload_len.as_usize()
             + if self.has_xxh64() {
                 NV_WIRE_TRAILER_SIZE
             } else {
@@ -336,7 +336,7 @@ impl NvWireHeader {
         w.put_u8(self.flags)?;
         w.put_zeroes(2)?;
         w.put_u32(self.sequence)?;
-        w.put_u32(self.payload_len)
+        w.put_u32(self.payload_len.raw())
     }
 
     /// Serializes the 16-byte little-endian header with zero heap allocation.
@@ -386,7 +386,7 @@ impl NvWireHeader {
             kind,
             flags,
             sequence,
-            payload_len,
+            payload_len: ByteLen(payload_len),
         })
     }
 }
@@ -414,7 +414,7 @@ impl<'a> NvWireFrameRef<'a> {
         if bytes.len() > expected_total {
             return Err(NvWireError::TrailingBytes(bytes.len() - expected_total));
         }
-        let payload_end = NV_WIRE_HEADER_SIZE + header.payload_len as usize;
+        let payload_end = NV_WIRE_HEADER_SIZE + header.payload_len.as_usize();
         if header.has_xxh64() {
             let expected = ByteReader::new(&bytes[payload_end..]).read_u64()?;
             let actual = xxh64(&bytes[..payload_end], NV_WIRE_XXH64_SEED);
@@ -526,7 +526,7 @@ impl NvWireFrame {
             kind: self.kind,
             flags: self.flags,
             sequence: self.sequence,
-            payload_len,
+            payload_len: ByteLen(payload_len),
         })
     }
 
@@ -558,7 +558,7 @@ pub fn encode_wire_frame_into_slice(
     payload: &[u8],
     dst: &mut [u8],
 ) -> Result<usize, NvWireError> {
-    if payload.len() != header.payload_len as usize {
+    if payload.len() != header.payload_len.as_usize() {
         return Err(NvWireError::InvalidPayload(
             "wire header payload_len mismatch",
         ));
@@ -597,7 +597,7 @@ pub fn encode_wire_frame_into_vec(
     payload: &[u8],
     out: &mut Vec<u8>,
 ) -> Result<usize, NvWireError> {
-    if payload.len() != header.payload_len as usize {
+    if payload.len() != header.payload_len.as_usize() {
         return Err(NvWireError::InvalidPayload(
             "wire header payload_len mismatch",
         ));

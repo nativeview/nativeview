@@ -1,8 +1,8 @@
 //! The tree of `view!` syntax.
 
-use crate::interp::{analyze_string_literal, StringAnalysis};
-use crate::lexer::{ByteSpan, LexTables, LineCol, Tok};
 use crate::SyntaxError;
+use crate::interp::{StringAnalysis, analyze_string_literal};
+use crate::lexer::{ByteSpan, LexTables, LineCol, Tok};
 
 /// Raw Rust expression/pattern slice inside `view!` source.
 #[derive(Debug, Clone, PartialEq, Eq)]

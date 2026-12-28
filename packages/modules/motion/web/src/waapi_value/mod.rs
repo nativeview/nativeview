@@ -15,12 +15,17 @@
 //!   `currentTime`, which the `wasm32` driver uses to seed the replacement animation.
 
 #[cfg(target_arch = "wasm32")]
+mod authored;
+#[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(test)]
 mod tests;
+mod timing;
 
 #[cfg(target_arch = "wasm32")]
 pub use dom::install_motion_value_driver;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use authored::{forget_surface, remove_node, reset_surface, sync_authored};
 
 use nativeview_abi::ColorRgba;
 use nativeview_motion::value::{
@@ -91,6 +96,10 @@ impl ValueChain {
         let mut cur = id;
         loop {
             let op = match arena.kind(cur)? {
+                ValueKind::ColorSource { from, to } => {
+                    let map = ColorMapping::interpolate(&[0.0, 1.0], &[from, to], nativeview_motion::value::Extrapolation::Clamp);
+                    return Some((cur, Self::default().then(ChainOp::Color(map))));
+                }
                 ValueKind::Source | ValueKind::Spring { .. } | ValueKind::FrozenColor => break,
                 ValueKind::Scalar { source, map } => (source, ChainOp::Scalar(map)),
                 ValueKind::Color { source, map } => (source, ChainOp::Color(map)),
@@ -574,33 +583,7 @@ impl Compiler<'_> {
                     self.sample(idx, stop.offset * d, t0, clamp, out);
                 }
             }
-            AnimationNode::Timing { easing: nativeview_motion::EasingCurve::Linear, .. } => {
-                // Linear in time: exact with keyframes where the value crosses a clamp bound or
-                // a mapping breakpoint (WAAPI interpolates linearly in between).
-                let mut knots = [0.0; MAX_INTERPOLATE_STOPS];
-                let Some(n) = self.chain.linear_knots(&mut knots) else {
-                    return self.sample_uniform(idx, d, t0, clamp, TIMING_STOPS, out);
-                };
-                let (from, to) = (span.start, span.end);
-                let mut times = [0.0_f32; MAX_INTERPOLATE_STOPS + 2];
-                let mut m = 0;
-                if from != to {
-                    for x in knots[..n].iter().chain(&[clamp.0, clamp.1]) {
-                        let t = (x - from) / (to - from) * d;
-                        if t > 0.0 && t < d {
-                            times[m] = t;
-                            m += 1;
-                        }
-                    }
-                }
-                times[..m].sort_unstable_by(f32::total_cmp);
-                self.sample(idx, 0.0, t0, clamp, out);
-                for &t in &times[..m] {
-                    self.sample(idx, t, t0, clamp, out);
-                }
-                self.sample(idx, d, t0, clamp, out);
-            }
-            AnimationNode::Timing { .. } => self.sample_uniform(idx, d, t0, clamp, TIMING_STOPS, out),
+            AnimationNode::Timing { easing, .. } => self.emit_timing(idx, easing, t0, clamp, out),
             AnimationNode::Hold { .. } => {
                 self.sample(idx, 0.0, t0, clamp, out);
                 self.sample(idx, d, t0, clamp, out);

@@ -175,7 +175,18 @@ void test_a11y_images_and_visuals() {
   NV_CHECK(iface(kImgUrl)->role() == QAccessible::Graphic && iface(kImgUrl)->text(QAccessible::Name) == "Logo");
 #endif
   NV_CHECK(widget.accessibilityInfoForNodeId(kHidden)->hidden && iface(kHidden)->state().invisible);
-  NV_CHECK(!widget.nativeWidgetForNodeId(kHidden)->isVisible());
+  {
+    // CSS `visibility: hidden` keeps the `QWidget` shown so `visibility: visible` descendants can
+    // paint, while the hidden node itself paints zero pixels and is excluded from hit testing.
+    QWidget* hidden_w = widget.nativeWidgetForNodeId(kHidden);
+    NV_CHECK(hidden_w != nullptr);
+    const QImage hidden_img = render(hidden_w);
+    for (int y = 0; y < hidden_img.height(); ++y) {
+      for (int x = 0; x < hidden_img.width(); ++x) NV_CHECK(hidden_img.pixelColor(x, y).alpha() == 0);
+    }
+    const QPoint center = hidden_w->mapTo(widget.contentRootWidget(), hidden_w->rect().center());
+    NV_CHECK(widget.hitTestNode(QPointF(center)) != kHidden);
+  }
   NV_CHECK(!widget.accessibilityInfoForNodeId(999u));
 
   // Semantics changes post accessibility events.
@@ -231,15 +242,22 @@ void test_a11y_images_and_visuals() {
   for (QObject* o : chk->parentWidget()->children()) shadows_left += dynamic_cast<NvQtShadowWidget*>(o) ? 1 : 0;
   NV_CHECK(shadows_left == 0);
 
-  // z-index: the earlier, higher-z sibling is stacked above the later one.
+  // z-index: the earlier, higher-z sibling is stacked above the later one (and promotes into
+  // `contentRootWidget()` when `kColumn` is not a stacking context).
   QWidget* low = widget.nativeWidgetForNodeId(kLow);
   QWidget* high = widget.nativeWidgetForNodeId(kHigh);
-  NV_CHECK(low->geometry() == high->geometry());
-  const QImage column_img = render(widget.nativeWidgetForNodeId(kColumn));
-  NV_CHECK(same_rgb(column_img.pixelColor(low->geometry().center()), 255, 0, 255));
+  const QPoint low_center = low->mapTo(widget.contentRootWidget(), low->rect().center());
+  NV_CHECK(low_center == high->mapTo(widget.contentRootWidget(), high->rect().center()));
+  const QImage root_img = render(widget.contentRootWidget());
+  NV_CHECK(same_rgb(root_img.pixelColor(low_center), 255, 0, 255));
+  // Explicit `z-index: 0` on a flex item creates a Step-8 stacking context (paints above `auto`),
+  // while clearing `z-index` back to `auto` (`set_none`) returns `kLow` behind later sibling `kHigh`.
   w.set(kLow, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 0u);
   flush(host);
-  NV_CHECK(same_rgb(render(widget.nativeWidgetForNodeId(kColumn)).pixelColor(low->geometry().center()), 0, 255, 255));
+  NV_CHECK(same_rgb(render(widget.contentRootWidget()).pixelColor(low_center), 255, 0, 255));
+  w.set_none(kLow, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX);
+  flush(host);
+  NV_CHECK(same_rgb(render(widget.contentRootWidget()).pixelColor(low_center), 0, 255, 255));
   // Rounded clip: the child is cut at the corner, intact at the centre.
   const QImage clip_img = render(widget.nativeWidgetForNodeId(kClip));
   NV_CHECK(same_rgb(clip_img.pixelColor(20, 20), 255, 128, 0) && clip_img.pixelColor(1, 1).alpha() == 0);
@@ -580,9 +598,55 @@ void test_qt_image_sampling_fit_dpr_and_prune() {
 }
 #endif
 
+void test_list_item_set_position_and_custom_attributes() {
+  constexpr uint32_t kList = 2u, kA = 3u, kB = 4u, kC = 5u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kList);
+  a11y(w, kList, NV_ARIA_ROLE_LIST, "Steps");
+  for (auto [id, lbl] : std::array<std::pair<uint32_t, const char*>, 3>{{{kA, "One"}, {kB, "Two"}, {kC, "Three"}}}) {
+    w.create(id);
+    a11y(w, id, NV_ARIA_ROLE_LIST_ITEM, lbl);
+    size_node(w, id, 100.0f, 20.0f);
+  }
+  w.set(kB, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
+  const uint32_t kids[] = {kA, kB, kC};
+  const uint32_t roots[] = {kList};
+  w.set_children(kList, kids);
+  w.set_children(1u, roots);
+
+  NvQtWidget widget;
+  NV_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
+  auto check_pos = [&](uint32_t id, const char* pos, const char* size) {
+    QWidget* qw = widget.nativeWidgetForNodeId(id);
+    NV_CHECK(qw != nullptr);
+    QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(qw);
+    NV_CHECK(iface != nullptr && iface->role() == QAccessible::ListItem);
+    auto* attrs = iface->attributesInterface();
+    NV_CHECK(attrs != nullptr && attrs->attributeKeys().contains(QAccessible::Attribute::Custom));
+    const auto map = attrs->attributeValue(QAccessible::Attribute::Custom).value<QHash<QString, QString>>();
+    NV_CHECK(map.value(QStringLiteral("posinset")) == QLatin1String(pos));
+    NV_CHECK(map.value(QStringLiteral("setsize")) == QLatin1String(size));
+  };
+  check_pos(kA, "1", "2");
+  check_pos(kC, "2", "2");
+
+  w.set(kB, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_FLEX);
+  flush(widget.host());
+  check_pos(kA, "1", "3");
+  check_pos(kB, "2", "3");
+  check_pos(kC, "3", "3");
+}
+
 }  // namespace
 
+void nv_test_qt_list_a11y() {
+  test_list_item_set_position_and_custom_attributes();
+}
+
 void nv_test_qt_a11y_and_media() {
+  test_list_item_set_position_and_custom_attributes();
   test_a11y_images_and_visuals();
   test_url_policy();
   test_a11y_relations_live_modal_keys_and_frame0();

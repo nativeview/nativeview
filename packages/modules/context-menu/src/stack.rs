@@ -231,17 +231,8 @@ fn align_cross_axis(
 
 #[inline]
 fn slot_index(loc: AccessoryLocation, edge: AccessoryEdge) -> usize {
-    let l = match loc {
-        AccessoryLocation::Preview => 0,
-        AccessoryLocation::Menu => 1,
-    };
-    let e = match edge {
-        AccessoryEdge::Top | AccessoryEdge::Auto => 0,
-        AccessoryEdge::Bottom => 1,
-        AccessoryEdge::Leading => 2,
-        AccessoryEdge::Trailing => 3,
-    };
-    l * 4 + e
+    const EDGE_SLOT: [usize; 5] = [0, 1, 2, 3, 0];
+    (loc as usize) * 4 + EDGE_SLOT[edge as usize]
 }
 
 fn place_menu_and_preview(

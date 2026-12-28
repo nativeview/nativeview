@@ -8,6 +8,7 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
 use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode, CpuFrameDesc,
+    FrameSourceId,
     ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
     NvFramePlane,
 };
@@ -79,7 +80,7 @@ impl DesktopApp for ScriptedCameraWireApp {
             }
         };
         tx.edit::<CameraPreviewTable>(node)
-            .session_id(self.pending_session_id)
+            .session_id(nativeview_camera::CameraSessionId(self.pending_session_id))
             .fit(CameraResizeMode::Fill)
             .mirror(CameraMirrorMode::Never)
             .orientation_lock(CameraOrientationLock::Auto);
@@ -123,7 +124,7 @@ fn solid_rgba_lease(source_id: u32, frame_seq: u64, rgba: [u8; 4]) -> ExternalFr
             color_space: FrameColorSpace::Srgb,
             transfer: FrameTransfer::Srgb,
             color_range: FrameColorRange::Full,
-            source_id,
+            source_id: FrameSourceId(source_id),
             frame_seq,
             timestamp_ns: frame_seq * 16_666_666,
             rotation_deg: 0,
@@ -177,7 +178,7 @@ fn camera_preview_decodes_into_static_slot_and_renders_live_frames() {
         .store()
         .try_row::<CameraPreviewTable>(preview_id)
         .expect("CameraPreviewTable must decode into static slot");
-    assert_eq!(row.session_id(), 0);
+    assert_eq!(row.session_id().0, 0);
     assert!(!session.has_external_texture_ops());
 
     // Frame 2 (user starts camera -> session_id = 7): live frame paints into the viewport.

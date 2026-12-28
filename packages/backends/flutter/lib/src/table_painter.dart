@@ -20,6 +20,8 @@ final class NvPaintContext {
 /// Paints the leaf content of nodes carrying a module table (keyed by its `Key64`).
 abstract class NvTablePainter implements NvTableLeaf {
   Listenable? get repaint => null;
+  /// Called when attached and as the ambient accessibility preference changes.
+  void setReducedMotion(bool reduced) {}
   /// Called once per painted frame even when zero rows of [tableKey] are painted, so stateful
   /// painters can advance per-frame caches and resource version trackers without false gaps.
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {}

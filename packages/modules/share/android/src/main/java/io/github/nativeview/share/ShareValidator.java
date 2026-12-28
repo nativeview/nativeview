@@ -111,6 +111,11 @@ public final class ShareValidator {
             String url,
             List<String> filePaths,
             String subject) {
+        return isValidPayload(title, text, url, filePaths, subject, false);
+    }
+
+    static boolean isValidPayload(String title, String text, String url,
+                                  List<String> filePaths, String subject, boolean attachment) {
         if (title != null && !isValidSingleLine(title, NvSharePolicy.MAX_SHARE_TITLE_BYTES)) {
             return false;
         }
@@ -129,12 +134,12 @@ public final class ShareValidator {
         }
         boolean hasFiles = false;
         if (filePaths != null) {
-            if (filePaths.size() > NvSharePolicy.MAX_SHARE_FILE_PATHS) return false;
+            if (filePaths.size() > NvSharePolicy.MAX_SHARE_FILE_PATHS - (attachment ? 1 : 0)) return false;
             for (String fp : filePaths) {
                 if (!isValidFilePath(fp)) return false;
             }
             hasFiles = !filePaths.isEmpty();
         }
-        return hasText || hasUrl || hasFiles;
+        return hasText || hasUrl || hasFiles || attachment;
     }
 }

@@ -88,13 +88,31 @@ final class RuntimeSessionTests: XCTestCase {
         session = nil
         XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
 
-        // A later session's transport is not cleared by an earlier session's teardown.
+        // Interleaved: closing earlier session A keeps later session B active, closing B clears.
         var first: NvRuntimeSession? = try makeSession()
-        let second = try makeSession()
         XCTAssertNotNil(first)
+        let txFirst = NvServiceRegistry.shared.defaultTransport() as AnyObject?
+        var second: NvRuntimeSession? = try makeSession()
+        XCTAssertNotNil(second)
+        let txSecond = NvServiceRegistry.shared.defaultTransport() as AnyObject?
+        XCTAssertTrue(txFirst !== txSecond)
         first = nil
-        XCTAssertNotNil(NvServiceRegistry.shared.defaultTransport())
-        withExtendedLifetime(second) {}
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txSecond)
+        second = nil
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+
+        // Nested: closing later session B restores earlier live session A, closing A clears.
+        var outer: NvRuntimeSession? = try makeSession()
+        XCTAssertNotNil(outer)
+        let txOuter = NvServiceRegistry.shared.defaultTransport() as AnyObject?
+        var inner: NvRuntimeSession? = try makeSession()
+        XCTAssertNotNil(inner)
+        let txInner = NvServiceRegistry.shared.defaultTransport() as AnyObject?
+        XCTAssertTrue(txOuter !== txInner)
+        inner = nil
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txOuter)
+        outer = nil
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
     }
 
     func testDispatchExSplitsTheDispositionFromThePointerOutcome() throws {

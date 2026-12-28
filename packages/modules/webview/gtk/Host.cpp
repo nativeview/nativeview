@@ -32,12 +32,14 @@ struct GtkWebViewSession {
   uint32_t progress_bps = 0u;
   std::string last_url;
   std::optional<std::string> data_partition;
+  std::optional<wv::Proxy> proxy;
   GtkWidget* container = nullptr;
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   WebKitWebView* web_view = nullptr;
   WebKitUserContentManager* content_manager = nullptr;
   WebKitNetworkSession* network_session = nullptr;
   gulong h_decide_policy = 0u;
+  gulong h_authenticate = 0u;
   gulong h_load_changed = 0u;
   gulong h_load_failed = 0u;
   gulong h_progress = 0u;
@@ -91,10 +93,12 @@ class GtkWebViewRegistry : public std::enable_shared_from_this<GtkWebViewRegistr
     }
     if (s->web_view != nullptr) {
       if (s->h_decide_policy != 0u) g_signal_handler_disconnect(s->web_view, s->h_decide_policy);
+      if (s->h_authenticate != 0u) g_signal_handler_disconnect(s->web_view, s->h_authenticate);
       if (s->h_load_changed != 0u) g_signal_handler_disconnect(s->web_view, s->h_load_changed);
       if (s->h_load_failed != 0u) g_signal_handler_disconnect(s->web_view, s->h_load_failed);
       if (s->h_progress != 0u) g_signal_handler_disconnect(s->web_view, s->h_progress);
-      s->h_decide_policy = s->h_load_changed = s->h_load_failed = s->h_progress = 0u;
+      s->h_decide_policy = s->h_authenticate = s->h_load_changed = s->h_load_failed = s->h_progress =
+          0u;
       webkit_web_view_stop_loading(s->web_view);
       if (GtkWidget* w = GTK_WIDGET(s->web_view)) {
         if (GtkWidget* p = gtk_widget_get_parent(w); p != nullptr) {
@@ -251,14 +255,16 @@ hy::WebViewCapabilities GtkWebViewHost::capabilities(NvSurfaceToken) {
 }
 
 uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebViewConfig& config) {
-  const std::string initial_url = wv::validate_config_or_throw(config);
+  std::optional<wv::Proxy> proxy;
+  const std::string initial_url = wv::validate_config_or_throw(config, &proxy);
 #if defined(NV_HAS_WEBKITGTK) && NV_HAS_WEBKITGTK
   auto s = std::make_shared<GtkWebViewSession>();
   s->registry = registry_;
   s->allows_back_forward = config.allowsBackForward;
   s->javascript_enabled = config.javascriptEnabled;
   s->ephemeral = config.ephemeral;
-  s->data_partition = config.dataPartition;
+  s->data_partition = proxy ? std::optional(proxy->partition) : config.dataPartition;
+  s->proxy = proxy;
   s->last_url = initial_url;
 
   WebKitNetworkSession* net_session = nullptr;
@@ -271,10 +277,22 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
     throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to create WebKitNetworkSession");
   }
 
+  if (proxy) {
+    const std::string endpoint = proxy->endpoint();
+    auto* settings = webkit_network_proxy_settings_new(endpoint.c_str(), nullptr);
+    if (!settings) {
+      g_object_unref(net_session);
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "WebKit proxy unavailable");
+    }
+    webkit_network_session_set_proxy_settings(net_session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
+    webkit_network_proxy_settings_free(settings);
+  }
+
   WebKitUserContentManager* ucm = webkit_user_content_manager_new();
   webkit_user_content_manager_register_script_message_handler(ucm, "nativeview", nullptr);
   WebKitSettings* settings = webkit_settings_new();
   webkit_settings_set_enable_javascript(settings, config.javascriptEnabled ? TRUE : FALSE);
+  if (proxy) webkit_settings_set_enable_webrtc(settings, FALSE);
   if (config.userAgent.has_value() && !config.userAgent->empty()) {
     webkit_settings_set_user_agent(settings, config.userAgent->c_str());
   }
@@ -299,6 +317,9 @@ uint32_t GtkWebViewHost::createSession(NvSurfaceToken surface, const hy::WebView
     return g_signal_connect_data(obj, sig, cb, new std::weak_ptr<GtkWebViewSession>(s),
                                  &detail::destroy_weak_session, static_cast<GConnectFlags>(0));
   };
+  if (proxy) {
+    s->h_authenticate = connect_weak(view, "authenticate", G_CALLBACK(&detail::on_authenticate));
+  }
   s->h_load_changed = connect_weak(view, "load-changed", G_CALLBACK(&detail::on_load_changed));
   s->h_load_failed = connect_weak(view, "load-failed", G_CALLBACK(&detail::on_load_failed));
   s->h_progress =

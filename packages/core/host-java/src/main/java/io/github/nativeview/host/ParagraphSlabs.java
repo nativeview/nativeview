@@ -330,14 +330,19 @@ public final class ParagraphSlabs {
         return runs.getFloat(runAt(runIndex, NvRuntimeAbi.TEXT_RUN_OFFSET_BASELINE_SHIFT));
     }
 
+    static int checkedSlotOffset(String kind, int base, int stride, int index, int count, int offset) {
+        if (index < 0 || index >= count) {
+            throw new IndexOutOfBoundsException(kind + " " + index + " of " + count);
+        }
+        return base + index * stride + offset;
+    }
+
     private int spanAt(int slot, int offset) {
-        if (slot < 0 || slot >= spanCount) throw new IndexOutOfBoundsException("paragraph " + slot + " of " + spanCount);
-        return spansBase + slot * SPAN_SIZE + offset;
+        return checkedSlotOffset("paragraph", spansBase, SPAN_SIZE, slot, spanCount, offset);
     }
 
     private int runAt(int runIndex, int offset) {
-        if (runIndex < 0 || runIndex >= runCount) throw new IndexOutOfBoundsException("run " + runIndex + " of " + runCount);
-        return runsBase + runIndex * RUN_SIZE + offset;
+        return checkedSlotOffset("run", runsBase, RUN_SIZE, runIndex, runCount, offset);
     }
 
     private String decodeSlice(ByteBuffer buf, int bufBase, int bufLen, int off, int len) {

@@ -5,11 +5,13 @@ use nativeview_abi::{
     NvTextParagraphView, NvTextRun, Xxh64Hasher,
 };
 use nativeview_layout::{
-    paragraph_run_features, paragraph_run_variations, paragraph_runs, paragraph_text_str,
+    TextHighlightSpan, TextHighlights, paragraph_run_features,
+    paragraph_run_variations, paragraph_runs, paragraph_text_str, resolve_inherited_text,
     run_font_family,
 };
 use nativeview_store::{NodeStore, ResourceId};
 use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
+use nativeview_tables::tables::TextAlign;
 
 use super::compute_focused_runs;
 
@@ -34,13 +36,21 @@ pub struct SceneParagraph {
     /// Flat OpenType axis + feature slab referenced by each run's `font_{var,feat}_{off,len}`
     /// (stays empty / zero-capacity when no run sets font settings).
     pub font_settings: Vec<NvFontSetting>,
-    /// Content + styling + focus hash used as a fast Skia `TextBlob` / software-paint cache key.
+    /// Active selection and find-in-page highlight spans (`nv.text_highlight`), empty on untouched
+    /// paragraphs.
+    pub highlights: Vec<TextHighlightSpan>,
+    /// Whether this paragraph is painted under a dark color scheme (for default highlight/handle tints).
+    pub dark_scheme: bool,
+    /// Immutable glyph/layout hash (excluding `highlights` and `dark_scheme`) for `TextBlob` caching.
+    pub layout_hash: u64,
+    /// Content + styling + focus + highlight hash used as a chunk damage & repaint key.
     pub paint_hash: u64,
 }
 
 impl SceneParagraph {
     /// Updates this snapshot in-place from `view`, `span`, and focused node state, reusing existing
     /// `Vec`/`String` capacities so steady-state inline `:hover`/`:focus` updates allocate zero bytes.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_from_view(
         &mut self,
         store: &NodeStore,
@@ -49,6 +59,8 @@ impl SceneParagraph {
         span: NvParagraphSpan,
         focused_node: Option<NodeId>,
         root_color_override: Option<(NodeId, ColorRgba)>,
+        highlights_res: Option<ResourceId>,
+        dark_scheme: bool,
     ) {
         let text = paragraph_text_str(view);
         if self.text.as_str() != text {
@@ -98,7 +110,73 @@ impl SceneParagraph {
         self.span = span;
         self.focused_run_bits =
             compute_focused_runs(store, owner_para, &self.runs, focused_node, &mut self.focused_run_extra);
-        self.paint_hash = compute_scene_paragraph_hash(
+        self.highlights.clear();
+        self.dark_scheme = dark_scheme;
+        copy_highlights(store, highlights_res, &mut self.highlights);
+        self.rehash();
+    }
+
+    /// Populates a single-run snapshot directly from plain `TextContent` style + `TextHighlight`
+    /// rows when a node carries highlights without a compiled `ParagraphStore` entry.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_from_plain_text(
+        &mut self,
+        store: &NodeStore,
+        owner_para: NodeId,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        text_align: TextAlign,
+        color: ColorRgba,
+        dark_scheme: bool,
+        highlights_res: Option<ResourceId>,
+    ) {
+        if self.text.as_str() != text {
+            self.text.clear();
+            self.text.push_str(text);
+        }
+        self.families.clear();
+        self.font_settings.clear();
+        self.runs.clear();
+        let mut run = NvTextRun::default();
+        run.text_off = ArenaOffset::ZERO;
+        run.text_len = ByteLen(text.len() as u32);
+        run.node_id = owner_para;
+        run.color = color.to_u32();
+        run.font_size = font_size;
+        run.font_weight = font_weight;
+        run.line_height_unit = nativeview_abi::NV_LINE_HEIGHT_AUTO;
+        self.runs.push(run);
+        let inherited = resolve_inherited_text(store, owner_para, Default::default());
+        self.span = NvParagraphSpan {
+            owner_node_id: owner_para,
+            text_off: ArenaOffset::ZERO,
+            text_len: ByteLen(text.len() as u32),
+            full_text_off: ArenaOffset::ZERO,
+            full_text_len: ByteLen(text.len() as u32),
+            run_off: nativeview_abi::ParagraphRunIndex::ZERO,
+            run_len: nativeview_abi::ParagraphRunCount(1),
+            max_lines: inherited.max_lines,
+            text_align: text_align as u8,
+            white_space: inherited.white_space as u8,
+            word_break: inherited.word_break as u8,
+            overflow_wrap: inherited.overflow_wrap as u8,
+            base_direction: nativeview_abi::NV_BASE_DIR_AUTO,
+            flags: nativeview_abi::NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+            text_wrap: inherited.text_wrap as u8,
+            _reserved: 0,
+        };
+        self.focused_run_bits = 0;
+        self.focused_run_extra.clear();
+        self.highlights.clear();
+        self.dark_scheme = dark_scheme;
+        copy_highlights(store, highlights_res, &mut self.highlights);
+        self.rehash();
+    }
+
+    #[inline]
+    fn rehash(&mut self) {
+        (self.layout_hash, self.paint_hash) = compute_scene_paragraph_hashes(
             &self.text,
             &self.families,
             &self.runs,
@@ -106,6 +184,8 @@ impl SceneParagraph {
             self.focused_run_bits,
             &self.focused_run_extra,
             &self.font_settings,
+            &self.highlights,
+            self.dark_scheme,
         );
     }
 
@@ -121,6 +201,7 @@ impl SceneParagraph {
             overflow_wrap: self.span.overflow_wrap,
             base_direction: self.span.base_direction,
             flags: self.span.flags,
+            text_wrap: self.span.text_wrap,
             _reserved: 0,
             text: NvStrSlice {
                 ptr: nativeview_abi::slab_ptr(self.text.as_bytes()),
@@ -167,7 +248,7 @@ impl SceneParagraph {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_scene_paragraph_hash(
+pub(crate) fn compute_scene_paragraph_hashes(
     text: &str,
     families: &str,
     runs: &[NvTextRun],
@@ -175,7 +256,9 @@ pub(crate) fn compute_scene_paragraph_hash(
     focused_run_bits: u128,
     focused_run_extra: &[u32],
     font_settings: &[NvFontSetting],
-) -> u64 {
+    highlights: &[TextHighlightSpan],
+    dark_scheme: bool,
+) -> (u64, u64) {
     let mut h = Xxh64Hasher::new(0x5041_5241);
     h.update(text.as_bytes());
     h.update(&[0xFF]);
@@ -189,6 +272,7 @@ pub(crate) fn compute_scene_paragraph_hash(
         span.overflow_wrap,
         span.base_direction,
         span.flags,
+        span.text_wrap,
     ]);
     h.update(&focused_run_bits.to_le_bytes());
     h.update_u32(focused_run_extra.len() as u32);
@@ -223,7 +307,29 @@ pub(crate) fn compute_scene_paragraph_hash(
         h.update_u32(st.tag);
         h.update_u32(st.value.to_bits());
     }
-    h.digest()
+    let layout_hash = h.digest();
+    h.update(&[u8::from(dark_scheme)]);
+    h.update_u32(highlights.len() as u32);
+    for hl in highlights {
+        h.update_u32(hl.start_byte);
+        h.update_u32(hl.end_byte);
+        h.update(&[hl.kind as u8, hl.flags]);
+        h.update_u32(hl.color);
+    }
+    (layout_hash, h.digest())
+}
+
+fn copy_highlights(
+    store: &NodeStore,
+    highlights_res: Option<ResourceId>,
+    out: &mut Vec<TextHighlightSpan>,
+) {
+    let Some(res) = highlights_res.filter(|r| !r.is_none()) else {
+        return;
+    };
+    if let Some(view) = store.resource::<TextHighlights>(res) {
+        out.extend(view.iter());
+    }
 }
 
 /// Appends `run`'s settings to `slab`: the paragraph view's slice when it has one, else the

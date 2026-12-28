@@ -101,6 +101,14 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 rect.width,
                 rect.height,
             )
+            && self.scene.point_in_mask_image(
+                self.store,
+                id,
+                point.0 - wx,
+                point.1 - wy,
+                rect.width,
+                rect.height,
+            )
             && self.scene.leaf_hit_test(
                 self.store,
                 id,
@@ -109,6 +117,12 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 rect.width,
                 rect.height,
             )
+    }
+
+    #[inline]
+    fn is_inert_or_until_found(&self, id: NodeId) -> bool {
+        nativeview_engine::is_subtree_inert(self.store, id)
+            || nativeview_engine::is_subtree_until_found(self.store, id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -129,6 +143,9 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             return None;
         }
         let scope = *self.plan.scopes.get(scope_idx.index())?;
+        if self.is_inert_or_until_found(scope.node_id) {
+            return None;
+        }
         let entry_clip = scope.min_descendant_clip;
         let entry_offset =
             self.eval_clip_chain(verified_clip, verified_offset, entry_clip, point, clip_chain)?;
@@ -226,6 +243,28 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             let wy = rect.y + clip_off.1 + delta.1;
             if !self.point_in_clip(
                 scope.node_id,
+                scope_point.0 - wx,
+                scope_point.1 - wy,
+                rect.width,
+                rect.height,
+            ) {
+                return None;
+            }
+        }
+        if nativeview_tables::usage::mask_image_used()
+            && scope.kind == ScopeKind::RealStackingContext
+            && let Some(mask_rid) = self.scene.effective_mask_image_res(self.store, scope.node_id)
+        {
+            let clip_off = own_offset.or_else(|| {
+                self.eval_clip_offset_only(entry_clip, entry_offset, scope.clip_scroll, clip_chain)
+            })?;
+            let (rect, delta) =
+                self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
+            let wx = rect.x + clip_off.0 + delta.0;
+            let wy = rect.y + clip_off.1 + delta.1;
+            if !self.scene.point_in_mask_image_res(
+                self.store,
+                mask_rid,
                 scope_point.0 - wx,
                 scope_point.1 - wy,
                 rect.width,
@@ -368,16 +407,13 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
     #[inline]
     fn pointer_events_none(&self, id: NodeId) -> bool {
         let mut cur = Some(id);
+        let mut explicit = false;
         for _ in 0..MAX_TREE_DEPTH {
-            let Some(nid) = cur else {
-                break;
-            };
-            if let Some(pe) = self
-                .store
-                .try_row::<Interaction>(nid)
-                .and_then(|i| i.pointer_events())
-            {
-                return pe == PointerEvents::None;
+            let Some(nid) = cur else { break };
+            if self.ov.is_inert(nid) { return true; }
+            if !explicit && let Some(pe) = self.store.try_row::<Interaction>(nid).and_then(|i| i.pointer_events()) {
+                if pe == PointerEvents::None { return true; }
+                explicit = true;
             }
             cur = self.store.parent(nid).filter(|&p| p != nid);
         }
@@ -423,6 +459,14 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 rect.width,
                 rect.height,
             )
+            || !self.scene.point_in_mask_image(
+                self.store,
+                id,
+                pt.0 - wx,
+                pt.1 - wy,
+                rect.width,
+                rect.height,
+            )
         {
             return None;
         }
@@ -441,6 +485,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 &*self.scene.text_measurer,
                 self.scene.paragraphs(),
                 &cascade,
+                self.scene.paragraph_content_insets(self.store, id, rect.width),
                 id,
                 wx,
                 wy,
@@ -491,6 +536,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                 top.checked_fg = true;
                 if !scope.hidden
                     && !top.own_hidden_backface
+                    && !self.is_inert_or_until_found(scope.node_id)
                     && !self.pointer_events_none(scope.node_id)
                     && let Some(off) = self.point_in_step7_foreground(scope, top, clip_chain)
                 {
@@ -539,6 +585,7 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                         stack.push(cf);
                     }
                 } else if !item.hidden
+                    && !self.is_inert_or_until_found(item.node_id)
                     && !self.pointer_events_none(item.node_id)
                     && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt, clip_chain)
                 {
@@ -553,7 +600,11 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
                     spatial_cands.truncate(done.spatial_start as usize);
                 }
                 let scope = self.plan.scopes[done.scope_idx.index()];
-                if !scope.hidden && !done.own_hidden_backface && !self.pointer_events_none(scope.node_id) {
+                if !scope.hidden
+                    && !done.own_hidden_backface
+                    && !self.is_inert_or_until_found(scope.node_id)
+                    && !self.pointer_events_none(scope.node_id)
+                {
                     let own_off = done.own_offset.or_else(|| {
                         self.eval_clip_chain(
                             done.entry_clip,

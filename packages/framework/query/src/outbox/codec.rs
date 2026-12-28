@@ -65,28 +65,15 @@ fn decode_kind(r: &mut ByteReader<'_>) -> Result<MutationKind, CodecError> {
 }
 
 fn encode_status(status: MutationStatus, w: &mut ByteWriter) {
-    let tag = match status {
-        MutationStatus::Pending => 0,
-        MutationStatus::InFlight => 1,
-        MutationStatus::Failed => 2,
-        MutationStatus::TerminalFailed => 3,
-        MutationStatus::Conflicted => 4,
-    };
-    w.write_u8(tag);
+    w.write_u8(status as u8);
 }
 
 fn decode_status(r: &mut ByteReader<'_>) -> Result<MutationStatus, CodecError> {
-    match r.read_u8()? {
-        0 => Ok(MutationStatus::Pending),
-        1 => Ok(MutationStatus::InFlight),
-        2 => Ok(MutationStatus::Failed),
-        3 => Ok(MutationStatus::TerminalFailed),
-        4 => Ok(MutationStatus::Conflicted),
-        tag => Err(CodecError::BadEnum {
-            ty: "MutationStatus",
-            raw: i64::from(tag),
-        }),
-    }
+    let tag = r.read_u8()?;
+    MutationStatus::try_from_u8(tag).ok_or(CodecError::BadEnum {
+        ty: "MutationStatus",
+        raw: i64::from(tag),
+    })
 }
 
 fn encode_mutation(m: &QueuedMutation, w: &mut ByteWriter) -> Result<(), CodecError> {

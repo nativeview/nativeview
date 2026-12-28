@@ -18,10 +18,12 @@ use nativeview_store::{NodeStore, NvTable, TableSlot};
 
 #[derive(Debug)]
 struct ShortcutsShared {
-    /// Per-owner rules in stable order; typically 0 or 1 entry (the root `ShortcutProvider`).
-    by_node: Vec<(NodeId, Vec<PackedShortcutRule>)>,
+    /// Per-owner `(node, rules, per_rule_pending_deadlines_ms)`.
+    by_node: Vec<(NodeId, Vec<PackedShortcutRule>, Vec<u64>)>,
     /// Flattened active rules rebuilt only on `Shortcuts` commits/removals (0 allocs on keydown).
     flat: Vec<PackedShortcutRule>,
+    /// Parallel per-rule expiration timestamps in ms (`0` = no deadline); empty when none.
+    flat_deadlines: Vec<u64>,
     /// Lock-free mirror of `!self.flat.is_empty()` for O(1) keydown fast-path and lazy DOM
     /// listener attachment (`InputInterceptor::is_active`).
     has_rules: Arc<AtomicBool>,
@@ -32,31 +34,49 @@ impl ShortcutsShared {
         Self {
             by_node: Vec::new(),
             flat: Vec::new(),
+            flat_deadlines: Vec::new(),
             has_rules,
         }
     }
 
     fn rebuild_flat(&mut self) {
         self.flat.clear();
-        for (_, rules) in &self.by_node {
-            self.flat.extend_from_slice(rules);
+        self.flat_deadlines.clear();
+        let any_deadlines = self.by_node.iter().any(|(_, _, dls)| !dls.is_empty());
+        for (_, rules, dls) in &self.by_node {
+            for (idx, &rule) in rules.iter().enumerate() {
+                self.flat.push(rule);
+                if any_deadlines {
+                    self.flat_deadlines.push(dls.get(idx).copied().unwrap_or(0));
+                }
+            }
         }
         self.has_rules.store(!self.flat.is_empty(), Ordering::Relaxed);
     }
 
-    fn update_node(&mut self, node: NodeId, rules: impl Iterator<Item = PackedShortcutRule>) {
-        if let Some((_, existing)) = self.by_node.iter_mut().find(|(n, _)| *n == node) {
+    fn update_node(
+        &mut self,
+        node: NodeId,
+        view: nativeview_shortcuts::ShortcutBindingsView<'_>,
+    ) {
+        let pending = view.pending_chord_count();
+        if let Some((_, existing, dls)) = self.by_node.iter_mut().find(|(n, ..)| *n == node) {
             existing.clear();
-            existing.extend(rules);
+            existing.extend(view.iter());
+            dls.clear();
+            for i in 0..pending {
+                dls.push(view.pending_deadline_at(i));
+            }
         } else {
-            self.by_node.push((node, rules.collect()));
+            let dls: Vec<u64> = (0..pending).map(|i| view.pending_deadline_at(i)).collect();
+            self.by_node.push((node, view.iter().collect(), dls));
         }
         self.rebuild_flat();
     }
 
     fn remove_node(&mut self, node: NodeId) {
         let before = self.by_node.len();
-        self.by_node.retain(|(n, _)| *n != node);
+        self.by_node.retain(|(n, ..)| *n != node);
         if self.by_node.len() != before {
             self.rebuild_flat();
         }
@@ -65,16 +85,24 @@ impl ShortcutsShared {
     fn clear(&mut self) {
         self.by_node.clear();
         self.flat.clear();
+        self.flat_deadlines.clear();
         self.has_rules.store(false, Ordering::Relaxed);
     }
 
     #[inline]
-    fn matches_prevent_default(
+    fn matches_prevent_default_at(
         &self,
         input: &ShortcutInput<'_>,
         platform: PlatformKeyStyle,
+        now_ms: u64,
     ) -> bool {
-        ActiveShortcuts::slice_matches_prevent_default(&self.flat, input, platform)
+        ActiveShortcuts::slice_matches_prevent_default_at(
+            &self.flat,
+            &self.flat_deadlines,
+            input,
+            platform,
+            now_ms,
+        )
     }
 }
 
@@ -110,7 +138,7 @@ impl WebTableSystem for ShortcutsWebSystem {
         if let Some(row) = store.try_row::<Shortcuts>(node)
             && let Some(view) = store.resource::<ShortcutBindings>(row.bindings())
         {
-            state.update_node(node, view.iter());
+            state.update_node(node, view);
         } else {
             state.remove_node(node);
         }
@@ -160,9 +188,11 @@ impl InputInterceptor<WebKeyContext> for ShortcutsKeyInterceptor {
             repeat: flags.repeat(),
             is_composing: flags.is_composing(),
             in_text_input: flags.in_text_input(),
+            in_interactive_control: flags.in_interactive_control(),
         };
+        let now_ms = ev.timestamp().0 / 1_000;
         if let Ok(state) = self.shared.lock()
-            && state.matches_prevent_default(&input, self.platform)
+            && state.matches_prevent_default_at(&input, self.platform, now_ms)
         {
             cx.prevent_default = true;
         }
@@ -470,5 +500,70 @@ mod tests {
         backend.reset();
         assert!(!probe_interceptor.is_active(), "backend.reset() must clear has_rules");
         assert!(!backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
+    }
+
+    #[test]
+    fn shortcuts_web_focused_button_keeps_enter_and_space_unless_opted_in() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut backend = WebBackend::new();
+        let _hook = install_shortcuts_web_with_platform(&mut backend, PlatformKeyStyle::Apple);
+
+        let rules = vec![
+            ShortcutSpec::named(ModFlags::EMPTY, nativeview_shortcuts::NamedShortcutKey::Enter)
+                .pack(),
+            ShortcutSpec::logical_char(ModFlags::EMPTY, ' ')
+                .allow_on_interactive_control()
+                .pack(),
+        ];
+        {
+            let mut tx = store.tx();
+            let p = tx.create();
+            tx.set_children(NodeId::ROOT, &[p]);
+            tx.edit::<Shortcuts>(p)
+                .bindings(Some(&ShortcutBindings::new(rules)));
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("commit");
+
+        // Enter while focused on a Button must NOT preventDefault so the button activates itself.
+        let mut enter_on_btn = WebKeyDown::new("Enter", "Enter", 13);
+        enter_on_btn.in_interactive_control = true;
+        assert!(
+            !backend
+                .run_key_down(&enter_on_btn, || Some(nativeview_abi::KeyOutcome::Unconsumed))
+                .prevents_default(),
+            "focused interactive control must keep Enter"
+        );
+
+        // Enter when not on an interactive control prevents default as a page-wide shortcut.
+        let enter_page = WebKeyDown::new("Enter", "Enter", 13);
+        assert!(
+            backend
+                .run_key_down(&enter_page, || Some(nativeview_abi::KeyOutcome::Consumed))
+                .prevents_default()
+        );
+
+        // Space explicitly opted in via allow_on_interactive_control() still prevents default.
+        let mut space_on_btn = WebKeyDown::new(" ", "Space", 32);
+        space_on_btn.in_interactive_control = true;
+        assert!(
+            backend
+                .run_key_down(&space_on_btn, || Some(nativeview_abi::KeyOutcome::Consumed))
+                .prevents_default()
+        );
+
+        assert!(nativeview_backend_web::events::keys::is_interactive_activation_element(
+            "BUTTON", None, None, false
+        ));
+        assert!(nativeview_backend_web::events::keys::is_interactive_activation_element(
+            "DIV",
+            None,
+            Some("button"),
+            false
+        ));
+        assert!(!nativeview_backend_web::events::keys::is_interactive_activation_element(
+            "DIV", None, None, false
+        ));
     }
 }

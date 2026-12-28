@@ -91,18 +91,19 @@ const ROMAN: [(i32, &str, &str); 13] = [
 impl ListStyleType {
     /// CSS keyword (`list-style-type` value and `counter()` style name).
     pub const fn css_name(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Disc => "disc",
-            Self::Circle => "circle",
-            Self::Square => "square",
-            Self::Decimal => "decimal",
-            Self::DecimalLeadingZero => "decimal-leading-zero",
-            Self::LowerAlpha => "lower-alpha",
-            Self::UpperAlpha => "upper-alpha",
-            Self::LowerRoman => "lower-roman",
-            Self::UpperRoman => "upper-roman",
-        }
+        const NAMES: [&str; 10] = [
+            "none",
+            "disc",
+            "circle",
+            "square",
+            "decimal",
+            "decimal-leading-zero",
+            "lower-alpha",
+            "upper-alpha",
+            "lower-roman",
+            "upper-roman",
+        ];
+        NAMES[self as usize]
     }
 
     /// Inverse of [`Self::css_name`] (ASCII case-insensitive; `lower-latin` / `upper-latin`
@@ -134,11 +135,8 @@ impl ListStyleType {
     /// Text after the counter in a marker without a template (`". "` for counting styles, `" "`
     /// for bullets, `""` for `none`), as in the CSS predefined counter styles.
     pub const fn suffix(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Disc | Self::Circle | Self::Square => " ",
-            _ => ". ",
-        }
+        const SUFFIXES: [&str; 10] = ["", " ", " ", " ", ". ", ". ", ". ", ". ", ". ", ". "];
+        SUFFIXES[self as usize]
     }
 
     /// Appends the CSS `counter(<value>, <style>)` representation of `value` (no suffix) using
@@ -378,42 +376,80 @@ pub fn is_list_marker(store: &NodeStore, id: NodeId) -> bool {
             .is_some_and(|t| t.generated() == GeneratedText::ListMarker)
 }
 
+/// `true` when `id` is a live list item (`AriaRole::ListItem`) not hidden according to `is_hidden`.
+#[inline]
+pub fn is_counted_list_item_with(
+    store: &NodeStore,
+    id: NodeId,
+    is_hidden: impl FnOnce(NodeId) -> bool,
+) -> bool {
+    store.is_live(id)
+        && store.try_row::<Accessibility>(id).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
+        && !is_hidden(id)
+}
+
 /// `true` when `id` is a list item that takes part in its list's numbering: role
 /// [`AriaRole::ListItem`] and not `display: none` in its base style.
 #[inline]
 pub fn is_counted_list_item(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<Accessibility>(id).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
-        && store.try_row::<Layout>(id).is_none_or(|l| l.display() != Display::None)
+    is_counted_list_item_with(store, id, |n| {
+        store.try_row::<Layout>(n).is_some_and(|l| l.display() == Display::None)
+    })
+}
+
+/// 0-based position of list item `item` among its list's counted items (per `is_hidden`), and
+/// their count (`aria-posinset - 1`, `aria-setsize`); `None` when `item` is not counted.
+pub fn list_item_position_with(
+    store: &NodeStore,
+    item: NodeId,
+    mut is_hidden: impl FnMut(NodeId) -> bool,
+) -> Option<(u32, u32)> {
+    if !is_counted_list_item_with(store, item, &mut is_hidden) {
+        return None;
+    }
+    let list = store.parent(item).filter(|&p| p != item)?;
+    let (mut ordinal, mut count, mut found) = (0u32, 0u32, false);
+    for &child in store.children(list) {
+        if child == item {
+            ordinal = count;
+            count = count.saturating_add(1);
+            found = true;
+        } else if is_counted_list_item_with(store, child, &mut is_hidden) {
+            count = count.saturating_add(1);
+        }
+    }
+    found.then_some((ordinal, count))
 }
 
 /// 0-based position of list item `item` among its list's counted items, and their count
 /// (`aria-posinset` - 1 / `aria-setsize`); `None` when `item` is not a counted list item.
 pub fn list_item_position(store: &NodeStore, item: NodeId) -> Option<(u32, u32)> {
-    if !is_counted_list_item(store, item) {
-        return None;
-    }
-    let list = store.parent(item).filter(|&p| p != item)?;
-    let (mut ordinal, mut count) = (0u32, 0u32);
-    for &child in store.children(list) {
-        if child == item {
-            ordinal = count;
-        }
-        if is_counted_list_item(store, child) {
-            count = count.saturating_add(1);
-        }
-    }
-    Some((ordinal, count))
+    list_item_position_with(store, item, |n| {
+        store.try_row::<Layout>(n).is_some_and(|l| l.display() == Display::None)
+    })
 }
 
-/// The counter value of list item `item` within its parent list (`<ol start reversed>` on the
-/// parent's `Accessibility` row), or `None` when `item` is not a counted list item.
-pub fn list_item_counter(store: &NodeStore, item: NodeId) -> Option<i32> {
-    let (ordinal, count) = list_item_position(store, item)?;
+/// Counter value of list item `item` within its parent list (`<ol start reversed>` on the
+/// parent's `Accessibility` row) using `is_hidden`, or `None` when `item` is not counted.
+pub fn list_item_counter_with(
+    store: &NodeStore,
+    item: NodeId,
+    is_hidden: impl FnMut(NodeId) -> bool,
+) -> Option<i32> {
+    let (ordinal, count) = list_item_position_with(store, item, is_hidden)?;
     let (start, reversed) = store
         .parent(item)
         .and_then(|list| store.try_row::<Accessibility>(list))
         .map_or((None, false), |a| (a.list_start(), a.reversed()));
     Some(list_item_value(start, reversed, ordinal, count))
+}
+
+/// The counter value of list item `item` within its parent list (`<ol start reversed>` on the
+/// parent's `Accessibility` row), or `None` when `item` is not a counted list item.
+pub fn list_item_counter(store: &NodeStore, item: NodeId) -> Option<i32> {
+    list_item_counter_with(store, item, |n| {
+        store.try_row::<Layout>(n).is_some_and(|l| l.display() == Display::None)
+    })
 }
 
 /// Appends the marker text of marker node `marker` (child of a list item) styled by `style`;

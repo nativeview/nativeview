@@ -52,6 +52,7 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
     @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
     @Override public void setMaskImage(NvMaskImageView mask) { maskHelper.set(this, mask); }
+    @Override public void setMaskImage(NvMaskImageView mask, float density) { maskHelper.set(this, mask, density); }
     /**
      * Children never clip to this view (overflow stays visible), so like {@code BoxFrameLayout} with
      * visible overflow a down goes to children first, also to one tucked into a concave

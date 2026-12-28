@@ -288,6 +288,19 @@ Path svgDashPath(
 Color svgOpacityColor(double opacity) =>
     Color.fromARGB((opacity.clamp(0.0, 1.0) * 255.0).round().clamp(0, 255), 0xFF, 0xFF, 0xFF);
 
+/// Canonical maximum morphology / spread radius in `viewBox` units (matches Rust `MAX_SVG_MORPHOLOGY_RADIUS`).
+const double _nvSvgMaxMorphologyRadius = 128.0;
+
+/// Builds a bounded morphology [ui.ImageFilter] (`morphOp == 1` dilates, `0` erodes), or `null`.
+ui.ImageFilter? svgMorphologyFilter(int morphOp, double rx, double ry) {
+  final crx = rx.isFinite ? rx.clamp(0.0, _nvSvgMaxMorphologyRadius) : 0.0;
+  final cry = ry.isFinite ? ry.clamp(0.0, _nvSvgMaxMorphologyRadius) : 0.0;
+  if (crx <= 0.0 && cry <= 0.0) return null;
+  return morphOp == 1
+      ? ui.ImageFilter.dilate(radiusX: crx, radiusY: cry)
+      : ui.ImageFilter.erode(radiusX: crx, radiusY: cry);
+}
+
 /// Active drop-shadow layer recorded into a nested [ui.PictureRecorder].
 final class SvgShadowLayer {
   SvgShadowLayer({
@@ -299,6 +312,10 @@ final class SvgShadowLayer {
     required this.shadowDy,
     required this.shadowSigma,
     required this.shadowColor,
+    this.morphOp = 0,
+    this.morphRx = 0.0,
+    this.morphRy = 0.0,
+    this.shadowSpread = 0.0,
   });
 
   final ui.PictureRecorder recorder;
@@ -309,10 +326,14 @@ final class SvgShadowLayer {
   final double shadowDy;
   final double shadowSigma;
   final int shadowColor;
+  final int morphOp;
+  final double morphRx;
+  final double morphRy;
+  final double shadowSpread;
 }
 
 /// Finishes [layer]'s recording, composites its offset tinted/blurred drop shadow behind
-/// the (optionally blurred) foreground onto [parent] under [layer.opacity], and always
+/// the (optionally blurred/morphed) foreground onto [parent] under [layer.opacity], and always
 /// disposes the recorded [ui.Picture].
 void compositeSvgShadowLayer(Canvas parent, SvgShadowLayer layer, {required bool draw}) {
   final ui.Picture picture = layer.recorder.endRecording();
@@ -324,44 +345,43 @@ void compositeSvgShadowLayer(Canvas parent, SvgShadowLayer layer, {required bool
       parent.saveLayer(null, Paint()..color = svgOpacityColor(opacity));
     }
     try {
-      // SVG filter order: blur -> drop_shadow -> opacity.
-      // Convolution of two Gaussians with sigmas s1, s2 is a single Gaussian with sqrt(s1^2 + s2^2).
+      // Canonical filter order (matches Skia): fg morphology -> fg blur -> tint -> signed shadow spread -> shadow blur -> composite -> opacity.
       final blurSigma = layer.blurSigma.isFinite ? layer.blurSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
       final shadowSigma = layer.shadowSigma.isFinite ? layer.shadowSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
-      final effectiveShadowSigma =
-          math.sqrt(blurSigma * blurSigma + shadowSigma * shadowSigma).clamp(0.0, nvSvgMaxFilterSigma);
-      final tintFilter = ColorFilter.mode(nvColor(layer.shadowColor), BlendMode.srcIn);
-      final shadowPaint = Paint();
-      if (effectiveShadowSigma > 0.0) {
-        shadowPaint.imageFilter = ui.ImageFilter.compose(
-          outer: ui.ImageFilter.blur(
-            sigmaX: effectiveShadowSigma,
-            sigmaY: effectiveShadowSigma,
-            tileMode: TileMode.decal,
-          ),
-          inner: tintFilter,
+      final morphFilter = svgMorphologyFilter(layer.morphOp, layer.morphRx, layer.morphRy);
+      final spread = layer.shadowSpread.isFinite
+          ? layer.shadowSpread.clamp(-_nvSvgMaxMorphologyRadius, _nvSvgMaxMorphologyRadius)
+          : 0.0;
+      final spreadFilter = spread > 0.0
+          ? ui.ImageFilter.dilate(radiusX: spread, radiusY: spread)
+          : (spread < 0.0 ? ui.ImageFilter.erode(radiusX: -spread, radiusY: -spread) : null);
+
+      ui.ImageFilter? fgFilter = morphFilter;
+      if (blurSigma > 0.0) {
+        final blurF = ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma, tileMode: TileMode.decal);
+        fgFilter = fgFilter != null ? ui.ImageFilter.compose(outer: blurF, inner: fgFilter) : blurF;
+      }
+
+      // Apply fg morphology + fg blur BEFORE tint and nonlinear shadow spread, then shadow blur.
+      ui.ImageFilter shadowFilter = ColorFilter.mode(nvColor(layer.shadowColor), BlendMode.srcIn);
+      if (fgFilter != null) shadowFilter = ui.ImageFilter.compose(outer: shadowFilter, inner: fgFilter);
+      if (spreadFilter != null) shadowFilter = ui.ImageFilter.compose(outer: spreadFilter, inner: shadowFilter);
+      if (shadowSigma > 0.0) {
+        shadowFilter = ui.ImageFilter.compose(
+          outer: ui.ImageFilter.blur(sigmaX: shadowSigma, sigmaY: shadowSigma, tileMode: TileMode.decal),
+          inner: shadowFilter,
         );
-      } else {
-        shadowPaint.colorFilter = tintFilter;
       }
 
       parent.save();
       parent.translate(layer.shadowDx, layer.shadowDy);
-      parent.saveLayer(null, shadowPaint);
+      parent.saveLayer(null, Paint()..imageFilter = shadowFilter);
       parent.drawPicture(picture);
       parent.restore();
       parent.restore();
 
-      if (blurSigma > 0.0) {
-        parent.saveLayer(
-          null,
-          Paint()
-            ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: blurSigma,
-              sigmaY: blurSigma,
-              tileMode: TileMode.decal,
-            ),
-        );
+      if (fgFilter != null) {
+        parent.saveLayer(null, Paint()..imageFilter = fgFilter);
         parent.drawPicture(picture);
         parent.restore();
       } else {

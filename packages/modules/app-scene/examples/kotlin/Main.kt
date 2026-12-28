@@ -2,6 +2,7 @@ package io.github.nativeview.appscene.example
 
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.hybrid.AppPresence
+import io.github.nativeview.hybrid.AppProgress
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneClient
 import io.github.nativeview.hybrid.AppSceneDirectConstants
@@ -20,6 +21,7 @@ private class DemoAppSceneProvider : AppSceneProvider {
     override fun capabilities(surfaceToken: Long) = AppSceneCapabilities(supportsMultiSurface = true)
     override fun setAppPresence(surfaceToken: Long, presence: AppPresence) {}
     override fun setAppBadge(surfaceToken: Long, label: String?) {}
+    override fun setAppProgress(surfaceToken: Long, progress: AppProgress) {}
     override fun requestAppQuit(surfaceToken: Long) {}
     override fun openSurface(surfaceToken: Long, spec: SurfaceOpenSpec): Int {
         val id = nextId++

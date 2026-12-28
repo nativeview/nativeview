@@ -26,8 +26,8 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         .overflow_y(Overflow::Clip)
         .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
-    // `CornerCurve::Continuous` without base `border_radius` still emits `corner-shape:squircle;`
-    // so `:hover` / `@media` rules adding `border_radius` inherit squircle corners.
+    // `CornerCurve::Continuous` without base `border_radius` emits gentle `superellipse(1.25)`
+    // so `:hover` / `@media` rules adding unscaled `border_radius` inherit continuous corners.
     let squircle_only = tx.create();
     tx.edit::<Layout>(squircle_only)
         .width(Length::points(60.0))
@@ -57,8 +57,13 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
 
     assert!(ssr.style_css.contains("overflow:clip;"), "expected overflow:clip in CSS:\n{}", ssr.style_css);
     assert!(
-        ssr.style_css.matches("corner-shape:squircle;").count() >= 2,
-        "expected corner-shape:squircle even without base border_radius:\n{}",
+        ssr.style_css.contains("border-radius:30.573px;corner-shape:superellipse(1.7);"),
+        "expected Apple G2 continuous superellipse for card:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("corner-shape:superellipse(1.25);"),
+        "expected gentle continuous superellipse even without base border_radius:\n{}",
         ssr.style_css
     );
     assert!(
@@ -268,4 +273,68 @@ fn web_ssr_and_row_patch_emit_scroll_snap_css() {
     assert!(css.contains("scroll-padding-top:8px;"), "{css}");
     assert!(css.contains("scroll-snap-align:end;"), "{css}");
     assert!(css.contains("scroll-snap-stop:always;"), "{css}");
+}
+
+#[test]
+fn web_fading_edge_exempts_scrollbar_gutter_when_scrollbars_visible() {
+    use nativeview_tables::tables::Scrollbars;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+
+    let with_bars = tx.create();
+    tx.edit::<Scroll>(with_bars)
+        .axes(ScrollAxes::Vertical)
+        .scrollbars(Scrollbars::Auto)
+        .fading_edge_length(24.0);
+
+    let both_bars = tx.create();
+    tx.edit::<Scroll>(both_bars)
+        .axes(ScrollAxes::Both)
+        .scrollbars(Scrollbars::Always)
+        .fading_edge_length(20.0);
+
+    let hidden_bars = tx.create();
+    tx.edit::<Scroll>(hidden_bars)
+        .axes(ScrollAxes::Horizontal)
+        .scrollbars(Scrollbars::Never)
+        .fading_edge_length(16.0);
+
+    tx.set_children(NodeId::ROOT, &[with_bars, both_bars, hidden_bars]);
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+
+    assert!(
+        ssr.style_css.contains("mask-clip:padding-box,padding-box,border-box,padding-box;")
+            && ssr.style_css.contains("mask-position:0 0,calc((1 - var(--nv-rtl,0)) * 100%) 0,0 0,0 0;")
+            && ssr.style_css.contains("mask-size:100% 100%,var(--nv-sb-inline,0px) 100%,100% 100%,100% 100%;")
+            && ssr.style_css.contains("mask-composite:add,add,subtract;"),
+        "visible 1-axis scrollbars must exempt both classic gutter and overlay strip:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("mask-clip:padding-box,padding-box,border-box,padding-box,padding-box,padding-box;")
+            && ssr.style_css.contains("mask-composite:add,add,subtract,subtract,intersect;")
+            && ssr.style_css.contains("overflow:scroll;"),
+        "visible 2-axis Always scrollbars must emit overflow:scroll and exempt both strips:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("overflow-y:auto;overflow-x:clip;")
+            && ssr.style_css.contains("scrollbar-width:none;"),
+        "Auto vs Never scrollbars must emit distinct overflow and scrollbar-width rules:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.base_css.contains("@property --nv-sb-inline{syntax:\"<length>\";inherits:true;initial-value:0px}")
+            && ssr.base_css.contains("@property --nv-sb-block{syntax:\"<length>\";inherits:true;initial-value:0px}")
+            && ssr.base_css.contains("data-nv-overlay-scrollbars=\"true\""),
+        "base stylesheet must declare inherited --nv-sb-* properties and thin overlay rule:\n{}",
+        ssr.base_css
+    );
 }

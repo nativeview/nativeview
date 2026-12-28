@@ -132,10 +132,10 @@ public enum ChartSpecEncoder {
         case .area:
             flags = standardFlags
             yFormat = .auto
-        case .bar, .stackedBar:
+        case .bar, .stackedBar, .composed:
             flags = standardFlags
             yFormat = .number
-        case .sparkline, .treemap, .heatmap:
+        case .sparkline, .treemap, .heatmap, .pie, .donut:
             flags = 0
             yFormat = .auto
         }
@@ -329,6 +329,33 @@ public enum ChartSpecEncoder {
                     pointCount += 1
                 }
             }
+
+        case .pie, .donut:
+            emitSeries(
+                index: 0,
+                name: "Split",
+                slot: .series0,
+                values: perturbSeries([58, 27, 15], rev: rev, offset: 13)
+            )
+
+        case .composed:
+            for (i, lbl) in ["Q1", "Q2", "Q3", "Q4"].enumerated() {
+                emitAxisLabel(axis: NvChartSpecModel.axisX, idx: UInt32(i), label: lbl)
+            }
+            emitSeries(
+                index: 0,
+                name: "Orders",
+                slot: .series0,
+                values: perturbSeries([120, 185, 210, 260], rev: rev, offset: 17),
+                flags: 1 << 4
+            )
+            emitSeries(
+                index: 1,
+                name: "Conv",
+                slot: .series1,
+                values: perturbSeries([14, 22, 27, 35], rev: rev, offset: 21),
+                flags: (3 << 4) | NvChartSpecModel.seriesFlagSecondaryAxis
+            )
         }
 
         let bodyBytes = packWords(body)

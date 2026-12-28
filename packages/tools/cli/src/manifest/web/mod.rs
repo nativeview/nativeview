@@ -60,6 +60,38 @@ impl WebEngine {
     }
 }
 
+/// Controls size-optimized `std` (`-Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size`
+/// for WASM and `std/optimize_for_size` for `rustc-codegen-js`) on release web builds.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BuildStdMode {
+    /// Automatically enable on release builds when nightly + `rust-src` are available; fall back
+    /// cleanly to prebuilt `std` on stable toolchains or when `rust-src` is missing.
+    #[default]
+    Auto,
+    /// Require size-optimized `std` on release builds (error if `-Zbuild-std` is unavailable).
+    On,
+    /// Disable size-optimized `std` (always use prebuilt `std` / default sysroot features).
+    Off,
+}
+
+impl BuildStdMode {
+    /// Canonical lowercase spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    /// Whether `rustc-codegen-js` sysroot builds should enable `std/optimize_for_size`.
+    #[must_use]
+    pub const fn resolve_js_std(self, release: bool) -> bool {
+        release && !matches!(self, Self::Off)
+    }
+}
+
 /// `[web.extension]` section of `nativeview.toml` (Manifest V3 browser extension).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebExtensionSection {
@@ -114,6 +146,8 @@ pub struct WebSection {
     pub adapter: HostingAdapter,
     /// Web compilation engine (`wasm` default, `dual` for Safari Lockdown Mode fallback, `js` only).
     pub engine: WebEngine,
+    /// Size-optimized `std` (`optimize_for_size`) policy for release web builds (`auto` default).
+    pub optimize_std: BuildStdMode,
     /// Optional brotli size budget in bytes for packed JS + WASM release output.
     pub brotli_budget_bytes: Option<u64>,
     /// Fail release web builds when `brotli_budget_bytes` is exceeded (default `false`).
@@ -154,6 +188,7 @@ impl Default for WebSection {
             index: "index.html".to_owned(),
             adapter: HostingAdapter::Static,
             engine: WebEngine::Wasm,
+            optimize_std: BuildStdMode::Auto,
             brotli_budget_bytes: None,
             strict_budget: false,
             dictionaries: true,
@@ -194,12 +229,20 @@ pub(super) struct RawWebFontSpec {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawBuildStdValue {
+    Bool(bool),
+    Str(String),
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawWebSection {
     root: Option<String>,
     index: Option<String>,
     adapter: Option<String>,
     engine: Option<String>,
+    optimize_std: Option<RawBuildStdValue>,
     #[serde(alias = "budget", alias = "brotli_budget")]
     brotli_budget_bytes: Option<u64>,
     #[serde(default)]
@@ -222,6 +265,7 @@ impl Default for RawWebSection {
             index: None,
             adapter: None,
             engine: None,
+            optimize_std: None,
             brotli_budget_bytes: None,
             strict_budget: false,
             dictionaries: true,
@@ -256,6 +300,24 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
             reason,
         })?,
         None => WebEngine::Wasm,
+    };
+    let optimize_std = match raw.optimize_std {
+        None => BuildStdMode::Auto,
+        Some(RawBuildStdValue::Bool(true)) => BuildStdMode::On,
+        Some(RawBuildStdValue::Bool(false)) => BuildStdMode::Off,
+        Some(RawBuildStdValue::Str(s)) => match s.trim() {
+            "auto" => BuildStdMode::Auto,
+            "on" => BuildStdMode::On,
+            "off" => BuildStdMode::Off,
+            other => {
+                return Err(ManifestError::InvalidField {
+                    field: "web.optimize_std",
+                    reason: format!(
+                        "invalid value '{other}' (expected \"auto\", \"on\", \"off\", true, or false)"
+                    ),
+                });
+            }
+        },
     };
     if let Some(0) = raw.brotli_budget_bytes {
         return Err(ManifestError::InvalidField {
@@ -363,6 +425,7 @@ pub(super) fn parse_web_section(raw: RawWebSection) -> Result<WebSection, Manife
         index,
         adapter,
         engine,
+        optimize_std,
         brotli_budget_bytes: raw.brotli_budget_bytes,
         strict_budget: raw.strict_budget,
         dictionaries: raw.dictionaries,

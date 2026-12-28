@@ -5,11 +5,14 @@ package io.github.nativeview.host;
  * lambda per key: {@link #send} stores the fields and passes itself to {@link EventSink#send}.
  */
 public final class KeySend implements FrameHost.EventWriter {
+    private boolean isPaste;
     private int kind;
     private int nodeId;
     private long timestampUs;
     private String key = "";
     private String code = "";
+    private String pasteText;
+    private String pasteHtml;
     private int flags;
     private int keyCode;
 
@@ -20,6 +23,7 @@ public final class KeySend implements FrameHost.EventWriter {
 
     /** Sends one key event through {@link EventSink#sendEx} (or {@link EventSink#send} when {@code outDisposition == null}). */
     public int sendEx(EventSink host, int kind, int nodeId, long timestampUs, String key, String code, int flags, int keyCode, int[] outDisposition) {
+        this.isPaste = false;
         this.kind = kind;
         this.nodeId = nodeId;
         this.timestampUs = timestampUs;
@@ -30,8 +34,23 @@ public final class KeySend implements FrameHost.EventWriter {
         return outDisposition == null ? host.send(this) : host.sendEx(this, outDisposition);
     }
 
+    /** Sends one clipboard paste event through {@link EventSink#sendEx} without per-paste allocation. */
+    public int sendPasteEx(EventSink host, int nodeId, long timestampUs, String text, String html, int flags, int[] outDisposition) {
+        this.isPaste = true;
+        this.nodeId = nodeId;
+        this.timestampUs = timestampUs;
+        this.pasteText = text;
+        this.pasteHtml = html;
+        this.flags = flags;
+        return outDisposition == null ? host.send(this) : host.sendEx(this, outDisposition);
+    }
+
     @Override
     public void write(EventRingWriter ring) {
-        ring.key(kind, nodeId, timestampUs, key, code, flags, keyCode);
+        if (isPaste) {
+            ring.paste(nodeId, timestampUs, pasteText, pasteHtml, flags);
+        } else {
+            ring.key(kind, nodeId, timestampUs, key, code, flags, keyCode);
+        }
     }
 }

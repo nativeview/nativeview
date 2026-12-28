@@ -119,3 +119,74 @@ extension EventBatchBuilder {
         pushTrackpadRaw(surface: surface, timestamp: timestamp, event: .rotate, x: x, y: y, delta: radians, phase: phase, flags: flags)
     }
 }
+
+/// Ingress validation of `InteractionEvent.paste` and `LayoutEvent.visibility` (mirrors Rust
+/// `packages/core/abi/src/event/{paste,visibility}.rs`).
+internal enum PasteVisibilityValidation {
+    private static let forbidden: UInt32 = nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagKeySplitBytes
+        | nvEventFlagCustomNamed | nvEventFlagTargetLocalNorm | nvEventFlagRawPointer | nvEventFlagPointerExt | nvEventFlagScrub
+    private static let pasteKnown: UInt32 = nvPasteFlagHasText | nvPasteFlagHasHtml | nvPasteFlagHasFiles | nvPasteFlagTruncated
+    private static let visKnown: UInt32 = nvVisibilityFlagVisible | nvVisibilityFlagInitial
+
+    @inline(__always)
+    private static func u32(_ buf: UnsafeRawBufferPointer, _ off: Int) -> UInt32 {
+        UInt32(littleEndian: buf.loadUnaligned(fromByteOffset: off, as: UInt32.self))
+    }
+
+    internal static func validate(
+        index: Int, base: Int, records: UnsafeRawBufferPointer, flags: UInt32, slice: UnsafeRawBufferPointer
+    ) throws(EventValidationError) {
+        let table = UInt64(littleEndian: records.loadUnaligned(fromByteOffset: base + 8, as: UInt64.self))
+        let event = u32(records, base + 24)
+        let p0 = u32(records, base + 32); let p1 = u32(records, base + 36)
+        let p2 = u32(records, base + 40); let p3 = u32(records, base + 44)
+        let p4 = u32(records, base + 48); let p5 = u32(records, base + 52)
+        if table == nvTableLayout && event == nvLayoutEventVisibility {
+            let ratio = Float(bitPattern: p1), vw = Float(bitPattern: p2), vh = Float(bitPattern: p3)
+            guard slice.isEmpty, (flags & forbidden) == 0, (p0 & ~visKnown) == 0,
+                  ratio.isFinite, ratio >= 0, ratio <= 1, vw.isFinite, vw >= 0, vh.isFinite, vh >= 0, p4 == 0, p5 == 0
+            else { throw .invalidVisibility(index: index) }
+            return
+        }
+        guard table == nvTableInteraction && event == nvInteractionEventPaste else { return }
+        if (flags & forbidden) != 0 { throw .conflictingFlags(index: index) }
+        guard (p0 & ~pasteKnown) == 0, p4 == 0, p5 == 0, p1 <= nvPasteMaxFiles,
+              (p2 == 0 || (p0 & nvPasteFlagHasText) != 0), (p3 == 0 || (p0 & nvPasteFlagHasHtml) != 0),
+              ((p1 > 0) == ((p0 & nvPasteFlagHasFiles) != 0))
+        else { throw .invalidPaste(index: index) }
+        let maxBytes = Int(nvPasteMaxPayloadBytes)
+        if slice.count > maxBytes { throw .pastePayloadTooLarge(index: index, len: slice.count, max: maxBytes) }
+        if p1 == 0 && p2 == 0 && p3 == 0 {
+            if !slice.isEmpty { throw .invalidPaste(index: index) }
+            return
+        }
+        let sliceLen = UInt64(slice.count), hdr = UInt64(nvPasteHeaderBytes)
+        guard sliceLen >= hdr, u32(slice, 0) == nvPasteWireMagic,
+              u32(slice, 4) == p2, u32(slice, 8) == p3, u32(slice, 12) == p1
+        else { throw .invalidPaste(index: index) }
+        var cursor = hdr
+        func spanUtf8(_ n: UInt32) throws(EventValidationError) {
+            let len = UInt64(n)
+            guard len <= sliceLen - cursor else { throw .invalidPaste(index: index) }
+            if len > 0 {
+                let s = Int(cursor), e = Int(cursor + len)
+                if !Utf8.isValid(UnsafeRawBufferPointer(rebasing: slice[s..<e])) { throw .invalidUtf8(index: index) }
+            }
+            cursor += len
+        }
+        try spanUtf8(p2)
+        try spanUtf8(p3)
+        let fhdr = UInt64(nvPasteFileHeaderBytes)
+        for _ in 0..<p1 {
+            guard fhdr <= sliceLen - cursor else { throw .invalidPaste(index: index) }
+            let off = Int(cursor)
+            let nLen = u32(slice, off), mLen = u32(slice, off + 4), dLen = UInt64(u32(slice, off + 8))
+            cursor += fhdr
+            try spanUtf8(nLen)
+            try spanUtf8(mLen)
+            guard dLen <= sliceLen - cursor else { throw .invalidPaste(index: index) }
+            cursor += dLen
+        }
+        if cursor != sliceLen { throw .invalidPaste(index: index) }
+    }
+}

@@ -10,11 +10,51 @@ use nativeview_abi_macros::NvAbi;
 use crate::id::{ArenaOffset, ByteLen, NodeId};
 use crate::value::NvStrSlice;
 
-use super::{
-    NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
-};
+nativeview_abi_macros::abi_consts! {
+    pub(super) const PARAGRAPH_CONSTS;
 
-/// Typed bitflags on one [`NvTextRun`] (`INTERACTIVE`, `NOWRAP`, `HIDDEN`).
+    /// Sentinel value in `NvSceneView::node_to_paragraph` meaning the node is not a paragraph root.
+    #[nativeview_abi(hex)]
+    pub const NV_PARAGRAPH_NONE: u32 = u32::MAX;
+    /// `NvParagraphSpan::flags`: text slice lives zero-copy in `NvSceneView::text_slab`.
+    pub const NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
+    /// `NvParagraphSpan::flags`: at least one run has `INTERACTIVE` (gates per-run hit-testing).
+    pub const NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
+    /// `NvParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
+    pub const NV_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
+    /// `NvParagraphSpan::flags`: at least one run is an inline widget placeholder (`NV_TEXT_RUN_FLAG_PLACEHOLDER`).
+    pub const NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS: u8 = 1 << 3;
+    /// `NvTextRun::run_flags`: run is a U+FFFC inline embedded widget box placeholder (`Display::InlineBlock` / `InlineFlex`); `font_size` = outer width, `line_height` = outer height, `line_height_unit` = `VerticalAlign`, `node_id` = widget `NodeId`.
+    pub const NV_TEXT_RUN_FLAG_PLACEHOLDER: u8 = 1 << 0;
+    /// `NvTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role inside its paragraph.
+    pub const NV_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
+    /// `NvTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
+    pub const NV_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;
+    /// `NvTextRun::run_flags`: run has `Visibility::Hidden` (occupies layout space, skipped during paint).
+    pub const NV_TEXT_RUN_FLAG_HIDDEN: u8 = 1 << 3;
+    /// `NvParagraphSpan::text_wrap`: standard greedy line wrapping (`text-wrap: wrap`).
+    pub const NV_TEXT_WRAP_WRAP: u8 = 0;
+    /// `NvParagraphSpan::text_wrap`: suppress soft line wrapping (`text-wrap: nowrap`).
+    pub const NV_TEXT_WRAP_NOWRAP: u8 = 1;
+    /// `NvParagraphSpan::text_wrap`: equalize line widths across heading/short blocks (`text-wrap: balance`).
+    pub const NV_TEXT_WRAP_BALANCE: u8 = 2;
+    /// `NvParagraphSpan::text_wrap`: optimize line breaks to avoid short orphan final lines (`text-wrap: pretty`).
+    pub const NV_TEXT_WRAP_PRETTY: u8 = 3;
+    /// `NvParagraphSpan::base_direction`: infer base direction from strong BiDi characters.
+    pub const NV_BASE_DIR_AUTO: u8 = 0;
+    /// `NvParagraphSpan::base_direction`: force left-to-right base direction.
+    pub const NV_BASE_DIR_LTR: u8 = 1;
+    /// `NvParagraphSpan::base_direction`: force right-to-left base direction.
+    pub const NV_BASE_DIR_RTL: u8 = 2;
+    /// `NvTextRun::line_height_unit`: absolute line height in points.
+    pub const NV_LINE_HEIGHT_POINTS: u8 = 0;
+    /// `NvTextRun::line_height_unit`: multiplier × 100 of `font_size`.
+    pub const NV_LINE_HEIGHT_PERCENT: u8 = 1;
+    /// `NvTextRun::line_height_unit`: `normal` (the font's own line height).
+    pub const NV_LINE_HEIGHT_AUTO: u8 = 2;
+}
+
+/// Typed bitflags on one [`NvTextRun`] (`PLACEHOLDER`, `INTERACTIVE`, `NOWRAP`, `HIDDEN`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TextRunFlags(pub u8);
@@ -22,6 +62,8 @@ pub struct TextRunFlags(pub u8);
 impl TextRunFlags {
     /// No run flags set (`0`).
     pub const EMPTY: Self = Self(0);
+    /// Run is an inline embedded widget box placeholder ([`NV_TEXT_RUN_FLAG_PLACEHOLDER`]).
+    pub const PLACEHOLDER: Self = Self(NV_TEXT_RUN_FLAG_PLACEHOLDER);
     /// Run participates in inline hit-testing/interaction ([`NV_TEXT_RUN_FLAG_INTERACTIVE`]).
     pub const INTERACTIVE: Self = Self(NV_TEXT_RUN_FLAG_INTERACTIVE);
     /// Run suppresses soft line wrapping ([`NV_TEXT_RUN_FLAG_NOWRAP`]).
@@ -266,9 +308,12 @@ pub struct NvParagraphSpan {
     /// `NV_PARAGRAPH_FLAG_*` bitflags.
     #[nativeview_abi(offset = 29)]
     pub flags: u8,
-    /// Must be `0`.
+    /// `NV_TEXT_WRAP_{WRAP,NOWRAP,BALANCE,PRETTY}`.
     #[nativeview_abi(offset = 30)]
-    pub _reserved: u16,
+    pub text_wrap: u8,
+    /// Must be `0`.
+    #[nativeview_abi(offset = 31)]
+    pub _reserved: u8,
     /// Byte offset of the logical (never truncated) text, in the same slab as `text_off`.
     #[nativeview_abi(offset = 32, c_type = "NvArenaOffset")]
     pub full_text_off: ArenaOffset,
@@ -323,9 +368,12 @@ pub struct NvTextParagraphView {
     /// `NV_PARAGRAPH_FLAG_*` bitflags.
     #[nativeview_abi(offset = 13)]
     pub flags: u8,
-    /// Must be `0`.
+    /// `NV_TEXT_WRAP_{WRAP,NOWRAP,BALANCE,PRETTY}`.
     #[nativeview_abi(offset = 14)]
-    pub _reserved: u16,
+    pub text_wrap: u8,
+    /// Must be `0`.
+    #[nativeview_abi(offset = 15)]
+    pub _reserved: u8,
     /// Always resolved contiguous UTF-8 paragraph text.
     pub text: NvStrSlice,
     /// Borrowed `store.text_slab()` for `run.font_family_{off,len}`.
@@ -341,10 +389,41 @@ pub struct NvTextParagraphView {
     pub _pad: u32,
 }
 
+/// Paragraph-content-local placement of one inline embedded widget placeholder
+/// (`WidgetSpan` / `Display::InlineBlock` / `Display::InlineFlex`) returned by
+/// [`super::NvRuntimeLayoutParagraphPlaceholdersFn`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 20)]
+pub struct NvPlaceholderLayout {
+    /// Widget box `NodeId` owning this placeholder run.
+    #[nativeview_abi(offset = 0)]
+    pub node_id: NodeId,
+    /// Horizontal offset relative to the paragraph's content-box left edge in logical points.
+    #[nativeview_abi(offset = 4)]
+    pub x: f32,
+    /// Vertical offset relative to the paragraph's content-box top edge in logical points.
+    #[nativeview_abi(offset = 8)]
+    pub y: f32,
+    /// Outer margin-box width reserved for the widget in logical points.
+    #[nativeview_abi(offset = 12)]
+    pub width: f32,
+    /// Outer margin-box height reserved for the widget in logical points.
+    #[nativeview_abi(offset = 16)]
+    pub height: f32,
+}
+
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
     use super::{NV_FONT_SETTING_SIZE, NV_PARAGRAPH_SPAN_SIZE, NV_TEXT_RUN_SIZE};
 
+    assert!(size_of::<NvPlaceholderLayout>() == 20);
+    assert!(align_of::<NvPlaceholderLayout>() == 4);
+    assert!(offset_of!(NvPlaceholderLayout, node_id) == 0);
+    assert!(offset_of!(NvPlaceholderLayout, x) == 4);
+    assert!(offset_of!(NvPlaceholderLayout, y) == 8);
+    assert!(offset_of!(NvPlaceholderLayout, width) == 12);
+    assert!(offset_of!(NvPlaceholderLayout, height) == 16);
     assert!(size_of::<NvFontSetting>() == NV_FONT_SETTING_SIZE);
     assert!(align_of::<NvFontSetting>() == 4);
     assert!(size_of::<NvTextRun>() == NV_TEXT_RUN_SIZE);

@@ -182,6 +182,42 @@ NvChartSpecData buildShowcaseChartSpec(ChartsShowcaseConfig config) {
       ),
     NvChartKind.treemap => _buildTreemapSpec(rev),
     NvChartKind.heatmap => _buildHeatmapSpec(rev),
+    NvChartKind.pie || NvChartKind.donut => NvChartSpecData(
+        kind: config.kind,
+        showGrid: false,
+        showAxes: false,
+        showLegend: true,
+        series: <NvChartSeries>[
+          NvChartSeries(
+            name: 'Split',
+            colorSlot: NvChartColorSlot.series0,
+            points: _perturbedPoints(const <double>[58, 27, 15], rev, 13),
+          ),
+        ],
+      ),
+    NvChartKind.composed => NvChartSpecData(
+        kind: NvChartKind.composed,
+        showGrid: true,
+        showAxes: true,
+        showLegend: true,
+        yScale: config.yScale,
+        xLabels: const <String>['Q1', 'Q2', 'Q3', 'Q4'],
+        series: <NvChartSeries>[
+          NvChartSeries(
+            name: 'Orders',
+            colorSlot: NvChartColorSlot.series0,
+            seriesKind: 1,
+            points: _perturbedPoints(const <double>[120, 185, 210, 260], rev, 17),
+          ),
+          NvChartSeries(
+            name: 'Conv',
+            colorSlot: NvChartColorSlot.series1,
+            seriesKind: 3,
+            secondaryAxis: true,
+            points: _perturbedPoints(const <double>[14, 22, 27, 35], rev, 21),
+          ),
+        ],
+      ),
   };
 }
 

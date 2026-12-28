@@ -38,6 +38,15 @@ pub(crate) fn emit_ios_xcode_project(
         run_checked("plutil", &["-lint".to_owned(), info_plist_path.display().to_string()])?;
     }
 
+    if let Some(privacy_xml) = spec.privacy_manifest_xml {
+        let p = spec.out_dir.join("PrivacyInfo.xcprivacy");
+        fs::write(&p, privacy_xml)
+            .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+        if cfg!(target_os = "macos") {
+            run_checked("plutil", &["-lint".to_owned(), p.display().to_string()])?;
+        }
+    }
+
     let entitlements_path = if let Some(ent_xml) = spec.entitlements_xml {
         let p = spec.out_dir.join(format!("{exe}.entitlements"));
         fs::write(&p, ent_xml).map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
@@ -82,6 +91,18 @@ pub(crate) fn emit_ios_xcode_project(
         }
         clip_entitlements_path = Some(clip_ent);
 
+        if let Some(clip_privacy_xml) = clip.privacy_manifest_xml {
+            let clip_priv_dir = spec.out_dir.join("clip-privacy");
+            fs::create_dir_all(&clip_priv_dir)
+                .map_err(|e| format!("failed to create '{}': {e}", clip_priv_dir.display()))?;
+            let p = clip_priv_dir.join("PrivacyInfo.xcprivacy");
+            fs::write(&p, clip_privacy_xml)
+                .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+            if cfg!(target_os = "macos") {
+                run_checked("plutil", &["-lint".to_owned(), p.display().to_string()])?;
+            }
+        }
+
         if !spec.pair_only && !spec.static_app && clip.distinct_framework {
             let scripts_dir = spec.out_dir.join("Scripts");
             fs::create_dir_all(&scripts_dir)
@@ -99,6 +120,10 @@ pub(crate) fn emit_ios_xcode_project(
     })?;
     generate_ios_xcassets(manifest_dir, spec.app, &spec.out_dir.join("Assets.xcassets"))?;
     let (pbxproj, target_id, clip_target_id) = render_pbxproj(spec);
+    crate::build::apple::ios_device::validate_ios_device_xcodeproj_distribution_eligibility(
+        &pbxproj,
+        spec.out_dir,
+    )?;
     let pbxproj_path = xcodeproj_dir.join("project.pbxproj");
     fs::write(&pbxproj_path, pbxproj)
         .map_err(|e| format!("failed to write '{}': {e}", pbxproj_path.display()))?;

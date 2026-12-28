@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.SeekBar;
 
+import io.github.nativeview.android.internal.NvViewA11y;
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy;
 
 /**
@@ -461,7 +462,7 @@ final class FluidSliderView extends View {
         final float current = degenerateRange
                 ? lo
                 : SliderModel.quantizeTicks(displayValue, lo, hi, step, tickCount, snapToTicks);
-        info.setRangeInfo(buildRangeInfo(lo, hi, current));
+        info.setRangeInfo(NvViewA11y.rangeInfo(lo, hi, current));
         info.setEnabled(interactive && !degenerateRange);
         if (interactive && !degenerateRange) {
             if (current < hi) {
@@ -514,16 +515,6 @@ final class FluidSliderView extends View {
             listener.onAccessibilityStep(target);
         }
         return true;
-    }
-
-    @SuppressWarnings("deprecation")
-    private static AccessibilityNodeInfo.RangeInfo buildRangeInfo(float min, float max, float current) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            return new AccessibilityNodeInfo.RangeInfo(
-                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, current);
-        }
-        return AccessibilityNodeInfo.RangeInfo.obtain(
-                AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, min, max, current);
     }
 
     private static boolean useLightTicksForTrack(int argb, boolean dark) {

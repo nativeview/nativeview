@@ -344,10 +344,11 @@ pub fn run_cargo_json_command(
     run_cargo_json_command_logged(cmd, description, None)
 }
 
-/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and optional
-/// `log_sink` for Cargo stderr, returning the matched artifact plus sibling `filenames`.
-pub fn build_artifact_with_siblings_and_rustc_args_logged(
+/// Executes [`BuildArtifactSpec`] with optional extra Cargo flags, optional trailing `rustc`
+/// flags (after `--`), and optional `log_sink` for Cargo stderr.
+fn run_build_artifact(
     spec: &BuildArtifactSpec,
+    extra_cargo_args: &[String],
     rustc_args: &[String],
     log_sink: Option<&LogLineSink>,
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -364,12 +365,19 @@ pub fn build_artifact_with_siblings_and_rustc_args_logged(
     cmd.envs(&spec.env);
     let base_args = spec.cargo_base_args(!rustc_args.is_empty());
     cmd.args(&base_args);
+    cmd.args(extra_cargo_args);
     cmd.arg("--message-format=json-render-diagnostics");
     if !rustc_args.is_empty() {
         cmd.arg("--");
         cmd.args(rustc_args);
     }
-    let desc = format!("cargo {}", spec.cargo_args_with_rustc(rustc_args).join(" "));
+    let mut display_args = base_args;
+    display_args.extend(extra_cargo_args.iter().cloned());
+    if !rustc_args.is_empty() {
+        display_args.push("--".to_owned());
+        display_args.extend(rustc_args.iter().cloned());
+    }
+    let desc = format!("cargo {}", display_args.join(" "));
     let stdout = run_command_stdout_with_stderr_sink(&mut cmd, &desc, log_sink)?;
     let owner = if spec.package_id.is_empty() {
         ArtifactOwner::Name(&spec.artifact_name)
@@ -396,6 +404,26 @@ pub fn build_artifact_with_siblings_and_rustc_args_logged(
         ));
     }
     Ok((path, siblings))
+}
+
+/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and optional
+/// `log_sink` for Cargo stderr, returning the matched artifact plus sibling `filenames`.
+pub fn build_artifact_with_siblings_and_rustc_args_logged(
+    spec: &BuildArtifactSpec,
+    rustc_args: &[String],
+    log_sink: Option<&LogLineSink>,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    run_build_artifact(spec, &[], rustc_args, log_sink)
+}
+
+/// Executes [`BuildArtifactSpec`] with extra Cargo CLI arguments (e.g. `-Zbuild-std=...`) and
+/// optional `log_sink` for Cargo stderr.
+pub fn build_artifact_with_cargo_args_logged(
+    spec: &BuildArtifactSpec,
+    extra_cargo_args: &[String],
+    log_sink: Option<&LogLineSink>,
+) -> Result<PathBuf, String> {
+    run_build_artifact(spec, extra_cargo_args, &[], log_sink).map(|(p, _)| p)
 }
 
 /// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and returns

@@ -522,3 +522,87 @@ fn skia_rtl_logical_and_phys_padding_insets_match_taffy_and_oracle() {
         );
     }
 }
+
+#[test]
+fn inline_block_widgets_paint_and_hit_test_in_ltr_and_rtl_paragraphs() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_tables::tables::{Direction, Display, Interaction};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 320.0,
+            scale_factor: 1.0,
+        },
+    );
+    let (para, t1, kbd, t2, badge, t3) = {
+        let mut tx = store.tx();
+        let para = tx.create();
+        tx.edit::<Layout>(para).width(Length::points(220.0));
+        tx.edit::<Typography>(para).font_size(16.0);
+        tx.edit::<TextContent>(para).text("");
+        let t1 = tx.create();
+        tx.edit::<Layout>(t1).display(Display::Inline);
+        tx.edit::<TextContent>(t1).text("Press ");
+        let kbd = tx.create();
+        tx.edit::<Layout>(kbd)
+            .display(Display::InlineBlock)
+            .width(Length::points(56.0))
+            .height(Length::points(22.0));
+        tx.edit::<Visual>(kbd).background(Rgba::new(30, 40, 50, 255));
+        tx.edit::<Interaction>(kbd).listen(InteractionEvent::Press);
+        let t2 = tx.create();
+        tx.edit::<Layout>(t2).display(Display::Inline);
+        tx.edit::<TextContent>(t2).text(" to open command search with ");
+        let badge = tx.create();
+        tx.edit::<Layout>(badge)
+            .display(Display::InlineFlex)
+            .width(Length::points(48.0))
+            .height(Length::points(20.0));
+        tx.edit::<Visual>(badge).background(Rgba::new(10, 120, 220, 255));
+        tx.edit::<Interaction>(badge).listen(InteractionEvent::Press);
+        let t3 = tx.create();
+        tx.edit::<Layout>(t3).display(Display::Inline);
+        tx.edit::<TextContent>(t3).text(" live results.");
+        tx.set_children(para, &[t1, kbd, t2, badge, t3]);
+        tx.set_children(NodeId::ROOT, &[para]);
+        tx.commit_into(&mut changes);
+        (para, t1, kbd, t2, badge, t3)
+    };
+    backend.commit(&store, &changes).expect("commit ltr");
+    let painted: Vec<ColorRgba> = backend
+        .materialize_display_list()
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            PaintOp::FillRoundedRect { color, .. } => Some(*color),
+            _ => None,
+        })
+        .collect();
+    assert!(painted.contains(&ColorRgba::rgb(30, 40, 50)), "kbd inline box must paint");
+    assert!(painted.contains(&ColorRgba::rgb(10, 120, 220)), "badge inline box must paint");
+
+    let rk = backend.layout_of(kbd).expect("kbd rect");
+    let rb = backend.layout_of(badge).expect("badge rect");
+    assert!(rb.y > rk.y, "badge must wrap onto lower line: rk={rk:?} rb={rb:?}");
+    assert_eq!(backend.hit_test(&store, rk.x + rk.width * 0.5, rk.y + rk.height * 0.5), Some(kbd));
+    assert_eq!(backend.hit_test(&store, rb.x + rb.width * 0.5, rb.y + rb.height * 0.5), Some(badge));
+
+    let mut tx = store.tx();
+    tx.edit::<Layout>(para).width(Length::points(300.0)).direction(Direction::Rtl);
+    tx.edit::<TextContent>(t1).text("اضغط ");
+    tx.edit::<TextContent>(t2).text(" للبحث ");
+    tx.edit::<TextContent>(t3).text(" الآن");
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("commit rtl");
+    let rk_rtl = backend.layout_of(kbd).expect("kbd rtl rect");
+    let rb_rtl = backend.layout_of(badge).expect("badge rtl rect");
+    assert!(rk_rtl.x > 120.0, "RTL must place first inline widget toward right edge: {rk_rtl:?}");
+    assert!(rk_rtl.x > rb_rtl.x, "RTL BiDi must place first inline widget right of second: rk={rk_rtl:?} rb={rb_rtl:?}");
+    assert_eq!(backend.hit_test(&store, rk_rtl.x + rk_rtl.width * 0.5, rk_rtl.y + rk_rtl.height * 0.5), Some(kbd));
+    assert_eq!(backend.hit_test(&store, rb_rtl.x + rb_rtl.width * 0.5, rb_rtl.y + rb_rtl.height * 0.5), Some(badge));
+}

@@ -567,6 +567,10 @@ public final class ContextMenuModel {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_ITEM_HEIGHT_PX;
     }
 
+    public static float touchItemHeightDp() {
+        return (float) NvContextMenuPolicy.CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX;
+    }
+
     public static float separatorHeightDp() {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_HEIGHT_PX;
     }
@@ -621,5 +625,9 @@ public final class ContextMenuModel {
 
     public static int separatorRgba(boolean dark) {
         return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_SEPARATOR_RGBA : NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_RGBA);
+    }
+
+    public static int backdropRgba(boolean dark) {
+        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_BACKDROP_RGBA : NvContextMenuPolicy.CONTEXT_MENU_BACKDROP_RGBA);
     }
 }

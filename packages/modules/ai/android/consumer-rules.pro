@@ -1,3 +1,4 @@
 -keep class io.github.nativeview.ai.** { *; }
 -keep class io.github.nativeview.hybrid.AiHybridSpec** { *; }
 -keep class io.github.nativeview.hybrid.AiProvider** { *; }
+-keep class io.github.nativeview.hybrid.AiHostBridge { native <methods>; }

@@ -210,6 +210,8 @@ impl ResourceStore {
         let prev_span = self.entries[i].span;
         let prev_children = self.entries[i].children;
         let prev_rid = ResourceId::new(i as u32, prev_gen);
+        self.shared_bytes.remove(&prev_rid);
+        self.shared_bytes.remove(&id);
 
         if (prev_flags & (RES_OCCUPIED | RES_EPHEMERAL)) == RES_OCCUPIED
             && self.dedup.get(&(prev_kind.0, prev_hash)).copied() == Some(prev_rid)
@@ -305,6 +307,7 @@ impl ResourceStore {
             e.flags &= !(RES_PENDING_FREE | RES_CREATED_THIS_FRAME | RES_RELEASED_THIS_FRAME);
             if e.refs == 0 {
                 let cur_rid = ResourceId::new(i, e.generation);
+                self.shared_bytes.remove(&cur_rid);
                 if (e.flags & (RES_OCCUPIED | RES_EPHEMERAL)) == RES_OCCUPIED
                     && self.dedup.get(&(e.kind.0, e.hash)).copied() == Some(cur_rid)
                 {

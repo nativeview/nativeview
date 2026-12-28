@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use nativeview_abi::DurationMs;
 use nativeview_motion::value::{with_repeat, with_spring, with_timing, MotionAnimation, MotionValue, Repeat};
 use nativeview_motion::{EasingCurve, MotionPreference, MotionValues, SpringSpec, StaggerFrom, Timeline};
 
@@ -46,7 +47,8 @@ fn to_with_at_and_wait_schedule_and_play_on_time() {
         .to(c, linear(10.0, 100))
         .at(400, a, linear(0.0, 100))
         .with(b, linear(0.0, 100));
-    let spans: Vec<(u32, u32)> = tl.segments().iter().map(|s| (s.start_ms, s.duration_ms)).collect();
+    let spans: Vec<(u32, u32)> =
+        tl.segments().iter().map(|s| (s.start_ms.raw(), s.duration_ms.raw())).collect();
     assert_eq!(spans, [(0, 200), (0, 100), (250, 100), (400, 100), (400, 100)]);
     assert_eq!(tl.total_duration_ms(), 500);
 
@@ -68,7 +70,7 @@ fn steps_of_one_value_fold_into_one_sequence() {
     let values = MotionValues::new();
     let a = values.create(0.0);
     let tl = Timeline::new().to(a, linear(100.0, 100)).wait(50).to(a, linear(0.0, 100));
-    assert_eq!((tl.segments()[1].start_ms, tl.total_duration_ms()), (150, 250));
+    assert_eq!((tl.segments()[1].start_ms.raw(), tl.total_duration_ms()), (150, 250));
     tl.play();
     let duration = values.with_arena_ref(|ar| ar.animation(a.id()).map(|an| an.duration_s()));
     assert!((duration.expect("one animation") - 0.25).abs() < 1e-6, "the later step did not overwrite the earlier");
@@ -80,7 +82,7 @@ fn steps_of_one_value_fold_into_one_sequence() {
 
     // A step scheduled while the value's previous step still runs waits for it.
     let tl = Timeline::new().to(a, linear(100.0, 100)).at(20, a, linear(0.0, 100)).with(values.create(0.0), linear(1.0, 10));
-    assert_eq!(tl.segments().iter().map(|s| s.start_ms).collect::<Vec<_>>(), [0, 100, 100]);
+    assert_eq!(tl.segments().iter().map(|s| s.start_ms.raw()).collect::<Vec<_>>(), [0, 100, 100]);
 }
 
 #[test]
@@ -92,7 +94,7 @@ fn stagger_to_offsets_each_value_from_the_cursor() {
         .wait(10)
         .stagger_to(&items, 30, StaggerFrom::Last, |i| linear(10.0 * (i + 1) as f32, 60))
         .with(marker, linear(1.0, 10));
-    let starts: Vec<u32> = tl.segments().iter().map(|s| s.start_ms).collect();
+    let starts: Vec<u32> = tl.segments().iter().map(|s| s.start_ms.raw()).collect();
     assert_eq!(starts, [100, 70, 40, 10, 10], "last item first; `with` joins the group's start");
     assert_eq!(tl.total_duration_ms(), 160);
     tl.play();
@@ -113,8 +115,8 @@ fn spring_steps_last_as_long_as_they_take_to_settle() {
     // The linear step ends at 50 moving at 500 units/s; the spring continues from both.
     let from_50 = (spring.start(50.0, 500.0, MotionPreference::Full).duration_s() * 1000.0).round() as u32;
     let tl = Timeline::new().to(x, linear(50.0, 100)).to(x, spring).to(y, linear(1.0, 10));
-    assert_eq!(tl.segments()[1].duration_ms, from_50, "resolved from the state the previous step leaves");
-    assert_eq!(tl.segments()[2].start_ms, 100 + from_50);
+    assert_eq!(tl.segments()[1].duration_ms.raw(), from_50, "resolved from the state the previous step leaves");
+    assert_eq!(tl.segments()[2].start_ms.raw(), 100 + from_50);
     tl.play();
     let mut now = 0;
     advance(values, &mut now, 100 + from_50);
@@ -181,7 +183,7 @@ fn infinite_and_empty_timelines_saturate_without_panicking() {
         .wait(u32::MAX)
         .to(after, linear(1.0, 10))
         .at(u32::MAX, spin, linear(0.0, 10));
-    assert_eq!(tl.segments()[0].duration_ms, u32::MAX);
+    assert_eq!(tl.segments()[0].duration_ms.raw(), u32::MAX);
     assert_eq!(tl.total_duration_ms(), u32::MAX);
     assert!(tl.segments().iter().all(|s| s.end_ms() == u32::MAX));
     tl.play();
@@ -307,16 +309,24 @@ fn contiguous_steps_schedule_with_the_inherited_velocity() {
         .to(x, with_spring(100.0, SpringSpec::bouncy()))
         .to(y, linear(1.0, 10));
     let s = tl.segments().to_vec();
-    assert_eq!(s[1].start_ms, 50);
-    assert!(s[1].duration_ms > 250, "launched at 2000 units/s, the spring rings: {}", s[1].duration_ms);
-    assert_eq!(s[2].start_ms, s[1].end_ms(), "y waits for the spring to settle");
+    assert_eq!(s[1].start_ms, DurationMs(50));
+    assert!(
+        s[1].duration_ms > DurationMs(250),
+        "launched at 2000 units/s, the spring rings: {}",
+        s[1].duration_ms.0
+    );
+    assert_eq!(
+        s[2].start_ms,
+        DurationMs(s[1].end_ms()),
+        "y waits for the spring to settle"
+    );
 
     tl.play();
     let mut now = 0;
-    advance(values, &mut now, s[2].start_ms - 2);
+    advance(values, &mut now, s[2].start_ms.0 - 2);
     assert_eq!(y.get(), 0.0, "y has not started while x still rings");
     assert!(x.is_animating());
-    advance(values, &mut now, s[2].start_ms + 2);
+    advance(values, &mut now, s[2].start_ms.0 + 2);
     assert!(!x.is_animating(), "x settled when y starts");
     advance(values, &mut now, s[2].end_ms() + 2);
     at_all(&[(x, 100.0), (y, 1.0)]);
@@ -333,4 +343,52 @@ fn clones_compare_by_schedule_and_run_independently() {
     copy.play();
     tl.stop();
     assert!(!x.is_animating(), "stopping either one stops the shared values");
+}
+
+#[test]
+fn one_frame_crosses_multiple_parts_before_downstream_sampling() {
+    let values = MotionValues::new();
+    let x = values.create(0.0);
+    let twice = values.derived(x, nativeview_motion::value::ScalarMapping::Affine { scale: 2.0, offset: 0.0 });
+    let mut tl = Timeline::new();
+    for i in 1..=42 {
+        tl = tl.to(x, linear(i as f32, 10));
+    }
+    tl.play();
+    values.tick(0.195);
+    assert!((x.get() - 19.5).abs() < 0.001);
+    assert_eq!(twice.get(), x.get() * 2.0);
+    values.tick(0.23);
+    assert_eq!(x.get(), 42.0);
+    assert!(!x.is_animating());
+    tl.play();
+    values.set_preference(MotionPreference::Reduce);
+    assert_eq!(x.get(), 42.0);
+    assert!(!x.is_animating());
+}
+
+#[test]
+fn direct_colors_share_the_clock_and_restart_from_the_interrupted_tint() {
+    use nativeview_abi::ColorRgba;
+    let values = MotionValues::new();
+    let color = values.create_color(ColorRgba::BLACK);
+    let red = ColorRgba::rgb(255, 0, 0);
+    let tl = Timeline::new()
+        .to_color(color, ColorRgba::WHITE, 100, EasingCurve::Linear)
+        .wait(100)
+        .to_color(color, red, 100, EasingCurve::Linear);
+    tl.play();
+    values.tick(0.15);
+    assert_eq!(color.get(), ColorRgba::WHITE);
+    values.tick(0.1);
+    let mid = color.get();
+    assert_ne!(mid, ColorRgba::WHITE);
+    assert_ne!(mid, red);
+    tl.play();
+    assert_eq!(color.get(), mid);
+    values.tick(0.31);
+    assert_eq!(color.get(), red);
+    values.set_preference(MotionPreference::Reduce);
+    tl.play();
+    assert_eq!(color.get(), red);
 }

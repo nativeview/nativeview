@@ -320,7 +320,7 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
         const svg::LayerSpec& spec = cmd.layer;
         const float opacity = std::clamp(spec.opacity, 0.0f, 1.0f);
         bool used_dc_effect = false;
-        if (spec.has_blur() || spec.has_shadow()) {
+        if (spec.has_blur() || spec.has_shadow() || spec.has_morphology()) {
           ComPtr<ID2D1DeviceContext> cur_dc;
           if (SUCCEEDED(active_rt->QueryInterface(IID_PPV_ARGS(&cur_dc))) && cur_dc) {
             ComPtr<ID2D1Device> dev;
@@ -375,7 +375,39 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
           return std::isfinite(scaled) ? static_cast<float>(std::clamp(scaled, 0.0, 250.0)) : 250.0f;
         };
 
+        const auto apply_d2d_morphology = [&](ComPtr<ID2D1Image>& img, D2D1_MORPHOLOGY_MODE mode, float rx_v, float ry_v) {
+          if (!img || !std::isfinite(t->scale) || t->scale <= 0.0f) return;
+          const auto clamp_r = [&](float v) noexcept -> int {
+            if (!std::isfinite(v) || v <= 0.0f) return 0;
+            const double scaled = static_cast<double>(v) * static_cast<double>(t->scale);
+            return static_cast<int>(std::lround(std::isfinite(scaled) ? std::clamp(scaled, 0.0, 128.0) : 128.0));
+          };
+          int rem_x = clamp_r(rx_v);
+          int rem_y = clamp_r(ry_v);
+          while (rem_x > 0 || rem_y > 0) {
+            const int step_x = std::min(rem_x, 49);
+            const int step_y = std::min(rem_y, 49);
+            ComPtr<ID2D1Effect> morph;
+            if (FAILED(parent_dc->CreateEffect(CLSID_D2D1Morphology, &morph)) || !morph) break;
+            morph->SetInput(0, img.Get());
+            (void)morph->SetValue(D2D1_MORPHOLOGY_PROP_MODE, mode);
+            (void)morph->SetValue(D2D1_MORPHOLOGY_PROP_WIDTH, static_cast<UINT32>(step_x * 2 + 1));
+            (void)morph->SetValue(D2D1_MORPHOLOGY_PROP_HEIGHT, static_cast<UINT32>(step_y * 2 + 1));
+            ComPtr<ID2D1Image> out;
+            morph->GetOutput(&out);
+            if (!out) break;
+            img = std::move(out);
+            rem_x -= step_x;
+            rem_y -= step_y;
+          }
+        };
+
         ComPtr<ID2D1Image> cur_img = frame.cmd_list;
+        if (frame.spec.has_morphology()) {
+          apply_d2d_morphology(cur_img,
+                               frame.spec.morph_op == 1u ? D2D1_MORPHOLOGY_MODE_DILATE : D2D1_MORPHOLOGY_MODE_ERODE,
+                               frame.spec.morph_rx, frame.spec.morph_ry);
+        }
         if (frame.spec.has_blur()) {
           ComPtr<ID2D1Effect> blur;
           if (SUCCEEDED(parent_dc->CreateEffect(CLSID_D2D1GaussianBlur, &blur)) && blur) {
@@ -403,9 +435,16 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
                                nullptr);
         }
         if (frame.spec.has_shadow()) {
+          ComPtr<ID2D1Image> sh_in = cur_img;
+          if (std::isfinite(frame.spec.shadow_spread) && frame.spec.shadow_spread != 0.0f) {
+            const float mag = std::fabs(frame.spec.shadow_spread);
+            apply_d2d_morphology(sh_in,
+                                 frame.spec.shadow_spread > 0.0f ? D2D1_MORPHOLOGY_MODE_DILATE : D2D1_MORPHOLOGY_MODE_ERODE,
+                                 mag, mag);
+          }
           ComPtr<ID2D1Effect> sh;
           if (SUCCEEDED(parent_dc->CreateEffect(CLSID_D2D1Shadow, &sh)) && sh) {
-            sh->SetInput(0, cur_img.Get());
+            sh->SetInput(0, sh_in.Get());
             (void)sh->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION,
                                clamp_d2d_sigma(frame.spec.shadow_sigma, t->scale));
             const D2D1_COLOR_F sc = to_color(frame.spec.shadow_color);

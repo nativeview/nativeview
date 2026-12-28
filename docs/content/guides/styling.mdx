@@ -900,7 +900,11 @@ pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
 
 </LangOnly>
 
-`ScrollProps` also exposes `.scroll_snap_axis(...)`, `.scroll_snap_strictness(...)`, and `.scroll_padding(...)` for reactive scroll bindings.
+`ScrollProps` also exposes reactive scroll-snap, padding, scrollbar visibility, and fading-edge bindings.
+
+### Scrollbar visibility
+
+Use `scrollbar-none` to hide scrollbar chrome while keeping scrolling active. Switch back to platform defaults with `scrollbar-auto`, or reserve space permanently with `scrollbar-always`. You can also configure the same policy in Rust with `TypedStyle::scrollbar_none` or `TypedStyle::scrollbars`. Across Web, Skia, Apple, Android, Windows, GTK, Qt, and Flutter, `Scrollbars::Never` hides scrollbars without disabling scroll input. Explicit `ScrollProps` scrollbar settings override class and style values.
 
 ## Custom Shapes
 

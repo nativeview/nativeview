@@ -156,8 +156,10 @@ impl WebBackend {
     }
 
     /// Moves DOM focus to the newly active `[tabindex="0"]` sibling inside the same composite
-    /// ARIA container (`radiogroup`, `tablist`, `menu`, `listbox`, `tree`) whenever a focused item
-    /// lost roving `tabindex="0"` in this commit and focus has not already moved elsewhere.
+    /// roving-focus container (`is_composite_aria_group`, covering `radiogroup`, `tablist`,
+    /// `menu`, `listbox`, `tree`, and any `Interaction::roving_focus_group(true)` container such
+    /// as `role="group"` toggle/choice groups) whenever a focused item lost roving `tabindex="0"`
+    /// in this commit and focus has not already moved elsewhere.
     pub(crate) fn sync_roving_tabindex_focus(&mut self, doc: &web_sys::Document, store: &NodeStore) {
         let pending = std::mem::take(&mut self.pending_roving_focus);
         for id in pending {
@@ -174,18 +176,127 @@ impl WebBackend {
             {
                 continue;
             }
-            let Ok(Some(group)) = lost_el.closest(
-                "[role=\"radiogroup\"],[role=\"tablist\"],[role=\"menu\"],[role=\"listbox\"],[role=\"tree\"]",
-            ) else {
+            let mut group_info = None;
+            let mut cur = store.parent(id);
+            for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+                let Some(p) = cur else {
+                    break;
+                };
+                if nativeview_engine::is_composite_aria_group(store, p) {
+                    if let Some(el) = self.live_elements.get(&p) {
+                        group_info = Some((p, el));
+                    }
+                    break;
+                }
+                let next = store.parent(p);
+                if next == Some(p) {
+                    break;
+                }
+                cur = next;
+            }
+            let Some((group_id, group)) = group_info else {
                 continue;
             };
-            if let Ok(Some(next)) =
-                group.query_selector("[tabindex=\"0\"]:not([disabled]):not([aria-disabled=\"true\"])")
-                && !next.is_same_node(Some(lost_el))
-                && let Some(html_el) = next.dyn_ref::<web_sys::HtmlElement>()
+            if let Ok(candidates) = group
+                .query_selector_all("[tabindex=\"0\"]:not([disabled]):not([aria-disabled=\"true\"])")
             {
-                let _ = html_el.focus();
+                let len = candidates.length();
+                for i in 0..len {
+                    let Some(cand) = candidates.item(i) else { continue };
+                    let Ok(cand_el) = cand.dyn_into::<web_sys::Element>() else { continue };
+                    if cand_el.is_same_node(Some(lost_el)) {
+                        continue;
+                    }
+                    if crate::wasm::scroll_dom::computed_style(&cand_el).is_some_and(|st| {
+                        let disp = crate::wasm::scroll_dom::css_keyword(&st, "display");
+                        let vis = crate::wasm::scroll_dom::css_keyword(&st, "visibility");
+                        disp == "none" || vis == "hidden" || vis == "collapse"
+                    }) {
+                        continue;
+                    }
+                    if let Some(html_el) = cand_el.dyn_ref::<web_sys::HtmlElement>() {
+                        let _ = html_el.focus();
+                        self.reveal_element_in_scroll_ancestors(store, group_id, &cand_el);
+                        break;
+                    }
+                }
             }
+        }
+    }
+
+    /// Reveals `cand_el` inside enclosing `Scroll` ancestors using canonical
+    /// `nativeview_abi::reveal` geometry (`scroll_padding_*`, nearest alignment) so roving focus
+    /// clears fading edges and focus rings without jumping outer scrollports.
+    fn reveal_element_in_scroll_ancestors(
+        &self,
+        store: &NodeStore,
+        start_ancestor: NodeId,
+        cand_el: &web_sys::Element,
+    ) {
+        use nativeview_abi::reveal::{RevealAlign, inset_scroll_padding, reveal_delta_aligned};
+        use nativeview_tables::tables::{Direction, Layout, Scroll, is_open_overlay};
+
+        let mut cur = Some(start_ancestor);
+        for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+            let Some(anc_id) = cur else {
+                break;
+            };
+            if let Some(sc) = store.try_row::<Scroll>(anc_id)
+                && let Some(anc_el) = self.live_elements.get(&anc_id)
+            {
+                let (allow_x, allow_y) = sc.axes().allow();
+                let is_rtl = store
+                    .try_row::<Layout>(anc_id)
+                    .is_some_and(|l| l.direction() == Direction::Rtl);
+                let ar = anc_el.get_bounding_client_rect();
+                let cr = cand_el.get_bounding_client_rect();
+                if allow_x {
+                    let (v_lo, v_hi) = inset_scroll_padding(
+                        ar.left() as f32,
+                        ar.right() as f32,
+                        f32::from(sc.scroll_padding_left()),
+                        f32::from(sc.scroll_padding_right()),
+                    );
+                    let dx = reveal_delta_aligned(
+                        cr.left() as f32,
+                        cr.right() as f32,
+                        v_lo,
+                        v_hi,
+                        RevealAlign::Nearest,
+                        is_rtl,
+                    );
+                    if dx.abs() > 0.5 {
+                        anc_el.set_scroll_left((anc_el.scroll_left() as f32 + dx).round() as i32);
+                    }
+                }
+                if allow_y {
+                    let (v_lo, v_hi) = inset_scroll_padding(
+                        ar.top() as f32,
+                        ar.bottom() as f32,
+                        f32::from(sc.scroll_padding_top()),
+                        f32::from(sc.scroll_padding_bottom()),
+                    );
+                    let dy = reveal_delta_aligned(
+                        cr.top() as f32,
+                        cr.bottom() as f32,
+                        v_lo,
+                        v_hi,
+                        RevealAlign::Nearest,
+                        false,
+                    );
+                    if dy.abs() > 0.5 {
+                        anc_el.set_scroll_top((anc_el.scroll_top() as f32 + dy).round() as i32);
+                    }
+                }
+            }
+            if is_open_overlay(store, anc_id) {
+                break;
+            }
+            let next = store.parent(anc_id);
+            if next == Some(anc_id) {
+                break;
+            }
+            cur = next;
         }
     }
 }

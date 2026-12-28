@@ -6,35 +6,12 @@ mod emit;
 #[cfg(test)]
 mod tests;
 
-use std::fs;
-use std::path::Path;
-
 use super::assets::IOS_APP_ICON;
 use super::xcode_script::{pbx_id, pbx_quote, IosXcodeProjectSpec};
 use crate::build::package::updater_config::UPDATER_CONFIG_FILENAME;
 
 use clip_pbx::{append_app_clip_pbx, ClipPbxInput, PbxSections};
 pub(crate) use emit::emit_ios_xcode_project;
-
-fn discover_runtime_dylibs(out_dir: &Path) -> Vec<String> {
-    let fw_dir = out_dir.join("Frameworks");
-    let Ok(entries) = fs::read_dir(&fw_dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !path.is_file() {
-                return None;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.ends_with(".dylib").then_some(name)
-        })
-        .collect();
-    names.sort();
-    names
-}
 
 /// Renders the deterministic NeXTSTEP `project.pbxproj` contents and returns
 /// `(pbxproj, main_target_id, optional_clip_target_id)`.
@@ -61,6 +38,8 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     let updater_cfg_ref_id = pbx_id(&format!("fileref:{UPDATER_CONFIG_FILENAME}:{exe}"));
     let updater_cfg_build_id =
         pbx_id(&format!("buildfile:resources:{UPDATER_CONFIG_FILENAME}:{exe}"));
+    let privacy_ref_id = pbx_id(&format!("fileref:PrivacyInfo.xcprivacy:{exe}"));
+    let privacy_build_id = pbx_id(&format!("buildfile:resources:PrivacyInfo.xcprivacy:{exe}"));
     let fw_ref_id = pbx_id(&format!("fileref:NvApp.framework:{exe}"));
     let fw_embed_build_id = pbx_id(&format!("buildfile:embed:NvApp.framework:{exe}"));
 
@@ -83,11 +62,20 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
     let has_asset_manifest =
         spec.out_dir.join(nativeview_assets::ASSET_MANIFEST_FILENAME).is_file();
     let has_updater_config = spec.out_dir.join(UPDATER_CONFIG_FILENAME).is_file();
-    let has_any_resources =
-        has_assets || has_bundled_assets || has_asset_manifest || has_updater_config;
-    let runtime_dylibs = discover_runtime_dylibs(spec.out_dir);
+    let has_privacy_manifest = spec.privacy_manifest_xml.is_some();
+    let has_any_resources = has_assets
+        || has_bundled_assets
+        || has_asset_manifest
+        || has_updater_config
+        || has_privacy_manifest;
+    let extra_frameworks: Vec<&str> = spec
+        .extra_framework_bundles
+        .iter()
+        .map(String::as_str)
+        .filter(|n| n.ends_with(".framework") && *n != "NvApp.framework")
+        .collect();
     let has_app_fw = !spec.pair_only && !spec.static_app;
-    let has_any_embed_frameworks = has_app_fw || !runtime_dylibs.is_empty();
+    let has_any_embed_frameworks = has_app_fw || !extra_frameworks.is_empty();
     let icon_setting = if spec.app.icon.is_some() {
         format!("\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = {IOS_APP_ICON};\n")
     } else {
@@ -170,6 +158,17 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "\t\t\t\t{updater_cfg_ref_id} /* {UPDATER_CONFIG_FILENAME} */,\n"
         ));
     }
+    if has_privacy_manifest {
+        sec.build_files.push_str(&format!(
+            "\t\t{privacy_build_id} /* PrivacyInfo.xcprivacy in Resources */ = {{isa = PBXBuildFile; fileRef = {privacy_ref_id} /* PrivacyInfo.xcprivacy */; }};\n"
+        ));
+        sec.file_refs.push_str(&format!(
+            "\t\t{privacy_ref_id} /* PrivacyInfo.xcprivacy */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = \"<group>\"; }};\n"
+        ));
+        sec.main_group_children.push_str(&format!(
+            "\t\t\t\t{privacy_ref_id} /* PrivacyInfo.xcprivacy */,\n"
+        ));
+    }
     if has_ent {
         sec.file_refs.push_str(&format!(
             "\t\t{ent_ref_id} /* {ent_filename} */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = {}; sourceTree = \"<group>\"; }};\n",
@@ -194,22 +193,22 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
             "\t\t\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */,\n"
         ));
     }
-    for dylib in &runtime_dylibs {
-        let ref_id = pbx_id(&format!("fileref:framework:{dylib}:{exe}"));
-        let link_id = pbx_id(&format!("buildfile:link:{dylib}:{exe}"));
-        let embed_id = pbx_id(&format!("buildfile:embed:{dylib}:{exe}"));
-        let q = pbx_quote(dylib);
+    for fw_bundle in &extra_frameworks {
+        let ref_id = pbx_id(&format!("fileref:framework:{fw_bundle}:{exe}"));
+        let link_id = pbx_id(&format!("buildfile:link:{fw_bundle}:{exe}"));
+        let embed_id = pbx_id(&format!("buildfile:embed:{fw_bundle}:{exe}"));
+        let q = pbx_quote(fw_bundle);
         sec.build_files.push_str(&format!(
-            "\t\t{link_id} /* {dylib} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {dylib} */; }};\n\
-             \t\t{embed_id} /* {dylib} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {dylib} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
+            "\t\t{link_id} /* {fw_bundle} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fw_bundle} */; }};\n\
+             \t\t{embed_id} /* {fw_bundle} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fw_bundle} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
         ));
         sec.file_refs.push_str(&format!(
-            "\t\t{ref_id} /* {dylib} */ = {{isa = PBXFileReference; lastKnownFileType = \"compiled.mach-o.dylib\"; path = {q}; sourceTree = \"<group>\"; }};\n"
+            "\t\t{ref_id} /* {fw_bundle} */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = {q}; sourceTree = \"<group>\"; }};\n"
         ));
-        fw_group_children.push_str(&format!("\t\t\t\t{ref_id} /* {dylib} */,\n"));
-        link_fw_files.push_str(&format!("\t\t\t\t{link_id} /* {dylib} in Frameworks */,\n"));
+        fw_group_children.push_str(&format!("\t\t\t\t{ref_id} /* {fw_bundle} */,\n"));
+        link_fw_files.push_str(&format!("\t\t\t\t{link_id} /* {fw_bundle} in Frameworks */,\n"));
         embed_fw_files.push_str(&format!(
-            "\t\t\t\t{embed_id} /* {dylib} in Embed Frameworks */,\n"
+            "\t\t\t\t{embed_id} /* {fw_bundle} in Embed Frameworks */,\n"
         ));
     }
     if has_any_embed_frameworks {
@@ -278,6 +277,11 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         if has_updater_config {
             res_files.push_str(&format!(
                 "\t\t\t\t{updater_cfg_build_id} /* {UPDATER_CONFIG_FILENAME} in Resources */,\n"
+            ));
+        }
+        if has_privacy_manifest {
+            res_files.push_str(&format!(
+                "\t\t\t\t{privacy_build_id} /* PrivacyInfo.xcprivacy in Resources */,\n"
             ));
         }
         sec.resources_entries.push_str(&format!(
@@ -376,8 +380,8 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
         } else {
             ""
         };
-        let lib_search_lines = if !runtime_dylibs.is_empty() {
-            "\t\t\t\tLIBRARY_SEARCH_PATHS = (\n\
+        let fw_search_lines = if !extra_frameworks.is_empty() {
+            "\t\t\t\tFRAMEWORK_SEARCH_PATHS = (\n\
              \t\t\t\t\t\"$(inherited)\",\n\
              \t\t\t\t\t\"$(PROJECT_DIR)/Frameworks\",\n\
              \t\t\t\t);\n"
@@ -403,7 +407,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String,
              \t\t\t\t\t\"$(inherited)\",\n\
              \t\t\t\t\t\"@executable_path/Frameworks\",\n\
              \t\t\t\t);\n\
-             {lib_search_lines}\
+             {fw_search_lines}\
              \t\t\t\tMARKETING_VERSION = {ver};\n\
              \t\t\t\tOTHER_LDFLAGS = (\n\
              {ldflags_pbx}\

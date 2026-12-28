@@ -5,7 +5,7 @@
 use nativeview_view_syntax::LexTables;
 
 use crate::add::recipe_embed::extract_standalone_recipe;
-use crate::add::rewrite::{apply_edits, expand_whole_line_span, LineIndex};
+use crate::add::rewrite::{LineIndex, apply_edits, expand_whole_line_span};
 
 /// Replaces the embedded `recipe! { pub struct <R> for ... }` in `def_text` with a standalone
 /// `recipe! { pub struct <R> { ... } }`, emits `impl From<<R>Slots> for <ui_crate>::recipes::<R>Slots`
@@ -30,9 +30,7 @@ pub(super) fn convert_for_recipe_and_open_enum(
         .is_some_and(|info| component_uses_enum_prop(def_text, &info.enum_name));
 
     let mut opened_enum_name = None;
-    let replacement_block = if should_open_enum
-        && let Some(info) = axis_info
-    {
+    let replacement_block = if should_open_enum && let Some(info) = axis_info {
         standalone_recipe = standalone_recipe.replace(
             &format!("{}: {}", info.axis_name, info.full_ty),
             &format!("{}: {}", info.axis_name, info.enum_name),
@@ -267,15 +265,24 @@ fn render_local_enum_def(
     // reactive closures (`move || ...`), `LocalSignal`, `Signal`, `ReadSignal`, `Memo`, and
     // `Prop` of `<ui_crate>::<EnumName>` all convert seamlessly into `Prop<Self>` even when
     // sibling controls like `IconButton` coexist in the same crate.
-    out.push_str(&format!("impl From<{}> for {} {{\n", info.full_ty, info.enum_name));
+    out.push_str(&format!(
+        "impl From<{}> for {} {{\n",
+        info.full_ty, info.enum_name
+    ));
     out.push_str("    #[inline]\n");
     out.push_str(&format!("    fn from(v: {}) -> Self {{\n", info.full_ty));
     out.push_str("        match v {\n");
     for v in &info.variants {
-        out.push_str(&format!("            {}::{v} => Self::{v},\n", info.full_ty));
+        out.push_str(&format!(
+            "            {}::{v} => Self::{v},\n",
+            info.full_ty
+        ));
     }
     out.push_str("            #[allow(unreachable_patterns)]\n");
-    out.push_str(&format!("            _ => Self::{},\n", info.default_variant));
+    out.push_str(&format!(
+        "            _ => Self::{},\n",
+        info.default_variant
+    ));
     out.push_str("        }\n");
     out.push_str("    }\n");
     out.push_str("}\n\n");
@@ -307,7 +314,10 @@ fn render_local_enum_def(
         ));
         out.push_str("        match self {\n");
         for v in &info.variants {
-            out.push_str(&format!("            Self::{v} => {}::{v},\n", info.full_ty));
+            out.push_str(&format!(
+                "            Self::{v} => {}::{v},\n",
+                info.full_ty
+            ));
         }
         out.push_str("            #[allow(unreachable_patterns)]\n");
         out.push_str(&format!(

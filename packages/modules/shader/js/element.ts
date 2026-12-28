@@ -1,3 +1,4 @@
+import { BaseHTMLElement, parseBoolAttr, parseNumAttr } from '@nativeview/host';
 import { NvShaderPreset } from '../ts/nv_shader_tables.generated.ts';
 import { renderShaderPresetRgba } from './presets.ts';
 import {
@@ -11,24 +12,6 @@ import {
   type ShaderPresetInput,
   type ShaderUniformMap,
 } from './uniforms.ts';
-
-function parseBoolAttr(value: string | null, defaultValue: boolean): boolean {
-  if (value === null) return defaultValue;
-  const lower = value.trim().toLowerCase();
-  if (lower === 'false' || lower === '0' || lower === 'no') return false;
-  return true;
-}
-
-function parseNumAttr(value: string | null, defaultValue: number): number {
-  if (value === null || value.trim() === '') return defaultValue;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : defaultValue;
-}
-
-const BaseHTMLElement: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
 
 /**
  * Light-DOM Custom Element `<nv-shader>` rendering built-in portable shader presets (or custom

@@ -5,6 +5,8 @@
 static_assert(static_cast<uint32_t>(nv::apple::CameraResizeMode::Cover) == NV_CAMERA_RESIZE_MODE_COVER);
 static_assert(static_cast<uint32_t>(nv::apple::CameraResizeMode::Contain) == NV_CAMERA_RESIZE_MODE_CONTAIN);
 static_assert(static_cast<uint32_t>(nv::apple::CameraResizeMode::Fill) == NV_CAMERA_RESIZE_MODE_FILL);
+static_assert(static_cast<uint32_t>(nv::apple::CameraResizeMode::None) == NV_CAMERA_RESIZE_MODE_NONE);
+static_assert(static_cast<uint32_t>(nv::apple::CameraResizeMode::ScaleDown) == NV_CAMERA_RESIZE_MODE_SCALE_DOWN);
 
 static_assert(static_cast<uint32_t>(nv::apple::CameraMirrorMode::Auto) == NV_CAMERA_MIRROR_MODE_AUTO);
 static_assert(static_cast<uint32_t>(nv::apple::CameraMirrorMode::Never) == NV_CAMERA_MIRROR_MODE_NEVER);
@@ -39,6 +41,7 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
 @implementation NvAppleCameraPreviewView {
   __weak id _coreObj;
   uint32_t _attachedSessionId;
+  NvCameraApplePreviewFraming _nvFraming;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -51,6 +54,7 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
     _nvMirror = nv::apple::CameraMirrorMode::Auto;
     _nvOrientationLock = nv::apple::CameraOrientationLock::Auto;
     _nvSampling = NV_IMAGE_SAMPLING_AUTO;
+    _nvFraming = NvCameraApplePreviewFraming{0.5f, 0.5f, 0.0f, 0.0f, 1.0f, 1.0f};
     _nvEventMask = 0u;
     _nvUpdateCount = 0u;
   }
@@ -77,6 +81,8 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
   _nvMirror = props.mirror;
   _nvOrientationLock = props.orientation_lock;
   _nvSampling = props.sampling;
+  _nvFraming = NvCameraApplePreviewFraming{
+      props.position_x, props.position_y, props.view_x, props.view_y, props.view_w, props.view_h};
   _nvEventMask = props.event_mask;
   ++_nvUpdateCount;
 
@@ -94,12 +100,14 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
       if (nv_camera_apple_core_objc_attach_preview(
               (__bridge void *)coreObj, props.session_id, (__bridge void *)self, false, fit, mirror, orient) == NV_MOD_OK) {
         _attachedSessionId = props.session_id;
+        nv_camera_apple_core_objc_update_preview_framing(
+            (__bridge void *)coreObj, (__bridge void *)self, false, fit, mirror, orient, &_nvFraming);
       } else {
         _attachedSessionId = 0u;
       }
     } else {
-      nv_camera_apple_core_objc_update_preview_layout(
-          (__bridge void *)coreObj, (__bridge void *)self, false, fit, mirror, orient);
+      nv_camera_apple_core_objc_update_preview_framing(
+          (__bridge void *)coreObj, (__bridge void *)self, false, fit, mirror, orient, &_nvFraming);
     }
   }
   [self applySamplingToLayers];
@@ -145,12 +153,13 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
   [super layout];
   id coreObj = _coreObj;
   if (coreObj != nil && _attachedSessionId != 0u) {
-    nv_camera_apple_core_objc_update_preview_layout((__bridge void *)coreObj,
-                                                     (__bridge void *)self,
-                                                     false,
-                                                     static_cast<uint8_t>(_nvFit),
-                                                     static_cast<uint8_t>(_nvMirror),
-                                                     static_cast<uint8_t>(_nvOrientationLock));
+    nv_camera_apple_core_objc_update_preview_framing((__bridge void *)coreObj,
+                                                      (__bridge void *)self,
+                                                      false,
+                                                      static_cast<uint8_t>(_nvFit),
+                                                      static_cast<uint8_t>(_nvMirror),
+                                                      static_cast<uint8_t>(_nvOrientationLock),
+                                                      &_nvFraming);
   }
 }
 #else
@@ -181,12 +190,13 @@ static void nv_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) 
   [super layoutSubviews];
   id coreObj = _coreObj;
   if (coreObj != nil && _attachedSessionId != 0u) {
-    nv_camera_apple_core_objc_update_preview_layout((__bridge void *)coreObj,
-                                                     (__bridge void *)self,
-                                                     false,
-                                                     static_cast<uint8_t>(_nvFit),
-                                                     static_cast<uint8_t>(_nvMirror),
-                                                     static_cast<uint8_t>(_nvOrientationLock));
+    nv_camera_apple_core_objc_update_preview_framing((__bridge void *)coreObj,
+                                                      (__bridge void *)self,
+                                                      false,
+                                                      static_cast<uint8_t>(_nvFit),
+                                                      static_cast<uint8_t>(_nvMirror),
+                                                      static_cast<uint8_t>(_nvOrientationLock),
+                                                      &_nvFraming);
   }
 }
 #endif
@@ -225,7 +235,7 @@ CameraPreviewError extract_camera_preview_props(const nv::host::RowRef &row,
   out.session_id = row.bits(NV_TABLE_CAMERA_PREVIEW_SESSION_ID);
 
   const uint32_t fit = row.bits(NV_TABLE_CAMERA_PREVIEW_FIT);
-  if (fit > NV_CAMERA_RESIZE_MODE_FILL) return CameraPreviewError::InvalidEnum;
+  if (fit > NV_CAMERA_RESIZE_MODE_SCALE_DOWN) return CameraPreviewError::InvalidEnum;
   out.fit = static_cast<CameraResizeMode>(fit);
 
   const uint32_t mirror = row.bits(NV_TABLE_CAMERA_PREVIEW_MIRROR);
@@ -241,6 +251,13 @@ CameraPreviewError extract_camera_preview_props(const nv::host::RowRef &row,
   const uint32_t sampling = row.bits(NV_TABLE_CAMERA_PREVIEW_SAMPLING);
   if (sampling > NV_IMAGE_SAMPLING_HIGH) return CameraPreviewError::InvalidEnum;
   out.sampling = static_cast<uint8_t>(sampling);
+
+  out.position_x = row.f32(NV_TABLE_CAMERA_PREVIEW_POSITION_X);
+  out.position_y = row.f32(NV_TABLE_CAMERA_PREVIEW_POSITION_Y);
+  out.view_x = row.f32(NV_TABLE_CAMERA_PREVIEW_VIEW_X);
+  out.view_y = row.f32(NV_TABLE_CAMERA_PREVIEW_VIEW_Y);
+  out.view_w = row.f32(NV_TABLE_CAMERA_PREVIEW_VIEW_W);
+  out.view_h = row.f32(NV_TABLE_CAMERA_PREVIEW_VIEW_H);
 
   out.event_mask = row.events(NV_TABLE_CAMERA_PREVIEW_EVENTS_WORD);
   return CameraPreviewError::Ok;

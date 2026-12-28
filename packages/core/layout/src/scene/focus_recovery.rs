@@ -1,8 +1,12 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
-use nativeview_engine::{FocusRecoveryResult, is_text_entry_node, resolve_focus_recovery};
-use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::interaction::FocusModality;
+use nativeview_engine::{
+    FocusRecoveryResult, is_focusable_node, is_text_entry_node, is_within_subtree,
+    resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::interaction::{FocusModality, resolve_focus_visible};
+use nativeview_tables::tables::{FocusRequestToken, Interaction};
 use crate::StoreLayoutEngine;
 
 use super::style_cascade::state_rules_touch_layout;
@@ -112,14 +116,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub(super) fn reconcile_focus_after_commit(
         &mut self,
         store: &NodeStore,
+        changes: &ChangeSet,
         pass1_ran: bool,
     ) -> (FocusRecoveryResult, bool) {
         let last_input = self.interaction.last_input_modality();
         let current_focused = self.interaction.focused();
+        // Prune removed nodes from edge-triggered `Interaction::focus_request` tracking.
+        for &removed in &changes.removed {
+            let idx = removed.index() as usize;
+            if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == removed) {
+                self.last_focus_request[idx] = (NodeId::NULL, 0);
+            }
+        }
         // The anchor lives in the tracker that the display oracle reads: lift it out while
         // recovering (moves its buffers, no allocation).
         let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
-        let outcome = resolve_focus_recovery(
+        let roving_group = anchor.was_roving_active.then_some(anchor.composite_group).flatten();
+        let mut from_focus_request = false;
+        let mut outcome = resolve_focus_recovery(
             store,
             &cascade_of(&self.layout, &self.interaction),
             &mut anchor,
@@ -128,6 +142,73 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             None,
             &mut self.focus_dfs_scratch,
         );
+        // Honor edge-triggered `Interaction::focus_request` transitions on changed Interaction rows
+        // (zero work in steady state when no Interaction rows changed).
+        if let Some(touched) = changes.table(Interaction::slot()) {
+            let oracle = cascade_of(&self.layout, &self.interaction);
+            let scope_root = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch)
+                .unwrap_or(NodeId::ROOT);
+            let mut requested: Option<NodeId> = None;
+            for &id in &touched.detached {
+                let idx = id.index() as usize;
+                if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) {
+                    self.last_focus_request[idx] = (NodeId::NULL, 0);
+                }
+            }
+            for &id in &touched.nodes {
+                if !store.is_live(id) {
+                    continue;
+                }
+                let tok = store
+                    .try_row::<Interaction>(id)
+                    .map_or(FocusRequestToken::None, |i| i.focus_request());
+                let raw = tok as u8;
+                let idx = id.index() as usize;
+                let prev = self
+                    .last_focus_request
+                    .get(idx)
+                    .copied()
+                    .filter(|&(nid, _)| nid == id)
+                    .map_or(0, |(_, t)| t);
+                if raw != prev {
+                    if idx >= self.last_focus_request.len() {
+                        self.last_focus_request.resize(idx + 1, (NodeId::NULL, 0));
+                    }
+                    self.last_focus_request[idx] = (id, raw);
+                    if tok.is_some()
+                        && is_focusable_node(store, &oracle, id)
+                        && is_within_subtree(store, id, scope_root)
+                    {
+                        requested = Some(id);
+                    }
+                }
+            }
+            if let Some(next) = requested {
+                snapshot_focus_anchor(
+                    store,
+                    &oracle,
+                    &mut anchor,
+                    Some(next),
+                    FocusModality::Programmatic,
+                    &mut self.focus_dfs_scratch,
+                );
+                // Suppress synthetic blur/focus when the target already holds focus.
+                if current_focused != Some(next) {
+                    let fv = resolve_focus_visible(
+                        FocusModality::Programmatic,
+                        last_input,
+                        is_text_entry_node(store, next),
+                    );
+                    outcome = FocusRecoveryResult::Moved {
+                        previous: current_focused,
+                        next,
+                        modality: FocusModality::Programmatic,
+                        focus_visible: fv,
+                    };
+                    from_focus_request = true;
+                }
+            }
+        }
         *self.interaction.focus_anchor_mut() = anchor;
 
         match outcome {
@@ -155,6 +236,41 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 {
                     let _ = self.recompute_layout(store);
                     layout_rerun = true;
+                }
+                // Reveal newly focused targets only on active roving-tabindex navigation within
+                // the same composite group; recovery and explicit `Interaction::focus_request`
+                // must preserve retained scroll offsets.
+                let is_roving_step = !from_focus_request
+                    && previous.is_some_and(|p| {
+                        store
+                            .try_row::<Interaction>(p)
+                            .and_then(|i| i.tab_index())
+                            == Some(-1)
+                    })
+                    && roving_group.is_some_and(|g| {
+                        is_within_subtree(store, next, g)
+                            && store
+                                .try_row::<Interaction>(next)
+                                .and_then(|i| i.tab_index())
+                                == Some(0)
+                    });
+                if is_roving_step
+                    && let Some((box_node, target_rect, box_rect)) =
+                        self.resolve_box_and_target_rect_with_rect(store, next, &|_, r| r)
+                {
+                    let _ = self.scroll_into_view_box_with_overrides(
+                        store,
+                        box_node,
+                        box_rect,
+                        target_rect,
+                        &|_, tf| tf,
+                        &|_, r| r,
+                        |scene, sid, tx, ty| {
+                            let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
+                            (cx, cy)
+                        },
+                        None,
+                    );
                 }
                 if pass1_ran {
                     self.finish_commit_changed_rects(pass1_was_none, layout_rerun);
@@ -292,5 +408,139 @@ mod tests {
         assert_eq!(scene.interaction.captured_node(), None);
         assert!(!scene.interaction.hovered_chain().contains(&btn));
         assert!(!scene.interaction.active_chain().contains(&btn));
+    }
+
+    #[test]
+    fn focus_request_token_wraparound_dedup_same_target_detach_reset_and_no_recovery_scroll() {
+        use nativeview_store::Length;
+        use nativeview_tables::tables::{FocusRequestToken, Scroll, ScrollAxes};
+
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (scroller, btn_a, btn_b, btn_dis) = {
+            let mut tx = store.tx();
+            let s = tx.create();
+            let a = tx.create();
+            let b = tx.create();
+            let d = tx.create();
+            tx.edit::<Layout>(s).width(Length::points(200.0)).height(Length::points(100.0));
+            tx.edit::<Scroll>(s).axes(ScrollAxes::Vertical);
+            tx.edit::<Layout>(a).width(Length::points(100.0)).height(Length::points(40.0)).flex_shrink(0.0);
+            tx.edit::<Layout>(b).width(Length::points(100.0)).height(Length::points(400.0)).flex_shrink(0.0);
+            tx.edit::<Layout>(d).width(Length::points(100.0)).height(Length::points(40.0)).flex_shrink(0.0);
+            tx.edit::<Interaction>(a).focusable(true).tab_index(Some(0));
+            tx.edit::<Interaction>(b).focusable(true).tab_index(Some(0));
+            tx.edit::<Interaction>(d).focusable(true).disabled(true).tab_index(Some(0));
+            tx.set_children(NodeId::ROOT, &[s]);
+            tx.set_children(s, &[a, b, d]);
+            tx.commit_into(&mut changes);
+            (s, a, b, d)
+        };
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+        let _ = scene.commit_frame(&store, &changes);
+        let _ = scene.take_focus_transition();
+
+        // 1. Wraparound A -> B -> C -> A under Keyboard modality inherits focus_visible == true.
+        for tok in [
+            FocusRequestToken::A,
+            FocusRequestToken::B,
+            FocusRequestToken::C,
+            FocusRequestToken::A,
+        ] {
+            let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Keyboard);
+            let _ = scene.take_focus_transition();
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a).focus_request(tok);
+            tx.commit_into(&mut changes);
+            let _ = scene.commit_frame(&store, &changes);
+            assert_eq!(scene.interaction.focused(), Some(btn_a));
+            assert_eq!(scene.take_focus_transition(), Some((Some(btn_b), Some(btn_a), true)));
+        }
+
+        // 1b. Pointer modality yields focus_visible == false for programmatic non-text target.
+        let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Pointer);
+        let _ = scene.take_focus_transition();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a).focus_request(FocusRequestToken::B);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_a));
+        assert_eq!(scene.take_focus_transition(), Some((Some(btn_b), Some(btn_a), false)));
+
+        // 1c. Two same-commit requests where final candidate is disabled: earlier eligible wins.
+        let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Pointer);
+        let _ = scene.take_focus_transition();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a).focus_request(FocusRequestToken::C);
+            tx.edit::<Interaction>(btn_dis).focus_request(FocusRequestToken::A);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_a));
+
+        // 2. Unrelated Interaction update (token unchanged) does NOT steal focus back.
+        let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Keyboard);
+        let _ = scene.take_focus_transition();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a).is_group(true);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_b));
+        assert_eq!(scene.take_focus_transition(), None);
+
+        // 3. Same-target request when already focused consumes token WITHOUT spurious transition.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_b).focus_request(FocusRequestToken::A);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_b));
+        assert_eq!(scene.take_focus_transition(), None, "same-target request suppresses spurious transition");
+
+        // 4. Retaining scroll offset: assert non-vacuous initial offset 120.0, then verify
+        //    programmatic focus move alone never clobbers retained scroll.
+        let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 120.0);
+        assert_eq!(scene.scroll_offset(scroller).1, 120.0, "fixture must scroll to 120.0 before focus move");
+        let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Keyboard);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a).focus_request(FocusRequestToken::A);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_a));
+        assert_eq!(scene.scroll_offset(scroller).1, 120.0, "focus move alone must not clobber scroll");
+
+        // 5. Detaching + reattaching Interaction allows re-requesting the same token `A`.
+        {
+            let mut tx = store.tx();
+            tx.detach::<Interaction>(btn_a);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        let _ = scene.set_focus_in_store(&store, Some(btn_b), FocusModality::Keyboard);
+        {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(btn_a)
+                .focusable(true)
+                .tab_index(Some(0))
+                .focus_request(FocusRequestToken::A);
+            tx.commit_into(&mut changes);
+        }
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_a));
+
+        // 6. `scene.reset()` clears `last_focus_request` so token `A` fires again on recommit.
+        scene.reset();
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), Some(btn_a));
     }
 }

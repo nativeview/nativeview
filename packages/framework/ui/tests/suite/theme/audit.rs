@@ -12,7 +12,7 @@ use nativeview_ui::audit::{
     forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations,
 };
 use nativeview_ui::prelude::*;
-use nativeview_ui::{Polarity, Skin};
+use nativeview_ui::{Polarity, Skin, TabListVariant};
 use nativeview_view::{component, view, AnyView, Text, View};
 
 thread_local! {
@@ -28,6 +28,7 @@ fn Showcase() -> impl View {
         ToastVariant::Success,
         ToastVariant::Warning,
         ToastVariant::Danger,
+        ToastVariant::Loading,
     ] {
         toast.push(
             ToastOptions::new(format!("{v:?} toast"))
@@ -76,6 +77,7 @@ fn Showcase() -> impl View {
         BadgeVariant::Warning,
         BadgeVariant::Danger,
         BadgeVariant::Hairline,
+        BadgeVariant::Glass,
     ]
     .into_iter()
     .flat_map(|v| {
@@ -124,6 +126,12 @@ fn Showcase() -> impl View {
                         TabTrigger(value: "b") { "Other" }
                     }
                     TabPanel(value: "a", children: ChildrenFn::new(|| Text("Panel")))
+                }
+                TabsRoot(default_value: "a", has_panels: false) {
+                    TabList(variant: TabListVariant::FloatingPill) {
+                        TabTrigger(value: "a") { "Pill selected" }
+                        TabTrigger(value: "b") { "Pill other" }
+                    }
                 }
                 Input(value: "ada", label: "Email", helper_text: "Work address", error: "Invalid email")
                 Input(value: "", label: "Notes", multiline: true)

@@ -7,8 +7,8 @@ use nativeview_abi::{NvAbi, ReprEnum};
 
 pub use crate::events::{ContextMenuEvent, ContextMenuEventData};
 pub use crate::preview::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, MenuAccessory,
-    PreviewCommitStyle, PreviewConfig, PreviewSize,
+    AccessoryAlignment, AccessoryDelayMs, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    MenuAccessory, PreviewCommitStyle, PreviewConfig, PreviewSize,
 };
 pub use crate::wire::*;
 
@@ -564,11 +564,38 @@ impl ContextMenuSpec {
     }
 }
 
+/// Typed deferred context-menu placeholder identifier matching
+/// [`ContextMenuItem::Deferred::deferred_id`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeferredMenuId(pub u32);
+
+impl DeferredMenuId {
+    /// Returns the raw `u32` deferred placeholder identifier.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the raw `u32` deferred placeholder identifier.
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for DeferredMenuId {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
 /// One resolved deferred placeholder entry inside [`ContextMenuDeferred`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DeferredResolution {
     /// Deferred placeholder identifier matching [`ContextMenuItem::Deferred::deferred_id`].
-    pub deferred_id: u32,
+    pub deferred_id: DeferredMenuId,
     /// Resolved menu items replacing the placeholder.
     pub items: Vec<ContextMenuItem>,
 }
@@ -578,7 +605,10 @@ impl DeferredResolution {
     #[inline]
     #[must_use]
     pub fn new(deferred_id: u32, items: Vec<ContextMenuItem>) -> Self {
-        Self { deferred_id, items }
+        Self {
+            deferred_id: DeferredMenuId(deferred_id),
+            items,
+        }
     }
 }
 
@@ -606,7 +636,7 @@ impl ContextMenuDeferred {
     pub fn single(revision: u32, deferred_id: u32, items: Vec<ContextMenuItem>) -> Self {
         Self {
             revision,
-            entries: vec![DeferredResolution { deferred_id, items }],
+            entries: vec![DeferredResolution::new(deferred_id, items)],
         }
     }
 }

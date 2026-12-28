@@ -21,15 +21,25 @@ pub(crate) struct Tier1 {
 
 impl Tier1 {
     fn pair_tx(&self) -> Option<Sender<PairControlMsg>> {
-        self.pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.pair_tx_slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn send_paired(&self, message: &HotPatchMsg, generation: u64, is_preview: bool) {
         if let Some(tx) = self.pair_tx()
             && let Ok(message) = message.to_bytes()
-            && tx.send(PairControlMsg::Tier1 { generation, message, is_preview }).is_err()
+            && tx
+                .send(PairControlMsg::Tier1 {
+                    generation,
+                    message,
+                    is_preview,
+                })
+                .is_err()
         {
-            self.coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
+            self.coord
+                .mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
         }
     }
 
@@ -53,13 +63,21 @@ impl Tier1 {
         let seq = self.coord.begin_cycle(generation, "tier1", &paths, None);
         let elapsed_ms = since.elapsed().as_millis() as u64;
         let has_pair = self.pair_tx().is_some();
-        self.coord.record_built(seq, generation, "tier1", &paths, elapsed_ms, None, None, 0, has_pair);
+        self.coord.record_built(
+            seq, generation, "tier1", &paths, elapsed_ms, None, None, 0, has_pair,
+        );
         self.ws_hub.broadcast(message);
         self.send_paired(message, generation, false);
         for (path, log) in changed {
-            let message = format!("[tier-1] {}: {log} in {elapsed_ms}ms (0 cargo build)", path.display());
+            let message = format!(
+                "[tier-1] {}: {log} in {elapsed_ms}ms (0 cargo build)",
+                path.display()
+            );
             self.dev_log.info(&message);
-            let _ = self.ws_hub.broadcast(&HotPatchMsg::DevStatus { message, latency_ms: elapsed_ms });
+            let _ = self.ws_hub.broadcast(&HotPatchMsg::DevStatus {
+                message,
+                latency_ms: elapsed_ms,
+            });
         }
     }
 }

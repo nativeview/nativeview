@@ -6,17 +6,21 @@ use nativeview_context_menu::{
     AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition, ContextMenuItem,
     PreviewSize,
 };
-use nativeview_reactive::{create_effect, on_cleanup, try_use_context, untrack, Callback, CopyProp};
+use nativeview_reactive::{
+    Callback, CopyProp, create_effect, on_cleanup, try_use_context, untrack,
+};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{Overflow, Overlay, OverlayLayer, PointerEvents};
 use nativeview_view::{
-    component, table_effect, use_node_rect, use_node_ref, use_theme_values, AnyView, ChildrenFn, ModifierList, Node,
-    OptProp, Prop, Show, View,
+    AnyView, ChildrenFn, ModifierList, Node, OptProp, Prop, Show, View, component, table_effect,
+    use_node_rect, use_node_ref, use_theme_values,
 };
 
 use crate::overlay::{overlay_modifiers, with_overlay_close};
 
-use super::state::{ContextMenuContext, DeferredState, MenuLevelContext, RegisteredAccessory, RegisteredPreview};
+use super::state::{
+    ContextMenuContext, DeferredState, MenuLevelContext, RegisteredAccessory, RegisteredPreview,
+};
 use super::view::popover_semantics_modifier;
 
 fn offscreen_native_style(base: TypedStyle) -> TypedStyle {
@@ -46,8 +50,12 @@ fn native_slot_style(base: TypedStyle, presenting: bool, interactive: bool) -> T
 /// Builds the canonical `Overlay(Menu, OPEN | LIGHT_DISMISS | CLOSE_ON_ESCAPE)` + Web
 /// `popover="auto"` + `return_focus_id` modifiers shared by plain `Content` and unified
 /// `context-menu-stack` Custom overlays.
+///
+/// `mounted_copy` keeps `OverlayFlags::OPEN` set through exit animations while logical `c.open`
+/// releases `CLOSE_ON_ESCAPE` and `LIGHT_DISMISS` immediately upon logical close.
 pub(super) fn build_overlay_shell_mods(
     c: &ContextMenuContext,
+    mounted_copy: CopyProp<bool>,
 ) -> (ModifierList, CopyProp<bool>, Callback<()>) {
     let open_copy = CopyProp::from_derived({
         let s = c.open.clone();
@@ -58,11 +66,11 @@ pub(super) fn build_overlay_shell_mods(
     let mut mods = ModifierList::new();
     mods.extend_list(overlay_modifiers(
         OverlayLayer::Menu,
+        mounted_copy,
         open_copy,
-        CopyProp::from_static(true),
-        CopyProp::from_static(true),
+        open_copy,
     ));
-    mods.extend_list(popover_semantics_modifier(open_copy));
+    mods.extend_list(popover_semantics_modifier(mounted_copy, open_copy));
     let c_ret = c.clone();
     mods.push(table_effect(
         Prop::Derived(Box::new(move || {
@@ -79,9 +87,15 @@ pub(super) fn build_overlay_shell_mods(
 /// top-layer `Overlay(Menu, LIGHT_DISMISS)` + `popover="auto"` stack container so clicks inside
 /// interactive `Accessory` / `Preview` slots never light-dismiss the menu and all pieces share the
 /// top layer.
-pub(super) fn wrap_custom_stack(c: &ContextMenuContext, level: &MenuLevelContext, menu_view: AnyView) -> AnyView {
-    let (ov_mods, open_copy, on_close) = build_overlay_shell_mods(c);
-    let preview_view = untrack(|| c.lifts_preview().then(|| c.preview_slot.get()).flatten()).map(|pv| render_custom_preview(c, &pv));
+pub(super) fn wrap_custom_stack(
+    c: &ContextMenuContext,
+    level: &MenuLevelContext,
+    mounted_copy: CopyProp<bool>,
+    menu_view: AnyView,
+) -> AnyView {
+    let (ov_mods, open_copy, on_close) = build_overlay_shell_mods(c, mounted_copy);
+    let preview_view = untrack(|| c.lifts_preview().then(|| c.preview_slot.get()).flatten())
+        .map(|pv| render_custom_preview(c, &pv));
     let acc_views: Vec<AnyView> = untrack(|| c.accessories.get())
         .iter()
         .map(|acc| render_custom_accessory(c, level, acc))
@@ -113,28 +127,30 @@ pub(super) fn wrap_custom_stack(c: &ContextMenuContext, level: &MenuLevelContext
 /// through, so a tap on it is a tap outside the menu.
 fn backdrop(c: &ContextMenuContext) -> AnyView {
     let c_style = c.clone();
-    AnyView::new(Node::new().data_slot("context-menu-backdrop").node_ref(c.backdrop_node).style(move || {
-        let st = TypedStyle::new()
-            .position_fixed()
-            .inset_left_px(0.0)
-            .inset_top_px(0.0)
-            .inset_right_px(0.0)
-            .inset_bottom_px(0.0)
-            .pointer_events_none();
-        if c_style.lifts_preview() {
-            st.bg(menu_backdrop_color(use_theme_values().is_dark).into())
-        } else {
-            st
-        }
-    }))
+    AnyView::new(
+        Node::new()
+            .data_slot("context-menu-backdrop")
+            .node_ref(c.backdrop_node)
+            .style(move || {
+                let st = TypedStyle::new()
+                    .position_fixed()
+                    .inset_left_px(0.0)
+                    .inset_top_px(0.0)
+                    .inset_right_px(0.0)
+                    .inset_bottom_px(0.0)
+                    .pointer_events_none();
+                if c_style.lifts_preview() {
+                    st.bg(menu_backdrop_color(use_theme_values().is_dark).into())
+                } else {
+                    st
+                }
+            }),
+    )
 }
 
 /// Renders the registered [`Preview`] inside `Content`'s Custom-mode top-layer stack container so
 /// `Preview`, `Accessory`, and `Content` share one `Overlay(LIGHT_DISMISS)` / `popover="auto"` root.
-fn render_custom_preview(
-    ctx: &ContextMenuContext,
-    pv: &RegisteredPreview,
-) -> AnyView {
+fn render_custom_preview(ctx: &ContextMenuContext, pv: &RegisteredPreview) -> AnyView {
     let ctx_press = ctx.clone();
     let ctx_style = ctx.clone();
     let class_copy = pv.class;
@@ -150,9 +166,7 @@ fn render_custom_preview(
             })
             .style(move || {
                 let base = nv_copy.get().unwrap_or_default();
-                let mut st = base
-                    .position_fixed()
-                    .pointer_events(PointerEvents::Auto);
+                let mut st = base.position_fixed().pointer_events(PointerEvents::Auto);
                 if let Some(rect) = ctx_style.compute_custom_layout().preview {
                     st = st.inset_left_px(rect.x).inset_top_px(rect.y);
                 }
@@ -256,7 +270,9 @@ pub fn Preview(
             .data_slot("context-menu-preview")
             .class(move || class_copy.get())
             .style(move || {
-                let presenting = ctx_style.as_ref().is_some_and(|c| c.native_presenting.get());
+                let presenting = ctx_style
+                    .as_ref()
+                    .is_some_and(|c| c.native_presenting.get());
                 native_slot_style(nv_copy.get().unwrap_or_default(), presenting, false)
             });
         if let Some(c) = ctx.as_ref() {
@@ -336,7 +352,9 @@ pub fn Accessory(
             .node_ref(acc_node)
             .class(move || class_copy.get())
             .style(move || {
-                let presenting = ctx_style.as_ref().is_some_and(|c| c.native_presenting.get());
+                let presenting = ctx_style
+                    .as_ref()
+                    .is_some_and(|c| c.native_presenting.get());
                 native_slot_style(
                     nv_copy.get().unwrap_or_default(),
                     presenting,
@@ -404,7 +422,10 @@ pub fn Deferred(
     Show::new(is_custom, move || {
         let is_ready = Prop::Derived(Box::new(move || state_copy.get() == DeferredState::Ready));
         let is_loading = Prop::Derived(Box::new(move || {
-            matches!(state_copy.get(), DeferredState::Idle | DeferredState::Loading)
+            matches!(
+                state_copy.get(),
+                DeferredState::Idle | DeferredState::Loading
+            )
         }));
         let loading = loading.clone();
         let children = children.clone();

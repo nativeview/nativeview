@@ -1,0 +1,46 @@
+---
+title: "Location"
+type: how-to
+description: "Read device coordinates, watch position updates, monitor geofences, and project map coordinates."
+order: 0
+---
+
+# Location
+
+Read device coordinates, watch position updates with accuracy and distance filters, monitor circular geofences, reverse-geocode fixes, and project coordinates onto map views.
+
+## Check authorization and start a watch
+
+Check `authorization_status()` before requesting fixes. Call `stop_watch()` or drop `LocationWatchGuard` when the screen no longer needs updates so the OS powers down GNSS hardware.
+
+<LangTabs>
+
+```rust file=../examples/position.rs region=watch
+```
+
+```swift file=../examples/swift/main.swift region=watch
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=watch
+```
+
+```dart file=../examples/dart/main.dart region=watch
+```
+
+```cpp file=../examples/cpp/main.cpp region=watch
+```
+
+```typescript file=../examples/typescript/main.ts region=watch
+```
+
+</LangTabs>
+
+## Map view projection and native adapters
+
+Use `MapViewSpec` and `MapCamera` to declare map state in Rust. Use `project_lat_lon` and `lat_lon_to_screen` for Web Mercator coordinate math and marker hit-testing. Call `MapViewSpec::encode_props()` to pass props into the `NvMapView` component seam.
+
+`NvMapView` is a host-registered adapter seam. Hosts do not mount a map until the app registers an adapter. On Apple, register `AppleMapViewAdapter` to render MapKit views. On Android, assign a MapLibre or Google Maps adapter to `MapAdapterRegistry`. On the web, call `registerMapAdapter` before mounting a map view.
+
+## Check platform support
+
+Apple uses `CLLocationManager` and `CLGeocoder` on iOS, macOS, and watchOS for fixes, watches, geofences, and reverse geocoding. Android uses `LocationManager` and `Geocoder` for fixes, watches, geofences, and reverse geocoding. Windows uses WinRT `Geolocator` for fixes, watches, and geofences. Linux connects to GeoClue2 over D-Bus for fixes, watches, and geofences. Browsers use `navigator.geolocation` for fixes, watches, and geofences, and report `Unsupported` when geolocation is unavailable. Windows, Linux, and browsers return `Unsupported` from `reverse_geocode()`.

@@ -1,7 +1,6 @@
 //! Engine-agnostic guest instantiation, `nv_guest_abi_info` handshake validation, and
 //! `nv_guest_create` setup ([`GuestVm::instantiate`]).
 
-use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -44,7 +43,7 @@ impl GuestVm {
         logs: Arc<Mutex<GuestLogBuffer>>,
         override_sync: Arc<OverrideSyncState>,
         telemetry: Arc<GuestTelemetryState>,
-        deferred_inspector_calls: Option<Arc<Mutex<VecDeque<(u64, Vec<u8>)>>>>,
+        deferred_inspector_calls: Option<crate::runner::host_core::DeferredInspectorQueue>,
         cache_dir: Option<&Path>,
     ) -> Result<Self, GuestLoadError> {
         limits.validate()?;

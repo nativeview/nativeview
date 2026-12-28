@@ -70,6 +70,11 @@ impl SurfaceRuntimeCore {
                 };
                 app_ref.bind_host(Some(new_callbacks));
                 app_ref.bind_direct_host(Some(direct_env));
+                if let Some(ref s) = inner.state.scene {
+                    app_ref.set_host_text_measurer(Some(nativeview_engine::HostTextMeasurer::new(
+                        Arc::clone(s.text_measurer()),
+                    )));
+                }
                 let app_requested_frame = guard
                     .host_binding
                     .as_ref()

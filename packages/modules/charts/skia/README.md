@@ -12,9 +12,9 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 Skia adapter for `nativeview-charts` (`SkiaTableSystem`).
 
-Paints Bar/StackedBar, Line/Area/Sparkline, Squarified Treemap, and Heatmap charts natively
-onto [`PluginCanvas`](https://docs.rs/nativeview-charts-skia/latest/nativeview_charts_skia/?search=PluginCanvas) using `nativeview_charts::geometry` and `PluginCanvas::{measure_text, draw_text}`.
-Recorded once into `PluginPictureCache` so warm frames replay with zero heap allocations.
+Paints Bar, StackedBar, Line, Area, Sparkline, Composed (dual Y-axis), Pie, Donut, Squarified
+Treemap, and Heatmap charts natively onto [`PluginCanvas`](https://docs.rs/nativeview-charts-skia/latest/nativeview_charts_skia/?search=PluginCanvas) using `nativeview_charts::geometry`
+and `PluginCanvas::{measure_text, draw_text}`.
 
 ## License
 

@@ -354,7 +354,7 @@ fn resolve_ty<'a>(module: &'a Module, res: &'a TypeResolution) -> &'a TypeInner 
     }
 }
 
-fn is_float_type(inner: &TypeInner) -> bool {
+pub(super) fn is_float_type(inner: &TypeInner) -> bool {
     matches!(
         inner,
         TypeInner::Scalar(Scalar {

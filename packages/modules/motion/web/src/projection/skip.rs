@@ -90,7 +90,7 @@ fn is_disjoint_after_tracked(store: &NodeStore, dirty: NodeId, tracked: &[NodeId
                 }
                 let (dir, just, wrap) = store.try_row::<Layout>(anc).map_or(
                     (FlexDirection::Column, FlexJustify::FlexStart, FlexWrap::NoWrap),
-                    |l| (l.flex_direction(), l.justify_content().into(), l.flex_wrap()),
+                    |l| (l.flex_direction(), l.justify_content(), l.flex_wrap()),
                 );
                 if just != FlexJustify::FlexStart || wrap != FlexWrap::NoWrap {
                     return false;
@@ -118,7 +118,7 @@ fn is_disjoint_after_tracked(store: &NodeStore, dirty: NodeId, tracked: &[NodeId
                             !l.height().is_auto()
                                 || matches!(l.position(), Position::Sticky | Position::Fixed)
                                 || (l.flex_direction() == FlexDirection::Column
-                                    && FlexJustify::from(l.justify_content())
+                                    && l.justify_content()
                                         == FlexJustify::FlexStart)
                         });
                         let cd_w_bounded = cd_layout.as_ref().is_some_and(|l| {

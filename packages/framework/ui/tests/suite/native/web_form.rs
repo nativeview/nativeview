@@ -181,6 +181,10 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
         assert!(html.contains("value=\"create\""), "{html}");
     }
 
+    assert!(ssr.style_css.contains("details.nv[open]::details-content{block-size:auto}"));
+    assert!(ssr.style_css.contains("@media (prefers-reduced-motion:no-preference)"));
+    assert_eq!(ssr.style_css.matches("details.nv[open]::details-content").count(), 1);
+
     // Zero-flicker hydration must adopt every node with 0 mismatches.
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -397,12 +401,12 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
 
 #[test]
 fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_plus_prg_roundtrip() {
-    // 1. Verify binary NV_FORM_DRAFT_V1 binary roundtrip & tamper detection.
+    // 1. Verify binary NV_FORM_DRAFT_V02 roundtrip & tamper detection.
     let mut fields = BTreeMap::new();
     fields.insert("title".into(), "Launch Notes".into());
     fields.insert("body".into(), "Binary draft".into());
     let mut blob = encode_form_draft(&fields).unwrap();
-    assert!(blob.starts_with(b"NV_FORM_DRAFT_V01"));
+    assert!(blob.starts_with(b"NV_FORM_DRAFT_V02"));
     assert_eq!(decode_form_draft(&blob), Some(fields.clone()));
     // Flip one bit -> XXH64 checksum MUST reject.
     blob[20] ^= 0x01;
@@ -414,14 +418,14 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
     let mut store = FormDraftStore::new(adapter);
     let written = store.save_fields("article-new", &fields).unwrap();
     assert!(written > 0);
-    // Stored string value uses self-documenting NV_FORM_DRAFT_V1 prefix (never JSON!).
+    // Stored string value uses self-documenting NV_FORM_DRAFT_V2 prefix (never JSON!).
     let raw_stored = store
         .storage()
         .inner()
         .0
         .get("nv:form-draft:article-new")
         .unwrap();
-    assert!(raw_stored.starts_with("NV_FORM_DRAFT_V1|"));
+    assert!(raw_stored.starts_with("NV_FORM_DRAFT_V2|"));
     assert!(!raw_stored.contains('{'));
     assert_eq!(store.load_fields("article-new"), Some(fields));
 
@@ -564,4 +568,34 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
         "replayed HtmlFormEvent::Submit must trigger Form on_submit once"
     );
     assert_eq!(seen[0].get("email").map(String::as_str), Some("ada@nv.dev"));
+}
+
+#[test]
+fn disclosure_measures_unclipped_content_and_reverses_the_height_spring() {
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
+    use nativeview_tables::tables::Layout;
+    let mut h = UiHarness::new(interactive_disclosure_and_form_app);
+    let content = h.find("faq-item-b-content");
+    let viewport = h.surface.store().parent(content).unwrap();
+    let height = |h: &UiHarness| h.surface.store().try_row::<Layout>(viewport).unwrap().height().value();
+    assert_eq!(height(&h), 0.0, "a closed panel must not flash before its first measurement");
+    let mut batch = EventBatchBuf::new();
+    batch.push_resize(SurfaceId::ROOT, content, TimestampUs(1), 240.0, 100.0);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    assert_eq!(height(&h), 0.0);
+    h.press("faq-item-b-summary");
+    for ms in [10, 42, 74] {
+        h.surface.tick(ms);
+        h.render();
+    }
+    let partial = height(&h);
+    assert!(partial > 0.0 && partial < 100.0, "height {partial}");
+    h.press("faq-item-b-summary");
+    assert_eq!(height(&h), partial);
+    for ms in (90..1600).step_by(16) {
+        h.surface.tick(ms);
+        h.render();
+    }
+    assert_eq!(height(&h), 0.0);
 }

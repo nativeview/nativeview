@@ -1,6 +1,42 @@
+import 'dart:typed_data';
+
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
+
+final class _MockContinuousResolver implements NvBoxShapeResolver {
+  int resolveCalls = 0;
+  int containsCalls = 0;
+  Uint8List? lastBytes;
+
+  @override
+  bool resolve(
+    Uint8List shapeBytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    double insetPx, {
+    required void Function(double x, double y) moveTo,
+    required void Function(double x, double y) lineTo,
+    required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
+    required void Function() close,
+  }) {
+    resolveCalls++;
+    lastBytes = Uint8List.fromList(shapeBytes);
+    moveTo(x, y);
+    lineTo(x + width, y);
+    close();
+    return true;
+  }
+
+  @override
+  bool containsPoint(Uint8List shapeBytes, double px, double py, double width, double height) {
+    containsCalls++;
+    lastBytes = Uint8List.fromList(shapeBytes);
+    return px >= 0.0 && py >= 0.0 && px <= width && py <= height;
+  }
+}
 
 void runClipGeometry(Check c) {
   // nvComputeFadingEdgeExtents & nvFadingEdgeMaskStops match Rust.
@@ -14,47 +50,57 @@ void runClipGeometry(Check c) {
   final stm = nvFadingEdgeMaskStops(sm, em, 200);
   c.listEq(stm?.alphas, <double>[0.0, 1.0, 1.0, 0.0], 'fading edge alphas in middle');
 
-  // nvEmitContinuousRRect matches Rust squircle.rs golden coordinates within 1e-4.
+  // encodeBoxShapeContinuousRRect emits canonical 68-byte BoxShape::Rect (4 Squircle corners).
+  final sqBytes = encodeBoxShapeContinuousRRect(20.0);
+  c.eq(sqBytes.length, nvBoxShapeRectByteLength, 'continuous rrect byte length');
+  final sqView = ByteData.sublistView(sqBytes);
+  c.eq(sqView.getUint32(0, Endian.little), 1, 'TAG_RECT = 1');
+  for (var i = 0; i < 4; i++) {
+    final base = (1 + i * 4) * 4;
+    c.eq(sqView.getFloat32(base, Endian.little), 0.0, 'corner $i pct == 0');
+    c.closeTo(sqView.getFloat32(base + 4, Endian.little), 20.0, 1e-5, 'corner $i px == 20');
+    c.eq(sqView.getUint32(base + 8, Endian.little), 1, 'corner $i kind == Squircle');
+    c.eq(sqView.getFloat32(base + 12, Endian.little), 0.0, 'corner $i param == 0');
+  }
+
+  // nvEmitContinuousRRect delegates to NvBoxShapeResolver (`nv_box_shape_resolve`); sharp rect skips FFI.
+  final mock = _MockContinuousResolver();
   var moves = 0, lines = 0, cubics = 0, closes = 0;
-  late (double, double) movePt, linePt;
-  final cubicPts = <(double, double, double, double, double, double)>[];
   nvEmitContinuousRRect(
-    10,
-    20,
-    200,
-    120,
-    20,
-    moveTo: (x, y) {
-      moves++;
-      movePt = (x, y);
-    },
-    lineTo: (x, y) {
-      if (lines == 0) {
-        linePt = (x, y);
-      }
-      lines++;
-    },
-    cubicTo: (c1x, c1y, c2x, c2y, x, y) {
-      cubics++;
-      cubicPts.add((c1x, c1y, c2x, c2y, x, y));
-    },
+    10, 20, 200, 120, 0,
+    moveTo: (_, __) => moves++,
+    lineTo: (_, __) => lines++,
+    cubicTo: (_, __, ___, ____, _____, ______) => cubics++,
     close: () => closes++,
+    resolver: mock,
   );
-  c.eq((moves, lines, cubics, closes), (1, 4, 12, 1), 'squircle command counts');
-  c.closeTo(movePt.$1, 40.57330, 1e-4, 'squircle movePt.x');
-  c.closeTo(movePt.$2, 20.0, 1e-4, 'squircle movePt.y');
-  c.closeTo(linePt.$1, 179.42670, 1e-4, 'squircle linePt.x');
-  c.closeTo(cubicPts[0].$1, 190.99283, 1e-4, 'squircle cubic[0].c1x');
-  c.closeTo(cubicPts[0].$3, 194.80157, 1e-4, 'squircle cubic[0].c2x');
-  c.closeTo(cubicPts[0].$5, 199.07981, 1e-4, 'squircle cubic[0].x');
-  c.closeTo(cubicPts[0].$6, 22.17987, 1e-4, 'squircle cubic[0].y');
-  c.closeTo(cubicPts[1].$1, 202.84305, 1e-4, 'squircle cubic[1].c1x');
-  c.closeTo(cubicPts[1].$2, 24.09734, 1e-4, 'squircle cubic[1].c1y');
-  c.closeTo(cubicPts[1].$5, 207.82013, 1e-4, 'squircle cubic[1].x');
-  c.closeTo(cubicPts[1].$6, 30.92019, 1e-4, 'squircle cubic[1].y');
-  c.closeTo(cubicPts[2].$2, 35.19842, 1e-4, 'squircle cubic[2].c1y');
-  c.closeTo(cubicPts[2].$4, 39.00717, 1e-4, 'squircle cubic[2].c2y');
-  c.closeTo(cubicPts[2].$6, 50.57330, 1e-4, 'squircle cubic[2].y');
+  c.eq((moves, lines, cubics, closes), (1, 3, 0, 1), 'sharp rect skips FFI');
+  c.eq(mock.resolveCalls, 0, 'sharp rect does not invoke resolver');
+
+  moves = lines = cubics = closes = 0;
+  nvEmitContinuousRRect(
+    10, 20, 200, 120, 20,
+    moveTo: (_, __) => moves++,
+    lineTo: (_, __) => lines++,
+    cubicTo: (_, __, ___, ____, _____, ______) => cubics++,
+    close: () => closes++,
+    resolver: mock,
+  );
+  c.eq(mock.resolveCalls, 1, 'continuous rrect delegates to resolver');
+  c.eq((moves, lines, closes), (1, 1, 1), 'mock verbs forwarded');
+  c.eq(mock.lastBytes?.length, nvBoxShapeRectByteLength, 'resolver received 68-byte rect');
+  c.that(nvContinuousRRectContainsPoint(mock, 10, 20, 200, 120, 20, 110, 80), 'containsPoint delegates');
+  c.eq(mock.containsCalls, 1, 'containsPoint invoked resolver once');
+
+  // Huge double.maxFinite / infinity radii clamp to 0.5*min(w, h) before f32 encoding.
+  nvEmitContinuousRRect(
+    0, 0, 200, 120, double.maxFinite,
+    moveTo: (_, __) {}, lineTo: (_, __) {}, cubicTo: (_, __, ___, ____, _____, ______) {}, close: () {},
+    resolver: mock,
+  );
+  c.closeTo(ByteData.sublistView(mock.lastBytes!).getFloat32(8, Endian.little), 60.0, 1e-4, 'double.maxFinite clamped to 60');
+  c.that(nvContinuousRRectContainsPoint(mock, 0, 0, 200, 120, 0, 10, 10), 'radius==0 short-circuits bounds hit');
+  c.that(!nvContinuousRRectContainsPoint(mock, 0, 0, 200, 120, 0, -1, 10), 'radius==0 misses outside');
 
   // nvResolveScrollFadingStops.
   final both = nvResolveScrollFadingStops(

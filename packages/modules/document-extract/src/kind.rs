@@ -2,28 +2,7 @@
 
 use std::path::Path;
 
-/// Detected logical document format.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
-#[repr_enum(fallback = Unknown)]
-pub enum DocumentKind {
-    /// Plain text, CSV, TSV, JSON, EML, or other unformatted text files.
-    PlainText = 0,
-    /// Markdown document (`.md`, `.markdown`).
-    Markdown = 1,
-    /// HTML document (`.html`, `.htm`, `.xhtml`).
-    Html = 2,
-    /// Rich Text Format (`.rtf`).
-    Rtf = 3,
-    /// Portable Document Format (`.pdf`).
-    Pdf = 4,
-    /// Office Open XML Word document (`.docx`).
-    Docx = 5,
-    /// Raster image suitable for OCR (PNG, JPEG, TIFF, HEIC, BMP, WebP, GIF).
-    Image = 6,
-    /// Unrecognized binary or unknown format.
-    Unknown = 7,
-}
+pub use crate::spec::DocumentKind;
 
 impl DocumentKind {
     /// Short uppercase human-readable label suitable for UI chips and badges.

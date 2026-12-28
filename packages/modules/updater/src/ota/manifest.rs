@@ -328,20 +328,4 @@ pub fn parse_and_verify_ota_payload(
     })
 }
 
-fn parse_opt_string(s: &mut JsonScanner<'_>) -> Result<Option<String>, UpdaterError> {
-    if s.peek_kind()? == JsonValueKind::Null {
-        s.parse_null()?;
-        Ok(None)
-    } else {
-        Ok(Some(s.parse_str()?.into_owned()))
-    }
-}
-
-fn parse_opt_u64(s: &mut JsonScanner<'_>) -> Result<Option<u64>, UpdaterError> {
-    if s.peek_kind()? == JsonValueKind::Null {
-        s.parse_null()?;
-        Ok(None)
-    } else {
-        Ok(Some(s.parse_u64()?))
-    }
-}
+use crate::error::{parse_opt_json_str as parse_opt_string, parse_opt_json_u64 as parse_opt_u64};

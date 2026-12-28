@@ -54,6 +54,12 @@
             </intent-filter>
         </activity>
 
+        <provider
+            android:name="io.github.nativeview.share.AttachmentProvider"
+            android:authorities="io.github.nativeview.android.nv.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 
 </manifest>

@@ -38,8 +38,73 @@ const EXTERNAL_BRIDGE_FN_PREFIXES: &[&str] = &[
 #[derive(Clone)]
 struct EnumDefInfo {
     file: String,
+    crate_root: String,
     line: usize,
     name: String,
+    is_hybrid_enum: bool,
+}
+
+fn has_attr_ident(attrs: &[syn::Attribute], name: &str) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
+}
+
+fn crate_root_of(rel: &str) -> String {
+    let take = if rel.starts_with("packages/") { 3 } else { 2 };
+    rel.split('/').take(take).collect::<Vec<_>>().join("/")
+}
+
+fn report_enum_group(
+    defs: &[&EnumDefInfo],
+    variant_count: Option<usize>,
+    reported_enum_locs: &mut BTreeSet<(String, usize)>,
+    out: &mut Vec<Violation>,
+) {
+    let distinct_files: BTreeSet<&str> = defs.iter().map(|d| d.file.as_str()).collect();
+    if distinct_files.len() < 2 {
+        return;
+    }
+    if variant_count.is_some() {
+        let distinct_names: BTreeSet<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+        if distinct_names.len() < 2 {
+            return;
+        }
+    }
+    let summary = defs
+        .iter()
+        .map(|d| {
+            if variant_count.is_some() {
+                format!("{} ({}:{})", d.name, d.file, d.line)
+            } else {
+                format!("{}:{}", d.file, d.line)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    for d in defs {
+        if !reported_enum_locs.insert((d.file.clone(), d.line)) {
+            continue;
+        }
+        let (snippet, reason) = match variant_count {
+            Some(count) => (
+                format!("pub enum {} (structural duplicates: {summary})", d.name),
+                format!(
+                    "Structurally identical `pub enum {}` ({count} identical unit variants) duplicated across workspace; collapse into one canonical type",
+                    d.name
+                ),
+            ),
+            None => (
+                format!("pub enum {} (duplicates: {summary})", d.name),
+                format!(
+                    "Duplicate internal `pub enum {}` across {} workspace files; collapse into one canonical type",
+                    d.name,
+                    distinct_files.len()
+                ),
+            ),
+        };
+        out.push(Violation::new(&d.file, d.line, snippet, reason));
+    }
 }
 
 pub fn scan_duplicate_enums_and_converters(
@@ -61,6 +126,7 @@ pub fn scan_duplicate_enums_and_converters(
             rel,
             &ast.items,
             &scope,
+            false,
             &mut by_name,
             &mut by_variants,
             &mut internal_enum_names,
@@ -73,25 +139,17 @@ pub fn scan_duplicate_enums_and_converters(
         if name.ends_with("Error") {
             continue;
         }
-        let distinct: BTreeSet<&str> = defs.iter().map(|d| d.file.as_str()).collect();
-        if distinct.len() >= 2 {
-            let summary = defs
-                .iter()
-                .map(|d| format!("{}:{}", d.file, d.line))
-                .collect::<Vec<_>>()
-                .join(", ");
-            for d in defs {
-                reported_enum_locs.insert((d.file.clone(), d.line));
-                out.push(Violation::new(
-                    &d.file,
-                    d.line,
-                    format!("pub enum {name} (duplicates: {summary})"),
-                    format!(
-                        "Duplicate internal `pub enum {name}` across {} workspace files; collapse into one canonical type",
-                        distinct.len()
-                    ),
-                ));
-            }
+        // Check non-hybrid enums workspace-wide, and ALSO check every crate internally (including
+        // same-crate `#[nv_hybrid_enum]` vs domain enum duplicates). Cross-crate `#[nv_hybrid_enum]`
+        // wire specs are self-contained per-module FFI schemas that cannot import core enums.
+        let non_hybrid: Vec<&EnumDefInfo> = defs.iter().filter(|d| !d.is_hybrid_enum).collect();
+        report_enum_group(&non_hybrid, None, &mut reported_enum_locs, out);
+        let mut by_crate: BTreeMap<&str, Vec<&EnumDefInfo>> = BTreeMap::new();
+        for d in defs {
+            by_crate.entry(d.crate_root.as_str()).or_default().push(d);
+        }
+        for group in by_crate.values() {
+            report_enum_group(group, None, &mut reported_enum_locs, out);
         }
     }
 
@@ -99,29 +157,19 @@ pub fn scan_duplicate_enums_and_converters(
         if variants.len() < MIN_DUPLICATE_ARMS {
             continue;
         }
-        let distinct_names: BTreeSet<&str> = defs.iter().map(|d| d.name.as_str()).collect();
-        let distinct_files: BTreeSet<&str> = defs.iter().map(|d| d.file.as_str()).collect();
-        if distinct_names.len() >= 2 && distinct_files.len() >= 2 {
-            let summary = defs
-                .iter()
-                .map(|d| format!("{} ({}:{})", d.name, d.file, d.line))
-                .collect::<Vec<_>>()
-                .join(", ");
-            for d in defs {
-                if reported_enum_locs.contains(&(d.file.clone(), d.line)) {
-                    continue;
-                }
-                out.push(Violation::new(
-                    &d.file,
-                    d.line,
-                    format!("pub enum {} (structural duplicates: {summary})", d.name),
-                    format!(
-                        "Structurally identical `pub enum {}` ({} identical unit variants) duplicated across workspace; collapse into one canonical type",
-                        d.name,
-                        variants.len()
-                    ),
-                ));
-            }
+        let non_hybrid: Vec<&EnumDefInfo> = defs.iter().filter(|d| !d.is_hybrid_enum).collect();
+        report_enum_group(
+            &non_hybrid,
+            Some(variants.len()),
+            &mut reported_enum_locs,
+            out,
+        );
+        let mut by_crate: BTreeMap<&str, Vec<&EnumDefInfo>> = BTreeMap::new();
+        for d in defs {
+            by_crate.entry(d.crate_root.as_str()).or_default().push(d);
+        }
+        for group in by_crate.values() {
+            report_enum_group(group, Some(variants.len()), &mut reported_enum_locs, out);
         }
     }
 
@@ -147,6 +195,7 @@ fn collect_pub_enums(
     rel: &str,
     items: &[Item],
     scope: &ImportScope,
+    in_hybrid_spec: bool,
     by_name: &mut BTreeMap<String, Vec<EnumDefInfo>>,
     by_variants: &mut BTreeMap<Vec<String>, Vec<EnumDefInfo>>,
     internal_names: &mut BTreeSet<String>,
@@ -159,6 +208,9 @@ fn collect_pub_enums(
             {
                 let name = en.ident.to_string();
                 let line = en.ident.span().start().line;
+                let is_hybrid_tagged = has_attr_ident(&en.attrs, "nv_hybrid_tagged_enum");
+                let is_hybrid_enum =
+                    !is_hybrid_tagged && (in_hybrid_spec || has_attr_ident(&en.attrs, "nv_hybrid_enum"));
                 let all_unit = en
                     .variants
                     .iter()
@@ -168,15 +220,19 @@ fn collect_pub_enums(
                 } else {
                     BTreeSet::new()
                 };
-                let info = EnumDefInfo {
-                    file: rel.to_string(),
-                    line,
-                    name: name.clone(),
-                };
-                by_name.entry(name.clone()).or_default().push(info.clone());
-                if unit_variants.len() >= MIN_DUPLICATE_ARMS && !name.ends_with("Error") {
-                    let key: Vec<String> = unit_variants.into_iter().collect();
-                    by_variants.entry(key).or_default().push(info);
+                if !is_hybrid_tagged {
+                    let info = EnumDefInfo {
+                        file: rel.to_string(),
+                        crate_root: crate_root_of(rel),
+                        line,
+                        name: name.clone(),
+                        is_hybrid_enum,
+                    };
+                    by_name.entry(name.clone()).or_default().push(info.clone());
+                    if unit_variants.len() >= MIN_DUPLICATE_ARMS && !name.ends_with("Error") {
+                        let key: Vec<String> = unit_variants.into_iter().collect();
+                        by_variants.entry(key).or_default().push(info);
+                    }
                 }
                 if !all_unit {
                     let entry = embedded_variant_types.entry(name.clone()).or_default();
@@ -197,10 +253,13 @@ fn collect_pub_enums(
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
                     let child = ImportScope::child_for_inline_mod(scope, sub);
+                    let child_hybrid =
+                        in_hybrid_spec || has_attr_ident(&m.attrs, "nativeview_hybrid_spec");
                     collect_pub_enums(
                         rel,
                         sub,
                         &child,
+                        child_hybrid,
                         by_name,
                         by_variants,
                         internal_names,

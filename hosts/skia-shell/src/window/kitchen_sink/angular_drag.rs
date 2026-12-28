@@ -5,7 +5,7 @@
 //!   coasting + detent settle, and `prefers-reduced-motion` instant snap.
 //! Set `NV_KS_QA_DIR=<dir>` to write rendered PNGs for visual inspection.
 
-use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
+use nativeview_abi::{ColorRgba, NodeId, SurfaceId, TimestampUs};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::tables::TextContent;
@@ -80,9 +80,10 @@ fn save_png(session: &mut Session, name: &str) {
         .expect("write QA png");
 }
 
-fn step_frames(session: &mut Session, frames: u32) {
+fn step_frames(session: &mut Session, sim_ms: &mut u64, frames: u32) {
     for _ in 0..frames {
-        let _ = session.tick_animations_dt(1.0 / 60.0);
+        *sim_ms += 17;
+        let _ = session.tick_demand_dt(1.0 / 60.0, *sim_ms, true);
         session.render_and_rasterize().expect("frame rasterize");
     }
 }
@@ -93,7 +94,8 @@ fn drag_arc(
     start_deg: f32,
     end_deg: f32,
     steps: usize,
-    sleep_ms: u64,
+    step_ms: u64,
+    sim_ms: &mut u64,
     release: bool,
 ) -> (f32, f32) {
     let none = ModifiersState::empty();
@@ -106,22 +108,26 @@ fn drag_arc(
     };
     let (x0, y0) = pt(start_deg);
     session
-        .handle_pointer_down_logical(x0, y0, 0, none)
+        .handle_pointer_down_logical_at(x0, y0, 0, none, TimestampUs(*sim_ms * 1_000))
         .expect("dial pointer down");
     let mut last = (x0, y0);
     for i in 1..=steps {
-        if sleep_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
-        }
+        *sim_ms += step_ms;
         let deg = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
         last = pt(deg);
         session
-            .handle_pointer_move_logical(last.0, last.1)
+            .handle_pointer_move_logical_with_mods_at(
+                last.0,
+                last.1,
+                none,
+                TimestampUs(*sim_ms * 1_000),
+            )
             .expect("dial pointer move");
     }
     if release {
+        *sim_ms += step_ms;
         session
-            .handle_pointer_up_logical_ex(last.0, last.1, 0, none)
+            .handle_pointer_up_logical_ex_at(last.0, last.1, 0, none, TimestampUs(*sim_ms * 1_000))
             .expect("dial pointer up");
     }
     last
@@ -142,9 +148,11 @@ fn kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner() {
     assert_eq!(text_of(&s, "ks-angular-bounded-value"), "£35");
     save_png(&mut s, "skia-angular-01-rest.png");
 
+    let mut sim_ms = 1_000u64;
+
     // 1. Drag bounded dial clockwise across ±180° (145° -> 455° overscroll) and hold.
     let (_, bounded_rect) = visual_rect(&s, "ks-angular-bounded-dial");
-    let last_over = drag_arc(&mut s, bounded_rect, 145.0, 455.0, 20, 4, false);
+    let last_over = drag_arc(&mut s, bounded_rect, 145.0, 455.0, 20, 4, &mut sim_ms, false);
     s.render_and_rasterize().expect("overscroll rasterize");
     let over_readout = text_of(&s, "ks-angular-bounded-readout");
     assert_eq!(text_of(&s, "ks-angular-bounded-value"), "£100");
@@ -155,9 +163,16 @@ fn kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner() {
     save_png(&mut s, "skia-angular-02-overscroll.png");
 
     // Release and step VSync frames so spring rebound settles cleanly to £100 with zero overscroll.
-    s.handle_pointer_up_logical_ex(last_over.0, last_over.1, 0, ModifiersState::empty())
-        .expect("bounded pointer up");
-    step_frames(&mut s, 90);
+    sim_ms += 4;
+    s.handle_pointer_up_logical_ex_at(
+        last_over.0,
+        last_over.1,
+        0,
+        ModifiersState::empty(),
+        TimestampUs(sim_ms * 1_000),
+    )
+    .expect("bounded pointer up");
+    step_frames(&mut s, &mut sim_ms, 90);
     let settled_readout = text_of(&s, "ks-angular-bounded-readout");
     assert_eq!(text_of(&s, "ks-angular-bounded-value"), "£100");
     assert!(
@@ -179,10 +194,10 @@ fn kitchen_sink_skia_angular_drag_bounded_rubber_band_and_inertial_spinner() {
 
     // 3. Flick unbounded inertial spinner across ±180° and verify coasting after release.
     let (_, spinner_rect) = visual_rect(&s, "ks-angular-spinner-dial");
-    let _ = drag_arc(&mut s, spinner_rect, 140.0, 260.0, 6, 8, true);
+    let _ = drag_arc(&mut s, spinner_rect, 140.0, 260.0, 6, 8, &mut sim_ms, true);
     s.render_and_rasterize().expect("spinner release");
     let immediate = text_of(&s, "ks-angular-spinner-readout");
-    step_frames(&mut s, 90);
+    step_frames(&mut s, &mut sim_ms, 90);
     let settled_spinner = text_of(&s, "ks-angular-spinner-readout");
     assert!(
         parse_total_deg(&settled_spinner) > parse_total_deg(&immediate) + 20,

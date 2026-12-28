@@ -53,6 +53,7 @@ class FakeVideoElement extends CountingTarget {
     this.videoHeight = 0;
     this.muted = false;
     this.loop = false;
+    this.paused = true;
     this.volume = 1;
     this.playbackRate = 1;
     this.buffered = { length: 0, end: () => 0 };
@@ -69,8 +70,8 @@ class FakeVideoElement extends CountingTarget {
   get src() { return this.attrs.get('src') ?? ''; }
   set src(v) { this.attrs.set('src', v); this.srcWrites.push(v); }
   load() { this.loads += 1; }
-  play() { this.plays += 1; return this.playImpl(); }
-  pause() { this.pauses += 1; }
+  play() { this.plays += 1; this.paused = false; return this.playImpl(); }
+  pause() { this.pauses += 1; this.paused = true; }
 }
 
 let doc;
@@ -326,6 +327,254 @@ test('disabling allowBackgroundAudio while detached tears down binding and pause
   assert.equal(host.playbackState(A, sid).state, State.Paused);
   assert.equal(host.playbackState(A, sid).positionMs, 6500n);
   assert.deepEqual(log.at(-1), ['stateChanged', A, sid, State.Paused]);
+
+  host.dispose();
+});
+
+test('element reassignment A -> B reconciles outgoing state/position, clears empty-source src, and isolates PiP', () => {
+  const createdBg = [];
+  doc.createElement = (tag) => {
+    if (tag !== 'video') return null;
+    const v = new FakeVideoElement();
+    v.isConnected = false;
+    createdBg.push(v);
+    return v;
+  };
+  doc.pictureInPictureEnabled = true;
+
+  const { events, log } = recorder();
+  const host = createVideoHost(events, rt);
+
+  // 1. allowBackgroundAudio: false — reassigning `el` from playing A to empty-source B captures
+  // A's position/duration, transitions A to Paused, and clears stale src/PiP on B's element.
+  const sA = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/a.mp4', autoplay: true, allowBackgroundAudio: false }));
+  const sEmptyB = host.createSession(A, cfg({ sourceUri: '', autoplay: false }));
+  const el = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sA) });
+  dispatchBind(el);
+  el.currentTime = 12.5;
+  el.duration = 60.0;
+  el.setAttribute('data-nv-video-pip-active', '1');
+  const loadsBefore = el.loads;
+
+  el.setAttribute(VIDEO_SESSION_ATTR, String(sEmptyB));
+  dispatchBind(el);
+  const snapA = host.playbackState(A, sA);
+  assert.equal(snapA.positionMs, 12500n);
+  assert.equal(snapA.durationMs, 60000n);
+  assert.equal(snapA.state, State.Paused);
+  assert.ok(log.some((e) => e[0] === 'stateChanged' && e[2] === sA && e[3] === State.Paused));
+  assert.equal(el.getAttribute('src'), null, 'empty-source B must clear stale src from A');
+  assert.equal(el.getAttribute('data-nv-video-pip-active'), null, 'stale PiP attr must clear');
+  assert.equal(el.loads, loadsBefore + 1);
+
+  // 2. allowBackgroundAudio: true — A detaches (stays playing), then `el2` is reassigned to B:
+  // A retires all listeners from `el2` and transfers playback to an independent detached <video>,
+  // so B's PiP events never leak to A.
+  const sBgA = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/bg-a.mp4', autoplay: true, allowBackgroundAudio: true }));
+  const sB = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/b.mp4', autoplay: false }));
+  const el2 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sBgA) });
+  dispatchBind(el2);
+  el2.currentTime = 9.25;
+  el2.isConnected = false;
+  observers.at(-1).trigger();
+  assert.equal(host.playbackState(A, sBgA).state, State.Playing);
+
+  el2.isConnected = true;
+  el2.setAttribute(VIDEO_SESSION_ATTR, String(sB));
+  dispatchBind(el2);
+
+  assert.equal(createdBg.length, 1, 'allowBackgroundAudio owner transfers playback to independent detached <video>');
+  assert.equal(createdBg[0].getAttribute('src'), 'https://cdn.nv.dev/bg-a.mp4');
+  assert.equal(createdBg[0].currentTime, 9.25);
+  assert.equal(host.playbackState(A, sBgA).state, State.Playing);
+  assert.equal(el2.getAttribute('src'), 'https://cdn.nv.dev/b.mp4');
+
+  log.length = 0;
+  el2.dispatchEvent(new Event('enterpictureinpicture'));
+  const pipEvents = log.filter((e) => e[0] === 'pipChanged');
+  assert.equal(pipEvents.length, 1, 'PiP event on reassigned element must deliver only to session B');
+  assert.equal(pipEvents[0][2], sB);
+  assert.equal(pipEvents[0][3], true);
+
+  host.dispose();
+});
+
+test('buffering reassignment, metadata preservation, foreground reattach, and fenced detached play rejection', async () => {
+  const createdBg = [];
+  let nextPlayImpl = () => Promise.resolve();
+  doc.createElement = (tag) => {
+    if (tag !== 'video') return null;
+    const v = new FakeVideoElement();
+    v.isConnected = false;
+    v.playImpl = nextPlayImpl;
+    createdBg.push(v);
+    return v;
+  };
+
+  const { events, log } = recorder();
+  const host = createVideoHost(events, rt);
+
+  // 1. Buffering with allowBackgroundAudio: false -> reassignment transitions cleanly to Paused.
+  const sBufNoBg = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/buf1.mp4', autoplay: true, allowBackgroundAudio: false }));
+  const sOther1 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/other1.mp4', autoplay: false }));
+  const el1 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sBufNoBg) });
+  el1.readyState = 2; el1.duration = 90.0; el1.videoWidth = 1920; el1.videoHeight = 1080;
+  dispatchBind(el1);
+  el1.currentTime = 14.0;
+  el1.dispatchEvent(new Event('waiting'));
+  assert.equal(host.playbackState(A, sBufNoBg).state, State.Buffering);
+  el1.setAttribute(VIDEO_SESSION_ATTR, String(sOther1));
+  dispatchBind(el1);
+  assert.equal(host.playbackState(A, sBufNoBg).state, State.Paused);
+  assert.equal(host.playbackState(A, sBufNoBg).positionMs, 14000n);
+
+  // 2. Buffering with allowBackgroundAudio: true -> transfers to detached <video>, preserves
+  // duration/buffered/dimensions while readyState === 0, and calls play() on foreground reattach.
+  const sBufBg = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/buf2.mp4', autoplay: true, allowBackgroundAudio: true, progressIntervalMs: 1 }));
+  const sOther2 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/other2.mp4', autoplay: false }));
+  const el2 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sBufBg) });
+  el2.readyState = 2; el2.duration = 120.0; el2.videoWidth = 1280; el2.videoHeight = 720;
+  el2.buffered = { length: 1, end: () => 45.0 };
+  dispatchBind(el2);
+  el2.currentTime = 22.5;
+  el2.dispatchEvent(new Event('waiting'));
+  assert.equal(host.playbackState(A, sBufBg).state, State.Buffering);
+  el2.setAttribute(VIDEO_SESSION_ATTR, String(sOther2));
+  dispatchBind(el2);
+  assert.equal(createdBg.length, 1);
+  const bgSnap = host.playbackState(A, sBufBg);
+  assert.equal(bgSnap.positionMs, 22500n);
+  assert.equal(bgSnap.durationMs, 120000n, 'detached handoff must preserve duration before metadata loads');
+  assert.equal(bgSnap.bufferedMs, 45000n, 'detached handoff must preserve bufferedMs');
+  assert.equal(bgSnap.videoWidth, 1280);
+  assert.equal(bgSnap.videoHeight, 720);
+  // Pre-metadata progress event on detached element must also preserve duration/buffered.
+  createdBg[0].dispatchEvent(new Event('timeupdate'));
+  assert.equal(host.playbackState(A, sBufBg).durationMs, 120000n);
+  assert.equal(host.playbackState(A, sBufBg).bufferedMs, 45000n);
+  // Immediate foreground reattachment while Buffering must call play() on the new element.
+  const fgEl = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sBufBg) });
+  dispatchBind(fgEl);
+  assert.equal(fgEl.plays, 1, 'reattaching buffering background session must call play()');
+
+  // 3. Ordinary detached transfer play() rejection tears down detached player, preserves positionMs,
+  // and emits stateChanged(Paused) without entering Failed.
+  let rejectOrdinary = () => {};
+  nextPlayImpl = () => new Promise((_res, rej) => { rejectOrdinary = rej; });
+  const sRej = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/rej.mp4', autoplay: true, allowBackgroundAudio: true }));
+  const sOther3 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/other3.mp4', autoplay: false }));
+  const el3 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sRej) });
+  el3.readyState = 2; el3.duration = 50.0;
+  dispatchBind(el3);
+  el3.currentTime = 7.75;
+  el3.setAttribute(VIDEO_SESSION_ATTR, String(sOther3));
+  dispatchBind(el3);
+  const detachedEl = createdBg.at(-1);
+  log.length = 0;
+  rejectOrdinary(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
+  await Promise.resolve();
+  assert.equal(detachedEl.liveListeners, 0, 'failed detached element must tear down cleanly');
+  assert.equal(host.playbackState(A, sRej).state, State.Paused);
+  assert.equal(host.playbackState(A, sRej).positionMs, 7750n);
+  assert.ok(log.some((e) => e[0] === 'stateChanged' && e[2] === sRej && e[3] === State.Paused));
+  assert.ok(!log.some((e) => e[0] === 'error' && e[2] === sRej));
+
+  // 4. Late detached rejection after foreground rebind is fenced and leaves replacement active.
+  let rejectAfterRebind = () => {};
+  nextPlayImpl = () => new Promise((_res, rej) => { rejectAfterRebind = rej; });
+  const sRebind = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/rebind.mp4', autoplay: true, allowBackgroundAudio: true }));
+  const sOther4 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/other4.mp4', autoplay: false }));
+  const el4 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sRebind) });
+  dispatchBind(el4);
+  el4.setAttribute(VIDEO_SESSION_ATTR, String(sOther4));
+  dispatchBind(el4);
+  const replEl = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sRebind) });
+  dispatchBind(replEl);
+  rejectAfterRebind(new Error('late'));
+  await Promise.resolve();
+  assert.equal(host.playbackState(A, sRebind).state, State.Playing, 'late rejection must not affect rebound foreground');
+  assert.ok(replEl.liveListeners > 0);
+
+  // 5. Independent playOpGen invalidation cases for setSource(), explicit play(), and explicit pause().
+  for (const kind of ['setSource', 'play', 'pause']) {
+    let rejectStale = () => {};
+    nextPlayImpl = () => new Promise((_res, rej) => { rejectStale = rej; });
+    const sid = host.createSession(A, cfg({ sourceUri: `https://cdn.nv.dev/${kind}-old.mp4`, autoplay: true, allowBackgroundAudio: true }));
+    const sDest = host.createSession(A, cfg({ sourceUri: `https://cdn.nv.dev/${kind}-dest.mp4`, autoplay: false }));
+    const el = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sid) });
+    dispatchBind(el);
+    el.setAttribute(VIDEO_SESSION_ATTR, String(sDest));
+    dispatchBind(el);
+    const bgEl = createdBg.at(-1);
+    bgEl.playImpl = () => Promise.resolve();
+    if (kind === 'setSource') host.setSource(A, sid, `https://cdn.nv.dev/${kind}-new.mp4`);
+    else if (kind === 'play') host.play(A, sid);
+    else host.pause(A, sid);
+    const expectedState = kind === 'pause' ? State.Paused : State.Playing;
+    rejectStale(new Error(`stale ${kind}`));
+    await Promise.resolve();
+    assert.equal(host.playbackState(A, sid).state, expectedState, `stale rejection after ${kind} must be ignored`);
+    assert.ok(bgEl.liveListeners > 0, `detached binding must remain intact after fenced ${kind} rejection`);
+  }
+
+  // 6. Native-controls waiting before first `playing` (wantPlay === false, el.paused === false):
+  // capture wasActive BEFORE pause()/teardownBinding() across detach, setAllowBackgroundAudio(false), and reattach.
+  const sNatDetach = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/nat1.mp4', autoplay: false, allowBackgroundAudio: false }));
+  const elNat1 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sNatDetach) });
+  dispatchBind(elNat1);
+  elNat1.paused = false;
+  elNat1.dispatchEvent(new Event('waiting'));
+  elNat1.isConnected = false;
+  observers.at(-1).trigger();
+  assert.equal(host.playbackState(A, sNatDetach).state, State.Paused, 'detach must capture wasActive before pause()');
+
+  const sNatBgOff = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/nat2.mp4', autoplay: false, allowBackgroundAudio: true }));
+  const elNat2 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sNatBgOff) });
+  dispatchBind(elNat2);
+  elNat2.paused = false;
+  elNat2.dispatchEvent(new Event('waiting'));
+  elNat2.isConnected = false;
+  observers.at(-1).trigger();
+  host.setAllowBackgroundAudio(A, sNatBgOff, false);
+  assert.equal(host.playbackState(A, sNatBgOff).state, State.Paused, 'setAllowBackgroundAudio(false) must capture wasActive before teardown');
+
+  const sNatReattach = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/nat3.mp4', autoplay: false, allowBackgroundAudio: true }));
+  const elNat3 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sNatReattach) });
+  dispatchBind(elNat3);
+  elNat3.paused = false;
+  elNat3.dispatchEvent(new Event('waiting'));
+  elNat3.isConnected = false;
+  observers.at(-1).trigger();
+  const fgNat3 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sNatReattach) });
+  dispatchBind(fgNat3);
+  assert.equal(fgNat3.plays, 1, 'reattaching native-controls buffering session must call play()');
+
+  // 7. Delayed non-AbortError rejection from ordinary callPlaySync is fenced after setSource() and rebind.
+  let rejectOrdSrc = () => {};
+  const sOrd1 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/ord1.mp4', autoplay: false }));
+  const elOrd1 = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sOrd1) });
+  elOrd1.playImpl = () => new Promise((_res, rej) => { rejectOrdSrc = rej; });
+  dispatchBind(elOrd1);
+  host.play(A, sOrd1);
+  elOrd1.playImpl = () => Promise.resolve();
+  host.setSource(A, sOrd1, 'https://cdn.nv.dev/ord2.mp4');
+  rejectOrdSrc(Object.assign(new Error('not allowed'), { name: 'NotAllowedError' }));
+  await Promise.resolve();
+  assert.notEqual(host.playbackState(A, sOrd1).state, State.Failed, 'stale callPlaySync rejection after setSource must not fail session');
+
+  let rejectOrdRebind = () => {};
+  const sOrd2 = host.createSession(A, cfg({ sourceUri: 'https://cdn.nv.dev/ord3.mp4', autoplay: false, allowBackgroundAudio: true }));
+  const elOrd2a = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sOrd2) });
+  elOrd2a.playImpl = () => new Promise((_res, rej) => { rejectOrdRebind = rej; });
+  dispatchBind(elOrd2a);
+  host.play(A, sOrd2);
+  elOrd2a.isConnected = false;
+  observers.at(-1).trigger();
+  const elOrd2b = new FakeVideoElement({ [VIDEO_SESSION_ATTR]: String(sOrd2) });
+  dispatchBind(elOrd2b);
+  rejectOrdRebind(Object.assign(new Error('not allowed'), { name: 'NotAllowedError' }));
+  await Promise.resolve();
+  assert.equal(host.playbackState(A, sOrd2).state, State.Playing, 'stale callPlaySync rejection after rebind must not fail session');
 
   host.dispose();
 });

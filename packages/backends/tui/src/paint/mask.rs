@@ -55,7 +55,7 @@ impl TuiMaskEntry {
                 entry.kind = TuiMaskKind::Conic { cx: *cx, cy: *cy, start_angle_rad: *start_angle_rad };
                 stops
             }
-            MaskImageKind::Image { .. } => return entry,
+            MaskImageKind::Image { .. } | MaskImageKind::Cutout { .. } => return entry,
         };
         if src_stops.len() <= MAX_TUI_MASK_STOPS {
             let n = src_stops.len();

@@ -3,8 +3,41 @@
 #pragma once
 
 #include <nv/generated/nv_runtime_abi.generated.h>
+#include <optional>
 
 namespace nv::os_modules {
+
+// Optional desktop providers can start OS monitors as soon as they are constructed.
+// Bind their lifetime to the generated registration, after the event sink is known.
+template <class Registration, auto Create>
+class ProviderBinding final {
+ public:
+  void set_event_sink(NvDirectEventSink sink) noexcept { sink_ = sink; }
+  int32_t register_with(NvDirectRegisterOpsFn reg, NvDirectUnregisterOpsFn unreg,
+                        NvDirectRegisterWireBridgeFn wire) noexcept {
+    unregister();
+    try {
+      provider_ = Create(sink_);
+      if (!provider_) return NV_MOD_OK;
+      registration_.emplace(*provider_);
+      const auto status = registration_->register_with(reg, unreg, wire);
+      if (status < 0) unregister();
+      return status;
+    } catch (...) {
+      unregister();
+      return NV_MOD_INTERNAL_ERROR;
+    }
+  }
+  void unregister() noexcept {
+    registration_.reset();
+    provider_.reset();
+  }
+
+ private:
+  NvDirectEventSink sink_{};
+  decltype(Create(sink_)) provider_;
+  std::optional<Registration> registration_;
+};
 
 template <class... Regs>
 [[nodiscard]] inline bool register_direct_module_regs(

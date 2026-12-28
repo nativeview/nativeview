@@ -51,9 +51,12 @@ struct MaskAxis {
   int corner = 0;     // pixels of each end slice; 0 when the mask is not stretched
 };
 
-MaskAxis mask_axis(qreal length, qreal radius, qreal sigma, qreal scale) noexcept {
+MaskAxis mask_axis(qreal length, qreal radius, qreal sigma, qreal scale, bool continuous) noexcept {
   const qreal margin = 3.0 * sigma;
-  const int corner = static_cast<int>(std::ceil((radius + 6.0 * sigma) * scale));
+  // Continuous G2 corners extend `1.528665 * r` along each straight edge: keep the 9-patch center
+  // slice clear of the G2 clothoid shoulder.
+  const qreal eff_r = continuous ? radius * 1.529 : radius;
+  const int corner = static_cast<int>(std::ceil((eff_r + 6.0 * sigma) * scale));
   if ((length + 2.0 * margin) * scale >= 2.0 * corner + 1.0) {
     return {(2.0 * corner + 1.0) / scale - 2.0 * margin, 2 * corner + 1, corner};
   }
@@ -77,6 +80,7 @@ struct MaskKey {
   qreal width, height, radius, sigma, scale;  // logical shape in the mask, device pixels per unit
   uint32_t color;
   bool inset;
+  bool continuous;
   friend bool operator==(const MaskKey&, const MaskKey&) noexcept = default;
 };
 
@@ -105,10 +109,12 @@ QByteArray svg_path_data(const QPainterPath& path) {
 /// rendered by Qt SVG's `feGaussianBlur` (SVG 1.1 three-box approximation, in device pixels).
 QImage blurred_coverage(QSize pixels, const QPainterPath& shape, qreal sigma) {
   const QByteArray w = QByteArray::number(pixels.width()), h = QByteArray::number(pixels.height());
+  const char* fill_rule = shape.fillRule() == Qt::OddEvenFill ? "evenodd" : "nonzero";
   const QByteArray svg = "<svg xmlns='http://www.w3.org/2000/svg' width='" + w + "' height='" + h + "' viewBox='0 0 " +
                          w + ' ' + h + "'><filter id='b' filterUnits='userSpaceOnUse' x='0' y='0' width='" + w +
                          "' height='" + h + "'><feGaussianBlur stdDeviation='" + QByteArray::number(sigma, 'f', 4) +
-                         "'/></filter><path filter='url(#b)' d='" + svg_path_data(shape) + "'/></svg>";
+                         "'/></filter><path fill-rule='" + fill_rule + "' filter='url(#b)' d='" +
+                         svg_path_data(shape) + "'/></svg>";
   QSvgRenderer renderer(svg);
   QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
   if (!renderer.isValid() || image.isNull()) return {};
@@ -128,7 +134,8 @@ QImage shadow_mask(const MaskKey& key, QSize pixels) {
   }
   const qreal margin = 3.0 * key.sigma * key.scale;
   const QRectF shape(margin, margin, key.width * key.scale, key.height * key.scale);
-  QImage coverage = blurred_coverage(pixels, rounded_path(shape, key.radius * key.scale), key.sigma * key.scale);
+  const uint8_t curve = key.continuous ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR;
+  QImage coverage = blurred_coverage(pixels, rounded_path(shape, key.radius * key.scale, curve), key.sigma * key.scale);
   if (coverage.isNull()) return {};
   const QColor color = qcolor(key.color);
   QImage mask;
@@ -161,13 +168,16 @@ QImage shadow_mask(const MaskKey& key, QSize pixels) {
 /// the color around it) as a nine-patch of its cached mask. Returns the logical rect the mask
 /// covers (beyond it the shape's color is 0, or for `inset` full), nothing when it cannot render.
 std::optional<QRectF> paint_blurred(QPainter& p, const QRectF& shape, qreal radius, qreal sigma, uint32_t color,
-                                    bool inset) {
+                                    bool inset, bool continuous) {
   const qreal r = std::clamp(radius, 0.0, std::min(shape.width(), shape.height()) * 0.5);
+  const qreal eff_r = continuous ? r * 1.529 : r;
   const qreal scale = std::min(
-      {device_ratio(p), kMaxMaskSigmaPixels / sigma, (kMaxShadowPixels - 4.0) / (2.0 * (r + 6.0 * sigma))});
+      {device_ratio(p), kMaxMaskSigmaPixels / sigma, (kMaxShadowPixels - 4.0) / (2.0 * (eff_r + 6.0 * sigma))});
   if (!std::isfinite(scale) || !(scale > 0.0)) return std::nullopt;
-  const MaskAxis ax = mask_axis(shape.width(), r, sigma, scale), ay = mask_axis(shape.height(), r, sigma, scale);
-  const QImage mask = shadow_mask(MaskKey{ax.shape, ay.shape, r, sigma, scale, color, inset}, QSize(ax.pixels, ay.pixels));
+  const MaskAxis ax = mask_axis(shape.width(), r, sigma, scale, continuous);
+  const MaskAxis ay = mask_axis(shape.height(), r, sigma, scale, continuous);
+  const QImage mask = shadow_mask(MaskKey{ax.shape, ay.shape, r, sigma, scale, color, inset, continuous},
+                                  QSize(ax.pixels, ay.pixels));
   if (mask.isNull()) return std::nullopt;
   const qreal margin = 3.0 * sigma;
   const PatchAxis px = patch_axis(ax, shape.left() - margin, shape.right() + margin, scale);
@@ -239,9 +249,8 @@ void paint_outer_shape_shadows(QPainter& p, const QRectF& box, std::span<const u
     const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
     const qreal reach = s.blur_radius * host::kBoxShadowExtentPerBlur + 1.0;
     QPainterPath outside;
-    outside.setFillRule(Qt::OddEvenFill);
     outside.addRect(cast.boundingRect().adjusted(-reach, -reach, reach, reach).united(box));
-    outside.addPath(body);
+    outside = outside.subtracted(body);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setClipPath(outside, Qt::IntersectClip);
@@ -266,9 +275,8 @@ void paint_inset_shape_shadows(QPainter& p, const QRectF& box, std::span<const u
     p.setClipPath(padding, Qt::IntersectClip);
     if (hole.isEmpty() || !(sigma > 0.0) || !paint_blurred_path(p, hole, sigma, s.color, true, box)) {
       QPainterPath solid;
-      solid.setFillRule(Qt::OddEvenFill);
       solid.addRect(box);
-      if (!hole.isEmpty()) solid.addPath(hole);
+      if (!hole.isEmpty()) solid = solid.subtracted(hole);
       p.fillPath(solid, qcolor(s.color));
     }
     p.restore();
@@ -279,14 +287,14 @@ void paint_inset_shape_shadows(QPainter& p, const QRectF& box, std::span<const u
 
 void paint_box_outer_shadows(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (v.has_border_shape()) paint_outer_shape_shadows(p, box, v.border_shape_bytes, v.shadows);
-  else paint_outer_shadows(p, box, v.radius, v.shadows);
+  else paint_outer_shadows(p, box, v.radius, v.shadows, v.corner_curve);
 }
 
 void paint_box_inset_shadows(QPainter& p, const QRectF& box, const BoxVisual& v) {
   // CSS: inset shadows are cast inside the padding box (the border box minus the border).
-  const qreal bw = v.has_border() ? std::min(v.border_width, std::min(box.width(), box.height()) * 0.5) : 0.0;
+  const qreal bw = std::min<qreal>(v.resolved_borders.uniform_width(), std::min(box.width(), box.height()) * 0.5);
   if (v.has_border_shape()) paint_inset_shape_shadows(p, box, v.border_shape_bytes, bw, v.shadows);
-  else paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), std::max(0.0, v.radius - bw), v.shadows);
+  else paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), std::max(0.0, v.radius - bw), v.shadows, v.corner_curve);
 }
 
 size_t shadow_masks_rendered() noexcept { return t_masks_rendered; }
@@ -317,8 +325,10 @@ QMarginsF outer_shadow_margins(std::span<const host::BoxShadow> shadows) noexcep
   return QMarginsF(std::ceil(m.left()), std::ceil(m.top()), std::ceil(m.right()), std::ceil(m.bottom()));
 }
 
-void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows) {
-  const QPainterPath body = rounded_path(box, radius);
+void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows,
+                         uint8_t corner_curve) {
+  const bool continuous = corner_curve == NV_CORNER_CURVE_CONTINUOUS;
+  const QPainterPath body = rounded_path(box, radius, corner_curve);
   for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {  // the first shadow paints on top
     const host::BoxShadow& s = *it;
     if (!paints_box_shadow(s, false)) continue;
@@ -334,17 +344,19 @@ void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
     p.setClipPath(outside, Qt::IntersectClip);
     const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
     if (sigma > 0.0) {
-      (void)paint_blurred(p, shape, shape_radius, sigma, s.color, false);
+      (void)paint_blurred(p, shape, shape_radius, sigma, s.color, false, continuous && shape_radius > 0.0);
     } else {
-      p.fillPath(rounded_path(shape, shape_radius), qcolor(s.color));
+      p.fillPath(rounded_path(shape, shape_radius, corner_curve), qcolor(s.color));
     }
     p.restore();
   }
 }
 
-void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows) {
+void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows,
+                         uint8_t corner_curve) {
   if (box.width() <= 0.0 || box.height() <= 0.0) return;
-  const QPainterPath clip = rounded_path(box, radius);
+  const bool continuous = corner_curve == NV_CORNER_CURVE_CONTINUOUS;
+  const QPainterPath clip = rounded_path(box, radius, corner_curve);
   for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {  // the first shadow paints on top
     const host::BoxShadow& s = *it;
     if (!paints_box_shadow(s, true)) continue;
@@ -357,7 +369,8 @@ void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
     solid.addRect(box);
     if (hole.width() > 0.0 && hole.height() > 0.0) {
       if (sigma > 0.0) {
-        const std::optional<QRectF> covered = paint_blurred(p, hole, hole_radius, sigma, s.color, true);
+        const std::optional<QRectF> covered =
+            paint_blurred(p, hole, hole_radius, sigma, s.color, true, continuous && hole_radius > 0.0);
         if (!covered) {
           p.restore();
           continue;
@@ -367,7 +380,7 @@ void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
         solid = solid.subtracted(mask);
         p.setRenderHint(QPainter::Antialiasing, false);  // meets the aliased mask edge seamlessly
       } else {
-        solid = solid.subtracted(rounded_path(hole, hole_radius));
+        solid = solid.subtracted(rounded_path(hole, hole_radius, corner_curve));
       }
     }
     p.fillPath(solid, qcolor(s.color));

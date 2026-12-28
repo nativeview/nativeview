@@ -9,7 +9,7 @@ use crate::exchange::{
     ResponseOutparamGuard, WasiClock, WasiFields, WasiHttpExchange, WasiOutgoingBody,
     WasiOutgoingResponse, WasiOutputStream,
 };
-use crate::executor::{wait_either_pollable, wait_pollable, PollRace};
+use crate::executor::{PollRace, wait_either_pollable, wait_pollable};
 
 /// Type alias for an exchange's outgoing body resource.
 pub type ExchangeOutgoingBody<E> =
@@ -29,9 +29,54 @@ pub fn open_streaming_response<E: WasiHttpExchange>(
     status: StatusCode,
     headers: &[(&str, &str)],
 ) -> Result<(ExchangeOutgoingBody<E>, ExchangeOutputStream<E>), ResponseWriteError> {
+    open_fields(
+        out_guard,
+        exchange,
+        status,
+        headers.iter().map(|&(k, v)| (k, v.as_bytes())),
+    )
+}
+
+/// Open a response with validated, potentially repeated binary HTTP fields.
+pub fn open_response<E: WasiHttpExchange>(
+    out_guard: ResponseOutparamGuard<E::ResponseOutparam>,
+    exchange: &E,
+    response: &http::Response<()>,
+) -> Result<(ExchangeOutgoingBody<E>, ExchangeOutputStream<E>), ResponseWriteError> {
+    open_fields(
+        out_guard,
+        exchange,
+        response.status(),
+        response
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_bytes())),
+    )
+}
+
+fn open_fields<'a, E: WasiHttpExchange>(
+    out_guard: ResponseOutparamGuard<E::ResponseOutparam>,
+    exchange: &E,
+    status: StatusCode,
+    headers: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<(ExchangeOutgoingBody<E>, ExchangeOutputStream<E>), ResponseWriteError> {
+    let out_body = commit_fields(out_guard, exchange, status, headers)?;
+    let Ok(out_stream) = out_body.write() else {
+        drop(out_body);
+        return Err(ResponseWriteError::StreamUnavailable);
+    };
+    Ok((out_body, out_stream))
+}
+
+pub(crate) fn commit_fields<'a, E: WasiHttpExchange>(
+    out_guard: ResponseOutparamGuard<E::ResponseOutparam>,
+    exchange: &E,
+    status: StatusCode,
+    headers: impl Iterator<Item = (&'a str, &'a [u8])>,
+) -> Result<ExchangeOutgoingBody<E>, ResponseWriteError> {
     let fields = exchange.new_fields();
-    for &(name, value) in headers {
-        if let Err(err) = fields.append(name, value.as_bytes()) {
+    for (name, value) in headers {
+        if let Err(err) = fields.append(name, value) {
             out_guard.set_internal_error("failed to encode outgoing WASI HTTP headers");
             return Err(ResponseWriteError::HeaderError(err));
         }
@@ -52,11 +97,7 @@ pub fn open_streaming_response<E: WasiHttpExchange>(
     // CRITICAL: hand response headers to the host BEFORE opening/writing any body bytes.
     out_guard.set_ok(out_resp);
 
-    let Ok(out_stream) = out_body.write() else {
-        drop(out_body);
-        return Err(ResponseWriteError::StreamUnavailable);
-    };
-    Ok((out_body, out_stream))
+    Ok(out_body)
 }
 
 /// Waits for `out_stream.flush()` to complete so the stream is never left with a pending flush.
@@ -126,7 +167,9 @@ pub async fn write_stream_chunk_until_deadline<S: WasiOutputStream, C: WasiClock
         {
             return Ok(false);
         }
-        let budget = out_stream.check_write().map_err(ResponseWriteError::Stream)?;
+        let budget = out_stream
+            .check_write()
+            .map_err(ResponseWriteError::Stream)?;
         if budget == 0 {
             if let Some(deadline) = deadline_ns {
                 if clock.now_ns() >= deadline {

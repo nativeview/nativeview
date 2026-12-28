@@ -1,9 +1,11 @@
 // `nv.text_input` Qt Quick item editing: key handling, IME composition, controlled `Change`
 // dispatch, and selection reporting / programmatic selection writes.
+#include "CaretRect.hpp"
 #include "QuickItem.hpp"
 
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QPointer>
 
 #include <algorithm>
 #include <array>
@@ -22,13 +24,63 @@ void NvQtQuickTextInputItem::SelectionIo::write(std::string_view displayed,
   if (item.focused_ || item.hasActiveFocus()) notify_input_method(Qt::ImCursorPosition | Qt::ImAnchorPosition);
 }
 
-void NvQtQuickTextInputItem::emit_selection_change() {
-  if (host_ == nullptr || owner_ == nullptr || composing_ || !preedit_.isEmpty() || !listens_selection_change_) return;
+void NvQtQuickTextInputItem::emit_selection_rect(uint32_t qstart, uint32_t qend, uint32_t qgen) {
+  if (host_ == nullptr || owner_ == nullptr) return;
+  if (qgen == 0u) {
+    if (!listens_selection_rect_) return;
+  } else if (qgen != current_rect_query_gen_ || !selection_rect_.has_pending_query(qgen)) {
+    return;
+  }
+  const QRectF content = content_box_.isValid() && !content_box_.isEmpty() ? content_box_ : boundingRect();
+  const QPointF origin = root_item_ != nullptr ? mapToItem(root_item_, QPointF(0.0, 0.0)) : position();
+  const bool composing = composing_ || !preedit_.isEmpty();
+  const LiveRectCacheKey key{edit_rev_, layout_rev_, anchor_, caret_, origin, content, composing};
+  if (qgen == 0u && live_rect_cache_valid_ && live_rect_cache_ == key) return;
+
   const std::string utf8 = edit_.toStdString();
-  const auto sel = utf8_selection_from_utf16(utf8, anchor_, caret_);
-  if (!selection_.on_host_selection(sel)) return;
-  (void)host_->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
-                                    nv::text_input::encode_selection_payload(sel));
+  const auto live_sel = utf8_selection_from_utf16(utf8, anchor_, caret_);
+  const auto q = nv::text_input::resolve_rect_query(utf8, qstart, qend, qgen, live_sel);
+  static const QList<QTextLayout::FormatRange> kEmptySpans;
+  const auto& active_spans = (!secure_ && spans_.active) ? spans_.formats : kEmptySpans;
+  const auto rect = measure_qt_quick_selection_rect(
+      edit_, preedit_, style_, content, origin, multiline_, secure_, caret_, active_spans, q.lo, q.hi, utf8,
+      q.is_live, composing, qgen);
+  if (qgen == 0u) {
+    live_rect_cache_ = key;
+    live_rect_cache_valid_ = true;
+  }
+  if (!selection_rect_.should_emit(rect)) return;
+  const uint32_t prev_gen = selection_rect_.last_query_gen();
+  if (qgen != 0u) selection_rect_.ack_query(qgen);
+  const QPointer<NvQtQuickTextInputItem> guard(this);
+  const bool ok = host_->dispatch_table_event_ok(
+      NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SELECTION_RECT,
+      nv::text_input::encode_selection_rect_payload(rect));
+  if (!ok && !guard.isNull()) {
+    if (qgen != 0u && selection_rect_.last_query_gen() == qgen) {
+      selection_rect_.restore_query_gen(prev_gen);
+    } else if (qgen == 0u) {
+      selection_rect_.on_unsubscribed();
+      live_rect_cache_valid_ = false;
+    }
+  }
+}
+
+void NvQtQuickTextInputItem::emit_selection_change() {
+  if (host_ == nullptr || owner_ == nullptr) return;
+  const QPointer<NvQtQuickTextInputItem> guard(this);
+  if (!composing_ && preedit_.isEmpty() && listens_selection_change_) {
+    const std::string utf8 = edit_.toStdString();
+    const auto sel = utf8_selection_from_utf16(utf8, anchor_, caret_);
+    if (selection_.on_host_selection(sel)) {
+      (void)host_->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
+                                        nv::text_input::encode_selection_payload(sel));
+      if (guard.isNull()) return;
+    }
+  }
+  if (listens_selection_rect_) {
+    emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+  }
 }
 
 void NvQtQuickTextInputItem::set_user_selection(int anchor, int caret) {
@@ -47,6 +99,7 @@ void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
     next.truncate(static_cast<qsizetype>(max_length_));
   }
   edit_ = next;
+  ++edit_rev_;
   caret_ = std::clamp(caret, 0, static_cast<int>(next.size()));
   anchor_ = caret_;
   update_display_properties();
@@ -72,6 +125,7 @@ void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
       },
       [](NvQtQuickTextInputItem& dst, std::string_view value) {
         dst.edit_ = nv::qt::scene_string(value, dst.multiline_);
+        ++dst.edit_rev_;
         dst.caret_ = std::min(dst.caret_, static_cast<int>(dst.edit_.size()));
         dst.anchor_ = dst.caret_;
         dst.update_display_properties();
@@ -79,6 +133,11 @@ void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
         notify_input_method(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
       },
       [](NvQtQuickTextInputItem& dst) { return SelectionIo{dst}; });
+  if (alive->load(std::memory_order_acquire)) {
+    if (NvQtQuickTextInputItem* cur = find_quick_item(*owner, id); cur != nullptr && cur->listens_selection_rect_) {
+      cur->emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+    }
+  }
 }
 
 void NvQtQuickTextInputItem::on_blur() {
@@ -188,6 +247,7 @@ void NvQtQuickTextInputItem::inputMethodEvent(QInputMethodEvent* event) {
   const int repl_len_raw = event->replacementLength();
   const bool commits = !commit.isEmpty() || repl_len_raw > 0;
   preedit_ = preedit;
+  ++edit_rev_;
   composing_ = now_composing;
   if (!was_composing && now_composing) {
     (void)host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_START, {});
@@ -226,6 +286,9 @@ void NvQtQuickTextInputItem::inputMethodEvent(QInputMethodEvent* event) {
       cur->update_display_properties();
       cur->update();
       notify_input_method(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
+      if (cur->listens_selection_rect_) {
+        cur->emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+      }
       return;
     }
     cur->pending_change_after_compose_ = false;
@@ -240,6 +303,9 @@ void NvQtQuickTextInputItem::inputMethodEvent(QInputMethodEvent* event) {
     nv::text_input::replay_pending_selection(cur->selection_, SelectionIo{*cur});  // cancelled
   }
   cur->update();
+  if (cur->listens_selection_rect_) {
+    cur->emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+  }
 }
 
 }  // namespace nv::text_input_qt

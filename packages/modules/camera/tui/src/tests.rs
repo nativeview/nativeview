@@ -9,7 +9,8 @@ use nativeview_camera::{
 use nativeview_engine::StoreBackend;
 use nativeview_layout::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size};
 use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, FrameSourceId, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
@@ -40,7 +41,7 @@ fn make_cam_lease(
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,
@@ -72,7 +73,7 @@ fn build_camera_scene(
             .width(Length::points(f32::from(cols) * 8.0))
             .height(Length::points(f32::from(rows) * 16.0));
         tx.edit::<CameraPreviewTable>(node)
-            .session_id(session_id)
+            .session_id(nativeview_camera::CameraSessionId(session_id))
             .fit(fit)
             .mirror(mirror)
             .orientation_lock(orient);

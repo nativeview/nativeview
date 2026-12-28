@@ -26,15 +26,34 @@ mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
 
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+)))]
+mod platform {
+    use nativeview_abi::NvModStatus;
+    use crate::spec::{WebAuthRequest, WebAuthResult};
+    pub struct OsHost;
+    impl OsHost {
+        pub fn new() -> Self { Self }
+        pub fn can_authenticate(&self) -> Result<bool, NvModStatus> { Ok(false) }
+        pub fn authenticate(
+            &self,
+            _req: &WebAuthRequest,
+            on_done: Box<dyn FnOnce(Result<WebAuthResult, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Err(NvModStatus::Unsupported));
+            None
+        }
+        pub fn cancel_request(&self, _request_id: u64) {}
+    }
+}
+
 /// Native OS [`WebAuthBackend`] + [`WebAuthAsyncBackend`] backed by canonical Apple, Linux, and
 /// Windows OS cores.
 pub struct NativeWebAuth {
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "linux",
-        target_os = "windows"
-    ))]
     os_host: platform::OsHost,
 }
 
@@ -54,15 +73,7 @@ impl NativeWebAuth {
     /// Creates a native OS web-auth backend.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            #[cfg(any(
-                target_os = "macos",
-                target_os = "ios",
-                target_os = "linux",
-                target_os = "windows"
-            ))]
-            os_host: platform::OsHost::new(),
-        }
+        Self { os_host: platform::OsHost::new() }
     }
 }
 
@@ -142,24 +153,96 @@ impl WebAuthAsyncBackend for NativeWebAuth {
     }
 
     fn cancel(&self, request_id: u64) {
-        #[cfg(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        ))]
-        {
-            self.os_host.cancel_request(request_id);
+        self.os_host.cancel_request(request_id);
+    }
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(super) type AuthCallback = Box<dyn FnOnce(Result<WebAuthResult, NvModStatus>) + Send>;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(super) type PendingAuthSlot =
+    std::sync::Mutex<Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>)>>;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(super) struct AuthRequestState {
+    pub(super) request_id: u64,
+    pub(super) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(super) pending: std::sync::Weak<PendingAuthSlot>,
+    pub(super) on_done: AuthCallback,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(super) unsafe extern "C" fn on_auth_done(
+    ctx: *mut core::ffi::c_void,
+    status: i32,
+    outcome: u8,
+    cb_url: *const u8,
+    cb_url_len: usize,
+) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
         }
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        )))]
-        {
-            let _ = request_id;
+        // SAFETY: `ctx` was boxed via `Box::into_raw(Box::new(AuthRequestState))` and fires once.
+        let state: Box<AuthRequestState> = unsafe { Box::from_raw(ctx.cast()) };
+        if let Some(pending) = state.pending.upgrade() {
+            let mut slot = nativeview_abi::lock_unpoison(&pending);
+            if slot.as_ref().is_some_and(|(id, _)| *id == state.request_id) {
+                *slot = None;
+            }
         }
+        if state.cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        (state.on_done)(decode_callback_result(status, outcome, cb_url, cb_url_len));
+    }));
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows"
+))]
+pub(super) fn cancel_pending_request(
+    pending: &PendingAuthSlot,
+    request_id: u64,
+    cancel_os: impl FnOnce(),
+) {
+    let should_cancel = {
+        let mut slot = nativeview_abi::lock_unpoison(pending);
+        if let Some((id, flag)) = slot.as_ref()
+            && *id == request_id
+        {
+            flag.store(true, std::sync::atomic::Ordering::Release);
+            *slot = None;
+            true
+        } else {
+            false
+        }
+    };
+    if should_cancel {
+        cancel_os();
     }
 }
 

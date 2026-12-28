@@ -1,5 +1,6 @@
 //! Compile-time multi-part `recipe!` definitions for input and feedback controls
-//! (`Slider`, `RangeSlider`, `RadioGroup`, `Progress`, `Gauge`, and `PinInput`).
+//! (`Switch`, `Checkbox`, `Slider`, `RangeSlider`, `RadioGroup`, `Progress`, `Gauge`, and
+//! `PinInput`).
 
 use nativeview_style::recipe;
 
@@ -222,6 +223,79 @@ recipe! {
     }
 }
 
+recipe! {
+    /// Multi-part slot recipe for `Switch`.
+    pub struct SwitchRecipe {
+        slots: { root, track, thumb, label },
+        base: {
+            root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            track: "w-11 min-h-6 p-[3px] shrink-0 flex flex-row items-center justify-start rounded-full border bg-border-strong border-border-strong",
+            thumb: "w-[18px] min-h-[18px] rounded-full border-2 bg-surface border-surface",
+            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
+        },
+        variants: {
+            checked: bool {
+                true => {
+                    track: "justify-end bg-primary border-primary",
+                    thumb: "bg-primary-foreground border-primary-foreground",
+                },
+            },
+            disabled: bool {
+                true => {
+                    root: "cursor-not-allowed",
+                    track: "opacity-50",
+                    label: "opacity-50",
+                },
+            },
+        },
+        default_variants: {
+            checked: false,
+            disabled: false,
+        },
+    }
+}
+
+recipe! {
+    /// Multi-part slot recipe for `Checkbox`.
+    pub struct CheckboxRecipe {
+        slots: { root, box_el, indicator, label },
+        base: {
+            root: "flex flex-row items-center min-w-0 min-h-7 gap-2 px-1 py-0.5 rounded-sm bg-transparent cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            box_el: "min-w-5 min-h-5 shrink-0 flex flex-row items-center justify-center rounded-sm border hc:border-2 bg-surface border-border-strong",
+            indicator: "text-sm font-bold leading-none text-center text-primary-foreground",
+            label: "shrink min-w-0 text-base font-normal text-start text-foreground",
+        },
+        variants: {
+            checked: bool {
+                true => {
+                    box_el: "bg-primary border-primary",
+                },
+            },
+            indeterminate: bool {
+                true => {
+                    box_el: "bg-primary border-primary",
+                },
+            },
+            disabled: bool {
+                true => {
+                    root: "cursor-not-allowed",
+                    box_el: "opacity-50",
+                    label: "opacity-50",
+                },
+            },
+        },
+        default_variants: {
+            checked: false,
+            indeterminate: false,
+            disabled: false,
+        },
+    }
+}
+
+/// Concise alias for [`SwitchRecipeSlots`] used on `Switch` `slots:`.
+pub type SwitchSlots = SwitchRecipeSlots;
+/// Concise alias for [`CheckboxRecipeSlots`] used on `Checkbox` `slots:`.
+pub type CheckboxSlots = CheckboxRecipeSlots;
 /// Concise alias for [`SliderRecipeSlots`] used on [`crate::Slider`] and [`crate::RangeSlider`] `slots:`.
 pub type SliderSlots = SliderRecipeSlots;
 /// Concise alias for [`RadioGroupRecipeSlots`] used on `RadioGroup` `slots:`.
@@ -232,3 +306,51 @@ pub type ProgressSlots = ProgressRecipeSlots;
 pub type GaugeSlots = GaugeRecipeSlots;
 /// Concise alias for [`PinInputRecipeSlots`] used on `PinInput` `slots:`.
 pub type PinInputSlots = PinInputRecipeSlots;
+
+recipe! {
+    /// Multi-part slot recipe for `PasswordInput`.
+    pub struct PasswordInputRecipe {
+        slots: { root, label, frame, field, toggle, helper, error },
+        base: {
+            root: "flex flex-col gap-1 w-full min-w-0",
+            label: "min-w-0 text-sm font-semibold text-start text-foreground",
+            frame: "flex flex-row items-center gap-1 w-full min-w-0 rounded-md border hc:border-2 border-input bg-surface px-2 py-1 focus-within:ring-2 focus-within:ring-ring",
+            field: "flex-1 min-w-0 min-h-8 px-1 py-1 bg-transparent text-base text-foreground border-0",
+            toggle: "relative shrink-0 min-h-7 px-2 py-1 rounded-sm border border-transparent bg-transparent text-xs font-medium text-muted-foreground cursor-pointer select-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed",
+            helper: "min-w-0 text-xs font-normal text-start text-muted-foreground",
+            error: "min-w-0 text-xs font-medium text-start text-destructive-text",
+        },
+        variants: {
+            invalid: bool {
+                true => {
+                    frame: "border-destructive focus-within:ring-destructive-text",
+                },
+            },
+            disabled: bool {
+                true => {
+                    label: "opacity-60",
+                    frame: "opacity-50 cursor-not-allowed",
+                },
+            },
+            read_only: bool {
+                true => {
+                    frame: "bg-subtle",
+                },
+            },
+            revealed: bool {
+                true => {
+                    toggle: "text-foreground",
+                },
+            },
+        },
+        default_variants: {
+            invalid: false,
+            disabled: false,
+            read_only: false,
+            revealed: false,
+        },
+    }
+}
+
+/// Concise alias for [`PasswordInputRecipeSlots`] used on `PasswordInput` `slots:`.
+pub type PasswordInputSlots = PasswordInputRecipeSlots;

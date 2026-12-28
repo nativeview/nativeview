@@ -337,6 +337,7 @@ pub struct MotionValueTickHook {
 impl Drop for MotionValueTickHook {
     fn drop(&mut self) {
         self.values.unbind_waker(self.id);
+        self.values.detach();
     }
 }
 
@@ -348,6 +349,7 @@ impl MotionValueTickHook {
 
     /// Creates a hook driving `values`.
     pub fn new(values: MotionValues) -> Self {
+        values.attach();
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
             values,

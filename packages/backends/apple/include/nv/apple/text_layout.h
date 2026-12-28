@@ -79,6 +79,9 @@ bool is_text_stack_prewarmed() noexcept;
 - (NSRange)characterRangeForLineIndex:(NSInteger)lineIndex;
 /// Bounding rect (layout coordinates, top-left origin) covering UTF-16 `range`, or `CGRectZero`.
 - (CGRect)boundingRectForCharacterRange:(NSRange)range;
+/// Exact CoreText placeholder box (layout coordinates, top-left origin) for the `U+FFFC`
+/// character at UTF-16 `index`, or `CGRectNull` when not placed on a visible line.
+- (CGRect)placeholderRectForCharacterIndex:(NSUInteger)index;
 
 @end
 

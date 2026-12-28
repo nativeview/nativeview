@@ -30,7 +30,7 @@ pub struct TrialSample {
     pub slot_in_block: usize,
     pub is_warmup: bool,
     pub orientation: BlockOrientation,
-    pub variant: Variant,
+    pub(crate) variant: Variant,
     pub wall_time_ns: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_time_ns: Option<u64>,

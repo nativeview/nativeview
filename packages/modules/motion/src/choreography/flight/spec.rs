@@ -1,6 +1,8 @@
 //! Value types and builders for [`TargetFlightPool`](super::TargetFlightPool):
 //! [`FlightPoint`], [`TargetFlightSpec`], and [`FlightLaunch`].
 
+use nativeview_abi::DurationMs;
+
 /// 2D point in logical pixels used for [`TargetFlightPool`](super::TargetFlightPool) launch
 /// origins and targets.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -61,15 +63,15 @@ pub struct TargetFlightSpec {
     /// the popped payload.
     pub lift_px: f32,
     /// Pop & lift duration (ms); overshoot peaks at ~65% and settles to [`Self::peak_scale`] at 100%.
-    pub pop_ms: u32,
+    pub pop_ms: DurationMs,
     /// Brief apex hang duration (ms) before curved flight begins.
-    pub hover_ms: u32,
+    pub hover_ms: DurationMs,
     /// Curved arc flight duration (ms) from apex to target center.
-    pub flight_ms: u32,
+    pub flight_ms: DurationMs,
     /// Crisp initial appearance fade-in duration (ms).
-    pub fade_in_ms: u32,
+    pub fade_in_ms: DurationMs,
     /// Smooth handoff fade-out duration (ms) beginning right at landing.
-    pub arrival_fade_ms: u32,
+    pub arrival_fade_ms: DurationMs,
     /// Organic curved-arc deflection factor clamped to `0.0..=0.6` (`0.0` produces a straight line).
     pub arc_bend: f32,
     /// Minimum alternating pop tilt magnitude (degrees, `>= 0.0`).
@@ -77,7 +79,7 @@ pub struct TargetFlightSpec {
     /// Maximum alternating pop tilt magnitude (degrees, `>= tilt_min_deg`).
     pub tilt_max_deg: f32,
     /// In-place gentle fade-in/out bloom duration (ms) when reduced motion is active.
-    pub reduced_motion_ms: u32,
+    pub reduced_motion_ms: DurationMs,
 }
 
 impl Default for TargetFlightSpec {
@@ -97,15 +99,15 @@ impl TargetFlightSpec {
             overshoot_scale: 1.16,
             end_scale: 0.27,
             lift_px: 36.0,
-            pop_ms: 250,
-            hover_ms: 95,
-            flight_ms: 370,
-            fade_in_ms: 45,
-            arrival_fade_ms: 55,
+            pop_ms: DurationMs(250),
+            hover_ms: DurationMs(95),
+            flight_ms: DurationMs(370),
+            fade_in_ms: DurationMs(45),
+            arrival_fade_ms: DurationMs(55),
             arc_bend: 0.24,
             tilt_min_deg: 11.0,
             tilt_max_deg: 20.0,
-            reduced_motion_ms: 360,
+            reduced_motion_ms: DurationMs(360),
         }
     }
 
@@ -114,14 +116,15 @@ impl TargetFlightSpec {
     #[inline]
     pub const fn landing_ms(self) -> u32 {
         self.pop_ms
-            .saturating_add(self.hover_ms)
-            .saturating_add(self.flight_ms)
+            .raw()
+            .saturating_add(self.hover_ms.raw())
+            .saturating_add(self.flight_ms.raw())
     }
 
     /// Total choreography duration in milliseconds (`landing_ms() + arrival_fade_ms`).
     #[inline]
     pub const fn total_ms(self) -> u32 {
-        self.landing_ms().saturating_add(self.arrival_fade_ms)
+        self.landing_ms().saturating_add(self.arrival_fade_ms.raw())
     }
 
     /// Sets [`Self::initial_scale`].
@@ -162,35 +165,35 @@ impl TargetFlightSpec {
     /// Sets [`Self::pop_ms`].
     #[inline]
     pub const fn with_pop_ms(mut self, pop_ms: u32) -> Self {
-        self.pop_ms = pop_ms;
+        self.pop_ms = DurationMs(pop_ms);
         self
     }
 
     /// Sets [`Self::hover_ms`].
     #[inline]
     pub const fn with_hover_ms(mut self, hover_ms: u32) -> Self {
-        self.hover_ms = hover_ms;
+        self.hover_ms = DurationMs(hover_ms);
         self
     }
 
     /// Sets [`Self::flight_ms`].
     #[inline]
     pub const fn with_flight_ms(mut self, flight_ms: u32) -> Self {
-        self.flight_ms = flight_ms;
+        self.flight_ms = DurationMs(flight_ms);
         self
     }
 
     /// Sets [`Self::fade_in_ms`].
     #[inline]
     pub const fn with_fade_in_ms(mut self, fade_in_ms: u32) -> Self {
-        self.fade_in_ms = fade_in_ms;
+        self.fade_in_ms = DurationMs(fade_in_ms);
         self
     }
 
     /// Sets [`Self::arrival_fade_ms`].
     #[inline]
     pub const fn with_arrival_fade_ms(mut self, arrival_fade_ms: u32) -> Self {
-        self.arrival_fade_ms = arrival_fade_ms;
+        self.arrival_fade_ms = DurationMs(arrival_fade_ms);
         self
     }
 
@@ -226,7 +229,7 @@ impl TargetFlightSpec {
     /// Sets [`Self::reduced_motion_ms`].
     #[inline]
     pub const fn with_reduced_motion_ms(mut self, reduced_motion_ms: u32) -> Self {
-        self.reduced_motion_ms = reduced_motion_ms;
+        self.reduced_motion_ms = DurationMs(reduced_motion_ms);
         self
     }
 
@@ -329,10 +332,7 @@ impl FlightLaunch {
     }
 }
 
-#[inline]
-pub(super) fn sanitize_coord(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
+pub(super) use nativeview_abi::sanitize_finite_f32 as sanitize_coord;
 
 #[inline]
 pub(super) fn sanitize_non_neg(v: f32, fallback: f32) -> f32 {

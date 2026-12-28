@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show Listenable;
+import 'dart:ui' as ui show BoxHeightStyle, BoxWidthStyle;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
@@ -22,6 +23,7 @@ import 'table_dispatch.dart';
 export 'scene_tree.dart' show NvSceneResources;
 
 part 'table_painter.dart';
+part 'scene_painter_selection.dart';
 
 /// Retained-free scene painter; keeps only a per-paint text layout cache.
 final class NvScenePainter {
@@ -55,6 +57,8 @@ final class NvScenePainter {
   final Set<NvTextKey> _usedText = <NvTextKey>{};
   final Map<NvParagraphKey, TextPainter> _paragraphs = <NvParagraphKey, TextPainter>{};
   final Set<NvParagraphKey> _usedParagraphs = <NvParagraphKey>{};
+  /// Optional host-level live selection span resolver for interactive canvas drag-to-select.
+  NvTextHighlightSpan? Function(int nodeId, bool dark)? liveSelectionResolver;
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -222,7 +226,8 @@ final class NvScenePainter {
           };
     final opacity = (vr < 0 || index == _forceOpaqueNodeIndex) ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
     if (opacity <= 0.001) return;
-    final rect = t.rectOf(index).shift(_origin - shift);
+    final nodeShift = shift - t.stickyOffset(index);
+    final rect = t.rectOf(index).shift(_origin - nodeShift);
     final tr = s.rowOf(_transform, index);
     final hasOwn3D = tr >= 0 && nvTransformHas3D(_transform!, tr);
     final scopeHas3D = parentMat3D != null || hasOwn3D;
@@ -267,6 +272,9 @@ final class NvScenePainter {
         ? (_effects.shapes.resolve(_boxShapes, clipShapeBytes, rect) ?? Path()) : null;
     final style = inherited.resolve(s, _typo, index, resources: _resources);
 
+    final rb = vr >= 0 ? nvResolveBoxBorders(s, s.findTable(LayoutTable.key), _resources, v!, vr, index) : null;
+    final insetBorderW = rb?.uniformWidth ?? (vr >= 0 ? v!.f32(vr, VisualTable.borderWidth) : 0.0);
+
     // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
     // it: there is no padding box, so inset shadows and clipped children paint nothing.
     Path? innerShapePath;
@@ -275,28 +283,25 @@ final class NvScenePainter {
       if (borderShapePath == null || borderShapeBytes == null) return shapePath;
       if (innerResolved) return innerShapePath;
       innerResolved = true;
-      final bw = v!.f32(vr, VisualTable.borderWidth);
-      return innerShapePath = (bw.isFinite && bw > 0.0)
-          ? _effects.shapes.resolve(_boxShapes, borderShapeBytes, rect, insetPx: bw)
+      return innerShapePath = (insetBorderW.isFinite && insetBorderW > 0.0)
+          ? _effects.shapes.resolve(_boxShapes, borderShapeBytes, rect, insetPx: insetBorderW)
           : borderShapePath;
     }
     final innerCollapsed = borderShapePath != null && resolveInnerShapePath() == null;
-
-    final rb = vr >= 0 ? nvResolveBoxBorders(s, s.findTable(LayoutTable.key), _resources, v!, vr, index) : null;
 
     void paintContent() {
       if (!ownHidden && rect.width > 0 && rect.height > 0) {
         final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
         if (shadows != null) {
           _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows,
-              shapePath: borderShapePath, shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
+              continuous: continuous, shapePath: borderShapePath, shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
-        if (vr >= 0) nvPaintBackdropFilter(_paintingContext, _resources, v!, vr, rrect);
+        if (vr >= 0) nvPaintBackdropFilter(_paintingContext, _resources, v!, vr, rrect, shapePath: shapePath);
         if (vr >= 0 && !skipBoxChrome) _paintBackground(v!, vr, rect, rrect, shapePath);
         if (shadows != null && !innerCollapsed) {
-          _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows,
-              innerShapePath: borderShapePath != null ? resolveInnerShapePath() : null,
+          _effects.paintInsetShadows(_canvas, rect, radius, insetBorderW, shadows,
+              continuous: continuous, innerShapePath: borderShapePath != null ? resolveInnerShapePath() : null,
               shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         _leaf(index, rect, rrect, radius, style);
@@ -311,7 +316,7 @@ final class NvScenePainter {
       final kids = t.paintOrder(index);
       if (kids.isNotEmpty) {
         final scrollShift = t.scrollShift(index);
-        final childShift = shift + scrollShift;
+        final childShift = nodeShift + scrollShift;
         void paintKids() {
           for (final kid in kids) {
             _node(kid, childShift, hidden, style, parentMat3D: childMat3D, parentKeepZ: childrenKeepZ);
@@ -414,19 +419,15 @@ final class NvScenePainter {
 
     final blendMode = vr < 0 ? NvBlendMode.normal : v!.enumValue(vr, VisualTable.mixBlendMode);
     final maskImage = vr < 0 ? null : nvDecodeNodeMaskImage(_resources, v!, vr);
-    final filter = vr < 0 ? null : nvVisualImageFilter(_resources, v!, vr, VisualTable.filter);
+    final filter = vr < 0 ? null : nvVisualFilterChain(_resources, v!, vr, VisualTable.filter);
     final hasBlend = blendMode != NvBlendMode.normal;
 
     if (_paintingContext case final pc? when !hasBlend) {
       // CSS effect order: opacity -> transform -> clip-path -> mask-image -> filter -> content.
-      final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: true, imageCache: _maskImages);
-      void runFilter(PaintingContext c, Offset _) => filter == null
-          ? _withContext(c, paintContent)
-          : c.pushLayer(ImageFilterLayer(imageFilter: filter), (cc, _) => _withContext(cc, paintContent), Offset.zero);
-      void runMask(PaintingContext c, Offset _) => maskShader != null
-          ? c.pushLayer(ShaderMaskLayer(shader: maskShader, maskRect: rect, blendMode: BlendMode.dstIn),
-              runFilter, Offset.zero, childPaintBounds: rect)
-          : runFilter(c, Offset.zero);
+      void runFilter(PaintingContext c, Offset _) =>
+          nvPushFilterChainLayer(c, filter, (cc, _) => _withContext(cc, paintContent));
+      void runMask(PaintingContext c, Offset _) => nvPushMaskLayer(
+          c, maskImage, rect, imageCache: _maskImages, boxShapes: _boxShapes, shapeCache: _effects.shapes, paintChild: runFilter);
       void runClip(PaintingContext c, Offset _) => clipShapePath != null
           ? c.pushClipPath(true, Offset.zero, rect, clipShapePath, runMask) : runMask(c, Offset.zero);
       void runTransform(PaintingContext c, Offset _) => pushMatrix != null
@@ -441,7 +442,7 @@ final class NvScenePainter {
     if (hasBlend && savedPc != null) { _rawCanvas = savedPc.canvas; _paintingContext = null; }
     nvPaintCanvasEffects(_canvas, rect,
         opacity: opacity, blendMode: blendMode, pushMatrix: pushMatrix, clipShapePath: clipShapePath,
-        filter: filter, maskImage: maskImage, imageCache: _maskImages,
+        filter: filter, maskImage: maskImage, imageCache: _maskImages, boxShapes: _boxShapes, shapeCache: _effects.shapes,
         blendPaint: _blendLayer, maskSavePaint: _fill, maskPaint: _maskLayer, filterPaint: _filterLayer,
         paintContent: paintContent);
     if (hasBlend && savedPc != null) { _paintingContext = savedPc; _rawCanvas = savedRaw; }
@@ -484,12 +485,17 @@ final class NvScenePainter {
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {
     final s = _tree.s;
+    final spans = _highlightsForNode(index);
     if (s.paragraphSlot(index) case final pSlot when pSlot >= 0) {
-      _paintParagraph(pSlot, rect, style);
+      _paintParagraph(index, pSlot, rect, style, spans);
     } else if (s.rowOf(_textTable, index) case final tr when tr >= 0) {
       final text = style.applyTextTransform(s.str(_textTable!, tr, TextTable.text));
       if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
-        _layout(text, style, rect.width, style.maxLines).paint(_canvas, rect.topLeft);
+        final painter = _layout(text, style, rect.width, style.maxLines);
+        final dark = _tree.inheritedColorScheme(index) == NvColorSchemeHint.dark;
+        final handles = _paintHighlightRects(painter, rect, text, spans, dark: dark);
+        painter.paint(_canvas, rect.topLeft);
+        _paintSelectionHandles(rect, handles);
       }
     }
     if (_painterDispatch.isActive && !(_suppressedNodes?.contains(s.nodeId(index)) ?? false)) {
@@ -555,7 +561,7 @@ final class NvScenePainter {
     radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
   }
 
-  void _paintParagraph(int pSlot, Rect rect, NvTextStyle style) {
+  void _paintParagraph(int index, int pSlot, Rect rect, NvTextStyle style, List<NvTextHighlightSpan> spans) {
     final s = _tree.s;
     final span = s.paragraphSpan(pSlot);
     if (span.textLen == 0) {
@@ -563,43 +569,36 @@ final class NvScenePainter {
     }
     final maxLines = span.maxLines > 0 ? span.maxLines : style.maxLines;
     final align = nvTextAlign(span.textAlign);
+    final dark = _tree.inheritedColorScheme(index) == NvColorSchemeHint.dark;
     final runs = s.paragraphRuns(pSlot);
     if (runs.isEmpty) {
       final text = s.paragraphText(pSlot);
       if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
-        _layout(text, style, rect.width, maxLines, whiteSpace: span.whiteSpace).paint(_canvas, rect.topLeft);
+        final painter = _layout(text, style, rect.width, maxLines, whiteSpace: span.whiteSpace);
+        final handles = _paintHighlightRects(painter, rect, text, spans, dark: dark);
+        painter.paint(_canvas, rect.topLeft);
+        _paintSelectionHandles(rect, handles);
       }
       return;
     }
     final runKeys = <NvRunKey>[];
+    final fullText = StringBuffer();
     for (var k = 0; k < runs.length; k++) {
       final r = runs[k];
-      final runText = s.runText(pSlot, r);
-      if (runText.isEmpty) {
-        continue;
-      }
-      runKeys.add(nvRunKey(runText, r, nvResolveTextRes(r.fontFamily, _resources) ?? '',
+      final isPh = (r.runFlags & textRunFlagPlaceholder) != 0;
+      final runText = isPh ? '\uFFFC' : s.runText(pSlot, r);
+      if (runText.isEmpty) continue;
+      fullText.write(runText);
+      runKeys.add(nvRunKey(runText, r, isPh ? '' : (nvResolveTextRes(r.fontFamily, _resources) ?? ''),
           fallbackSize: style.fontSize, fallbackFamily: style.fontFamily,
-          variations: nvDecodeFontSettings(r.fontVariations, _resources),
-          features: nvDecodeFontSettings(r.fontFeatures, _resources, features: true)));
+          variations: isPh ? const [] : nvDecodeFontSettings(r.fontVariations, _resources),
+          features: isPh ? const [] : nvDecodeFontSettings(r.fontFeatures, _resources, features: true)));
     }
     if (runKeys.isEmpty) {
       return;
     }
     final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
-    // Superscript / subscript runs keep their place in the line and paint moved by their baseline
-    // shift: the unshifted runs paint first, then each shifted run alone at its offset.
-    for (var layer = -1; layer < runKeys.length; layer++) {
-      if (layer >= 0 && runKeys[layer].baselineShift == 0) continue;
-      final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width,
-          whiteSpace: span.whiteSpace, layer: layer < 0 ? null : layer);
-      _usedParagraphs.add(key);
-      final painter = _paragraphs[key] ??= nvParagraphPainter(runKeys,
-          align: align, textDirection: dir, maxLines: maxLines, layer: key.layer);
-      final dy = layer < 0 ? 0.0 : -runKeys[layer].baselineShift;
-      nvLayoutInBox(painter, rect.width, _ctx.devicePixelRatio, whiteSpace: span.whiteSpace)
-          .paint(_canvas, rect.topLeft.translate(0, dy));
-    }
+    _paintParagraphLayers(runKeys, fullText.toString(), align, dir, maxLines, span.whiteSpace, rect, spans, dark);
   }
 
   TextPainter _layout(String text, NvTextStyle style, double width, int? maxLines,
@@ -608,8 +607,7 @@ final class NvScenePainter {
     _usedText.add(key);
     final painter = _text[key] ??= TextPainter(
       text: TextSpan(text: text, style: style.toTextStyle(resources: _resources)),
-      textAlign: style.flutterAlign,
-      textDirection: TextDirection.ltr,
+      textAlign: style.flutterAlign, textDirection: TextDirection.ltr,
       maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
       ellipsis: maxLines == null || maxLines == 0 ? null : '…',
     );
@@ -620,16 +618,12 @@ final class NvScenePainter {
   /// [NvMemoryPressureLevel.background] / [NvMemoryPressureLevel.critical].
   void trimMemory(NvMemoryPressureLevel level) {
     if (_disposed) return;
-    for (final p in _tablePainters) {
-      p.onMemoryPressure(level);
-    }
+    for (final p in _tablePainters) { p.onMemoryPressure(level); }
     if (level.code >= NvMemoryPressureLevel.background.code) {
       for (final p in _text.values) { p.dispose(); }
-      _text.clear();
-      _usedText.clear();
+      _text.clear(); _usedText.clear();
       for (final p in _paragraphs.values) { p.dispose(); }
-      _paragraphs.clear();
-      _usedParagraphs.clear();
+      _paragraphs.clear(); _usedParagraphs.clear();
     }
   }
 

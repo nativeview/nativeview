@@ -6,8 +6,9 @@ use std::hash::Hasher;
 use accesskit::Node;
 use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::list_marker::list_item_position;
+use nativeview_tables::tables::list_marker::list_item_position_with;
 
+use crate::geometry::A11yGeometryProvider;
 use crate::node_build::hash_u32;
 
 /// Ordered list of HTML ARIA attributes governed by [`SetSemantics`].
@@ -61,17 +62,28 @@ impl SetSemanticsRef<'_> {
 /// 0-based `pos_in_set - 1`.
 pub(crate) fn apply_set_semantics(
     store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
     id: NodeId,
     node: &mut Node,
     h: &mut Xxh64Hasher,
 ) {
-    let (pos, size) = match store.try_row::<SetSemantics>(id) {
-        Some(ss) => (ss.pos_in_set(), ss.set_size()),
-        None => match list_item_position(store, id) {
-            Some((ordinal, count)) => (ordinal.saturating_add(1), count),
-            None => return,
-        },
-    };
+    let (mut pos, mut size) = store
+        .try_row::<SetSemantics>(id)
+        .map_or((0, 0), |ss| (ss.pos_in_set(), ss.set_size()));
+    if (pos == 0 || size == 0)
+        && let Some((ordinal, count)) =
+            list_item_position_with(store, id, |n| geo.is_display_none(store, n))
+    {
+        if pos == 0 {
+            pos = ordinal.saturating_add(1);
+        }
+        if size == 0 {
+            size = count;
+        }
+    }
+    if pos == 0 && size == 0 {
+        return;
+    }
     if pos > 0 {
         node.set_position_in_set((pos - 1) as usize);
         h.write(&[49]);
@@ -103,7 +115,7 @@ mod tests {
 
     #[test]
     fn set_semantics_projects_tree_item_posinset_setsize_and_targeted_dirty_updates() {
-        assert_eq!(Accessibility::DESC.defaults.len(), 13);
+        assert_eq!(Accessibility::DESC.defaults.len(), 15);
         assert!(
             !CORE_TABLE_DESCS.iter().any(|d| d.key == SetSemantics::KEY),
             "SetSemantics must live in nativeview-accessibility, not CORE_TABLE_DESCS"

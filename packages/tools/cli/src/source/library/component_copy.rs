@@ -6,16 +6,16 @@
 use std::path::PathBuf;
 
 use nativeview_cargo::canonicalize_preserving_missing;
-use nativeview_edit::{enclosing_component, Document, StepOp};
+use nativeview_edit::{Document, StepOp, enclosing_component};
 use nativeview_engine::devtools::{SourceChange, SourceEdit, SourcePlace};
-use nativeview_ui::source::{ComponentSource, COMPONENT_SOURCES, UI_CRATE_VERSION};
+use nativeview_ui::source::{COMPONENT_SOURCES, ComponentSource, UI_CRATE_VERSION};
 
 use crate::add::apply_ui_config_to_source;
 use crate::add::origin::{
     base_hash_hex, build_copied_origin_full, copied_key_for_item, upsert_copied_origin_in_toml,
 };
 use crate::add::rewrite::local_component_exports;
-use crate::add::transform::{render_ui_component_file_for_crate, DEFAULT_UI_CRATE};
+use crate::add::transform::{DEFAULT_UI_CRATE, render_ui_component_file_for_crate};
 use crate::add::update_mod_rs;
 use crate::manifest::CopiedItemKind;
 
@@ -24,12 +24,12 @@ use super::open_enum::open_copied_component_and_add_variant;
 use super::provider_wire::{apply_ui_root_module_decls, find_existing_recipe_override};
 use super::root_alias::is_primary_target_rust_file;
 use super::{
-    detect_component_app_root, detect_ui_crate_path, diff_project_into_single_step,
-    find_component_source_by_fn_name, find_recipe_slot, load_ui_config,
-    non_copyable_extra_component, resolve_library_offset, stage_base_snapshot, stage_file_write,
-    ui_mod_segments, LibraryEditResult,
+    LibraryEditResult, detect_component_app_root, detect_ui_crate_path,
+    diff_project_into_single_step, find_component_source_by_fn_name, find_recipe_slot,
+    load_ui_config, non_copyable_extra_component, resolve_library_offset, stage_base_snapshot,
+    stage_file_write, ui_mod_segments,
 };
-use crate::source::{change_of, Sources};
+use crate::source::{Sources, change_of};
 
 /// Copies a `nativeview-ui` component identified by a `SourcePlace` inside its library source
 /// file and applies `edit` (either a body edit or `AddVariant`).
@@ -44,10 +44,14 @@ pub(super) fn copy_component_from_place(
     let comp = resolve_component_source(origin_path, fn_name.as_deref())?;
 
     if let SourceChange::AddVariant { name } = &edit.change {
-        return copy_component_and_apply(sources, comp, CopyAction::AddVariant {
-            variant_name: name.clone(),
-            call_site: None,
-        });
+        return copy_component_and_apply(
+            sources,
+            comp,
+            CopyAction::AddVariant {
+                variant_name: name.clone(),
+                call_site: None,
+            },
+        );
     }
 
     let (change, _) = change_of(&edit.change)
@@ -83,10 +87,7 @@ pub(super) fn copy_component_and_add_variant(
     let comp_offset = resolve_library_offset(comp_place, lib_content)?;
     let fn_name = enclosing_component_name(lib_content, comp_offset);
     let comp = resolve_component_source(origin_path, fn_name.as_deref())?;
-    let call_site = sources
-        .find(&edit.place)
-        .ok()
-        .map(|f| (f.path, f.offset));
+    let call_site = sources.find(&edit.place).ok().map(|f| (f.path, f.offset));
     copy_component_and_apply(
         sources,
         comp,
@@ -218,7 +219,12 @@ fn copy_component_and_apply(
     //    beside `src/lib.rs`, `src/bin/*`, `tests/*`), because `pub mod ui;` is declared only in
     //    the primary target root and rewriting that call site to `crate::ui::…` would not compile.
     if let Some((ref cs_path, _)) = call_site_mapped
-        && !is_primary_target_rust_file(&scratch, &app_root, root_decls.entry_path.as_deref(), cs_path)
+        && !is_primary_target_rust_file(
+            &scratch,
+            &app_root,
+            root_decls.entry_path.as_deref(),
+            cs_path,
+        )
     {
         return Err(format!(
             "cannot copy `{}` into `{}` for a call site in sibling target `{}` (move the component usage into the library crate or run `nv add {}` explicitly)",
@@ -335,7 +341,9 @@ fn copy_component_and_apply(
                         )
                     })?;
                     let doc = Document::new(content.as_str());
-                    let p = doc.patch(mapped_off, &[], &edit).map_err(|e| e.to_string())?;
+                    let p = doc
+                        .patch(mapped_off, &[], &edit)
+                        .map_err(|e| e.to_string())?;
                     content = p.apply(&content);
                 }
                 meta_ops.push(StepOp::Created {
@@ -392,7 +400,9 @@ fn copy_component_and_apply(
         paths,
         shared: shared_places,
         label,
-        customized: Some(format!("Customized \u{00b7} nativeview-ui v{UI_CRATE_VERSION}")),
+        customized: Some(format!(
+            "Customized \u{00b7} nativeview-ui v{UI_CRATE_VERSION}"
+        )),
     })
 }
 
@@ -409,17 +419,14 @@ fn resolve_component_source(
         many if !many.is_empty() => {
             if let Some(name) = fn_name
                 && let Some(found) = many.iter().find(|c| {
-                    c.item_filter == Some(name)
-                        || local_component_exports(c.name).1.contains(&name)
+                    c.item_filter == Some(name) || local_component_exports(c.name).1.contains(&name)
                 })
             {
                 return Ok(*found);
             }
             Ok(many[0])
         }
-        _ => Err(non_copyable_component_error(
-            fn_name.unwrap_or(origin_path),
-        )),
+        _ => Err(non_copyable_component_error(fn_name.unwrap_or(origin_path))),
     }
 }
 

@@ -1,5 +1,5 @@
-// Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd `nv.res.box_shape`), scroll fading-edge
-// (`CAGradientLayer`) mask composition, and hit-test containment, split out of `Support.mm`.
+// Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd/NonZero `nv.res.box_shape`), scroll
+// fading-edge (`CAGradientLayer`) mask composition, and hit-test containment, split out of `Support.mm`.
 #import <nv/apple/component_view_base.h>
 #import "LayerStyle.h"
 #import <nv/apple/support.h>
@@ -190,7 +190,77 @@ CGImageRef nv_create_mask_cgimage(std::string_view uri, bool luminance) {
   return decoded;
 }
 
-CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box, BOOL parentFlipped) {
+CALayer *nv_build_cutout_mask_layer(const nv::host::MaskImageView &m, CGSize box, CALayer *parentLayer) {
+  const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
+  const bool clipToBox = (m.cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u;
+  CGRect enclosing = bounds;
+  std::vector<CGPathRef> holes;
+  holes.reserve(m.cutout_count);
+  for (uint32_t i = 0u; i < m.cutout_count; ++i) {
+    const auto shape = m.cutout_shape_bytes(i);
+    if (!nv::host::box_shape_active(shape)) continue;
+    if (CGPathRef hp = create_box_shape_path(shape, bounds, 0.0f)) {
+      const CGRect hb = CGPathGetPathBoundingBox(hp);
+      if (!CGRectIsNull(hb) && !CGRectIsEmpty(hb) && !CGRectIsInfinite(hb)) {
+        enclosing = CGRectUnion(enclosing, hb);
+      }
+      holes.push_back(hp);
+    }
+  }
+  const CGFloat pad = clipToBox ? 2.0 : std::max<CGFloat>(512.0, std::max(box.width, box.height) * 2.0);
+  enclosing = CGRectInset(enclosing, -pad, -pad);
+  CGColorRef opaque = color_from_rgba(0xFF000000u).CGColor;
+  CAShapeLayer *head = nil;
+  CAShapeLayer *tail = nil;
+  auto append_mask = [&](CAShapeLayer *s) {
+    if (head == nil) {
+      sync_y_down_geometry(s, parentLayer);
+      head = s;
+      tail = s;
+    } else {
+      s.geometryFlipped = NO;
+      tail.mask = s;
+      tail = s;
+    }
+  };
+  if (clipToBox) {
+    // Apply the border-box clip independently so a hole protruding past `bounds` never flips
+    // `hole \ bounds` opaque under EvenOdd parity.
+    CAShapeLayer *clip = [CAShapeLayer layer];
+    clip.name = kNvMaskImageMaskName;
+    clip.actions = nv_mask_no_actions();
+    clip.frame = bounds;
+    clip.masksToBounds = NO;
+    clip.fillColor = opaque;
+    CGPathRef rp = CGPathCreateWithRect(bounds, nullptr);
+    clip.path = rp;
+    CGPathRelease(rp);
+    append_mask(clip);
+  }
+  // De Morgan intersection: chaining EvenOdd(enclosing, hole_i) CAShapeLayers punches out the union
+  // of all 1..=64 cutout shapes on GPU without allocating an offscreen bitmap.
+  for (CGPathRef hp : holes) {
+    CGMutablePathRef inv = CGPathCreateMutable();
+    CGPathAddRect(inv, nullptr, enclosing);
+    CGPathAddPath(inv, nullptr, hp);
+    CGPathRelease(hp);
+    CAShapeLayer *s = [CAShapeLayer layer];
+    s.name = kNvMaskImageMaskName;
+    s.actions = nv_mask_no_actions();
+    s.frame = bounds;
+    s.masksToBounds = NO;
+    s.fillRule = kCAFillRuleEvenOdd;
+    s.fillColor = opaque;
+    s.path = inv;
+    CGPathRelease(inv);
+    append_mask(s);
+  }
+  return head;
+}
+
+CALayer *nv_build_mask_image_layer(const nv::host::MaskImageView &m, CGSize box, CALayer *parentLayer) {
+  if (m.tag == NV_MASK_IMAGE_TAG_CUTOUT) return nv_build_cutout_mask_layer(m, box, parentLayer);
+  const BOOL parentFlipped = parentLayer != nil ? parentLayer.contentsAreFlipped : YES;
   const CGFloat w = std::max<CGFloat>(box.width, 1e-3), h = std::max<CGFloat>(box.height, 1e-3);
   const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
   if (m.tag == NV_MASK_IMAGE_TAG_IMAGE) {
@@ -280,7 +350,9 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
   }
   CALayer *chain = nil;
   auto push_mask = [&](CALayer *m) {
-    m.mask = chain;
+    CALayer *tail = m;
+    while (tail.mask != nil) tail = tail.mask;
+    tail.mask = chain;
     chain = m;
   };
   if (hasFade) {
@@ -292,7 +364,7 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
     chain = state->fadePrimary;
   }
   if (hasMaskImage) {
-    CALayer *ml = nv_build_mask_image_layer(*decodedMask, state->maskImageBox, layer.contentsAreFlipped);
+    CALayer *ml = nv_build_mask_image_layer(*decodedMask, state->maskImageBox, layer);
     state->maskImageLayer = ml;
     if (ml != nil) {
       const BOOL isInner = hasClip || hasBorderMask;
@@ -309,7 +381,8 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
       state->clipLayer.name = kNvClipPathMaskName;
       state->clipLayer.actions = nv_mask_no_actions();
     }
-    state->clipLayer.fillRule = kCAFillRuleEvenOdd;
+    state->clipLayer.fillRule =
+        nv::host::box_shape_is_nonzero(state->clipPathBytes) ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
     state->clipLayer.frame =
         hasBorderMask ? CGRectMake(0.0, 0.0, state->clipBox.width, state->clipBox.height)
                       : CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->clipBox.width, state->clipBox.height);
@@ -325,6 +398,8 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
       state->borderShapeMaskLayer.name = kNvBorderShapeMaskName;
       state->borderShapeMaskLayer.actions = nv_mask_no_actions();
     }
+    state->borderShapeMaskLayer.fillRule =
+        nv::host::box_shape_is_nonzero(state->borderShapeBytes) ? kCAFillRuleNonZero : kCAFillRuleEvenOdd;
     state->borderShapeMaskLayer.frame =
         CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->borderShapeBox.width, state->borderShapeBox.height);
     CGPathRef p = create_box_shape_path(
@@ -340,12 +415,22 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
 }  // namespace
 
 CGPathRef create_rrect_path(CGRect r, CGFloat radius, uint8_t curve) {
-  if (radius <= 0.0) return CGPathCreateWithRect(r, nullptr);
-  if (curve != NV_CORNER_CURVE_CONTINUOUS) return CGPathCreateWithRoundedRect(r, radius, radius, nullptr);
+  if (!(r.size.width > 0.0) || !(r.size.height > 0.0) || !(radius > 0.0) || !std::isfinite(radius)) {
+    return CGPathCreateWithRect(r, nullptr);
+  }
+  const CGFloat maxR = std::fmin(r.size.width, r.size.height) * 0.5;
+  const CGFloat cr = std::clamp(radius, 0.0, maxR);
+  if (std::fabs(r.size.width - r.size.height) <= 1e-3 && cr >= maxR - 1e-3) {
+    return CGPathCreateWithEllipseInRect(r, nullptr);
+  }
+  if (curve != NV_CORNER_CURVE_CONTINUOUS) {
+    const CGFloat safeR = std::fmin(cr, std::nextafter(maxR, 0.0));
+    return CGPathCreateWithRoundedRect(r, safeR, safeR, nullptr);
+  }
   CGMutablePathRef path = CGPathCreateMutable();
   nv::host::emit_continuous_rrect(
       static_cast<float>(r.origin.x), static_cast<float>(r.origin.y),
-      static_cast<float>(r.size.width), static_cast<float>(r.size.height), static_cast<float>(radius),
+      static_cast<float>(r.size.width), static_cast<float>(r.size.height), static_cast<float>(cr),
       [&](float x, float y) { CGPathMoveToPoint(path, nullptr, x, y); },
       [&](float x, float y) { CGPathAddLineToPoint(path, nullptr, x, y); },
       [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
@@ -363,13 +448,19 @@ void clear_layer_masks(CALayer *layer) {
   if (layer.mask != nil) layer.mask = nil;
 }
 
+static bool nv_has_cutout_mask(const NvLayerMaskState *_Nullable state) noexcept {
+  if (state == nil || state->maskImageBytes.empty()) return false;
+  const auto m = nv::host::decode_mask_image(state->maskImageBytes);
+  return m.has_value() && m->tag == NV_MASK_IMAGE_TAG_CUTOUT;
+}
+
 void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize box) {
   if (layer == nil) return;
   const bool active = nv::host::box_shape_active(clip);
-  if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
-    ((NvAppleContainerView *)layer.delegate).nvHasClipPath = active ? YES : NO;
-  }
   NvLayerMaskState *state = nv_mask_state(layer, active);
+  if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
+    ((NvAppleContainerView *)layer.delegate).nvHasClipPath = (active || nv_has_cutout_mask(state)) ? YES : NO;
+  }
   if (state == nil) return;
   if (!std::ranges::equal(state->clipPathBytes, clip)) {
     state->clipPathBytes.assign(clip.begin(), clip.end());
@@ -398,8 +489,14 @@ void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool c
 
 void apply_mask_image_mask(CALayer *layer, std::span<const uint8_t> bytes, CGSize box) {
   if (layer == nil) return;
-  const bool active = !bytes.empty() && nv::host::decode_mask_image(bytes).has_value();
+  const auto decoded = bytes.empty() ? std::nullopt : nv::host::decode_mask_image(bytes);
+  const bool active = decoded.has_value();
   NvLayerMaskState *state = nv_mask_state(layer, active);
+  if ([layer.delegate isKindOfClass:[NvAppleContainerView class]]) {
+    const bool hasCutout = active && decoded->tag == NV_MASK_IMAGE_TAG_CUTOUT;
+    const bool hasClip = state != nil && nv::host::box_shape_active(state->clipPathBytes);
+    ((NvAppleContainerView *)layer.delegate).nvHasClipPath = (hasClip || hasCutout) ? YES : NO;
+  }
   if (state == nil) return;
   if (!std::ranges::equal(state->maskImageBytes, bytes)) {
     state->maskImageBytes.assign(bytes.begin(), bytes.end());
@@ -482,10 +579,32 @@ void apply_scroll_fading_edge_mask(CALayer *layer, uint8_t axes, float length, C
 bool clip_path_contains_point(CALayer *layer, CGPoint localPoint, CGSize box) noexcept {
   if (layer == nil) return true;
   NvLayerMaskState *state = nv_mask_state(layer, false);
-  if (state == nil || !nv::host::box_shape_active(state->clipPathBytes)) return true;
-  return nv::host::box_shape_contains_point(state->clipPathBytes, static_cast<float>(localPoint.x),
-                                            static_cast<float>(localPoint.y), static_cast<float>(box.width),
-                                            static_cast<float>(box.height));
+  if (state == nil) return true;
+  const float px = static_cast<float>(localPoint.x);
+  const float py = static_cast<float>(localPoint.y);
+  const float w = static_cast<float>(box.width);
+  const float h = static_cast<float>(box.height);
+  if (nv::host::box_shape_active(state->clipPathBytes) &&
+      !nv::host::box_shape_contains_point(state->clipPathBytes, px, py, w, h)) {
+    return false;
+  }
+  if (!state->maskImageBytes.empty()) {
+    if (const auto m = nv::host::decode_mask_image(state->maskImageBytes);
+        m.has_value() && m->tag == NV_MASK_IMAGE_TAG_CUTOUT) {
+      if ((m->cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u &&
+          (px < 0.0f || py < 0.0f || px > w || py > h)) {
+        return false;
+      }
+      for (uint32_t i = 0u; i < m->cutout_count; ++i) {
+        const auto shape = m->cutout_shape_bytes(i);
+        if (nv::host::box_shape_active(shape) &&
+            nv::host::box_shape_contains_point(shape, px, py, w, h)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 bool box_shape_contains_point(CALayer *layer, CGPoint localPoint, CGSize box) noexcept {

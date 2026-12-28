@@ -183,6 +183,35 @@ unsafe extern "C" fn cpu_backing_map(
 
 unsafe extern "C" fn cpu_backing_unmap(_ctx: *mut c_void) {}
 
+/// Zero-cost `#[repr(transparent)]` producer-defined external frame source identifier.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FrameSourceId(pub u32);
+
+impl FrameSourceId {
+    /// Unspecified / zero source identifier (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw `u32` source identifier.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for FrameSourceId {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl fmt::Display for FrameSourceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Parameters for safely constructing a CPU-backed [`ExternalFrameLease`].
 #[derive(Debug, Clone, Copy)]
 pub struct CpuFrameDesc {
@@ -203,7 +232,7 @@ pub struct CpuFrameDesc {
     /// `true` if the frame should be mirrored horizontally (e.g. front camera preview).
     pub mirrored: bool,
     /// Producer-defined source identifier.
-    pub source_id: u32,
+    pub source_id: FrameSourceId,
     /// Presentation timestamp in nanoseconds.
     pub timestamp_ns: u64,
     /// Monotonic frame sequence number.
@@ -284,7 +313,7 @@ impl ExternalFrameLease {
             height: desc.height,
             rotation_deg: desc.rotation_deg,
             _pad1: 0,
-            source_id: desc.source_id,
+            source_id: desc.source_id.raw(),
             timestamp_ns: desc.timestamp_ns,
             frame_seq: desc.frame_seq,
             planes: desc.planes,

@@ -8,11 +8,11 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_layout::overlay::Rect;
-use nativeview_reactive::{on_cleanup, Callback, StoredValue, Task};
+use nativeview_reactive::{Callback, StoredValue, Task, on_cleanup};
 
 pub use nativeview_layout::overlay::{
-    CorridorConfig, CorridorDecision, HoverCorridor, PointerSample, DEFAULT_CORRIDOR_BUFFER_PX,
-    DEFAULT_CORRIDOR_DWELL_MS, DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX,
+    CorridorConfig, CorridorDecision, DEFAULT_CORRIDOR_BUFFER_PX, DEFAULT_CORRIDOR_DWELL_MS,
+    DEFAULT_CORRIDOR_PEN_SLOP_PX, DEFAULT_CORRIDOR_SLOP_PX, HoverCorridor, PointerSample,
 };
 
 /// Converts an engine [`LayoutRect`] into an overlay [`Rect`].
@@ -72,7 +72,7 @@ impl HoverCorridorController {
         on_commit: Callback<()>,
     ) -> bool {
         self.cancel_timer();
-        let dwell_ms = self.corridor.with(|c| c.config().dwell_ms);
+        let dwell_ms = self.corridor.with(|c| c.config().dwell_ms.raw());
         if dwell_ms == 0 {
             let _ = self.corridor.try_write(HoverCorridor::reset);
             return false;
@@ -95,9 +95,9 @@ impl HoverCorridorController {
         descendant_rects: &[Rect],
         on_commit: Callback<()>,
     ) -> CorridorDecision {
-        let decision = self.corridor.with_mut(|c| {
-            c.on_pointer_move(sample, trigger_rect, target_rect, descendant_rects)
-        });
+        let decision = self
+            .corridor
+            .with_mut(|c| c.on_pointer_move(sample, trigger_rect, target_rect, descendant_rects));
         match decision {
             CorridorDecision::Hold {
                 dwell_ms,
@@ -108,7 +108,10 @@ impl HoverCorridorController {
             CorridorDecision::InsideTarget | CorridorDecision::CommitNow => {
                 self.cancel_timer();
             }
-            CorridorDecision::Inactive | CorridorDecision::Hold { reset_dwell: false, .. } => {}
+            CorridorDecision::Inactive
+            | CorridorDecision::Hold {
+                reset_dwell: false, ..
+            } => {}
         }
         decision
     }
@@ -147,7 +150,9 @@ impl HoverCorridorController {
         let dwell_gen = self.dwell_gen;
         let task = nativeview_reactive::spawn(async move {
             nativeview_timer::sleep_ms(dwell_ms).await;
-            let current_gen = dwell_gen.try_with(|g| *g).unwrap_or(expected_gen.wrapping_add(1));
+            let current_gen = dwell_gen
+                .try_with(|g| *g)
+                .unwrap_or(expected_gen.wrapping_add(1));
             if current_gen != expected_gen {
                 return;
             }

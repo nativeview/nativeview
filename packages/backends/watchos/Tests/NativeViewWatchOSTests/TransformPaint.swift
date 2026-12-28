@@ -385,4 +385,98 @@ final class NvTransformPaintTests: XCTestCase {
         XCTAssertTrue(botMid.b > 220 && botMid.r < 30 && botMid.g < 30, "rounded bottom blue: \(botMid)")
         XCTAssertTrue(cornerOut.r > 235 && cornerOut.g > 235 && cornerOut.b > 235, "per-side border clipped to rounded top corner: \(cornerOut)")
     }
+
+    private final class TestNativeOverlay: NvSwiftUIOverlayComponent, @unchecked Sendable {
+        let tableKey: Key64
+        init(tableKey: Key64) { self.tableKey = tableKey }
+        func makeDescriptor(
+            tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
+            nodeId: NodeId, borderBox: CGRect, visibleClip: CGRect?, opacity: Double
+        ) -> NvAnyOverlayDescriptor? {
+            NvAnyOverlayDescriptor(
+                id: nodeId, tableKey: tableKey, frame: borderBox, visibleClip: visibleClip,
+                opacity: opacity, payload: nodeId.raw
+            )
+        }
+        @MainActor func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView {
+            AnyView(Color(red: 0.1, green: 0.75, blue: 0.25))
+        }
+    }
+
+    @MainActor
+    func testNonTextNativeOverlayFollowsAncestorTransform() throws {
+        let compKey = Key64.of("nv.test.swiftui_transformed_overlay")
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 240, height: 180))
+        // Parent at (20, 20, 80, 40), rotated 90deg + translated (+100, +20):
+        // parent center (60, 40) -> (160, 60); rotated extent covers x=[140..180], y=[20..100].
+        let ancestor = s.node(parent: root, rect: CGRect(x: 20, y: 20, width: 80, height: 40))
+        let ctrl = s.node(parent: ancestor, rect: CGRect(x: 20, y: 20, width: 80, height: 40))
+        // Zero-scaled ancestor must omit its native overlay completely.
+        let collapsed = s.node(parent: root, rect: CGRect(x: 10, y: 120, width: 40, height: 40))
+        let hiddenCtrl = s.node(parent: collapsed, rect: CGRect(x: 10, y: 120, width: 40, height: 40))
+        // Overflow-clipped ancestor clips a rotated/translated native overlay to (10..70, 110..170).
+        let clipBox = s.node(parent: root, rect: CGRect(x: 10, y: 110, width: 60, height: 60))
+        let clipRot = s.node(parent: clipBox, rect: CGRect(x: 10, y: 110, width: 100, height: 40))
+        let clippedCtrl = s.node(parent: clipRot, rect: CGRect(x: 10, y: 110, width: 100, height: 40))
+        s.setChildren(root, [ancestor, collapsed, clipBox])
+        s.setChildren(ancestor, [ctrl])
+        s.setChildren(collapsed, [hiddenCtrl])
+        s.setChildren(clipBox, [clipRot])
+        s.setChildren(clipRot, [clippedCtrl])
+        s.sparse(compKey, words: 1, defaults: [0], ctrl) { $0[0] = 1 }
+        s.sparse(compKey, words: 1, defaults: [0], hiddenCtrl) { $0[0] = 1 }
+        s.sparse(compKey, words: 1, defaults: [0], clippedCtrl) { $0[0] = 1 }
+        s.visual(clipBox) {
+            SceneBuilder.put(&$0, NvTables.Visual.overflowX, NvOverflow.hidden.rawValue)
+            SceneBuilder.put(&$0, NvTables.Visual.overflowY, NvOverflow.hidden.rawValue)
+        }
+        transform(&s, ancestor, tx: 100, ty: 20, deg: 90)
+        transform(&s, collapsed, sx: 0, sy: 1)
+        transform(&s, clipRot, tx: 10, ty: 0, deg: 90)
+
+        MockRuntime.shared.scenesBySurface[77] = s
+        let registry = NvSwiftUIComponentRegistry([], overlays: [TestNativeOverlay(tableKey: compKey)])
+        let c = try NvSurfaceController(surfaceId: 77, getInterface: noApp, runtimeApi: MockRuntime.api, components: registry)
+        c.store.sync()
+        let overlays = c.store.sceneOverlays(includeOverlays: true).overlays
+        XCTAssertEqual(overlays.count, 2, "zero-scaled overlay omitted; unclipped + clipped rotated overlays collected")
+        let desc = try XCTUnwrap(overlays.first(where: { $0.id == ctrl }))
+        let clippedDesc = try XCTUnwrap(overlays.first(where: { $0.id == clippedCtrl }))
+        let tf = try XCTUnwrap(desc.transform, "non-translation ancestor transform attached")
+        XCTAssertEqual(clippedDesc.visibleClip, CGRect(x: 10, y: 110, width: 60, height: 60))
+
+        // Hit-test / coordinate inverse projection: painted points map into local bounds, stale layout misses.
+        let proj = NvSceneRenderer.projectionTransform(of: tf)
+        XCTAssertTrue(proj.isAffine)
+        let inv = CGAffineTransform(
+            a: proj.m11, b: proj.m12, c: proj.m21, d: proj.m22, tx: proj.m31, ty: proj.m32
+        ).inverted()
+        let localBounds = CGRect(origin: .zero, size: desc.frame.size)
+        func localPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x - desc.frame.minX, y: y - desc.frame.minY).applying(inv)
+        }
+        XCTAssertTrue(localBounds.contains(localPoint(160, 60)))
+        XCTAssertTrue(localBounds.contains(localPoint(160, 30)))
+        XCTAssertFalse(localBounds.contains(localPoint(60, 40)))
+
+        let stage = ZStack(alignment: .topLeading) {
+            Color.white
+            NvOverlayComponentLayer(controller: c, descriptors: overlays, components: registry)
+        }.frame(width: 240, height: 180)
+        let r = ImageRenderer(content: stage); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        // Painted center (160, 60) and top wing (160, 30) are green; stale layout box (60, 40) is white.
+        let paintedCenter = pixel(img, 160, 60)
+        let paintedTop = pixel(img, 160, 30)
+        let staleLayout = pixel(img, 60, 40)
+        XCTAssertTrue(paintedCenter.g > 150 && paintedCenter.r < 60, "painted center green: \(paintedCenter)")
+        XCTAssertTrue(paintedTop.g > 150 && paintedTop.r < 60, "painted rotated wing green: \(paintedTop)")
+        XCTAssertTrue(staleLayout.r > 235 && staleLayout.g > 235 && staleLayout.b > 235, "stale layout box vacated: \(staleLayout)")
+        // Clipped overlay paints inside (60, 130) (within clip 10..70, 110..170) and is clipped outside at (60, 95).
+        let clippedInside = pixel(img, 60, 130)
+        let clippedOutside = pixel(img, 60, 95)
+        XCTAssertTrue(clippedInside.g > 150 && clippedInside.r < 60, "clipped overlay visible inside clip: \(clippedInside)")
+        XCTAssertTrue(clippedOutside.r > 235 && clippedOutside.g > 235 && clippedOutside.b > 235, "overflow-hidden clips rotated wing: \(clippedOutside)")
+    }
 }

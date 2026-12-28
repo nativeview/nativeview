@@ -71,8 +71,8 @@ pub use runtime_service::{
 };
 
 pub use angular::{
-    AngularBounds, AngularDetents, AngularDrag, AngularDragConfig, AngularDragPhase,
-    AngularDragSample, AngularPivot, DEFAULT_ANGULAR_MIN_RADIUS,
+    AngularBounds, AngularDetentIndex, AngularDetents, AngularDrag, AngularDragConfig,
+    AngularDragPhase, AngularDragSample, AngularPivot, DEFAULT_ANGULAR_MIN_RADIUS,
     DEFAULT_ANGULAR_RUBBER_BAND_RANGE_RAD, DEFAULT_ANGULAR_STOP_VELOCITY_RAD_S,
     DEFAULT_MAX_ANGULAR_VELOCITY_RAD_S, nearest_equivalent_angle, signed_turns, wrap_angle_0_tau,
     wrap_angle_delta,
@@ -90,7 +90,8 @@ pub use custom::{
 #[cfg(feature = "devtools")]
 pub use devtools::{
     DEFAULT_GESTURE_LOG_CAPACITY, GestureDevToolsRecorder, GestureLogState, GestureNodeSnapshot,
-    GestureTransitionEntry, gestures_devtools_plugin, inspect_gesture_node, inspect_gesture_nodes,
+    GesturePointerId, GestureTransitionEntry, gestures_devtools_plugin, inspect_gesture_node,
+    inspect_gesture_nodes,
 };
 pub use engine::{
     CommandAction, GestureCommand, GestureCommandQueue, GestureEngineState, GestureHost,
@@ -102,8 +103,8 @@ pub use events::{
     RotateEvent, StateChangeEvent, SwipeEvent, TapEvent, TouchPoint, TouchSnapshot,
 };
 pub use graph::{
-    GRAPH_MAGIC, GestureGraphRes, GestureGraphView, GroupDesc, LeafDesc, MAX_GRAPH_GROUPS,
-    MAX_GRAPH_LEAVES, MAX_GRAPH_RELATIONS, NO_PARENT, RelationDesc,
+    GRAPH_MAGIC, GestureGraphRes, GestureGraphView, GestureGroupIndex, GroupDesc, LeafDesc,
+    MAX_GRAPH_GROUPS, MAX_GRAPH_LEAVES, MAX_GRAPH_RELATIONS, NO_PARENT, RelationDesc,
 };
 pub use handle::{GestureHandle, RecognizerKindId};
 pub use nativeview_engine::ext::gesture::GestureState;

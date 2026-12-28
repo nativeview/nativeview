@@ -34,6 +34,7 @@ fn embed_card_runs_without_webassembly() {
         out_dir: out.path().to_path_buf(),
         assets_subdir: "assets".to_owned(),
         release: true,
+        optimize_std: true,
         precompress: true,
         emit_sri: false,
         cache_dir: None,

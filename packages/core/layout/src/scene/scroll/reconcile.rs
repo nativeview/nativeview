@@ -118,12 +118,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if entry.explicit_seek {
                 self.scroll.remove_snapped(entry.id);
             }
-            self.scroll_physics.reconcile_node(
+            let is_rtl = self.style_cascade().is_rtl(store, entry.id);
+            self.scroll_physics.reconcile_node_with_rtl(
                 entry.id,
                 (entry.x, entry.y),
                 (entry.max_x, entry.max_y),
                 (entry.anchor_dx, entry.anchor_dy),
                 entry.explicit_seek,
+                is_rtl,
             );
             if entry.changed {
                 self.scroll.changed_scratch.push(entry.id);

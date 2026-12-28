@@ -70,10 +70,12 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
         color: u32,
     }
     struct ZeroAllocPluginSystem;
-    impl SkiaTableSystem for ZeroAllocPluginSystem {
+    impl nativeview_backend_skia::CompositorTableSystem for ZeroAllocPluginSystem {
         fn slot(&self) -> TableSlot {
             ZeroAllocPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for ZeroAllocPluginSystem {
         fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
             let Some(row) = store.try_row::<ZeroAllocPlugin>(node) else {
                 return false;
@@ -245,7 +247,7 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
     };
     use nativeview_engine::LayoutRect;
     use nativeview_resources::external_frame::{
-        CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource,
+        CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, FrameSourceId,
         ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
         NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
     };
@@ -262,11 +264,13 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
 
     struct ZeroAllocExtSystem;
 
-    impl SkiaTableSystem for ZeroAllocExtSystem {
+    impl nativeview_backend_skia::CompositorTableSystem for ZeroAllocExtSystem {
         fn slot(&self) -> TableSlot {
             ZeroAllocExtTable::slot()
         }
+    }
 
+    impl SkiaTableSystem for ZeroAllocExtSystem {
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
             false
         }
@@ -333,7 +337,7 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 1,
             frame_seq: 1,
             planes,
@@ -478,5 +482,87 @@ fn cosmic_text_engine_l1_measure_cache_zero_alloc_timing_and_trim_invalidation()
         other.measure_cache_len(),
         1,
         "distinct CosmicTextEngine must not hit another engine's L1 slot"
+    );
+}
+
+#[test]
+fn warm_skia_filter_and_backdrop_filter_frames_allocate_zero_rust_heap() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{CpuSkiaSurface, DisplayList, PaintOp};
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::Rgba;
+    use nativeview_tables::filter::{Filter, FilterList};
+    use nativeview_tables::tables::CornerCurve;
+
+    let content = FilterList::from_slice(&[
+        Filter::Blur(3.0),
+        Filter::Grayscale(0.5),
+        Filter::DropShadow {
+            x: 2.0,
+            y: 4.0,
+            blur: 2.0,
+            spread: 1.0,
+            color: Rgba::new(0, 0, 0, 128),
+        },
+    ])
+    .lower();
+    let backdrop = FilterList::from_slice(&[Filter::Blur(6.0), Filter::Saturate(1.4)]).lower();
+
+    let dl = DisplayList {
+        ops: vec![
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 0.0, y: 0.0, width: 120.0, height: 120.0 },
+                radius: 0.0,
+                color: ColorRgba::WHITE,
+            },
+            PaintOp::PaintBackdropFilter {
+                rect: LayoutRect { x: 20.0, y: 20.0, width: 80.0, height: 80.0 },
+                radius: 8.0,
+                curve: CornerCurve::Circular,
+                shape: None,
+                stages: backdrop,
+            },
+            PaintOp::PushFilter(content),
+            PaintOp::FillRoundedRect {
+                rect: LayoutRect { x: 20.0, y: 20.0, width: 80.0, height: 80.0 },
+                radius: 8.0,
+                color: ColorRgba::rgba(56, 189, 248, 180),
+            },
+            PaintOp::PopFilter,
+        ],
+    };
+
+    let mut surface = CpuSkiaSurface::new(120, 120).expect("cpu surface");
+
+    // Warm frame populates `SkiaRendererCaches::image_filters` and `filter_scratch`.
+    surface
+        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+        .expect("cold frame");
+    let after_warm = surface.cache_stats();
+    assert_eq!(after_warm.image_filter_misses, 2);
+    assert_eq!(after_warm.image_filter_entries, 2);
+    surface.reset_cache_stats();
+
+    // Steady-state filtered frames MUST hit the stage-hash cache and allocate 0 Rust heap bytes.
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..32 {
+            surface
+                .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+                .expect("warm frame");
+        }
+    });
+    let after_steady = surface.cache_stats();
+    assert_eq!(
+        after_steady.image_filter_misses, 0,
+        "steady frames must never rebuild cached ImageFilters"
+    );
+    assert_eq!(
+        after_steady.image_filter_hits, 64,
+        "32 steady frames x (content + backdrop) must hit the stage-hash cache 64 times"
+    );
+    assert_eq!(
+        allocs, 0,
+        "steady-state filtered Skia frames must allocate 0 Rust heap bytes, got {allocs}"
     );
 }

@@ -39,6 +39,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::FlexShorthand(_)
         | UtilityDecl::FlexGrow(_)
         | UtilityDecl::FlexShrink(_)
+        | UtilityDecl::Order(_)
         | UtilityDecl::AlignItems(_)
         | UtilityDecl::AlignSelf(_)
         | UtilityDecl::JustifyContent(_)
@@ -66,6 +67,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::ListStylePosition(_)
         | UtilityDecl::WhiteSpace(_)
         | UtilityDecl::WordBreak(_)
+        | UtilityDecl::TextWrap(_)
         | UtilityDecl::Truncate
         | UtilityDecl::LineClamp(_)
         | UtilityDecl::TextOverflow(_)
@@ -77,6 +79,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Filter { .. }
         | UtilityDecl::Overflow { .. }
         | UtilityDecl::Overscroll { .. }
+        | UtilityDecl::Scrollbars(_)
         | UtilityDecl::ScrollSnapAxis(_)
         | UtilityDecl::ScrollSnapStrictness(_)
         | UtilityDecl::ScrollSnapAlign(_)
@@ -105,6 +108,8 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::MaskRadialAt { .. }
         | UtilityDecl::MaskConicAngle(_)
         | UtilityDecl::MaskUrl(_)
+        | UtilityDecl::ClipPathSvg(_)
+        | UtilityDecl::ClipPathNone
         | UtilityDecl::Visibility(_)
         | UtilityDecl::Transition(_)
         | UtilityDecl::DurationMs(_)
@@ -157,6 +162,7 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::BorderRadius(r)
         | UtilityDecl::SideBorderRadius { value: r, .. }
         | UtilityDecl::CornerBorderRadius { value: r, .. } => radius_is_static(r),
+        UtilityDecl::CornerRadiusConcentric(min) => min.as_ref().is_none_or(css_length_is_static),
         UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
             css_length_is_static(len)
         }

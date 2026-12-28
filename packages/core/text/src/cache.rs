@@ -9,6 +9,7 @@ use nativeview_abi::xxh64;
 use nativeview_tables::tables::{OverflowWrap, WordBreak};
 
 use crate::fallback::FontSystemSlot;
+use crate::id::{GlyphId, TextEngineId};
 use crate::CosmicTextEngine;
 
 /// Default logical font size used when an invalid (non-positive / non-finite) size is passed.
@@ -315,7 +316,7 @@ const L1_MEASURE_MASK: usize = L1_MEASURE_ENTRIES - 1;
 
 #[derive(Clone, Copy)]
 struct L1MeasureEntry {
-    engine_id: u64,
+    engine_id: TextEngineId,
     font_epoch: u64,
     trim_epoch: u64,
     key: u64,
@@ -324,7 +325,7 @@ struct L1MeasureEntry {
 
 impl L1MeasureEntry {
     const EMPTY: Self = Self {
-        engine_id: 0,
+        engine_id: TextEngineId(0),
         font_epoch: 0,
         trim_epoch: 0,
         key: 0,
@@ -345,7 +346,7 @@ thread_local! {
 
 #[inline]
 pub(crate) fn l1_measure_get(
-    engine_id: u64,
+    engine_id: TextEngineId,
     font_epoch: u64,
     trim_epoch: u64,
     key: u64,
@@ -362,7 +363,7 @@ pub(crate) fn l1_measure_get(
 
 #[inline]
 pub(crate) fn l1_measure_put(
-    engine_id: u64,
+    engine_id: TextEngineId,
     font_epoch: u64,
     trim_epoch: u64,
     key: u64,
@@ -386,7 +387,7 @@ pub struct ShapedGlyph {
     /// `fontdb` face identifier for this glyph.
     pub font_id: cosmic_text::fontdb::ID,
     /// Font-specific glyph index.
-    pub glyph_id: u16,
+    pub glyph_id: GlyphId,
     /// Logical font size in points/pixels.
     pub font_size: f32,
     /// Horizontal glyph baseline origin in logical box-local coordinates.
@@ -621,7 +622,7 @@ impl CosmicTextEngine {
                 if gx.is_finite() && gy.is_finite() && glyph.font_size.is_finite() {
                     out.glyphs.push(ShapedGlyph {
                         font_id: glyph.font_id,
-                        glyph_id: glyph.glyph_id,
+                        glyph_id: GlyphId(glyph.glyph_id),
                         font_size: glyph.font_size,
                         x: gx,
                         y: gy,

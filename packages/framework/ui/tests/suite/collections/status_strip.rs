@@ -137,7 +137,7 @@ fn status_strip_hover_focus_select_keyboard_and_sparkline_ssr() {
     // Verify light and high-contrast themes resolve semantic fill tokens from ThemeProvider.
     assert_eq!(
         h.bg(h.find("status-bucket-0")),
-        Theme::DARK.status.success.solid
+        Theme::DARK.status.success.text
     );
     let light_h = UiHarness::new(move || {
         StripApp::builder()
@@ -148,7 +148,7 @@ fn status_strip_hover_focus_select_keyboard_and_sparkline_ssr() {
     });
     assert_eq!(
         light_h.bg(light_h.find("status-bucket-0")),
-        Theme::LIGHT.status.success.solid
+        Theme::LIGHT.status.success.text
     );
     let hc_light_h = UiHarness::new(move || {
         StripApp::builder()
@@ -159,7 +159,7 @@ fn status_strip_hover_focus_select_keyboard_and_sparkline_ssr() {
     });
     assert_eq!(
         hc_light_h.bg(hc_light_h.find("status-bucket-0")),
-        Theme::HIGH_CONTRAST_LIGHT.status.success.solid
+        Theme::HIGH_CONTRAST_LIGHT.status.success.text
     );
     assert_ne!(
         h.bg(h.find("status-bucket-0")),

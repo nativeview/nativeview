@@ -15,9 +15,13 @@
 //! Rejects any filter primitive or graph topology that cannot be faithfully represented by
 //! `LayerEffect` so visuals are never silently dropped or distorted.
 
-use nativeview_svg::{Affine2D, ColorRgba, DropShadow, LayerEffect, MAX_SVG_FILTER_SIGMA};
+use nativeview_svg::{
+    Affine2D, ColorRgba, DropShadow, LayerEffect, MAX_SVG_FILTER_SIGMA, MAX_SVG_MORPHOLOGY_RADIUS,
+    MorphologyEffect, MorphologyOperator,
+};
 use usvg::filtra_types::{
-    BlendMode, Color as FiltraColor, CompositeOperator, Input, Node, Primitive, TransferFunction,
+    BlendMode, Color as FiltraColor, CompositeOperator, Input, MorphologyOperator as FiltraMorphOp,
+    Node, Primitive, TransferFunction,
 };
 
 use crate::color_matrix;
@@ -38,48 +42,42 @@ enum FilterExpr {
         dx: f32,
         dy: f32,
         sigma: f32,
+        spread: f32,
         color: ColorRgba,
         is_alpha_mask: bool,
     },
 }
 
-/// Appends one active [`LayerEffect`] onto an innermost-first stack, merging into `layers.last()`
-/// only when execution order is strictly preserved (`LayerEffect` executes `blur -> drop_shadow`).
 fn push_layer_effect(layers: &mut Vec<LayerEffect>, effect: LayerEffect) -> Result<(), String> {
-    if !effect.is_active() {
-        return Ok(());
-    }
-    if !effect.blur_sigma.is_finite()
-        || effect.blur_sigma < 0.0
-        || effect.blur_sigma > MAX_SVG_FILTER_SIGMA
-    {
+    if !effect.is_active() { return Ok(()); }
+    if !effect.blur_sigma.is_finite() || effect.blur_sigma < 0.0 || effect.blur_sigma > MAX_SVG_FILTER_SIGMA {
         return Err("invalid or oversized blur sigma in SVG <filter>".to_owned());
     }
+    if let Some(m) = effect.morphology
+        && (!m.rx.is_finite() || !m.ry.is_finite() || m.rx < 0.0 || m.ry < 0.0
+            || m.rx > MAX_SVG_MORPHOLOGY_RADIUS || m.ry > MAX_SVG_MORPHOLOGY_RADIUS)
+    {
+        return Err("invalid or oversized morphology radius in SVG <filter>".to_owned());
+    }
+    if !effect.shadow_spread.is_finite() || effect.shadow_spread.abs() > MAX_SVG_MORPHOLOGY_RADIUS {
+        return Err("invalid or oversized shadow spread in SVG <filter>".to_owned());
+    }
     if let Some(sh) = effect.drop_shadow
-        && (!sh.dx.is_finite()
-            || !sh.dy.is_finite()
-            || !sh.sigma.is_finite()
-            || sh.sigma < 0.0
-            || sh.sigma > MAX_SVG_FILTER_SIGMA)
+        && (!sh.dx.is_finite() || !sh.dy.is_finite() || !sh.sigma.is_finite()
+            || sh.sigma < 0.0 || sh.sigma > MAX_SVG_FILTER_SIGMA)
     {
         return Err("invalid or oversized drop-shadow parameters in SVG <filter>".to_owned());
     }
-
     if let Some(last) = layers.last_mut()
-        && last.opacity == 1.0
-        && effect.opacity == 1.0
-        && last.drop_shadow.is_none()
+        && last.opacity == 1.0 && effect.opacity == 1.0
+        && last.drop_shadow.is_none() && effect.morphology.is_none()
     {
-        // `last` is blur-only:
-        // - `blur -> drop_shadow` (or `blur -> blur+drop_shadow`) merges into one `LayerEffect`.
-        // - `blur -> blur` merges via Gaussian quadrature `hypot`.
-        // When `last.drop_shadow.is_some()` and `effect.blur_sigma > 0`, we MUST NOT merge,
-        // because `LayerEffect` runs blur BEFORE drop_shadow; push an outer layer instead.
         let merged_blur = last.blur_sigma.hypot(effect.blur_sigma);
         if merged_blur.is_finite() && merged_blur <= MAX_SVG_FILTER_SIGMA {
             last.blur_sigma = norm_zero(merged_blur);
             if effect.drop_shadow.is_some() {
                 last.drop_shadow = effect.drop_shadow;
+                last.shadow_spread = norm_zero(effect.shadow_spread);
             }
             return Ok(());
         }
@@ -88,9 +86,6 @@ fn push_layer_effect(layers: &mut Vec<LayerEffect>, effect: LayerEffect) -> Resu
     Ok(())
 }
 
-/// Lowers a `usvg` filter list attached to a group into one or more [`LayerEffect`]s (innermost
-/// first). Combining into a single [`LayerEffect`] is preferred whenever execution order permits;
-/// `drop_shadow -> blur` and stacked drop shadows produce nested layers.
 pub(crate) fn lower_group_filters(
     filters: &[std::sync::Arc<usvg::filter::Filter>],
     probe_b_filters: Option<&[std::sync::Arc<usvg::filter::Filter>]>,
@@ -99,23 +94,16 @@ pub(crate) fn lower_group_filters(
 ) -> Result<Vec<LayerEffect>, String> {
     let mut layers: Vec<LayerEffect> = Vec::new();
     for (idx, filter) in filters.iter().enumerate() {
-        let filter_b = probe_b_filters
-            .filter(|fb| fb.len() == filters.len())
-            .and_then(|fb| fb.get(idx))
-            .map(std::sync::Arc::as_ref);
+        let filter_b = probe_b_filters.filter(|fb| fb.len() == filters.len())
+            .and_then(|fb| fb.get(idx)).map(std::sync::Arc::as_ref);
         for effect in lower_single_filter(filter, filter_b, abs_transform)? {
             push_layer_effect(&mut layers, effect)?;
         }
     }
-
     if group_opacity < 1.0 {
-        if let Some(outer) = layers.last_mut() {
-            outer.opacity = (outer.opacity * group_opacity).clamp(0.0, 1.0);
-        } else {
-            layers.push(LayerEffect::opacity(group_opacity));
-        }
+        if let Some(outer) = layers.last_mut() { outer.opacity = (outer.opacity * group_opacity).clamp(0.0, 1.0); }
+        else { layers.push(LayerEffect::opacity(group_opacity)); }
     }
-
     Ok(layers)
 }
 
@@ -125,75 +113,49 @@ fn lower_single_filter(
     abs_transform: Affine2D,
 ) -> Result<Vec<LayerEffect>, String> {
     let nodes = filter.nodes();
-    if nodes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let nodes_b = probe_b
-        .map(|fb| fb.nodes())
-        .filter(|nb| nb.len() == nodes.len());
-
+    if nodes.is_empty() { return Ok(Vec::new()); }
+    let nodes_b = probe_b.map(|fb| fb.nodes()).filter(|nb| nb.len() == nodes.len());
     let reachable = mark_reachable(nodes);
     let mut values: Vec<Option<FilterExpr>> = vec![None; nodes.len()];
-
     for (idx, node) in nodes.iter().enumerate() {
-        if !reachable[idx] {
-            continue;
+        if reachable[idx] {
+            values[idx] = Some(eval_node(node, nodes_b.and_then(|nb| nb.get(idx)), &values, abs_transform)?);
         }
-        let node_b = nodes_b.and_then(|nb| nb.get(idx));
-        let expr = eval_node(node, node_b, &values, abs_transform)?;
-        values[idx] = Some(expr);
     }
-
-    let final_expr = values
-        .pop()
-        .flatten()
-        .ok_or_else(|| "empty SVG <filter> output".to_owned())?;
-
+    let final_expr = values.pop().flatten().ok_or_else(|| "empty SVG <filter> output".to_owned())?;
     match final_expr {
         FilterExpr::Graphic(raw_layers) => {
             let mut out = Vec::with_capacity(raw_layers.len());
             for layer in raw_layers {
+                let ds = layer.drop_shadow.filter(|s| s.color.a > 0).map(|sh| DropShadow {
+                    dx: norm_zero(sh.dx), dy: norm_zero(sh.dy), sigma: norm_zero(sh.sigma), color: sh.color,
+                });
+                let morph = layer.morphology.filter(|m| m.is_active())
+                    .map(|m| MorphologyEffect { operator: m.operator, rx: norm_zero(m.rx), ry: norm_zero(m.ry) });
                 let normalized = LayerEffect {
                     opacity: layer.opacity,
                     blur_sigma: norm_zero(layer.blur_sigma),
-                    drop_shadow: layer.drop_shadow.filter(|s| s.color.a > 0).map(|sh| {
-                        DropShadow {
-                            dx: norm_zero(sh.dx),
-                            dy: norm_zero(sh.dy),
-                            sigma: norm_zero(sh.sigma),
-                            color: sh.color,
-                        }
-                    }),
+                    drop_shadow: ds,
+                    morphology: morph,
+                    shadow_spread: if ds.is_some() { norm_zero(layer.shadow_spread) } else { 0.0 },
                 };
                 push_layer_effect(&mut out, normalized)?;
             }
             Ok(out)
         }
-        _ => Err(
-            "unsupported SVG <filter> graph: final output does not composite SourceGraphic"
-                .to_owned(),
-        ),
+        _ => Err("unsupported SVG <filter> graph: final output does not composite SourceGraphic".to_owned()),
     }
 }
 
 fn mark_reachable(nodes: &[Node<usvg::Group>]) -> Vec<bool> {
     let mut reachable = vec![false; nodes.len()];
-    if nodes.is_empty() {
-        return reachable;
-    }
+    if nodes.is_empty() { return reachable; }
     let mut stack = vec![nodes.len() - 1];
     while let Some(idx) = stack.pop() {
-        if reachable[idx] {
-            continue;
-        }
+        if reachable[idx] { continue; }
         reachable[idx] = true;
         for input in &nodes[idx].inputs {
-            if let Input::Result(dep) = *input
-                && dep < nodes.len()
-                && !reachable[dep]
-            {
-                stack.push(dep);
-            }
+            if let Input::Result(dep) = *input && dep < nodes.len() && !reachable[dep] { stack.push(dep); }
         }
     }
     reachable
@@ -203,49 +165,28 @@ fn resolve_input(input: Input, values: &[Option<FilterExpr>]) -> Result<FilterEx
     match input {
         Input::SourceGraphic => Ok(FilterExpr::Graphic(Vec::new())),
         Input::SourceAlpha => Ok(FilterExpr::Shadow {
-            dx: 0.0,
-            dy: 0.0,
-            sigma: 0.0,
-            color: ColorRgba::BLACK,
-            is_alpha_mask: true,
+            dx: 0.0, dy: 0.0, sigma: 0.0, spread: 0.0, color: ColorRgba::BLACK, is_alpha_mask: true,
         }),
-        Input::Result(idx) => values
-            .get(idx)
-            .and_then(Clone::clone)
+        Input::Result(idx) => values.get(idx).and_then(Clone::clone)
             .ok_or_else(|| format!("unresolved SVG <filter> primitive input #{idx}")),
     }
 }
 
 fn similarity_scale_for_filter(abs_transform: Affine2D) -> Result<f32, String> {
     abs_transform.similarity_scale().ok_or_else(|| {
-        "unsupported anisotropic transform on filtered SVG group (non-uniform scale or skew)"
-            .to_owned()
+        "unsupported anisotropic transform on filtered SVG group (non-uniform scale or skew)".to_owned()
     })
 }
 
 fn transform_offset(abs_transform: Affine2D, dx: f32, dy: f32) -> (f32, f32) {
-    (
-        abs_transform.a * dx + abs_transform.c * dy,
-        abs_transform.b * dx + abs_transform.d * dy,
-    )
+    (abs_transform.a * dx + abs_transform.c * dy, abs_transform.b * dx + abs_transform.d * dy)
 }
 
-fn filtra_color_to_rgba(
-    c: FiltraColor,
-    opacity: f32,
-    probe_b: Option<FiltraColor>,
-) -> ColorRgba {
-    let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let a = (c.a.clamp(0.0, 1.0) * opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-    if let Some(cb) = probe_b {
-        let rb = (cb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let gb = (cb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let bb = (cb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-        if (r, g, b) == SENTINEL_A_RGB && (rb, gb, bb) == SENTINEL_B_RGB {
-            return ColorRgba::rgba(0, 0, 0, a);
-        }
+fn filtra_color_to_rgba(c: FiltraColor, opacity: f32, probe_b: Option<FiltraColor>) -> ColorRgba {
+    let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b, a) = (u(c.r), u(c.g), u(c.b), u(c.a.clamp(0.0, 1.0) * opacity.clamp(0.0, 1.0)));
+    if let Some(cb) = probe_b && (r, g, b) == SENTINEL_A_RGB && (u(cb.r), u(cb.g), u(cb.b)) == SENTINEL_B_RGB {
+        return ColorRgba::rgba(0, 0, 0, a);
     }
     ColorRgba::rgba(r, g, b, a)
 }
@@ -255,9 +196,7 @@ fn isotropic_sigma(sx: f32, sy: f32, primitive_name: &str) -> Result<f32, String
         return Err(format!("invalid stdDeviation on <{primitive_name}>"));
     }
     if (sx - sy).abs() > EPS {
-        return Err(format!(
-            "unsupported anisotropic stdDeviation ({sx}, {sy}) on <{primitive_name}>"
-        ));
+        return Err(format!("unsupported anisotropic stdDeviation ({sx}, {sy}) on <{primitive_name}>"));
     }
     Ok(sx)
 }
@@ -275,6 +214,7 @@ fn compose_over(top: FilterExpr, bottom: FilterExpr) -> Result<FilterExpr, Strin
                 dx,
                 dy,
                 sigma,
+                spread,
                 color,
                 ..
             },
@@ -282,12 +222,15 @@ fn compose_over(top: FilterExpr, bottom: FilterExpr) -> Result<FilterExpr, Strin
             if color.a > 0 {
                 push_layer_effect(
                     &mut layers,
-                    LayerEffect::drop_shadow(DropShadow {
-                        dx,
-                        dy,
-                        sigma,
-                        color,
-                    }),
+                    LayerEffect::drop_shadow_with_spread(
+                        DropShadow {
+                            dx,
+                            dy,
+                            sigma,
+                            color,
+                        },
+                        spread,
+                    ),
                 )?;
             }
             Ok(FilterExpr::Graphic(layers))
@@ -373,12 +316,14 @@ fn eval_node(
                     dx,
                     dy,
                     sigma: s,
+                    spread,
                     color,
                     is_alpha_mask,
                 } => Ok(FilterExpr::Shadow {
                     dx,
                     dy,
                     sigma: s.hypot(scaled),
+                    spread,
                     color,
                     is_alpha_mask,
                 }),
@@ -395,12 +340,14 @@ fn eval_node(
                     dx,
                     dy,
                     sigma,
+                    spread,
                     color,
                     is_alpha_mask,
                 } => Ok(FilterExpr::Shadow {
                     dx: dx + tdx,
                     dy: dy + tdy,
                     sigma,
+                    spread,
                     color,
                     is_alpha_mask,
                 }),
@@ -417,6 +364,7 @@ fn eval_node(
                 dx,
                 dy,
                 sigma,
+                spread,
                 color,
                 is_alpha_mask,
             } = input
@@ -428,15 +376,75 @@ fn eval_node(
                 dx,
                 dy,
                 sigma,
+                spread,
                 color,
                 is_alpha_mask,
             })
+        }
+        Primitive::Morphology(m) => {
+            if !m.radius_x.is_finite()
+                || !m.radius_y.is_finite()
+                || m.radius_x < 0.0
+                || m.radius_y < 0.0
+            {
+                return Err("invalid radius on <feMorphology>".to_owned());
+            }
+            let scale = if m.radius_x > 0.0 || m.radius_y > 0.0 {
+                similarity_scale_for_filter(abs_transform)?
+            } else {
+                1.0
+            };
+            let rx = norm_zero(m.radius_x * scale);
+            let ry = norm_zero(m.radius_y * scale);
+            if rx > MAX_SVG_MORPHOLOGY_RADIUS || ry > MAX_SVG_MORPHOLOGY_RADIUS {
+                return Err("oversized radius on <feMorphology>".to_owned());
+            }
+            let op = match m.operator {
+                FiltraMorphOp::Erode => MorphologyOperator::Erode,
+                FiltraMorphOp::Dilate => MorphologyOperator::Dilate,
+            };
+            match input_at(0)? {
+                FilterExpr::Transparent => Ok(FilterExpr::Transparent),
+                FilterExpr::Graphic(mut layers) => {
+                    if rx > 0.0 || ry > 0.0 {
+                        push_layer_effect(&mut layers, LayerEffect::morphology(op, rx, ry))?;
+                    }
+                    Ok(FilterExpr::Graphic(layers))
+                }
+                FilterExpr::Shadow {
+                    dx,
+                    dy,
+                    sigma,
+                    spread,
+                    color,
+                    is_alpha_mask,
+                } if sigma == 0.0 && (rx - ry).abs() <= EPS => {
+                    let delta = match op {
+                        MorphologyOperator::Dilate => rx,
+                        MorphologyOperator::Erode => -rx,
+                    };
+                    let next_spread = norm_zero(spread + delta);
+                    if next_spread.abs() > MAX_SVG_MORPHOLOGY_RADIUS {
+                        return Err("oversized cumulative spread on <feMorphology>".to_owned());
+                    }
+                    Ok(FilterExpr::Shadow {
+                        dx,
+                        dy,
+                        sigma,
+                        spread: next_spread,
+                        color,
+                        is_alpha_mask,
+                    })
+                }
+                _ => Err("unsupported <feMorphology> input or anisotropic shadow spread".to_owned()),
+            }
         }
         Primitive::ComponentTransfer(ct) => match input_at(0)? {
             FilterExpr::Shadow {
                 dx,
                 dy,
                 sigma,
+                spread,
                 color,
                 is_alpha_mask,
             } if matches!(ct.red, TransferFunction::Identity)
@@ -448,6 +456,7 @@ fn eval_node(
                         dx,
                         dy,
                         sigma,
+                        spread,
                         color,
                         is_alpha_mask,
                     }),
@@ -463,6 +472,7 @@ fn eval_node(
                             dx,
                             dy,
                             sigma,
+                            spread,
                             color: ColorRgba { a, ..color },
                             is_alpha_mask: false,
                         })
@@ -487,6 +497,7 @@ fn eval_node(
                             dx,
                             dy,
                             sigma,
+                            spread,
                             color,
                             ..
                         },
@@ -494,6 +505,7 @@ fn eval_node(
                         dx,
                         dy,
                         sigma,
+                        spread,
                         color: ColorRgba::rgba(c.r, c.g, c.b, mul_alpha(c.a, color.a)),
                         is_alpha_mask: false,
                     }),
@@ -558,74 +570,69 @@ fn unsupported_primitive_name(p: &Primitive<usvg::Group>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use nativeview_svg::SvgItem;
-
+    use nativeview_svg::{LayerEffect, MorphologyOperator, SvgItem};
     use crate::{fonts::AppFonts, lower::lower_via_usvg};
 
-    fn unwrap_layers(mut items: &[SvgItem]) -> Vec<nativeview_svg::LayerEffect> {
-        let mut out = Vec::new();
-        while let [SvgItem::Layer { effect, children }] = items {
-            out.push(*effect);
-            items = children;
-        }
-        out
-    }
-
-    fn lower_layers(defs: &str, filter_attr: &str) -> Vec<nativeview_svg::LayerEffect> {
-        let svg = format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-                <defs>{defs}</defs>
-                <g filter="{filter_attr}"><rect x="10" y="10" width="40" height="40" fill="#ff0000"/></g>
-            </svg>"##
-        );
+    fn lower_layers(defs: &str, filter_attr: &str) -> Vec<LayerEffect> {
+        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>{defs}</defs><g filter="{filter_attr}"><rect x="10" y="10" width="40" height="40" fill="#ff0000"/></g></svg>"##);
         let pic = lower_via_usvg(&svg, &AppFonts::of("".as_ref())).expect("filter SVG must lower");
-        unwrap_layers(&pic.items())
+        let (mut out, owned) = (Vec::new(), pic.items());
+        let mut items: &[SvgItem] = owned.as_ref();
+        while let [SvgItem::Layer { effect, children }] = items { out.push(*effect); items = children.as_ref(); }
+        out
     }
 
     #[test]
     fn single_filter_blur_then_drop_shadow_merges_and_drop_shadow_then_blur_nests() {
-        let merged = lower_layers(
-            r##"<filter id="f"><feGaussianBlur stdDeviation="2"/><feDropShadow dx="3" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.5"/></filter>"##,
-            "url(#f)",
-        );
-        assert_eq!(merged.len(), 1, "blur -> drop_shadow should merge into 1 LayerEffect");
+        let merged = lower_layers(r##"<filter id="f"><feGaussianBlur stdDeviation="2"/><feDropShadow dx="3" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.5"/></filter>"##, "url(#f)");
+        assert_eq!(merged.len(), 1);
         assert!((merged[0].blur_sigma - 2.0).abs() < 1e-3);
         let sh = merged[0].drop_shadow.expect("merged drop shadow");
         assert!((sh.dx - 3.0).abs() < 1e-3 && (sh.dy - 4.0).abs() < 1e-3 && (sh.sigma - 5.0).abs() < 1e-3);
 
-        // Outermost first: outer blur wraps inner drop_shadow so execution order is drop_shadow THEN blur.
-        let nested = lower_layers(
-            r##"<filter id="f"><feDropShadow dx="3" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.5"/><feGaussianBlur stdDeviation="2"/></filter>"##,
-            "url(#f)",
-        );
-        assert_eq!(nested.len(), 2, "drop_shadow -> blur MUST NOT reorder into a single LayerEffect");
+        let nested = lower_layers(r##"<filter id="f"><feDropShadow dx="3" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.5"/><feGaussianBlur stdDeviation="2"/></filter>"##, "url(#f)");
+        assert_eq!(nested.len(), 2);
         assert!((nested[0].blur_sigma - 2.0).abs() < 1e-3 && nested[0].drop_shadow.is_none());
         assert_eq!(nested[1].blur_sigma, 0.0);
-        let inner_sh = nested[1].drop_shadow.expect("inner drop shadow");
-        assert!((inner_sh.dx - 3.0).abs() < 1e-3 && (inner_sh.dy - 4.0).abs() < 1e-3 && (inner_sh.sigma - 5.0).abs() < 1e-3);
+        let ish = nested[1].drop_shadow.expect("inner drop shadow");
+        assert!((ish.dx - 3.0).abs() < 1e-3 && (ish.dy - 4.0).abs() < 1e-3 && (ish.sigma - 5.0).abs() < 1e-3);
     }
 
     #[test]
     fn filter_list_merges_blur_then_shadow_and_nests_shadow_then_blur() {
-        let defs = r##"<filter id="b"><feGaussianBlur stdDeviation="3"/></filter>
-            <filter id="b2"><feGaussianBlur stdDeviation="4"/></filter>
-            <filter id="s"><feDropShadow dx="2" dy="6" stdDeviation="4" flood-color="#000000"/></filter>"##;
-
-        // 1. `url(#b) url(#s)` => blur -> drop_shadow => merged into 1 LayerEffect.
+        let defs = r##"<filter id="b"><feGaussianBlur stdDeviation="3"/></filter><filter id="b2"><feGaussianBlur stdDeviation="4"/></filter><filter id="s"><feDropShadow dx="2" dy="6" stdDeviation="4" flood-color="#000000"/></filter>"##;
         let merged = lower_layers(defs, "url(#b) url(#s)");
         assert_eq!(merged.len(), 1);
         assert!((merged[0].blur_sigma - 3.0).abs() < 1e-3 && merged[0].drop_shadow.is_some());
 
-        // 2. `url(#s) url(#b)` => drop_shadow -> blur => 2 nested layers (outer blur, inner shadow).
         let nested = lower_layers(defs, "url(#s) url(#b)");
         assert_eq!(nested.len(), 2);
         assert!((nested[0].blur_sigma - 3.0).abs() < 1e-3 && nested[0].drop_shadow.is_none());
-        assert_eq!(nested[1].blur_sigma, 0.0);
-        assert!(nested[1].drop_shadow.is_some());
+        assert!(nested[1].blur_sigma == 0.0 && nested[1].drop_shadow.is_some());
 
-        // 3. `url(#b) url(#b2)` => quadrature blur hypot(3, 4) = 5.
         let quad = lower_layers(defs, "url(#b) url(#b2)");
         assert_eq!(quad.len(), 1);
         assert!((quad[0].blur_sigma - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fe_morphology_lowers_foreground_and_shadow_spread() {
+        let dilate = lower_layers(r##"<filter id="m"><feMorphology operator="dilate" radius="2 3"/></filter>"##, "url(#m)");
+        assert_eq!(dilate.len(), 1);
+        let m = dilate[0].morphology.expect("dilate morphology");
+        assert_eq!(m.operator, MorphologyOperator::Dilate);
+        assert!((m.rx - 2.0).abs() < 1e-3 && (m.ry - 3.0).abs() < 1e-3);
+
+        let eb = lower_layers(r##"<filter id="eb"><feMorphology operator="erode" radius="1.5"/><feGaussianBlur stdDeviation="2"/></filter>"##, "url(#eb)");
+        assert_eq!(eb.len(), 1);
+        assert_eq!(eb[0].morphology.expect("erode").operator, MorphologyOperator::Erode);
+        assert!((eb[0].blur_sigma - 2.0).abs() < 1e-3);
+
+        let sp = lower_layers(
+            r##"<filter id="sp"><feMorphology in="SourceAlpha" operator="dilate" radius="2" result="exp"/><feOffset in="exp" dx="0" dy="4" result="off"/><feGaussianBlur in="off" stdDeviation="3" result="blur"/><feFlood flood-color="#000000" flood-opacity="0.5" result="fl"/><feComposite in="fl" in2="blur" operator="in" result="sh"/><feMerge><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge></filter>"##,
+            "url(#sp)",
+        );
+        assert_eq!(sp.len(), 1);
+        assert!(sp[0].drop_shadow.is_some() && (sp[0].shadow_spread - 2.0).abs() < 1e-3);
     }
 }

@@ -1,39 +1,36 @@
 //! Cascading submenu primitives (`Sub`, `SubTrigger`, `SubContent`) and level-scoped
 //! [`crate::hover_corridor::HoverCorridorController`] coordination for [`super`].
 
-use std::borrow::Cow;
 #[cfg(feature = "overlays")]
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{Dimension, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
+use nativeview_interop::traits::{Locale, try_use_trait};
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{
-    create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
-};
-use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
-#[cfg(feature = "overlays")]
-use nativeview_view::{use_node_rect, use_node_ref, NodeRef};
-use nativeview_view::{
-    component, AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp,
-    OptTextProp, Prop, Show, TypedEventModifier, View,
-};
+use nativeview_reactive::{Callback, LocalSignal, provide_context, try_use_context, untrack};
+use nativeview_tables::tables::Interaction;
+use nativeview_view::{AnyModifier, ModifierList, TypedEventModifier};
 
+use super::sub_kbd::MenuLevelKbd;
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::{
-    layout_to_rect, CorridorConfig, CorridorDecision, HoverCorridorController, PointerSample,
+    CorridorConfig, CorridorDecision, HoverCorridorController, PointerSample, layout_to_rect,
 };
-use crate::id::use_instance_id;
 #[cfg(feature = "overlays")]
 use crate::positioning::Rect;
-use crate::pressable::Pressable;
+
+#[inline]
+pub(super) fn is_rtl_locale() -> bool {
+    try_use_trait::<Locale>().is_some_and(|l| l.is_rtl())
+}
 
 #[derive(Clone)]
 pub(super) struct PendingSubHover {
+    #[cfg(feature = "overlays")]
     pub submenu_id: Option<String>,
     pub open_sub: Option<Callback<()>>,
 }
@@ -41,12 +38,15 @@ pub(super) struct PendingSubHover {
 #[derive(Clone)]
 pub(super) struct MenuLevel {
     pub open_sub: LocalSignal<Option<String>>,
+    pub kbd: MenuLevelKbd,
     #[cfg(feature = "overlays")]
     pub corridor: HoverCorridorController,
     #[cfg(feature = "overlays")]
     pub pending: Rc<RefCell<Option<PendingSubHover>>>,
     #[cfg(feature = "overlays")]
     pub commit_pending: Callback<()>,
+    #[cfg(feature = "overlays")]
+    pub active_sub_id: Rc<RefCell<Option<String>>>,
     #[cfg(feature = "overlays")]
     pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
     #[cfg(feature = "overlays")]
@@ -57,19 +57,37 @@ pub(super) struct MenuLevel {
 
 impl MenuLevel {
     pub fn new() -> Self {
+        Self::with_parent(None)
+    }
+    pub fn with_parent(parent: Option<&MenuLevel>) -> Self {
         let open_sub = LocalSignal::new(None);
         #[cfg(feature = "overlays")]
+        let corridor = HoverCorridorController::new(CorridorConfig::default());
+        #[cfg(feature = "overlays")]
         let pending: Rc<RefCell<Option<PendingSubHover>>> = Rc::new(RefCell::new(None));
+        #[cfg(feature = "overlays")]
+        let cancel_hover = {
+            let (cor_c, pend_c) = (corridor, Rc::clone(&pending));
+            Some(Callback::new(move |()| {
+                cor_c.cancel();
+                pend_c.borrow_mut().take();
+            }))
+        };
+        #[cfg(not(feature = "overlays"))]
+        let cancel_hover = None;
+        let parent_preempt = parent.map(|p| {
+            let pk = p.kbd.clone();
+            Callback::new(move |()| pk.preempt_hover_ancestry())
+        });
+        let kbd = MenuLevelKbd::new(open_sub, cancel_hover, parent_preempt);
         #[cfg(feature = "overlays")]
         let commit_pending = {
             let pending_cb = Rc::clone(&pending);
             Callback::new(move |()| {
-                let h = pending_cb.borrow_mut().take();
-                if let Some(h) = h {
+                if let Some(h) = pending_cb.borrow_mut().take() {
                     if let Some(cb) = h.open_sub {
-                        let _ = open_sub.try_set(h.submenu_id);
                         let _ = cb.try_call(());
-                    } else if untrack(|| open_sub.get()).is_some() {
+                    } else if open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
                         let _ = open_sub.try_set(None);
                     }
                 }
@@ -77,12 +95,15 @@ impl MenuLevel {
         };
         Self {
             open_sub,
+            kbd,
             #[cfg(feature = "overlays")]
-            corridor: HoverCorridorController::new(CorridorConfig::default()),
+            corridor,
             #[cfg(feature = "overlays")]
             pending,
             #[cfg(feature = "overlays")]
             commit_pending,
+            #[cfg(feature = "overlays")]
+            active_sub_id: Rc::new(RefCell::new(None)),
             #[cfg(feature = "overlays")]
             active_sub_trigger_rect: Rc::new(RefCell::new(None)),
             #[cfg(feature = "overlays")]
@@ -94,9 +115,8 @@ impl MenuLevel {
 
     pub fn commit(&self, hover: PendingSubHover) {
         if let Some(cb) = hover.open_sub {
-            let _ = self.open_sub.try_set(hover.submenu_id);
             let _ = cb.try_call(());
-        } else if untrack(|| self.open_sub.get()).is_some() {
+        } else if self.open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
             let _ = self.open_sub.try_set(None);
         }
     }
@@ -104,13 +124,36 @@ impl MenuLevel {
     #[cfg(feature = "overlays")]
     pub fn set_active_sub_geometry(
         &self,
+        sub_id: String,
         trig: ReadSignal<Option<LayoutRect>>,
         cont: ReadSignal<Option<LayoutRect>>,
         child: MenuLevel,
     ) {
+        *self.active_sub_id.borrow_mut() = Some(sub_id);
         *self.active_sub_trigger_rect.borrow_mut() = Some(trig);
         *self.active_sub_content_rect.borrow_mut() = Some(cont);
         *self.active_sub_level.borrow_mut() = Some(child);
+    }
+
+    #[cfg(feature = "overlays")]
+    pub fn clear_sub_geometry_if(&self, sub_id: &str) {
+        // Clear pending hover for this sibling independently of `active_sub_id`.
+        if self
+            .pending
+            .borrow()
+            .as_ref()
+            .and_then(|h| h.submenu_id.as_deref())
+            == Some(sub_id)
+        {
+            self.pending.borrow_mut().take();
+        }
+        if self.active_sub_id.borrow().as_deref() == Some(sub_id) {
+            self.clear_corridor();
+            *self.active_sub_id.borrow_mut() = None;
+            *self.active_sub_trigger_rect.borrow_mut() = None;
+            *self.active_sub_content_rect.borrow_mut() = None;
+            *self.active_sub_level.borrow_mut() = None;
+        }
     }
 
     #[cfg(feature = "overlays")]
@@ -118,12 +161,12 @@ impl MenuLevel {
         let trig = self
             .active_sub_trigger_rect
             .borrow()
-            .and_then(|s| untrack(|| s.get()))
+            .and_then(|s| s.try_with(|v| *v).ok().flatten())
             .map(layout_to_rect);
         let cont = self
             .active_sub_content_rect
             .borrow()
-            .and_then(|s| untrack(|| s.get()))
+            .and_then(|s| s.try_with(|v| *v).ok().flatten())
             .map(layout_to_rect);
         let mut count = 0usize;
         if let Some(child) = self.active_sub_level.borrow().as_ref() {
@@ -134,13 +177,13 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     fn collect_descendants(&self, out: &mut [Rect; 8], count: &mut usize) {
-        if *count >= out.len() || untrack(|| self.open_sub.get()).is_none() {
+        if *count >= out.len() || !self.open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
             return;
         }
         if let Some(r) = self
             .active_sub_content_rect
             .borrow()
-            .and_then(|s| untrack(|| s.get()))
+            .and_then(|s| s.try_with(|v| *v).ok().flatten())
         {
             out[*count] = layout_to_rect(r);
             *count += 1;
@@ -174,25 +217,25 @@ impl MenuLevel {
             self.clear_corridor();
             return;
         }
-        if self.corridor.is_active() {
-            *self.pending.borrow_mut() = Some(hover);
-            let mut buf = [Rect::default(); 8];
-            let (trig, cont, n) = self.rects(&mut buf);
-            match self
-                .corridor
-                .on_pointer_move(sample, trig, cont, &buf[..n], self.commit_pending)
-            {
-                CorridorDecision::Hold { .. } => {}
-                CorridorDecision::InsideTarget => self.clear_corridor(),
-                CorridorDecision::CommitNow | CorridorDecision::Inactive => {
-                    if let Some(h) = self.pending.borrow_mut().take() {
-                        self.commit(h);
-                    }
-                }
-            }
+        if !self.corridor.is_active() {
+            self.commit(hover);
             return;
         }
-        self.commit(hover);
+        *self.pending.borrow_mut() = Some(hover);
+        let mut buf = [Rect::default(); 8];
+        let (trig, cont, n) = self.rects(&mut buf);
+        match self
+            .corridor
+            .on_pointer_move(sample, trig, cont, &buf[..n], self.commit_pending)
+        {
+            CorridorDecision::Hold { .. } => {}
+            CorridorDecision::InsideTarget => self.clear_corridor(),
+            CorridorDecision::CommitNow | CorridorDecision::Inactive => {
+                if let Some(h) = self.pending.borrow_mut().take() {
+                    self.commit(h);
+                }
+            }
+        }
     }
 
     #[cfg(feature = "overlays")]
@@ -218,30 +261,159 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn on_item_down(&self, pointer_id: u32, hover: PendingSubHover) -> bool {
-        if self.corridor.is_active() {
-            let _ = self.corridor.on_pointer_down(pointer_id);
-            self.pending.borrow_mut().take();
-            self.commit(hover);
-            true
-        } else {
-            false
+        if !self.corridor.is_active() {
+            return false;
         }
+        let _ = self.corridor.on_pointer_down(pointer_id);
+        self.pending.borrow_mut().take();
+        self.commit(hover);
+        true
     }
 
     #[cfg(feature = "overlays")]
     pub fn on_key_preempt(&self) {
-        if self.corridor.is_active() {
-            let _ = self.corridor.on_key_down();
-            self.pending.borrow_mut().take();
-        }
+        self.kbd.preempt_hover_ancestry();
     }
 }
 
-/// Provides a fresh submenu coordination level in the current reactive scope so custom styled
-/// menus (e.g. `nativeview_ui::DropdownMenu`) can host [`Sub`] / [`SubTrigger`] / [`SubContent`]
-/// with full [`crate::hover_corridor::HoverCorridor`] support.
+/// Opaque handle to one menu level's cascading submenu state, shareable between an external
+/// trigger and a lazily mounted panel (`Show`) so trigger-focused keyboard navigation can open
+/// submenus directly.
+#[derive(Clone)]
+pub struct MenuLevelHandle(MenuLevel);
+
+impl MenuLevelHandle {
+    /// Creates a fresh menu level handle.
+    #[inline]
+    pub fn new() -> Self {
+        Self(MenuLevel::new())
+    }
+    /// Programmatically opens the submenu with `sub_id` on this level.
+    pub fn open_submenu(&self, sub_id: &str) {
+        #[cfg(feature = "overlays")]
+        self.0.on_key_preempt();
+        let _ = self.0.open_sub.try_set(Some(sub_id.to_owned()));
+    }
+    /// Closes any open submenu on this level (recursively).
+    pub fn close_submenus(&self) {
+        #[cfg(feature = "overlays")]
+        self.0.clear_corridor();
+        self.0.kbd.close_active_child();
+        let _ = self.0.open_sub.try_set(None);
+    }
+    /// Returns `true` when a cascading submenu on this level is currently open.
+    #[inline]
+    pub fn has_open_submenu(&self) -> bool {
+        untrack(|| self.0.open_sub.get()).is_some()
+    }
+    /// Reconciles roving traversal order with `ordered_ids` in O(N) while preserving active ID.
+    #[inline]
+    pub fn sync_order(&self, ordered_ids: &[String]) {
+        self.0.kbd.sync_order(ordered_ids);
+    }
+    /// Registers an interactive item into this menu level's single roving keyboard state.
+    #[inline]
+    pub fn register_item(
+        &self,
+        id: String,
+        disabled: bool,
+        is_submenu: bool,
+        on_activate: Callback<()>,
+    ) {
+        self.0
+            .kbd
+            .register_item(id, disabled, is_submenu, on_activate);
+    }
+    /// Updates an item's disabled state reactively in this menu level.
+    #[inline]
+    pub fn set_item_disabled(&self, id: &str, disabled: bool) {
+        self.0.kbd.set_item_disabled(id, disabled);
+    }
+    /// Unregisters an item from this menu level on unmount.
+    #[inline]
+    pub fn unregister_item(&self, id: &str) {
+        self.0.kbd.unregister_item(id);
+    }
+    /// Focuses the first enabled item in this menu level.
+    #[inline]
+    pub fn focus_first(&self) -> Option<String> {
+        self.0.kbd.focus_first()
+    }
+    /// Sets active roving focus to `id` (closing any unrelated open submenu).
+    #[inline]
+    pub fn set_active_id(&self, id: &str) {
+        self.0.kbd.set_active_id(id);
+    }
+    /// Returns `true` when `id` is the active roving item on this level (subscribes reactively).
+    #[inline]
+    pub fn is_active_id(&self, id: &str) -> bool {
+        self.0.kbd.is_active_id(id)
+    }
+    /// Returns the roving `tab_index` (`0` or `-1`) for `id` (subscribes reactively).
+    #[inline]
+    pub fn tab_index_for(&self, id: &str) -> i16 {
+        self.0.kbd.tab_index_for(id)
+    }
+    /// Handles a keyboard key on this menu level (delegating to any active open submenu first).
+    #[inline]
+    pub fn handle_key(&self, key: &str, repeat: bool, shift: bool, is_rtl: bool) -> bool {
+        self.0
+            .kbd
+            .dispatch_root_content_key(key, repeat, shift, is_rtl)
+    }
+    /// Routes a keyboard key to the deepest active submenu below this level.
+    #[inline]
+    pub fn handle_active_submenu_key(
+        &self,
+        key: &str,
+        repeat: bool,
+        shift: bool,
+        is_rtl: bool,
+    ) -> bool {
+        self.0
+            .kbd
+            .handle_active_child_key(key, repeat, shift, is_rtl)
+    }
+}
+
+impl Default for MenuLevelHandle {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Provides an existing [`MenuLevelHandle`] into the current reactive scope.
+pub fn provide_existing_menu_level(level: MenuLevelHandle) {
+    provide_context(level.0);
+}
+
+/// Provides a fresh submenu coordination level in the current reactive scope.
 pub fn provide_menu_level() {
     provide_context(MenuLevel::new());
+}
+
+/// Reconciles the nearest enclosing [`MenuLevel`]'s keyboard roving order with `ordered_ids`.
+pub fn sync_menu_level_order(ordered_ids: &[String]) {
+    if let Some(lvl) = try_use_context::<MenuLevel>() {
+        lvl.kbd.sync_order(ordered_ids);
+    }
+}
+
+/// Returns `true` when `id` is the active roving item in the nearest enclosing [`MenuLevel`].
+pub fn is_menu_level_item_active(id: &str) -> bool {
+    try_use_context::<MenuLevel>().is_some_and(|lvl| lvl.kbd.is_active_id(id))
+}
+
+/// Programmatically opens the submenu with `sub_id` inside the nearest [`MenuLevel`].
+pub fn open_menu_submenu(sub_id: &str) -> bool {
+    let Some(lvl) = try_use_context::<MenuLevel>() else {
+        return false;
+    };
+    #[cfg(feature = "overlays")]
+    lvl.on_key_preempt();
+    let _ = lvl.open_sub.try_set(Some(sub_id.to_owned()));
+    true
 }
 
 /// Attaches `PointerMove` corridor tracking onto a custom menu panel container.
@@ -262,373 +434,47 @@ pub fn attach_panel_corridor_modifier(mods: &mut ModifierList) {
 /// Attaches `PointerEnter` / `PointerMove` / `PointerDown` corridor gating onto a custom leaf
 /// menu item so hovering a leaf sibling closes open submenus (respecting the safe polygon).
 pub fn attach_leaf_corridor_modifiers(mods: &mut ModifierList) {
-    if let Some(lvl) = try_use_context::<MenuLevel>() {
-        let lvl_enter = lvl.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |cx| {
-                let h = PendingSubHover {
-                    submenu_id: None,
-                    open_sub: None,
-                };
+    let Some(lvl) = try_use_context::<MenuLevel>() else {
+        return;
+    };
+    let lvl_enter = lvl.clone();
+    mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerEnter,
+        listener: Rc::new(move |cx| {
+            let h = PendingSubHover {
                 #[cfg(feature = "overlays")]
-                lvl_enter.on_item_enter(PointerSample::from_event(cx.event()), h);
-                #[cfg(not(feature = "overlays"))]
-                {
-                    let _ = cx;
-                    lvl_enter.commit(h);
-                }
-            }),
-        }));
-        #[cfg(feature = "overlays")]
-        {
-            let lvl_move = lvl.clone();
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerMove,
-                listener: Rc::new(move |cx| {
-                    lvl_move.on_panel_move(PointerSample::from_event(cx.event()));
-                }),
-            }));
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    let _ = lvl.on_item_down(
-                        cx.event().pointer_id(),
-                        PendingSubHover {
-                            submenu_id: None,
-                            open_sub: None,
-                        },
-                    );
-                }),
-            }));
-        }
-    }
-}
-
-#[derive(Clone)]
-struct MenuSubContext {
-    id: String,
-    open: LocalSignal<bool>,
-    level: MenuLevel,
-    parent_level: Option<MenuLevel>,
-    #[cfg(feature = "overlays")]
-    trigger_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    trigger_rect: ReadSignal<Option<LayoutRect>>,
-    #[cfg(feature = "overlays")]
-    content_ref: NodeRef,
-    #[cfg(feature = "overlays")]
-    content_rect: ReadSignal<Option<LayoutRect>>,
-}
-
-/// Nested cascading submenu container (`menu::{Sub, SubTrigger, SubContent}`).
-#[component]
-pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
-    let parent_level = try_use_context::<MenuLevel>();
-    let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
-    let sub_id = use_instance_id("nv-menu-sub", explicit_id.as_deref());
-    let open = LocalSignal::new(false);
-
-    if let Some(parent) = parent_level.clone() {
-        let watch_id = sub_id.clone();
-        create_effect(move || {
-            let active = parent.open_sub.get();
-            if active.as_deref() != Some(watch_id.as_str()) && untrack(|| open.get()) {
-                let _ = open.try_set(false);
-            }
-        });
-    }
-
-    let level = MenuLevel::new();
-    #[cfg(feature = "overlays")]
-    let trigger_ref = use_node_ref();
-    #[cfg(feature = "overlays")]
-    let trigger_rect = use_node_rect(trigger_ref);
-    #[cfg(feature = "overlays")]
-    let content_ref = use_node_ref();
-    #[cfg(feature = "overlays")]
-    let content_rect = use_node_rect(content_ref);
-
-    provide_context(MenuSubContext {
-        id: sub_id,
-        open,
-        level,
-        parent_level,
-        #[cfg(feature = "overlays")]
-        trigger_ref,
-        #[cfg(feature = "overlays")]
-        trigger_rect,
-        #[cfg(feature = "overlays")]
-        content_ref,
-        #[cfg(feature = "overlays")]
-        content_rect,
-    });
-
-    Node::new()
-        .data_slot("menu-sub")
-        .style(TypedStyle::new().position_relative())
-        .child(children)
-}
-
-/// Trigger opening/toggling the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
-#[component]
-pub fn SubTrigger(
-    #[prop(default = false)] disabled: Prop<bool>,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-    children: AnyView,
-) -> impl View {
-    let parent_level = try_use_context::<MenuLevel>();
-    let sub = try_use_context::<MenuSubContext>();
-    let dis_copy = disabled.into_copy();
-
-    let open_cb = sub.as_ref().map(|s| {
-        let s_open = s.open;
-        #[cfg(feature = "overlays")]
-        let p_geo = parent_level.clone();
-        #[cfg(feature = "overlays")]
-        let tr = s.trigger_rect;
-        #[cfg(feature = "overlays")]
-        let cr = s.content_rect;
-        #[cfg(feature = "overlays")]
-        let cl = s.level.clone();
-        Callback::new(move |()| {
-            #[cfg(feature = "overlays")]
-            if let Some(p) = p_geo.as_ref() {
-                p.set_active_sub_geometry(tr, cr, cl.clone());
-            }
-            let _ = s_open.try_set(true);
-        })
-    });
-
-    #[cfg(feature = "overlays")]
-    let opened_on_down = Rc::new(Cell::new(false));
-    let toggle_cb = sub.as_ref().map(|s| {
-        let s_open = s.open;
-        let p_lvl = parent_level.clone();
-        let sid = s.id.clone();
-        #[cfg(feature = "overlays")]
-        let flag = Rc::clone(&opened_on_down);
-        #[cfg(feature = "overlays")]
-        let tr = s.trigger_rect;
-        #[cfg(feature = "overlays")]
-        let cr = s.content_rect;
-        #[cfg(feature = "overlays")]
-        let cl = s.level.clone();
-        Callback::new(move |()| {
-            #[cfg(feature = "overlays")]
-            if flag.replace(false) {
-                return;
-            }
-            if untrack(|| dis_copy.get()) {
-                return;
-            }
-            let next = !untrack(|| s_open.get());
-            if next {
-                #[cfg(feature = "overlays")]
-                if let Some(p) = p_lvl.as_ref() {
-                    p.set_active_sub_geometry(tr, cr, cl.clone());
-                }
-            }
-            let _ = s_open.try_set(next);
-            if let Some(p) = p_lvl.as_ref() {
-                let _ = p.open_sub.try_set(next.then(|| sid.clone()));
-            }
-        })
-    });
-
-    let mut mods = ModifierList::new();
-    if let (Some(p), Some(s)) = (parent_level.clone(), sub.as_ref()) {
-        let hover_enter = PendingSubHover {
-            submenu_id: Some(s.id.clone()),
-            open_sub: open_cb,
-        };
-        let p_enter = p.clone();
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerEnter,
-            listener: Rc::new(move |cx| {
-                if untrack(|| dis_copy.get()) {
-                    return;
-                }
-                #[cfg(feature = "overlays")]
-                p_enter.on_item_enter(PointerSample::from_event(cx.event()), hover_enter.clone());
-                #[cfg(not(feature = "overlays"))]
-                {
-                    let _ = cx;
-                    p_enter.commit(hover_enter.clone());
-                }
-            }),
-        }));
-        #[cfg(feature = "overlays")]
-        {
-            let p_leave = p.clone();
-            let sid_leave = s.id.clone();
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerLeave,
-                listener: Rc::new(move |cx| {
-                    p_leave.arm_from_leave(PointerSample::from_event(cx.event()), &sid_leave);
-                }),
-            }));
-            let p_move = p.clone();
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerMove,
-                listener: Rc::new(move |cx| {
-                    p_move.on_panel_move(PointerSample::from_event(cx.event()));
-                }),
-            }));
-            let hover_down = PendingSubHover {
-                submenu_id: Some(s.id.clone()),
-                open_sub: open_cb,
+                submenu_id: None,
+                open_sub: None,
             };
-            let flag_down = Rc::clone(&opened_on_down);
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::PointerDown,
-                listener: Rc::new(move |cx| {
-                    if !untrack(|| dis_copy.get())
-                        && p.on_item_down(cx.event().pointer_id(), hover_down.clone())
-                    {
-                        flag_down.set(true);
-                    }
-                }),
-            }));
-        }
-        let s_open_key = s.open;
-        let sid_key = s.id.clone();
-        let p_key = parent_level.clone();
-        #[cfg(feature = "overlays")]
-        let (tr_key, cr_key, cl_key) = (s.trigger_rect, s.content_rect, s.level.clone());
+            #[cfg(feature = "overlays")]
+            lvl_enter.on_item_enter(PointerSample::from_event(cx.event()), h);
+            #[cfg(not(feature = "overlays"))]
+            {
+                let _ = cx;
+                lvl_enter.commit(h);
+            }
+        }),
+    }));
+    #[cfg(feature = "overlays")]
+    {
+        let lvl_move = lvl.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::KeyDown,
+            event: InteractionEvent::PointerMove,
             listener: Rc::new(move |cx| {
-                #[cfg(feature = "overlays")]
-                if let Some(pl) = p_key.as_ref() {
-                    pl.on_key_preempt();
-                }
-                if cx.event().key() == "ArrowRight" && !untrack(|| dis_copy.get()) {
-                    cx.stop_propagation();
-                    #[cfg(feature = "overlays")]
-                    if let Some(pl) = p_key.as_ref() {
-                        pl.set_active_sub_geometry(tr_key, cr_key, cl_key.clone());
-                    }
-                    let _ = s_open_key.try_set(true);
-                    if let Some(pl) = p_key.as_ref() {
-                        let _ = pl.open_sub.try_set(Some(sid_key.clone()));
-                    }
-                }
+                lvl_move.on_panel_move(PointerSample::from_event(cx.event()))
+            }),
+        }));
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerDown,
+            listener: Rc::new(move |cx| {
+                let _ = lvl.on_item_down(
+                    cx.event().pointer_id(),
+                    PendingSubHover {
+                        submenu_id: None,
+                        open_sub: None,
+                    },
+                );
             }),
         }));
     }
-    mods.extend_list(with);
-
-    let expanded = sub.as_ref().map(|s| {
-        let s_open = s.open;
-        OptProp::Derived(Box::new(move || {
-            Some(if s_open.get() {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-    });
-
-    let mut b = Pressable::builder()
-        .disabled(Prop::Derived(Box::new(move || dis_copy.get())))
-        .role(AriaRole::MenuItem)
-        .aria_haspopup(AriaHasPopup::Menu)
-        .test_id(test_id)
-        .data_slot("menu-sub-trigger")
-        .class(class)
-        .nv_style(nv_style)
-        .with(mods)
-        .children(children);
-    if let Some(exp) = expanded {
-        b = b.aria_expanded(exp);
-    }
-    if let Some(cb) = toggle_cb {
-        b = b.on_press(cb);
-    }
-    #[cfg(feature = "overlays")]
-    if let Some(s) = sub.as_ref() {
-        b = b.node_ref(s.trigger_ref);
-    }
-    b.build()
-}
-
-/// Floating content panel for an open [`Sub`] submenu (`role="menu"`).
-#[component]
-pub fn SubContent(
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] class: Prop<StyleSpec>,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    children: ChildrenFn,
-) -> impl View {
-    let sub = try_use_context::<MenuSubContext>();
-    let tid_copy = test_id.into_copy();
-    let class_copy = class.into_copy();
-    let nv_copy = nv_style.into_copy();
-    let is_open = Prop::Derived(Box::new({
-        let sub = sub.clone();
-        move || sub.as_ref().is_some_and(|s| s.open.get())
-    }));
-
-    Show::new(is_open, move || {
-        let mut mods = ModifierList::new();
-        if let Some(s) = sub.as_ref() {
-            provide_context(s.level.clone());
-            #[cfg(feature = "overlays")]
-            {
-                if let Some(parent) = s.parent_level.clone() {
-                    mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                        event: InteractionEvent::PointerEnter,
-                        listener: Rc::new(move |_| parent.clear_corridor()),
-                    }));
-                }
-                let lvl_move = s.level.clone();
-                mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::PointerMove,
-                    listener: Rc::new(move |cx| {
-                        lvl_move.on_panel_move(PointerSample::from_event(cx.event()));
-                    }),
-                }));
-            }
-            let s_open_key = s.open;
-            let p_key = s.parent_level.clone();
-            let sid_key = s.id.clone();
-            mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-                event: InteractionEvent::KeyDown,
-                listener: Rc::new(move |cx| {
-                    if cx.event().key() == "ArrowLeft" {
-                        cx.stop_propagation();
-                        let _ = s_open_key.try_set(false);
-                        if let Some(pl) = p_key.as_ref()
-                            && untrack(|| pl.open_sub.get()).as_deref() == Some(sid_key.as_str())
-                        {
-                            let _ = pl.open_sub.try_set(None);
-                        }
-                    }
-                }),
-            }));
-        }
-        #[allow(unused_mut)]
-        let mut node = Node::new()
-            .test_id(move || tid_copy.get())
-            .data_slot("menu-sub-content")
-            .aria(AriaProps::new().role(AriaRole::Menu))
-            .class(move || class_copy.get())
-            .style(move || {
-                TypedStyle::new()
-                    .position_absolute()
-                    .inset_left(Dimension::Percent(100.0))
-                    .inset_top_px(0.0)
-                    .merge_opt(nv_copy.get().as_ref())
-            })
-            .with(mods);
-        #[cfg(feature = "overlays")]
-        if let Some(s) = sub.as_ref() {
-            node = node.node_ref(s.content_ref);
-        }
-        node.child(children.call())
-    })
 }

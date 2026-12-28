@@ -146,7 +146,9 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     ] {
         let src = idx.read_text(path).expect("read backend commit source");
         assert!(
-            src.contains("commit_frame") || src.contains("commit_with("),
+            src.contains("commit_frame")
+                || src.contains("commit_with(")
+                || src.contains("commit_scene_with("),
             "[INV:focus-unmount-recovery] {path} must commit through LaidOutScene::commit_frame"
         );
         for step in ["reconcile_focus_after_commit", "reconcile_overlays_if_needed"] {
@@ -157,14 +159,50 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
         }
     }
 
+    // Verify `HeadlessBackend::commit_scene_with` and `commit_with` both route directly into
+    // `commit_inner` -> `self.scene.commit_frame_with(...)` so Skia's `commit_scene_with` call
+    // genuinely stays on the single commit pipeline.
+    let headless_commit = idx
+        .read_text("packages/backends/headless/src/commit.rs")
+        .expect("read headless commit.rs");
+    for fn_name in ["pub fn commit_scene_with", "pub fn commit_with"] {
+        let start = headless_commit.find(fn_name).expect(fn_name);
+        let tail = &headless_commit[start..];
+        let body = &tail[..tail.find("\n    }").unwrap_or(tail.len())];
+        assert!(
+            body.contains("self.commit_inner("),
+            "[INV:focus-unmount-recovery] HeadlessBackend::{fn_name} must delegate to commit_inner"
+        );
+    }
+    let inner_start = headless_commit
+        .find("fn commit_inner")
+        .expect("commit_inner");
+    let inner_body = &headless_commit[inner_start..];
+    assert!(
+        inner_body.contains("self.scene.commit_frame_with("),
+        "[INV:focus-unmount-recovery] HeadlessBackend::commit_inner must commit through LaidOutScene::commit_frame_with"
+    );
+
     // Single-source overlay return-focus: Dialog/Sheet return focus travels via `Overlay::return_focus_id`
     // and shared `resolve_focus_recovery`, never via a Web-only DOM `data-nv-return-focus` branch.
-    for path in [
-        "packages/modules/web-html/web/src/overlay.rs",
-        "packages/framework/ui/src/components/overlays/dialog.rs",
-        "packages/framework/ui/src/components/overlays/sheet.rs",
-    ] {
-        let src = idx.read_text(path).expect("read overlay return-focus source");
+    let mut overlay_paths = vec![
+        "packages/modules/web-html/web/src/overlay.rs".to_owned(),
+        "packages/framework/ui/src/components/overlays/dialog.rs".to_owned(),
+    ];
+    let sheet_files: Vec<String> = idx
+        .rs_files_under("packages/framework/ui/src/components/overlays/sheet")
+        .into_iter()
+        .filter(|rel| !idx.is_test_tooling(rel))
+        .collect();
+    assert!(
+        !sheet_files.is_empty(),
+        "[INV:focus-unmount-recovery] expected sheet production sources under overlays/sheet/"
+    );
+    overlay_paths.extend(sheet_files);
+    for path in overlay_paths {
+        let src = idx
+            .read_text(&path)
+            .unwrap_or_else(|| panic!("read overlay return-focus source: {path}"));
         for banned in ["data-nv-return-focus", "nv-return-focus", "restore_overlay_focus"] {
             assert!(
                 !src.contains(banned),

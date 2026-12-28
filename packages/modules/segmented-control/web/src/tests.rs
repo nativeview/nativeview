@@ -2,7 +2,9 @@ use super::*;
 use nativeview_backend_web::css::CssClassNaming;
 use nativeview_backend_web::{StyleSheetCache, WebBackend};
 use nativeview_engine::StoreBackend;
-use nativeview_segmented_control::{SegmentOptionItem, SegmentedControlValue, SegmentedOptions};
+use nativeview_segmented_control::{
+    SegmentIndex, SegmentOptionItem, SegmentedControlValue, SegmentedOptions,
+};
 use nativeview_store::{ChangeSet, Length, Rgba};
 use nativeview_tables::tables::{AriaRole, Display, Layout, TextContent, Visual};
 
@@ -27,7 +29,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 2,
+        selected_index: SegmentIndex(2),
         disabled: false,
         label: "Calendar view".to_owned(),
         tint: Some(Rgba::rgb(37, 99, 235)),
@@ -38,7 +40,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "Non-focusable".to_owned(),
         tint: Some(Rgba::new(37, 99, 235, 40)),
@@ -51,7 +53,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "Custom tab".to_owned(),
         tint: None,
@@ -61,7 +63,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts.clone()),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: true,
         label: "Locked".to_owned(),
         tint: None,
@@ -75,7 +77,7 @@ fn segmented_control_web_renders_single_tab_stop_roving_buttons_and_preserves_co
     SegmentedControlValue {
         sizing_labels: opts.sizing_labels(),
         options: Some(opts),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "Custom group".to_owned(),
         tint: None,
@@ -193,7 +195,7 @@ fn segmented_control_web_tracks_commits_suppresses_redundant_click_and_compact_h
     SegmentedControlValue {
         sizing_labels: options.sizing_labels(),
         options: Some(options),
-        selected_index: 0,
+        selected_index: SegmentIndex(0),
         disabled: false,
         label: "Choice".to_owned(),
         tint: Some(Rgba::rgb(250, 204, 21)),
@@ -237,7 +239,7 @@ fn segmented_control_web_tracks_commits_suppresses_redundant_click_and_compact_h
 
     // Update selected_index -> committed state updates.
     let mut tx2 = store.tx();
-    tx2.edit::<SegmentedControl>(n).selected_index(2);
+    tx2.edit::<SegmentedControl>(n).selected_index(SegmentIndex(2));
     let mut changes2 = ChangeSet::default();
     tx2.commit_into(&mut changes2);
     web.commit(&store, &changes2).expect("commit 2");

@@ -100,7 +100,8 @@ pub use flat::op_str::{
 };
 pub use flat::record::{
     flat_record_words, FlatHeaderField, FlatRange, FlatRecordDesc, FlatRecordField, FlatRecordHeader,
-    FlatRecordList, FlatRecordShape, FlatRecordStr, FlatRecordTail, FlatStrPolicy, OutOfRange,
+    FlatRecordList, FlatRecordShape, FlatRecordStr, FlatRecordTail, FlatRecordWordSlices,
+    FlatStrPolicy, OutOfRange,
 };
 pub use flat::resource_uri::resource_uri_allowed;
 pub use flat::rules::{FlatRecordRules, FLAT_RECORD_MAX_SLOTS};
@@ -432,5 +433,76 @@ pub fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
+}
+
+/// Returns `true` when `byte` is a valid RFC 9110 / RFC 6455 / RFC 6265 HTTP token character
+/// (`tchar`: ASCII alphanumeric or `!#$%&'*+-.^_`|~`).
+#[inline]
+pub const fn is_http_tchar(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
+/// Lexically normalizes `.` and `..` components of `path` without touching the filesystem.
+pub fn lexical_normalize_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Standard IEEE 802.3 CRC-32 (`0xEDB8_8320`) used by PNG and ZIP streams.
+#[must_use]
+pub fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks
+/// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`), and Unicode line/paragraph
+/// separators (`U+2028..=U+2029`).
+#[must_use]
+#[inline]
+pub const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0080}'..='\u{009F}'
+            | '\u{061C}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
 }
 

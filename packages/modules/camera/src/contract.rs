@@ -23,16 +23,7 @@ fn check(ok: bool) -> Status {
     if ok { Ok(()) } else { Err(NvModStatus::InvalidArg) }
 }
 
-/// Runs `next` when `gate` passes, otherwise completes `on_done` with its error.
-fn gated<T>(gate: Status, on_done: Done<T>, next: impl FnOnce(Done<T>) -> Option<u64>) -> Option<u64> {
-    match gate {
-        Ok(()) => next(on_done),
-        Err(e) => {
-            on_done(Err(e));
-            None
-        }
-    }
-}
+use nativeview_abi::gated_mod_call as gated;
 
 /// A photo bound, when given, has no zero side.
 fn session_config(config: &CameraSessionConfig) -> Status {

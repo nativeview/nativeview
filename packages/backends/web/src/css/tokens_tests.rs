@@ -190,3 +190,10 @@ fn base_reset_suppresses_transitions_and_sheet_emits_at_property_rules() {
     assert_eq!(formatted[0].0, "--any");
     assert!(!formatted[0].1.contains("initial-value:initial"));
 }
+
+#[test]
+fn svg_leaves_default_to_local_css_pivots_without_rebasing_authored_transforms() {
+    let css = crate::css::NV_BASE_RESET_CSS;
+    assert!(css.contains(":where(:is(.nv svg,svg.nv) :is(path,rect,circle,ellipse"));
+    assert!(css.contains(":not([transform],[transform-origin])){transform-box:fill-box;transform-origin:center}"));
+}

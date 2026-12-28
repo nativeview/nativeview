@@ -5,11 +5,7 @@ use tree_sitter::Node;
 use crate::api::code_refs::ts_engine::signatures::primary_type_in_node;
 use crate::api::code_refs::ts_engine::{CallResolution, SemanticContext};
 
-pub(super) fn walk<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    eval(ctx, node, None, &[]);
-}
-
-fn eval<'a, 's>(
+pub(super) fn eval<'a, 's>(
     ctx: &mut SemanticContext<'a, 's>,
     node: Node<'_>,
     expected_ty: Option<usize>,
@@ -328,16 +324,4 @@ fn bind_dart_closure_param<'a, 's>(
     }
 }
 
-fn walk_type<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
-    match node.kind() {
-        "type_identifier" => {
-            ctx.resolve_type_ident(node);
-        }
-        _ => {
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                walk_type(ctx, child);
-            }
-        }
-    }
-}
+use super::walk_type_identifiers as walk_type;

@@ -102,14 +102,14 @@ fn parser_handles_empty_data_suppression_id_nul_retry_and_uncommitted_id() {
         .unwrap();
     let a = p.next_event().unwrap();
     assert_eq!(a.id, "100");
-    assert_eq!(a.retry_ms, Some(250));
+    assert_eq!(a.retry_ms, Some(nativeview_http::SseRetryMs(250)));
     assert_eq!(p.last_event_id(), "100");
 
     p.try_push_sse_bytes(b"id: bad\0id\nretry: -5\nretry: 12ms\ndata: b\n\n")
         .unwrap();
     let b = p.next_event().unwrap();
     assert_eq!(b.id, "100");
-    assert_eq!(b.retry_ms, Some(250));
+    assert_eq!(b.retry_ms, Some(nativeview_http::SseRetryMs(250)));
 
     // Mid-frame EOF after `id: 101` without blank line must NOT advance last_event_id!
     p.try_push_sse_bytes(b"id: 101\ndata: truncated").unwrap();
@@ -332,7 +332,7 @@ fn native_sse_retries_503_with_exponential_backoff_then_resumes_on_eof_with_head
     let e1 = sse.next_sse_event().unwrap().expect("event 1");
     assert_eq!(e1.id, "evt-1");
     assert_eq!(e1.data, "first");
-    assert_eq!(e1.retry_ms, Some(15));
+    assert_eq!(e1.retry_ms, Some(nativeview_http::SseRetryMs(15)));
 
     let e2 = sse.next_sse_event().unwrap().expect("event 2");
     assert_eq!(e2.id, "evt-2");

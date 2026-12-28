@@ -150,6 +150,21 @@ impl Corner {
         Self::BottomRight,
         Self::BottomLeft,
     ];
+
+    /// Mirrors horizontal corners when `rtl` is `true` for logical inline-end / inline-start
+    /// placement.
+    #[inline]
+    pub const fn resolve_for_rtl(self, rtl: bool) -> Self {
+        if !rtl {
+            return self;
+        }
+        match self {
+            Self::TopRight => Self::TopLeft,
+            Self::TopLeft => Self::TopRight,
+            Self::BottomRight => Self::BottomLeft,
+            Self::BottomLeft => Self::BottomRight,
+        }
+    }
 }
 
 /// Corner geometry profile matching CSS Backgrounds & Borders Level 4 `corner-shape`.
@@ -348,6 +363,36 @@ pub enum ShapeCmd {
     Close,
 }
 
+/// Fill rule used for arbitrary [`BoxShape::Path`] shapes (CSS `clip-path: path(...)` defaults
+/// to `NonZero`, whereas `BoxShape::path` / explicit `evenodd` uses `EvenOdd`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ShapeFillRule {
+    /// Even-odd parity fill rule (`evenodd`).
+    #[default]
+    EvenOdd = 0,
+    /// Non-zero winding fill rule (`nonzero`, CSS `path()` default).
+    NonZero = 1,
+}
+
+/// Arbitrary responsive path paired with its [`ShapeFillRule`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapePath {
+    /// Path command stream.
+    pub cmds: Arc<[ShapeCmd]>,
+    /// Fill rule (`EvenOdd` or `NonZero`).
+    pub fill_rule: ShapeFillRule,
+}
+
+impl core::ops::Deref for ShapePath {
+    type Target = [ShapeCmd];
+
+    #[inline]
+    fn deref(&self) -> &[ShapeCmd] {
+        &self.cmds
+    }
+}
+
 /// Unified responsive box shape defining fill, inner border, shadow, outline, overflow clip,
 /// and hit-testing geometry across every backend.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -397,11 +442,20 @@ pub enum BoxShape {
         /// Per-corner specifications `[TL, TR, BR, BL]`.
         corners: [CornerSpec; 4],
     },
-    /// Arbitrary responsive path (equivalent to CSS `shape(...)`).
-    Path(Arc<[ShapeCmd]>),
+    /// Arbitrary responsive path (equivalent to CSS `shape(...)` / `path(...)`).
+    Path(ShapePath),
 }
 
 impl BoxShape {
+    /// Returns the fill rule of this shape (`EvenOdd` for all geometric shapes, authored rule for
+    /// [`BoxShape::Path`]).
+    #[inline]
+    pub const fn fill_rule(&self) -> ShapeFillRule {
+        match self {
+            Self::Path(p) => p.fill_rule,
+            _ => ShapeFillRule::EvenOdd,
+        }
+    }
     /// Returns `true` when this shape is [`BoxShape::None`].
     #[inline]
     pub const fn is_none(&self) -> bool {

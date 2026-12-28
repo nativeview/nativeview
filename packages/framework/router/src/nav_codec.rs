@@ -239,7 +239,7 @@ pub fn decode_nav_packet_ref(bytes: &[u8]) -> Result<NavPacketRef<'_>, NavDecode
     }
     let raw_action = r.read_u8().map_err(|_| NavDecodeError::Truncated)?;
     let action =
-        NavigationAction::try_from_u8(raw_action)
+        NavigationAction::try_from_u32(u32::from(raw_action))
             .ok_or(NavDecodeError::InvalidAction(raw_action))?;
     let flags = r.read_u8().map_err(|_| NavDecodeError::Truncated)?;
     if (flags & !NAV_KNOWN_FLAGS_MASK) != 0 {

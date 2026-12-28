@@ -178,7 +178,7 @@ impl DirectWireSink for GuestWireSink {
             .pending_calls
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&tag.call_id)
+            .remove(&tag.call_id.raw())
         else {
             return;
         };

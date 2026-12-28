@@ -421,10 +421,12 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
         tag: u32,
     }
     struct IconSys;
-    impl SkiaTableSystem for IconSys {
+    impl crate::CompositorTableSystem for IconSys {
         fn slot(&self) -> TableSlot {
             TestIcon::slot()
         }
+    }
+    impl SkiaTableSystem for IconSys {
         fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
             // Only a 4x4 red square inside a 20x20 plugin rect; outer pixels stay transparent.
             fill_test_rect(target, (8.0, 8.0, 4.0, 4.0), ColorRgba::rgb(255, 0, 0));
@@ -478,6 +480,9 @@ mod cache_invalidation_tests;
 
 #[path = "cache/plugin_invalidation_tests.rs"]
 mod cache_plugin_invalidation_tests;
+
+#[path = "cache/reactive_plugin_tests.rs"]
+mod cache_reactive_plugin_tests;
 
 #[path = "cache/pass2_tests.rs"]
 mod cache_pass2_tests;

@@ -1,9 +1,15 @@
 //! Widget-specific `NvTable` definitions (`WidgetStyle`, `WidgetAction`) and canonical
 //! `WidgetActionPayload` `FlatResource`.
 
+use core::fmt;
+
 use nativeview_codec::{read_flat_op_padded_bytes, write_flat_op_bytes_words, NvCodec};
 use nativeview_hash::Key64;
-use nativeview_store::{FlatResource, NodeId, NvTable, Res, Str, Transaction, ValidatedWords, WordEnum};
+use nativeview_store::{
+    word_newtype, FlatResource, NodeId, NvTable, Res, Str, Transaction, ValidatedWords, WordEnum,
+};
+
+use crate::domain::WidgetActionId;
 
 /// Maximum serialized byte length of a [`WidgetActionPayload`] (`4 KiB`, matching `MAX_OP_BYTES`).
 pub const MAX_ACTION_PAYLOAD_BYTES: usize = 4_096;
@@ -100,6 +106,78 @@ pub enum WidgetActionCodec {
     RpcCbor = 1,
 }
 
+word_newtype! {
+    /// Typed bitmask of `WIDGET_STYLE_*` flags stored in [`WidgetStyle::style_flags`].
+    pub struct WidgetStyleFlags(pub u8);
+}
+
+impl WidgetStyleFlags {
+    /// Empty widget style flag set (`0`).
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the raw `u8` bitmask.
+    #[inline]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` bitmask.
+    #[inline]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+word_newtype! {
+    /// Typed state transition animation duration in milliseconds stored in [`WidgetStyle::anim_duration_ms`].
+    pub struct WidgetAnimDurationMs(pub u16);
+}
+
+impl WidgetAnimDurationMs {
+    /// Platform default animation duration (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the duration in milliseconds.
+    #[inline]
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the duration in milliseconds.
+    #[inline]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl fmt::Display for WidgetAnimDurationMs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+word_newtype! {
+    /// Typed bitmask of `WIDGET_ACTION_*` flags stored in [`WidgetAction::action_flags`].
+    pub struct WidgetActionFlags(pub u8);
+}
+
+impl WidgetActionFlags {
+    /// Empty widget action flag set (`0`).
+    pub const EMPTY: Self = Self(0);
+
+    /// Returns the raw `u8` bitmask.
+    #[inline]
+    pub const fn raw(self) -> u8 {
+        self.0
+    }
+
+    /// Returns the raw `u8` bitmask.
+    #[inline]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 /// Sparse widget-only rendering hints (`nv.widget.style`, 4 words = 16 B).
 ///
 /// Separate from core `nv.adaptive_paint` so `nativeview-ui` stays zero-dependency on `nativeview-widgets`.
@@ -108,7 +186,7 @@ pub enum WidgetActionCodec {
 pub struct WidgetStyle {
     /// Bitmask of `WIDGET_STYLE_*` flags (`ACCENTABLE | PRIVACY_SENSITIVE | CONTAINER_RELATIVE_SHAPE | MONOSPACED_DIGIT`).
     #[effect(paint)]
-    pub style_flags: u8,
+    pub style_flags: WidgetStyleFlags,
     /// Image accent rendering mode in tinted/accented widget surfaces.
     #[effect(paint)]
     pub image_accent_mode: ImageAccentMode,
@@ -120,7 +198,7 @@ pub struct WidgetStyle {
     pub presence_transition: WidgetPresenceTransition,
     /// Optional state transition duration in milliseconds (`0` = platform default; clamped `<= 2000` ms).
     #[effect(paint)]
-    pub anim_duration_ms: u16,
+    pub anim_duration_ms: WidgetAnimDurationMs,
     /// Optional state transition timing curve (`Default` inherits platform `.smooth`).
     #[effect(paint)]
     pub anim_curve: WidgetAnimCurve,
@@ -223,7 +301,7 @@ pub struct WidgetAction {
     pub action_schema_hash: u64,
     /// Bitmask of `WIDGET_ACTION_*` flags (`TAKES_TOGGLE_BOOL | OPENS_APP`).
     #[effect(events)]
-    pub action_flags: u8,
+    pub action_flags: WidgetActionFlags,
     /// Payload codec (`WidgetActionCodec::NvCodec` or `WidgetActionCodec::RpcCbor`).
     #[effect(events)]
     pub codec: WidgetActionCodec,
@@ -240,9 +318,9 @@ impl WidgetStyleValue {
     #[inline]
     const fn with_style_flag(mut self, flag: u8, enabled: bool) -> Self {
         if enabled {
-            self.style_flags |= flag;
+            self.style_flags.0 |= flag;
         } else {
-            self.style_flags &= !flag;
+            self.style_flags.0 &= !flag;
         }
         self
     }
@@ -296,11 +374,11 @@ impl WidgetStyleValue {
     /// [`MAX_WIDGET_ANIM_DURATION_MS`] = 2000 ms).
     #[inline]
     pub const fn anim_duration_ms(mut self, ms: u16) -> Self {
-        self.anim_duration_ms = if ms > MAX_WIDGET_ANIM_DURATION_MS {
+        self.anim_duration_ms = WidgetAnimDurationMs(if ms > MAX_WIDGET_ANIM_DURATION_MS {
             MAX_WIDGET_ANIM_DURATION_MS
         } else {
             ms
-        };
+        });
         self
     }
 
@@ -328,7 +406,7 @@ impl WidgetStyleValue {
 /// Ergonomic value builder for writing [`WidgetAction`] rows into a `NodeStore` transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetActionRow {
-    pub action_id: u64,
+    pub action_id: WidgetActionId,
     pub schema_hash: u64,
     pub flags: u8,
     pub codec: WidgetActionCodec,
@@ -343,7 +421,7 @@ impl WidgetActionRow {
     pub fn write_parts(
         tx: &mut Transaction<'_>,
         node: NodeId,
-        action_id: u64,
+        action_id: WidgetActionId,
         schema_hash: u64,
         flags: u8,
         codec: WidgetActionCodec,
@@ -354,9 +432,9 @@ impl WidgetActionRow {
             return false;
         }
         tx.edit::<WidgetAction>(node)
-            .action_id(action_id)
+            .action_id(action_id.0)
             .action_schema_hash(schema_hash)
-            .action_flags(flags)
+            .action_flags(WidgetActionFlags(flags))
             .codec(codec)
             .route(route);
         tx.set_resource_with(node, WidgetAction::PAYLOAD, |out| {

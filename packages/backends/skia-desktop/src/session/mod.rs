@@ -3,7 +3,9 @@
 //! keyboard/IME dispatch methods live in [`crate::input`].
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_backend_skia::gpu::{FrameTelemetry, MemoryPressureLevel};
@@ -102,14 +104,17 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) drag: crate::drag::DragSession,
     pub(crate) debug_overlay: Box<dyn DebugOverlayHost>,
     pub(crate) transient_overlay: Option<Box<dyn TransientOverlayHost>>,
-    pub(crate) transient_overlay_suppress_up: bool,
-    /// The touch contact the open overlay took on its down: the scene never hears of it.
+    pub(crate) transient_overlay_mouse: crate::pointer::overlay_scrub::TransientOverlayMouseState,
+    /// Optional touch contact latched by an open transient overlay.
     pub(crate) transient_overlay_touch: Option<u32>,
     #[cfg(feature = "devtools")]
     pub(crate) devtools: nativeview_layout::DevToolsAgent,
     pub(crate) picker_suppress_up: bool,
     pub(crate) text_exchange: Box<dyn TextExchange>,
+    pub(crate) paste_snapshot_scratch: nativeview_engine::PasteClipboardSnapshot,
+    pub(crate) canvas_selection: crate::input::selection::SceneTextSelectionState,
     pub(crate) status_banner: Option<String>,
+    pub(crate) pending_dev_statuses: Vec<String>,
     pub(crate) show_hud: bool,
     pub(crate) last_frame_bytes: Vec<u8>,
     pub(crate) frame_counter: FrameId,
@@ -118,15 +123,13 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) a11y_dirty_nodes: Vec<NodeId>,
     pub(crate) a11y_needs_full_sync: bool,
     pub(crate) last_telemetry: Option<FrameTelemetry>,
-    /// Wall-clock instant of the previous animation tick (`None` while idle).
     pub(crate) frame_clock: nativeview_engine::ext::frame::FrameClock,
-    pub(crate) monotonic_origin: Instant,
+    #[cfg(not(target_os = "macos"))] pub(crate) monotonic_origin: Instant,
+    #[cfg(target_os = "macos")] pub(crate) monotonic_origin_ns: u64,
     pub(crate) tick_wake_bridge: Arc<nativeview_engine::WakeBridge>,
     pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
     pub(crate) app_tick_hooks: SharedTickHooks,
-    /// When the app's own frame-clock work ([`DesktopApp::tick`]) is due, on the tick clock.
     pub(crate) app_deadline: nativeview_engine::FrameDeadline,
-    /// Reusable event batch scratch buffer for zero-alloc keydown, scroll, & focus dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
     /// Reusable deduplicated node list across coalesced wheel/scroll input steps.
     pub(crate) scroll_changed_scratch: Vec<NodeId>,
@@ -137,8 +140,7 @@ pub struct DesktopSession<A: DesktopApp> {
     /// Pre-dispatch key interceptors (`crate::key_routing`) and the consuming one's result.
     pub(crate) key_interceptors: crate::key_routing::ShellKeyInterceptors<A>,
     pub(crate) key_route: crate::key_routing::KeyRouteResult,
-    pub(crate) gpu_surface: Option<GpuSurface>,
-    pub(crate) last_font_scale_x1000: Option<u16>,
+    pub(crate) gpu_surface: Option<GpuSurface>, pub(crate) last_font_scale_x1000: Option<u16>, pub(crate) last_keyboard_insets: Option<nativeview_abi::KeyboardInsets>,
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -265,13 +267,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             drag: crate::drag::DragSession::default(),
             debug_overlay: Box::new(NoopDebugOverlay),
             transient_overlay: None,
-            transient_overlay_suppress_up: false,
+            transient_overlay_mouse: Default::default(),
             transient_overlay_touch: None,
             #[cfg(feature = "devtools")]
             devtools: nativeview_layout::DevToolsAgent::new(),
             picker_suppress_up: false,
-            text_exchange: default_text_exchange(),
+            text_exchange: default_text_exchange(), paste_snapshot_scratch: Default::default(),
+            canvas_selection: crate::input::selection::SceneTextSelectionState::default(),
             status_banner: None,
+            pending_dev_statuses: Vec::new(),
             show_hud,
             last_frame_bytes,
             frame_counter: FrameId::ZERO,
@@ -281,7 +285,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_needs_full_sync: false,
             last_telemetry: None,
             frame_clock: nativeview_engine::ext::frame::FrameClock::new(),
-            monotonic_origin: Instant::now(),
+            #[cfg(not(target_os = "macos"))] monotonic_origin: Instant::now(),
+            #[cfg(target_os = "macos")] monotonic_origin_ns: crate::surface::vsync::mach_uptime_ns(),
             tick_wake_bridge,
             tick_hooks,
             app_tick_hooks,
@@ -292,8 +297,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),
-            gpu_surface: None,
-            last_font_scale_x1000: None,
+            gpu_surface: None, last_font_scale_x1000: None, last_keyboard_insets: None,
         };
         session
             .replica
@@ -606,6 +610,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             if !saw_queued && !self.app.uses_queued_wire_frames() {
                 let frame_id = self.retained_clock.next_frame(now_us());
+                self.app.set_host_text_measurer(self.replica.backend().host_text_measurer());
                 let bytes = self.app.render(frame_id);
                 if !bytes.is_empty() {
                     let prev_reset_epoch = self.replica.reset_epoch();
@@ -620,10 +625,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                             let _ = ov.dismiss(self.surface_id, TimestampUs(now_us()), None);
                         }
                     }
-                    self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
-                    self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_origin.elapsed().as_millis() as u64);
                     self.last_frame_bytes.clear();
                     self.last_frame_bytes.extend_from_slice(bytes);
+                    self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
+                    self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_now_ms());
                     self.pixel_buffer_dirty = true;
                 }
             }

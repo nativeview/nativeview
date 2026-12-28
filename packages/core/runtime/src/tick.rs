@@ -591,6 +591,12 @@ impl RuntimeInner {
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
 
+        if let Some(scene) = self.state.scene.as_mut()
+            && scene.set_display_corners(host_router.window_state().display_corners())
+        {
+            self.state.needs_publish = true;
+        }
+
         let changed = if self.state.headless {
             self.state.needs_publish = false;
             if has_changes {

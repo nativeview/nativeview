@@ -51,18 +51,11 @@ NvResolvedBoxBorders nvResolveBoxBorders(
   return NvBoxBordersView.resolve(baseWidth: bw, baseColor: bc, baseStyle: bs, borders: bb, isRtl: isRtl);
 }
 
-Path _dashPath(Path source, double onPx, double offPx) {
-  final out = Path();
-  for (final metric in source.computeMetrics()) {
-    var dist = 0.0;
-    while (dist < metric.length) {
-      final end = math.min(dist + onPx, metric.length);
-      out.addPath(metric.extractPath(dist, end), Offset.zero);
-      dist += onPx + offPx;
-    }
-  }
-  return out;
-}
+StrokeCap _strokeCap(int cap) => switch (cap) {
+      nvStrokeCapRound => StrokeCap.round,
+      nvStrokeCapSquare => StrokeCap.square,
+      _ => StrokeCap.butt,
+    };
 
 void _strokeStyledPath(
   Canvas canvas,
@@ -72,19 +65,42 @@ void _strokeStyledPath(
   double width,
   int rgba, {
   double? dashWidth,
+  NvDashPattern? dashPattern,
+  StrokeJoin join = StrokeJoin.miter,
 }) {
   if (!width.isFinite || width <= 0.0 || style == NvBorderStyle.none || (rgba >>> 24) == 0) return;
   paint
     ..style = PaintingStyle.stroke
     ..strokeWidth = width
-    ..strokeJoin = StrokeJoin.miter
-    ..strokeCap = style == NvBorderStyle.dotted ? StrokeCap.round : StrokeCap.butt
+    ..strokeJoin = join
+    ..strokeCap = StrokeCap.butt
     ..color = nvColor(rgba);
-  final pat = NvResolvedBoxBorders.dashPattern(style, dashWidth ?? width);
-  if (pat != null) {
-    canvas.drawPath(_dashPath(path, pat[0], pat[1]), paint);
-  } else {
+  if (style != NvBorderStyle.dashed && style != NvBorderStyle.dotted) {
     canvas.drawPath(path, paint);
+    return;
+  }
+  final dw = dashWidth ?? width;
+  for (final metric in path.computeMetrics()) {
+    final len = metric.length;
+    if (!len.isFinite || len <= 0.0) continue;
+    final rd = NvResolvedBoxBorders.resolveDashPattern(style, dw, len, dashPattern);
+    if (rd == null) {
+      paint.strokeCap = StrokeCap.butt;
+      canvas.drawPath(metric.extractPath(0.0, len), paint);
+      continue;
+    }
+    paint.strokeCap = _strokeCap(rd.cap);
+    final period = rd.on + rd.off;
+    final drawOn = (rd.cap != nvStrokeCapButt && rd.on < 0.01) ? math.min(0.01, rd.off * 0.5) : rd.on;
+    if (!(drawOn > 0.0) || !(period > 0.0)) continue;
+    final out = Path();
+    var dist = 0.0;
+    while (dist < len - 1e-3) {
+      final end = math.min(dist + drawOn, len);
+      out.addPath(metric.extractPath(dist, end), Offset.zero);
+      dist += period;
+    }
+    canvas.drawPath(out, paint);
   }
 }
 
@@ -122,7 +138,7 @@ void _paintPerSideEdges(Canvas canvas, Rect rect, Paint paint, NvResolvedBoxBord
         return;
       }
       scratch..reset()..moveTo(ax, ay)..lineTo(bx, by);
-      _strokeStyledPath(canvas, scratch, paint, s.style, s.width, s.color);
+      _strokeStyledPath(canvas, scratch, paint, s.style, s.width, s.color, dashPattern: rb.dash);
     }
     edge(rb.top, x0, y0 + rb.top.width * 0.5, x1, y0 + rb.top.width * 0.5, 0, 1);
     edge(rb.right, x1 - rb.right.width * 0.5, y0, x1 - rb.right.width * 0.5, y1, 1, 0);
@@ -159,14 +175,16 @@ void nvPaintResolvedBorders(
       final band = s.width / 3.0;
       canvas.save();
       canvas.clipPath(borderShapePath);
-      _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, band * 2.0, s.color);
+      _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, band * 2.0, s.color,
+          join: StrokeJoin.round);
       canvas.restore();
       if (borderShapeBytes != null && boxShapes != null && effects != null) {
         final inner = effects.shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: s.width - band);
         if (inner != null) {
           canvas.save();
           canvas.clipPath(inner);
-          _strokeStyledPath(canvas, inner, borderPaint, NvBorderStyle.solid, band * 2.0, s.color);
+          _strokeStyledPath(canvas, inner, borderPaint, NvBorderStyle.solid, band * 2.0, s.color,
+              join: StrokeJoin.round);
           canvas.restore();
         }
       }
@@ -176,19 +194,22 @@ void nvPaintResolvedBorders(
       if (borderShapeBytes != null && boxShapes != null && effects != null) {
         final mid = effects.shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: s.width * 0.5);
         if (mid != null) {
-          _strokeStyledPath(canvas, mid, borderPaint, s.style, s.width, s.color);
+          _strokeStyledPath(canvas, mid, borderPaint, s.style, s.width, s.color,
+              dashPattern: rb.dash, join: StrokeJoin.round);
           return;
         }
       }
       canvas.save();
       canvas.clipPath(borderShapePath);
-      _strokeStyledPath(canvas, borderShapePath, borderPaint, s.style, s.width * 2.0, s.color, dashWidth: s.width);
+      _strokeStyledPath(canvas, borderShapePath, borderPaint, s.style, s.width * 2.0, s.color,
+          dashWidth: s.width, dashPattern: rb.dash, join: StrokeJoin.round);
       canvas.restore();
       return;
     }
     canvas.save();
     canvas.clipPath(borderShapePath);
-    _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, s.width * 2.0, s.color);
+    _strokeStyledPath(canvas, borderShapePath, borderPaint, NvBorderStyle.solid, s.width * 2.0, s.color,
+        join: StrokeJoin.round);
     canvas.restore();
     return;
   }
@@ -224,7 +245,7 @@ void nvPaintResolvedBorders(
       final p = (continuous && r > 0.0)
           ? nvBoxPath(sr, r, true)
           : (Path()..addRRect(RRect.fromRectAndRadius(sr, Radius.circular(r))));
-      _strokeStyledPath(canvas, p, borderPaint, s.style, s.width, s.color);
+      _strokeStyledPath(canvas, p, borderPaint, s.style, s.width, s.color, dashPattern: rb.dash);
     }
     return;
   }
@@ -261,7 +282,7 @@ void nvPaintRingAndStyledOutline(
     final mid = off + w * 0.5;
     if (borderShapeBytes != null && boxShapes != null) {
       final path = effects.shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: -mid);
-      if (path != null) _strokeStyledPath(canvas, path, outlinePaint, style, w, rgba);
+      if (path != null) _strokeStyledPath(canvas, path, outlinePaint, style, w, rgba, join: StrokeJoin.round);
       return;
     }
     final sw = rect.width + 2.0 * mid, sh = rect.height + 2.0 * mid;

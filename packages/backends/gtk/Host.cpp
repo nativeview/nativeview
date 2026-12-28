@@ -1,5 +1,6 @@
 #include <nv/gtk/internal.hpp>
 #include <nv/host/environment.hpp>
+#include <nv/host/stacking.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -101,6 +102,7 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
       viewport_widget_, "notify::scale-factor", host::to_gcallback(&NvGtkHost::on_scale_notify), this);
 
   (void)session_->runtime().set_paragraph_measurer(&NvGtkHost::measure_trampoline, &NvGtkHost::hit_test_trampoline, this);
+  (void)session_->runtime().set_paragraph_placeholder_measurer(&NvGtkHost::layout_placeholders_trampoline, this);
   install_wake_poster();
   push_host_environment();
 #if GLIB_CHECK_VERSION(2, 64, 0)
@@ -299,13 +301,11 @@ bool NvGtkHost::tick_live_paint() noexcept {
 }
 
 void NvGtkHost::update_live_paint_timer() noexcept {
-  const bool want = !is_hibernated() && components_.has_live_paint();
-  if (want && live_paint_timer_id_ == 0u) {
-    live_paint_timer_id_ = g_timeout_add_seconds(1u, &NvGtkHost::on_live_paint_tick, this);
-  } else if (!want && live_paint_timer_id_ != 0u) {
-    g_source_remove(live_paint_timer_id_);
-    live_paint_timer_id_ = 0u;
-  }
+  const guint interval = is_hibernated() ? 0u : components_.live_paint_interval_ms();
+  if (live_paint_timer_id_ != 0u && interval == live_paint_interval_ms_) return;
+  if (live_paint_timer_id_ != 0u) g_source_remove(live_paint_timer_id_);
+  live_paint_interval_ms_ = interval;
+  live_paint_timer_id_ = interval == 0u ? 0u : g_timeout_add(interval, &NvGtkHost::on_live_paint_tick, this);
 }
 
 gboolean NvGtkHost::on_live_paint_tick(gpointer user_data) noexcept {
@@ -414,7 +414,12 @@ void NvGtkHost::sync_views() {
       if (guard) {
         had_scene = true;
         scene_ = &*guard;
+        const bool has_stacking = !promoted_nodes_.empty() || !stacking_candidates_.empty();
+        any_stacking_dirty_in_sync_ =
+            has_stacking && (!guard->reader().moved_indices().empty() || !guard->reader().removed_ids().empty());
+        pending_restack_.clear();
         const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
+        reconcile_stacking_promotions(guard->reader());
         modal_focus_.update(tree_.top_layer(), focused_node_id_);
         if (const uint32_t n = guard->reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
           focusable_facts_.resize(n);
@@ -430,6 +435,32 @@ void NvGtkHost::sync_views() {
         }
         const auto offs = guard->reader().scroll_offsets();
         published_scrolls.assign(offs.begin(), offs.end());
+        if (!sticky_index_.empty()) {
+          const host::SceneReader& sr = guard->reader();
+          sticky_index_.refresh_all(
+              sr,
+              [&](uint32_t sc_id) -> std::pair<float, float> {
+                if (auto* sc = tree_.find(sc_id); sc && *sc && (*sc)->kind == WidgetKind::Scrolled) {
+                  auto* sw = GTK_SCROLLED_WINDOW((*sc)->widget);
+                  GtkAdjustment* ha = gtk_scrolled_window_get_hadjustment(sw);
+                  const float max_x = ha ? static_cast<float>(std::max(0.0, gtk_adjustment_get_upper(ha) - gtk_adjustment_get_page_size(ha))) : 0.0f;
+                  return {host::native_scroll_x_to_core(ha ? static_cast<float>(gtk_adjustment_get_value(ha)) : 0.0f, max_x, (*sc)->is_rtl),
+                          static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)))};
+                }
+                const NvScrollOffset off = sr.scroll_offset(sc_id);
+                return {off.x, off.y};
+              },
+              [&](uint32_t nid, const host::StickyConstraint& c, float dx, float dy) {
+                if (auto* s = tree_.find(nid); s && *s && (*s)->widget != nullptr) {
+                  (*s)->sticky = c; (*s)->sticky_dx = dx; (*s)->sticky_dy = dy;
+                  const NvLayoutRect& loc = (*s)->effective_local();
+                  if (GtkWidget* p = gtk_widget_get_parent((*s)->widget)) {
+                    if (GTK_IS_FIXED(p)) place_in_fixed(p, **s, loc.x + dx, loc.y + dy);
+                    else gtk_widget_queue_allocate(p);
+                  }
+                }
+              });
+        }
         scene_ = nullptr;
       }
     }
@@ -440,10 +471,15 @@ void NvGtkHost::sync_views() {
     break;
   }
   update_scroll_extents();
-  const auto apply_adj = [](GtkNodeView& v, GtkAdjustment* adj, float target) {
+  const auto apply_adj = [](GtkNodeView& v, GtkAdjustment* adj, float target, bool rtl_x, bool is_x) {
     if (std::isnan(target) || adj == nullptr) return;
-    const double upper = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
-    const double clamped = std::clamp(static_cast<double>(target), 0.0, upper);
+    const double max_v = std::max(0.0, gtk_adjustment_get_upper(adj) - gtk_adjustment_get_page_size(adj));
+    if (is_x) {
+      v.logical_scroll_x = static_cast<double>(target);
+      v.last_hadj_max = max_v;
+    }
+    const double clamped = rtl_x ? static_cast<double>(host::core_scroll_x_to_native(target, static_cast<float>(max_v), true))
+                                 : std::clamp(static_cast<double>(target), 0.0, max_v);
     host::ScopedBoolFlag guard(v.scrolling_programmatically);
     gtk_adjustment_set_value(adj, clamped);
   };
@@ -453,8 +489,8 @@ void NvGtkHost::sync_views() {
     pending_scrolls_.erase(v->id);
     gtk_internal::cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
-    apply_adj(*v, gtk_scrolled_window_get_hadjustment(sw), v->pending_requested_x);
-    apply_adj(*v, gtk_scrolled_window_get_vadjustment(sw), v->pending_requested_y);
+    apply_adj(*v, gtk_scrolled_window_get_hadjustment(sw), v->pending_requested_x, v->is_rtl, true);
+    apply_adj(*v, gtk_scrolled_window_get_vadjustment(sw), v->pending_requested_y, false, false);
   }
   pending_scroll_requests_.clear();
   for (const NvScrollOffset& off : published_scrolls) {
@@ -465,12 +501,16 @@ void NvGtkHost::sync_views() {
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
     GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
     GtkAdjustment* vadj = gtk_scrolled_window_get_vadjustment(sw);
-    const bool dx = hadj != nullptr && std::abs(gtk_adjustment_get_value(hadj) - static_cast<double>(off.x)) > 0.5;
+    const double max_x = hadj != nullptr ? std::max(0.0, gtk_adjustment_get_upper(hadj) - gtk_adjustment_get_page_size(hadj)) : 0.0;
+    const double want_x = v->is_rtl ? static_cast<double>(host::core_scroll_x_to_native(off.x, static_cast<float>(max_x), true))
+                                    : static_cast<double>(off.x);
+    const bool dx = hadj != nullptr && (std::abs(gtk_adjustment_get_value(hadj) - want_x) > 0.5 ||
+                                        std::abs(static_cast<double>(off.x) - v->logical_scroll_x) > 0.5);
     const bool dy = vadj != nullptr && std::abs(gtk_adjustment_get_value(vadj) - static_cast<double>(off.y)) > 0.5;
     if (dx || dy) {
       gtk_internal::cancel_scroll_settle(*v);
-      if (dx) apply_adj(*v, hadj, off.x);
-      if (dy) apply_adj(*v, vadj, off.y);
+      if (dx) apply_adj(*v, hadj, off.x, v->is_rtl, true);
+      if (dy) apply_adj(*v, vadj, off.y, false, false);
     }
   }
   sync_aria_relations();
@@ -492,6 +532,52 @@ void NvGtkHost::sync_views() {
     if (!alive->load(std::memory_order_acquire)) return;
   }
   settle_overlay_focus();
+}
+
+static void place_or_alloc_gtk(GtkWidget* p, GtkNodeView& n) {
+  const NvLayoutRect& loc = n.effective_local();
+  if (GTK_IS_FIXED(p)) place_in_fixed(p, n, loc.x + n.sticky_dx, loc.y + n.sticky_dy);
+  else gtk_widget_queue_allocate(p);
+}
+
+void NvGtkHost::refresh_sticky(GtkNodeView& v, uint32_t index) {
+  bool toggled = false;
+  const host::SceneReader* sr = scene_ != nullptr ? &scene_->reader() : nullptr;
+  const bool moved = host::refresh_node_sticky(
+      sr, sticky_index_, v.id, index, v.sticky, v.sticky_dx, v.sticky_dy, toggled,
+      [&](uint32_t sc_id) -> std::pair<float, float> {
+        if (auto* sc = tree_.find(sc_id); sc && *sc && (*sc)->kind == WidgetKind::Scrolled) {
+          auto* sw = GTK_SCROLLED_WINDOW((*sc)->widget);
+          GtkAdjustment* ha = gtk_scrolled_window_get_hadjustment(sw);
+          const float max_x = ha ? static_cast<float>(std::max(0.0, gtk_adjustment_get_upper(ha) - gtk_adjustment_get_page_size(ha))) : 0.0f;
+          return {host::native_scroll_x_to_core(ha ? static_cast<float>(gtk_adjustment_get_value(ha)) : 0.0f, max_x, (*sc)->is_rtl),
+                  static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)))};
+        }
+        const NvScrollOffset off = sr ? sr->scroll_offset(sc_id) : NvScrollOffset{};
+        return {off.x, off.y};
+      });
+  if (GtkWidget* p = v.widget != nullptr ? gtk_widget_get_parent(v.widget) : nullptr) {
+    if (toggled) schedule_restack(p); else if (moved) place_or_alloc_gtk(p, v);
+  }
+}
+
+void NvGtkHost::sync_sticky_for_scrolled_widget(GtkNodeView& v) {
+  if (sticky_index_.empty() || v.widget == nullptr) return;
+  auto* sw = GTK_SCROLLED_WINDOW(v.widget);
+  GtkAdjustment* ha = gtk_scrolled_window_get_hadjustment(sw);
+  const float max_x = ha ? static_cast<float>(std::max(0.0, gtk_adjustment_get_upper(ha) - gtk_adjustment_get_page_size(ha))) : 0.0f;
+  update_sticky_for_scroller(v.id, host::native_scroll_x_to_core(ha ? static_cast<float>(gtk_adjustment_get_value(ha)) : 0.0f, max_x, v.is_rtl),
+                             static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw))));
+}
+
+void NvGtkHost::update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy) {
+  if (sticky_index_.empty()) return;
+  sticky_index_.update_scroller(scroller_id, sx, sy, [&](uint32_t nid, float dx, float dy) {
+    if (auto* s = tree_.find(nid); s && *s && (*s)->widget != nullptr) {
+      (*s)->sticky_dx = dx; (*s)->sticky_dy = dy;
+      if (GtkWidget* p = gtk_widget_get_parent((*s)->widget)) place_or_alloc_gtk(p, **s);
+    }
+  });
 }
 
 }  // namespace nv::gtk

@@ -18,6 +18,20 @@ static uint8_t nv_as_win_validate_badge(const uint8_t* ptr, size_t len) {
   return 1u;
 }
 
+static void store_badge(NvAsWinCore* core, const uint8_t* utf8_label, size_t label_len,
+                        uint8_t has_label) {
+  if (has_label != 0u && label_len > 0u) {
+    memcpy(core->badge_utf8, utf8_label, label_len);
+    core->badge_utf8[label_len] = 0u;
+    core->badge_len = label_len;
+    core->has_badge = 1u;
+  } else {
+    core->badge_utf8[0] = 0u;
+    core->badge_len = 0u;
+    core->has_badge = 0u;
+  }
+}
+
 #ifdef _WIN32
 static void nv_as_win_fill_opaque_alpha(uint32_t* pixels, size_t count) {
   size_t i;
@@ -119,6 +133,78 @@ static HICON nv_as_win_create_badge_icon(const wchar_t* text) {
   return icon;
 }
 
+/* Both shell operations run on the message window's thread. Only successful COM
+ * initialization is balanced by CoUninitialize in nv_as_win_teardown_on_ui. */
+static ITaskbarList3* nv_as_win_taskbar(NvAsWinCore* core) {
+  ITaskbarList3* taskbar = NULL;
+  HRESULT hr;
+  if (core->taskbar) return core->taskbar;
+  if (core->com_initialized == 0u) {
+    const HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(com_hr)) core->com_initialized = 1u;
+    else if (com_hr != RPC_E_CHANGED_MODE) return NULL;
+  }
+  hr = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER,
+                        &IID_ITaskbarList3, (void**)&taskbar);
+  if (FAILED(hr) || taskbar == NULL) {
+    return NULL;
+  }
+  hr = taskbar->lpVtbl->HrInit(taskbar);
+  if (FAILED(hr)) {
+    taskbar->lpVtbl->Release(taskbar);
+    return NULL;
+  }
+  /* A nested badge update may have initialized the cache during HrInit. */
+  if (core->taskbar) taskbar->lpVtbl->Release(taskbar);
+  else core->taskbar = taskbar;
+  return core->taskbar;
+}
+
+void nv_as_win_release_taskbar(NvAsWinCore* core) {
+  ITaskbarList3* taskbar = core->taskbar;
+  core->taskbar = NULL;
+  if (taskbar) taskbar->lpVtbl->Release(taskbar);
+}
+
+void nv_as_win_flush_progress(NvAsWinCore* core) {
+  nv_as_win_lock(core);
+  if (core->progress_flushing) {
+    core->progress_pending = 1u;
+    nv_as_win_unlock(core);
+    return;
+  }
+  ++core->taskbar_depth;
+  core->progress_flushing = 1u;
+  do {
+    HWND previous = core->progress_hwnd;
+    HWND target = core->alive && core->progress_visible ? (HWND)core->owner_hwnd : NULL;
+    const TBPFLAG state = core->progress_busy ? TBPF_INDETERMINATE :
+        core->progress_failed ? TBPF_ERROR : core->progress_paused ? TBPF_PAUSED : TBPF_NORMAL;
+    const uint8_t percent = core->percent;
+    ITaskbarList3* taskbar;
+    core->progress_pending = 0u;
+    nv_as_win_unlock(core);
+
+    /* STA calls pump messages. Never hold the lock over COM. A nested request
+     * only marks the snapshot dirty and the outer frame applies the latest one. */
+    taskbar = previous || target ? nv_as_win_taskbar(core) : NULL;
+    if (taskbar) {
+      if (previous != target && previous && IsWindow(previous))
+        (void)taskbar->lpVtbl->SetProgressState(taskbar, previous, TBPF_NOPROGRESS);
+      if (target && IsWindow(target)) {
+        if (state != TBPF_INDETERMINATE)
+          (void)taskbar->lpVtbl->SetProgressValue(taskbar, target, percent, 100u);
+        (void)taskbar->lpVtbl->SetProgressState(taskbar, target, state);
+      }
+    }
+    nv_as_win_lock(core);
+    if (taskbar) core->progress_hwnd = target;
+  } while (core->progress_pending);
+  core->progress_flushing = 0u;
+  nv_as_win_unlock(core);
+  nv_as_win_end_taskbar_call(core);
+}
+
 typedef struct NvAsWinBadgeCall {
   NvAsWinCore* core;
   HWND hwnd;
@@ -128,8 +214,7 @@ typedef struct NvAsWinBadgeCall {
   int32_t status;
 } NvAsWinBadgeCall;
 
-static void nv_as_win_apply_badge_on_ui(void* ctx) {
-  NvAsWinBadgeCall* call = (NvAsWinBadgeCall*)ctx;
+static void apply_badge(NvAsWinBadgeCall* call) {
   NvAsWinCore* core = call->core;
   ITaskbarList3* taskbar = NULL;
   HRESULT hr;
@@ -140,19 +225,8 @@ static void nv_as_win_apply_badge_on_ui(void* ctx) {
     call->status = NV_AS_WIN_UNSUPPORTED;
     return;
   }
-  if (core->com_initialized == 0u) {
-    const HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (com_hr == S_OK || com_hr == S_FALSE) core->com_initialized = 1u;
-  }
-  hr = CoCreateInstance(&CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER,
-                        &IID_ITaskbarList3, (void**)&taskbar);
-  if (FAILED(hr) || taskbar == NULL) {
-    call->status = NV_AS_WIN_UNSUPPORTED;
-    return;
-  }
-  hr = taskbar->lpVtbl->HrInit(taskbar);
-  if (FAILED(hr)) {
-    taskbar->lpVtbl->Release(taskbar);
+  taskbar = nv_as_win_taskbar(core);
+  if (!taskbar) {
     call->status = NV_AS_WIN_UNSUPPORTED;
     return;
   }
@@ -163,7 +237,6 @@ static void nv_as_win_apply_badge_on_ui(void* ctx) {
     if (wlen > 0 && wlen < 128) wide[wlen] = L'\0';
     next_icon = nv_as_win_create_badge_icon(wide);
     if (next_icon == NULL) {
-      taskbar->lpVtbl->Release(taskbar);
       call->status = NV_AS_WIN_INTERNAL_ERROR;
       return;
     }
@@ -171,7 +244,6 @@ static void nv_as_win_apply_badge_on_ui(void* ctx) {
   } else {
     hr = taskbar->lpVtbl->SetOverlayIcon(taskbar, call->hwnd, NULL, L"");
   }
-  taskbar->lpVtbl->Release(taskbar);
   if (FAILED(hr)) {
     if (next_icon != NULL) DestroyIcon(next_icon);
     call->status = NV_AS_WIN_UNSUPPORTED;
@@ -180,6 +252,20 @@ static void nv_as_win_apply_badge_on_ui(void* ctx) {
   if (core->overlay_icon != NULL) DestroyIcon(core->overlay_icon);
   core->overlay_icon = next_icon;
   call->status = NV_AS_WIN_OK;
+}
+
+static void nv_as_win_apply_badge_on_ui(void* ctx) {
+  NvAsWinBadgeCall* call = (NvAsWinBadgeCall*)ctx;
+  NvAsWinCore* core = call->core;
+  if (GetCurrentThreadId() != core->ui_tid) return;
+  ++core->taskbar_depth;
+  apply_badge(call);
+  nv_as_win_lock(core);
+  if (!core->alive) call->status = NV_AS_WIN_CANCELLED;
+  if (call->status == NV_AS_WIN_OK)
+    store_badge(core, call->utf8_label, call->label_len, call->has_label);
+  nv_as_win_unlock(core);
+  nv_as_win_end_taskbar_call(core);
 }
 #endif
 
@@ -202,24 +288,12 @@ int32_t nv_as_win_set_app_badge(
     call.status = NV_AS_WIN_UNSUPPORTED;
     invoke_rc = nv_as_win_invoke_on_ui(core, nv_as_win_apply_badge_on_ui, &call);
     if (invoke_rc != NV_AS_WIN_OK) return invoke_rc;
-    if (call.status != NV_AS_WIN_OK) return call.status;
+    return call.status;
   }
-  nv_as_win_lock(core);
-#endif
-  if (has_label != 0u && label_len > 0u) {
-    memcpy(core->badge_utf8, utf8_label, label_len);
-    core->badge_utf8[label_len] = 0u;
-    core->badge_len = label_len;
-    core->has_badge = 1u;
-  } else {
-    core->badge_utf8[0] = 0u;
-    core->badge_len = 0u;
-    core->has_badge = 0u;
-  }
-#ifdef _WIN32
-  nv_as_win_unlock(core);
-#endif
+#else
+  store_badge(core, utf8_label, label_len, has_label);
   return NV_AS_WIN_OK;
+#endif
 }
 
 size_t nv_as_win_badge_copy(const NvAsWinCore* core, uint8_t* out_buf, size_t cap) {
@@ -239,4 +313,21 @@ size_t nv_as_win_badge_copy(const NvAsWinCore* core, uint8_t* out_buf, size_t ca
   nv_as_win_unlock(core);
 #endif
   return len;
+}
+
+void nv_as_win_set_progress(NvAsWinCore* core, uint8_t visible, uint8_t busy,
+                            uint8_t failed, uint8_t paused, uint8_t percent) {
+#ifdef _WIN32
+  if (!core) return;
+  nv_as_win_lock(core);
+  core->progress_visible = visible;
+  core->progress_busy = busy;
+  core->progress_failed = failed;
+  core->progress_paused = paused;
+  core->percent = percent > 100u ? 100u : percent;
+  nv_as_win_queue_progress(core);
+  nv_as_win_unlock(core);
+#else
+  (void)core; (void)visible; (void)busy; (void)failed; (void)paused; (void)percent;
+#endif
 }

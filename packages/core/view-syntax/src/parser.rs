@@ -1,12 +1,14 @@
 //! Recursive-descent `view!` parser producing [`ViewBlock`] / [`ViewNode`] ASTs.
 
-use crate::ast::{CallNode, ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
+use crate::SyntaxError;
+use crate::ast::{
+    CallNode, ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode,
+};
 use crate::interp::analyze_string_literal;
 use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::scanner::{
     is_adjacent_double_pipe, is_control_keyword, skip_closure_return_type, token_expects_operand,
 };
-use crate::SyntaxError;
 
 /// Parses the contents of one `view! { ... }` macro body (without surrounding braces).
 pub fn parse_view_body(src: &str) -> Result<ViewBlock, SyntaxError> {
@@ -25,8 +27,16 @@ pub fn parse_call(lex: &Lex<'_>, pos: usize) -> Result<CallNode, SyntaxError> {
 pub fn parse_arg(lex: &Lex<'_>, pos: usize) -> Result<ViewArg, SyntaxError> {
     let parser = ViewParser { lex };
     // Lists do not nest without a delimiter, so the innermost open one ends the argument.
-    let end = (0..pos).rev().map(|open| lex.close(open)).find(|&close| close > pos).unwrap_or(lex.len());
-    match parser.parse_args(pos, parser.find_arg_end(pos, end))?.0.pop() {
+    let end = (0..pos)
+        .rev()
+        .map(|open| lex.close(open))
+        .find(|&close| close > pos)
+        .unwrap_or(lex.len());
+    match parser
+        .parse_args(pos, parser.find_arg_end(pos, end))?
+        .0
+        .pop()
+    {
         Some(arg) => Ok(arg),
         None => Err(parser.err_at(pos, "expected an argument")),
     }
@@ -130,14 +140,7 @@ impl<'a> ViewParser<'a> {
             let close = self.lex.close(pos);
             let span = ByteSpan::new(span_start, self.lex.tokens[close].end);
             let expr = self.expr_span(pos + 1, close);
-            return Ok((
-                ViewNode::Expr(ExprNode {
-                    attrs,
-                    expr,
-                    span,
-                }),
-                close + 1,
-            ));
+            return Ok((ViewNode::Expr(ExprNode { attrs, expr, span }), close + 1));
         }
         if self.lex.is_string_lit(pos) {
             let raw = self.lex.text(pos).to_owned();
@@ -198,10 +201,7 @@ impl<'a> ViewParser<'a> {
         pos += 1;
 
         let mut generics = None;
-        while pos + 2 < end
-            && self.lex.is_punct(pos, b':')
-            && self.lex.is_punct(pos + 1, b':')
-        {
+        while pos + 2 < end && self.lex.is_punct(pos, b':') && self.lex.is_punct(pos + 1, b':') {
             if self.lex.is_punct(pos + 2, b'<') {
                 let gt = self
                     .find_matching_angle_close(pos + 2, end)
@@ -228,7 +228,14 @@ impl<'a> ViewParser<'a> {
         } else {
             (None, None, None)
         };
-        let call = CallNode { leading_colon, path_segments, generics, path_span, args, args_span };
+        let call = CallNode {
+            leading_colon,
+            path_segments,
+            generics,
+            path_span,
+            args,
+            args_span,
+        };
         Ok((call, pos, first_pos_str_tok))
     }
 
@@ -238,7 +245,14 @@ impl<'a> ViewParser<'a> {
         end: usize,
     ) -> Result<(ElementNode, usize), SyntaxError> {
         let (call, mut pos, first_pos_str_tok) = self.parse_call(start, end)?;
-        let CallNode { leading_colon, path_segments, generics, path_span: tag_span, args, args_span } = call;
+        let CallNode {
+            leading_colon,
+            path_segments,
+            generics,
+            path_span: tag_span,
+            args,
+            args_span,
+        } = call;
 
         let text_arg = if !leading_colon
             && path_segments.len() == 1
@@ -452,10 +466,7 @@ impl<'a> ViewParser<'a> {
                     }
                 }
             }
-            if in_as_type
-                && angle_depth == 0
-                && !self.token_can_appear_in_type(cur, limit)
-            {
+            if in_as_type && angle_depth == 0 && !self.token_can_appear_in_type(cur, limit) {
                 in_as_type = false;
             }
             let is_group = self.lex.is_punct(cur, b'(')
@@ -520,5 +531,4 @@ impl<'a> ViewParser<'a> {
             _ => false,
         }
     }
-
 }

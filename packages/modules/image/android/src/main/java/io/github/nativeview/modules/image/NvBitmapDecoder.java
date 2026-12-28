@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Half-octave decode-bucket quantization and Android {@link ImageDecoder} / two-pass
  * {@link BitmapFactory} decoding helpers backing {@link NvBitmapCache}.
  */
-final class NvBitmapDecoder {
+public final class NvBitmapDecoder {
     static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NvImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
     static final int SYNC_INLINE_DECODE_MAX_BYTES = NvImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
     private static final int HTTP_CONNECT_TIMEOUT_MS = 10_000;
@@ -45,6 +45,35 @@ final class NvBitmapDecoder {
     private static final AtomicLong REMOTE_TMP_SEQ = new AtomicLong(1L);
     private static volatile boolean manifestLoaded = false;
     private static volatile NvAssetManifest cachedManifest = null;
+    /** Prefer GPU-resident {@code HARDWARE} bitmaps on API 26+ with automatic software fallback. */
+    static volatile boolean preferHardwareBitmaps = true;
+
+    /** Returns {@code true} when {@code bitmap} is backed by {@link Bitmap.Config#HARDWARE}. */
+    public static boolean isHardwareBitmap(Bitmap bitmap) {
+        return Build.VERSION.SDK_INT >= 26 && bitmap != null && bitmap.getConfig() == Bitmap.Config.HARDWARE;
+    }
+
+    /**
+     * Returns a software-readable {@link Bitmap}, copying {@code HARDWARE} bitmaps to
+     * {@code ARGB_8888}. Returns {@code null} when a hardware bitmap cannot be copied (callers
+     * must skip software drawing rather than passing a hardware bitmap to a software canvas).
+     */
+    public static Bitmap ensureSoftwareBitmap(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) return null;
+        if (!isHardwareBitmap(bitmap)) return bitmap;
+        try {
+            final Bitmap copy = bitmap.copy(Bitmap.Config.ARGB_8888, false);
+            return (copy != null && !isHardwareBitmap(copy)) ? copy : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Returns {@code bitmap} for hardware canvases, or a software copy (or {@code null}) for software canvases. */
+    public static Bitmap resolveForCanvas(Bitmap bitmap, boolean hardwareAccelerated) {
+        if (bitmap == null || bitmap.isRecycled()) return null;
+        return hardwareAccelerated ? bitmap : ensureSoftwareBitmap(bitmap);
+    }
 
     static float clampResizeMultiplier(float mult) {
         if (!Float.isFinite(mult) || mult <= 0f) return 1f;
@@ -458,7 +487,20 @@ final class NvBitmapDecoder {
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts), bounds.outWidth, bounds.outHeight);
+        Bitmap bmp = decodeByteArrayWithFallback(bytes, opts);
+        return decoded(bmp, bounds.outWidth, bounds.outHeight);
+    }
+
+    private static Bitmap decodeByteArrayWithFallback(byte[] bytes, BitmapFactory.Options opts) {
+        final boolean triedHw = Build.VERSION.SDK_INT >= 26 && opts.inPreferredConfig == Bitmap.Config.HARDWARE;
+        try {
+            final Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            if (bmp != null || !triedHw) return bmp;
+        } catch (Throwable ignored) {
+            if (!triedHw) return null;
+        }
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
     }
 
     /** The asset's byte length: its descriptor length when stored uncompressed, else the stream's remaining length. */
@@ -489,10 +531,21 @@ final class NvBitmapDecoder {
             BitmapFactory.decodeStream(in1, null, bounds);
         }
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
+        final boolean triedHw = Build.VERSION.SDK_INT >= 26 && opts.inPreferredConfig == Bitmap.Config.HARDWARE;
+        Bitmap bmp = null;
         // Always reopen AssetInputStream between passes (`reset()` is unsupported on compressed assets).
         try (InputStream in2 = assets.open(assetPath)) {
-            return decoded(BitmapFactory.decodeStream(in2, null, opts), bounds.outWidth, bounds.outHeight);
+            bmp = BitmapFactory.decodeStream(in2, null, opts);
+        } catch (Throwable ignored) {
+            if (!triedHw) throw ignored;
         }
+        if (bmp == null && triedHw) {
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            try (InputStream in3 = assets.open(assetPath)) {
+                bmp = BitmapFactory.decodeStream(in3, null, opts);
+            }
+        }
+        return decoded(bmp, bounds.outWidth, bounds.outHeight);
     }
 
     private static Decoded decodeFileScaled(String path, int reqW, int reqH, int fit) {
@@ -508,11 +561,25 @@ final class NvBitmapDecoder {
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(path, bounds);
         final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return decoded(BitmapFactory.decodeFile(path, opts), bounds.outWidth, bounds.outHeight);
+        final boolean triedHw = Build.VERSION.SDK_INT >= 26 && opts.inPreferredConfig == Bitmap.Config.HARDWARE;
+        Bitmap bmp = null;
+        try {
+            bmp = BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable ignored) {
+            if (!triedHw) return null;
+        }
+        if (bmp == null && triedHw) {
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            bmp = BitmapFactory.decodeFile(path, opts);
+        }
+        return decoded(bmp, bounds.outWidth, bounds.outHeight);
     }
 
-    private static BitmapFactory.Options buildSampleOptions(int rawW, int rawH, int reqW, int reqH, int fit) {
+    static BitmapFactory.Options buildSampleOptions(int rawW, int rawH, int reqW, int reqH, int fit) {
         final BitmapFactory.Options opts = new BitmapFactory.Options();
+        if (preferHardwareBitmaps && Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 28) {
+            opts.inPreferredConfig = Bitmap.Config.HARDWARE;
+        }
         final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
         if (bucket > 0 && rawW > 0 && rawH > 0) {
             final int maxDim = Math.max(rawW, rawH);
@@ -526,9 +593,21 @@ final class NvBitmapDecoder {
     private static Decoded decodeWithImageDecoder(ImageDecoder.Source source, int reqW, int reqH, int fit)
             throws IOException {
         if (Build.VERSION.SDK_INT < 28) return null;
+        if (preferHardwareBitmaps) {
+            try {
+                return decodeWithImageDecoderAllocator(source, reqW, reqH, fit, ImageDecoder.ALLOCATOR_HARDWARE);
+            } catch (Throwable ignored) {
+                // Fall back to software allocator on unsupported formats or non-HWUI environments.
+            }
+        }
+        return decodeWithImageDecoderAllocator(source, reqW, reqH, fit, ImageDecoder.ALLOCATOR_SOFTWARE);
+    }
+
+    private static Decoded decodeWithImageDecoderAllocator(
+            ImageDecoder.Source source, int reqW, int reqH, int fit, int allocator) throws IOException {
         final int[] raw = new int[2];
         final Bitmap bitmap = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            decoder.setAllocator(allocator);
             final int rawW = info.getSize().getWidth();
             final int rawH = info.getSize().getHeight();
             raw[0] = rawW;

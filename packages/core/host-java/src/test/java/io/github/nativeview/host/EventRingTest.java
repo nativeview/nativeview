@@ -21,6 +21,7 @@ final class EventRingTest {
         directSlabsAndViews(c);
         scrollSnapRoundTrip(c);
         androidKeys(c);
+        pasteAndVisibilityWireParity(c);
     }
 
     private static int node(int i) {
@@ -466,6 +467,40 @@ final class EventRingTest {
         c.that(AndroidKeys.key(29, 0x1F600).equals("\ud83d\ude00"), "astral character");
         c.that(AndroidKeys.key(9999, 0x80000041).equals("Unidentified"), "dead-key combining flag is not a character");
         c.that(AndroidKeys.key(9999, 0x110000).equals("Unidentified"), "invalid code point");
+    }
+
+    static void pasteAndVisibilityWireParity(Check c) {
+        final EventRingWriter w = new EventRingWriter(ByteBuffer.allocate(1024), 1);
+        final EventRingWriter.PasteFile[] files = new EventRingWriter.PasteFile[] {
+            new EventRingWriter.PasteFile("a.png", "image/png", new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47})
+        };
+        w.paste(node(5), 77L, "hi", "<b>x</b>", files, false, NvAbi.EVENT_FLAG_MOD_CTRL | NvAbi.EVENT_FLAG_UTF8_BYTES);
+        w.paste(node(5), 78L, "", null, null, true, 0);
+        w.visibility(node(6), 79L, true, 0.5f, 100f, 50f, true);
+        final ByteBuffer buf = w.buffer();
+        final EventRingReader r = new EventRingReader().attach(buf, w.length());
+        c.eq(r.count(), 3, "paste+visibility count");
+        c.eq(r.event(0), NvAbi.INTERACTION_EVENT_PASTE, "paste event id");
+        c.eq(r.flags(0), NvAbi.EVENT_FLAG_MOD_CTRL, "paste strips internal framing flags");
+        c.eq(r.payloadU32(0, 0), NvAbi.PASTE_FLAG_HAS_TEXT | NvAbi.PASTE_FLAG_HAS_HTML | NvAbi.PASTE_FLAG_HAS_FILES, "paste flags");
+        c.eq(r.payloadU32(0, 1), 1, "paste file count");
+        c.eq(r.payloadU32(0, 2), 2, "paste text len");
+        c.eq(r.payloadU32(0, 3), 8, "paste html len");
+        final byte[] actual = r.bytes(0);
+        final byte[] expected = new byte[] {
+            0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0,
+            'h', 'i', '<', 'b', '>', 'x', '<', '/', 'b', '>',
+            5, 0, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0,
+            'a', '.', 'p', 'n', 'g', 'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g',
+            (byte) 0x89, 0x50, 0x4E, 0x47
+        };
+        c.eq(actual.length, expected.length, "paste wire length");
+        for (int i = 0; i < expected.length; i++) c.eq(actual[i], expected[i], "paste byte " + i);
+        c.eq(r.payloadU32(1, 0), NvAbi.PASTE_FLAG_HAS_TEXT | NvAbi.PASTE_FLAG_TRUNCATED, "empty text + truncated flags");
+        c.eq(r.bytes(1).length, 0, "empty text paste has 0 arena bytes");
+        c.eq(r.event(2), NvAbi.LAYOUT_EVENT_VISIBILITY, "visibility event id");
+        c.eq(r.payloadU32(2, 0), NvAbi.VISIBILITY_FLAG_VISIBLE | NvAbi.VISIBILITY_FLAG_INITIAL, "visibility flags");
+        c.that(r.payloadF32(2, 1) == 0.5f && r.payloadF32(2, 2) == 100f && r.payloadF32(2, 3) == 50f, "visibility payload");
     }
 
 }

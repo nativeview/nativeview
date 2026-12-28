@@ -10,18 +10,21 @@
 //! - Always exposes `nv-error-kind` and `nv-invalidate` so cross-origin `FetchTransport` can
 //!   classify domain errors and apply cache invalidations.
 
+use crate::origin::Predicate;
+use crate::prepared::AdmittedOrigin;
 use bytes::Bytes;
 use http::header::{
     ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE,
-    ACCESS_CONTROL_REQUEST_METHOD, CONTENT_TYPE, ORIGIN, VARY,
+    ACCESS_CONTROL_REQUEST_METHOD, ORIGIN, VARY,
 };
+use http::request::Parts;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
-use nativeview_rpc::{RpcStatus, HEADER_ERROR_KIND, HEADER_INVALIDATE};
+use nativeview_rpc::{HEADER_ERROR_KIND, HEADER_INVALIDATE, RpcStatus};
 
 use crate::cache::strip_cookie_for_auth;
 use crate::csrf::{canonicalize_origin, origin_matches_canonical, single_header_str};
-use crate::response::{protocol_error_response, PreflightError};
+use crate::response::{PreflightError, protocol_error_response};
 
 const HDR_SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
@@ -50,9 +53,10 @@ const fn const_expose_headers() -> &'static str {
 ///     .max_age_secs(300);
 /// assert_eq!(cors.allowed_origins(), &["http://localhost:8080"]);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CorsPolicy {
     allowed_origins: Vec<String>,
+    predicate: Option<Predicate>,
     allowed_header_values: Vec<HeaderValue>,
     allow_credentials: bool,
     max_age_secs: u32,
@@ -82,7 +86,10 @@ impl CorsPolicy {
         for raw in origins {
             let raw_s = raw.into();
             let canonical = canonicalize_origin(&raw_s)?;
-            if !allowed_origins.iter().any(|existing| existing == &canonical) {
+            if !allowed_origins
+                .iter()
+                .any(|existing| existing == &canonical)
+            {
                 let hdr = HeaderValue::from_str(&canonical)
                     .map_err(|_| "canonical CORS origin is not a valid HTTP header value")?;
                 allowed_origins.push(canonical);
@@ -92,13 +99,46 @@ impl CorsPolicy {
         if allowed_origins.is_empty() {
             return Err("CorsPolicy::allow_origins requires at least one origin");
         }
-        Ok(Self {
+        Ok(Self::new(allowed_origins, allowed_header_values, None))
+    }
+
+    /// Check the canonical origin against a tenant-specific predicate on every request.
+    /// Both OPTIONS and the actual RPC go through this decision. An error in the
+    /// tenant lookup should return false. Use trusted extensions for tenant identity.
+    ///
+    /// ```
+    /// use nativeview_server::CorsPolicy;
+    /// struct TenantOrigin(String);
+    /// let policy = CorsPolicy::dynamic(|origin, parts| Box::pin(async move {
+    ///     parts.extensions.get::<TenantOrigin>().is_some_and(|tenant| tenant.0 == origin)
+    /// }));
+    /// ```
+    pub fn dynamic(
+        predicate: impl for<'a> Fn(&'a str, &'a Parts) -> nativeview_rpc::BoxFuture<'a, bool>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self::new(
+            Vec::new(),
+            Vec::new(),
+            Some(Predicate(std::sync::Arc::new(predicate))),
+        )
+    }
+
+    fn new(
+        allowed_origins: Vec<String>,
+        allowed_header_values: Vec<HeaderValue>,
+        predicate: Option<Predicate>,
+    ) -> Self {
+        Self {
+            predicate,
             allowed_origins,
             allowed_header_values,
             allow_credentials: true,
             max_age_secs: 600,
             max_age_header: HeaderValue::from_static("600"),
-        })
+        }
     }
 
     /// Controls `Access-Control-Allow-Credentials: true` (default: `true`).
@@ -145,11 +185,45 @@ impl CorsPolicy {
             .position(|allowed| origin_matches_canonical(allowed, trimmed)))
     }
 
-    /// Validates an `OPTIONS` CORS preflight request and returns the matching `origin_idx`.
-    pub(crate) fn check_preflight(&self, headers: &HeaderMap) -> Result<usize, &'static str> {
-        let origin_idx = self
-            .match_origin(headers)?
+    pub(crate) async fn admit(
+        &self,
+        parts: &Parts,
+    ) -> Result<Option<AdmittedOrigin>, &'static str> {
+        if let Some(predicate) = &self.predicate {
+            let Some(raw) = single_header_str(&parts.headers, ORIGIN)? else {
+                return Ok(None);
+            };
+            return predicate
+                .admit(raw, parts)
+                .await
+                .map(|s| {
+                    HeaderValue::from_maybe_shared(Bytes::from(s))
+                        .map(AdmittedOrigin::Dynamic)
+                        .map_err(|_| "invalid Origin")
+                })
+                .transpose();
+        }
+        Ok(self
+            .match_origin(&parts.headers)?
+            .map(AdmittedOrigin::Static))
+    }
+
+    fn value<'a>(&'a self, origin: &'a AdmittedOrigin) -> Option<&'a HeaderValue> {
+        match origin {
+            AdmittedOrigin::Static(idx) => self.allowed_header_values.get(*idx),
+            AdmittedOrigin::Dynamic(value) => Some(value),
+        }
+    }
+
+    pub(crate) async fn check_preflight(
+        &self,
+        parts: &Parts,
+    ) -> Result<AdmittedOrigin, &'static str> {
+        let origin = self
+            .admit(parts)
+            .await?
             .ok_or("CORS preflight Origin is not allowed")?;
+        let headers = &parts.headers;
         let req_method = single_header_str(headers, ACCESS_CONTROL_REQUEST_METHOD)?
             .ok_or("CORS preflight requires Access-Control-Request-Method")?;
         let trimmed = req_method.trim();
@@ -158,12 +232,12 @@ impl CorsPolicy {
         {
             return Err("CORS preflight only permits GET and POST");
         }
-        Ok(origin_idx)
+        Ok(origin)
     }
 
-    /// Builds a `204 No Content` CORS preflight response for a validated `origin_idx`.
-    pub(crate) fn preflight_response(&self, origin_idx: usize) -> Response<Bytes> {
-        let Some(origin_hdr) = self.allowed_header_values.get(origin_idx) else {
+    /// Builds a `204 No Content` CORS preflight response for a validated origin.
+    pub(crate) fn preflight_response(&self, origin: AdmittedOrigin) -> Response<Bytes> {
+        let Some(origin_hdr) = self.value(&origin) else {
             return protocol_error_response(RpcStatus::Internal, "invalid CORS origin index");
         };
         let mut resp = Response::builder()
@@ -185,10 +259,10 @@ impl CorsPolicy {
         resp
     }
 
-    /// Attaches CORS response headers for an already-validated `origin_idx` with zero string
+    /// Attaches CORS response headers for an already-validated origin with zero string
     /// allocation.
-    pub(crate) fn apply_origin_headers(&self, origin_idx: usize, resp: &mut Response<Bytes>) {
-        let Some(origin_hdr) = self.allowed_header_values.get(origin_idx) else {
+    pub(crate) fn apply_origin_headers(&self, origin: AdmittedOrigin, resp: &mut Response<Bytes>) {
+        let Some(origin_hdr) = self.value(&origin) else {
             return;
         };
         let headers = resp.headers_mut();
@@ -206,55 +280,34 @@ impl CorsPolicy {
         append_vary_origin(headers);
     }
 
-    /// Validates non-simple binary RPC headers for an admitted cross-origin `origin_idx`,
+    /// Validates non-simple binary RPC headers for an admitted origin,
     /// stripping `Cookie` when Bearer auth is present, `allow_credentials(false)`, or
     /// `CsrfPolicy::bearer_only()`.
     pub(crate) fn check_rpc_headers(
         &self,
         headers: &mut HeaderMap,
         expected_content_type: &str,
-        origin_idx: usize,
         csrf_allows_cookies: bool,
     ) -> Result<(), PreflightError> {
-        let raw_ct = single_header_str(headers, CONTENT_TYPE)
-            .map_err(|_| {
-                PreflightError::protocol(
-                    RpcStatus::UnsupportedMediaType,
-                    "duplicate or invalid Content-Type header",
-                )
-                .with_cors_origin(Some(origin_idx))
-            })?
-            .ok_or_else(|| {
-                PreflightError::protocol(RpcStatus::UnsupportedMediaType, "missing Content-Type header")
-                    .with_cors_origin(Some(origin_idx))
-            })?;
-        let essence = raw_ct.split(';').next().unwrap_or("").trim();
-        if !essence.eq_ignore_ascii_case(expected_content_type) {
-            return Err(PreflightError::protocol(
-                RpcStatus::UnsupportedMediaType,
-                "unexpected Content-Type media type",
-            )
-            .with_cors_origin(Some(origin_idx)));
-        }
-        self.check_auth_and_fetch_metadata(headers, origin_idx, csrf_allows_cookies)
+        crate::CsrfPolicy::check_media_type(headers, expected_content_type)
+            .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
+        self.check_auth_and_fetch_metadata(headers, csrf_allows_cookies)
     }
 
-    /// Validates `GET` query RPC headers for an admitted cross-origin `origin_idx` (no
+    /// Validates `GET` query RPC headers for an admitted origin (no
     /// `Content-Type` requirement since `GET` carries no body), stripping `Cookie` when Bearer
     /// auth is present, `allow_credentials(false)`, or `CsrfPolicy::bearer_only()`.
     pub(crate) fn check_get_rpc_headers(
         &self,
         headers: &mut HeaderMap,
-        origin_idx: usize,
         csrf_allows_cookies: bool,
     ) -> Result<(), PreflightError> {
-        self.check_auth_and_fetch_metadata(headers, origin_idx, csrf_allows_cookies)
+        self.check_auth_and_fetch_metadata(headers, csrf_allows_cookies)
     }
 
     fn check_auth_and_fetch_metadata(
         &self,
         headers: &mut HeaderMap,
-        origin_idx: usize,
         csrf_allows_cookies: bool,
     ) -> Result<(), PreflightError> {
         let _ = single_header_str(headers, &HDR_SEC_FETCH_SITE).map_err(|_| {
@@ -262,20 +315,15 @@ impl CorsPolicy {
                 RpcStatus::PermissionDenied,
                 "duplicate or invalid Sec-Fetch-Site header",
             )
-            .with_cors_origin(Some(origin_idx))
         })?;
-        strip_cookie_for_auth(
-            headers,
-            self.allow_credentials && csrf_allows_cookies,
-            Some(origin_idx),
-        )?;
+        strip_cookie_for_auth(headers, self.allow_credentials && csrf_allows_cookies)?;
         Ok(())
     }
 
     /// Attaches CORS response headers if `req_headers` contains a single allowed `Origin`.
     pub(crate) fn apply_if_allowed(&self, req_headers: &HeaderMap, resp: &mut Response<Bytes>) {
         if let Ok(Some(idx)) = self.match_origin(req_headers) {
-            self.apply_origin_headers(idx, resp);
+            self.apply_origin_headers(AdmittedOrigin::Static(idx), resp);
         }
     }
 }

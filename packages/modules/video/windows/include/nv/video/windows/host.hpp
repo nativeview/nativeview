@@ -4,6 +4,7 @@
 // macOS/Linux with honest `supported = false`).
 #pragma once
 
+#include <nv/media_fit/placement.hpp>
 #include <nv/video/VideoHybridSpec.generated.hpp>
 
 #include <cstddef>
@@ -21,10 +22,14 @@ class WinVideoRegistry;
 /// Attaches a session's MFPlay renderer onto child `host_hwnd` (opaque `HWND` as `void*`).
 bool attach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
                          void* host_hwnd, uint32_t fit) noexcept;
+bool attach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
+                         void* host_hwnd, const nv::media_fit::Framing& framing) noexcept;
 
-/// Triggers `IMFPMediaPlayer::UpdateVideo()` and aspect-ratio sync after resize/fit updates.
+/// Triggers `IMFPMediaPlayer::UpdateVideo()` and framing/aspect-ratio sync after resize/fit updates.
 void update_session_video(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
                           uint32_t fit) noexcept;
+void update_session_video(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,
+                          const nv::media_fit::Framing& framing) noexcept;
 
 /// Detaches a session from `host_hwnd` (pausing if `allow_background_audio == false`).
 void detach_session_hwnd(const std::shared_ptr<WinVideoRegistry>& registry, uint32_t session_id,

@@ -196,14 +196,10 @@ inline void draw_styled_text_decorations(ID2D1RenderTarget* rt, ID2D1Factory* fa
       brush = radial;
     }
   } else {
-    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-    const float dx = std::sin(f.angle_deg * kDegToRad), dy = -std::cos(f.angle_deg * kDegToRad);
-    const float half = 0.5f * (std::fabs(r.width * dx) + std::fabs(r.height * dy));
-    const float cx = r.x + 0.5f * r.width, cy = r.y + 0.5f * r.height;
+    const auto gl = host::gradient_line_endpoints(r.x, r.y, r.width, r.height, f.angle_deg);
     Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> linear;
     if (SUCCEEDED(rt->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx * half, cy - dy * half),
-                                                D2D1::Point2F(cx + dx * half, cy + dy * half)),
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(gl[0], gl[1]), D2D1::Point2F(gl[2], gl[3])),
             collection.Get(), &linear))) {
       brush = linear;
     }
@@ -280,7 +276,7 @@ inline void draw_text_layout(ID2D1RenderTarget* rt, IDWriteTextLayout* layout, D
     if (pg != nullptr) pg->Release();
     return nullptr;
   }
-  sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+  sink->SetFillMode(host::box_shape_is_nonzero(bytes) ? D2D1_FILL_MODE_WINDING : D2D1_FILL_MODE_ALTERNATE);
   bool in_figure = false;
   uint32_t verbs = 0u;
   const bool ok =
@@ -334,7 +330,7 @@ inline void stroke_rect_or_rrect(ID2D1RenderTarget* rt, ID2D1Factory* factory, I
 inline void stroke_box_shape_band_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
                                       D2DPaintCache& cache, const Rect& box, const Rect& clip_bounds,
                                       std::span<const uint8_t> bytes, float inset_px, float width, uint32_t rgba,
-                                      uint8_t style) {
+                                      uint8_t style, bool has_dash = false, const host::DashPattern& dash = {}) {
   if (!(width > 0.0f) || (rgba >> 24u) == 0u || style == NV_BORDER_STYLE_NONE) return;
   if (style == NV_BORDER_STYLE_DOUBLE && width >= host::kBorderDoubleMinWidth) {
     const float band = width / 3.0f;
@@ -345,9 +341,12 @@ inline void stroke_box_shape_band_d2d(ID2D1RenderTarget* rt, ID2D1Factory* facto
     return;
   }
   if (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED) {
-    if (ID2D1PathGeometry* mid = build_box_shape_geometry(factory, box, bytes, inset_px + 0.5f * width)) {
+    const float mid_inset = inset_px + 0.5f * width;
+    if (ID2D1PathGeometry* mid = build_box_shape_geometry(factory, box, bytes, mid_inset)) {
+      const float perim = host::box_shape_perimeter(bytes, box.x, box.y, box.width, box.height, mid_inset);
       brush->SetColor(to_d2d(rgba));
-      rt->DrawGeometry(mid, brush, width, cache.border_stroke(factory, style, /*round_join=*/true));
+      rt->DrawGeometry(mid, brush, width,
+                       cache.border_stroke(factory, style, width, perim, has_dash, dash, /*round_join=*/true));
       mid->Release();
       return;
     }
@@ -355,10 +354,15 @@ inline void stroke_box_shape_band_d2d(ID2D1RenderTarget* rt, ID2D1Factory* facto
   ID2D1PathGeometry* g = build_box_shape_geometry(factory, box, bytes, inset_px);
   if (g == nullptr) return;
   {
+    const float perim = (style == NV_BORDER_STYLE_DASHED || style == NV_BORDER_STYLE_DOTTED)
+                            ? host::box_shape_perimeter(bytes, box.x, box.y, box.width, box.height, inset_px)
+                            : 0.0f;
     D2DGeometryClipGuard guard(rt, g, to_d2d(clip_bounds));
     if (guard.active()) {
       brush->SetColor(to_d2d(rgba));
-      rt->DrawGeometry(g, brush, 2.0f * width, cache.border_stroke(factory, style, /*round_join=*/true));
+      rt->DrawGeometry(g, brush, 2.0f * width,
+                       cache.border_stroke(factory, style, width, perim, has_dash, dash, /*round_join=*/true,
+                                           2.0f * width));
     }
   }
   g->Release();
@@ -386,7 +390,8 @@ inline void paint_box_borders_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
     const host::ResolvedSideBorder& s0 = n.resolved_borders.sides[0];
     const float bw = s0.visible() ? std::min(s0.width, half_min) : 0.0f;
     if (bw > 0.0f) {
-      stroke_box_shape_band_d2d(rt, factory, brush, cache, r, r, n.border_shape_bytes, 0.0f, bw, s0.color, s0.style);
+      stroke_box_shape_band_d2d(rt, factory, brush, cache, r, r, n.border_shape_bytes, 0.0f, bw, s0.color, s0.style,
+                                n.resolved_borders.has_dash, n.resolved_borders.dash);
     }
     return;
   }
@@ -405,8 +410,12 @@ inline void paint_box_borders_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
     }
     const float half = 0.5f * bw;
     const Rect ir{r.x + half, r.y + half, r.width - bw, r.height - bw};
-    stroke_rect_or_rrect(rt, factory, brush, ir, std::max(0.0f, radius - half), continuous, bw,
-                         cache.border_stroke(factory, s0.style));
+    const float rr = std::max(0.0f, radius - half);
+    const float perim = host::rrect_perimeter(
+        ir.width, ir.height, rr, continuous ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR);
+    stroke_rect_or_rrect(
+        rt, factory, brush, ir, rr, continuous, bw,
+        cache.border_stroke(factory, s0.style, bw, perim, n.resolved_borders.has_dash, n.resolved_borders.dash));
     return;
   }
   const float tw = n.resolved_borders.sides[0].visible() ? std::min(n.resolved_borders.sides[0].width, half_min) : 0.0f;
@@ -460,7 +469,9 @@ inline void paint_box_borders_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
       }
     } else {
       const float half = 0.5f * w;
-      ID2D1StrokeStyle* ss = cache.border_stroke(factory, s.style);
+      const float edge_len = (i == 0 || i == 2) ? r.width : r.height;
+      ID2D1StrokeStyle* ss =
+          cache.border_stroke(factory, s.style, w, edge_len, n.resolved_borders.has_dash, n.resolved_borders.dash);
       if (i == 0) rt->DrawLine({x0, y0 + half}, {x1, y0 + half}, brush, w, ss);
       else if (i == 1) rt->DrawLine({x1 - half, y0}, {x1 - half, y1}, brush, w, ss);
       else if (i == 2) rt->DrawLine({x0, y1 - half}, {x1, y1 - half}, brush, w, ss);
@@ -513,8 +524,10 @@ inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
     const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius, w, o);
     if (os.empty()) return;
     brush->SetColor(to_d2d(n.visual.outline_color));
+    const float perim = host::rrect_perimeter(
+        os.width, os.height, os.radius, continuous ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR);
     stroke_rect_or_rrect(rt, factory, brush, Rect{os.x, os.y, os.width, os.height}, os.radius, continuous,
-                         os.stroke_width, cache.border_stroke(factory, st));
+                         os.stroke_width, cache.border_stroke(factory, st, os.stroke_width, perim, false, {}));
   };
   if (n.visual.outline_style == NV_BORDER_STYLE_DOUBLE && ow >= host::kBorderDoubleMinWidth) {
     const float band = ow / 3.0f;
@@ -530,6 +543,9 @@ inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
 /// Fast-path `ID2D1Brush` opacity mask for `Linear` / `Radial` `nv.res.mask_image` (`D2DBlendMask.cpp`).
 [[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Brush> build_mask_opacity_brush(
     ID2D1RenderTarget* rt, const host::MaskImageView& m, const Rect& r);
+/// Builds a subtractive `ID2D1Geometry` (`outer \ union(cutouts)`) for `NV_MASK_IMAGE_TAG_CUTOUT` (`D2DBlendMask.cpp`).
+[[nodiscard]] ID2D1Geometry* build_cutout_geometry(ID2D1Factory* factory, const Rect& r,
+                                                   const host::MaskImageView& m, float outer_reach);
 /// Applies a `Conic` or `Image` `nv.res.mask_image` via `CLSID_D2D1Composite(DESTINATION_IN)` (`D2DBlendMask.cpp`).
 [[nodiscard]] Microsoft::WRL::ComPtr<ID2D1Image> apply_complex_mask_effect(
     ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, D2DPaintCache& cache,
@@ -543,5 +559,12 @@ inline void paint_box_outline_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, 
 /// Composites `foreground_image` over `backdrop_list` using `CLSID_D2D1Blend` or `D2D1_COMPOSITE_MODE_PLUS` (`D2DBlendMask.cpp`).
 void draw_blended_image(ID2D1DeviceContext* dc, ID2D1Image* backdrop_list, ID2D1Image* foreground_image,
                         uint8_t blend_mode, const Rect& crop_rect);
+/// Paints selection and find-in-page highlight rects behind glyphs and appends bidi touch handles (`D2DPaintCache.cpp`).
+void draw_text_highlights(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteTextLayout* layout,
+                          const WinNodeVisual& n, const Rect& r, bool clip,
+                          std::vector<std::pair<host::SelectionHandleGeom, uint32_t>>& handles);
+/// Paints accumulated selection touch handles above glyphs (`D2DPaintCache.cpp`).
+void draw_selection_handles(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
+                            std::span<const std::pair<host::SelectionHandleGeom, uint32_t>> handles);
 
 }  // namespace nv::win::d2d_internal

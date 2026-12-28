@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameRegistry, ExternalFrameSource,
+    FrameSourceId,
     ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
     NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
@@ -33,7 +34,7 @@ fn make_bgra_lease(seq: u64, fill: [u8; 4]) -> ExternalFrameLease {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,

@@ -82,6 +82,7 @@ fn sample_api_index() -> ApiIndex {
                             "pub fn take_photo(&self, mode: CameraResizeMode) -> Option<u64>".into(),
                         summary: "Captures a still photo.".into(),
                         docs: "Triggers an asynchronous still capture.".into(),
+                        examples: Vec::new(),
                     },
                     ApiMember {
                         kind: ApiMemberKind::Method,
@@ -89,6 +90,7 @@ fn sample_api_index() -> ApiIndex {
                         signature: "pub fn from_static_ops(ops: &'static NvModCameraHostOps) -> Self".into(),
                         summary: "Constructs a client from a static host ops vtable.".into(),
                         docs: "Host embedder entry point.".into(),
+                        examples: Vec::new(),
                     },
                     ApiMember {
                         kind: ApiMemberKind::Method,
@@ -96,6 +98,7 @@ fn sample_api_index() -> ApiIndex {
                         signature: "pub fn raw_ops(&self) -> *const NvModCameraHostOps".into(),
                         summary: "Returns the raw host ops pointer.".into(),
                         docs: "Host embedder entry point.".into(),
+                        examples: Vec::new(),
                     },
                 ],
             },

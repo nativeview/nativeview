@@ -57,16 +57,10 @@ struct ColorRgba {
     return ColorRgba{cr, cg, cb, ca};
   }
   [[nodiscard]] static constexpr ColorRgba from_packed_le(uint32_t word) noexcept {
-    return ColorRgba{
-        static_cast<uint8_t>(word & 0xFFu),
-        static_cast<uint8_t>((word >> 8u) & 0xFFu),
-        static_cast<uint8_t>((word >> 16u) & 0xFFu),
-        static_cast<uint8_t>((word >> 24u) & 0xFFu),
-    };
+    return ColorRgba{nv_rgba_r(word), nv_rgba_g(word), nv_rgba_b(word), nv_rgba_a(word)};
   }
   [[nodiscard]] constexpr uint32_t pack_le() const noexcept {
-    return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) |
-           (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
+    return nv_rgba_pack(r, g, b, a);
   }
   [[nodiscard]] constexpr std::array<float, 4> to_f32() const noexcept {
     constexpr float kInv255 = 1.0f / 255.0f;

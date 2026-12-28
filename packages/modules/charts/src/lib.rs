@@ -1,51 +1,11 @@
 //! Declarative, data-oriented chart primitives and SVG emitters for **Native View Engine**.
 //!
 //! `nativeview-charts` provides [`ChartSpec`] (bar, stacked bar, line, area, sparkline, 2-level
-//! squarified treemap, and 2D heatmap), 14-slot semantic [`ChartPalette`] themes, linear and
-//! `log10` nice-tick axes, deterministic [`hit_test_chart`] selection, the [`Chart`] (`nv.chart`)
-//! sparse `NodeStore` table, and pure-Rust standalone and Web SVG emitters. Most apps consume
-//! charts through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate or depend
-//! on `nativeview-charts` directly for server-side SVG export and headless testing.
-//!
-//! ![Declarative Charts Visualization](https://nativeview.org/assets/docs/module-charts.svg)
-//!
-//! ## Quick Start
-//!
-//! ```rust
-//! use nativeview_charts::{
-//!     render_standalone_svg, AxisFormat, ChartColorSlot, ChartPalette, ChartReferenceLine,
-//!     ChartSeries, ChartSpec,
-//! };
-//!
-//! fn main() {
-//!     let spec = ChartSpec::bar()
-//!         .show_grid(true)
-//!         .show_axes(true)
-//!         .show_legend(true)
-//!         .y_format(AxisFormat::Number)
-//!         .x_labels(["Q1", "Q2", "Q3", "Q4"])
-//!         .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]))
-//!         .series(ChartSeries::from_ys("Target", ChartColorSlot::Series1, [40.0, 55.0, 65.0, 80.0]))
-//!         .reference_line(ChartReferenceLine::y_threshold(75.0, "Goal"));
-//!
-//!     let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
-//!     assert!(svg.starts_with("<svg "));
-//!     assert!(svg.ends_with("</svg>"));
-//!     assert!(svg.contains("Revenue"));
-//! }
-//! ```
-//!
-//! ## Platforms & Guides
-//!
-//! All seven [`ChartKind`] variants render across Web (inline `<svg>` + CSS custom properties),
-//! Desktop Skia, Apple (SwiftUI `NvChartView` + CoreGraphics), Android (`ChartCanvasView` +
-//! Jetpack Compose), Windows (Direct2D), Linux (GTK4 Cairo / Qt 6 `QPainter`), Flutter (`Canvas`),
-//! and headless pure-Rust SVG. Interactive tile/cell selection is wired on Web, SwiftUI
-//! `NvChartView`, and Android `ChartCanvasView`; other leaves are paint-only and can call
-//! [`hit_test_chart`] on pointer events.
-//!
-//! See the [Charts guides](https://nativeview.org/docs/modules/charts) for `view!` app wiring,
-//! axis formatting, custom palettes, and cross-host visual parity testing.
+//! squarified treemap, 2D heatmap, pie, donut, and dual-axis composed charts), 14-slot semantic
+//! [`ChartPalette`] themes, linear and `log10` nice-tick axes, monotone cubic curve interpolation,
+//! deterministic [`hit_test_chart`] / [`hit_test_chart_detail`] across all chart kinds, a
+//! zero-allocation [`LiveChartRing`] streaming path, the [`Chart`] (`nv.chart`) sparse `NodeStore`
+//! table, and pure-Rust standalone and Web SVG emitters.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -57,10 +17,11 @@ pub mod spec;
 
 pub mod axes;
 pub mod direct;
+pub mod geometry;
+pub mod live;
 pub mod model;
 mod desc;
 mod flat;
-pub mod geometry;
 pub mod palette;
 pub mod parity;
 pub mod runtime_service;
@@ -81,20 +42,32 @@ pub use axes::{
     nice_number, select_x_tick_indices, truncate_label,
 };
 pub use desc::{
-    AXIS_X, AXIS_X_TITLE, AXIS_Y, AXIS_Y_TITLE, CHART_FLAG_HAS_Y_MAX, CHART_FLAG_HAS_Y_MIN,
-    CHART_FLAG_HORIZONTAL, CHART_FLAG_SHOW_AXES, CHART_FLAG_SHOW_GRID, CHART_FLAG_SHOW_LEGEND,
-    CHART_SPEC_CODEC_DESC, ChartKind, MAX_AXIS_LABELS, MAX_CHART_LABEL_BYTES, MAX_CHART_OPS,
-    MAX_CHART_SERIES, MAX_HEATMAP_DIM, MAX_HEATMAP_LABEL_BYTES, MAX_TREEMAP_GROUPS,
-    REF_LINE_FLAG_DASHED, SERIES_FLAG_AREA_FILL, SERIES_FLAG_DASHED, TILE_FLAG_HATCHED,
+    AXIS_CENTER_LABEL, AXIS_CENTER_METRIC, AXIS_X, AXIS_X_TITLE, AXIS_Y, AXIS_Y2, AXIS_Y2_TITLE,
+    AXIS_Y_TITLE, CHART_FLAG_HAS_Y2_MAX, CHART_FLAG_HAS_Y2_MIN, CHART_FLAG_HAS_Y_MAX,
+    CHART_FLAG_HAS_Y_MIN, CHART_FLAG_HORIZONTAL, CHART_FLAG_SHOW_AXES, CHART_FLAG_SHOW_BAR_LABELS,
+    CHART_FLAG_SHOW_CROSSHAIR, CHART_FLAG_SHOW_GRID, CHART_FLAG_SHOW_LEGEND, CHART_SPEC_CODEC_DESC,
+    ChartKind, ChartSeriesKind, ChartYAxis, MAX_AXIS_LABELS, MAX_CHART_LABEL_BYTES, MAX_CHART_OPS,
+    MAX_CHART_SERIES, MAX_HEATMAP_DIM, MAX_HEATMAP_LABEL_BYTES, MAX_PIE_INNER_RADIUS,
+    MAX_PIE_PADDING_ANGLE, MAX_TREEMAP_GROUPS, REF_LINE_FLAG_DASHED, SERIES_FLAG_AREA_FILL,
+    SERIES_FLAG_DASHED, SERIES_FLAG_KIND_MASK, SERIES_FLAG_KIND_SHIFT, SERIES_FLAG_SECONDARY_AXIS,
+    SERIES_FLAG_SMOOTH, TILE_FLAG_HATCHED,
 };
-pub use palette::{CHART_PALETTE_WORDS, ChartColorSlot, ChartPalette};
+pub use flat::ChartSpecView;
+pub use geometry::{
+    BarRect, ChartFrame, ChartHit, ChartHitCache, CubicScratch, CubicSegment, HeatmapCellRect,
+    HeatmapLayout, PieLayout, PieSliceArc, compute_monotone_cubic_segments,
+    compute_monotone_cubic_with_scratch, compute_pie_layout, compute_secondary_value_axis,
+    hit_test_chart, hit_test_chart_cached, hit_test_chart_detail,
+};
+pub use live::{LiveChartConfig, LiveChartRing};
 pub use model::{
     ChartHeatmapCell, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem,
 };
-pub use flat::ChartSpecView;
-pub use geometry::hit_test_chart;
-pub use svg::{WebSvgOptions, render_standalone_svg, write_web_svg_inner, write_web_svg_inner_with_options};
+pub use palette::{CHART_PALETTE_WORDS, ChartColorSlot, ChartPalette};
+pub use svg::{
+    WebSvgOptions, render_standalone_svg, write_web_svg_inner, write_web_svg_inner_with_options,
+};
 pub use treemap::{
     NormRect, TreemapGroupInput, TreemapGroupLayout, TreemapLayout, TreemapTileInput,
     TreemapTileLayout, TreemapWeighting, layout_treemap, tile_label_visibility,
@@ -111,18 +84,24 @@ use nativeview_store::{NodeId, NvTable, Res, Str};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
 #[nativeview_abi(name = "NvChartEvent", c_prefix = "NV_CHART_EVENT_")]
 pub enum ChartEvent {
-    /// User selected/activated a chart item (e.g. a treemap tile or heatmap cell).
+    /// User selected/activated a chart element (bar, point, slice, treemap tile, or heatmap cell).
     /// Inline words carry `[group_idx, item_idx, 0, 0, 0, 0]`.
     Select = 0,
+    /// Pointer hovered a chart element or crosshair column.
+    /// Inline words carry `[group_idx, item_idx, anchor_x_bits, anchor_y_bits, value_bits, 0]`.
+    Hover = 1,
+    /// Pointer left the chart plot area, clearing active hover/crosshair state.
+    HoverLeave = 2,
 }
 
-/// Identifies one selectable chart element: `(group_idx, item_idx)` for treemaps or
-/// `(row, col)` for heatmaps.
+/// Identifies one selectable or hoverable chart element: `(series_idx, point_idx)` for Cartesian /
+/// Composed / Sparkline charts, `(0, slice_idx)` for Pie / Donut charts, `(group_idx, item_idx)`
+/// for treemaps, or `(row, col)` for heatmaps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ChartSelection {
-    /// Group index (for treemaps) or row index (for heatmaps).
+    /// Series index, group index (treemaps), row index (heatmaps), or `0` (pie/donut).
     pub group_idx: u16,
-    /// Item index within the group (for treemaps) or column index (for heatmaps).
+    /// Point index, slice index, item index (treemaps), or column index (heatmaps).
     pub item_idx: u16,
 }
 
@@ -132,6 +111,19 @@ impl ChartSelection {
     pub const fn new(group_idx: u16, item_idx: u16) -> Self {
         Self { group_idx, item_idx }
     }
+}
+
+/// Rich hover/crosshair event payload decoded from [`ChartEvent::Hover`] or [`hit_test_chart_detail`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChartHoverEvent {
+    /// Hovered chart element `(group_idx, item_idx)`.
+    pub selection: ChartSelection,
+    /// Chart-local horizontal anchor coordinate in logical pixels.
+    pub anchor_x: f32,
+    /// Chart-local vertical anchor coordinate in logical pixels.
+    pub anchor_y: f32,
+    /// Primary numeric data value at the hovered element.
+    pub value: f32,
 }
 
 /// Standalone data-visualization node table (`nv.chart`).
@@ -156,12 +148,18 @@ pub struct Chart {
     /// Accessible description read by screen readers.
     #[effect(paint)]
     pub aria_label: Str,
-    /// Currently selected group/row index, if any.
+    /// Currently selected group/series/row index, if any.
     #[effect(paint)]
     pub selected_group: Option<u16>,
-    /// Currently selected item/column index, if any.
+    /// Currently selected item/point/slice/column index, if any.
     #[effect(paint)]
     pub selected_item: Option<u16>,
+    /// Currently hovered group/series/row index, if any.
+    #[effect(paint)]
+    pub hovered_group: Option<u16>,
+    /// Currently hovered item/point/slice/column index, if any.
+    #[effect(paint)]
+    pub hovered_item: Option<u16>,
 }
 
 /// Returns the active [`ChartSelection`] stored on a [`Chart`] row when both group and item
@@ -169,6 +167,12 @@ pub struct Chart {
 #[inline]
 pub fn chart_selection_of(row: ChartRef<'_>) -> Option<ChartSelection> {
     Some(ChartSelection::new(row.selected_group()?, row.selected_item()?))
+}
+
+/// Returns the hovered [`ChartSelection`] stored on a [`Chart`] row when both hover indices are set.
+#[inline]
+pub fn chart_hover_of(row: ChartRef<'_>) -> Option<ChartSelection> {
+    Some(ChartSelection::new(row.hovered_group()?, row.hovered_item()?))
 }
 
 /// Decodes a [`ChartSelection`] from the 6 inline payload words of a [`ChartEvent::Select`]
@@ -185,12 +189,36 @@ pub const fn decode_chart_selection(words: &[u32; 6]) -> Option<ChartSelection> 
     }
 }
 
+/// Decodes a [`ChartHoverEvent`] from the 6 inline payload words of a [`ChartEvent::Hover`] record.
+#[inline]
+pub fn decode_chart_hover(words: &[u32; 6]) -> Option<ChartHoverEvent> {
+    let selection = decode_chart_selection(words)?;
+    let anchor_x = f32::from_bits(words[2]);
+    let anchor_y = f32::from_bits(words[3]);
+    let value = f32::from_bits(words[4]);
+    if !anchor_x.is_finite() || !anchor_y.is_finite() || !value.is_finite() {
+        return None;
+    }
+    Some(ChartHoverEvent { selection, anchor_x, anchor_y, value })
+}
+
 /// Decodes a [`ValidatedEvent`] as a [`ChartSelection`] when it is a [`ChartEvent::Select`] on
 /// [`Chart::KEY`].
 #[inline]
 pub fn chart_select_event(ev: &ValidatedEvent<'_>) -> Option<ChartSelection> {
     if ev.as_event::<ChartEvent>(Chart::KEY) == Some(ChartEvent::Select) {
         decode_chart_selection(&ev.payload())
+    } else {
+        None
+    }
+}
+
+/// Decodes a [`ValidatedEvent`] as a [`ChartHoverEvent`] when it is a [`ChartEvent::Hover`] on
+/// [`Chart::KEY`].
+#[inline]
+pub fn chart_hover_event(ev: &ValidatedEvent<'_>) -> Option<ChartHoverEvent> {
+    if ev.as_event::<ChartEvent>(Chart::KEY) == Some(ChartEvent::Hover) {
+        decode_chart_hover(&ev.payload())
     } else {
         None
     }
@@ -206,6 +234,23 @@ pub trait ChartEventBufExt {
         timestamp: TimestampUs,
         selection: ChartSelection,
     );
+
+    /// Appends a [`ChartEvent::Hover`] event carrying `hover` to this batch.
+    fn push_chart_hover(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        hover: ChartHoverEvent,
+    );
+
+    /// Appends a [`ChartEvent::HoverLeave`] event clearing hover/crosshair state.
+    fn push_chart_hover_leave(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+    );
 }
 
 impl ChartEventBufExt for EventBatchBuf {
@@ -217,7 +262,75 @@ impl ChartEventBufExt for EventBatchBuf {
         timestamp: TimestampUs,
         selection: ChartSelection,
     ) {
-        self.push_event(nativeview_abi::TableEventInput { table: Chart::KEY, surface, node, timestamp, flags: EventFlags::EMPTY, payload: [u32::from(selection.group_idx), u32::from(selection.item_idx), 0, 0, 0, 0] }, ChartEvent::Select, &[]);
+        self.push_event(
+            nativeview_abi::TableEventInput {
+                table: Chart::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [
+                    u32::from(selection.group_idx),
+                    u32::from(selection.item_idx),
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            },
+            ChartEvent::Select,
+            &[],
+        );
+    }
+
+    #[inline]
+    fn push_chart_hover(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        hover: ChartHoverEvent,
+    ) {
+        self.push_event(
+            nativeview_abi::TableEventInput {
+                table: Chart::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [
+                    u32::from(hover.selection.group_idx),
+                    u32::from(hover.selection.item_idx),
+                    hover.anchor_x.to_bits(),
+                    hover.anchor_y.to_bits(),
+                    hover.value.to_bits(),
+                    0,
+                ],
+            },
+            ChartEvent::Hover,
+            &[],
+        );
+    }
+
+    #[inline]
+    fn push_chart_hover_leave(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+    ) {
+        self.push_event(
+            nativeview_abi::TableEventInput {
+                table: Chart::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [0; 6],
+            },
+            ChartEvent::HoverLeave,
+            &[],
+        );
     }
 }
 
@@ -235,19 +348,21 @@ impl ChartValue {
     pub fn selection(&self) -> Option<ChartSelection> {
         Some(ChartSelection::new(self.selected_group?, self.selected_item?))
     }
+
+    /// Sets both `hovered_group` / `hovered_item` from one optional [`ChartSelection`].
+    #[inline]
+    pub fn with_hovered(mut self, hovered: Option<ChartSelection>) -> Self {
+        self.hovered_group = hovered.map(|s| s.group_idx);
+        self.hovered_item = hovered.map(|s| s.item_idx);
+        self
+    }
+
+    /// The hovered item when both `hovered_group` and `hovered_item` are set.
+    #[inline]
+    pub fn hovered(&self) -> Option<ChartSelection> {
+        Some(ChartSelection::new(self.hovered_group?, self.hovered_item?))
+    }
 }
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(doctest)]
-mod mdx_doctests {
-    #[doc = include_str!("../docs/index.mdx")]
-    mod index {}
-    #[doc = include_str!("../docs/getting-started.mdx")]
-    mod getting_started {}
-    #[doc = include_str!("../docs/types-and-styling.mdx")]
-    mod types_and_styling {}
-    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
-    mod testing_and_platforms {}
-}

@@ -1,5 +1,7 @@
 #include <nv/windows/visual_tree.hpp>
 
+#include <nv/host/mask_cutout.hpp>
+
 #include <cmath>
 
 namespace nv::win {
@@ -44,6 +46,7 @@ TextPaint TextPaint::from(const host::TextStyle& s) {
   p.text_align = s.text_align;
   p.text_decoration = s.text_decoration;
   p.text_decoration_style = s.text_decoration_style;
+  p.user_select = s.user_select;
   return p;
 }
 
@@ -119,7 +122,9 @@ bool NvWinVisualTree::tick_live_paint() noexcept {
 size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene, host::PendingScrollQueue* pending_scrolls) {
   scroll_seq_changed_.clear();
   scene_ = &scene;
+  begin_stacking_sync(scene.reader());
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
+  reconcile_stacking_promotions(scene.reader());
   if (const uint32_t nc = scene.reader().node_capacity(); n > 0u || focusable_facts_.size() != nc) {
     focusable_facts_.resize(nc);
     for (uint32_t i = 0u; i < nc; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
@@ -128,37 +133,29 @@ size_t NvWinVisualTree::sync(const host::RuntimeSceneGuard& scene, host::Pending
     for (const uint32_t id : scroll_seq_changed_) pending_scrolls->erase(id);
   }
   apply_scroll_offsets(scene.reader(), pending_scrolls);
-  scene_ = nullptr;
-  for (const uint32_t parent : resort_) {
-    if (parent == root_id_) {
-      resort(root_paint_order_, root_children_);
-    } else if (WinNodeVisual* p = find_mut(parent)) {
-      resort(p->paint_order, p->children);
-    }
+  if (!sticky_index_.empty()) {
+    sticky_index_.refresh_all(
+        scene.reader(),
+        [&](uint32_t sc_id) -> std::pair<float, float> {
+          if (const WinNodeVisual* sc = find(sc_id)) return {sc->scroll_x, sc->scroll_y};
+          const NvScrollOffset off = scene.reader().scroll_offset(sc_id); return {off.x, off.y};
+        },
+        [&](uint32_t nid, const host::StickyConstraint& c, float dx, float dy) {
+          if (WinNodeVisual* n = find_mut(nid)) { n->sticky = c; n->sticky_dx = dx; n->sticky_dy = dy; touch(*n); touch_descendants(*n); }
+        });
   }
-  resort_.clear();
+  scene_ = nullptr;
   settle_damage();
   return n;
 }
 
 void NvWinVisualTree::clear() {
-  tree_.clear(adapter_);
-  components_.clear_plugins();
-  components_.reset_binding();
-  root_children_.clear();
-  root_paint_order_.clear();
-  open_top_layers_.clear();
-  scrolled_.clear();
-  scroll_seq_changed_.clear();
-  focusable_facts_.clear();
-  touched_.clear();
-  ++touch_pass_;
-  resort_.clear();
-  backdrops_.clear();
-  root_id_ = 0u;
-  root_background_ = 0u;
-  root_background_wide_color_.reset();
-  full_damage_ = true;
+  tree_.clear(adapter_); components_.clear_plugins(); components_.reset_binding();
+  root_children_.clear(); open_top_layers_.clear();
+  clear_stacking_state();
+  scrolled_.clear(); scroll_seq_changed_.clear(); focusable_facts_.clear();
+  touched_.clear(); ++touch_pass_; backdrops_.clear(); sticky_index_.clear();
+  root_id_ = 0u; root_background_ = 0u; root_background_wide_color_.reset(); full_damage_ = true;
   ++revision_;
 }
 
@@ -175,22 +172,10 @@ std::span<const uint8_t> NvWinVisualTree::resource(uint32_t id, host::Key64 kind
   return host::scene_resource_bytes(scene_, id, kind);
 }
 
-void NvWinVisualTree::resort(std::vector<uint32_t>& paint_order, std::span<const uint32_t> children) const {
-  paint_order.assign(children.begin(), children.end());
-  const auto z = [this](uint32_t id) {
-    const WinNodeVisual* v = find(id);
-    return v != nullptr ? v->visual.z_index : 0;
-  };
-  const auto by_z = [&z](uint32_t a, uint32_t b) { return z(a) < z(b); };
-  if (!std::is_sorted(paint_order.begin(), paint_order.end(), by_z)) {
-    std::stable_sort(paint_order.begin(), paint_order.end(), by_z);
-  }
-}
-
 std::optional<PaintFrame> NvWinVisualTree::frame_of(uint32_t id) const {
   const WinNodeVisual* chain[kMaxDepth];
   uint32_t depth = 0u;
-  for (const WinNodeVisual* n = find(id); n != nullptr && depth < kMaxDepth; n = parent_in_layer(n)) {
+  for (const WinNodeVisual* n = find(id); n != nullptr && depth < kMaxDepth; n = paint_parent_in_layer(n)) {
     chain[depth++] = n;
   }
   if (depth == 0u) return std::nullopt;
@@ -232,19 +217,13 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     bool enter(const WinNodeVisual& n, const PaintFrame& f) {
       float lx = 0.0f, ly = 0.0f;  // through the node's `nv.transform`: it hits where it paints
       if (!f.local_point(x, y, lx, ly)) return false;
-      if (n.has_clip_path() &&
-          !host::box_shape_contains_point(n.clip_path_bytes, lx - f.rect.x, ly - f.rect.y, f.rect.width, f.rect.height)) {
-        return false;
-      }
-      const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(
-                                                         n.border_shape_bytes, lx - f.rect.x, ly - f.rect.y,
-                                                         f.rect.width, f.rect.height);
+      const float rx = lx - f.rect.x, ry = ly - f.rect.y;
+      if (n.has_clip_path() && !host::box_shape_contains_point(n.clip_path_bytes, rx, ry, f.rect.width, f.rect.height)) return false;
+      if (n.has_mask_image() && !host::cutout_mask_contains_point(n.mask_image_bytes, rx, ry, f.rect.width, f.rect.height)) return false;
+      const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(n.border_shape_bytes, rx, ry, f.rect.width, f.rect.height);
       if (!n.pointer_events_none) {
-        if (f.hit(x, y) && in_shape) {
-          top = &n;
-        } else if (f.hit_outset(x, y, n.interaction.hit_outset)) {
-          record_outset(&n);
-        }
+        if (f.hit(x, y) && in_shape) top = &n;
+        else if (f.hit_outset(x, y, n.interaction.hit_outset)) record_outset(&n);
       }
       return !n.clips() || (f.rect.contains(lx, ly) && in_shape);  // nothing under a clip outside its box/shape is hit
     }
@@ -268,8 +247,15 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     if (const WinNodeVisual* resolved = ov_hit.resolve(); resolved != nullptr) return resolved;
     if (host::overlay_blocks_input(overlays[i])) return nullptr;  // modal barrier / scrim
     // A non-modal overlay covers what it paints: its transformed box, not its layout rect.
-    const WinNodeVisual* root = find(overlays[i].node_id);
-    if (root != nullptr && PaintFrame::overlay(Rect::of(overlays[i]), *root).hit(x, y)) return nullptr;
+    if (const WinNodeVisual* root = find(overlays[i].node_id)) {
+      const PaintFrame ovf = PaintFrame::overlay(Rect::of(overlays[i]), *root);
+      float lx = 0.0f, ly = 0.0f;
+      if (ovf.hit(x, y) && ovf.local_point(x, y, lx, ly) &&
+          (!root->has_clip_path() || host::box_shape_contains_point(root->clip_path_bytes, lx - ovf.rect.x, ly - ovf.rect.y, ovf.rect.width, ovf.rect.height)) &&
+          (!root->has_mask_image() || host::cutout_mask_contains_point(root->mask_image_bytes, lx - ovf.rect.x, ly - ovf.rect.y, ovf.rect.width, ovf.rect.height))) {
+        return nullptr;
+      }
+    }
   }
   Hit hit{this, x, y};
   walk(hit);
@@ -411,7 +397,6 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   ++tree->updated_;
   ++tree->revision_;
   tree->touch(v);
-  if (v.synced && v.visual.z_index != node.visual.z_index) tree->resort_.push_back(node.parent);
   // A visibility / opacity change repaints descendants that may overflow this node's bounds.
   if (v.synced && !v.children.empty() &&
       (v.display_none != node.display_none || v.visual.opacity != node.visual.opacity ||
@@ -422,6 +407,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   const bool reparented = v.synced && v.parent != node.parent;
   v.parent = node.parent;
   const Rect local = rect_of(node.local);
+  if ((reparented || local != v.local) && !tree->promoted_nodes_.empty()) tree->any_stacking_dirty_in_sync_ = true;
   if (reparented || (v.synced && moves_descendants(v, local, node.transform))) tree->touch_descendants(v);
   v.local = local;
   v.transform = node.transform;
@@ -518,6 +504,14 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.font_features_res = node.text_style.font_features;
   v.text_style.font_variations = fv_changed ? settings(node.text_style.font_variations, false) : std::move(prev_fv);
   v.text_style.font_features = ff_changed ? settings(node.text_style.font_features, true) : std::move(prev_ff);
+  v.dark_scheme = tree->scene_ != nullptr && host::resolve_node_is_dark(tree->scene_->reader(), node.index);
+  v.selection_area_id = tree->scene_ != nullptr ? host::enclosing_selection_area_id(tree->scene_->reader(), node.index) : 0u;
+  const uint32_t hl_res = tree->scene_ != nullptr ? host::read_text_highlight_res(tree->scene_->reader(), node.index) : 0u;
+  if (tree->reread(v, v.highlights_res, hl_res)) {
+    v.highlights_res = hl_res;
+    if (hl_res == 0u) v.highlights.clear();
+    else (void)host::decode_text_highlights(tree->resource(hl_res, host::kTextHighlightsResKind), v.highlights);
+  }
   v.text.assign(node.text);
   v.text_runs.clear();
   if (node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, node.text_style)) {
@@ -533,7 +527,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
                                        r.font_weight, r.font_style, r.text_decoration, r.text_decoration_style, r.run_flags,
                                        std::string(run_fam),
                                        settings(r.font_variations, false), settings(r.font_features, true),
-                                       r.baseline_shift});
+                                       r.baseline_shift, r.line_height, r.line_height_unit});
     }
   }
   v.kind = node.kind;
@@ -544,6 +538,7 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.primary_slot = NV_PRIMARY_SLOT_NONE;
     v.active_paint = {};
   }
+  tree->sync_node_stacking(v, node.index, node.parent);
   const uint32_t prev_req_seq = v.scroll.requested_seq;
   v.has_scroll = node.has_scroll;
   v.scroll = node.scroll;
@@ -559,22 +554,27 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.layout_events = node.layout_events;
+  tree->refresh_sticky(v, node.index);
   v.synced = true;
 }
 
 void NvWinVisualTree::Adapter::move(Handle& handle, const host::NodeGeometry& node) {
   WinNodeVisual& v = *handle;
   const Rect local = rect_of(node.local);
+  if (local != v.local && !tree->promoted_nodes_.empty()) tree->any_stacking_dirty_in_sync_ = true;
   if (moves_descendants(v, local, node.transform)) tree->touch_descendants(v);
   v.local = local;
   v.transform = node.transform;
   v.content = rect_of(node.content);
+  tree->sync_node_stacking(v, node.index, v.parent);
+  tree->refresh_sticky(v, node.index);
   tree->touch(v);
   ++tree->revision_;
 }
 
 void NvWinVisualTree::Adapter::update_root(const host::NodeData& node) {
   tree->root_id_ = node.id;
+  tree->sync_container_ordered(node.id, node.index, tree->root_ordered_known_, tree->root_ordered_);
   tree->root_background_ = node.visual.background;
   tree->root_background_wide_color_.reset();
   if (node.visual.background_fill != 0u) {
@@ -589,11 +589,15 @@ void NvWinVisualTree::Adapter::update_root(const host::NodeData& node) {
   ++tree->revision_;
 }
 
-void NvWinVisualTree::Adapter::destroy(uint32_t, Handle& handle) {
+void NvWinVisualTree::Adapter::destroy(uint32_t id, Handle& handle) {
   if (handle != nullptr) {
     tree->damage_ = tree->damage_.unite(handle->bounds);
     if (!handle->backdrop_filter.empty()) std::erase(tree->backdrops_, handle->id);
   }
+  tree->forget_stacking_node(id, handle.get());
+  tree->pending_resort_.erase(id);
+  if (!tree->promoted_nodes_.empty() || !tree->stacking_candidates_.empty()) tree->any_stacking_dirty_in_sync_ = true;
+  tree->sticky_index_.erase(id);
   handle.reset();
   ++tree->destroyed_;
   ++tree->revision_;
@@ -603,26 +607,36 @@ void NvWinVisualTree::Adapter::set_children(const host::NodeGeometry&, Handle* p
                                              std::span<Handle* const> kids) {
   std::vector<uint32_t>& out = parent_view != nullptr ? (*parent_view)->children : tree->root_children_;
   out.clear();
-  for (Handle* kid : kids) out.push_back((*kid)->id);
+  for (uint32_t i = 0u; i < kids.size(); ++i) {
+    (*kids[i])->scene_order = i;
+    out.push_back((*kids[i])->id);
+  }
   if (parent_view != nullptr) {
-    tree->resort((*parent_view)->paint_order, out);
+    tree->schedule_resort((*parent_view)->id);
     tree->touch(**parent_view);  // reordered children repaint inside the parent
   } else {
-    tree->resort(tree->root_paint_order_, out);
+    tree->schedule_resort(tree->root_id_);
     tree->full_damage_ = true;
   }
+  if (!tree->promoted_nodes_.empty() || !tree->stacking_candidates_.empty()) tree->any_stacking_dirty_in_sync_ = true;
   ++tree->revision_;
 }
 
 void NvWinVisualTree::Adapter::set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries) {
   // Overlay geometry and flags live in `top_layer()`; only the hoisted-root flag is per view.
   for (const uint32_t id : tree->open_top_layers_) {
-    if (WinNodeVisual* v = tree->find_mut(id)) v->is_top_layer = false;
+    if (WinNodeVisual* v = tree->find_mut(id)) {
+      v->is_top_layer = false;
+      tree->schedule_resort(v->stacking_host_id != 0u ? v->stacking_host_id : v->parent);
+    }
   }
   tree->open_top_layers_.clear();
   for (const auto& e : entries) {
     if (e.handle == nullptr || !(*e.handle)) continue;
-    (*e.handle)->is_top_layer = true;
+    WinNodeVisual& v = **e.handle;
+    v.is_top_layer = true;
+    tree->schedule_resort(v.stacking_host_id != 0u ? v.stacking_host_id : v.parent);
+    if (v.stacking_host_id != 0u) tree->any_stacking_dirty_in_sync_ = true;
     tree->open_top_layers_.push_back(e.item.node_id);
   }
   tree->full_damage_ = true;

@@ -25,7 +25,7 @@ struct VideoViewTraits : nv::qt::QtSessionViewContainer {
   }
   static bool attach(const std::shared_ptr<Registry>& registry, uint32_t session, QWidget* view,
                      const Row& row) noexcept {
-    return attach_session_widget(registry, session, view, row.fit);
+    return attach_session_widget(registry, session, view, row.framing);
   }
   static void detach(const std::shared_ptr<Registry>& registry, uint32_t session,
                      QWidget* view) noexcept {

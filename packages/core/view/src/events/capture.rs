@@ -11,7 +11,9 @@
 
 use nativeview_abi::{EventFlags, InteractionEvent, ValidatedEvent, is_pointer_kind};
 use nativeview_engine::ext::input::pointer_norm_owner;
-use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType, MAX_ACTIVE_POINTERS};
+use nativeview_engine::tracker::{
+    MAX_ACTIVE_POINTERS, PointerCaptureRequest, PointerCaptureRequests, PointerKey, PointerType,
+};
 use nativeview_store::{NodeId, NodeStore};
 
 use super::{EventCx, EventRegistry};
@@ -42,7 +44,10 @@ impl CaptureMirror {
 
     /// `key`'s pending capture target.
     pub(crate) fn get(&self, key: PointerKey) -> Option<NodeId> {
-        self.slice().iter().find(|(k, _)| *k == key).map(|&(_, n)| n)
+        self.slice()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|&(_, n)| n)
     }
 
     /// Records `key`'s pending capture target (`None`: not captured).
@@ -86,7 +91,9 @@ impl CaptureMirror {
             InteractionEvent::PointerDown if flags.contains(EventFlags::CAPTURE) => {
                 self.set(key, Some(pointer_norm_owner(store, target)));
             }
-            InteractionEvent::PointerDown | InteractionEvent::PointerMove | InteractionEvent::PointerUp => {
+            InteractionEvent::PointerDown
+            | InteractionEvent::PointerMove
+            | InteractionEvent::PointerUp => {
                 self.set(key, None);
             }
             _ => {}
@@ -96,13 +103,45 @@ impl CaptureMirror {
     /// Forgets the pointer of `ev` once its release / cancel was dispatched (W3C: it no longer
     /// has a capture).
     pub(crate) fn observe_end(&mut self, ev: &ValidatedEvent<'_>) {
-        if matches!(ev.interaction(), Some(InteractionEvent::PointerUp | InteractionEvent::PointerCancel))
-            && ev.pointer_button() == 0
+        if matches!(
+            ev.interaction(),
+            Some(InteractionEvent::PointerUp | InteractionEvent::PointerCancel)
+        ) && ev.pointer_button() == 0
             && let Some(key) = pointer_key_of(ev)
         {
             self.set(key, None);
         }
     }
+}
+
+/// Shared W3C sequential pointer-capture request helper for both [`EventCx`] and [`super::ViewInputCtx`].
+pub(crate) fn request_capture_for(
+    captures: &mut CaptureMirror,
+    capture_requests: &mut PointerCaptureRequests,
+    ev: &ValidatedEvent<'_>,
+    node: NodeId,
+    capture: bool,
+) -> bool {
+    let Some(key) = pointer_key_of(ev) else {
+        return false;
+    };
+    let pending = captures.get(key);
+    let next = if capture {
+        Some(node)
+    } else if pending == Some(node) {
+        None
+    } else {
+        // W3C: releasing a node that does not hold the capture changes nothing.
+        return true;
+    };
+    captures.set(key, next);
+    let node = next.unwrap_or(NodeId::NULL);
+    capture_requests.push(PointerCaptureRequest {
+        key,
+        node,
+        capture: next.is_some(),
+    });
+    true
 }
 
 impl EventCx<'_, ValidatedEvent<'_>> {
@@ -114,22 +153,13 @@ impl EventCx<'_, ValidatedEvent<'_>> {
     /// Applies a request to the mirror (W3C sequential semantics against the pending target) and
     /// queues the pointer's resulting pending capture for the core.
     fn request_capture(&mut self, node: NodeId, capture: bool) -> bool {
-        let Some(key) = self.pointer_key() else {
-            return false;
-        };
-        let pending = self.captures.get(key);
-        let next = if capture {
-            Some(node)
-        } else if pending == Some(node) {
-            None
-        } else {
-            // W3C: releasing a node that does not hold the capture changes nothing.
-            return true;
-        };
-        self.captures.set(key, next);
-        let node = next.unwrap_or(NodeId::NULL);
-        self.capture_requests.push(PointerCaptureRequest { key, node, capture: next.is_some() });
-        true
+        request_capture_for(
+            self.captures,
+            self.capture_requests,
+            &self.event,
+            node,
+            capture,
+        )
     }
 
     /// W3C `setPointerCapture`: routes the current event's pointer to `node` from its next
@@ -147,7 +177,10 @@ impl EventCx<'_, ValidatedEvent<'_>> {
     /// W3C `hasPointerCapture`: `node` is the current event's pointer's pending capture target
     /// (see the module docs).
     pub fn has_pointer_capture(&self, node: NodeId) -> bool {
-        !node.is_null() && self.pointer_key().is_some_and(|key| self.captures.get(key) == Some(node))
+        !node.is_null()
+            && self
+                .pointer_key()
+                .is_some_and(|key| self.captures.get(key) == Some(node))
     }
 }
 

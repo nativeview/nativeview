@@ -15,10 +15,16 @@
 import {
   MAX_PLAYBACK_RATE,
   MIN_PLAYBACK_RATE,
+  captureElementMetricsIntoSnapshot,
+  clearElementMedia,
+  createDetachedVideoElement,
   formatPlayError,
+  isSessionPlaybackActive,
   readElementMetrics,
   secondsToMs,
   stripLeadingSpaces,
+  syncElementMetricsIntoSnapshot,
+  syncVideoElementPip,
   validateMediaUri,
 } from './media.js';
 
@@ -39,6 +45,12 @@ export const VIDEO_BIND_EVENT = 'nvvideoplayer';
 export const VIDEO_SESSION_ATTR = 'data-nv-video-session';
 /** DOM attribute carrying a validated initial URI for a session-less `<video>` element. */
 export const VIDEO_INITIAL_SRC_ATTR = 'data-nv-video-initial-src';
+/** DOM attribute requesting Picture-in-Picture (`"1"` = enter, absent = exit). */
+export const VIDEO_PIP_ATTR = 'data-nv-video-pip';
+/** DOM attribute carrying the authoritative Picture-in-Picture request generation. */
+export const VIDEO_PIP_GEN_ATTR = 'data-nv-video-pip-gen';
+/** Bubbling DOM event emitted on `<video>` when authoritative browser PiP state changes or rejects. */
+export const VIDEO_PIP_CHANGED_EVENT = 'nvpipchanged';
 
 const State = /** @type {const} */ ({
   Idle: 0, Loading: 1, Ready: 2, Playing: 3, Paused: 4, Buffering: 5, Ended: 6, Failed: 7,
@@ -63,6 +75,15 @@ const State = /** @type {const} */ ({
  *   snapshot: VideoPlaybackSnapshot,
  *   binding: VideoBinding | null,
  *   detached: boolean,
+ *   wantPlay: boolean,
+ *   playOpGen: number,
+ *   pipRequestGen: number,
+ *   pipInFlight: boolean,
+ *   pipInFlightTarget: boolean,
+ *   pipPendingMetaGen: number,
+ *   pipBindingToken: number,
+ *   lastPipHandledWant: boolean,
+ *   lastPipHandledGen: number,
  * }} VideoSession
  */
 
@@ -80,6 +101,8 @@ class WebVideoHost {
     this.sessions = new Map();
     /** @type {Map<HTMLVideoElement, number>} */
     this.elToSession = new Map();
+    /** @type {WeakMap<HTMLVideoElement, number>} Tracks the session with live DOM listeners on `el` (even when `detached` for background audio). */
+    this.elOwner = new WeakMap();
     /** @type {Set<HTMLVideoElement>} */
     this.boundElements = new Set();
     /** @type {WeakMap<HTMLVideoElement, string>} */
@@ -100,11 +123,7 @@ class WebVideoHost {
     this.doc?.addEventListener(VIDEO_BIND_EVENT, this.onBindEvent, true);
   }
 
-  /**
-   * @param {bigint} surface
-   * @param {number} sessionId
-   * @returns {VideoSession}
-   */
+  /** @param {bigint} surface @param {number} sessionId @returns {VideoSession} */
   owned(surface, sessionId) {
     return this.rt.ownedSession(this.sessions, surface, sessionId, this.noSession);
   }
@@ -121,22 +140,14 @@ class WebVideoHost {
     return Math.min(MAX_PLAYBACK_RATE, Math.max(MIN_PLAYBACK_RATE, rate));
   }
 
-  /**
-   * @param {VideoSession} s
-   * @param {VideoPlaybackState} state
-   */
+  /** @param {VideoSession} s @param {VideoPlaybackState} state */
   markState(s, state) {
     if (s.snapshot.state === state) return;
     s.snapshot.state = state;
     if (s.owner !== 0n) this.events.stateChanged(s.owner, s.id, state);
   }
 
-  /**
-   * @param {VideoSession} s
-   * @param {bigint} durMs
-   * @param {number} width
-   * @param {number} height
-   */
+  /** @param {VideoSession} s @param {bigint} durMs @param {number} width @param {number} height */
   recordReady(s, durMs, width, height) {
     if (this.sessions.get(s.id) !== s) return;
     s.snapshot.durationMs = durMs;
@@ -150,11 +161,7 @@ class WebVideoHost {
     }
   }
 
-  /**
-   * @param {VideoSession} s
-   * @param {number} code
-   * @param {string} message
-   */
+  /** @param {VideoSession} s @param {number} code @param {string} message */
   recordError(s, code, message) {
     if (this.sessions.get(s.id) !== s) return;
     s.snapshot.state = State.Failed;
@@ -164,32 +171,42 @@ class WebVideoHost {
     }
   }
 
-  /**
-   * Synchronously calls `el.play()` inside the Direct-FFI call to preserve browser user activation.
-   * @param {VideoSession} s
-   * @param {HTMLVideoElement} el
-   */
-  callPlaySync(s, el) {
-    try {
-      const promise = el.play();
-      if (promise && typeof promise.then === 'function') {
-        promise.then(
-          () => {},
-          (err) => {
-            const { name, message } = formatPlayError(err);
-            if (name !== 'AbortError') this.recordError(s, -1, message);
-          },
-        );
-      }
-    } catch {
-      this.markState(s, State.Paused);
-    }
+  /** @param {VideoSession} s @param {HTMLVideoElement} el @param {number} token @param {number} opGen */
+  isPlayOpCurrent(s, el, token, opGen) {
+    return this.sessions.get(s.id) === s && s.binding?.el === el && s.pipBindingToken === token && s.playOpGen === opGen;
   }
 
-  /**
-   * @param {VideoSession} s
-   * @param {VideoBinding} binding
-   */
+  /** Synchronously calls `el.play()` inside the Direct-FFI call, fenced by `(token, opGen)`. @param {VideoSession} s @param {HTMLVideoElement} el */
+  callPlaySync(s, el) {
+    const token = s.pipBindingToken;
+    const opGen = (s.playOpGen = (s.playOpGen + 1) >>> 0);
+    try {
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {}, (err) => {
+          if (!this.isPlayOpCurrent(s, el, token, opGen)) return;
+          const { name, message } = formatPlayError(err);
+          if (name !== 'AbortError') this.recordError(s, -1, message);
+        });
+      }
+    } catch { if (this.isPlayOpCurrent(s, el, token, opGen)) this.markState(s, State.Paused); }
+  }
+
+  /** Detached continuation `play()` fenced by `(token, opGen, bgEl)`; rejections settle to `Paused`. @param {VideoSession} s @param {HTMLVideoElement} bgEl @param {bigint} capturedPosMs */
+  callDetachedPlaySync(s, bgEl, capturedPosMs) {
+    const token = s.pipBindingToken;
+    const opGen = (s.playOpGen = (s.playOpGen + 1) >>> 0);
+    const onRejected = () => {
+      if (!this.isPlayOpCurrent(s, bgEl, token, opGen) || !s.detached) return;
+      this.teardownBinding(s);
+      s.snapshot.positionMs = capturedPosMs; s.wantPlay = false;
+      this.markState(s, State.Paused);
+    };
+    try { const p = bgEl.play(); if (p && typeof p.then === 'function') p.then(() => {}, onRejected); }
+    catch { onRejected(); }
+  }
+
+  /** @param {VideoSession} s @param {VideoBinding} binding */
   syncProgressListener(s, binding) {
     binding.detachProgress();
     if (s.progressIntervalMs <= 0) return;
@@ -199,42 +216,43 @@ class WebVideoHost {
       const now = Date.now();
       if (now - binding.lastProgressEmitMs < minGap) return;
       binding.lastProgressEmitMs = now;
-      const m = readElementMetrics(binding.el);
-      s.snapshot.positionMs = m.posMs;
-      s.snapshot.durationMs = m.durMs;
-      s.snapshot.bufferedMs = m.bufMs;
+      syncElementMetricsIntoSnapshot(binding.el, s.snapshot);
       if (s.progressIntervalMs > 0 && s.owner !== 0n) {
-        this.events.progress(s.owner, s.id, m.posMs, m.durMs, m.bufMs);
+        this.events.progress(s.owner, s.id, s.snapshot.positionMs, s.snapshot.durationMs, s.snapshot.bufferedMs);
       }
     };
     binding.el.addEventListener('timeupdate', onTimeUpdate);
-    binding.detachProgress = () => {
-      binding.el.removeEventListener('timeupdate', onTimeUpdate);
-      binding.detachProgress = () => {};
-    };
+    binding.detachProgress = () => { binding.el.removeEventListener('timeupdate', onTimeUpdate); binding.detachProgress = () => {}; };
   }
 
-  /**
-   * @param {VideoSession} s
-   * @param {HTMLVideoElement} el
-   * @returns {VideoBinding}
-   */
+  /** @param {VideoSession} s @param {HTMLVideoElement} el @returns {VideoBinding} */
   attachListeners(s, el) {
     const onLoadedMetadata = () => {
       const m = readElementMetrics(el);
       this.recordReady(s, m.durMs, m.width, m.height);
+      if (el.getAttribute(VIDEO_PIP_ATTR) === '1' && this.doc?.pictureInPictureElement !== el) {
+        s.pipPendingMetaGen = 0;
+        this.syncPip(el);
+      }
     };
-    const onPlaying = () => {
-      if (this.sessions.get(s.id) === s) this.markState(s, State.Playing);
+    const onEnterPip = () => {
+      el.setAttribute('data-nv-video-pip-active', '1');
+      const gen = (s.pipInFlight && s.pipInFlightTarget) ? s.pipRequestGen : 0;
+      s.pipInFlight = false; s.pipRequestGen = 0; s.pipPendingMetaGen = 0;
+      this.emitPipChanged(el, s.id, true, false, gen);
     };
-    const onPause = () => {
-      if (this.sessions.get(s.id) === s) this.markState(s, State.Paused);
+    const onLeavePip = () => {
+      el.removeAttribute('data-nv-video-pip-active');
+      const gen = (s.pipInFlight && !s.pipInFlightTarget) ? s.pipRequestGen : 0;
+      s.pipInFlight = false; s.pipRequestGen = 0; s.pipPendingMetaGen = 0;
+      this.emitPipChanged(el, s.id, false, false, gen);
     };
-    const onWaiting = () => {
-      if (this.sessions.get(s.id) === s) this.markState(s, State.Buffering);
-    };
+    const onPlaying = () => { if (this.sessions.get(s.id) === s) { s.wantPlay = true; this.markState(s, State.Playing); } };
+    const onPause = () => { if (this.sessions.get(s.id) === s) { s.wantPlay = false; this.markState(s, State.Paused); } };
+    const onWaiting = () => { if (this.sessions.get(s.id) === s) this.markState(s, State.Buffering); };
     const onEnded = () => {
       if (this.sessions.get(s.id) !== s) return;
+      if (!s.snapshot.looping) s.wantPlay = false;
       const changed = !s.snapshot.looping && s.snapshot.state !== State.Ended;
       if (changed) s.snapshot.state = State.Ended;
       if (s.owner !== 0n) {
@@ -248,6 +266,11 @@ class WebVideoHost {
       const msg = err
         ? (err.message || `HTMLMediaElement error code ${code}`)
         : 'Video playback error';
+      if (s.pipPendingMetaGen !== 0 || (el.getAttribute(VIDEO_PIP_ATTR) === '1' && el.readyState < 1 && s.lastPipHandledWant)) {
+        const pendingGen = s.pipPendingMetaGen;
+        s.pipPendingMetaGen = 0; s.pipInFlight = false; s.pipRequestGen = 0;
+        this.emitPipChanged(el, s.id, false, true, pendingGen);
+      }
       this.recordError(s, code, msg);
     };
     /** @type {Array<[string, () => void]>} */
@@ -258,6 +281,8 @@ class WebVideoHost {
       ['waiting', onWaiting],
       ['ended', onEnded],
       ['error', onError],
+      ['enterpictureinpicture', onEnterPip],
+      ['leavepictureinpicture', onLeavePip],
     ];
     for (const [ev, fn] of pairs) el.addEventListener(ev, fn);
     /** @type {VideoBinding} */
@@ -273,55 +298,46 @@ class WebVideoHost {
     return binding;
   }
 
-  /**
-   * Releases a session's bound `<video>` element and pauses it unconditionally.
-   * @param {VideoSession} s
-   */
+  /** @param {VideoSession} s */
+  resetBindingPipState(s) {
+    s.pipBindingToken = (s.pipBindingToken + 1) >>> 0;
+    s.pipInFlight = false; s.pipRequestGen = 0; s.pipPendingMetaGen = 0;
+    s.lastPipHandledWant = false; s.lastPipHandledGen = 0;
+  }
+
+  /** @param {VideoSession} s */
   teardownBinding(s) {
     const b = s.binding;
     if (!b) return;
-    s.binding = null;
-    s.detached = false;
-    b.detachProgress();
-    b.detachBase();
+    s.binding = null; s.detached = false;
+    this.resetBindingPipState(s);
+    b.detachProgress(); b.detachBase();
     this.initialWritten.delete(b.el);
     if (this.elToSession.get(b.el) === s.id) this.elToSession.delete(b.el);
+    if (this.elOwner.get(b.el) === s.id) this.elOwner.delete(b.el);
     this.boundElements.delete(b.el);
-    try {
-      b.el.pause();
-    } catch {
-      // ignore detached element errors
-    }
+    try { b.el.pause(); } catch { /* ignore detached element errors */ }
     this.syncObserver();
   }
 
-  /**
-   * Handles a `<video>` element being removed from the document or switched to another session.
-   * @param {HTMLVideoElement} el
-   */
+  /** @param {HTMLVideoElement} el */
   handleElementDetached(el) {
     const sid = this.elToSession.get(el);
-    this.elToSession.delete(el);
-    this.boundElements.delete(el);
-    this.initialWritten.delete(el);
+    this.elToSession.delete(el); this.boundElements.delete(el); this.initialWritten.delete(el);
     if (sid !== undefined) {
       const s = this.sessions.get(sid);
       if (s?.binding?.el === el) {
         s.snapshot.positionMs = secondsToMs(el.currentTime);
         if (s.snapshot.allowBackgroundAudio) {
-          // Keep binding & listeners alive so pause()/closeSession()/teardown still stop it.
           s.detached = true;
         } else {
-          s.binding.detachProgress();
-          s.binding.detachBase();
-          s.binding = null;
-          s.detached = false;
-          try {
-            el.pause();
-          } catch {
-            // ignore
-          }
-          if (s.snapshot.state === State.Playing) this.markState(s, State.Paused);
+          const wasActive = isSessionPlaybackActive(s.snapshot.state, s.wantPlay, el);
+          this.resetBindingPipState(s);
+          if (this.elOwner.get(el) === sid) this.elOwner.delete(el);
+          s.binding.detachProgress(); s.binding.detachBase();
+          s.binding = null; s.detached = false;
+          try { el.pause(); } catch { /* ignore */ }
+          if (wasActive) { s.wantPlay = false; this.markState(s, State.Paused); }
         }
       }
     }
@@ -343,14 +359,65 @@ class WebVideoHost {
   }
 
   /**
-   * Binds `el` to the session named by `data-nv-video-session`.
-   * @param {HTMLVideoElement} el
+   * Emits `pipChanged` on the Direct-FFI event contract and bubbling `nvpipchanged` on DOM.
+   * @param {HTMLVideoElement} el @param {number} sessionId @param {boolean} active @param {boolean} rejected @param {number} requestGen
    */
+  emitPipChanged(el, sessionId, active, rejected, requestGen = 0) {
+    const s = sessionId > 0 ? this.sessions.get(sessionId) : undefined;
+    if (s && s.owner !== 0n && typeof this.events.pipChanged === 'function') {
+      this.events.pipChanged(s.owner, s.id, active, rejected, requestGen >>> 0);
+    }
+    if (typeof CustomEvent === 'undefined') return;
+    el.dispatchEvent(new CustomEvent(VIDEO_PIP_CHANGED_EVENT, {
+      bubbles: true, detail: { sessionId, active, rejected, requestGen },
+    }));
+  }
+
+  /** @param {HTMLVideoElement} el */
+  syncPip(el) {
+    const sid = this.elToSession.get(el) ?? 0;
+    const s = sid > 0 ? this.sessions.get(sid) : undefined;
+    syncVideoElementPip(
+      this.doc, el, sid, s, VIDEO_PIP_ATTR, VIDEO_PIP_GEN_ATTR,
+      (v, id, active, rejected, gen) => this.emitPipChanged(v, id, active, rejected, gen),
+    );
+  }
+
+  /**
+   * Retires outgoing owner `prevS` when its `<video>` element `el` is reassigned to another
+   * session: captures metrics, removes all listeners from `el`, and either transfers active
+   * background audio to an independent detached `<video>` element or transitions `prevS` to Paused.
+   * @param {VideoSession} prevS @param {HTMLVideoElement} el
+   */
+  retireReassignedOwner(prevS, el) {
+    captureElementMetricsIntoSnapshot(el, prevS.snapshot);
+    const capturedPosMs = prevS.snapshot.positionMs;
+    const wasActive = isSessionPlaybackActive(prevS.snapshot.state, prevS.wantPlay, el);
+    this.teardownBinding(prevS);
+    if (wasActive && prevS.snapshot.allowBackgroundAudio && prevS.sourceUri.length > 0) {
+      const bgEl = createDetachedVideoElement(this.doc, prevS.sourceUri, prevS.snapshot);
+      if (bgEl) {
+        prevS.binding = this.attachListeners(prevS, bgEl);
+        prevS.detached = true;
+        this.elOwner.set(bgEl, prevS.id);
+        this.callDetachedPlaySync(prevS, bgEl, capturedPosMs);
+        return;
+      }
+    }
+    if (wasActive) { prevS.wantPlay = false; this.markState(prevS, State.Paused); }
+  }
+
+  /** @param {HTMLVideoElement} el */
   bindElement(el) {
     const sid = Number(el.getAttribute(VIDEO_SESSION_ATTR)) || 0;
     const prevSid = this.elToSession.get(el);
-    if (prevSid !== undefined && prevSid !== sid) {
-      this.handleElementDetached(el);
+    const prevOwnerSid = this.elOwner.get(el) ?? prevSid;
+    const reassigned = prevOwnerSid !== undefined && prevOwnerSid !== sid;
+    if (reassigned) {
+      const prevS = this.sessions.get(prevOwnerSid);
+      if (prevS?.binding?.el === el) this.retireReassignedOwner(prevS, el);
+      else this.handleElementDetached(el);
+      el.removeAttribute('data-nv-video-pip-active');
     }
     if (sid === 0) {
       const initialSrc = el.getAttribute(VIDEO_INITIAL_SRC_ATTR);
@@ -365,69 +432,53 @@ class WebVideoHost {
       } else {
         const hadInitial = this.initialWritten.delete(el);
         const hadSession = this.sessionTouched.delete(el);
-        if (prevSid !== undefined || hadInitial || hadSession) {
-          if (el.getAttribute('src') !== null) {
-            el.removeAttribute('src');
-            el.load();
-          }
-        }
+        if (prevOwnerSid !== undefined || hadInitial || hadSession) clearElementMedia(el);
       }
+      this.syncPip(el);
       return;
     }
-    this.initialWritten.delete(el);
+    const hadInitial = this.initialWritten.delete(el);
     const s = this.sessions.get(sid);
     if (!s) return;
 
     let resumedPosMs = s.snapshot.positionMs;
+    const wasActive = isSessionPlaybackActive(s.snapshot.state, s.wantPlay, s.binding?.el);
     if (s.binding) {
       if (s.binding.el === el) {
-        s.detached = false;
-        this.elToSession.set(el, sid);
-        this.boundElements.add(el);
-        this.syncObserver();
+        s.detached = false; this.elToSession.set(el, sid); this.elOwner.set(el, sid);
+        this.boundElements.add(el); this.syncObserver(); this.syncPip(el);
         return;
       }
-      if (!s.detached && s.binding.el.isConnected) {
-        // Strict 1-to-1 mount lock: refuse to steal a session mounted on another connected element.
-        return;
-      }
-      // Re-attaching after background-audio detach or stale disconnected element.
+      if (!s.detached && s.binding.el.isConnected) return;
       const prevPos = secondsToMs(s.binding.el.currentTime);
       if (prevPos > 0n) resumedPosMs = prevPos;
       this.teardownBinding(s);
     }
 
-    // Zero-reload SSR hydration: adopt matching `src` without reassigning `el.src`.
+    // Zero-reload SSR hydration when adopting an unassigned matching `src`; clear stale media on
+    // empty-source sessions so a reassigned element can never expose or play an old session's media.
     let synthesizeReady = false;
     if (s.sourceUri.length > 0) {
       const existingSrc = el.getAttribute('src');
-      if (existingSrc !== null && stripLeadingSpaces(existingSrc) === s.sourceUri) {
+      if (!reassigned && existingSrc !== null && stripLeadingSpaces(existingSrc) === s.sourceUri) {
         synthesizeReady = el.readyState >= 1;
-      } else {
-        el.src = s.sourceUri;
-      }
+      } else { el.src = s.sourceUri; }
+    } else if (reassigned || hadInitial || this.sessionTouched.has(el) || el.getAttribute('src') !== null) {
+      clearElementMedia(el);
     }
 
-    el.muted = s.snapshot.muted;
-    el.loop = s.snapshot.looping;
-    el.volume = s.snapshot.volume;
-    el.playbackRate = s.snapshot.playbackRate;
+    el.muted = s.snapshot.muted; el.loop = s.snapshot.looping;
+    el.volume = s.snapshot.volume; el.playbackRate = s.snapshot.playbackRate;
     if (resumedPosMs > 0n) el.currentTime = Number(resumedPosMs) / 1000;
 
-    s.binding = this.attachListeners(s, el);
-    s.detached = false;
-    this.elToSession.set(el, sid);
-    this.boundElements.add(el);
-    this.sessionTouched.add(el);
+    s.binding = this.attachListeners(s, el); s.detached = false;
+    this.elToSession.set(el, sid); this.elOwner.set(el, sid);
+    this.boundElements.add(el); this.sessionTouched.add(el);
     this.syncObserver();
 
-    if (synthesizeReady) {
-      const m = readElementMetrics(el);
-      this.recordReady(s, m.durMs, m.width, m.height);
-    }
-    if (s.snapshot.state === State.Playing) {
-      this.callPlaySync(s, el);
-    }
+    if (synthesizeReady) { const m = readElementMetrics(el); this.recordReady(s, m.durMs, m.width, m.height); }
+    if (wasActive) this.callPlaySync(s, el);
+    this.syncPip(el);
   }
 
   /** @param {number} sid */
@@ -439,9 +490,10 @@ class WebVideoHost {
 
   /** @param {bigint} _surface @returns {VideoCapabilities} */
   capabilities(_surface) {
+    const supportsPip = Boolean(this.doc && this.doc.pictureInPictureEnabled);
     return {
       supported: true, supportsHardwareDecode: true, supportsExternalTexture: false,
-      supportsRateControl: true, supportsPip: false, reserved0: 0, reserved1: 0, reserved2: 0,
+      supportsRateControl: true, supportsPip, reserved0: 0, reserved1: 0, reserved2: 0,
     };
   }
 
@@ -469,27 +521,13 @@ class WebVideoHost {
 
     /** @type {VideoSession} */
     const session = {
-      id,
-      owner: surface,
-      sourceUri,
-      autoplay: config.autoplay,
-      progressIntervalMs: config.progressIntervalMs >>> 0,
+      id, owner: surface, sourceUri, autoplay: config.autoplay, progressIntervalMs: config.progressIntervalMs >>> 0,
       snapshot: {
-        positionMs: 0n,
-        durationMs: 0n,
-        bufferedMs: 0n,
-        volume,
-        playbackRate,
-        videoWidth: 0,
-        videoHeight: 0,
-        state,
-        muted: config.muted,
-        looping: config.looping,
-        allowBackgroundAudio: config.allowBackgroundAudio,
-        reserved: 0,
+        positionMs: 0n, durationMs: 0n, bufferedMs: 0n, volume, playbackRate,
+        videoWidth: 0, videoHeight: 0, state, muted: config.muted, looping: config.looping,
+        allowBackgroundAudio: config.allowBackgroundAudio, reserved: 0,
       },
-      binding: null,
-      detached: false,
+      binding: null, detached: false, wantPlay: state === State.Playing, playOpGen: 0, pipRequestGen: 0, pipInFlight: false, pipInFlightTarget: false, pipPendingMetaGen: 0, pipBindingToken: 0, lastPipHandledWant: false, lastPipHandledGen: 0,
     };
     this.sessions.set(id, session);
     if (state !== State.Idle && surface !== 0n) {
@@ -505,19 +543,16 @@ class WebVideoHost {
     this.sessions.delete(sessionId);
     this.teardownBinding(s);
   }
-
   /** @param {bigint} surface @param {number} sessionId @param {string} uri */
   setSource(surface, sessionId, uri) {
     const s = this.owned(surface, sessionId);
     const valid = validateMediaUri(uri, this.rt.utf8ByteLen);
     if (valid === null) throw this.invalidArg;
     s.sourceUri = valid;
-    s.snapshot.positionMs = 0n;
-    s.snapshot.durationMs = 0n;
-    s.snapshot.bufferedMs = 0n;
-    s.snapshot.videoWidth = 0;
-    s.snapshot.videoHeight = 0;
+    Object.assign(s.snapshot, { positionMs: 0n, durationMs: 0n, bufferedMs: 0n, videoWidth: 0, videoHeight: 0 });
     const nextState = s.autoplay ? State.Playing : State.Loading;
+    s.wantPlay = s.autoplay;
+    s.playOpGen = (s.playOpGen + 1) >>> 0;
     s.snapshot.state = nextState;
     if (s.owner !== 0n) this.events.stateChanged(s.owner, s.id, nextState);
     if (s.binding) {
@@ -526,117 +561,76 @@ class WebVideoHost {
       if (s.autoplay) this.callPlaySync(s, s.binding.el);
     }
   }
-
   /** @param {bigint} surface @param {number} sessionId */
   play(surface, sessionId) {
     const s = this.owned(surface, sessionId);
+    s.wantPlay = true;
+    s.playOpGen = (s.playOpGen + 1) >>> 0;
     this.markState(s, State.Playing);
     if (s.binding) this.callPlaySync(s, s.binding.el);
   }
-
   /** @param {bigint} surface @param {number} sessionId */
   pause(surface, sessionId) {
     const s = this.owned(surface, sessionId);
+    s.wantPlay = false;
+    s.playOpGen = (s.playOpGen + 1) >>> 0;
     if (s.binding) {
       s.binding.el.pause();
       s.snapshot.positionMs = secondsToMs(s.binding.el.currentTime);
     }
     this.markState(s, State.Paused);
   }
-
   /** @param {bigint} surface @param {number} sessionId @param {bigint} positionMs */
   seekMs(surface, sessionId, positionMs) {
     const s = this.owned(surface, sessionId);
-    const clamped = s.snapshot.durationMs > 0n && positionMs > s.snapshot.durationMs
-      ? s.snapshot.durationMs
-      : positionMs;
+    const clamped = s.snapshot.durationMs > 0n && positionMs > s.snapshot.durationMs ? s.snapshot.durationMs : positionMs;
     s.snapshot.positionMs = clamped;
     if (s.binding) s.binding.el.currentTime = Number(clamped) / 1000;
   }
 
   /** @param {bigint} surface @param {number} sessionId @param {number} volume */
-  setVolume(surface, sessionId, volume) {
-    const s = this.owned(surface, sessionId);
-    const v = this.validateVolume(volume);
-    s.snapshot.volume = v;
-    if (s.binding) s.binding.el.volume = v;
-  }
-
+  setVolume(surface, sessionId, volume) { const s = this.owned(surface, sessionId); const v = this.validateVolume(volume); s.snapshot.volume = v; if (s.binding) s.binding.el.volume = v; }
   /** @param {bigint} surface @param {number} sessionId @param {boolean} muted */
-  setMuted(surface, sessionId, muted) {
-    const s = this.owned(surface, sessionId);
-    s.snapshot.muted = muted;
-    if (s.binding) s.binding.el.muted = muted;
-  }
-
+  setMuted(surface, sessionId, muted) { const s = this.owned(surface, sessionId); s.snapshot.muted = muted; if (s.binding) s.binding.el.muted = muted; }
   /** @param {bigint} surface @param {number} sessionId @param {boolean} looping */
-  setLooping(surface, sessionId, looping) {
-    const s = this.owned(surface, sessionId);
-    s.snapshot.looping = looping;
-    if (s.binding) s.binding.el.loop = looping;
-  }
-
+  setLooping(surface, sessionId, looping) { const s = this.owned(surface, sessionId); s.snapshot.looping = looping; if (s.binding) s.binding.el.loop = looping; }
   /** @param {bigint} surface @param {number} sessionId @param {number} rate */
-  setPlaybackRate(surface, sessionId, rate) {
-    const s = this.owned(surface, sessionId);
-    const r = this.validateRate(rate);
-    s.snapshot.playbackRate = r;
-    if (s.binding) s.binding.el.playbackRate = r;
-  }
+  setPlaybackRate(surface, sessionId, rate) { const s = this.owned(surface, sessionId); const r = this.validateRate(rate); s.snapshot.playbackRate = r; if (s.binding) s.binding.el.playbackRate = r; }
 
   /** @param {bigint} surface @param {number} sessionId @param {boolean} allow */
   setAllowBackgroundAudio(surface, sessionId, allow) {
     const s = this.owned(surface, sessionId);
     s.snapshot.allowBackgroundAudio = allow;
     if (!allow && s.detached && s.binding) {
-      s.snapshot.positionMs = secondsToMs(s.binding.el.currentTime);
+      const prevEl = s.binding.el;
+      const wasActive = isSessionPlaybackActive(s.snapshot.state, s.wantPlay, prevEl);
+      captureElementMetricsIntoSnapshot(prevEl, s.snapshot);
       this.teardownBinding(s);
-      if (s.snapshot.state === State.Playing) this.markState(s, State.Paused);
+      if (wasActive) { s.wantPlay = false; this.markState(s, State.Paused); }
     }
   }
-
   /** @param {bigint} surface @param {number} sessionId @param {number} intervalMs */
   setProgressIntervalMs(surface, sessionId, intervalMs) {
     const s = this.owned(surface, sessionId);
     s.progressIntervalMs = intervalMs >>> 0;
     if (s.binding) this.syncProgressListener(s, s.binding);
   }
-
-  /**
-   * @param {bigint} surface
-   * @param {number} sessionId
-   * @returns {VideoPlaybackSnapshot}
-   */
+  /** @param {bigint} surface @param {number} sessionId @returns {VideoPlaybackSnapshot} */
   playbackState(surface, sessionId) {
     const s = this.owned(surface, sessionId);
-    if (s.binding) {
-      const m = readElementMetrics(s.binding.el);
-      s.snapshot.positionMs = m.posMs;
-      s.snapshot.durationMs = m.durMs;
-      s.snapshot.bufferedMs = m.bufMs;
-      s.snapshot.videoWidth = m.width;
-      s.snapshot.videoHeight = m.height;
-    }
+    if (s.binding) syncElementMetricsIntoSnapshot(s.binding.el, s.snapshot);
     return { ...s.snapshot };
   }
-
   /** @param {bigint} surface */
   onSurfaceTeardown(surface) {
     if (surface === 0n) return;
     for (const s of [...this.sessions.values()]) {
-      if (s.owner === surface) {
-        this.sessions.delete(s.id);
-        this.teardownBinding(s);
-      }
+      if (s.owner === surface) { this.sessions.delete(s.id); this.teardownBinding(s); }
     }
   }
-
   dispose() {
     this.doc?.removeEventListener(VIDEO_BIND_EVENT, this.onBindEvent, true);
-    for (const s of [...this.sessions.values()]) {
-      this.sessions.delete(s.id);
-      this.teardownBinding(s);
-    }
+    for (const s of [...this.sessions.values()]) { this.sessions.delete(s.id); this.teardownBinding(s); }
     this.boundElements.clear();
     this.elToSession.clear();
     this.syncObserver();

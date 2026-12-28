@@ -23,7 +23,7 @@ use crate::validate::{
     validate_badge, validate_flyout_reanchor_spec, validate_screen_rect, validate_surface_open_spec,
     validate_title,
 };
-use crate::{AppSceneBackend, AppSceneEvent};
+use crate::{AppProgress, AppSceneBackend, AppSceneEvent};
 
 #[derive(Debug, Clone)]
 struct SurfaceEntry {
@@ -41,6 +41,7 @@ struct MemoryState {
     surfaces: HashMap<SurfaceId, SurfaceEntry>,
     singletons: HashMap<String, SurfaceId>,
     badge: Option<String>,
+    progress: AppProgress,
     quit_requests: usize,
     displays: Vec<DisplayInfo>,
     events: Vec<AppSceneEvent>,
@@ -70,6 +71,7 @@ impl Default for MemoryState {
             surfaces: HashMap::new(),
             singletons: HashMap::new(),
             badge: None,
+            progress: AppProgress::Clear,
             quit_requests: 0,
             displays: vec![DisplayInfo {
                 display_id: 1,
@@ -133,6 +135,11 @@ impl MemoryAppScene {
     #[must_use]
     pub fn badge(&self) -> Option<String> {
         self.lock().badge.clone()
+    }
+
+    #[must_use]
+    pub fn progress(&self) -> AppProgress {
+        self.lock().progress.clone()
     }
 
     #[must_use]
@@ -282,6 +289,14 @@ impl MemoryState {
         }
         let closed = self.wm.close_window(sid).map_err(map_wm_error)?;
         let _ = self.wm.drain_events();
+        self.record_closed(closed);
+        Ok(())
+    }
+
+    fn record_closed(&mut self, closed: Vec<SurfaceId>) {
+        if closed.is_empty() {
+            return;
+        }
         for cid in closed {
             if let Some(removed) = self.surfaces.remove(&cid)
                 && removed.singleton
@@ -293,7 +308,9 @@ impl MemoryState {
                 kind: SurfaceLifecycleKind::Closed,
             });
         }
-        Ok(())
+        if self.surfaces.is_empty() {
+            self.progress = AppProgress::Clear;
+        }
     }
 }
 
@@ -313,6 +330,11 @@ impl AppSceneBackend for MemoryAppScene {
     fn set_app_badge(&self, label: Option<String>) -> Result<(), nativeview_abi::NvModStatus> {
         validate_badge(label.as_deref())?;
         self.lock().badge = label;
+        Ok(())
+    }
+
+    fn set_app_progress(&self, progress: AppProgress) -> Result<(), nativeview_abi::NvModStatus> {
+        self.lock().progress = progress.clamped();
         Ok(())
     }
 
@@ -484,17 +506,7 @@ impl AppSceneBackend for MemoryAppScene {
             .respond_close_request(surface_id, allow)
             .map_err(map_wm_error)?;
         let _ = st.wm.drain_events();
-        for cid in closed {
-            if let Some(removed) = st.surfaces.remove(&cid)
-                && removed.singleton
-            {
-                st.singletons.remove(&removed.key);
-            }
-            st.events.push(AppSceneEvent::SurfaceLifecycle {
-                surface_id: cid,
-                kind: SurfaceLifecycleKind::Closed,
-            });
-        }
+        st.record_closed(closed);
         Ok(())
     }
 

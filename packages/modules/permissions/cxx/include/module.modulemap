@@ -1,0 +1,4 @@
+module PermissionsHybridAbi [system] {
+  header "nv/permissions/PermissionsHybridAbi.generated.h"
+  export *
+}

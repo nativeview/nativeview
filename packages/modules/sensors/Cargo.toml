@@ -1,0 +1,85 @@
+[package]
+name = "nativeview-sensors"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "OS-backed accelerometer, gyroscope, magnetometer, attitude quaternion, and pedometer streams"
+keywords = ["nativeview", "sensors", "imu", "quaternion", "cross-platform"]
+categories = ["os", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "sensors"
+java_package = "io.github.nativeview.sensors"
+swift_target = "NativeViewSensorsApple"
+
+[package.metadata.nativeview.permissions]
+motion = true
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "dispatch"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "sensors"
+guard_target = "nv_sensors_cxx"
+target = "nv::sensors_linux"
+raw_targets = ["nv_sensors_linux"]
+include = "<nv/sensors/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::SensorsHostRegistration, nv::sensors::make_linux_host> sensors_;\n"
+set_sink = "    sensors_.set_event_sink(sink);\n"
+register = "    rc = sensors_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    sensors_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "sensors"
+guard_target = "nv_sensors_cxx"
+target = "nv::sensors_win"
+raw_targets = ["nv_sensors_win"]
+include = "<nv/sensors/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::SensorsHostRegistration, nv::sensors::make_windows_host> sensors_;\n"
+set_sink = "    sensors_.set_event_sink(sink);\n"
+register = "    rc = sensors_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    sensors_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "sensors"
+guard_target = "nv_sensors_cxx"
+target = "nv::sensors_apple"
+raw_targets = ["nv_sensors_apple"]
+include = "<nv/sensors/apple/host.generated.hpp>"
+members = "  NvDirectEventSink sensors_sink_{};\n"
+set_sink = "    sensors_sink_ = sink;\n"
+register = "    rc = nv::sensors::bind_apple(reg, unreg, wire, sensors_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::sensors::unbind_apple();\n"

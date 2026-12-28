@@ -17,15 +17,7 @@ pub(crate) use unicode_ext::is_valid_u_type_segment;
 
 use unicode_ext::{InlineSubtag, parse_unicode_extensions};
 
-/// Base inline text and layout reading direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum LocaleDirection {
-    /// Left-to-right reading direction (`dir="ltr"`).
-    #[default]
-    Ltr,
-    /// Right-to-left reading direction (`dir="rtl"`, e.g. Arabic, Hebrew, Persian).
-    Rtl,
-}
+pub use crate::spec::{IconMirrorPolicy, LocaleDirection};
 
 impl LocaleDirection {
     /// Returns `true` when the reading direction is right-to-left.
@@ -49,22 +41,6 @@ impl LocaleDirection {
     pub const fn should_mirror_icon(self, semantic: IconMirrorPolicy) -> bool {
         should_mirror_icon(self, semantic)
     }
-}
-
-/// Semantic icon mirroring policy for RTL layout support.
-///
-/// UI icon mirroring is strictly selective: directional icons reverse in RTL,
-/// whereas universal symbols (checkmarks, clocks, search, close `×`, logos)
-/// remain unmirrored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IconMirrorPolicy {
-    /// Directional icon that conveys reading/navigation flow (e.g., chevrons,
-    /// back/forward arrows, indent/outdent, reply, list alignment).
-    /// Mirrored in RTL locales.
-    Directional,
-    /// Universal or brand icon that must never be horizontally flipped
-    /// (e.g., checkmarks, clocks, search magnifying glass, close `×`, logos).
-    Fixed,
 }
 
 /// Returns `true` when an icon should be horizontally mirrored for `direction`.

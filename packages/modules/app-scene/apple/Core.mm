@@ -1,4 +1,5 @@
 #include "Internal.hpp"
+#include <nv/app_scene/progress.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -259,8 +260,29 @@ PresenceSyncArgs AppleAppSceneHost::Impl::presence_sync_args_locked() const noex
 }
 
 int32_t AppleAppSceneHost::Impl::apply_presence_unlocked(PresenceSyncArgs args) noexcept {
-  return nv_as_apple_set_presence(
-      core.load(std::memory_order_acquire), static_cast<uint8_t>(args.requested), args.has_promoting);
+  auto* c = core.load(std::memory_order_acquire);
+  if (args.clear_progress) nv_as_apple_set_progress(c, 0, 0, 0, 0, 0);
+  return nv_as_apple_set_presence(c, static_cast<uint8_t>(args.requested), args.has_promoting);
+}
+
+void AppleAppSceneHost::setAppProgress(NvSurfaceToken, const nv::hybrid::AppProgress& progress) {
+  const detail::Progress p(progress);
+  nv_as_apple_set_progress(impl_->ensure_core(), p.visible, p.busy, p.failed, p.paused, p.percent);
+}
+
+PresenceSyncArgs AppleAppSceneHost::Impl::record_closed_locked(const std::vector<uint32_t>& closed) {
+  for (uint32_t cid : closed) {
+    if (const auto cit = surfaces.find(cid); cit != surfaces.end()) {
+      if (cit->second.spec.singleton && !cit->second.is_headless) {
+        singletons.erase(cit->second.spec.surfaceKey);
+      }
+      surfaces.erase(cit);
+    }
+  }
+  drain_wm_events_locked();
+  auto args = presence_sync_args_locked();
+  args.clear_progress = !closed.empty() && surfaces.empty();
+  return args;
 }
 
 void AppleAppSceneHost::Impl::emit_lifecycle(uint32_t sid, SurfaceLifecycleKind kind) {
@@ -464,16 +486,7 @@ void AppleAppSceneHost::Impl::close_or_hibernate(uint32_t sid, bool force) {
       if (wm.close_window(sid, closed) != NV_WM_OK) {
         throw nv::host::DirectError(NV_MOD_INVALID_ARG, "close_window failed");
       }
-      for (uint32_t cid : closed) {
-        if (const auto cit = surfaces.find(cid); cit != surfaces.end()) {
-          if (cit->second.spec.singleton && !cit->second.is_headless) {
-            singletons.erase(cit->second.spec.surfaceKey);
-          }
-          surfaces.erase(cit);
-        }
-      }
-      drain_wm_events_locked();
-      presence_args = presence_sync_args_locked();
+      presence_args = record_closed_locked(closed);
     }
   }
 

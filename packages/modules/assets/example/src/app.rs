@@ -12,16 +12,6 @@ use crate::state::{PRESETS, evaluate_uri};
 /// Stable `test_id` for the root showcase card.
 pub const ASSETS_SURFACE: &str = "assets-surface";
 
-fn card_style() -> TypedStyle {
-    TypedStyle::new()
-        .flex_col()
-        .gap(10.0)
-        .padding(14.0)
-        .bg(ColorRgba::rgb(30, 41, 59))
-        .border(1.0, ColorRgba::rgb(51, 65, 85))
-        .radius(10.0)
-}
-
 fn chip_style(active: bool, rejected: bool) -> TypedStyle {
     let (bg, border) = if active {
         if rejected {
@@ -91,7 +81,7 @@ pub fn ShowcaseApp() -> impl View {
                 )
             }
 
-            Node(style: card_style()) {
+            Node(style: TypedStyle::card_panel(14.0, 10.0, 10.0, ColorRgba::rgb(30, 41, 59), ColorRgba::rgb(51, 65, 85))) {
                 Text(
                     "Select an asset:// URI preset (valid bundled paths vs rejected traversal/NUL probes)",
                     style: TypedStyle::new()
@@ -128,7 +118,7 @@ pub fn ShowcaseApp() -> impl View {
                     .align_items(FlexAlign::Stretch),
             ) {
                 Node(
-                    style: card_style()
+                    style: TypedStyle::card_panel(14.0, 10.0, 10.0, ColorRgba::rgb(30, 41, 59), ColorRgba::rgb(51, 65, 85))
                         .width_px(210.0)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::Center),
@@ -156,7 +146,7 @@ pub fn ShowcaseApp() -> impl View {
                     )
                 }
 
-                Node(style: card_style().flex_grow(1.0)) {
+                Node(style: TypedStyle::card_panel(14.0, 10.0, 10.0, ColorRgba::rgb(30, 41, 59), ColorRgba::rgb(51, 65, 85)).flex_grow(1.0)) {
                     Text(
                         move || format!("URI: {}", PRESETS[active_idx.get()].uri),
                         test_id: "probe-uri",

@@ -9,7 +9,9 @@ use crossbeam_channel::Sender;
 
 use super::session::{CompilerDiagnostic, DevSessionFiles};
 pub(crate) use super::settle::{ControlRequest, ControlResponse, WaitForMode};
-use super::settle::{build_status_response, build_timeout_response, evaluate_settled, make_error_resp};
+use super::settle::{
+    build_status_response, build_timeout_response, evaluate_settled, make_error_resp,
+};
 use super::ws::DevWsHub;
 use crate::debug::rpc::DebugRpcState;
 use crate::source::{SharedSources, Show};
@@ -174,7 +176,11 @@ impl DevCoordinator {
 
     #[cfg(test)]
     pub(crate) fn last_cycle(&self) -> Option<CycleSnapshot> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).last_cycle.clone()
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_cycle
+            .clone()
     }
 
     pub(crate) fn handle_request(&self, req: ControlRequest) -> ControlResponse {
@@ -183,16 +189,23 @@ impl DevCoordinator {
                 let st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 build_status_response(&st)
             }
-            ControlRequest::Settle { paths, timeout_ms, wait_for, require_host } => {
-                self.handle_settle(paths, timeout_ms, wait_for, require_host)
-            }
+            ControlRequest::Settle {
+                paths,
+                timeout_ms,
+                wait_for,
+                require_host,
+            } => self.handle_settle(paths, timeout_ms, wait_for, require_host),
             ControlRequest::Debug {
                 host_id,
                 request,
                 timeout_ms,
-            } => self
-                .debug_rpc
-                .dispatch(&self.inner, &self.trigger_tx, host_id.as_deref(), request, timeout_ms),
+            } => self.debug_rpc.dispatch(
+                &self.inner,
+                &self.trigger_tx,
+                host_id.as_deref(),
+                request,
+                timeout_ms,
+            ),
         }
     }
 
@@ -222,7 +235,8 @@ impl DevCoordinator {
         };
 
         if let Some((bad, roots)) = outside {
-            let watched_roots: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+            let watched_roots: Vec<String> =
+                roots.iter().map(|r| r.display().to_string()).collect();
             return make_error_resp(
                 "outside_watch_roots",
                 "tier3",
@@ -236,7 +250,10 @@ impl DevCoordinator {
             );
         }
 
-        let _ = self.trigger_tx.send(WatchTrigger::ForceScan { paths, target_scan_epoch });
+        let _ = self.trigger_tx.send(WatchTrigger::ForceScan {
+            paths,
+            target_scan_epoch,
+        });
 
         let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(50, 600_000));
         let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -252,7 +269,10 @@ impl DevCoordinator {
                 return build_timeout_response(&st);
             }
             let wait_dur = (deadline - now).min(Duration::from_millis(100));
-            let (guard, _) = self.cv.wait_timeout(st, wait_dur).unwrap_or_else(|e| e.into_inner());
+            let (guard, _) = self
+                .cv
+                .wait_timeout(st, wait_dur)
+                .unwrap_or_else(|e| e.into_inner());
             st = guard;
         }
     }

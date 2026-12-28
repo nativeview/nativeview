@@ -3,7 +3,7 @@
 #pragma once
 
 #include <nv/glass/spec.hpp>
-#include <nv/glass/windows/glass_renderer.hpp>
+#include <nv/glass/windows/renderer.hpp>
 #include <nv/windows/component.hpp>
 
 #include <cstdint>

@@ -165,3 +165,160 @@ pub fn compute_scroll_prepare_rect(
         || (ry1 - (oy + viewport_h)) > 0.5;
     extends.then_some((rx0 as f32, ry0 as f32, rw as f32, rh as f32))
 }
+
+impl crate::events::WebEventState {
+    /// Whether any live node subscribes to `InteractionEvent::Wheel` (gates attachment of the
+    /// non-passive root `"wheel"` listener so surfaces without wheel listeners keep the passive
+    /// browser compositor fast path).
+    #[inline]
+    pub fn want_wheel_listener(&self) -> bool {
+        self.tracker
+            .has_active_of::<nativeview_tables::tables::Interaction>(
+                nativeview_abi::InteractionEvent::Wheel,
+            )
+    }
+}
+
+/// Resolves the target leaf [`NodeId`] for a bubbling `InteractionEvent::Wheel` event from an
+/// innermost-first ancestor chain: returns `Some(leaf)` iff no node in `chain_ids` is disabled
+/// and at least one node in `chain_ids` listens to `InteractionEvent::Wheel`.
+#[inline]
+pub fn resolve_wheel_dispatch(
+    st: &crate::events::WebEventState,
+    mut chain_ids: impl Iterator<Item = NodeId> + Clone,
+) -> Option<NodeId> {
+    let leaf = chain_ids.clone().next()?;
+    let mut has_listener = false;
+    for id in chain_ids.by_ref() {
+        if st.is_disabled(id) {
+            return None;
+        }
+        if st.listens::<nativeview_tables::tables::Interaction>(
+            id,
+            nativeview_abi::InteractionEvent::Wheel,
+        ) {
+            has_listener = true;
+        }
+    }
+    has_listener.then_some(leaf)
+}
+
+/// Normalizes a DOM `WheelEvent` `(deltaX, deltaY, deltaMode)` into logical CSS pixels using
+/// `default_px_per_line()` for `DOM_DELTA_LINE` (1) and `(viewport_w, viewport_h)` for
+/// `DOM_DELTA_PAGE` (2). Non-finite components sanitize to `0.0`.
+#[inline]
+pub fn normalize_dom_wheel_delta(
+    raw_dx: f64,
+    raw_dy: f64,
+    delta_mode: u32,
+    viewport_w: f64,
+    viewport_h: f64,
+) -> (f32, f32) {
+    let clean = |v: f64| if v.is_finite() { v } else { 0.0 };
+    let (dx, dy) = (clean(raw_dx), clean(raw_dy));
+    let (sx, sy) = match delta_mode {
+        1 => {
+            let line = nativeview_layout::default_px_per_line() as f64;
+            (dx * line, dy * line)
+        }
+        2 => {
+            let pw = if viewport_w.is_finite() && viewport_w > 0.0 { viewport_w } else { 800.0 };
+            let ph = if viewport_h.is_finite() && viewport_h > 0.0 { viewport_h } else { 600.0 };
+            (dx * pw, dy * ph)
+        }
+        _ => (dx, dy),
+    };
+    (sx as f32, sy as f32)
+}
+
+impl crate::WebBackend {
+    /// Reports whether any app listener called `EventCx::prevent_default()` during the synchronous
+    /// dispatch triggered by the currently unwinding DOM callback (e.g. `wheel`), allowing the
+    /// active DOM listener to call `ev.prevent_default()` synchronously.
+    #[inline]
+    pub fn report_default_prevented(&self, prevented: bool) {
+        self.event_state.borrow_mut().app_default_prevented = prevented;
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+    use crate::events::WebEventState;
+    use nativeview_abi::{EventSet, InteractionEvent};
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::Interaction;
+
+    #[test]
+    fn want_wheel_listener_tracks_zero_to_one_to_zero_and_preserves_passive_fast_path() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut st = WebEventState::new();
+        assert!(!st.want_wheel_listener(), "idle surface must not attach non-passive wheel listener");
+
+        let mut tx = store.tx();
+        let strip = tx.create();
+        let pill = tx.create();
+        tx.set_children(NodeId::ROOT, &[strip]);
+        tx.set_children(strip, &[pill]);
+        tx.edit::<Interaction>(pill).listeners(EventSet::one(InteractionEvent::Press));
+        tx.commit_into(&mut changes);
+        st.sync(&store, &changes, |_, _, _| {});
+        assert!(!st.want_wheel_listener(), "Press-only nodes must keep wheel passive fast path");
+
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(strip).listeners(EventSet::one(InteractionEvent::Wheel));
+        tx.commit_into(&mut changes);
+        st.sync(&store, &changes, |_, _, _| {});
+        assert!(st.want_wheel_listener(), "attaching Wheel listener activates non-passive delegation");
+        assert_eq!(
+            resolve_wheel_dispatch(&st, [pill, strip, NodeId::ROOT].into_iter()),
+            Some(pill),
+            "bubbles from innermost leaf when ancestor listens to Wheel"
+        );
+        assert_eq!(
+            resolve_wheel_dispatch(&st, [NodeId::ROOT].into_iter()),
+            None,
+            "nodes outside Wheel-listening subtree do not dispatch"
+        );
+
+        // Disabled ancestor suppresses wheel dispatch.
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(strip).disabled(true);
+        tx.commit_into(&mut changes);
+        st.sync(&store, &changes, |_, _, _| {});
+        assert_eq!(
+            resolve_wheel_dispatch(&st, [pill, strip, NodeId::ROOT].into_iter()),
+            None,
+            "disabled ancestor suppresses wheel dispatch"
+        );
+
+        // Removing the listener returns to 0 subscribers (detaches non-passive wheel listener).
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(strip)
+            .disabled(false)
+            .listeners(EventSet::EMPTY);
+        tx.commit_into(&mut changes);
+        st.sync(&store, &changes, |_, _, _| {});
+        assert!(!st.want_wheel_listener(), "detaching last Wheel listener restores passive fast path");
+    }
+
+    #[test]
+    fn normalize_dom_wheel_delta_scales_modes_and_sanitizes_non_finite() {
+        assert_eq!(normalize_dom_wheel_delta(12.5, -24.0, 0, 400.0, 300.0), (12.5, -24.0));
+        let line = nativeview_layout::default_px_per_line();
+        assert_eq!(normalize_dom_wheel_delta(0.0, 3.0, 1, 400.0, 300.0), (0.0, 3.0 * line));
+        assert_eq!(normalize_dom_wheel_delta(0.5, 1.0, 2, 400.0, 300.0), (200.0, 300.0));
+        assert_eq!(normalize_dom_wheel_delta(f64::NAN, f64::INFINITY, 0, 400.0, 300.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn report_default_prevented_updates_web_backend_event_state() {
+        let backend = crate::WebBackend::new();
+        assert!(!backend.event_state.borrow().app_default_prevented);
+        backend.report_default_prevented(true);
+        assert!(backend.event_state.borrow().app_default_prevented);
+        backend.report_default_prevented(false);
+        assert!(!backend.event_state.borrow().app_default_prevented);
+    }
+}

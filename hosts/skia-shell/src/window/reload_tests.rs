@@ -492,17 +492,17 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     );
     assert!(host.drain_host_service_batches());
     assert_eq!(
-        host.session_mut().app_mut().render(FrameId(1)),
+        host.session_mut().expect("session").app_mut().render(FrameId(1)),
         b"binds=1;resps=1;cancels=0;last=gen1-ok"
     );
 
     // 2. Successful Tier-2 reload: bind_host called ONCE on Gen 2 (binds=1), Gen 1 pending
     //    discarded silently (no Cancelled delivered to Gen 2), and Gen 2's own Pending succeeds!
-    assert!(host.session_mut().app_mut().bind_host_services(Some(Arc::clone(svc.core_services()))));
+    assert!(host.session_mut().expect("session").app_mut().bind_host_services(Some(Arc::clone(svc.core_services()))));
     let gen1_rebound_id = *handler.ids.lock().unwrap().last().unwrap();
     assert_eq!(reg.completion_sink().in_flight_count(), 1);
 
-    let gen2 = host.session_mut().app_mut().reload(&dylib, SurfaceId::ROOT, 0, 1, &[]).expect("reload gen 2");
+    let gen2 = host.session_mut().expect("session").app_mut().reload(&dylib, SurfaceId::ROOT, 0, 1, &[]).expect("reload gen 2");
     assert_eq!(gen2, 2);
     // Gen 1's old request was discarded without queuing Cancelled; only Gen 2's new request lives.
     assert_eq!(reg.completion_sink().in_flight_count(), 1);
@@ -513,11 +513,11 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
     assert_ne!(gen2_host_id, gen1_rebound_id);
     assert!(reg.completion_sink().complete_ok(gen2_host_id, b"gen2-clean".to_vec()));
     let mut b = NvHostEventBatchBuilder::new();
-    let owner = host.session().host_owner_tag();
+    let owner = host.session().expect("session").host_owner_tag();
     assert_eq!(svc.drain_batch_for_owner_into(owner, &mut b), 1);
-    assert!(host.session_mut().dispatch_host_batch(b.as_bytes()));
+    assert!(host.session_mut().expect("session").dispatch_host_batch(b.as_bytes()));
     assert_eq!(
-        host.session_mut().app_mut().render(FrameId(2)),
+        host.session_mut().expect("session").app_mut().render(FrameId(2)),
         b"binds=1;resps=1;cancels=0;last=gen2-clean"
     );
 }

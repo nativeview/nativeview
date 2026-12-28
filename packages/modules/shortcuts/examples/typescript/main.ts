@@ -3,6 +3,7 @@ import type { NvRawHostEvent, NvServiceTransport } from '@nativeview/host';
 import {
   PhysicalKeyCode,
   PlatformKeyStyle,
+  ShortcutControlPolicy,
   ShortcutInputPolicy,
   ShortcutsClient,
   ShortcutsMethods,
@@ -89,6 +90,7 @@ function main(): void {
     mods: 1, // PRIMARY
     trigger: { tag: 'Physical', value: PhysicalKeyCode.KeyK },
     inputPolicy: ShortcutInputPolicy.AllowInTextInput,
+    controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   };
@@ -108,6 +110,7 @@ function main(): void {
     alt: false,
     repeat: false,
     inTextInput: true,
+    inInteractiveControl: false,
     isComposing: false,
     keyCode: 0,
   };

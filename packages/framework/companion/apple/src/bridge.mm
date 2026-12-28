@@ -1,4 +1,5 @@
 #import "internal.h"
+#include <nv/companion/session.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -115,17 +116,10 @@ std::string resolve_data_root() noexcept {
   return utf8 != nullptr ? std::string(utf8) : std::string();
 }
 
-NvStrSlice to_str_slice(std::string_view sv) noexcept {
-  return NvStrSlice{
-      sv.empty() ? nullptr : reinterpret_cast<const uint8_t *>(sv.data()),
-      sv.size(),
-  };
-}
-
 bool execute_open_url_now(std::string_view url) noexcept {
   BridgeState &st = state();
   if (st.handle == nullptr || !st.primary_attached) return false;
-  const int32_t rc = nv_companion_open_url(st.handle, to_str_slice(url));
+  const int32_t rc = nv_companion_open_url(st.handle, nv::companion::detail::to_str_slice(url));
   if (rc != NV_RUNTIME_OK) {
     log_companion_error("nv_companion_open_url", rc);
   }
@@ -173,7 +167,7 @@ bool ensure_companion_created() noexcept {
   const uint32_t allow_local = resolve_allow_local_dev();
   st.allow_local_dev.store(static_cast<int8_t>(allow_local != 0u ? 1 : 0), std::memory_order_release);
   const std::string root = resolve_data_root();
-  st.handle = nv_companion_create(to_str_slice(root), allow_local);
+  st.handle = nv_companion_create(nv::companion::detail::to_str_slice(root), allow_local);
   if (st.handle == nullptr) {
     st.allow_local_dev.store(-1, std::memory_order_release);
     log_companion_error("nv_companion_create", NV_RUNTIME_INVALID_ARG);

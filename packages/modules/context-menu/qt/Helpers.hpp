@@ -21,16 +21,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <nv/qt/paint.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
 
 namespace nv::context_menu_qt {
-
-[[nodiscard]] inline QColor rgba_to_qcolor(uint32_t packed) noexcept {
-  return QColor(static_cast<int>(packed & 0xFFu), static_cast<int>((packed >> 8u) & 0xFFu),
-                static_cast<int>((packed >> 16u) & 0xFFu), static_cast<int>((packed >> 24u) & 0xFFu));
-}
 
 /// Resolves a theme `QIcon` and tints its pixmaps with `icon_color` (or destructive policy color).
 [[nodiscard]] inline QIcon resolve_tinted_menu_icon(std::string_view icon_name, std::optional<uint32_t> icon_color,
@@ -41,7 +38,7 @@ namespace nv::context_menu_qt {
 
   std::optional<QColor> tint;
   if (icon_color.has_value()) {
-    tint = rgba_to_qcolor(*icon_color);
+    tint = nv::qt::qcolor(*icon_color);
   } else if (destructive) {
     const auto dc = nv::context_menu::policy_destructive_rgba(dark);
     tint = QColor(dc.r(), dc.g(), dc.b(), dc.a());

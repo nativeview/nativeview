@@ -325,3 +325,44 @@ fn sync_data_attrs_sets_updates_and_removes_stale_custom_data_attributes() {
     );
     assert_eq!(removes, vec!["data-state".to_owned()]);
 }
+
+#[test]
+fn thirty_second_aria_attribute_mask_does_not_overflow_or_panic() {
+    assert_eq!(ALL_ACCESSIBILITY_ATTRS.len(), 32);
+    // `AriaKeys::filled(UNKNOWN)` must produce a full 32-bit mask without shifting u32 overflow.
+    let filled = super::AriaKeys::filled(UNKNOWN);
+    assert_eq!(filled.present, u32::MAX);
+    let empty = super::AriaKeys::filled(ABSENT);
+    assert_eq!(empty.present, 0);
+
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "button"));
+    let rev_idx = aria_idx("reversed");
+    assert_eq!(rev_idx, 31, "reversed occupies the 32nd bit (index 31)");
+    assert!(s.aria_attr(A, rev_idx, Some("")));
+    assert_eq!(s.aria_present(A), 1u32 << 31);
+    assert!(!s.aria_attr(A, rev_idx, Some("")));
+    assert!(s.aria_attr(A, rev_idx, None));
+    assert_eq!(s.aria_present(A), 0);
+
+    let ks_idx = aria_idx("aria-keyshortcuts");
+    assert_eq!(ks_idx, 22, "aria-keyshortcuts occupies index 22");
+    assert!(s.aria_attr(A, ks_idx, Some("Control+K")));
+    assert_eq!(s.aria_present(A), 1u32 << 22);
+    assert!(!s.aria_attr(A, ks_idx, Some("Control+K")));
+    assert!(s.aria_attr(A, ks_idx, None));
+    assert_eq!(s.aria_present(A), 0);
+}
+
+#[test]
+fn hydration_identity_survives_plugin_attribute_consumption_until_commit_end() {
+    let mut s = shadow();
+    s.adopted_seeded(A, s.tag_key(None, "DIV"), None);
+    assert!(s.is_hydrating(A));
+    assert!(!s.is_hydrating(A_NEXT_GEN));
+    s.seed_adopted_attr(A, "title", "sample", false);
+    assert!(s.take_matching_ssr_attr(A, "title", "sample"));
+    assert!(s.is_hydrating(A));
+    s.clear_ssr_attrs();
+    assert!(!s.is_hydrating(A));
+}

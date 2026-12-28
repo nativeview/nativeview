@@ -7,11 +7,15 @@ import {
   NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES, NV_EVENT_FLAG_POINTER_EXT,
   NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_SCRUB, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_LAYOUT, NV_GESTURE_EVENT,
   NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_TOUCH_PHASE, NV_GESTURE_TOUCH_SHIFT,
-  NV_GESTURE_TOUCH_SIZE, NV_INTERACTION_EVENT, NV_PAN_EXT_SIZE, NV_POINTER_EXT_SIZE,
+  NV_GESTURE_TOUCH_SIZE, NV_INTERACTION_EVENT, NV_LAYOUT_EVENT, NV_PAN_EXT_SIZE, NV_PASTE_FILE_HEADER_BYTES,
+  NV_PASTE_FLAG_HAS_FILES, NV_PASTE_FLAG_HAS_HTML, NV_PASTE_FLAG_HAS_TEXT, NV_PASTE_FLAG_TRUNCATED, NV_PASTE_HEADER_BYTES,
+  NV_PASTE_MAX_FILES, NV_PASTE_MAX_PAYLOAD_BYTES, NV_PASTE_WIRE_MAGIC, NV_POINTER_EXT_SIZE,
   NV_POINTER_MAX_COALESCED, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_SHIFT,
-  NV_POINTER_TYPE_TOUCH, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TRACKPAD_PHASE,
+  NV_POINTER_TYPE_TOUCH, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TRACKPAD_PHASE,
+  NV_VISIBILITY_FLAG_INITIAL, NV_VISIBILITY_FLAG_VISIBLE,
 } from '../generated/nv_abi.generated.ts';
 import { NODE_INDEX_MASK, f32FromBits } from '../scene/table_reader.ts';
+import { isValidUtf8 } from '../codec/utf8.ts';
 
 const EV = NV_EVENT_LAYOUT;
 const INTERNAL_FRAMING_MASK =
@@ -23,7 +27,7 @@ export type EventErrorKind =
   | 'truncated' | 'invalidMagic' | 'unsupportedVersion' | 'trailingBytes' | 'spanOutOfBounds'
   | 'invalidUtf8' | 'invalidInlineKeyLen' | 'invalidSplitKeyLen' | 'invalidCustomNameLen' | 'conflictingFlags'
   | 'invalidTargetLocalNorm' | 'invalidPointer' | 'invalidPointerExt' | 'invalidTrackpad' | 'invalidGesture'
-  | 'overflow';
+  | 'invalidPaste' | 'pastePayloadTooLarge' | 'invalidVisibility' | 'overflow';
 
 export class EventError extends Error {
   readonly kind: EventErrorKind;
@@ -193,4 +197,70 @@ function touchesValid(arena: Uint8Array, off: number, len: number): boolean {
       || v.getUint32(o + 12, true) > NV_POINTER_TYPE_TOUCH) return false;
   }
   return true;
+}
+
+const PASTE_FORBIDDEN_FLAGS = GESTURE_FRAMING_MASK | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_SCRUB;
+const PASTE_KNOWN_FLAGS = NV_PASTE_FLAG_HAS_TEXT | NV_PASTE_FLAG_HAS_HTML | NV_PASTE_FLAG_HAS_FILES | NV_PASTE_FLAG_TRUNCATED;
+const VIS_KNOWN_FLAGS = NV_VISIBILITY_FLAG_VISIBLE | NV_VISIBILITY_FLAG_INITIAL;
+
+/** Ingress validation for `InteractionEvent::Paste` and `LayoutEvent::Visibility` (mirrors Rust/C++). */
+export function validatePasteAndVisibilityEvent(
+  index: number, base: number, evView: DataView, flags: number, arena: Uint8Array, off: number, len: number,
+): void {
+  const tableLo = evView.getUint32(base + EV.table, true);
+  const tableHi = evView.getUint32(base + EV.table + 4, true);
+  const eventId = evView.getUint32(base + EV.event, true);
+  const p0 = evView.getUint32(base + EV.payload, true);
+  const p1 = evView.getUint32(base + EV.payload + 4, true);
+  const p2 = evView.getUint32(base + EV.payload + 8, true);
+  const p3 = evView.getUint32(base + EV.payload + 12, true);
+  const p4 = evView.getUint32(base + EV.payload + 16, true);
+  const p5 = evView.getUint32(base + EV.payload + 20, true);
+  if (tableLo === NV_TABLE_LAYOUT.lo && tableHi === NV_TABLE_LAYOUT.hi && eventId === NV_LAYOUT_EVENT.VISIBILITY) {
+    const ratio = f32FromBits(p1), vw = f32FromBits(p2), vh = f32FromBits(p3);
+    if (len !== 0 || (flags & PASTE_FORBIDDEN_FLAGS) !== 0 || (p0 & ~VIS_KNOWN_FLAGS) !== 0
+      || !Number.isFinite(ratio) || ratio < 0 || ratio > 1
+      || !Number.isFinite(vw) || vw < 0 || !Number.isFinite(vh) || vh < 0 || p4 !== 0 || p5 !== 0) {
+      throw new EventError('invalidVisibility', `event ${index} malformed visibility`);
+    }
+    return;
+  }
+  if (tableLo !== NV_TABLE_INTERACTION.lo || tableHi !== NV_TABLE_INTERACTION.hi || eventId !== NV_INTERACTION_EVENT.PASTE) return;
+  if ((flags & PASTE_FORBIDDEN_FLAGS) !== 0) throw new EventError('conflictingFlags', `event ${index} forbidden paste flags`);
+  if ((p0 & ~PASTE_KNOWN_FLAGS) !== 0 || p4 !== 0 || p5 !== 0 || p1 > NV_PASTE_MAX_FILES
+    || (p2 > 0 && (p0 & NV_PASTE_FLAG_HAS_TEXT) === 0) || (p3 > 0 && (p0 & NV_PASTE_FLAG_HAS_HTML) === 0)
+    || ((p1 > 0) !== ((p0 & NV_PASTE_FLAG_HAS_FILES) !== 0))) {
+    throw new EventError('invalidPaste', `event ${index} invalid paste metadata`);
+  }
+  if (len > NV_PASTE_MAX_PAYLOAD_BYTES) {
+    throw new EventError('pastePayloadTooLarge', `event ${index} paste payload ${len} > ${NV_PASTE_MAX_PAYLOAD_BYTES}`);
+  }
+  if (p1 === 0 && p2 === 0 && p3 === 0) {
+    if (len !== 0) throw new EventError('invalidPaste', `event ${index} non-empty zero-payload paste`);
+    return;
+  }
+  if (len < NV_PASTE_HEADER_BYTES) throw new EventError('invalidPaste', `event ${index} truncated paste header`);
+  const dv = new DataView(arena.buffer, arena.byteOffset + off, len);
+  if (dv.getUint32(0, true) !== NV_PASTE_WIRE_MAGIC || dv.getUint32(4, true) !== p2
+    || dv.getUint32(8, true) !== p3 || dv.getUint32(12, true) !== p1) {
+    throw new EventError('invalidPaste', `event ${index} paste header mismatch`);
+  }
+  let cur = NV_PASTE_HEADER_BYTES;
+  const spanUtf8 = (n: number): void => {
+    if (n > len - cur) throw new EventError('invalidPaste', `event ${index} paste span out of bounds`);
+    if (n > 0 && !isValidUtf8(arena, off + cur, off + cur + n)) throw new EventError('invalidUtf8', `event ${index} invalid paste UTF-8`);
+    cur += n;
+  };
+  spanUtf8(p2);
+  spanUtf8(p3);
+  for (let i = 0; i < p1; i++) {
+    if (NV_PASTE_FILE_HEADER_BYTES > len - cur) throw new EventError('invalidPaste', `event ${index} truncated paste file header`);
+    const nLen = dv.getUint32(cur, true), mLen = dv.getUint32(cur + 4, true), dLen = dv.getUint32(cur + 8, true);
+    cur += NV_PASTE_FILE_HEADER_BYTES;
+    spanUtf8(nLen);
+    spanUtf8(mLen);
+    if (dLen > len - cur) throw new EventError('invalidPaste', `event ${index} paste file data out of bounds`);
+    cur += dLen;
+  }
+  if (cur !== len) throw new EventError('invalidPaste', `event ${index} trailing paste bytes`);
 }

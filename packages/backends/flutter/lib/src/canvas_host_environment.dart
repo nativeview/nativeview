@@ -8,6 +8,8 @@ final class _HostEnvironment {
   (double, double, double, double)? lastSafeArea;
   /// Last pushed display cutout wire payload.
   List<int>? lastCutout;
+  /// Last pushed display corner radii.
+  NvDisplayCornerRadiiData? lastDisplayCorners;
   /// Set once a view reported its leaves through [NvCanvasHostEnvironment.reportHostLeaves].
   bool viewReported = false;
   /// Set while an attached app waits for a view's leaf report before its first scheduled tick.
@@ -59,11 +61,29 @@ extension NvCanvasHostEnvironment on NvCanvasController {
   /// Whether scheduled ticks wait for a view's leaf report (see [reportHostLeaves]).
   bool get _awaitingHostLeaves => _hostEnvironment[this]?.awaitingLeaves ?? false;
 
-  /// Pushes deduplicated safe-area and display-cutout reports from Flutter `MediaQueryData`; no
-  /// cutout report while the view has no place in the window yet (null).
+  /// Last display corner radii pushed to the runtime (for diagnostics and tests).
+  NvDisplayCornerRadiiData? get reportedDisplayCorners => _hostEnvironment[this]?.lastDisplayCorners;
+
+  /// Pushes deduplicated `NV_EVENT_WINDOW_DISPLAY_CORNERS` to the runtime.
+  void reportDisplayCorners(NvDisplayCornerRadiiData corners) {
+    final env = _hostEnvironment[this];
+    if (env == null || isDisposed) return;
+    final clean = corners.sanitized();
+    if (env.lastDisplayCorners == clean) return;
+    try {
+      session.pushDisplayCorners(clean);
+      env.lastDisplayCorners = clean;
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+    }
+  }
+
+  /// Pushes deduplicated safe-area, display-cutout, and display-corner reports from Flutter
+  /// `MediaQueryData`; no cutout or corner report while the view has no place in the window yet.
   void reportWindowMetrics({
     required double safeTop, required double safeRight, required double safeBottom, required double safeLeft,
     required Uint8List? displayCutoutReport,
+    NvDisplayCornerRadiiData? displayCornerRadii,
   }) {
     final env = _hostEnvironment[this];
     if (env == null || isDisposed) return;
@@ -80,6 +100,7 @@ extension NvCanvasHostEnvironment on NvCanvasController {
         env.lastCutout = displayCutoutReport;
       } on RuntimeException catch (e, st) { _report(e, st); }
     }
+    if (displayCornerRadii != null) reportDisplayCorners(displayCornerRadii);
   }
 
   /// Schedules a just-attached app's first tick, or holds it until a view reports its leaves.

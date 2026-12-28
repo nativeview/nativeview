@@ -7,7 +7,9 @@ use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::shape::rect::{WordSink, write_rect_like};
-use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd};
+use crate::shape::types::{
+    BoxShape, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule, ShapePath,
+};
 use crate::tables::resources::MAX_ITEMS;
 
 const TAG_NONE: u32 = 0;
@@ -18,6 +20,7 @@ const TAG_CIRCLE: u32 = 4;
 const TAG_ELLIPSE: u32 = 5;
 pub(crate) const TAG_INSET: u32 = 6;
 const TAG_PATH: u32 = 7;
+const TAG_PATH_NONZERO: u32 = 8;
 
 const CMD_MOVE_TO: u32 = 0;
 const CMD_LINE_TO: u32 = 1;
@@ -71,10 +74,17 @@ impl<'a> PolyVerticesView<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShapeCmdsView<'a> {
     count: usize,
+    fill_rule: ShapeFillRule,
     words: &'a [u32],
 }
 
 impl<'a> ShapeCmdsView<'a> {
+    /// Returns the path's [`ShapeFillRule`].
+    #[inline(always)]
+    pub const fn fill_rule(self) -> ShapeFillRule {
+        self.fill_rule
+    }
+
     /// Returns the number of path commands.
     #[inline(always)]
     pub const fn len(self) -> usize {
@@ -209,7 +219,10 @@ impl BoxShapeView<'_> {
             Self::Inset { top, right, bottom, left, corners } => {
                 BoxShape::Inset { top, right, bottom, left, corners }
             }
-            Self::Path(cmds) => BoxShape::Path(cmds.to_arc()),
+            Self::Path(cmds) => BoxShape::Path(ShapePath {
+                cmds: cmds.to_arc(),
+                fill_rule: cmds.fill_rule(),
+            }),
         }
     }
 }
@@ -406,13 +419,16 @@ impl FlatResource for BoxShapeRes {
                     return false;
                 }
             }
-            BoxShape::Path(cmds) => {
-                if cmds.len() > MAX_ITEMS {
+            BoxShape::Path(path) => {
+                if path.cmds.len() > MAX_ITEMS {
                     return false;
                 }
-                out.push(TAG_PATH);
-                out.push(cmds.len() as u32);
-                for &cmd in cmds.iter() {
+                out.push(match path.fill_rule {
+                    ShapeFillRule::EvenOdd => TAG_PATH,
+                    ShapeFillRule::NonZero => TAG_PATH_NONZERO,
+                });
+                out.push(path.cmds.len() as u32);
+                for &cmd in path.cmds.iter() {
                     match cmd {
                         ShapeCmd::MoveTo(x, y) => {
                             if !x.is_finite() || !y.is_finite() {
@@ -529,7 +545,7 @@ impl FlatResource for BoxShapeRes {
                     && validate_corner(words, 17)
                     && validate_corner(words, 21)
             }
-            TAG_PATH => {
+            TAG_PATH | TAG_PATH_NONZERO => {
                 let Some(&count_u32) = words.get(1) else { return false };
                 let count = count_u32 as usize;
                 if count > MAX_ITEMS {
@@ -585,7 +601,14 @@ impl FlatResource for BoxShapeRes {
 
     #[inline]
     fn view(words: ValidatedWords<'_, Self>) -> BoxShapeView<'_> {
-        let w = words.as_slice();
+        Self::view_words(words.as_slice())
+    }
+}
+
+impl BoxShapeRes {
+    /// Zero-copy view over a slice already validated by [`BoxShapeRes::validate`].
+    #[inline]
+    pub(crate) fn view_words(w: &[u32]) -> BoxShapeView<'_> {
         match w.first().copied() {
             Some(TAG_RECT) => BoxShapeView::Rect { corners: read_corners(w, 1) },
             Some(TAG_ROUNDED_POLYGON) => {
@@ -612,6 +635,12 @@ impl FlatResource for BoxShapeRes {
             },
             Some(TAG_PATH) => BoxShapeView::Path(ShapeCmdsView {
                 count: w.get(1).copied().unwrap_or(0) as usize,
+                fill_rule: ShapeFillRule::EvenOdd,
+                words: w.get(2..).unwrap_or(&[]),
+            }),
+            Some(TAG_PATH_NONZERO) => BoxShapeView::Path(ShapeCmdsView {
+                count: w.get(1).copied().unwrap_or(0) as usize,
+                fill_rule: ShapeFillRule::NonZero,
                 words: w.get(2..).unwrap_or(&[]),
             }),
             _ => BoxShapeView::None,

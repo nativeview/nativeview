@@ -9,6 +9,7 @@ import io.github.nativeview.hybrid.KeyTrigger
 import io.github.nativeview.hybrid.NamedShortcutKey
 import io.github.nativeview.hybrid.PhysicalKeyCode
 import io.github.nativeview.hybrid.PlatformKeyStyle
+import io.github.nativeview.hybrid.ShortcutControlPolicy
 import io.github.nativeview.hybrid.ShortcutInput
 import io.github.nativeview.hybrid.ShortcutInputPolicy
 import io.github.nativeview.hybrid.ShortcutSpec
@@ -49,6 +50,7 @@ private fun makeInput(
     shift: Boolean = false,
     alt: Boolean = false,
     inTextInput: Boolean = false,
+    inInteractiveControl: Boolean = false,
 ) = ShortcutInput(
     key = key,
     code = code,
@@ -58,6 +60,7 @@ private fun makeInput(
     alt = alt,
     repeat = false,
     inTextInput = inTextInput,
+    inInteractiveControl = inInteractiveControl,
     isComposing = false,
     keyCode = 0,
 )
@@ -154,6 +157,7 @@ class ShortcutsClientTest {
                 mods = 1,
                 trigger = KeyTrigger.Physical(PhysicalKeyCode.KeyK),
                 inputPolicy = ShortcutInputPolicy.AllowInTextInput,
+                controlPolicy = ShortcutControlPolicy.BlockOnInteractiveControl,
                 preventDefault = true,
                 allowRepeat = false,
             )
@@ -196,6 +200,7 @@ class ShortcutsClientTest {
                         mods = 1,
                         trigger = KeyTrigger.Physical(PhysicalKeyCode.KeyK),
                         inputPolicy = ShortcutInputPolicy.AllowInTextInput,
+                        controlPolicy = ShortcutControlPolicy.BlockOnInteractiveControl,
                         preventDefault = true,
                         allowRepeat = false,
                     )
@@ -215,6 +220,7 @@ class ShortcutsClientTest {
                             mods = 0,
                             trigger = KeyTrigger.Named(NamedShortcutKey.Escape),
                             inputPolicy = ShortcutInputPolicy.AllowInTextInput,
+                            controlPolicy = ShortcutControlPolicy.BlockOnInteractiveControl,
                             preventDefault = true,
                             allowRepeat = false,
                         ),

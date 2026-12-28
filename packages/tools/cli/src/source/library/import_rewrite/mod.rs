@@ -2,7 +2,7 @@
 //! component (or opened closed library enum) is copied into the app's local UI module.
 
 mod tokens;
-mod uses;
+pub(super) mod uses;
 
 use std::collections::BTreeSet;
 
@@ -13,12 +13,12 @@ use syn::visit::{self, Visit};
 
 use crate::add::rewrite::LineIndex;
 
+use self::tokens::collect_qualified_symbol_rewrites;
 pub(super) use self::tokens::{is_colons, token_ident_occurs};
 pub(super) use self::uses::{
     collect_explicit_imported_names, collect_local_defined_item_name, collect_ui_aliases,
     edits_to_patch, items_have_glob_prefix,
 };
-use self::tokens::collect_qualified_symbol_rewrites;
 use self::uses::{format_local_use_stmt, rewrite_single_use_item};
 
 /// Collects direct child lexical scopes (`Block`, inline `ItemMod`, `ItemFn`) nested inside an
@@ -123,16 +123,7 @@ pub(super) fn rewrite_app_file_for_copied_symbols_with_root_alias(
     edits_to_patch(src, ctx.edits)
 }
 
-fn scope_shadows_sym(items: &[syn::Item], sym: &str) -> bool {
-    let mut names = BTreeSet::new();
-    for item in items {
-        match item {
-            syn::Item::Use(u) => collect_explicit_imported_names(&u.tree, &mut names),
-            other => collect_local_defined_item_name(other, &mut names),
-        }
-    }
-    names.contains(sym)
-}
+use self::uses::items_shadow_ident as scope_shadows_sym;
 
 fn child_mod_uses_sym_via_super_glob(
     src: &str,
@@ -255,7 +246,11 @@ impl ScopeCtx<'_> {
             self.rewrite_block_scope(b, aliases);
         }
         for inner in finder.mods {
-            let child_aliases = if items_have_glob_prefix(inner, "super") { aliases } else { &[] };
+            let child_aliases = if items_have_glob_prefix(inner, "super") {
+                aliases
+            } else {
+                &[]
+            };
             self.rewrite_items_scope(inner, child_aliases);
         }
         for f in finder.fns {
@@ -285,16 +280,24 @@ impl ScopeCtx<'_> {
                 other => body_spans.push(self.index.spanned_range(self.src, other)),
             }
         }
-        let aliases =
-            self.rewrite_scope_uses(&uses, &local_defs, &body_spans, &child_mods, inherited_aliases);
+        let aliases = self.rewrite_scope_uses(
+            &uses,
+            &local_defs,
+            &body_spans,
+            &child_mods,
+            inherited_aliases,
+        );
 
         for item in items {
             match item {
                 syn::Item::Use(_) => {}
                 syn::Item::Mod(m) => {
                     if let Some((_, inner)) = &m.content {
-                        let child_aliases =
-                            if items_have_glob_prefix(inner, "super") { &aliases[..] } else { &[] };
+                        let child_aliases = if items_have_glob_prefix(inner, "super") {
+                            &aliases[..]
+                        } else {
+                            &[]
+                        };
                         self.rewrite_items_scope(inner, child_aliases);
                     }
                 }
@@ -331,16 +334,24 @@ impl ScopeCtx<'_> {
                 other => body_spans.push(self.index.spanned_range(self.src, other)),
             }
         }
-        let aliases =
-            self.rewrite_scope_uses(&uses, &local_defs, &body_spans, &child_mods, inherited_aliases);
+        let aliases = self.rewrite_scope_uses(
+            &uses,
+            &local_defs,
+            &body_spans,
+            &child_mods,
+            inherited_aliases,
+        );
 
         for stmt in &block.stmts {
             match stmt {
                 syn::Stmt::Item(syn::Item::Use(_)) => {}
                 syn::Stmt::Item(syn::Item::Mod(m)) => {
                     if let Some((_, inner)) = &m.content {
-                        let child_aliases =
-                            if items_have_glob_prefix(inner, "super") { &aliases[..] } else { &[] };
+                        let child_aliases = if items_have_glob_prefix(inner, "super") {
+                            &aliases[..]
+                        } else {
+                            &[]
+                        };
                         self.rewrite_items_scope(inner, child_aliases);
                     }
                 }

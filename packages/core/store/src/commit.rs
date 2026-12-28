@@ -4,23 +4,28 @@
 use nativeview_abi::table::effect;
 
 use crate::changes::ChangeSet;
+use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, TableSet};
 use crate::store::{
-    InlineRules, NodeRow, NodeStore, CHILDREN_DIRTY, CREATED, DEAD_IN_FREE, DEAD_MASK,
-    DEAD_PENDING_FREE, DEAD_RETIRED, INLINE, LIVE,
+    InlineBoxRule, InlineRules, NodeRow, NodeStore, CHILDREN_DIRTY, CREATED, DEAD_IN_FREE,
+    DEAD_MASK, DEAD_PENDING_FREE, DEAD_RETIRED, INLINE, LIVE,
 };
 use crate::table::TableSlot;
 use crate::tx::Transaction;
 
 /// Exact `INLINE` of `index`: some ancestor establishes an inline formatting context and neither
-/// the node nor any ancestor below that context root is out of flow.
+/// the node nor any ancestor below that context root is out of flow or an inline-level widget box.
 #[inline]
 fn has_inline_ancestor(
     nodes: &IndexVec<NodeIndex, NodeRow>,
+    columns: &[Option<Column>],
     rules: &InlineRules,
     index: NodeIndex,
 ) -> bool {
-    if rules.is_out_of_flow(&nodes[index]) {
+    let ib_rule = InlineBoxRule::load();
+    if rules.is_out_of_flow(&nodes[index])
+        || ib_rule.is_some_and(|r| r.matches(columns, &nodes[index], index))
+    {
         return false;
     }
     let mut cur = nodes[index].parent;
@@ -37,7 +42,9 @@ fn has_inline_ancestor(
         if rules.establishes(prow) {
             return true;
         }
-        if rules.is_out_of_flow(prow) {
+        if rules.is_out_of_flow(prow)
+            || ib_rule.is_some_and(|r| r.matches(columns, prow, p_idx))
+        {
             return false;
         }
         cur = prow.parent;
@@ -68,6 +75,9 @@ impl Transaction<'_> {
                 &mut changes.token_bindings_dirty,
             );
         }
+        if let Some(vis) = s.visibility_observers.as_deref_mut() {
+            vis.drain_dirty(&mut changes.visibility_observer_dirty);
+        }
         changes.suppress_transitions = std::mem::take(&mut s.suppress_transitions);
         let next_epoch = s.commit_epoch.wrapping_add(1).max(1);
         let has_structural = !s.created.is_empty()
@@ -78,6 +88,7 @@ impl Transaction<'_> {
         }
         let mut any_mutation = tokens_changed
             || !changes.token_bindings_dirty.is_empty()
+            || !changes.visibility_observer_dirty.is_empty()
             || has_structural
             || !s.touched.as_slice().is_empty()
             || !s.pending_free.is_empty()
@@ -241,7 +252,7 @@ impl NodeStore {
     /// queues its children.
     fn resync_own_inline(&mut self, idx: NodeIndex) -> bool {
         let rules = self.inline_rules;
-        let want = has_inline_ancestor(&self.nodes, &rules, idx);
+        let want = has_inline_ancestor(&self.nodes, &self.columns, &rules, idx);
         let row = &mut self.nodes[idx];
         if ((row.flags & INLINE) != 0) == want {
             return false;
@@ -275,7 +286,7 @@ impl NodeStore {
                     continue;
                 }
                 let was_inline = (crow.flags & INLINE) != 0;
-                let want = rules.want(crow, parent_want);
+                let want = rules.want(&self.columns, crow, cidx, parent_want);
                 if was_inline != want {
                     flipped = true;
                     if want {
@@ -325,7 +336,7 @@ impl NodeStore {
             if (prow.flags & LIVE) == 0 || prow.generation != parent.generation() {
                 continue;
             }
-            let self_inline = has_inline_ancestor(&self.nodes, &rules, pidx);
+            let self_inline = has_inline_ancestor(&self.nodes, &self.columns, &rules, pidx);
             let prow = &mut self.nodes[pidx];
             if ((prow.flags & INLINE) != 0) != self_inline {
                 any_flipped = true;
@@ -358,6 +369,39 @@ impl NodeStore {
                 }
             }
             any_flipped |= self.drain_inline_stack();
+        }
+
+        // 3b. Nodes whose inline-box classification field (e.g. `Layout::display`) changed:
+        //     flipping to/from `Display::InlineBlock | InlineFlex` moves the node between inline
+        //     run and inline-level embedded widget box without a child-list edit.
+        if let Some(ib_rule) = InlineBoxRule::load() {
+            let word_bit = 1u32 << ib_rule.word;
+            if let Some(t) = changes.table(ib_rule.slot) {
+                for (&id, &m) in t.nodes.iter().zip(&t.masks) {
+                    if (m & word_bit) == 0 {
+                        continue;
+                    }
+                    let idx = id.node_index();
+                    if self
+                        .nodes
+                        .get(idx)
+                        .is_some_and(|r| (r.flags & LIVE) != 0 && r.generation == id.generation())
+                    {
+                        any_flipped |= self.resync_own_inline(idx);
+                    }
+                }
+                for &id in &t.detached {
+                    let idx = id.node_index();
+                    if self
+                        .nodes
+                        .get(idx)
+                        .is_some_and(|r| (r.flags & LIVE) != 0 && r.generation == id.generation())
+                    {
+                        any_flipped |= self.resync_own_inline(idx);
+                    }
+                }
+                any_flipped |= self.drain_inline_stack();
+            }
         }
 
         // 4. Touched nodes that detached as inline subtrees (`parent == NULL`): O(1) each.
@@ -417,7 +461,8 @@ impl NodeStore {
             if (self.nodes[idx].flags & LIVE) == 0 {
                 continue;
             }
-            let want = rules.is_active() && has_inline_ancestor(&self.nodes, &rules, idx);
+            let want = rules.is_active()
+                && has_inline_ancestor(&self.nodes, &self.columns, &rules, idx);
             if ((self.nodes[idx].flags & INLINE) != 0) != want {
                 flipped = true;
             }

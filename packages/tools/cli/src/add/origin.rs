@@ -85,15 +85,7 @@ pub fn read_base_snapshot(project_root: &Path, hash: &str) -> Result<String, Str
 /// Maps a [`RegistryItemKind`] to a manifest [`CopiedItemKind`].
 #[must_use]
 pub const fn copied_kind_from_registry(kind: RegistryItemKind) -> CopiedItemKind {
-    match kind {
-        RegistryItemKind::Component => CopiedItemKind::Component,
-        RegistryItemKind::Block => CopiedItemKind::Block,
-        RegistryItemKind::Hook => CopiedItemKind::Hook,
-        RegistryItemKind::Lib => CopiedItemKind::Lib,
-        RegistryItemKind::Theme => CopiedItemKind::Theme,
-        RegistryItemKind::Recipe => CopiedItemKind::Recipe,
-        RegistryItemKind::Effect => CopiedItemKind::Effect,
-    }
+    kind
 }
 
 /// Returns the canonical `[ui.copied.<key>]` bare TOML key for `(kind, item_name)`.

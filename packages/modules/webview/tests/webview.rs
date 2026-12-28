@@ -165,7 +165,7 @@ fn slim_webview_table_has_zero_events_and_expected_defaults() {
     tx.commit_into(&mut changes);
 
     let row = store.try_row::<WebView>(n).expect("webview row");
-    assert_eq!(row.session_id(), 0);
+    assert_eq!(row.session_id(), nativeview_webview::WebViewSessionId::NONE);
     assert!(row.scrollable());
     assert_eq!(row.initial_url(), "https://nv.dev");
     assert!(changes.created.contains(&n));

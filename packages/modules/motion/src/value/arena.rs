@@ -8,9 +8,12 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
+#[path = "advance.rs"]
+mod advance;
+
 use super::binding::{Binding, MotionChannel};
 use super::derived::ValueKind;
-use super::modifiers::{with_spring, MotionAnimation};
+use super::modifiers::MotionAnimation;
 use super::player::ActiveAnimation;
 use crate::spring::MotionPreference;
 
@@ -52,6 +55,9 @@ pub trait MotionValueObserver: Send {
     fn time_scale_changed(&mut self, _arena: &MotionValueArena, _time_scale: f32) {}
 }
 
+/// One fixed-size part of a scalar or color schedule.
+pub(crate) type Part = (MotionAnimation, Option<ColorRgba>);
+
 /// One motion value.
 #[derive(Debug)]
 pub(super) struct Slot {
@@ -64,6 +70,7 @@ pub(super) struct Slot {
     pub(super) anim: Option<ActiveAnimation>,
     /// Arena-unique serial of `anim` (tells a presentation layer's late events apart).
     anim_serial: u32,
+    tail: std::vec::IntoIter<Part>,
     /// Target the spring follower's current animation heads to.
     follow_target: f32,
     tracker: VelocityTracker,
@@ -132,15 +139,23 @@ impl Default for MotionValueArena {
 impl MotionValueArena {
     /// Creates an empty arena with room for 64 values and bindings (grows on demand).
     pub fn new() -> Self {
+        Self::with_capacity(64)
+    }
+
+    pub(super) fn empty() -> Self {
+        Self::with_capacity(0)
+    }
+
+    fn with_capacity(cap: usize) -> Self {
         Self {
-            slots: Vec::with_capacity(64),
-            callbacks: Vec::with_capacity(64),
-            free: Vec::with_capacity(16),
-            order: Vec::with_capacity(64),
-            bindings: Vec::with_capacity(64),
-            released: Vec::with_capacity(16),
-            completions: Vec::with_capacity(16),
-            notify: Vec::with_capacity(16),
+            slots: Vec::with_capacity(cap),
+            callbacks: Vec::with_capacity(cap),
+            free: Vec::with_capacity(cap / 4),
+            order: Vec::with_capacity(cap),
+            bindings: Vec::with_capacity(cap),
+            released: Vec::with_capacity(cap / 4),
+            completions: Vec::with_capacity(cap / 4),
+            notify: Vec::with_capacity(cap / 4),
             next_serial: 0,
             preference: MotionPreference::Full,
             time_scale: 1.0,
@@ -289,6 +304,10 @@ impl MotionValueArena {
         self.alloc(ValueKind::Source, initial, ColorRgba::TRANSPARENT)
     }
 
+    pub(super) fn create_color(&mut self, from: ColorRgba) -> (MotionValueId, u32) {
+        self.alloc(ValueKind::ColorSource { from, to: from }, 0.0, from)
+    }
+
     /// Creates a value of derived `kind` (spring follower, scalar, color, or velocity), whose
     /// source must be live at `source_generation`. A disposed or recycled source yields a frozen
     /// value (see [`Self::create_detached`]) of what `kind` derives from a source reading `0`.
@@ -322,6 +341,7 @@ impl MotionValueArena {
             color,
             anim: None,
             anim_serial: 0,
+            tail: Default::default(),
             follow_target: initial,
             tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG),
             set_at_s: 0.0,
@@ -420,8 +440,12 @@ impl MotionValueArena {
     /// Starts `animation` on a source from its current value and velocity, interrupting any
     /// running animation (its callback receives `false`). Derived values ignore `animate`.
     pub fn animate(&mut self, id: MotionValueId, animation: MotionAnimation, on_complete: Option<CompletionCallback>) {
+        self.animate_parts(id, (animation, None), on_complete, Default::default());
+    }
+
+    pub(super) fn animate_parts(&mut self, id: MotionValueId, (animation, color): Part, on_complete: Option<CompletionCallback>, tail: std::vec::IntoIter<Part>) {
         self.sync_clock();
-        if !matches!(self.kind(id), Some(ValueKind::Source)) {
+        if !matches!((self.kind(id), color), (Some(ValueKind::Source), None) | (Some(ValueKind::ColorSource { .. }), Some(_))) {
             if let Some(cb) = on_complete {
                 self.completions.push((cb, false));
             }
@@ -433,7 +457,12 @@ impl MotionValueArena {
         let serial = self.serial();
         let slot = &mut self.slots[id.index()];
         slot.anim_serial = serial;
-        let active = animation.start(slot.value, slot.velocity, preference);
+        let active = if let Some(to) = color {
+            slot.kind = ValueKind::ColorSource { from: slot.color, to };
+            animation.start(0.0, 0.0, preference)
+        } else {
+            animation.start(slot.value, slot.velocity, preference)
+        };
         slot.tracker.reset();
         // `refresh` sees only changes it makes itself: a start that moves the value (an instant
         // or reduced-motion animation lands on its target here) is publish-dirty, as in `set`.
@@ -441,6 +470,7 @@ impl MotionValueArena {
         slot.changed |= moved;
         (slot.value, slot.velocity) = (active.value(), active.velocity());
         slot.anim = Some(active);
+        slot.tail = tail;
         self.publish_dirty |= moved;
         if moved {
             self.override_epoch = self.override_epoch.wrapping_add(1);
@@ -521,7 +551,9 @@ impl MotionValueArena {
             && let Some(anim) = slot.anim.as_mut()
         {
             anim.seek(t);
-            let moved = slot.value.to_bits() != anim.value().to_bits();
+            let tint = slot.kind.tint(anim.value(), slot.color);
+            let moved = slot.value.to_bits() != anim.value().to_bits() || tint != slot.color;
+            slot.color = tint;
             (slot.value, slot.velocity) = (anim.value(), anim.velocity());
             slot.changed |= moved;
             self.publish_dirty |= moved;
@@ -533,95 +565,10 @@ impl MotionValueArena {
 
     /// Queues slot `idx`'s completion callback with `finished`.
     fn finish_callback(&mut self, idx: usize, finished: bool) {
+        self.slots[idx].tail = Default::default();
         if let Some(cb) = self.callbacks.get_mut(idx).and_then(Option::take) {
             self.completions.push((cb, finished));
         }
-    }
-
-    /// One topological pass: steps animations by `dt`, retargets followers, and maps derived
-    /// values; then notifies the observer of changed trajectories.
-    fn refresh(&mut self, dt: f32) {
-        self.time_s += f64::from(dt);
-        let anim_dt = crate::scale_dt(dt, self.time_scale);
-        let pause_s = VelocityTrackerConfig::DRAG.pause_reset_ms.as_u64() as f64 / 1000.0;
-        let preference = self.preference;
-        let mut active = false;
-        let mut changed = false;
-        for i in 0..self.order.len() {
-            let idx = self.order[i] as usize;
-            let kind = self.slots[idx].kind;
-            let upstream = kind.source().map(|s| {
-                let src = &self.slots[s as usize];
-                let target = match (&src.anim, self.clocked) {
-                    (Some(anim), true) => anim.final_value().unwrap_or(src.value),
-                    _ => src.value,
-                };
-                (src.value, src.velocity, target)
-            });
-            let slot = &mut self.slots[idx];
-            let (prev_value, prev_color) = (slot.value, slot.color);
-            match (kind, upstream) {
-                (ValueKind::Source, _) => {
-                    if let Some(anim) = slot.anim.as_mut() {
-                        let done = anim.step(anim_dt, preference);
-                        (slot.value, slot.velocity) = (anim.value(), anim.velocity());
-                        if done {
-                            slot.anim = None;
-                            if let Some(cb) = self.callbacks[idx].take() {
-                                self.completions.push((cb, true));
-                            }
-                            self.notify.push(idx as u32);
-                        } else {
-                            active = true;
-                        }
-                    } else if slot.velocity != 0.0 {
-                        // Drag velocity decays to zero once `set` pauses (frame time, so it is
-                        // deterministic under ticks and follows the clock on the Web).
-                        if self.time_s - slot.set_at_s > pause_s {
-                            slot.velocity = 0.0;
-                        }
-                        active |= slot.velocity != 0.0;
-                    }
-                }
-                (ValueKind::Spring { spec, .. }, Some((_, _, target))) => {
-                    let moving = slot.anim.is_some() || slot.value.to_bits() != target.to_bits();
-                    if moving && slot.follow_target.to_bits() != target.to_bits() || slot.anim.is_none() && moving {
-                        self.next_serial = self.next_serial.wrapping_add(1);
-                        slot.anim_serial = self.next_serial;
-                        slot.follow_target = target;
-                        slot.anim = Some(with_spring(target, spec).start(slot.value, slot.velocity, preference));
-                        self.notify.push(idx as u32);
-                    }
-                    if let Some(anim) = slot.anim.as_mut() {
-                        let done = anim.step(anim_dt, preference);
-                        (slot.value, slot.velocity) = (anim.value(), anim.velocity());
-                        if done {
-                            slot.anim = None;
-                            self.notify.push(idx as u32);
-                        } else {
-                            active = true;
-                        }
-                    }
-                }
-                (kind, Some((v, vel, _))) => {
-                    let color;
-                    (slot.value, slot.velocity, color) = kind.derive_from(v, vel);
-                    if kind.is_color() {
-                        slot.color = color;
-                    }
-                }
-                _ => {}
-            }
-            let moved = slot.value.to_bits() != prev_value.to_bits() || slot.color != prev_color;
-            slot.changed |= moved;
-            changed |= moved;
-        }
-        self.needs_frame = active;
-        self.publish_dirty |= changed;
-        if changed {
-            self.override_epoch = self.override_epoch.wrapping_add(1);
-        }
-        self.notify_observer();
     }
 
     fn notify_observer(&mut self) {

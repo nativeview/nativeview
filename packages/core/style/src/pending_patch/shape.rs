@@ -83,6 +83,12 @@ impl RuleBase<'_> {
 }
 
 impl PendingStylePatch {
+    /// Explicitly clears CSS `clip-path` to `none` (`BoxShape::None`) on this patch.
+    #[inline]
+    pub fn clip_path_none(self) -> Self {
+        self.clip_path(BoxShape::None)
+    }
+
     /// Applies `edit` to the explicitly staged shape, or queues it onto the node's base shape.
     pub(super) fn edit_shape(mut self, edit: ShapeEdit) -> Self {
         nativeview_tables::usage::BOX_SHAPE.mark();
@@ -143,7 +149,11 @@ impl PendingStylePatch {
         if let Some(ref s) = self.border_shape {
             return Some(s.clone());
         }
-        let radius = self.patch.get_prop(Visual::BORDER_RADIUS);
+        let is_concentric = self.patch.get_prop(Visual::CORNER_RADIUS_MODE)
+            == Some(nativeview_tables::tables::CornerRadiusMode::Concentric);
+        let radius = (!is_concentric)
+            .then(|| self.patch.get_prop(Visual::BORDER_RADIUS))
+            .flatten();
         let curve = self.patch.get_prop(Visual::CORNER_CURVE);
         let rect_override = base.has_rect_shape() && (radius.is_some() || curve.is_some());
         if self.shape_edits.is_empty() && !rect_override {

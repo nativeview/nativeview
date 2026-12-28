@@ -129,7 +129,7 @@ fn spawn_quic_client<Q: QuicConn, K: Send + 'static>(
     );
 
     NvWireClient::from_parts(
-        ack.session_id,
+        ack.session_id.0,
         transport,
         dedicated,
         ClientParts {

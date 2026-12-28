@@ -223,6 +223,9 @@ struct CountingVisitor {
   void on_treemap_group(const spec_codec::TreemapGroupOp&) noexcept { ++calls; }
   void on_treemap_tile(const spec_codec::TreemapTileOp&) noexcept { ++calls; }
   void on_heatmap_cell(const spec_codec::HeatmapCellOp&) noexcept { ++calls; }
+  void on_secondary_axis(const spec_codec::SecondaryAxisOp&) noexcept { ++calls; }
+  void on_pie_config(const spec_codec::PieConfigOp&) noexcept { ++calls; }
+  void on_point_color(const spec_codec::PointColorOp&) noexcept { ++calls; }
 };
 
 void test_rust_parity_vector() {
@@ -311,7 +314,7 @@ void test_malformed_inputs_rejected() {
   CHECK(!validate_spec(spoofed).has_value());
   // Invalid ChartKind / unknown header flags
   CHECK(!validate_spec(build_spec_bytes(99u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 0u, {})).has_value());
-  CHECK(!validate_spec(build_spec_bytes(0u, 1u << 8u, 0u, 0u, 1u, 0.0f, 0.0f, 0u, {})).has_value());
+  CHECK(!validate_spec(build_spec_bytes(0u, 1u << 10u, 0u, 0u, 1u, 0.0f, 0.0f, 0u, {})).has_value());
   // NaN float
   CHECK(!validate_spec(build_spec_bytes(0u, 0u, 0u, 0u, 1u, std::numeric_limits<float>::quiet_NaN(), 0.0f, 0u, {})).has_value());
   // Negative treemap tile weight
@@ -348,11 +351,12 @@ void test_malformed_inputs_rejected() {
   const float one = 1.0f;
   std::memcpy(&one_bits, &one, 4u);
   const std::vector<std::vector<uint32_t>> bad_ops = {
-      {1u, 4u, 0u, 0u},                                          // AxisLabel: axis > 3
+      {1u, 8u, 0u, 0u},                                          // AxisLabel: axis > 7
       {1u, kAxisX, kMaxAxisLabels, 0u},                          // AxisLabel: idx >= 4096
       {2u, kMaxChartSeries, 0u, 0u, 0u},                         // SeriesMeta: series_idx >= 256
       {2u, 0u, kColorSlotCount, 0u, 0u},                         // SeriesMeta: color_slot >= 14
-      {2u, 0u, 0u, 1u << 4u, 0u},                                // SeriesMeta: flags & ~0b11 != 0
+      {2u, 0u, 0u, 1u << 7u, 0u},                                // SeriesMeta: flags & ~0x7f != 0
+      {2u, 0u, 0u, 5u << 4u, 0u},                                // SeriesMeta: reserved series kind 5..=7
       {3u, kMaxChartSeries, 0u, one_bits, 0u},                   // DataPoint: series_idx >= 256
       {4u, 2u, one_bits, 0u, 0u, 0u},                            // ReferenceLine: axis > 1
       {4u, kAxisY, one_bits, kColorSlotCount, 0u, 0u},           // ReferenceLine: color_slot >= 14

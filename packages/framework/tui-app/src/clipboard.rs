@@ -102,6 +102,9 @@ impl TtyOsc52Transport {
 impl Osc52Transport for TtyOsc52Transport {
     fn write_sequence(&self, seq: &[u8]) -> Result<(), NvModStatus> {
         let mut guard = self.lock_io();
+        if guard.tty.is_linear() {
+            return Err(NvModStatus::Unsupported);
+        }
         guard.tty.write_all(seq).map_err(|_| NvModStatus::IoError)
     }
 
@@ -115,6 +118,9 @@ impl Osc52Transport for TtyOsc52Transport {
 
         let expected_target = extract_query_target(query);
         let mut guard = self.lock_io();
+        if guard.tty.is_linear() {
+            return Err(NvModStatus::Unsupported);
+        }
         guard
             .tty
             .write_all(query)

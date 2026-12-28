@@ -1,7 +1,7 @@
 // Unit tests for `nv_charts_cxx`: recording mock canvas across all 7 chart kinds, Log10/negative/
 // non-finite/reversed/equal axis bounds, AxisFormat, TreemapWeighting, reference lines, heatmap
 // labels, axis titles, `ChartLayoutCache`, and `ChartPaintState` decode-once caching.
-#include <nv/charts/chart_view_state.hpp>
+#include <nv/charts/view_state.hpp>
 #include <nv/charts/layout.hpp>
 #include <nv/charts/paint_state.hpp>
 #include <nv/charts/spec_encoder.hpp>
@@ -98,7 +98,7 @@ void test_axis_formatting_and_bounds() {
   nan_spec.kind = ChartKind::Bar;
   nan_spec.y_min = std::numeric_limits<float>::quiet_NaN();
   nan_spec.y_max = std::numeric_limits<float>::infinity();
-  nan_spec.series.push_back({"S", ColorSlot::Series0, false, false, {{0.0f, 10.0f, {}}, {1.0f, 40.0f, {}}}});
+  nan_spec.series.push_back({"S", ColorSlot::Series0, false, false, false, false, 0u, {{0.0f, 10.0f, {}, std::nullopt}, {1.0f, 40.0f, {}, std::nullopt}}});
   const AxisLayout nan_ax = compute_value_axis(nan_spec);
   CHECK(std::isfinite(nan_ax.min) && std::isfinite(nan_ax.max) && nan_ax.min == 0.0f && nan_ax.max >= 40.0f);
 
@@ -113,7 +113,7 @@ void test_axis_formatting_and_bounds() {
   ChartSpecModelView eq0{};
   eq0.kind = ChartKind::Bar;
   eq0.y_format = AxisFormat::Percent;
-  eq0.series.push_back({"S", ColorSlot::Series0, false, false, {{0.0f, 0.0f, {}}}});
+  eq0.series.push_back({"S", ColorSlot::Series0, false, false, false, false, 0u, {{0.0f, 0.0f, {}, std::nullopt}}});
   const AxisLayout eq0_ax = compute_value_axis(eq0);
   CHECK(eq0_ax.min == 0.0f && eq0_ax.max == 100.0f);
 
@@ -524,14 +524,16 @@ void test_hit_test_and_selection_rendering() {
     }));
   }
 
-  // 3. Non-selectable chart kinds (Bar) return nullopt from hit_test_chart.
+  // 3. Cartesian charts (Bar) resolve interior hits and return nullopt outside/empty.
   {
     ChartSpecEncoder bar(ChartKind::Bar, kChartFlagShowAxes);
     bar.series_meta(0u, ColorSlot::Series0, "S").data_point(0u, 0.0f, 42.0f);
     const auto bytes = bar.finish();
     const auto spec = decode_spec_view(bytes);
     CHECK(spec.has_value());
-    CHECK(!hit_test_chart(*spec, 300.0f, 200.0f, 150.0f, 100.0f).has_value());
+    const ChartSelection expected{0u, 0u};
+    CHECK(hit_test_chart(*spec, 300.0f, 200.0f, 150.0f, 100.0f) == expected);
+    CHECK(!hit_test_chart(*spec, 300.0f, 200.0f, -5.0f, -5.0f).has_value());
   }
 }
 

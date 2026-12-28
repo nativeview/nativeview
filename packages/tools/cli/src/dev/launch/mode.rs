@@ -77,7 +77,10 @@ impl DevLaunchTarget {
     }
 
     pub(crate) const fn uses_pairing(self) -> bool {
-        matches!(self, Self::Ios | Self::IosSim | Self::Android | Self::AndroidSim)
+        matches!(
+            self,
+            Self::Ios | Self::IosSim | Self::Android | Self::AndroidSim
+        )
     }
 
     pub(crate) const fn is_desktop(self) -> bool {
@@ -117,7 +120,11 @@ impl DevLaunchTarget {
             return Some(explicit);
         }
         if self == Self::Desktop {
-            return Some(default_desktop_shell_for_os(host_os, manifest, linux_default));
+            return Some(default_desktop_shell_for_os(
+                host_os,
+                manifest,
+                linux_default,
+            ));
         }
         None
     }
@@ -153,7 +160,12 @@ pub(crate) fn default_desktop_shell_for_os(
             .linux
             .as_deref()
             .and_then(|s| HostShell::parse(s).ok())
-            .filter(|s| matches!(s, HostShell::Gtk | HostShell::Qt | HostShell::Skia | HostShell::Tui))
+            .filter(|s| {
+                matches!(
+                    s,
+                    HostShell::Gtk | HostShell::Qt | HostShell::Skia | HostShell::Tui
+                )
+            })
             .unwrap_or_else(linux_default),
         _ => HostShell::Skia,
     }
@@ -170,7 +182,10 @@ pub(crate) fn validate_desktop_shell_for_host_os(
         HostShell::Gtk | HostShell::Qt => "linux",
         HostShell::Skia | HostShell::Tui => return Ok(()),
         HostShell::View | HostShell::Compose => {
-            return Err(format!("`--shell {}` is an Android shell, not a desktop shell", shell.as_str()));
+            return Err(format!(
+                "`--shell {}` is an Android shell, not a desktop shell",
+                shell.as_str()
+            ));
         }
     };
     if host_os != required {
@@ -231,7 +246,10 @@ pub(crate) fn resolve_dev_mode_for_os(
     let mut android_shell: Option<AndroidShell> = None;
     if let Some(raw_shell) = shell_opt {
         let parsed = HostShell::parse(raw_shell)?;
-        if matches!(parsed_target, Some(DevLaunchTarget::Android | DevLaunchTarget::AndroidSim)) {
+        if matches!(
+            parsed_target,
+            Some(DevLaunchTarget::Android | DevLaunchTarget::AndroidSim)
+        ) {
             match parsed {
                 HostShell::View => android_shell = Some(AndroidShell::View),
                 HostShell::Compose => android_shell = Some(AndroidShell::Compose),
@@ -260,8 +278,8 @@ pub(crate) fn resolve_dev_mode_for_os(
         }
     }
 
-    let tui_requested =
-        explicit_desktop_shell == Some(HostShell::Tui) || parsed_target == Some(DevLaunchTarget::Tui);
+    let tui_requested = explicit_desktop_shell == Some(HostShell::Tui)
+        || parsed_target == Some(DevLaunchTarget::Tui);
     if headless && skia {
         return Err("`--headless` cannot be combined with `--skia`".to_owned());
     }
@@ -324,7 +342,11 @@ pub(crate) fn resolve_dev_mode_for_os(
         (None, false)
     } else if has_sdk_root {
         (
-            Some(default_desktop_shell_for_os(host_os, manifest, linux_default)),
+            Some(default_desktop_shell_for_os(
+                host_os,
+                manifest,
+                linux_default,
+            )),
             false,
         )
     } else {

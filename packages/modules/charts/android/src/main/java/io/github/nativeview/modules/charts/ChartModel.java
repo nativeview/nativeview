@@ -27,6 +27,10 @@ public final class ChartModel {
     public static final int AXIS_Y = 1;
     public static final int AXIS_X_TITLE = 2;
     public static final int AXIS_Y_TITLE = 3;
+    public static final int AXIS_Y2 = 4;
+    public static final int AXIS_Y2_TITLE = 5;
+    public static final int AXIS_CENTER_METRIC = 6;
+    public static final int AXIS_CENTER_LABEL = 7;
 
     public static final int FLAG_HORIZONTAL = 1 << 0;
     public static final int FLAG_SHOW_GRID = 1 << 1;
@@ -34,8 +38,9 @@ public final class ChartModel {
     public static final int FLAG_SHOW_LEGEND = 1 << 3;
     public static final int FLAG_HAS_Y_MIN = 1 << 4;
     public static final int FLAG_HAS_Y_MAX = 1 << 5;
-    public static final int ALL_CHART_FLAGS =
-            FLAG_HORIZONTAL | FLAG_SHOW_GRID | FLAG_SHOW_AXES | FLAG_SHOW_LEGEND | FLAG_HAS_Y_MIN | FLAG_HAS_Y_MAX;
+    public static final int FLAG_HAS_Y2_MIN = 1 << 7;
+    public static final int FLAG_HAS_Y2_MAX = 1 << 8;
+    public static final int ALL_CHART_FLAGS = (1 << 10) - 1;
 
     public static final int MAX_CHART_SERIES = 256;
     public static final int MAX_TREEMAP_GROUPS = 256;
@@ -45,7 +50,9 @@ public final class ChartModel {
 
     public static final int SERIES_FLAG_AREA_FILL = 1 << 0;
     public static final int SERIES_FLAG_DASHED = 1 << 1;
-    public static final int ALL_SERIES_FLAGS = SERIES_FLAG_AREA_FILL | SERIES_FLAG_DASHED;
+    public static final int SERIES_FLAG_SMOOTH = 1 << 2;
+    public static final int SERIES_FLAG_SECONDARY_AXIS = 1 << 3;
+    public static final int ALL_SERIES_FLAGS = 0x7F;
     public static final int REF_LINE_FLAG_DASHED = 1 << 0;
     public static final int ALL_REF_LINE_FLAGS = REF_LINE_FLAG_DASHED;
     public static final int TILE_FLAG_HATCHED = 1 << 0;
@@ -62,7 +69,7 @@ public final class ChartModel {
     }
 
     public enum Kind {
-        BAR(0), STACKED_BAR(1), LINE(2), AREA(3), SPARKLINE(4), TREEMAP(5), HEATMAP(6);
+        BAR(0), STACKED_BAR(1), LINE(2), AREA(3), SPARKLINE(4), TREEMAP(5), HEATMAP(6), PIE(7), DONUT(8), COMPOSED(9);
         public final int wireValue;
         Kind(int wireValue) { this.wireValue = wireValue; }
     }
@@ -200,10 +207,13 @@ public final class ChartModel {
     public static final class DataPoint {
         public final float x, y;
         public final String label;
-        public DataPoint(float x, float y, String label) {
+        public final ColorSlot colorSlot;
+        public DataPoint(float x, float y, String label) { this(x, y, label, null); }
+        public DataPoint(float x, float y, String label, ColorSlot colorSlot) {
             this.x = x;
             this.y = y;
             this.label = label == null ? "" : label;
+            this.colorSlot = colorSlot;
         }
     }
 
@@ -212,14 +222,27 @@ public final class ChartModel {
         public final ColorSlot colorSlot;
         public final boolean areaFill;
         public final boolean dashed;
+        public final boolean smooth;
+        public final boolean secondaryAxis;
+        public final int seriesKind;
         public final List<DataPoint> points;
         public Series(String name, ColorSlot colorSlot, boolean areaFill, boolean dashed, List<DataPoint> points) {
+            this(name, colorSlot, areaFill, dashed, false, false, 0, points);
+        }
+        public Series(
+                String name, ColorSlot colorSlot, boolean areaFill, boolean dashed,
+                boolean smooth, boolean secondaryAxis, int seriesKind, List<DataPoint> points) {
             this.name = name == null ? "" : name;
             this.colorSlot = Objects.requireNonNull(colorSlot, "colorSlot");
             this.areaFill = areaFill;
             this.dashed = dashed;
+            this.smooth = smooth;
+            this.secondaryAxis = secondaryAxis;
+            this.seriesKind = seriesKind;
             this.points = Collections.unmodifiableList(new ArrayList<>(points));
         }
+        public boolean isBarInComposed() { return seriesKind == 1 || seriesKind == 2; }
+        public boolean isStackedBarInComposed() { return seriesKind == 2; }
     }
 
     public static final class ReferenceLine {
@@ -313,23 +336,33 @@ public final class ChartModel {
         public final long contentHash;
         public final Kind kind;
         public final boolean horizontal, showGrid, showAxes, showLegend, hasYMin, hasYMax;
-        public final AxisScale yScale;
-        public final AxisFormat yFormat;
+        public final boolean hasY2Min, hasY2Max, hasPieConfig;
+        public final AxisScale yScale, y2Scale;
+        public final AxisFormat yFormat, y2Format;
         public final TreemapWeighting weighting;
-        public final float yMin, yMax;
-        public final String xTitle, yTitle;
+        public final float yMin, yMax, y2Min, y2Max, innerRadiusRatio, paddingAngle;
+        public final String xTitle, yTitle, y2Title, centerMetric, centerLabel;
         public final List<String> xLabels, yLabels;
         public final List<Series> series;
         public final List<ReferenceLine> referenceLines;
         public final List<TreemapGroup> treemapGroups;
         public final List<HeatmapCell> heatmapCells;
 
+        public boolean hasSecondaryYAxis() {
+            for (int i = 0; i < series.size(); i++) if (series.get(i).secondaryAxis) return true;
+            for (int i = 0; i < referenceLines.size(); i++) if (referenceLines.get(i).axis == AXIS_Y2) return true;
+            return !y2Title.isEmpty() || hasY2Min || hasY2Max;
+        }
+
         Spec(
                 long contentHash, Kind kind,
                 boolean horizontal, boolean showGrid, boolean showAxes, boolean showLegend,
                 boolean hasYMin, boolean hasYMax, AxisScale yScale, AxisFormat yFormat,
                 TreemapWeighting weighting, float yMin, float yMax,
-                String xTitle, String yTitle, List<String> xLabels, List<String> yLabels,
+                boolean hasY2Min, boolean hasY2Max, AxisScale y2Scale, AxisFormat y2Format, float y2Min, float y2Max,
+                boolean hasPieConfig, float innerRadiusRatio, float paddingAngle,
+                String xTitle, String yTitle, String y2Title, String centerMetric, String centerLabel,
+                List<String> xLabels, List<String> yLabels,
                 List<Series> series, List<ReferenceLine> referenceLines,
                 List<TreemapGroup> treemapGroups, List<HeatmapCell> heatmapCells) {
             this.contentHash = contentHash;
@@ -340,13 +373,25 @@ public final class ChartModel {
             this.showLegend = showLegend;
             this.hasYMin = hasYMin;
             this.hasYMax = hasYMax;
+            this.hasY2Min = hasY2Min;
+            this.hasY2Max = hasY2Max;
+            this.hasPieConfig = hasPieConfig;
             this.yScale = yScale;
             this.yFormat = yFormat;
+            this.y2Scale = y2Scale;
+            this.y2Format = y2Format;
             this.weighting = weighting;
             this.yMin = yMin;
             this.yMax = yMax;
+            this.y2Min = y2Min;
+            this.y2Max = y2Max;
+            this.innerRadiusRatio = innerRadiusRatio;
+            this.paddingAngle = paddingAngle;
             this.xTitle = xTitle;
             this.yTitle = yTitle;
+            this.y2Title = y2Title;
+            this.centerMetric = centerMetric;
+            this.centerLabel = centerLabel;
             this.xLabels = Collections.unmodifiableList(xLabels);
             this.yLabels = Collections.unmodifiableList(yLabels);
             this.series = Collections.unmodifiableList(series);

@@ -139,23 +139,12 @@ std::string css_background_fill(const std::optional<host::BackgroundFill>& fill,
 }
 
 const char* cursor_name(uint8_t cursor) noexcept {
-  switch (cursor) {
-    case NV_CURSOR_KIND_DEFAULT: return "default";
-    case NV_CURSOR_KIND_POINTER: return "pointer";
-    case NV_CURSOR_KIND_TEXT: return "text";
-    case NV_CURSOR_KIND_GRAB: return "grab";
-    case NV_CURSOR_KIND_GRABBING: return "grabbing";
-    case NV_CURSOR_KIND_NOT_ALLOWED: return "not-allowed";
-    case NV_CURSOR_KIND_COL_RESIZE: return "col-resize";
-    case NV_CURSOR_KIND_ROW_RESIZE: return "row-resize";
-    case NV_CURSOR_KIND_MOVE: return "move";
-    case NV_CURSOR_KIND_CROSSHAIR: return "crosshair";
-    case NV_CURSOR_KIND_PROGRESS: return "progress";
-    case NV_CURSOR_KIND_WAIT: return "wait";
-    case NV_CURSOR_KIND_COPY: return "copy";
-    case NV_CURSOR_KIND_ALIAS: return "alias";
-    default: return nullptr;  // auto: inherit
-  }
+  static constexpr const char* kNames[] = {
+      nullptr, "default", "pointer", "text", "grab", "grabbing", "not-allowed", "col-resize",
+      "row-resize", "move", "crosshair", "progress", "wait", "copy", "alias",
+  };
+  static_assert(NV_CURSOR_KIND_DEFAULT == 1 && NV_CURSOR_KIND_ALIAS == 14);
+  return cursor < std::size(kNames) ? kNames[cursor] : nullptr;
 }
 
 static void append_css_gradient_stops(std::string& out, const host::BackgroundFill& fill) {
@@ -190,194 +179,129 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   d.push_back('.');
   d.append(selector);
   // GTK4's CSS parser supports linear-gradient and radial-gradient, NOT conic-gradient; conic
-  // fills are painted natively in `ClipFade.cpp` via `gtk_snapshot_append_conic_gradient`.
-  const bool has_conic = bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
-                         bg_fill->kind == host::BackgroundFill::Kind::Conic;
-  const bool has_css_grad = !has_border_shape && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
-                            (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
-                             bg_fill->kind == host::BackgroundFill::Kind::Radial);
-  d += " {\n  background-color: ";
-  if (has_border_shape || has_css_grad || has_conic) d += "transparent";
-  else append_css_background_fill(d, bg_fill, v.background);
-  d += ";\n  background-image: ";
-  if (has_css_grad) {
-    if (bg_fill->kind == host::BackgroundFill::Kind::Radial) {
-      const double r_pct = std::max(0.0, static_cast<double>(bg_fill->radius)) * 50.0;
-      d += "radial-gradient(";
-      append_css_float(d, r_pct);
-      d += "% ";
-      append_css_float(d, r_pct);
-      d += "% at ";
-      append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
-      d += "% ";
-      append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
-      d += "%, ";
-      append_css_gradient_stops(d, *bg_fill);
-      d.push_back(')');
-    } else {
-      d += "linear-gradient(";
-      append_css_float(d, static_cast<double>(bg_fill->angle_deg));
-      d += "deg, ";
-      append_css_gradient_stops(d, *bg_fill);
-      d.push_back(')');
-    }
-  } else {
-    d += "none";
-  }
-  d += ";\n";
-#if GTK_CHECK_VERSION(4, 14, 0)
+  // fills and shaped/squircle backgrounds are painted natively in `ClipFade.cpp` via GSK.
+#if NV_GTK_CHECK_VERSION(4, 14, 0)
   const bool gsk_squircle =
       !has_border_shape && v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(v.border_radius) &&
       v.border_radius > 0.0f;
 #else
   const bool gsk_squircle = false;
 #endif
-  if (!has_border_shape && !gsk_squircle && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
-    d += "  border-radius: ";
-    append_css_float(d, v.border_radius);
-    d += "px;\n";
+  const bool custom_bg = has_border_shape || gsk_squircle;
+  const bool has_conic = bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+                         bg_fill->kind == host::BackgroundFill::Kind::Conic;
+  const bool has_css_grad = !custom_bg && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+                            (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
+                             bg_fill->kind == host::BackgroundFill::Kind::Radial);
+  d += " {\n  background-color: ";
+  if (custom_bg || has_css_grad || has_conic) d += "transparent";
+  else append_css_background_fill(d, bg_fill, v.background);
+  d += ";\n  background-image: ";
+  if (has_css_grad) {
+    if (bg_fill->kind == host::BackgroundFill::Kind::Radial) {
+      const double r_pct = std::max(0.0, static_cast<double>(bg_fill->radius)) * 50.0;
+      d += "radial-gradient("; append_css_float(d, r_pct); d += "% "; append_css_float(d, r_pct);
+      d += "% at "; append_css_float(d, static_cast<double>(bg_fill->center_x) * 100.0);
+      d += "% "; append_css_float(d, static_cast<double>(bg_fill->center_y) * 100.0);
+      d += "%, "; append_css_gradient_stops(d, *bg_fill); d.push_back(')');
+    } else {
+      d += "linear-gradient("; append_css_float(d, static_cast<double>(bg_fill->angle_deg));
+      d += "deg, "; append_css_gradient_stops(d, *bg_fill); d.push_back(')');
+    }
+  } else {
+    d += "none";
   }
-  const auto side_bw = [&](size_t i) noexcept {
-    return borders.sides[i].visible() ? borders.sides[i].width : 0.0f;
-  };
+  d += ";\n";
+  if (!custom_bg && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
+    d += "  border-radius: "; append_css_float(d, v.border_radius); d += "px;\n";
+  }
+  const auto side_bw = [&](size_t i) noexcept { return borders.sides[i].visible() ? borders.sides[i].width : 0.0f; };
   if (text_inset) {
     const auto append_inset = [&](float v_, float bw) {
-      append_css_float(d, std::max(0.0f, std::isfinite(v_) ? v_ - bw : 0.0f));
-      d += "px";
+      append_css_float(d, std::max(0.0f, std::isfinite(v_) ? v_ - bw : 0.0f)); d += "px";
     };
     const NvLayoutRect& c = node.content;
-    d += "  padding: ";
-    append_inset(c.y, side_bw(0u)); d.push_back(' ');
+    d += "  padding: "; append_inset(c.y, side_bw(0u)); d.push_back(' ');
     append_inset(node.rect.width - c.x - c.width, side_bw(1u)); d.push_back(' ');
     append_inset(node.rect.height - c.y - c.height, side_bw(2u)); d.push_back(' ');
-    append_inset(c.x, side_bw(3u));
-    d += ";\n";
+    append_inset(c.x, side_bw(3u)); d += ";\n";
   }
+  const bool custom_border = custom_bg || (borders.has_dash && borders.has_visible_border());
   if (borders.has_visible_border()) {
-    if (borders.is_uniform_border() || has_border_shape || gsk_squircle) {
+    if (borders.is_uniform_border()) {
       const host::ResolvedSideBorder& s0 = borders.sides[0];
-      d += "  border: ";
-      append_css_float(d, s0.visible() ? s0.width : 0.0f);
-      d += "px ";
-      d += (has_border_shape || gsk_squircle) ? "solid" : css_border_style_name(s0.style);
-      d.push_back(' ');
-      if (has_border_shape || gsk_squircle || !s0.visible()) d += "transparent";
-      else append_css_rgba(d, s0.color);
+      d += "  border: "; append_css_float(d, s0.visible() ? s0.width : 0.0f); d += "px ";
+      d += custom_border ? "solid" : css_border_style_name(s0.style); d.push_back(' ');
+      if (custom_border || !s0.visible()) d += "transparent"; else append_css_rgba(d, s0.color);
       d += ";\n";
     } else {
       static constexpr const char* kSides[4] = {"border-top", "border-right", "border-bottom", "border-left"};
       for (size_t i = 0u; i < 4u; ++i) {
         const host::ResolvedSideBorder& s = borders.sides[i];
-        d += "  ";
-        d += kSides[i];
-        d += ": ";
+        d += "  "; d += kSides[i]; d += ": ";
         if (s.visible()) {
-          append_css_float(d, s.width);
-          d += "px ";
-          d += css_border_style_name(s.style);
-          d.push_back(' ');
-          append_css_rgba(d, s.color);
-          d += ";\n";
-        } else {
-          d += "0px none transparent;\n";
-        }
+          append_css_float(d, s.width); d += "px ";
+          if (custom_border) { d += "solid transparent;\n"; }
+          else { d += css_border_style_name(s.style); d.push_back(' '); append_css_rgba(d, s.color); d += ";\n"; }
+        } else { d += "0px none transparent;\n"; }
       }
     }
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
-  if (!has_border_shape && v.outline_style != NV_BORDER_STYLE_NONE && std::isfinite(v.outline_width) &&
+  if (!custom_bg && v.outline_style != NV_BORDER_STYLE_NONE && std::isfinite(v.outline_width) &&
       v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
-    d += "  outline: ";
-    append_css_float(d, v.outline_width);
-    d += "px ";
-    d += css_border_style_name(v.outline_style);
-    d.push_back(' ');
-    append_css_rgba(d, v.outline_color);
-    d += ";\n  outline-offset: ";
-    append_css_float(d, std::isfinite(v.outline_offset) ? v.outline_offset : 0.0f);
+    d += "  outline: "; append_css_float(d, v.outline_width); d += "px ";
+    d += css_border_style_name(v.outline_style); d.push_back(' '); append_css_rgba(d, v.outline_color);
+    d += ";\n  outline-offset: "; append_css_float(d, std::isfinite(v.outline_offset) ? v.outline_offset : 0.0f);
     d += "px;\n";
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  outline: 0px none transparent;\n  outline-offset: 0px;\n";
   }
-  const bool css_ring = !has_border_shape && !gsk_squircle && borders.has_visible_ring();
-  if (css_ring || !shadows.empty()) {
+  const bool css_ring = !custom_bg && borders.has_visible_ring();
+  const bool css_shadows = !custom_bg && !shadows.empty();
+  if (css_ring || css_shadows) {
     d += "  box-shadow: ";
     bool first = true;
+    auto push_ring = [&](bool inset, float spread, uint32_t rgba) {
+      if (!first) d += ", ";
+      first = false;
+      if (inset) d += "inset ";
+      d += "0px 0px 0px "; append_css_float(d, spread); d += "px "; append_css_rgba(d, rgba);
+    };
     if (css_ring) {
       const host::ResolvedRing& rg = borders.ring;
       const float off = rg.offset_width > 0.0f ? rg.offset_width : 0.0f;
-      if (off > 0.0f && (rg.offset_color >> 24u) != 0u) {
-        if (rg.inset) d += "inset ";
-        d += "0px 0px 0px ";
-        append_css_float(d, off);
-        d += "px ";
-        append_css_rgba(d, rg.offset_color);
-        first = false;
-      }
-      if (!first) d += ", ";
-      if (rg.inset) d += "inset ";
-      d += "0px 0px 0px ";
-      append_css_float(d, off + rg.width);
-      d += "px ";
-      append_css_rgba(d, rg.color);
-      first = false;
+      if (off > 0.0f && (rg.offset_color >> 24u) != 0u) push_ring(rg.inset, off, rg.offset_color);
+      push_ring(rg.inset, off + rg.width, rg.color);
     }
-    for (size_t i = 0; i < shadows.size(); ++i) {
-      const host::BoxShadow& s = shadows[i];
-      if (!first) d += ", ";
-      first = false;
-      if (s.inset) d += "inset ";
-      append_css_float(d, s.offset_x); d += "px ";
-      append_css_float(d, s.offset_y); d += "px ";
-      append_css_float(d, s.blur_radius); d += "px ";
-      append_css_float(d, s.spread_radius); d += "px ";
-      append_css_rgba(d, s.color);
+    if (css_shadows) {
+      for (const host::BoxShadow& s : shadows) {
+        if (!first) d += ", ";
+        first = false;
+        if (s.inset) d += "inset ";
+        append_css_float(d, s.offset_x); d += "px "; append_css_float(d, s.offset_y); d += "px ";
+        append_css_float(d, s.blur_radius); d += "px "; append_css_float(d, s.spread_radius); d += "px ";
+        append_css_rgba(d, s.color);
+      }
     }
     d += ";\n";
   }
-  // Inherited typography applies to text-bearing and native-component widgets.
   if (kind == WidgetKind::Label || kind == WidgetKind::NativeComponent) {
     const host::TextStyle& t = node.text_style;
-    d += "  color: ";
-    append_css_rgba(d, t.color);
-    d += ";\n  font-size: ";
-    append_css_float(d, t.font_size);
-    d += "px;\n  font-weight: ";
+    d += "  color: "; append_css_rgba(d, t.color);
+    d += ";\n  font-size: "; append_css_float(d, t.font_size); d += "px;\n  font-weight: ";
     char wbuf[16];
-    const int wn = std::snprintf(wbuf, sizeof(wbuf), "%u", std::clamp<unsigned>(t.font_weight, 1u, 1000u));
-    if (wn > 0) d.append(wbuf, static_cast<size_t>(wn));
-    d += ";\n";
-    d += t.font_style == NV_FONT_STYLE_ITALIC    ? "  font-style: italic;\n"
-         : t.font_style == NV_FONT_STYLE_OBLIQUE ? "  font-style: oblique;\n"
-                                                  : "  font-style: normal;\n";
-    if (const std::string family = font_family_css(t.font_family); !family.empty()) {
-      d += "  font-family: ";
-      d += family;
-      d += ";\n";
-    }
-    d += "  font-variation-settings: ";
-    d += host::format_font_settings_css(font_variations);
-    d += ";\n  font-feature-settings: ";
-    d += host::format_font_settings_css(font_features);
-    d += ";\n";
-    if (t.letter_spacing != 0.0f && std::isfinite(t.letter_spacing)) {
-      d += "  letter-spacing: ";
-      append_css_float(d, t.letter_spacing);
-      d += "px;\n";
-    }
-    // Absolute: GTK scales a unit-less `line-height` by the font's natural line height.
-    if (const double lh = host::line_height_points(t.line_height.unit, t.line_height.value, t.font_size); lh > 0.0) {
-      d += "  line-height: ";
-      append_css_float(d, lh);
-      d += "px;\n";
-    }
-    // GTK4 CSS only accepts `solid`, `double`, and `wavy` for `text-decoration-style`;
-    // `dotted` and `dashed` are stroked in `ClipFade.cpp` snapshot over the label's Pango layout.
-    const bool snapshot_dashed_deco =
-        t.text_decoration != 0u &&
-        (t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED ||
-         t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
+    if (const int wn = std::snprintf(wbuf, sizeof(wbuf), "%u", std::clamp<unsigned>(t.font_weight, 1u, 1000u)); wn > 0) d.append(wbuf, static_cast<size_t>(wn));
+    d += t.font_style == NV_FONT_STYLE_ITALIC ? ";\n  font-style: italic;\n"
+       : t.font_style == NV_FONT_STYLE_OBLIQUE ? ";\n  font-style: oblique;\n" : ";\n  font-style: normal;\n";
+    if (const std::string fam = font_family_css(t.font_family); !fam.empty()) { d += "  font-family: "; d += fam; d += ";\n"; }
+    d += "  font-variation-settings: "; d += host::format_font_settings_css(font_variations);
+    d += ";\n  font-feature-settings: "; d += host::format_font_settings_css(font_features); d += ";\n";
+    if (t.letter_spacing != 0.0f && std::isfinite(t.letter_spacing)) { d += "  letter-spacing: "; append_css_float(d, t.letter_spacing); d += "px;\n"; }
+    if (const double lh = host::line_height_points(t.line_height.unit, t.line_height.value, t.font_size); lh > 0.0) { d += "  line-height: "; append_css_float(d, lh); d += "px;\n"; }
+    const bool snapshot_dashed_deco = t.text_decoration != 0u &&
+        (t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED || t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
     d += "  text-decoration-line:";
     const size_t before_deco = d.size();
     if (!snapshot_dashed_deco) {
@@ -388,13 +312,9 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
     if (d.size() == before_deco) d += " none";
     d += ";\n";
     if (t.text_decoration != 0u && !snapshot_dashed_deco) {
-      d += "  text-decoration-style: ";
-      switch (t.text_decoration_style) {
-        case NV_TEXT_DECORATION_STYLE_DOUBLE: d += "double"; break;
-        case NV_TEXT_DECORATION_STYLE_WAVY: d += "wavy"; break;
-        default: d += "solid"; break;
-      }
-      d += ";\n";
+      d += t.text_decoration_style == NV_TEXT_DECORATION_STYLE_DOUBLE ? "  text-decoration-style: double;\n"
+         : t.text_decoration_style == NV_TEXT_DECORATION_STYLE_WAVY ? "  text-decoration-style: wavy;\n"
+                                                                    : "  text-decoration-style: solid;\n";
     }
   }
   d += "  min-width: 0px;\n  min-height: 0px;\n}\n";
@@ -484,19 +404,27 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
     update_font(node.text_style.font_features, view.applied_font_features_res, host::kFontFeaturesKind, true,
                 view.font_features);
   }
-  // CSS `box-shadow` follows the rect: shaped boxes paint their shadows along the shape instead
-  // (`snapshot_masked_child`).
+  // CSS `box-shadow` follows the rect: shaped and continuous-squircle boxes paint their shadows
+  // along the path instead (`snapshot_masked_child`).
   const bool shaped = host::box_shape_active(view.border_shape_bytes);
-  if (shaped && shadows_changed && view.widget != nullptr) {
+#if NV_GTK_CHECK_VERSION(4, 14, 0)
+  const bool gsk_squircle = !shaped && view.corner_curve == NV_CORNER_CURVE_CONTINUOUS &&
+                            std::isfinite(view.border_radius) && view.border_radius > 0.0f;
+#else
+  const bool gsk_squircle = false;
+#endif
+  const bool custom_shadows = shaped || gsk_squircle;
+  if (custom_shadows && shadows_changed && view.widget != nullptr) {
     if (GtkWidget* parent = gtk_widget_get_parent(view.widget)) gtk_widget_queue_draw(parent);
+    if (view.content != nullptr && view.content == view.widget && gtk_widget_has_css_class(view.content, "nv-blend-host") != FALSE) gtk_widget_queue_draw(view.content);
   }
   char selector_buf[48];
   const int selector_len = std::snprintf(selector_buf, sizeof(selector_buf), "nv-host-%u-node-%u",
                                          host_instance_id_, view.id);
   const std::string_view selector(selector_buf, selector_len > 0 ? static_cast<size_t>(selector_len) : 0u);
   gtk_internal::build_css_rule_into(css_scratch_, selector, node, view.kind,
-                                    shaped ? std::span<const host::BoxShadow>{}
-                                           : std::span<const host::BoxShadow>(view.box_shadows),
+                                    custom_shadows ? std::span<const host::BoxShadow>{}
+                                                   : std::span<const host::BoxShadow>(view.box_shadows),
                                     view.resolved_borders,
                                     view.background_fill,
                                     needs_font_settings ? std::span<const host::FontSetting>(view.font_variations)

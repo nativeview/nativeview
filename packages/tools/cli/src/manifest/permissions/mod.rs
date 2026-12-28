@@ -27,7 +27,7 @@ use super::validate_non_empty_label;
 use super::windows::WindowsCapability;
 
 /// One cross-platform capability and what it lowers to on each platform.
-pub(crate) struct Capability {
+pub struct Capability {
     /// Key in `[permissions]`.
     pub key: &'static str,
     /// Reason used for `key = true` where the OS shows one in its permission prompt.
@@ -58,7 +58,7 @@ const fn cap(key: &'static str, default_reason: &'static str) -> Capability {
 
 /// Every capability `[permissions]` accepts, in lowering order. When two entries set the same
 /// Apple usage key, the earlier entry's reason wins (`location` before `location_always`).
-pub(crate) const CAPABILITIES: &[Capability] = &[
+pub const CAPABILITIES: &[Capability] = &[
     Capability {
         apple_usage: &["NSCameraUsageDescription"],
         apple_entitlements: &["com.apple.security.device.camera"],

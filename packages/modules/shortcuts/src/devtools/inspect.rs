@@ -1,6 +1,7 @@
 //! Live `ShortcutRegistry` inspection, conflict detection, and `Shortcuts` (`nv.shortcuts`)
 //! store table inspection for the Shortcuts DevTools plugin.
 
+use nativeview_abi::NodeId;
 use nativeview_engine::devtools::PluginValue;
 use nativeview_store::{NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::DebugId;
@@ -8,7 +9,7 @@ use nativeview_tables::tables::DebugId;
 use crate::bindings::ShortcutBindings;
 use crate::registry::{
     detect_shortcut_conflicts as core_detect_shortcut_conflicts,
-    ShortcutConflict as CoreShortcutConflict, ShortcutRegistry,
+    ShortcutConflict as CoreShortcutConflict, ShortcutId, ShortcutRegistry, ShortcutScopeId,
 };
 use crate::Shortcuts;
 
@@ -53,8 +54,8 @@ impl ShortcutScopeInfo {
 pub struct ShortcutBindingInfo {
     /// Binding handle raw id (`0` for unpacked store-only rules).
     pub id: u32,
-    /// Owning scope raw id (`0` for store-only rules).
-    pub scope_id: u32,
+    /// Owning scope handle (`ShortcutScopeId(0)` for store-only rules).
+    pub scope_id: ShortcutScopeId,
     /// Owning scope priority.
     pub scope_priority: i16,
     /// Whether the owning scope is active.
@@ -77,7 +78,7 @@ impl ShortcutBindingInfo {
     pub(crate) fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
             ("id", PluginValue::Int(i64::from(self.id))),
-            ("scope_id", PluginValue::Int(i64::from(self.scope_id))),
+            ("scope_id", PluginValue::Int(i64::from(self.scope_id.0))),
             ("scope_priority", PluginValue::Int(i64::from(self.scope_priority))),
             ("scope_active", PluginValue::Bool(self.scope_active)),
             ("apple_label", PluginValue::str(self.apple_label.clone())),
@@ -95,11 +96,11 @@ impl CoreShortcutConflict {
         PluginValue::map([
             ("apple_label", PluginValue::str(self.apple_label.clone())),
             ("standard_label", PluginValue::str(self.standard_label.clone())),
-            ("winner_binding_id", PluginValue::Int(i64::from(self.winner_binding_id))),
-            ("winner_scope_id", PluginValue::Int(i64::from(self.winner_scope_id))),
+            ("winner_binding_id", PluginValue::Int(i64::from(self.winner_binding_id.0))),
+            ("winner_scope_id", PluginValue::Int(i64::from(self.winner_scope_id.0))),
             ("winner_priority", PluginValue::Int(i64::from(self.winner_priority))),
-            ("shadowed_binding_id", PluginValue::Int(i64::from(self.shadowed_binding_id))),
-            ("shadowed_scope_id", PluginValue::Int(i64::from(self.shadowed_scope_id))),
+            ("shadowed_binding_id", PluginValue::Int(i64::from(self.shadowed_binding_id.0))),
+            ("shadowed_scope_id", PluginValue::Int(i64::from(self.shadowed_scope_id.0))),
             ("shadowed_priority", PluginValue::Int(i64::from(self.shadowed_priority))),
             ("same_scope", PluginValue::Bool(self.same_scope)),
         ])
@@ -109,8 +110,8 @@ impl CoreShortcutConflict {
 /// Inspected live store node carrying a [`Shortcuts`] (`nv.shortcuts`) table row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShortcutStoreNodeInfo {
-    /// Raw [`nativeview_abi::NodeId`] value.
-    pub node_id: u32,
+    /// Live scene [`NodeId`].
+    pub node_id: NodeId,
     /// Optional `DebugId::test_id`.
     pub test_id: Option<String>,
     /// Unpacked rules published on this node.
@@ -120,7 +121,7 @@ pub struct ShortcutStoreNodeInfo {
 impl ShortcutStoreNodeInfo {
     pub(crate) fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
             (
                 "test_id",
                 match &self.test_id {
@@ -143,7 +144,7 @@ pub(crate) fn snapshot_registry(
     let raw_bindings = reg.raw_bindings();
     let conflicts = core_detect_shortcut_conflicts(reg);
 
-    let is_conflicting = |bid: u32| {
+    let is_conflicting = |bid: ShortcutId| {
         conflicts
             .iter()
             .any(|c| c.winner_binding_id == bid || c.shadowed_binding_id == bid)
@@ -173,7 +174,7 @@ pub(crate) fn snapshot_registry(
             let (apple_label, standard_label) = format_rule_labels(rule);
             bindings.push(ShortcutBindingInfo {
                 id: bid.0,
-                scope_id: scope_id.0,
+                scope_id,
                 scope_priority: priority,
                 scope_active: active,
                 apple_label,
@@ -181,7 +182,7 @@ pub(crate) fn snapshot_registry(
                 allow_in_input: rule.allow_in_input(),
                 prevent_default: rule.prevent_default(),
                 allow_repeat: rule.allow_repeat(),
-                has_conflict: is_conflicting(bid.0),
+                has_conflict: is_conflicting(bid),
             });
         }
     }
@@ -216,7 +217,7 @@ pub fn inspect_shortcuts_store(store: &NodeStore) -> Vec<ShortcutStoreNodeInfo> 
                 let (apple_label, standard_label) = format_rule_labels(rule);
                 rules.push(ShortcutBindingInfo {
                     id: 0,
-                    scope_id: 0,
+                    scope_id: ShortcutScopeId(0),
                     scope_priority: 0,
                     scope_active: true,
                     apple_label,
@@ -229,11 +230,11 @@ pub fn inspect_shortcuts_store(store: &NodeStore) -> Vec<ShortcutStoreNodeInfo> 
             }
         }
         out.push(ShortcutStoreNodeInfo {
-            node_id: nid.raw(),
+            node_id: nid,
             test_id,
             rules,
         });
     }
-    out.sort_by_key(|n| n.node_id);
+    out.sort_by_key(|n| n.node_id.raw());
     out
 }

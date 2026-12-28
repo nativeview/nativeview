@@ -21,7 +21,7 @@ fn collector_ring_buffer_caps_at_64_and_extracts_scene_stats() {
     let collector = CompositorDevToolsCollector::new();
     for i in 1..=70u64 {
         collector.record_frame(CompositorStatsSnapshot {
-            frame_id: i,
+            frame_id: FrameId(i),
             paint_ops: i as u32 * 2,
             damage_rects: 1,
             damage_area_pct: 12.5,
@@ -34,9 +34,9 @@ fn collector_ring_buffer_caps_at_64_and_extracts_scene_stats() {
     }
     let hist = collector.history();
     assert_eq!(hist.len(), COMPOSITOR_HISTORY_CAPACITY);
-    assert_eq!(hist.first().unwrap().frame_id, 7);
-    assert_eq!(hist.last().unwrap().frame_id, 70);
-    assert_eq!(collector.latest().unwrap().frame_id, 70);
+    assert_eq!(hist.first().unwrap().frame_id, FrameId(7));
+    assert_eq!(hist.last().unwrap().frame_id, FrameId(70));
+    assert_eq!(collector.latest().unwrap().frame_id, FrameId(70));
 
     // Verify `from_scene` reads live stats from a real synchronized `CompositorScene`.
     let mut store = NodeStore::new();
@@ -79,7 +79,7 @@ fn collector_ring_buffer_caps_at_64_and_extracts_scene_stats() {
     );
 
     let snap = CompositorStatsSnapshot::from_scene(FrameId(71), &scene, 2, 0);
-    assert_eq!(snap.frame_id, 71);
+    assert_eq!(snap.frame_id, FrameId(71));
     assert!(snap.paint_ops >= 1);
     assert!(snap.property_tree_nodes >= 2);
     assert!(snap.stacking_contexts >= 1);
@@ -92,7 +92,7 @@ fn collector_ring_buffer_caps_at_64_and_extracts_scene_stats() {
 fn compositor_plugin_headless_snapshot_and_actions() {
     let collector = CompositorDevToolsCollector::new();
     collector.record_frame(CompositorStatsSnapshot {
-        frame_id: 1,
+        frame_id: FrameId(1),
         paint_ops: 42,
         damage_rects: 2,
         damage_area_pct: 25.0,
@@ -157,7 +157,7 @@ fn compositor_plugin_headless_snapshot_and_actions() {
 fn compositor_plugin_surface_view_roundtrip_and_button_clicks() {
     let collector = CompositorDevToolsCollector::new();
     collector.record_frame(CompositorStatsSnapshot {
-        frame_id: 9,
+        frame_id: FrameId(9),
         paint_ops: 88,
         damage_rects: 2,
         damage_area_pct: 37.5,

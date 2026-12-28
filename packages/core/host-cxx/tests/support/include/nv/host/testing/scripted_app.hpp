@@ -86,6 +86,7 @@ class ScriptedApp {
   std::vector<RecordedEvent> events;
   std::function<void(ScriptedApp&, const RecordedEvent&)> on_event;
   bool report_close_requests = true;
+  bool prevent_default_keys = false;
   /// Queues a prebuilt `NV02` frame (e.g. a host conformance case's) served on the next render
   /// instead of `w`'s ops.
   void serve(std::span<const uint8_t> frame) { raw_.assign(frame.begin(), frame.end()); }
@@ -200,12 +201,14 @@ class ScriptedApp {
     ScriptedApp* self = app_of(h);
     if (self == nullptr) return 0u;
     bool close_request = false;
+    bool key_default_prevented = false;
     for (uint32_t i = 0u; batch.events != nullptr && i < batch.event_count; ++i) {
       const NvEvent& raw = batch.events[i];
       if (raw.node == kFlushNode) continue;
       if (raw.table == NV_TABLE_INTERACTION && raw.event == NV_INTERACTION_EVENT_KEY_DOWN) {
         const std::string_view key = event_key(raw, batch);
         close_request = close_request || (self->report_close_requests && is_close_request_key(key));
+        key_default_prevented = key_default_prevented || self->prevent_default_keys;
       }
       const std::span<const uint8_t> b = event_bytes(raw, batch);
       RecordedEvent rec{};
@@ -217,7 +220,8 @@ class ScriptedApp {
       if (self->on_event) self->on_event(*self, self->events.back());
     }
     const bool dirty = self->w.pending() || !self->raw_.empty();
-    return (dirty ? NV_DISPATCH_RESULT_DIRTY : 0u) | (close_request ? NV_DISPATCH_RESULT_CLOSE_REQUEST : 0u);
+    return (dirty ? NV_DISPATCH_RESULT_DIRTY : 0u) | (close_request ? NV_DISPATCH_RESULT_CLOSE_REQUEST : 0u) |
+           (key_default_prevented ? NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED : 0u);
   }
 
  public:

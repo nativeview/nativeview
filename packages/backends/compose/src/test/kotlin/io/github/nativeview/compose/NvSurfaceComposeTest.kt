@@ -1,10 +1,15 @@
 package io.github.nativeview.compose
 
 import android.graphics.Insets as AndroidInsets
+import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -856,5 +861,97 @@ class NvSurfaceComposeTest {
         compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertTrue("Activity must finish when BackHandler forwards GoBack and runtime passes through", activity.isFinishing)
+    }
+
+    @Test
+    fun windowInsetsObserverEmitsAndMasksApi31DisplayCornersWithZeroSiblingRecompositions() {
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 30f)
+        s.set(s.table(NvTables.Text.KEY, NvTables.Text.WORDS), 3, NvTables.Text.TEXT, "CornerSibling")
+        val host = FakeRuntimeHost(s)
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        val counts = HashMap<Int, Int>()
+        var hostView: View? = null
+        var mode by mutableStateOf("full")
+        compose.setContent {
+            hostView = LocalView.current
+            CompositionLocalProvider(LocalNodeCompositions provides { id: Int -> counts[id] = (counts[id] ?: 0) + 1 }) {
+                Box(Modifier.fillMaxSize()) {
+                    val mod = when (mode) {
+                        "full" -> Modifier.fillMaxSize()
+                        "top" -> Modifier.fillMaxWidth().height(200.dp)
+                        else -> Modifier.padding(24.dp).size(150.dp, 200.dp)
+                    }
+                    NvSurface(controller, mod)
+                }
+            }
+        }
+        compose.waitForIdle()
+        val view = requireNotNull(hostView)
+        val density = view.resources.displayMetrics.density
+        val rootW = view.rootView.width
+        val rootH = view.rootView.height
+        val tlPx = (44f * density).toInt()
+        val trPx = (42f * density).toInt()
+        val brPx = (32f * density).toInt()
+        val blPx = (30f * density).toInt()
+        val topBarPx = (32f * density).toInt()
+        val insetsWithCorners = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, topBarPx, 0, 0))
+            .setRoundedCorner(RoundedCorner.POSITION_TOP_LEFT, RoundedCorner(RoundedCorner.POSITION_TOP_LEFT, tlPx, tlPx, tlPx))
+            .setRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT, RoundedCorner(RoundedCorner.POSITION_TOP_RIGHT, trPx, rootW - trPx, trPx))
+            .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, brPx, rootW - brPx, rootH - brPx))
+            .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, blPx, blPx, rootH - blPx))
+            .build()
+
+        fun lastCorners(): FloatArray {
+            val push = host.hostPushEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_DISPLAY_CORNERS
+            }
+            val bb = ByteBuffer.wrap(push.third!!).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(NvAbi.WINDOW_DISPLAY_CORNERS_BYTES, push.third!!.size)
+            assertEquals("Android corners are circular", 0, bb.getInt(NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS))
+            return floatArrayOf(
+                bb.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_LEFT),
+                bb.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_RIGHT),
+                bb.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_RIGHT),
+                bb.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_LEFT),
+            )
+        }
+
+        val beforeCounts = HashMap(counts)
+        compose.runOnIdle {
+            org.robolectric.util.ReflectionHelpers.setField(view.rootView.parent, "mLastWindowInsets", insetsWithCorners)
+            view.dispatchApplyWindowInsets(insetsWithCorners)
+        }
+        compose.waitForIdle()
+
+        val full = lastCorners()
+        assertEquals(tlPx / density, full[0], 0.05f)
+        assertEquals(trPx / density, full[1], 0.05f)
+        assertEquals(brPx / density, full[2], 0.05f)
+        assertEquals(blPx / density, full[3], 0.05f)
+        assertEquals("display-corner updates cause 0 sibling recompositions", beforeCounts, HashMap(counts))
+
+        // Top-anchored partial surface keeps only top corners and masks bottom corners to 0.
+        compose.runOnIdle { mode = "top" }
+        compose.waitForIdle()
+        val top = lastCorners()
+        assertEquals(tlPx / density, top[0], 0.05f)
+        assertEquals(trPx / density, top[1], 0.05f)
+        assertEquals(0f, top[2], 0.01f)
+        assertEquals(0f, top[3], 0.01f)
+
+        // Inset card masks all four display corners to 0.
+        compose.runOnIdle { mode = "inset" }
+        compose.waitForIdle()
+        val inset = lastCorners()
+        assertEquals(0f, inset[0], 0.01f)
+        assertEquals(0f, inset[1], 0.01f)
+        assertEquals(0f, inset[2], 0.01f)
+        assertEquals(0f, inset[3], 0.01f)
     }
 }

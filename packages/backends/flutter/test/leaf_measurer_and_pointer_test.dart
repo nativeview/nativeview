@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
-import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 
 final Key64 _kNativePtrTable = Key64.of('nv.test.native_ptr');
 final Key64 _kFocusOverlayTable = Key64.of('nv.test.focus_overlay');
@@ -170,6 +169,13 @@ final class _FakePointerController extends ChangeNotifier implements NvCanvasCon
   int? scrollableAt(Offset point) => null;
   @override
   bool isBlockedByModalBackdrop(Offset point) => false;
+  @override
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+  @override
+  int forwardKeyDisposition(String key, String code,
+      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) =>
+      nvInputDispositionPassThrough;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -434,7 +434,7 @@ fn assemble_text_blob_with_family(
                 axes: &[],
             },
             &glyphs[i..j],
-            |g| (g.glyph_id, g.x, g.y),
+            |g| (g.glyph_id.raw(), g.x, g.y),
         )?;
         i = j;
     }

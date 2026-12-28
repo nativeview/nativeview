@@ -25,8 +25,8 @@ and paint-only Skia (`nativeview-select-skia`).
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_select::{
-    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
-    read_select_options, select_event_index,
+    Select, SelectEvent, SelectEventBufExt, SelectIndex, SelectOptionItem, SelectOptions,
+    SelectValue, read_select_options, select_event_index,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -42,7 +42,7 @@ let options = SelectOptions::new(vec![
 SelectValue {
     sizing_labels: options.sizing_labels(),
     options: Some(options),
-    selected_index: 1,
+    selected_index: SelectIndex(1),
     placeholder: "Choose a country".to_owned(),
     disabled: false,
     label: "Country".to_owned(),

@@ -98,7 +98,9 @@ pub use protocol::{
     direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
 };
 pub use lease::{HostOpsKeepAlive, HostOpsLease, UnregisteredOps};
-pub use registry::{get_direct_host_ops, register_direct_host_ops, DirectHostRegistry};
+pub use registry::{
+    get_direct_host_ops, global_direct_env, register_direct_host_ops, DirectHostRegistry,
+};
 pub use rust_module::{
     borrow_rust_service_state, dispatch_rust_async_wire, dispatch_rust_sync_wire,
     rust_module_event_sink, set_rust_module_event_sink, RuntimeServiceSlot, RustServiceHandle,

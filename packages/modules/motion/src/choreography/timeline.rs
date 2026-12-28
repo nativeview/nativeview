@@ -1,21 +1,31 @@
 //! [`Timeline`]: animations of several [`MotionValue`]s on one schedule.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-
+use nativeview_abi::{ColorRgba, DurationMs};
+use nativeview_physics::EasingCurve;
 use super::stagger::{stagger, StaggerFrom};
 use crate::spring::MotionPreference;
-use crate::value::{with_delay, with_sequence, MotionAnimation, MotionValue, MAX_ANIMATION_NODES};
+use crate::value::{with_timing, with_delay, with_sequence, MotionAnimation, MotionValue, MAX_ANIMATION_NODES};
+
+/// Typed destination of a timeline segment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TimelineValue {
+    /// A numeric source.
+    Scalar(MotionValue<f32>),
+    /// A direct color source.
+    Color(MotionValue<ColorRgba>),
+}
 
 /// One scheduled animation of a [`Timeline`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimelineSegment {
     /// The animated value.
-    pub value: MotionValue<f32>,
+    pub value: TimelineValue,
+    /// Target tint for a color step.
+    pub color: Option<ColorRgba>,
     /// Start time from [`Timeline::play`] (ms).
-    pub start_ms: u32,
+    pub start_ms: DurationMs,
     /// Duration (ms; `u32::MAX` for an infinite repeat).
-    pub duration_ms: u32,
+    pub duration_ms: DurationMs,
     /// The animation.
     pub animation: MotionAnimation,
     /// Where the value rests after it, as scheduled.
@@ -28,7 +38,7 @@ impl TimelineSegment {
     /// End time (ms, saturating).
     #[inline]
     pub fn end_ms(&self) -> u32 {
-        self.start_ms.saturating_add(self.duration_ms)
+        self.start_ms.raw().saturating_add(self.duration_ms.raw())
     }
 }
 
@@ -44,10 +54,8 @@ impl TimelineSegment {
 /// [`Self::play`] starts every value at once with its steps folded into one
 /// `with_delay` / `with_sequence` animation, so the whole timeline runs wherever motion values
 /// run (native publish overrides, Skia, Web Animations with `delay`) without a per-frame driver.
-/// Folds longer than [`MAX_ANIMATION_NODES`] continue from a completion callback (on the frame
-/// the previous part ends) only while the run is current: a later [`Self::play`] or
-/// [`Self::stop`], or anything that sets, cancels, or re-animates the value in between, ends it.
-/// A clone is a separate timeline with the same schedule.
+/// For folds longer than [`MAX_ANIMATION_NODES`], the arena advances through as many parts
+/// as the frame crosses before sampling downstream values. Replacing the animation drops its tail.
 ///
 /// ```rust
 /// use nativeview_motion::value::{with_spring, with_timing};
@@ -61,36 +69,16 @@ impl TimelineSegment {
 ///     .wait(50)
 ///     .to(x, with_timing(100.0, 100, EasingCurve::Linear))
 ///     .to(x, with_spring(0.0, SpringSpec::snappy()));
-/// assert_eq!(intro.segments()[2].start_ms, 350);
+/// assert_eq!(intro.segments()[2].start_ms.raw(), 350);
 /// intro.play();
 /// while values.tick(1.0 / 120.0) {}
 /// assert_eq!((fade.get(), lift.get(), x.get()), (1.0, 0.0, 0.0));
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Timeline {
     segments: Vec<TimelineSegment>,
-    cursor_ms: u32,
-    last_start_ms: u32,
-    /// Run epoch, bumped by every `play` / `stop`; continuations of older runs stop.
-    run: Arc<AtomicU64>,
-}
-
-impl Clone for Timeline {
-    fn clone(&self) -> Self {
-        Self {
-            segments: self.segments.clone(),
-            cursor_ms: self.cursor_ms,
-            last_start_ms: self.last_start_ms,
-            run: Arc::default(),
-        }
-    }
-}
-
-/// Equal schedules (the run state is not compared).
-impl PartialEq for Timeline {
-    fn eq(&self, other: &Self) -> bool {
-        (&self.segments, self.cursor_ms, self.last_start_ms) == (&other.segments, other.cursor_ms, other.last_start_ms)
-    }
+    cursor_ms: DurationMs,
+    last_start_ms: DurationMs,
 }
 
 impl Timeline {
@@ -103,27 +91,40 @@ impl Timeline {
     /// Plays `animation` on `value` after everything scheduled so far.
     #[must_use]
     pub fn to(self, value: MotionValue<f32>, animation: MotionAnimation) -> Self {
-        let at = self.cursor_ms;
-        self.schedule(at, value, animation)
+        let at = self.cursor_ms.raw();
+        self.schedule(at, TimelineValue::Scalar(value), animation, None)
     }
 
     /// Plays `animation` on `value` together with the previous step.
     #[must_use]
     pub fn with(self, value: MotionValue<f32>, animation: MotionAnimation) -> Self {
-        let at = self.last_start_ms;
-        self.schedule(at, value, animation)
+        let at = self.last_start_ms.raw();
+        self.schedule(at, TimelineValue::Scalar(value), animation, None)
     }
 
     /// Plays `animation` on `value` at `offset_ms` from the start.
     #[must_use]
     pub fn at(self, offset_ms: u32, value: MotionValue<f32>, animation: MotionAnimation) -> Self {
-        self.schedule(offset_ms, value, animation)
+        self.schedule(offset_ms, TimelineValue::Scalar(value), animation, None)
+    }
+
+    /// Animates a direct color source after the preceding steps.
+    #[must_use]
+    pub fn to_color(self, value: MotionValue<ColorRgba>, to: ColorRgba, ms: u32, easing: EasingCurve) -> Self {
+        let at = self.cursor_ms.raw();
+        self.at_color(at, value, to, ms, easing)
+    }
+
+    /// Animates a direct color source at an absolute offset.
+    #[must_use]
+    pub fn at_color(self, at: u32, value: MotionValue<ColorRgba>, to: ColorRgba, ms: u32, easing: EasingCurve) -> Self {
+        self.schedule(at, TimelineValue::Color(value), with_timing(1.0, ms, easing), Some(to))
     }
 
     /// Moves the next [`Self::to`] `delay_ms` later.
     #[must_use]
     pub fn wait(mut self, delay_ms: u32) -> Self {
-        self.cursor_ms = self.cursor_ms.saturating_add(delay_ms);
+        self.cursor_ms = DurationMs(self.cursor_ms.raw().saturating_add(delay_ms));
         self
     }
 
@@ -137,12 +138,12 @@ impl Timeline {
         from: StaggerFrom,
         make: impl Fn(usize) -> MotionAnimation,
     ) -> Self {
-        let base = self.cursor_ms;
+        let base = self.cursor_ms.raw();
         for (i, &value) in values.iter().enumerate() {
             let at = base.saturating_add(stagger(delay_ms, i, values.len(), from));
-            self = self.schedule(at, value, make(i));
+            self = self.schedule(at, TimelineValue::Scalar(value), make(i), None);
         }
-        self.last_start_ms = base;
+        self.last_start_ms = DurationMs(base);
         self
     }
 
@@ -154,17 +155,16 @@ impl Timeline {
 
     /// When the last step ends (or the last [`Self::wait`], if later), in ms.
     pub fn total_duration_ms(&self) -> u32 {
-        self.segments.iter().map(TimelineSegment::end_ms).fold(self.cursor_ms, u32::max)
+        self.segments.iter().map(TimelineSegment::end_ms).fold(self.cursor_ms.raw(), u32::max)
     }
 
     /// Starts every step at its offset from now, replacing whatever the values were doing.
     pub fn play(&self) {
-        let run = self.run.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         self.for_each_value(|value, steps| {
-            let mut parts: Vec<MotionAnimation> = Vec::new();
+            let mut parts: Vec<(MotionAnimation, Option<ColorRgba>)> = Vec::new();
             let mut t = 0u32;
             for s in steps {
-                let gap = s.start_ms.saturating_sub(t);
+                let gap = s.start_ms.raw().saturating_sub(t);
                 let step = if gap == 0 {
                     s.animation
                 } else if s.animation.nodes().len() + 1 < MAX_ANIMATION_NODES {
@@ -173,21 +173,30 @@ impl Timeline {
                     append(&mut parts, with_delay(gap, with_sequence([])));
                     s.animation
                 };
-                append(&mut parts, step);
+                if s.color.is_some() {
+                    parts.push((step, s.color));
+                } else {
+                    append(&mut parts, step);
+                }
                 t = s.end_ms();
             }
-            play_parts(value, parts, Arc::clone(&self.run), run);
+            match value {
+                TimelineValue::Scalar(v) => v.animate_parts(parts),
+                TimelineValue::Color(v) => v.animate_parts(parts),
+            }
         });
     }
 
     /// Stops every value of the timeline where it is.
     pub fn stop(&self) {
-        self.run.fetch_add(1, Ordering::AcqRel);
-        self.for_each_value(|value, _| value.cancel());
+        self.for_each_value(|value, _| match value {
+            TimelineValue::Scalar(v) => v.cancel(),
+            TimelineValue::Color(v) => v.cancel(),
+        });
     }
 
     /// Calls `f` once per distinct value with its steps in start order.
-    fn for_each_value(&self, mut f: impl FnMut(MotionValue<f32>, &mut dyn Iterator<Item = &TimelineSegment>)) {
+    fn for_each_value(&self, mut f: impl FnMut(TimelineValue, &mut dyn Iterator<Item = &TimelineSegment>)) {
         for (i, s) in self.segments.iter().enumerate() {
             if self.segments[..i].iter().any(|p| p.value == s.value) {
                 continue;
@@ -198,7 +207,7 @@ impl Timeline {
         }
     }
 
-    fn schedule(mut self, at: u32, value: MotionValue<f32>, animation: MotionAnimation) -> Self {
+    fn schedule(mut self, at: u32, value: TimelineValue, animation: MotionAnimation, color: Option<ColorRgba>) -> Self {
         let previous = self.segments.iter().rev().find(|s| s.value == value);
         let (start_ms, from, velocity) = match previous {
             // A step right after the previous one continues with its velocity (as the folded
@@ -207,21 +216,22 @@ impl Timeline {
                 let start_ms = at.max(p.end_ms());
                 (start_ms, p.end_value, if start_ms == p.end_ms() { p.end_velocity } else { 0.0 })
             }
-            None => (at, value.get(), 0.0),
+            None => (at, match value { TimelineValue::Scalar(v) => v.get(), TimelineValue::Color(_) => 0.0 }, 0.0),
         };
         let resolved = animation.start(from, velocity, MotionPreference::Full);
         let end = resolved.span(animation.root());
         let finite = end.duration_s.is_finite();
         let segment = TimelineSegment {
             value,
-            start_ms,
-            duration_ms: ms(end.duration_s),
+            color,
+            start_ms: DurationMs(start_ms),
+            duration_ms: DurationMs(ms(end.duration_s)),
             animation,
             end_value: if finite { end.end } else { from },
             end_velocity: if finite { end.end_velocity } else { 0.0 },
         };
-        self.cursor_ms = self.cursor_ms.max(segment.end_ms());
-        self.last_start_ms = start_ms;
+        self.cursor_ms = DurationMs(self.cursor_ms.raw().max(segment.end_ms()));
+        self.last_start_ms = DurationMs(start_ms);
         self.segments.push(segment);
         self
     }
@@ -233,29 +243,11 @@ fn ms(s: f32) -> u32 {
 }
 
 /// Appends `step` to the last part when the fold fits, else starts a new part.
-fn append(parts: &mut Vec<MotionAnimation>, step: MotionAnimation) {
+fn append(parts: &mut Vec<(MotionAnimation, Option<ColorRgba>)>, step: MotionAnimation) {
     match parts.last_mut() {
-        Some(last) if last.nodes().len() + step.nodes().len() < MAX_ANIMATION_NODES => {
+        Some((last, None)) if last.nodes().len() + step.nodes().len() < MAX_ANIMATION_NODES => {
             *last = with_sequence([*last, step]);
         }
-        _ => parts.push(step),
+        _ => parts.push((step, None)),
     }
-}
-
-/// Plays `parts` back to back on `value`, each starting when the previous one finishes, while
-/// `epoch` stays at `run` and nothing else touched the value in between (a completion callback
-/// can run after a `stop` / `play` / `set` that saw the part already finished).
-fn play_parts(value: MotionValue<f32>, mut parts: Vec<MotionAnimation>, epoch: Arc<AtomicU64>, run: u64) {
-    if parts.is_empty() {
-        return;
-    }
-    let first = parts.remove(0);
-    if parts.is_empty() {
-        return value.animate(first);
-    }
-    value.animate_keyed(first, move |finished, serial| {
-        if finished && epoch.load(Ordering::Acquire) == run && value.rests_after(serial) {
-            play_parts(value, parts, epoch, run);
-        }
-    });
 }

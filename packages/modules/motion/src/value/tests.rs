@@ -301,3 +301,63 @@ fn interpolate_color_blends_premultiplied_across_modes() {
     assert_eq!(ColorMapping::Interpolate(lut).eval(-150.0), red);
     assert_eq!(lut.eval(75.0), ColorRgba::rgb(128, 128, 255));
 }
+
+#[test]
+fn moving_followers_defer_settle_work_until_a_target_survives_a_frame() {
+    let mut a = MotionValueArena::new();
+    let (src, generation) = a.create(0.0);
+    let spec = SpringSpec::snappy();
+    let (f, _) = a.derive(ValueKind::Spring { source: src.0, spec }, generation);
+    for i in 1..=100 {
+        let state = SpringState::with_velocity(a.value(f), a.velocity(f), i as f32);
+        a.set(src, i as f32, Some(i * 8));
+        a.tick(0.008);
+        let anim = a.animation(f).unwrap();
+        assert!(anim.pending_settle());
+        assert_eq!(anim.duration_s(), state.settle_duration_s(&spec));
+        assert_eq!((a.value(f), a.velocity(f)), state.eval_at(&spec, 0.008));
+    }
+    a.tick(0.008);
+    assert!(!a.animation(f).unwrap().pending_settle());
+    a.set_preference(REDUCE);
+    assert_eq!((a.value(f), a.velocity(f)), (100.0, 0.0));
+}
+
+#[test]
+fn the_last_surface_releases_its_arena_and_stale_handles_stay_inert() {
+    let arena = MotionValues::new();
+    let x = arena.create(9.0);
+    let probe = std::sync::Arc::new(());
+    let captured = probe.clone();
+    x.animate_with_on_complete(with_spring(1.0, SpringSpec::snappy()), move |_| drop(captured));
+    let first = MotionValueTickHook::new(arena);
+    let last = MotionValueTickHook::new(arena);
+    drop(first);
+    assert!(x.is_live());
+    drop(last);
+    assert_eq!(std::sync::Arc::strong_count(&probe), 1);
+    assert!(!x.is_live());
+    let next = MotionValues::new();
+    let y = next.create(15.0);
+    x.set(11.0);
+    assert_eq!((x.get(), y.get()), (0.0, 15.0));
+    next.close();
+    assert!(!y.is_live());
+    let global = MotionValues::global();
+    let z = global.create(24.0);
+    drop(MotionValueTickHook::new(global));
+    assert_eq!(z.get(), 24.0);
+    z.dispose();
+}
+
+#[test]
+fn non_finite_follower_targets_are_sanitized_before_the_first_sample() {
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut a = ActiveAnimation::follower(invalid, SpringSpec::snappy(), 5.0, -3.0, FULL);
+        assert_eq!(a.final_value(), Some(0.0));
+        a.step(0.005, FULL);
+        assert!(a.value().is_finite() && a.velocity().is_finite());
+        assert!(a.step(10.0, FULL));
+        assert_eq!((a.value(), a.velocity()), (0.0, 0.0));
+    }
+}

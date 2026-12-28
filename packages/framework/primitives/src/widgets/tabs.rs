@@ -1,26 +1,27 @@
-//! Unstyled compound Tabs primitive (`tabs::{Root, List, Trigger, Panel}`).
+//! Unstyled compound Tabs primitive (`tabs::{Root, List, Trigger, Panel}`), projecting tab
+//! selection, roving `tabIndex`, and keyboard navigation from [`crate::widgets::choice_group`].
 //!
 //! Emits WAI-ARIA `tablist`/`tab`/`tabpanel`, `aria-selected`, `aria-controls`,
 //! `aria-labelledby`, and `data-slot="tabs-*"` with zero visual opinions.
 
 use std::borrow::Cow;
 
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback};
+use nativeview_reactive::{Callback, CopyProp, provide_context, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState};
+use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    component, use_controlled_signal, use_node_ref,
 };
 
 use crate::focus::Orientation;
 use crate::id::use_instance_id;
-use crate::pressable::Pressable;
+use crate::widgets::choice_group::{
+    self, ChoiceActivation, ChoiceGroupConfig, ChoiceGroupContext, ChoiceRole, use_choice_group,
+};
 
 #[derive(Clone)]
-struct TabsContext {
-    active: ControlledSignal<String>,
-    orientation: Orientation,
+struct TabsMetaContext {
     id_prefix: String,
 }
 
@@ -28,7 +29,7 @@ struct TabsContext {
 #[component]
 pub fn Root(
     #[prop(default)] value: OptProp<String>,
-    #[prop(default)] default_value: String,
+    #[prop(default, into)] default_value: String,
     #[prop(default)] orientation: Orientation,
     #[prop(optional, strip_option, into)] on_value_change: Option<Callback<String>>,
     #[prop(default)] id: OptTextProp,
@@ -40,14 +41,26 @@ pub fn Root(
     let active = use_controlled_signal(value, default_value, on_value_change);
     let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
     let id_prefix = use_instance_id("nv-tabs", explicit_id.as_deref());
+    let root_node = use_node_ref();
     let nv_copy = nv_style.into_copy();
-    provide_context(TabsContext {
+
+    ChoiceGroupContext::provide_single(
         active,
-        orientation,
-        id_prefix,
-    });
+        true,
+        ChoiceGroupConfig {
+            role: ChoiceRole::TabList,
+            orientation: CopyProp::from_static(orientation),
+            direction: CopyProp::from_static(None),
+            activation: ChoiceActivation::Automatic,
+            loop_navigation: true,
+            disabled: CopyProp::from_static(false),
+            root_node,
+        },
+    );
+    provide_context(TabsMetaContext { id_prefix });
 
     let mut node = Node::new()
+        .node_ref(root_node)
         .data_slot("tabs-root")
         .class(class)
         .with(with);
@@ -66,27 +79,14 @@ pub fn List(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let orient = try_use_context::<TabsContext>()
-        .map_or(Orientation::Horizontal, |c| c.orientation);
-    let aria_orient = match orient {
-        Orientation::Horizontal => AriaOrientation::Horizontal,
-        Orientation::Vertical => AriaOrientation::Vertical,
-    };
-    let nv_copy = nv_style.into_copy();
-    let mut node = Node::new()
+    choice_group::List::builder()
+        .accessibility_label(accessibility_label)
         .data_slot("tabs-list")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::TabList)
-                .orientation(aria_orient)
-                .label(accessibility_label),
-        )
         .class(class)
-        .with(with);
-    if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
-        node = node.style(move || nv_copy.get().unwrap_or_default());
-    }
-    node.child(children)
+        .nv_style(nv_style)
+        .with(with)
+        .children(children)
+        .build()
 }
 
 /// Individual tab button selecting `value` (`role="tab"`).
@@ -100,53 +100,26 @@ pub fn Trigger(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let ctx = try_use_context::<TabsContext>();
-    let selected = ctx.as_ref().map(|c| {
-        let s = c.active.clone();
-        let v = value.clone();
-        OptProp::Derived(Box::new(move || {
-            Some(if s.get() == v {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-    });
-    let on_press = ctx.as_ref().map(|c| {
-        let s = c.active.clone();
-        let v = value.clone();
-        Callback::new(move |()| {
-            if untrack(|| s.get()) != v {
-                s.set(v.clone());
-            }
-        })
-    });
-
-    let mut b = Pressable::builder()
+    let meta = try_use_context::<TabsMetaContext>();
+    let mut b = choice_group::Item::builder()
+        .value(value.clone())
         .disabled(disabled)
-        .role(AriaRole::Tab)
         .test_id(test_id)
         .data_slot("tabs-trigger")
         .class(class)
         .nv_style(nv_style)
         .with(with)
         .children(children);
-    if let Some(c) = ctx.as_ref() {
+    if let Some(m) = meta.as_ref() {
         b = b
             .id(OptTextProp::Static(Some(Cow::Owned(format!(
                 "{}-tab-{value}",
-                c.id_prefix
+                m.id_prefix
             )))))
             .aria_controls(OptTextProp::Static(Some(Cow::Owned(format!(
                 "{}-panel-{value}",
-                c.id_prefix
+                m.id_prefix
             )))));
-    }
-    if let Some(sel) = selected {
-        b = b.aria_selected(sel);
-    }
-    if let Some(cb) = on_press {
-        b = b.on_press(cb);
     }
     b.build()
 }
@@ -160,21 +133,22 @@ pub fn Panel(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     children: ChildrenFn,
 ) -> impl View {
-    let ctx = try_use_context::<TabsContext>();
+    let group = use_choice_group();
+    let meta = try_use_context::<TabsMetaContext>();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let tid_copy = test_id.into_copy();
     let is_active = Prop::Derived(Box::new({
-        let ctx = ctx.clone();
+        let group = group.clone();
         let v = value.clone();
-        move || ctx.as_ref().is_some_and(|c| c.active.get() == v)
+        move || group.as_ref().is_some_and(|c| c.is_selected(&v))
     }));
     Show::new(is_active, move || {
         let mut aria = AriaProps::new().role(AriaRole::TabPanel);
         let mut panel_id = None;
-        if let Some(c) = ctx.as_ref() {
-            aria = aria.labelled_by(format!("{}-tab-{value}", c.id_prefix));
-            panel_id = Some(format!("{}-panel-{value}", c.id_prefix));
+        if let Some(m) = meta.as_ref() {
+            aria = aria.labelled_by(format!("{}-tab-{value}", m.id_prefix));
+            panel_id = Some(format!("{}-panel-{value}", m.id_prefix));
         }
         let mut node = Node::new()
             .test_id(move || tid_copy.get())

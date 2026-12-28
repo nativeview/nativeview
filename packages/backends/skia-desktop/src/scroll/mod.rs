@@ -7,3 +7,5 @@ pub(crate) mod tick;
 mod input_tests;
 #[cfg(test)]
 mod keydown_tests;
+#[cfg(test)]
+mod keyboard_tests;

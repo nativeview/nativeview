@@ -1,9 +1,9 @@
 //! Full-file `view!` scanner and Rust expression-boundary helpers shared by the parser.
 
+use crate::SyntaxError;
 use crate::ast::{ParsedViewCall, ViewBlock};
 use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::parser::parse_block_tokens;
-use crate::SyntaxError;
 
 /// Location of one `view!` invocation in a [`Lex`], found without parsing its body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,8 +133,18 @@ pub(crate) fn find_binding_eq(lex: &Lex<'_>, start: usize, end: usize) -> Option
                 && matches!(
                     lex.punct_byte(cur - 1),
                     Some(
-                        b'=' | b'!' | b'<' | b'>' | b'+' | b'-' | b'*' | b'/' | b'%' | b'^' | b'&'
-                            | b'|' | b'.'
+                        b'=' | b'!'
+                            | b'<'
+                            | b'>'
+                            | b'+'
+                            | b'-'
+                            | b'*'
+                            | b'/'
+                            | b'%'
+                            | b'^'
+                            | b'&'
+                            | b'|'
+                            | b'.'
                     )
                 ))
         {

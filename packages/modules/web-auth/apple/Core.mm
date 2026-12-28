@@ -60,9 +60,7 @@ NvWebAuthAppleHost* AppleWebAuthHost::ensure_raw() noexcept {
 }
 
 std::shared_ptr<nv::host::CancelTracker> AppleWebAuthHost::ensure_cancel_tracker() {
-  std::lock_guard<std::mutex> lock(mu_);
-  if (!cancel_tracker_) cancel_tracker_ = std::make_shared<nv::host::CancelTracker>();
-  return cancel_tracker_;
+  return nv::host::ensure_cancel_tracker(mu_, cancel_tracker_);
 }
 
 bool AppleWebAuthHost::canAuthenticate(NvSurfaceToken /*surface*/) {

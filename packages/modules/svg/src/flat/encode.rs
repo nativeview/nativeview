@@ -6,7 +6,7 @@ use crate::desc::{
     op_payload_words, GRADIENT_SLOT_FILL, GRADIENT_SLOT_STROKE, OP_BEGIN_LINEAR_GRADIENT,
     OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO,
     OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO,
-    OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_GRADIENT,
+    OP_SET_LAYER_MORPHOLOGY, OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_GRADIENT,
     PAINT_STROKE, PAINT_STROKE_CAP_BUTT, PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_GRADIENT,
     PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER,
 };
@@ -177,6 +177,22 @@ fn emit_items(items: &[SvgItem], sink: &mut impl FnMut(u32)) {
                 sink(OP_POP_CLIP);
             }
             SvgItem::Layer { effect, children } => {
+                if effect.has_morphology_or_spread() {
+                    let (op, rx, ry) = match effect.morphology.filter(|m| m.is_active()) {
+                        Some(m) => (m.operator.as_u32(), m.rx, m.ry),
+                        None => (0, 0.0, 0.0),
+                    };
+                    let spread = if effect.drop_shadow.is_some_and(|s| s.color.a > 0) {
+                        effect.shadow_spread
+                    } else {
+                        0.0
+                    };
+                    sink(OP_SET_LAYER_MORPHOLOGY);
+                    sink(op);
+                    sink(rx.to_bits());
+                    sink(ry.to_bits());
+                    sink(spread.to_bits());
+                }
                 let (sdx, sdy, ssigma, scolor) = match effect.drop_shadow {
                     Some(sh) => (sh.dx, sh.dy, sh.sigma, sh.color.to_u32()),
                     None => (0.0, 0.0, 0.0, 0),
@@ -235,9 +251,10 @@ pub(crate) fn count_items_ops(items: &[SvgItem]) -> (usize, usize) {
                     .saturating_add(c_ops);
                 shapes = shapes.saturating_add(c_shapes);
             }
-            SvgItem::Layer { children, .. } => {
+            SvgItem::Layer { effect, children } => {
                 let (c_ops, c_shapes) = count_items_ops(children);
-                ops = ops.saturating_add(2).saturating_add(c_ops);
+                let extra = usize::from(effect.has_morphology_or_spread());
+                ops = ops.saturating_add(2 + extra).saturating_add(c_ops);
                 shapes = shapes.saturating_add(c_shapes);
             }
         }

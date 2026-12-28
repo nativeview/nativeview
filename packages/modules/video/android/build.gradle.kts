@@ -12,6 +12,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -50,6 +51,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     api("io.github.nativeview:nativeview-host-java")
+    api("io.github.nativeview:nativeview-media-fit-android")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     api("io.github.nativeview:nativeview-backend-android")
     implementation("androidx.startup:startup-runtime:1.2.0")

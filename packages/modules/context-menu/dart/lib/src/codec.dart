@@ -333,7 +333,8 @@ abstract final class NvContextMenuCodec {
           state: state,
         ));
       } else if (kind == nvMenuElementSubmenu) {
-        if (pos[0] + 5 > totalWords || depth + 1 > nvContextMenuMaxDepth) return null;
+        const submenuPrefixLen = 5;
+        if (pos[0] + submenuPrefixLen > totalWords || depth + 1 > nvContextMenuMaxDepth) return null;
         final id = bd.getUint32(pos[0] * 4, Endian.little);
         final opts = bd.getUint32((pos[0] + 1) * 4, Endian.little);
         final childCount = bd.getUint32((pos[0] + 2) * 4, Endian.little);

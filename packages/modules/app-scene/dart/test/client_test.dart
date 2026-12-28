@@ -31,6 +31,7 @@ final class _MemoryAppSceneLocal implements AppSceneLocalProvider {
   int _nextId = 1;
   final Map<int, SurfaceOpenSpec> surfaces = {};
   AppPresence presence = AppPresence.standard;
+  AppProgress lastProgress = const AppProgressClear();
 
   @override
   AppSceneCapabilities capabilities() => const AppSceneCapabilities(
@@ -53,6 +54,9 @@ final class _MemoryAppSceneLocal implements AppSceneLocalProvider {
 
   @override
   void setAppBadge(String? label) {}
+
+  @override
+  void setAppProgress(AppProgress progress) => lastProgress = progress;
 
   @override
   void requestAppQuit() {}
@@ -179,6 +183,10 @@ void main() {
     final client = AppSceneClient();
     expect(client.capabilities().supportsMultiSurface, isTrue);
     expect(client.listDisplays().length, 1);
+    client.setAppProgress(const AppProgressWarning(42));
+    expect(provider.lastProgress, const AppProgressWarning(42));
+    client.setAppProgress(const AppProgressClear());
+    expect(provider.lastProgress, const AppProgressClear());
 
     final sid = client.openSurface(_spec('settings', title: 'Settings'));
     expect(sid, 1);

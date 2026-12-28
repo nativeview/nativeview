@@ -17,6 +17,10 @@ use super::scale_correct::{
 };
 use super::table::{LayoutAnimMode, SharedContentMode};
 
+pub(super) fn opacity(value: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, 1.0) } else { 1.0 }
+}
+
 /// A node's projection output for one frame, composed by adapters with the node's own values.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectedPose {
@@ -31,6 +35,8 @@ pub struct ProjectedPose {
     pub opacity: Option<f32>,
     /// Paint as a top-layer root (`OVERRIDE_TOP_LAYER_PROMOTE`).
     pub promote: bool,
+    /// A covered or fading source paints without intercepting input.
+    pub inert: bool,
     /// Clip in the node's own border-box space and its corner radius (`OVERRIDE_CLIP_RECT`).
     pub clip: Option<(LayoutRect, f32)>,
 }
@@ -43,6 +49,7 @@ impl ProjectedPose {
         radius_xy: None,
         opacity: None,
         promote: false,
+        inert: false,
         clip: None,
     };
 
@@ -64,6 +71,7 @@ impl ProjectedPose {
         self.flip.is_identity()
             && self.radius.is_none()
             && self.opacity.is_none()
+            && !self.inert
             && !self.promote
             && self.clip.is_none()
     }
@@ -142,6 +150,12 @@ impl ProjectedPose {
 }
 
 impl ProjectionEngine {
+    /// Both halves of a cross-fade use the lead's clock. Check the partner generation
+    /// before borrowing it so an old follower cannot adopt a recycled slot.
+    pub(super) fn display_flight(&self, n: &super::engine::PNode) -> Option<super::engine::Flight> {
+        n.flight.or_else(|| self.node(n.follow)?.flight.filter(|f| f.partner == n.id))
+    }
+
     /// Recomputes every tracked node's pose, live matrix, and visual rect (parents first).
     pub(crate) fn resolve(&mut self) {
         for i in 0..self.tracked.len() {
@@ -160,13 +174,8 @@ impl ProjectionEngine {
             return;
         };
         // The flight driving this node: its own, or the lead's it cross-fades along with.
-        let (flight, follower) = match n.flight {
-            Some(f) => (Some(f), false),
-            None => (
-                self.node(n.follow).and_then(|l| l.flight).filter(|f| f.partner == id),
-                n.follow != NO_SLOT,
-            ),
-        };
+        let flight = self.display_flight(n);
+        let follower = n.flight.is_none() && n.follow != NO_SLOT;
         let promoted = flight.is_some_and(|f| f.promote);
         let pm = self.parent_map(slot, promoted, true);
         let parent_acc = match self.node(n.proj_parent) {
@@ -191,7 +200,9 @@ impl ProjectionEngine {
                         pose.radius = Some(0.0);
                         pose.radius_xy = Some((0.0, 0.0));
                     }
-                } else if !f.shared && n.spec.mode == LayoutAnimMode::Position {
+                } else if !f.shared
+                    && matches!(n.spec.mode, LayoutAnimMode::Position | LayoutAnimMode::LocalPosition)
+                {
                     pose.flip = LocalFlip::position_only(local, layout);
                 } else {
                     pose.flip = LocalFlip::between(local, layout);
@@ -223,9 +234,10 @@ impl ProjectionEngine {
         if flight.is_none() && n.spec.is_shared() && self.shared.is_covered(n.spec.layout_id, id) {
             pose.opacity = Some(0.0);
         }
+        pose.inert = follower || (n.spec.is_shared() && self.shared.is_covered(n.spec.layout_id, id));
         let own = pose.transform(Some(n.base_tf)).unwrap_or(n.base_tf);
         let live = then(&matrix_of(&own, layout), &pm);
-        let m = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(m) = self.node_mut(slot) else { return };
         m.live = live;
         m.acc_scale = acc;
         m.view = Some(view);
@@ -233,7 +245,7 @@ impl ProjectionEngine {
     }
 
     fn set_pose(&mut self, slot: u32, pose: ProjectedPose) {
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.nodes.get_mut(slot as usize).and_then(Option::as_mut) else { return };
         if n.pose == pose {
             return;
         }

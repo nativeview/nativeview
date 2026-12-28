@@ -3,6 +3,7 @@
 #if !TARGET_OS_WATCH
 
 #include <nv/host/bound_table.hpp>
+#include <nv/host/box_shape.hpp>
 
 #include <cmath>
 
@@ -44,15 +45,36 @@ class GlassTablePlugin final : public nv::apple::NativeViewComponent {
     const float mergeSpacing = row.f32(NV_TABLE_GLASS_MERGE_SPACING);
 
     const float baseOpacity = ctx.view_data != nullptr ? ctx.view_data->style.opacity : 1.0f;
-    const BOOL visible = (ctx.view_data == nullptr || ctx.view_data->style.visible) ? YES : NO;
-    const CGFloat visualRadius =
-        ctx.view_data != nullptr ? static_cast<CGFloat>(ctx.view_data->style.border_radius) : 0.0;
-    const CGFloat radius =
-        (std::isfinite(overrideRadius) && overrideRadius >= 0.0f) ? static_cast<CGFloat>(overrideRadius) : visualRadius;
+    const BOOL visible =
+        (ctx.view_data == nullptr || (!ctx.view_data->style.display_none && ctx.view_data->style.visible)) ? YES : NO;
+    CGFloat tl = 0.0, tr = 0.0, br = 0.0, bl = 0.0;
+    bool shapeContinuous = false;
+    if (std::isfinite(overrideRadius) && overrideRadius >= 0.0f) {
+      tl = tr = br = bl = static_cast<CGFloat>(overrideRadius);
+    } else if (ctx.view_data != nullptr && !ctx.view_data->style.border_shape_bytes.empty()) {
+      const float fw = static_cast<float>(ctx.view_data->frame.size.width);
+      const float fh = static_cast<float>(ctx.view_data->frame.size.height);
+      // Before Frame-0 layout assigns non-zero bounds, resolve authored px radii against a large
+      // nominal box so `_syncGeometry` clamps them to actual `self.bounds` on `layoutSubviews`.
+      const float queryW = (std::isfinite(fw) && fw > 0.0f) ? fw : 1e4f;
+      const float queryH = (std::isfinite(fh) && fh > 0.0f) ? fh : 1e4f;
+      float radii[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      if (nv::host::box_shape_rect_radii(ctx.view_data->style.border_shape_bytes, queryW, queryH,
+                                         radii, shapeContinuous)) {
+        tl = static_cast<CGFloat>(radii[0]);
+        tr = static_cast<CGFloat>(radii[1]);
+        br = static_cast<CGFloat>(radii[2]);
+        bl = static_cast<CGFloat>(radii[3]);
+      } else {
+        tl = tr = br = bl = static_cast<CGFloat>(ctx.view_data->style.border_radius);
+      }
+    } else if (ctx.view_data != nullptr) {
+      tl = tr = br = bl = static_cast<CGFloat>(ctx.view_data->style.border_radius);
+    }
     const BOOL visualContinuous =
         (ctx.view_data != nullptr && ctx.view_data->style.corner_curve == NV_CORNER_CURVE_CONTINUOUS) ? YES : NO;
     const BOOL continuous =
-        (visualContinuous || ((flags & NV_GLASS_FLAG_CONTINUOUS_CORNERS) != 0u)) ? YES : NO;
+        (visualContinuous || shapeContinuous || ((flags & NV_GLASS_FLAG_CONTINUOUS_CORNERS) != 0u)) ? YES : NO;
 
     NvAppleGlassSurfaceView *glassView = (NvAppleGlassSurfaceView *)view;
     [glassView applyGlassVariantRaw:rawVariant
@@ -64,7 +86,10 @@ class GlassTablePlugin final : public nv::apple::NativeViewComponent {
                        mergeSpacing:static_cast<CGFloat>(mergeSpacing)
                         baseOpacity:baseOpacity
                             visible:visible
-                       cornerRadius:radius
+                      topLeftRadius:tl
+                     topRightRadius:tr
+                  bottomRightRadius:br
+                   bottomLeftRadius:bl
                   continuousCorners:continuous];
   }
 

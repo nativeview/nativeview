@@ -121,7 +121,7 @@ fn context_menu_steady_state_reads_and_traversal_are_zero_alloc() {
                             + (a.edge as usize)
                             + (a.alignment as usize)
                             + (a.transition as usize)
-                            + (a.transition_delay_ms as usize);
+                            + (a.transition_delay_ms.raw() as usize);
                     }
                     for elem in spec.items().iter() {
                         match elem {

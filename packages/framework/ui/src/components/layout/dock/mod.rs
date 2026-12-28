@@ -4,28 +4,28 @@
 //! geometric drop-zone hit-testing, and zero-serde binary layout persistence.
 
 mod codec;
+mod group;
 mod ops;
 pub mod state;
-mod view;
+pub mod view;
 
 pub use state::{
-    hit_test_drop_zone, DockAction, DockGroupId, DockNode, DockPanel, DockSplitId, DockTreeState,
-    DockZone, MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+    DockAction, DockGroupId, DockNode, DockPanel, DockSplitId, DockTreeState, DockZone,
+    MAX_DOCK_DEPTH, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, hit_test_drop_zone,
 };
 
-
 use nativeview_codec::CodecError;
-use nativeview_reactive::{batch, untrack, Callback, Memo, Signal, StoredValue};
+use nativeview_reactive::{Callback, Memo, Signal, StoredValue, batch, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
 use nativeview_view::{
-    component, AnyView, Match, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    AnyView, Match, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
 };
 
 use crate::components::interactive::use_instance_id;
 use crate::theme::use_theme;
 
-use view::{render_node, DockRenderCtx};
+use view::{DockRenderCtx, render_node};
 
 /// Copyable reactive handle owning a [`DockTreeState<K>`] with fine-grained revision signals
 /// (`structure_rev`, `ratio_rev`, `tab_rev`, `maximize_rev`) so divider drags, tab switches, and
@@ -142,7 +142,8 @@ impl<K: Clone + Eq + 'static> DockHandle<K> {
         self.with_state(|s| s.active_panel(group_id).cloned())
     }
 
-    pub(super) fn active_tab_index(&self, group_id: DockGroupId) -> usize {
+    /// Returns the active tab index of `group_id`.
+    pub fn active_tab_index(&self, group_id: DockGroupId) -> usize {
         self.with_state(|s| s.group(group_id).map(|(_, active)| active).unwrap_or(0))
     }
 

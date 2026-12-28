@@ -622,14 +622,7 @@ mod tests {
                 other => panic!("expected flattened Page, got {other:?}"),
             })
             .collect();
-        assert_eq!(
-            pages,
-            vec![
-                ("Checkbox", "/checkbox", Some("new"), None),
-                ("Stepper", "/stepper", None, Some("plus")),
-                ("Bare", "/bare", None, None),
-            ]
-        );
+        assert_eq!(pages, vec![("Checkbox", "/checkbox", Some("new"), None), ("Stepper", "/stepper", None, Some("plus")), ("Bare", "/bare", None, None)]);
         assert_eq!(prev_next["/checkbox"].next.as_ref().map(|l| l.route.as_str()), Some("/stepper"));
         assert_eq!(prev_next["/stepper"].prev.as_ref().map(|l| l.title.as_str()), Some("Checkbox"));
     }

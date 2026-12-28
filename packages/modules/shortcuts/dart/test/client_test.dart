@@ -31,6 +31,7 @@ ShortcutInput _input(
   bool shift = false,
   bool alt = false,
   bool inTextInput = false,
+  bool inInteractiveControl = false,
 }) =>
     ShortcutInput(
       key: key,
@@ -41,6 +42,7 @@ ShortcutInput _input(
       alt: alt,
       repeat: false,
       inTextInput: inTextInput,
+      inInteractiveControl: inInteractiveControl,
       isComposing: false,
       keyCode: 0,
     );
@@ -54,6 +56,7 @@ void _exerciseClient(ShortcutsClient client) {
     mods: 1,
     trigger: KeyTriggerPhysical(PhysicalKeyCode.keyK),
     inputPolicy: ShortcutInputPolicy.allowInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   );
@@ -65,6 +68,7 @@ void _exerciseClient(ShortcutsClient client) {
     mods: 0,
     trigger: KeyTriggerLogicalChar(0x3F), // '?'
     inputPolicy: ShortcutInputPolicy.blockInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   );
@@ -89,6 +93,7 @@ void _exerciseClient(ShortcutsClient client) {
     mods: 0,
     trigger: KeyTriggerNamed(NamedShortcutKey.escape),
     inputPolicy: ShortcutInputPolicy.allowInTextInput,
+    controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
     preventDefault: true,
     allowRepeat: false,
   );
@@ -112,6 +117,7 @@ void _exerciseClient(ShortcutsClient client) {
         mods: 16,
         trigger: KeyTriggerLogicalChar(0x61), // 'a'
         inputPolicy: ShortcutInputPolicy.blockInTextInput,
+        controlPolicy: ShortcutControlPolicy.blockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false,
       ),

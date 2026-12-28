@@ -32,7 +32,8 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 @end
 
 @implementation NvAppleComponentHost {
-  CFTimeInterval _lastTick;
+  /// Sleep-safe monotonic uptime (`mach_absolute_time` via `nv::host::steady_now_ns()`) of the last tick.
+  uint64_t _lastTickNs;
   /// Last reported scene acquisition failure (`SceneError` + 1, 0 = none): logged once per change.
   uint32_t _reportedSceneFailure;
   /// The last frame's `color_scheme` scene fact (`NV_COLOR_SCHEME_*`).
@@ -89,6 +90,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
     [self _installTransitionCallbacks];
     (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                           &nv::apple::native_paragraph_hit_test, nullptr);
+    (void)_session.set_paragraph_placeholder_measurer(&nv::apple::native_paragraph_layout_placeholders, nullptr);
     (void)_session.set_compositor_anim_caps(NV_COMP_ANIM_CAP_ALL);
     NvAppleHostWakeBox *box = [NvAppleHostWakeBox new];
     box.host = self;
@@ -241,6 +243,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   _surfaceId = surfaceId;
   _appAttached = getInterface != nullptr;  // NULL detaches
   _pairRequested = NO;
+  if (_appAttached) [self _consumePendingInitialProps];
   [self renderFrame];
   return YES;
 }
@@ -260,6 +263,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
   }
   _appAttached = YES;
   _pairRequested = NO;
+  [self _consumePendingInitialProps];
   [self renderFrame];
   return YES;
 }
@@ -324,23 +328,25 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
       if (_tornDown) return;
     }
   }
-  const CFTimeInterval now = CACurrentMediaTime();
+  const uint64_t nowNs = nv::host::steady_now_ns();
   if (_renderFrameDepth == 0u) {
-    _lastFrameStartNs = nv::host::steady_now_ns();
+    _lastFrameStartNs = nowNs;
     _lastFrameEndNs = 0u;
   }
-  const float dt = _lastTick == 0.0 ? 0.0f : nv::host::clamp_dt_s(static_cast<float>(now - _lastTick));
-  const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
+  const float dt = (_lastTickNs == 0u || nowNs <= _lastTickNs)
+                       ? 0.0f
+                       : nv::host::clamp_dt_s(static_cast<float>(static_cast<double>(nowNs - _lastTickNs) * 1e-9));
+  const uint64_t nowMs = nowNs / 1'000'000ULL;
   ++_renderFrameDepth;
   _hasCurrentTickOutcome = NO;
   NvTickOutcome outcome{};
   if (_session.tick_ex(dt, nowMs, &outcome) == NV_RUNTIME_OK) {
-    _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
+    _lastTickNs = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? nowNs : 0u;
     _currentTickOutcome = outcome;
     _hasCurrentTickOutcome = YES;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
   } else {
-    _lastTick = 0.0;
+    _lastTickNs = 0u;
   }
   --_renderFrameDepth;
   if (_renderFrameDepth == 0u) {
@@ -506,11 +512,11 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 - (void)_pumpInlineAfterScrollDrain {
   if (_tornDown || _reconciling) return;
-  const CFTimeInterval now = CACurrentMediaTime();
-  const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
+  const uint64_t nowNs = nv::host::steady_now_ns();
+  const uint64_t nowMs = nowNs / 1'000'000ULL;
   NvTickOutcome outcome{};
   if (_session.tick_ex(0.0f, nowMs, &outcome) == NV_RUNTIME_OK) {
-    _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
+    _lastTickNs = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? nowNs : 0u;
     _currentTickOutcome = outcome;
     _hasCurrentTickOutcome = YES;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
@@ -520,7 +526,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
       [self drainEmittedEvents];
     }
   } else {
-    _lastTick = 0.0;
+    _lastTickNs = 0u;
     _hasCurrentTickOutcome = NO;
     if (_renderFrameDepth == 0u) {
       [self _cancelTickPacing];
@@ -568,7 +574,7 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
 
 - (uint32_t)colorScheme { return _colorScheme; }
 
-#if !TARGET_OS_OSX
+#if !TARGET_OS_OSX && !TARGET_OS_TV
 - (UIStatusBarStyle)preferredStatusBarStyle {
   switch (_colorScheme) {
     case NV_COLOR_SCHEME_DARK: return UIStatusBarStyleLightContent;
@@ -603,12 +609,14 @@ static std::span<const uint8_t> nv_host_active_resource_span(void *ctx, uint32_t
     else if (scheme == NV_COLOR_SCHEME_LIGHT) style = UIUserInterfaceStyleLight;
     if (rootView.overrideUserInterfaceStyle != style) rootView.overrideUserInterfaceStyle = style;
   }
+#if !TARGET_OS_TV
   for (UIResponder *r = rootView; r != nil; r = r.nextResponder) {
     if ([r isKindOfClass:[UIViewController class]]) {
       [(UIViewController *)r setNeedsStatusBarAppearanceUpdate];
       break;
     }
   }
+#endif
 #endif
 }
 

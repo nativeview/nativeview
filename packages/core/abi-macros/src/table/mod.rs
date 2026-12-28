@@ -486,6 +486,13 @@ fn parse_fields(tokens: &[Tok]) -> Result<Vec<Field>, String> {
         if effects == 0 {
             return Err(format!("field `{name}` needs #[effect(...)]"));
         }
+        if matches!(class, Class::Scalar)
+            && (outer_last == "ResourceId" || inner_opt_short.as_deref() == Some("ResourceId"))
+        {
+            return Err(format!(
+                "field `{name}`: raw `ResourceId` is forbidden in `#[derive(NvTable)]`; use typed `Res<R>` instead"
+            ));
+        }
         if !matches!(class, Class::Scalar) && (default_toks.is_some() || bits.is_some()) {
             return Err(format!(
                 "`{name}`: Str/Res fields take no #[default]/#[bits]"

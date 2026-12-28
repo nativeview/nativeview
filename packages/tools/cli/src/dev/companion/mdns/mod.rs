@@ -13,8 +13,8 @@ mod wire;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,11 +24,11 @@ use crate::dev::shutdown::{BackgroundChildRegistration, DevShutdownCoordinator};
 use crate::dev::tty::DevLogSink;
 #[cfg(test)]
 pub(crate) use wire::{
-    encode_mdns_announcement_packet, match_mdns_query, resolve_srv_target_labels,
-    sanitize_instance_name, MdnsQueryMatch, MDNS_SERVICE_DOMAIN,
+    MDNS_SERVICE_DOMAIN, MdnsQueryMatch, encode_mdns_announcement_packet, match_mdns_query,
+    resolve_srv_target_labels, sanitize_instance_name,
 };
 pub(crate) use wire::{
-    encode_mdns_response_for_query, MdnsServiceRecord, MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE,
+    MDNS_SERVICE_FULL, MDNS_SERVICE_TYPE, MdnsServiceRecord, encode_mdns_response_for_query,
 };
 
 const MDNS_MULTICAST_V4: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
@@ -164,8 +164,7 @@ fn bind_mdns_udp_socket(lan_ipv4: Option<Ipv4Addr>) -> Option<UdpSocket> {
     let _ = sock.set_multicast_ttl_v4(255);
     let _ = sock.set_multicast_loop_v4(true);
     let iface = lan_ipv4.unwrap_or(Ipv4Addr::UNSPECIFIED);
-    if sock.join_multicast_v4(&MDNS_MULTICAST_V4, &iface).is_err()
-        && iface != Ipv4Addr::UNSPECIFIED
+    if sock.join_multicast_v4(&MDNS_MULTICAST_V4, &iface).is_err() && iface != Ipv4Addr::UNSPECIFIED
     {
         let _ = sock.join_multicast_v4(&MDNS_MULTICAST_V4, &Ipv4Addr::UNSPECIFIED);
     }
@@ -181,8 +180,7 @@ pub(crate) fn start_udp_mdns_on_socket(
     announce_interval: Duration,
 ) -> Option<MdnsAdvertisementGuard> {
     let _ = sock.set_read_timeout(Some(MDNS_RECV_POLL_TIMEOUT));
-    let announce_pkt =
-        wire::encode_mdns_announcement_packet(&record, MDNS_DEFAULT_TTL_SECS);
+    let announce_pkt = wire::encode_mdns_announcement_packet(&record, MDNS_DEFAULT_TTL_SECS);
     let goodbye_pkt = wire::encode_mdns_announcement_packet(&record, 0);
     if sock.send_to(&announce_pkt, dest).is_err() {
         return None;
@@ -195,14 +193,14 @@ pub(crate) fn start_udp_mdns_on_socket(
         .spawn(move || {
             let mut buf = [0u8; 1500];
             let mut last_announce = Instant::now();
-            let mut last_multicast_reply =
-                Instant::now().checked_sub(MDNS_MULTICAST_REPLY_MIN_GAP).unwrap_or_else(Instant::now);
+            let mut last_multicast_reply = Instant::now()
+                .checked_sub(MDNS_MULTICAST_REPLY_MIN_GAP)
+                .unwrap_or_else(Instant::now);
 
             while !stop_ref.load(Ordering::Acquire) {
                 match sock.recv_from(&mut buf) {
                     Ok((n, src)) => {
-                        if let Some(matched) = wire::match_mdns_query(&buf[..n], &record)
-                        {
+                        if let Some(matched) = wire::match_mdns_query(&buf[..n], &record) {
                             let legacy_unicast = src.port() != MDNS_PORT;
                             if matched.unicast_response || legacy_unicast {
                                 let reply = encode_mdns_response_for_query(

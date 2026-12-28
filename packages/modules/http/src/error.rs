@@ -44,6 +44,11 @@ pub enum HttpError {
     Cancelled,
     /// Underlying socket, DNS, or TLS I/O error.
     Io(String),
+    /// TLS peer certificate chain did not match any configured SPKI SHA-256 pin for the host.
+    CertificatePinMismatch {
+        /// Target hostname whose configured SPKI pins did not match.
+        host: String,
+    },
     /// Server returned an unexpected HTTP status code (e.g. `401`, `403`, `503` on an SSE stream).
     HttpStatus(u16),
     /// Server returned an invalid or truncated HTTP/1.1 response.
@@ -81,6 +86,9 @@ impl fmt::Display for HttpError {
             Self::Timeout(msg) => write!(f, "HTTP request timed out: {msg}"),
             Self::Cancelled => f.write_str("HTTP request cancelled"),
             Self::Io(msg) => write!(f, "HTTP I/O error: {msg}"),
+            Self::CertificatePinMismatch { host } => {
+                write!(f, "TLS certificate pin mismatch for '{host}'")
+            }
             Self::HttpStatus(status) => write!(f, "unexpected HTTP status {status}"),
             Self::MalformedResponse(msg) => write!(f, "malformed HTTP response: {msg}"),
             Self::Unavailable(msg) => write!(f, "HTTP backend unavailable: {msg}"),
@@ -108,6 +116,7 @@ pub fn http_error_to_status(err: &HttpError) -> NvModStatus {
         | HttpError::ResponseTooLarge { .. }
         | HttpError::Timeout(_)
         | HttpError::Io(_)
+        | HttpError::CertificatePinMismatch { .. }
         | HttpError::HttpStatus(_) => NvModStatus::IoError,
     }
 }

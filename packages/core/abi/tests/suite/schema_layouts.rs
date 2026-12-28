@@ -78,6 +78,10 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert!(core
         .consts
         .iter()
+        .any(|c| c.name == "NV_EVENT_FLAG_IN_INTERACTIVE_CONTROL"));
+    assert!(core
+        .consts
+        .iter()
         .any(|c| c.name == "NV_EVENT_FLAG_TARGET_LOCAL_NORM"));
     assert_eq!(core.aliases.len(), 18);
     assert_eq!(core.aliases[0].name, "NvNodeId");
@@ -98,8 +102,20 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 21);
-    assert_eq!(core.records.len(), 32);
+    assert_eq!(core.enums.len(), 22);
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvKeyboardMode" && e.repr == "u8" && e.variants.len() == 3));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_KEYBOARD_REVEAL_MARGIN_PX" && c.value == 8));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_KEYBOARD_DOCK_MIN_WIDTH_PCT" && c.value == 90));
+    assert_eq!(core.records.len(), 33);
     for (name, size) in [("NvDisplayCutoutReport", 144), ("NvKeyboardInsets", 8), ("NvSafeAreaInsets", 16)] {
         assert!(
             core.records
@@ -232,9 +248,9 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         alias_names,
         ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
-    assert_eq!(rt.callbacks.len(), 29);
+    assert_eq!(rt.callbacks.len(), 30);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 31);
+    assert_eq!(rt.records.len(), 32);
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 128
@@ -272,7 +288,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 64);
+    assert_eq!(rt.vtables[0].methods.len(), 65);
     assert_eq!(rt.vtables[0].methods[54].name, "set_gesture_settings");
     assert_eq!(rt.vtables[0].methods[55].name, "set_reduced_motion");
     assert_eq!(rt.vtables[0].methods[56].name, "add_tick_hook");
@@ -283,6 +299,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].methods[61].name, "cancel_host_request");
     assert_eq!(rt.vtables[0].methods[62].name, "set_host_event_callback");
     assert_eq!(rt.vtables[0].methods[63].name, "frame0_key");
+    assert_eq!(rt.vtables[0].methods[64].name, "set_paragraph_placeholder_measurer");
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

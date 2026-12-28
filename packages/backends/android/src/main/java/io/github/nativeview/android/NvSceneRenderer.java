@@ -12,13 +12,12 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import io.github.nativeview.android.internal.*;
-import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.Transform2D;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
@@ -30,23 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
 
-/**
- * Reconciles each runtime frame ({@link SceneReader}) into native Android Views: one View
- * per live node, kinds realized by {@link SceneSemantics}, styles from `nv.visual` /
- * `nv.typography` / `nv.accessibility`, parent-relative positions, and user input sent back as
- * `EventRing` events.
- *
- * <p>O(changed): a frame that directly follows the last applied one ({@link
- * SceneReader#FRAME_NEXT}) touches only its removed ids, content-dirty nodes (the runtime
- * includes text inheriting a changed typography), parents whose children changed or whose child
- * view was re-created, moved nodes (geometry only), and the views bound to its dirty resource ids
- * (indexed by resource id). A redelivered frame is a no-op. A new scene epoch drops every view
- * first (ids and resources of another epoch are unrelated), and any other gap reconciles all live
- * nodes. Per-frame work is deduplicated with O(1) {@link #pass} stamps: a parent's children are
- * relinked, a scroll parent's content is sized, and a resource's bytes are decoded at most once
- * per frame. Listener callbacks that fire while a frame is applied (focus, scroll, text changes
- * caused by the renderer itself) are not user input and never reach the app.
- */
+/** Reconciles each runtime frame ({@link SceneReader}) into native Android Views (O(changed)). */
 public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final Context context;
     private final FrameLayout root;
@@ -67,8 +50,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private final List<View> desired = new ArrayList<>();
     private final NvScrollSync scrollSync = new NvScrollSync();
+    private final NvStackingPromotion stackingPromotion = new NvStackingPromotion();
     private final NvSystemBars systemBars = new NvSystemBars();
     private final NvZoomTransition zoomTransition = new NvZoomTransition();
+    private final NvShadowMaskCache shadowMaskCache = new NvShadowMaskCache();
+    private final Transform2D scratchAncTransform = new Transform2D();
+    private final Transform2D.BackfaceScratch backfaceScratch = new Transform2D.BackfaceScratch();
+    private final float[] stagePerspScratch = new float[3];
     /** Node indexes whose child list must be reconciled this frame ({@code relinkPass}: by index). */
     private int[] relink = new int[16];
     private int relinkCount;
@@ -99,8 +87,16 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Applies resolved inherited {@code nv.typography} to any Android {@link TextView} (shared with module leaves). */
     public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
-        if (view != null && style != null) NvViewText.applyText(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR, 1f);
+        applyTextStyle(view, style, NvRuntimeAbi.LAYOUT_DIR_LTR);
     }
+
+    /** Applies resolved inherited {@code nv.typography} and {@code layoutDir} to any Android {@link TextView}. */
+    public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style, int layoutDir) {
+        if (view != null && style != null) NvViewText.applyText(view, style, layoutDir, 1f);
+    }
+
+    /** Re-applies cached system bar appearance and gutter background after attach or OS night-mode change. */
+    void reapplySystemBars() { systemBars.reapply(root); }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
     public boolean focusNode(int nodeId) { return focusNode(nodeId, null); }
@@ -138,6 +134,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     void setTextMeasurer(NvTextMeasurer measurer) { this.textMeasurer = measurer; }
     void bindTextHandoff(NvViewNode n, int widthPx) { NvViewText.bindTextHandoff(n, textMeasurer, widthPx); }
     void invalidateTextLayouts() { for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, false); }
+    void clearShadowMaskCache() { shadowMaskCache.clear(); }
+    NvShadowMaskCache shadowMaskCache() { return shadowMaskCache; }
     void setFontScale(float nextFontScale) {
         if (!Float.isFinite(nextFontScale) || nextFontScale <= 0f || Math.abs(nextFontScale - fontScale) <= 1e-4f) return;
         fontScale = nextFontScale;
@@ -148,16 +146,21 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
         densityDirty = true;
+        shadowMaskCache.clear();
         invalidateTextLayouts();
     }
 
     FrameLayout contentRoot() { return overlayLayer.contentRoot(); }
     FrameLayout overlayRoot() { return overlayLayer.overlayRoot(); }
     /** The last frame's {@code close_target} scene fact: Back is consumed iff it is non-zero. */
+    int topmostModal() { return overlayLayer.topmostModal(); }
     int closeTarget() { return overlayLayer.closeTarget(); }
     boolean hasBackHandler() { return overlayLayer.hasBackHandler(); }
     NvBackCloseRequest.PredictiveBackListener predictiveBackListener() { return zoomTransition; }
-    void setReducedMotion(boolean reduced) { zoomTransition.setReducedMotion(reduced); }
+    void setReducedMotion(boolean reduced) {
+        components.setReducedMotion(reduced);
+        zoomTransition.setReducedMotion(reduced);
+    }
     private boolean nativeScrollProbing;
     private boolean nativeScrollClaimed;
 
@@ -199,8 +202,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
+        final boolean fullSync = !(relation == SceneReader.FRAME_NEXT && !forceFull && !componentsRebound);
+        stackingPromotion.beginFrame(s, fullSync);
         try {
-            if (relation == SceneReader.FRAME_NEXT && !forceFull && !componentsRebound) {
+            if (!fullSync) {
                 applyDelta(s, surface);
             } else {
                 if (s.sceneEpoch() != lastEpoch) {
@@ -210,8 +215,11 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 applyAll(s, surface, forceFull);
             }
             if (prealloc.isClosed()) return;
+            scrollSync.sizeScrollContents(this, s, tables, density, pass);
+            stackingPromotion.reconcile(this, s);
+            scrollSync.layoutUpdatedScrollContents(this);
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
-            systemBars.update(root, s.facts().colorScheme(), resolveRootBackgroundArgb(s));
+            systemBars.update(root, s.facts().colorScheme(), systemBars.resolveRootBackgroundArgb(s, tables, nodes));
             scrollSync.applyScrollOffsets(this, s);
             zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();
@@ -242,10 +250,6 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int i = 1; i < s.nodeCapacity() && !prealloc.isClosed(); i++) {
             if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) place(s, i, forcePlace);
         }
-        if (!prealloc.isClosed()) {
-            scrollSync.sizeScrollContents(s, tables, density, pass);
-            scrollSync.layoutUpdatedScrollContents(this);
-        }
     }
 
     /** Only what changed since the previous frame. */
@@ -274,8 +278,6 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
-        scrollSync.sizeScrollContents(s, tables, density, pass);
-        scrollSync.layoutUpdatedScrollContents(this);
         if (s.dirtyResourceCount() > 0) {
             NvViewStyle.syncDirtyCoreResources(s, surface, root, rootStyle, nodes, tables, textStyle, density, fontScale);
             if (components.hasActiveComponents()) components.notifyDirtyResources(s, surface, density);
@@ -290,7 +292,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Queues node {@code index}'s child list for this frame (once; leaves have none to link). */
     private void relink(SceneReader s, int index) {
-        if (SceneSemantics.displayContents(s, index)) index = SceneSemantics.boxParentIndex(s, index);
+        if (SceneSemantics.displayContents(s, index) || s.isInline(index)) index = SceneSemantics.boxParentIndex(s, index);
         if (index <= 0) return;
         if (index != SceneSemantics.ROOT_INDEX) {
             final NvViewNode n = nodes.get(s.nodeId(index));
@@ -306,6 +308,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** Drops every view and binding (a new scene epoch, or the activity going away). */
     public void clear() {
         for (NvViewNode n : nodes.values()) {
+            NvViewStyle.setLogicalParent(n.view, null);
             if (n.kind == Kind.SCROLL) {
                 scrollSync.disarmPendingScroll(n);
                 NvBoxViews.cancelScrollSettle(n.view);
@@ -316,11 +319,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         nodes.clear();
         byView.clear();
+        stackingPromotion.clear();
         overlayLayer.clear();
         overlayLayer.contentRoot().setEnabled(true);
         components.clearComponents();
         scrollSync.clear();
         zoomTransition.clear();
+        shadowMaskCache.clear();
         lastFrameId = 0L;
     }
 
@@ -366,6 +371,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final NvViewNode n = nodes.remove(nodeId);
         if (n == null) return;
         byView.remove(n.view);
+        stackingPromotion.forget(n);
         scrollSync.remove(n);
         if (n.kind == Kind.SCROLL) NvBoxViews.cancelScrollSettle(n.view);
         if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
@@ -379,14 +385,18 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private boolean upsert(SceneReader s, FrameHost surface, int i, boolean full) {
         if (!s.isLive(i) || s.isInline(i) || SceneSemantics.displayContents(s, i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
-            NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false, false, surface);
+            NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false, false, surface, shadowMaskCache);
             overlayLayer.contentRoot().setEnabled(!SceneSemantics.ownDisabled(s, tables, i));
+            stackingPromotion.syncRootOrderedContainer(this, s, i);
             return false;
         }
         final int id = s.nodeId(i);
         final int compSlot = components.resolveSlot(s, i);
         if (compSlot >= 0) return NvComponentSync.upsertComponent(this, s, surface, i, id, compSlot, full);
-        final Kind kind = SceneSemantics.kindOf(s, tables, i);
+        final Kind rawKind = SceneSemantics.kindOf(s, tables, i);
+        // Paragraph roots containing inline widget boxes (`Display::InlineBlock | InlineFlex`) host
+        // their paragraph text in `ownText` and mount the embedded widgets as child views.
+        final Kind kind = (rawKind == Kind.TEXT && SceneSemantics.hasBoxChildren(s, i)) ? Kind.CONTAINER : rawKind;
         final int axes = kind == Kind.SCROLL ? tables.scroll.u32(s.rowOf(tables.scroll, i), NvTables.Scroll.AXES) : 0;
         NvViewNode n = nodes.get(id);
         final boolean created = n == null || n.component != null || n.kind != kind || n.axes != axes;
@@ -394,7 +404,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (n != null) drop(id);
             n = install(id, create(kind, axes, id, surface));
         }
-        NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false, false, surface);
+        NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false, false, surface, shadowMaskCache);
         final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
         final boolean focusable = s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
@@ -410,9 +420,19 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (kind == Kind.TEXT) {
             NvViewText.syncLeafText((TextView) n.view, s, tables, i, density, fontScale, surface);
         } else {
-            NvViewText.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale, surface);
+            NvViewText.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, density, fontScale, surface);
         }
+        onNodeUpsertedForStacking(s, i, n);
         return created;
+    }
+
+    void markStackingStructuralChange() { stackingPromotion.markStructuralChange(); }
+
+    void onNodeUpsertedForStacking(SceneReader s, int i, NvViewNode n) {
+        final int parentIdx = SceneSemantics.boxParentIndex(s, i);
+        n.sceneParentId = parentIdx > 0 ? s.nodeId(parentIdx) : 0;
+        stackingPromotion.noteNode(n, s, tables, i);
+        stackingPromotion.syncOrderedContainer(this, s, i, n);
     }
 
     NvViewNode install(int id, NvViewNode next) { nodes.put(id, next); byView.put(next.view, next); return next; }
@@ -478,21 +498,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (host == null) return;
         desired.clear();
         if (parent != null && parent.ownText != null) desired.add(parent.ownText);
-        if (s.paragraphSlot(i) < 0) collectChildViews(s, i, 0);
-        boolean same = host.getChildCount() == desired.size();
-        for (int k = 0; same && k < desired.size(); k++) same = host.getChildAt(k) == desired.get(k);
-        if (same) return;
-        for (int k = 0; k < desired.size(); k++) {
-            final View v = desired.get(k);
-            if (k < host.getChildCount() && host.getChildAt(k) == v) continue;
-            NvViewStyle.detach(v);
-            host.addView(v, Math.min(k, host.getChildCount()));
+        collectChildViews(s, i, 0);
+        if (stackingPromotion.hasPromoted()) {
+            stackingPromotion.appendPromotedForHost(this, s.nodeId(i), desired);
         }
-        while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
+        stackingPromotion.sortDesiredChildren(this, s, desired);
+        if (!NvViewStyle.reorderChildrenNonDestructive(host, desired)) return;
+        stackingPromotion.markStructuralChange();
         markEnclosingScrollLayoutDirty(s, i);
     }
 
-    private void markEnclosingScrollLayoutDirty(SceneReader s, int startIndex) {
+    void markEnclosingScrollLayoutDirty(SceneReader s, int startIndex) {
         for (int cur = startIndex, depth = 0; cur > SceneSemantics.ROOT_INDEX && depth < s.nodeCapacity(); depth++) {
             final NvViewNode node = nodes.get(s.nodeId(cur));
             if (node != null && node.kind == Kind.SCROLL) {
@@ -509,13 +525,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < s.childCount(i); k++) {
             final int cid = s.childId(i, k);
             final int cIdx = s.resolve(cid);
-            if (cIdx < 0 || s.isInline(cIdx) || SceneSemantics.isHoisted(s, cIdx)) continue;
-            if (SceneSemantics.displayContents(s, cIdx)) {
-                if (s.paragraphSlot(cIdx) < 0) collectChildViews(s, cIdx, depth + 1);
+            if (cIdx < 0 || SceneSemantics.isHoisted(s, cIdx)) continue;
+            if (s.isInline(cIdx) || SceneSemantics.displayContents(s, cIdx)) {
+                collectChildViews(s, cIdx, depth + 1);
                 continue;
             }
             final NvViewNode child = nodes.get(cid);
-            if (child != null && !child.hostedElsewhere) desired.add(child.view);
+            if (child != null && !child.hostedElsewhere && child.stackingHostId == 0) desired.add(child.view);
         }
     }
 
@@ -549,66 +565,76 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final float w = Math.max(0f, SceneSemantics.finite(s.width(i), 0f));
         final float h = Math.max(0f, SceneSemantics.finite(s.height(i), 0f));
         if (n.kind == Kind.SCROLL) scrollSync.sizeScrollOnce(n, pass);
+        float parentRtlShift = 0f;
         if (nested) {
             final NvViewNode parent = nodes.get(s.nodeId(parentIndex));
-            if (parent != null && parent.kind == Kind.SCROLL) scrollSync.sizeScrollOnce(parent, pass);
+            if (parent != null && parent.kind == Kind.SCROLL) {
+                scrollSync.sizeScrollOnce(parent, pass);
+                parentRtlShift = parent.rtlOriginShiftDp;
+            }
         }
         final int wPx = NvViewStyle.px(w, density);
         final int hPx = NvViewStyle.px(h, density);
+        n.sceneParentId = parentIndex > 0 ? s.nodeId(parentIndex) : 0;
+        stackingPromotion.noteNode(n, s, tables, i);
+        final boolean promoted = n.stackingHostId != 0;
+        if (promoted) stackingPromotion.updatePromotedOrigin(this, s, n, i, n.stackingHostId);
+        final int leftPx = NvViewStyle.px(promoted ? n.promotedX : x + parentRtlShift, density);
+        final int topPx = NvViewStyle.px(promoted ? n.promotedY : y, density);
         NvViewText.bindTextHandoff(n, textMeasurer, wPx);
-        n.transform.read(s, tables.transform, i);
-        final float effPersp = n.transform.effectivePerspective(s, tables.transform, i);
-        final boolean culled = n.transform.isBackfaceCulled(s, tables.transform, i) && !n.transform.isPreserve3D();
-        NvViewTransform.apply(n.view, n.transform, wPx, hPx, density, effPersp, culled, n);
-        if (n.transform.isPreserve3D() || n.transform.hasPerspective()) {
-            final int childCount = s.childCount(i);
-            for (int k = 0; k < childCount; k++) {
-                final int cid = s.childId(i, k);
-                final int ci = s.resolve(cid);
-                final NvViewNode cn = nodes.get(cid);
-                if (ci > 0 && cn != null) {
-                    cn.transform.read(s, tables.transform, ci);
-                    final float cp = cn.transform.effectivePerspective(s, tables.transform, ci);
-                    final boolean cc = cn.transform.isBackfaceCulled(s, tables.transform, ci) && !cn.transform.isPreserve3D();
-                    NvViewTransform.apply(cn.view, cn.transform,
-                            NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.width(ci), 0f)), density),
-                            NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.height(ci), 0f)), density),
-                            density, cp, cc, cn);
-                }
-            }
-        }
-        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) {
+        applyNodeTransformAndDescendants(s, i, n, wPx, hPx);
+        final ViewGroup.LayoutParams current = n.view.getLayoutParams();
+        final boolean marginMatches = current instanceof FrameLayout.LayoutParams
+                && ((FrameLayout.LayoutParams) current).leftMargin == leftPx
+                && ((FrameLayout.LayoutParams) current).topMargin == topPx;
+        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h && marginMatches) {
             if (nested && n.view.isLayoutRequested()) markEnclosingScrollLayoutDirty(s, parentIndex);
             return;
         }
+        if ((x != n.x || y != n.y) && stackingPromotion.hasPromoted()) stackingPromotion.markStructuralChange();
         n.x = x; n.y = y; n.w = w; n.h = h;
-        final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                 ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);
         lp.width = wPx; lp.height = hPx;
-        lp.leftMargin = NvViewStyle.px(x, density); lp.topMargin = NvViewStyle.px(y, density);
+        lp.leftMargin = leftPx; lp.topMargin = topPx;
         lp.gravity = Gravity.TOP | Gravity.START; n.view.setLayoutParams(lp);
         if (nested) markEnclosingScrollLayoutDirty(s, parentIndex);
     }
 
-    private int resolveNodeOpaqueBgArgb(SceneReader s, int idx) {
-        final NvViewNode node = nodes.get(s.nodeId(idx));
-        final BackgroundFill fill = node != null ? node.style.bgFill : null;
-        if (fill != null && (fill.tag == BackgroundFill.TAG_SOLID || fill.tag == BackgroundFill.TAG_WIDE_SOLID)) {
-            final int argb = fill.toSrgbArgb();
-            if ((argb >>> 24) == 0xFF) return argb;
-        }
-        final int r = s.rowOf(tables.visual, idx);
-        final int bg = r >= 0 ? tables.visual.color(r, NvTables.Visual.BACKGROUND) : 0;
-        return (bg >>> 24) == 0xFF ? Rgba.toArgb(bg) : 0;
+    private void applyNodeTransformAndDescendants(SceneReader s, int i, NvViewNode n, int wPx, int hPx) {
+        final boolean was3D = n.had3DContext;
+        applySingleNodeTransform(s, i, n, wPx, hPx);
+        final boolean is3D = n.transform.isPreserve3D() || n.transform.hasPerspective();
+        n.had3DContext = is3D;
+        if (was3D || is3D) refresh3DDescendants(s, i, 0);
     }
 
-    private int resolveRootBackgroundArgb(SceneReader s) {
-        if (tables.visual == null || s.nodeCapacity() <= 1 || !s.isLive(1)) return 0;
-        final int rootBg = resolveNodeOpaqueBgArgb(s, 1);
-        if (rootBg != 0 || s.childCount(1) == 0) return rootBg;
-        final int ci = s.resolve(s.childId(1, 0));
-        return ci > 0 ? resolveNodeOpaqueBgArgb(s, ci) : 0;
+    private void applySingleNodeTransform(SceneReader s, int i, NvViewNode n, int wPx, int hPx) {
+        n.transform.read(s, tables.transform, i);
+        final boolean hasStage = n.transform.stagePerspectiveOrigin(s, tables.transform, i, scratchAncTransform, stagePerspScratch);
+        final boolean culled = n.transform.isBackfaceCulled(s, tables.transform, i, backfaceScratch) && !n.transform.isPreserve3D();
+        NvViewTransform.apply(n.view, n.transform, wPx, hPx, density,
+                stagePerspScratch[0], hasStage, stagePerspScratch[1], stagePerspScratch[2], culled, n);
+    }
+
+    /** Refreshes descendants through {@code display: contents} and nested {@code preserve-3d} chains. */
+    private void refresh3DDescendants(SceneReader s, int idx, int depth) {
+        if (depth >= 16) return;
+        for (int k = 0, n = s.childCount(idx); k < n; k++) {
+            final int cid = s.childId(idx, k);
+            final int ci = s.resolve(cid);
+            if (ci <= 0 || !s.isLive(ci) || s.isInline(ci) || SceneSemantics.isHoisted(s, ci)) continue;
+            if (SceneSemantics.displayContents(s, ci)) { refresh3DDescendants(s, ci, depth + 1); continue; }
+            final NvViewNode cn = nodes.get(cid);
+            if (cn == null) continue;
+            final boolean childWas3D = cn.had3DContext;
+            applySingleNodeTransform(s, ci, cn,
+                    NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.width(ci), 0f)), density),
+                    NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.height(ci), 0f)), density));
+            final boolean childIs3D = cn.transform.isPreserve3D() || cn.transform.hasPerspective();
+            cn.had3DContext = childIs3D;
+            if (childWas3D || childIs3D) refresh3DDescendants(s, ci, depth + 1);
+        }
     }
 
     static long now() { return System.nanoTime() / 1000L; }

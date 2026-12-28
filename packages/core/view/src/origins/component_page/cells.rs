@@ -10,20 +10,19 @@ use nativeview_engine::devtools::{
     PSEUDO_HOVER,
 };
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    is_scope_alive, on_node_cleanup_in_scope, try_use_context, untrack, ErrorContext, ReadSignal,
-    ScopeId,
+    ErrorContext, ReadSignal, ScopeId, create_child_scope, create_effect_with_payload_in_scope,
+    current_scope_id, in_scope, is_scope_alive, on_node_cleanup_in_scope, try_use_context, untrack,
 };
 use nativeview_store::{FlatResource, NodeId, RowPatch, RowPatchView, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::{
-    style_rules_of, visit_state_style_rules_in_cascade, InteractionState,
+    InteractionState, style_rules_of, visit_state_style_rules_in_cascade,
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, PointerEvents};
 
 use super::super::capture::ComponentPageMountGuard;
 use super::ui::MONO_FONT;
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::node::{Node, Text};
 use crate::view::{AnyView, View};
 
@@ -152,7 +151,9 @@ fn mount_managed_preview_cell(
     };
     let wrapper = cx.tx.create();
     cx.set_node_scope(wrapper, wrapper_scope);
-    TypedStyle::new().flex_col().apply_to_tx(&mut cx.tx, wrapper);
+    TypedStyle::new()
+        .flex_col()
+        .apply_to_tx(&mut cx.tx, wrapper);
     target.push_node(cx, wrapper);
 
     if let Some(reg) = in_scope(wrapper_scope, try_use_context::<ComponentPageCellRegistry>) {
@@ -196,7 +197,9 @@ fn mount_managed_preview_cell(
             .take_pending_error()
             .map(|e| {
                 let raw = e.to_string();
-                raw.strip_prefix("Encountered panic: ").unwrap_or(&raw).to_owned()
+                raw.strip_prefix("Encountered panic: ")
+                    .unwrap_or(&raw)
+                    .to_owned()
             })
             .unwrap_or_else(|| "component errored during preview render".to_owned());
         let _ = with_mount_cx(payload, |mcx| {
@@ -290,7 +293,9 @@ fn remount_cell_body(
                 .take_pending_error()
                 .map(|e| {
                     let raw = e.to_string();
-                    raw.strip_prefix("Encountered panic: ").unwrap_or(&raw).to_owned()
+                    raw.strip_prefix("Encountered panic: ")
+                        .unwrap_or(&raw)
+                        .to_owned()
                 })
                 .unwrap_or_else(|| "component errored during preview render".to_owned());
             if is_scope_alive(body_scope) {
@@ -313,13 +318,7 @@ fn remount_cell_body(
 }
 
 fn extract_panic_message(payload: &(dyn core::any::Any + Send)) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_owned()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "component panicked during preview render".to_owned()
-    }
+    nativeview_engine::app::format_panic_payload_or(payload, "component panicked during preview render")
 }
 
 fn mount_cell_panic_card(
@@ -386,11 +385,12 @@ fn destroy_children(cx: &mut MountCx<'_>, wrapper: NodeId, extra: &[NodeId]) {
 }
 
 fn apply_wrapper_interactivity(tx: &mut Transaction<'_>, wrapper: NodeId, interactive: bool) {
-    tx.edit::<Interaction>(wrapper).pointer_events(Some(if interactive {
-        PointerEvents::Auto
-    } else {
-        PointerEvents::None
-    }));
+    tx.edit::<Interaction>(wrapper)
+        .pointer_events(Some(if interactive {
+            PointerEvents::Auto
+        } else {
+            PointerEvents::None
+        }));
     tx.edit::<DebugId>(wrapper).test_id(if interactive {
         "nv-comp-page-preview-live"
     } else {
@@ -398,12 +398,7 @@ fn apply_wrapper_interactivity(tx: &mut Transaction<'_>, wrapper: NodeId, intera
     });
 }
 
-fn finish_preview_children(
-    cx: &mut MountCx<'_>,
-    wrapper: NodeId,
-    buf: &[NodeId],
-    promoted: bool,
-) {
+fn finish_preview_children(cx: &mut MountCx<'_>, wrapper: NodeId, buf: &[NodeId], promoted: bool) {
     if promoted {
         cx.regions_mut().mark_parent_dirty(wrapper);
     } else if !buf.is_empty() {

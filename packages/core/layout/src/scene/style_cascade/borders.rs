@@ -6,7 +6,7 @@ use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::shape::{BoxShapeRes, CornerKind, DimCoord, RectShape};
 use nativeview_tables::tables::{
-    BoxBorders, CornerCurve, CornerShapeKind, ResolvedBoxBorders, Visual,
+    BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, ResolvedBoxBorders, Visual,
 };
 
 use super::super::cascade_support::ResponsivePatches;
@@ -139,6 +139,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         let mut corner_shape = v.corner_shape();
         let mut corner_curve = v.corner_curve();
         let mut corners_logical = v.corners_logical();
+        let mut corner_radius_mode = v.corner_radius_mode();
         let mut shape_id = v.border_shape();
         let mut rect_override: Option<RectShape> = None;
         let mut rect_dirty = false;
@@ -146,6 +147,9 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.visit(store, id, |_, pv| {
             if !pv.has_table::<Visual>() {
                 return;
+            }
+            if let Some(mode) = pv.get_prop(Visual::CORNER_RADIUS_MODE) {
+                corner_radius_mode = mode;
             }
             if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) {
                 shape_id = rid;
@@ -186,6 +190,13 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             }
             if let Some(cs) = pv.get_prop(Visual::CORNER_SHAPE) {
                 corner_shape = cs;
+                if pv.get_prop(Visual::CORNER_CURVE).is_none() {
+                    corner_curve = if cs == CornerShapeKind::Squircle {
+                        CornerCurve::Continuous
+                    } else {
+                        CornerCurve::Circular
+                    };
+                }
                 if let Some(ref mut rect) = rect_override
                     && pv.get_res_id(Visual::BORDER_SHAPE).is_none()
                 {
@@ -207,6 +218,27 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
                 corners_logical = cl;
             }
         });
+
+        if corner_radius_mode == CornerRadiusMode::Concentric
+            && let Some(mut rect) = self.responsive.resolved_concentric(id)
+        {
+            if corner_shape == CornerShapeKind::Square {
+                for c in &mut rect.corners {
+                    c.radius = DimCoord::ZERO;
+                    c.kind = CornerKind::Round;
+                }
+            } else if corner_shape != CornerShapeKind::Round {
+                let kind = corner_shape.to_corner_kind();
+                for c in &mut rect.corners {
+                    c.kind = kind;
+                }
+            } else if corner_curve == CornerCurve::Continuous {
+                for c in &mut rect.corners {
+                    c.kind = CornerKind::Squircle;
+                }
+            }
+            return Some(rect);
+        }
 
         let is_rtl = corners_logical && self.is_rtl(store, id);
         if let Some(mut rect) = rect_override {

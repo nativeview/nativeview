@@ -42,6 +42,7 @@ class DemoAppSceneProvider final : public AppSceneProvider {
   }
   void setAppPresence(NvSurfaceToken, AppPresence) override {}
   void setAppBadge(NvSurfaceToken, const std::optional<std::string>&) override {}
+  void setAppProgress(NvSurfaceToken, const nv::hybrid::AppProgress&) override {}
   void requestAppQuit(NvSurfaceToken) override {}
   uint32_t openSurface(NvSurfaceToken, const SurfaceOpenSpec& spec) override {
     const uint32_t id = next_id++;

@@ -116,13 +116,15 @@ void test_qt_widget_segmented_control_behavior() {
   flush(host);
   NV_CHECK(!b0->isChecked() && !b1->isChecked() && !b2->isChecked() && app.events.size() == before_clear);
 
-  // Restore index 0 and verify Rust `KeyDown` ownership suppresses native arrow stepping.
+  // Restore index 0 and verify Rust `KeyDown` prevent_default suppresses native arrow stepping.
   w.set(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SELECTED_INDEX, 0u);
   subscribe(w, kSeg, {NV_INTERACTION_EVENT_KEY_DOWN});
   flush(host);
+  app.prevent_default_keys = true;
   const size_t before_kd = app.events.size();
   QKeyEvent right_ev2(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
   QCoreApplication::sendEvent(b0, &right_ev2);
+  app.prevent_default_keys = false;
   size_t kd_cnt = 0u, seg_cnt = 0u;
   for (size_t i = before_kd; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kSeg && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&

@@ -151,7 +151,7 @@ pub fn ShowcaseApp() -> impl View {
             move || frame_memo.with(|f| f.desktop.frame_rev),
             move |tx, node, frame_rev| {
                 tx.edit::<GpuSurface>(node)
-                    .surface_id(surface_id)
+                    .surface_id(nativeview_gpu_canvas::GpuSurfaceId(surface_id))
                     .frame_rev(*frame_rev);
             },
         );

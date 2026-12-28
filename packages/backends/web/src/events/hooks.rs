@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_abi::{EventFlags, InteractionEvent, ScrollEvent};
+use nativeview_abi::{EventFlags, InteractionEvent, NodeId, ScrollEvent};
 use nativeview_engine::drag::DroppedFileLru;
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_store::NodeStore;
@@ -210,7 +210,8 @@ impl KeyEventsHook for KeyEventsState {
                 || any_control_active
                 || key_hooks.has_active_interceptors());
         let want_keyup = !suspended
-            && st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyUp);
+            && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyUp)
+                || st.global_key_target_count > 0);
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {
@@ -228,11 +229,25 @@ fn attach_keyup(root: &web_sys::Element, sinks: &EventSinks) -> DomListenerGuard
         if ke.is_composing() {
             return;
         }
-        let Some(el) = target_to_element(ev.target()) else { return };
-        let chain = collect_ancestors(&el, &r);
-        let Some(&(id, _)) = crate::events::dom::find_enabled_listener(&sinks, &chain, InteractionEvent::KeyUp) else {
+        let el = target_to_element(ev.target());
+        if !crate::document_host::is_surface_key_recipient(&r, el.as_ref()) {
             return;
-        };
+        }
+        let chain = el
+            .as_ref()
+            .filter(|e| crate::events::owned_target(e, &r))
+            .map(|e| collect_ancestors(e, &r))
+            .unwrap_or_default();
+        let has_listener = !chain.is_empty()
+            && crate::events::dom::find_enabled_listener(&sinks, &chain, InteractionEvent::KeyUp)
+                .is_some();
+        let has_global = sinks.state.borrow().global_key_target_count > 0;
+        if !has_listener && !has_global {
+            return;
+        }
+        // Dispatch to the actual focused node inside `root` (or `NodeId::ROOT` when unfocused on
+        // `document.body`) so `EventRegistry::dispatch` bubbles to listeners and `global_key_targets`.
+        let id = chain.first().map_or(NodeId::ROOT, |&(nid, _)| nid);
         let (key, code) = (ke.key(), ke.code());
         let flags = EventFlags::from_modifiers(
             ke.meta_key(),
@@ -253,7 +268,11 @@ fn attach_keyup(root: &web_sys::Element, sinks: &EventSinks) -> DomListenerGuard
             })
         });
     });
-    DomListenerGuard::attach(root.clone().into(), "keyup", false, cb)
+    let target: web_sys::EventTarget = web_sys::window()
+        .and_then(|w| w.document())
+        .map(Into::into)
+        .unwrap_or_else(|| root.clone().into());
+    DomListenerGuard::attach(target, "keyup", false, cb)
 }
 
 #[inline(always)]
@@ -268,7 +287,13 @@ pub(crate) fn ensure_key_events(
 
 /// Lazy hook slot for pointer capture, pointer move/hover, and context-menu delegation.
 pub(crate) trait PointerEventsHook {
-    fn sync(&mut self, root: &web_sys::Element, sinks: &EventSinks, st: &WebEventState);
+    fn sync(
+        &mut self,
+        root: &web_sys::Element,
+        sinks: &EventSinks,
+        st: &WebEventState,
+        live_elements: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
+    );
     fn clear(&mut self);
     fn prune(&mut self, store: &NodeStore);
     fn request_capture(
@@ -284,9 +309,13 @@ struct PointerEventsState {
     captures: SharedCaptures,
     entered_chain: SharedHover,
     contextmenu: Option<Vec<DomListenerGuard>>,
-    pointer_core: Option<[DomListenerGuard; 7]>,
+    pointer_core: Option<[DomListenerGuard; 10]>,
     pointer_move: Option<DomListenerGuard>,
     pointer_hover: Option<[DomListenerGuard; 2]>,
+    wheel_guards: nativeview_abi::hash::HashMap<
+        nativeview_abi::NodeId,
+        (web_sys::Element, DomListenerGuard),
+    >,
 }
 
 impl Default for PointerEventsState {
@@ -298,20 +327,31 @@ impl Default for PointerEventsState {
             pointer_core: None,
             pointer_move: None,
             pointer_hover: None,
+            wheel_guards: nativeview_abi::hash::HashMap::default(),
         }
     }
 }
 
 impl PointerEventsHook for PointerEventsState {
-    fn sync(&mut self, root: &web_sys::Element, sinks: &EventSinks, st: &WebEventState) {
+    fn sync(
+        &mut self,
+        root: &web_sys::Element,
+        sinks: &EventSinks,
+        st: &WebEventState,
+        live_elements: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
+    ) {
+        let want_vis = st.want_visibility_observer();
         let want_contextmenu = st.tracker.has_active_of::<Interaction>(InteractionEvent::ContextMenu);
         let want_pointer_core = st.capture_count > 0
+            || want_vis
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerUp)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerCancel);
         let want_pointer_move = st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerMove);
-        let want_pointer_hover = st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
+        let want_pointer_hover = want_vis
+            || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
+        let want_wheel = st.want_wheel_listener();
 
         sync_slot!(
             self.contextmenu,
@@ -320,6 +360,7 @@ impl PointerEventsHook for PointerEventsState {
         );
         if !want_pointer_core {
             self.pointer_core = None;
+            sinks.interaction.borrow_mut().sync_active_chain(&[]);
             self.captures.borrow_mut().retain(|_| false, |c| {
                 let _ = c.element.release_pointer_capture(c.pointer_id);
             });
@@ -336,15 +377,36 @@ impl PointerEventsHook for PointerEventsState {
         );
         if !want_pointer_hover {
             self.entered_chain.borrow_mut().clear();
+            sinks.interaction.borrow_mut().sync_hover_chain(&[]);
         }
         sync_slot!(
             self.pointer_hover,
             want_pointer_hover,
             crate::pointer_dom::attach_pointer_hover(root, sinks, &self.entered_chain)
         );
+        if !want_wheel || st.wheel_nodes.is_empty() {
+            self.wheel_guards.clear();
+        } else {
+            self.wheel_guards.retain(|&id, (el, _)| {
+                st.listens::<Interaction>(id, InteractionEvent::Wheel)
+                    && live_elements
+                        .get(&id)
+                        .is_some_and(|live| live.is_same_node(Some(el)))
+            });
+            for &id in &st.wheel_nodes {
+                if self.wheel_guards.contains_key(&id) {
+                    continue;
+                }
+                if let Some(el) = live_elements.get(&id) {
+                    let guard = crate::pointer_dom::attach_wheel_on_element(el, root, sinks);
+                    self.wheel_guards.insert(id, (el.clone(), guard));
+                }
+            }
+        }
     }
 
     fn clear(&mut self) {
+        self.wheel_guards.clear();
         self.captures.borrow_mut().retain(|_| false, |_| {});
         self.entered_chain.borrow_mut().clear();
     }
@@ -376,7 +438,9 @@ impl PointerEventsHook for PointerEventsState {
 pub(crate) fn ensure_pointer_events(
     slot: &mut Option<Box<dyn PointerEventsHook>>,
 ) -> Option<&mut dyn PointerEventsHook> {
-    if !nativeview_tables::usage::pointer_events_used() {
+    if !nativeview_tables::usage::pointer_events_used()
+        && !nativeview_tables::usage::layout_events_used()
+    {
         return None;
     }
     Some(&mut **slot.get_or_insert_with(|| Box::new(PointerEventsState::default())))

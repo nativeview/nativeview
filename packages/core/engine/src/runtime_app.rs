@@ -72,6 +72,11 @@ pub trait RuntimeApp {
         nativeview_abi::KeyOutcome::Consumed
     }
 
+    /// Takes and clears whether any listener called `prevent_default()` during [`Self::dispatch_events`].
+    fn take_default_prevented(&mut self) -> bool {
+        false
+    }
+
     /// Drains the W3C pointer capture requests (`setPointerCapture` / `releasePointerCapture`)
     /// listeners made during the last [`Self::dispatch_events`] into `sink`; the runtime applies
     /// them as pending captures before each pointer's next sample.
@@ -114,6 +119,9 @@ pub trait RuntimeApp {
     /// Delivers an OS memory-pressure level onto the UI owner thread so in-surface caches can
     /// dehydrate or evict entries cleanly.
     fn notify_memory_pressure(&mut self, _level: nativeview_abi::MemoryPressureLevel) {}
+
+    /// Synchronizes the host runtime's active text measurer (type-erased `Arc<dyn TextMeasurer>`).
+    fn set_host_text_measurer(&mut self, _measurer: Option<crate::HostTextMeasurer>) {}
 
     /// Installs the runtime's single coalesced [`WakeBridge`] so async tasks wake the host loop
     /// directly without double-layered wake latches.

@@ -30,15 +30,18 @@ fn nv_event_and_batch_layout_contracts() {
 
 #[test]
 fn event_enum_and_event_set_operations_and_bitor() {
-    assert_eq!(InteractionEvent::COUNT, 17);
+    assert_eq!(InteractionEvent::COUNT, 18);
     assert_eq!(ScrollEvent::COUNT, 3);
-    assert_eq!(LayoutEvent::COUNT, 2);
+    assert_eq!(LayoutEvent::COUNT, 3);
+    assert_eq!(InteractionEvent::Paste.event_id(), EventId(17));
+    assert_eq!(LayoutEvent::Visibility.event_id(), EventId(2));
 
-    let set = InteractionEvent::Press | InteractionEvent::KeyDown | InteractionEvent::Wheel;
-    assert_eq!(set.len(), 3);
+    let set = InteractionEvent::Press | InteractionEvent::KeyDown | InteractionEvent::Wheel | InteractionEvent::Paste;
+    assert_eq!(set.len(), 4);
     assert!(set.contains(InteractionEvent::Press));
     assert!(set.contains(InteractionEvent::KeyDown));
     assert!(set.contains(InteractionEvent::Wheel));
+    assert!(set.contains(InteractionEvent::Paste));
     assert!(!set.contains(InteractionEvent::Focus));
     let collected: Vec<InteractionEvent> = set.iter().collect();
     assert_eq!(
@@ -46,7 +49,8 @@ fn event_enum_and_event_set_operations_and_bitor() {
         vec![
             InteractionEvent::Press,
             InteractionEvent::KeyDown,
-            InteractionEvent::Wheel
+            InteractionEvent::Wheel,
+            InteractionEvent::Paste,
         ]
     );
     // Out-of-range bits are masked out by `from_raw`.
@@ -61,10 +65,12 @@ fn event_enum_and_event_set_operations_and_bitor() {
     assert!(snap_set.contains(ScrollEvent::Snap));
     assert!(snap_set.contains(ScrollEvent::Prepare));
     assert_eq!(ScrollEvent::from_event_id(EventId(ScrollEvent::COUNT as u32)), None);
-    let layout_set = LayoutEvent::Layout | LayoutEvent::Resize;
-    assert_eq!(layout_set.len(), 2);
+    let layout_set = LayoutEvent::Layout | LayoutEvent::Resize | LayoutEvent::Visibility;
+    assert_eq!(layout_set.len(), 3);
     assert!(layout_set.contains(LayoutEvent::Layout));
     assert!(layout_set.contains(LayoutEvent::Resize));
+    assert!(layout_set.contains(LayoutEvent::Visibility));
+    assert_eq!(EventSet::<LayoutEvent>::from_raw(u32::MAX).raw(), 7);
     assert_eq!(LayoutEvent::from_event_id(EventId(LayoutEvent::COUNT as u32)), None);
     assert_eq!(
         InteractionEvent::from_event_id(EventId(InteractionEvent::COUNT as u32)),

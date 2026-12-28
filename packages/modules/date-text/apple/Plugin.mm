@@ -1,6 +1,7 @@
 #import <nv/date_text/apple/plugin.h>
 
 #import <CoreText/CoreText.h>
+#include <nv/date_text/format_detail.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/host/platform/apple_cg.h>
 #include <nv/host/bound_table.hpp>
@@ -113,18 +114,7 @@ int32_t resolve_cf_tz_offset_s(std::string_view tz_id, int64_t epoch_s) noexcept
   return 0;
 }
 
-int64_t sat_add_i64(int64_t a, int32_t b) noexcept {
-  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
-  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
-  return a + b;
-}
-
-std::string_view primary_lang_apple(std::string_view loc) noexcept {
-  while (!loc.empty() && static_cast<unsigned char>(loc.front()) <= ' ') loc.remove_prefix(1u);
-  size_t end = 0u;
-  while (end < loc.size() && loc[end] != '-' && loc[end] != '_' && static_cast<unsigned char>(loc[end]) > ' ') ++end;
-  return end > 0u ? loc.substr(0u, end) : std::string_view("en");
-}
+constexpr auto sat_add_i64 = &nv::date_text::detail::sat_add_offset;
 
 bool eq_ci_2(std::string_view a, const char *b) noexcept {
   const std::string_view bv(b);
@@ -141,7 +131,7 @@ std::string_view format_natural_relative_into(int64_t target_epoch_s, int64_t no
                                               std::string_view locale, char *buf, size_t cap) noexcept {
   const uint64_t abs_s = abs_diff_i64(target_epoch_s, now_epoch_s);
   const bool future = target_epoch_s > now_epoch_s;
-  const std::string_view lang = primary_lang_apple(locale);
+  const std::string_view lang = nv::date_text::detail::primary_lang_sv(locale);
   const bool is_de = eq_ci_2(lang, "de");
   const bool is_ar = eq_ci_2(lang, "ar");
   const bool is_he = eq_ci_2(lang, "he") || eq_ci_2(lang, "iw");

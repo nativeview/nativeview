@@ -138,31 +138,45 @@ pub(super) fn body_has_enum_match(
     s.found
 }
 
-/// Whether `block` is a single direct delegation to a derived `ReprEnum`/`WordEnum` decoder
-/// (e.g. `impl BytePref for T { fn from_byte(b: u8) -> Self { Self::from_u8(b) } }`).
+/// Whether `block` delegates discriminant decoding to a derived `ReprEnum`/`WordEnum`/`nv_hybrid_enum`
+/// decoder (`from_u8`, `try_from_u8`, `try_from_u32`, `try_from_word`, etc.) without a hand-written
+/// compact integer-discriminant `match`.
 pub(super) fn delegates_to_derived_decoder(block: &syn::Block) -> bool {
-    let [syn::Stmt::Expr(syn::Expr::Call(call), None)] = block.stmts.as_slice() else {
+    if body_has_compact_int_match(block, 3) {
         return false;
-    };
-    let syn::Expr::Path(p) = &*call.func else {
-        return false;
-    };
-    let Some(last) = p.path.segments.last() else {
-        return false;
-    };
-    matches!(
-        last.ident.to_string().as_str(),
-        "from_u8"
-            | "try_from_u8"
-            | "from_u16"
-            | "try_from_u16"
-            | "from_u32"
-            | "try_from_u32"
-            | "from_i32"
-            | "try_from_i32"
-            | "from_repr"
-            | "try_from_word"
-    )
+    }
+    struct Scan(bool);
+    fn is_derived_decoder_name(name: &str) -> bool {
+        matches!(
+            name,
+            "from_u8"
+                | "try_from_u8"
+                | "from_u16"
+                | "try_from_u16"
+                | "from_u32"
+                | "try_from_u32"
+                | "from_i32"
+                | "try_from_i32"
+                | "from_repr"
+                | "try_from_word"
+        )
+    }
+    impl<'ast> Visit<'ast> for Scan {
+        fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+            if p.path.segments.len() >= 2
+                && let Some(last) = p.path.segments.last()
+                && is_derived_decoder_name(&last.ident.to_string())
+            {
+                self.0 = true;
+            }
+            if !self.0 {
+                visit::visit_expr_path(self, p);
+            }
+        }
+    }
+    let mut s = Scan(false);
+    s.visit_block(block);
+    s.0
 }
 
 /// Whether `block` is a single `match` that classifies multiple variants into fewer variants via

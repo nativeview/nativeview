@@ -3,22 +3,25 @@
 pub mod actions;
 #[cfg(feature = "button")]
 pub mod attachment_picker;
+#[cfg(feature = "text-input")]
+pub mod auto_resize;
 pub mod drag_drop;
 pub(crate) mod field_text;
-pub(crate) mod form_bindings;
 pub mod form_view;
 pub mod forms;
 #[cfg(feature = "text-input")]
-pub mod auto_resize;
-#[cfg(feature = "text-input")]
 pub mod input;
+#[cfg(all(feature = "text-input", feature = "button"))]
+pub mod password;
+#[cfg(all(feature = "text-input", feature = "button"))]
+pub use password::PasswordInput;
 #[cfg(feature = "text-input")]
 pub mod pin_input;
 #[cfg(feature = "text-input")]
-pub use pin_input::{OtpInput, PinInput};
+pub use crate::parts::pin_input::PinInputStatus;
 pub use crate::parts::pin_input::{PinInputGroupSpec, PinInputSize, PinInputVariant};
 #[cfg(feature = "text-input")]
-pub use crate::parts::pin_input::PinInputStatus;
+pub use pin_input::{OtpInput, PinInput};
 pub mod native;
 #[cfg(feature = "checkbox")]
 pub use native::checkbox as native_checkbox;
@@ -35,8 +38,8 @@ pub mod radio;
 pub mod range_slider;
 pub mod rotary_dial;
 pub mod slider;
-pub mod slider_fluid;
-pub mod slider_state;
+pub use slider::fluid as slider_fluid;
+pub use slider::state as slider_state;
 pub mod stepper;
 pub mod suggestions;
 #[cfg(feature = "text-input")]

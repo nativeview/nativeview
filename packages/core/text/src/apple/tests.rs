@@ -40,7 +40,7 @@ fn on_demand_coretext_resolves_css_families_and_rare_scripts() {
     let params = TextLayoutParams::new(18.0, 400, TextAlign::Left, None, 0.0);
     assert!(engine.shape_runs_with_family("Editorial", params, "Georgia, serif", &mut runs));
     assert!(!runs.glyphs.is_empty());
-    assert!(runs.glyphs.iter().all(|g| g.glyph_id != 0));
+    assert!(runs.glyphs.iter().all(|g| g.glyph_id.raw() != 0));
     let fam = engine
         .face_family_name(runs.glyphs[0].font_id)
         .unwrap_or_default();
@@ -61,7 +61,7 @@ fn on_demand_coretext_resolves_css_families_and_rare_scripts() {
     ));
     assert!(!runs.glyphs.is_empty());
     assert!(
-        runs.glyphs.iter().all(|g| g.glyph_id != 0),
+        runs.glyphs.iter().all(|g| g.glyph_id.raw() != 0),
         "rare scripts must resolve without tofu"
     );
     assert!(engine.loaded_font_count() > initial_faces);
@@ -94,7 +94,7 @@ fn unknown_family_coretext_fallback_survives_subprocess() {
             "UnlistedFamilyZXQ987, sans-serif",
             &mut runs
         ));
-        assert!(!runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id != 0));
+        assert!(!runs.glyphs.is_empty() && runs.glyphs.iter().all(|g| g.glyph_id.raw() != 0));
         return;
     }
     let exe = std::env::current_exe().expect("current test binary path");

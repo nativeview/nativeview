@@ -14,6 +14,7 @@
 
 #include <nv/host/testing/scratch_dir.hpp>
 
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -470,10 +471,123 @@ void test_queued_wakes_never_outlive_the_host() {
   NV_CHECK(app.creates == 1u && app.destroys == 1u);
 }
 
+void test_display_corners_push_and_dedup() {
+  NvQtWidget widget(QtHostConfig{.width = 400.0f, .height = 300.0f});
+  QtHost& host = widget.host();
+  struct Capture {
+    int count = 0;
+    uint32_t last_svc = 0u;
+    uint32_t last_ev = 0u;
+    std::vector<uint8_t> last_payload;
+  } cap;
+  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t, NvOwnedBuf payload) {
+    auto* c = static_cast<Capture*>(ctx);
+    ++c->count;
+    c->last_svc = svc;
+    c->last_ev = ev;
+    c->last_payload.assign(payload.ptr, payload.ptr + payload.len);
+    if (payload.release != nullptr) payload.release(payload.release_ctx);
+  };
+  NV_CHECK(host.session().runtime().set_host_event_callback(on_event, &cap) == NV_RUNTIME_OK);
+
+  // Initial zero matches the default latch: deduplicated.
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u}));
+  NV_CHECK(cap.count == 0);
+
+  // Non-zero push delivers canonical 20-byte LE payload on NV_SERVICE_WINDOW and deduplicates repeats.
+  NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 10.0f, 10.0f, 1u}));
+  NV_CHECK(cap.count == 1 && cap.last_svc == NV_SERVICE_WINDOW && cap.last_ev == NV_EVENT_WINDOW_DISPLAY_CORNERS &&
+           cap.last_payload.size() == NV_WINDOW_DISPLAY_CORNERS_BYTES);
+  float tl = 0.0f, tr = 0.0f, br = 0.0f, bl = 0.0f;
+  uint32_t cont = 0u;
+  std::memcpy(&tl, cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&tr, cap.last_payload.data() + 4u, 4u);
+  std::memcpy(&br, cap.last_payload.data() + 8u, 4u);
+  std::memcpy(&bl, cap.last_payload.data() + 12u, 4u);
+  std::memcpy(&cont, cap.last_payload.data() + 16u, 4u);
+  NV_CHECK(tl == 0.0f && tr == 0.0f && br == 10.0f && bl == 10.0f && cont == 1u);
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 10.0f, 10.0f, 2u}));
+  NV_CHECK(cap.count == 1);
+
+  // Null / maximized / fullscreen QWindow pushes zeros once and deduplicates.
+  NV_CHECK(host.sync_window_display_corners(nullptr, QRectF(0.0, 0.0, 400.0, 300.0)));
+  NV_CHECK(cap.count == 2);
+  QWindow win;
+  win.resize(400, 300);
+  win.setWindowStates(Qt::WindowMaximized);
+  NV_CHECK(!host.sync_window_display_corners(&win, QRectF(0.0, 0.0, 400.0, 300.0)));
+  win.setWindowStates(Qt::WindowNoState);
+#if defined(Q_OS_MACOS)
+  // Titlebar-inset surface keeps only bottom corners on floating macOS windows.
+  NV_CHECK(host.sync_window_display_corners(&win, QRectF(0.0, 28.0, 400.0, 272.0)));
+  NV_CHECK(cap.count == 3);
+  std::memcpy(&tl, cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&br, cap.last_payload.data() + 8u, 4u);
+  std::memcpy(&cont, cap.last_payload.data() + 16u, 4u);
+  NV_CHECK(tl == 0.0f && (br == 10.0f || br == 16.0f) && cont == 1u);
+  NV_CHECK(!host.sync_window_display_corners(&win, QRectF(0.0, 28.0, 400.0, 272.0)));
+#endif
+
+  // Surface recreation resets the dedup cache so the fresh session receives corners again.
+  NV_CHECK(host.session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+  host.set_surface_id(11u);
+  NV_CHECK(host.session().runtime().set_host_event_callback(on_event, &cap) == NV_RUNTIME_OK);
+  const int before_recreate = cap.count;
+  NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 10.0f, 10.0f, 1u}));
+  NV_CHECK(cap.count == before_recreate + 1);
+  NV_CHECK(host.session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+
+  // Embedded widget: QEvent::Move updates corner masking and set_surface_id() re-pushes live corners.
+  QWidget container;
+  container.resize(400, 300);
+  NvQtWidget embedded(QtHostConfig{.width = 400.0f, .height = 150.0f}, &container);
+  embedded.move(0, 150);
+  container.show();
+  spin();
+  Capture move_cap{};
+  NV_CHECK(embedded.host().session().runtime().set_host_event_callback(on_event, &move_cap) == NV_RUNTIME_OK);
+  embedded.move(20, 40);  // inset from all edges via QEvent::Move
+  spin();
+#if defined(Q_OS_MACOS)
+  NV_CHECK(move_cap.count >= 1);
+  std::memcpy(&tl, move_cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&br, move_cap.last_payload.data() + 8u, 4u);
+  NV_CHECK(tl == 0.0f && br == 0.0f);
+  const int before_back = move_cap.count;
+  embedded.move(0, 150);  // flush with bottom edge again via QEvent::Move
+  spin();
+  NV_CHECK(move_cap.count == before_back + 1);
+  std::memcpy(&tl, move_cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&br, move_cap.last_payload.data() + 8u, 4u);
+  std::memcpy(&bl, move_cap.last_payload.data() + 12u, 4u);
+  std::memcpy(&cont, move_cap.last_payload.data() + 16u, 4u);
+  NV_CHECK(tl == 0.0f && (br == 10.0f || br == 16.0f) && bl == br && cont == 1u);
+  // set_surface_id() immediately re-pushes & latches the live window corners on the fresh session.
+  NV_CHECK(embedded.host().session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+  embedded.host().set_surface_id(12u);
+  NV_CHECK(!embedded.host().set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, br, bl, 1u}));
+  NV_CHECK(embedded.host().session().runtime().set_host_event_callback(on_event, &move_cap) == NV_RUNTIME_OK);
+  const int after_sid = move_cap.count;
+  embedded.move(20, 40);
+  spin();
+  NV_CHECK(move_cap.count == after_sid + 1);
+  std::memcpy(&br, move_cap.last_payload.data() + 8u, 4u);
+  NV_CHECK(br == 0.0f);
+#else
+  embedded.move(0, 150);
+  spin();
+  NV_CHECK(embedded.host().session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+  embedded.host().set_surface_id(12u);
+#endif
+  NV_CHECK(embedded.host().session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+  container.hide();
+}
+
 }  // namespace
 
 void nv_test_qt_lifecycle();
 void nv_test_qt_input_and_scroll(); void nv_test_qt_keep_focus_on_press(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows();
+void nv_test_qt_list_a11y();
 void nv_test_qt_a11y_and_media(); void nv_test_qt_canvas_and_pair(); void nv_test_qt_svg();
 void nv_test_qt_window_manager(); void nv_test_qt_desktop_menu();
 void nv_test_qt_direct_modules();
@@ -499,6 +613,10 @@ int main(int argc, char** argv) {
       if (only == "components") { nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_segmented_color_picker(); nv_test_qt_time_picker_stepper(); nv_test_qt_leaf_measure_pointer_parity(); std::cout << "nv_qt_shell_test (--only components): ok\n"; return 0; }
       if (only == "conformance") { nv_test_qt_conformance(); std::cout << "nv_qt_shell_test (--only conformance): ok\n"; return 0; }
       if (only == "text_input_spans") { nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); std::cout << "nv_qt_shell_test (--only text_input_spans): ok\n"; return 0; }
+      if (only == "widget_top_layer") { nv_test_qt_widget_top_layer(); std::cout << "nv_qt_shell_test (--only widget_top_layer): ok\n"; return 0; }
+      if (only == "shadows") { nv_test_qt_shadows(); std::cout << "nv_qt_shell_test (--only shadows): ok\n"; return 0; }
+      if (only == "a11y") { nv_test_qt_a11y_and_media(); std::cout << "nv_qt_shell_test (--only a11y): ok\n"; return 0; }
+      if (only == "a11y_list") { nv_test_qt_list_a11y(); std::cout << "nv_qt_shell_test (--only a11y_list): ok\n"; return 0; }
     }
     std::cerr << "nv_qt_shell_test: unrecognized arguments (expected no args or --only <canvas|components|conformance>)\n";
     return 2;
@@ -508,6 +626,7 @@ int main(int argc, char** argv) {
   test_custom_measurer_and_surface_id();
   test_modules_hot_reload_and_state();
   test_queued_wakes_never_outlive_the_host();
+  test_display_corners_push_and_dedup();
   nv_test_qt_lifecycle();
   nv_test_qt_input_and_scroll(); nv_test_qt_keep_focus_on_press(); nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
   nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();

@@ -1,0 +1,83 @@
+[package]
+name = "nativeview-network"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Observe network reachability, interface type and data usage constraints"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "network"
+java_package = "io.github.nativeview.network"
+swift_target = "NativeViewNetworkApple"
+
+[package.metadata.nativeview.permissions]
+network = true
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "status"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "network"
+guard_target = "nv_network_cxx"
+target = "nv::network_linux"
+raw_targets = ["nv_network_linux"]
+include = "<nv/network/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::NetworkHostRegistration, nv::network::make_linux_host> network_;\n"
+set_sink = "    network_.set_event_sink(sink);\n"
+register = "    rc = network_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    network_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "network"
+guard_target = "nv_network_cxx"
+target = "nv::network_win"
+raw_targets = ["nv_network_win"]
+include = "<nv/network/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::NetworkHostRegistration, nv::network::make_windows_host> network_;\n"
+set_sink = "    network_.set_event_sink(sink);\n"
+register = "    rc = network_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    network_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "network"
+guard_target = "nv_network_cxx"
+target = "nv::network_apple"
+raw_targets = ["nv_network_apple"]
+include = "<nv/network/apple/host.generated.hpp>"
+members = "  NvDirectEventSink network_sink_{};\n"
+set_sink = "    network_sink_ = sink;\n"
+register = "    rc = nv::network::bind_apple(reg, unreg, wire, network_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::network::unbind_apple();\n"

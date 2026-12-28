@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, FlexDirection, SurfaceId};
 use nativeview_backend_skia::{
-    CpuSkiaSurface, ExternalTextureBinding, ExternalTextureQuery, GpuSurfaceBackend, PixelBuffer,
-    PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
+    CompositorTableSystem, CpuSkiaSurface, ExternalTextureBinding, ExternalTextureQuery,
+    GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaBackend, SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
@@ -45,13 +45,16 @@ struct StaticPaintSys {
     paint_calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for StaticPaintSys {
+impl CompositorTableSystem for StaticPaintSys {
     fn slot(&self) -> TableSlot {
         self.slot
     }
     fn paint_phase(&self) -> SkiaPaintPhase {
         self.phase
     }
+}
+
+impl SkiaTableSystem for StaticPaintSys {
     fn composites_src_over(&self) -> bool {
         true
     }
@@ -71,10 +74,13 @@ struct DeterminateTimeSys {
     tv_checks: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for DeterminateTimeSys {
+impl CompositorTableSystem for DeterminateTimeSys {
     fn slot(&self) -> TableSlot {
         PlugTimeCapable::slot()
     }
+}
+
+impl SkiaTableSystem for DeterminateTimeSys {
     fn composites_src_over(&self) -> bool {
         true
     }
@@ -98,10 +104,12 @@ impl SkiaTableSystem for DeterminateTimeSys {
 }
 
 struct DummyExtTexSys;
-impl SkiaTableSystem for DummyExtTexSys {
+impl CompositorTableSystem for DummyExtTexSys {
     fn slot(&self) -> TableSlot {
         PlugExtTex::slot()
     }
+}
+impl SkiaTableSystem for DummyExtTexSys {
     fn is_external_texture_system(&self) -> bool {
         true
     }
@@ -125,12 +133,9 @@ struct BatchWatchSys {
     paint_calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for BatchWatchSys {
+impl CompositorTableSystem for BatchWatchSys {
     fn slot(&self) -> TableSlot {
         PlugBatchWatch::slot()
-    }
-    fn composites_src_over(&self) -> bool {
-        true
     }
     fn watched_slots(&self) -> TableSet {
         TableSet(Typography::slot().bit())
@@ -138,6 +143,12 @@ impl SkiaTableSystem for BatchWatchSys {
     fn prepare_batch(&self, _store: &NodeStore, dirty: &[NodeId], detached: &[NodeId]) {
         self.batch_dirty.fetch_add(dirty.len() as u32, Ordering::Relaxed);
         self.batch_detached.fetch_add(detached.len() as u32, Ordering::Relaxed);
+    }
+}
+
+impl SkiaTableSystem for BatchWatchSys {
+    fn composites_src_over(&self) -> bool {
+        true
     }
     fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.paint_calls.fetch_add(1, Ordering::Relaxed);
@@ -344,8 +355,10 @@ fn skia_ten_plugins_warm_commit_and_paint_zero_allocs_and_before_borders_order()
 struct CenteredFgSys {
     rgba: ColorRgba,
 }
-impl SkiaTableSystem for CenteredFgSys {
+impl CompositorTableSystem for CenteredFgSys {
     fn slot(&self) -> TableSlot { Plug0::slot() }
+}
+impl SkiaTableSystem for CenteredFgSys {
     fn composites_src_over(&self) -> bool { true }
     fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let c = self.rgba;
@@ -500,22 +513,26 @@ fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
     assert_eq!(reg.retained().watchers_of(TableSlot(128)), 0);
 
     struct BroadSys(Arc<AtomicU32>);
-    impl SkiaTableSystem for BroadSys {
+    impl CompositorTableSystem for BroadSys {
         fn slot(&self) -> TableSlot { Plug0::slot() }
         fn paint_phase(&self) -> SkiaPaintPhase { SkiaPaintPhase::BeforeBorders }
-        fn is_external_texture_system(&self) -> bool { true }
         fn watched_slots(&self) -> TableSet { TableSet(Typography::slot().bit()) }
         fn invalidates_on_children(&self) -> bool { true }
-        fn may_be_time_varying(&self) -> bool { true }
         fn may_handle_remove_node(&self) -> bool { true }
         fn remove_node(&self, _node: NodeId) { self.0.fetch_add(1, Ordering::Relaxed); }
+    }
+    impl SkiaTableSystem for BroadSys {
+        fn is_external_texture_system(&self) -> bool { true }
+        fn may_be_time_varying(&self) -> bool { true }
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
     }
 
     struct NarrowSys(Arc<AtomicU32>);
-    impl SkiaTableSystem for NarrowSys {
+    impl CompositorTableSystem for NarrowSys {
         fn slot(&self) -> TableSlot { Plug0::slot() }
         fn remove_node(&self, _node: NodeId) { self.0.fetch_add(1, Ordering::Relaxed); }
+    }
+    impl SkiaTableSystem for NarrowSys {
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
     }
 
@@ -552,8 +569,10 @@ fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
 #[should_panic(expected = "out of range")]
 fn skia_registry_register_panics_on_out_of_range_slot() {
     struct BadSlotSys;
-    impl SkiaTableSystem for BadSlotSys {
+    impl CompositorTableSystem for BadSlotSys {
         fn slot(&self) -> TableSlot { TableSlot(128) }
+    }
+    impl SkiaTableSystem for BadSlotSys {
         fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
     }
     let mut reg = nativeview_backend_skia::SkiaTableRegistry::new();

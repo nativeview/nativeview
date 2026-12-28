@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use nativeview_structurizer::{Label, Scrut, Test, TmpId};
 
-use crate::body::emit::{emit_flow_region, tmp_name, FlowEmitOps};
+use crate::body::emit::{emit_flow_region, label_name, tmp_name, FlowEmitOps};
 use crate::ir::types::ScalarKind;
 use crate::jsast::{self, BinOp, Expr, Stmt};
 
@@ -36,22 +36,6 @@ struct IrEmitter<'a, 'b> {
 }
 
 impl FlowEmitOps<IrScrutinee> for IrEmitter<'_, '_> {
-    fn emit_seq(&mut self, regions: Vec<IrFlow>) -> Vec<Stmt> {
-        let mut out = Vec::new();
-        for r in regions {
-            let emitted = self.region(r);
-            if out.last().is_some_and(jsast::is_trap)
-                && emitted.iter().all(jsast::is_trap)
-            {
-                continue;
-            }
-            out.extend(emitted);
-        }
-        out
-    }
-    fn emit_loop(&mut self, label: Option<Label>, body: IrFlow) -> Stmt {
-        self.loop_(label, body)
-    }
     fn emit_let_tmp(&mut self, tmp: TmpId, value: IrScrutinee) -> Vec<Stmt> {
         self.tmps.insert(tmp.0, Some(value.scalar));
         vec![jsast::assign_stmt(jsast::id(tmp_name(tmp)), value.value)]
@@ -136,17 +120,6 @@ impl IrEmitter<'_, '_> {
             out.push(Stmt::Return(None));
         }
         out
-    }
-
-    fn loop_(&mut self, label: Option<Label>, body: IrFlow) -> Stmt {
-        let mut body = self.region(body);
-        match as_while(&mut body) {
-            Some((test, inner)) => match label {
-                Some(label) => jsast::labeled(label_name(label), jsast::while_(test, inner)),
-                None => jsast::while_(test, inner),
-            },
-            None => Stmt::LoopForever(label.map(label_name), body),
-        }
     }
 
     fn if_(
@@ -246,10 +219,6 @@ impl IrEmitter<'_, '_> {
     }
 }
 
-fn label_name(label: Label) -> String {
-    format!("L{}", label.0)
-}
-
 fn case_signed_val(scalar: Option<ScalarKind>, encoded: u128) -> i128 {
     let raw = encoded ^ bias(scalar);
     match scalar {
@@ -328,23 +297,6 @@ fn emit_test(value: Expr, scalar: Option<ScalarKind>, test: Test, negated: bool)
                 let op = if negated { BinOp::Ge } else { BinOp::Lt };
                 jsast::binary(op, jsast::u32_wrap(offset), jsast::num(len as f64))
             }
-        }
-    }
-}
-
-fn as_while(body: &mut Vec<Stmt>) -> Option<(Expr, Vec<Stmt>)> {
-    if body.iter().filter(|stmt| !matches!(stmt, Stmt::Loc(_))).count() != 1 {
-        return None;
-    }
-    match body.pop()? {
-        Stmt::If(test, then, Some(els))
-            if matches!(els.as_slice(), [Stmt::Break(None)]) && !then.is_empty() =>
-        {
-            Some((test, then))
-        }
-        other => {
-            body.push(other);
-            None
         }
     }
 }

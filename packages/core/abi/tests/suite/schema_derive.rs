@@ -4,8 +4,8 @@
 use core::mem::{offset_of, size_of};
 
 use nativeview_abi::schema::{
-    core_abi_descriptor, runtime_abi_descriptor, AbiFileDescriptor, AbiItemDescriptor,
-    AbiRecordDescriptor, NvEnumSchema, NvSchema, NvStructSchema, NvUnionSchema, NvVtableSchema,
+    core_abi_descriptor, runtime_abi_descriptor, AbiItemDescriptor, AbiRecordDescriptor,
+    NvEnumSchema, NvSchema, NvStructSchema, NvUnionSchema, NvVtableSchema,
 };
 use nativeview_abi::{
     NvAbi, ReprEnum,

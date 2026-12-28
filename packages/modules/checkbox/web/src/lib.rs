@@ -329,9 +329,7 @@ impl WebTableSystem for CheckboxWebSystem {
     }
 
     fn reset(&self) {
-        self.committed_states.clear();
-        #[cfg(target_arch = "wasm32")]
-        nativeview_backend_web::microtask::cancel_owner_microtasks(self.microtask_owner_key());
+        nativeview_backend_web::reset_committed_states(&self.committed_states);
     }
 
     #[cfg(target_arch = "wasm32")]

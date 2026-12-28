@@ -104,6 +104,7 @@ impl<'o, 'h> LineTokenBuilder<'o, 'h> {
         self.out.spans.len()
     }
 
+    #[cfg(feature = "compile")]
     #[inline]
     pub(super) fn is_at_clean_line_start(&self) -> bool {
         self.pending_cr.is_none() && self.cur_span_start == self.out.spans.len()

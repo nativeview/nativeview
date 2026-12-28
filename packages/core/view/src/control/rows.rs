@@ -4,18 +4,21 @@
 //! non-retaining lists).
 
 use core::hash::Hash;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use core::panic::Location;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use nativeview_abi::MemoryPressureLevel;
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    is_scope_faulted, try_use_context, untrack, with_scope_snapshot, ErrorContext, ScopeId,
+    ErrorContext, ScopeId, create_child_scope_at, create_effect_with_payload_in_scope,
+    create_keyed_child_scope, current_scope_id, in_scope, is_scope_faulted, try_use_context,
+    untrack, with_scope_snapshot,
 };
 use nativeview_store::TokenPaletteId;
 use rustc_hash::FxHashMap;
 
+use super::hash_scope_key;
 use super::retain::{KeepAlive, RetainPolicy, RetainSet, RetainSlot};
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::prop::Prop;
 use crate::region::{RegionChild, RegionId};
 use crate::view::View;
@@ -128,7 +131,7 @@ struct KeyedCore {
     pressure: Option<MemoryPressureLevel>,
     token_palette: Option<TokenPaletteId>,
     list_region: RegionId,
-    parent_scope: ScopeId,
+    list_scope: ScopeId,
     enclosing_error: Option<ErrorContext>,
 }
 
@@ -141,6 +144,7 @@ trait CommitOps {
     fn restore_remaining(&mut self, next_children: &mut Vec<RegionChild>);
     fn try_reuse_retained(&mut self, pos: usize) -> Option<RegionId>;
     fn has_staged(&self, pos: usize) -> bool;
+    fn staged_key_hash(&self, pos: usize) -> Option<u64>;
     fn take_snapshot(&mut self, pos: usize) -> Option<Vec<u8>>;
     fn prepare_and_mount(
         &mut self,
@@ -159,16 +163,18 @@ impl KeyedCore {
     fn new(
         cx: &mut MountCx<'_>,
         target: &mut ChildTarget<'_>,
+        place: &'static Location<'static>,
         has_retain: bool,
-    ) -> (Self, Option<RegionId>) {
+    ) -> Option<(Self, Option<RegionId>)> {
         let parent_scope = current_scope_id();
+        let list_scope = create_child_scope_at(parent_scope, place)?;
         let (list_region, pool) = if has_retain {
             let (_, [list_region, pool]) = target.push_switch(cx, 0);
             (list_region, Some(pool))
         } else {
             (target.push_group(cx), None)
         };
-        (
+        Some((
             Self {
                 used_old: Vec::new(),
                 new_to_old: Vec::new(),
@@ -176,11 +182,11 @@ impl KeyedCore {
                 pressure: None,
                 token_palette: target.token_palette(),
                 list_region,
-                parent_scope,
+                list_scope,
                 enclosing_error: try_use_context::<ErrorContext>(),
             },
             pool,
-        )
+        ))
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -265,16 +271,10 @@ impl KeyedCore {
             return Some((region, false));
         }
         let snapshot = ops.take_snapshot(pos);
-        let scope = create_child_scope(self.parent_scope)?;
+        let key_hash = ops.staged_key_hash(pos)?;
+        let scope = create_keyed_child_scope(self.list_scope, key_hash)?;
         let region = cx.regions.create_detached_group(self.list_region);
-        match ops.prepare_and_mount(
-            cx,
-            pos,
-            scope,
-            region,
-            self.token_palette,
-            snapshot,
-        ) {
+        match ops.prepare_and_mount(cx, pos, scope, region, self.token_palette, snapshot) {
             Ok(_) => {
                 let faulted = row_faulted_or_boundary_tripped(scope, &self.enclosing_error);
                 Some((region, faulted))
@@ -367,6 +367,10 @@ where
         self.storage.new_keys[pos].is_some() && self.storage.new_items[pos].is_some()
     }
 
+    fn staged_key_hash(&self, pos: usize) -> Option<u64> {
+        self.storage.new_keys[pos].as_ref().map(hash_scope_key)
+    }
+
     fn try_reuse_retained(&mut self, pos: usize) -> Option<RegionId> {
         let retain = self.storage.retain.as_mut()?;
         let key_ref = self.storage.new_keys[pos].as_ref()?;
@@ -438,14 +442,15 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
     pub(super) fn new(
         cx: &mut MountCx<'_>,
         target: &mut ChildTarget<'_>,
+        place: &'static Location<'static>,
         retain_factory: Option<RetainFactory<K, X>>,
-    ) -> Self {
-        let (core, pool) = KeyedCore::new(cx, target, retain_factory.is_some());
+    ) -> Option<Self> {
+        let (core, pool) = KeyedCore::new(cx, target, place, retain_factory.is_some())?;
         let retain = match (retain_factory, pool) {
-            (Some(factory), Some(pool)) => Some(factory(core.parent_scope, pool)),
+            (Some(factory), Some(pool)) => Some(factory(core.list_scope, pool)),
             _ => None,
         };
-        Self {
+        Some(Self {
             core,
             storage: KeyedStorage {
                 rows: Vec::new(),
@@ -456,7 +461,7 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
                 old_slots: Vec::new(),
                 retain,
             },
-        }
+        })
     }
 
     #[inline]
@@ -530,6 +535,7 @@ impl<K: Eq + Hash + Clone + 'static, Item, X> KeyedRows<K, Item, X> {
 pub(super) fn mount_keyed<T, K, Item, H>(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
+    place: &'static Location<'static>,
     each: Prop<Vec<T>>,
     retain: Option<RetainFactory<K, H::Extra>>,
     mut plan: impl FnMut(&mut KeyedRows<K, Item, H::Extra>, &[T]) + 'static,
@@ -543,7 +549,9 @@ pub(super) fn mount_keyed<T, K, Item, H>(
 {
     match each {
         Prop::Static(items) => {
-            let mut rows = KeyedRows::new(cx, target, None);
+            let Some(mut rows) = KeyedRows::new(cx, target, place, None) else {
+                return;
+            };
             rows.begin_plan();
             plan(&mut rows, &items);
             if !rows.in_place() {
@@ -551,9 +559,11 @@ pub(super) fn mount_keyed<T, K, Item, H>(
             }
         }
         reactive_each => {
-            let mut rows = KeyedRows::new(cx, target, retain);
-            let parent_scope = rows.core.parent_scope;
-            create_effect_with_payload_in_scope(parent_scope, move |payload| {
+            let Some(mut rows) = KeyedRows::new(cx, target, place, retain) else {
+                return;
+            };
+            let list_scope = rows.core.list_scope;
+            create_effect_with_payload_in_scope(list_scope, move |payload| {
                 rows.core.pressure = rows
                     .storage
                     .retain

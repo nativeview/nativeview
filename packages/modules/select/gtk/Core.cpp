@@ -91,7 +91,7 @@ class GtkSelectComponent final : public GtkNativeViewComponent {
   /// content measure at the last native height.
   [[nodiscard]] bool measure_leaf(const NvLeafMeasureInput& input, float& out_w, float& out_h) const noexcept override {
     return nv::select::measure_native_select_leaf(
-        input, native_h_, [&](float& w, float& h) { return probe_native_trigger(input, w, h); }, out_w, out_h);
+        this, &GtkSelectComponent::probe_native_trigger, input, native_h_, out_w, out_h);
   }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
     return widget != nullptr && GTK_IS_DROP_DOWN(widget);

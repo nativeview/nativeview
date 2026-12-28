@@ -3,8 +3,8 @@
 use nativeview_charts::{AxisScale, ChartKind, ChartPalette};
 use nativeview_store::Rgba;
 
-/// Ordered list of all 7 [`ChartKind`] variants shown in the showcase toolbar.
-pub const ALL_CHART_KINDS: [ChartKind; 7] = [
+/// Ordered list of all 10 [`ChartKind`] variants shown in the showcase toolbar.
+pub const ALL_CHART_KINDS: [ChartKind; 10] = [
     ChartKind::Line,
     ChartKind::Area,
     ChartKind::Bar,
@@ -12,6 +12,9 @@ pub const ALL_CHART_KINDS: [ChartKind; 7] = [
     ChartKind::Sparkline,
     ChartKind::Treemap,
     ChartKind::Heatmap,
+    ChartKind::Pie,
+    ChartKind::Donut,
+    ChartKind::Composed,
 ];
 
 /// Display label for `kind` in the showcase toolbar and header badge.
@@ -25,6 +28,9 @@ pub const fn kind_label(kind: ChartKind) -> &'static str {
         ChartKind::Sparkline => "Sparkline",
         ChartKind::Treemap => "Treemap",
         ChartKind::Heatmap => "Heatmap",
+        ChartKind::Pie => "Pie",
+        ChartKind::Donut => "Donut",
+        ChartKind::Composed => "Composed",
     }
 }
 
@@ -39,6 +45,9 @@ pub const fn kind_test_id(kind: ChartKind) -> &'static str {
         ChartKind::Sparkline => "kind-btn-sparkline",
         ChartKind::Treemap => "kind-btn-treemap",
         ChartKind::Heatmap => "kind-btn-heatmap",
+        ChartKind::Pie => "kind-btn-pie",
+        ChartKind::Donut => "kind-btn-donut",
+        ChartKind::Composed => "kind-btn-composed",
     }
 }
 
@@ -53,6 +62,9 @@ pub const fn kind_title(kind: ChartKind) -> &'static str {
         ChartKind::Sparkline => "Frame Pacing Trend",
         ChartKind::Treemap => "Workspace Module Footprint",
         ChartKind::Heatmap => "Host Latency Matrix",
+        ChartKind::Pie => "Traffic Distribution",
+        ChartKind::Donut => "Plan Revenue Split",
+        ChartKind::Composed => "Orders & Conversion Rate",
     }
 }
 

@@ -3,7 +3,7 @@
 #pragma once
 
 #include <gtk/gtk.h>
-#include <nv/glass/gtk/glass_widget.hpp>
+#include <nv/glass/gtk/widget.hpp>
 #include <nv/glass/spec.hpp>
 #include <nv/gtk/component.hpp>
 

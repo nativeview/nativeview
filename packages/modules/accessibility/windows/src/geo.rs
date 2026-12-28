@@ -1,14 +1,18 @@
 //! Cached scene geometry (`rects`, `scroll_offsets`, `scroll_content`, focus, scale) implementing
 //! [`A11yGeometryProvider`] for [`crate::WinA11yBridge`].
 
-use nativeview_abi::{NvLayoutRect, NvOverlayFlags, NvOverlayItem, NvScrollOffset};
+use nativeview_abi::{
+    NvLayoutRect, NvOverlayFlags, NvOverlayItem, NvSceneFact, NvScrollOffset, SceneFact,
+    NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE,
+};
 use nativeview_accessibility::{A11yGeometryProvider, A11yOverlayInfo};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::Scroll;
+use nativeview_tables::tables::{Display, Layout, Scroll};
 
 pub(crate) struct SceneGeo {
     pub(crate) rects: Vec<LayoutRect>,
+    pub(crate) box_kinds: Vec<u8>,
     pub(crate) scroll_offsets: Vec<NvScrollOffset>,
     pub(crate) scroll_content: Vec<(u32, f32, f32)>,
     pub(crate) overlays: Vec<NvOverlayItem>,
@@ -20,6 +24,7 @@ impl Default for SceneGeo {
     fn default() -> Self {
         Self {
             rects: Vec::new(),
+            box_kinds: Vec::new(),
             scroll_offsets: Vec::new(),
             scroll_content: Vec::new(),
             overlays: Vec::new(),
@@ -46,6 +51,25 @@ impl SceneGeo {
         for r in rects {
             self.rects.push(Self::copy_rect(r));
         }
+    }
+
+    /// Mirrors the published `SceneFact::BoxKinds` slab (`NV_BOX_KIND_*`), returning `true` when
+    /// any slot's effective display kind changed (so structural visibility & list counts refresh).
+    ///
+    /// # Safety
+    /// Each `NvSceneFact` entry in `facts` must carry a valid `data` pointer for `count * stride` bytes.
+    pub(crate) unsafe fn sync_box_kinds_from_facts(&mut self, facts: &[NvSceneFact]) -> bool {
+        let want_id = SceneFact::BoxKinds.spec().id;
+        let next: &[u8] = facts
+            .iter()
+            .find(|f| f.fact_id.0 == want_id && f.stride == 1 && !f.data.is_null() && f.count > 0)
+            .map_or(&[], |f| unsafe { core::slice::from_raw_parts(f.data, f.count as usize) });
+        if self.box_kinds.as_slice() == next {
+            return false;
+        }
+        self.box_kinds.clear();
+        self.box_kinds.extend_from_slice(next);
+        true
     }
 
     /// Resizes `self.rects` to match `rects.len()`, initializing newly appended slots directly
@@ -162,6 +186,22 @@ impl A11yGeometryProvider for SceneGeo {
     #[inline]
     fn layout_rect(&self, id: NodeId) -> Option<LayoutRect> {
         self.rects.get(id.index()).copied()
+    }
+
+    #[inline]
+    fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+        match self.box_kinds.get(id.index()).copied() {
+            Some(k) => k == NV_BOX_KIND_NONE,
+            None => store.try_row::<Layout>(id).is_some_and(|l| l.display() == Display::None),
+        }
+    }
+
+    #[inline]
+    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        match self.box_kinds.get(id.index()).copied() {
+            Some(k) => k == NV_BOX_KIND_CONTENTS,
+            None => store.try_row::<Layout>(id).is_some_and(|l| l.display() == Display::Contents),
+        }
     }
 
     #[inline]

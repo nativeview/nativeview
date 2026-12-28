@@ -213,9 +213,9 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nv02_wire() {
     assert!(!ShortcutBindings::validate(&[1, rules[0].meta]));
     assert!(!ShortcutBindings::validate(&[0, 123]));
     assert!(!ShortcutBindings::validate(&[(MAX_SHORTCUT_BINDINGS as u32) + 1]));
-    // Reserved bit set in meta.
+    // Reserved bit set in meta (bits 5..8 and 14..16; bit 13 is `BIT_ALLOW_ON_INTERACTIVE_CONTROL`).
     assert!(!ShortcutBindings::validate(&[1, rules[0].meta | (1 << 5), 0]));
-    assert!(!ShortcutBindings::validate(&[1, rules[0].meta | (1 << 13), 0]));
+    assert!(!ShortcutBindings::validate(&[1, rules[0].meta | (1 << 14), 0]));
     // Invalid kind = 3.
     assert!(!ShortcutBindings::validate(&[1, 3 << PackedShortcutRule::KIND_SHIFT, 0]));
     // Invalid Unicode scalar for LogicalChar.

@@ -64,12 +64,15 @@ mod chain;
 pub mod decoder;
 pub mod external_frame;
 pub mod font;
+#[cfg(all(feature = "proc-macro", not(target_family = "wasm")))]
+pub mod macro_support;
 pub mod memory_pressure;
 pub mod pipeline;
 pub mod sfnt;
+pub mod word_pack;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use asset::{read_bounded_file, read_contained_file, FileAssetSource};
+pub use asset::{open_bounded_file, read_bounded_file, read_contained_file, FileAssetSource};
 pub use asset::{
     decode_relative_asset_path, file_uri_for_path, is_uri_ascii_space, is_windows_device_name, percent_decode_path,
     strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path, AssetBytes, APP_ASSET_DIR,
@@ -93,4 +96,6 @@ pub use pipeline::{
     DEFAULT_MAX_WORKER_QUEUE_CAP,
 };
 pub use pipeline::{AsyncResourceState, CoalescedWake, ResourceClock, ResourceGeneration};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pipeline::TimedNodeStates;
 pub use sfnt::{extract_ttc_face, sfnt_glyph_count};

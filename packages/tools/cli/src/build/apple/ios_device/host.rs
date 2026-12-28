@@ -31,7 +31,9 @@ pub(crate) struct IosLinkManifest {
     pub archive_inputs: Vec<PathBuf>,
     pub frameworks: Vec<String>,
     pub link_flags: Vec<String>,
-    /// Shared runtime libraries (e.g. `libnativeview_updater.dylib`) staged alongside the build.
+    /// Valid `.framework` bundles discovered in CMake targets (`FRAMEWORK_BUNDLE:`).
+    pub framework_bundles: Vec<PathBuf>,
+    /// Bare shared libraries (`.dylib`) discovered in CMake targets; rejected on iOS device per TN2435.
     pub runtime_libs: Vec<PathBuf>,
 }
 
@@ -117,8 +119,9 @@ pub(crate) fn ios_device_app_clip_cdylib_spec(
 }
 
 /// Rustc args for compiling an iOS device App Clip dynamic framework (`NvApp.framework/NvApp`).
-/// When `release` is true and no custom `[apple.app_clip].profile` is set, adds
-/// `-C strip=symbols -C opt-level=s` for App Clip binary size reduction.
+/// On release builds, preserves usable DWARF (`-C debuginfo=2 -C strip=none`) through linking so
+/// `dsymutil` extracts matching `.dSYM`s before post-extraction `strip -x` (and adds `-C opt-level=s`
+/// when no custom `[apple.app_clip].profile` is configured).
 pub(crate) fn ios_device_app_clip_rustc_args(
     framework_name: &str,
     clip: &nativeview_cli::manifest::AppleAppClipSection,
@@ -128,11 +131,15 @@ pub(crate) fn ios_device_app_clip_rustc_args(
         "-C".to_owned(),
         format!("link-arg=-Wl,-install_name,@rpath/{framework_name}.framework/{framework_name}"),
     ];
-    if release && clip.profile.is_none() {
+    if release {
         args.push("-C".to_owned());
-        args.push("strip=symbols".to_owned());
+        args.push("debuginfo=2".to_owned());
         args.push("-C".to_owned());
-        args.push("opt-level=s".to_owned());
+        args.push("strip=none".to_owned());
+        if clip.profile.is_none() {
+            args.push("-C".to_owned());
+            args.push("opt-level=s".to_owned());
+        }
     }
     args
 }
@@ -164,6 +171,12 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push(format!("-DCMAKE_OSX_SYSROOT={sdk_name}"));
     args.push("-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned());
     args.push(format!("-DCMAKE_OSX_DEPLOYMENT_TARGET={min_ios}"));
+    let swift_target = if sdk_name == "iphoneos" {
+        format!("arm64-apple-ios{min_ios}")
+    } else {
+        format!("arm64-apple-ios{min_ios}-simulator")
+    };
+    args.push(format!("-DCMAKE_Swift_COMPILER_TARGET={swift_target}"));
     args.push(format!("-DCMAKE_BUILD_TYPE={}", cmake_build_type(profile)));
     args.push("-DNV_SKIP_CODEGEN=ON".to_owned());
     args.push("-DNV_IOS_BUILD_STATIC_HOST=ON".to_owned());
@@ -181,6 +194,11 @@ pub(crate) fn ios_static_host_cmake_configure_args(
     args.push(format!("-DNV_MODULES={}", modules.join(";")));
     push_apple_clang_pins(&mut args);
     if profile.is_release() {
+        args.push("-DNV_ALLOW_PRIVATE_APIS=OFF".to_owned());
+        args.push("-DCMAKE_C_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_CXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_OBJC_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
+        args.push("-DCMAKE_OBJCXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned());
         push_cmake_dead_strip_args(&mut args, CmakeDeadStripTarget::Apple);
     }
     args
@@ -224,6 +242,11 @@ pub(crate) fn parse_ios_link_manifest(text: &str) -> IosLinkManifest {
                 if !pb.as_os_str().is_empty() && !out.archive_inputs.contains(&pb) {
                     out.archive_inputs.push(pb);
                 }
+            }
+        } else if let Some(fb) = line.strip_prefix("FRAMEWORK_BUNDLE:") {
+            let pb = PathBuf::from(fb.trim());
+            if !pb.as_os_str().is_empty() && !out.framework_bundles.contains(&pb) {
+                out.framework_bundles.push(pb);
             }
         } else if let Some(shared) = line
             .strip_prefix("SHARED_LIBS:")
@@ -411,12 +434,10 @@ pub(crate) fn ensure_ios_static_host(
             manifest_path.display()
         )
     })?;
-    let mut link_manifest = parse_ios_link_manifest(&raw_manifest);
+    let link_manifest = parse_ios_link_manifest(&raw_manifest);
+    super::validate::validate_ios_device_link_manifest(&link_manifest)?;
     let merged_lib = build_dir.join("libnv_ios_host.a");
     println!("==> Assembling iOS host archive ({} inputs)...", link_manifest.archive_inputs.len());
     build_host_archive(&link_manifest.archive_inputs, &merged_lib)?;
-    for lib in crate::build::package::inventory::collect_staged_runtime_libs(&merged_lib, &[]) {
-        push_unique_runtime_lib(&mut link_manifest.runtime_libs, lib);
-    }
     Ok((merged_lib, link_manifest))
 }

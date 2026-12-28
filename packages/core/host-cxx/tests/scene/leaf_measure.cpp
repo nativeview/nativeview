@@ -332,6 +332,8 @@ NvRuntimeApi make_binder_mock_api() {
   api.frame0_key = [](const NvFrame0Environment*, NvFrame0Key*) -> int32_t { return NV_RUNTIME_OK; };
   api.cancel_host_request = [](NvRuntimeHandle, uint64_t, uint64_t) -> uint32_t { return 0u; };
   api.set_host_event_callback = [](NvRuntimeHandle, NvHostEventCallbackFn, void*) -> int32_t { return NV_RUNTIME_OK; };
+  api.set_paragraph_placeholder_measurer = [](NvRuntimeHandle, NvRuntimeLayoutParagraphPlaceholdersFn,
+                                              void*) -> int32_t { return NV_RUNTIME_OK; };
   return api;
 }
 

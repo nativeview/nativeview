@@ -121,8 +121,8 @@ pub use set_semantics::{
     ALL_SET_SEMANTICS_ATTRS, SetSemantics, SetSemanticsMut, SetSemanticsRef,
 };
 pub use table_semantics::{
-    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
-    TableSemanticsRef, TableSortDirection,
+    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, AriaTableIndex, TableSemantics,
+    TableSemanticsMut, TableSemanticsRef, TableSortDirection,
 };
 pub use tree::AccessKitTreeBridge;
 

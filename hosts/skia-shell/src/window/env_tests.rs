@@ -41,7 +41,7 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
     let mut host = DesktopWindowHost::new_runtime_app_with_bridge(app, DesktopPreviewOptions::default(), SkiaHostServices::new())
         .expect("skia shell host");
 
-    let session = host.session();
+    let session = host.session().expect("session");
     let registered = RealizedTables::from_keys(
         session.backend().table_registry().retained().order_slots().iter().map(|&s| nativeview_store::desc(s).key.0),
     );
@@ -57,8 +57,8 @@ fn skia_shell_reports_its_registered_tables_and_native_gets_only_those_leaves() 
         "skia-shell registers ContextMenuSkiaSystem with right-click, Shift+F10, and top-layer overlay paint hooks"
     );
 
-    host.session_mut().render_and_rasterize().expect("render");
-    let store = host.session().app().app().surface().store();
+    host.session_mut().expect("session").render_and_rasterize().expect("render");
+    let store = host.session().expect("session").app().app().surface().store();
     assert!(!native_select(store, "adaptive"), "ADAPTIVE on Skia draws the select");
     assert!(native_select(store, "native"), "NATIVE gets the nv.select leaf Skia realizes");
 }
@@ -75,7 +75,7 @@ fn os_reduced_motion_reaches_the_apps_reduced_motion_trait() {
 
     for os in [true, false] {
         let theme = ThemeSnapshot { reduced_motion: os, ..Default::default() };
-        let _ = host.session_mut().dispatch_host_event(&crate::services::theme_to_host_event(theme));
-        assert_eq!(host.session().app().app().traits().peek::<ReducedMotion>(), os, "declarative motion follows the OS preference");
+        let _ = host.session_mut().expect("session").dispatch_host_event(&crate::services::theme_to_host_event(theme));
+        assert_eq!(host.session().expect("session").app().app().traits().peek::<ReducedMotion>(), os, "declarative motion follows the OS preference");
     }
 }

@@ -444,6 +444,8 @@ fn walk_root<'a>(
         || cascade.is_subtree_display_none(store, root)
         || is_subtree_closed_overlay(store, root)
         || resolve_effective_disabled(store, cascade, root)
+        || nativeview_engine::is_subtree_inert(store, root)
+        || nativeview_engine::is_subtree_until_found(store, root)
     {
         return;
     }
@@ -462,6 +464,12 @@ fn walk_root<'a>(
             && (overlays.is_open_overlay(id)
                 || cascade.is_display_none(store, id)
                 || cascade.is_node_disabled(store, id)
+                || store
+                    .try_row::<nativeview_tables::tables::Interaction>(id)
+                    .is_some_and(|i| i.inert())
+                || store
+                    .try_row::<nativeview_tables::tables::Accessibility>(id)
+                    .is_some_and(|a| a.until_found())
                 || store
                     .try_row::<Overlay>(id)
                     .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN)))

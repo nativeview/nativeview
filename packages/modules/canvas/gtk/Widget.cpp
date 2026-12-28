@@ -12,15 +12,7 @@ CanvasWidget::CanvasWidget() {
 }
 
 CanvasWidget::~CanvasWidget() {
-  if (area_ != nullptr) {
-    if (destroy_handler_ != 0u) {
-      g_signal_handler_disconnect(area_, destroy_handler_);
-      destroy_handler_ = 0u;
-    }
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area_), nullptr, nullptr, nullptr);
-    g_object_unref(area_);
-    area_ = nullptr;
-  }
+  nv::gtk::dispose_drawing_area(area_, destroy_handler_);
 }
 
 canvas::DrawListDecodeResult CanvasWidget::set_draw_list(std::span<const uint8_t> bytes) {

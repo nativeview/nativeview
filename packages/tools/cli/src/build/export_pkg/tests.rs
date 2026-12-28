@@ -77,7 +77,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     )
     .expect("web-pkg dry-run");
     assert!(web_plan.contains("Export Package Plan (web-pkg)"));
-    assert!(web_plan.contains("@nativeview/embed-card@0.1.0"));
+    assert!(web_plan.contains(&format!("@nativeview/embed-card@{}", env!("CARGO_PKG_VERSION"))));
     assert!(web_plan.contains("@nativeview/web (peerDependency)"));
     assert!(web_plan.contains("views:    EmbedCard"));
     assert!(web_plan.contains("/pkg/embed_card_web.js, embed_card_web_bg.wasm, .d.ts"));
@@ -284,9 +284,18 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "./nitrogen/generated/shared/javascript/*.cjs"
     );
     assert!(nitro_pkg_json.get("dependencies").is_none());
-    assert_eq!(nitro_pkg_json["peerDependencies"]["@nativeview/nitro-ui"], ">=0.1.0");
+    let kit_pkg: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("hosts/nitro-ui-kit/package.json")).expect("kit package.json"),
+    )
+    .expect("parse kit package.json");
+    let expected_kit_peer = format!(">={}", kit_pkg["version"].as_str().unwrap());
+    assert_eq!(nitro_pkg_json["peerDependencies"]["@nativeview/nitro-ui"], expected_kit_peer);
     assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-core"], ">=1.0.0-alpha.0");
-    assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-ui-renderer"], ">=0.3.0");
+    assert_eq!(
+        nitro_pkg_json["peerDependencies"]["nitro-ui-renderer"],
+        kit_pkg["peerDependencies"]["nitro-ui-renderer"]
+    );
+    assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-ui-renderer"], ">=0.6.1");
     assert_eq!(nitro_pkg_json["peerDependencies"]["react"], ">=19");
 
     let pkg_swift = emit_nitro_package_swift(&ctx, &manifest).unwrap();
@@ -578,80 +587,5 @@ pub mod widgets {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-#[test]
-fn rn_kit_podspec_and_android_autolinking_contracts() {
-    let root = cargo_env::find_workspace_root();
-    let rn_kit = root.join("hosts/rn-kit");
-
-    let podspec = fs::read_to_string(rn_kit.join("NativeViewReactNative.podspec")).expect("podspec");
-    assert!(
-        podspec.contains(r#"header_mappings_dir = "ios/nv-host/include""#),
-        "NativeViewReactNative.podspec must expose nested C++ headers via header_mappings_dir"
-    );
-    assert!(
-        !podspec.contains("hosts/rn-kit"),
-        "NativeViewReactNative.podspec must not hardcode monorepo-relative hosts/rn-kit paths"
-    );
-    assert!(
-        !podspec.contains("NvRuntimeAnchor"),
-        "NativeViewReactNative.podspec must not compile dead NvRuntimeAnchor"
-    );
-    assert!(!rn_kit.join("ios/NvRuntimeAnchor.h").exists());
-    assert!(!rn_kit.join("ios/RuntimeAnchor.m").exists());
-
-    let rn_pkg_java = fs::read_to_string(
-        rn_kit.join("android/src/main/java/io/github/nativeview/react_native/NvReactNativePackage.java"),
-    )
-    .expect("NvReactNativePackage.java for RN Android autolinking");
-    assert!(rn_pkg_java.contains("extends BaseReactPackage"));
-
-    let kit_gradle = fs::read_to_string(rn_kit.join("android/build.gradle")).expect("build.gradle");
-    assert!(
-        kit_gradle.contains("projectDir.canonicalFile"),
-        "hosts/rn-kit/android/build.gradle must canonicalize projectDir for symlinked file: deps"
-    );
-    assert!(
-        kit_gradle.contains(r#"new File(nvKitAndroidDir, "nv-host/java")"#),
-        "hosts/rn-kit/android/build.gradle must prefer staged android/nv-host/java for non-symlinked installs"
-    );
-    assert!(kit_gradle.contains("com.facebook.react:react-android"));
-
-    let rn_kit_stage = std::env::temp_dir().join(format!("nv-rn-kit-stage-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&rn_kit_stage);
-    run_build_command(
-        AppBuildOptions {
-            app_path: None,
-            package: None,
-            target: None,
-            shell: None,
-            kit: Some("rn".into()),
-            platforms: Some("none".into()),
-            release: false,
-            out: Some(rn_kit_stage.clone()),
-            sdk_root: Some(root.clone()),
-            dry_run: false,
-            ..Default::default()
-        },
-        &root,
-    )
-    .expect("rn kit --platforms none staging succeeds");
-    assert!(
-        rn_kit_stage
-            .join("android/nv-host/java/io/github/nativeview/android/NvAndroidViewSurface.java")
-            .is_file()
-    );
-    let _ = fs::remove_dir_all(&rn_kit_stage);
-
-    let example = rn_kit.join("example");
-    assert!(example.join("ios/NvRnKitExample.xcodeproj/project.pbxproj").is_file());
-    assert!(example.join("ios/NvRnKitExample/AppDelegate.swift").is_file());
-    assert!(example.join("android/gradlew").is_file());
-    assert!(example.join("android/gradle.properties").is_file());
-    assert!(
-        example
-            .join("android/app/src/main/java/io/github/nativeview/rn_kit_example/MainApplication.kt")
-            .is_file()
-    );
-    let tsconfig = fs::read_to_string(example.join("tsconfig.json")).expect("tsconfig.json");
-    assert!(tsconfig.contains(r#""preserveSymlinks": true"#));
-}
+#[path = "kit_tests.rs"]
+mod kit_tests;

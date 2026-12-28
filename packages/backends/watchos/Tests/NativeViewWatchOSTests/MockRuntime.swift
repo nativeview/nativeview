@@ -501,6 +501,7 @@ final class MockRuntime: @unchecked Sendable {
         a.cancel_host_request = { _, _, _ in 0 }
         a.frame0_key = { _, _ in 0 }
         a.set_host_event_callback = { _, _, _ in MockRuntime.shared.status() }
+        a.set_paragraph_placeholder_measurer = { _, _, _ in MockRuntime.shared.status() }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

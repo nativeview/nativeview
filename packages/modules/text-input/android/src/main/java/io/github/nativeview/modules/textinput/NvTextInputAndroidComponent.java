@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.autofill.AutofillManager;
@@ -14,6 +15,7 @@ import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvSceneRenderer;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
+import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
@@ -98,19 +100,44 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 state.host.send(r -> r.tableEventText(
                         TextInput.KEY, eventId, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, safe));
             }
+            if ((state.listeners & TextInput.Listeners.SELECTION_RECT) != 0) {
+                emitSelectionRect(nodeId, state, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+                        NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0);
+            }
         });
         edit.setOnSelectionChange((selStart, selEnd) -> {
             if (reconcileDepth != 0) return;
             final Editable ed = edit.getText();
-            if (NvEditText.hasActiveComposingSpan(ed)) return;
-            final CharSequence text = ed == null ? "" : ed;
-            if (state.selection.onUserSelection(text, selStart, selEnd, false, state.selScratch)
-                    && (state.listeners & TextInput.Listeners.SELECTION_CHANGE) != 0) {
-                final int anchorUtf8 = state.selScratch[0];
-                final int focusUtf8 = state.selScratch[1];
-                state.host.send(r -> r.tableEvent(
-                        TextInput.KEY, TextInput.Event.SELECTION_CHANGE, nodeId, nowUs(), 0,
-                        anchorUtf8, focusUtf8, NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, 0, 0, 0, null));
+            if (!NvEditText.hasActiveComposingSpan(ed)) {
+                final CharSequence text = ed == null ? "" : ed;
+                if (state.selection.onUserSelection(text, selStart, selEnd, false, state.selScratch)
+                        && (state.listeners & TextInput.Listeners.SELECTION_CHANGE) != 0) {
+                    final int anchorUtf8 = state.selScratch[0];
+                    final int focusUtf8 = state.selScratch[1];
+                    state.host.send(r -> r.tableEvent(
+                            TextInput.KEY, TextInput.Event.SELECTION_CHANGE, nodeId, nowUs(), 0,
+                            anchorUtf8, focusUtf8, NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, 0, 0, 0, null));
+                }
+            }
+            if ((state.listeners & TextInput.Listeners.SELECTION_RECT) != 0) {
+                emitSelectionRect(nodeId, state, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+                        NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0);
+            }
+        });
+        edit.setOnScrollChange(() -> {
+            if (reconcileDepth == 0 && (state.listeners & TextInput.Listeners.SELECTION_RECT) != 0) {
+                emitSelectionRect(nodeId, state, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+                        NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0);
+            }
+        });
+        edit.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or_, ob) -> {
+            if (states.get(nodeId) != state) return;
+            if (state.selectionRect.hasPendingQuery(state.rectQueryGen)) {
+                emitSelectionRect(nodeId, state, state.rectQueryStart, state.rectQueryEnd, state.rectQueryGen);
+            }
+            if (states.get(nodeId) == state && (state.listeners & TextInput.Listeners.SELECTION_RECT) != 0 && edit.hasFocus()) {
+                emitSelectionRect(nodeId, state, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+                        NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0);
             }
         });
         edit.setOnEditorActionListener((v, actionId, event) -> {
@@ -196,17 +223,37 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final NvEditText edit = st.edit;
 
         tables.bind(scene);
-        st.listeners = table.events(row, TextInput.EVENTS_WORD);
+        final int nextListeners = table.events(row, TextInput.EVENTS_WORD);
+        if ((nextListeners & TextInput.Listeners.SELECTION_RECT) == 0
+                && (st.listeners & TextInput.Listeners.SELECTION_RECT) != 0) {
+            st.selectionRect.onUnsubscribed();
+        }
+        st.listeners = nextListeners;
+        st.density = density;
+        final int qStart = table.u32(row, TextInput.RECT_QUERY_START);
+        final int qEnd = table.u32(row, TextInput.RECT_QUERY_END);
+        final int qGen = table.u32(row, TextInput.RECT_QUERY_GEN);
+        st.rectQueryStart = qStart;
+        st.rectQueryEnd = qEnd;
+        st.rectQueryGen = qGen;
+        final boolean runQuery = st.selectionRect.hasPendingQuery(qGen);
+        final boolean runLive = (nextListeners & TextInput.Listeners.SELECTION_RECT) != 0 && edit.hasFocus();
+        if (runQuery || runLive) {
+            edit.post(() -> {
+                if (states.get(nodeId) != st) return;
+                if (runQuery) emitSelectionRect(nodeId, st, qStart, qEnd, qGen);
+                if (runLive && states.get(nodeId) == st) {
+                    emitSelectionRect(
+                            nodeId, st, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+                            NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0);
+                }
+            });
+        }
 
         final String placeholder = scene.text(table, row, TextInput.PLACEHOLDER);
         final CharSequence hint = edit.getHint();
         if (!placeholder.contentEquals(hint == null ? "" : hint)) {
             edit.setHint(placeholder.isEmpty() ? null : placeholder);
-        }
-        if (table.isPresent(row, TextInput.PLACEHOLDER_COLOR)) {
-            final int rgba = table.u32(row, TextInput.PLACEHOLDER_COLOR);
-            final int argb = (rgba & 0xFF000000) | ((rgba & 0xFF) << 16) | (rgba & 0xFF00) | ((rgba >>> 16) & 0xFF);
-            edit.setHintTextColor(argb);
         }
 
         final boolean secure = table.bool(row, TextInput.SECURE);
@@ -242,7 +289,22 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             st.maxLength = maxLen;
         }
 
-        NvSceneRenderer.applyTextStyle(edit, textStyle.resolve(scene, tables, nodeIndex));
+        final SceneSemantics.TextStyle resolvedStyle = textStyle.resolve(scene, tables, nodeIndex);
+        NvSceneRenderer.applyTextStyle(edit, resolvedStyle, scene.facts().layoutDirectionAt(nodeIndex));
+        // Single-line centers text/hint/caret vertically (matching Compose/iOS/web); multiline stays top-aligned.
+        edit.setGravity((NvTextInputHints.effectiveMultiline(multiline, secure, kind) ? Gravity.TOP : Gravity.CENTER_VERTICAL)
+                | (edit.getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK));
+        // Derive WCAG AA (>= 4.5:1) muted placeholder tint against the effective background when
+        // PLACEHOLDER_COLOR is absent so theme toggles and mid-gray text stay legible.
+        final int textArgb = Rgba.toArgb(resolvedStyle.color);
+        final int hintArgb = table.isPresent(row, TextInput.PLACEHOLDER_COLOR)
+                ? Rgba.toArgb(table.u32(row, TextInput.PLACEHOLDER_COLOR))
+                : NvPlaceholderContrast.resolve(scene, tables, host, nodeIndex, textArgb);
+        if (!st.hintColorSet || st.hintColorArgb != hintArgb) {
+            edit.setHintTextColor(hintArgb);
+            st.hintColorArgb = hintArgb;
+            st.hintColorSet = true;
+        }
         // The text sits in the node's content box (border + app padding, e.g. room for a leading
         // search icon), not at the platform background's default inset.
         SceneSemantics.contentInsets(scene, tables, nodeIndex, insets);
@@ -451,6 +513,30 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 Math.max(st.edit.getSelectionEnd(), 0));
     }
 
+    private void emitSelectionRect(int nodeId, NodeState st, int queryStart, int queryEnd, int queryGen) {
+        if (queryGen == 0) {
+            if ((st.listeners & TextInput.Listeners.SELECTION_RECT) == 0) return;
+        } else if (queryGen != st.rectQueryGen || !st.selectionRect.hasPendingQuery(queryGen)) {
+            return;
+        }
+        final boolean composing = NvEditText.hasActiveComposingSpan(st.edit.getText());
+        if (!NvTextInputSelectionRect.measureEditText(
+                st.edit, st.density, queryStart, queryEnd, composing, queryGen, st.rectScratch)) {
+            return;
+        }
+        if (!st.selectionRect.shouldEmit(st.rectScratch)) return;
+        final int p0 = st.rectScratch[0], p1 = st.rectScratch[1], p2 = st.rectScratch[2];
+        final int p3 = st.rectScratch[3], p4 = st.rectScratch[4], p5 = st.rectScratch[5];
+        final int status = st.host.send(r -> r.tableEvent(
+                TextInput.KEY, TextInput.Event.SELECTION_RECT, nodeId, nowUs(), 0,
+                p0, p1, p2, p3, p4, p5, null));
+        if (status == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK) {
+            if (queryGen != 0) st.selectionRect.ackQuery(queryGen);
+        } else if (queryGen == 0) {
+            st.selectionRect.onUnsubscribed();
+        }
+    }
+
     private void quietly(Runnable change) {
         reconcileDepth++;
         try {
@@ -504,13 +590,21 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         FrameHost host;
         final NvControlledText controlled = new NvControlledText();
         final NvTextInputSelection selection = new NvTextInputSelection();
+        final NvTextInputSelectionRect selectionRect = new NvTextInputSelectionRect();
         final int[] selScratch = new int[2];
+        final int[] rectScratch = new int[6];
+        int rectQueryStart = NvTextInputSelectionRect.LIVE_QUERY_SENTINEL;
+        int rectQueryEnd = NvTextInputSelectionRect.LIVE_QUERY_SENTINEL;
+        int rectQueryGen;
+        float density = 1f;
         final NvTextInputSpanApplier spanApplier = new NvTextInputSpanApplier();
         int listeners;
         int inputType = -1;
         int imeOptions = -1;
         int autofillHint = Integer.MIN_VALUE;
         int maxLength = -1;
+        int hintColorArgb;
+        boolean hintColorSet;
         boolean readOnly;
         boolean awaitingVerdict;
         boolean effectiveSecure;

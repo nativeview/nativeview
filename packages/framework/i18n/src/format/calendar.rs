@@ -9,24 +9,20 @@ use crate::format::calendar_data;
 use crate::format::number_types::{numbering_system_digits, push_digits_mapped};
 use crate::locale::{LocaleId, UnicodeHourCycle};
 
-/// Day of the week.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Weekday {
-    /// Sunday.
-    Sunday,
-    /// Monday.
-    Monday,
-    /// Tuesday.
-    Tuesday,
-    /// Wednesday.
-    Wednesday,
-    /// Thursday.
-    Thursday,
-    /// Friday.
-    Friday,
-    /// Saturday.
-    Saturday,
+pub use crate::spec::{DateStyle, TimeStyle, Weekday};
+
+impl PartialOrd for Weekday {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Weekday {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (*self as u32).cmp(&(*other as u32))
+    }
 }
 
 impl Weekday {
@@ -88,28 +84,6 @@ impl Weekday {
             None
         }
     }
-}
-
-/// Calendar date formatting style.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
-pub enum DateStyle {
-    /// Compact numeric date (e.g. `"3/15/2026"` or `"15.03.2026"`).
-    Short = 0,
-    /// Abbreviated month name with day and year (e.g. `"Mar 15, 2026"`).
-    Medium = 1,
-    /// Full month name with day and year (e.g. `"March 15, 2026"`).
-    Long = 2,
-}
-
-/// Wall-clock time formatting style.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
-pub enum TimeStyle {
-    /// Hour and minute (e.g. `"2:30 PM"` or `"14:30"`).
-    Short = 0,
-    /// Hour, minute, and second (e.g. `"2:30:05 PM"` or `"14:30:05"`).
-    Medium = 1,
 }
 
 /// Width of localized month or weekday names.

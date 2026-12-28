@@ -30,28 +30,40 @@ pub fn host_config() -> nativeview_camera::spec::CameraWebConfig {
 }
 
 const SESSION_WORD_MASK: u32 = 1u32 << CameraPreviewTable::SESSION_ID.word();
-const STYLE_WORD_MASK: u32 = 1u32 << CameraPreviewTable::FIT.word();
+const STYLE_WORD_MASK: u32 = (1u32 << CameraPreviewTable::FIT.word())
+    | (1u32 << CameraPreviewTable::POSITION_X.word())
+    | (1u32 << CameraPreviewTable::POSITION_Y.word())
+    | (1u32 << CameraPreviewTable::VIEW_X.word())
+    | (1u32 << CameraPreviewTable::VIEW_Y.word())
+    | (1u32 << CameraPreviewTable::VIEW_W.word())
+    | (1u32 << CameraPreviewTable::VIEW_H.word());
 const ALL_WORDS_MASK: u32 = (1u32 << CameraPreviewTable::DESC.words()) - 1;
 
 const _: () = {
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::MIRROR.word());
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::ORIENTATION_LOCK.word());
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::SAMPLING.word());
+    assert!(CameraResizeMode::Cover as usize == 0);
+    assert!(CameraResizeMode::Contain as usize == 1);
+    assert!(CameraResizeMode::Fill as usize == 2);
+    assert!(CameraResizeMode::None as usize == 3);
+    assert!(CameraResizeMode::ScaleDown as usize == 4);
 };
 
 use nativeview_abi::format_u32_ascii;
 
 /// Zero-allocation static CSS lookup for `object-fit` + independent `scale` mirroring (avoids
 /// clobbering `el.style.transform` owned by NV `Transform` tables) + pixelated sampling, indexed by
-/// [`CameraMirrorMode`]. `auto` writes no `scale` (the camera host sets it per session); `never`
-/// writes `scale:none`, so leaving `auto` always rewrites the style and drops the host's `scale`.
+/// [`CameraResizeMode`] and [`CameraMirrorMode`]. `auto` writes no `scale` (the camera host sets it
+/// per session); `never` writes `scale:none`, so leaving `auto` always rewrites the style and drops
+/// the host's `scale`.
 #[inline]
 const fn preview_inline_css(
     fit: CameraResizeMode,
     mirror: CameraMirrorMode,
     sampling: ImageSampling,
 ) -> &'static str {
-    const TABLE: [[[&str; 2]; 3]; 3] = [
+    const TABLE: [[[&str; 2]; 3]; 5] = [
         [
             ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
             ["object-fit:cover;scale:none;", "object-fit:cover;scale:none;image-rendering:pixelated;"],
@@ -66,6 +78,16 @@ const fn preview_inline_css(
             ["object-fit:fill;", "object-fit:fill;image-rendering:pixelated;"],
             ["object-fit:fill;scale:none;", "object-fit:fill;scale:none;image-rendering:pixelated;"],
             ["object-fit:fill;scale:-1 1;", "object-fit:fill;scale:-1 1;image-rendering:pixelated;"],
+        ],
+        [
+            ["object-fit:none;", "object-fit:none;image-rendering:pixelated;"],
+            ["object-fit:none;scale:none;", "object-fit:none;scale:none;image-rendering:pixelated;"],
+            ["object-fit:none;scale:-1 1;", "object-fit:none;scale:-1 1;image-rendering:pixelated;"],
+        ],
+        [
+            ["object-fit:scale-down;", "object-fit:scale-down;image-rendering:pixelated;"],
+            ["object-fit:scale-down;scale:none;", "object-fit:scale-down;scale:none;image-rendering:pixelated;"],
+            ["object-fit:scale-down;scale:-1 1;", "object-fit:scale-down;scale:-1 1;image-rendering:pixelated;"],
         ],
     ];
     TABLE[fit as usize][mirror as usize][matches!(sampling, ImageSampling::Nearest) as usize]
@@ -132,6 +154,7 @@ impl WebTableSystem for CameraWebSystem {
             return;
         };
         out.push_str(preview_inline_css(row.fit(), row.mirror(), row.sampling()));
+        row.framing().write_css_position_and_view_box(out);
     }
 
     fn commit_node(
@@ -157,7 +180,7 @@ impl WebTableSystem for CameraWebSystem {
         }
         if session_dirty {
             let mut session_buf = [0u8; 10];
-            let session_str = format_u32_ascii(row.session_id(), &mut session_buf);
+            let session_str = format_u32_ascii(row.session_id().0, &mut session_buf);
             ctx.set_attr(node, SESSION_ATTR, session_str);
         }
         if style_dirty {

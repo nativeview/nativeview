@@ -201,7 +201,7 @@ impl WebTableSystem for WidgetWebSystem {
         let Some(row) = store.try_row::<WidgetStyle>(node) else {
             return;
         };
-        let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+        let anim_ms = row.anim_duration_ms().0.min(MAX_WIDGET_ANIM_DURATION_MS);
         if anim_ms > 0 {
             let mut num_buf = [0u8; 5];
             out.push_str(CSS_VAR_ANIM_DURATION);
@@ -217,7 +217,7 @@ impl WebTableSystem for WidgetWebSystem {
                 let Some(row) = store.try_row::<WidgetStyle>(node) else {
                     return;
                 };
-                let flags = row.style_flags();
+                let flags = row.style_flags().0;
                 if flags & WIDGET_STYLE_ACCENTABLE != 0 {
                     write_attr(ATTR_ACCENTABLE, "true", out);
                 }
@@ -246,7 +246,7 @@ impl WebTableSystem for WidgetWebSystem {
                 if let Some(pt) = presence_transition_attr_value(row.presence_transition()) {
                     write_attr(ATTR_PRESENCE_TRANSITION, pt, out);
                 }
-                let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+                let anim_ms = row.anim_duration_ms().0.min(MAX_WIDGET_ANIM_DURATION_MS);
                 if anim_ms > 0 {
                     let mut num_buf = [0u8; 5];
                     write_attr(ATTR_ANIM_DURATION_MS, format_u16_stack(anim_ms, &mut num_buf), out);
@@ -263,7 +263,7 @@ impl WebTableSystem for WidgetWebSystem {
                 if let Ok(hex_str) = core::str::from_utf8(&hex) {
                     write_attr(ATTR_ACTION_ID, hex_str, out);
                 }
-                let flags = row.action_flags();
+                let flags = row.action_flags().0;
                 if flags & WIDGET_ACTION_TAKES_TOGGLE_BOOL != 0 {
                     write_attr(ATTR_ACTION_TOGGLE, "true", out);
                 }
@@ -290,7 +290,7 @@ impl WebTableSystem for WidgetWebSystem {
                 let Some(row) = store.try_row::<WidgetStyle>(node) else {
                     return;
                 };
-                let flags = row.style_flags();
+                let flags = row.style_flags().0;
                 sync_bool_attr(ctx, node, ATTR_ACCENTABLE, flags & WIDGET_STYLE_ACCENTABLE != 0);
                 sync_bool_attr(
                     ctx,
@@ -337,7 +337,7 @@ impl WebTableSystem for WidgetWebSystem {
                     ATTR_PRESENCE_TRANSITION,
                     presence_transition_attr_value(row.presence_transition()),
                 );
-                let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+                let anim_ms = row.anim_duration_ms().0.min(MAX_WIDGET_ANIM_DURATION_MS);
                 if anim_ms > 0 {
                     let mut num_buf = [0u8; 5];
                     ctx.set_attr(
@@ -363,7 +363,7 @@ impl WebTableSystem for WidgetWebSystem {
                 if let Ok(hex_str) = core::str::from_utf8(&hex) {
                     ctx.set_attr(node, ATTR_ACTION_ID, hex_str);
                 }
-                let flags = row.action_flags();
+                let flags = row.action_flags().0;
                 sync_bool_attr(
                     ctx,
                     node,

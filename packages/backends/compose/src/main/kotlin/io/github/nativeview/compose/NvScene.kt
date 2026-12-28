@@ -1,5 +1,7 @@
 package io.github.nativeview.compose
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -22,6 +24,7 @@ import io.github.nativeview.host.generated.NvMaskImageView
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /** How a node is realized, from the tables it carries (shared with every Java / Kotlin host). */
 typealias NvNodeKind = SceneSemantics.Kind
@@ -55,6 +58,8 @@ data class NvBox(
     val boxShadowsResId: Int = 0,
     val filter: NvFilterListView? = null,
     val filterResId: Int = 0,
+    val backdropFilter: NvFilterListView? = null,
+    val backdropFilterResId: Int = 0,
     val mixBlendMode: Int = NvTables.Values.BlendMode.NORMAL,
     val maskImage: NvMaskImageView? = null,
     val maskImageResId: Int = 0,
@@ -74,6 +79,7 @@ data class NvBox(
         use(boxShadowsResId)
         use(boxBordersResId)
         use(filterResId)
+        use(backdropFilterResId)
         use(maskImageResId)
     }
 }
@@ -118,6 +124,11 @@ data class NvTextRun(
     /** Core-resolved superscript / subscript baseline shift in dp (positive raises). */
     val baselineShift: Float = 0f,
     val decorationStyle: Int = NvTables.Values.TextDecorationStyle.SOLID,
+    /** True when this run reserves space for an inline embedded widget box (`Display::InlineBlock`). */
+    val placeholder: Boolean = false,
+    val placeholderWidth: Float = 0f,
+    val placeholderHeight: Float = 0f,
+    val placeholderAlign: Int = 0,
 )
 
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
@@ -155,6 +166,9 @@ data class NvSemantics(
     val valueMax: Float? = null,
     val valueNow: Float? = null,
     val required: Boolean = false,
+    val posInSet: Int = 0,
+    val setSize: Int = 0,
+    val listItemCount: Int = 0,
 )
 
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */
@@ -168,6 +182,8 @@ data class NvNode(
     val box: NvBox,
     val semantics: NvSemantics,
     val pressable: Boolean,
+    /** Raw `InteractionEventSet.PRESS` bit independent of disabled state (for foreground occlusion). */
+    val hasPressEvent: Boolean = pressable,
     val ownDisabled: Boolean = false,
     val pointerEventsNone: Boolean = false,
     val children: List<Int>,
@@ -192,6 +208,8 @@ data class NvNode(
     /** Precomputed scroll content extent (dp) for `SCROLL` nodes so `NvScrollContainer` reads only its own slot. */
     val scrollContentWidth: Float = width,
     val scrollContentHeight: Float = height,
+    /** Positive X rebase shift (dp) for RTL scroll containers with negative-X child overflow. */
+    val scrollRtlShiftDp: Float = 0f,
     /** `nv.scroll.fading_edge_length` (dp) for scroll edge alpha masks (`0` = disabled). */
     val fadingEdgeLength: Float = 0f,
     /** `nv.scroll.paging`: snaps user scroll settle to nearest viewport page multiple. */
@@ -219,6 +237,105 @@ data class NvNode(
         get() = scrollAxes == NvTables.Values.ScrollAxes.VERTICAL || scrollAxes == NvTables.Values.ScrollAxes.BOTH
     val hasScrollSnap: Boolean
         get() = scrollPaging || scrollSnap != null
+}
+
+/** Pure-JVM and Android zero-boxing int-keyed sparse map (binary-searched primitive `IntArray`). */
+internal class IntObjectSparseMap<V : Any>(initialCapacity: Int = 8) {
+    private var keys = IntArray(initialCapacity)
+    private var values = arrayOfNulls<Any>(initialCapacity)
+    var size: Int = 0
+        private set
+
+    private fun binarySearch(key: Int): Int {
+        var lo = 0
+        var hi = size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val midKey = keys[mid]
+            when {
+                midKey < key -> lo = mid + 1
+                midKey > key -> hi = mid - 1
+                else -> return mid
+            }
+        }
+        return lo.inv()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun get(key: Int): V? {
+        val i = binarySearch(key)
+        return if (i >= 0) values[i] as V? else null
+    }
+
+    fun keyAt(index: Int): Int = keys[index]
+
+    @Suppress("UNCHECKED_CAST")
+    fun valueAt(index: Int): V = values[index] as V
+
+    fun put(key: Int, value: V) {
+        val i = binarySearch(key)
+        if (i >= 0) {
+            values[i] = value
+            return
+        }
+        val ins = i.inv()
+        if (size == keys.size) {
+            val cap = maxOf(8, keys.size * 2)
+            keys = keys.copyOf(cap)
+            values = values.copyOf(cap)
+        }
+        if (ins < size) {
+            System.arraycopy(keys, ins, keys, ins + 1, size - ins)
+            System.arraycopy(values, ins, values, ins + 1, size - ins)
+        }
+        keys[ins] = key
+        values[ins] = value
+        size++
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun remove(key: Int): V? {
+        val i = binarySearch(key)
+        if (i < 0) return null
+        val old = values[i] as V?
+        val tail = size - i - 1
+        if (tail > 0) {
+            System.arraycopy(keys, i + 1, keys, i, tail)
+            System.arraycopy(values, i + 1, values, i, tail)
+        }
+        size--
+        values[size] = null
+        return old
+    }
+
+    fun clear() {
+        values.fill(null, 0, size)
+        size = 0
+    }
+}
+
+/** Live Compose scroll viewport reader registered by [NvScrollContainer] for zero-alloc hit-testing & sticky. */
+internal class NvLiveScrollState(
+    val across: ScrollState,
+    val down: ScrollState,
+    var scrollsH: Boolean,
+    var scrollsV: Boolean,
+    var isRtl: Boolean,
+    var fallbackXPx: Float,
+    var fallbackYPx: Float,
+) {
+    /** Direction-aware core horizontal scroll offset in px (`[-max, 0]` for RTL, `[0, max]` for LTR). */
+    fun xPx(): Float =
+        if (!scrollsH) fallbackXPx
+        else if (isRtl) (across.value - across.maxValue).toFloat()
+        else across.value.toFloat()
+
+    fun yPx(): Float = if (scrollsV) down.value.toFloat() else fallbackYPx
+
+    /** Converts a core horizontal scroll target (dp) to Compose's physical `[0, across.maxValue]` px. */
+    fun toPhysicalXPx(coreXDp: Float, density: Float): Int =
+        if (isRtl) (across.maxValue + (coreXDp * density).roundToInt()).coerceIn(0, across.maxValue)
+        else (coreXDp * density).roundToInt().coerceIn(0, across.maxValue)
 }
 
 /**
@@ -279,40 +396,60 @@ class NvSceneState {
     internal var overlaySlab: OverlaySlab? = null
         private set
 
-    private val slots = HashMap<Int, MutableState<NvNode>>()
+    private val slots = IntObjectSparseMap<MutableState<NvNode>>()
     private val users = HashMap<Int, HashSet<Int>>()
     private var scrolled: Set<Int> = emptySet()
+    private var canvasMatrixNodeCount: Int = 0
+
+    /** Live interaction sources for canvas-matrix pressables, keyed by node id (non-observable, zero-boxing). */
+    internal val matrixInteractions = IntObjectSparseMap<MutableInteractionSource>()
+
+    /** Live Compose scroll states keyed by scroll container node id (non-observable, zero-boxing). */
+    internal val liveScrollStates = IntObjectSparseMap<NvLiveScrollState>()
+
+    /** True when any live node carries a canvas-drawn projective/shear transform (`drawWithContent`). */
+    internal val hasCanvasMatrixTransform: Boolean get() = canvasMatrixNodeCount > 0
 
     /** Live node ids (not observable; for tests and tooling). */
-    val ids: Set<Int> get() = slots.keys
+    val ids: Set<Int> get() = buildSet(slots.size) {
+        for (i in 0 until slots.size) add(slots.keyAt(i))
+    }
 
     val size: Int get() = slots.size
 
     /** Current node [id] (an observable read: the caller recomposes when that node changes). */
-    operator fun get(id: Int): NvNode? = slots[id]?.value
+    operator fun get(id: Int): NvNode? = slots.get(id)?.value
 
     /** Node [id]'s slot, read by its composable only. */
-    internal fun slot(id: Int): State<NvNode>? = slots[id]
+    internal fun slot(id: Int): State<NvNode>? = slots.get(id)
 
     /** Ids of nodes bound to resource [resourceId] (pluggable component resources). */
     internal fun usersOf(resourceId: Int): Set<Int> = users[resourceId] ?: emptySet()
 
     internal fun put(n: NvNode) {
-        val slot = slots[n.id]
+        val slot = slots.get(n.id)
         val old = slot?.value
-        if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
+        if (old?.usesCanvasMatrix() == true) canvasMatrixNodeCount--
+        if (n.usesCanvasMatrix()) canvasMatrixNodeCount++
+        if (slot == null) slots.put(n.id, mutableStateOf(n)) else slot.value = n
         rebindResources(old, n, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
+        if (old.usesCanvasMatrix()) canvasMatrixNodeCount--
+        matrixInteractions.remove(id)
+        liveScrollStates.remove(id)
         rebindResources(old, null, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */
     internal fun retainOnly(live: Set<Int>) {
         if (live.size == slots.size) return
-        for (id in slots.keys.filter { it !in live }) remove(id)
+        for (i in slots.size - 1 downTo 0) {
+            val id = slots.keyAt(i)
+            if (id !in live) remove(id)
+        }
     }
 
     /** A new epoch: fresh slots (no node state may survive into reused ids). */
@@ -320,6 +457,9 @@ class NvSceneState {
         slots.clear()
         users.clear()
         scrolled = emptySet()
+        matrixInteractions.clear()
+        liveScrollStates.clear()
+        canvasMatrixNodeCount = 0
         rootDisabled = false
         setOverlays(emptyList(), slab = null, topmostModal = 0, closeTarget = 0, hasBackHandler = false)
         colorScheme = NvRuntimeAbi.COLOR_SCHEME_NONE

@@ -5,6 +5,7 @@
 #import "Spans.h"
 
 #include <nv/text_input/controlled.hpp>
+#include <nv/text_input/rect.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -13,6 +14,21 @@
 #include <unordered_map>
 
 namespace nv::text_input::apple {
+
+struct AppleRectInputCache {
+  bool valid = false;
+  float fx = 0.0f, fy = 0.0f, fw = 0.0f, fh = 0.0f;
+  float scroll_x = 0.0f, scroll_y = 0.0f;
+  size_t raw_len = 0u;
+  size_t raw_hash = 0u;
+  size_t sel_loc = 0u;
+  size_t sel_len = 0u;
+  uint64_t style_rev = 0u;
+  bool rtl = false;
+  bool secure = false;
+  bool composing = false;
+  bool operator==(const AppleRectInputCache &) const = default;
+};
 
 struct AppleTextInputNodeState {
   __weak NvPlatformView *_Nullable view = nil;
@@ -27,11 +43,16 @@ struct AppleTextInputNodeState {
   bool secure = false;
   bool base_style_synced = false;
   bool listens_selection_change = false;
+  bool listens_selection_rect = false;
   /// A synchronous `Change` dispatch is in flight: controlled `selection_gen` updates published
   /// during it wait (as `pending_selection`) until the verdict text is final.
   bool awaiting_verdict = false;
   uint32_t max_length = 0u;
   uint32_t last_selection_gen = 0u;
+  uint32_t current_rect_query_gen = 0u;
+  uint64_t style_rev = 0u;
+  nv::text_input::ControlledSelectionRect selection_rect;
+  AppleRectInputCache rect_input_cache;
   std::string last_committed;
   std::string pre_comp;
   std::string comp_text;
@@ -64,6 +85,7 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   void handle_editor_attached(uint32_t node_id, NvPlatformView *_Nullable view);
   void handle_selection_change(uint32_t node_id, std::optional<nv::text_input::TextSelection> selection,
                                BOOL has_marked);
+  void emit_selection_rect(uint32_t node_id, uint32_t query_start, uint32_t query_end, uint32_t query_gen);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
                    NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection,
                    void (^_Nullable write_back)(NSString *_Nonnull next_text));
@@ -77,6 +99,12 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   bool is_read_only_or_disabled(uint32_t node_id) const noexcept;
   uint32_t max_length_of(uint32_t node_id) const noexcept;
 };
+
+/// Measures surface-space caret/selection bounding rect for an Apple text control (`CaretRect.mm`).
+std::optional<nv::text_input::TextSelectionRect> measure_apple_selection_rect(
+    NvAppleComponentHost *_Nullable host, NvPlatformView *_Nullable view, uint32_t query_start, uint32_t query_end,
+    bool secure, bool composing, uint32_t query_gen, uint64_t style_rev = 0u,
+    AppleRectInputCache *_Nullable live_cache = nullptr);
 
 /// Applies default TextBox/TextArea accessibility role and placeholder fallback label.
 void apply_text_input_accessibility(NvPlatformView *_Nullable view, const nv::apple::NodeSemantics *_Nullable sem,

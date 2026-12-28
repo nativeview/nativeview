@@ -384,13 +384,15 @@ fn patch_css_gates_semantic_vars_on_palette_and_preserves_base_list_and_overflow
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("counter(nv-li,upper-roman)"),
-        "patching only list_marker must preserve base UpperRoman counter: {}",
+        ssr.style_css.contains("--nv-mkt:upper-roman;")
+            && ssr.style_css.contains("--nv-mkd-m:block;--nv-mk-lit:initial;--nv-mk-pre:\"(\";--nv-mk-suf:\") \";"),
+        "patching only list_marker must preserve base UpperRoman counter independently: {}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("--nv-mkd:block;--nv-mkc:counter(nv-li,disc) \" \";"),
-        "clearing list_marker in a patch must restore base Disc bullet: {}",
+        ssr.style_css.contains("--nv-mkd-t:block;--nv-mkt:disc;--nv-mk-dsuf:\" \";")
+            && ssr.style_css.contains("--nv-mkd-m:initial;--nv-mk-lit:initial;--nv-mk-pre:initial;--nv-mk-suf:initial;"),
+        "clearing list_marker in a patch must clear template vars and restore base Disc bullet: {}",
         ssr.style_css
     );
     assert!(

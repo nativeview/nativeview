@@ -110,13 +110,13 @@ fn recorder_ring_buffer_evicts_oldest_and_bounds_previews() {
             method: "GET".into(),
             url_or_proc: format!("https://example.com/{i}"),
             status: Some(200),
-            duration_ms: i as u32,
+            duration_ms: nativeview_abi::DurationMs(i as u32),
             req_bytes: 0,
             resp_bytes: 1024,
             headers_summary: "x-long: ".to_owned() + &"a".repeat(500),
             body_preview: "b".repeat(500),
             error: None,
-            timestamp_ms: 1000 + i,
+            timestamp_ms: nativeview_abi::TimestampMs(1000 + i),
             metrics: None,
         });
         assert_eq!(id, i);
@@ -239,7 +239,7 @@ fn devtools_http_client_sync_records_loopback_and_latency() {
     assert_eq!(entries[0].status, Some(200));
     assert_eq!(entries[0].body_preview, "pong");
     assert!(
-        entries[0].duration_ms >= 10,
+        entries[0].duration_ms.0 >= 10,
         "expected simulated latency >= 10ms, got {}",
         entries[0].duration_ms
     );

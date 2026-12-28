@@ -11,3 +11,4 @@
     static int updateLiveActivityFromNative(long, byte[]);
     static int endLiveActivityFromNative(long, byte[]);
 }
+-keep class io.github.nativeview.hybrid.WidgetsHostHostBridge { native <methods>; }

@@ -5,8 +5,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter/src/scene_text_keys.dart';
-
-import 'src/support.dart';
+import 'package:nativeview_flutter/src/scene_text_measure.dart';
 
 const int _wght = 0x77676874;
 const int _wdth = 0x77647468;
@@ -100,6 +99,102 @@ void main() {
         rec.endRecording().dispose();
       }
       painter.dispose();
+    });
+
+    test('placeholder runs reserve exact box dimensions and paragraph box children stay in paintOrder', () {
+      const runs = [
+        NvRunKey('Press ', color: 0xFF000000, size: 16),
+        NvRunKey('\uFFFC', color: 0, size: 16, placeholder: true, placeholderWidth: 64, placeholderHeight: 24, placeholderAlign: 0),
+        NvRunKey(' now', color: 0xFF000000, size: 16),
+      ];
+      final p = nvParagraphPainter(runs, align: TextAlign.start, textDirection: TextDirection.ltr, maxLines: null)..layout();
+      expect(p.width, greaterThanOrEqualTo(64.0));
+      expect(p.height, greaterThanOrEqualTo(24.0));
+      expect(p.inlinePlaceholderBoxes, hasLength(1));
+      expect(p.inlinePlaceholderBoxes!.first.right - p.inlinePlaceholderBoxes!.first.left, closeTo(64.0, 0.5));
+      p.dispose();
+
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 300, 60));
+      final kbd = b.node(const Rect.fromLTWH(48, 4, 64, 24), parent: root);
+      b.paragraph(
+        root,
+        'Press \uFFFC now',
+        [
+          const (textOff: 0, textLen: 6, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, fontWeight: 400, runFlags: 0),
+          (textOff: 6, textLen: 3, nodeId: kbd, color: 0, background: 0, fontSize: 64, fontWeight: 400, runFlags: textRunFlagPlaceholder),
+          const (textOff: 9, textLen: 4, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, fontWeight: 400, runFlags: 0),
+        ],
+      );
+      final tree = NvSceneTree(b.build());
+      expect(tree.paintOrder(tree.s.indexOf(root)), contains(tree.s.indexOf(kbd)),
+          reason: 'inline embedded widget box child of a paragraph root must remain in paintOrder');
+    });
+
+    test('NvFlutterParagraphMeasurer layoutPlaceholders matches wrapped LTR/RTL holes and handles 0-width placeholder', () {
+      final measurer = NvFlutterParagraphMeasurer(devicePixelRatio: () => 1.0);
+      final text = Uint8List.fromList('Press \uFFFC to open command palette \uFFFC and \uFFFC end'.codeUnits);
+      // UTF-8 byte offsets: "Press "=6, "\uFFFC"=3, " to open command palette "=25, "\uFFFC"=3, " and "=5, "\uFFFC"=3, " end"=4
+      final utf8Text = Uint8List.fromList(<int>[
+        ...'Press '.codeUnits, 0xEF, 0xBF, 0xBC,
+        ...' to open command palette '.codeUnits, 0xEF, 0xBF, 0xBC,
+        ...' and '.codeUnits, 0xEF, 0xBF, 0xBC,
+        ...' end'.codeUnits,
+      ]);
+      expect(text.isNotEmpty, isTrue);
+      final para = NvMeasuredParagraph(
+        text: utf8Text,
+        fontFamilies: Uint8List(0),
+        fontSettings: Uint32List(0),
+        runs: const [
+          TextRun(textOff: 0, textLen: 6, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, letterSpacing: 0, lineHeight: 0, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: 0),
+          TextRun(textOff: 6, textLen: 3, nodeId: 10, color: 0, background: 0, fontSize: 56, letterSpacing: 0, lineHeight: 22, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: textRunFlagPlaceholder),
+          TextRun(textOff: 9, textLen: 25, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, letterSpacing: 0, lineHeight: 0, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: 0),
+          TextRun(textOff: 34, textLen: 3, nodeId: 11, color: 0, background: 0, fontSize: 48, letterSpacing: 0, lineHeight: 20, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: textRunFlagPlaceholder),
+          TextRun(textOff: 37, textLen: 5, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, letterSpacing: 0, lineHeight: 0, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: 0),
+          // 0-width empty InlineBlock placeholder must NOT zero out the paragraph!
+          TextRun(textOff: 42, textLen: 3, nodeId: 12, color: 0, background: 0, fontSize: 0, letterSpacing: 0, lineHeight: 16, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 0, fontStyle: 0, textDecoration: 0, runFlags: textRunFlagPlaceholder),
+          TextRun(textOff: 45, textLen: 4, nodeId: 1, color: 0xFF000000, background: 0, fontSize: 16, letterSpacing: 0, lineHeight: 0, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: 0),
+        ],
+        flags: paragraphFlagHasPlaceholders,
+      );
+      final measured = measurer.measure(para, 180.0);
+      expect(measured, isNotNull);
+      expect(measured!.width, greaterThan(60.0));
+      expect(measured.height, greaterThan(30.0));
+
+      final laid = measurer.layoutPlaceholders(para, 180.0);
+      expect(laid, isNotNull);
+      final (sz, boxes) = laid!;
+      expect(sz.height, closeTo(measured.height, 0.5));
+      expect(boxes, hasLength(3));
+      expect(boxes[0].nodeId, 10);
+      expect(boxes[1].nodeId, 11);
+      expect(boxes[2].nodeId, 12);
+      expect(boxes[0].width, closeTo(56.0, 0.5));
+      expect(boxes[1].width, closeTo(48.0, 0.5));
+      expect(boxes[2].width, closeTo(0.0, 0.5));
+      expect(boxes[1].y, greaterThan(boxes[0].y), reason: 'second widget wraps onto lower line');
+      measurer.trim();
+
+      // Centered single-line placeholder must shift X across maxWidth while returning tight width.
+      final centered = NvMeasuredParagraph(
+        text: Uint8List.fromList(<int>[0xEF, 0xBF, 0xBC]),
+        fontFamilies: Uint8List(0),
+        fontSettings: Uint32List(0),
+        runs: const [
+          TextRun(textOff: 0, textLen: 3, nodeId: 20, color: 0, background: 0, fontSize: 40, letterSpacing: 0, lineHeight: 20, fontFamilyOff: 0, fontFamilyLen: 0, fontWeight: 400, lineHeightUnit: 2, fontStyle: 0, textDecoration: 0, runFlags: textRunFlagPlaceholder),
+        ],
+        textAlign: NvTextAlign.center,
+        flags: paragraphFlagHasPlaceholders,
+      );
+      final centeredLaid = measurer.layoutPlaceholders(centered, 200.0);
+      expect(centeredLaid, isNotNull);
+      final (cSz, cBoxes) = centeredLaid!;
+      expect(cSz.width, closeTo(40.0, 1.0), reason: 'tight width stays longest-line width');
+      expect(cBoxes, hasLength(1));
+      expect(cBoxes[0].x, closeTo(80.0, 1.0), reason: 'centered 40px widget inside 200px box starts at x=80');
+      measurer.trim();
     });
   });
 }

@@ -18,6 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["server", "client"]
 server = [
     "dep:nativeview-server",
+    "dep:tungstenite",
     "hyper/server",
     "hyper/http1",
     "hyper/http2",
@@ -46,6 +47,7 @@ client-tls = [
 ]
 
 [dependencies]
+tungstenite = { workspace = true, optional = true }
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true, optional = true }
 http = { workspace = true }

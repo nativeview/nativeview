@@ -10,7 +10,7 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_segmented_control::{
-        SegmentOptionItem, SegmentedControl, SegmentedControlValue, SegmentedOptions,
+        SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedControlValue, SegmentedOptions,
         read_segmented_options,
     };
     use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
@@ -30,7 +30,7 @@ mod native {
             SegmentedControlValue {
                 sizing_labels: opts.sizing_labels(),
                 options: Some(opts.clone()),
-                selected_index: i % 4,
+                selected_index: SegmentIndex(i % 4),
                 disabled: false,
                 label: "Period".to_owned(),
                 tint: Some(Rgba::rgb(37, 99, 235)),
@@ -47,7 +47,8 @@ mod native {
                 for &n in &nodes {
                     if let Some(row) = store.try_row::<SegmentedControl>(black_box(n))
                         && let Some(view) = read_segmented_options(&store, row.options())
-                        && let Some(opt) = view.get(row.selected_index() as usize)
+                        && let Some(idx) = row.selected_index().as_usize()
+                        && let Some(opt) = view.get(idx)
                     {
                         sum += opt.label.len();
                     }

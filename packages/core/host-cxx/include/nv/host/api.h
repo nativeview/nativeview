@@ -12,6 +12,7 @@
 #endif
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #if defined(__cplusplus)
 #define NV_EXTERN_C_BEGIN extern "C" {
@@ -100,6 +101,22 @@ NV_INLINE int nv_ascii_hex(uint8_t c) {
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
   return -1;
+}
+
+/* Packs/unpacks RGBA8888 (`r` in low byte) without host-endian assumptions. */
+NV_INLINE uint32_t nv_rgba_pack(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  return (uint32_t)r | ((uint32_t)g << 8u) | ((uint32_t)b << 16u) | ((uint32_t)a << 24u);
+}
+NV_INLINE uint8_t nv_rgba_r(uint32_t v) { return (uint8_t)(v & 0xFFu); }
+NV_INLINE uint8_t nv_rgba_g(uint32_t v) { return (uint8_t)((v >> 8u) & 0xFFu); }
+NV_INLINE uint8_t nv_rgba_b(uint32_t v) { return (uint8_t)((v >> 16u) & 0xFFu); }
+NV_INLINE uint8_t nv_rgba_a(uint32_t v) { return (uint8_t)((v >> 24u) & 0xFFu); }
+
+/* Zero-initializes `size` bytes at `out` when both `host` and `out` are non-NULL; returns 1 on success. */
+static inline int nv_zero_out_if_valid(const void* host, void* out, size_t size) {
+  if (host == NULL || out == NULL) return 0;
+  memset(out, 0, size);
+  return 1;
 }
 
 /* 1 when `[shift, shift + width)` is a non-empty bit range inside one 32-bit word. */

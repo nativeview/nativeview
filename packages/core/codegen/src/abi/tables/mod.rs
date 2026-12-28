@@ -3,7 +3,11 @@
 //! bit, resource kind, typed default value), and the named value sets, all validated once so every
 //! host constructor accepts them.
 
+pub mod kind;
+pub mod opt;
 pub mod row;
+mod spellings;
+pub(crate) mod templates;
 
 use std::collections::BTreeSet;
 
@@ -97,7 +101,9 @@ impl TableModel<'_> {
 
     /// Resource fields with their `FlatResource::KIND`.
     pub fn resource_fields(&self) -> impl Iterator<Item = (&FieldModel<'_>, U64Split)> {
-        self.fields.iter().filter_map(|f| f.resource_kind.map(|k| (f, k)))
+        self.fields
+            .iter()
+            .filter_map(|f| f.resource_kind.map(|k| (f, k)))
     }
 }
 
@@ -141,7 +147,10 @@ impl FieldModel<'_> {
 
 /// Fields spanning two whole words (`{ offset, len }` / `lo, hi`).
 fn two_word(k: FieldKind) -> bool {
-    matches!(k, FieldKind::Str | FieldKind::U64 | FieldKind::I64 | FieldKind::F64)
+    matches!(
+        k,
+        FieldKind::Str | FieldKind::U64 | FieldKind::I64 | FieldKind::F64
+    )
 }
 
 /// Sign-extends `val` from `width` (`1..=32`) bits into `i32`.
@@ -190,7 +199,11 @@ fn decode_default(desc: &TableDesc, f: &FieldDesc) -> DefaultVal {
             }
         }
         OptEncoding::TagXor => {
-            let niche = if f.kind == FieldKind::GridLine { 0xC000u32 } else { 0x3u32 };
+            let niche = if f.kind == FieldKind::GridLine {
+                0xC000u32
+            } else {
+                0x3u32
+            };
             ((raw & niche) != 0).then_some(raw ^ niche)
         }
         OptEncoding::WideBit => ((raw & 1) != 0).then(|| desc.defaults[usize::from(f.val_word)]),
@@ -245,8 +258,12 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             .enumerate()
             .map(|(i, f)| field_model(desc, i, f, words))
             .collect::<Result<Vec<_>, _>>()?;
-        let event_enum = desc.events.map(|set| event_enum_model(desc, set)).transpose()?;
-        let snake = short.replace('.', "_").to_ascii_lowercase();
+        let event_enum = desc
+            .events
+            .map(|set| event_enum_model(desc, set))
+            .transpose()?;
+        let mut snake = short.replace('.', "_");
+        snake.make_ascii_lowercase();
         let screaming = snake.to_ascii_uppercase();
         out.push(TableModel {
             desc,
@@ -267,9 +284,15 @@ fn is_ident(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<EventEnumModel, CodegenError> {
+fn event_enum_model(
+    desc: &TableDesc,
+    set: &'static ValueSetDesc,
+) -> Result<EventEnumModel, CodegenError> {
     if set.values.is_empty() {
-        return Err(table_error(desc, "the `EventSet` must have at least one variant"));
+        return Err(table_error(
+            desc,
+            "the `EventSet` must have at least one variant",
+        ));
     }
     let stripped = set
         .name
@@ -283,14 +306,24 @@ fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<Even
         .unwrap_or(stripped)
         .to_owned();
     if !is_ident(&name) {
-        return Err(table_error(desc, &format!("invalid `EventSet` enum name `{name}`")));
+        return Err(table_error(
+            desc,
+            &format!("invalid `EventSet` enum name `{name}`"),
+        ));
     }
     let mut variants = Vec::with_capacity(set.values.len());
-    let (mut seen_bits, mut seen_screaming, mut seen_swift, mut seen_dart) =
-        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut seen_bits, mut seen_screaming, mut seen_swift, mut seen_dart) = (
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
     for &(variant, bit) in set.values {
         if !is_ident(variant) {
-            return Err(table_error(desc, &format!("invalid event variant name `{variant}`")));
+            return Err(table_error(
+                desc,
+                &format!("invalid event variant name `{variant}`"),
+            ));
         }
         if !bit.is_power_of_two() {
             return Err(table_error(
@@ -321,14 +354,21 @@ fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<Even
         variants.push((variant, bit.trailing_zeros(), bit));
     }
     let screaming = super::spell::screaming(&name);
-    Ok(EventEnumModel { name, screaming, variants })
+    Ok(EventEnumModel {
+        name,
+        screaming,
+        variants,
+    })
 }
 
 /// The hidden words (explicit mask, `EventSet`) agree with the table flags and stay field-free.
 fn check_table_words(desc: &TableDesc, words: usize) -> Result<(), CodegenError> {
     let flag = |bit: u16| desc.flags & bit != 0;
     if flag(table_flags::INHERITED) != desc.inherited {
-        return Err(table_error(desc, "`inherited` disagrees with `table_flags::INHERITED`"));
+        return Err(table_error(
+            desc,
+            "`inherited` disagrees with `table_flags::INHERITED`",
+        ));
     }
     let has_events = desc.events_word != NO_VAL_WORD;
     if flag(table_flags::HAS_EVENTS) != has_events || desc.events.is_some() != has_events {
@@ -338,13 +378,22 @@ fn check_table_words(desc: &TableDesc, words: usize) -> Result<(), CodegenError>
         ));
     }
     if has_events && (usize::from(desc.events_word) >= words || desc.inherited) {
-        return Err(table_error(desc, "the `EventSet` word is out of range or shares word 0"));
+        return Err(table_error(
+            desc,
+            "the `EventSet` word is out of range or shares word 0",
+        ));
     }
     if desc.events.is_some_and(|set| !set.flags) {
-        return Err(table_error(desc, "the `EventSet` values must be a flag set"));
+        return Err(table_error(
+            desc,
+            "the `EventSet` values must be a flag set",
+        ));
     }
     if desc.inherited && desc.fields.len() > 32 {
-        return Err(table_error(desc, "an inherited table holds at most 32 fields"));
+        return Err(table_error(
+            desc,
+            "an inherited table holds at most 32 fields",
+        ));
     }
     Ok(())
 }
@@ -359,7 +408,10 @@ fn field_model<'a>(
     let (span, shape_ok) = if two_word(f.kind) {
         (2, f.shift == 0 && f.bits == 64)
     } else {
-        (1, (1..=32).contains(&f.bits) && u32::from(f.shift) + u32::from(f.bits) <= 32)
+        (
+            1,
+            (1..=32).contains(&f.bits) && u32::from(f.shift) + u32::from(f.bits) <= 32,
+        )
     };
     if !shape_ok || usize::from(f.word) + span > words {
         return bad("does not fit its row");
@@ -370,9 +422,16 @@ fn field_model<'a>(
     {
         return bad("has a value word that disagrees with its `Option` encoding");
     }
-    let hidden = [desc.inherited.then_some(0), (desc.events_word != NO_VAL_WORD).then_some(desc.events_word)];
+    let hidden = [
+        desc.inherited.then_some(0),
+        (desc.events_word != NO_VAL_WORD).then_some(desc.events_word),
+    ];
     let touched = f.word..f.word + span as u8;
-    if hidden.into_iter().flatten().any(|w| touched.contains(&w) || wide && w == f.val_word) {
+    if hidden
+        .into_iter()
+        .flatten()
+        .any(|w| touched.contains(&w) || wide && w == f.val_word)
+    {
         return bad("overlaps the explicit-mask or `EventSet` word");
     }
     if f.no_inherit && !desc.inherited {
@@ -388,7 +447,11 @@ fn field_model<'a>(
         desc: f,
         bits: if two_word(f.kind) { 32 } else { f.bits },
         val_word: f.val_word,
-        explicit_bit: if desc.inherited { index as u8 } else { NO_VAL_WORD },
+        explicit_bit: if desc.inherited {
+            index as u8
+        } else {
+            NO_VAL_WORD
+        },
         inherits: desc.inherited && !f.no_inherit,
         resource_kind,
         default,
@@ -419,9 +482,20 @@ pub fn value_sets_with_core(
         }
     }
     for t in tables {
-        let fields = t.desc.fields.iter().filter_map(|f| f.values.map(|set| (set, Some(f))));
-        for (set, field) in t.desc.events.map(|set| (set, None)).into_iter().chain(fields) {
-            let fail = |why: String| table_error(t.desc, &format!("value set `{}`: {why}", set.name));
+        let fields = t
+            .desc
+            .fields
+            .iter()
+            .filter_map(|f| f.values.map(|set| (set, Some(f))));
+        for (set, field) in t
+            .desc
+            .events
+            .map(|set| (set, None))
+            .into_iter()
+            .chain(fields)
+        {
+            let fail =
+                |why: String| table_error(t.desc, &format!("value set `{}`: {why}", set.name));
             if let Some(f) = field
                 && let Some(&(name, _)) = set.values.iter().find(|&&(_, v)| !fits(f, v))
             {
@@ -458,7 +532,9 @@ pub fn validate_shared_value_sets(
     let mut out: Vec<&'static ValueSetDesc> = Vec::with_capacity(sets.len());
     let mut constants = BTreeSet::new();
     for &set in sets {
-        let fail = |why: String| CodegenError::validation(format!("shared value set `{}`: {why}", set.name));
+        let fail = |why: String| {
+            CodegenError::validation(format!("shared value set `{}`: {why}", set.name))
+        };
         if let Some(seen) = out.iter().find(|s| s.name == set.name) {
             if *seen != set {
                 return Err(fail("defined twice differently".into()));
@@ -478,7 +554,8 @@ pub fn merge_shared_value_sets(
     core_sets: &[&'static ValueSetDesc],
     extra_shared: &[&'static ValueSetDesc],
 ) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
-    let mut merged: Vec<&'static ValueSetDesc> = Vec::with_capacity(core_sets.len() + extra_shared.len());
+    let mut merged: Vec<&'static ValueSetDesc> =
+        Vec::with_capacity(core_sets.len() + extra_shared.len());
     merged.extend_from_slice(core_sets);
     merged.extend_from_slice(extra_shared);
     validate_shared_value_sets(&merged)
@@ -497,7 +574,11 @@ fn fits(f: &FieldDesc, v: u32) -> bool {
 
 fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(), String> {
     let prefix = super::spell::screaming(set.name);
-    if !is_ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
+    if !is_ident(set.name)
+        || set.values.is_empty()
+        || prefix == "TABLE"
+        || prefix.starts_with("TABLE_")
+    {
         return Err("needs an identifier name outside `TABLE*` and at least one value".into());
     }
     let (mut swift, mut dart, mut values) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
@@ -506,8 +587,12 @@ fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(),
         if !is_ident(name) || !constants.insert(constant.clone()) {
             return Err(format!("bad or duplicate name `{name}` (NV_{constant})"));
         }
-        if !swift.insert(super::spell::swift::variant(name)) || !dart.insert(super::spell::dart::variant(name)) {
-            return Err(format!("name `{name}` collides with another member once escaped"));
+        if !swift.insert(super::spell::swift::variant(name))
+            || !dart.insert(super::spell::dart::variant(name))
+        {
+            return Err(format!(
+                "name `{name}` collides with another member once escaped"
+            ));
         }
         if !values.insert(value) {
             return Err(format!("duplicate value {value} (`{name}`)"));
@@ -521,92 +606,4 @@ fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(),
 
 pub(super) fn table_error(desc: &TableDesc, why: &str) -> CodegenError {
     CodegenError::validation(format!("table `{}`: {why}", desc.name))
-}
-
-/// `FieldKind` as spelled by each host runtime's enum.
-pub mod kind {
-    use nativeview_abi::table::FieldKind;
-
-    /// `(kind, C, Swift / Dart, TypeScript, Java)`.
-    type Row = (FieldKind, &'static str, &'static str, &'static str, &'static str);
-
-    const NAMES: [Row; 14] = [
-        (FieldKind::U32, "NV_FIELD_U32", "u32", "U32", "U32"),
-        (FieldKind::I32, "NV_FIELD_I32", "i32", "I32", "I32"),
-        (FieldKind::F32, "NV_FIELD_F32", "f32", "F32", "F32"),
-        (FieldKind::Bool, "NV_FIELD_BOOL", "bool", "Bool", "BOOL"),
-        (FieldKind::Enum, "NV_FIELD_ENUM", "enumeration", "Enum", "ENUM"),
-        (FieldKind::Color, "NV_FIELD_COLOR", "color", "Color", "COLOR"),
-        (FieldKind::Length, "NV_FIELD_LENGTH", "length", "Length", "LENGTH"),
-        (FieldKind::Str, "NV_FIELD_STR", "str", "Str", "STR"),
-        (FieldKind::Resource, "NV_FIELD_RESOURCE", "resource", "Resource", "RESOURCE"),
-        (FieldKind::Node, "NV_FIELD_NODE", "node", "Node", "NODE"),
-        (FieldKind::U64, "NV_FIELD_U64", "u64", "U64", "U64"),
-        (FieldKind::I64, "NV_FIELD_I64", "i64", "I64", "I64"),
-        (FieldKind::F64, "NV_FIELD_F64", "f64", "F64", "F64"),
-        (FieldKind::GridLine, "NV_FIELD_GRID_LINE", "gridLine", "GridLine", "GRID_LINE"),
-    ];
-
-    fn row(k: FieldKind) -> Row {
-        NAMES[k as usize]
-    }
-
-    pub fn c(k: &FieldKind) -> &'static str { row(*k).1 }
-    pub fn swift(k: &FieldKind) -> &'static str { row(*k).2 }
-    pub fn java(k: &FieldKind) -> &'static str { row(*k).4 }
-
-    pub fn dart(k: &FieldKind) -> &'static str {
-        match k {
-            FieldKind::Bool => "boolean",
-            _ => row(*k).2,
-        }
-    }
-
-    pub fn ts(k: &FieldKind) -> &'static str { row(*k).3 }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn names_are_indexed_by_discriminant() {
-            for (i, row) in super::NAMES.iter().enumerate() {
-                assert_eq!(row.0 as usize, i);
-            }
-        }
-    }
-}
-
-/// `OptEncoding` as spelled by each host runtime's enum.
-pub mod opt {
-    use nativeview_abi::table::OptEncoding;
-
-    /// `(encoding, C, Swift / Dart, TypeScript, Java)`.
-    type Row = (OptEncoding, &'static str, &'static str, &'static str, &'static str);
-
-    const NAMES: [Row; 6] = [
-        (OptEncoding::Required, "NV_OPT_REQUIRED", "required", "Required", "REQUIRED"),
-        (OptEncoding::ZeroNiche, "NV_OPT_ZERO_NICHE", "zeroNiche", "ZeroNiche", "ZERO_NICHE"),
-        (OptEncoding::Bit0Present, "NV_OPT_BIT0_PRESENT", "bit0Present", "Bit0Present", "BIT0_PRESENT"),
-        (OptEncoding::PlusOne, "NV_OPT_PLUS_ONE", "plusOne", "PlusOne", "PLUS_ONE"),
-        (OptEncoding::TagXor, "NV_OPT_TAG_XOR", "tagXor", "TagXor", "TAG_XOR"),
-        (OptEncoding::WideBit, "NV_OPT_WIDE_BIT", "wideBit", "WideBit", "WIDE_BIT"),
-    ];
-
-    fn row(o: OptEncoding) -> Row {
-        NAMES[o as usize]
-    }
-
-    pub fn c(o: &OptEncoding) -> &'static str { row(*o).1 }
-    pub fn swift(o: &OptEncoding) -> &'static str { row(*o).2 }
-    pub fn java(o: &OptEncoding) -> &'static str { row(*o).4 }
-    pub fn ts(o: &OptEncoding) -> &'static str { row(*o).3 }
-
-    #[cfg(test)]
-    mod tests {
-        #[test]
-        fn names_are_indexed_by_discriminant() {
-            for (i, row) in super::NAMES.iter().enumerate() {
-                assert_eq!(row.0 as usize, i);
-            }
-        }
-    }
 }

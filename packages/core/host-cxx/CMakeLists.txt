@@ -14,7 +14,7 @@ target_include_directories(nv_host_cxx INTERFACE
 )
 target_compile_features(nv_host_cxx INTERFACE c_std_11 cxx_std_20)
 if(WIN32)
-  target_link_libraries(nv_host_cxx INTERFACE ws2_32)
+  target_link_libraries(nv_host_cxx INTERFACE ws2_32 dwmapi)
 endif()
 
 # Header-only showcase self-test and host-test helpers (`nv/host/testing/*.hpp`).
@@ -87,6 +87,8 @@ if(NV_HOST_CXX_BUILD_TESTS)
     trackpad:trackpad
     service_registry:runtime/service_registry
     clip_geometry:scene/clip_geometry
+    sticky:scene/sticky
+    environment:runtime/environment
   )
     string(REPLACE ":" ";" _parts "${_entry}")
     list(GET _parts 0 _suite)
@@ -104,6 +106,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
   endforeach()
   target_link_libraries(nv_host_hot_patch_test PRIVATE nv_host_test_support)
   target_link_libraries(nv_host_flat_records_test PRIVATE nv_host_test_support)
+  target_link_libraries(nv_host_sticky_test PRIVATE nv_host_test_support)
 
   # Heap allocation & copy-count guard (uses ASan malloc hooks when sanitized, global `operator new` otherwise).
   add_executable(nv_host_direct_hybrid_alloc_test tests/codec/direct_hybrid_alloc.cpp)
@@ -193,7 +196,6 @@ if(NV_HOST_CXX_BUILD_TESTS)
       scene_text_slab:scene/text_slab
       window_manager:runtime/window_manager
       component_registry:runtime/component_registry
-      environment:runtime/environment
       managed_window_ops:runtime/managed_window_ops
     )
       string(REPLACE ":" ";" _parts "${_entry}")

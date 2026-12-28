@@ -93,6 +93,9 @@ const GENERATED_TABLE_MEMBERS: &[(&str, &str)] = &[
     ("words", "words"),
     ("dense", "dense"),
     ("flags", "flags"),
+    ("realization_priority", "realizationPriority"),
+    ("word_effects", "wordEffects"),
+    ("desc", "desc"),
     ("str_words", "strWords"),
     ("resource_words", "resourceWords"),
     ("events_word", "eventsWord"),
@@ -124,11 +127,7 @@ pub(super) fn abi_on(
     files: &[&AbiFileDescriptor],
     records: &[RecordLayout<'_>],
 ) -> Result<(), CodegenError> {
-    let mut known: BTreeSet<&str> = base_records
-        .iter()
-        .chain(records)
-        .map(|r| r.name)
-        .collect();
+    let mut known: BTreeSet<&str> = base_records.iter().chain(records).map(|r| r.name).collect();
     let mut callbacks: BTreeSet<&str> = BTreeSet::new();
     let enums: BTreeSet<&str> = base_files
         .iter()
@@ -187,7 +186,13 @@ pub(super) fn abi_on(
             for p in cb.params {
                 check_type(p.ty, Position::Param, &known, "callback", cb.name)?;
             }
-            check_type(cb.return_type, Position::Return, &known, "callback", cb.name)?;
+            check_type(
+                cb.return_type,
+                Position::Return,
+                &known,
+                "callback",
+                cb.name,
+            )?;
         }
         for v in file.vtables {
             for h in v.header_fields {

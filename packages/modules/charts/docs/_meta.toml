@@ -1,4 +1,5 @@
 index = "Overview"
 getting-started = "Getting Started & App Wiring"
-types-and-styling = "Chart Types, Axes & Palettes"
+types-and-styling = "Chart Types & Styling"
+treemap-and-heatmap = "Treemaps, Heatmaps & Axes"
 testing-and-platforms = "Testing & Platform Support"

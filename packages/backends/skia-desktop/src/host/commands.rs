@@ -31,6 +31,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for &sid in self.surface_to_window.keys() {
             self.host_services.remove_surface_scale(sid);
         }
+        self.host_services.set_primary_window(None);
         self.windows.clear();
         self.headless_surfaces.clear();
         self.surface_to_window.clear();
@@ -305,6 +306,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         } else {
                             apply_window_state(&sw.window, state);
                         }
+                        if sw.sync_display_corners() {
+                            sw.request_redraw();
+                        }
                     }
                 }
             }
@@ -319,7 +323,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             DesktopSceneCommand::SetDecorations { surface_id, decorated } => {
-                if let Some(sw) = self.window_for_surface(surface_id) { sw.window.set_decorations(decorated); }
+                if let Some(wid) = self.window_id_for_surface(surface_id)
+                    && let Some(sw) = self.windows.get_mut(&wid)
+                {
+                    sw.window.set_decorations(decorated);
+                    if sw.sync_display_corners() {
+                        sw.request_redraw();
+                    }
+                }
             }
             DesktopSceneCommand::StartDragWindow { surface_id } => {
                 if let Some(sw) = self.window_for_surface(surface_id) { let _ = sw.window.drag_window(); }

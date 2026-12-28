@@ -8,7 +8,7 @@
 
 use std::any::TypeId;
 use std::collections::VecDeque;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::Key64;
 use rustc_hash::FxHashMap;
@@ -80,6 +80,7 @@ pub struct ResourceStore {
     words: SpanPool<u32>,
     children: SpanPool<ResourceId>,
     dedup: FxHashMap<(u64, u64), ResourceId>,
+    shared_bytes: FxHashMap<ResourceId, Arc<[u8]>>,
     /// FIFO so a freed slot is reused as late as possible, maximizing the window in which a stale
     /// `ResourceId` still meets its own (bumped) generation instead of a recycled one.
     free: VecDeque<u32>,
@@ -104,6 +105,7 @@ impl Default for ResourceStore {
             words: SpanPool::default(),
             children: SpanPool::default(),
             dedup: FxHashMap::default(),
+            shared_bytes: FxHashMap::default(),
             free: VecDeque::new(),
             pending_free: Vec::new(),
             defined: Vec::new(),
@@ -263,6 +265,7 @@ impl ResourceStore {
             }
             e.refs -= 1;
             if e.refs == 0 {
+                self.shared_bytes.remove(&cur);
                 if (e.flags & RES_EPHEMERAL) == 0
                     && self.dedup.get(&(e.kind.0, e.hash)).copied() == Some(cur)
                 {
@@ -315,6 +318,14 @@ impl ResourceStore {
             }
         });
         ok
+    }
+
+    /// Retained zero-copy `Arc<[u8]>` attached to live resource `id`, if any.
+    #[inline]
+    pub fn shared_bytes(&self, id: ResourceId) -> Option<Arc<[u8]>> {
+        self.is_live(id)
+            .then(|| self.shared_bytes.get(&id).cloned())
+            .flatten()
     }
 
     /// Raw flat `u32` words of `id` (if occupied with matching generation).

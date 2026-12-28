@@ -502,6 +502,20 @@ fn fragment_wrappers(lang: ApiLanguage) -> &'static [(&'static str, &'static str
     }
 }
 
+fn walk_type_identifiers<'a, 's>(ctx: &mut SemanticContext<'a, 's>, node: Node<'_>) {
+    match node.kind() {
+        "type_identifier" => {
+            ctx.resolve_type_ident(node);
+        }
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                walk_type_identifiers(ctx, child);
+            }
+        }
+    }
+}
+
 fn count_errors(node: Node<'_>) -> usize {
     if !node.has_error() {
         return 0;
@@ -557,12 +571,12 @@ pub(crate) fn analyze<'a>(
     let mut ctx = SemanticContext::new(index, scope, &parsed_src, base_offset, source.len());
     let root = tree.root_node();
     match scope.language {
-        ApiLanguage::Rust => rust::walk(&mut ctx, root),
-        ApiLanguage::Swift => swift::walk(&mut ctx, root),
-        ApiLanguage::Kotlin => kotlin::walk(&mut ctx, root),
-        ApiLanguage::Dart => dart::walk(&mut ctx, root),
-        ApiLanguage::Cpp => cpp::walk(&mut ctx, root),
-        ApiLanguage::TypeScript => typescript::walk(&mut ctx, root),
+        ApiLanguage::Rust => { let _ = rust::eval(&mut ctx, root, None, &[]); }
+        ApiLanguage::Swift => { let _ = swift::eval(&mut ctx, root, None, &[]); }
+        ApiLanguage::Kotlin => { let _ = kotlin::eval(&mut ctx, root, None, &[]); }
+        ApiLanguage::Dart => { let _ = dart::eval(&mut ctx, root, None, &[]); }
+        ApiLanguage::Cpp => { let _ = cpp::eval(&mut ctx, root, None, &[]); }
+        ApiLanguage::TypeScript => { let _ = typescript::eval(&mut ctx, root, None, &[]); }
     }
     ctx.refs.sort_by_key(|r| r.range.start);
     ctx.refs.dedup_by(|b, a| b.range.start < a.range.end);

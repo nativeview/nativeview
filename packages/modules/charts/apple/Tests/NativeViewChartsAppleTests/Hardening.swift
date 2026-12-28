@@ -132,11 +132,11 @@ final class NvChartsAppleHardeningTests: XCTestCase {
     func testRejectsAllSeventeenOpViolationsAndMalformedWireCases() {
         let one = Float(1).bitPattern
         let badOps: [[UInt32]] = [
-            [1, 4, 0, 0],                                                   // AxisLabel: axis > 3
+            [1, 8, 0, 0],                                                   // AxisLabel: axis > 7
             [1, NvChartSpecModel.axisX, NvChartSpecModel.maxAxisLabels, 0], // AxisLabel: idx >= 4096
             [2, NvChartSpecModel.maxChartSeries, 0, 0, 0],                 // SeriesMeta: series_idx >= 256
             [2, 0, NvChartSpecModel.colorSlotCount, 0, 0],                 // SeriesMeta: color_slot >= 14
-            [2, 0, 0, 1 << 4, 0],                                           // SeriesMeta: flags & ~0b11 != 0
+            [2, 0, 0, 1 << 7, 0],                                           // SeriesMeta: flags & ~0x7f != 0
             [3, NvChartSpecModel.maxChartSeries, 0, one, 0],               // DataPoint: series_idx >= 256
             [4, 2, one, 0, 0, 0],                                           // ReferenceLine: axis > 1
             [4, NvChartSpecModel.axisY, one, NvChartSpecModel.colorSlotCount, 0, 0], // ReferenceLine: slot >= 14

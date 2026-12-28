@@ -390,15 +390,7 @@ impl UpdateApplier for PlatformBridgeApplier {
     }
 
     fn can_apply(&self, kind: UpdateKind, origin: InstallOrigin) -> bool {
-        kind == UpdateKind::StoreNative
-            && matches!(
-                origin,
-                InstallOrigin::IosAppStore
-                    | InstallOrigin::MacAppStore
-                    | InstallOrigin::GooglePlay
-                    | InstallOrigin::MicrosoftStore
-                    | InstallOrigin::MsixSideload
-            )
+        kind == UpdateKind::StoreNative && crate::providers::store::is_store_origin(origin)
     }
 
     fn preflight_verify(&self, _staged: &StagedPayload) -> Result<(), UpdaterError> {

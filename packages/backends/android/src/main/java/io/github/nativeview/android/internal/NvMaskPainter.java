@@ -7,11 +7,16 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
+import android.os.Build;
 import android.util.Base64;
 
+import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.generated.NvMaskImageView;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
@@ -38,6 +43,16 @@ public final class NvMaskPainter {
     private Shader shader;
     private boolean shaderBuilt;
     private float shaderW, shaderH;
+    private Path[] cutoutPaths;
+    private boolean[] cutoutValid;
+    private boolean cutoutBuilt;
+    private float cutoutW, cutoutH, cutoutDensity;
+    private Path legacyInvPath;
+    private Rect legacyClipRect;
+    private RectF legacyEnclosing, legacyShapeBounds;
+
+    /** Test hook: forces the API &lt; 26 {@code EVEN_ODD} inverse-clip fallback on any SDK level. */
+    static boolean forceLegacyClipOut;
 
     public NvMaskPainter() { paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN)); }
 
@@ -48,10 +63,127 @@ public final class NvMaskPainter {
         shader = null;
         paint.setShader(null); // It holds the decoded image.
         shaderBuilt = false;
+        cutoutBuilt = false;
         return true;
     }
 
     public boolean isActive() { return mask != null; }
+
+    /** Whether the active mask is a zero-{@code saveLayer} subtractive shape cutout. */
+    public boolean isCutout() { return mask != null && mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT; }
+
+    /** Whether {@code mask} is a cutout mask that also clips paint and hit-testing to the border box. */
+    public static boolean clipsToBox(NvMaskImageView mask) {
+        return mask != null
+                && mask.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT
+                && (mask.cutoutFlags & NvRuntimeAbi.MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0;
+    }
+
+    /** Whether a cutout mask also clips paint to the node's border box. */
+    public boolean clipToBox() {
+        return clipsToBox(mask);
+    }
+
+    /**
+     * Returns {@code false} when {@code mask} is a cutout mask that excludes local point
+     * {@code (x, y)} in {@code (0..w, 0..h)} px (outside the box when {@code clip_to_box} is set,
+     * or inside any cutout shape); {@code true} otherwise.
+     */
+    public static boolean containsPoint(
+            NvMaskImageView mask, float x, float y, float w, float h, float density) {
+        if (mask == null || mask.tag != NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT) return true;
+        final boolean clipToBox = (mask.cutoutFlags & NvRuntimeAbi.MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0;
+        if (!(w > 0f) || !(h > 0f)) return !clipToBox;
+        if (clipToBox && !(x >= 0f && y >= 0f && x <= w && y <= h)) return false;
+        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        final int count = mask.cutoutCount;
+        for (int i = 0; i < count; i++) {
+            if (BoxShapeNative.containsPointScaled(mask.cutoutShapeBytes(i), x, y, w, h, d)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether local point {@code (x, y)} inside {@code (0..w, 0..h)} px passes an active cutout mask. */
+    public boolean containsPoint(float x, float y, float w, float h) {
+        return containsPoint(mask, x, y, w, h, cutoutBuilt ? cutoutDensity : 1f);
+    }
+
+    /** Density-aware variant of {@link #containsPoint(float, float, float, float)}. */
+    public boolean containsPoint(float x, float y, float w, float h, float density) {
+        return containsPoint(mask, x, y, w, h, density);
+    }
+
+    /** Subtracts all {@code 1..=64} cutout shapes from {@code canvas}'s clip at {@code (x, y, w, h)} (density 1). */
+    public void clipOut(Canvas canvas, float x, float y, float w, float h) {
+        clipOut(canvas, x, y, w, h, 1f);
+    }
+
+    /**
+     * Applies De Morgan subtractive clipping for all {@code 1..=64} cutout shapes of an active
+     * {@code MASK_IMAGE_TAG_CUTOUT} mask with zero {@code saveLayer} allocations.
+     *
+     * <p>Caller must bracket with {@link Canvas#save()} / {@link Canvas#restoreToCount(int)}.
+     */
+    public void clipOut(Canvas canvas, float x, float y, float w, float h, float density) {
+        if (!isCutout() || !(w > 0f) || !(h > 0f)) return;
+        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        final int count = mask.cutoutCount;
+        if (!cutoutBuilt || cutoutW != w || cutoutH != h || cutoutDensity != d) {
+            if (cutoutPaths == null || cutoutPaths.length < count) {
+                final Path[] next = new Path[count];
+                if (cutoutPaths != null) System.arraycopy(cutoutPaths, 0, next, 0, cutoutPaths.length);
+                for (int i = cutoutPaths == null ? 0 : cutoutPaths.length; i < count; i++) next[i] = new Path();
+                cutoutPaths = next;
+                cutoutValid = new boolean[count];
+            }
+            for (int i = 0; i < count; i++) {
+                cutoutValid[i] = NvBoxContour.shapePath(
+                        cutoutPaths[i], mask.cutoutShapeBytes(i), 0f, 0f, w, h, 0f, d);
+            }
+            cutoutW = w;
+            cutoutH = h;
+            cutoutDensity = d;
+            cutoutBuilt = true;
+        }
+        final boolean shifted = x != 0f || y != 0f;
+        if (shifted) canvas.translate(x, y);
+        if (clipToBox()) canvas.clipRect(0f, 0f, w, h);
+        final boolean useClipOutPath = !forceLegacyClipOut && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
+        for (int i = 0; i < count; i++) {
+            if (!cutoutValid[i]) continue;
+            if (useClipOutPath) {
+                canvas.clipOutPath(cutoutPaths[i]);
+            } else {
+                clipOutEvenOddLegacy(canvas, cutoutPaths[i], w, h);
+            }
+        }
+        if (shifted) canvas.translate(-x, -y);
+    }
+
+    private void clipOutEvenOddLegacy(Canvas canvas, Path cutout, float w, float h) {
+        if (legacyInvPath == null) {
+            legacyInvPath = new Path();
+            legacyClipRect = new Rect();
+            legacyEnclosing = new RectF();
+            legacyShapeBounds = new RectF();
+        }
+        if (canvas.getClipBounds(legacyClipRect)) {
+            legacyEnclosing.set(legacyClipRect);
+            legacyEnclosing.union(0f, 0f, w, h);
+        } else {
+            legacyEnclosing.set(-100000f, -100000f, w + 100000f, h + 100000f);
+        }
+        cutout.computeBounds(legacyShapeBounds, true);
+        legacyEnclosing.union(legacyShapeBounds);
+        legacyEnclosing.inset(-4f, -4f);
+        legacyInvPath.rewind();
+        legacyInvPath.setFillType(Path.FillType.EVEN_ODD);
+        legacyInvPath.addRect(legacyEnclosing, Path.Direction.CW);
+        legacyInvPath.addPath(cutout);
+        canvas.clipPath(legacyInvPath);
+    }
 
     /** Keeps of the current layer what the mask shows of the box at {@code (x, y, w, h)} px. */
     public void paint(Canvas canvas, float x, float y, float w, float h) {

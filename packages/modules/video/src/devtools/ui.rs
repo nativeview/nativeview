@@ -57,7 +57,7 @@ pub(super) fn build_tab_view(
         move |&(_, _, selected, dark_mode, _, _)| {
             let p = DtPalette::for_mode(dark_mode);
             let players = cache.lock().unwrap_or_else(|e| e.into_inner()).players.clone();
-            let attached: HashSet<u32> = players.iter().map(|pl| pl.session_id).collect();
+            let attached: HashSet<u32> = players.iter().map(|pl| pl.session_id.0).collect();
             let playing = players
                 .iter()
                 .filter(|pl| pl.playback.is_some_and(|s| s.state == VideoPlaybackState::Playing))
@@ -79,7 +79,7 @@ pub(super) fn build_tab_view(
                 players
                     .into_iter()
                     .map(|pl| {
-                        let is_selected = selected == Some(pl.node_id);
+                        let is_selected = selected == Some(pl.node_id.raw());
                         render_player_card(&pl, is_selected, p)
                     })
                     .collect()
@@ -94,7 +94,7 @@ pub(super) fn build_tab_view(
                 let orphans: Vec<_> = rec
                     .sessions()
                     .into_iter()
-                    .filter(|s| !attached.contains(&s.session_id))
+                    .filter(|s| !attached.contains(&s.session_id.0))
                     .collect();
                 if !orphans.is_empty() {
                     let orphan_rows = orphans
@@ -154,7 +154,7 @@ pub(super) fn build_node_section(
         .unwrap_or_else(|e| e.into_inner())
         .inspected_node
         .clone()
-        .filter(|e| e.node_id == node_id.raw())?;
+        .filter(|e| e.node_id == node_id)?;
 
     let pal = move || ctx.palette();
     let p = ctx.palette();
@@ -345,7 +345,10 @@ fn render_log_row(entry: VideoLogEntry, p: DtPalette) -> AnyView {
     let (fg, bg) = match entry.kind {
         VideoEventKind::Error => (p.error, p.error_bg),
         VideoEventKind::Ready => (p.success, p.success_bg),
-        VideoEventKind::StateChanged | VideoEventKind::Progress | VideoEventKind::Ended => (p.tag, p.bg),
+        VideoEventKind::StateChanged
+        | VideoEventKind::Progress
+        | VideoEventKind::Ended
+        | VideoEventKind::PipChanged => (p.tag, p.bg),
     };
 
     Node::new()

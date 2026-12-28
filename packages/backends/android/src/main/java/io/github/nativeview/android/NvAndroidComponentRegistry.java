@@ -16,18 +16,37 @@ import java.util.function.IntConsumer;
  */
 public final class NvAndroidComponentRegistry {
     private final SlotRegistry<NvAndroidComponent> slots = new SlotRegistry<>();
+    private boolean reducedMotion;
+
+    /** Delivers the current motion setting to existing and newly registered painters. */
+    public void setReducedMotion(boolean reduced) {
+        if (reducedMotion == reduced) return;
+        reducedMotion = reduced;
+        for (NvAndroidComponent component : slots.values()) syncMotion(component);
+    }
+
+    private void syncMotion(NvAndroidComponent component) {
+        if (component instanceof NvAndroidPaintComponent) {
+            ((NvAndroidPaintComponent) component).setReducedMotion(reducedMotion);
+        }
+    }
+
     private boolean hasPaint, hasNativeView, hasNativeTypoWatcher, hasNativeChildWatcher;
 
     /** Registers {@code component} for its {@link NvAndroidComponent#tableKey()}; returns {@code this}. */
     public NvAndroidComponentRegistry register(NvAndroidComponent component) {
         Objects.requireNonNull(component, "component");
+        syncMotion(component);
         slots.register(component.tableKey(), component);
         return this;
     }
 
     /** Copies all registrations from {@code other} into this registry. */
     public NvAndroidComponentRegistry registerAll(NvAndroidComponentRegistry other) {
-        if (other != null) slots.registerAll(other.slots);
+        if (other != null) {
+            slots.registerAll(other.slots);
+            for (NvAndroidComponent component : other.slots.values()) syncMotion(component);
+        }
         return this;
     }
 

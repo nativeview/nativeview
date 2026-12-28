@@ -450,6 +450,8 @@ impl DryRunScratch {
             resp_pass_gen: self.resp_pass_gen,
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],
+            placeholder_meta: None,
+            placeholder_scratch: None,
             box_edges: None,
             hoisted: None,
             box_children: inherit.box_children,

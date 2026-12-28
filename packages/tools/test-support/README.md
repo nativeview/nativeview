@@ -13,6 +13,10 @@ Shared, dev-only test tooling for the workspace.
   reads the subtree under a `test_id`, `live_texts` lists every live node's text in slot order and
   `has_live_text` checks those for an exact match. `TextScope::All` reads every node, `Accessible`
   skips `aria-hidden` subtrees and `Visible` skips `display: none` subtrees.
+- `skip`: canonical test-skip helper (`skip`, `skip_required_in_ci`, `require_env_var`,
+  `SKIP_REPORT_ENV`). Enforces `NV_REQUIRE_<TOOL>` / `NV_REQUIRE_ALL` / `CI` and appends skipped
+  tests to the `NV_SKIP_REPORT` TSV file summarized by `scripts/check-all.sh` and
+  `scripts/test-affected.sh` (`[INV:no-silent-test-skips]`).
 - `web_fixtures`: `<select>` base-value parity cases shared by the Web backend's hydration unit
   test and the `issues-probes` live Chrome probe.
 

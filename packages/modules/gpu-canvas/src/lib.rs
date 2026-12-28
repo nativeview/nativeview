@@ -80,7 +80,7 @@ pub mod spec;
 pub mod surface;
 
 pub use atlas::{GlyphAtlas, GlyphMetrics};
-pub use bridge::Scene2DTarget;
+pub use bridge::{curved_control, Scene2DTarget};
 pub use camera::{Camera2D, CameraUniform};
 #[cfg(feature = "devtools")]
 pub use devtools::{
@@ -113,8 +113,8 @@ pub use spec::{
     NV_MOD_GPU_SURFACE_SERVICE_ID,
 };
 pub use surface::{
-    cpu_rgba_lease, gpu_surface_texture_id, GpuSurface, GpuSurfaceFrameHub, GpuSurfaceValue,
-    CPU_FRAME_DESCRIPTOR_REPR_C_LEN, GPU_FRAME_DESCRIPTOR_REPR_C_LEN,
+    cpu_rgba_lease, gpu_surface_texture_id, GpuSurface, GpuSurfaceFrameHub, GpuSurfaceId,
+    GpuSurfaceValue, CPU_FRAME_DESCRIPTOR_REPR_C_LEN, GPU_FRAME_DESCRIPTOR_REPR_C_LEN,
     GPU_SURFACE_CAPABILITIES_REPR_C_LEN, GPU_SURFACE_TEXTURE_TAG,
 };
 #[cfg(feature = "view")]

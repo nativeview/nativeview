@@ -4,13 +4,12 @@ use nativeview_abi::num::canonical_f32;
 use nativeview_abi::{xxh64, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    paragraph_runs, paragraph_text_str, LaidOutScene,
-    StackingStyleSource, StoreLayoutEngine,
+    paragraph_runs, paragraph_text_str, LaidOutScene, StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent,
+    BackgroundFillRes, BorderStyle, BoxShadows, Position, Scroll, TextContent,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -28,8 +27,8 @@ use crate::hooks::{
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
     outline_outset_px_of, ring_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx,
-    ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
-    TF_SHOW_SCROLLBARS,
+    ScrollPropertyNode, TransformNode, SCROLL_FLAG_RTL, TF_HAS_TRANSFORM, TF_IS_STICKY,
+    TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use crate::sync::CompositorStackingStyleSource;
 
@@ -212,7 +211,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             axes,
         );
         let fading_edge_length = self.layout_scene.effective_fading_edge_length(self.store, id);
-        let allow_axes = u8::from(axes.0) | (u8::from(axes.1) << 1);
+        let is_rtl = self.layout_scene.style_cascade().is_rtl(self.store, id);
+        let allow_axes = u8::from(axes.0)
+            | (u8::from(axes.1) << 1)
+            | if is_rtl { SCROLL_FLAG_RTL } else { 0 };
         ScrollPropertyNode {
             scroll_shift_x,
             scroll_shift_y,
@@ -276,7 +278,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         if is_sticky {
             tf_node.flags |= TF_IS_STICKY;
         }
-        if nativeview_layout::shows_scrollbars(self.store, id) {
+        if style_src.shows_scrollbars(self.store, id) {
             tf_node.flags |= TF_SHOW_SCROLLBARS;
         }
         if top_layer_box.is_some() {
@@ -374,10 +376,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         arenas.ops_scratch.clear();
         std::mem::swap(&mut arenas.ops, &mut arenas.ops_scratch);
 
-        // 1. Outer box shadows (separate span so replay culls shadows with blur/spread padding).
+        // 1. Outer box shadows (CSS paints list back-to-front so index 0 is topmost).
         let shadow_start = arenas.ops.len() as u32;
         if let Some(shadows) = shadow_view {
-            for sh in shadows.iter().filter(|sh| !sh.inset) {
+            for sh in shadows.iter().rev().filter(|sh| !sh.inset) {
                 push_shadow_op(arenas, border_shape.as_mut(), sh, radius, 0.0, false, corner_curve);
             }
         }
@@ -457,16 +459,12 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
 
         if let Some(shadows) = shadow_view {
-            for sh in shadows.iter().filter(|sh| sh.inset) {
-                push_shadow_op(
-                    arenas,
-                    border_shape.as_mut(),
-                    sh,
-                    radius,
-                    style.border_width.max(0.0),
-                    true,
-                    corner_curve,
-                );
+            let inset_bw = resolved_box_borders.as_ref().map_or_else(
+                || if style.border_style == BorderStyle::None { 0.0 } else { style.border_width.max(0.0) },
+                |rb| rb.uniform_width(),
+            );
+            for sh in shadows.iter().rev().filter(|sh| sh.inset) {
+                push_shadow_op(arenas, border_shape.as_mut(), sh, radius, inset_bw, true, corner_curve);
             }
         }
 
@@ -486,6 +484,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         if (active_plugins & self.plugins.suppresses_text_mask()) == 0
             && self.store.has::<TextContent>(id)
         {
+            let text_highlights = self.layout_scene.effective_text_highlights_res(self.store, id);
             let mut emitted_paragraph = false;
             if let Some(paras) = self.layout_scene.paragraphs()
                 && let Some(&span) = paras.paragraph_of(id)
@@ -507,6 +506,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                         resolved_text,
                         has_focused,
                         text_color_hooked,
+                        text_highlights.is_some(),
                     ) {
                         let (cl, ct, cr, cb) =
                             self.layout_scene.paragraph_content_insets(self.store, id, width);
@@ -525,40 +525,43 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                             span,
                             self.focused_node,
                             text_color_hooked.then_some((id, resolved_text.text_color)),
+                            text_highlights,
+                            plugin_dark,
                         );
                         let paint_hash = entry.paint_hash;
-                        arenas.ops.push(LocalPaintOp::DrawParagraph {
-                            local_rect: content_rect,
-                            para_slot,
-                            paint_hash,
-                        });
+                        arenas.ops.push(LocalPaintOp::DrawParagraph { local_rect: content_rect, para_slot, paint_hash });
                         emitted_paragraph = true;
                     }
                 }
             }
-            if !emitted_paragraph
-                && let Some(tc) = self.store.try_row::<TextContent>(id)
-            {
+            if !emitted_paragraph && let Some(tc) = self.store.try_row::<TextContent>(id) {
                 let text = tc.text();
                 if !text.is_empty() && resolved_text.font_size > 0.0 && resolved_text.text_color.a > 0 {
-                    let (cl, ct, cr, cb) =
-                        self.layout_scene.paragraph_content_insets(self.store, id, width);
+                    let (cl, ct, cr, cb) = self.layout_scene.paragraph_content_insets(self.store, id, width);
                     let content_rect = LayoutRect {
                         x: local_rect.x + cl,
                         y: local_rect.y + ct,
                         width: (local_rect.width - cl - cr).max(0.0),
                         height: (local_rect.height - ct - cb).max(0.0),
                     };
-                    let (str_off, str_len) = arenas.push_str(text);
-                    arenas.ops.push(LocalPaintOp::DrawText {
-                        local_rect: content_rect,
-                        str_off,
-                        str_len,
-                        font_size: resolved_text.font_size,
-                        font_weight: resolved_text.font_weight,
-                        text_align: resolved_text.text_align,
-                        color: resolved_text.text_color,
-                    });
+                    if text_highlights.is_some() {
+                        let para_slot = arenas.alloc_paragraph_slot();
+                        let entry = &mut arenas.paragraphs[para_slot as usize];
+                        entry.update_from_plain_text(
+                            self.store, id, text, resolved_text.font_size, resolved_text.font_weight,
+                            resolved_text.text_align, resolved_text.text_color, plugin_dark,
+                            text_highlights,
+                        );
+                        let paint_hash = entry.paint_hash;
+                        arenas.ops.push(LocalPaintOp::DrawParagraph { local_rect: content_rect, para_slot, paint_hash });
+                    } else {
+                        let (str_off, str_len) = arenas.push_str(text);
+                        arenas.ops.push(LocalPaintOp::DrawText {
+                            local_rect: content_rect, str_off, str_len,
+                            font_size: resolved_text.font_size, font_weight: resolved_text.font_weight,
+                            text_align: resolved_text.text_align, color: resolved_text.text_color,
+                        });
+                    }
                 }
             }
         }

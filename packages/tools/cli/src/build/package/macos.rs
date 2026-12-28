@@ -1,5 +1,5 @@
 //! Unified macOS universal packager (`.app`, `.dmg`, `.pkg`, `.tar.zst`, and universal `lipo`)
-//! shared by general NVE applications (`nv package -t macos`) and `--companion`.
+//! shared by general NativeView applications (`nv package -t macos`) and `--companion`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -152,7 +152,7 @@ pub(crate) fn macos_tar_zst_path(
     versioned_macos_path(out_dir, stem, version, arch_label, false, "tar.zst")
 }
 
-/// Maps Rust/NVE arch labels to Apple `Distribution.xml` `hostArchitectures` tokens.
+/// Maps Rust/NativeView arch labels to Apple `Distribution.xml` `hostArchitectures` tokens.
 pub(crate) fn distribution_host_architectures(arch_label: &str) -> &'static str {
     match arch_label {
         "universal" => "arm64,x86_64",

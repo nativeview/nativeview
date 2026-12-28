@@ -13,11 +13,11 @@ use nativeview_store::NodeStore;
 pub use super::types::{RoleQuery, SemanticQueryError, TextMatch};
 
 use crate::semantics::{
-    ResolvedRole, SemanticScratch, SemanticStyleOracle,
-    StaticSemanticOracle, any_ancestor_or_self, append_normalized,
-    compute_accessible_name_cached_into, has_non_ascii_whitespace, is_subtree_pruned,
-    node_matches_role, resolve_effective_disabled, resolve_effective_visibility_hidden,
-    resolve_node_role, resolve_semantic_role, topmost_open_modal,
+    ResolvedRole, SemanticScratch, SemanticStyleOracle, StaticSemanticOracle, any_ancestor_or_self,
+    append_normalized, compute_accessible_name_cached_into, has_non_ascii_whitespace,
+    is_subtree_pruned, node_matches_role, resolve_effective_disabled,
+    resolve_effective_visibility_hidden, resolve_node_role_with_oracle, resolve_semantic_role,
+    topmost_open_modal,
 };
 use nativeview_tables::tables::{Accessibility, AriaRelations, AriaRole, DebugId, TextContent};
 
@@ -288,6 +288,35 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         self.store
     }
 
+    /// Visit exposed nodes in document order, scoped to the topmost modal.
+    /// The callback receives the effective disabled state and the accessible
+    /// name, borrowed from the shared per-pass scratch buffer.
+    pub fn visit_accessible(
+        &self,
+        scratch: &mut SemanticScratch,
+        mut visit: impl FnMut(NodeId, bool, &str),
+    ) {
+        visit_semantic_nodes(
+            self.store,
+            &self.oracle,
+            false,
+            scratch,
+            |id, disabled, scratch| {
+                let mut name = core::mem::take(&mut scratch.name_buf);
+                compute_accessible_name_cached_into(
+                    self.store,
+                    &self.oracle,
+                    id,
+                    scratch,
+                    &mut name,
+                );
+                visit(id, disabled, &name);
+                scratch.name_buf = name;
+                ControlFlow::Continue(())
+            },
+        );
+    }
+
     /// Zero-allocation role visitor: steady-state calls with a warm [`SemanticScratch`] perform
     /// **0 heap allocations**, even when nodes use `aria-labelledby`.
     #[inline]
@@ -436,7 +465,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
     /// Resolves both the WAI-ARIA and native platform role of `id`.
     #[inline]
     pub fn resolved_role(&self, id: NodeId) -> ResolvedRole {
-        resolve_node_role(self.store, id)
+        resolve_node_role_with_oracle(self.store, &self.oracle, id)
     }
 
     /// Formats a human-readable summary of visible semantic nodes for query diagnostics.
@@ -450,7 +479,7 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
             false,
             &mut scratch,
             |cur, _, scratch| {
-                let Some(role) = resolve_node_role(self.store, cur).aria else {
+                let Some(role) = resolve_node_role_with_oracle(self.store, &self.oracle, cur).aria else {
                     return ControlFlow::Continue(());
                 };
                 if count >= MAX_SUMMARY_NODES {

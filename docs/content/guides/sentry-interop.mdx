@@ -1,0 +1,133 @@
+---
+title: "Sentry in the browser"
+description: "Forward WebAssembly panics, browser exceptions, and tracing spans from a NativeView web app to Sentry."
+type: how-to
+order: 15
+---
+
+# Sentry in the browser
+
+Capture browser errors, Rust panics, and custom UI tracing spans in Sentry from a NativeView web app. You initialize the Sentry JavaScript SDK in your host HTML page and call a small bridge from Rust.
+
+<LangOnly lang="swift,kotlin,dart,cpp,typescript">
+
+<Callout kind="info" title="Browser Rust targets">
+This guide applies to NativeView apps compiled to WebAssembly for the browser. Switch the language selector to **Rust** to view the panic hook and tracing helpers.
+</Callout>
+
+</LangOnly>
+
+## Load the browser script
+
+Initialize `@sentry/browser` before loading your WebAssembly module so startup failures and unhandled rejections are captured immediately. Expose a minimal `window.__nvSentry` helper object on the page so Rust only passes strings and integer span IDs across the boundary.
+
+```html title="web/index.html"
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>My App</title>
+</head>
+<body>
+  <div id="nv-root"></div>
+  <script type="module">
+    import * as Sentry from "https://esm.sh/@sentry/browser@9";
+
+    Sentry.init({
+      dsn: "https://examplePublicKey@o0.ingest.sentry.io/0",
+      environment: "production",
+      tracesSampleRate: 0.2,
+      integrations: [Sentry.browserTracingIntegration()],
+    });
+
+    const activeSpans = new Map();
+    let nextSpanId = 1;
+
+    window.__nvSentry = {
+      captureWasmPanic(message, location) {
+        Sentry.withScope((scope) => {
+          scope.setTag("runtime", "wasm");
+          scope.setExtra("panic.location", location);
+          Sentry.captureException(new Error(`WASM panic: ${message}`));
+        });
+      },
+      startSpan(name, op) {
+        const id = nextSpanId++;
+        const span = Sentry.startInactiveSpan({ name, op });
+        if (span) {
+          activeSpans.set(id, span);
+        }
+        return id;
+      },
+      finishSpan(id, status) {
+        const span = activeSpans.get(id);
+        if (!span) return;
+        activeSpans.delete(id);
+        if (status) {
+          span.setStatus(status);
+        }
+        span.end();
+      },
+    };
+
+    import init from "./pkg/my_app.js";
+    init().catch((err) => Sentry.captureException(err));
+  </script>
+</body>
+</html>
+```
+
+Pin a local bundled copy of `@sentry/browser` or use your existing asset pipeline in production rather than loading from an external CDN.
+
+## Forward WebAssembly panics
+
+Declare `wasm-bindgen` bindings for the page bridge and provide no-op fallbacks on non-WebAssembly targets. Keeping the bridge behind plain functions lets your shared view code compile on desktop, mobile, and server targets without conditional imports.
+
+<LangOnly lang="rust">
+
+```rust title="Typed bridge functions for Sentry" file=../../../examples/nativeview-docs-site/snippets/sentry_interop.rs region=sentry_bindings
+```
+
+</LangOnly>
+
+Register the panic hook once at the start of your browser entrypoint before mounting the app. Even when your release profile uses `panic = "abort"`, Rust runs the panic hook synchronously before trapping, so Sentry receives the message and source location before the WebAssembly instance stops.
+
+<LangOnly lang="rust">
+
+```rust title="Install the panic hook once during browser startup" file=../../../examples/nativeview-docs-site/snippets/sentry_interop.rs region=sentry_panic_hook
+```
+
+</LangOnly>
+
+Call `install_sentry_panic_hook()` as the first line inside `web_main()`. Chain the previous hook so the browser console still logs the formatted panic in local development.
+
+## Trace user actions
+
+Wrap high-value handlers in a small span helper to attach timing data to Sentry performance traces. Each call starts an inactive span in JavaScript and closes it when the Rust closure finishes.
+
+<LangOnly lang="rust">
+
+```rust title="Record a browser tracing span from an action handler" file=../../../examples/nativeview-docs-site/snippets/sentry_interop.rs region=sentry_trace_action
+```
+
+</LangOnly>
+
+For asynchronous tasks spawned inside an event handler, store the returned span ID and call `finish_browser_span` when the future resolves or returns an error.
+
+## Configure source maps
+
+Release WebAssembly builds strip DWARF debug info by default to keep download sizes small. Keep readable file and line numbers in Sentry reports with two steps:
+
+| Data source | How Sentry resolves it |
+| :--- | :--- |
+| Rust panic location | Passed directly in `panic.location` from `PanicHookInfo::location()` without needing debug symbols. |
+| JavaScript glue frames | Upload the generated `.js` and `.js.map` files from your `dist/web/` directory with `sentry-cli sourcemaps upload`. |
+| Content Security Policy | Add your Sentry ingest host (for example `https://*.ingest.sentry.io`) to `connect-src`. |
+
+## Verify event delivery
+
+Test the integration in a local browser session before deploying:
+
+1. Start the app with `nv dev --web` and open the browser network panel.
+2. Trigger a traced button action and confirm a transaction envelope posts to your Sentry ingest endpoint.
+3. Verify in the Sentry dashboard that the event includes the `runtime: wasm` tag and source location.

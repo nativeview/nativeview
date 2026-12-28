@@ -36,7 +36,9 @@ impl ReactiveSurface {
     #[cfg(feature = "origins")]
     pub fn set_source_edits(&mut self, edits: &[u8]) -> Result<(), String> {
         // It knows which nodes show something that was applied once.
-        self.component_trace.as_ref().ok_or("this surface does not trace its components")?;
+        self.component_trace
+            .as_ref()
+            .ok_or("this surface does not trace its components")?;
         crate::origins::receive_edits(edits)?;
         self.runtime.set_external_dirty(true);
         Ok(())
@@ -59,7 +61,10 @@ impl ReactiveSurface {
     ///
     /// Mounting/updating/closing applies on the next [`Self::reconcile`] pass (marking the runtime
     /// dirty immediately). Requires the `origins` feature.
-    pub fn component_page(&self, req: &ComponentPageRequest) -> Result<ComponentPageStatus, String> {
+    pub fn component_page(
+        &self,
+        req: &ComponentPageRequest,
+    ) -> Result<ComponentPageStatus, String> {
         #[cfg(feature = "origins")]
         {
             let _enter = self.runtime.enter();
@@ -82,18 +87,27 @@ impl ReactiveSurface {
 
     /// Where each of `nodes` comes from, see [`Self::origin_of`].
     pub fn origins_of(&self, nodes: &[NodeId], fields: bool) -> Vec<NodeOrigin> {
-        nodes.iter().map(|&node| self.origin_of(node, fields)).collect()
+        nodes
+            .iter()
+            .map(|&node| self.origin_of(node, fields))
+            .collect()
     }
 
     /// Where `node` comes from, with the places of its fields when `fields` is set. Places need the
     /// `origins` feature.
     pub fn origin_of(&self, node: NodeId, fields: bool) -> NodeOrigin {
-        let frames = self.component_trace().map(|t| t.frames_of(node)).unwrap_or_default();
+        let frames = self
+            .component_trace()
+            .map(|t| t.frames_of(node))
+            .unwrap_or_default();
         let origin = NodeOrigin {
             components: frames
                 .into_iter()
                 .map(|frame| {
-                    let component = ComponentUse { name: frame.name.to_owned(), ..ComponentUse::default() };
+                    let component = ComponentUse {
+                        name: frame.name.to_owned(),
+                        ..ComponentUse::default()
+                    };
                     #[cfg(feature = "origins")]
                     let component = crate::origins::component_use(component, frame);
                     component
@@ -185,7 +199,7 @@ impl ReactiveSurface {
                     passes: f.passes,
                     effects_run: f.effects_run,
                     cycle_detected: f.cycle_detected,
-                    duration_us: f.duration_us,
+                    duration_us: nativeview_engine::devtools::FlushDurationUs(f.duration_us.raw()),
                     triggered_by: f
                         .triggered_by
                         .into_iter()

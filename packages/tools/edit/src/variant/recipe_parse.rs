@@ -1,6 +1,6 @@
 //! Byte-exact parser for `recipe! { ... }` definitions in Rust source.
 
-use nativeview_view_syntax::{is_macro_rules_at, ByteSpan, Lex};
+use nativeview_view_syntax::{ByteSpan, Lex, is_macro_rules_at};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ParsedRecipe {
@@ -164,7 +164,9 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
                 let tok_start = lex.tokens[s].start;
                 let tok_end = lex.tokens[sec_end_tok].end;
                 let line_s = lex.src[..tok_start].rfind('\n').map_or(0, |n| n + 1);
-                let line_e = lex.src[tok_end..].find('\n').map_or(lex.src.len(), |n| tok_end + n + 1);
+                let line_e = lex.src[tok_end..]
+                    .find('\n')
+                    .map_or(lex.src.len(), |n| tok_end + n + 1);
                 let only_ws_before = lex.src[line_s..tok_start]
                     .bytes()
                     .all(|b| b == b' ' || b == b'\t');
@@ -187,7 +189,10 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
             }
             "variants" => {
                 let axes = parse_variants_axes(lex, val_open + 1, val_close);
-                variants_section = Some(VariantsSection { open_brace: val_open, axes });
+                variants_section = Some(VariantsSection {
+                    open_brace: val_open,
+                    axes,
+                });
             }
             "compound_variants" => {
                 compound_variants = parse_compound_entries(lex, val_open + 1, val_close);
@@ -197,7 +202,10 @@ fn parse_recipe_body(lex: &Lex<'_>, start: usize, end: usize) -> Option<ParsedRe
             }
             "default_variants" => {
                 let pairs = parse_key_pairs(lex, val_open + 1, val_close);
-                default_variants = Some(DefaultVariantsSection { open_brace: val_open, pairs });
+                default_variants = Some(DefaultVariantsSection {
+                    open_brace: val_open,
+                    pairs,
+                });
             }
             _ => {}
         }
@@ -309,7 +317,11 @@ fn parse_variant_arms(lex: &Lex<'_>, start: usize, end: usize) -> Vec<ParsedArm>
             let full_span = ByteSpan::new(lex.tokens[i].start, lex.tokens[styles_close].end);
             let styles_brace_span =
                 ByteSpan::new(lex.tokens[styles_open].start, lex.tokens[styles_close].end);
-            arms.push(ParsedArm { key: key.to_owned(), full_span, styles_brace_span });
+            arms.push(ParsedArm {
+                key: key.to_owned(),
+                full_span,
+                styles_brace_span,
+            });
             i = styles_close + 1;
             if i < end && lex.is_punct(i, b',') {
                 i += 1;
@@ -331,7 +343,8 @@ fn parse_compound_entries(lex: &Lex<'_>, start: usize, end: usize) -> Vec<Compou
             let mut when = Vec::new();
             let mut j = i + 1;
             while j + 2 < close {
-                if lex.is_ident(j, "when") && lex.is_punct(j + 1, b':') && lex.is_punct(j + 2, b'{') {
+                if lex.is_ident(j, "when") && lex.is_punct(j + 1, b':') && lex.is_punct(j + 2, b'{')
+                {
                     let wc = lex.close(j + 2);
                     let mut k = j + 3;
                     while k + 2 < wc {

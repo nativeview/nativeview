@@ -53,6 +53,14 @@ long nv_linux_owned_find(const NvLinuxOwnedRequest* first, size_t count, size_t 
                          const uint8_t* id, size_t id_len);
 void nv_linux_owned_free_all(NvLinuxOwnedRequest* first, size_t count, size_t stride);
 
+#define NV_LINUX_OWNED_FIND(tbl, id, id_len) \
+  nv_linux_owned_find(&(tbl)->entries[0].owned, (tbl)->count, sizeof((tbl)->entries[0]), (id), (id_len))
+#define NV_LINUX_OWNED_CLEAR(tbl)                                                                 \
+  do {                                                                                            \
+    nv_linux_owned_free_all(&(tbl)->entries[0].owned, (tbl)->count, sizeof((tbl)->entries[0]));  \
+    (tbl)->count = 0u;                                                                            \
+  } while (0)
+
 /* ---- Delivered tracker (tracker.c) --------------------------------------------------------- */
 
 #define NV_LINUX_TRACKER_CAP ((size_t)NV_MAX_NOTIFICATION_PENDING_LIST)

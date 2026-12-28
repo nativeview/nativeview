@@ -106,12 +106,7 @@ impl MemoryVideo {
 
     /// Returns a cloned snapshot of `session_id`'s full metadata, if present.
     pub fn session_info(&self, session_id: u32) -> Option<MemoryVideoSession> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .get(&session_id)
-            .cloned()
+        nativeview_abi::lock_unpoison(&self.inner).sessions.get(&session_id).cloned()
     }
 
     /// Returns the number of live sessions currently open.

@@ -9,6 +9,7 @@
 #include <nv/host/demo_counter_app.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <utility>
 #include <vector>
@@ -469,6 +470,82 @@ void test_live_kitchen_sink_if_configured() {
   NV_CHECK(find_label("Count: 3") != nullptr && host.view_count() == views);
 }
 
+void test_display_corners_push_and_dedup() {
+  NvGtkHost host(GtkHostConfig{.width = 400.0f, .height = 300.0f});
+  struct Capture {
+    int count = 0;
+    uint32_t last_svc = 0u;
+    uint32_t last_ev = 0u;
+    std::vector<uint8_t> last_payload;
+  } cap;
+  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t, NvOwnedBuf payload) {
+    auto* c = static_cast<Capture*>(ctx);
+    ++c->count;
+    c->last_svc = svc;
+    c->last_ev = ev;
+    c->last_payload.assign(payload.ptr, payload.ptr + payload.len);
+    if (payload.release != nullptr) payload.release(payload.release_ctx);
+  };
+  NV_CHECK(host.session().runtime().set_host_event_callback(on_event, &cap) == NV_RUNTIME_OK);
+
+  // Initial zero matches default latch: deduplicated.
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u}));
+  NV_CHECK(cap.count == 0);
+
+  // Explicit push delivers exact 20-byte LE payload on NV_SERVICE_WINDOW and deduplicates repeats.
+  NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 12.0f, 12.0f, 0u}));
+  NV_CHECK(cap.count == 1 && cap.last_svc == NV_SERVICE_WINDOW && cap.last_ev == NV_EVENT_WINDOW_DISPLAY_CORNERS &&
+           cap.last_payload.size() == NV_WINDOW_DISPLAY_CORNERS_BYTES);
+  float tl = 0.0f, tr = 0.0f, br = 0.0f, bl = 0.0f;
+  uint32_t cont = 99u;
+  std::memcpy(&tl, cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&tr, cap.last_payload.data() + 4u, 4u);
+  std::memcpy(&br, cap.last_payload.data() + 8u, 4u);
+  std::memcpy(&bl, cap.last_payload.data() + 12u, 4u);
+  std::memcpy(&cont, cap.last_payload.data() + 16u, 4u);
+  NV_CHECK(tl == 0.0f && tr == 0.0f && br == 12.0f && bl == 12.0f && cont == 0u);
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 12.0f, 12.0f, 0u}));
+  NV_CHECK(cap.count == 1);
+
+  const auto read_corners = [&]() {
+    std::memcpy(&tl, cap.last_payload.data() + 0u, 4u);
+    std::memcpy(&tr, cap.last_payload.data() + 4u, 4u);
+    std::memcpy(&br, cap.last_payload.data() + 8u, 4u);
+    std::memcpy(&bl, cap.last_payload.data() + 12u, 4u);
+    std::memcpy(&cont, cap.last_payload.data() + 16u, 4u);
+  };
+
+  // Non-CSD (X11/SSD/tiling WM) decorated GtkWindow must emit all-zero corners.
+  GtkWidget* window = gtk_window_new();
+  gtk_window_set_decorated(GTK_WINDOW(window), TRUE);
+  gtk_widget_remove_css_class(window, "csd");
+  gtk_window_set_default_size(GTK_WINDOW(window), 400, 300);
+  host.attach_window_resize(GTK_WINDOW(window));
+  read_corners();
+  NV_CHECK(cap.count == 2 && tl == 0.0f && tr == 0.0f && br == 0.0f && bl == 0.0f && cont == 0u);
+  NV_CHECK(!host.sync_window_display_corners());
+
+  // Decorated CSD window emits bottom-only 12 px corners pre-layout (automatic header bar masks top).
+  gtk_widget_add_css_class(window, "csd");
+  NV_CHECK(host.sync_window_display_corners());
+  read_corners();
+  NV_CHECK(cap.count == 3 && tl == 0.0f && tr == 0.0f && br == 12.0f && bl == 12.0f && cont == 0u);
+  NV_CHECK(!host.sync_window_display_corners());
+
+  // `notify::decorated` automatically syncs corners on toggle without manual re-sync calls.
+  gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
+  read_corners();
+  NV_CHECK(cap.count == 4 && tl == 0.0f && tr == 0.0f && br == 0.0f && bl == 0.0f && cont == 0u);
+  NV_CHECK(!host.sync_window_display_corners());
+  gtk_widget_add_css_class(window, "csd");
+  gtk_window_set_decorated(GTK_WINDOW(window), TRUE);
+  read_corners();
+  NV_CHECK(cap.count == 5 && tl == 0.0f && tr == 0.0f && br == 12.0f && bl == 12.0f && cont == 0u);
+  gtk_window_destroy(GTK_WINDOW(window));
+
+  NV_CHECK(host.session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+}
+
 }  // namespace
 
 void nv_test_gtk_a11y_and_media();
@@ -519,10 +596,21 @@ int main(int argc, char** argv) {
     std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n";
     return 0;
   }
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "shadows") {
+    nv_test_gtk_box_shadow();
+    std::cout << "nv_gtk_shell_test (--only shadows): ok\n";
+    return 0;
+  }
+  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "reconcile") {
+    nv_test_gtk_reconcile();
+    std::cout << "nv_gtk_shell_test (--only reconcile): ok\n";
+    return 0;
+  }
   test_counter_widgets_measurement_and_events();
   test_runtime_measures_labels_with_their_typography();
   test_modules_hot_reload_and_state();
   test_live_kitchen_sink_if_configured();
+  test_display_corners_push_and_dedup();
   nv_test_gtk_a11y_and_media();
   nv_test_gtk_canvas_scroll_and_pair();
   nv_test_gtk_box_shadow();

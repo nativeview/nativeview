@@ -7,55 +7,50 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{untrack, Callback, Memo, ReadSignal};
+use nativeview_reactive::{Callback, Memo, ReadSignal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, Interaction};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
-    component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, TypedEventModifier, View, WhenModifier,
+    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
+    TypedEventModifier, View, WhenModifier, component,
 };
+
+use nativeview_primitives::choice_group::{choice_nav_index_any_axis, choice_tab_stop};
 
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::form_view::use_choice_form_value;
-use crate::parts::{field_base_id, hidden_input_view, use_is_rtl, FieldText};
 use crate::components::interactive::InteractionProps;
-use crate::components::listbox::{
-    first_enabled_index, last_enabled_index, step_enabled_index, ListOption,
-};
+use crate::components::listbox::ListOption;
 use crate::focus::Orientation;
+use crate::parts::{FieldText, field_base_id, hidden_input_view, use_is_rtl};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, RadioGroupRecipe, RadioGroupRecipeProps,
-    RadioGroupSlots,
+    RadioGroupRecipe, RadioGroupRecipeProps, RadioGroupSlots, merge_slot_and_class,
+    try_use_recipe_theme,
 };
 
 /// Next selected index for a radio-group navigation `key` from `current` (wrapping, skipping
 /// disabled; `ArrowLeft` / `ArrowRight` mirrored under RTL). `None` for non-navigation keys.
+#[inline]
 pub fn radio_nav_index(
     options: &[ListOption],
     current: Option<usize>,
     key: &str,
     is_rtl: bool,
 ) -> Option<usize> {
-    let len = options.len();
-    let disabled = |i: usize| options[i].disabled;
-    let forward = match key {
-        "ArrowDown" => true,
-        "ArrowUp" => false,
-        "ArrowRight" => !is_rtl,
-        "ArrowLeft" => is_rtl,
-        "Home" => return first_enabled_index(len, disabled),
-        "End" => return last_enabled_index(len, disabled),
-        _ => return None,
-    };
-    step_enabled_index(len, current, forward, true, disabled)
+    choice_nav_index_any_axis(options.len(), current, key, is_rtl, true, |i| {
+        options[i].disabled
+    })
 }
 
 /// Index owning the roving tab stop: the checked enabled option, else the first enabled one.
+#[inline]
 pub fn radio_tab_stop(options: &[ListOption], selected: Option<&str>) -> Option<usize> {
-    selected
-        .and_then(|sel| options.iter().position(|o| !o.disabled && o.value == sel))
-        .or_else(|| first_enabled_index(options.len(), |i| options[i].disabled))
+    choice_tab_stop(
+        options.len(),
+        |i| selected.is_some_and(|sel| options[i].value == sel),
+        |i| options[i].disabled,
+    )
 }
 
 /// Accessible WAI-ARIA `radiogroup`. Each option renders as `{base_id}-{value}` (test id and
@@ -114,12 +109,22 @@ pub fn RadioGroup(
         None => RadioGroupRecipe.resolve_slots(props),
     };
 
-    use_choice_form_value(name.clone(), value_copy, options_copy, on_change);
+    use_choice_form_value(
+        name.clone(),
+        value_copy,
+        options_copy,
+        disabled_copy,
+        on_change,
+    );
 
     let id_init = untrack(|| id_copy.get()).map(Cow::into_owned);
     let tid_init = untrack(|| tid_copy.get()).map(Cow::into_owned);
-    let field = FieldText::new(&field_base_id("nv-radiogroup", id_copy, tid_copy), label_copy, a11y_copy)
-        .with_messages(helper_copy, error_copy);
+    let field = FieldText::new(
+        &field_base_id("nv-radiogroup", id_copy, tid_copy),
+        label_copy,
+        a11y_copy,
+    )
+    .with_messages(helper_copy, error_copy);
     let base_id = field.base_id().to_owned();
 
     let on_nav = Callback::new(move |(from, key): (usize, &'static str)| {
@@ -217,8 +222,16 @@ pub fn RadioGroup(
     let group_tid = tid_init.unwrap_or_else(|| base_id.clone());
     let desc_view = field.message_view(
         ["radio-group-error", "radio-group-helper"],
-        move || resolve_rg(&RadioGroupRecipeProps::default()).error.merge(slot_error.clone()),
-        move || resolve_rg(&RadioGroupRecipeProps::default()).helper.merge(slot_helper.clone()),
+        move || {
+            resolve_rg(&RadioGroupRecipeProps::default())
+                .error
+                .merge(slot_error.clone())
+        },
+        move || {
+            resolve_rg(&RadioGroupRecipeProps::default())
+                .helper
+                .merge(slot_helper.clone())
+        },
     );
 
     Node::new()

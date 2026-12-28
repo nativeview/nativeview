@@ -53,14 +53,15 @@ pub(crate) enum CoreAttr {
     AnchorScope,
     Theme,
     Hidden,
+    Inert,
 }
 
 impl CoreAttr {
-    pub(crate) const ALL: [CoreAttr; 17] = [
+    pub(crate) const ALL: [CoreAttr; 18] = [
         Self::Style, Self::Overlay, Self::Id, Self::TestId, Self::Slot, Self::Disabled,
         Self::AriaDisabled, Self::TabIndex, Self::Capture, Self::KeepFocus, Self::Autofocus,
         Self::Draggable, Self::Dir, Self::AnchorName, Self::AnchorScope, Self::Theme,
-        Self::Hidden,
+        Self::Hidden, Self::Inert,
     ];
 
     pub(crate) const fn name(self) -> &'static str {
@@ -82,6 +83,7 @@ impl CoreAttr {
             Self::AnchorScope => "data-nv-anchor-scope",
             Self::Theme => "data-nv-theme",
             Self::Hidden => "hidden",
+            Self::Inert => "inert",
         }
     }
 
@@ -157,7 +159,7 @@ struct AriaKeys {
 
 impl AriaKeys {
     const fn filled(key: u64) -> Self {
-        Self { present: if key == ABSENT { 0 } else { (1u64 << ARIA_N) as u32 - 1 }, keys: [key; ARIA_N] }
+        Self { present: if key == ABSENT { 0 } else { ((1u64 << ARIA_N) - 1) as u32 }, keys: [key; ARIA_N] }
     }
 
     /// Stores `key` for attribute `idx`; the previous key.
@@ -315,7 +317,8 @@ impl DomShadow {
     pub(crate) fn adopted_seeded(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
         self.created(id, tag);
         self.row(id).text = UNKNOWN;
-        self.ssr_attrs.remove(&id);
+        // Presence of the key also identifies adopted nodes with no plugin attributes.
+        self.ssr_attrs.insert(id, Vec::new());
         match ssr_inner_hash {
             Some(h) => self.ssr_inner.insert(id, h),
             None => self.ssr_inner.remove(&id),
@@ -373,9 +376,6 @@ impl DomShadow {
             return false;
         };
         let (_, stored) = attrs.swap_remove(pos);
-        if attrs.is_empty() {
-            self.ssr_attrs.remove(&id);
-        }
         stored == wanted
     }
 
@@ -386,10 +386,12 @@ impl DomShadow {
             if let Some(pos) = attrs.iter().position(|(k, _)| k == name) {
                 attrs.swap_remove(pos);
             }
-            if attrs.is_empty() {
-                self.ssr_attrs.remove(&id);
-            }
         }
+    }
+
+    #[cfg(any(all(target_arch = "wasm32", feature = "hydrate"), test))]
+    pub(crate) fn is_hydrating(&self, node: NodeId) -> bool {
+        self.ssr_attrs.contains_key(&node)
     }
 
     /// Frees all remaining adopted SSR attribute records once the first hydrated commit finishes.

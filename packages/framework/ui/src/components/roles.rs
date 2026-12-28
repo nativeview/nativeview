@@ -11,7 +11,7 @@ use crate::components::actions::BadgeVariant;
 use crate::components::actions::ButtonVariant;
 #[cfg(feature = "overlays")]
 use crate::components::toast::ToastVariant;
-use crate::theme::{wcag_contrast, Theme, Tone};
+use crate::theme::{Theme, Tone, wcag_contrast, with_alpha};
 
 /// Resolved paint of one control state.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,14 +54,26 @@ impl ControlColors {
             && wcag_contrast(tone.solid, s.raised) >= min
             && wcag_contrast(tone.solid, s.overlay) >= min;
         let border = if stands_out { tone.solid } else { tone.border };
-        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border, ..Self::BASE }
+        Self {
+            bg: tone.solid,
+            fg: tone.on_solid,
+            border_width: 1.0,
+            border,
+            ..Self::BASE
+        }
     }
 
     /// Filled state indicator (checked box, on switch, selected day): `solid` fill with its
     /// `on_solid` ink, outlined in the tone's `text` so the state clears the non-text bar against
     /// any surface even where `solid` alone does not.
     pub const fn indicator(tone: Tone) -> Self {
-        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border: tone.text, ..Self::BASE }
+        Self {
+            bg: tone.solid,
+            fg: tone.on_solid,
+            border_width: 1.0,
+            border: tone.text,
+            ..Self::BASE
+        }
     }
 
     /// Applies a layout-neutral focus outline without changing `border_width`
@@ -78,7 +90,12 @@ impl ControlColors {
 
 /// [`crate::Button`] / [`crate::IconButton`] paint.
 #[cfg(feature = "button")]
-pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool, disabled: bool) -> ControlColors {
+pub const fn button_colors(
+    theme: &Theme,
+    variant: ButtonVariant,
+    focused: bool,
+    disabled: bool,
+) -> ControlColors {
     let hc = theme.is_high_contrast();
     let filled_width = if hc { 2.0 } else { 1.0 };
     let base = match variant {
@@ -119,7 +136,11 @@ pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool,
             ..ControlColors::BASE
         },
     };
-    if focused && !disabled { base.focused(theme) } else { base }
+    if focused && !disabled {
+        base.focused(theme)
+    } else {
+        base
+    }
 }
 
 /// [`crate::Badge`] paint.
@@ -136,6 +157,26 @@ pub const fn badge_colors(theme: &Theme, variant: BadgeVariant) -> ControlColors
         BadgeVariant::Success => ControlColors::solid(theme, theme.status.success),
         BadgeVariant::Warning => ControlColors::solid(theme, theme.status.warning),
         BadgeVariant::Danger => ControlColors::solid(theme, theme.status.danger),
+        BadgeVariant::Glass => ControlColors {
+            bg: with_alpha(
+                theme.surface.overlay,
+                if theme.is_high_contrast() {
+                    255
+                } else if theme.is_dark() {
+                    166
+                } else {
+                    196
+                },
+            ),
+            fg: theme.text.primary,
+            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+            border: if theme.is_high_contrast() {
+                theme.border.default
+            } else {
+                theme.border.subtle
+            },
+            ..ControlColors::BASE
+        },
     }
 }
 
@@ -178,6 +219,26 @@ pub const fn badge_subtle_colors(theme: &Theme, variant: BadgeVariant) -> Contro
             border: theme.border.default,
             ..ControlColors::BASE
         },
+        BadgeVariant::Glass => ControlColors {
+            bg: with_alpha(
+                theme.surface.overlay,
+                if theme.is_high_contrast() {
+                    255
+                } else if theme.is_dark() {
+                    115
+                } else {
+                    140
+                },
+            ),
+            fg: theme.text.primary,
+            border_width: 1.0,
+            border: if theme.is_high_contrast() {
+                theme.border.default
+            } else {
+                theme.border.subtle
+            },
+            ..ControlColors::BASE
+        },
     }
 }
 
@@ -194,7 +255,11 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
     } else {
         ControlColors {
             bg: ColorRgba::TRANSPARENT,
-            fg: if focused { theme.text.primary } else { theme.text.secondary },
+            fg: if focused {
+                theme.text.primary
+            } else {
+                theme.text.secondary
+            },
             // Same width as the selected tab: selection never shifts layout, and Forced Colors
             // paints this reserved transparent border with `ButtonBorder`.
             border_width: 1.0,
@@ -210,7 +275,10 @@ pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> Cont
     // One width for checked and unchecked: checking never shifts the label.
     let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
     let base = if active {
-        ControlColors { border_width, ..ControlColors::indicator(theme.status.accent) }
+        ControlColors {
+            border_width,
+            ..ControlColors::indicator(theme.status.accent)
+        }
     } else {
         ControlColors {
             bg: theme.surface.base,
@@ -224,9 +292,16 @@ pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> Cont
 }
 
 /// `Switch` track paint and thumb color.
-pub const fn switch_colors(theme: &Theme, checked: bool, focused: bool) -> (ControlColors, ColorRgba) {
+pub const fn switch_colors(
+    theme: &Theme,
+    checked: bool,
+    focused: bool,
+) -> (ControlColors, ColorRgba) {
     let (track, thumb) = if checked {
-        (ControlColors::indicator(theme.status.accent), theme.status.accent.on_solid)
+        (
+            ControlColors::indicator(theme.status.accent),
+            theme.status.accent.on_solid,
+        )
     } else {
         let off = ControlColors {
             bg: theme.border.strong,
@@ -242,15 +317,34 @@ pub const fn switch_colors(theme: &Theme, checked: bool, focused: bool) -> (Cont
 
 /// Calendar day paint: selected / range endpoints are filled indicators, in-range days a subtle
 /// band, today a ring.
-pub const fn calendar_day_colors(theme: &Theme, endpoint: bool, in_range: bool, today: bool, focused: bool, muted: bool) -> ControlColors {
+pub const fn calendar_day_colors(
+    theme: &Theme,
+    endpoint: bool,
+    in_range: bool,
+    today: bool,
+    focused: bool,
+    muted: bool,
+) -> ControlColors {
     let base = if endpoint {
         ControlColors::indicator(theme.status.accent)
     } else {
         ControlColors {
-            bg: if in_range { theme.surface.subtle } else { ColorRgba::TRANSPARENT },
-            fg: if muted { theme.text.tertiary } else { theme.text.primary },
+            bg: if in_range {
+                theme.surface.subtle
+            } else {
+                ColorRgba::TRANSPARENT
+            },
+            fg: if muted {
+                theme.text.tertiary
+            } else {
+                theme.text.primary
+            },
             border_width: 1.0,
-            border: if today { accent_indicator(theme) } else { ColorRgba::TRANSPARENT },
+            border: if today {
+                accent_indicator(theme)
+            } else {
+                ColorRgba::TRANSPARENT
+            },
             ..ControlColors::BASE
         }
     };
@@ -262,7 +356,7 @@ pub const fn calendar_day_colors(theme: &Theme, endpoint: bool, in_range: bool, 
 #[cfg(feature = "overlays")]
 pub const fn toast_tone(theme: &Theme, variant: ToastVariant) -> Tone {
     match variant {
-        ToastVariant::Info => theme.status.info,
+        ToastVariant::Info | ToastVariant::Loading => theme.status.info,
         ToastVariant::Success => theme.status.success,
         ToastVariant::Warning => theme.status.warning,
         ToastVariant::Danger => theme.status.danger,

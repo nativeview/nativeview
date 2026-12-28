@@ -7,8 +7,8 @@ use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
     AlignItems, AlignSelf, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
-    CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout, JustifyContent, Layout,
-    Overflow, Position, Transform, Typography, Visual,
+    CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout,
+    JustifyContent, Layout, Overflow, Position, Transform, Typography, Visual,
 };
 
 use crate::mask::{
@@ -16,13 +16,14 @@ use crate::mask::{
     E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW, E_GRID_AUTO_ROWS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
     E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
-    E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC, L_ALIGN_ITEMS, L_ALIGN_SELF,
+    E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_ORDER, E_PAD_INLINE_ANY,
+    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC, L_ALIGN_ITEMS, L_ALIGN_SELF,
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
     L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
     L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
     S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
-    S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE,
+    S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_STYLE,
     S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::mask::overrides::{
@@ -62,7 +63,8 @@ impl TypedStyle {
         }
         let ex = self.extra.as_deref();
         if let Some(e) = ex {
-            if e.overscroll_behavior_x.is_some()
+            if e.scrollbars.is_some()
+                || e.overscroll_behavior_x.is_some()
                 || e.overscroll_behavior_y.is_some()
                 || e.overflow_anchor.is_some()
                 || e.fading_edge_length.is_some()
@@ -257,6 +259,9 @@ impl TypedStyle {
         if dropped_ext & E_CONTAINER_TYPE != 0 {
             row = row.container_type(ContainerType::Normal);
         }
+        if dropped_ext & E_ORDER != 0 {
+            row = row.order(0);
+        }
         if dropped_ext & E_PAD_PHYS_X != 0 {
             row = row.padding_phys_left(0.0).padding_phys_right(0.0);
         }
@@ -347,6 +352,9 @@ impl TypedStyle {
         if dropped & S_BORDER_STYLE != 0 { vis = vis.border_style(BorderStyle::Solid); }
         if dropped & S_OUTLINE_STYLE != 0 { vis = vis.outline_style(BorderStyle::Solid); }
         if dropped & S_CORNERS_LOGICAL != 0 { vis = vis.corners_logical(false); }
+        if dropped & S_CORNER_RADIUS_MODE != 0 {
+            vis = vis.corner_radius_mode(CornerRadiusMode::Explicit);
+        }
         if dropped & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(ColorSchemeHint::Auto); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }
         if dropped & S_OUTLINE_WIDTH != 0 { vis = vis.outline_width(0.0); }

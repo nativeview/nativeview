@@ -8,27 +8,9 @@ use crate::choreography::StaggerFrom;
 use crate::spec::{
     DecaySpec as WireDecaySpec, DragAxis as WireDragAxis, DragBounds as WireDragBounds,
     DragConfig as WireDragConfig, DragState as WireDragState, EasingCurve as WireEasingCurve,
-    MotionPreference as WireMotionPreference, RubberBandSpec as WireRubberBandSpec,
-    SpringSpec as WireSpringSpec, StaggerFrom as WireStaggerFrom,
-    StepPosition as WireStepPosition,
+    MotionPreference, RubberBandSpec as WireRubberBandSpec, SpringSpec as WireSpringSpec,
+    StaggerFrom as WireStaggerFrom, StepPosition as WireStepPosition,
 };
-use crate::spring::MotionPreference;
-
-#[inline]
-pub(super) const fn from_wire_pref(pref: WireMotionPreference) -> MotionPreference {
-    match pref {
-        WireMotionPreference::Full => MotionPreference::Full,
-        WireMotionPreference::Reduce => MotionPreference::Reduce,
-    }
-}
-
-#[inline]
-pub(super) const fn to_wire_pref(pref: MotionPreference) -> WireMotionPreference {
-    match pref {
-        MotionPreference::Full => WireMotionPreference::Full,
-        MotionPreference::Reduce => WireMotionPreference::Reduce,
-    }
-}
 
 #[inline]
 const fn from_wire_step_pos(pos: WireStepPosition) -> StepPosition {

@@ -29,6 +29,14 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/layout/foldable.rs", "TwoPaneFoldable", "pane and hinge sizes reported by the device posture"),
     ("packages/framework/ui/src/components/document/preview.rs", "render_sheet", "page and shape boxes in document coordinates"),
     ("packages/framework/ui/src/components/canvas_viewport/mod.rs", "InfiniteCanvas", "viewport size and item bounds in canvas coordinates"),
+    ("packages/framework/ui/src/components/craft/blur_morph.rs", "apply_edge_box", "decorative edge blur strip geometry"),
+    ("packages/framework/ui/src/components/craft/blur_morph.rs", "ButtonToInputMorph", "transient morph interpolation frame"),
+    ("packages/framework/ui/src/components/craft/error_message.rs", "ErrorMessage", "transient reveal collapse from measured intrinsic height"),
+    ("packages/framework/ui/src/components/craft/pull_to_refresh.rs", "PullToRefresh", "pull-distance indicator reveal geometry"),
+    ("packages/framework/ui/src/components/inputs/auto_resize.rs", "AutoResizeTextarea", "max_rows cap derived from scaled theme line height"),
+    ("packages/framework/ui/src/components/layout/disclosure.rs", "Disclosure", "transient ClipUncover animation from measured intrinsic height"),
+    ("packages/framework/ui/src/components/overlays/sheet/parts.rs", "resolve_sheet_root_style", "sheet detent and viewport extent geometry"),
+    ("packages/framework/ui/src/components/overlays/sheet/dock/morph.rs", "apply_morph_style", "transient sheet-to-dock morph frame"),
 ];
 
 fn is_geometry(rel: &str, func: &str) -> bool {

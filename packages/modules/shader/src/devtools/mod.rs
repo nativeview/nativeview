@@ -57,7 +57,7 @@ impl ShaderDiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderDiagnostic {
     /// Optional `Shader` node ID associated with this diagnostic.
-    pub node_id: Option<u32>,
+    pub node_id: Option<NodeId>,
     /// Target shading language that emitted the diagnostic, if known.
     pub language: Option<ShaderLanguage>,
     /// Severity level (`Warning` or `Error`).
@@ -72,7 +72,7 @@ impl ShaderDiagnostic {
             (
                 "node_id",
                 self.node_id
-                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id))),
+                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id.raw()))),
             ),
             (
                 "language",
@@ -207,7 +207,7 @@ impl ShaderDevToolsController {
         message: impl Into<String>,
     ) {
         self.push_diagnostic(ShaderDiagnostic {
-            node_id: node_id.map(NodeId::raw),
+            node_id,
             language,
             severity: ShaderDiagnosticSeverity::Error,
             message: message.into(),
@@ -222,7 +222,7 @@ impl ShaderDevToolsController {
         message: impl Into<String>,
     ) {
         self.push_diagnostic(ShaderDiagnostic {
-            node_id: node_id.map(NodeId::raw),
+            node_id,
             language,
             severity: ShaderDiagnosticSeverity::Warning,
             message: message.into(),
@@ -277,8 +277,8 @@ impl ShaderUniformInfo {
 /// Decoded snapshot of one live [`Shader`] node in a [`NodeStore`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderNodeInfo {
-    /// Raw [`NodeId`] value.
-    pub node_id: u32,
+    /// Typed [`NodeId`] value.
+    pub node_id: NodeId,
     /// Configured [`ShaderPreset`] (or [`ShaderPreset::Custom`]).
     pub preset: ShaderPreset,
     /// Target shading languages present in [`Shader::source`] when custom.
@@ -319,7 +319,7 @@ impl ShaderNodeInfo {
 
     pub(crate) fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
             ("preset", PluginValue::str(self.preset.as_str())),
             (
                 "custom_languages",
@@ -379,7 +379,7 @@ pub fn inspect_shader_node(
     controller: &ShaderDevToolsController,
 ) -> Option<ShaderNodeInfo> {
     let row = store.try_row::<Shader>(id)?;
-    let flags = ShaderFlags(row.shader_flags());
+    let flags = row.shader_flags();
     let (custom_languages, source_hash) = match store.resource::<ShaderSource>(row.source()) {
         Some(src) => {
             let langs = ALL_LANGUAGES
@@ -424,7 +424,7 @@ pub fn inspect_shader_node(
     }
 
     Some(ShaderNodeInfo {
-        node_id: id.raw(),
+        node_id: id,
         preset: row.preset(),
         custom_languages,
         source_hash,

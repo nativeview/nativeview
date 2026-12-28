@@ -31,7 +31,7 @@ fn emit_selection(st: &TextInputEditState, ctx: &mut EditCtx<'_>, node: NodeId) 
         ctx.timestamp,
         TextSelection::new(
             st.focus.selection_anchor as u32,
-            st.focus.caret_byte_index as u32,
+            st.focus.caret_byte_index.raw() as u32,
         ),
     );
 }
@@ -57,7 +57,7 @@ pub(crate) fn caret_after(
     extend: bool,
     goal_x: Option<f32>,
 ) -> (Option<usize>, Option<f32>) {
-    let caret = st.focus.caret_byte_index;
+    let caret = st.focus.caret_byte_index.raw();
     let selection = st.focus.selection_range();
     let is_secure = is_secure_node(ctx.store, node);
     let (font_size, font_weight) = resolved_typography(ctx.store, node);
@@ -112,7 +112,7 @@ pub(crate) fn handle_key_inner(
 ) -> EditKeyOutcome {
     // Moving up and down keeps to the place where it began; any other key ends that.
     let goal_x = st.goal_x.take();
-    let caret = st.focus.caret_byte_index;
+    let caret = st.focus.caret_byte_index.raw();
     let anchor = st.focus.selection_anchor;
     let selection = st.focus.selection_range();
     let composing = st.focus.ime_preedit.is_some();
@@ -195,7 +195,7 @@ pub(crate) fn handle_key_inner(
             if (next_anchor, next_caret) == (anchor, caret) {
                 return EditKeyOutcome::Ignored;
             }
-            st.focus.caret_byte_index = next_caret;
+            st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(next_caret);
             st.focus.selection_anchor = next_anchor;
             st.goal_x = next_goal;
             st.bump_focus_gen();
@@ -214,7 +214,7 @@ pub(crate) fn handle_key_inner(
                     visual_changed: false,
                 };
             }
-            st.focus.caret_byte_index = end;
+            st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(end);
             st.focus.selection_anchor = 0;
             st.bump_focus_gen();
             emit_selection(st, ctx, node);
@@ -265,20 +265,23 @@ pub(crate) fn handle_key_inner(
             if read_only {
                 return EditKeyOutcome::Ignored;
             }
-            let Some(raw_clip) = clipboard.get_text() else {
-                return EditKeyOutcome::Ignored;
-            };
-            let sanitized = if multiline {
-                sanitize_pasted_multiline(&raw_clip)
-            } else {
-                sanitize_pasted_single_line(&raw_clip)
-            };
             let max_len = max_length_of(ctx.store, node);
-            let change = {
+            let mut change = None;
+            clipboard.with_text(&mut |opt| {
+                let Some(raw_clip) = opt else {
+                    return;
+                };
+                let sanitized = if multiline {
+                    sanitize_pasted_multiline(raw_clip)
+                } else {
+                    sanitize_pasted_single_line(raw_clip)
+                };
                 let current = effective_value_str(st, ctx.store, node).unwrap_or("");
                 let clamped = clamp_to_max_length(current, selection, &sanitized, max_len);
-                (!clamped.is_empty()).then(|| insert_text_at(current, caret, selection, clamped))
-            };
+                if !clamped.is_empty() {
+                    change = Some(insert_text_at(current, caret, selection, clamped));
+                }
+            });
             let Some((next_val, next_caret)) = change else {
                 return EditKeyOutcome::Ignored;
             };

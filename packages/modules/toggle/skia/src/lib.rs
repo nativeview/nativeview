@@ -15,7 +15,9 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children};
 use nativeview_toggle::Toggle;
@@ -25,15 +27,10 @@ use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToggleSkiaSystem;
 
-impl SkiaTableSystem for ToggleSkiaSystem {
+impl CompositorTableSystem for ToggleSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Toggle::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -44,6 +41,13 @@ impl SkiaTableSystem for ToggleSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         TableSet::of([Visual::slot(), Interaction::slot(), Layout::slot()])
+    }
+}
+
+impl SkiaTableSystem for ToggleSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

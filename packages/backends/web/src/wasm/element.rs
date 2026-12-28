@@ -186,7 +186,7 @@ impl WebBackend {
         let active = self.renderer.registry().active_mask(store, id);
         let mut inline = String::new();
         let (classes_owned, compositor_in_stylesheet);
-        let resolved_rc;
+        let mut resolved_rc = None;
         let classes_ref: &str;
         if let Some(sheet) = crate::wasm::hooks::ensure_stylesheet(
             &mut self.stylesheet,
@@ -194,8 +194,12 @@ impl WebBackend {
             self.class_naming,
             self.naming_explicit,
         ) {
-            resolved_rc = Some(sheet.resolve_node_with_active(store, id, self.renderer.registry(), active));
-            let resolved = resolved_rc.as_deref().unwrap();
+            let resolved = resolved_rc.insert(sheet.resolve_node_with_active(
+                store,
+                id,
+                self.renderer.registry(),
+                active,
+            ));
             inline.push_str(&resolved.inline_fallback);
             classes_ref = &resolved.classes;
             compositor_in_stylesheet = resolved.compositor_in_stylesheet;
@@ -270,6 +274,9 @@ impl WebBackend {
         let dir_attr = store
             .try_row::<Layout>(id)
             .and_then(|l| crate::table_system::direction_attr(l.direction()));
+        let until_found = store
+            .try_row::<nativeview_tables::tables::Accessibility>(id)
+            .is_some_and(|a| a.until_found());
         let static_hidden = store
             .try_row::<Layout>(id)
             .is_some_and(|l| l.display() == nativeview_tables::tables::Display::None)
@@ -321,7 +328,13 @@ impl WebBackend {
         attrs.set(CoreAttr::Theme, store.tokens().node_theme_attr(id));
         attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
         attrs.set(CoreAttr::Dir, dir_attr);
-        attrs.set(CoreAttr::Hidden, flag(static_hidden));
+        // `DomShadow::attr` skips unchanged attribute writes (no DOM readback;
+        // `[INV:web-no-dom-readback]`), preserving browser-revealed `hidden="until-found"` after
+        // `beforematch` until the authored `until_found` state actually changes.
+        attrs.set(
+            CoreAttr::Hidden,
+            if until_found { Some("until-found") } else { flag(static_hidden) },
+        );
         attrs.set(
             CoreAttr::AnchorName,
             resp.as_ref().filter(|r| r.has_anchor_name()).map(|r| r.anchor_name()),
@@ -350,17 +363,39 @@ impl WebBackend {
             },
         );
         let mut autofocus_added = false;
+        let mut focus_requested = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));
             attrs.set(CoreAttr::AriaDisabled, disabled.then_some("true"));
+            attrs.set(CoreAttr::Inert, flag(inter.inert()));
             let capture = !disabled && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown;
             attrs.set(CoreAttr::Capture, capture.then_some("primary"));
             attrs.set(CoreAttr::KeepFocus, flag(inter.keep_focus_on_press()));
             let want_autofocus = inter.autofocus() && !disabled;
             autofocus_added = want_autofocus && attrs.shadow.attr_is(id, CoreAttr::Autofocus, None);
             attrs.set(CoreAttr::Autofocus, flag(want_autofocus));
+            let tok = inter.focus_request();
+            let raw = tok as u8;
+            let idx = id.index() as usize;
+            let prev = self
+                .last_focus_request
+                .get(idx)
+                .copied()
+                .filter(|&(nid, _)| nid == id)
+                .map_or(0, |(_, t)| t);
+            if raw != prev {
+                if idx >= self.last_focus_request.len() {
+                    self.last_focus_request.resize(idx + 1, (NodeId::NULL, 0));
+                }
+                self.last_focus_request[idx] = (id, raw);
+                focus_requested = tok.is_some() && !disabled;
+            }
         } else {
-            for attr in [CoreAttr::Disabled, CoreAttr::AriaDisabled, CoreAttr::TabIndex, CoreAttr::Capture, CoreAttr::KeepFocus, CoreAttr::Autofocus] {
+            let idx = id.index() as usize;
+            if self.last_focus_request.get(idx).is_some_and(|&(nid, _)| nid == id) {
+                self.last_focus_request[idx] = (NodeId::NULL, 0);
+            }
+            for attr in [CoreAttr::Disabled, CoreAttr::AriaDisabled, CoreAttr::Inert, CoreAttr::TabIndex, CoreAttr::Capture, CoreAttr::KeepFocus, CoreAttr::Autofocus] {
                 attrs.set(attr, None);
             }
         }
@@ -373,8 +408,14 @@ impl WebBackend {
         if style_rewritten && let Some(shapes) = self.box_shapes.as_deref() && shapes.is_tracked(id) {
             shapes.reapply_cached_inline(id, el);
         }
+        if style_rewritten && let Some(conc) = self.concentric.as_deref() && conc.is_tracked(id) {
+            conc.reapply_cached_inline(id, el);
+        }
         if autofocus_added {
             self.pending_autofocus.push(id);
+        }
+        if focus_requested {
+            self.pending_focus_request.push(id);
         }
         let defer_tabindex = defer_anchor_tabindex && tag.eq_ignore_ascii_case("a");
         if let Some(inter) = inter

@@ -82,7 +82,10 @@ pub(crate) use nativeview_hybrid_spec::writer;
 
 // Compile-time locks keeping `nativeview-hybrid-spec`'s self-contained ABI constants identical to `nativeview-abi`.
 const _: () = {
-    assert!(nativeview_hybrid_spec::NV_HYBRID_ABI_VERSION == nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION);
+    assert!(
+        nativeview_hybrid_spec::NV_HYBRID_ABI_VERSION
+            == nativeview_abi::hybrid::NV_HYBRID_ABI_VERSION
+    );
 
     let all = nativeview_abi::NvModStatus::ALL;
     let reserved = nativeview_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES;
@@ -106,24 +109,37 @@ const _: () = {
 
 use std::path::Path;
 
-pub use nativeview_codec::{FlatOpStreamDesc, FlatRecordDesc};
+pub use abi::flat_record::vectors::{
+    FlatRecordLiteral, FlatRecordSamples, FlatRecordVector, flat_record_vectors,
+    generate_flat_record_vector_files,
+};
+pub use abi::host_conformance::{
+    ConformanceCase, ConformanceCheck, HostConformanceVectors, generate_host_conformance_files,
+    generate_pack_conformance_files,
+};
+pub use abi::java_host::generate_java_host_files;
+pub use abi::pack_direct::{
+    MenuItemId, PackDirectConformanceVectors, PackDirectExpectedMenuItem, PayloadByteLen,
+    generate_pack_direct_conformance_files,
+};
+pub use abi::policy::{
+    PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols,
+};
+pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
+pub use abi::wire_protocol::{
+    HotPatchVector, WireProtocolModel, generate_cxx_wire_protocol_file,
+    generate_hot_patch_cxx_header, generate_hot_patch_vector_file, hot_patch_vectors,
+};
 pub use abi::{
-    generate_abi_files, generate_all_abi_files, generate_c_abi_header,
-    FlatOpModule, generate_dart_module_table_file, generate_flat_op_codec_files,
-    generate_flat_record_files,
-    generate_hash_vector_files,
-    generate_java_module_table_file, generate_module_c_abi_header, generate_module_java_abi_file,
-    generate_module_table_header,
-    generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
+    FlatOpModule, generate_abi_files, generate_all_abi_files, generate_c_abi_header,
+    generate_dart_module_table_file, generate_flat_op_codec_files, generate_flat_record_files,
+    generate_hash_vector_files, generate_java_module_table_file, generate_module_c_abi_header,
+    generate_module_java_abi_file, generate_module_table_header, generate_shared_value_sets_c,
+    generate_shared_value_sets_dart, generate_shared_value_sets_java,
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,
     generate_swift_module_table_file, generate_table_files, generate_ts_module_table_file,
     validate_merged_shared_value_sets,
 };
-pub use abi::flat_record::vectors::{
-    FlatRecordLiteral, FlatRecordSamples, FlatRecordVector, flat_record_vectors, generate_flat_record_vector_files,
-};
-pub use abi::java_host::generate_java_host_files;
-pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
 pub use dev_components::{
     DEV_COMPONENTS_MANIFEST_FILE, discover_dev_components, emit_dev_components_manifest,
 };
@@ -132,18 +148,31 @@ pub use direct_specs::{
     generate_android_direct_jni_cmake, load_spec_crate, module_layouts_from_manifests,
     validate_unique_spec_stems,
 };
-pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
-pub use abi::host_conformance::{
-    ConformanceCase, ConformanceCheck, HostConformanceVectors, generate_host_conformance_files,
-    generate_pack_conformance_files,
+pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
+pub use error::CodegenError;
+pub use frontend::{
+    parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_hybrid_rust_spec_file_with_includes,
+    parse_rn_spec, parse_rn_spec_file,
 };
-pub use abi::pack_direct::{
-    PackDirectConformanceVectors, PackDirectExpectedMenuItem, generate_pack_direct_conformance_files,
+pub use module_catalog::{
+    CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog,
 };
-pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
-pub use abi::wire_protocol::{
-    HotPatchVector, WireProtocolModel, generate_cxx_wire_protocol_file,
-    generate_hot_patch_cxx_header, generate_hot_patch_vector_file, hot_patch_vectors,
+pub use nativeview_codec::{FlatOpStreamDesc, FlatRecordDesc};
+pub use schema::api::{GeneratedApi, GeneratedApiItem, GeneratedApiKind, hybrid_target_slug};
+pub use schema::export::{
+    CommandSpec, ComponentOptions, DefaultValue, EventBubbling, EventSpec, ExportComposeOutput,
+    ExportFlutterOutput, ExportNitroUiOutput, ExportRnOutput, ExportSwiftUiOutput, ExportTarget,
+    ExportWebComponentOutput, GeneratedFile, ImportRnOutput, MultiTargetExportOutput, ObjectField,
+    ParamSpec, ParsedRnSpec, PropSpec, PropType, RnComponentSpec, TurboModuleMethod,
+    TurboModuleSpec,
+};
+pub use schema::hybrid::{
+    HybridAliasSpec, HybridBinding, HybridConstSpec, HybridDefaultValue, HybridEnumSpec,
+    HybridEnumVariant, HybridEventSpec, HybridFieldSpec, HybridFileSpec, HybridImpl,
+    HybridMethodSpec, HybridModuleSpec, HybridParamSpec, HybridPropSpec, HybridStructSpec,
+    HybridTaggedEnumSpec, HybridTaggedVariantFields, HybridTaggedVariantSpec, HybridTarget,
+    HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION, NV_HYBRID_INTERFACE_ID_BASE,
+    compute_hybrid_interface_id,
 };
 pub use targets::export_common::{
     export_lib_stem, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,
@@ -157,36 +186,14 @@ pub use targets::export_pkg::{
     emit_web_pkg_tsconfig_json, xml_escape,
 };
 pub use targets::nitro_ui::emit_nitro_json_with_module_name;
-pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
-pub use error::CodegenError;
-pub use frontend::{
-    parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_hybrid_rust_spec_file_with_includes,
-    parse_rn_spec, parse_rn_spec_file,
-};
-pub use schema::api::{GeneratedApi, GeneratedApiItem, GeneratedApiKind, hybrid_target_slug};
-pub use schema::export::{
-    CommandSpec, ComponentOptions, DefaultValue, EventBubbling, EventSpec, ExportComposeOutput,
-    ExportFlutterOutput, ExportNitroUiOutput, ExportRnOutput, ExportSwiftUiOutput, ExportTarget,
-    ExportWebComponentOutput, GeneratedFile, ImportRnOutput, MultiTargetExportOutput, ObjectField,
-    ParamSpec, ParsedRnSpec, PropSpec, PropType, RnComponentSpec, TurboModuleMethod,
-    TurboModuleSpec,
-};
-pub use schema::hybrid::{
-    compute_hybrid_interface_id, HybridAliasSpec, HybridBinding, HybridConstSpec,
-    HybridDefaultValue, HybridEnumSpec, HybridEnumVariant, HybridEventSpec, HybridFieldSpec,
-    HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
-    HybridPropSpec, HybridStructSpec, HybridTaggedEnumSpec, HybridTaggedVariantFields,
-    HybridTaggedVariantSpec, HybridTarget, HybridType, HybridViewSpec, NV_HYBRID_ABI_VERSION,
-    NV_HYBRID_INTERFACE_ID_BASE,
-};
 pub use targets::{
-    generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
-    generate_export_rn_with_ios_module, generate_export_swiftui, generate_export_web_component,
-    generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_cpp_with_api, generate_hybrid_dart,
+    HybridGenerateOutput, generate_export_compose, generate_export_flutter,
+    generate_export_nitro_ui, generate_export_rn, generate_export_rn_with_ios_module,
+    generate_export_swiftui, generate_export_web_component, generate_hybrid_all,
+    generate_hybrid_cpp, generate_hybrid_cpp_with_api, generate_hybrid_dart,
     generate_hybrid_dart_with_api, generate_hybrid_kotlin, generate_hybrid_kotlin_with_api,
     generate_hybrid_swift, generate_hybrid_swift_with_api, generate_hybrid_target,
     generate_hybrid_ts, generate_hybrid_ts_with_api, generate_import_rn,
-    HybridGenerateOutput,
 };
 
 // ===========================================================================
@@ -322,17 +329,32 @@ pub fn export_target(
         }
         ExportTarget::Flutter => {
             for view in &file.views {
-                files.extend(generate_export_flutter(file, view)?.files().into_iter().cloned());
+                files.extend(
+                    generate_export_flutter(file, view)?
+                        .files()
+                        .into_iter()
+                        .cloned(),
+                );
             }
         }
         ExportTarget::SwiftUi => {
             for view in &file.views {
-                files.extend(generate_export_swiftui(file, view)?.files().into_iter().cloned());
+                files.extend(
+                    generate_export_swiftui(file, view)?
+                        .files()
+                        .into_iter()
+                        .cloned(),
+                );
             }
         }
         ExportTarget::Compose => {
             for view in &file.views {
-                files.extend(generate_export_compose(file, view)?.files().into_iter().cloned());
+                files.extend(
+                    generate_export_compose(file, view)?
+                        .files()
+                        .into_iter()
+                        .cloned(),
+                );
             }
         }
         ExportTarget::WebComponent => {

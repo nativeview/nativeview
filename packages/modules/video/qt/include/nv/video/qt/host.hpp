@@ -3,6 +3,7 @@
 // or honest `supported = false` / `NV_MOD_UNSUPPORTED` otherwise.
 #pragma once
 
+#include <nv/media_fit/placement.hpp>
 #include <nv/video/VideoHybridSpec.generated.hpp>
 
 #include <cstddef>
@@ -22,6 +23,10 @@ class QtVideoRegistry;
 /// Attaches a session's `QVideoWidget` into `container` with the requested `VideoResizeMode`.
 bool attach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,
                            QWidget* container, uint32_t fit) noexcept;
+
+/// Attaches/updates a session's `QVideoWidget` into `container` using shared `Framing`.
+bool attach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,
+                           QWidget* container, const nv::media_fit::Framing& framing) noexcept;
 
 /// Detaches a session's `QVideoWidget` from `container` without closing the session.
 void detach_session_widget(const std::shared_ptr<QtVideoRegistry>& registry, uint32_t session_id,

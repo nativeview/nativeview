@@ -261,7 +261,7 @@ pub fn MediaPickerShowcaseApp() -> impl View {
                                         move || popover.get(),
                                         move |tx, node, _: &PopoverStage| {
                                             tx.edit::<MediaPicker>(node)
-                                                .picker_id(1)
+                                                .picker_id(nativeview_media_picker::MediaPickerId(1))
                                                 .border_radius_dp(18.0)
                                                 .interactive(true);
                                         },
@@ -307,7 +307,7 @@ pub fn MediaPickerShowcaseApp() -> impl View {
                                         move || camera_permission_granted.get(),
                                         move |tx, node, &granted| {
                                             tx.edit::<CameraPreviewTable>(node)
-                                                .session_id(if granted { 1 } else { 0 });
+                                                .session_id(nativeview_camera::CameraSessionId(if granted { 1 } else { 0 }));
                                         },
                                     ),
                                     layout_id_modifier("attachment-morph", camera_live_cfg),
@@ -373,7 +373,7 @@ pub fn MediaPickerShowcaseApp() -> impl View {
                                     move || (sheet_open.get(), sheet_tab.get()),
                                     move |tx, node, _: &(bool, SheetTab)| {
                                         tx.edit::<MediaPicker>(node)
-                                            .picker_id(1)
+                                            .picker_id(nativeview_media_picker::MediaPickerId(1))
                                             .border_radius_dp(18.0)
                                             .interactive(true);
                                     },

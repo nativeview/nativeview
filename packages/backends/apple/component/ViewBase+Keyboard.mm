@@ -1,4 +1,5 @@
 #import "ViewBaseInternal.h"
+#import "HostInternal.h"
 
 #include <nv/generated/nv_scene_facts.generated.hpp>
 
@@ -20,7 +21,7 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 /// W3C `KeyboardEvent.code` of a macOS virtual key code (`kVK_*`, layout independent: the
 /// physical key of a US layout), `nil` outside the table.
-static NSString *NvW3cCode(unsigned short keyCode) {
+NSString *NvAppleW3cCode(unsigned short keyCode) {
   static NSString *const kCodes[128] = {
       @"KeyA", @"KeyS", @"KeyD", @"KeyF", @"KeyH", @"KeyG", @"KeyZ", @"KeyX", @"KeyC", @"KeyV",
       @"IntlBackslash", @"KeyB", @"KeyQ", @"KeyW", @"KeyE", @"KeyR", @"KeyY", @"KeyT", @"Digit1",
@@ -62,7 +63,7 @@ static NSString *NvW3cKey(NSEvent *event) {
     case 126u: return @"ArrowUp";
     default: break;
   }
-  NSString *const code = NvW3cCode(event.keyCode);
+  NSString *const code = NvAppleW3cCode(event.keyCode);
   if ([code hasPrefix:@"F"] && code.length <= 3u) return code;  // F1..F20
   auto is_printable = [](NSString *s) -> BOOL {
     if (s.length == 0u) return NO;
@@ -118,7 +119,7 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event, BOOL editable) {
 #if TARGET_OS_OSX
 - (BOOL)_nvForwardKey:(NSEvent *)event down:(BOOL)down {
   return [_nvHost forwardKey:NvW3cKey(event)
-                        code:NvW3cCode(event.keyCode)
+                        code:NvAppleW3cCode(event.keyCode)
                      keyCode:event.keyCode
                        flags:NvKeyFlags(event)
                         down:down];
@@ -132,6 +133,11 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event, BOOL editable) {
 }
 
 - (BOOL)_nvForwardKeyDownOnce:(NSEvent *)event alreadyHandled:(BOOL *)alreadyHandled {
+  BOOL interceptedConsumed = NO;
+  if ([_nvHost wasKeyDownAlreadyDispatched:event consumed:&interceptedConsumed]) {
+    if (alreadyHandled != nullptr) *alreadyHandled = YES;
+    return interceptedConsumed;
+  }
   if ([self _nvMatchLastKeyDown:event]) {
     if (alreadyHandled != nullptr) *alreadyHandled = YES;
     return _nvLastKeyDownConsumed;
@@ -209,6 +215,7 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event, BOOL editable) {
       UIKey *key = press.key;
       if (key == nil) continue;
       if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
+        if ([_nvHost isNativeTextInputFocused]) return NO;  // already owned by NvIosTextField / NvIosTextView
         return [_nvHost forwardKey:NvEscapeKey() code:NvEscapeCode() keyCode:0u flags:0u down:down];
       }
       if (down && key.keyCode == UIKeyboardHIDUsageKeyboardTab) {
@@ -239,7 +246,22 @@ static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event, BOOL editable) {
     [cmds addObject:tab];
     [cmds addObject:shiftTab];
   }
+  if (_nvHost != nil && ![_nvHost isNativeTextInputFocused]) {
+    UIKeyCommand *pasteCmd = [UIKeyCommand keyCommandWithInput:@"v"
+                                                 modifierFlags:UIKeyModifierCommand
+                                                        action:@selector(_nvHandlePasteKeyCommand:)];
+    if (@available(iOS 15.0, *)) pasteCmd.wantsPriorityOverSystemBehavior = YES;
+    [cmds addObject:pasteCmd];
+  }
   return cmds;
+}
+
+- (void)_nvHandlePasteKeyCommand:(UIKeyCommand *)sender {
+  (void)sender;
+  if (_nvHost == nil || [_nvHost isNativeTextInputFocused]) return;
+  const uint32_t disp = [_nvHost forwardKeyWithDisposition:@"v" code:@"KeyV" keyCode:0u flags:NV_EVENT_FLAG_MOD_META down:YES];
+  if ((disp & NV_INPUT_DISPOSITION_MASK) == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) return;
+  (void)[_nvHost forwardPasteFromPasteboardWithFlags:NV_EVENT_FLAG_MOD_META];
 }
 
 - (void)_nvHandleTabKeyCommand:(UIKeyCommand *)sender {

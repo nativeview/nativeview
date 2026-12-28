@@ -2,7 +2,7 @@
 //! the `projection` field of [`crate::Motion`] (`nv.motion`): the FLIP mode, the shared-element
 //! `layout_id`, its [`SharedElementConfig`], and an optional flight spring.
 
-use nativeview_abi::Key64;
+use nativeview_abi::{DurationMs, Key64};
 use nativeview_physics::SpringSpec;
 use nativeview_store::{FlatResource, NodeId, TxCore, ValidatedWords, WordEnum};
 
@@ -26,6 +26,10 @@ pub enum LayoutAnimMode {
     /// Never animates its own box; instead cancels the scale of every animating ancestor so the
     /// node keeps its aspect ratio (`layout_preserve_aspect`).
     PreserveAspect = 3,
+    /// Animates position only for intra-parent shifts (such as `TransitionText` glyph slots
+    /// re-centering when a digit is added or removed), riding rigidly without detaching whenever
+    /// the parent container itself translates or reflows (`layout_position_local`).
+    LocalPosition = 4,
 }
 
 /// How a shared element's content is fitted to the flying rectangle.
@@ -109,7 +113,7 @@ pub struct SharedElementConfig {
     /// Top-layer or in-place painting during the flight.
     pub layer: SharedLayer,
     /// How long this node stays matchable after it unmounts, in milliseconds.
-    pub departed_ttl_ms: u32,
+    pub departed_ttl_ms: DurationMs,
 }
 
 impl Default for SharedElementConfig {
@@ -129,7 +133,7 @@ impl SharedElementConfig {
             transition: SharedTransitionMode::Morph,
             reduced_motion: ReducedMotionSharedMode::Instant,
             layer: SharedLayer::TopLayer,
-            departed_ttl_ms: DEFAULT_DEPARTED_TTL_MS,
+            departed_ttl_ms: DurationMs(DEFAULT_DEPARTED_TTL_MS),
         }
     }
 
@@ -164,7 +168,7 @@ impl SharedElementConfig {
     /// Sets [`Self::departed_ttl_ms`].
     #[inline]
     pub const fn departed_ttl_ms(mut self, ms: u32) -> Self {
-        self.departed_ttl_ms = ms;
+        self.departed_ttl_ms = DurationMs(ms);
         self
     }
 }
@@ -236,7 +240,7 @@ fn decode(w: &[u32]) -> LayoutProjection {
             transition: SharedTransitionMode::try_from_word(nib(8)).unwrap_or_default(),
             reduced_motion: ReducedMotionSharedMode::try_from_word(nib(12)).unwrap_or_default(),
             layer: SharedLayer::try_from_word(nib(20)).unwrap_or_default(),
-            departed_ttl_ms: w[3],
+            departed_ttl_ms: DurationMs(w[3]),
         },
         spring: (w[0] & HAS_SPRING != 0).then(|| SpringSpec {
             stiffness: f(4),
@@ -282,7 +286,7 @@ impl FlatResource for LayoutProjection {
             | if self.spring.is_some() { HAS_SPRING } else { 0 }
             | u32::from(s.layer as u8) << 20;
         let start = out.len();
-        out.extend_from_slice(&[hdr, self.layout_id.lo(), self.layout_id.hi(), s.departed_ttl_ms]);
+        out.extend_from_slice(&[hdr, self.layout_id.lo(), self.layout_id.hi(), s.departed_ttl_ms.raw()]);
         out.extend(
             [spring.stiffness, spring.damping, spring.mass, spring.rest_displacement, spring.rest_velocity]
                 .map(f32::to_bits),
@@ -339,6 +343,14 @@ pub fn read_layout_projection(store: &nativeview_store::NodeStore, node: NodeId)
 }
 
 impl ProjectionSource for nativeview_store::NodeStore {
+    fn text_owners(&self) -> &[NodeId] {
+        self.row_owners::<nativeview_tables::tables::TextContent>()
+    }
+
+    fn box_parent(&self, id: NodeId) -> Option<NodeId> {
+        if self.is_inline(id) { None } else { self.parent(id) }
+    }
+
     #[inline]
     fn is_live(&self, id: NodeId) -> bool {
         nativeview_store::NodeStore::is_live(self, id)

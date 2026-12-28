@@ -57,6 +57,7 @@ extern "C" {
 #define nv_as_apple_core_destroy nv_as_apple_rs_core_destroy
 #define nv_as_apple_set_presence nv_as_apple_rs_set_presence
 #define nv_as_apple_activation_policy nv_as_apple_rs_activation_policy
+#define nv_as_apple_set_progress nv_as_apple_rs_set_progress
 #define nv_as_apple_set_badge nv_as_apple_rs_set_badge
 #define nv_as_apple_get_badge nv_as_apple_rs_get_badge
 #define nv_as_apple_list_displays nv_as_apple_rs_list_displays
@@ -173,6 +174,9 @@ int32_t nv_as_apple_set_presence(
 uint8_t nv_as_apple_activation_policy(void);
 
 /* Updates `NSApp.dockTile.badgeLabel` (`has_label == 0` clears badge). */
+void nv_as_apple_set_progress(NativeViewAsAppleCore* core, uint8_t visible, uint8_t busy,
+                              uint8_t failed, uint8_t paused, uint8_t percent);
+
 int32_t nv_as_apple_set_badge(
     NativeViewAsAppleCore* core,
     uint8_t has_label,

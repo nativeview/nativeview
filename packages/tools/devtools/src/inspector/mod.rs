@@ -1,5 +1,6 @@
 //! Computed layout, stacking-context summary, and semantic design-token inspector helpers.
 
+pub(crate) mod pane;
 pub mod tokens;
 
 use nativeview_abi::FlexAlign;
@@ -9,9 +10,9 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
+use crate::MONO_FONT;
 use crate::palette::DevToolsPalette;
 use crate::state::DevToolsState;
-use crate::MONO_FONT;
 
 // Canonical `StackingReasonFlags` bit positions (verified against `nativeview_layout::StackingReasonFlags` in unit tests).
 const STACKING_ROOT: u8 = 1 << 0;
@@ -138,11 +139,16 @@ pub(crate) fn computed_layout_card<P: Fn() -> DevToolsPalette + Copy + 'static>(
 ) -> impl View + use<P> {
     let rect_str = detail
         .rect
-        .map(|r| format!("({:.1}, {:.1})  {:.1} × {:.1} pt", r.x, r.y, r.width, r.height))
+        .map(|r| {
+            format!(
+                "({:.1}, {:.1})  {:.1} × {:.1} pt",
+                r.x, r.y, r.width, r.height
+            )
+        })
         .unwrap_or_else(|| "unlaid-out".to_owned());
     let z_str = detail
         .z_index
-        .map(|z| format!("z:{z}"))
+        .map(|z| format!("z:{}", z.raw()))
         .unwrap_or_else(|| "z:auto".to_owned());
     let reasons = decode_stacking_reasons(detail.stacking_reasons);
     let reasons_str = if reasons.is_empty() {
@@ -150,7 +156,11 @@ pub(crate) fn computed_layout_card<P: Fn() -> DevToolsPalette + Copy + 'static>(
     } else {
         reasons.join(" · ")
     };
-    let children_str = format!("{} children · parent #{}", detail.children.len(), detail.parent_id);
+    let children_str = format!(
+        "{} children · parent #{}",
+        detail.children.len(),
+        detail.parent_id.raw()
+    );
     let overrides_count = detail.overridden_fields.len();
 
     Node::new()

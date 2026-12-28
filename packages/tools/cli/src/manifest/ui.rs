@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{validate_non_empty_label, validate_rel_path_inner, ManifestError};
 
@@ -172,51 +172,57 @@ impl RegistryTarget {
 }
 
 /// Category of a library item tracked under `[ui.copied.<key>]` in `nativeview.toml`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CopiedItemKind {
     /// Copy-in UI component (`src/ui/<name>.rs`).
-    Component,
+    #[default]
+    Component = 0,
     /// Standalone Level-2 `recipe! ... for ...` override (`src/ui/recipes/<slot>.rs`).
-    Recipe,
+    Recipe = 1,
     /// Multi-component starter block (`src/ui/blocks/<name>.rs`).
-    Block,
+    Block = 2,
     /// Reactive hook (`src/ui/hooks/<name>.rs`).
-    Hook,
+    Hook = 3,
     /// Design token / OKLCH theme pack (`src/ui/themes/<name>.rs`).
-    Theme,
+    Theme = 4,
     /// Motion or visual effect (`src/ui/effects/<name>.rs`).
-    Effect,
+    Effect = 5,
     /// Shared utility module.
-    Lib,
+    Lib = 6,
 }
 
 impl CopiedItemKind {
-    /// Canonical lowercase label stored in `nativeview.toml`.
+    const LABELS: [(Self, &'static str); 7] = [
+        (Self::Component, "component"),
+        (Self::Recipe, "recipe"),
+        (Self::Block, "block"),
+        (Self::Hook, "hook"),
+        (Self::Theme, "theme"),
+        (Self::Effect, "effect"),
+        (Self::Lib, "lib"),
+    ];
+
+    /// Canonical lowercase label stored in `nativeview.toml` and CLI listings.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Component => "component",
-            Self::Recipe => "recipe",
-            Self::Block => "block",
-            Self::Hook => "hook",
-            Self::Theme => "theme",
-            Self::Effect => "effect",
-            Self::Lib => "lib",
-        }
+        Self::LABELS[self as usize].1
     }
 
     /// Parses a manifest `kind` label.
+    #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "component" => Some(Self::Component),
-            "recipe" => Some(Self::Recipe),
-            "block" => Some(Self::Block),
-            "hook" => Some(Self::Hook),
-            "theme" => Some(Self::Theme),
-            "effect" => Some(Self::Effect),
-            "lib" => Some(Self::Lib),
-            _ => None,
-        }
+        let trimmed = raw.trim();
+        Self::LABELS
+            .iter()
+            .find_map(|&(kind, label)| (label == trimmed).then_some(kind))
+    }
+
+    /// Parses a catalog kind label, defaulting to [`Self::Component`] on unknown labels.
+    #[must_use]
+    pub fn from_label(label: &str) -> Self {
+        Self::parse(label).unwrap_or(Self::Component)
     }
 }
 

@@ -16,14 +16,14 @@ use nativeview_engine::HotPatchMsg;
 use nativeview_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
-use super::super::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
-use crate::cargo_env::{app_context::collect_transitive_path_deps, parse_cargo_metadata};
 use super::super::control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
-use super::super::session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};
-use super::super::wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
-use super::super::ws::{DevWsHub, WsHubEvent};
-use crate::pair::PairDaemonEvent;
+use super::super::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
 use super::super::live::Live;
+use super::super::session::{DevSessionFiles, DevSessionInfo, discover_live_session, now_unix_ms};
+use super::super::wait::{DevControlServer, run_dev_status, run_dev_wait, send_control_request};
+use super::super::ws::{DevWsHub, WsHubEvent};
+use crate::cargo_env::{app_context::collect_transitive_path_deps, parse_cargo_metadata};
+use crate::pair::PairDaemonEvent;
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -116,7 +116,11 @@ fn watch_cache_disk_changed_paths_detects_edits_and_new_files() {
     fs::write(&f2, "fn b() {}\n").unwrap();
 
     let cache = Live::built_from(&src);
-    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]).is_empty());
+    assert!(
+        cache
+            .disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[])
+            .is_empty()
+    );
 
     fs::write(&f1, "fn a() { let _ = 1; }\n").unwrap();
     let f3 = src.join("c.rs");
@@ -124,9 +128,19 @@ fn watch_cache_disk_changed_paths_detects_edits_and_new_files() {
 
     let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]);
     assert_eq!(changed.len(), 2);
-    let filtered = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&f2));
+    let filtered = cache.disk_changed_paths(
+        std::slice::from_ref(&src),
+        &[],
+        &[],
+        std::slice::from_ref(&f2),
+    );
     assert!(filtered.is_empty());
-    let filtered_hit = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&f1));
+    let filtered_hit = cache.disk_changed_paths(
+        std::slice::from_ref(&src),
+        &[],
+        &[],
+        std::slice::from_ref(&f1),
+    );
     assert_eq!(filtered_hit.len(), 1);
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -168,7 +182,10 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     // Background responder for ForceScan triggers.
     let coord_scan = Arc::clone(&coord_a);
     let _scan_pump = std::thread::spawn(move || {
-        while let Ok(WatchTrigger::ForceScan { target_scan_epoch, .. }) = trig_rx_a.recv() {
+        while let Ok(WatchTrigger::ForceScan {
+            target_scan_epoch, ..
+        }) = trig_rx_a.recv()
+        {
             coord_scan.mark_scan_completed(target_scan_epoch);
         }
     });
@@ -281,7 +298,12 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     assert_eq!(noop_resp.status, "noop");
 
     // 4. Build error returns structured diagnostics immediately.
-    let seq_err = coord_a.begin_cycle(2, "tier2", std::slice::from_ref(&watched_file), Some("syntax"));
+    let seq_err = coord_a.begin_cycle(
+        2,
+        "tier2",
+        std::slice::from_ref(&watched_file),
+        Some("syntax"),
+    );
     coord_a.record_error(
         seq_err,
         2,
@@ -335,7 +357,17 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     std::thread::sleep(Duration::from_millis(30));
 
     let seq_t1 = coord_a.begin_cycle(3, "tier1", std::slice::from_ref(&watched_file), None);
-    coord_a.record_built(seq_t1, 3, "tier1", std::slice::from_ref(&watched_file), 2, None, None, 1, false);
+    coord_a.record_built(
+        seq_t1,
+        3,
+        "tier1",
+        std::slice::from_ref(&watched_file),
+        2,
+        None,
+        None,
+        1,
+        false,
+    );
     let sess_clone = sess_a.clone();
     let path_clone = watched_file.clone();
     let waiter = std::thread::spawn(move || {
@@ -374,7 +406,17 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
 
     // 6. Mid-wait Skia disconnect fails fast with host_disconnected.
     let seq_dc = coord_a.begin_cycle(4, "tier2", std::slice::from_ref(&watched_file), None);
-    coord_a.record_built(seq_dc, 4, "tier2", std::slice::from_ref(&watched_file), 100, None, None, 1, false);
+    coord_a.record_built(
+        seq_dc,
+        4,
+        "tier2",
+        std::slice::from_ref(&watched_file),
+        100,
+        None,
+        None,
+        1,
+        false,
+    );
     drop(client_ws);
     std::thread::sleep(Duration::from_millis(40));
     let dc_resp = send_control_request(
@@ -458,7 +500,10 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
         ))
         .unwrap();
     let web_resp = web_waiter.join().unwrap();
-    assert!(web_resp.ok, "web Tier-2 reload must settle via bundle_hash ClientHello: {web_resp:?}");
+    assert!(
+        web_resp.ok,
+        "web Tier-2 reload must settle via bundle_hash ClientHello: {web_resp:?}"
+    );
     assert_eq!(web_resp.status, "applied");
     assert_eq!(web_resp.generation, 5);
     drop(ws_web2);
@@ -467,7 +512,17 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     // 8. Paired host: resync jump (`acked_seq = 9 >= target = 7`) settles cleanly; decode error fails fast.
     coord_a.on_pair_event(PairDaemonEvent::PeerConnected { session_id: 77 });
     let seq_pair = coord_a.begin_cycle(6, "tier2", std::slice::from_ref(&watched_file), None);
-    coord_a.record_built(seq_pair, 6, "tier2", std::slice::from_ref(&watched_file), 150, None, None, 0, true);
+    coord_a.record_built(
+        seq_pair,
+        6,
+        "tier2",
+        std::slice::from_ref(&watched_file),
+        150,
+        None,
+        None,
+        0,
+        true,
+    );
     coord_a.on_pair_event(PairDaemonEvent::ReloadApplied {
         generation: 6,
         wire_seq: Some(7),
@@ -512,8 +567,21 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
 
     // 9. Post-ack paired disconnect does NOT poison host_disconnect_err; WaitForMode::Build & ReloadFailed work.
     let seq_ok = coord_a.begin_cycle(7, "tier2", std::slice::from_ref(&watched_file), None);
-    coord_a.record_built(seq_ok, 7, "tier2", std::slice::from_ref(&watched_file), 50, None, None, 0, true);
-    coord_a.on_pair_event(PairDaemonEvent::ReloadApplied { generation: 7, wire_seq: Some(12) });
+    coord_a.record_built(
+        seq_ok,
+        7,
+        "tier2",
+        std::slice::from_ref(&watched_file),
+        50,
+        None,
+        None,
+        0,
+        true,
+    );
+    coord_a.on_pair_event(PairDaemonEvent::ReloadApplied {
+        generation: 7,
+        wire_seq: Some(12),
+    });
     coord_a.on_pair_event(PairDaemonEvent::PeerFrameAck {
         session_id: 77,
         acked_seq: 12,
@@ -531,11 +599,24 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
         Duration::from_secs(2),
     )
     .unwrap();
-    assert!(after_ack_dc.ok, "post-ack peer disconnect must not poison settle: {after_ack_dc:?}");
+    assert!(
+        after_ack_dc.ok,
+        "post-ack peer disconnect must not poison settle: {after_ack_dc:?}"
+    );
 
     // WaitForMode::Build returns immediately even when ReloadApplied has not arrived yet.
     let seq_build_only = coord_a.begin_cycle(8, "tier2", std::slice::from_ref(&watched_file), None);
-    coord_a.record_built(seq_build_only, 8, "tier2", std::slice::from_ref(&watched_file), 40, None, None, 0, true);
+    coord_a.record_built(
+        seq_build_only,
+        8,
+        "tier2",
+        std::slice::from_ref(&watched_file),
+        40,
+        None,
+        None,
+        0,
+        true,
+    );
     let build_only = send_control_request(
         &sess_a,
         &ControlRequest::Settle {
@@ -570,18 +651,39 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     // 10. run_dev_status / run_dev_wait CLI exit codes (0/1/2).
     assert_eq!(run_dev_status(&target_dir, &repo_a, Some("app-a"), true), 0);
     assert_eq!(
-        run_dev_wait(&target_dir, &repo_a, Some("app-a"), vec![outside_file], 1_000, WaitForMode::Auto, false, true),
+        run_dev_wait(
+            &target_dir,
+            &repo_a,
+            Some("app-a"),
+            vec![outside_file],
+            1_000,
+            WaitForMode::Auto,
+            false,
+            true
+        ),
         2
     );
     assert_eq!(
-        run_dev_wait(&target_dir, &repo_a, Some("app-a"), vec![watched_file], 1_000, WaitForMode::Auto, false, true),
+        run_dev_wait(
+            &target_dir,
+            &repo_a,
+            Some("app-a"),
+            vec![watched_file],
+            1_000,
+            WaitForMode::Auto,
+            false,
+            true
+        ),
         1
     );
 
     // Verify events.jsonl was written with valid JSON lines.
     let log_text = fs::read_to_string(files_a.events_path()).unwrap();
     let line_count = log_text.lines().count();
-    assert!(line_count >= 5, "expected structured events in events.jsonl, got {line_count}");
+    assert!(
+        line_count >= 5,
+        "expected structured events in events.jsonl, got {line_count}"
+    );
     for line in log_text.lines() {
         let val: serde_json::Value = serde_json::from_str(line).expect("valid JSONL line");
         assert!(val.get("event").is_some());
@@ -622,11 +724,20 @@ fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_sca
     // Failed Tier-2 attempt records attempted hashes without clobbering good baseline:
     // repeated ForceScan on unchanged broken `b.rs` returns empty (zero redundant rebuilds).
     cache.record_failed(Live::snapshot(std::slice::from_ref(&src), &[], &[], &[]));
-    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[]).is_empty());
+    assert!(
+        cache
+            .disk_changed_paths(std::slice::from_ref(&src), &[], &[], &[])
+            .is_empty()
+    );
 
     // Deleting `a.rs` is detected even via directory filter.
     fs::remove_file(&a).unwrap();
-    let del_changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[], &[], std::slice::from_ref(&src));
+    let del_changed = cache.disk_changed_paths(
+        std::slice::from_ref(&src),
+        &[],
+        &[],
+        std::slice::from_ref(&src),
+    );
     assert_eq!(del_changed.len(), 1);
     assert!(del_changed[0].ends_with("a.rs"));
 

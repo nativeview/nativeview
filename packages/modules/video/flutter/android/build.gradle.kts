@@ -52,9 +52,13 @@ configure<LibraryExtension> {
         // Source-set directories (not `variant.sources`) reach every compiler: AGP 9 built-in Kotlin
         // with or without product flavors, and KGP on AGP 8, which never reads `sources.kotlin`.
         sourceSets.getByName("main") {
-            kotlin.directories += "../../android/src/main/kotlin"
+            kotlin.directories += listOf(
+                "../../android/src/main/kotlin",
+                "../../../media-fit/android/src/main/kotlin",
+            )
             java.directories += listOf(
                 "../../android/src/main/java",
+                "../../../media-fit/android/src/main/java",
                 "../../../../core/host-java/src/main/java",
             )
         }
@@ -91,6 +95,7 @@ if (nvVideoFlutterLocalDev) {
 dependencies {
     if (!nvVideoFlutterLocalDev) {
         implementation("io.github.nativeview:nativeview-video-android:$nvVideoFlutterVersion")
+        implementation("io.github.nativeview:nativeview-media-fit-android:$nvVideoFlutterVersion")
         implementation("io.github.nativeview:nativeview-host-java:$nvVideoFlutterVersion")
     }
 

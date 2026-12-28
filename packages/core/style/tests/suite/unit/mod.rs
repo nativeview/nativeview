@@ -19,7 +19,7 @@ use nativeview_tables::tables::{
     register_core_tables, BackgroundFillRes, BoxShadow, BoxShadows, Display, FlexWrap, FontStyle,
     GridLayout, GridTracks, Interaction, Layout, Overflow, OverflowAnchor, OverflowWrap,
     OverscrollBehavior, PointerCaptureMode, PointerEvents, Responsive, Scroll, ScrollAxes,
-    TextAlign, TextDecoration, Transform, Typography, UserSelect, Visual, WhiteSpace,
+    Scrollbars, TextAlign, TextDecoration, Transform, Typography, UserSelect, Visual, WhiteSpace,
 };
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::transform::Transform2D;
@@ -33,7 +33,7 @@ use nativeview_style::{
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LETTER_SPACING,
     OVERRIDE_LINE_HEIGHT,
     OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y,
-    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
+    OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLLBARS,
     OVERRIDE_STYLE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT,
     OVERRIDE_WHITE_SPACE, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT, S_OPACITY,
 };

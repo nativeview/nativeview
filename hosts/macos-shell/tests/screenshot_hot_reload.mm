@@ -236,6 +236,7 @@ void test_gradient_backgrounds() {
     CHECK(w.set_f32(node, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_RADIUS, 32));
   }
   CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, rgba(0, 255, 0)));
+  CHECK(w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_ISOLATION, NV_ISOLATION_ISOLATE));
   submit(1u);
   const auto img = capture();
   CHECK(img.pixel_near(190, 30, 255, 255, 255));  // negative z-index still paints above the box fill

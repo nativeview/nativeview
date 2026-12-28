@@ -11,6 +11,7 @@
 #include <nv/color_picker/nv_color_picker_policy.generated.h>
 #include <nv/color_picker/nv_color_picker_tables.generated.h>
 
+#include <nv/host/ascii.hpp>
 #include <nv/host/component_registry.hpp>
 #include <nv/host/leaf_measure.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -85,10 +86,7 @@ constexpr void write_hex_byte(uint8_t b, char* out) noexcept {
 }
 
 [[nodiscard]] constexpr int parse_hex_nibble(char c) noexcept {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
+  return nv::host::ascii_hex(c);
 }
 
 [[nodiscard]] constexpr std::optional<uint8_t> parse_hex_byte(char hi, char lo) noexcept {

@@ -92,17 +92,7 @@ fn key_down_batch(key: &str, code: &str, flags: EventFlags) -> EventBatchBuf {
     buf
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return usize::MAX;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_max as count_diff_pixels;
 
 /// Runs deterministic headless CPU-Skia pixel verification plus `SurfaceRuntime` +
 /// `ShortcutsRuntimeInterceptor` `preventDefault` and modal-barrier checks.

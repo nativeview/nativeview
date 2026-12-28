@@ -12,49 +12,81 @@ use nativeview_svg::{CircularArc, Paint, SvgPicture, VectorPathCmd, VectorShape}
 
 /// Static geometry and style for the background rail and unlit ticks (`rotary-dial-track`).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DialRailSpec {
+pub struct DialRailSpec {
+    /// Outer dial square dimension in logical pixels.
     pub size: f32,
+    /// Centerline arc radius in logical pixels.
     pub track_radius: f32,
+    /// Stroke thickness of the rail in logical pixels.
     pub track_width: f32,
+    /// Whether the dial rotates continuously (`360°`) without bounded stops.
     pub unbounded: bool,
+    /// Arc start angle in radians.
     pub start_angle_rad: f32,
+    /// Total arc sweep angle in radians.
     pub sweep_angle_rad: f32,
+    /// Optional number of radial detent ticks.
     pub detent_count: Option<u32>,
+    /// Whether radial ticks are rendered.
     pub show_ticks: bool,
+    /// Whether forced-colors / high-contrast stroke geometry is active.
     pub high_contrast: bool,
+    /// Background rail stroke color.
     pub track_color: ColorRgba,
+    /// Unlit tick stroke color.
     pub tick_color: ColorRgba,
 }
 
 /// Dynamic value/angle geometry and style for active fill, lit ticks, overscroll, and needle
 /// (`rotary-dial-fill`).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct DialFillSpec {
+pub struct DialFillSpec {
+    /// Outer dial square dimension in logical pixels.
     pub size: f32,
+    /// Centerline arc radius in logical pixels.
     pub track_radius: f32,
+    /// Stroke thickness of the active arc in logical pixels.
     pub track_width: f32,
+    /// Whether the dial rotates continuously (`360°`) without bounded stops.
     pub unbounded: bool,
+    /// Arc start angle in radians.
     pub start_angle_rad: f32,
+    /// Total arc sweep angle in radians.
     pub sweep_angle_rad: f32,
+    /// Current pointer/value angle in radians.
     pub angle_rad: f32,
+    /// Current angular velocity in radians per second.
     pub velocity_rad_s: f32,
+    /// Rubber-band overscroll excursion past the stop in radians.
     pub overscroll_rad: f32,
+    /// Optional number of radial detent ticks.
     pub detent_count: Option<u32>,
+    /// Whether lit radial ticks are rendered.
     pub show_ticks: bool,
+    /// Whether the radial needle pointer is rendered.
     pub show_needle: bool,
+    /// Whether forced-colors / high-contrast stroke geometry is active.
     pub high_contrast: bool,
+    /// Active fill sweep color.
     pub fill_color: ColorRgba,
+    /// Overscroll arc color.
     pub overscroll_color: ColorRgba,
+    /// Lit tick stroke color.
     pub active_tick_color: ColorRgba,
+    /// Radial needle stroke color.
     pub needle_color: ColorRgba,
 }
 
-#[inline]
-fn high_contrast_rail_width(tw: f32) -> f32 {
-    (tw * 0.25).clamp(2.0, 3.5).min(tw * 0.45)
-}
+use crate::components::primitives::high_contrast_rail_width;
 
-fn track_arc(cx: f32, cy: f32, r: f32, unbounded: bool, start_angle_rad: f32, sweep_angle_rad: f32) -> CircularArc {
+fn track_arc(
+    cx: f32,
+    cy: f32,
+    r: f32,
+    unbounded: bool,
+    start_angle_rad: f32,
+    sweep_angle_rad: f32,
+) -> CircularArc {
     if unbounded {
         CircularArc::new((cx, cy), r, 0.0, TAU)
     } else {
@@ -87,18 +119,32 @@ fn tick_layout(r: f32, tw: f32, unbounded: bool, detent_count: Option<u32>) -> T
     } else {
         0
     };
-    TickLayout { count, total_ticks, major_every, tick_outer, tick_inner_minor, tick_inner_major }
+    TickLayout {
+        count,
+        total_ticks,
+        major_every,
+        tick_outer,
+        tick_inner_minor,
+        tick_inner_major,
+    }
 }
 
 /// Builds the static background rail + all ticks (`rotary-dial-track`), independent of value/angle.
-pub(crate) fn build_dial_rail_picture(spec: &DialRailSpec) -> SvgPicture {
+pub fn build_dial_rail_picture(spec: &DialRailSpec) -> SvgPicture {
     let size = spec.size.max(32.0);
     let (cx, cy) = (size * 0.5, size * 0.5);
     let r = spec.track_radius.max(8.0);
     let tw = spec.track_width.max(2.0);
     let mut shapes = Vec::with_capacity(2);
 
-    let track = track_arc(cx, cy, r, spec.unbounded, spec.start_angle_rad, spec.sweep_angle_rad);
+    let track = track_arc(
+        cx,
+        cy,
+        r,
+        spec.unbounded,
+        spec.start_angle_rad,
+        spec.sweep_angle_rad,
+    );
     if track.sweep_rad.abs() > 1e-4 {
         let (width, paint): (f32, Paint) = if spec.high_contrast {
             (high_contrast_rail_width(tw), Paint::CURRENT_COLOR)
@@ -114,7 +160,11 @@ pub(crate) fn build_dial_rail_picture(spec: &DialRailSpec) -> SvgPicture {
         for i in 0..tl.total_ticks {
             let t = i as f32 / tl.count as f32;
             let is_major = tl.major_every > 0 && i.is_multiple_of(tl.major_every);
-            let full_in = if is_major { tl.tick_inner_major } else { tl.tick_inner_minor };
+            let full_in = if is_major {
+                tl.tick_inner_major
+            } else {
+                tl.tick_inner_minor
+            };
             let r_in = if spec.high_contrast {
                 tl.tick_outer - (tl.tick_outer - full_in) * 0.45
             } else {
@@ -137,7 +187,7 @@ pub(crate) fn build_dial_rail_picture(spec: &DialRailSpec) -> SvgPicture {
 
 /// Builds the dynamic active fill arc, lit ticks (layered over the rail ticks), overscroll arc,
 /// and optional radial needle (`rotary-dial-fill`).
-pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
+pub fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
     let size = spec.size.max(32.0);
     let (cx, cy) = (size * 0.5, size * 0.5);
     let r = spec.track_radius.max(8.0);
@@ -145,7 +195,14 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
     let mut shapes = Vec::with_capacity(4);
 
     let arc = |from: f32, to: f32| CircularArc::new((cx, cy), r, from, to - from);
-    let track = track_arc(cx, cy, r, spec.unbounded, spec.start_angle_rad, spec.sweep_angle_rad);
+    let track = track_arc(
+        cx,
+        cy,
+        r,
+        spec.unbounded,
+        spec.start_angle_rad,
+        spec.sweep_angle_rad,
+    );
 
     // 1. Active/lit radial ticks layered over the rail ticks.
     if spec.show_ticks {
@@ -156,7 +213,8 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
             let t = i as f32 / tl.count as f32;
             let theta = track.angle_at(t);
             let is_active = if spec.unbounded {
-                let d = nativeview_primitives::rotary_dial::wrap_angle_delta(theta - wrapped_cur).abs();
+                let d =
+                    nativeview_primitives::rotary_dial::wrap_angle_delta(theta - wrapped_cur).abs();
                 d <= (TAU / tl.count as f32) * 0.55
             } else {
                 theta <= spec.angle_rad + 1e-3
@@ -165,7 +223,11 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
                 continue;
             }
             let is_major = tl.major_every > 0 && i.is_multiple_of(tl.major_every);
-            let r_in = if is_major { tl.tick_inner_major } else { tl.tick_inner_minor };
+            let r_in = if is_major {
+                tl.tick_inner_major
+            } else {
+                tl.tick_inner_minor
+            };
             track.push_tick(&mut active_cmds, t, r_in - r, tl.tick_outer - r);
         }
         if !active_cmds.is_empty() {
@@ -182,10 +244,17 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
     let fill = if spec.unbounded {
         let vel_boost = (spec.velocity_rad_s.abs() * 0.05).clamp(0.0, 1.4);
         let tail_span = 0.45 + vel_boost;
-        let dir = if spec.velocity_rad_s < -0.1 { -1.0 } else { 1.0 };
+        let dir = if spec.velocity_rad_s < -0.1 {
+            -1.0
+        } else {
+            1.0
+        };
         Some(arc(spec.angle_rad - dir * tail_span, spec.angle_rad))
     } else {
-        let end = spec.angle_rad.clamp(spec.start_angle_rad, spec.start_angle_rad + spec.sweep_angle_rad);
+        let end = spec.angle_rad.clamp(
+            spec.start_angle_rad,
+            spec.start_angle_rad + spec.sweep_angle_rad,
+        );
         (end - spec.start_angle_rad > 1e-3).then(|| arc(spec.start_angle_rad, end))
     };
     let overscrolled = spec.overscroll_rad.abs() > 1e-3;
@@ -200,8 +269,16 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
 
     // 3. Optional overscroll elastic extension past bounded ends.
     if !spec.unbounded && overscrolled {
-        let end = if spec.overscroll_rad > 0.0 { track.angle_at(1.0) } else { spec.start_angle_rad };
-        let ov_paint: Paint = if spec.high_contrast { Paint::CURRENT_COLOR } else { spec.overscroll_color.into() };
+        let end = if spec.overscroll_rad > 0.0 {
+            track.angle_at(1.0)
+        } else {
+            spec.start_angle_rad
+        };
+        let ov_paint: Paint = if spec.high_contrast {
+            Paint::CURRENT_COLOR
+        } else {
+            spec.overscroll_color.into()
+        };
         shapes.push(arc(end, end + spec.overscroll_rad).stroke(tw, ov_paint));
     }
 
@@ -211,7 +288,11 @@ pub(crate) fn build_dial_fill_picture(spec: &DialFillSpec) -> SvgPicture {
         let outer_r = (r - tw * 0.65).max(inner_r + 6.0);
         let mut needle = Vec::with_capacity(2);
         arc(spec.angle_rad, spec.angle_rad).push_tick(&mut needle, 0.0, inner_r - r, outer_r - r);
-        let needle_paint: Paint = if spec.high_contrast { Paint::CURRENT_COLOR } else { spec.needle_color.into() };
+        let needle_paint: Paint = if spec.high_contrast {
+            Paint::CURRENT_COLOR
+        } else {
+            spec.needle_color.into()
+        };
         shapes.push(VectorShape::stroked(needle, needle_paint, 2.5));
     }
 

@@ -66,6 +66,7 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/svg/src/table_system/registry.rs", "svg", 3, "public plugin registry types SvgTableRegistry and iterators, not the nv.svg module"),
     shares_word("packages/backends/tui/src/cell/svg.rs", "svg", 2, "renders terminal cell grids as SVG snapshots for docs and golden verification, not nv.svg"),
     shares_word("packages/backends/tui/src/lib.rs", "svg", 1, "exposes terminal cell-grid SVG snapshot export on TuiBackend, not the nv.svg module"),
+    shares_word("packages/backends/tui/src/terminal/input/dispatch.rs", "print", 1, "implements vtparse::VTActor::print for printable terminal bytes, not the nv.print module"),
     shares_word("packages/backends/web/src/aria.rs", "accessibility", 3, "emits core semantics as ARIA for SSR and the DOM; backends cannot depend on modules"),
     shares_word("packages/backends/web/src/css/filter/svg.rs", "svg", 4, "emits inline SVG <filter> data URLs for core CSS directional blur, not the nv.svg module"),
     shares_word("packages/backends/web/src/css/text.rs", "select", 1, "emits standard CSS user-select property from core Typography, not the nv.select module"),
@@ -78,6 +79,7 @@ pub const CAPABILITY_NAME_EXCEPTIONS: &[CapabilityException] = &[
     shares_word("packages/backends/web-runtime/src/session/host_bridge.rs", "motion", 1, "forwards the browser's prefers-reduced-motion trait to the app and tick hooks, not nv.motion"),
     shares_word("packages/backends/web-runtime/src/wasm/window_env/live.rs", "motion", 1, "names the browser's prefers-reduced-motion media query, not the nv.motion module"),
     shares_word("packages/backends/web-runtime/src/wasm/window_env/mod.rs", "motion", 1, "names the signal of the browser's reduced-motion setting, not the nv.motion module"),
+    shares_word("packages/backends/web-runtime/src/wasm/window_env/mod.rs", "print", 2, "names browser beforeprint/afterprint window signals for print: media, not the nv.print module"),
 ];
 
 /// One capability-named directory, file or item.

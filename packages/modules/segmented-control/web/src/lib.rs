@@ -99,13 +99,11 @@ pub(crate) fn resolve_segmented_state(
     let opts = read_segmented_options(store, row.options());
     let segment_count = opts.map_or(0, |v| v.len().min(MAX_SEGMENTS));
     let disabled_mask = opts.map_or(0, |v| v.disabled_mask());
-    let raw_sel = row.selected_index();
-    let selected_index =
-        (raw_sel >= 0 && (raw_sel as usize) < segment_count).then_some(raw_sel as usize);
+    let selected_index = row.selected_index().as_usize().filter(|&i| i < segment_count);
     let active_tab_index = if core.effective_disabled {
         None
     } else if let Some(ti) = core.tab_index {
-        (ti >= 0).then_some(ti)
+        (ti.raw() >= 0).then_some(ti.raw())
     } else if core.focusable {
         Some(0)
     } else {

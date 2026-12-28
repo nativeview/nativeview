@@ -101,6 +101,9 @@ class ComponentPlugin {
   /// Clears retained plugin caches/state when the host tears down or resets mounted views.
   virtual void clear() noexcept {}
 
+  /// Current system animation preference, replayed on lazy attachment.
+  virtual void set_reduced_motion(bool) noexcept {}
+
   /// Notifies the plugin of OS memory pressure or backgrounding so it can trim caches.
   virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept { (void)level; }
   /// `true` when this plugin overrides `measure_leaf` and registers a runtime leaf measurer.
@@ -247,10 +250,11 @@ template <typename NodeMap>
   const auto it = nodes.find(node_id); return it != nodes.end() ? it->second.bytes.size() : 0u;
 }
 
-/// Coalesced 1 Hz main-queue repaint timer shared by live time-varying Apple paint plugins.
+/// Main-queue repaint timer. Calendar and progress plugins default to one tick per second.
 class LiveNodeTicker final {
  public:
-  LiveNodeTicker() = default;
+  explicit LiveNodeTicker(uint64_t period_ns = NSEC_PER_SEC, uint64_t leeway_ns = 50u * NSEC_PER_MSEC)
+      : period_ns_(period_ns), leeway_ns_(leeway_ns) {}
   ~LiveNodeTicker() { alive_->store(false, std::memory_order_release); cancel(); }
   LiveNodeTicker(const LiveNodeTicker &) = delete;
   LiveNodeTicker &operator=(const LiveNodeTicker &) = delete;
@@ -269,7 +273,8 @@ class LiveNodeTicker final {
     if (timer_ != nil) return;
     timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (timer_ == nil) return;
-    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
+    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(period_ns_)),
+                              period_ns_, leeway_ns_);
     std::shared_ptr<std::atomic<bool>> alive = alive_; LiveNodeTicker *self = this;
     dispatch_source_set_event_handler(timer_, ^{ if (alive->load(std::memory_order_acquire)) self->on_tick(); });
     dispatch_resume(timer_);
@@ -281,13 +286,18 @@ class LiveNodeTicker final {
     if (live_nodes_.empty() || invalidate_node_ == nil) { cancel(); return; }
     std::shared_ptr<std::atomic<bool>> alive = alive_;
     NvAppleInvalidateNode cb = invalidate_node_;
-    std::vector<uint32_t> snap(live_nodes_.begin(), live_nodes_.end());
-    for (const uint32_t nid : snap) {
+    // A redraw can remove a node or tear down its host. Hold the snapshot
+    // through the callbacks and reuse its capacity on subsequent frames.
+    const auto snap = snapshot_;
+    snap->assign(live_nodes_.begin(), live_nodes_.end());
+    for (const uint32_t nid : *snap) {
       if (!alive->load(std::memory_order_acquire)) return;
       if (live_nodes_.contains(nid)) cb(nid);
     }
   }
 
+  const uint64_t period_ns_, leeway_ns_;
+  std::shared_ptr<std::vector<uint32_t>> snapshot_ = std::make_shared<std::vector<uint32_t>>();
   std::unordered_set<uint32_t> live_nodes_;
   NvAppleInvalidateNode _Nullable invalidate_node_ = nil;
   dispatch_source_t _Nullable timer_ = nil;

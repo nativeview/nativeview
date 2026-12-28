@@ -104,7 +104,14 @@ impl RuntimeInner {
                         prepared.scene_dirty |= r.changed;
                     }
                 } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
-                    if let Some(scene) = state.scene.as_mut() {
+                    let has_wheel_listener = extra_emit.contains(InteractionEvent::Wheel)
+                        || has_ancestor_listener(store, ev.node(), InteractionEvent::Wheel);
+                    if has_wheel_listener {
+                        // Let app/interceptor `Wheel` listeners run first in Stage 3; native
+                        // `apply_scroll_chain` runs right after only if `prevent_default()` was
+                        // not called, avoiding double-scrolling or leaking vertical scroll.
+                        out.push_validated(ev);
+                    } else if let Some(scene) = state.scene.as_mut() {
                         let o = scene.apply_scroll_chain(
                             store,
                             ev.node(),
@@ -139,11 +146,6 @@ impl RuntimeInner {
                             scene.clear_physics_snapped_nodes();
                         }
                     }
-                    if extra_emit.contains(InteractionEvent::Wheel)
-                        || has_ancestor_listener(store, ev.node(), InteractionEvent::Wheel)
-                    {
-                        out.push_validated(ev);
-                    }
                 } else {
                     out.push_validated(ev);
                 }
@@ -157,7 +159,8 @@ impl RuntimeInner {
         if let Some(scene) = state.scene.as_ref()
             && needs_pointer_norms(out.as_validated())
         {
-            if state.override_buffers.rects_active()
+            if state.top_layer_shadow.is_active()
+                || state.override_buffers.rects_active()
                 || state.publish_overrides.has_transform_overrides()
             {
                 let (overrides, buf) = (&state.publish_overrides, &state.override_buffers);
@@ -165,6 +168,7 @@ impl RuntimeInner {
                     store,
                     |id, base| overrides.resolve_transform(id, base),
                     |id, base| buf.resolve_rect(id, base),
+                    |id| state.top_layer_shadow.promoted_box(id),
                 );
                 annotate_pointer_norms(store, &mut out, &geo);
             } else {

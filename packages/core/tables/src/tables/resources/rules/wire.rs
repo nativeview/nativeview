@@ -118,7 +118,7 @@ pub(crate) const fn unpack_mq(w0: u32, w1: u32) -> MediaQuery {
         flags: (w1 & 0xFF) as u8,
         color_scheme: ((w1 >> 8) & 0xFF) as u8,
         pointer: ((w1 >> 16) & 0xFF) as u8,
-        extra_flags: ((w1 >> 24) & 0xFF) as u8,
+        extra_flags: crate::media::MediaExtraFlags(((w1 >> 24) & 0xFF) as u8),
     }
 }
 

@@ -51,6 +51,7 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   v.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
   v.wants_key_down = node.wants(NV_INTERACTION_EVENT_KEY_DOWN);
   v.wants_key_up = node.wants(NV_INTERACTION_EVENT_KEY_UP);
+  v.wants_paste = node.wants(NV_INTERACTION_EVENT_PASTE);
   v.tab_index = node.interaction.tab_index;
   const bool native_owns_press =
       v.kind == WidgetKind::NativeComponent && components_.owns_press(v.primary_slot, v.widget);
@@ -102,8 +103,12 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
 
 void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   GtkWidget* w = v.widget;
+  const bool rect_changed = v.local.x != node.local.x || v.local.y != node.local.y ||
+                            v.local.width != node.local.width || v.local.height != node.local.height;
+  v.scene_parent_id = node.parent;
   v.local = node.local;
   v.transform = node.transform;
+  if (rect_changed && !promoted_nodes_.empty()) any_stacking_dirty_in_sync_ = true;
   const NvLayoutRect next_content{
       std::max(0.0f, node.content.x - v.css_border_side(3u)),
       std::max(0.0f, node.content.y - v.css_border_side(0u)),
@@ -128,7 +133,8 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
     if (const NvOverlayItem* ov = tree_.top_layer().find(v.id)) place_in_fixed(parent, v, ov->x, ov->y);
   } else if (parent != nullptr) {
     if (GTK_IS_FIXED(parent)) {
-      place_in_fixed(parent, v, node.local.x, node.local.y);
+      const NvLayoutRect& loc = v.effective_local();
+      place_in_fixed(parent, v, loc.x + v.sticky_dx, loc.y + v.sticky_dy);
     } else if (gtk_internal::is_paint_fixed(parent)) {
       gtk_widget_queue_allocate(parent);
     }
@@ -202,21 +208,29 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
 }
 
 void NvGtkHost::update_scroll_extents() {
-  // Content extent = union of the children's layout rects (our own record: GTK 4.24's
-  // `gtk_fixed_get_child_position` reports 0,0, see docs/UPSTREAM.md). Only scroll views whose
-  // children were placed, moved, resized or removed since the last sync are re-measured.
   for (GtkNodeView* v : dirty_scroll_extents_) {
     v->extents_dirty = false;
-    float w = 0.0f;
-    float h = 0.0f;
+    float min_x = 0.0f, w = 0.0f, h = 0.0f;
     for (GtkWidget* c = gtk_widget_get_first_child(v->content); c != nullptr; c = gtk_widget_get_next_sibling(c)) {
       if (const auto* child = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(c), kViewKey))) {
-        w = std::max(w, child->local.x + child->local.width);
-        h = std::max(h, child->local.y + child->local.height);
+        const NvLayoutRect& loc = child->effective_local();
+        if (v->is_rtl) min_x = std::min(min_x, loc.x);
+        w = std::max(w, loc.x + loc.width);
+        h = std::max(h, loc.y + loc.height);
       }
     }
-    host::ScopedBoolFlag guard(v->scrolling_programmatically);
-    gtk_widget_set_size_request(v->content, px(w), px(h));
+    const float shift = v->is_rtl ? std::max(0.0f, -min_x) : 0.0f;
+    const float eff_w = std::max(w, v->local.width) + shift;
+    { host::ScopedBoolFlag guard(v->scrolling_programmatically); gtk_widget_set_size_request(v->content, px(eff_w), px(h)); }
+    if (std::abs(v->rtl_origin_shift - shift) > 0.5f) {
+      v->rtl_origin_shift = shift;
+      for (GtkWidget* c = gtk_widget_get_first_child(v->content); c != nullptr; c = gtk_widget_get_next_sibling(c)) {
+        if (const auto* child = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(c), kViewKey))) {
+          const NvLayoutRect& loc = child->effective_local();
+          place_in_fixed(v->content, *child, loc.x + child->sticky_dx, loc.y + child->sticky_dy);
+        }
+      }
+    }
   }
   dirty_scroll_extents_.clear();
 }
@@ -274,6 +288,10 @@ void NvGtkHost::attach_surface_scale() {
   observed_surface_ = GDK_SURFACE(g_object_ref(surface));
   surface_layout_handler_ = g_signal_connect(
       observed_surface_, "layout", host::to_gcallback(&NvGtkHost::on_surface_layout), this);
+  if (GDK_IS_TOPLEVEL(observed_surface_)) {
+    surface_state_handler_ = g_signal_connect(
+        observed_surface_, "notify::state", host::to_gcallback(&NvGtkHost::on_window_state_notify), this);
+  }
 #if GTK_CHECK_VERSION(4, 12, 0)
   surface_scale_handler_ = g_signal_connect(
       observed_surface_, "notify::scale", host::to_gcallback(&NvGtkHost::on_scale_notify), this);
@@ -284,6 +302,7 @@ void NvGtkHost::detach_surface_scale() {
   if (observed_surface_ == nullptr) return;
   if (surface_scale_handler_ != 0u) { g_signal_handler_disconnect(observed_surface_, surface_scale_handler_); surface_scale_handler_ = 0u; }
   if (surface_layout_handler_ != 0u) { g_signal_handler_disconnect(observed_surface_, surface_layout_handler_); surface_layout_handler_ = 0u; }
+  if (surface_state_handler_ != 0u) { g_signal_handler_disconnect(observed_surface_, surface_state_handler_); surface_state_handler_ = 0u; }
   g_object_unref(observed_surface_);
   observed_surface_ = nullptr;
 }
@@ -292,29 +311,89 @@ void NvGtkHost::sync_surface_size_from_widget() {
   const int w = gtk_widget_get_width(overlay_wrapper_);
   const int h = gtk_widget_get_height(overlay_wrapper_);
   const double scale = query_widget_scale(overlay_wrapper_);
-  if (w <= 0 || h <= 0 || (w == observed_w_ && h == observed_h_ && std::abs(scale - observed_scale_) <= 1e-4)) return;
-  observed_w_ = w;
-  observed_h_ = h;
-  observed_scale_ = scale;
-  set_surface_size(static_cast<float>(w), static_cast<float>(h), static_cast<float>(scale));
+  if (w > 0 && h > 0 && (w != observed_w_ || h != observed_h_ || std::abs(scale - observed_scale_) > 1e-4)) {
+    observed_w_ = w;
+    observed_h_ = h;
+    observed_scale_ = scale;
+    set_surface_size(static_cast<float>(w), static_cast<float>(h), static_cast<float>(scale));
+  }
+  (void)sync_window_display_corners();
+}
+
+bool NvGtkHost::sync_window_display_corners() noexcept {
+  constexpr NvDisplayCornerRadii kZero{0.0f, 0.0f, 0.0f, 0.0f, 0u};
+  GtkRoot* root = root_widget_ != nullptr ? gtk_widget_get_root(root_widget_) : nullptr;
+  GtkWindow* win = (root != nullptr && GTK_IS_WINDOW(root)) ? GTK_WINDOW(root) : window_binding_.window;
+  if (win == nullptr || gtk_window_is_maximized(win) || gtk_window_is_fullscreen(win) ||
+      !gtk_window_get_decorated(win) || !gtk_widget_has_css_class(GTK_WIDGET(win), "csd")) {
+    return set_display_corners(kZero);
+  }
+  // GTK4 / Libadwaita floating CSD window default corner radius (12 logical px, circular).
+  constexpr float kRadius = 12.0f;
+  float tl = kRadius, tr = kRadius, br = kRadius, bl = kRadius;
+  if (GdkSurface* surf = gtk_native_get_surface(GTK_NATIVE(win)); surf != nullptr && GDK_IS_TOPLEVEL(surf)) {
+    const GdkToplevelState st = gdk_toplevel_get_state(GDK_TOPLEVEL(surf));
+    const GdkToplevelState edge_tiled = static_cast<GdkToplevelState>(
+        GDK_TOPLEVEL_STATE_TOP_TILED | GDK_TOPLEVEL_STATE_RIGHT_TILED |
+        GDK_TOPLEVEL_STATE_BOTTOM_TILED | GDK_TOPLEVEL_STATE_LEFT_TILED);
+    const bool unsplit_tiled = (st & GDK_TOPLEVEL_STATE_TILED) != 0 && (st & edge_tiled) == 0;
+    if ((st & (GDK_TOPLEVEL_STATE_MAXIMIZED | GDK_TOPLEVEL_STATE_FULLSCREEN)) != 0 || unsplit_tiled) {
+      return set_display_corners(kZero);
+    }
+    if ((st & GDK_TOPLEVEL_STATE_TOP_TILED) != 0) { tl = 0.0f; tr = 0.0f; }
+    if ((st & GDK_TOPLEVEL_STATE_RIGHT_TILED) != 0) { tr = 0.0f; br = 0.0f; }
+    if ((st & GDK_TOPLEVEL_STATE_BOTTOM_TILED) != 0) { br = 0.0f; bl = 0.0f; }
+    if ((st & GDK_TOPLEVEL_STATE_LEFT_TILED) != 0) { tl = 0.0f; bl = 0.0f; }
+    if (tl == 0.0f && tr == 0.0f && br == 0.0f && bl == 0.0f) return set_display_corners(kZero);
+  }
+  const NvDisplayCornerRadii win_corners{tl, tr, br, bl, 0u};
+  const int win_w = gtk_widget_get_width(GTK_WIDGET(win));
+  const int win_h = gtk_widget_get_height(GTK_WIDGET(win));
+  GtkWidget* surface_widget = overlay_wrapper_ != nullptr ? overlay_wrapper_ : root_widget_;
+  graphene_rect_t bounds{};
+  if (win_w > 0 && win_h > 0 && surface_widget != nullptr &&
+      gtk_widget_compute_bounds(surface_widget, GTK_WIDGET(win), &bounds)) {
+    return set_display_corners(host::mask_display_corners_for_surface(
+        win_corners, static_cast<float>(win_w), static_cast<float>(win_h),
+        bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height));
+  }
+  // Before layout, decorated CSD windows still carry GTK's automatic header bar even when
+  // `gtk_window_get_titlebar(win) == NULL`, so mask top corners until bounds prove flush-top.
+  return set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, br, bl, 0u});
+}
+
+void NvGtkHost::attach_window_corner_signals(GtkWindow* window) {
+  if (window == nullptr) return;
+  window_binding_.window = window;
+  const GCallback state_notify = host::to_gcallback(&NvGtkHost::on_window_state_notify);
+  window_binding_.maximized_handler = g_signal_connect(window, "notify::maximized", state_notify, this);
+  window_binding_.fullscreen_handler = g_signal_connect(window, "notify::fullscreened", state_notify, this);
+  window_binding_.decorated_handler = g_signal_connect(window, "notify::decorated", state_notify, this);
+  window_binding_.destroy_handler =
+      g_signal_connect(window, "destroy", host::to_gcallback(&NvGtkHost::on_window_destroy), this);
 }
 
 void NvGtkHost::attach_window_resize(GtkWindow* window) {
   detach_window_resize();
   if (window == nullptr) return;
-  window_binding_.window = window;
+  attach_window_corner_signals(window);
   const GCallback notify = host::to_gcallback(&NvGtkHost::on_window_size_notify);
   window_binding_.width_handler = g_signal_connect(window, "notify::default-width", notify, this);
   window_binding_.height_handler = g_signal_connect(window, "notify::default-height", notify, this);
-  window_binding_.destroy_handler =
-      g_signal_connect(window, "destroy", host::to_gcallback(&NvGtkHost::on_window_destroy), this);
+  (void)sync_window_display_corners();
 }
 
 void NvGtkHost::detach_window_resize() {
   if (window_binding_.window == nullptr) return;
-  g_signal_handler_disconnect(window_binding_.window, window_binding_.width_handler);
-  g_signal_handler_disconnect(window_binding_.window, window_binding_.height_handler);
-  g_signal_handler_disconnect(window_binding_.window, window_binding_.destroy_handler);
+  const auto disc = [w = window_binding_.window](gulong h) {
+    if (h != 0u) g_signal_handler_disconnect(w, h);
+  };
+  disc(window_binding_.width_handler);
+  disc(window_binding_.height_handler);
+  disc(window_binding_.maximized_handler);
+  disc(window_binding_.fullscreen_handler);
+  disc(window_binding_.decorated_handler);
+  disc(window_binding_.destroy_handler);
   window_binding_ = WindowBinding{};
 }
 
@@ -357,6 +436,11 @@ void NvGtkHost::on_surface_layout(GdkSurface*, int, int, gpointer u) {
 
 void NvGtkHost::on_viewport_realize(GtkWidget*, gpointer user_data) {
   auto* host = static_cast<NvGtkHost*>(user_data);
+  if (host->window_binding_.window == nullptr && host->root_widget_ != nullptr) {
+    if (GtkRoot* root = gtk_widget_get_root(host->root_widget_); root != nullptr && GTK_IS_WINDOW(root)) {
+      host->attach_window_corner_signals(GTK_WINDOW(root));
+    }
+  }
   host->attach_surface_scale();
   host->sync_surface_size_from_widget();
 }
@@ -365,10 +449,17 @@ void NvGtkHost::on_viewport_unrealize(GtkWidget*, gpointer u) {
   auto* host = static_cast<NvGtkHost*>(u);
   (void)host->cancel_touchpad_pinch();
   host->detach_surface_scale();
+  if (host->window_binding_.window != nullptr && host->window_binding_.width_handler == 0u) {
+    host->detach_window_resize();
+  }
 }
 
 void NvGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer u) {
   static_cast<NvGtkHost*>(u)->sync_surface_size_from_widget();
+}
+
+void NvGtkHost::on_window_state_notify(GObject*, GParamSpec*, gpointer u) {
+  (void)static_cast<NvGtkHost*>(u)->sync_window_display_corners();
 }
 
 void NvGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer user_data) {
@@ -382,11 +473,126 @@ void NvGtkHost::on_window_size_notify(GObject* object, GParamSpec*, gpointer use
     host->observed_h_ = h;
     host->observed_scale_ = scale;
     host->set_surface_size(static_cast<float>(w), static_cast<float>(h), static_cast<float>(scale));
+    (void)host->sync_window_display_corners();
   } else {
     host->sync_surface_size_from_widget();
   }
 }
 
 void NvGtkHost::on_window_destroy(GtkWidget*, gpointer u) { static_cast<NvGtkHost*>(u)->window_binding_ = {}; }
+
+bool NvGtkHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                                  std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
+                                  bool truncated, uint32_t flags, uint32_t* out_disposition) {
+  if (syncing_ || node_id == 0u) {
+    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    return false;
+  }
+  const auto alive = alive_;
+  const bool changed = session_->dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition);
+  if (!alive->load(std::memory_order_acquire)) return changed;
+  sync_views();
+  return changed;
+}
+
+bool NvGtkHost::handle_paste_shortcut(uint32_t flags) {
+  const uint32_t modal = tree_.top_layer().topmost_modal();
+  uint32_t target = 0u;
+  bool has_listener = false;
+  if (focused_node_id_ != 0u) {
+    if (GtkNodeView* const* found = tree_.find(focused_node_id_); found != nullptr && *found != nullptr) {
+      int depth = 0;
+      for (const GtkNodeView* v = *found; v != nullptr && depth < 512; v = logical_parent_of(v), ++depth) {
+        if (v->sem.disabled) return false;
+        if (!has_listener && v->wants_paste) { target = v->id; has_listener = true; }
+        if ((modal != 0u && v->id == modal) || tree_.top_layer().find(v->id) != nullptr) break;
+      }
+      if (target == 0u) target = (*found)->id;
+    } else {
+      target = focused_node_id_;
+    }
+  } else {
+    target = modal != 0u ? modal : 1u;
+    if (GtkNodeView* const* r = tree_.find(target); r != nullptr && *r != nullptr && (*r)->sem.disabled) {
+      return false;
+    }
+  }
+  if (!has_listener) {
+    if (GtkNodeView* const* r = tree_.find(target); r != nullptr && *r != nullptr && (*r)->wants_paste) {
+      has_listener = true;
+    }
+  }
+  GdkClipboard* cb = root_widget_ != nullptr ? gtk_widget_get_clipboard(root_widget_) : nullptr;
+  if (cb == nullptr) return false;
+  if (GdkContentProvider* prov = gdk_clipboard_get_content(cb); prov != nullptr) {
+    GValue val = G_VALUE_INIT;
+    g_value_init(&val, G_TYPE_STRING);
+    if (gdk_content_provider_get_value(prov, &val, nullptr)) {
+      const char* s = g_value_get_string(&val);
+      std::optional<std::string_view> opt_text = s != nullptr ? std::optional<std::string_view>(s) : std::nullopt;
+      uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+      (void)dispatch_paste_ex(target, opt_text, std::nullopt, {}, false, flags, &disp);
+      g_value_unset(&val);
+      return host::key_default_prevented(disp);
+    }
+    g_value_unset(&val);
+  }
+  if (!has_listener) return false;
+  struct AsyncPasteCtx {
+    NvGtkHost* host;
+    std::shared_ptr<std::atomic<bool>> alive;
+    uint32_t target;
+    uint32_t focused_at_key;
+    uint32_t modal_at_key;
+    uint32_t flags;
+  };
+  auto* ctx = new AsyncPasteCtx{this, alive_, target, focused_node_id_, modal, flags};
+  gdk_clipboard_read_text_async(
+      cb, nullptr,
+      [](GObject* source, GAsyncResult* res, gpointer user_data) {
+        std::unique_ptr<AsyncPasteCtx> c(static_cast<AsyncPasteCtx*>(user_data));
+        gchar* raw = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), res, nullptr);
+        if (raw == nullptr) return;
+        if (c->alive->load(std::memory_order_acquire)) {
+          if (c->host->focused_node_id_ != c->focused_at_key ||
+              c->host->tree_.top_layer().topmost_modal() != c->modal_at_key) {
+            g_free(raw);
+            return;
+          }
+          GtkNodeView* const* found = c->host->tree_.find(c->target);
+          if (found != nullptr && *found != nullptr && !(*found)->sem.disabled) {
+            uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+            (void)c->host->dispatch_paste_ex(c->target, std::string_view(raw), std::nullopt, {}, false, c->flags, &disp);
+            if (c->alive->load(std::memory_order_acquire) && !host::key_default_prevented(disp) &&
+                c->focused_at_key != 0u && c->host->focused_node_id_ == c->focused_at_key) {
+              if (GtkNodeView* const* fv = c->host->tree_.find(c->focused_at_key);
+                  fv != nullptr && *fv != nullptr && (*fv)->widget != nullptr) {
+                if (GTK_IS_EDITABLE((*fv)->widget)) {
+                  GtkEditable* ed = GTK_EDITABLE((*fv)->widget);
+                  if (gtk_editable_get_editable(ed)) {
+                    gtk_editable_delete_selection(ed);
+                    int pos = gtk_editable_get_position(ed);
+                    gtk_editable_insert_text(ed, raw, -1, &pos);
+                    gtk_editable_set_position(ed, pos);
+                  }
+                } else if (GTK_IS_TEXT_VIEW((*fv)->widget)) {
+                  GtkTextView* tv = GTK_TEXT_VIEW((*fv)->widget);
+                  if (gtk_text_view_get_editable(tv)) {
+                    GtkTextBuffer* tb = gtk_text_view_get_buffer(tv);
+                    if (tb != nullptr) {
+                      gtk_text_buffer_delete_selection(tb, TRUE, TRUE);
+                      gtk_text_buffer_insert_at_cursor(tb, raw, -1);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        g_free(raw);
+      },
+      ctx);
+  return true;
+}
 
 }  // namespace nv::gtk

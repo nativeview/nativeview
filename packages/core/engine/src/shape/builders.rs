@@ -11,10 +11,7 @@ use nativeview_tables::tables::Side;
 use crate::shape::geometry::{box_shape_contains_point, box_shape_view_contains_point};
 use crate::shape::morph::lerp_box_shape;
 
-#[inline]
-fn clean_non_neg(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
-}
+use nativeview_abi::finite_non_neg_f32 as clean_non_neg;
 
 /// Concave corner cutout specification for [`BoxShape::cutout`], e.g. hugging a circular badge
 /// or rectangular pill tucked into a card corner.

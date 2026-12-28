@@ -4,6 +4,7 @@
 #pragma once
 
 #include <nv/companion/api.h>
+#include <nv/host/ascii.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -56,13 +57,7 @@ namespace detail {
 }
 
 [[nodiscard]] inline constexpr std::string_view trim_ascii_ws(std::string_view s) noexcept {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
-    s.remove_prefix(1u);
-  }
-  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
-    s.remove_suffix(1u);
-  }
-  return s;
+  return nv::host::ascii_trim_line_ws(s);
 }
 
 [[nodiscard]] inline NvStrSlice to_str_slice(std::string_view sv) noexcept {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_host/nativeview_host.dart'
@@ -47,6 +49,15 @@ void main() {
     expect(res.outcome, ShareOutcome.completed);
     expect(res.activityType, 'com.apple.UIKit.activity.CopyToPasteboard');
     expect(calls.where((c) => c.method == 'share'), hasLength(1));
+    final bytes = Uint8List.fromList([0, 255, 7]);
+    await adapter.shareAsync(SharePayload(
+      filePaths: const [],
+      attachment: ShareFile(name: 'note.txt', mimeType: 'text/plain', data: bytes),
+    ));
+    final args = calls.last.arguments as Map<Object?, Object?>;
+    expect(args['fileName'], 'note.txt');
+    expect(args['mimeType'], 'text/plain');
+    expect(args['bytes'], orderedEquals(bytes));
   });
 
   test('FlutterShareAdapter validates payloads before hitting platform channel', () async {

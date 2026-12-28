@@ -295,7 +295,7 @@ impl TuiTableSystem for GpuCanvasTuiSystem {
         if w == 0 || h == 0 {
             return false;
         }
-        let surface_id = row.surface_id();
+        let surface_id = row.surface_id().0;
         let inner = painter.content_rect(store, node);
         if inner.is_empty() {
             return false;

@@ -11,6 +11,7 @@ use syn::visit::Visit;
 use crate::{line_at, RepoIndex, Violation};
 
 const EVENTS_DOM_PATH: &str = "packages/backends/web/src/events/dom.rs";
+const EVENTS_HOOKS_PATH: &str = "packages/backends/web/src/events/hooks.rs";
 
 const DRAG_EVENT_NAMES: &[&str] = &[
     "dragstart",
@@ -155,21 +156,23 @@ pub fn scan_drag_drop_lazy_listeners(rel: &str, raw: &str, ast: &syn::File, out:
                 }
             } else if name == "sync_listeners" {
                 saw_sync_listeners = true;
-                for required in [
-                    "want_drag_source_listeners",
-                    "want_drop_target_listeners",
-                    "want_drag_move_listener",
-                ] {
-                    if !fn_contains_ident(&method.block, required) {
-                        let ln = method.sig.ident.span().start().line;
-                        out.push(Violation::new(
-                            rel,
-                            ln,
-                            line_at(raw, ln),
-                            format!(
-                                "RootEventDelegator::sync_listeners must gate drag listeners via `{required}` ([INV:drag-drop-zero-idle-listeners])"
-                            ),
-                        ));
+                if !fn_contains_ident(&method.block, "ensure_drag_events") {
+                    for required in [
+                        "want_drag_source_listeners",
+                        "want_drop_target_listeners",
+                        "want_drag_move_listener",
+                    ] {
+                        if !fn_contains_ident(&method.block, required) {
+                            let ln = method.sig.ident.span().start().line;
+                            out.push(Violation::new(
+                                rel,
+                                ln,
+                                line_at(raw, ln),
+                                format!(
+                                    "RootEventDelegator::sync_listeners must gate drag listeners via `{required}` ([INV:drag-drop-zero-idle-listeners])"
+                                ),
+                            ));
+                        }
                     }
                 }
             }
@@ -194,17 +197,75 @@ pub fn scan_drag_drop_lazy_listeners(rel: &str, raw: &str, ast: &syn::File, out:
     }
 }
 
+fn scan_drag_events_hook(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Violation>) {
+    let mut saw_sync = false;
+    for item in &ast.items {
+        let syn::Item::Impl(imp) = item else { continue; };
+        let is_drag_hook = imp
+            .trait_
+            .as_ref()
+            .and_then(|(_, path, _)| path.segments.last())
+            .is_some_and(|s| s.ident == "DragEventsHook");
+        if !is_drag_hook {
+            continue;
+        }
+        for member in &imp.items {
+            let syn::ImplItem::Fn(method) = member else { continue; };
+            if method.sig.ident == "sync" {
+                saw_sync = true;
+                for required in [
+                    "want_drag_source_listeners",
+                    "want_drop_target_listeners",
+                    "want_drag_move_listener",
+                ] {
+                    if !fn_contains_ident(&method.block, required) {
+                        let ln = method.sig.ident.span().start().line;
+                        out.push(Violation::new(
+                            rel,
+                            ln,
+                            line_at(raw, ln),
+                            format!(
+                                "DragEventsHook::sync must gate drag listeners via `{required}` ([INV:drag-drop-zero-idle-listeners])"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if !saw_sync {
+        out.push(Violation::new(
+            rel,
+            1,
+            "",
+            "missing DragEventsHook::sync in events/hooks.rs ([INV:drag-drop-zero-idle-listeners])",
+        ));
+    }
+}
+
 pub fn check_drag_drop_zero_idle_listeners(idx: &RepoIndex) -> Vec<Violation> {
     let Some(parsed) = idx.parse_rust(EVENTS_DOM_PATH) else {
         return vec![Violation::new(
             EVENTS_DOM_PATH,
             1,
             "",
-            "missing or unparseable events_dom.rs ([INV:drag-drop-zero-idle-listeners])",
+            "missing or unparseable events/dom.rs ([INV:drag-drop-zero-idle-listeners])",
         )];
     };
     let mut violations = Vec::new();
     scan_drag_drop_lazy_listeners(EVENTS_DOM_PATH, &parsed.raw, &parsed.ast, &mut violations);
+    if parsed.raw.contains("ensure_drag_events") {
+        if let Some(hooks) = idx.parse_rust(EVENTS_HOOKS_PATH) {
+            scan_drag_events_hook(EVENTS_HOOKS_PATH, &hooks.raw, &hooks.ast, &mut violations);
+        } else {
+            violations.push(Violation::new(
+                EVENTS_HOOKS_PATH,
+                1,
+                "",
+                "missing or unparseable events/hooks.rs ([INV:drag-drop-zero-idle-listeners])",
+            ));
+        }
+    }
     violations
 }
 

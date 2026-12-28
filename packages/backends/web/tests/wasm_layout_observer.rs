@@ -25,6 +25,9 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+#[path = "wasm_layout_observer/scroll_and_coords.rs"]
+mod scroll_and_coords;
+
 fn make_mount_container(id: &str) -> web_sys::Element {
     register_core_tables();
     let doc = web_sys::window()
@@ -499,5 +502,118 @@ async fn the_reported_place_does_not_depend_on_scrolling() {
     let after = y_of(&drain_layout_events(&mut backend), second).expect("moved");
     assert!((after - before - 20.0).abs() <= 1.0, "20 px further down in the content: {before} -> {after}");
     drop(backend);
+    container.remove();
+}
+
+/// Runs `on_resize` inside a second `ResizeObserver` registered after `target`'s `WebBackend`
+/// observer, so Blink invokes it in the same delivery pass strictly before `setTimeout(0)` runs.
+async fn run_in_same_resize_pass_after_trigger(
+    target: &web_sys::Element,
+    trigger: impl FnOnce(),
+    on_resize: impl FnOnce() + 'static,
+) {
+    let seen = Rc::new(Cell::new(false));
+    let on_resize = Rc::new(std::cell::RefCell::new(Some(on_resize)));
+    let res_slot: Rc<std::cell::RefCell<Option<js_sys::Function>>> = Rc::default();
+    let h = Rc::clone(&res_slot);
+    let p = js_sys::Promise::new(&mut |resolve, _| *h.borrow_mut() = Some(resolve));
+    let seen_cb = Rc::clone(&seen);
+    let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |_: js_sys::Array| {
+        if !seen_cb.replace(true) { return; }
+        if let Some(f) = on_resize.borrow_mut().take() { f(); }
+        if let Some(res) = res_slot.borrow_mut().take() { let _ = res.call0(&wasm_bindgen::JsValue::NULL); }
+    });
+    let probe = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()).expect("probe RO");
+    probe.observe(target);
+    wait_frames(2).await;
+    assert!(seen.get(), "probe RO must deliver initial observation");
+    trigger();
+    let _ = JsFuture::from(p).await;
+    probe.disconnect();
+}
+
+#[wasm_bindgen_test]
+async fn disconnect_before_pending_macrotask_resets_flush_and_delivers_resubscribed_node() {
+    use nativeview_backend_web::microtask::debug_microtask_counts;
+    use std::cell::RefCell;
+
+    let container = make_mount_container("nv-wasm-lo-disconnect-reset");
+    let store = Rc::new(RefCell::new(NodeStore::new()));
+    let backend = Rc::new(RefCell::new(Some(WebBackend::mount_into(container.clone()))));
+    let notify_count = Rc::new(Cell::new(0u32));
+    let ncb = Rc::clone(&notify_count);
+    backend.borrow_mut().as_mut().unwrap().set_on_event(move || ncb.set(ncb.get() + 1));
+
+    let (first, second) = {
+        let mut s = store.borrow_mut();
+        let mut changes = ChangeSet::default();
+        let mut tx = s.tx();
+        let (a, b) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.edit::<Layout>(a).width(Length::points(120.0)).height(Length::points(40.0)).listeners(EventSet::one(LayoutEvent::Layout));
+        tx.edit::<Layout>(b).width(Length::points(160.0)).height(Length::points(50.0));
+        tx.commit_into(&mut changes);
+        backend.borrow_mut().as_mut().unwrap().commit(&s, &changes).expect("mount a+b");
+        (a, b)
+    };
+    wait_frames(3).await;
+    let _ = drain_layout_events(backend.borrow_mut().as_mut().unwrap());
+    assert_eq!(debug_microtask_counts(), (0, 0), "no stale pending macrotasks");
+
+    let first_el = container.query_selector(&format!("[data-nv-id=\"{}\"]", first.raw())).unwrap().unwrap();
+    let count_at_disconnect = Rc::new(Cell::new(0u32));
+    let (s_cb, b_cb, n_cb, c_cb) = (Rc::clone(&store), Rc::clone(&backend), Rc::clone(&notify_count), Rc::clone(&count_at_disconnect));
+    run_in_same_resize_pass_after_trigger(
+        &first_el,
+        || {
+            let mut s = store.borrow_mut();
+            let mut changes = ChangeSet::default();
+            { let mut tx = s.tx(); tx.edit::<Layout>(first).height(Length::points(90.0)); tx.commit_into(&mut changes); }
+            backend.borrow_mut().as_mut().unwrap().commit(&s, &changes).expect("resize a");
+        },
+        move || {
+            let (rp, jp) = debug_microtask_counts();
+            assert!(rp >= 1 && jp >= 1, "expected pending layout macrotask before disconnect: ({rp},{jp})");
+            let mut s = s_cb.borrow_mut();
+            let mut changes = ChangeSet::default();
+            { let mut tx = s.tx(); tx.edit::<Layout>(first).listeners(EventSet::EMPTY); tx.commit_into(&mut changes); }
+            b_cb.borrow_mut().as_mut().unwrap().commit(&s, &changes).expect("disconnect final subscriber");
+            assert!(!b_cb.borrow().as_ref().unwrap().has_layout_observer());
+            assert_eq!(debug_microtask_counts(), (0, 0), "disconnect must cancel pending layout macrotask");
+            c_cb.set(n_cb.get());
+            { let mut tx = s.tx(); tx.edit::<Layout>(second).listeners(EventSet::one(LayoutEvent::Layout)); tx.commit_into(&mut changes); }
+            b_cb.borrow_mut().as_mut().unwrap().commit(&s, &changes).expect("resubscribe second");
+            assert!(b_cb.borrow().as_ref().unwrap().has_layout_observer());
+        },
+    ).await;
+
+    wait_frames(4).await;
+    assert!(notify_count.get() > count_at_disconnect.get(), "on_event must fire for resubscribed node");
+    let events = drain_layout_events(backend.borrow_mut().as_mut().unwrap());
+    assert!(events.iter().any(|&(id, _, _, w, h)| id == second && (w - 160.0).abs() <= 1.0 && (h - 50.0).abs() <= 1.0), "got {events:?}");
+
+    // Dropping WebBackend while a layout macrotask is pending must cancel it so on_event never fires.
+    let second_el = container.query_selector(&format!("[data-nv-id=\"{}\"]", second.raw())).unwrap().unwrap();
+    let notify_before_drop = Rc::new(Cell::new(0u32));
+    let (b_drop, n_snap, n_read) = (Rc::clone(&backend), Rc::clone(&notify_before_drop), Rc::clone(&notify_count));
+    run_in_same_resize_pass_after_trigger(
+        &second_el,
+        || {
+            let mut s = store.borrow_mut();
+            let mut changes = ChangeSet::default();
+            { let mut tx = s.tx(); tx.edit::<Layout>(second).height(Length::points(110.0)); tx.commit_into(&mut changes); }
+            backend.borrow_mut().as_mut().unwrap().commit(&s, &changes).expect("resize second");
+        },
+        move || {
+            let (rp, jp) = debug_microtask_counts();
+            assert!(rp >= 1 && jp >= 1, "expected pending layout macrotask before drop: ({rp},{jp})");
+            n_snap.set(n_read.get());
+            drop(b_drop.borrow_mut().take());
+            assert_eq!(debug_microtask_counts(), (0, 0), "drop must cancel pending layout macrotask");
+        },
+    ).await;
+
+    wait_frames(4).await;
+    assert_eq!(notify_count.get(), notify_before_drop.get(), "on_event must never fire after drop");
     container.remove();
 }

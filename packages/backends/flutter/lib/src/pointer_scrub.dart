@@ -3,7 +3,6 @@
 library;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'canvas_controller.dart';

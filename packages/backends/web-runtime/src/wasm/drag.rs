@@ -13,17 +13,22 @@ extern "C" {
 }
 
 impl WebSurfaceController {
+    /// Capture this resolver before dispatch and pass it to
+    /// `nativeview_filesystem_web::WebDroppedFile::resolve` inside a drop callback.
+    /// It retains only the originating registry, which teardown clears.
+    pub fn dropped_file_resolver(
+        &self,
+    ) -> impl Fn(nativeview_abi::DragFileHandle) -> Option<web_sys::File> + Clone + use<> {
+        self.session.borrow().backend().dropped_file_resolver()
+    }
+
     /// Reads the raw bytes of a sandboxed dropped `File` handle as `Promise<Uint8Array>`.
     pub fn read_dropped_file(&self, handle_id: u64) -> Result<js_sys::Promise, JsValue> {
-        let promise = self
-            .session
-            .borrow()
-            .backend()
-            .read_dropped_file(handle_id)
+        let file = self.dropped_file_resolver()(nativeview_abi::DragFileHandle(handle_id))
             .ok_or_else(|| {
                 JsValue::from_str(&format!("unknown or evicted dropped file handle {handle_id}"))
             })?;
-        Ok(nv_promise_to_uint8_array(promise))
+        Ok(nv_promise_to_uint8_array(file.array_buffer()))
     }
 
     /// Number of live sandboxed dropped `File` handles cached in this surface's registry.

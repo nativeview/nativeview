@@ -4,9 +4,11 @@
 #include <nv/qt/semantics.hpp>
 
 #include <QPointF>
+#include <QPointer>
 #include <QQuickItem>
 #include <QRectF>
 #include <QString>
+#include <QWindow>
 
 #include <cstdint>
 #include <memory>
@@ -132,6 +134,9 @@ class NvQtQuickItem : public QQuickItem {
   [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;  // public in QQuickItem
 
  private:
+  void syncDisplayCorners();
+  QPointer<QWindow> bound_window_;
+  QMetaObject::Connection window_state_conn_;
   std::unique_ptr<Impl> impl_;
 };
 

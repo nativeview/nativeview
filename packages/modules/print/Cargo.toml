@@ -1,0 +1,80 @@
+[package]
+name = "nativeview-print"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "OS-native print dialogs, PDF/HTML printing, and pagination controls"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "print"
+java_package = "io.github.nativeview.print"
+swift_target = "NativeViewPrintApple"
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "print"
+guard_target = "nv_print_cxx"
+target = "nv::print_linux"
+raw_targets = ["nv_print_linux"]
+include = "<nv/print/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::PrintHostRegistration, nv::print::make_linux_host> print_;\n"
+set_sink = "    print_.set_event_sink(sink);\n"
+register = "    rc = print_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    print_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "print"
+guard_target = "nv_print_cxx"
+target = "nv::print_win"
+raw_targets = ["nv_print_win"]
+include = "<nv/print/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::PrintHostRegistration, nv::print::make_windows_host> print_;\n"
+set_sink = "    print_.set_event_sink(sink);\n"
+register = "    rc = print_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    print_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "print"
+guard_target = "nv_print_cxx"
+target = "nv::print_apple"
+raw_targets = ["nv_print_apple"]
+include = "<nv/print/apple/host.generated.hpp>"
+members = "  NvDirectEventSink print_sink_{};\n"
+set_sink = "    print_sink_ = sink;\n"
+register = "    rc = nv::print::bind_apple(reg, unreg, wire, print_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::print::unbind_apple();\n"
+
+[[bench]]
+name = "dispatch"
+harness = false

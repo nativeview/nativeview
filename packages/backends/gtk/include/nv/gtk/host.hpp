@@ -6,10 +6,13 @@
 #include <nv/gtk/component.hpp>
 
 #include <nv/host/core_resources.hpp>
+#include <nv/host/detail/host_dispatch.hpp>
+#include <nv/host/environment.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/session.hpp>
 #include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/sticky.hpp>
 #include <nv/host/platform/glib_helpers.hpp>
 
 #include <array>
@@ -66,6 +69,8 @@ struct GtkNodeSemantics {
   std::string labelled_by;
   std::string described_by;
   std::string active_descendant;
+  uint32_t pos_in_set = 0u;
+  uint32_t set_size = 0u;
 
   friend bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept;
 };
@@ -168,11 +173,26 @@ class NvGtkHost {
     sync_views();
     return changed;
   }
+  friend struct host::HostDispatchAccess;
+
+  /// Dispatches one arbitrary table event and returns delivery success (`NV_RUNTIME_OK`), even when
+  /// the handler records the event without mutating the scene.
+  bool dispatch_table_event_ok(uint64_t table, uint32_t node_id, uint32_t event_id,
+                               std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
+    return host::HostDispatchAccess::dispatch_ok(*this, table, node_id, event_id, flags, words);
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u, std::array<uint32_t, 6> words = {});
   bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);
+  bool dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
+                       uint32_t flags = 0u, uint32_t key_code = 0u, uint32_t* out_disposition = nullptr);
+  bool dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                         std::optional<std::string_view> html = std::nullopt,
+                         std::span<const host::PasteFileSpan> files = {}, bool truncated = false, uint32_t flags = 0u,
+                         uint32_t* out_disposition = nullptr);
+  bool handle_paste_shortcut(uint32_t flags);
   /// Processes a GDK key press/release (`GtkEventControllerKey` entry point; also callable in tests).
   bool handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkModifierType state);
   /// Moves focus to `node_id` (`0` blurs), syncing GTK focus and dispatching Blur/Focus events.
@@ -202,6 +222,12 @@ class NvGtkHost {
   void set_surface_size(float width, float height, float scale_factor = 0.0f);
   void sync_surface_size_from_widget();
   void attach_window_resize(GtkWindow* window);
+  /// Pushes deduplicated `NV_EVENT_WINDOW_DISPLAY_CORNERS` (`NV_SERVICE_WINDOW`) to the runtime.
+  bool set_display_corners(NvDisplayCornerRadii corners) noexcept {
+    return session_ && host::push_display_corners(*session_, corners, &last_display_corners_);
+  }
+  /// Reads the enclosing `GtkWindow` state and pushes masked display corner radii.
+  bool sync_window_display_corners() noexcept;
   /// Pango measurement of an attributed paragraph (`NvTextParagraphView`) with per-run font
   /// family, size, weight, style, letter spacing, and line height, plus paragraph `white-space` and
   /// `max_lines`; also the runtime's paragraph measurer. `max_width` is INFINITY when
@@ -308,6 +334,9 @@ class NvGtkHost {
     GtkWindow* window = nullptr;
     gulong width_handler = 0u;
     gulong height_handler = 0u;
+    gulong maximized_handler = 0u;
+    gulong fullscreen_handler = 0u;
+    gulong decorated_handler = 0u;
     gulong destroy_handler = 0u;
   };
 
@@ -357,6 +386,7 @@ class NvGtkHost {
   void set_css_rule(uint32_t node_id, std::string_view rule);
   void flush_css();
   void detach_window_resize();
+  void attach_window_corner_signals(GtkWindow* window);
   void attach_surface_scale();
   void detach_surface_scale();
   [[nodiscard]] static double query_widget_scale(GtkWidget* widget) noexcept;
@@ -372,6 +402,7 @@ class NvGtkHost {
   static void on_scale_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_surface_layout(GdkSurface* surface, int width, int height, gpointer user_data);
   static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
+  static void on_window_state_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_destroy(GtkWidget* widget, gpointer user_data);
 #if GLIB_CHECK_VERSION(2, 64, 0)
   static void on_low_memory_warning(GMemoryMonitor* monitor, GMemoryMonitorWarningLevel level,
@@ -380,6 +411,12 @@ class NvGtkHost {
   static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
   static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y);
+  static void layout_placeholders_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
+                                             NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                             uint32_t* out_count, float* out_width, float* out_height);
+  void layout_paragraph_placeholders(const NvTextParagraphView& para, float max_width,
+                                     NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                     uint32_t* out_count, float* out_width, float* out_height) const;
   /// Configures `measure_layout_` for `para` at `max_width` (`false` when empty).
   [[nodiscard]] bool configure_measure_layout(const NvTextParagraphView& para, float max_width) const;
   /// Builds a `PangoAttrList` for `para` (`for_paint`: includes colors, backgrounds, decorations,
@@ -400,8 +437,33 @@ class NvGtkHost {
   GtkComponentRegistry components_;
   host::LeafMeasurerBinder leaf_measurers_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
+ public:
+  void sync_sticky_for_scrolled_widget(GtkNodeView& v);
+
+ private:
+  void update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy);
+  void refresh_sticky(GtkNodeView& v, uint32_t index);
+  void schedule_restack(GtkWidget* p);
+  void restack_parent(GtkWidget* p);
+  void restack_parent_with_scene(GtkWidget* p, const host::SceneReader* scene);
+  void sync_stacking_rank(GtkNodeView& v, uint32_t index);
+  void sync_ordered_container(uint32_t idx, bool& flag, bool& known);
+  void set_promoted_host(GtkNodeView& v, uint32_t next_host);
+  void forget_stacking_node(uint32_t nid, GtkNodeView* v);
+  [[nodiscard]] const GtkNodeView* logical_parent_of(const GtkNodeView* v) const noexcept;
+  void sort_stacked_views(std::vector<GtkNodeView*>& kids, const host::SceneReader* scene) const;
+  void reconcile_stacking_promotions(const host::SceneReader& scene);
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
+  host::StickyScrollIndex sticky_index_;
+  std::unordered_set<uint32_t> promoted_nodes_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
+  std::unordered_set<uint32_t> stacking_candidates_;
+  std::vector<uint32_t> stacking_candidates_scratch_;
+  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
+  std::unordered_set<GtkWidget*> pending_restack_;
+  bool any_stacking_dirty_in_sync_ = false;
+  bool root_ordered_container_ = false, root_ordered_known_ = false;
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
   std::vector<GtkNodeView*> pending_scroll_requests_;
   host::PendingScrollQueue pending_scrolls_;
@@ -442,6 +504,7 @@ class NvGtkHost {
   bool hibernated_ = false;
   bool in_frame_tick_ = false;
   guint live_paint_timer_id_ = 0u;
+  guint live_paint_interval_ms_ = 0u;
   uint32_t focused_node_id_ = 0u;
   uint32_t pending_blur_id_ = 0u;
   std::vector<uint8_t> focusable_facts_;
@@ -463,7 +526,9 @@ class NvGtkHost {
 #endif
   gulong surface_scale_handler_ = 0u;
   gulong surface_layout_handler_ = 0u;
+  gulong surface_state_handler_ = 0u;
   WindowBinding window_binding_;
+  NvDisplayCornerRadii last_display_corners_{};
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 

@@ -12,9 +12,9 @@ use nativeview_abi::{
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{throw_ui_error, try_use_context, LocalSignal, Signal, SuspenseContext};
 use nativeview_store::{NodeId, Rgba};
-use nativeview_style::{TypedStyle, STYLE_COLOR_BG};
+use nativeview_style::{tw, TypedStyle, STYLE_COLOR_BG};
 use nativeview_tables::tables::{
-    Layout, OverflowAnchor, OverscrollBehavior, Scroll, TextContent, Visual,
+    Layout, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, Scrollbars, TextContent, Visual,
 };
 use nativeview_view::prelude::*;
 
@@ -63,12 +63,14 @@ fn style_override_mask_static_modifiers_scroll_props_and_prev_overrides() {
                     .node_ref(scroll_ref)
                     .style(
                         TypedStyle::new()
+                            .scrollbar_none()
                             .overscroll_behavior_x(OverscrollBehavior::Contain)
                             .overscroll_behavior_y(OverscrollBehavior::Contain)
                             .overflow_anchor(OverflowAnchor::Auto),
                     )
                     .with(
                         ScrollProps::new()
+                            .scrollbars(Scrollbars::Always)
                             .overscroll_behavior_x(OverscrollBehavior::None)
                             .overscroll_behavior_y(OverscrollBehavior::None)
                             .overflow_anchor(OverflowAnchor::None),
@@ -95,6 +97,7 @@ fn style_override_mask_static_modifiers_scroll_props_and_prev_overrides() {
 
     // 2. `ScrollProps` overrides must win over static `.style(...)`.
     let scroll_row = surface.store().row::<Scroll>(scroll_node);
+    assert_eq!(scroll_row.scrollbars(), Scrollbars::Always);
     assert_eq!(scroll_row.overscroll_behavior_x(), OverscrollBehavior::None);
     assert_eq!(scroll_row.overscroll_behavior_y(), OverscrollBehavior::None);
     assert_eq!(scroll_row.overflow_anchor(), OverflowAnchor::None);
@@ -387,4 +390,78 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
     });
     lifo.reconcile(FrameId(1));
     drop(lifo);
+}
+
+#[test]
+fn scroll_props_scrollbars_overrides_tw_class_and_reactive_class_clear() {
+    let toggle_h = Rc::new(RefCell::new(None::<Signal<bool>>));
+    let plain_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let overridden_ref_h = Rc::new(RefCell::new(None::<NodeRef>));
+    let th = Rc::clone(&toggle_h);
+    let prh = Rc::clone(&plain_ref_h);
+    let orh = Rc::clone(&overridden_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(14), move || {
+        let hide_bars = Signal::new(true);
+        let plain_ref = use_node_ref();
+        let overridden_ref = use_node_ref();
+        *th.borrow_mut() = Some(hide_bars);
+        *prh.borrow_mut() = Some(plain_ref);
+        *orh.borrow_mut() = Some(overridden_ref);
+
+        Node::new()
+            .child(
+                // Reactive `tw!("overflow-x-auto scrollbar-none")` without `ScrollProps::scrollbars`.
+                Node::new().node_ref(plain_ref).class(move || {
+                    if hide_bars.get() {
+                        tw!("overflow-x-auto scrollbar-none")
+                    } else {
+                        tw!("overflow-x-auto")
+                    }
+                }),
+            )
+            .child(
+                // Explicit `ScrollProps::new().scrollbars(Scrollbars::Always)` must win over
+                // `tw!("overflow-x-auto scrollbar-none")` both on mount and across reactive switches.
+                Node::new()
+                    .node_ref(overridden_ref)
+                    .class(move || {
+                        if hide_bars.get() {
+                            tw!("overflow-x-auto scrollbar-none")
+                        } else {
+                            tw!("overflow-x-auto")
+                        }
+                    })
+                    .with(ScrollProps::new().scrollbars(Scrollbars::Always)),
+            )
+    });
+
+    surface.reconcile(FrameId(1));
+    let (plain_node, overridden_node) = surface.run_in_runtime(|| {
+        (
+            plain_ref_h.borrow().expect("plain_ref").get().expect("mounted"),
+            overridden_ref_h.borrow().expect("overridden_ref").get().expect("mounted"),
+        )
+    });
+
+    // Initial mount: class sets `Never` on plain node, while `ScrollProps` holds `Always`.
+    let plain_sc = surface.store().row::<Scroll>(plain_node);
+    assert_eq!(plain_sc.axes(), ScrollAxes::Horizontal);
+    assert_eq!(plain_sc.scrollbars(), Scrollbars::Never);
+    assert_eq!(
+        surface.store().row::<Scroll>(overridden_node).scrollbars(),
+        Scrollbars::Always
+    );
+
+    // Dropping `scrollbar-none` resets plain node to `Auto`, while `ScrollProps` still holds `Always`.
+    surface.run_in_runtime(|| toggle_h.borrow().expect("toggle").set(false));
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        surface.store().row::<Scroll>(plain_node).scrollbars(),
+        Scrollbars::Auto
+    );
+    assert_eq!(
+        surface.store().row::<Scroll>(overridden_node).scrollbars(),
+        Scrollbars::Always
+    );
 }

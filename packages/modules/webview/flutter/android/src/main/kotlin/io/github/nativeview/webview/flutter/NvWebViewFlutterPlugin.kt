@@ -7,9 +7,6 @@ import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -26,6 +23,7 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.webview.AndroidWebViewHost
 import io.github.nativeview.webview.AndroidWebViewProfileBinder
+import io.github.nativeview.webview.ProxyLease
 import io.github.nativeview.webview.UrlPolicy
 import io.github.nativeview.webview.WebViewProfileBinder
 import io.github.nativeview.webview.WebViewProfileIsolation
@@ -47,56 +45,6 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val sessionId: Int,
         val result: MethodChannel.Result,
     )
-
-    private class ManagedWebViewSession(
-        val sessionId: Int,
-        val contextWrapper: MutableContextWrapper,
-        val webView: WebView,
-        var allowsBackForward: Boolean,
-        val javascriptEnabled: Boolean,
-        val dataPartition: String? = null,
-        val ephemeral: Boolean = false,
-        val ephemeralProfileName: String? = null,
-        private val onProfileCleanup: ((String) -> Unit)? = null,
-    ) {
-        var lastRequestedUrl: String = ""
-        var scrollable: Boolean = true
-        var scrollableExplicitlySet: Boolean = false
-        var activeViewId: Long? = null
-        @Volatile
-        var destroyed: Boolean = false
-        var mountedView: WebViewPlatformView? = null
-
-        @SuppressLint("ClickableViewAccessibility")
-        fun configureScroll(enabled: Boolean) {
-            scrollable = enabled
-            webView.isVerticalScrollBarEnabled = enabled
-            webView.isHorizontalScrollBarEnabled = enabled
-            webView.overScrollMode = if (enabled) View.OVER_SCROLL_IF_CONTENT_SCROLLS else View.OVER_SCROLL_NEVER
-            webView.setOnTouchListener(
-                if (enabled) null
-                else View.OnTouchListener { _, event -> event.actionMasked == MotionEvent.ACTION_MOVE },
-            )
-        }
-
-        fun disposeWebView() {
-            if (destroyed) return
-            destroyed = true
-            activeViewId = null
-            mountedView?.detachWebView()
-            mountedView = null
-            webView.setOnTouchListener(null)
-            webView.removeJavascriptInterface(AndroidWebViewHost.JS_BRIDGE_NAME)
-            webView.webViewClient = WebViewClient()
-            webView.webChromeClient = null
-            webView.stopLoading()
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.destroy()
-            if (ephemeralProfileName != null) {
-                onProfileCleanup?.invoke(ephemeralProfileName)
-            }
-        }
-    }
 
     private inner class BridgeReceiver(private val session: ManagedWebViewSession) {
         @JavascriptInterface
@@ -261,7 +209,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             "navigate" -> handleNavigate(call, result)
             "loadHtml" -> handleLoadHtml(call, result)
             "reload" -> {
-                requireLiveSession(call).webView.reload()
+                val s = requireLiveSession(call)
+                if (s.proxy.canNavigate()) s.webView.reload()
                 result.success(null)
             }
             "stopLoading" -> {
@@ -273,7 +222,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
                 if (!s.allowsBackForward) {
                     throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
                 }
-                if (s.webView.canGoBack()) s.webView.goBack()
+                if (s.proxy.canNavigate() && s.webView.canGoBack()) s.webView.goBack()
                 result.success(null)
             }
             "goForward" -> {
@@ -281,7 +230,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
                 if (!s.allowsBackForward) {
                     throw DirectException(WireCodec.ModStatus.PERMISSION_DENIED.code, "back/forward disabled")
                 }
-                if (s.webView.canGoForward()) s.webView.goForward()
+                if (s.proxy.canNavigate() && s.webView.canGoForward()) s.webView.goForward()
                 result.success(null)
             }
             "setAllowsBackForward" -> {
@@ -371,6 +320,14 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val contextWrapper = MutableContextWrapper(activityContext ?: appContext!!)
         val wv = webViewFactory(contextWrapper)
         val ephemeralProfileName = WebViewProfileIsolation.bindProfile(profileBinder, wv, validatedPartition, ephemeral)
+        // Coordinate process-wide ProxyLease tracking with AndroidWebViewHost (preempts any active guest).
+        val proxy = try {
+            ProxyLease.acquire(wv, route = null, javascriptEnabled = javascriptEnabled)
+        } catch (error: Throwable) {
+            wv.destroy()
+            ephemeralProfileName?.let { WebViewProfileIsolation.releaseEphemeralProfile(profileBinder, it) }
+            throw error
+        }
         // Only tear down any existing session after the replacement profile binds cleanly.
         teardownSession(sid)
         wv.settings.apply {
@@ -385,6 +342,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             sessionId = sid,
             contextWrapper = contextWrapper,
             webView = wv,
+            proxy = proxy,
             allowsBackForward = allowsBackForward,
             javascriptEnabled = javascriptEnabled,
             dataPartition = validatedPartition,
@@ -406,7 +364,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         }
         if (trimmedInitial != null) {
             session.lastRequestedUrl = trimmedInitial
-            wv.loadUrl(trimmedInitial)
+            proxy.whenReady { wv.loadUrl(trimmedInitial) }
         }
         result.success(null)
     }
@@ -417,7 +375,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             ?: throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "blocked WebView URL")
         val s = requireLiveSession(call)
         s.lastRequestedUrl = safe
-        s.webView.loadUrl(safe)
+        s.proxy.whenReady { s.webView.loadUrl(safe) }
         result.success(null)
     }
 
@@ -432,7 +390,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         }
         val s = requireLiveSession(call)
         s.lastRequestedUrl = safeBase ?: "about:blank"
-        s.webView.loadDataWithBaseURL(safeBase, html, "text/html", "UTF-8", null)
+        s.proxy.whenReady { s.webView.loadDataWithBaseURL(safeBase, html, "text/html", "UTF-8", null) }
         result.success(null)
     }
 
@@ -532,7 +490,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
 
     private fun buildWebViewClient(session: ManagedWebViewSession): WebViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            if (session.destroyed) return true
+            if (session.destroyed || !session.proxy.canNavigate()) return true
             val url = request?.url?.toString() ?: return true
             return !UrlPolicy.isSafeUrl(url)
         }

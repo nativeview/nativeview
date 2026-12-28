@@ -268,6 +268,14 @@ set_tests_properties(
   macos_context_menu_scrub_test
   macos_native_controls_test
   PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP: NV_TEST_KITCHEN_SINK_DYLIB unset")
+# Serialize tests that read/write macOS's process-global generalPasteboard.
+set_tests_properties(
+  macos_text_selection_test
+  macos_text_selection_matrix_test
+  PROPERTIES RESOURCE_LOCK macos_pasteboard)
+# `popUpMenuPositioningItem:` runs a live AppKit menu-tracking loop canceled if a parallel test
+# activates or orders a window to front.
+set_tests_properties(macos_context_menu_scrub_test PROPERTIES RUN_SERIAL TRUE)
 
 add_executable(nv_apple_mobile_hints_insets_test tests/platform/mobile_hints_insets.mm)
 target_compile_options(nv_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)

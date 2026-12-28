@@ -17,15 +17,7 @@ pub const MAX_MATRIX_ROWS: usize = 128;
 /// Maximum columns allowed per row inside a matrix environment.
 pub const MAX_MATRIX_COLS: usize = 64;
 
-/// Math presentation mode shared by fractions, box layout, SVG rendering, and `MathView`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum MathDisplayMode {
-    /// Standalone display equation (larger operators, stacked limits, full-size fractions).
-    #[default]
-    Display,
-    /// Inline equation embedded inside running prose (compact limits and tighter height).
-    Inline,
-}
+pub use crate::spec::{MathDiagnosticSeverity, MathDisplayMode};
 
 /// Placement policy for limits on big operators (`\sum`, `\prod`, `\int`, `\lim`, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -157,15 +149,6 @@ impl MathSpace {
             Self::QQuad => 2.0,
         }
     }
-}
-
-/// Severity of a non-fatal parse diagnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MathDiagnosticSeverity {
-    /// Recoverable issue where parsing continued with a fallback node.
-    Warning,
-    /// Structural syntax or safety-limit error recovered gracefully.
-    Error,
 }
 
 /// Diagnostic emitted by [`crate::parse_math`] during recovery.

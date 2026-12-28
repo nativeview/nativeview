@@ -228,6 +228,7 @@ pub(crate) fn typed_style_has_non_patch_fields(style: &TypedStyle) -> bool {
         || extra.border_shape.is_some()
         || extra.box_borders.is_some()
         || extra.calc_exprs.is_some()
+        || extra.scrollbars.is_some()
         || extra.overscroll_behavior_x.is_some()
         || extra.overscroll_behavior_y.is_some()
         || extra.overflow_anchor.is_some()

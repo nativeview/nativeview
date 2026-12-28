@@ -173,6 +173,14 @@ pub(super) fn emit_ios_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    if manifest.app.keyboard_mode != nativeview_abi::KeyboardMode::Auto {
+        push_plist_str(
+            &mut out,
+            "  ",
+            nativeview_abi::keyboard::APPLE_PLIST_KEY_KEYBOARD_MODE,
+            manifest.app.keyboard_mode.name(),
+        );
+    }
     push_export_compliance_keys(&mut out, &manifest.apple);
     if let Some(splash) = &manifest.app.splash {
         out.push_str("  <key>UILaunchScreen</key>\n  <dict>\n");
@@ -294,6 +302,14 @@ pub(super) fn emit_ios_app_clip_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    if manifest.app.keyboard_mode != nativeview_abi::KeyboardMode::Auto {
+        push_plist_str(
+            &mut out,
+            "  ",
+            nativeview_abi::keyboard::APPLE_PLIST_KEY_KEYBOARD_MODE,
+            manifest.app.keyboard_mode.name(),
+        );
+    }
     push_export_compliance_keys(&mut out, &manifest.apple);
     out.push_str("  <key>NSAppClip</key>\n  <dict>\n");
     push_plist_bool(

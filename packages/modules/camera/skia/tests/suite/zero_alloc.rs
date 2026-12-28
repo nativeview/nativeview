@@ -8,6 +8,7 @@ use nativeview_camera_skia::{
 };
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameSourceId,
     FrameTransfer, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -31,7 +32,7 @@ fn make_bgra_lease(seq: u64) -> ExternalFrameLease {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: seq,
             frame_seq: seq,
             planes,
@@ -53,7 +54,7 @@ fn camera_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contr
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     tx.edit::<CameraPreviewTable>(node)
-        .session_id(3)
+        .session_id(nativeview_camera::CameraSessionId(3))
         .fit(CameraResizeMode::Cover)
         .mirror(CameraMirrorMode::Always)
         .orientation_lock(CameraOrientationLock::Portrait);

@@ -326,7 +326,7 @@ fn draw_text_input_direct(
     }
 
     if *caret {
-        let caret = snap_caret_rect(field.caret(focus.caret_byte_index), text_rect, scale);
+        let caret = snap_caret_rect(field.caret(focus.caret_byte_index.raw()), text_rect, scale);
         fill_rrect(ctx.target(), caret, 0.0, FOCUS_RING_COLOR);
     }
 

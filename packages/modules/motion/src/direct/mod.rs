@@ -16,48 +16,17 @@ use crate::interpolate::lerp_f32;
 use crate::spec::{
     DecaySpec as WireDecaySpec, DragConfig as WireDragConfig, DragState as WireDragState,
     EasingCurve as WireEasingCurve, KeyframeStop as WireKeyframeStop, MotionEvalSample,
-    MotionHybrid, MotionPreference as WireMotionPreference, MotionTrackSample,
+    MotionHybrid, MotionPreference, MotionTrackSample,
     RubberBandSpec as WireRubberBandSpec, SpringSpec as WireSpringSpec,
     StaggerFrom as WireStaggerFrom, TickResult, TimelineStepInput,
 };
-use crate::spring::MotionPreference;
 
 use self::drag_solver::{
-    from_wire_decay, from_wire_easing, from_wire_pref, from_wire_rubber_band, from_wire_spring,
-    from_wire_stagger_from, to_wire_pref, to_wire_spring, PureDragSolver,
+    from_wire_decay, from_wire_easing, from_wire_rubber_band, from_wire_spring,
+    from_wire_stagger_from, to_wire_spring, PureDragSolver,
 };
 
-#[derive(Debug, Clone, Copy)]
-enum TrackState {
-    Spring {
-        spec: SpringSpec,
-        state: SpringState,
-    },
-    Timed(TimedTransition),
-}
-
-impl TrackState {
-    fn value(&self) -> f32 {
-        match self {
-            Self::Spring { state, .. } => state.value,
-            Self::Timed(t) => t.value,
-        }
-    }
-
-    fn velocity(&self) -> f32 {
-        match self {
-            Self::Spring { state, .. } => state.velocity,
-            Self::Timed(_) => 0.0,
-        }
-    }
-
-    fn step(&mut self, dt_s: f32, pref: MotionPreference) -> bool {
-        match self {
-            Self::Spring { spec, state } => state.step_or_snap(spec, dt_s, pref.is_reduced()),
-            Self::Timed(t) => t.step(dt_s, pref),
-        }
-    }
-}
+use crate::clock::MotionTrack as TrackState;
 
 #[derive(Debug, Clone)]
 struct NamedTrack {
@@ -111,13 +80,13 @@ impl DirectMotionEngine {
 
 impl MotionHybrid for DirectMotionEngine {
     #[inline]
-    fn set_preference(&mut self, preference: WireMotionPreference) {
-        self.preference = from_wire_pref(preference);
+    fn set_preference(&mut self, preference: MotionPreference) {
+        self.preference = preference;
     }
 
     #[inline]
-    fn preference(&mut self) -> WireMotionPreference {
-        to_wire_pref(self.preference)
+    fn preference(&mut self) -> MotionPreference {
+        self.preference
     }
 
     #[inline]

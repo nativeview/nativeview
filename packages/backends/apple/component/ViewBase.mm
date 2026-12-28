@@ -4,6 +4,7 @@
 #endif
 #import <nv/apple/node_press.h>
 #import <nv/apple/paint_host_view.h>
+#import <nv/apple/support.h>
 
 #include <cmath>
 
@@ -48,8 +49,10 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 }
 - (nullable NSView *)_nvHitTest:(NSPoint)point outsetCandidate:(NSView *_Nullable *_Nonnull)outset {
   NSView *superview = self.superview;
-  if (self.hidden || superview == nil || nv::apple::view_is_backface_culled(self)) return nil;
-  const NSPoint local = [self convertPoint:point fromView:superview];
+  if (self.hidden || superview == nil) return nil;
+  NSPoint mapped = point;
+  if (!nv::apple::untransform_point_for_subview(self, point, &mapped)) return nil;
+  const NSPoint local = [self convertPoint:mapped fromView:superview];
   const NSRect bounds = self.bounds;
   const BOOL inside = NSPointInRect(local, bounds);
   const bool clips = nv::apple::clips_overflow(self);
@@ -131,6 +134,19 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
   return self.nvFocusable;
 }
 
+- (BOOL)canPerformAction:(SEL)action withSender:(nullable id)sender {
+  if (action == @selector(paste:) && self.nvFocusHost != nil && [self.nvFocusHost canAcceptPaste]) {
+    UIPasteboard *pb = [UIPasteboard generalPasteboard];
+    if (pb.hasStrings || pb.hasImages || pb.numberOfItems > 0) return YES;
+  }
+  return [super canPerformAction:action withSender:sender];
+}
+
+- (void)paste:(nullable id)sender {
+  (void)sender;
+  if (self.nvFocusHost != nil && [self.nvFocusHost forwardPasteFromPasteboardWithFlags:0u]) return;
+}
+
 - (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context
        withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
   [super didUpdateFocusInContext:context withAnimationCoordinator:coordinator];
@@ -143,16 +159,41 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
 #endif
 @end
 
+namespace {
+bool is_logical_ancestor_of(NvAppleBasePlatformView *_Nullable candidate,
+                            NvAppleBasePlatformView *_Nullable descendant,
+                            NvAppleBasePlatformView *_Nullable stopAt) {
+  if (candidate == nil || descendant == nil || candidate == descendant) return false;
+  NvAppleBasePlatformView *v = nv::apple::logical_parent_view(descendant) ?: descendant.superview;
+  for (int hops = 0; v != nil && v != stopAt && hops < 512; ++hops) {
+    if (v == candidate) return true;
+    v = nv::apple::logical_parent_view(v) ?: v.superview;
+  }
+  return false;
+}
+}  // namespace
+
 #if TARGET_OS_OSX
 NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
     NvAppleBasePlatformView *_Nonnull parent,
     NSPoint local,
     NvAppleBasePlatformView *_Nullable *_Nonnull outset) {
   for (NSView *sub in parent.subviews.reverseObjectEnumerator) {
+    NSView *exact = nil;
     if ([sub isKindOfClass:[NvAppleContainerView class]]) {
-      if (NSView *exact = [(NvAppleContainerView *)sub _nvHitTest:local outsetCandidate:outset]) return exact;
-    } else if (NSView *hit = [sub hitTest:local]) {
-      return hit;
+      exact = [(NvAppleContainerView *)sub _nvHitTest:local outsetCandidate:outset];
+    } else if ([sub respondsToSelector:@selector(_nvHitTest:outsetCandidate:)]) {
+      exact = [(id)sub _nvHitTest:local outsetCandidate:outset];
+    } else {
+      NSPoint mapped = local;
+      if (!nv::apple::untransform_point_for_subview(sub, local, &mapped)) continue;
+      exact = [sub hitTest:mapped];
+    }
+    if (exact != nil) {
+      // A CSS-promoted descendant's hit-outset still beats its own logical ancestor, matching
+      // unpromoted child-over-parent hit-outset precedence.
+      if (*outset != nil && is_logical_ancestor_of(exact, *outset, parent)) return *outset;
+      return exact;
     }
   }
   return nil;
@@ -165,19 +206,26 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
     NvAppleBasePlatformView *_Nullable *_Nonnull outset) {
   for (UIView *sub in parent.subviews.reverseObjectEnumerator) {
     const CGPoint subPt = [parent convertPoint:local toView:sub];
+    UIView *exact = nil;
     if ([sub isKindOfClass:[NvAppleContainerView class]]) {
-      if (UIView *exact = [(NvAppleContainerView *)sub _nvHitTest:subPt withEvent:event outsetCandidate:outset]) {
-        return exact;
-      }
-    } else if (UIView *hit = [sub hitTest:subPt withEvent:event]) {
-      return hit;
+      exact = [(NvAppleContainerView *)sub _nvHitTest:subPt withEvent:event outsetCandidate:outset];
+    } else {
+      exact = [sub hitTest:subPt withEvent:event];
+    }
+    if (exact != nil) {
+      if (*outset != nil && is_logical_ancestor_of(exact, *outset, parent)) return *outset;
+      return exact;
     }
   }
   return nil;
 }
 #endif
 
-@implementation NvAppleComponentViewBase
+@implementation NvAppleComponentViewBase {
+#if defined(NV_WITH_RN_FABRIC) && NV_WITH_RN_FABRIC
+  CGFloat _nvFabricScale;
+#endif
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
   if ((self = [super initWithFrame:frame])) {
@@ -218,13 +266,37 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 #endif
 }
 
+- (CGFloat)_nvEffectiveHeightForRawHeight:(CGFloat)rawHeight {
+#if !TARGET_OS_OSX
+  return _nvKeyboardResizeInset > 0.0 ? std::max<CGFloat>(1.0, rawHeight - _nvKeyboardResizeInset) : rawHeight;
+#else
+  return rawHeight;
+#endif
+}
+
 - (BOOL)propagateBoundsToNvHost {
   CGSize size = self.bounds.size;
   if (size.width <= 0.0 || size.height <= 0.0) size = [self nvDefaultSurfaceSize];
+#if defined(NV_WITH_RN_FABRIC) && NV_WITH_RN_FABRIC
+  const CGFloat scale = _nvFabricScale > 0.0 ? _nvFabricScale : [self nvCurrentDisplayScale];
+#else
+  const CGFloat scale = [self nvCurrentDisplayScale];
+#endif
   return [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
-                              height:static_cast<float>(size.height)
-                         scaleFactor:static_cast<float>([self nvCurrentDisplayScale])];
+                              height:static_cast<float>([self _nvEffectiveHeightForRawHeight:size.height])
+                         scaleFactor:static_cast<float>(scale)];
 }
+#if !TARGET_OS_OSX
+- (void)setNvKeyboardResizeInset:(CGFloat)inset {
+  const CGFloat clamped = (std::isfinite(inset) && inset > 0.5) ? inset : 0.0;
+  if (std::fabs(_nvKeyboardResizeInset - clamped) <= 0.01) return;
+  _nvKeyboardResizeInset = clamped;
+  (void)[self propagateBoundsToNvHost];
+}
+- (void)nvResetKeyboardResizeInsetSilently {
+  _nvKeyboardResizeInset = 0.0;
+}
+#endif
 
 #if TARGET_OS_OSX
 - (void)setFrameSize:(NSSize)newSize {
@@ -283,6 +355,19 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
   [super layoutSubviews];
   [self propagateBoundsToNvHost];
 }
+
+- (BOOL)canPerformAction:(SEL)action withSender:(nullable id)sender {
+  if (action == @selector(paste:) && _nvHost != nil && [_nvHost canAcceptPaste]) {
+    UIPasteboard *pb = [UIPasteboard generalPasteboard];
+    if (pb.hasStrings || pb.hasImages || pb.numberOfItems > 0) return YES;
+  }
+  return [super canPerformAction:action withSender:sender];
+}
+
+- (void)paste:(nullable id)sender {
+  (void)sender;
+  if (_nvHost != nil) (void)[_nvHost forwardPasteFromPasteboardWithFlags:0u];
+}
 #endif
 
 - (uint32_t)nvSurfaceId { return _nvHost.surfaceId; }
@@ -292,6 +377,10 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
 - (BOOL)isPaired { return _nvHost.isPaired; }
 - (BOOL)isPairedConnected { return _nvHost.isPairedConnected; }
 - (BOOL)hasReplayedFrame0 { return _nvHost.hasReplayedFrame0; }
+
+- (void)setPendingInitialProps:(nullable NSDictionary<NSString *, id> *)props {
+  [_nvHost setPendingInitialProps:props];
+}
 
 - (BOOL)attachNvInterface:(NvGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId {
   [self propagateBoundsToNvHost];
@@ -381,6 +470,19 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
   [_nvHost dispatchCustomEvent:eventName payloadBytes:payloadBytes onNodeId:0u flags:NV_EVENT_FLAG_NO_BUBBLE];
 }
 
+- (BOOL)measureNvSurfaceWithMinWidth:(CGFloat)minWidth
+                           minHeight:(CGFloat)minHeight
+                            maxWidth:(CGFloat)maxWidth
+                           maxHeight:(CGFloat)maxHeight
+                             outSize:(CGSize *)outSize {
+  if (_nvHost == nil || outSize == nullptr) return NO;
+  return [_nvHost measureSurfaceWithMinWidth:minWidth
+                                   minHeight:minHeight
+                                    maxWidth:maxWidth
+                                   maxHeight:maxHeight
+                                     outSize:outSize];
+}
+
 - (BOOL)measureNvSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize {
   if (_nvHost == nil || outSize == nullptr) return NO;
   return [_nvHost measureSurfaceWithMaxWidth:maxWidth maxHeight:maxHeight outSize:outSize];
@@ -426,13 +528,18 @@ NvAppleBasePlatformView *_Nullable nv::apple::hit_test_subviews(
            oldLayoutMetrics:(const facebook::react::LayoutMetrics &)oldLayoutMetrics {
   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
   const auto &size = layoutMetrics.frame.size;
+  _nvFabricScale = layoutMetrics.pointScaleFactor > 0.0 ? static_cast<CGFloat>(layoutMetrics.pointScaleFactor) : 0.0;
   [_nvHost updateSurfaceWidth:static_cast<float>(size.width)
-                        height:static_cast<float>(size.height)
+                        height:static_cast<float>([self _nvEffectiveHeightForRawHeight:static_cast<CGFloat>(size.height)])
                    scaleFactor:static_cast<float>(layoutMetrics.pointScaleFactor)];
 }
 
 - (void)prepareForRecycle {
   [super prepareForRecycle];
+  _nvFabricScale = 0.0;
+#if !TARGET_OS_OSX
+  _nvKeyboardResizeInset = 0.0;
+#endif
   [_nvHost clearNativeNodeViews];
 }
 #endif

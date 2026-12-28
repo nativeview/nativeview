@@ -11,13 +11,15 @@ use nativeview_tables::paint::{
 use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use crate::tokens::SemanticColor;
-use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, CornerShapeKind, Overflow, Side};
+use nativeview_tables::tables::{
+    ColorSchemeHint, CornerCurve, CornerRadiusMode, CornerShapeKind, Overflow, Scrollbars, Side,
+};
 use nativeview_tables::wide_color::WideColor;
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
     S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
-    S_CORNER_SHAPE, S_OUTLINE_COLOR, S_TEXT_COLOR,
+    S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_OUTLINE_COLOR, S_TEXT_COLOR,
 };
 use crate::mask::overrides::StyleOverrideMask;
 use crate::pending_patch::RuleBase;
@@ -181,6 +183,18 @@ impl TypedStyle {
         self
     }
 
+    /// Sets CSS `clip-path: path('<svg_d>')` from an SVG path data string.
+    ///
+    /// Empty or degenerate paths resolve to `BoxShape::None`.
+    pub fn clip_path_svg(self, d: impl AsRef<str>) -> Self {
+        self.clip_path(BoxShape::from_svg_path(d.as_ref()))
+    }
+
+    /// Explicitly clears CSS `clip-path` to `none` (`BoxShape::None`).
+    pub fn clip_path_none(self) -> Self {
+        self.clip_path(BoxShape::None)
+    }
+
     /// Sets CSS `mask-image` + `mask-mode` (`Visual::mask_image`).
     pub fn mask_image(mut self, mask: nativeview_tables::tables::MaskImage) -> Self {
         nativeview_tables::usage::MASK_IMAGE.mark();
@@ -233,10 +247,28 @@ impl TypedStyle {
         self.mask_image(nativeview_tables::tables::MaskImage::image(uri))
     }
 
+    /// Punches transparent holes matching `shapes` out of this node and its descendants
+    /// (`clip_to_box: false` — descendants overflowing the box stay visible outside holes).
+    pub fn mask_cutout(self, shapes: impl Into<std::sync::Arc<[BoxShape]>>) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::cutout(shapes))
+    }
+
+    /// Punches transparent holes matching `shapes` and clips paint/hit-testing to the border box.
+    pub fn mask_cutout_clipped(self, shapes: impl Into<std::sync::Arc<[BoxShape]>>) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::cutout_clipped(shapes))
+    }
+
+    /// Convenience for [`Self::mask_cutout`] with a single [`BoxShape`] hole.
+    pub fn mask_cutout_one(self, shape: BoxShape) -> Self {
+        self.mask_image(nativeview_tables::tables::MaskImage::cutout_one(shape))
+    }
+
     /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
-    /// and hit-testing geometry.
+    /// and hit-testing geometry (resetting `corner_radius_mode` to `Explicit`).
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
         nativeview_tables::usage::BOX_SHAPE.mark();
+        self.style.corner_radius_mode = CornerRadiusMode::Explicit;
+        self.style_mask |= S_CORNER_RADIUS_MODE;
         self.extra_mut().border_shape = Some(shape);
         self
     }
@@ -270,7 +302,8 @@ impl TypedStyle {
         nativeview_tables::usage::BOX_SHAPE.mark();
         self.style.corner_shape = CornerShapeKind::Round;
         self.style.corners_logical = false;
-        self.style_mask |= S_CORNER_SHAPE | S_CORNERS_LOGICAL;
+        self.style.corner_radius_mode = CornerRadiusMode::Explicit;
+        self.style_mask |= S_CORNER_SHAPE | S_CORNERS_LOGICAL | S_CORNER_RADIUS_MODE;
         self.extra_mut().border_shape = Some(BoxShape::corners(tl, tr, br, bl));
         self
     }
@@ -289,7 +322,8 @@ impl TypedStyle {
         };
         self.extra_mut().border_shape = Some(set_shape_corner_radius(shape, corner, radius));
         self.style.corners_logical = false;
-        self.style_mask |= S_CORNERS_LOGICAL;
+        self.style.corner_radius_mode = CornerRadiusMode::Explicit;
+        self.style_mask |= S_CORNERS_LOGICAL | S_CORNER_RADIUS_MODE;
         self
     }
 
@@ -358,6 +392,28 @@ impl TypedStyle {
         <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
         self.extra_mut().fading_edge_length = Some(Self::sanitize(dp).max(0.0));
         self
+    }
+
+    /// Sets `Scroll::scrollbars` (`Auto`, `Always`, `Never`).
+    pub fn scrollbars(mut self, mode: Scrollbars) -> Self {
+        <nativeview_tables::tables::Scroll as nativeview_store::NvTable>::mark_written();
+        self.extra_mut().scrollbars = Some(mode);
+        self
+    }
+
+    /// Hides scrollbars visually while keeping scrolling functional (`Scrollbars::Never`).
+    pub fn scrollbar_none(self) -> Self {
+        self.scrollbars(Scrollbars::Never)
+    }
+
+    /// Uses platform-default automatic scrollbars (`Scrollbars::Auto`).
+    pub fn scrollbar_auto(self) -> Self {
+        self.scrollbars(Scrollbars::Auto)
+    }
+
+    /// Always reserves or displays scrollbars (`Scrollbars::Always`).
+    pub fn scrollbar_always(self) -> Self {
+        self.scrollbars(Scrollbars::Always)
     }
 
     /// Binds `Visual::background` to a store-native [`SemanticColor`] role.

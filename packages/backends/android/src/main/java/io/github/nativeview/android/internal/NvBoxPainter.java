@@ -20,6 +20,7 @@ public final class NvBoxPainter {
     private final NvBoxContour outer = new NvBoxContour();
     private final NvBoxContour padding = new NvBoxContour();
     private NvShapeShadowPainter shadowPainter;
+    private NvShadowMaskCache shadowMaskCache;
     private NvBoxOutline outline = NvBoxOutline.of(null, 0f, false, 1f, null);
     private NvBoxShadowsView shadows;
     private int alpha = 255;
@@ -30,7 +31,7 @@ public final class NvBoxPainter {
         return dp > 0f ? Math.max(1f, Math.round(dp * density)) : 0f;
     }
 
-    /** Sets everything the box shows; {@code true} when a repaint is due. Shadows need a {@code border_shape}. */
+    /** Sets everything the box shows; {@code true} when a repaint is due. */
     public boolean update(
             NvBoxOutline nextOutline, BackgroundFill nextFill, int backgroundRgba,
             BoxBorders.Resolved nextBorders, NvBoxShadowsView nextShadows) {
@@ -44,13 +45,18 @@ public final class NvBoxPainter {
         return changed;
     }
 
+    public void setShadowMaskCache(NvShadowMaskCache cache) {
+        this.shadowMaskCache = cache;
+        if (shadowPainter != null) shadowPainter.setMaskCache(cache);
+    }
+
     public NvBoxOutline outline() { return outline; }
 
     public NvBackgroundFillPainter fill() { return fill; }
 
     /** Whether the box itself shows anything. */
     public boolean isVisible() {
-        return fill.isVisible() || borders.isVisible() || (outline.isShape() && shadows != null);
+        return fill.isVisible() || borders.isVisible() || shadows != null;
     }
 
     void setAlpha(int next) {
@@ -70,20 +76,21 @@ public final class NvBoxPainter {
     /** Paints the outer shadows, the fill, and the inset shadows of the box at {@code (x, y, w, h)} px. */
     public void paintBackground(Canvas canvas, float x, float y, float w, float h) {
         if (!outer.resolve(outline, x, y, w, h, 0f)) return;
-        if (shadows == null || !outline.isShape()) {
+        if (shadows == null) {
             fill.paint(canvas, outer, x, y, w, h);
             return;
         }
         if (shadowPainter == null) {
             shadowPainter = new NvShapeShadowPainter();
+            shadowPainter.setMaskCache(shadowMaskCache);
             shadowPainter.setAlpha(alpha);
             shadowPainter.setColorFilter(colorFilter);
         }
         final float border = borders.evenWidth();
-        shadowPainter.paintOuter(canvas, shadows, outline.shape, outer.path(), x, y, w, h, border, outline.density);
+        shadowPainter.paintOuter(canvas, shadows, outline, outer.path(), x, y, w, h, border);
         fill.paint(canvas, outer, x, y, w, h);
         if (NvShapeShadowPainter.hasInset(shadows) && padding.resolve(outline, x, y, w, h, border)) {
-            shadowPainter.paintInset(canvas, shadows, outline.shape, padding.path(), x, y, w, h, border, outline.density);
+            shadowPainter.paintInset(canvas, shadows, outline, padding.path(), x, y, w, h, border);
         }
     }
 

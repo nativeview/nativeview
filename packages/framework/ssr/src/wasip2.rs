@@ -11,23 +11,24 @@
 //!   the outgoing stream closes or errors.
 
 use core::fmt;
-use core::future::{poll_fn, Future};
+use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 use core::time::Duration;
 
-use nativeview_backend_web::{streaming_http_headers, NV_STREAM_KEEPALIVE_COMMENT};
+use bytes::Bytes;
+use nativeview_backend_web::NV_STREAM_KEEPALIVE_COMMENT;
 use nativeview_http_wasip2::{
-    block_on, open_streaming_response, wait_pollable, write_stream_chunk_and_flush,
-    write_stream_chunk_until_deadline, ExecutorError, ResponseOutparamGuard, ResponseWriteError,
-    WasiClock, WasiHttpExchange, WasiOutgoingBody,
+    ExecutorError, ResponseOutparamGuard, ResponseWriteError, WasiClock, WasiHttpExchange,
+    WasiMethod, WasiOutgoingBody, block_on, stream_write::open_response, wait_pollable,
+    write_stream_chunk_and_flush, write_stream_chunk_until_deadline,
 };
 use nativeview_query_view::ErasedQueryClient;
 use nativeview_view::ReactiveSurface;
 
-use crate::options::{SsrPageOptions, StreamPlan, FAST_PATH_HTTP_HEADERS};
-use crate::reactive::stream_core::{PreparedSsr, SsrStreamState, FINAL_TRAILER_GRACE};
 use crate::SsrError;
+use crate::options::{SsrPageOptions, StreamPlan};
+use crate::reactive::stream_core::{FINAL_TRAILER_GRACE, PreparedSsr, SsrStreamState};
 
 /// Error produced by the WASI Preview 2 streaming SSR adapter.
 #[derive(Debug)]
@@ -149,37 +150,29 @@ async fn emit_prepared_ssr_async<E: WasiHttpExchange>(
         }
     };
 
+    let is_head = matches!(exchange.method(), WasiMethod::Standard(http::Method::HEAD));
     match prepared {
-        PreparedSsr::FastPath {
-            status,
-            link_header,
-            body,
-        } => {
-            let mut headers = FAST_PATH_HTTP_HEADERS.to_vec();
-            if let Some(link) = link_header.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                headers.push(("Link", link));
-            }
-            let (out_body, out_stream) =
-                open_streaming_response(out_guard, exchange, status, &headers)?;
-            if let Err(err) = write_stream_chunk_and_flush(&out_stream, &body).await {
-                drop(out_stream);
-                drop(out_body);
-                return Err(SsrWasiError::Write(err));
-            }
-            drop(out_stream);
-            out_body
-                .finish()
-                .map_err(|e| SsrWasiError::Write(ResponseWriteError::Finish(e)))
+        PreparedSsr::FastPath { response, body } => {
+            let payload = if is_head { Bytes::new() } else { body };
+            nativeview_http_wasip2::emit_response_async(
+                out_guard,
+                exchange,
+                response.map(|_| payload),
+            )
+            .await
+            .map_err(SsrWasiError::Write)
         }
         PreparedSsr::Streaming(mut state) => {
-            let base_headers = streaming_http_headers();
-            let mut headers: Vec<(&str, &str)> = base_headers.to_vec();
-            if let Some(link) = state.link_header().map(str::trim).filter(|s| !s.is_empty()) {
-                headers.push(("Link", link));
+            if is_head {
+                return nativeview_http_wasip2::emit_response_async(
+                    out_guard,
+                    exchange,
+                    state.response.map(|_| Bytes::new()),
+                )
+                .await
+                .map_err(SsrWasiError::Write);
             }
-            let (out_body, out_stream) =
-                open_streaming_response(out_guard, exchange, state.status(), &headers)?;
-
+            let (out_body, out_stream) = open_response(out_guard, exchange, &state.response)?;
             let initial = state.take_initial_bytes();
             if let Err(err) = write_stream_chunk_and_flush(&out_stream, &initial).await {
                 drop(out_stream);
@@ -272,8 +265,11 @@ async fn emit_prepared_ssr_async<E: WasiHttpExchange>(
             }
 
             if let Some(trailer) = state.finish_trailer() {
-                let grace_ns = deadline_ns
-                    .max(clock.now_ns().saturating_add(duration_to_ns(FINAL_TRAILER_GRACE)));
+                let grace_ns = deadline_ns.max(
+                    clock
+                        .now_ns()
+                        .saturating_add(duration_to_ns(FINAL_TRAILER_GRACE)),
+                );
                 if let Err(err) =
                     write_stream_chunk_until_deadline(&out_stream, &trailer, clock, Some(grace_ns))
                         .await
@@ -320,7 +316,12 @@ where
     E: WasiHttpExchange,
     F: FnOnce() -> ReactiveSurface,
 {
-    block_on(handle_ssr_exchange_async(exchange, page, plan, build_surface))?
+    block_on(handle_ssr_exchange_async(
+        exchange,
+        page,
+        plan,
+        build_surface,
+    ))?
 }
 
 /// Async WASI Preview 2 streaming SSR entrypoint uniting [`ReactiveSurface`] and
@@ -375,7 +376,8 @@ pub fn handle_wasi_ssr_request<F>(
 where
     F: FnOnce() -> ReactiveSurface,
 {
-    let mut exchange = nativeview_http_wasip2::wasi_impl::RealWasiExchange::new(request, response_out);
+    let mut exchange =
+        nativeview_http_wasip2::wasi_impl::RealWasiExchange::new(request, response_out);
     handle_ssr_exchange(&mut exchange, page, plan, build_surface)
 }
 
@@ -393,7 +395,8 @@ pub fn handle_wasi_ssr_query_request<F>(
 where
     F: FnOnce(ErasedQueryClient) -> ReactiveSurface,
 {
-    let mut exchange = nativeview_http_wasip2::wasi_impl::RealWasiExchange::new(request, response_out);
+    let mut exchange =
+        nativeview_http_wasip2::wasi_impl::RealWasiExchange::new(request, response_out);
     handle_ssr_query_exchange(&mut exchange, page, plan, client, build_surface)
 }
 

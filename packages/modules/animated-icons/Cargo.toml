@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = []
 # Token-stream builders (`macro_support`) shared with `nativeview-animated-icons-macros`.
-proc-macro = []
+proc-macro = ["nativeview-resources/proc-macro"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

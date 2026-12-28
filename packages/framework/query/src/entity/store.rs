@@ -125,20 +125,16 @@ impl EntityStore {
     /// Registers a UI wake callback invoked outside the lock whenever records, tables, or `tmp:`
     /// promotions become dirty, returning a monotonic token for [`Self::clear_wake_callback`].
     pub fn set_wake_callback(&self, cb: WakeCallback) -> u64 {
-        self.inner.state.with(|s| {
-            s.wake_cb_id = s.wake_cb_id.wrapping_add(1).max(1);
-            s.wake_cb = Some(cb);
-            s.wake_cb_id
-        })
+        self.inner
+            .state
+            .with(|s| crate::engine::set_wake_cb_slot(&mut s.wake_cb_id, &mut s.wake_cb, cb))
     }
 
     /// Detaches the UI wake callback registered under `token`.
     pub fn clear_wake_callback(&self, token: u64) {
-        self.inner.state.with(|s| {
-            if s.wake_cb_id == token {
-                s.wake_cb = None;
-            }
-        });
+        self.inner
+            .state
+            .with(|s| crate::engine::clear_wake_cb_slot(s.wake_cb_id, &mut s.wake_cb, token));
     }
 
     /// Registers an outbox wake callback invoked outside the lock whenever outbox dispatchability

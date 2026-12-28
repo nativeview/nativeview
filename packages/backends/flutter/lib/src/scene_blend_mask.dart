@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
+import 'scene_effects.dart' show NvBoxShapePaths, NvFilterChain, nvBoxShapePath, nvPaintFilterChainCanvas;
 import 'scene_tree.dart';
 
 /// Maps all 17 `NvBlendMode` discriminants (`0..=16`) to `ui.BlendMode`.
@@ -146,6 +147,119 @@ ui.Shader? nvBuildMaskShader(
   }
 }
 
+/// Whether [mask] is a zero-`saveLayer` subtractive shape cutout (`NV_MASK_IMAGE_TAG_CUTOUT`).
+bool nvIsCutoutMask(NvMaskImageView? mask) => mask != null && mask.tag == nvMaskImageTagCutout;
+
+/// Whether a cutout [mask] also clips paint to the node's border box.
+bool nvCutoutClipsToBox(NvMaskImageView mask) => (mask.cutoutFlags & nvMaskCutoutFlagClipToBox) != 0;
+
+({List<Path> clips, Rect enclosing}) _buildCutoutClips(
+  NvMaskImageView mask,
+  Rect rect,
+  Rect baseEnclosing, {
+  NvBoxShapeResolver? boxShapes,
+  NvBoxShapePaths? shapeCache,
+}) {
+  if (!nvIsCutoutMask(mask) || rect.width <= 0.0 || rect.height <= 0.0 || boxShapes == null) {
+    return (clips: const <Path>[], enclosing: baseEnclosing);
+  }
+  final holes = <Path>[];
+  var enclosing = baseEnclosing.expandToInclude(rect);
+  for (var i = 0; i < mask.cutoutCount; i++) {
+    final bytes = mask.cutoutShapeBytes(i);
+    if (bytes.isEmpty) continue;
+    final hole = shapeCache != null
+        ? shapeCache.resolve(boxShapes, bytes, rect)
+        : nvBoxShapePath(boxShapes, bytes, rect);
+    if (hole == null) continue;
+    final hb = hole.getBounds();
+    if (hb.isFinite && !hb.isEmpty) {
+      enclosing = enclosing.expandToInclude(hb);
+    }
+    holes.add(hole);
+  }
+  if (holes.isEmpty) {
+    return (clips: const <Path>[], enclosing: enclosing);
+  }
+  enclosing = enclosing.inflate(4.0);
+  final clips = <Path>[
+    for (final hole in holes)
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(enclosing)
+        ..addPath(hole, Offset.zero),
+  ];
+  return (clips: clips, enclosing: enclosing);
+}
+
+/// Builds one `EvenOdd(enclosing, cutout_i)` inverse clip [Path] per valid cutout shape (De Morgan
+/// intersection: overlapping cutouts stay punched out, zero offscreen layer). Always expands
+/// [enclosing] to contain `rect ∪ union(hole_bounds)` so protruding holes never invert outside.
+List<Path> nvBuildCutoutClipPaths(
+  NvMaskImageView mask,
+  Rect rect,
+  Rect enclosing, {
+  NvBoxShapeResolver? boxShapes,
+  NvBoxShapePaths? shapeCache,
+}) =>
+    _buildCutoutClips(mask, rect, enclosing, boxShapes: boxShapes, shapeCache: shapeCache).clips;
+
+/// Applies `Visual.maskImage` inside a composited [PaintingContext]: zero `ShaderMaskLayer` for
+/// `NV_MASK_IMAGE_TAG_CUTOUT` (chained `EvenOdd` `pushClipPath`s), `ShaderMaskLayer` otherwise.
+void nvPushMaskLayer(
+  PaintingContext pc,
+  NvMaskImageView? maskImage,
+  Rect rect, {
+  required NvMaskImageCache imageCache,
+  required NvBoxShapeResolver? boxShapes,
+  required NvBoxShapePaths shapeCache,
+  required PaintingContextCallback paintChild,
+}) {
+  if (maskImage == null) {
+    paintChild(pc, Offset.zero);
+    return;
+  }
+  if (nvIsCutoutMask(maskImage)) {
+    final clipToBox = nvCutoutClipsToBox(maskImage);
+    final baseEnclosing = clipToBox ? rect : rect.inflate(16384.0);
+    final built = _buildCutoutClips(
+      maskImage,
+      rect,
+      baseEnclosing,
+      boxShapes: boxShapes,
+      shapeCache: shapeCache,
+    );
+    final clips = built.clips;
+    final enclosing = built.enclosing;
+    void pushAt(PaintingContext c, int idx) {
+      if (idx >= clips.length) {
+        paintChild(c, Offset.zero);
+        return;
+      }
+      c.pushClipPath(true, Offset.zero, enclosing, clips[idx], (cc, _) => pushAt(cc, idx + 1));
+    }
+    if (clipToBox) {
+      pc.pushClipRect(true, Offset.zero, rect, clips.isEmpty ? paintChild : (c, _) => pushAt(c, 0));
+    } else if (clips.isEmpty) {
+      paintChild(pc, Offset.zero);
+    } else {
+      pushAt(pc, 0);
+    }
+    return;
+  }
+  final maskShader = nvBuildMaskShader(maskImage, rect, localCoords: true, imageCache: imageCache);
+  if (maskShader != null) {
+    pc.pushLayer(
+      ShaderMaskLayer(shader: maskShader, maskRect: rect, blendMode: BlendMode.dstIn),
+      paintChild,
+      Offset.zero,
+      childPaintBounds: rect,
+    );
+  } else {
+    paintChild(pc, Offset.zero);
+  }
+}
+
 /// Wraps [paintContent] with `opacity`, `mix-blend-mode`, `transform`, `clip-path`, `mask-image`,
 /// and `filter` on a raw [Canvas] in CSS effect order (`opacity`/`blend` -> `transform` -> `clip`
 /// -> `mask` -> `filter` -> content), reusing [blendPaint], [maskSavePaint], [maskPaint], and [filterPaint].
@@ -156,9 +270,11 @@ void nvPaintCanvasEffects(
   required int blendMode,
   required Float64List? pushMatrix,
   required Path? clipShapePath,
-  required ui.ImageFilter? filter,
+  required NvFilterChain? filter,
   required NvMaskImageView? maskImage,
   required NvMaskImageCache imageCache,
+  NvBoxShapeResolver? boxShapes,
+  NvBoxShapePaths? shapeCache,
   required Paint blendPaint,
   required Paint maskSavePaint,
   required Paint maskPaint,
@@ -176,26 +292,37 @@ void nvPaintCanvasEffects(
   }
   if (pushMatrix != null) { canvas..save()..transform(pushMatrix); saves++; }
   if (clipShapePath != null) { canvas..save()..clipPath(clipShapePath); saves++; }
-  void paintFiltered() {
-    if (filter != null) {
-      filterPaint.imageFilter = filter;
-      canvas.saveLayer(null, filterPaint);
-      filterPaint.imageFilter = null;
-      paintContent();
+  void paintFiltered() => nvPaintFilterChainCanvas(canvas, filterPaint, filter, paintContent);
+  final mask = maskImage;
+  if (mask != null && nvIsCutoutMask(mask)) {
+    final clipToBox = nvCutoutClipsToBox(mask);
+    final localClip = canvas.getLocalClipBounds();
+    final baseEnclosing = clipToBox
+        ? rect
+        : ((localClip.isFinite && !localClip.isEmpty) ? localClip.expandToInclude(rect) : rect.inflate(16384.0));
+    final built = _buildCutoutClips(mask, rect, baseEnclosing, boxShapes: boxShapes, shapeCache: shapeCache);
+    if (clipToBox || built.clips.isNotEmpty) {
+      canvas.save();
+      if (clipToBox) canvas.clipRect(rect);
+      for (final clip in built.clips) {
+        canvas.clipPath(clip);
+      }
+      paintFiltered();
       canvas.restore();
     } else {
-      paintContent();
+      paintFiltered();
     }
-  }
-  final maskShader = maskImage == null ? null : nvBuildMaskShader(maskImage, rect, localCoords: false, imageCache: imageCache);
-  if (maskShader != null) {
-    canvas.saveLayer(rect, maskSavePaint..color = const Color(0xFFFFFFFF));
-    paintFiltered();
-    canvas.drawRect(rect, maskPaint..shader = maskShader);
-    maskPaint.shader = null;
-    canvas.restore();
   } else {
-    paintFiltered();
+    final maskShader = mask == null ? null : nvBuildMaskShader(mask, rect, localCoords: false, imageCache: imageCache);
+    if (maskShader != null) {
+      canvas.saveLayer(rect, maskSavePaint..color = const Color(0xFFFFFFFF));
+      paintFiltered();
+      canvas.drawRect(rect, maskPaint..shader = maskShader);
+      maskPaint.shader = null;
+      canvas.restore();
+    } else {
+      paintFiltered();
+    }
   }
   for (; saves > 0; saves--) { canvas.restore(); }
 }

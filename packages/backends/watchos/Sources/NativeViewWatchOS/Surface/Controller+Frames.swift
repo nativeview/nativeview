@@ -3,6 +3,13 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import SwiftUI
+#if os(watchOS)
+import WatchKit
+#elseif os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 // MARK: - Model A Layout Measurement, Viewport Sizing, Frame Pacing & Host-Written Scenes
 
@@ -63,10 +70,115 @@ extension NvSurfaceController {
         return NvSurfaceMeasurement(size: CGSize(width: w, height: h))
     }
 
+    #if os(macOS)
+    internal func attachMacWindowProbeView(_ view: NSView?) {
+        macWindowProbeView = view
+    }
+    #endif
+
+    /// Resolves and pushes the hosting screen/window's physical display corners masked to `surfaceFrame`.
+    @discardableResult
+    public func syncDisplayCorners(surfaceFrame: CGRect?) -> Bool {
+        let corners: DisplayCornerRadii
+        #if os(watchOS)
+        let sb = WKInterfaceDevice.current().screenBounds
+        let screen = NvDisplayCorners.inferAppleWatch(width: Float(sb.width), height: Float(sb.height))
+        let f = (surfaceFrame != nil && surfaceFrame!.width > 0 && surfaceFrame!.height > 0) ? surfaceFrame! : CGRect(origin: .zero, size: sb.size)
+        corners = NvDisplayCorners.maskForSurface(
+            screen, windowWidth: Float(sb.width), windowHeight: Float(sb.height),
+            surfaceX: Float(f.minX), surfaceY: Float(f.minY), surfaceWidth: Float(f.width), surfaceHeight: Float(f.height)
+        )
+        #elseif os(iOS)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        let win = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
+        if let screen = win?.screen ?? scene?.screen {
+            let sb = screen.bounds
+            let sa = win?.safeAreaInsets ?? .zero
+            var privateRadius: Float = 0
+            #if NV_ALLOW_PRIVATE_APIS
+            if nv_private_apis_allowed(),
+               screen.responds(to: NSSelectorFromString("_displayCornerRadius")),
+               let raw = screen.value(forKey: "_displayCornerRadius") as? CGFloat,
+               raw.isFinite, raw > 0
+            {
+                privateRadius = Float(raw)
+            }
+            #endif
+            let screenCorners: DisplayCornerRadii
+            if privateRadius > 0 {
+                screenCorners = .uniform(privateRadius, continuous: true)
+            } else {
+                let notchInset = Float(max(sa.top, max(sa.left, sa.right)))
+                screenCorners = NvDisplayCorners.inferApplePhoneOrPad(
+                    width: Float(sb.width), height: Float(sb.height), scale: Float(screen.scale),
+                    safeTop: notchInset, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                    safeBottom: Float(sa.bottom), safeLeft: Float(sa.left), safeRight: Float(sa.right)
+                )
+            }
+            let rawFrame = (surfaceFrame != nil && surfaceFrame!.width > 0 && surfaceFrame!.height > 0)
+                ? surfaceFrame!
+                : CGRect(origin: .zero, size: win?.bounds.size ?? sb.size)
+            let rectInScreen = win.map { $0.convert(rawFrame, to: screen.coordinateSpace) } ?? rawFrame
+            corners = NvDisplayCorners.maskForSurface(
+                screenCorners, windowWidth: Float(sb.width), windowHeight: Float(sb.height),
+                surfaceX: Float(rectInScreen.minX - sb.minX),
+                surfaceY: Float(rectInScreen.minY - sb.minY),
+                surfaceWidth: Float(rectInScreen.width),
+                surfaceHeight: Float(rectInScreen.height)
+            )
+        } else {
+            corners = .zero
+        }
+        #elseif os(macOS)
+        let probe = macWindowProbeView
+        let win = probe?.window ?? NSApp?.keyWindow ?? NSApp?.mainWindow ?? NSApp?.windows.first(where: \.isVisible)
+        if let win {
+            let mask = win.styleMask
+            let isBorderless = mask == .borderless || (!mask.contains(.titled) && !mask.contains(.hudWindow))
+            let winCorners = NvDisplayCorners.inferMacWindow(
+                isFullScreen: mask.contains(.fullScreen),
+                isBorderless: isBorderless,
+                isTitled: mask.contains(.titled) || mask.contains(.hudWindow),
+                layerCornerRadius: Float(win.contentView?.superview?.layer?.cornerRadius ?? 0),
+                osMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+            )
+            let winSize = win.frame.size
+            let rect: CGRect
+            if let probe, probe.window === win, probe.bounds.width > 0, probe.bounds.height > 0 {
+                let viewInWin = probe.convert(probe.bounds, to: nil)
+                rect = CGRect(
+                    x: viewInWin.minX,
+                    y: winSize.height - viewInWin.maxY,
+                    width: viewInWin.width,
+                    height: viewInWin.height
+                )
+            } else {
+                let offsetY = mask.contains(.fullSizeContentView) ? 0 : max(0, winSize.height - win.contentLayoutRect.height)
+                let f = (surfaceFrame != nil && surfaceFrame!.width > 0 && surfaceFrame!.height > 0)
+                    ? surfaceFrame!
+                    : CGRect(origin: .zero, size: win.contentLayoutRect.size)
+                rect = CGRect(x: f.minX, y: offsetY + f.minY, width: f.width, height: f.height)
+            }
+            corners = NvDisplayCorners.maskForSurface(
+                winCorners, windowWidth: Float(winSize.width), windowHeight: Float(winSize.height),
+                surfaceX: Float(rect.minX), surfaceY: Float(rect.minY),
+                surfaceWidth: Float(rect.width), surfaceHeight: Float(rect.height)
+            )
+        } else {
+            corners = .zero
+        }
+        #else
+        corners = .zero
+        #endif
+        return pushDisplayCorners(corners)
+    }
+
     /// Propagates the hosting view's size (and display scale) to the runtime viewport.
-    public func resize(_ size: CGSize, scale: CGFloat = 1) {
+    public func resize(_ size: CGSize, scale: CGFloat = 1, surfaceFrame: CGRect? = nil) {
         guard size.width > 0, size.height > 0 else { return }
         let safeScale = scale.isFinite && scale > 0 ? scale : 1
+        syncDisplayCorners(surfaceFrame: surfaceFrame)
         try? session.setViewport(size, scale: safeScale)
         pump()
     }

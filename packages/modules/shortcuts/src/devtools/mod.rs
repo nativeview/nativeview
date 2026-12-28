@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_engine::devtools::{
-    DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
+    DevToolsPluginMeta, PluginActionDesc, PluginValue,
 };
 use nativeview_view::devtools::ViewDevToolsPlugin;
 
@@ -22,7 +22,7 @@ pub use inspect::{
 use inspect::{format_rule_labels, snapshot_registry};
 
 use crate::keys::PlatformKeyStyle;
-use crate::registry::{PackedShortcutRule, ShortcutInput, ShortcutRegistry};
+use crate::registry::{PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutRegistry};
 use crate::ActiveShortcuts;
 
 /// Uniform read access to a shared [`ShortcutRegistry`] (`Rc<RefCell<_>>` or `Arc<Mutex<_>>`).
@@ -54,8 +54,8 @@ pub struct SimulatedKeyResult {
     pub query: String,
     /// Platform style evaluated (`"apple"` or `"standard"`).
     pub platform: &'static str,
-    /// Resolved [`crate::ShortcutId`] raw value, if any.
-    pub matched_id: Option<u32>,
+    /// Resolved [`crate::ShortcutId`], if any.
+    pub matched_id: Option<ShortcutId>,
     /// Apple-style label of the matched binding, if any.
     pub apple_label: Option<String>,
     /// Standard-style label of the matched binding, if any.
@@ -73,7 +73,7 @@ impl SimulatedKeyResult {
             (
                 "shortcut_id",
                 self.matched_id
-                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id))),
+                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id.0))),
             ),
             (
                 "apple_label",
@@ -94,14 +94,7 @@ impl SimulatedKeyResult {
     }
 }
 
-fn param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {
-    PluginParamDesc {
-        name: name.into(),
-        kind: kind.into(),
-        required,
-        description: description.into(),
-    }
-}
+use nativeview_view::devtools::{plugin_arg as arg_lookup, plugin_param as param};
 
 fn shortcuts_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {
@@ -141,9 +134,6 @@ fn shortcuts_plugin_meta() -> DevToolsPluginMeta {
     }
 }
 
-fn arg_lookup<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
 
 /// Builds the Shortcuts DevTools plugin (`"nv.shortcuts"`) inspecting `registry`
 /// (`Rc<RefCell<ShortcutRegistry>>` or `Arc<Mutex<ShortcutRegistry>>`) and live `nv.shortcuts`
@@ -286,7 +276,7 @@ pub fn shortcuts_devtools_plugin<R: ShortcutRegistryAccess>(registry: R) -> View
                         .map(|(_, _, r)| r);
                     let (a, s) = rule.map(format_rule_labels).unzip();
                     (
-                        Some(id.0),
+                        Some(id),
                         a,
                         s,
                         rule.is_some_and(PackedShortcutRule::prevent_default),

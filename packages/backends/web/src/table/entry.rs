@@ -35,6 +35,8 @@ pub(crate) trait WebTableEntry: Send + Sync + 'static {
     fn sync_root_listeners(&self, ctx: &mut crate::events_dom::WebRootEventsCtx<'_>);
     #[cfg(target_arch = "wasm32")]
     fn handle_key_before_app(&self, ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool;
+    #[cfg(target_arch = "wasm32")]
+    fn handle_key_after_app(&self, ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool;
     #[cfg(feature = "ssr")]
     fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str>;
     #[cfg(feature = "ssr")]
@@ -89,6 +91,8 @@ impl<S: WebTableSystem> WebTableEntry for S {
     #[inline] fn sync_root_listeners(&self, ctx: &mut crate::events_dom::WebRootEventsCtx<'_>) { <S as WebTableSystem>::sync_root_listeners(self, ctx) }
     #[cfg(target_arch = "wasm32")]
     #[inline] fn handle_key_before_app(&self, ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool { <S as WebTableSystem>::handle_key_before_app(self, ctx) }
+    #[cfg(target_arch = "wasm32")]
+    #[inline] fn handle_key_after_app(&self, ctx: &mut crate::events_dom::WebKeyBeforeAppCtx<'_>) -> bool { <S as WebTableSystem>::handle_key_after_app(self, ctx) }
     #[cfg(feature = "ssr")]
     #[inline] fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> { <S as WebTableSystem>::ssr_stream_slot(self, store, node) }
     #[cfg(feature = "ssr")]

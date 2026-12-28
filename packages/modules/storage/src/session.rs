@@ -35,10 +35,7 @@ impl SessionState {
     }
 
     fn check_available(&self) -> Result<(), StorageError> {
-        if let Some(reason) = &self.unavailable {
-            return Err(StorageError::Unavailable(reason.clone()));
-        }
-        Ok(())
+        crate::check_storage_available(&self.unavailable)
     }
 }
 

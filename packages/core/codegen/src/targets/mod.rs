@@ -23,6 +23,21 @@ use crate::schema::export::{
 };
 use crate::schema::hybrid::{HybridFileSpec, HybridStructSpec, HybridTarget, HybridType, HybridViewSpec};
 
+/// Returns true if `ty` has a default initializer in Kotlin and Swift hybrid emitters.
+pub(crate) fn hybrid_type_has_default(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+    match ty {
+        HybridType::TaggedEnum(_) => false,
+        HybridType::Handle(name) => !spec.is_serializable_handle(name),
+        HybridType::Box(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            hybrid_type_has_default(inner, spec)
+        }
+        HybridType::Struct(name) => spec
+            .find_struct(name)
+            .is_some_and(|s| s.fields.iter().all(|f| hybrid_type_has_default(&f.ty, spec))),
+        _ => true,
+    }
+}
+
 /// Returns true if `s` and all transitively reachable fields support the legacy `NvBinValue`
 /// map codec (`encodeBin` / `decodeBin`). Excludes EXT-4 serializable handles, EXT-5 tagged
 /// unions, `Box<T>`, and raw pointers (which use the Direct-FFI binary wire codec exclusively).

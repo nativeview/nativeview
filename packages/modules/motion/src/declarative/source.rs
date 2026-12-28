@@ -8,7 +8,7 @@ use nativeview_abi::{ColorRgba, Key64, NodeId, NvBufferSlice, NvCommitView, NvNo
 use nativeview_store::{FlatResource, NodeStore, NvTable, ValidatedWords};
 use nativeview_tables::filter::FilterListRes;
 use nativeview_tables::shape::{BoxShapeRes, RECT_SHAPE_WORDS};
-use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
+use nativeview_tables::tables::{Responsive, TextContent, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::keyframes::{Animations, AnimationsView};
@@ -118,6 +118,7 @@ pub(super) struct CommitViewSource<'a> {
     rows: &'a [NvNodeRow],
     visual: Option<&'a NvTableView>,
     typography: Option<&'a NvTableView>,
+    text: Option<&'a NvTableView>,
     transform: Option<&'a NvTableView>,
     responsive: Option<&'a NvTableView>,
     motion: Option<&'a NvTableView>,
@@ -145,7 +146,7 @@ unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: u32) -> &'a [T] {
 }
 
 impl<'a> CommitViewSource<'a> {
-    /// Borrows `commit` and locates the 5 published table views (`Visual`, `Typography`,
+    /// Borrows `commit` and locates the published table views (`Visual`, `Typography`, `TextContent`,
     /// `Transform`, `Responsive`, `Motion`) in O(table_count) with 0 allocs.
     ///
     /// # Safety
@@ -162,6 +163,7 @@ impl<'a> CommitViewSource<'a> {
         let motion_key = Motion::DESC.key.0;
         let mut visual = None;
         let mut typography = None;
+        let mut text = None;
         let mut transform = None;
         let mut responsive = None;
         let mut motion = None;
@@ -169,6 +171,8 @@ impl<'a> CommitViewSource<'a> {
             let k = table_key_of(t);
             if k == visual_key {
                 visual = Some(t);
+            } else if k == TextContent::DESC.key.0 {
+                text = Some(t);
             } else if k == typo_key {
                 typography = Some(t);
             } else if k == tf_key {
@@ -184,6 +188,7 @@ impl<'a> CommitViewSource<'a> {
             rows,
             visual,
             typography,
+            text,
             transform,
             responsive,
             motion,
@@ -492,6 +497,17 @@ impl MotionSource for CommitViewSource<'_> {
 }
 
 impl crate::projection::ProjectionSource for CommitViewSource<'_> {
+    fn text_owners(&self) -> &[NodeId] {
+        let Some(view) = self.text else { return &[] };
+        // SAFETY: the sparse text table supplies one owner per row for the commit borrow.
+        unsafe { slice_from_raw(view.owners, view.row_count) }
+    }
+
+    fn box_parent(&self, id: NodeId) -> Option<NodeId> {
+        let row = self.live_row(id)?;
+        if row.is_inline() { None } else { NodeId::from_raw(row.parent) }
+    }
+
     #[inline]
     fn is_live(&self, id: NodeId) -> bool {
         self.live_row(id).is_some()

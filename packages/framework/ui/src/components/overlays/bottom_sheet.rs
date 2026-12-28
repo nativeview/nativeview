@@ -3,17 +3,19 @@
 //! and grab handle enabled.
 
 use nativeview_abi::EdgeInsets;
-use nativeview_reactive::Callback;
+use nativeview_reactive::{Callback, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
+use nativeview_tables::tables::Side;
 use nativeview_view::{
-    component, ChildrenFn, ModifierList, OptProp, OptTextProp, Prop, View,
+    AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
 };
 
+use crate::components::layout::safe_area::{SafeAreaEdges, SafeAreaInsets};
 pub use crate::components::overlays::sheet::{
     DragHandoff, PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetSnapOutcome,
     SheetState, SheetVariant,
 };
-use crate::components::layout::safe_area::{use_safe_area_insets, SafeAreaEdges, SafeAreaInsets};
+use crate::parts::sheet_safe_area_insets;
 use crate::recipes::{BottomSheetSlots, SheetSlots};
 use crate::theme::use_theme;
 
@@ -24,13 +26,17 @@ use crate::theme::use_theme;
 pub fn BottomSheet(
     open: Prop<bool>,
     #[prop(default)] variant: Prop<SheetVariant>,
-    #[prop(default = vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full])]
-    detents: Prop<Vec<SheetDetent>>,
+    #[prop(default)] floating: Prop<bool>,
+    #[prop(default)] inset_px: OptProp<f32>,
+    #[prop(default = vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full])] detents: Prop<
+        Vec<SheetDetent>,
+    >,
     #[prop(default = 1)] initial_detent: Prop<usize>,
-    #[prop(default = 800.0)] viewport_height: Prop<f32>,
+    #[prop(default)] viewport_height: OptProp<f32>,
     #[prop(default = true)] dismissible: Prop<bool>,
-    #[prop(default = SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL)]
-    safe_area: Prop<SafeAreaEdges>,
+    #[prop(default = SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL)] safe_area: Prop<
+        SafeAreaEdges,
+    >,
     #[prop(default)] presenter_effect: OptProp<PresenterEffectConfig>,
     #[prop(default)] title: OptTextProp,
     #[prop(default)] previous_focus: OptTextProp,
@@ -43,6 +49,7 @@ pub fn BottomSheet(
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
 ) -> impl View {
+    let floating_copy = floating.into_copy();
     let safe_area_copy = safe_area.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let vp_copy = viewport_height.into_copy();
@@ -64,8 +71,14 @@ pub fn BottomSheet(
     };
 
     let merged_nv_style = OptProp::Derived(Box::new(move || {
-        let safe = use_safe_area_insets().masked(safe_area_copy.get());
-        let base = if safe != SafeAreaInsets::ZERO {
+        // Floating sheets let `Sheet` manage concentric edge inset + adjusted safe-area padding on
+        // the root without injecting `theme.spacing.lg` root padding (which double-padded mobile
+        // safe areas); interior padding is applied inside the content wrapper instead.
+        if floating_copy.get() {
+            return nv_style_copy.get();
+        }
+        let safe = sheet_safe_area_insets(safe_area_copy.get(), Side::Bottom);
+        if safe != SafeAreaInsets::ZERO {
             let theme = use_theme();
             Some(
                 TypedStyle::new()
@@ -74,17 +87,41 @@ pub fn BottomSheet(
             )
         } else {
             nv_style_copy.get()
-        };
-        base
+        }
     }));
+
+    let wrapped_children = ChildrenFn::new(move || {
+        let inner = children.call();
+        if !floating_copy.is_reactive() && untrack(|| !floating_copy.get()) {
+            return inner;
+        }
+        AnyView::new(
+            Node::new()
+                .style(move || {
+                    let base = TypedStyle::col()
+                        .flex_grow(1.0)
+                        .min_height_px(0.0)
+                        .width_pct(100.0);
+                    if floating_copy.get() {
+                        let theme = use_theme();
+                        base.padding_insets(EdgeInsets::all(theme.spacing.md))
+                    } else {
+                        base
+                    }
+                })
+                .child(inner),
+        )
+    });
 
     let mut b = Sheet::builder()
         .open(open)
         .edge(SheetEdge::Bottom)
         .variant(variant)
+        .floating(floating_copy)
+        .inset_px(inset_px)
         .detents(detents)
         .initial_detent(initial_detent)
-        .viewport_extent(OptProp::Derived(Box::new(move || Some(vp_copy.get()))))
+        .viewport_extent(OptProp::Derived(Box::new(move || vp_copy.get())))
         .presenter_effect(presenter_effect)
         .dismissible(dismissible)
         .show_handle(OptProp::Static(Some(true)))
@@ -96,7 +133,7 @@ pub fn BottomSheet(
         .slots(sheet_slots)
         .nv_style(merged_nv_style)
         .with(with)
-        .children(children);
+        .children(wrapped_children);
 
     if let Some(cb) = on_dismiss {
         b = b.on_close(cb);

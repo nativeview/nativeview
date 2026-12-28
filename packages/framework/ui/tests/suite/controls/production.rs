@@ -376,6 +376,8 @@ fn split_pane_state_clamping_collapse_drag_and_keyboard() {
 
     assert_eq!(sp.usable_size(), 1000.0);
     assert_eq!(sp.effective_bounds_px(), (200.0, 700.0));
+    assert_eq!(sp.aria_value_min(), 0);
+    assert_eq!(sp.clone().with_collapsible(false).aria_value_min(), 20);
     assert_eq!(sp.primary_px(), 500.0);
     assert_eq!(sp.secondary_px(), 500.0);
 
@@ -443,7 +445,7 @@ fn split_pane_headless_e2e_separator_aria_and_keyboard_resize() {
     assert_eq!(h.raw_str(div, "accessibilityRole"), Some("separator"));
     assert_eq!(h.raw_str(div, "ariaOrientation"), Some("vertical"));
     assert_eq!(h.raw_str(div, "ariaValueNow"), Some("50"));
-    assert_eq!(h.raw_str(div, "ariaValueMin"), Some("20"));
+    assert_eq!(h.raw_str(div, "ariaValueMin"), Some("0"));
     assert_eq!(h.raw_str(div, "ariaValueMax"), Some("75"));
 
     let primary_w0 = h.backend.layout_of(h.find("sp-primary")).unwrap().width;

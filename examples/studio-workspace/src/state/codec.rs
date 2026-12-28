@@ -16,7 +16,7 @@ use super::codec_io::{
     encode_islands, encode_task, encode_workbench,
 };
 use super::models::{
-    AccentTheme, ActiveView, BoardFilter, CornerRadiusMode, DensityMode, LayoutEngineMode,
+    AccentTheme, ActiveView, BoardFilter, StudioCornerRadius, DensityMode, LayoutEngineMode,
     Stream100kState, StudioConfig, SyncTelemetryState, SyncTransportMode, WorkspaceSnapshot,
 };
 
@@ -181,7 +181,7 @@ fn decode_snapshot(r: &mut BinReader<'_>) -> Option<WorkspaceSnapshot> {
 
     let panel_open = r.read_bool()?;
     let accent = AccentTheme::try_from_u8(r.read_u8()?)?;
-    let radius = CornerRadiusMode::try_from_u8(r.read_u8()?)?;
+    let radius = StudioCornerRadius::try_from_u8(r.read_u8()?)?;
     let density = DensityMode::try_from_u8(r.read_u8()?)?;
     let xray = r.read_bool()?;
     let layout_engine = LayoutEngineMode::try_from_u8(r.read_u8()?)?;
@@ -431,7 +431,7 @@ mod tests {
     fn binary_workspace_snapshot_v4_roundtrip_and_xxh64_corruption_rejection() {
         let mut state = WorkspaceState::default();
         state.set_accent(AccentTheme::Violet);
-        state.set_radius(CornerRadiusMode::Pill);
+        state.set_radius(StudioCornerRadius::Pill);
         state.set_density(DensityMode::Compact);
         state.toggle_xray();
         state.send_quick_reply(ChannelKind::Engineering, "Binary WorkspaceSnapshot v4");

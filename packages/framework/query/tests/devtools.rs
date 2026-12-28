@@ -67,8 +67,11 @@ fn click_test_id(
     let btn_local = host
         .store()
         .live_nodes()
-        .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == test_id))
-        .unwrap_or_else(|| panic!("mirrored test_id `{test_id}` not found"));
+        .find(|&id| host.store().try_row::<DebugId>(id).is_some_and(|d| d.test_id() == test_id));
+    assert!(btn_local.is_some(), "mirrored test_id `{test_id}` not found");
+    let Some(btn_local) = btn_local else {
+        return;
+    };
 
     let mut batch = EventBatchBuf::new();
     batch.push_press(
@@ -80,16 +83,23 @@ fn click_test_id(
     );
     host.dispatch_events(batch.as_validated());
 
-    let forwarded = pending_ev
-        .borrow_mut()
-        .take()
-        .unwrap_or_else(|| panic!("expected forwarded PluginUiEvent for `{test_id}`"));
+    let forwarded = pending_ev.borrow_mut().take();
+    assert!(
+        forwarded.is_some(),
+        "expected forwarded PluginUiEvent for `{test_id}`"
+    );
+    let Some(forwarded) = forwarded else {
+        return;
+    };
     let delta = plugin
         .dispatch_ui_event(&forwarded, pctx)
         .expect("plugin dispatch_ui_event delta");
     assert!(!delta.reset);
     host.run_in_runtime(|| {
-        frame_slot.get().unwrap().set(Some(delta));
+        frame_slot
+            .get()
+            .expect("frame signal initialized")
+            .set(Some(delta));
     });
     host.reconcile(FrameId(frame_num));
 }

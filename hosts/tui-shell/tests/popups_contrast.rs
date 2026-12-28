@@ -10,7 +10,7 @@ use nativeview_backend_tui::{ColorDepth, TuiBackend};
 use nativeview_color_picker::ColorPickerValue;
 use nativeview_date_picker::{pack_date, DatePickerValue};
 use nativeview_engine::StoreBackend;
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
     Accessibility, AlignItems, AriaTriState, ColorSchemeHint, FlexDirection, Interaction, Layout,
@@ -43,7 +43,7 @@ fn in_process_expanded_standalone_popups_render_cleanly_through_vt100() {
                 SelectOptionItem::new("de", "Germany"),
                 SelectOptionItem::new("jp", "Japan"),
             ])),
-            selected_index: 1,
+            selected_index: SelectIndex(1),
             placeholder: "".into(),
             sizing_labels: String::new(),
             disabled: false,
@@ -166,7 +166,7 @@ fn in_process_light_and_dark_wcag_contrast_across_color_depths_and_states() {
                     "norm",
                     "NormalOpt",
                 )])),
-                selected_index: 0,
+                selected_index: SelectIndex(0),
                 placeholder: "".into(),
                 sizing_labels: String::new(),
                 disabled: false,
@@ -182,7 +182,7 @@ fn in_process_light_and_dark_wcag_contrast_across_color_depths_and_states() {
                     "foc",
                     "FocusedOpt",
                 )])),
-                selected_index: 0,
+                selected_index: SelectIndex(0),
                 placeholder: "".into(),
                 sizing_labels: String::new(),
                 disabled: false,
@@ -197,7 +197,7 @@ fn in_process_light_and_dark_wcag_contrast_across_color_depths_and_states() {
                     "dis",
                     "DisabledOpt",
                 )])),
-                selected_index: 0,
+                selected_index: SelectIndex(0),
                 placeholder: "".into(),
                 sizing_labels: String::new(),
                 disabled: true,
@@ -233,7 +233,7 @@ fn in_process_light_and_dark_wcag_contrast_across_color_depths_and_states() {
                     SelectOptionItem::new("us", "United States"),
                     SelectOptionItem::new("de", "Germany"),
                 ])),
-                selected_index: 1,
+                selected_index: SelectIndex(1),
                 placeholder: "".into(),
                 sizing_labels: String::new(),
                 disabled: false,

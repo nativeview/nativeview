@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-image-svg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Embeds inline raster bytes and image data URIs with the shared crop and fit geometry. External URLs are omitted."
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+base64 = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-svg = { workspace = true }
+nativeview-image = { workspace = true, features = ["layout"] }
+nativeview-layout = { workspace = true }
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

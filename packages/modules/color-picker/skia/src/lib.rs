@@ -16,7 +16,10 @@
 #![warn(missing_docs)]
 
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem, to_skia_color};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+    to_skia_color,
+};
 use nativeview_color_picker::policy::{
     color_picker_border_color, color_picker_border_width, color_picker_checker_dark_color,
     color_picker_checker_light_color, color_picker_checker_size, color_picker_corner_radius,
@@ -31,7 +34,7 @@ use nativeview_tables::tables::{
     Interaction, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintStyle, RRect, Rect};
 
 /// Minimum node width in logical px required to paint the inline hex readout alongside the swatch.
 pub const HEX_LABEL_MIN_WIDTH_PX: f32 = 100.0;
@@ -129,15 +132,10 @@ pub fn dispatch_pointer_click(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ColorPickerSkiaSystem;
 
-impl SkiaTableSystem for ColorPickerSkiaSystem {
+impl CompositorTableSystem for ColorPickerSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         ColorPicker::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -153,6 +151,13 @@ impl SkiaTableSystem for ColorPickerSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for ColorPickerSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

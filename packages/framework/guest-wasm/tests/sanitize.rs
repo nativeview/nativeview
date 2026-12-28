@@ -287,13 +287,29 @@ struct TestGpuSurface {
 fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     use std::sync::Arc;
     use nativeview_abi::SurfaceId;
-    use nativeview_guest_wasm::policy::{OriginPolicyConfig, OriginPolicyProxy, PermissionStore, PostReplyAction};
+    use nativeview_codec::NvEncode;
+    use nativeview_guest_wasm::policy::{OriginPolicyConfig, OriginPolicyProxy, PermissionStore, ProxyAction, SVC_VIDEO};
 
     let perms = Arc::new(PermissionStore::in_memory());
     let mut pcfg = OriginPolicyConfig::new("https://nativeview.org");
     pcfg.surface_id = Some(SurfaceId::new(5, 0));
     let proxy = Arc::new(OriginPolicyProxy::new(pcfg, perms));
-    let _ = proxy.apply_post_reply(&PostReplyAction::RecordVideoSession, 0, &42u32.to_le_bytes());
+    let empty = nativeview_video::VideoPlayerConfig {
+        source_uri: String::new(),
+        autoplay: false,
+        muted: false,
+        looping: false,
+        allow_background_audio: false,
+        volume: 1.0,
+        playback_rate: 1.0,
+        progress_interval_ms: 0,
+    }
+    .encode_to_vec()
+    .unwrap();
+    let ProxyAction::Forward { post_reply, .. } = proxy.evaluate_call(SVC_VIDEO, 2, &empty) else {
+        panic!("a player without a source");
+    };
+    let _ = proxy.apply_post_reply(&post_reply, 0, &42u32.to_le_bytes());
 
     let mut san = default_sanitizer().with_policy_proxy(Arc::clone(&proxy));
 
@@ -351,7 +367,6 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     let expected = b"Inter, https://nativeview.org/docs/fonts/body.woff2";
     assert!(rewritten.windows(expected.len()).any(|w| w == expected));
 
-    // 4. SetStrings on nv.video_player, nv.web_view, and nv.link.
     let encode_video = |sid: u32, poster: &str, src: &str| {
         let mut s = NodeStore::new();
         let mut ch = ChangeSet::default();
@@ -368,9 +383,8 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     assert!(san.sanitize_frame(&encode_video(42, "", "https://127.0.0.1/v.mp4")).is_err());
     let ok_vid = encode_video(42, "asset://thumbs/p.jpg", "https://cdn.example.com/v.mp4");
     let out_vid = san.sanitize_frame(&ok_vid).expect("valid video rewritten");
-    assert!(out_vid.windows(38).any(|w| w == b"https://nativeview.org/docs/thumbs/p.j"));
+    assert!(!out_vid.windows(8).any(|w| w == b"https://"));
 
-    // Foreign session_id (99) on nv.video_player is zeroed to 0; owned (42) stays 42!
     let foreign_vid = encode_video(99, "", "https://cdn.example.com/v.mp4");
     let zeroed_vid = san.sanitize_frame(&foreign_vid).expect("foreign session_id zeroed");
     assert!(matches!(zeroed_vid, Cow::Owned(_)));
@@ -381,7 +395,8 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     dec.apply(&mut tx, &zeroed_vid).expect("decode zeroed video frame");
     tx.commit_into(&mut ch);
     let n = rep.live_nodes().last().unwrap();
-    assert_eq!(rep.try_row::<TestVideoPlayer>(n).unwrap().session_id(), 0);
+    let row = rep.try_row::<TestVideoPlayer>(n).unwrap();
+    assert_eq!((row.session_id(), row.initial_src()), (0, ""));
 
     // Owned GpuSurface surface_id passes zero-copy; foreign surface_id is zeroed.
     let encode_gpu = |sid: u32| {
@@ -413,7 +428,6 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
     let n2 = rep2.live_nodes().last().unwrap();
     assert_eq!(rep2.try_row::<TestGpuSurface>(n2).unwrap().surface_id(), 0);
 
-    // nv.web_view initial_url blocks javascript:, file://, SSRF.
     let encode_wv = |url: &str| {
         let mut s = NodeStore::new();
         let mut ch = ChangeSet::default();
@@ -426,7 +440,8 @@ fn p0_7_rejects_svg_data_ssrf_comma_fonts_and_sanitizes_presentation_tables() {
         enc.encode(&s, &ch, &mut wire);
         wire
     };
-    assert!(san.sanitize_frame(&encode_wv("https://example.com/embed")).is_ok());
+    let unbound = encode_wv("https://example.com/embed");
+    assert!(!san.sanitize_frame(&unbound).unwrap().windows(8).any(|w| w == b"https://"));
     assert!(san.sanitize_frame(&encode_wv("about:blank")).is_ok());
     assert!(san.sanitize_frame(&encode_wv("javascript:alert(1)")).is_err());
     assert!(san.sanitize_frame(&encode_wv("file:///etc/passwd")).is_err());

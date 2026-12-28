@@ -63,6 +63,85 @@ impl TransportStream {
         }
     }
 
+    /// Returns `true` when TLS ALPN negotiated HTTP/2 (`"h2"`).
+    pub(crate) fn negotiated_h2(&self) -> bool {
+        match self {
+            Self::Plain(_) => false,
+            #[cfg(feature = "https")]
+            Self::Tls(tls) => tls.conn.alpn_protocol() == Some(b"h2"),
+        }
+    }
+
+    /// Returns `true` when the TLS layer has buffered outbound records ready to flush.
+    pub(crate) fn wants_write(&self) -> bool {
+        match self {
+            Self::Plain(_) => false,
+            #[cfg(feature = "https")]
+            Self::Tls(tls) => tls.conn.wants_write(),
+        }
+    }
+
+    /// Reads decrypted bytes without blocking; drains buffered TLS plaintext before reading from the socket.
+    pub(crate) fn read_nonblocking(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.read(buf),
+            #[cfg(feature = "https")]
+            Self::Tls(tls) => loop {
+                match tls.conn.reader().read(buf) {
+                    Ok(n) => return Ok(n),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e),
+                }
+                match tls.conn.read_tls(&mut tls.sock) {
+                    Ok(0) => {
+                        tls.conn
+                            .process_new_packets()
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                        return match tls.conn.reader().read(buf) {
+                            Ok(n) => Ok(n),
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(io::Error::new(
+                                io::ErrorKind::UnexpectedEof,
+                                "TLS peer closed connection without close_notify",
+                            )),
+                            Err(e) => Err(e),
+                        };
+                    }
+                    Ok(_) => {
+                        tls.conn
+                            .process_new_packets()
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    }
+                    Err(e) => return Err(e),
+                }
+            },
+        }
+    }
+
+    /// Writes bytes without blocking, flushing pending TLS ciphertext first for backpressure.
+    pub(crate) fn write_nonblocking(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(s) => s.write(buf),
+            #[cfg(feature = "https")]
+            Self::Tls(tls) => {
+                if tls.conn.wants_write() {
+                    flush_tls_nonblocking(tls)?;
+                }
+                let n = tls.conn.writer().write(buf)?;
+                let _ = flush_tls_nonblocking(tls);
+                Ok(n)
+            }
+        }
+    }
+
+    /// Flushes any buffered TLS ciphertext to the non-blocking socket.
+    pub(crate) fn flush_nonblocking(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(s) => s.flush(),
+            #[cfg(feature = "https")]
+            Self::Tls(tls) => flush_tls_nonblocking(tls),
+        }
+    }
+
     /// Checks whether the underlying TCP socket is still open (not closed/reset by peer).
     pub(crate) fn is_socket_alive(&self) -> bool {
         let tcp = self.tcp_ref();
@@ -81,6 +160,25 @@ impl TransportStream {
         let _ = tcp.set_nonblocking(false);
         alive
     }
+}
+
+#[cfg(feature = "https")]
+fn flush_tls_nonblocking(
+    tls: &mut rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
+) -> io::Result<()> {
+    while tls.conn.wants_write() {
+        match tls.conn.write_tls(&mut tls.sock) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "TLS socket closed while flushing",
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 impl Read for TransportStream {

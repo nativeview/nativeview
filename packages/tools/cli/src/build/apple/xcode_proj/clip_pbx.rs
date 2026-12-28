@@ -129,6 +129,16 @@ pub(super) fn append_app_clip_pbx(
         ctx.fw_ref_id.to_owned()
     };
     let clip_fw_embed_build_id = pbx_id(&format!("buildfile:clip:embed:NvApp.framework:{cexe}"));
+    let clip_privacy_ref_id = pbx_id(&format!("fileref:clip:PrivacyInfo.xcprivacy:{cexe}"));
+    let clip_privacy_build_id = pbx_id(&format!("buildfile:clip:PrivacyInfo.xcprivacy:{cexe}"));
+    let clip_has_privacy = clip.privacy_manifest_xml.is_some();
+    let clip_extra_fws: Vec<&str> = clip
+        .extra_framework_bundles
+        .iter()
+        .map(String::as_str)
+        .filter(|n| n.ends_with(".framework") && *n != "NvApp.framework")
+        .collect();
+    let clip_has_embed_fws = ctx.has_app_fw || !clip_extra_fws.is_empty();
 
     let clip_assets_group_id = pbx_id(&format!("group:clip-assets:{cexe}"));
     let (clip_has_bundled_assets, clip_has_asset_manifest, clip_app_assets_ref_id, clip_asset_manifest_ref_id) =
@@ -148,7 +158,8 @@ pub(super) fn append_app_clip_pbx(
                 ctx.asset_manifest_ref_id.to_owned(),
             )
         };
-    let clip_has_any_resources = ctx.has_assets || clip_has_bundled_assets || clip_has_asset_manifest;
+    let clip_has_any_resources =
+        ctx.has_assets || clip_has_bundled_assets || clip_has_asset_manifest || clip_has_privacy;
 
     sec.build_files.push_str(&format!(
         "\t\t{clip_main_m_build_id} /* main.m in Sources */ = {{isa = PBXBuildFile; fileRef = {} /* main.m */; }};\n\
@@ -171,9 +182,44 @@ pub(super) fn append_app_clip_pbx(
             "\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_asset_manifest_ref_id} /* assets.nvmanifest */; }};\n"
         ));
     }
+    if clip_has_privacy {
+        sec.build_files.push_str(&format!(
+            "\t\t{clip_privacy_build_id} /* PrivacyInfo.xcprivacy in Resources */ = {{isa = PBXBuildFile; fileRef = {clip_privacy_ref_id} /* PrivacyInfo.xcprivacy */; }};\n"
+        ));
+        sec.file_refs.push_str(&format!(
+            "\t\t{clip_privacy_ref_id} /* PrivacyInfo.xcprivacy */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = \"clip-privacy/PrivacyInfo.xcprivacy\"; sourceTree = \"<group>\"; }};\n"
+        ));
+        sec.main_group_children.push_str(&format!(
+            "\t\t\t\t{clip_privacy_ref_id} /* PrivacyInfo.xcprivacy */,\n"
+        ));
+    }
+    let mut clip_fw_group_children = String::new();
+    let mut clip_link_fw_files = String::new();
+    let mut clip_embed_fw_files = String::new();
     if ctx.has_app_fw {
         sec.build_files.push_str(&format!(
             "\t\t{clip_fw_embed_build_id} /* NvApp.framework in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {clip_fw_ref_id} /* NvApp.framework */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
+        ));
+        clip_embed_fw_files.push_str(&format!(
+            "\t\t\t\t{clip_fw_embed_build_id} /* NvApp.framework in Embed Frameworks */,\n"
+        ));
+    }
+    for fw_bundle in &clip_extra_fws {
+        let ref_id = pbx_id(&format!("fileref:clip:framework:{fw_bundle}:{cexe}"));
+        let link_id = pbx_id(&format!("buildfile:clip:link:{fw_bundle}:{cexe}"));
+        let embed_id = pbx_id(&format!("buildfile:clip:embed:{fw_bundle}:{cexe}"));
+        let q = pbx_quote(fw_bundle);
+        sec.build_files.push_str(&format!(
+            "\t\t{link_id} /* {fw_bundle} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fw_bundle} */; }};\n\
+             \t\t{embed_id} /* {fw_bundle} in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fw_bundle} */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
+        ));
+        sec.file_refs.push_str(&format!(
+            "\t\t{ref_id} /* {fw_bundle} */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = {q}; sourceTree = \"<group>\"; }};\n"
+        ));
+        clip_fw_group_children.push_str(&format!("\t\t\t\t{ref_id} /* {fw_bundle} */,\n"));
+        clip_link_fw_files.push_str(&format!("\t\t\t\t{link_id} /* {fw_bundle} in Frameworks */,\n"));
+        clip_embed_fw_files.push_str(&format!(
+            "\t\t\t\t{embed_id} /* {fw_bundle} in Embed Frameworks */,\n"
         ));
     }
 
@@ -217,17 +263,22 @@ pub(super) fn append_app_clip_pbx(
             stage_rel_q = pbx_quote(stage_rel),
         ));
     }
-    if ctx.has_app_fw && clip.distinct_framework {
-        sec.file_refs.push_str(&format!(
-            "\t\t{clip_fw_ref_id} /* NvApp.framework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = NvApp.framework; sourceTree = \"<group>\"; }};\n"
-        ));
+    if (ctx.has_app_fw && clip.distinct_framework) || !clip_extra_fws.is_empty() {
+        if ctx.has_app_fw && clip.distinct_framework {
+            sec.file_refs.push_str(&format!(
+                "\t\t{clip_fw_ref_id} /* NvApp.framework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = NvApp.framework; sourceTree = \"<group>\"; }};\n"
+            ));
+            clip_fw_group_children = format!(
+                "\t\t\t\t{clip_fw_ref_id} /* NvApp.framework */,\n{clip_fw_group_children}"
+            );
+        }
         sec.main_group_children
             .push_str(&format!("\t\t\t\t{clip_frameworks_group_id} /* ClipFrameworks */,\n"));
         sec.extra_groups.push_str(&format!(
             "\t\t{clip_frameworks_group_id} /* ClipFrameworks */ = {{\n\
              \t\t\tisa = PBXGroup;\n\
              \t\t\tchildren = (\n\
-             \t\t\t\t{clip_fw_ref_id} /* NvApp.framework */,\n\
+             {clip_fw_group_children}\
              \t\t\t);\n\
              \t\t\tpath = ClipFrameworks;\n\
              \t\t\tsourceTree = \"<group>\";\n\
@@ -315,6 +366,11 @@ pub(super) fn append_app_clip_pbx(
                 "\t\t\t\t{clip_asset_manifest_build_id} /* assets.nvmanifest in Resources */,\n"
             ));
         }
+        if clip_has_privacy {
+            clip_res_files.push_str(&format!(
+                "\t\t\t\t{clip_privacy_build_id} /* PrivacyInfo.xcprivacy in Resources */,\n"
+            ));
+        }
         clip_target_phases.push_str(&format!("\t\t\t\t{clip_resources_phase_id} /* Resources */,\n"));
         sec.resources_entries.push_str(&format!(
             "\t\t{clip_resources_phase_id} /* Resources */ = {{\n\
@@ -327,7 +383,7 @@ pub(super) fn append_app_clip_pbx(
              \t\t}};\n"
         ));
     }
-    if ctx.has_app_fw {
+    if clip_has_embed_fws {
         clip_target_phases
             .push_str(&format!("\t\t\t\t{clip_embed_fw_phase_id} /* Embed Frameworks */,\n"));
         sec.copy_files_entries.push_str(&format!(
@@ -337,7 +393,7 @@ pub(super) fn append_app_clip_pbx(
              \t\t\tdstPath = \"\";\n\
              \t\t\tdstSubfolderSpec = 10;\n\
              \t\t\tfiles = (\n\
-             \t\t\t\t{clip_fw_embed_build_id} /* NvApp.framework in Embed Frameworks */,\n\
+             {clip_embed_fw_files}\
              \t\t\t);\n\
              \t\t\tname = \"Embed Frameworks\";\n\
              \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
@@ -360,6 +416,7 @@ pub(super) fn append_app_clip_pbx(
          \t\t\tisa = PBXFrameworksBuildPhase;\n\
          \t\t\tbuildActionMask = 2147483647;\n\
          \t\t\tfiles = (\n\
+         {clip_link_fw_files}\
          \t\t\t);\n\
          \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
          \t\t}};\n"

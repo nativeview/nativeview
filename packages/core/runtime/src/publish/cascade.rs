@@ -17,7 +17,9 @@ use nativeview_store::{prop_written, FlatResource, NodeStore, NvTable, Rgba};
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::shape::BoxShapeRes;
-use nativeview_tables::tables::{BoxBorders, CornerShapeKind, Transform, Typography, Visual};
+use nativeview_tables::tables::{
+    BoxBorders, CornerRadiusMode, CornerShapeKind, Transform, Typography, Visual,
+};
 
 use super::override_resources::OverrideResources;
 use super::shadow::{patch_row_prop, EpochStamp};
@@ -25,6 +27,7 @@ use super::shadow::{patch_row_prop, EpochStamp};
 pub(super) const MASK_VISUAL: u8 = 1 << 0;
 pub(super) const MASK_TRANSFORM: u8 = 1 << 1;
 pub(super) const MASK_TYPOGRAPHY: u8 = 1 << 2;
+pub(super) const MASK_LAYOUT: u8 = 1 << 3;
 
 const PUBLISH_SUMMARY_MASK: RuleSummaryMask = RuleSummaryMask::from_bits_truncate(
     RuleSummaryMask::AFFECTS_VISUAL.bits()
@@ -43,7 +46,10 @@ pub(super) fn visual_needs_base_synthesis(
     let Some(v) = store.try_row::<Visual>(id) else {
         return false;
     };
-    if v.corner_shape() != CornerShapeKind::Round || v.corners_logical() {
+    if v.corner_shape() != CornerShapeKind::Round
+        || v.corners_logical()
+        || v.corner_radius_mode() == CornerRadiusMode::Concentric
+    {
         return true;
     }
     if has_tokens

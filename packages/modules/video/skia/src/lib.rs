@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use nativeview_backend_skia::{
-    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
-    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
+    CompositorTableSystem, ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery,
+    PluginCanvas, SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_media_fit::{compute_placement, ImageSampling};
@@ -41,12 +41,22 @@ const _: () = {
     assert!(ImageSampling::High as u8 == TextureFilter::Mipmap as u8);
 };
 
-impl SkiaTableSystem for VideoSkiaSystem {
+impl CompositorTableSystem for VideoSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         VideoPlayer::slot()
     }
 
+    fn reset(&self) {
+        // Do NOT clear `self.hub` here: the hub can be shared across multiple Skia windows,
+        // so resetting one window's backend must not wipe live frames of sibling windows.
+        // Per-session frame slots are evicted via `VideoFrameHub::remove_session(session_id)`
+        // when sessions close or surfaces tear down.
+        let _ = &self.hub;
+    }
+}
+
+impl SkiaTableSystem for VideoSkiaSystem {
     #[inline]
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
         false
@@ -66,13 +76,20 @@ impl SkiaTableSystem for VideoSkiaSystem {
         query: &mut ExternalTextureQuery<'_>,
     ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<VideoPlayer>(node)?;
-        let texture_id = video_session_texture_id(row.session_id());
+        let texture_id = video_session_texture_id(row.session_id().0);
         if !texture_id.is_valid() {
             return None;
         }
         let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, None)?;
-        let fit = row.fit().to_image_fit();
-        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w as f32, eff_h as f32, fit)?;
+        let p = compute_placement(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            eff_w as f32,
+            eff_h as f32,
+            row.framing(),
+        )?;
         Some(ExternalTextureBinding {
             texture_id,
             rects: TextureRects {
@@ -83,14 +100,6 @@ impl SkiaTableSystem for VideoSkiaSystem {
             mirror: ExternalMirrorMode::Auto,
             quarter_turns: None,
         })
-    }
-
-    fn reset(&self) {
-        // Do NOT clear `self.hub` here: the hub can be shared across multiple Skia windows,
-        // so resetting one window's backend must not wipe live frames of sibling windows.
-        // Per-session frame slots are evicted via `VideoFrameHub::remove_session(session_id)`
-        // when sessions close or surfaces tear down.
-        let _ = &self.hub;
     }
 }
 
@@ -118,16 +127,16 @@ mod tests {
         let cover = tx.create();
         let fill = tx.create();
         tx.set_children(NodeId::ROOT, &[unbound, contain, cover, fill]);
-        tx.edit::<VideoPlayer>(unbound).session_id(0);
+        tx.edit::<VideoPlayer>(unbound).session_id(nativeview_video::VideoSessionId(0));
         tx.edit::<VideoPlayer>(contain)
-            .session_id(5)
+            .session_id(nativeview_video::VideoSessionId(5))
             .fit(VideoResizeMode::Contain);
         tx.edit::<VideoPlayer>(cover)
-            .session_id(6)
+            .session_id(nativeview_video::VideoSessionId(6))
             .fit(VideoResizeMode::Cover)
             .sampling(ImageSampling::Nearest);
         tx.edit::<VideoPlayer>(fill)
-            .session_id(7)
+            .session_id(nativeview_video::VideoSessionId(7))
             .fit(VideoResizeMode::Fill)
             .sampling(ImageSampling::High);
         let mut changes = ChangeSet::default();
@@ -166,5 +175,47 @@ mod tests {
         // Sibling session slots stay registered until explicitly evicted via `remove_session`.
         assert!(hub.remove_session(5));
         assert!(!hub.remove_session(5));
+    }
+
+    #[test]
+    fn video_binding_honors_shared_framing_position_view_box_and_all_five_fits() {
+        use nativeview_media_fit::{Framing, ImageFit, ObjectPosition, ViewBox};
+
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let framed = tx.create();
+        let none_fit = tx.create();
+        let scale_down = tx.create();
+        tx.set_children(NodeId::ROOT, &[framed, none_fit, scale_down]);
+        tx.edit::<VideoPlayer>(framed).session_id(nativeview_video::VideoSessionId(10)).framing(
+            Framing::new(ImageFit::Contain)
+                .with_position(ObjectPosition::new(0.0, 1.0))
+                .with_view_box(ViewBox::new(0.5, 0.0, 0.5, 1.0)),
+        );
+        tx.edit::<VideoPlayer>(none_fit)
+            .session_id(nativeview_video::VideoSessionId(11))
+            .fit(VideoResizeMode::None);
+        tx.edit::<VideoPlayer>(scale_down)
+            .session_id(nativeview_video::VideoSessionId(12))
+            .fit(VideoResizeMode::ScaleDown);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let sys = VideoSkiaSystem::new();
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
+        let q = || ExternalTextureQuery::fixed_size(200, 100);
+
+        let b_framed = sys.external_texture(&store, framed, rect, &mut q()).unwrap();
+        assert_eq!(b_framed.rects.src, [100.0, 0.0, 100.0, 100.0]);
+        assert_eq!(b_framed.rects.dst, [0.0, 0.0, 100.0, 100.0]);
+
+        let b_none = sys.external_texture(&store, none_fit, rect, &mut q()).unwrap();
+        assert_eq!(b_none.rects.src, [50.0, 0.0, 100.0, 100.0]);
+        assert_eq!(b_none.rects.dst, [0.0, 0.0, 100.0, 100.0]);
+
+        // 50x40 frame inside 100x100 box under ScaleDown stays 50x40 (no upscale).
+        let mut q_small = ExternalTextureQuery::fixed_size(50, 40);
+        let b_sd = sys.external_texture(&store, scale_down, rect, &mut q_small).unwrap();
+        assert_eq!(b_sd.rects.dst, [25.0, 30.0, 50.0, 40.0]);
     }
 }

@@ -57,9 +57,7 @@ struct SlotMask128 {
             static_cast<uint64_t>(ts[2]) | (static_cast<uint64_t>(ts[3]) << 32u)};
   }
 
-  [[nodiscard]] static constexpr SlotMask128 from_row(const NvNodeRow& row) noexcept {
-    return from_table_set(row.table_set);
-  }
+  [[nodiscard]] static constexpr SlotMask128 from_row(const NvNodeRow& row) noexcept { return from_table_set(row.table_set); }
 
   template <class Fn>
   void for_each_slot(Fn&& fn) const {
@@ -126,6 +124,8 @@ class PaintComponent {
   [[nodiscard]] virtual bool watches_visual() const noexcept { return false; }
   [[nodiscard]] virtual bool watches_interaction() const noexcept { return false; }
   [[nodiscard]] virtual bool has_live_paint() const noexcept { return false; }
+  [[nodiscard]] virtual uint32_t live_paint_interval_ms() const noexcept { return 1000u; }
+  virtual void set_reduced_motion(bool) noexcept {}
   virtual void invalidate_live_nodes(PaintInvalidator) noexcept {}
 
   /// Table-major batch preparation driven by ABI v15 `dirty_owners`, `detached_owners`, and
@@ -222,6 +222,7 @@ class ComponentRegistry {
 
   bool register_paint(std::unique_ptr<PaintComp> comp, LeafMeasurerBinder* binder = nullptr,
                       RuntimeSession* session = nullptr) {
+    if (comp) comp->set_reduced_motion(reduced_motion_);
     return register_into(paint_plugins_, std::move(comp), binder, session, false);
   }
   bool register_native(std::unique_ptr<NativeComp> comp, LeafMeasurerBinder* binder = nullptr,
@@ -288,9 +289,20 @@ class ComponentRegistry {
   [[nodiscard]] SlotMask128 typo_watch_mask() const noexcept { return typo_watch_mask_; }
   [[nodiscard]] SlotMask128 visual_watch_mask() const noexcept { return visual_watch_mask_; }
   [[nodiscard]] SlotMask128 interaction_watch_mask() const noexcept { return interaction_watch_mask_; }
-  [[nodiscard]] bool has_live_paint() const noexcept {
-    for (const auto& p : paint_plugins_) { if (p->has_live_paint()) return true; }
-    return false;
+  [[nodiscard]] uint32_t live_paint_interval_ms() const noexcept {
+    uint32_t interval = 0u;
+    for (const auto& p : paint_plugins_) {
+      if (!p->has_live_paint()) continue;
+      const auto requested = p->live_paint_interval_ms();
+      interval = interval == 0u ? requested : std::min(requested, interval);
+    }
+    return interval;
+  }
+  [[nodiscard]] bool has_live_paint() const noexcept { return live_paint_interval_ms() != 0u; }
+  void set_reduced_motion(bool reduced) noexcept {
+    if (reduced_motion_ == reduced) return;
+    reduced_motion_ = reduced;
+    for (const auto& p : paint_plugins_) p->set_reduced_motion(reduced);
   }
   void invalidate_live_nodes(PaintInvalidator invalidator) noexcept {
     for (const auto& p : paint_plugins_) { if (p->has_live_paint()) p->invalidate_live_nodes(invalidator); }
@@ -410,19 +422,17 @@ class ComponentRegistry {
   /// Drains plugins whose decoded resource state invalidated intrinsic leaf measurements.
   [[nodiscard]] bool drain_leaf_measure_dirty(LeafMeasurerBinder& binder, RuntimeSession& session) noexcept {
     bool invalidated = false;
-    for (auto& p : paint_plugins_) {
-      if (p->take_leaf_measure_dirty() && binder.invalidate_key(session, p->table_key())) invalidated = true;
-    }
-    for (auto& n : native_plugins_) {
-      if (n->take_leaf_measure_dirty() && binder.invalidate_key(session, n->table_key())) invalidated = true;
-    }
+    const auto drain = [&](const auto& plugin) {
+      if (plugin->take_leaf_measure_dirty() && binder.invalidate_key(session, plugin->table_key())) invalidated = true;
+    };
+    for (auto& p : paint_plugins_) drain(p);
+    for (auto& n : native_plugins_) drain(n);
     return invalidated;
   }
 
   void reset_binding() noexcept {
     bound_epoch_ = kNoEpoch;
-    bound_table_count_ = 0u;
-    bound_layout_hash_ = 0u;
+    bound_table_count_ = 0u; bound_layout_hash_ = 0u;
     reset_tables();
   }
 
@@ -471,27 +481,18 @@ class ComponentRegistry {
         native_mask_ = children_watch_mask_ = typo_watch_mask_ = visual_watch_mask_ = interaction_watch_mask_ = {};
   }
 
+  bool reduced_motion_ = false;
   std::vector<std::shared_ptr<PaintComp>> paint_plugins_;
   std::vector<std::shared_ptr<NativeComp>> native_plugins_;
   std::array<PaintComp*, kMaxBatchTableSlots> paint_by_slot_{};
   std::array<NativeComp*, kMaxBatchTableSlots> native_by_slot_{};
   std::array<uint8_t, kMaxBatchTableSlots> modifier_order_{};
   uint8_t modifier_count_ = 0u;
-  SlotMask128 paint_mask_{};
-  SlotMask128 realizing_paint_mask_{};
-  SlotMask128 modifier_paint_mask_{};
-  SlotMask128 paint_before_mask_{};
-  SlotMask128 paint_fg_mask_{};
-  SlotMask128 native_mask_{};
-  SlotMask128 children_watch_mask_{};
-  SlotMask128 typo_watch_mask_{};
-  SlotMask128 visual_watch_mask_{};
-  SlotMask128 interaction_watch_mask_{};
-  uint32_t bound_epoch_ = kNoEpoch;
-  uint32_t bound_table_count_ = 0u;
-  uint64_t reg_gen_ = 0u;
-  uint64_t bound_reg_gen_ = 0u;
-  uint64_t bound_layout_hash_ = 0u;
+  SlotMask128 paint_mask_{}, realizing_paint_mask_{}, modifier_paint_mask_{};
+  SlotMask128 paint_before_mask_{}, paint_fg_mask_{}, native_mask_{};
+  SlotMask128 children_watch_mask_{}, typo_watch_mask_{}, visual_watch_mask_{}, interaction_watch_mask_{};
+  uint32_t bound_epoch_ = kNoEpoch, bound_table_count_ = 0u;
+  uint64_t reg_gen_ = 0u, bound_reg_gen_ = 0u, bound_layout_hash_ = 0u;
 };
 
 /// Shared CRTP `RetainedTree` batch-adapter base forwarding `ComponentRegistry` paint/native hooks

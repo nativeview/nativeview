@@ -58,7 +58,11 @@ impl Shown {
 
     /// What a host has to be told that connects now.
     pub(super) fn for_new_host(&self, is_web: bool) -> Option<&HotPatchMsg> {
-        if is_web { self.web.as_ref() } else { self.native.as_ref() }
+        if is_web {
+            self.web.as_ref()
+        } else {
+            self.native.as_ref()
+        }
     }
 
     /// A host says whether it could carry out `generation`.
@@ -80,7 +84,10 @@ mod tests {
     use super::*;
 
     fn edits(generation: u64) -> HotPatchMsg {
-        HotPatchMsg::SourceEdits { generation, edits: vec![1] }
+        HotPatchMsg::SourceEdits {
+            generation,
+            edits: vec![1],
+        }
     }
 
     fn build(generation: u64) -> HotPatchMsg {
@@ -101,11 +108,18 @@ mod tests {
         shown.note(&edits(2), false);
         shown.note_preview(&edits(3));
         for is_web in [false, true] {
-            assert_eq!(shown.for_new_host(is_web), Some(&edits(2)), "and not what is tried out");
+            assert_eq!(
+                shown.for_new_host(is_web),
+                Some(&edits(2)),
+                "and not what is tried out"
+            );
         }
         // The page could not be built, so it still runs the build that the edits are for.
         shown.note(&build(4), true);
-        assert_eq!((shown.for_new_host(false), shown.for_new_host(true)), (None, Some(&edits(2))));
+        assert_eq!(
+            (shown.for_new_host(false), shown.for_new_host(true)),
+            (None, Some(&edits(2)))
+        );
         shown.note(&build(5), false);
         assert_eq!(shown.for_new_host(true), None);
     }
@@ -124,7 +138,11 @@ mod tests {
         shown.note(&edits(3), false);
         assert_eq!(shown.answer(3, false), Answer::Build);
         shown.note(&build(4), false);
-        assert_eq!(shown.answer(4, false), Answer::Ack, "a build that fails to load is an error");
+        assert_eq!(
+            shown.answer(4, false),
+            Answer::Ack,
+            "a build that fails to load is an error"
+        );
         assert_eq!(shown.answer(3, false), Answer::Ack, "that build is gone");
     }
 
@@ -134,7 +152,11 @@ mod tests {
         shown.note(&edits(1), false);
         shown.note_preview(&edits(2));
         assert_eq!(shown.answer(2, false), Answer::Nothing);
-        assert_eq!(shown.answer(1, false), Answer::Build, "the saved ones still are");
+        assert_eq!(
+            shown.answer(1, false),
+            Answer::Build,
+            "the saved ones still are"
+        );
         // Nor does it say that what was saved before is on screen.
         assert_eq!(shown.answer(2, true), Answer::Nothing);
     }

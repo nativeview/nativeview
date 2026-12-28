@@ -53,27 +53,11 @@ pub const fn encode_slider_value(v: f32) -> u32 {
 
 /// Decodes a finite `f32` slider value from an inline event payload word, rejecting `NaN`/`inf`
 /// and canonicalizing `-0.0` to `0.0`.
-#[inline]
-pub const fn decode_slider_value(word: u32) -> Option<f32> {
-    let v = f32::from_bits(word);
-    if v.is_finite() {
-        Some(if v == 0.0 { 0.0 } else { v })
-    } else {
-        None
-    }
-}
+pub use nativeview_abi::decode_finite_f32_word as decode_slider_value;
 
 /// Normalizes `(min, max)` into a finite ordered pair `(lo, hi)` (mapping non-finite bounds to
 /// `(0.0, 0.0)` and swapping inverted bounds).
-#[inline]
-pub fn normalize_slider_bounds(min: f32, max: f32) -> (f32, f32) {
-    if !min.is_finite() || !max.is_finite() {
-        return (0.0, 0.0);
-    }
-    let lo = min.min(max);
-    let hi = min.max(max);
-    (if lo == 0.0 { 0.0 } else { lo }, if hi == 0.0 { 0.0 } else { hi })
-}
+pub use nativeview_abi::normalize_finite_bounds as normalize_slider_bounds;
 
 /// Clamps `value` into `[min, max]` and snaps to the `step` grid anchored at `min` (`max` is
 /// always reachable). Safe against `NaN`, infinities, non-positive steps, and inverted bounds.

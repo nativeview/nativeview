@@ -1,7 +1,9 @@
 //! Zero-allocation safe-polygon hover corridor geometry and state machine shared by layout,
 //! primitives, UI, Skia, and Web cascading menus.
 
-use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH};
+use nativeview_abi::{
+    DurationMs, TimestampUs, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
+};
 use nativeview_store::ValidatedEvent;
 
 use crate::overlay::{Point, Rect};
@@ -161,6 +163,35 @@ pub fn point_in_buffered_safe_polygon(
         || point_in_triangle(cursor, a1, c2, a2)
 }
 
+/// Typed pointer contact identifier isolating multi-pointer hover corridor streams.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CorridorPointerId(pub u32);
+
+impl CorridorPointerId {
+    /// Unassigned / no-pointer sentinel (`0`).
+    pub const NONE: Self = Self(0);
+
+    /// Returns the raw `u32` pointer identifier.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the raw `u32` pointer identifier.
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for CorridorPointerId {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
 /// Configuration for [`HoverCorridor`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CorridorConfig {
@@ -171,7 +202,7 @@ pub struct CorridorConfig {
     /// Pen/stylus jitter deadzone (higher than mouse to absorb hand/tip tremor).
     pub pen_slop_px: f32,
     /// Time in milliseconds before a stationary pointer inside the corridor commits.
-    pub dwell_ms: u32,
+    pub dwell_ms: DurationMs,
     /// When `true`, moving meaningfully away from the target cancels immediately.
     pub require_intent: bool,
 }
@@ -183,7 +214,7 @@ impl Default for CorridorConfig {
             buffer_px: DEFAULT_CORRIDOR_BUFFER_PX,
             slop_px: DEFAULT_CORRIDOR_SLOP_PX,
             pen_slop_px: DEFAULT_CORRIDOR_PEN_SLOP_PX,
-            dwell_ms: DEFAULT_CORRIDOR_DWELL_MS,
+            dwell_ms: DurationMs(DEFAULT_CORRIDOR_DWELL_MS),
             require_intent: true,
         }
     }
@@ -195,11 +226,11 @@ pub struct PointerSample {
     /// Surface-space logical coordinates.
     pub pos: Point,
     /// Pointer contact identifier (isolates multi-pointer streams).
-    pub pointer_id: u32,
+    pub pointer_id: CorridorPointerId,
     /// `NV_POINTER_TYPE_*` device discriminant (`MOUSE`, `PEN`, `TOUCH`).
     pub pointer_type: u8,
     /// Monotonic event timestamp in microseconds.
-    pub timestamp_us: u64,
+    pub timestamp_us: TimestampUs,
 }
 
 impl PointerSample {
@@ -208,9 +239,9 @@ impl PointerSample {
     pub const fn mouse(x: f32, y: f32, timestamp_us: u64) -> Self {
         Self {
             pos: Point::new(x, y),
-            pointer_id: 1,
+            pointer_id: CorridorPointerId(1),
             pointer_type: NV_POINTER_TYPE_MOUSE,
-            timestamp_us,
+            timestamp_us: TimestampUs(timestamp_us),
         }
     }
 
@@ -219,9 +250,9 @@ impl PointerSample {
     pub const fn pen(x: f32, y: f32, timestamp_us: u64) -> Self {
         Self {
             pos: Point::new(x, y),
-            pointer_id: 1,
+            pointer_id: CorridorPointerId(1),
             pointer_type: NV_POINTER_TYPE_PEN,
-            timestamp_us,
+            timestamp_us: TimestampUs(timestamp_us),
         }
     }
 
@@ -230,9 +261,9 @@ impl PointerSample {
     pub const fn touch(x: f32, y: f32, timestamp_us: u64) -> Self {
         Self {
             pos: Point::new(x, y),
-            pointer_id: 1,
+            pointer_id: CorridorPointerId(1),
             pointer_type: NV_POINTER_TYPE_TOUCH,
-            timestamp_us,
+            timestamp_us: TimestampUs(timestamp_us),
         }
     }
 
@@ -241,9 +272,9 @@ impl PointerSample {
     pub const fn from_event(ev: &ValidatedEvent<'_>) -> Self {
         Self {
             pos: Point::new(ev.x(), ev.y()),
-            pointer_id: ev.pointer_id(),
+            pointer_id: CorridorPointerId(ev.pointer_id()),
             pointer_type: ev.pointer_type(),
-            timestamp_us: ev.timestamp().raw(),
+            timestamp_us: ev.timestamp(),
         }
     }
 }
@@ -273,11 +304,11 @@ pub enum CorridorDecision {
 pub struct HoverCorridor {
     config: CorridorConfig,
     active: bool,
-    pointer_id: u32,
+    pointer_id: CorridorPointerId,
     pointer_type: u8,
     anchor: Point,
     last_progress_pos: Point,
-    last_progress_us: u64,
+    last_progress_us: TimestampUs,
 }
 
 impl Default for HoverCorridor {
@@ -294,11 +325,11 @@ impl HoverCorridor {
         Self {
             config,
             active: false,
-            pointer_id: 0,
+            pointer_id: CorridorPointerId::NONE,
             pointer_type: NV_POINTER_TYPE_MOUSE,
             anchor: Point::new(0.0, 0.0),
             last_progress_pos: Point::new(0.0, 0.0),
-            last_progress_us: 0,
+            last_progress_us: TimestampUs::ZERO,
         }
     }
 
@@ -376,7 +407,7 @@ impl HoverCorridor {
         }
         if sample.pointer_id != self.pointer_id {
             return CorridorDecision::Hold {
-                dwell_ms: self.remaining_dwell_ms(sample.timestamp_us),
+                dwell_ms: self.remaining_dwell_ms(sample.timestamp_us.raw()),
                 reset_dwell: false,
             };
         }
@@ -395,7 +426,7 @@ impl HoverCorridor {
 
         let slop = self.active_slop_px(sample.pointer_type);
         let Some(tr) = target_rect.filter(|&r| is_measured(r)) else {
-            return self.check_dwell_or_hold(sample.timestamp_us);
+            return self.check_dwell_or_hold(sample.timestamp_us.raw());
         };
 
         if tr.contains_point(sample.pos) {
@@ -407,7 +438,7 @@ impl HoverCorridor {
             point_in_buffered_safe_polygon(sample.pos, self.anchor, tr, self.config.buffer_px);
         if !in_poly {
             if dist_points(sample.pos, self.last_progress_pos) <= slop {
-                return self.check_dwell_or_hold(sample.timestamp_us);
+                return self.check_dwell_or_hold(sample.timestamp_us.raw());
             }
             self.active = false;
             return CorridorDecision::CommitNow;
@@ -423,7 +454,7 @@ impl HoverCorridor {
             self.last_progress_pos = sample.pos;
             self.last_progress_us = sample.timestamp_us;
             return CorridorDecision::Hold {
-                dwell_ms: self.config.dwell_ms,
+                dwell_ms: self.config.dwell_ms.raw(),
                 reset_dwell: true,
             };
         }
@@ -433,7 +464,7 @@ impl HoverCorridor {
             return CorridorDecision::CommitNow;
         }
 
-        self.check_dwell_or_hold(sample.timestamp_us)
+        self.check_dwell_or_hold(sample.timestamp_us.raw())
     }
 
     /// Click / `PointerDown` priority: immediately cancels the corridor and commits.
@@ -465,8 +496,8 @@ impl HoverCorridor {
         if !self.active {
             return CorridorDecision::Inactive;
         }
-        let dwell_us = u64::from(self.config.dwell_ms).saturating_mul(1_000);
-        if now_us == 0 || now_us.saturating_sub(self.last_progress_us) >= dwell_us {
+        let dwell_us = u64::from(self.config.dwell_ms.raw()).saturating_mul(1_000);
+        if now_us == 0 || now_us.saturating_sub(self.last_progress_us.raw()) >= dwell_us {
             self.active = false;
             CorridorDecision::CommitNow
         } else {
@@ -501,16 +532,18 @@ impl HoverCorridor {
 
     #[inline]
     fn remaining_dwell_ms(&self, now_us: u64) -> u32 {
-        let dwell_us = u64::from(self.config.dwell_ms).saturating_mul(1_000);
-        let elapsed = now_us.saturating_sub(self.last_progress_us);
+        let dwell_us = u64::from(self.config.dwell_ms.raw()).saturating_mul(1_000);
+        let elapsed = now_us.saturating_sub(self.last_progress_us.raw());
         let rem_us = dwell_us.saturating_sub(elapsed);
         ((rem_us + 999) / 1_000).min(u64::from(u32::MAX)) as u32
     }
 
     #[inline]
     fn check_dwell_or_hold(&mut self, now_us: u64) -> CorridorDecision {
-        let dwell_us = u64::from(self.config.dwell_ms).saturating_mul(1_000);
-        if self.config.dwell_ms == 0 || now_us.saturating_sub(self.last_progress_us) >= dwell_us {
+        let dwell_us = u64::from(self.config.dwell_ms.raw()).saturating_mul(1_000);
+        if self.config.dwell_ms.raw() == 0
+            || now_us.saturating_sub(self.last_progress_us.raw()) >= dwell_us
+        {
             self.active = false;
             CorridorDecision::CommitNow
         } else {

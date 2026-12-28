@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::HeaderMap;
 use nativeview_rpc::{
-    assert_valid_procedure_name, Action, BoxFuture, CacheTag, CborCodec, CodecError, DomainStatus,
-    Effect, EffectKind, FieldErrors, FormDecode, FormPairs, MaybeSend, MaybeSync, ProcId,
-    Procedure, QueryCachePolicy, RpcCodec, RpcStatus, TagSink,
+    Action, BoxFuture, CacheTag, CborCodec, CodecError, DomainStatus, Effect, EffectKind,
+    FieldErrors, FormDecode, FormPairs, MaybeSend, MaybeSync, ProcId, Procedure, QueryCachePolicy,
+    RpcCodec, RpcStatus, TagSink, assert_valid_procedure_name,
 };
 
 /// Dynamic invalidation collector carried inside [`Cx`] for [`nativeview_rpc::Action`] procedures.
@@ -89,6 +89,7 @@ pub struct Cx<S, U = ()> {
     /// Sanitized request HTTP headers (`Cookie` stripped when Bearer auth bypassed CSRF).
     pub headers: HeaderMap,
     tags: TagCollector,
+    pub(crate) response: crate::ResponseControl,
 }
 
 impl<S, U> Cx<S, U> {
@@ -99,7 +100,25 @@ impl<S, U> Cx<S, U> {
             principal,
             headers,
             tags,
+            response: crate::ResponseControl::new(Default::default()),
         }
+    }
+
+    /// Override the HTTP status before the handler returns.
+    pub fn set_status(&self, status: http::StatusCode) -> Result<(), &'static str> {
+        self.response.set_status(status)
+    }
+    /// Set a response header. The transport controls framing.
+    pub fn set_header(
+        &self,
+        name: http::HeaderName,
+        value: http::HeaderValue,
+    ) -> Result<(), &'static str> {
+        self.response.set_header(name, value)
+    }
+    /// Append a complete Set-Cookie header.
+    pub fn set_cookie(&self, value: http::HeaderValue) -> Result<(), &'static str> {
+        self.response.set_cookie(value)
     }
 
     /// Marks `tag` as invalidated in this action's `Nv-Invalidate` response header.
@@ -139,14 +158,8 @@ pub struct ProcMeta {
 /// Outcome of invoking a type-erased binary RPC handler.
 #[derive(Debug)]
 pub(crate) enum RpcHandlerOutcome {
-    Ok {
-        body: Bytes,
-        invalidated: TagSink,
-    },
-    DomainErr {
-        status: RpcStatus,
-        body: Bytes,
-    },
+    Ok { body: Bytes, invalidated: TagSink },
+    DomainErr { status: RpcStatus, body: Bytes },
     BadInput(CodecError),
     EncodeFailure(CodecError),
 }
@@ -207,7 +220,11 @@ impl<S, U> RegistryEntry<S, U> {
     }
 
     #[inline]
-    pub(crate) fn call_rpc(&self, cx: Cx<S, U>, body: Bytes) -> BoxFuture<'static, RpcHandlerOutcome> {
+    pub(crate) fn call_rpc(
+        &self,
+        cx: Cx<S, U>,
+        body: Bytes,
+    ) -> BoxFuture<'static, RpcHandlerOutcome> {
         (self.rpc)(cx, body)
     }
 

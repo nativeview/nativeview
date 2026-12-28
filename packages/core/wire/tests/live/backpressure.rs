@@ -361,7 +361,7 @@ fn ipv6_loopback_ws_uri_connect_roundtrip() {
     )) {
         Ok(s) => s,
         Err(err) => {
-            eprintln!("[skip] ipv6_loopback_ws_uri_connect_roundtrip: IPv6 loopback unavailable: {err}");
+            nativeview_test_support::skip("IPV6", &format!("IPv6 loopback unavailable: {err}"));
             return;
         }
     };

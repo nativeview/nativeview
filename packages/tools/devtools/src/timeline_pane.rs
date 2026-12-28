@@ -8,12 +8,12 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow};
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
+use crate::MONO_FONT;
 use crate::palette::DevToolsPalette;
+use crate::perf::PerfMemorySnapshot;
 use crate::perf::memory::memory_section_view;
 use crate::perf::waterfall::waterfall_section_view;
-use crate::perf::PerfMemorySnapshot;
 use crate::state::DevToolsState;
-use crate::MONO_FONT;
 
 const SPEED_PRESETS: [(&str, f32); 5] = [
     ("0.1×", 0.1),
@@ -194,7 +194,7 @@ fn timeline_body_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                         .font_size(10.5)
                         .text_color(p.text_muted)
                 })
-                .child(Text(format!("t={:.1}ms", tc.elapsed_ms))),
+                .child(Text(format!("t={:.1}ms", tc.elapsed_ms.raw()))),
         );
 
     let mut anim_card = Node::new()
@@ -259,13 +259,16 @@ fn timeline_body_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                         .font_weight(700)
                         .text_color(p.text_muted)
                 })
-                .child(Text(format!("Recomposition Flame ({} flushes)", tl.flushes.len()))),
+                .child(Text(format!(
+                    "Recomposition Flame ({} flushes)",
+                    tl.flushes.len()
+                ))),
         );
 
     let max_us = tl
         .flushes
         .iter()
-        .map(|f| f.duration_us)
+        .map(|f| f.duration_us.raw())
         .max()
         .unwrap_or(1)
         .max(1);
@@ -299,8 +302,11 @@ fn anim_row_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
 ) -> impl View + use<P> {
     let pct = (anim.progress.clamp(0.0, 1.0) * 100.0).max(2.0);
     let label = anim.label.clone();
-    let vals = format!("{:.2} → {:.2} ({:.0}%)", anim.current_value, anim.target_value, pct);
-    let nid = anim.node_id;
+    let vals = format!(
+        "{:.2} → {:.2} ({:.0}%)",
+        anim.current_value, anim.target_value, pct
+    );
+    let nid = anim.node_id.raw();
 
     Node::new()
         .style(move || {
@@ -385,7 +391,7 @@ fn flame_bar_row<P: Fn() -> DevToolsPalette + Copy + 'static>(
     flush: &FlushTraceWire,
     max_us: u32,
 ) -> impl View + use<P> {
-    let width_pct = ((flush.duration_us as f32 / max_us as f32) * 100.0).clamp(6.0, 100.0);
+    let width_pct = ((flush.duration_us.raw() as f32 / max_us as f32) * 100.0).clamp(6.0, 100.0);
     let label = format!(
         "Flush #{} · {} eff · {} µs",
         flush.seq, flush.effects_run, flush.duration_us

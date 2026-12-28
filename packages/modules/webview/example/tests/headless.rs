@@ -73,7 +73,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
             .store()
             .try_row::<WebView>(surface_node)
             .expect("WebView table row");
-        assert_eq!(row.session_id(), 0);
+        assert_eq!(row.session_id().0, 0);
         assert!(row.scrollable());
         assert_eq!(row.initial_url(), "https://nativeview.org/docs");
     }
@@ -91,7 +91,8 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
             .store()
             .try_row::<WebView>(surface_node)
             .expect("WebView row")
-            .session_id(),
+            .session_id()
+            .0,
         1
     );
 
@@ -212,7 +213,8 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
             .store()
             .try_row::<WebView>(surface_node)
             .expect("WebView row")
-            .session_id(),
+            .session_id()
+            .0,
         0
     );
 

@@ -100,6 +100,7 @@ pub(crate) fn android_am_start_args(
     serial: &str,
     component: &str,
     pair_uri: Option<&str>,
+    route: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec![
         "-s".to_owned(),
@@ -120,6 +121,11 @@ pub(crate) fn android_am_start_args(
             args.push("pair_token".to_owned());
             args.push(posix_shell_quote(&tok));
         }
+    }
+    if let Some(r) = route.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--es".to_owned());
+        args.push("route".to_owned());
+        args.push(posix_shell_quote(r));
     }
     args
 }
@@ -207,14 +213,15 @@ fn select_online_adb_device(adb: &Path) -> Result<String, String> {
     parse_adb_devices_output(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Installs and launches a built Android APK via `adb` (setting up `adb reverse` and passing
-/// `pair_connect` / `pair_token` intent extras when `pair_uri` is supplied).
+/// Installs and launches a built Android APK via `adb`, forwarding optional `pair_uri` and `route`
+/// intent extras.
 pub(crate) fn run_android_apk(
     apk_path: &Path,
     app_id: &str,
     shell: AndroidShell,
     device_serial: Option<&str>,
     pair_uri: Option<&str>,
+    route: Option<&str>,
 ) -> Result<(), String> {
     let sdk_root = detect_android_sdk_root().ok();
     let adb = detect_adb(sdk_root.as_deref())?;
@@ -240,7 +247,7 @@ pub(crate) fn run_android_apk(
         )?;
     }
     println!("==> Launching {component} on {serial}...");
-    let am_args = android_am_start_args(&serial, &component, pair_uri);
+    let am_args = android_am_start_args(&serial, &component, pair_uri, route);
     let out = Command::new(&adb)
         .args(&am_args)
         .output()

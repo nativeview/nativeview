@@ -149,7 +149,7 @@ impl SsrPageOptions {
             HydrationStrategy::Intent => "intent",
             HydrationStrategy::Load => return,
         };
-        out.push_str("<script data-nv-hydrate=\"");
+        out.push_str("<script data-nv-boot-strategy=\"");
         out.push_str(strategy);
         out.push_str("\" data-src=\"");
         push_attr_escaped(src, out);

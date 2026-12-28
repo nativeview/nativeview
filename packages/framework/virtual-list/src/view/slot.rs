@@ -19,7 +19,7 @@ use crate::view::rendering::RowContent;
 
 /// The part of a frame content rebinding may use. Half of a 120 Hz frame: the rest goes to
 /// moving slots, style, layout, and paint.
-const REBIND_SHARE: FrameShare = FrameShare { budget_us: 4_000, max_steps: 1 };
+const REBIND_SHARE: FrameShare = FrameShare { budget_us: nativeview_abi::DurationUs(4_000), max_steps: 1 };
 
 /// Values by [`SlotId`], sorted.
 struct SlotTable<S>(Vec<(SlotId, S)>);
@@ -349,7 +349,7 @@ struct Settle(Box<dyn Fn()>);
 
 impl FrameJob for Settle {
     fn share(&self) -> FrameShare {
-        FrameShare { budget_us: u64::MAX, max_steps: 1 }
+        FrameShare { budget_us: nativeview_abi::DurationUs(u64::MAX), max_steps: 1 }
     }
 
     fn step(&self, _cx: &mut MountCx<'_>) -> FrameStep {

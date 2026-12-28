@@ -212,7 +212,9 @@ pub(super) fn restore_terminal_global() {
     } else {
         LEAVE_TUI_MODES_NO_ALT
     };
-    write_all_raw_stdout(leave_seq);
+    if !super::LINEAR_ACTIVE.swap(false, Ordering::AcqRel) {
+        write_all_raw_stdout(leave_seq);
+    }
 
     restore_signal_handlers();
     WAKE_PIPE_TX.store(-1, Ordering::Release);
@@ -242,6 +244,10 @@ impl TtyDriver {
     /// mode (`alt_screen == false`, no `\x1b[?1049h`, SGR mouse reporting disabled), installing
     /// signal handlers and a one-shot panic hook.
     pub fn enter_with_mode(alt_screen: bool) -> io::Result<Self> {
+        Self::enter_raw(alt_screen, false)
+    }
+
+    pub(super) fn enter_raw(alt_screen: bool, linear: bool) -> io::Result<Self> {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
         SUSPEND_REQUESTED.store(false, Ordering::Relaxed);
@@ -265,6 +271,7 @@ impl TtyDriver {
             *guard = None;
             return Err(e);
         }
+        super::LINEAR_ACTIVE.store(linear, Ordering::Release);
         ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
         GUARD_ACTIVE.store(true, Ordering::Release);
 
@@ -272,7 +279,9 @@ impl TtyDriver {
         install_panic_hook_once();
         install_signal_handlers();
 
-        let enter_seq = if alt_screen {
+        let enter_seq = if linear {
+            &[][..]
+        } else if alt_screen {
             ENTER_TUI_MODES
         } else {
             ENTER_TUI_MODES_NO_ALT

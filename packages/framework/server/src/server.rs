@@ -11,19 +11,19 @@ use nativeview_rpc::{
     CborCodec, CodecFormat, Effect, MaybeSend, MaybeSync, QueryCachePolicy, RpcStatus,
 };
 
-use crate::auth::{extract_bearer_token_strict, AuthResolver};
+use crate::auth::{AuthResolver, extract_bearer_token_strict};
 use crate::cache::{
     check_same_origin_get_headers, decode_get_rpc_body, extract_if_none_match,
     has_early_data_header, validate_accept_header,
 };
-use crate::config::{normalize_prefix, strip_rpc_prefix, ServerConfig};
+use crate::config::{ServerConfig, normalize_prefix, strip_rpc_prefix};
 use crate::csrf::CsrfPolicy;
 use crate::prepared::PreparedKind;
 pub use crate::prepared::{PreparedCors, PreparedRequest};
 use crate::registry::{Cx, RpcRegistry, TagCollector};
 use crate::response::{
-    form_outcome_to_response, outcome_to_rpc_response, protocol_error_response_sanitized,
-    PreflightError,
+    PreflightError, form_outcome_to_response, outcome_to_rpc_response,
+    protocol_error_response_sanitized,
 };
 
 static NEXT_SERVER_ID: AtomicU64 = AtomicU64::new(1);
@@ -151,11 +151,11 @@ where
     /// Converts a [`PreflightError`] into an HTTP response, attaching opt-in CORS headers ONLY
     /// when the rejection occurred on an admitted CORS RPC route (never on `FormRoute`, non-RPC
     /// `404`s, or rejected `OPTIONS` preflights).
-    pub fn preflight_error_response(&self, err: PreflightError) -> Response<Bytes> {
-        let origin_idx = err.cors_origin_idx;
+    pub fn preflight_error_response(&self, mut err: PreflightError) -> Response<Bytes> {
+        let token = err.cors.take();
         let mut resp = err.into_response_with_sanitizer(self.inner.config.error_sanitizer.as_ref());
-        if let (Some(cors), Some(idx)) = (&self.inner.config.cors, origin_idx) {
-            cors.apply_origin_headers(idx, &mut resp);
+        if let Some(token) = token {
+            self.apply_prepared_cors_token(token, &mut resp);
         }
         resp
     }
@@ -176,8 +176,8 @@ where
         if cors.server_id != self.inner.server_id {
             return;
         }
-        if let (Some(policy), Some(origin_idx)) = (&self.inner.config.cors, cors.origin_idx) {
-            policy.apply_origin_headers(origin_idx, resp);
+        if let (Some(policy), Some(origin)) = (&self.inner.config.cors, cors.origin) {
+            policy.apply_origin_headers(origin, resp);
         }
     }
 
@@ -238,8 +238,9 @@ where
         {
             // Validate CORS preflight origin/method BEFORE checking procedure existence so
             // untrusted origins cannot use 403 vs 404 to enumerate private procedure names.
-            let origin_idx = cors
-                .check_preflight(&parts.headers)
+            let origin = cors
+                .check_preflight(parts)
+                .await
                 .map_err(|reason| PreflightError::protocol(RpcStatus::PermissionDenied, reason))?;
             if self.inner.registry.lookup_index(proc_name).is_none() {
                 return Err(PreflightError::protocol(
@@ -249,7 +250,7 @@ where
             }
             return Ok(PreparedRequest {
                 server_id: self.inner.server_id,
-                kind: PreparedKind::CorsPreflight { origin_idx },
+                kind: PreparedKind::CorsPreflight { origin },
             });
         }
 
@@ -265,8 +266,8 @@ where
             ));
         }
 
-        let cors_origin_idx = if let Some(cors) = &self.inner.config.cors {
-            cors.match_origin(&parts.headers).map_err(|_| {
+        let cors_origin = if let Some(cors) = &self.inner.config.cors {
+            cors.admit(parts).await.map_err(|_| {
                 PreflightError::protocol(
                     RpcStatus::PermissionDenied,
                     "duplicate or invalid Origin header",
@@ -276,87 +277,92 @@ where
             None
         };
 
-        if is_get {
-            validate_accept_header(&parts.headers, C::CONTENT_TYPE)
-                .map_err(|msg| PreflightError::not_acceptable(msg).with_cors_origin(cors_origin_idx))?;
-            if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
-                cors.check_get_rpc_headers(
+        let entry_idx = self.inner.registry.lookup_index(proc_name);
+        let result = async {
+            if is_get {
+                validate_accept_header(&parts.headers, C::CONTENT_TYPE)
+                    .map_err(PreflightError::not_acceptable)?;
+                if let (Some(cors), Some(_)) = (&self.inner.config.cors, &cors_origin) {
+                    cors.check_get_rpc_headers(
+                        &mut parts.headers,
+                        self.inner.csrf.allows_cookies(),
+                    )?;
+                } else {
+                    check_same_origin_get_headers(parts, &self.inner.csrf).await?;
+                }
+            } else if let (Some(cors), Some(_)) = (&self.inner.config.cors, &cors_origin) {
+                cors.check_rpc_headers(
                     &mut parts.headers,
-                    origin_idx,
+                    C::CONTENT_TYPE,
                     self.inner.csrf.allows_cookies(),
                 )?;
             } else {
-                check_same_origin_get_headers(&mut parts.headers, &self.inner.csrf)?;
+                let verdict = self
+                    .inner
+                    .csrf
+                    .check_request(parts, C::CONTENT_TYPE)
+                    .await
+                    .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
+                if verdict.bypassed_via_bearer {
+                    parts.headers.remove(COOKIE);
+                }
             }
-        } else if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
-            cors.check_rpc_headers(
-                &mut parts.headers,
-                C::CONTENT_TYPE,
-                origin_idx,
-                self.inner.csrf.allows_cookies(),
-            )?;
-        } else {
-            let verdict = self
-                .inner
-                .csrf
-                .check_content_type_and_origin(&parts.method, &parts.headers, C::CONTENT_TYPE)
-                .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
-            if verdict.bypassed_via_bearer {
+
+            let Some(entry_idx) = entry_idx else {
+                return Err(PreflightError::protocol(
+                    RpcStatus::NotFound,
+                    "unknown RPC procedure",
+                ));
+            };
+            let entry = self.inner.registry.entry_at(entry_idx);
+
+            if is_get && entry.effect == Effect::Action {
+                return Err(PreflightError::method_not_allowed(
+                    "Action RPC procedures require HTTP POST",
+                    false,
+                    cors_enabled,
+                ));
+            }
+            if !is_get && has_early_data_header(&parts.headers) {
+                return Err(PreflightError::too_early(
+                    "0-RTT Early-Data is not permitted on POST RPC requests",
+                ));
+            }
+
+            let get_body = if is_get {
+                Some(decode_get_rpc_body(
+                    parts.uri.query(),
+                    self.inner.config.max_body_bytes,
+                )?)
+            } else {
+                None
+            };
+
+            // Strip credentials before auth and handler execution for `Public` CDN-cacheable
+            // procedures so a logged-in user's response can never poison a shared cache.
+            if matches!(entry.cache_policy, QueryCachePolicy::Public { .. }) {
                 parts.headers.remove(COOKIE);
+                parts.headers.remove(AUTHORIZATION);
             }
+
+            let principal = self.resolve_principal(&parts.headers).await?;
+            Ok::<_, PreflightError>((entry_idx, principal, get_body))
         }
-
-        let Some(entry_idx) = self.inner.registry.lookup_index(proc_name) else {
-            return Err(
-                PreflightError::protocol(RpcStatus::NotFound, "unknown RPC procedure")
-                    .with_cors_origin(cors_origin_idx),
-            );
-        };
-        let entry = self.inner.registry.entry_at(entry_idx);
-
-        if is_get && entry.effect == Effect::Action {
-            return Err(PreflightError::method_not_allowed(
-                "Action RPC procedures require HTTP POST",
-                false,
-                cors_enabled,
-            )
-            .with_cors_origin(cors_origin_idx));
-        }
-        if !is_get && has_early_data_header(&parts.headers) {
-            return Err(
-                PreflightError::too_early("0-RTT Early-Data is not permitted on POST RPC requests")
-                    .with_cors_origin(cors_origin_idx),
-            );
-        }
-
-        let get_body = if is_get {
-            Some(decode_get_rpc_body(
-                parts.uri.query(),
-                self.inner.config.max_body_bytes,
-                cors_origin_idx,
-            )?)
-        } else {
-            None
-        };
-
-        // Strip credentials before auth and handler execution for `Public` CDN-cacheable
-        // procedures so a logged-in user's response can never poison a shared cache.
-        if matches!(entry.cache_policy, QueryCachePolicy::Public { .. }) {
-            parts.headers.remove(COOKIE);
-            parts.headers.remove(AUTHORIZATION);
-        }
-
-        let principal = self
-            .resolve_principal(&parts.headers)
-            .await
-            .map_err(|err| err.with_cors_origin(cors_origin_idx))?;
+        .await;
+        let (entry_idx, principal, get_body) = result.map_err(|mut err| {
+            err.cors = Some(PreparedCors {
+                server_id: self.inner.server_id,
+                origin: cors_origin.clone(),
+            });
+            err
+        })?;
         Ok(PreparedRequest {
             server_id: self.inner.server_id,
             kind: PreparedKind::Rpc {
                 entry_idx,
                 principal,
                 headers: core::mem::take(&mut parts.headers),
-                cors_origin_idx,
+                cors_origin,
                 get_body,
             },
         })
@@ -388,15 +394,17 @@ where
         }
 
         match prepared.kind {
-            PreparedKind::CorsPreflight { origin_idx } => match &self.inner.config.cors {
-                Some(cors) => cors.preflight_response(origin_idx),
-                None => self.protocol_error_response(RpcStatus::Internal, "CORS policy unavailable"),
+            PreparedKind::CorsPreflight { origin } => match &self.inner.config.cors {
+                Some(cors) => cors.preflight_response(origin),
+                None => {
+                    self.protocol_error_response(RpcStatus::Internal, "CORS policy unavailable")
+                }
             },
             PreparedKind::Rpc {
                 entry_idx,
                 principal,
                 headers,
-                cors_origin_idx,
+                cors_origin,
                 get_body,
             } => {
                 let is_get = get_body.is_some();
@@ -404,8 +412,8 @@ where
                 let mut resp = self
                     .execute_rpc_entry(entry_idx, principal, headers, effective_body, is_get)
                     .await;
-                if let (Some(cors), Some(origin_idx)) = (&self.inner.config.cors, cors_origin_idx) {
-                    cors.apply_origin_headers(origin_idx, &mut resp);
+                if let (Some(cors), Some(origin)) = (&self.inner.config.cors, cors_origin) {
+                    cors.apply_origin_headers(origin, &mut resp);
                 }
                 resp
             }
@@ -423,17 +431,19 @@ where
         }
     }
 
-    /// Unified sans-I/O request handler dispatching both `/rpc/*` and registered `FormRoute`s.
+    /// Buffered request entry point. Use [`Self::handle_http`] when handlers may stream.
     pub async fn handle_request(&self, req: Request<Bytes>) -> Response<Bytes>
     where
         C: CodecFormat,
     {
-        let (mut parts, body) = req.into_parts();
-        let prepared = match self.preflight_request(&mut parts, false).await {
-            Ok(p) => p,
-            Err(err) => return self.preflight_error_response(err),
-        };
-        self.execute_prepared(prepared, body).await
+        let (parts, body) = self.handle_http(req).await.into_parts();
+        match body {
+            crate::ResponseBody::Full(bytes) => Response::from_parts(parts, bytes),
+            crate::ResponseBody::Stream(_) => self.protocol_error_response(
+                RpcStatus::Internal,
+                "use handle_http to consume a streaming response",
+            ),
+        }
     }
 
     /// Handles a binary RPC HTTP request (`POST <rpc_prefix>/<Procedure::NAME>`).
@@ -498,10 +508,8 @@ where
         C: CodecFormat,
     {
         let Some(entry) = self.inner.registry.entry_get(entry_idx) else {
-            return self.protocol_error_response(
-                RpcStatus::Internal,
-                "invalid prepared RPC entry index",
-            );
+            return self
+                .protocol_error_response(RpcStatus::Internal, "invalid prepared RPC entry index");
         };
         let if_none_match = if is_get && entry.cache_policy.emits_etag() {
             extract_if_none_match(&headers)
@@ -513,19 +521,42 @@ where
             Effect::Action => TagCollector::active(),
         };
         let cx = Cx::new(self.inner.state.clone(), principal, headers, tags);
+        let response = cx.response.clone();
         let outcome = entry.call_rpc(cx, body).await;
+        let edits = response.finish();
         if entry.effect == Effect::Action
-            && let crate::registry::RpcHandlerOutcome::Ok { ref invalidated, .. } = outcome
+            && let crate::registry::RpcHandlerOutcome::Ok {
+                ref invalidated, ..
+            } = outcome
         {
             self.fire_invalidation_hook(invalidated);
         }
-        outcome_to_rpc_response::<C>(
+        let mut resp = outcome_to_rpc_response::<C>(
             outcome,
-            entry.cache_policy,
+            if edits.overrides_cache() {
+                QueryCachePolicy::NoStore
+            } else {
+                entry.cache_policy
+            },
             is_get,
             self.inner.config.cors.is_some(),
             &if_none_match,
             self.inner.config.error_sanitizer.as_ref(),
-        )
+        );
+        if is_get && edits.overrides_cache() {
+            crate::cache::apply_vary(
+                resp.headers_mut(),
+                entry.cache_policy,
+                self.inner.config.cors.is_some(),
+            );
+        }
+        edits.apply(&mut resp);
+        if matches!(resp.status().as_u16(), 204 | 205) {
+            resp.headers_mut().remove(http::header::CONTENT_TYPE);
+        }
+        if matches!(resp.status().as_u16(), 204 | 205 | 304) {
+            *resp.body_mut() = Bytes::new();
+        }
+        resp
     }
 }

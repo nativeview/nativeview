@@ -21,10 +21,15 @@ namespace nv::context_menu::apple {
 
 inline constexpr CGFloat kAccessoryStackGap = 8.0;
 inline constexpr CGFloat kAccessoryMargin = 8.0;
-inline constexpr CGFloat kAccessorySlideDistance = 12.0;
+inline constexpr CGFloat kSlideOffsetPx = 12.0;
 inline constexpr CGFloat kDefaultAccessoryWidth = 220.0;
 inline constexpr CGFloat kDefaultAccessoryHeight = 44.0;
-inline constexpr CGFloat kPreviewMenuGap = 10.0;
+inline constexpr CGFloat kLiftedMenuGap = 10.0;
+
+inline constexpr size_t kVisualTop = 0u;
+inline constexpr size_t kVisualBottom = 1u;
+inline constexpr size_t kVisualLeft = 2u;
+inline constexpr size_t kVisualRight = 3u;
 
 struct UnpackedRgba {
   CGFloat r = 0.0;
@@ -32,6 +37,19 @@ struct UnpackedRgba {
   CGFloat b = 0.0;
   CGFloat a = 1.0;
 };
+
+/// Tracks `dismiss_revision` changes; returns `true` when an active menu should be dismissed.
+inline bool should_dismiss_for_revision(BOOL& has_revision, uint32_t& last_revision,
+                                        uint32_t revision) noexcept {
+  if (!has_revision) {
+    has_revision = YES;
+    last_revision = revision;
+    return false;
+  }
+  if (revision == last_revision) return false;
+  last_revision = revision;
+  return true;
+}
 
 /// Unpacks engine `Rgba` (`r | g << 8 | b << 16 | a << 24`) into normalized `[0, 1]` channels.
 inline constexpr UnpackedRgba unpack_rgba(uint32_t c) noexcept {
@@ -48,29 +66,29 @@ inline size_t resolve_accessory_visual_edge(AccessoryEdge edge, CGRect target, C
                                             bool is_rtl) noexcept {
   const bool has_safe = (safe_bounds.size.width > 0.0 && safe_bounds.size.height > 0.0);
   switch (edge) {
-    case AccessoryEdge::Top: return 0u;
-    case AccessoryEdge::Bottom: return 1u;
-    case AccessoryEdge::Leading: return is_rtl ? 3u : 2u;
-    case AccessoryEdge::Trailing: return is_rtl ? 2u : 3u;
+    case AccessoryEdge::Top: return kVisualTop;
+    case AccessoryEdge::Bottom: return kVisualBottom;
+    case AccessoryEdge::Leading: return is_rtl ? kVisualRight : kVisualLeft;
+    case AccessoryEdge::Trailing: return is_rtl ? kVisualLeft : kVisualRight;
     case AccessoryEdge::Auto: {
       if (has_safe) {
         const CGFloat above = target.origin.y - CGRectGetMinY(safe_bounds);
         const CGFloat below = CGRectGetMaxY(safe_bounds) - CGRectGetMaxY(target);
-        return (below > above) ? 1u : 0u;
+        return (below > above) ? kVisualBottom : kVisualTop;
       }
-      return 0u;
+      return kVisualTop;
     }
   }
-  return 0u;
+  return kVisualTop;
 }
 
 /// Top-down `(dx, dy)` offset from resting position toward the anchor edge for `Slide` transitions.
 inline constexpr CGPoint accessory_slide_offset_top_down(size_t visual_edge) noexcept {
   switch (visual_edge) {
-    case 0u: return CGPointMake(0.0, kAccessorySlideDistance);   // Top: slide up from anchor edge
-    case 1u: return CGPointMake(0.0, -kAccessorySlideDistance);  // Bottom: slide down from anchor edge
-    case 2u: return CGPointMake(kAccessorySlideDistance, 0.0);   // Left: slide left from anchor edge
-    case 3u: return CGPointMake(-kAccessorySlideDistance, 0.0);  // Right: slide right from anchor edge
+    case kVisualTop: return CGPointMake(0.0, kSlideOffsetPx);     // Top: slide up from anchor edge
+    case kVisualBottom: return CGPointMake(0.0, -kSlideOffsetPx); // Bottom: slide down from anchor edge
+    case kVisualLeft: return CGPointMake(kSlideOffsetPx, 0.0);    // Left: slide left from anchor edge
+    case kVisualRight: return CGPointMake(-kSlideOffsetPx, 0.0);  // Right: slide right from anchor edge
     default: return CGPointZero;
   }
 }

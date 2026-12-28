@@ -10,11 +10,22 @@
 use std::path::{Path, PathBuf};
 
 use nativeview_animated_icons::macro_support::{
-    animated_icon_def_block, compile_error, parse_plain_string, single_string_arg,
-    static_animated_icon_pack_block,
+    animated_icon_def_block, bake_pack_archive, bake_pack_item, compile_error,
+    parse_pack_item_args, single_string_arg, static_animated_icon_pack_block, BakedPackArchive,
+    BakedPackItem, PackMacroConfig,
 };
-use nativeview_animated_icons::{split_icon_id, AnimatedIconPack};
-use proc_macro::{TokenStream, TokenTree};
+use nativeview_animated_icons::AnimatedIconPack;
+use proc_macro::TokenStream;
+
+const ANIMATED_ICON_MACRO_CFG: PackMacroConfig = PackMacroConfig {
+    macro_name: "animated_icon!",
+    item_kind: "animated icon",
+    example_id: "signature:heart",
+    ext: "nvapack",
+    env_var: "NV_ANIMATED_ICONS_DIR",
+    subdirs: &["assets/animated-icons", ".nativeview/animated-icons"],
+    fetch_cmd: "nv icons fetch-animated",
+};
 
 /// `animated_icon!("signature:heart")` or
 /// `animated_icon!("signature:heart", pack = "assets/animated-icons/signature.nvapack")`:
@@ -29,7 +40,7 @@ use proc_macro::{TokenStream, TokenTree};
 ///    `.nativeview/animated-icons/<prefix>.nvapack`
 #[proc_macro]
 pub fn animated_icon(input: TokenStream) -> TokenStream {
-    parse_animated_icon_args(input)
+    parse_pack_item_args(input, &ANIMATED_ICON_MACRO_CFG)
         .and_then(|(id, explicit_pack)| {
             let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
                 .map(PathBuf::from)
@@ -60,170 +71,21 @@ pub fn animated_icon_pack(input: TokenStream) -> TokenStream {
         )
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct BakedAnimatedIcon {
-    path: String,
-    full_id: String,
-    flags: u32,
-    words: Vec<u32>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct BakedAnimatedPack {
-    path: String,
-    prefix: String,
-    words: Vec<u32>,
-}
-
-fn parse_animated_icon_args(input: TokenStream) -> Result<(String, Option<String>), String> {
-    let mut tokens = input.into_iter();
-    let Some(first) = tokens.next() else {
-        return Err(
-            r#"animated_icon! takes an icon id like animated_icon!("signature:heart")"#.into(),
-        );
-    };
-    let id = parse_plain_string(first, "animated_icon!")?;
-    let Some(next) = tokens.next() else {
-        return Ok((id, None));
-    };
-    let TokenTree::Punct(p) = next else {
-        return Err(
-            r#"animated_icon! expected `, pack = "path.nvapack"` after icon id"#.into(),
-        );
-    };
-    if p.as_char() != ',' {
-        return Err(
-            r#"animated_icon! expected `, pack = "path.nvapack"` after icon id"#.into(),
-        );
-    }
-    let Some(TokenTree::Ident(key)) = tokens.next() else {
-        return Err(r#"animated_icon! expected `pack = "path.nvapack"`"#.into());
-    };
-    if key.to_string() != "pack" {
-        return Err(format!(
-            "animated_icon! unknown option `{key}` (only `pack` is supported)"
-        ));
-    }
-    let Some(TokenTree::Punct(eq)) = tokens.next() else {
-        return Err(r#"animated_icon! expected `=` after `pack`"#.into());
-    };
-    if eq.as_char() != '=' {
-        return Err(r#"animated_icon! expected `=` after `pack`"#.into());
-    }
-    let Some(val) = tokens.next() else {
-        return Err(r#"animated_icon! expected string literal path after `pack =`"#.into());
-    };
-    let pack = parse_plain_string(val, "animated_icon!")?;
-    if tokens.next().is_some() {
-        return Err("animated_icon! unexpected trailing tokens".into());
-    }
-    Ok((id, Some(pack)))
-}
-
-fn resolve_pack_path(
-    prefix: &str,
-    explicit_pack: Option<&str>,
-    manifest_dir: &Path,
-) -> Result<PathBuf, String> {
-    if let Some(rel) = explicit_pack {
-        let p = manifest_dir.join(rel);
-        if p.is_file() {
-            return Ok(p);
-        }
-        return Err(format!("animated icon pack not found at {}", p.display()));
-    }
-    let filename = format!("{prefix}.nvapack");
-    if let Ok(env_dir) = std::env::var("NV_ANIMATED_ICONS_DIR")
-        && !env_dir.is_empty()
-    {
-        let p = PathBuf::from(&env_dir).join(&filename);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    for ancestor in manifest_dir.ancestors() {
-        for sub in ["assets/animated-icons", ".nativeview/animated-icons"] {
-            let p = ancestor.join(sub).join(&filename);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
-    }
-    Err(format!(
-        "could not find `{filename}` in $NV_ANIMATED_ICONS_DIR, `assets/animated-icons/`, or \
-         `.nativeview/animated-icons/` (run `nv icons fetch-animated {prefix}` or pass \
-         `pack = \"path/to/{filename}\"`)"
-    ))
-}
-
 fn bake_animated_icon(
     full_id: &str,
     explicit_pack: Option<&str>,
     manifest_dir: &Path,
-) -> Result<BakedAnimatedIcon, String> {
-    let Some((prefix, name)) = split_icon_id(full_id) else {
-        return Err(format!(
-            "invalid animated icon id {full_id:?}: expected lowercase `\"<prefix>:<name>\"` \
-             (e.g. \"signature:heart\")"
-        ));
-    };
-    let pack_path = resolve_pack_path(prefix, explicit_pack, manifest_dir)?;
-    let shown = pack_path.display();
-    let bytes = std::fs::read(&pack_path).map_err(|e| format!("{shown}: {e}"))?;
-    let pack = AnimatedIconPack::parse(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-    if pack.prefix() != prefix {
-        return Err(format!(
-            "{shown}: pack prefix {:?} does not match animated icon id {full_id:?}",
-            pack.prefix()
-        ));
-    }
-    let Some(entry) = pack.lookup_name(name) else {
-        let suggestions = pack.suggest(name, 3);
-        let hint = if suggestions.is_empty() {
-            String::new()
-        } else {
-            let formatted: Vec<String> = suggestions
-                .into_iter()
-                .map(|s| format!("\"{prefix}:{s}\""))
-                .collect();
-            format!("; did you mean {}?", formatted.join(", "))
-        };
-        return Err(format!(
-            "animated icon {full_id:?} not found in {shown}{hint}"
-        ));
-    };
-    let mut words = Vec::with_capacity(entry.word_len.as_usize());
-    if !pack.read_words_into(entry, &mut words) {
-        return Err(format!(
-            "{shown}: failed to read animated icon {full_id:?} blob words"
-        ));
-    }
-    let path_str = pack_path
-        .to_str()
-        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-        .to_owned();
-    Ok(BakedAnimatedIcon {
-        path: path_str,
-        full_id: full_id.to_owned(),
-        flags: entry.flags.0,
-        words,
-    })
+) -> Result<BakedPackItem, String> {
+    bake_pack_item::<AnimatedIconPack<'static>>(
+        full_id,
+        explicit_pack,
+        manifest_dir,
+        &ANIMATED_ICON_MACRO_CFG,
+    )
 }
 
-fn bake_animated_pack(pack_path: &Path) -> Result<BakedAnimatedPack, String> {
-    let shown = pack_path.display();
-    let bytes = std::fs::read(pack_path).map_err(|e| format!("{shown}: {e}"))?;
-    let pack = AnimatedIconPack::parse(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-    let prefix = pack.prefix().to_owned();
-    let path_str = pack_path
-        .to_str()
-        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-        .to_owned();
-    Ok(BakedAnimatedPack {
-        path: path_str,
-        prefix,
-        words: pack.to_words(),
-    })
+fn bake_animated_pack(pack_path: &Path) -> Result<BakedPackArchive, String> {
+    bake_pack_archive::<AnimatedIconPack<'static>>(pack_path)
 }
 
 #[cfg(test)]

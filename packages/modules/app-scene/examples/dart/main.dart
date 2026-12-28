@@ -27,6 +27,9 @@ final class _DemoAppSceneProvider implements AppSceneLocalProvider {
   @override
   void setAppBadge(String? label) {}
   @override
+  void setAppProgress(AppProgress progress) {}
+
+  @override
   void requestAppQuit() {}
   @override
   int openSurface(SurfaceOpenSpec spec) {

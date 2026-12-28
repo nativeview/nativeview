@@ -67,11 +67,15 @@ impl GridTracks {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct PatternLen(u8);
+
 /// Zero-copy borrowed view of one `repeat(...)` pattern inside [`GridTracksView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridRepeatView<'a> {
     count: RepeatCount,
-    pattern_len: u8,
+    pattern_len: PatternLen,
     words: &'a [u32],
 }
 
@@ -85,13 +89,13 @@ impl<'a> GridRepeatView<'a> {
     /// Returns the number of tracks in the repeat pattern (`1..=64`).
     #[inline]
     pub const fn len(self) -> usize {
-        self.pattern_len as usize
+        self.pattern_len.0 as usize
     }
 
     /// Returns `true` if the repeat pattern has zero tracks (always `false` for validated views).
     #[inline]
     pub const fn is_empty(self) -> bool {
-        self.pattern_len == 0
+        self.pattern_len.0 == 0
     }
 
     /// Returns a zero-allocation `ExactSizeIterator` over every [`GridSingleTrack`] in the pattern.
@@ -100,7 +104,7 @@ impl<'a> GridRepeatView<'a> {
         GridSingleTracksIter {
             words: self.words,
             pos: 0,
-            remaining: usize::from(self.pattern_len),
+            remaining: usize::from(self.pattern_len.0),
         }
     }
 }
@@ -234,7 +238,7 @@ impl<'a> Iterator for GridTracksIter<'a> {
             self.pos = end;
             Some(GridTrackView::Repeat(GridRepeatView {
                 count,
-                pattern_len,
+                pattern_len: PatternLen(pattern_len),
                 words: &self.words[start..end],
             }))
         } else {

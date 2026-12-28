@@ -18,6 +18,8 @@ if(NOT TARGET nv_backend_qt)
     Widget.cpp
     CustomWidgets.cpp
     LayerEffect.cpp
+    WidgetPicking.cpp
+    WidgetStacking.cpp
     WidgetReconciler.cpp
     WidgetTopLayer.cpp
     include/nv/qt/window_manager.hpp
@@ -46,6 +48,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nv_backend_qt_quick)
   add_library(nv_backend_qt_quick STATIC
     include/nv/qt/quick_item.hpp
     QuickItem.cpp
+    QuickStacking.cpp
     QuickInput.cpp
     QuickAccessible.cpp
     QuickTopLayer.cpp

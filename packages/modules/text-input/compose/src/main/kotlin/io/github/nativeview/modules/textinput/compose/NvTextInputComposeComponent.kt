@@ -1,11 +1,17 @@
 package io.github.nativeview.modules.textinput.compose
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -16,15 +22,32 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.android.NvControlViews
+import io.github.nativeview.host.AndroidKeys
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvSceneFacts
+import io.github.nativeview.modules.textinput.NvTextInputSelectionRect
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -44,6 +67,7 @@ import io.github.nativeview.modules.textinput.NvTextInputSpans
 import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputMode
+import kotlin.math.roundToInt
 
 /** Compose-immutable snapshot of an `nv.text_input` node captured during `NvSceneCapture`. */
 @Immutable
@@ -67,6 +91,9 @@ data class NvTextInputSnapshot(
     val selectionStart: Int = 0,
     val selectionEnd: Int = 0,
     val selectionGen: Int = 0,
+    val rectQueryStart: Int = NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+    val rectQueryEnd: Int = NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+    val rectQueryGen: Int = 0,
     /** Content-box insets (border + app padding, dp) the text sits inside: [SceneSemantics.contentInsets]. */
     val insets: NvTextInsets = NvTextInsets.ZERO,
 ) : NvComponentSnapshot {
@@ -184,6 +211,9 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             selectionStart = table.u32(row, TextInput.SELECTION_START),
             selectionEnd = table.u32(row, TextInput.SELECTION_END),
             selectionGen = table.u32(row, TextInput.SELECTION_GEN),
+            rectQueryStart = table.u32(row, TextInput.RECT_QUERY_START),
+            rectQueryEnd = table.u32(row, TextInput.RECT_QUERY_END),
+            rectQueryGen = table.u32(row, TextInput.RECT_QUERY_GEN),
             insets = captureInsets(scene, nodeIndex, prevSnap?.insets),
         )
     }
@@ -220,7 +250,14 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         val input = snapshot as? NvTextInputSnapshot ?: return
         val enabled = visible && !node.semantics.disabled
         val selectionTracker = remember(node.id) { NvTextInputSelection() }
+        val rectTracker = remember(node.id) { NvTextInputSelectionRect() }
         val selScratch = remember(node.id) { IntArray(2) }
+        val rectScratch = remember(node.id) { IntArray(6) }
+        var textLayout by remember(node.id) { mutableStateOf<TextLayoutResult?>(null) }
+        var layoutCoords by remember(node.id) { mutableStateOf<LayoutCoordinates?>(null) }
+        var textCoords by remember(node.id) { mutableStateOf<LayoutCoordinates?>(null) }
+        val scrollState = rememberScrollState()
+        val densityVal = LocalDensity.current.density
         var fieldValue by remember(node.id) {
             val initialSelection = if (input.selectionGen != 0 &&
                 selectionTracker.appPublished(input.value, input.selectionStart, input.selectionEnd, input.selectionGen, selScratch)
@@ -406,6 +443,78 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             }
         }
 
+        val masked = NvTextInputHints.isSecure(input.secure, input.inputKind)
+        val singleLine = !NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind)
+
+        fun emitSelectionRect(queryStart: Int, queryEnd: Int, queryGen: Int): Boolean {
+            if (queryGen == 0) {
+                if ((input.listeners and TextInput.Listeners.SELECTION_RECT) == 0) return false
+            } else if (queryGen != input.rectQueryGen || !rectTracker.hasPendingQuery(queryGen)) {
+                return false
+            }
+            val measured = NvTextInputComposeRect.measureInto(
+                fieldCoords = layoutCoords,
+                textCoords = textCoords,
+                layout = textLayout,
+                text = fieldValue.text,
+                selection = fieldValue.selection,
+                composing = hasActiveComposition(fieldValue.composition),
+                masked = masked,
+                density = densityVal,
+                queryStart = queryStart,
+                queryEnd = queryEnd,
+                queryGen = queryGen,
+                outPayload = rectScratch,
+            )
+            if (!measured) return false
+            if (!rectTracker.shouldEmit(rectScratch)) return true
+            val status = controller.sendTableEvent(
+                tableKey = TextInput.KEY, eventId = TextInput.Event.SELECTION_RECT, nodeId = node.id,
+                p0 = rectScratch[0], p1 = rectScratch[1], p2 = rectScratch[2],
+                p3 = rectScratch[3], p4 = rectScratch[4], p5 = rectScratch[5],
+            )
+            if (status == 0) {
+                if (queryGen != 0) rectTracker.ackQuery(queryGen)
+                return true
+            }
+            if (queryGen == 0) rectTracker.onUnsubscribed()
+            return false
+        }
+
+        LaunchedEffect(node.id, input.listeners) {
+            if ((input.listeners and TextInput.Listeners.SELECTION_RECT) == 0) rectTracker.onUnsubscribed()
+        }
+        LaunchedEffect(node.id, focused, fieldValue.composition) {
+            if (focused) controller.activeTextInputComposing = hasActiveComposition(fieldValue.composition)
+        }
+        DisposableEffect(node.id) {
+            onDispose {
+                if (focused) controller.activeTextInputComposing = false
+                if (controller.activeTextInputNodeId == node.id) controller.activeTextInputNodeId = 0
+            }
+        }
+        LaunchedEffect(node.id, textLayout, fieldValue, layoutCoords, singleLine, masked) {
+            val tl = textLayout ?: return@LaunchedEffect
+            val vp = layoutCoords ?: return@LaunchedEffect
+            if (!vp.isAttached) return@LaunchedEffect
+            val layoutMatches = if (masked) tl.layoutInput.text.length == fieldValue.text.length else tl.layoutInput.text.text == fieldValue.text
+            if (!layoutMatches) return@LaunchedEffect
+            val target = NvTextInputComposeRect.updateScrollOffsetPx(
+                scrollState.value.toFloat(), tl, fieldValue.selection.end,
+                vp.size.width.toFloat(), vp.size.height.toFloat(), singleLine,
+            ).roundToInt()
+            if (target != scrollState.value) scrollState.scrollTo(target)
+        }
+        LaunchedEffect(
+            node.id, input.listeners, input.rectQueryGen, input.rectQueryStart, input.rectQueryEnd,
+            fieldValue, textLayout, layoutCoords, textCoords, scrollState.value, focused,
+        ) {
+            val runQuery = rectTracker.hasPendingQuery(input.rectQueryGen)
+            val runLive = (input.listeners and TextInput.Listeners.SELECTION_RECT) != 0 && focused
+            if (runQuery) emitSelectionRect(input.rectQueryStart, input.rectQueryEnd, input.rectQueryGen)
+            if (runLive) emitSelectionRect(NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, NvTextInputSelectionRect.LIVE_QUERY_SENTINEL, 0)
+        }
+
         val submitAction: () -> Unit = {
             val finalText = applyIncoming(fieldValue.copy(composition = null))
             autofillManager?.commit()
@@ -419,7 +528,6 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             )
         }
 
-        val masked = NvTextInputHints.isSecure(input.secure, input.inputKind)
         val visualTransformation = remember(masked, input.spans) {
             when {
                 masked -> PASSWORD_TRANSFORMATION
@@ -427,20 +535,52 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 else -> SpansVisualTransformation(input.spans)
             }
         }
-        val singleLine = !NvTextInputHints.effectiveMultiline(input.multiline, input.secure, input.inputKind)
         BasicTextField(
             value = fieldValue,
             onValueChange = { incoming -> applyIncoming(incoming) },
+            onTextLayout = { textLayout = it },
             enabled = enabled,
             modifier = with(NvTextInputComposeHints) { modifier.applyAutofillSemantics(input.autofill) }
                 // The text sits in the node's content box (border + app padding, e.g. room for a
                 // leading search icon), as a web `<input>` insets it.
                 .absolutePadding(input.insets.left.dp, input.insets.top.dp, input.insets.right.dp, input.insets.bottom.dp)
+                .onGloballyPositioned { layoutCoords = it }
+                .onPreviewKeyEvent { ev ->
+                    val down = ev.type == KeyEventType.KeyDown
+                    if (!down && ev.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
+                    val composing = hasActiveComposition(fieldValue.composition)
+                    val nativeEv = ev.nativeKeyEvent
+                    val keyCode = nativeEv.keyCode
+                    // Ancestor `NvSurface` already dispatched non-composing Tab, paste, and close keys once.
+                    if (!composing) {
+                        val plainTab = keyCode == android.view.KeyEvent.KEYCODE_TAB
+                            && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+                        val paste = down && NvControlViews.isPasteKey(keyCode, ev.isCtrlPressed, ev.isAltPressed, ev.isMetaPressed)
+                        if (plainTab || paste || NvSceneFacts.isCloseRequestKey(AndroidKeys.key(keyCode, 0))) {
+                            return@onPreviewKeyEvent false
+                        }
+                    }
+                    val mods = (if (ev.isMetaPressed) NvAbi.EVENT_FLAG_MOD_META else 0) or
+                        (if (ev.isCtrlPressed) NvAbi.EVENT_FLAG_MOD_CTRL else 0) or
+                        (if (ev.isAltPressed) NvAbi.EVENT_FLAG_MOD_ALT else 0) or
+                        (if (ev.isShiftPressed) NvAbi.EVENT_FLAG_MOD_SHIFT else 0) or
+                        (if (nativeEv.repeatCount > 0) NvAbi.EVENT_FLAG_MOD_REPEAT else 0)
+                    val key = AndroidKeys.key(keyCode, nativeEv.unicodeChar)
+                    val code = AndroidKeys.code(keyCode)
+                    controller.dispatchKeyPreventDefault(node.id, down, key, code, mods, keyCode, composing)
+                }
                 .onFocusChanged {
                     if (it.isFocused != focused) {
                         focused = it.isFocused
-                        if (!it.isFocused && hasActiveComposition(fieldValue.composition)) {
-                            applyIncoming(fieldValue.copy(composition = null))
+                        if (!it.isFocused) {
+                            controller.activeTextInputComposing = false
+                            if (controller.activeTextInputNodeId == node.id) controller.activeTextInputNodeId = 0
+                            if (hasActiveComposition(fieldValue.composition)) {
+                                applyIncoming(fieldValue.copy(composition = null))
+                            }
+                        } else {
+                            controller.activeTextInputNodeId = node.id
+                            controller.activeTextInputComposing = hasActiveComposition(fieldValue.composition)
                         }
                         controller.focusChanged(node.id, it.isFocused)
                     }
@@ -452,15 +592,25 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             keyboardOptions = NvTextInputComposeHints.keyboardOptions(input),
             keyboardActions = keyboardActions,
             decorationBox = { field ->
-                // Single-line text centres vertically in its content box, as a web `<input>` does.
-                Box(contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart) {
-                    if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
-                        val phColor = input.placeholderColorRgba?.let { rgba ->
-                            Color(Rgba.toArgb(rgba))
-                        } ?: style.color.copy(alpha = 0.5f)
-                        BasicText(input.placeholder, style = style.copy(color = phColor))
+                val minW = with(LocalDensity.current) { (layoutCoords?.size?.width ?: 0).toDp() }
+                val minH = with(LocalDensity.current) { (layoutCoords?.size?.height ?: 0).toDp() }
+                Box(
+                    Modifier.fillMaxSize().clipToBounds().then(
+                        if (singleLine) Modifier.horizontalScroll(scrollState) else Modifier.verticalScroll(scrollState),
+                    ),
+                ) {
+                    Box(
+                        Modifier.defaultMinSize(minWidth = minW, minHeight = minH),
+                        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+                    ) {
+                        if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
+                            val phColor = input.placeholderColorRgba?.let { rgba ->
+                                Color(Rgba.toArgb(rgba))
+                            } ?: style.color.copy(alpha = 0.5f)
+                            BasicText(input.placeholder, style = style.copy(color = phColor))
+                        }
+                        Box(Modifier.onGloballyPositioned { textCoords = it }) { field() }
                     }
-                    field()
                 }
             },
         )

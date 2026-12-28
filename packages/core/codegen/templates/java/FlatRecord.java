@@ -14,7 +14,7 @@ import java.nio.ByteOrder;
 {%- if r.string.is_some() %}
 import java.nio.charset.StandardCharsets;
 {%- endif %}
-{%- if r.list.is_some() %}
+{%- if r.list.is_some() || r.slices.is_some() %}
 import java.util.Arrays;
 {%- endif %}
 {%- if r.string.is_some() %}
@@ -37,6 +37,12 @@ public final class Nv{{ r.name }}View {
     private static final Nv{{ r.name }}View EMPTY = new Nv{{ r.name }}View({% for f in r.fields %}{{ f.java_zero() }}, {% endfor %}NO_ITEMS);
 {%- endif %}
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+    public static final int MAX_{{ self.screaming(ws.name) }}S = {{ ws.max }};
+    public static final int MAX_{{ self.screaming(ws.name) }}_WORDS = {{ ws.max_slice_words }};
+    private static final int[] NO_SLICE_ENDS = new int[0];
+    private static final byte[] NO_SLICE_BYTES = new byte[0];
+{%- endif %}
 {% if let Some(h) = r.header %}
     public final int tag;
 {%- for f in h.fields %}
@@ -53,6 +59,10 @@ public final class Nv{{ r.name }}View {
 {%- if let Some(l) = r.list %}
     /** The {{ l.name }}s' words as this class reports them. */
     private final int[] items;
+{%- endif %}
+{%- if r.slices.is_some() %}
+    private final int[] sliceEnds;
+    private final byte[] sliceBytes;
 {%- endif %}
 
     private Nv{{ r.name }}View({{ self.params() }}) {
@@ -86,6 +96,10 @@ public final class Nv{{ r.name }}View {
 {%- endif %}
 {%- if r.list.is_some() %}
         int[] items = NO_ITEMS;
+{%- endif %}
+{%- if r.slices.is_some() %}
+        int[] sliceEnds = NO_SLICE_ENDS;
+        byte[] sliceBytes = NO_SLICE_BYTES;
 {%- endif %}
 {%- for s in r.shapes %}
 {%- if r.header.is_some() %}
@@ -148,6 +162,30 @@ public final class Nv{{ r.name }}View {
             from.get(text);
             {{ t.camel }} = new String(text, StandardCharsets.UTF_8);
 {%- endif %}
+{%- else if s.has_slices %}
+{%- if let Some(ws) = r.slices %}
+            final int totalWords = size >>> 2;
+            final int tableWords = {{ s.after / 4 }};
+            final int dataStart = tableWords + {{ ws.count.camel }};
+            if (dataStart > totalWords) return null;
+            if ({{ ws.count.camel }} > 0) {
+                sliceEnds = new int[{{ ws.count.camel }}];
+                int prev = dataStart;
+                for (int i = 0; i < {{ ws.count.camel }}; i++) {
+                    final int end = buf.getInt((tableWords + i) * 4);
+                    if (end <= prev || end > totalWords || end - prev > {{ ws.max_slice_words }}) return null;
+                    sliceEnds[i] = end - dataStart;
+                    prev = end;
+                }
+                if (prev != totalWords) return null;
+                sliceBytes = new byte[(totalWords - dataStart) * 4];
+                final ByteBuffer fromSlices = buf.duplicate();
+                ((Buffer) fromSlices).position(dataStart * 4);
+                fromSlices.get(sliceBytes);
+            } else if (dataStart != totalWords) {
+                return null;
+            }
+{%- endif %}
 {%- else %}
             if (size != {{ s.after }}) return null;
 {%- endif %}
@@ -207,6 +245,18 @@ public final class Nv{{ r.name }}View {
 {%- endfor %}
         }
         return out;
+    }
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+    /** Sub-slice {@code i} as a read-only little-endian {@link ByteBuffer} (empty when out of range). */
+    public ByteBuffer {{ ws.camel }}Bytes(int i) {
+        if (i < 0 || i >= sliceEnds.length) {
+            return ByteBuffer.wrap(NO_SLICE_BYTES).asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        }
+        final int start = (i == 0 ? 0 : sliceEnds[i - 1]) * 4;
+        final int end = sliceEnds[i] * 4;
+        return ByteBuffer.wrap(sliceBytes, start, end - start).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
     }
 {%- endif %}
 {%- if r.desc.host_encoder %}

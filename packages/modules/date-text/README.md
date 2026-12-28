@@ -13,10 +13,12 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Live date, countdown, stopwatch, and relative-time text nodes for **Native View Engine**.
 
 `nativeview-date-text` defines the sparse [`DateText`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText) (`nv.date_text`) table, [`DateTextMode`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextMode)
-formatting styles, stack-allocated [`StackTextBuf`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=StackTextBuf) / [`DateText::format_into`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText%3A%3Aformat_into) formatters,
-UTC calendar helpers ([`utc_components`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=utc_components), [`write_iso8601_utc`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=write_iso8601_utc)), and [`DateTextTickHook`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextTickHook) — a
-boundary-exact `FrameTickHook` that idles at 0% CPU between displayed ticks and wakes only on
-the exact millisecond a visible string changes.
+and [`RelativeTimestampStyle`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=RelativeTimestampStyle) formatting styles, stack-allocated [`StackTextBuf`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=StackTextBuf) /
+[`DateText::format_into`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText%3A%3Aformat_into) / [`DateText::format_into_with_options`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText%3A%3Aformat_into_with_options) /
+[`DateText::format_tooltip_into`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateText%3A%3Aformat_tooltip_into) formatters, timezone & calendar helpers ([`utc_components`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=utc_components),
+[`zoned_components`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=zoned_components), [`resolve_time_zone_offset`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=resolve_time_zone_offset), [`write_iso8601_utc`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=write_iso8601_utc)), and
+[`DateTextTickHook`](https://docs.rs/nativeview-date-text/latest/nativeview_date_text/?search=DateTextTickHook) — a boundary-exact `FrameTickHook` that idles at 0% CPU between displayed
+ticks and wakes only on the exact millisecond a visible string changes.
 
 Most applications access this capability via the [`nativeview`](https://crates.io/crates/nativeview)
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom

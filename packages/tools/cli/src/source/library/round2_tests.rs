@@ -38,7 +38,11 @@ fn r2_1_nv_new_app_umbrella_scaffold_compiles_level2_and_level3() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_nv_new_app_umbrella_cargo_toml(dir.path(), &ws, "nv-umbrella-scaffold");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview::prelude::*;
 
@@ -61,7 +65,9 @@ pub fn App() -> impl View {
         &[ui_root.clone()],
         Some(dir.path().to_path_buf()),
     );
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     // 1. Level 2: edit `CardRecipe` (using ButtonRecipe later for Level 3 Button test!)
@@ -88,11 +94,23 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(l2_resp, DevToolsResponse::Source(_)), "L2 umbrella failed: {l2_resp:?}");
+    assert!(
+        matches!(l2_resp, DevToolsResponse::Source(_)),
+        "L2 umbrella failed: {l2_resp:?}"
+    );
     let copied_recipe = fs::read_to_string(dir.path().join("src/ui/recipes/button.rs")).unwrap();
-    assert!(copied_recipe.contains("use nativeview::style::recipe;"), "{copied_recipe}");
-    assert!(!copied_recipe.contains("nativeview_style::"), "{copied_recipe}");
-    assert!(!copied_recipe.contains("nativeview_ui::"), "{copied_recipe}");
+    assert!(
+        copied_recipe.contains("use nativeview::style::recipe;"),
+        "{copied_recipe}"
+    );
+    assert!(
+        !copied_recipe.contains("nativeview_style::"),
+        "{copied_recipe}"
+    );
+    assert!(
+        !copied_recipe.contains("nativeview_ui::"),
+        "{copied_recipe}"
+    );
     run_cargo_check(dir.path(), &ws);
 
     // Undo Level 2 so Button isn't blocked by existing `with_button_recipe`, then test Level 3!
@@ -116,7 +134,10 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(badge_resp, DevToolsResponse::Source(_)), "L3 Badge umbrella failed: {badge_resp:?}");
+    assert!(
+        matches!(badge_resp, DevToolsResponse::Source(_)),
+        "L3 Badge umbrella failed: {badge_resp:?}"
+    );
 
     let (btn_l, btn_c) = line_col_of(lib_src, "Button(variant:");
     let btn_resp = sources.serve(
@@ -134,10 +155,16 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(btn_resp, DevToolsResponse::Source(_)), "L3 Button umbrella failed: {btn_resp:?}");
+    assert!(
+        matches!(btn_resp, DevToolsResponse::Source(_)),
+        "L3 Button umbrella failed: {btn_resp:?}"
+    );
 
     let copied_btn = fs::read_to_string(dir.path().join("src/ui/button.rs")).unwrap();
-    assert!(copied_btn.contains("impl nativeview::view::PropConvertFrom<"), "{copied_btn}");
+    assert!(
+        copied_btn.contains("impl nativeview::view::PropConvertFrom<"),
+        "{copied_btn}"
+    );
     let code_lines: String = copied_btn
         .lines()
         .filter(|l| !l.trim_start().starts_with("//"))
@@ -186,7 +213,11 @@ fn r2_2_production_app_root_thin_shell_copies_into_owning_common_crate() {
         ),
     )
     .unwrap();
-    fs::write(common_dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        common_dir.join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
     fs::write(
         web_dir.join("Cargo.toml"),
         format!(
@@ -260,7 +291,10 @@ pub fn WebShell() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r_l2, DevToolsResponse::Source(_)), "L2 common failed: {r_l2:?}");
+    assert!(
+        matches!(r_l2, DevToolsResponse::Source(_)),
+        "L2 common failed: {r_l2:?}"
+    );
     assert!(common_dir.join("src/ui/recipes/button.rs").is_file());
     assert!(!web_dir.join("src/ui/recipes/button.rs").exists());
 
@@ -281,7 +315,10 @@ pub fn WebShell() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r_l3, DevToolsResponse::Source(_)), "L3 common failed: {r_l3:?}");
+    assert!(
+        matches!(r_l3, DevToolsResponse::Source(_)),
+        "L3 common failed: {r_l3:?}"
+    );
     assert!(common_dir.join("src/ui/badge.rs").is_file());
     assert!(!web_dir.join("src/ui/badge.rs").exists());
 
@@ -297,7 +334,11 @@ fn r2_5_reactive_button_variant_closures_and_local_signal_compile_alongside_icon
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-r2-reactive-variant");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_ui::{Button, ButtonVariant, IconButton};
@@ -323,7 +364,9 @@ pub fn Toolbar(on: Signal<bool>, sig_var: LocalSignal<ButtonVariant>) -> impl Vi
     let lib_canon = canonicalize_preserving_missing(&lib_rs);
 
     let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root]);
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     let (l, c) = line_col_of(lib_src, "Button(variant: ButtonVariant::Primary");
@@ -342,9 +385,15 @@ pub fn Toolbar(on: Signal<bool>, sig_var: LocalSignal<ButtonVariant>) -> impl Vi
         }),
         &watch,
     );
-    assert!(matches!(resp, DevToolsResponse::Source(_)), "R2 #5 failed: {resp:?}");
+    assert!(
+        matches!(resp, DevToolsResponse::Source(_)),
+        "R2 #5 failed: {resp:?}"
+    );
     let after = fs::read_to_string(&lib_rs).unwrap();
-    assert!(after.contains("crate::ui::button::ButtonVariant::Spotlight"), "{after}");
+    assert!(
+        after.contains("crate::ui::button::ButtonVariant::Spotlight"),
+        "{after}"
+    );
     run_cargo_check(dir.path(), &ws);
 }
 
@@ -357,7 +406,11 @@ fn r2_9_arbitrary_skin_struct_field_and_non_copy_closure_compile_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir.path(), &ws, "nv-r2-arbitrary-skins");
-    fs::write(dir.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib_src = r#"use nativeview_reactive::LocalSignal;
 use nativeview_ui::{Badge, Button, Skin, UiProvider};
@@ -396,7 +449,9 @@ pub fn NonCopyClosureSkin() -> impl View {
     let controls_src = fs::read_to_string(&controls_path).unwrap();
 
     let sources = SharedSources::with_library_roots(&[dir.path().join("src")], &[ui_root]);
-    sources.lock().adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    sources
+        .lock()
+        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
     let (l1, c1) = line_col_of(
@@ -419,12 +474,21 @@ pub fn NonCopyClosureSkin() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r1, DevToolsResponse::Source(_)), "R2 #9 copy 1 failed: {r1:?}");
+    assert!(
+        matches!(r1, DevToolsResponse::Source(_)),
+        "R2 #9 copy 1 failed: {r1:?}"
+    );
 
     let badge_start = controls_src.find("pub struct BadgeRecipe").unwrap();
-    let badge_off =
-        badge_start + controls_src[badge_start..].find("\"bg-primary border-primary\"").unwrap();
-    let l2 = controls_src[..badge_off].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
+    let badge_off = badge_start
+        + controls_src[badge_start..]
+            .find("\"bg-primary border-primary\"")
+            .unwrap();
+    let l2 = controls_src[..badge_off]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count() as u32
+        + 1;
     let l2_start = controls_src[..badge_off].rfind('\n').map_or(0, |i| i + 1);
     let c2 = controls_src[l2_start..badge_off].chars().count() as u32 + 1;
     let r2 = sources.serve(
@@ -443,7 +507,10 @@ pub fn NonCopyClosureSkin() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r2, DevToolsResponse::Source(_)), "R2 #9 copy 2 failed: {r2:?}");
+    assert!(
+        matches!(r2, DevToolsResponse::Source(_)),
+        "R2 #9 copy 2 failed: {r2:?}"
+    );
     run_cargo_check(dir.path(), &ws);
 }
 
@@ -477,29 +544,50 @@ fn local_fn() {
 "#;
     let (rewritten_btn, _) =
         rewrite_app_file_for_copied_symbols(sample, &["Button"], "crate::ui::button");
-    assert!(rewritten_btn.contains("// keep top comment"), "{rewritten_btn}");
-    assert!(rewritten_btn.contains("#[allow(unused_imports)]"), "{rewritten_btn}");
     assert!(
-        rewritten_btn.contains("use nativeview_ui;\n") && !rewritten_btn.contains("nativeview_ui::self"),
+        rewritten_btn.contains("// keep top comment"),
+        "{rewritten_btn}"
+    );
+    assert!(
+        rewritten_btn.contains("#[allow(unused_imports)]"),
+        "{rewritten_btn}"
+    );
+    assert!(
+        rewritten_btn.contains("use nativeview_ui;\n")
+            && !rewritten_btn.contains("nativeview_ui::self"),
         "#10: must emit `use nativeview_ui;` and never `::self`:\n{rewritten_btn}"
     );
-    assert!(rewritten_btn.contains("use crate::ui::button::Button;"), "{rewritten_btn}");
+    assert!(
+        rewritten_btn.contains("use crate::ui::button::Button;"),
+        "{rewritten_btn}"
+    );
 
     let (rewritten_badge, _) =
         rewrite_app_file_for_copied_symbols(&rewritten_btn, &["Badge"], "crate::ui::badge");
-    assert!(rewritten_badge.contains("pub use crate::ui::badge::Badge;"), "{rewritten_badge}");
-    assert!(rewritten_badge.contains("pub use nativeview_ui::Card;"), "{rewritten_badge}");
+    assert!(
+        rewritten_badge.contains("pub use crate::ui::badge::Badge;"),
+        "{rewritten_badge}"
+    );
+    assert!(
+        rewritten_badge.contains("pub use nativeview_ui::Card;"),
+        "{rewritten_badge}"
+    );
     assert_eq!(
         rewritten_badge.matches("#[cfg(all())]").count(),
         2,
         "#10: split #[cfg] must apply to both halves:\n{rewritten_badge}"
     );
     assert_eq!(
-        rewritten_badge.matches("use crate::ui::badge::Badge;").count(),
+        rewritten_badge
+            .matches("use crate::ui::badge::Badge;")
+            .count(),
         3,
         "#3: pub use + mod inner + local fn must all rewrite:\n{rewritten_badge}"
     );
-    assert!(rewritten_badge.contains("crate::ui::badge::Badge)"), "{rewritten_badge}");
+    assert!(
+        rewritten_badge.contains("crate::ui::badge::Badge)"),
+        "{rewritten_badge}"
+    );
 
     // #11: Missing occurrence returns None instead of falling back to another match.
     let occ_src = "#[component]\npub fn Badge() { let _ = \"only-once\"; }\n";
@@ -571,7 +659,10 @@ pub fn App() -> impl View {
     );
     match dead_resp {
         DevToolsResponse::Error { message, .. } => {
-            assert!(message.contains("would not be wired"), "unexpected guard error: {message}");
+            assert!(
+                message.contains("would not be wired"),
+                "unexpected guard error: {message}"
+            );
         }
         other => panic!("#3: expected zero-switch refusal error, got: {other:?}"),
     }
@@ -594,8 +685,15 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r_badge, DevToolsResponse::Source(_)), "R2 #3 Badge failed: {r_badge:?}");
-    assert!(fs::read_to_string(&prelude_rs).unwrap().contains("pub use crate::ui::badge::Badge;"));
+    assert!(
+        matches!(r_badge, DevToolsResponse::Source(_)),
+        "R2 #3 Badge failed: {r_badge:?}"
+    );
+    assert!(
+        fs::read_to_string(&prelude_rs)
+            .unwrap()
+            .contains("pub use crate::ui::badge::Badge;")
+    );
 
     // #12: Simulate an external `nv add` edit directly to `nativeview.toml` on disk, then trigger
     // another Studio copy (`Button` Level 3 via `{self, Button}`!) -> MUST succeed on first try!
@@ -619,10 +717,20 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r_btn, DevToolsResponse::Source(_)), "R2 #10/#12 Button failed: {r_btn:?}");
+    assert!(
+        matches!(r_btn, DevToolsResponse::Source(_)),
+        "R2 #10/#12 Button failed: {r_btn:?}"
+    );
     let lib_after = fs::read_to_string(&lib_rs).unwrap();
-    assert!(lib_after.contains("use nativeview_ui;") && !lib_after.contains("nativeview_ui::self"), "{lib_after}");
-    assert!(fs::read_to_string(&manifest_path).unwrap().contains("# external nv add comment"));
+    assert!(
+        lib_after.contains("use nativeview_ui;") && !lib_after.contains("nativeview_ui::self"),
+        "{lib_after}"
+    );
+    assert!(
+        fs::read_to_string(&manifest_path)
+            .unwrap()
+            .contains("# external nv add comment")
+    );
 
     run_cargo_check(dir.path(), &ws);
 }

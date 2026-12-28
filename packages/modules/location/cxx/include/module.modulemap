@@ -1,0 +1,4 @@
+module LocationHybridAbi [system] {
+  header "nv/location/LocationHybridAbi.generated.h"
+  export *
+}

@@ -176,8 +176,9 @@ ID2D1DeviceContext* D2DPaintCache::recorder(ID2D1DeviceContext* dc) {
 void D2DPaintCache::paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n,
                                   const Rect& border_box, float radius, bool inset) {
   if (dc == nullptr || border_box.empty() || n.shadows.empty()) return;
-  // CSS: inset shadows are cast into the padding box (the border box minus the border).
-  const float bw = inset ? std::clamp(n.visual.border_width, 0.0f, 0.5f * std::min(border_box.width, border_box.height))
+  // CSS: inset shadows are cast into the padding box (the border box minus the effective border).
+  const float bw = inset ? std::clamp(n.resolved_borders.uniform_width(), 0.0f,
+                                      0.5f * std::min(border_box.width, border_box.height))
                          : 0.0f;
   const std::span<const uint8_t> shape =
       n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};

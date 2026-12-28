@@ -21,12 +21,13 @@ use nativeview_store::{FlatResource, PrevalidatedWords, ValidatedWords};
 use crate::desc::{
     op_payload_words, OP_BEGIN_LINEAR_GRADIENT, OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO,
     OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER,
-    OP_QUAD_TO, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT,
-    PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT, SVG_PICTURE_CODEC_DESC,
+    OP_QUAD_TO, OP_SET_LAYER_MORPHOLOGY, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR,
+    PAINT_FILL_GRADIENT, PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT,
+    SVG_PICTURE_CODEC_DESC,
 };
 use crate::emit::{
-    format_hash_prefix, view_box_transform, write_ops_svg_body_into, write_ops_svg_children_into,
-    write_ops_svg_defs_inner_into, write_view_box_into,
+    PaintEmitMode, format_hash_prefix, view_box_transform, write_ops_svg_body_into,
+    write_ops_svg_children_into, write_ops_svg_defs_inner_into, write_view_box_into,
 };
 use crate::picture::SvgPicture;
 use crate::shape::{FillRule, Paint, StrokeCap, StrokeJoin, SvgItem, VectorPathCmd, VectorShape};
@@ -125,7 +126,10 @@ impl<'a> SvgPictureView<'a> {
         while pos < words.len() {
             let tag = words[pos];
             match tag {
-                OP_BEGIN_LINEAR_GRADIENT | OP_BEGIN_RADIAL_GRADIENT | OP_PUSH_CLIP => return true,
+                OP_BEGIN_LINEAR_GRADIENT
+                | OP_BEGIN_RADIAL_GRADIENT
+                | OP_PUSH_CLIP
+                | OP_SET_LAYER_MORPHOLOGY => return true,
                 OP_PUSH_LAYER => {
                     let blur = f32::from_bits(words[pos + 2]);
                     let shadow_a = (words[pos + 6] >> 24) as u8;
@@ -167,7 +171,7 @@ impl<'a> SvgPictureView<'a> {
         id_prefix: &str,
         out: &mut String,
     ) {
-        write_ops_svg_children_into(self, Some(tint), id_prefix, out);
+        write_ops_svg_children_into(self, PaintEmitMode::Inline(tint), id_prefix, out);
     }
 
     /// Writes only the inner `<defs>` definitions (without `<defs>` / `</defs>` tags) using
@@ -185,7 +189,7 @@ impl<'a> SvgPictureView<'a> {
         id_prefix: &str,
         out: &mut String,
     ) {
-        write_ops_svg_body_into(self, Some(tint), id_prefix, out);
+        write_ops_svg_body_into(self, PaintEmitMode::Inline(tint), id_prefix, out);
     }
 
     /// Writes inline SVG child elements preserving `Paint::CurrentColor` as
@@ -207,7 +211,7 @@ impl<'a> SvgPictureView<'a> {
         id_prefix: &str,
         out: &mut String,
     ) {
-        write_ops_svg_children_into(self, None, id_prefix, out);
+        write_ops_svg_children_into(self, PaintEmitMode::CssVar, id_prefix, out);
     }
 
     /// Uniform `xMidYMid meet` transform `(scale, offset_x, offset_y)`; see [`view_box_transform`].
@@ -551,5 +555,52 @@ impl FlatResource for SvgPicture {
     #[inline(always)]
     fn view(words: ValidatedWords<'_, Self>) -> SvgPictureView<'_> {
         SvgPictureView(words.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod morphology_defs_tests {
+    use super::*;
+    use crate::{LayerEffect, MorphologyEffect, MorphologyOperator, SvgItem, VectorPathCmd, VectorShape};
+
+    fn assert_standalone_morphology_owned_matches_flat(op: MorphologyOperator, expected_op_attr: &str) {
+        let shape = VectorShape::filled(
+            vec![
+                VectorPathCmd::MoveTo(2.0, 2.0),
+                VectorPathCmd::LineTo(20.0, 2.0),
+                VectorPathCmd::LineTo(20.0, 20.0),
+                VectorPathCmd::Close,
+            ],
+            Paint::Color(ColorRgba::rgba(255, 0, 0, 255)),
+        );
+        let pic = SvgPicture::from_items(
+            (0.0, 0.0, 24.0, 24.0),
+            vec![SvgItem::Layer {
+                effect: LayerEffect {
+                    morphology: Some(MorphologyEffect::new(op, 1.5, 2.0)),
+                    ..LayerEffect::default()
+                },
+                children: Arc::from([SvgItem::Shape(shape)]),
+            }],
+        );
+        let mut owned = String::new();
+        pic.write_svg_children_into(None, &mut owned);
+        let mut words = Vec::new();
+        assert!(pic.write_words(&mut words), "morphology picture must encode cleanly");
+        assert!(SvgPicture::validate(&words), "encoded morphology words must validate");
+        let view = SvgPictureView::from_validated_slice(&words);
+        assert!(view.has_defs(), "morphology-only flat picture must report has_defs() == true");
+        let mut flat = String::new();
+        view.write_svg_children_into(None, &mut flat);
+        assert_eq!(flat, owned, "flat and owned morphology SVG output must match identically");
+        assert!(flat.contains("<defs><filter id=\""), "missing <defs><filter>: {flat}");
+        assert!(flat.contains(expected_op_attr), "missing feMorphology op {expected_op_attr}: {flat}");
+        assert!(flat.contains("filter=\"url(#"), "missing filter reference: {flat}");
+    }
+
+    #[test]
+    fn standalone_morphology_erode_and_dilate_emit_defs_and_match_owned() {
+        assert_standalone_morphology_owned_matches_flat(MorphologyOperator::Erode, "operator=\"erode\"");
+        assert_standalone_morphology_owned_matches_flat(MorphologyOperator::Dilate, "operator=\"dilate\"");
     }
 }

@@ -298,17 +298,29 @@ fn check_crate_source_escapes_and_benches(
     }
 
     // 2. Check all `.rs` files inside `crate_dir` for escaping `include_str!`, `include_bytes!`, and `#[path = "..."]`.
+    //    Skip files that belong to a nested sub-package with its own `Cargo.toml` (Cargo excludes
+    //    sub-packages automatically during `cargo package`).
     for rel in idx.rs_files_under(crate_dir) {
+        let rel_in_crate = rel
+            .strip_prefix(crate_dir)
+            .and_then(|s| s.strip_prefix('/'))
+            .unwrap_or(&rel);
+        let in_nested_pkg = Path::new(rel_in_crate)
+            .ancestors()
+            .skip(1)
+            .any(|anc| {
+                let s = anc.to_string_lossy();
+                !s.is_empty() && idx.read_text(&format!("{crate_dir}/{s}/Cargo.toml")).is_some()
+            });
+        if in_nested_pkg {
+            continue;
+        }
         let Some(src) = idx.read_text_arc(&rel) else {
             continue;
         };
         if !src.contains("include_str") && !src.contains("include_bytes") && !src.contains("path") {
             continue;
         }
-        let rel_in_crate = rel
-            .strip_prefix(crate_dir)
-            .and_then(|s| s.strip_prefix('/'))
-            .unwrap_or(&rel);
         let hits = scan_rust_escapes_memoized(&rel, rel_in_crate, &src);
         violations.extend(hits.iter().cloned());
     }

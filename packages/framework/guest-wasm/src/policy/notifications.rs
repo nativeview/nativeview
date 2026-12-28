@@ -2,6 +2,9 @@
 //! `poll_events` queue serving for the `notifications` (`0x0015`) Direct-FFI module.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::Path;
 
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{ByteReader, ByteSink, ByteWriter, NvDecode, NvEncode, DEFAULT_MAX_BYTES};
@@ -10,7 +13,87 @@ use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{OriginPolicyProxy, PostReplyAction, ProxyAction};
 
+const MAX_POLLED_NOTIFICATION_EVENTS: usize = 128;
+
+#[derive(Default)]
+pub(crate) struct NotificationMaps {
+    next_seq: u64,
+    guest_to_os_id: HashMap<String, String>,
+    os_to_guest_id: HashMap<String, String>,
+    guest_to_os_ch: HashMap<String, String>,
+    os_to_guest_ch: HashMap<String, String>,
+    polled_events: VecDeque<Vec<u8>>,
+}
+
+pub(crate) fn scan_dir_bytes(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else { return 0; };
+    let mut total = 0usize;
+    for entry in entries.flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue; };
+        if meta.file_type().is_symlink() { continue; }
+        if meta.is_file() {
+            total = total.saturating_add(usize::try_from(meta.len()).unwrap_or(usize::MAX));
+        } else if meta.is_dir() {
+            total = total.saturating_add(scan_dir_bytes(&entry.path()));
+        }
+    }
+    total
+}
+
 impl OriginPolicyProxy {
+    pub(crate) fn get_or_create_os_notification_id(&self, guest_id: &str) -> String {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.guest_to_os_id.get(guest_id) { return existing.clone(); }
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        let os_id = format!("nvg-{}-{:x}", &self.origin_id.as_hex()[..16], guard.next_seq);
+        guard.guest_to_os_id.insert(guest_id.to_owned(), os_id.clone());
+        guard.os_to_guest_id.insert(os_id.clone(), guest_id.to_owned());
+        os_id
+    }
+
+    pub(crate) fn lookup_os_notification_id(&self, guest_id: &str) -> Option<String> {
+        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).guest_to_os_id.get(guest_id).cloned()
+    }
+
+    pub(crate) fn lookup_guest_notification_id(&self, os_id: &str) -> Option<String> {
+        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).os_to_guest_id.get(os_id).cloned()
+    }
+
+    pub(crate) fn take_all_os_notification_ids(&self) -> Vec<String> {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<String> = guard.os_to_guest_id.keys().cloned().collect();
+        guard.guest_to_os_id.clear();
+        guard.os_to_guest_id.clear();
+        ids
+    }
+
+    pub(crate) fn get_or_create_os_channel_id(&self, guest_ch: &str) -> String {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.guest_to_os_ch.get(guest_ch) { return existing.clone(); }
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        let os_ch = format!("nvc-{}-{:x}", &self.origin_id.as_hex()[..16], guard.next_seq);
+        guard.guest_to_os_ch.insert(guest_ch.to_owned(), os_ch.clone());
+        guard.os_to_guest_ch.insert(os_ch.clone(), guest_ch.to_owned());
+        os_ch
+    }
+
+    pub(crate) fn lookup_os_channel_id(&self, guest_ch: &str) -> Option<String> {
+        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).guest_to_os_ch.get(guest_ch).cloned()
+    }
+
+    pub(crate) fn lookup_guest_channel_id(&self, os_ch: &str) -> Option<String> {
+        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).os_to_guest_ch.get(os_ch).cloned()
+    }
+
+    pub(crate) fn push_polled_notification_event(&self, encoded_record: Vec<u8>) {
+        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.polled_events.len() >= MAX_POLLED_NOTIFICATION_EVENTS { let _ = guard.polled_events.pop_front(); }
+        guard.polled_events.push_back(encoded_record);
+    }
+
+    pub(crate) fn drain_polled_notification_events(&self) -> Vec<Vec<u8>> {
+        self.notifications.lock().unwrap_or_else(|e| e.into_inner()).polled_events.drain(..).collect()
+    }
     pub(crate) fn handle_notifications<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
         match method_id {
             11..=15 | 17 => ProxyAction::Deny(NvModStatus::PermissionDenied),

@@ -65,6 +65,12 @@ pub enum FlexDirection {
     RowReverse = 3,
 }
 
+#[inline(always)]
+const fn enum_from_word<T: Copy>(all: &[T], bits: u32) -> Option<T> {
+    let idx = bits as usize;
+    if idx < all.len() { Some(all[idx]) } else { None }
+}
+
 impl FlexDirection {
     /// Total number of [`FlexDirection`] variants.
     pub const COUNT: usize = 4;
@@ -98,12 +104,7 @@ impl FlexDirection {
     /// Decodes a `u32` word back into a [`FlexDirection`], returning `None` if out of range.
     #[inline(always)]
     pub const fn try_from_word(bits: u32) -> Option<Self> {
-        let idx = bits as usize;
-        if idx < Self::ALL.len() {
-            Some(Self::ALL[idx])
-        } else {
-            None
-        }
+        enum_from_word(Self::ALL, bits)
     }
 
     /// Encodes an optional [`FlexDirection`] into a 1-based `u32` word (`0` = `None`).
@@ -173,12 +174,7 @@ impl FlexJustify {
     /// Decodes a `u32` word back into a [`FlexJustify`], returning `None` if out of range.
     #[inline(always)]
     pub const fn try_from_word(bits: u32) -> Option<Self> {
-        let idx = bits as usize;
-        if idx < Self::ALL.len() {
-            Some(Self::ALL[idx])
-        } else {
-            None
-        }
+        enum_from_word(Self::ALL, bits)
     }
 
     /// Encodes an optional [`FlexJustify`] into a 1-based `u32` word (`0` = `None`).
@@ -244,12 +240,7 @@ impl FlexAlign {
     /// Decodes a `u32` word back into a [`FlexAlign`], returning `None` if out of range.
     #[inline(always)]
     pub const fn try_from_word(bits: u32) -> Option<Self> {
-        let idx = bits as usize;
-        if idx < Self::ALL.len() {
-            Some(Self::ALL[idx])
-        } else {
-            None
-        }
+        enum_from_word(Self::ALL, bits)
     }
 
     /// Encodes an optional [`FlexAlign`] into a 1-based `u32` word (`0` = `None`).
@@ -335,6 +326,25 @@ impl ColorRgba {
         Self { a, ..self }
     }
 
+    /// Composites this straight-alpha color over the opaque `base` (`src-over`) and returns the
+    /// resulting opaque color, e.g. to flatten a translucent background for alpha-less JPEG.
+    ///
+    /// ```
+    /// use nativeview_abi::ColorRgba;
+    /// assert_eq!(ColorRgba::TRANSPARENT.flatten_onto(ColorRgba::WHITE), ColorRgba::WHITE);
+    /// assert_eq!(ColorRgba::rgba(0, 0, 0, 128).flatten_onto(ColorRgba::WHITE), ColorRgba::rgb(127, 127, 127));
+    /// assert_eq!(ColorRgba::rgb(10, 20, 30).flatten_onto(ColorRgba::WHITE), ColorRgba::rgb(10, 20, 30));
+    /// ```
+    pub const fn flatten_onto(self, base: Self) -> Self {
+        let a = self.a as u32;
+        let inv = 255 - a;
+        Self::rgb(
+            ((self.r as u32 * a + base.r as u32 * inv + 127) / 255) as u8,
+            ((self.g as u32 * a + base.g as u32 * inv + 127) / 255) as u8,
+            ((self.b as u32 * a + base.b as u32 * inv + 127) / 255) as u8,
+        )
+    }
+
     /// Packs `[r, g, b, a]` into a little-endian `u32`.
     pub const fn to_u32(self) -> u32 {
         u32::from_le_bytes([self.r, self.g, self.b, self.a])
@@ -355,6 +365,11 @@ impl ColorRgba {
     pub const fn hex_rgb(self) -> HexRgb {
         HexRgb(self)
     }
+
+    /// Displays as lowercase CSS `#rrggbb` when opaque (`a == 255`) or `#rrggbbaa` otherwise.
+    pub const fn hex_css(self) -> HexCss {
+        HexCss(self)
+    }
 }
 
 /// [`ColorRgba::hex_rgb`] display adapter: writes `#rrggbb` without allocating.
@@ -365,6 +380,21 @@ impl core::fmt::Display for HexRgb {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let ColorRgba { r, g, b, .. } = self.0;
         write!(f, "#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+/// [`ColorRgba::hex_css`] display adapter: writes `#rrggbb` when opaque else `#rrggbbaa`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HexCss(pub ColorRgba);
+
+impl core::fmt::Display for HexCss {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let ColorRgba { r, g, b, a } = self.0;
+        if a == 255 {
+            write!(f, "#{r:02x}{g:02x}{b:02x}")
+        } else {
+            write!(f, "#{r:02x}{g:02x}{b:02x}{a:02x}")
+        }
     }
 }
 

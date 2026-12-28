@@ -69,7 +69,7 @@ pub use routes::{
 };
 pub use sdk::{HostEventSyncReport, StudioHostServices, StudioSystemEnv};
 pub use state::{
-    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, CornerRadiusMode, DensityMode,
+    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, StudioCornerRadius, DensityMode,
     DocBlock, DocBlockKind, HOST_SURFACES, HostSurfaceSpec, LayoutEngineMode, MAX_HISTORY,
     MAX_TELEMETRY_SAMPLES, MOBILE_BREAKPOINT_PT, Priority, Stream100kState, StudioConfig,
     SyncTelemetryState, SyncTransportMode, TaskItem, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,

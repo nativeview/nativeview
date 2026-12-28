@@ -1,0 +1,4 @@
+module NetworkHybridAbi [system] {
+  header "nv/network/NetworkHybridAbi.generated.h"
+  export *
+}

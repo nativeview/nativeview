@@ -2,18 +2,20 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_abi::{
+    ColorRgba, Dimension, FlexAlign, FlexDirection, FlexJustify, InteractionEvent,
+};
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_view::{
-    component, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View, component,
 };
 
 use crate::components::actions::is_activation_key;
 use crate::components::interactive::InteractionProps;
-use crate::theme::{use_theme, Theme};
+use crate::theme::{Theme, use_theme};
 
 /// Health or availability level for one [`StatusBucket`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,15 +46,15 @@ impl StatusLevel {
         }
     }
 
-    /// Resolves the bar fill color strictly from [`Theme`] tokens (`Tone::solid` used as fill only).
+    /// Resolves the WCAG 1.4.11 bar indicator color strictly from [`Theme`] tokens.
     #[inline]
     pub const fn fill_color(self, theme: &Theme) -> ColorRgba {
         match self {
-            Self::Ok => theme.status.success.solid,
-            Self::Degraded => theme.status.warning.solid,
-            Self::Error => theme.status.danger.solid,
+            Self::Ok => theme.status.success.text,
+            Self::Degraded => theme.status.warning.text,
+            Self::Error => theme.status.danger.text,
             Self::Unknown => theme.border.strong,
-            Self::Pending => theme.status.info.solid,
+            Self::Pending => theme.status.info.text,
         }
     }
 
@@ -60,11 +62,8 @@ impl StatusLevel {
     #[inline]
     pub const fn text_color(self, theme: &Theme) -> ColorRgba {
         match self {
-            Self::Ok => theme.status.success.text,
-            Self::Degraded => theme.status.warning.text,
-            Self::Error => theme.status.danger.text,
             Self::Unknown => theme.text.secondary,
-            Self::Pending => theme.status.info.text,
+            other => other.fill_color(theme),
         }
     }
 }
@@ -112,7 +111,11 @@ impl StatusBucket {
     pub fn accessible_description(&self) -> String {
         match (&self.detail, self.value) {
             (Some(detail), Some(val)) => {
-                format!("{}: {} ({detail}, {val:.2})", self.label, self.level.label())
+                format!(
+                    "{}: {} ({detail}, {val:.2})",
+                    self.label,
+                    self.level.label()
+                )
             }
             (Some(detail), None) => format!("{}: {} ({detail})", self.label, self.level.label()),
             (None, Some(val)) => format!("{}: {} ({val:.2})", self.label, self.level.label()),
@@ -178,7 +181,11 @@ impl StatusStripSummary {
         if self.unknown > 0 {
             parts.push(format!("{} unknown", self.unknown));
         }
-        format!("Status strip: {} ({} buckets)", parts.join(", "), self.total)
+        format!(
+            "Status strip: {} ({} buckets)",
+            parts.join(", "),
+            self.total
+        )
     }
 }
 
@@ -407,44 +414,18 @@ pub fn StatusStrip(
         .child(
             Node::new()
                 .data_slot("status-strip-bars")
-                .style(TypedStyle::new().flex_direction(FlexDirection::Row).gap(2.0))
+                .style(
+                    TypedStyle::new()
+                        .flex_direction(FlexDirection::Row)
+                        .gap(2.0),
+                )
                 .child(bars),
         )
         .child(detail_readout)
 }
 
-/// Semantic color tone for [`Sparkline`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SparklineTone {
-    /// Theme accent tone.
-    #[default]
-    Accent,
-    /// Theme success tone.
-    Success,
-    /// Theme warning tone.
-    Warning,
-    /// Theme danger tone.
-    Danger,
-    /// Theme info tone.
-    Info,
-    /// Neutral muted bar tone.
-    Neutral,
-}
-
-impl SparklineTone {
-    /// Resolves the bar fill color from [`Theme`] tokens.
-    #[inline]
-    pub const fn fill_color(self, theme: &Theme) -> ColorRgba {
-        match self {
-            Self::Accent => theme.status.accent.solid,
-            Self::Success => theme.status.success.solid,
-            Self::Warning => theme.status.warning.solid,
-            Self::Danger => theme.status.danger.solid,
-            Self::Info => theme.status.info.solid,
-            Self::Neutral => theme.border.strong,
-        }
-    }
-}
+/// Semantic color tone for [`Sparkline`], unified onto [`crate::components::stage_board::StageTone`].
+pub type SparklineTone = crate::components::stage_board::StageTone;
 
 /// Normalizes raw `f32` series values into `[0.0, 1.0]` bar heights, sanitizing non-finite values
 /// (`NaN`/`Infinity`) to `0.0`.
@@ -486,7 +467,7 @@ pub fn Sparkline(
     #[prop(default)]
     values: Prop<Vec<f32>>,
     /// Semantic tone for bar fills (default `Accent`).
-    #[prop(default)]
+    #[prop(default = SparklineTone::Accent)]
     tone: Prop<SparklineTone>,
     /// Target maximum bar height in logical px (default `24.0`).
     #[prop(default = 24.0)]

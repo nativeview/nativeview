@@ -214,7 +214,7 @@ impl NvWireClient {
         ));
 
         Ok(Self::from_parts(
-            ack.session_id,
+            ack.session_id.0,
             transport_kind,
             false,
             ClientParts {

@@ -380,6 +380,29 @@ pub fn compute_fading_edge_extents(
     viewport_extent: f32,
     fading_edge_length: f32,
 ) -> (f32, f32) {
+    compute_fading_edge_extents_rtl(
+        scroll_offset,
+        content_extent,
+        viewport_extent,
+        fading_edge_length,
+        false,
+    )
+}
+
+/// Direction-aware [`compute_fading_edge_extents`] returning physical `(left_or_top_fade,
+/// right_or_bottom_fade)` in logical pixels.
+///
+/// When `is_rtl == true` (horizontal RTL scrollports where `scroll_offset ∈ [-max_scroll, 0.0]`):
+/// - `scroll_offset == 0.0` sits at the right (start) edge -> `right_fade = 0.0`, `left_fade > 0`.
+/// - `scroll_offset == -max_scroll` sits at the left (end) edge -> `left_fade = 0.0`, `right_fade > 0`.
+#[inline]
+pub fn compute_fading_edge_extents_rtl(
+    scroll_offset: f32,
+    content_extent: f32,
+    viewport_extent: f32,
+    fading_edge_length: f32,
+    is_rtl: bool,
+) -> (f32, f32) {
     if !scroll_offset.is_finite()
         || !content_extent.is_finite()
         || !viewport_extent.is_finite()
@@ -393,9 +416,14 @@ pub fn compute_fading_edge_extents(
     if max_scroll <= 0.5 {
         return (0.0, 0.0);
     }
-    let clamped = scroll_offset.clamp(0.0, max_scroll);
     let cap = fading_edge_length.min(viewport_extent * 0.5);
-    (clamped.min(cap), (max_scroll - clamped).min(cap))
+    if is_rtl {
+        let clamped = scroll_offset.clamp(-max_scroll, 0.0);
+        ((max_scroll + clamped).min(cap), (-clamped).min(cap))
+    } else {
+        let clamped = scroll_offset.clamp(0.0, max_scroll);
+        (clamped.min(cap), (max_scroll - clamped).min(cap))
+    }
 }
 
 /// Converts single-axis `(start_px, end_px)` over `viewport_extent` into normalized 4-stop alpha

@@ -113,6 +113,20 @@ public final class AppleVideoHost: VideoProvider, Sendable {
                     message: msg
                 )
             }
+            cb.on_pip_changed = { ctx, sid, gen, sessionId, active, rejected, requestGen in
+                guard let ctx else { return }
+                let host = Unmanaged<AppleVideoHost>.fromOpaque(ctx).takeUnretainedValue()
+                let s = host.currentSink()
+                guard s.emit_fn != nil else { return }
+                _ = VideoHostRegistration.emitPipChanged(
+                    sink: s,
+                    target: NvSurfaceToken(surface_id: sid, reload_gen: sid == 0 ? 0 : gen),
+                    sessionId: sessionId,
+                    active: active,
+                    rejected: rejected,
+                    requestGen: requestGen
+                )
+            }
             nv_video_apple_set_callbacks(registry, &cb)
         } else {
             nv_video_apple_clear_callbacks(registry, Unmanaged.passUnretained(self).toOpaque())

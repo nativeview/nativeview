@@ -69,8 +69,8 @@ impl SwipeRec {
                 for v in &mut self.velocity {
                     v.start(cx.ms());
                 }
-                if self.cfg.max_duration_ms > 0 {
-                    cx.rc.set_deadline(self.cfg.max_duration_ms);
+                if self.cfg.max_duration_ms.raw() > 0 {
+                    cx.rc.set_deadline(self.cfg.max_duration_ms.raw());
                 }
                 Step::Begin
             }
@@ -83,8 +83,8 @@ impl SwipeRec {
     }
 
     fn too_long(&self, cx: &StepCx<'_>) -> bool {
-        self.cfg.max_duration_ms > 0
-            && cx.ms().saturating_sub(self.start_ms) > u64::from(self.cfg.max_duration_ms)
+        self.cfg.max_duration_ms.raw() > 0
+            && cx.ms().saturating_sub(self.start_ms) > u64::from(self.cfg.max_duration_ms.raw())
     }
 
     pub(crate) fn moved(&mut self, cx: &mut StepCx<'_>) -> Step {

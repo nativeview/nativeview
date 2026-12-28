@@ -15,13 +15,14 @@ use nativeview_reactive::{
 };
 
 pub use super::window::{
-    decode_display_cutout_payload, decode_keyboard_insets_payload, decode_safe_area_insets_payload,
-    WindowTraitDispatch,
+    decode_display_corners_payload, decode_display_cutout_payload, decode_keyboard_insets_payload,
+    decode_safe_area_insets_payload, WindowTraitDispatch,
 };
 use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
-    BuiltinTraitSlot, BuiltinTraits, DisplayCutout, HostToolkit, KeyboardInsets, PlatformOs,
-    PointerKind, RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
+    BrowserViewportAlignment, BuiltinTraitSlot, BuiltinTraits, ColorScheme, DisplayCornerRadii,
+    DisplayCutout, HighContrast, HostToolkit, KeyboardInsets, PlatformOs, PointerKind, Printing,
+    RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
 
@@ -188,6 +189,13 @@ impl ReactiveTraitStore {
             notify();
         }
         true
+    }
+
+    /// Updates [`BrowserViewportAlignment`], notifying only subscribers reading that slot (and
+    /// `use_environment()` readers) when the sanitized alignment changes.
+    #[inline]
+    pub fn set_browser_viewport_alignment(&self, alignment: BrowserViewportAlignment) -> bool {
+        self.set::<BrowserViewportAlignment>(alignment)
     }
 
     /// Updates viewport dimensions with breakpoint-only reactivity (0 heap allocations in steady state).
@@ -455,6 +463,26 @@ impl WindowEventSink for ReactiveTraitStore {
     #[inline]
     fn set_display_cutout(&self, cutout: DisplayCutout) -> bool {
         self.set::<DisplayCutout>(cutout)
+    }
+
+    #[inline]
+    fn set_display_corners(&self, corners: DisplayCornerRadii) -> bool {
+        self.set::<DisplayCornerRadii>(corners)
+    }
+
+    #[inline]
+    fn set_color_scheme(&self, scheme: ColorScheme) -> bool {
+        self.set::<ColorScheme>(scheme)
+    }
+
+    #[inline]
+    fn set_high_contrast(&self, high_contrast: bool) -> bool {
+        self.set::<HighContrast>(high_contrast)
+    }
+
+    #[inline]
+    fn set_printing(&self, printing: bool) -> bool {
+        self.set::<Printing>(printing)
     }
 }
 

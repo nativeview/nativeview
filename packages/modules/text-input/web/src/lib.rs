@@ -21,8 +21,10 @@
 //! web.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
 //! ```
 
+mod attrs;
 #[cfg(target_arch = "wasm32")]
 mod events;
+pub(crate) mod rect;
 mod region;
 pub mod rich;
 pub mod sync;
@@ -37,11 +39,13 @@ use nativeview_backend_web::{
     ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
 use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::tables::{Interaction, paint_watched_slots};
+use nativeview_tables::tables::paint_watched_slots;
 use nativeview_text_input::{
-    effective_multiline, is_password_input, is_rich, region_of, InputKind, InputMode, TextInput, TextInputEvent,
-    TextInputEventBufExt, TextInputRef, TextSelection,
+    effective_multiline, is_password_input, is_rich, region_of, InputMode, TextInput,
+    TextInputEvent, TextInputEventBufExt, TextRectQuery, TextSelection,
 };
+#[cfg(target_arch = "wasm32")]
+use nativeview_text_input::InputKind;
 
 pub use region::TextRegionWebSystem;
 pub use rich::{RICH_STYLE_KEY, RICH_STYLE_RULES, write_rich_html};
@@ -53,17 +57,51 @@ pub use sync::{
 #[cfg(target_arch = "wasm32")]
 pub use sync::{read_dom_control_value, write_dom_control_value};
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static LIVE_SURFACES: std::cell::RefCell<
+        nativeview_abi::hash::HashMap<
+            u64,
+            (web_sys::Element, nativeview_backend_web::WebRootEventSinks),
+        >,
+    > = std::cell::RefCell::new(nativeview_abi::hash::HashMap::default());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn next_system_id() -> u64 {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// [`WebTableSystem`] plugin for [`TextInput`] (`nv.text_input`).
 ///
 /// Cloning shares the underlying [`InputSyncTracker`] and [`ImeCompositionGuard`] so callers and
 /// tests can inspect composition/echo state while registering the plugin on a `WebBackend`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(Default))]
 pub struct TextInputWebSystem {
+    #[cfg(target_arch = "wasm32")]
+    instance_id: u64,
     sync_tracker: Arc<Mutex<InputSyncTracker>>,
     mounted_nodes: Arc<Mutex<HashSet<NodeId>>>,
     ime: Arc<ImeCompositionGuard>,
     #[cfg(target_arch = "wasm32")]
     rich_fields: Arc<Mutex<rich::dom::RichFields>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Default for TextInputWebSystem {
+    fn default() -> Self {
+        Self {
+            #[cfg(target_arch = "wasm32")]
+            instance_id: next_system_id(),
+            sync_tracker: Arc::default(),
+            mounted_nodes: Arc::default(),
+            ime: Arc::default(),
+            #[cfg(target_arch = "wasm32")]
+            rich_fields: Arc::default(),
+        }
+    }
 }
 
 impl TextInputWebSystem {
@@ -140,74 +178,6 @@ impl TextInputWebSystem {
     }
 }
 
-fn sync_attr(ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, name: &str, value: &str) {
-    if value.is_empty() {
-        ctx.remove_attr(node, name);
-    } else {
-        ctx.set_attr(node, name, value);
-    }
-}
-
-fn sync_bool_attr(ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, name: &str, present: bool) {
-    if present {
-        ctx.set_attr(node, name, "");
-    } else {
-        ctx.remove_attr(node, name);
-    }
-}
-
-fn is_disabled(store: &NodeStore, node: NodeId) -> bool {
-    store.try_row::<Interaction>(node).is_some_and(|i| i.disabled())
-}
-
-/// Attributes of `<input>` and `<textarea>`, removed from an element that is neither.
-fn sync_control_attrs(
-    ctx: &mut WebSystemCommitCtx<'_>,
-    node: NodeId,
-    ti: TextInputRef<'_>,
-    rich: bool,
-) {
-    let im = match ti.input_mode() {
-        InputMode::Text => "",
-        mode => mode.whatwg_token(),
-    };
-    sync_attr(ctx, node, "inputmode", im);
-    if rich {
-        for name in [
-            "type", "pattern", "placeholder", "autocomplete", "minlength", "maxlength", "required", "readonly",
-        ] {
-            ctx.remove_attr(node, name);
-        }
-        return;
-    }
-    if !effective_multiline(ti) {
-        if is_password_input(ti) {
-            ctx.set_attr(node, "type", "password");
-        } else if ti.input_kind() == InputKind::Text {
-            ctx.remove_attr(node, "type");
-        } else {
-            ctx.set_attr(node, "type", ti.input_kind().keyword());
-        }
-        sync_attr(ctx, node, "pattern", ti.pattern());
-    } else {
-        ctx.remove_attr(node, "type");
-        ctx.remove_attr(node, "pattern");
-    }
-    sync_attr(ctx, node, "placeholder", ti.placeholder());
-    sync_attr(
-        ctx,
-        node,
-        "autocomplete",
-        ti.autofill().map_or("", |a| a.whatwg_token()),
-    );
-    sync_bool_attr(ctx, node, "required", ti.required());
-    sync_bool_attr(ctx, node, "readonly", ti.read_only());
-    let min_str = ti.min_length().map(|ml| ml.to_string());
-    sync_attr(ctx, node, "minlength", min_str.as_deref().unwrap_or(""));
-    let ml_str = ti.max_length().map(|ml| ml.to_string());
-    sync_attr(ctx, node, "maxlength", ml_str.as_deref().unwrap_or(""));
-}
-
 impl WebTableSystem for TextInputWebSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
@@ -233,6 +203,7 @@ impl WebTableSystem for TextInputWebSystem {
             | WebTableCaps::REMOVE_NODE
             | WebTableCaps::VALUE_CONTROL
             | WebTableCaps::SUBMIT_TARGET
+            | WebTableCaps::FRAME_HOOKS
     }
 
     #[inline]
@@ -346,17 +317,17 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
-        if let Some(ti) = store.try_row::<TextInput>(node) {
-            if let Some(c) = ti.placeholder_color() {
-                let _ = write!(
-                    out,
-                    "--nv-placeholder-color:rgba({},{},{},{:.4});",
-                    c.r(),
-                    c.g(),
-                    c.b(),
-                    f32::from(c.a()) / 255.0
-                );
-            }
+        if let Some(ti) = store.try_row::<TextInput>(node)
+            && let Some(c) = ti.placeholder_color()
+        {
+            let _ = write!(
+                out,
+                "--nv-placeholder-color:rgba({},{},{},{:.4});",
+                c.r(),
+                c.g(),
+                c.b(),
+                f32::from(c.a()) / 255.0
+            );
         }
     }
 
@@ -489,9 +460,9 @@ impl WebTableSystem for TextInputWebSystem {
         let in_region = rich && region_of(store, node).is_some();
         if rich {
             for (name, value) in rich::rich_attrs(ti, in_region) {
-                sync_attr(ctx, node, name, value.unwrap_or(""));
+                attrs::sync_attr(ctx, node, name, value.unwrap_or(""));
             }
-            let disabled = is_disabled(store, node);
+            let disabled = attrs::is_disabled(store, node);
             // In a region, the region takes the input.
             match (disabled, in_region) {
                 (true, _) => ctx.set_attr(node, "contenteditable", "false"),
@@ -506,7 +477,7 @@ impl WebTableSystem for TextInputWebSystem {
         }
         // Attributes first: changing `type` re-sanitizes `.value` and can reset the DOM
         // selection, so value and selection are written onto the final control type.
-        sync_control_attrs(ctx, node, ti, rich);
+        attrs::sync_control_attrs(ctx, node, ti, rich);
 
         let val = ti.value();
         let value_gen = ti.value_gen();
@@ -548,6 +519,17 @@ impl WebTableSystem for TextInputWebSystem {
             deferred,
             composing,
         );
+        {
+            let query = TextRectQuery::from_table_bounds(ti.rect_query_start(), ti.rect_query_end());
+            let mut tracker = self.lock_sync_tracker();
+            #[cfg(target_arch = "wasm32")]
+            if write_value || write_sel || value_written { tracker.bump_content_rev(); }
+            #[cfg(not(target_arch = "wasm32"))]
+            if write_value || write_sel { tracker.bump_content_rev(); }
+            if !ti.listeners().contains(TextInputEvent::SelectionRect) { tracker.on_selection_rect_unsubscribed(node); }
+            let _ = tracker.update_field_metrics(node, |dst| attrs::update_plain_metrics(store, node, ti, dst));
+            let _ = tracker.on_backend_rect_query_commit_with_bounds(node, query, ti.rect_query_gen());
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = ctx.live_element {
             let apply = write_sel.then_some(clamped_sel);
@@ -588,7 +570,10 @@ impl WebTableSystem for TextInputWebSystem {
         self.lock_mounted().remove(&node);
         self.lock_sync_tracker().remove(node);
         #[cfg(target_arch = "wasm32")]
-        rich::events::lock(&self.rich_fields).remove(node);
+        {
+            rich::events::lock(&self.rich_fields).remove(node);
+            events::clear_focused_rect_cache_for(node);
+        }
     }
 
     fn reset(&self) {
@@ -596,15 +581,46 @@ impl WebTableSystem for TextInputWebSystem {
         self.lock_sync_tracker().clear();
         self.ime.clear();
         #[cfg(target_arch = "wasm32")]
-        rich::events::lock(&self.rich_fields).clear();
+        {
+            rich::events::lock(&self.rich_fields).clear();
+            let removed = LIVE_SURFACES.with(|m| m.borrow_mut().remove(&self.instance_id));
+            events::clear_focused_rect_caches(removed.as_ref().map(|(r, _)| r));
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn after_live_commit(
+        &self,
+        store: &NodeStore,
+        live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
+    ) {
+        let surface = LIVE_SURFACES.with(|m| m.borrow().get(&self.instance_id).cloned());
+        let Some((root, sinks)) = surface else {
+            return;
+        };
+        events::flush_after_live_commit(
+            &self.sync_tracker,
+            &self.ime,
+            &self.rich_fields,
+            &root,
+            &sinks,
+            store,
+            live,
+        );
     }
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
         if !self.wants_root_listeners(ctx.state) {
             ctx.detach();
+            LIVE_SURFACES.with(|m| { m.borrow_mut().remove(&self.instance_id); });
+            events::clear_focused_rect_caches(Some(ctx.root));
             return;
         }
+        LIVE_SURFACES.with(|m| {
+            m.borrow_mut()
+                .insert(self.instance_id, (ctx.root.clone(), ctx.sinks.clone()));
+        });
         if ctx.is_attached() {
             return;
         }
@@ -618,7 +634,10 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn handle_key_before_app(&self, ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
-        events::handle_key_before_app(ctx, &self.rich_fields)
+    fn handle_key_after_app(
+        &self,
+        ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>,
+    ) -> bool {
+        events::handle_key_after_app(ctx, &self.rich_fields)
     }
 }

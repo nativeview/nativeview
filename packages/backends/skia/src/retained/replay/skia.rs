@@ -16,8 +16,8 @@ use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr};
 
 use nativeview_compositor::{
-    replay_scene_into, replay_scene_into_clipped, snap_world_rect, translate_rect, CompositorScene,
-    LocalPaintOp, ReplaySink,
+    replay_scene_into, replay_scene_into_clipped, replay_scene_into_filtered, snap_world_rect,
+    translate_rect, CompositorScene, LocalPaintOp, ReplayFilter, ReplaySink,
 };
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
@@ -58,6 +58,7 @@ impl SkiaReplaySink<'_> {
             &mut self.paints.gradient,
             &mut self.caches.grad_scratch,
             &mut self.caches.mask_scratch,
+            &mut self.caches.filter_scratch,
         );
     }
 }
@@ -90,7 +91,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
     #[inline] fn pop_clip_path(&mut self) { self.pop_scope(); }
     #[inline] fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) { self.scopes.push_shape_clip(rect, shape, border_width); }
     #[inline] fn pop_border_shape_clip(&mut self) { self.pop_scope(); }
-    #[inline] fn push_filter(&mut self, stages: &FilterStages) { self.scopes.push_filter(crate::gpu::skia::filters::filter_layer_paint(stages)); }
+    #[inline]
+    fn push_filter(&mut self, stages: &FilterStages) {
+        let paint = crate::gpu::skia::filters::filter_layer_paint_cached(self.caches, stages);
+        self.scopes.push_filter(paint, &mut self.caches.filter_scratch);
+    }
     #[inline] fn pop_filter(&mut self) { self.pop_scope(); }
 
     fn paint_backdrop_filter(
@@ -101,12 +106,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
         shape: Option<&BoxShape>,
         stages: &FilterStages,
     ) {
-        let pending = self.scopes.flush_for_before_background(self.canvas);
-        let opacity = pending.map_or(1.0, |(alpha, _)| alpha);
-        crate::gpu::skia::filters::draw_backdrop_filter(self.canvas, rect, radius, curve, shape, stages, opacity);
-        if let Some((_, saved)) = pending {
-            self.canvas.restore_to_count(saved);
-        }
+        self.scopes
+            .paint_backdrop_filter(self.canvas, self.caches, rect, radius, curve, shape, stages);
     }
 
     #[inline] fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) { self.scopes.push(DeferredScope::FadingEdge(rect, edges)); }
@@ -159,9 +160,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 ..
             }
         ) {
-            self.scopes.flush_for_before_background(self.canvas)
+            self.scopes
+                .flush_for_before_background(self.canvas, &self.caches.filter_scratch)
         } else {
-            self.scopes.flush_to_canvas(self.canvas);
+            self.scopes
+                .flush_to_canvas(self.canvas, &self.caches.filter_scratch);
             None
         };
 
@@ -274,6 +277,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     color,
                     corner_curve,
                     border_style,
+                    None,
                 );
             }
             LocalPaintOp::PushLocalClip { .. } | LocalPaintOp::PopLocalClip => {}
@@ -321,6 +325,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         inset_px,
                         color,
                         border_style,
+                        None,
                     );
                 }
             }
@@ -493,27 +498,73 @@ impl ReplaySink for SkiaReplaySink<'_> {
 
     #[inline]
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba) {
-        self.scopes.flush_to_canvas(self.canvas);
+        self.scopes.flush_to_canvas(self.canvas, &self.caches.filter_scratch);
         draw_fill_rrect(self.canvas, &mut self.paints.fill, rect, radius, color);
     }
 
     #[inline]
     fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {
-        self.scopes.flush_to_canvas(self.canvas);
+        self.scopes.flush_to_canvas(self.canvas, &self.caches.filter_scratch);
         draw_fill_rrect(self.canvas, &mut self.paints.fill, rect, 0.0, color);
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_scene_onto_skia_canvas(
-    scene: &CompositorScene,
-    canvas: &Canvas,
-    font_mgr: &FontMgr,
-    text_engine: &CosmicTextEngine,
-    caches: &mut SkiaRendererCaches,
-    scale_factor: f32,
-    plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
-    damage_bounds: Option<LayoutRect>,
+    scene: &CompositorScene, canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches, scale_factor: f32,
+    plugins: Option<crate::gpu::SkiaPluginContext<'_>>, damage_bounds: Option<LayoutRect>,
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    direct_context: Option<&mut DirectContext>,
+) {
+    paint_scene_onto_skia_target_inner(
+        scene, canvas, font_mgr, text_engine, caches, scale_factor, plugins, damage_bounds,
+        ReplayFilter::NONE, (0.0, 0.0), true,
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        direct_context,
+    );
+}
+
+/// Nested subtree replay used by [`crate::LayerPaintCtx::paint_scene_at`]: shares the active
+/// frame's caches without re-invoking `registry.begin_frame()` or sweeping `external_textures`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_scene_nested_onto_skia_target(
+    scene: &CompositorScene, canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches, scale_factor: f32,
+    plugins: Option<crate::gpu::SkiaPluginContext<'_>>, damage_bounds: Option<LayoutRect>,
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    direct_context: Option<&mut DirectContext>,
+) {
+    paint_scene_onto_skia_target_inner(
+        scene, canvas, font_mgr, text_engine, caches, scale_factor, plugins, damage_bounds,
+        ReplayFilter::NONE, (0.0, 0.0), false,
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        direct_context,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_scene_onto_skia_target_filtered(
+    scene: &CompositorScene, canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches, scale_factor: f32, origin_rect: LayoutRect,
+    filter: ReplayFilter<'_>, plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+) {
+    // Offscreen captures replay an already-committed frame: never advance plugin frame state or
+    // forget removed nodes (`begin_frame = false`) while the live surface keeps presenting.
+    paint_scene_onto_skia_target_inner(
+        scene, canvas, font_mgr, text_engine, caches, scale_factor, plugins, Some(origin_rect),
+        filter, (-origin_rect.x, -origin_rect.y), false,
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_scene_onto_skia_target_inner(
+    scene: &CompositorScene, canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches, scale_factor: f32,
+    plugins: Option<crate::gpu::SkiaPluginContext<'_>>, damage_bounds: Option<LayoutRect>,
+    filter: ReplayFilter<'_>, origin_offset: (f32, f32), begin_frame: bool,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
@@ -522,20 +573,26 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     if (scale - 1.0).abs() > f32::EPSILON {
         canvas.scale((scale, scale));
     }
+    if origin_offset.0.abs() > f32::EPSILON || origin_offset.1.abs() > f32::EPSILON {
+        canvas.translate(origin_offset);
+    }
 
     caches.sync_font_epoch(text_engine.font_epoch());
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
     #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
     let context_tag = 0u32;
-    if let Some((_, registry)) = plugins {
-        registry.begin_frame();
-        caches.forget_removed_nodes(registry.removed_nodes());
+    if begin_frame {
+        if let Some((_, registry)) = plugins {
+            registry.begin_frame();
+            caches.forget_removed_nodes(registry.removed_nodes());
+        }
+        if damage_bounds.is_none() {
+            caches.external_textures.begin_frame();
+        }
+        caches.mask_scratch.reset();
+        caches.filter_scratch.clear();
     }
-    if damage_bounds.is_none() {
-        caches.external_textures.begin_frame();
-    }
-    caches.mask_scratch.reset();
 
     let mut sink = SkiaReplaySink {
         canvas,
@@ -550,12 +607,21 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,
     };
-    if let Some(bounds) = damage_bounds {
+    if !filter.is_empty() {
+        let (width, height) = scene.viewport_size();
+        let bounds = damage_bounds.unwrap_or(LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: width.max(1.0),
+            height: height.max(1.0),
+        });
+        replay_scene_into_filtered(scene, bounds, filter, &mut sink);
+    } else if let Some(bounds) = damage_bounds {
         replay_scene_into_clipped(scene, bounds, &mut sink);
     } else {
         replay_scene_into(scene, &mut sink);
     }
-    if damage_bounds.is_none() {
+    if begin_frame && damage_bounds.is_none() {
         sink.caches.external_textures.sweep_unseen();
     }
     canvas.restore_to_count(saved);

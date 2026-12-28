@@ -8,9 +8,10 @@ use nativeview_blocks::blocks::{
     filter_and_sort_rows, partition_features, resolve_active_cycle, BillingCycle, DataTableRow,
     DataTableSortColumn, PricingFeature, SortDirection,
 };
-use nativeview_blocks::effects::{pill_indicator_bounds, NumberTickerSpring};
+use nativeview_blocks::effects::NumberTickerSpring;
 use nativeview_blocks::hooks::MediaBreakpoint;
 use nativeview_motion::SpringSpec;
+use nativeview_ui::{GlidePhase, GlideTrackState};
 
 fn bench_blocks(c: &mut Criterion) {
     c.bench_function("number_ticker_spring_step_120hz", |b| {
@@ -56,12 +57,25 @@ fn bench_blocks(c: &mut Criterion) {
         BillingCycle::new("yearly", "Yearly", 19.0, "per month", "$228 billed yearly"),
     ];
     let features: Vec<PricingFeature> = (0..10).map(|i| format!("Feature {i}").into()).collect();
-    c.bench_function("pricing_cycle_lookup_partition_and_pill", |b| {
+    let mut track = GlideTrackState::new().with_initial(Some("monthly"));
+    let _ = track.update(Some("yearly"), 16.0, false);
+    c.bench_function("pricing_cycle_lookup_partition_and_glide", |b| {
+        let mut t = 32.0;
         b.iter(|| {
+            t += 16.0;
             let active = resolve_active_cycle(&cycles, black_box("yearly"));
             let (vis, more) = partition_features(&features, black_box(4));
-            let bounds = pill_indicator_bounds(black_box(1), cycles.len(), black_box(false));
-            black_box((active.map(|c| c.amount), vis.len(), more.len(), bounds))
+            let snap = track.update(
+                Some(if (t as u64).is_multiple_of(32) { "monthly" } else { "yearly" }),
+                black_box(t),
+                false,
+            );
+            black_box((
+                active.map(|c| c.amount),
+                vis.len(),
+                more.len(),
+                snap.phase == GlidePhase::Gliding,
+            ))
         });
     });
 }

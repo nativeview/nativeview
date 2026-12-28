@@ -9,11 +9,14 @@
 
 use std::rc::Rc;
 
-use nativeview_reactive::{current_scope_id, on_node_cleanup_in_scope, ScopeId};
-use nativeview_store::NodeId;
+use nativeview_reactive::{
+    ScopeId, catch_boundary_panic, current_scope_id, in_scope, is_scope_alive, is_scope_faulted,
+    on_node_cleanup_in_scope, throw_error,
+};
+use nativeview_store::{NodeId, Transaction};
 use smallvec::SmallVec;
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::{MountCx, with_mount_cx};
 use crate::modifier::Modifier;
 
 /// The hooks a batch armed, with the scope each runs in.
@@ -24,6 +27,11 @@ pub(crate) type PendingHooks = SmallVec<[(ScopeId, Rc<dyn Fn()>); 4]>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PostDispatchHookId(u64);
 
+/// Opaque handle uniquely identifying one registered post-reconcile hook.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReconcileHookId(u64);
+
 struct PostDispatchHook {
     id: PostDispatchHookId,
     scope: ScopeId,
@@ -31,10 +39,18 @@ struct PostDispatchHook {
     handler: Rc<dyn Fn()>,
 }
 
-/// Reusable zero-alloc queue of scope-owned post-dispatch batch flush hooks.
+struct ReconcileHook {
+    id: ReconcileHookId,
+    scope: ScopeId,
+    node: NodeId,
+    handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+}
+
+/// Reusable zero-alloc queue of scope-owned post-dispatch batch flush and post-reconcile hooks.
 #[derive(Default)]
 pub(crate) struct PostDispatchQueue {
     hooks: SmallVec<[PostDispatchHook; 4]>,
+    reconcile_hooks: SmallVec<[ReconcileHook; 2]>,
     has_pending: bool,
     next_id: u64,
 }
@@ -107,6 +123,102 @@ impl PostDispatchQueue {
             i += 1;
         }
         out
+    }
+
+    pub(crate) fn add_reconcile_hook(
+        &mut self,
+        scope: ScopeId,
+        node: NodeId,
+        handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+    ) -> ReconcileHookId {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = ReconcileHookId(self.next_id);
+        self.reconcile_hooks.push(ReconcileHook {
+            id,
+            scope,
+            node,
+            handler,
+        });
+        id
+    }
+
+    pub(crate) fn remove_reconcile_hook(&mut self, id: ReconcileHookId) -> bool {
+        let Some(pos) = self.reconcile_hooks.iter().position(|h| h.id == id) else {
+            return false;
+        };
+        self.reconcile_hooks.remove(pos);
+        true
+    }
+
+    /// Runs all live post-reconcile hooks on connected nodes before transaction commit.
+    pub(crate) fn run_reconcile_hooks(&mut self, tx: &mut Transaction<'_>) -> bool {
+        if self.reconcile_hooks.is_empty() {
+            return false;
+        }
+        let mut live: SmallVec<[(ScopeId, NodeId, Rc<dyn Fn(&mut Transaction<'_>, NodeId)>); 4]> =
+            SmallVec::new();
+        let mut i = 0;
+        while i < self.reconcile_hooks.len() {
+            if !is_scope_alive(self.reconcile_hooks[i].scope) {
+                self.reconcile_hooks.remove(i);
+                continue;
+            }
+            live.push((
+                self.reconcile_hooks[i].scope,
+                self.reconcile_hooks[i].node,
+                Rc::clone(&self.reconcile_hooks[i].handler),
+            ));
+            i += 1;
+        }
+        let mut ran = false;
+        for (scope, node, handler) in live {
+            if !is_scope_alive(scope) || is_scope_faulted(scope) || !tx.store().is_connected(node) {
+                continue;
+            }
+            ran = true;
+            let outcome = in_scope(scope, || {
+                catch_boundary_panic(|| {
+                    (handler)(tx, node);
+                })
+            });
+            if let Err(captured) = outcome {
+                in_scope(scope, || {
+                    throw_error(captured);
+                });
+            }
+        }
+        ran
+    }
+}
+
+/// [`Modifier`] registering a scope-owned post-reconcile store observer on a mounted node.
+pub struct ReconcileEndModifier {
+    handler: Rc<dyn Fn(&mut Transaction<'_>, NodeId)>,
+}
+
+/// Creates a [`ReconcileEndModifier`] invoking `handler(&mut tx, node)` at the end of every
+/// [`crate::ReactiveSurface::reconcile`] pass while `node` stays connected (zero idle wakeups).
+pub fn on_reconcile_end(
+    handler: impl Fn(&mut Transaction<'_>, NodeId) + 'static,
+) -> ReconcileEndModifier {
+    ReconcileEndModifier {
+        handler: Rc::new(handler),
+    }
+}
+
+impl Modifier for ReconcileEndModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let cur_scope = current_scope_id();
+        let node_scope = cx.node_scope(node).unwrap_or(cur_scope);
+        let id = cx
+            .events
+            .post_dispatch
+            .add_reconcile_hook(cur_scope, node, self.handler);
+        on_node_cleanup_in_scope(cur_scope, node_scope, move |payload, _| {
+            let _ = with_mount_cx(payload, |cx| {
+                cx.events.post_dispatch.remove_reconcile_hook(id);
+            });
+        });
     }
 }
 

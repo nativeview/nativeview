@@ -22,7 +22,7 @@ mod native {
         for i in 0..16u32 {
             let n = tx.create();
             tx.edit::<CameraPreviewTable>(n)
-                .session_id(i + 1)
+                .session_id(nativeview_camera::CameraSessionId(i + 1))
                 .fit(if i % 2 == 0 {
                     CameraResizeMode::Cover
                 } else {

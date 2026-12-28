@@ -240,7 +240,7 @@ pub mod ffi {
             kind: u16,
             /// Edge expansion rule.
             expand: SyncMarkExpand,
-            /// Mark value (`None` clears the mark).
+            /// Mark value (omitting it clears the mark).
             value: Option<SyncValue>,
         },
     }

@@ -6,15 +6,15 @@ use nativeview_backend_tui::{
     unpremultiply_rgba_into, CellRect,
 };
 use nativeview_charts::axes::{AxisLayout, PlotRect};
-use nativeview_charts::geometry::compute_value_axis;
-use nativeview_charts::{ChartKind, ChartPalette, ChartSelection, ChartSpec};
+use nativeview_charts::geometry::{compute_secondary_value_axis, compute_value_axis};
+use nativeview_charts::{ChartColorSlot, ChartKind, ChartPalette, ChartSelection, ChartSpec};
 use tiny_skia::{
     Color, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash,
     Transform,
 };
 
 use crate::cartesian::{rasterize_bars, rasterize_lines};
-use crate::regions::{rasterize_heatmap, rasterize_treemap};
+use crate::regions::{rasterize_heatmap, rasterize_pie, rasterize_treemap};
 
 /// Upper pixel edge cap for a single terminal chart raster surface.
 pub(crate) const MAX_CHART_EDGE: u32 = 2048;
@@ -50,6 +50,7 @@ pub(crate) struct ChartRenderParams<'a> {
     pub spec: &'a ChartSpec,
     pub palette: &'a ChartPalette,
     pub selected: Option<ChartSelection>,
+    pub hovered: Option<ChartSelection>,
     pub cols: u16,
     pub rows: u16,
     pub rec_px_w: u32,
@@ -149,6 +150,7 @@ pub(crate) struct MarginLayout {
     pub plot_rect: CellRect,
     pub legend_row: Option<u16>,
     pub left_label_cols: u16,
+    pub right_label_cols: u16,
     pub bottom_x_row: Option<u16>,
     pub bottom_title_row: Option<u16>,
 }
@@ -173,9 +175,17 @@ fn compute_vertical_margins(spec: &ChartSpec, cols: u16, rows: u16) -> VerticalM
     }
     let mut top: u16 = 0;
     let mut legend_row = None;
-    let has_legend = spec.show_legend
+    let has_pie_legend = spec.show_legend
+        && matches!(spec.kind, ChartKind::Pie | ChartKind::Donut)
+        && spec.series.first().is_some_and(|s| {
+            s.points.iter().enumerate().any(|(i, p)| {
+                !p.label.is_empty() || spec.x_labels.get(i).is_some_and(|l| !l.is_empty())
+            })
+        });
+    let has_legend = (spec.show_legend
         && spec.kind.is_cartesian()
-        && spec.series.iter().any(|s| !s.name.is_empty());
+        && spec.series.iter().any(|s| !s.name.is_empty()))
+        || has_pie_legend;
     if has_legend && rows >= 4 {
         legend_row = Some(top);
         top += 1;
@@ -186,7 +196,7 @@ fn compute_vertical_margins(spec: &ChartSpec, cols: u16, rows: u16) -> VerticalM
     let mut bottom_x_row = None;
     let wants_x_axis = match spec.kind {
         ChartKind::Heatmap => !spec.x_labels.is_empty(),
-        ChartKind::Treemap | ChartKind::Sparkline => false,
+        ChartKind::Treemap | ChartKind::Sparkline | ChartKind::Pie | ChartKind::Donut => false,
         _ => spec.show_axes,
     };
     if wants_x_axis && rows.saturating_sub(top + bottom) >= 3 {
@@ -213,6 +223,7 @@ fn compute_cell_margins(
     rows: u16,
     vert: VerticalMargins,
     axis: Option<&AxisLayout>,
+    right_axis: Option<&AxisLayout>,
     mode_2027: bool,
 ) -> MarginLayout {
     if spec.kind == ChartKind::Sparkline || cols < 4 || rows < 2 {
@@ -220,6 +231,7 @@ fn compute_cell_margins(
             plot_rect: CellRect::new(0, 0, cols, rows),
             legend_row: None,
             left_label_cols: 0,
+            right_label_cols: 0,
             bottom_x_row: None,
             bottom_title_row: None,
         };
@@ -227,7 +239,7 @@ fn compute_cell_margins(
 
     let pad_l = u16::from(cols >= 16);
     let raw_left: u16 = match spec.kind {
-        ChartKind::Treemap | ChartKind::Sparkline => 0,
+        ChartKind::Treemap | ChartKind::Sparkline | ChartKind::Pie | ChartKind::Donut => 0,
         ChartKind::Heatmap => {
             if spec.y_labels.is_empty() {
                 0
@@ -272,7 +284,25 @@ fn compute_cell_margins(
     };
     let max_left = cols.saturating_sub(4).min(cols / 3);
     let left_label_cols = raw_left.min(max_left);
-    let right_pad = u16::from(cols >= 16 && spec.kind != ChartKind::Treemap);
+    let raw_right: u16 = if spec.show_axes && spec.kind == ChartKind::Composed {
+        right_axis.map_or(0, |a| {
+            a.ticks
+                .iter()
+                .map(|t| str_display_width(&t.label, mode_2027).min(8))
+                .max()
+                .unwrap_or(0) as u16
+                + 1
+        })
+    } else {
+        0
+    };
+    let max_right = cols.saturating_sub(left_label_cols + 4).min(cols / 4);
+    let right_label_cols = raw_right.min(max_right);
+    let right_pad = if right_label_cols > 0 {
+        right_label_cols
+    } else {
+        u16::from(cols >= 16 && spec.kind != ChartKind::Treemap)
+    };
 
     let plot_w = cols.saturating_sub(left_label_cols + right_pad).max(1);
     let plot_h = rows.saturating_sub(vert.top + vert.bottom).max(1);
@@ -280,6 +310,7 @@ fn compute_cell_margins(
         plot_rect: CellRect::new(left_label_cols, vert.top, plot_w, plot_h),
         legend_row: vert.legend_row,
         left_label_cols,
+        right_label_cols,
         bottom_x_row: vert.bottom_x_row,
         bottom_title_row: vert.bottom_title_row,
     }
@@ -290,6 +321,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
         spec,
         palette,
         selected,
+        hovered,
         cols,
         rows,
         rec_px_w,
@@ -307,45 +339,73 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
     let is_horizontal_bar =
         spec.horizontal && matches!(spec.kind, ChartKind::Bar | ChartKind::StackedBar);
     let needs_axis = spec.kind.is_cartesian() || spec.kind == ChartKind::Sparkline;
-    let axis_opt = needs_axis.then(|| {
-        // Choose tick count from available axis span (cols for horizontal bars, plot rows
-        // otherwise: 2 ticks for <= 3 rows, 4 ticks for 4–7 rows, 6 ticks for >= 8 rows).
-        let max_ticks = if is_horizontal_bar {
-            usize::from((cols / 10).clamp(2, 6))
-        } else {
-            match est_plot_h {
-                0..=3 => 2,
-                4..=7 => 4,
-                _ => 6,
-            }
-        };
-        compute_value_axis(spec, max_ticks)
-    });
+    let max_ticks = if is_horizontal_bar {
+        usize::from((cols / 10).clamp(2, 6))
+    } else {
+        match est_plot_h {
+            0..=3 => 2,
+            4..=7 => 4,
+            _ => 6,
+        }
+    };
+    let axis_opt = needs_axis.then(|| compute_value_axis(spec, max_ticks));
+    let right_axis_opt = (needs_axis && spec.has_secondary_y_axis())
+        .then(|| compute_secondary_value_axis(spec, max_ticks));
 
-    let margins = compute_cell_margins(spec, cols, rows, vert, axis_opt.as_ref(), mode_2027);
+    let margins = compute_cell_margins(
+        spec,
+        cols,
+        rows,
+        vert,
+        axis_opt.as_ref(),
+        right_axis_opt.as_ref(),
+        mode_2027,
+    );
     let plot_rect = margins.plot_rect;
     let mut labels = Vec::new();
 
     if let Some(ly) = margins.legend_row {
         let mut cx = plot_rect.x;
-        for s in &spec.series {
-            if s.name.is_empty() {
-                continue;
+        let mut push_item = |name: &str, slot: ChartColorSlot| -> bool {
+            if name.is_empty() {
+                return true;
             }
-            let swatch_fg = ensure_min_contrast(rgba_to_color(palette.color(s.color_slot)), bg, 3.0);
+            let swatch_fg = ensure_min_contrast(rgba_to_color(palette.color(slot)), bg, 3.0);
             if cx + 2 >= cols {
-                break;
+                return false;
             }
             push_stamp(&mut labels, cx, ly, cols, rows, swatch_fg, true, "■".to_owned());
             cx = cx.saturating_add(2);
             let avail = usize::from(cols.saturating_sub(cx));
             if avail == 0 {
-                break;
+                return false;
             }
-            let name = truncate_to_display_cols(&s.name, avail.min(16), mode_2027);
-            let name_len = str_display_width(&name, mode_2027) as u16;
-            push_stamp(&mut labels, cx, ly, cols, rows, muted_fg, false, name);
+            let truncated = truncate_to_display_cols(name, avail.min(16), mode_2027);
+            let name_len = str_display_width(&truncated, mode_2027) as u16;
+            push_stamp(&mut labels, cx, ly, cols, rows, muted_fg, false, truncated);
             cx = cx.saturating_add(name_len).saturating_add(2);
+            true
+        };
+        if matches!(spec.kind, ChartKind::Pie | ChartKind::Donut) {
+            if let Some(first) = spec.series.first() {
+                for (i, pt) in first.points.iter().enumerate() {
+                    let lbl = if !pt.label.is_empty() {
+                        pt.label.as_str()
+                    } else {
+                        spec.x_labels.get(i).map(String::as_str).unwrap_or("")
+                    };
+                    let slot = pt.color_slot.unwrap_or_else(|| ChartColorSlot::series(i));
+                    if !push_item(lbl, slot) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            for s in &spec.series {
+                if !push_item(&s.name, s.color_slot) {
+                    break;
+                }
+            }
         }
     }
 
@@ -378,14 +438,17 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
     let plot = PlotRect::new(0.0, pad_y, px_w as f32, (px_h as f32 - 2.0 * pad_y).max(1.0));
 
     match spec.kind {
-        ChartKind::Bar | ChartKind::StackedBar => {
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::Composed => {
             if let Some(axis) = axis_opt.as_ref() {
                 rasterize_bars(
                     spec,
                     palette,
                     plot,
                     axis,
+                    right_axis_opt.as_ref(),
                     &margins,
+                    selected,
+                    hovered,
                     cols,
                     rows,
                     muted_fg,
@@ -393,7 +456,43 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                     &mut pixmap,
                     &mut labels,
                 );
+                if spec.kind == ChartKind::Composed {
+                    rasterize_lines(
+                        spec,
+                        palette,
+                        plot,
+                        axis,
+                        right_axis_opt.as_ref(),
+                        &margins,
+                        selected,
+                        hovered,
+                        cols,
+                        rows,
+                        px_w,
+                        px_h,
+                        muted_fg,
+                        mode_2027,
+                        &mut pixmap,
+                        &mut labels,
+                    );
+                }
             }
+        }
+        ChartKind::Pie | ChartKind::Donut => {
+            rasterize_pie(
+                spec,
+                palette,
+                plot,
+                plot_rect,
+                selected,
+                hovered,
+                allow_inner_text,
+                mode_2027,
+                cols,
+                rows,
+                &mut pixmap,
+                &mut labels,
+            );
         }
         ChartKind::Line | ChartKind::Area | ChartKind::Sparkline => {
             if let Some(axis) = axis_opt.as_ref() {
@@ -402,7 +501,10 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                     palette,
                     plot,
                     axis,
+                    right_axis_opt.as_ref(),
                     &margins,
+                    selected,
+                    hovered,
                     cols,
                     rows,
                     px_w,
@@ -421,6 +523,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                 plot,
                 plot_rect,
                 selected,
+                hovered,
                 allow_inner_text,
                 mode_2027,
                 cols,
@@ -436,6 +539,7 @@ pub(crate) fn render_chart_surface(params: ChartRenderParams<'_>) -> Option<Cach
                 plot,
                 &margins,
                 selected,
+                hovered,
                 allow_inner_text,
                 mode_2027,
                 cols,

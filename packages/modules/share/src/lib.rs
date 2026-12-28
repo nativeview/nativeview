@@ -41,7 +41,7 @@ use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_SHARE};
 pub use contract::{
     is_in_share_contract_scope, validate_share_file_path, validate_share_payload,
     validate_share_payload_if_unchecked, validate_share_url, ShareRules,
-    MAX_SHARE_ACTIVITY_TYPE_BYTES, MAX_SHARE_FILE_PATHS, MAX_SHARE_FILE_PATH_BYTES,
+    MAX_SHARE_ACTIVITY_TYPE_BYTES, MAX_SHARE_FILE_PATHS, MAX_SHARE_FILE_PATH_BYTES, MAX_SHARE_FILE_NAME_BYTES,
     MAX_SHARE_SUBJECT_BYTES, MAX_SHARE_TEXT_BYTES, MAX_SHARE_TITLE_BYTES, MAX_SHARE_URL_BYTES,
     SHARE_POLICY,
 };
@@ -52,7 +52,7 @@ pub use devtools::{SHARE_PLUGIN_ID, register_share_devtools, share_devtools_plug
 pub use native::NativeShare;
 pub use spec::{
     box_share_host_ops, DirectShareClient, NvModShareHostOps, ShareAsyncBackend, ShareBackend,
-    ShareContract, ShareOutcome, SharePayload, ShareProvider, ShareResult, ShareService,
+    ShareContract, ShareFile, ShareOutcome, SharePayload, ShareProvider, ShareResult, ShareService,
     NV_MOD_SHARE_SCHEMA_HASH, NV_MOD_SHARE_SERVICE_ID,
 };
 
@@ -81,63 +81,7 @@ pub enum ShareError {
     Status(NvModStatus),
 }
 
-const SHARE_ERROR_STATUS_MAP: &[(u8, ShareError, NvModStatus)] = &[
-    (1, ShareError::Validation, NvModStatus::InvalidArg),
-    (2, ShareError::Unsupported, NvModStatus::Unsupported),
-    (3, ShareError::PermissionDenied, NvModStatus::PermissionDenied),
-    (4, ShareError::Cancelled, NvModStatus::Cancelled),
-    (5, ShareError::Io, NvModStatus::IoError),
-    (6, ShareError::Internal, NvModStatus::InternalError),
-];
-
-impl ShareError {
-    #[inline]
-    const fn kind_id(self) -> u8 {
-        match self {
-            Self::Validation => 1,
-            Self::Unsupported => 2,
-            Self::PermissionDenied => 3,
-            Self::Cancelled => 4,
-            Self::Io => 5,
-            Self::Internal => 6,
-            Self::Status(_) => 0,
-        }
-    }
-
-    /// Converts this error back into its canonical [`NvModStatus`].
-    #[must_use]
-    #[inline]
-    pub const fn status(self) -> NvModStatus {
-        if let Self::Status(st) = self {
-            return st;
-        }
-        let target = self.kind_id();
-        let mut i = 0;
-        while i < SHARE_ERROR_STATUS_MAP.len() {
-            let (id, _, st) = SHARE_ERROR_STATUS_MAP[i];
-            if id == target {
-                return st;
-            }
-            i += 1;
-        }
-        NvModStatus::InternalError
-    }
-}
-
-impl From<NvModStatus> for ShareError {
-    #[inline]
-    fn from(status: NvModStatus) -> Self {
-        let mut i = 0;
-        while i < SHARE_ERROR_STATUS_MAP.len() {
-            let (_, err, st) = SHARE_ERROR_STATUS_MAP[i];
-            if st as i32 == status as i32 {
-                return err;
-            }
-            i += 1;
-        }
-        Self::Status(status)
-    }
-}
+nativeview_abi::impl_standard_mod_error!(ShareError);
 
 impl From<ShareError> for NvModStatus {
     #[inline]
@@ -172,6 +116,20 @@ impl SharePayload {
             url: None,
             file_paths: Vec::new(),
             subject: None,
+            attachment: None,
+        }
+    }
+
+    /// Shares a file directly from an owned buffer, without copying its contents.
+    #[must_use]
+    pub fn bytes(data: Vec<u8>, name: impl Into<String>, mime_type: impl Into<String>) -> Self {
+        Self {
+            attachment: Some(ShareFile {
+                name: name.into(),
+                mime_type: mime_type.into(),
+                data,
+            }),
+            ..Self::empty()
         }
     }
 

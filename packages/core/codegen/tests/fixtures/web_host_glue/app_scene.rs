@@ -107,6 +107,13 @@ pub fn scene_hibernate(id: u32, hibernate: bool) -> String {
 }
 
 #[wasm_bindgen]
+pub fn scene_progress() -> bool {
+    use nativeview_app_scene::AppProgress::*;
+    [Normal(255), Error(0), Indeterminate, Warning(33), Clear]
+        .into_iter().all(|progress| scene().set_app_progress(progress).is_ok())
+}
+
+#[wasm_bindgen]
 pub fn scene_badge(label: Option<String>) -> String {
     format!("{:?}", scene().set_app_badge(label))
 }

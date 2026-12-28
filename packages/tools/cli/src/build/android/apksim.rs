@@ -45,13 +45,24 @@ pub(crate) fn detect_android_cli() -> Result<PathBuf, String> {
 }
 
 /// Builds the argument vector passed to `android` for launching `apk_path` in `apksim`.
-///
-/// Format: `android apksim -- <apk> [--profile <name>] [--headless] [extra_args...] [-- --es pair_connect <uri> [--es pair_token <tok>]]`.
 pub(crate) fn apksim_launch_args(
     apk_path: &Path,
     profile: Option<&str>,
     headless: bool,
     pair_uri: Option<&str>,
+    extra_args: &[String],
+) -> Vec<String> {
+    apksim_launch_args_with_route(apk_path, profile, headless, pair_uri, None, extra_args)
+}
+
+/// Builds the argument vector passed to `android` for launching `apk_path` in `apksim`, passing
+/// any initial `route` as an application `--es route <route>` intent extra after `--`.
+pub(crate) fn apksim_launch_args_with_route(
+    apk_path: &Path,
+    profile: Option<&str>,
+    headless: bool,
+    pair_uri: Option<&str>,
+    route: Option<&str>,
     extra_args: &[String],
 ) -> Vec<String> {
     let mut args = vec![
@@ -67,15 +78,24 @@ pub(crate) fn apksim_launch_args(
         args.push("--headless".to_owned());
     }
     args.extend(extra_args.iter().cloned());
-    if let Some(uri) = pair_uri.map(str::trim).filter(|s| !s.is_empty()) {
+    let clean_pair = pair_uri.map(str::trim).filter(|s| !s.is_empty());
+    let clean_route = route.map(str::trim).filter(|s| !s.is_empty());
+    if clean_pair.is_some() || clean_route.is_some() {
         args.push("--".to_owned());
-        args.push("--es".to_owned());
-        args.push("pair_connect".to_owned());
-        args.push(uri.to_owned());
-        if let Some(tok) = extract_pair_token(uri) {
+        if let Some(uri) = clean_pair {
             args.push("--es".to_owned());
-            args.push("pair_token".to_owned());
-            args.push(tok);
+            args.push("pair_connect".to_owned());
+            args.push(uri.to_owned());
+            if let Some(tok) = extract_pair_token(uri) {
+                args.push("--es".to_owned());
+                args.push("pair_token".to_owned());
+                args.push(tok);
+            }
+        }
+        if let Some(r) = clean_route {
+            args.push("--es".to_owned());
+            args.push("route".to_owned());
+            args.push(r.to_owned());
         }
     }
     args
@@ -98,11 +118,12 @@ pub(crate) fn run_android_apksim(
     profile: Option<&str>,
     headless: bool,
     pair_uri: Option<&str>,
+    route: Option<&str>,
     extra_args: &[String],
 ) -> Result<(), String> {
     ensure_apksim_host()?;
     let android_cli = detect_android_cli()?;
-    let args = apksim_launch_args(apk_path, profile, headless, pair_uri, extra_args);
+    let args = apksim_launch_args_with_route(apk_path, profile, headless, pair_uri, route, extra_args);
     let profile_label = profile.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("phone");
     println!(
         "==> Launching {} in `android apksim` (profile={profile_label}{})...",

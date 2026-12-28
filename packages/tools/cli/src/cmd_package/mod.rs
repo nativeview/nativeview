@@ -20,7 +20,7 @@ use crate::build::package::android::{
     format_android_package_plan, package_android_app, AndroidPackageSpec,
 };
 use crate::build::package::ios::{
-    export_method_from_manifest, format_ios_package_plan, ios_sim_zip_path,
+    format_ios_package_plan, ios_sim_zip_path,
     package_ios_sim_zip_pure_rust, record_ios_package_manifest, resolve_ios_asc_auth_key,
     resolve_provisioning_profile_specifier, IosArchiveSigningOptions, IosManifestInputs,
 };
@@ -559,7 +559,7 @@ pub(crate) fn run_package_command(args: PackageArgs, cwd: &Path) -> Result<Strin
             Ok(format_packaged_summary(&manifest_path, &out.artifacts))
         }
         BuildTarget::Ios => {
-            let export_method = export_method_from_manifest(manifest.package.ios.export_method);
+            let export_method = manifest.package.ios.export_method;
             let build_num = args.build_number.as_deref().map(validate_build_number).transpose()?;
             let team = args
                 .team

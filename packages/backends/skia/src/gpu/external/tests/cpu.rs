@@ -219,7 +219,7 @@ fn external_texture_visual_opacity_odd_nv12_3x3_and_rec709_limited() {
             color_range: FrameColorRange::Video,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 1,
             frame_seq: 1,
             planes,
@@ -250,10 +250,12 @@ fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sw
     }
 
     struct BadgePaintSystem;
-    impl SkiaTableSystem for BadgePaintSystem {
+    impl crate::CompositorTableSystem for BadgePaintSystem {
         fn slot(&self) -> TableSlot {
             BadgePaintTable::slot()
         }
+    }
+    impl SkiaTableSystem for BadgePaintSystem {
         fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
             if !store.try_row::<BadgePaintTable>(node).is_some_and(|r| r.enabled()) {
                 return false;
@@ -450,7 +452,7 @@ fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
                 transfer: FrameTransfer::Srgb,
                 rotation_deg: 0,
                 mirrored: false,
-                source_id: 1,
+                source_id: FrameSourceId(1),
                 timestamp_ns: 1,
                 frame_seq: 1,
                 planes,

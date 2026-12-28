@@ -375,7 +375,7 @@ fn remote_action_codes_are_dense_round_trip_and_name_stable() {
         None
     );
     assert_eq!(RemoteAction::from_code(u8::MAX), None);
-    assert_eq!(size_of::<RemoteAction>(), 2);
+    assert_eq!(size_of::<RemoteAction>(), 8);
     assert_eq!(DecimalDigit::new(10), None);
     assert_eq!(DecimalDigit::from_ascii(b'x'), None);
     assert_eq!(

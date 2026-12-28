@@ -165,4 +165,36 @@ class NvBorderShapeTest : RendererTestBase() {
             assertTrue("no yellow child pixel at ($x, $y)", Color.blue(bmp.getPixel(x, y)) > 100)
         }
     }
+
+    @Test
+    fun boxShapePathFillRuleSelectsWindingVsEvenOdd() {
+        BoxShapeNative.setTestBackend(ConcaveShape)
+        fun encodeStar(nonZero: Boolean): ByteArray {
+            val pts = arrayOf(50f to 0f, 80f to 100f, 0f to 38f, 100f to 38f, 20f to 100f)
+            val buf = ByteBuffer.allocate((2 + pts.size * 5 + 1) * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(if (nonZero) BoxShapeNative.TAG_PATH_NONZERO else 7)
+            buf.putInt(pts.size + 1)
+            pts.forEachIndexed { idx, (x, y) ->
+                buf.putInt(if (idx == 0) 0 else 1)
+                buf.putFloat(0f); buf.putFloat(x)
+                buf.putFloat(0f); buf.putFloat(y)
+            }
+            buf.putInt(4) // CMD_CLOSE
+            return buf.array()
+        }
+
+        val nz = encodeStar(true)
+        val eo = encodeStar(false)
+        assertTrue(BoxShapeNative.isNonZeroFillRule(nz))
+        assertFalse(BoxShapeNative.isNonZeroFillRule(eo))
+        assertTrue(BoxShapeNative.isNonZeroFillRule(ByteBuffer.wrap(nz)))
+        assertFalse(BoxShapeNative.isNonZeroFillRule(ByteBuffer.wrap(eo)))
+
+        val path = android.graphics.Path()
+        assertTrue(io.github.nativeview.android.internal.NvBoxContour.shapePath(path, nz, 0f, 0f, 100f, 100f, 0f, 1f))
+        assertEquals(android.graphics.Path.FillType.WINDING, path.fillType)
+
+        assertTrue(io.github.nativeview.android.internal.NvBoxContour.shapePath(path, eo, 0f, 0f, 100f, 100f, 0f, 1f))
+        assertEquals(android.graphics.Path.FillType.EVEN_ODD, path.fillType)
+    }
 }

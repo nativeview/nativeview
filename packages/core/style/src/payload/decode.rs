@@ -248,6 +248,9 @@ fn decode_layout_table(view: RowPatchView<'_>, out: &mut TypedStyle) {
     if prop_written(m, Layout::CONTAINER_TYPE) {
         *out = core::mem::take(out).container_type(Layout::CONTAINER_TYPE.get(r));
     }
+    if prop_written(m, Layout::ORDER) {
+        *out = core::mem::take(out).order(Layout::ORDER.get(r));
+    }
     if prop_written(m, Layout::SCROLL_SNAP_ALIGN) {
         *out = core::mem::take(out).scroll_snap_align(Layout::SCROLL_SNAP_ALIGN.get(r));
     }
@@ -295,6 +298,9 @@ fn decode_visual_table(
     }
     if prop_written(m, Visual::BORDER_RADIUS) {
         *out = core::mem::take(out).radius(Visual::BORDER_RADIUS.get(r));
+    }
+    if prop_written(m, Visual::CORNER_RADIUS_MODE) {
+        *out = core::mem::take(out).corner_radius_mode(Visual::CORNER_RADIUS_MODE.get(r));
     }
     // A round shape and a curve each reset the other, and a constant always writes both: the round
     // shape goes first, so that a squircle stays, and every other shape goes last.
@@ -429,6 +435,9 @@ fn decode_typography_table(
     }
     if prop_written(m, Typography::TEXT_DECORATION_STYLE) {
         *out = core::mem::take(out).text_decoration_style(Typography::TEXT_DECORATION_STYLE.get(r));
+    }
+    if prop_written(m, Typography::TEXT_WRAP) {
+        *out = core::mem::take(out).text_wrap(Typography::TEXT_WRAP.get(r));
     }
 }
 

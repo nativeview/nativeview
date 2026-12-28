@@ -2,8 +2,8 @@ use crate::{
     constant_time_eq, format_cert_hash_hex, format_wire_uri, parse_cert_hash_hex, parse_wire_uri,
     NvWireChannel, NvWireClientSession, NvWireClientState, NvWireError, NvWireFrame,
     NvWireFrameRef, NvWireHeader, NvWireHello, NvWireHelloAck, NvWireIngestOutcome,
-    NvWireKind, NvWireRejectReason, NvWireTransportKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
-    NV_WIRE_FLAG_XXH64, NV_WIRE_HEADER_SIZE,
+    NvWireKind, NvWireRejectReason, NvWireTransportKind, WireSessionId,
+    DEFAULT_MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_XXH64, NV_WIRE_HEADER_SIZE,
 };
 
 #[test]
@@ -91,7 +91,7 @@ fn handshake_uri_and_session_roundtrip() {
         NvWireKind::HelloAck,
         1,
         NvWireHelloAck {
-            session_id: 77,
+            session_id: WireSessionId(77),
             schema_version: 2,
             server_capabilities: 0x0F,
         }
@@ -147,7 +147,7 @@ fn handshake_uri_and_session_roundtrip() {
     );
 
     let mut bad_ack = NvWireHelloAck {
-        session_id: 9,
+        session_id: WireSessionId(9),
         schema_version: 2,
         server_capabilities: 0x0F,
     }
@@ -165,7 +165,7 @@ fn handshake_uri_and_session_roundtrip() {
         NvWireKind::HelloAck,
         1,
         NvWireHelloAck {
-            session_id: 0,
+            session_id: WireSessionId(0),
             schema_version: 2,
             server_capabilities: 0,
         }
@@ -182,7 +182,7 @@ fn handshake_uri_and_session_roundtrip() {
         NvWireKind::HelloAck,
         2,
         NvWireHelloAck {
-            session_id: 10,
+            session_id: WireSessionId(10),
             schema_version: 99,
             server_capabilities: 0,
         }

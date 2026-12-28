@@ -107,7 +107,7 @@ use std::mem::size_of;
 pub use frame::{
     CameraFrameProcessor, CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease,
     ExternalTextureId, FrameBackingKind, FrameBackpressureGate, FrameColorRange, FrameColorSpace,
-    FrameLease, FramePermit, FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot,
+    FrameLease, FramePermit, FramePixelFormat, FrameSourceId, FrameTransfer, FrameWakeFn, LatestFrameSlot,
     NvFrameMapCpuFn, NvFramePlane, NvFrameReleaseFn, NvFrameRetainFn, NvFrameUnmapCpuFn,
     NvMappedPlane, NvVideoFrame, OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES,
     MAX_IN_FLIGHT_FRAMES, NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED,
@@ -179,12 +179,15 @@ pub use negotiate::{
     NegotiatedSummary, UnsatisfiedConstraint,
 };
 pub use orientation::{
-    map_sensor_point_to_view, map_sensor_rect_to_view, map_view_point_to_sensor,
-    normalize_right_angle, resolve_preview_transform, NormalizedRect, ResolvedPreviewTransform,
+    map_sensor_point_to_view, map_sensor_point_to_view_framed, map_sensor_rect_to_view,
+    map_sensor_rect_to_view_framed, map_view_point_to_sensor, map_view_point_to_sensor_framed,
+    map_visible_view_point_to_sensor_framed, normalize_right_angle, resolve_preview_transform,
+    NormalizedRect, ResolvedPreviewTransform,
 };
 pub use table::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent, CameraPreviewTable,
-    CameraResizeMode, ImageSampling,
+    CameraPreviewTableValue, CameraResizeMode, CameraSessionId, Framing, ImageFit, ImageSampling,
+    ObjectPosition, ViewBox,
 };
 
 /// Event id of [`CameraEvent::DeviceListChanged`], for `use_direct_event`.

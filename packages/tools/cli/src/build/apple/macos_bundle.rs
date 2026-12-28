@@ -405,7 +405,7 @@ fn package_macos_app_bundle_inner(
         && cfg!(target_os = "macos")
         && crate::build::package::macos_universal::is_macho_binary(&executable_path)
     {
-        ensure_macos_frameworks_rpath(&executable_path)?;
+        super::ensure_frameworks_rpath(&executable_path, "@executable_path/../Frameworks")?;
     }
 
     // 3. Emit and lint Contents/Info.plist, then stage app artwork.
@@ -423,7 +423,16 @@ fn package_macos_app_bundle_inner(
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
     let resources_dir = contents_dir.join("Resources");
+    fs::create_dir_all(&resources_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", resources_dir.display()))?;
     super::assets::stage_macos_resources(artwork, &manifest.app, &resources_dir)?;
+    let privacy_path = resources_dir.join("PrivacyInfo.xcprivacy");
+    fs::write(
+        &privacy_path,
+        crate::build::hygiene::privacy::render_apple_privacy_manifest_xml(host_modules),
+    )
+    .map_err(|e| format!("failed to write '{}': {e}", privacy_path.display()))?;
+    run_checked("plutil", &["-lint".to_owned(), privacy_path.display().to_string()])?;
     crate::build::assets_stage::stage_assets(&crate::build::assets_stage::AssetStageSpec {
         manifest_dir,
         bundle_root: &resources_dir,
@@ -482,44 +491,6 @@ fn package_macos_app_bundle_inner(
         plist_path,
         bundle_id,
     })
-}
-
-fn ensure_macos_frameworks_rpath(executable_path: &Path) -> Result<(), String> {
-    let exe_str = executable_path.display().to_string();
-    let out = Command::new("otool")
-        .args(["-l", &exe_str])
-        .output()
-        .map_err(|e| format!("failed to run `otool -l`: {e}"))?;
-    if !out.status.success() {
-        return Ok(());
-    }
-    if String::from_utf8_lossy(&out.stdout).contains("@executable_path/../Frameworks") {
-        return Ok(());
-    }
-    let add = Command::new("install_name_tool")
-        .args(["-add_rpath", "@executable_path/../Frameworks", &exe_str])
-        .output()
-        .map_err(|e| format!("failed to run `install_name_tool`: {e}"))?;
-    if add.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&add.stderr);
-    // If the binary lacks Mach-O headerpad (e.g. a prebuilt system binary with zero @rpath
-    // dependencies), only fail when the executable actually links `@rpath/` libraries.
-    if stderr.contains("larger updated load commands do not fit") {
-        let deps = Command::new("otool").args(["-L", &exe_str]).output().ok();
-        let needs_rpath = deps.is_some_and(|d| {
-            d.status.success() && String::from_utf8_lossy(&d.stdout).contains("@rpath/")
-        });
-        if !needs_rpath {
-            return Ok(());
-        }
-    }
-    Err(format!(
-        "`install_name_tool -add_rpath @executable_path/../Frameworks {exe_str}` failed with {}: {}",
-        add.status,
-        stderr.trim()
-    ))
 }
 
 /// Launches a packaged macOS `.app` bundle either directly (`Contents/MacOS/<Executable>`) or via

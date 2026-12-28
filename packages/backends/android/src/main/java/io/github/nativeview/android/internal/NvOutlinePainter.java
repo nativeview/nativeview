@@ -95,6 +95,8 @@ public final class NvOutlinePainter {
             Canvas canvas, NvBoxContour contour, float x, float y, float w, float h,
             int argb, int style, float width, float offset) {
         if (!contour.resolve(shape, x, y, w, h, -(offset + 0.5f * width))) return;
-        contour.draw(canvas, stroke.set(style, width, width, argb, shape.isShape() ? Paint.Join.ROUND : Paint.Join.MITER));
+        contour.draw(canvas, stroke.set(
+                style, width, width, argb, shape.isShape() ? Paint.Join.ROUND : Paint.Join.MITER,
+                shape.density, 0f, null));
     }
 }

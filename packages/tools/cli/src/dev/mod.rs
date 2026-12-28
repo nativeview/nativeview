@@ -534,8 +534,15 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         );
     }
 
+    let verify_ws_hub = Arc::clone(&watch_state.ws_hub);
     let bg_verifier =
-        verify::BgVerifier::cargo_check(app.clone(), sdk_root.clone(), web_topology.clone());
+        verify::BgVerifier::cargo_check(app.clone(), sdk_root.clone(), web_topology.clone())
+            .with_on_start(move || {
+                let _ = verify_ws_hub.broadcast(&nativeview_engine::HotPatchMsg::DevStatus {
+                    message: "Verifying\u{2026}".to_owned(),
+                    latency_ms: 0,
+                });
+            });
     let mut exit_err: Option<String> = None;
     if let Some(shell) = desktop_shell {
         let sdk_for_desktop = sdk_root

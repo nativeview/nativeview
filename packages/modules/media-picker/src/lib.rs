@@ -103,7 +103,7 @@ pub use spec::{
     NV_MOD_MEDIA_PICKER_EVENT_SELECTION_CHANGED, NV_MOD_MEDIA_PICKER_SCHEMA_HASH,
     NV_MOD_MEDIA_PICKER_SERVICE_ID,
 };
-pub use table::MediaPicker;
+pub use table::{MediaPicker, MediaPickerId};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     MEDIA_PICKER_PLUGIN_ID, media_picker_devtools_plugin, register_media_picker_devtools,

@@ -144,6 +144,14 @@ pub struct ScrollContainerCtx<'a> {
     pub bounce_requested: bool,
 }
 
+impl ScrollContainerCtx<'_> {
+    /// Returns `true` when this scroll container resolves to right-to-left horizontal layout.
+    #[inline]
+    pub fn is_rtl(&self) -> bool {
+        nativeview_tables::tables::is_node_rtl(self.store, self.node)
+    }
+}
+
 /// Per-container delta consumption outcome written by [`ScrollPhysicsEngine::on_scroll_delta`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScrollDeltaResult {
@@ -177,6 +185,12 @@ pub trait ScrollBoundsLookup {
 
     /// Returns `(allow_x, allow_y)` permitted scroll axes for `node` through the scene style cascade.
     fn scroll_axes_allow(&self, store: &NodeStore, node: NodeId) -> (bool, bool);
+
+    /// Returns `true` when `node` resolves to RTL horizontal layout through the scene style cascade.
+    #[inline]
+    fn is_rtl(&self, store: &NodeStore, node: NodeId) -> bool {
+        nativeview_tables::tables::is_node_rtl(store, node)
+    }
 
     /// Returns `true` when `node` is an open top-layer overlay root whose scroll chain must not
     /// cross into DOM ancestors behind it.
@@ -220,6 +234,21 @@ pub trait ScrollPhysicsEngine: Send {
         out: &mut ScrollDeltaResult,
     );
 
+    /// Like [`Self::on_scroll_delta`], supplying the scene's cascaded RTL direction `is_rtl`
+    /// (covering responsive/state `Direction` patches in addition to base `Layout::DIRECTION`).
+    #[inline]
+    fn on_scroll_delta_with_rtl(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        dx: f32,
+        dy: f32,
+        kind: ScrollInputKind,
+        _is_rtl: bool,
+        out: &mut ScrollDeltaResult,
+    ) {
+        self.on_scroll_delta(ctx, dx, dy, kind, out);
+    }
+
     /// Called on `ScrollTouchPhase::Started` to latch `start`, catch in-flight animations on its
     /// ancestor chain (stopping at top-layer overlay boundaries), and finalize abandoned drags on
     /// other containers.
@@ -250,6 +279,18 @@ pub trait ScrollPhysicsEngine: Send {
         _kind: ScrollInputKind,
     ) -> bool {
         false
+    }
+
+    /// Direction-aware [`Self::on_outermost_overscroll`] passing resolved cascaded RTL direction.
+    fn on_outermost_overscroll_with_rtl(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        axis: ScrollAxis,
+        rem: f32,
+        kind: ScrollInputKind,
+        _is_rtl: bool,
+    ) -> bool {
+        self.on_outermost_overscroll(ctx, axis, rem, kind)
     }
 
     /// Called when a phased trackpad/touch gesture ends or is cancelled, transitioning active
@@ -316,6 +357,19 @@ pub trait ScrollPhysicsEngine: Send {
         }
     }
 
+    /// Direction-aware [`Self::reconcile_node`] passing current resolved cascaded RTL direction.
+    fn reconcile_node_with_rtl(
+        &mut self,
+        node: NodeId,
+        new_pos: (f32, f32),
+        max: (f32, f32),
+        anchor_delta: (f32, f32),
+        explicit_seek: bool,
+        _is_rtl: bool,
+    ) {
+        self.reconcile_node(node, new_pos, max, anchor_delta, explicit_seek);
+    }
+
     /// Prunes state for nodes that are no longer live `Scroll` containers in `store`.
     fn prune_missing(&mut self, _store: &NodeStore) {}
 
@@ -365,6 +419,7 @@ impl InstantScrollPhysics {
         cur: f32,
         max: f32,
         mut rem: f32,
+        is_rtl: bool,
     ) -> (f32, f32, bool) {
         if !rem.is_finite() {
             return (cur, 0.0, false);
@@ -375,7 +430,8 @@ impl InstantScrollPhysics {
         let mut next = cur;
         let mut consumed = false;
         if allow && max > 0.0 {
-            let used = (cur + rem).clamp(0.0, max) - cur;
+            let (lo, hi) = if is_rtl { (-max, 0.0) } else { (0.0, max) };
+            let used = (cur + rem).clamp(lo, hi) - cur;
             if used.abs() > 1e-4 {
                 next = cur + used;
                 rem -= used;
@@ -395,7 +451,19 @@ impl ScrollPhysicsEngine for InstantScrollPhysics {
         ctx: &ScrollContainerCtx<'_>,
         dx: f32,
         dy: f32,
+        kind: ScrollInputKind,
+        out: &mut ScrollDeltaResult,
+    ) {
+        self.on_scroll_delta_with_rtl(ctx, dx, dy, kind, ctx.is_rtl(), out);
+    }
+
+    fn on_scroll_delta_with_rtl(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        dx: f32,
+        dy: f32,
         _kind: ScrollInputKind,
+        is_rtl: bool,
         out: &mut ScrollDeltaResult,
     ) {
         let (next_x, rem_x, consumed_x) = Self::apply_axis(
@@ -404,6 +472,7 @@ impl ScrollPhysicsEngine for InstantScrollPhysics {
             ctx.offset.0,
             ctx.max_offset.0,
             dx,
+            is_rtl,
         );
         let (next_y, rem_y, consumed_y) = Self::apply_axis(
             ctx.allow_axes.1,
@@ -411,6 +480,7 @@ impl ScrollPhysicsEngine for InstantScrollPhysics {
             ctx.offset.1,
             ctx.max_offset.1,
             dy,
+            false,
         );
         let changed = consumed_x || consumed_y;
         out.next_offset = (next_x, next_y);

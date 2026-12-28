@@ -1,6 +1,7 @@
 package io.github.nativeview.video
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Handler
@@ -58,7 +59,8 @@ class AndroidVideoHost(
         supportsHardwareDecode = true,
         supportsExternalTexture = false,
         supportsRateControl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M,
-        supportsPip = false,
+        supportsPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            appContext.packageManager?.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) == true,
     )
 
     override fun createSession(surfaceToken: Long, config: VideoPlayerConfig): Int {
@@ -384,6 +386,15 @@ class AndroidVideoHost(
         }
         if (emitPaused) {
             emitStateChangedIfScoped(session.ownerSurfaceToken, sessionId, VideoPlaybackState.Paused)
+        }
+    }
+
+    /** Emits an authoritative Picture-in-Picture transition/rejection event for [sessionId]. */
+    fun notifyPipChanged(sessionId: Int, active: Boolean, rejected: Boolean, requestGen: Int = 0) {
+        val session = synchronized(lock) { sessions[sessionId] } ?: return
+        val owner = synchronized(session.lock) { if (session.released) 0L else session.ownerSurfaceToken }
+        if (owner != 0L) {
+            eventSink.emitPipChanged(owner, sessionId, active, rejected, requestGen)
         }
     }
 

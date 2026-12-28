@@ -6,14 +6,14 @@ pub mod events;
 mod http_streams;
 pub mod media;
 pub mod notifications;
+#[cfg_attr(target_arch = "wasm32", path = "offline.rs")]
+mod proxy;
 pub mod rewrite;
 pub mod store;
 mod types;
 pub mod web_net;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs;
-use std::path::Path;
+use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -24,14 +24,12 @@ use nv_runtime::direct::wire_dispatch::DirectCallPolicy;
 use crate::sanitize::normalize_asset_base;
 
 use http_streams::HttpStreamLedger;
+use notifications::{scan_dir_bytes, NotificationMaps};
 pub use store::{Capability, ClearOriginReport, PermissionDecision, PermissionStore};
 pub use types::{OriginId, OriginPolicyConfig, PostReplyAction, ProxyAction};
 
 /// Default per-origin `storage` disk/memory quota (32 MiB).
 pub const DEFAULT_ORIGIN_STORAGE_QUOTA_BYTES: usize = 32 * 1024 * 1024;
-
-/// Maximum per-origin polled notification events buffered for `notifications::poll_events`.
-const MAX_POLLED_NOTIFICATION_EVENTS: usize = 128;
 
 /// Generated Direct-FFI module interface ID for `clipboard`.
 pub const SVC_CLIPBOARD: u32 = nativeview_clipboard::NV_MOD_CLIPBOARD_SERVICE_ID.raw();
@@ -71,6 +69,8 @@ pub const SVC_GPU_CANVAS: u32 = nativeview_gpu_canvas::NV_MOD_GPU_SURFACE_SERVIC
 pub const SVC_SPLASH: u32 = nativeview_splash::NV_MOD_SPLASH_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `media-picker`.
 pub const SVC_MEDIA_PICKER: u32 = nativeview_media_picker::NV_MOD_MEDIA_PICKER_SERVICE_ID.raw();
+/// No unrestricted handshakes or host-wide WebSocket event delivery from guests.
+pub const SVC_WEBSOCKET: u32 = nativeview_websocket::NV_MOD_WEB_SOCKET_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `http`.
 pub const SVC_HTTP: u32 = nativeview_http::NV_MOD_HTTP_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `ai`.
@@ -112,6 +112,30 @@ pub const SVC_ROUTER: u32 = nativeview_router::spec::NV_MOD_ROUTER_SERVICE_ID.ra
 pub const SVC_SYNC: u32 = nativeview_sync::spec::NV_MOD_SYNC_SERVICE_ID.raw();
 /// Generated Direct-FFI module interface ID for `vault`.
 pub const SVC_VAULT: u32 = nativeview_vault::spec::NV_MOD_VAULT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `biometrics`.
+pub const SVC_BIOMETRICS: u32 = nativeview_biometrics::NV_MOD_BIOMETRICS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `lottie`.
+pub const SVC_LOTTIE: u32 = nativeview_lottie::spec::NV_MOD_LOTTIE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `network`.
+pub const SVC_NETWORK: u32 = nativeview_network::NV_MOD_NETWORK_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `permissions`.
+pub const SVC_PERMISSIONS: u32 = nativeview_permissions::NV_MOD_PERMISSIONS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `svg`.
+pub const SVC_SVG: u32 = nativeview_svg::spec::NV_MOD_SVG_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `audio`.
+pub const SVC_AUDIO: u32 = nativeview_audio::NV_MOD_AUDIO_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `fonts`.
+pub const SVC_FONTS: u32 = nativeview_fonts::NV_MOD_FONTS_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `app-lifecycle`.
+pub const SVC_APP_LIFECYCLE: u32 = nativeview_app_lifecycle::spec::NV_MOD_APP_LIFECYCLE_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `drag-out`.
+pub const SVC_DRAG_OUT: u32 = nativeview_drag_out::spec::NV_MOD_DRAG_OUT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `location`.
+pub const SVC_LOCATION: u32 = nativeview_location::spec::NV_MOD_LOCATION_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `print`.
+pub const SVC_PRINT: u32 = nativeview_print::spec::NV_MOD_PRINT_SERVICE_ID.raw();
+/// Generated Direct-FFI module interface ID for `sensors`.
+pub const SVC_SENSORS: u32 = nativeview_sensors::spec::NV_MOD_SENSORS_SERVICE_ID.raw();
 
 /// High-level sandbox policy tier assigned to each Direct-FFI capability module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +204,7 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: SVC_GPU_CANVAS, module_dir: "gpu-canvas", tier: PolicyTier::Restricted },
     ModulePolicyEntry { interface_id: SVC_SPLASH, module_dir: "splash", tier: PolicyTier::AutoGranted },
     ModulePolicyEntry { interface_id: SVC_MEDIA_PICKER, module_dir: "media-picker", tier: PolicyTier::GestureGated },
+    ModulePolicyEntry { interface_id: SVC_WEBSOCKET, module_dir: "websocket", tier: PolicyTier::Denied },
     ModulePolicyEntry { interface_id: SVC_HTTP, module_dir: "http", tier: PolicyTier::HttpOriginFiltered },
     // Auto-granted like the browser Prompt API (`LanguageModel`), which any page may call.
     ModulePolicyEntry { interface_id: SVC_AI, module_dir: "ai", tier: PolicyTier::AutoGranted },
@@ -206,7 +231,47 @@ pub const ORIGIN_POLICY_TABLE: &[ModulePolicyEntry] = &[
     ModulePolicyEntry { interface_id: SVC_VAULT, module_dir: "vault", tier: PolicyTier::Denied },
     // App self-update and signed OTA slot management are strictly host-owned.
     ModulePolicyEntry { interface_id: SVC_UPDATER, module_dir: "updater", tier: PolicyTier::Denied },
+    // Biometrics/WebAuthn RP IDs and local device ceremonies are host-owned.
+    ModulePolicyEntry { interface_id: SVC_BIOMETRICS, module_dir: "biometrics", tier: PolicyTier::Denied },
+    // Host OS permission prompts and app settings are host-owned; guests use PermissionStore.
+    ModulePolicyEntry { interface_id: SVC_PERMISSIONS, module_dir: "permissions", tier: PolicyTier::Denied },
+    // Cached route status and validated retained route-change snapshots only.
+    ModulePolicyEntry { interface_id: SVC_NETWORK, module_dir: "network", tier: PolicyTier::Restricted },
+    // Stateless Lottie JSON compilation and flat asset inspection/validation only.
+    ModulePolicyEntry { interface_id: SVC_LOTTIE, module_dir: "lottie", tier: PolicyTier::Restricted },
+    // Stateless SVG markup compilation and flat picture inspection/validation only.
+    ModulePolicyEntry { interface_id: SVC_SVG, module_dir: "svg", tier: PolicyTier::Restricted },
+    // Host microphone capture, Now Playing, and OS speech recognition are host-owned until scoped.
+    ModulePolicyEntry { interface_id: SVC_AUDIO, module_dir: "audio", tier: PolicyTier::Denied },
+    // Process-wide OS font registration and system font listing are host-owned.
+    ModulePolicyEntry { interface_id: SVC_FONTS, module_dir: "fonts", tier: PolicyTier::Denied },
+    // Host app lifecycle, background tasks, OS drag-out, GPS location, print spooling, and IMU streams are host-owned until scoped.
+    ModulePolicyEntry { interface_id: SVC_APP_LIFECYCLE, module_dir: "app-lifecycle", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_DRAG_OUT, module_dir: "drag-out", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_LOCATION, module_dir: "location", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_PRINT, module_dir: "print", tier: PolicyTier::Denied },
+    ModulePolicyEntry { interface_id: SVC_SENSORS, module_dir: "sensors", tier: PolicyTier::Denied },
 ];
+
+pub(crate) const fn is_allowed_lottie_method(method_id: u32) -> bool {
+    matches!(
+        method_id,
+        nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_PARSE_JSON
+            | nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_PARSE_JSON_BYTES
+            | nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_INSPECT_ASSET
+            | nativeview_lottie::spec::NV_MOD_LOTTIE_METHOD_VALIDATE_ASSET
+    )
+}
+
+pub(crate) const fn is_allowed_svg_method(method_id: u32) -> bool {
+    matches!(
+        method_id,
+        nativeview_svg::spec::NV_MOD_SVG_METHOD_PARSE_MARKUP
+            | nativeview_svg::spec::NV_MOD_SVG_METHOD_PARSE_MARKUP_BYTES
+            | nativeview_svg::spec::NV_MOD_SVG_METHOD_INSPECT_PICTURE
+            | nativeview_svg::spec::NV_MOD_SVG_METHOD_VALIDATE_PICTURE
+    )
+}
 
 /// Looks up the explicit [`ModulePolicyEntry`] for `interface_id` (`None` => deny-by-default).
 #[must_use]
@@ -214,16 +279,6 @@ pub fn lookup_module_policy(interface_id: u32) -> Option<&'static ModulePolicyEn
     ORIGIN_POLICY_TABLE
         .iter()
         .find(|e| e.interface_id == interface_id)
-}
-
-#[derive(Default)]
-struct NotificationMaps {
-    next_seq: u64,
-    guest_to_os_id: HashMap<String, String>,
-    os_to_guest_id: HashMap<String, String>,
-    guest_to_os_ch: HashMap<String, String>,
-    os_to_guest_ch: HashMap<String, String>,
-    polled_events: VecDeque<Vec<u8>>,
 }
 
 /// Per-origin Direct-FFI security proxy mediating calls, isolation, quotas, and `DirectEventHub`
@@ -244,8 +299,7 @@ pub struct OriginPolicyProxy {
     user_gesture: AtomicBool,
     reload_gen: AtomicU64,
     camera_sessions: Mutex<HashSet<u32>>,
-    webview_sessions: Mutex<HashMap<u32, String>>,
-    video_sessions: Mutex<HashSet<u32>>,
+    sessions: proxy::Sessions,
     media_pickers: Mutex<HashSet<u32>>,
     http_streams: HttpStreamLedger,
     notifications: Mutex<NotificationMaps>,
@@ -283,8 +337,7 @@ impl OriginPolicyProxy {
             user_gesture: AtomicBool::new(false),
             reload_gen: AtomicU64::new(1),
             camera_sessions: Mutex::new(HashSet::new()),
-            webview_sessions: Mutex::new(HashMap::new()),
-            video_sessions: Mutex::new(HashSet::new()),
+            sessions: proxy::Sessions::default(),
             media_pickers: Mutex::new(HashSet::new()),
             http_streams: HttpStreamLedger::default(),
             notifications: Mutex::new(NotificationMaps::default()),
@@ -362,8 +415,7 @@ impl OriginPolicyProxy {
     pub fn advance_reload_gen(&self) -> u64 {
         let next = self.reload_gen.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         self.camera_sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.video_sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.sessions.clear();
         self.media_pickers.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.http_streams.clear();
         next
@@ -421,39 +473,12 @@ impl OriginPolicyProxy {
         self.camera_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&sid);
     }
 
-    pub(crate) fn record_webview_session(&self, sid: u32, initial_url: String) {
-        self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(sid, initial_url);
-    }
-
     pub(crate) fn owns_webview_session(&self, sid: u32) -> bool {
-        self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&sid)
-    }
-
-    pub(crate) fn remove_webview_session(&self, sid: u32) {
-        self.webview_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&sid);
-    }
-
-    pub(crate) fn update_webview_url(&self, sid: u32, url: &str) {
-        if let Some(slot) = self
-            .webview_sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&sid)
-        {
-            *slot = url.to_owned();
-        }
-    }
-
-    pub(crate) fn record_video_session(&self, sid: u32) {
-        self.video_sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(sid);
+        self.sessions.owns(SVC_WEBVIEW, sid)
     }
 
     pub(crate) fn owns_video_session(&self, sid: u32) -> bool {
-        self.video_sessions.lock().unwrap_or_else(|e| e.into_inner()).contains(&sid)
-    }
-
-    pub(crate) fn remove_video_session(&self, sid: u32) {
-        self.video_sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&sid);
+        self.sessions.owns(SVC_VIDEO, sid)
     }
 
     pub(crate) fn record_media_picker(&self, pid: u32) {
@@ -468,86 +493,6 @@ impl OriginPolicyProxy {
         self.media_pickers.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
     }
 
-    pub(crate) fn get_or_create_os_notification_id(&self, guest_id: &str) -> String {
-        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = guard.guest_to_os_id.get(guest_id) {
-            return existing.clone();
-        }
-        guard.next_seq = guard.next_seq.saturating_add(1);
-        let os_id = format!("nvg-{}-{:x}", &self.origin_id.as_hex()[..16], guard.next_seq);
-        guard.guest_to_os_id.insert(guest_id.to_owned(), os_id.clone());
-        guard.os_to_guest_id.insert(os_id.clone(), guest_id.to_owned());
-        os_id
-    }
-
-    pub(crate) fn lookup_os_notification_id(&self, guest_id: &str) -> Option<String> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .guest_to_os_id
-            .get(guest_id)
-            .cloned()
-    }
-
-    pub(crate) fn lookup_guest_notification_id(&self, os_id: &str) -> Option<String> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .os_to_guest_id
-            .get(os_id)
-            .cloned()
-    }
-
-    pub(crate) fn take_all_os_notification_ids(&self) -> Vec<String> {
-        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
-        let ids: Vec<String> = guard.os_to_guest_id.keys().cloned().collect();
-        guard.guest_to_os_id.clear();
-        guard.os_to_guest_id.clear();
-        ids
-    }
-
-    pub(crate) fn get_or_create_os_channel_id(&self, guest_ch: &str) -> String {
-        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = guard.guest_to_os_ch.get(guest_ch) {
-            return existing.clone();
-        }
-        guard.next_seq = guard.next_seq.saturating_add(1);
-        let os_ch = format!("nvc-{}-{:x}", &self.origin_id.as_hex()[..16], guard.next_seq);
-        guard.guest_to_os_ch.insert(guest_ch.to_owned(), os_ch.clone());
-        guard.os_to_guest_ch.insert(os_ch.clone(), guest_ch.to_owned());
-        os_ch
-    }
-
-    pub(crate) fn lookup_os_channel_id(&self, guest_ch: &str) -> Option<String> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .guest_to_os_ch
-            .get(guest_ch)
-            .cloned()
-    }
-
-    pub(crate) fn lookup_guest_channel_id(&self, os_ch: &str) -> Option<String> {
-        self.notifications
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .os_to_guest_ch
-            .get(os_ch)
-            .cloned()
-    }
-
-    pub(crate) fn push_polled_notification_event(&self, encoded_record: Vec<u8>) {
-        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.polled_events.len() >= MAX_POLLED_NOTIFICATION_EVENTS {
-            let _ = guard.polled_events.pop_front();
-        }
-        guard.polled_events.push_back(encoded_record);
-    }
-
-    pub(crate) fn drain_polled_notification_events(&self) -> Vec<Vec<u8>> {
-        let mut guard = self.notifications.lock().unwrap_or_else(|e| e.into_inner());
-        guard.polled_events.drain(..).collect()
-    }
 }
 
 /// Pure, read-only, idempotent [`DirectCallPolicy`] admission check.
@@ -558,7 +503,7 @@ impl DirectCallPolicy for OriginPolicyProxy {
         &self,
         interface_id: InterfaceId,
         method_id: u32,
-        _req: &[u8],
+        req: &[u8],
     ) -> Result<(), NvModStatus> {
         let Some(entry) = lookup_module_policy(interface_id.raw()) else {
             return Err(NvModStatus::PermissionDenied);
@@ -571,9 +516,7 @@ impl DirectCallPolicy for OriginPolicyProxy {
         match interface_id.raw() {
             SVC_GPU_CANVAS if method_id == 2 => Err(NvModStatus::PermissionDenied),
             SVC_WEBVIEW if method_id == 14 => Err(NvModStatus::PermissionDenied),
-            SVC_APP_SCENE if matches!(method_id, 2..=8 | 10..=13) => {
-                Err(NvModStatus::PermissionDenied)
-            }
+            SVC_APP_SCENE => self.admit_app_scene(method_id, req),
             SVC_CLIPBOARD if matches!(method_id, 16..=19) => Err(NvModStatus::PermissionDenied),
             SVC_NOTIFICATIONS if matches!(method_id, 11..=17) => {
                 Err(NvModStatus::PermissionDenied)
@@ -584,28 +527,15 @@ impl DirectCallPolicy for OriginPolicyProxy {
             {
                 Err(NvModStatus::PermissionDenied)
             }
+            SVC_NETWORK if method_id != nativeview_network::NV_MOD_NETWORK_METHOD_STATUS => {
+                Err(NvModStatus::PermissionDenied)
+            }
+            SVC_LOTTIE if !is_allowed_lottie_method(method_id) => {
+                Err(NvModStatus::PermissionDenied)
+            }
+            SVC_SVG if !is_allowed_svg_method(method_id) => Err(NvModStatus::PermissionDenied),
             _ => Ok(()),
         }
     }
 }
 
-fn scan_dir_bytes(dir: &Path) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut total = 0usize;
-    for entry in entries.flatten() {
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_file() {
-            total = total.saturating_add(usize::try_from(meta.len()).unwrap_or(usize::MAX));
-        } else if meta.is_dir() {
-            total = total.saturating_add(scan_dir_bytes(&entry.path()));
-        }
-    }
-    total
-}

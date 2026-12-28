@@ -511,3 +511,39 @@ fn interned_none_clip_path_is_inactive_and_overlay_clip_is_evenodd() {
     assert_eq!(css, format!("path(evenodd, '{d}')"));
     assert!(css.starts_with("path(evenodd, 'M"), "{css}");
 }
+
+#[test]
+fn pure_px_svg_clip_path_emits_universal_css_path_without_wasm_overlay() {
+    use nativeview_backend_web::css::box_shape::needs_wasm_clip_path_overlay;
+    let svg_shape = BoxShape::from_svg_path("M 0 0 L 80 0 L 40 60 Z");
+    let words = as_view_words(svg_shape);
+    let view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&words).unwrap());
+
+    assert!(
+        !needs_wasm_clip_path_overlay(view, |_| false),
+        "pure-px SVG clip-path: path(...) is universally supported in CSS without a WASM overlay"
+    );
+    let mut css = String::new();
+    assert!(write_css_clip_shape(view, &mut css));
+    assert_eq!(css, "path(nonzero, 'M0 0 L80 0 L40 60 Z')");
+
+    let eo_shape = BoxShape::from_svg_path("evenodd, M 0 0 L 80 0 L 40 60 Z");
+    let eo_words = as_view_words(eo_shape);
+    let eo_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&eo_words).unwrap());
+    css.clear();
+    assert!(write_css_clip_shape(eo_view, &mut css));
+    assert_eq!(css, "path(evenodd, 'M0 0 L80 0 L40 60 Z')");
+
+    // All SVG path commands (M/L/H/V/C/S/Q/T/A/Z) lower cleanly into a valid CSS `path(...)`
+    // without requiring a WASM ResizeObserver overlay.
+    let all_cmds = BoxShape::from_svg_path(
+        "M 0 0 H 60 v 20 l 20 10 Q 90 50 70 70 T 40 90 C 20 90 10 70 10 50 S 0 30 5 20 A 10 10 0 0 1 0 0 Z",
+    );
+    let all_words = as_view_words(all_cmds);
+    let all_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&all_words).unwrap());
+    assert!(!needs_wasm_clip_path_overlay(all_view, |_| false));
+    css.clear();
+    assert!(write_css_clip_shape(all_view, &mut css));
+    assert!(css.starts_with("path(nonzero, 'M0 0 L60 0 L60 20 L80 30 Q"), "{css}");
+    assert!(css.contains(" C") && css.ends_with(" Z')"), "{css}");
+}

@@ -39,6 +39,12 @@ let frame = snapshot(app, &TuiAppOptions::default(), systems, 20, 1)?;
 assert_eq!(frame.text.trim_end(), "Hello, terminal");
 ```
 
+## Screen readers
+
+Run `nativeview-tui-shell --screen-reader` or set `NV_TUI_SCREEN_READER=1` to append plain text to the terminal. The first frame lists exposed labels and roles in document order. Later frames announce changed lines, focus and live regions. Normal keyboard navigation still works. Terminal queries, mouse reporting, clipboard escapes and screen switching stay off.
+
+`TERM=dumb` selects this mode automatically. Set `NV_TUI_SCREEN_READER=0` to use the grid. In an embedded app, set `TuiAppOptions.screen_reader` to `ScreenReaderMode::Linear`, `Grid` or `Auto`. Headless snapshots use the grid by default. Explicit linear snapshots return a transcript and no SVG.
+
 ## License
 
 Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -1,8 +1,24 @@
+import 'dart:typed_data';
+
 import 'package:nativeview_host/nativeview_host.dart' show DirectException, ModStatus;
 import 'package:nativeview_share_dart/web.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('in-memory attachments retain their bytes and reject unsafe filenames', () {
+    final bytes = Uint8List.fromList([0, 255, 7]);
+    SharePayload payload(String name) => SharePayload(
+      filePaths: const [],
+      attachment: ShareFile(name: name, mimeType: 'application/octet-stream', data: bytes),
+    );
+    final valid = payload('file.bin');
+    validateSharePayload(valid);
+    expect(identical(valid.attachment!.data, bytes), isTrue);
+    for (final name in ['', '..', 'CON .txt', 'COM0', 'LPT0.txt', 'COM\u00b9.pdf', 'LPT\u00b2 .bin', 'COM\u00b3', 'a/b', 'CON', 'x.']) {
+      expect(() => validateSharePayload(payload(name)), throwsA(isA<DirectException>()));
+    }
+  });
+
   test('validateSharePayload enforces content, schemes, and bounds', () {
     expect(
       () => validateSharePayload(

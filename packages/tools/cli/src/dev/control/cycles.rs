@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::super::session::{now_unix_ms, CompilerDiagnostic, DevEvent};
+use super::super::session::{CompilerDiagnostic, DevEvent, now_unix_ms};
 use super::{CycleSnapshot, DevCoordinator};
 
 impl DevCoordinator {
@@ -42,7 +42,12 @@ impl DevCoordinator {
             st.in_flight = false;
             // Whoever waits for the change before this one goes on waiting for it.
             let is_awaited = st.last_cycle.as_ref().is_some_and(|cycle| {
-                cycle.ok && cycle.tier != "noop" && st.ws_hosts.values().any(|h| h.last_acked_gen < cycle.generation)
+                cycle.ok
+                    && cycle.tier != "noop"
+                    && st
+                        .ws_hosts
+                        .values()
+                        .any(|h| h.last_acked_gen < cycle.generation)
             });
             let noop = (!is_awaited).then(|| CycleSnapshot {
                 seq,

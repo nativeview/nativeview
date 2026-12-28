@@ -195,7 +195,7 @@ pub(crate) fn expand_widget_action(
 
             const __NV_SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
                 name: #name_lit,
-                action_id: #action_id,
+                action_id: ::nativeview_widgets::WidgetActionId(#action_id),
                 schema_hash: #schema_hash,
                 reload_kind: #reload_lit,
                 flags: #flags_expr,
@@ -364,7 +364,7 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
             const __NV_NAME: &str = <#proc_ty as ::nativeview_widgets::rpc::Procedure>::NAME;
             const __NV_SPEC: ::nativeview_widgets::WidgetActionSpec = ::nativeview_widgets::WidgetActionSpec {
                 name: __NV_NAME,
-                action_id: ::nativeview_widgets::action_id(__NV_NAME),
+                action_id: ::nativeview_widgets::WidgetActionId(::nativeview_widgets::action_id(__NV_NAME)),
                 schema_hash: ::nativeview_widgets::rpc_schema_hash(__NV_NAME, #args_sig),
                 reload_kind: #reload_lit,
                 flags: #flags_expr,
@@ -379,7 +379,7 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
             #(#deprecated_attrs)*
             pub const HTTP_PREFIX: &str = #prefix_lit;
             #(#deprecated_attrs)*
-            pub const ACTION_ID: u64 = __NV_SPEC.action_id;
+            pub const ACTION_ID: u64 = __NV_SPEC.action_id.0;
             #(#deprecated_attrs)*
             pub const SCHEMA_HASH: u64 = __NV_SPEC.schema_hash;
             #(#deprecated_attrs)*

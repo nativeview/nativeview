@@ -7,22 +7,22 @@ use std::rc::{Rc, Weak};
 
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
-use nativeview_backend_web_runtime::wasm_hotreload::ask_nv_dev;
+use nativeview_backend_web_runtime::wasm_hotreload::{ask_nv_dev, set_dev_status_listener};
 use nativeview_backend_web_runtime::{
-    start_surface_app_with_mode, MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession,
-    WebSurfaceController,
+    MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession, WebSurfaceController,
+    start_surface_app_with_mode,
 };
 use nativeview_devtools::{
-    build_devtools_app, DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport, SharedTransport,
-    SourceFn,
+    DevToolsCallbacks, DevToolsDockMode, DevToolsState, FnTransport, SharedTransport, SourceFn,
+    build_devtools_app,
 };
-use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_engine::Viewport;
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_inspector_web::InspectorFlags;
 use wasm_bindgen::prelude::*;
 
 use crate::register_dev_web_systems;
-use crate::wasm::shell::{set_inspector_flags_synced, WebAppController};
+use crate::wasm::shell::{WebAppController, set_inspector_flags_synced};
 
 const DEVTOOLS_SURFACE_ID: u32 = 0xD700;
 
@@ -57,8 +57,14 @@ impl WebDevToolsController {
         self.inner.node_count()
     }
 
+    /// Forwards a `nv dev` status/rollback message into the mounted DevTools panel.
+    pub fn report_dev_status(&self, message: &str, is_error: bool) {
+        self.run_state(|s| s.report_dev_status(message, is_error));
+    }
+
     /// Unmounts the isolated DevTools surface cleanly.
     pub fn unmount(&self) {
+        set_dev_status_listener(None);
         self.inner.unmount();
     }
 }
@@ -72,10 +78,16 @@ impl WebDevToolsController {
 /// Runs `f` in the reactive runtime of the panel, and draws what it changed.
 fn run_in_panel<R>(panel: &WebSurfaceController, f: impl FnOnce() -> R) -> R {
     let mut f = Some(f);
-    let res = panel.session().borrow().app().as_any().downcast_ref::<ReactiveWebApp>().and_then(|rw| {
-        let func = f.take()?;
-        Some(rw.app().surface().run_in_runtime(func))
-    });
+    let res = panel
+        .session()
+        .borrow()
+        .app()
+        .as_any()
+        .downcast_ref::<ReactiveWebApp>()
+        .and_then(|rw| {
+            let func = f.take()?;
+            Some(rw.app().surface().run_in_runtime(func))
+        });
     let out = res.unwrap_or_else(|| (f.expect("fallback closure"))());
     let _ = panel.pump_async_work();
     out
@@ -95,12 +107,16 @@ fn ask_source(panel: Rc<RefCell<Weak<WebSurfaceController>>>) -> SourceFn {
         let (panel, later) = (panel.clone(), Rc::clone(&reply));
         let connected = ask_nv_dev(payload, move |bytes| {
             if let (Some(panel), Some(reply)) = (panel.borrow().upgrade(), later.take()) {
-                let answer = DevToolsResponse::from_bytes(&bytes).unwrap_or_else(|e| error(e.to_string()));
+                let answer =
+                    DevToolsResponse::from_bytes(&bytes).unwrap_or_else(|e| error(e.to_string()));
                 run_in_panel(&panel, || reply(answer));
             }
         });
         if !connected && let Some(reply) = reply.take() {
-            reply(error("only `nv dev` can change the source, and this page is not connected to it".to_owned()));
+            reply(error(
+                "only `nv dev` can change the source, and this page is not connected to it"
+                    .to_owned(),
+            ));
         }
     })
 }
@@ -118,8 +134,8 @@ pub fn mount_devtools_dock(
         .and_then(DevToolsDockMode::parse)
         .unwrap_or(DevToolsDockMode::Right);
     let target_session = target.inner_session();
-    let transport: SharedTransport = Rc::new(RefCell::new(FnTransport(
-        move |req: &DevToolsRequest| {
+    let transport: SharedTransport =
+        Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
             let raw = match req.to_bytes() {
                 Ok(b) => b,
                 Err(e) => {
@@ -136,16 +152,21 @@ pub fn mount_devtools_dock(
                 };
             };
             // Sync live Web DOM inspector overlay flags when requested over the protocol.
-            if let DevToolsRequest::SetOverlay { flags: Some(bits), .. } = req {
-                let _ = set_inspector_flags_synced(&mut guard, InspectorFlags::from_bits_truncate(*bits));
+            if let DevToolsRequest::SetOverlay {
+                flags: Some(bits), ..
+            } = req
+            {
+                let _ = set_inspector_flags_synced(
+                    &mut guard,
+                    InspectorFlags::from_bits_truncate(*bits),
+                );
             }
             let resp_bytes = guard.handle_devtools_request(&raw);
             DevToolsResponse::from_bytes(&resp_bytes).unwrap_or_else(|e| DevToolsResponse::Error {
                 code: 500,
                 message: e.to_string(),
             })
-        },
-    )));
+        })));
 
     let panel = Rc::new(RefCell::new(Weak::new()));
     let callbacks = DevToolsCallbacks {
@@ -156,6 +177,8 @@ pub fn mount_devtools_dock(
             notify_host_js("__nvOnDevToolsClose", JsValue::UNDEFINED);
         })),
         source: Some(ask_source(Rc::clone(&panel))),
+        has_dev_status_channel: true,
+        ..DevToolsCallbacks::default()
     };
 
     let sid = SurfaceId::from_raw_or_null(DEVTOOLS_SURFACE_ID);
@@ -175,6 +198,13 @@ pub fn mount_devtools_dock(
         SurfaceRuntimeHooks::default(),
     )?);
     *panel.borrow_mut() = Rc::downgrade(&inner);
+    let panel_status = Rc::clone(&panel);
+    let state_status = state.clone();
+    set_dev_status_listener(Some(Rc::new(move |message: &str| {
+        if let Some(p) = panel_status.borrow().upgrade() {
+            run_in_panel(&p, || state_status.report_dev_status(message, false));
+        }
+    })));
 
     Ok(WebDevToolsController { inner, state })
 }

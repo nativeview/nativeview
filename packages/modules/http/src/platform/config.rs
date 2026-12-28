@@ -174,8 +174,9 @@ impl HostPins {
     pub(crate) fn new(pins: &[HttpHostPin]) -> Result<Self, NvModStatus> {
         let valid = |pin: &HttpHostPin| {
             // An empty or malformed set would leave the host unprotected.
-            !pin.host.trim().is_empty()
-                && !pin.host.contains('*')
+            let host = pin.host.trim().trim_end_matches('.');
+            !host.is_empty()
+                && !host.contains('*')
                 && !pin.spki_sha256_pins.is_empty()
                 && pin
                     .spki_sha256_pins
@@ -279,7 +280,14 @@ mod tests {
         empty.spki_sha256_pins.clear();
         let mut short = pin("a.test", 1, false);
         short.spki_sha256_pins[0].pop();
-        for bad in [empty, short, pin("", 1, false), pin("*.a.test", 1, false)] {
+        for bad in [
+            empty,
+            short,
+            pin("", 1, false),
+            pin(".", 1, false),
+            pin("...", 1, false),
+            pin("*.a.test", 1, false),
+        ] {
             assert_eq!(HostPins::new(&[bad]).unwrap_err(), NvModStatus::InvalidArg);
         }
     }

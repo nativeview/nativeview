@@ -40,26 +40,7 @@ const DISALLOWED_SCHEMES = new Set([
 
 const DISALLOWED_ASCII_URI_CHARS = new Set([0x22, 0x3c, 0x3e, 0x5c, 0x60, 0x7b, 0x7c, 0x7d, 0x5e]);
 
-const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-
-/**
- * @param {string} str
- * @returns {number}
- */
-function utf8ByteLength(str) {
-  if (UTF8_ENCODER) return UTF8_ENCODER.encode(str).byteLength;
-  let bytes = 0;
-  for (let i = 0; i < str.length; i += 1) {
-    const code = str.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      i += 1;
-    } else bytes += 3;
-  }
-  return bytes;
-}
+const UTF8_ENCODER = new TextEncoder();
 
 /**
  * Mirrors `nativeview_web_auth::contract` and `nv/web_auth/validation.h`: rejects ASCII controls,
@@ -113,7 +94,7 @@ function isValidCallbackScheme(scheme) {
   if (
     typeof scheme !== 'string' ||
     scheme.length === 0 ||
-    utf8ByteLength(scheme) > NvWebAuthPolicy.maxWebAuthCallbackSchemeBytes
+    UTF8_ENCODER.encode(scheme).byteLength > NvWebAuthPolicy.maxWebAuthCallbackSchemeBytes
   ) {
     return false;
   }
@@ -131,7 +112,7 @@ function isValidAuthUrl(url) {
   if (
     typeof url !== 'string' ||
     url.length === 0 ||
-    utf8ByteLength(url) > NvWebAuthPolicy.maxWebAuthUrlBytes ||
+    UTF8_ENCODER.encode(url).byteLength > NvWebAuthPolicy.maxWebAuthUrlBytes ||
     hasDisallowedUrlChars(url)
   ) {
     return false;
@@ -204,7 +185,7 @@ function validateCallbackPayloadUrl(candidate, expectedScheme, pageOrigin) {
   if (
     typeof candidate !== 'string' ||
     candidate.length === 0 ||
-    utf8ByteLength(candidate) > NvWebAuthPolicy.maxWebAuthCallbackUrlBytes ||
+    UTF8_ENCODER.encode(candidate).byteLength > NvWebAuthPolicy.maxWebAuthCallbackUrlBytes ||
     hasDisallowedUrlChars(candidate)
   ) {
     return null;

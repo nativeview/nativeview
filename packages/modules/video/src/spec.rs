@@ -170,6 +170,10 @@ pub mod ffi {
         /// Fired when decoding, loading, or playback fails for `session_id`.
         #[event]
         fn error(&self, session_id: u32, code: i32, message: String);
+        /// Fired when Picture-in-Picture enters, exits, or rejects a request for `session_id`.
+        /// `request_gen == 0` denotes an unsolicited OS-initiated transition.
+        #[event]
+        fn pip_changed(&self, session_id: u32, active: bool, rejected: bool, request_gen: u32);
     }
 }
 pub use ffi::*;

@@ -78,20 +78,34 @@ struct WinWebViewSession {
   std::string pending_html;
   std::optional<std::string> user_agent;
   std::optional<std::string> data_partition;
+  std::optional<nv::webview_cxx::Proxy> route;
   int width = 0;
   int height = 0;
   bool visible = false;
   void* host_hwnd = nullptr;
 #if defined(_WIN32)
+  struct HandlerTokens {
+    abi::EventRegistrationToken nav_start{};
+    abi::EventRegistrationToken nav_done{};
+    abi::EventRegistrationToken web_msg{};
+    abi::EventRegistrationToken frame_nav{};
+    abi::EventRegistrationToken perm_req{};
+    abi::EventRegistrationToken new_win{};
+    abi::EventRegistrationToken web_res{};
+    bool has_nav_start = false;
+    bool has_nav_done = false;
+    bool has_web_msg = false;
+    bool has_frame_nav = false;
+    bool has_perm_req = false;
+    bool has_new_win = false;
+    bool has_web_res = false;
+    bool has_res_filter = false;
+  };
   abi::ICoreWebView2Environment* env = nullptr;
   abi::ICoreWebView2Controller* controller = nullptr;
   abi::ICoreWebView2* webview = nullptr;
-  abi::EventRegistrationToken tok_nav_start{};
-  abi::EventRegistrationToken tok_nav_done{};
-  abi::EventRegistrationToken tok_web_msg{};
-  bool has_tok_nav_start = false;
-  bool has_tok_nav_done = false;
-  bool has_tok_web_msg = false;
+  int64_t proxy_registration = 0;
+  HandlerTokens tokens{};
   bool init_started = false;
   bool ctrl_init_started = false;
   bool init_failed = false;
@@ -166,6 +180,12 @@ class WinWebViewRegistry : public std::enable_shared_from_this<WinWebViewRegistr
 };
 
 #if defined(_WIN32)
+using HandlerTokens = WinWebViewSession::HandlerTokens;
+void latch_init_failure(const std::shared_ptr<WinWebViewSession>& s, int32_t code,
+                        std::string_view message) noexcept;
+HandlerTokens attach_session_handlers(const std::shared_ptr<WinWebViewSession>& s,
+                                      abi::ICoreWebView2* wv2) noexcept;
+void detach_session_handlers(abi::ICoreWebView2* wv2, const HandlerTokens& tokens) noexcept;
 void ensure_webview2_init(const std::shared_ptr<WinWebViewSession>& s) noexcept;
 HRESULT execute_webview2_script(const std::shared_ptr<WinWebViewRegistry>& registry,
                                 abi::ICoreWebView2* webview, uint64_t request_id,

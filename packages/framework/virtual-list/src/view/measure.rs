@@ -38,7 +38,7 @@ struct SettleJob(Rc<MarkState>);
 
 impl FrameJob for SettleJob {
     fn share(&self) -> FrameShare {
-        FrameShare { budget_us: u64::MAX, max_steps: 1 }
+        FrameShare { budget_us: nativeview_abi::DurationUs(u64::MAX), max_steps: 1 }
     }
 
     fn is_urgent(&self) -> bool {
@@ -71,7 +71,7 @@ struct AdvanceJob(LocalSignal<u32>);
 
 impl FrameJob for AdvanceJob {
     fn share(&self) -> FrameShare {
-        FrameShare { budget_us: u64::MAX, max_steps: 1 }
+        FrameShare { budget_us: nativeview_abi::DurationUs(u64::MAX), max_steps: 1 }
     }
 
     fn rank(&self) -> FrameRank {

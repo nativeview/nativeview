@@ -1,4 +1,4 @@
-/// Flutter [Canvas] chart renderer supporting all 7 [NvChartKind] visualizations matching
+/// Flutter [Canvas] chart renderer supporting all 10 [NvChartKind] visualizations matching
 /// `nativeview-charts-skia` geometry, palette slots, axes, reference lines, treemaps, and heatmaps.
 library;
 
@@ -7,6 +7,8 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
 import 'package:nativeview_flutter/web.dart' show nvColor;
+
+part 'painter_pie.dart';
 
 final class NvChartPainter {
   NvChartPainter();
@@ -23,6 +25,22 @@ final class NvChartPainter {
 
   final Path _linePath = Path();
   final Path _areaPath = Path();
+  final List<Offset> _pts = <Offset>[];
+  final List<double> _cubicH = <double>[];
+  final List<double> _cubicD = <double>[];
+  final List<double> _cubicM = <double>[];
+  final List<Offset> _cubicC1 = <Offset>[];
+  final List<Offset> _cubicC2 = <Offset>[];
+  final List<Offset> _sampled = <Offset>[];
+  NvChartSpecData? _cachedSpec;
+  ChartPlotRect? _cachedPlot;
+  ChartAxisLayout? _cachedAxis;
+  ChartAxisLayout? _cachedAxis2;
+  List<ChartBarRect>? _cachedBars;
+  int _cartesianCacheRebuilds = 0;
+
+  /// Number of Cartesian axis/bar cache rebuilds (for steady-state reuse tests).
+  int get debugCartesianCacheRebuilds => _cartesianCacheRebuilds;
 
   static Color _color(NvChartPalette pal, NvChartColorSlot slot, [double alphaScale = 1.0]) {
     final packed = pal.colorRgba(slot);
@@ -73,10 +91,13 @@ final class NvChartPainter {
       }
 
       switch (spec.kind) {
-        case NvChartKind.bar || NvChartKind.stackedBar:
-          _paintBars(canvas, spec, palette, plot);
+        case NvChartKind.bar || NvChartKind.stackedBar || NvChartKind.composed:
+          _paintBars(canvas, spec, palette, plot, selected);
+          if (spec.kind == NvChartKind.composed) _paintLines(canvas, spec, palette, plot, selected);
         case NvChartKind.line || NvChartKind.area || NvChartKind.sparkline:
-          _paintLines(canvas, spec, palette, plot);
+          _paintLines(canvas, spec, palette, plot, selected);
+        case NvChartKind.pie || NvChartKind.donut:
+          _paintPieOrDonutSlices(canvas, spec, palette, plot, _fill, _stroke, selected, _color);
         case NvChartKind.treemap:
           _paintTreemap(canvas, spec, palette, plot, selected);
         case NvChartKind.heatmap:
@@ -156,23 +177,23 @@ final class NvChartPainter {
   void _paintLegend(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, double startX, double y, double w) {
     var cx = startX;
     final textColor = _color(pal, NvChartColorSlot.textMuted);
-    for (final s in spec.series) {
-      if (s.name.isEmpty || cx > w - 16.0) continue;
-      _fill.color = _color(pal, s.colorSlot);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(cx, y - 4.0, 8.0, 8.0), const Radius.circular(2.0)),
-        _fill,
-      );
+    void item(String name, NvChartColorSlot slot) {
+      if (name.isEmpty || cx > w - 16.0) return;
+      _fill.color = _color(pal, slot);
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(cx, y - 4.0, 8.0, 8.0), const Radius.circular(2.0)), _fill);
       cx += 12.0;
-      final sz = _paintText(
-        canvas,
-        s.name,
-        textColor,
-        11.0,
-        (size) => Offset(cx, y - size.height * 0.5),
-        fontWeight: FontWeight.w500,
-      );
-      cx += sz.width + 14.0;
+      cx += _paintText(canvas, name, textColor, 11.0, (sz) => Offset(cx, y - sz.height * 0.5), fontWeight: FontWeight.w500).width + 14.0;
+    }
+    if ((spec.kind == NvChartKind.pie || spec.kind == NvChartKind.donut) && spec.series.isNotEmpty) {
+      final pts = spec.series.first.points;
+      for (var i = 0; i < pts.length; i++) {
+        final lbl = pts[i].label.isNotEmpty ? pts[i].label : (i < spec.xLabels.length ? spec.xLabels[i] : '');
+        item(lbl, pts[i].colorSlot ?? NvChartColorSlot.values[i % 6]);
+      }
+    } else {
+      for (final s in spec.series) {
+        item(s.name, s.colorSlot);
+      }
     }
   }
 
@@ -286,137 +307,117 @@ final class NvChartPainter {
       try {
         canvas.translate(13.0, plot.y + plot.h * 0.5);
         canvas.rotate(-math.pi * 0.5);
-        _paintText(
-          canvas,
-          spec.yTitle,
-          muted,
-          11.0,
-          (sz) => Offset(-sz.width * 0.5, -sz.height * 0.5),
-          fontWeight: FontWeight.w500,
-        );
+        _paintText(canvas, spec.yTitle, muted, 11.0, (sz) => Offset(-sz.width * 0.5, -sz.height * 0.5), fontWeight: FontWeight.w500);
+      } finally {
+        canvas.restore();
+      }
+    }
+    if (spec.y2Title.isNotEmpty && spec.hasSecondaryYAxis) {
+      canvas.save();
+      try {
+        canvas.translate(plot.right + 44.0, plot.y + plot.h * 0.5);
+        canvas.rotate(-math.pi * 0.5);
+        _paintText(canvas, spec.y2Title, muted, 11.0, (sz) => Offset(-sz.width * 0.5, -sz.height * 0.5), fontWeight: FontWeight.w500);
       } finally {
         canvas.restore();
       }
     }
   }
 
-  void _paintReferenceLines(
+  void _paintLines(
     Canvas canvas,
     NvChartSpecData spec,
     NvChartPalette pal,
     ChartPlotRect plot,
-    ChartAxisLayout axis,
+    NvChartSelection? selected,
   ) {
-    for (final r in spec.referenceLines) {
-      if (r.axis != chartAxisY || !r.value.isFinite) continue;
-      final color = _color(pal, r.colorSlot);
-      _stroke
-        ..color = color
-        ..strokeWidth = 1.5;
-      if (isHorizontalBarChart(spec)) {
-        final x = plot.x + axis.map(r.value) * plot.w;
-        final a = Offset(x, plot.y);
-        final b = Offset(x, plot.bottom);
-        r.dashed ? _drawDashedLine(canvas, a, b, 5.0, 4.0) : canvas.drawLine(a, b, _stroke);
-        if (r.label.isNotEmpty) {
-          _paintText(
-            canvas,
-            r.label,
-            color,
-            10.0,
-            (_) => Offset(math.min(x + 4.0, plot.right - 40.0), plot.y + 2.0),
-            fontWeight: FontWeight.w500,
-          );
-        }
-      } else {
-        final y = plot.bottom - axis.map(r.value) * plot.h;
-        final a = Offset(plot.x, y);
-        final b = Offset(plot.right, y);
-        r.dashed ? _drawDashedLine(canvas, a, b, 5.0, 4.0) : canvas.drawLine(a, b, _stroke);
-        if (r.label.isNotEmpty) {
-          _paintText(
-            canvas,
-            r.label,
-            color,
-            10.0,
-            (sz) => Offset(math.max(plot.x, plot.right - 4.0 - sz.width), math.max(plot.y, y - sz.height - 2.0)),
-            fontWeight: FontWeight.w500,
-          );
-        }
-      }
-    }
-  }
-
-  void _paintBars(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, ChartPlotRect plot) {
-    final axis = computeChartValueAxis(spec);
-    _paintAxes(canvas, spec, pal, plot, axis, true);
-    for (final b in computeChartBars(spec, plot, axis)) {
-      if (b.rect.w <= 0.0 || b.rect.h <= 0.0) continue;
-      final rx = math.min(math.min(b.rect.w, b.rect.h), 3.0);
-      _fill.color = _color(pal, b.colorSlot);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(b.rect.x, b.rect.y, b.rect.w, b.rect.h), Radius.circular(rx)),
-        _fill,
-      );
-    }
-    _paintReferenceLines(canvas, spec, pal, plot, axis);
-  }
-
-  void _paintLines(Canvas canvas, NvChartSpecData spec, NvChartPalette pal, ChartPlotRect plot) {
-    final axis = computeChartValueAxis(spec);
-    if (spec.kind != NvChartKind.sparkline) {
+    _ensureCartesianCache(spec, plot, false);
+    final axis = _cachedAxis!;
+    final axis2 = _cachedAxis2;
+    final composed = spec.kind == NvChartKind.composed;
+    if (spec.kind != NvChartKind.sparkline && !composed) {
       _paintAxes(canvas, spec, pal, plot, axis, false);
     }
+    if (composed && spec.showAxes && axis2 != null) {
+      final muted = _color(pal, NvChartColorSlot.textMuted);
+      for (final tk in axis2.ticks) {
+        final y = plot.bottom - tk.position * plot.h;
+        _paintText(canvas, tk.label, muted, 10.0, (sz) => Offset(plot.right + 4.0, y - sz.height * 0.5));
+      }
+    }
     final cats = chartCategoryCount(spec);
+    final hasBars = composed && spec.series.any((s) => s.isBarInComposed);
     final strokeW = spec.kind == NvChartKind.sparkline ? 1.75 : 2.0;
+    final focusColor = _color(pal, NvChartColorSlot.focus);
+    final surfaceColor = _color(pal, NvChartColorSlot.surface);
 
-    for (final s in spec.series) {
-      final pts = <Offset>[];
+    for (var si = 0; si < spec.series.length; si++) {
+      final s = spec.series[si];
+      if (composed && s.isBarInComposed) continue;
+      final ax = (composed && s.secondaryAxis && axis2 != null) ? axis2 : axis;
+      _pts.clear();
+      Offset? selPt;
       final count = math.max(cats, s.points.length);
       for (var i = 0; i < s.points.length; i++) {
         final y = s.points[i].y;
-        if (!y.isFinite) continue;
-        pts.add(Offset(chartLineXAt(i, count, plot), plot.bottom - axis.map(y) * plot.h));
+        if (!y.isFinite || (ax.scale == NvChartAxisScale.log10 && y <= 0.0)) continue;
+        final px = hasBars ? (plot.x + (i + 0.5) * (plot.w / math.max(cats, 1))) : chartLineXAt(i, count, plot);
+        final pt = Offset(px, plot.bottom - ax.map(y) * plot.h);
+        _pts.add(pt);
+        if (selected != null && selected.groupIdx == si && selected.itemIdx == i) selPt = pt;
       }
-      if (pts.isEmpty) continue;
+      if (_pts.isEmpty) continue;
       final color = _color(pal, s.colorSlot);
-      if ((spec.kind == NvChartKind.area || s.areaFill) && pts.length >= 2) {
+      final cubicSegs = (s.smooth && _pts.length >= 3)
+          ? _computeMonotoneCubicsInto(_pts, _cubicH, _cubicD, _cubicM, _cubicC1, _cubicC2)
+          : 0;
+      if ((spec.kind == NvChartKind.area || s.seriesKind == 4 || s.areaFill) && _pts.length >= 2) {
         _areaPath
           ..reset()
-          ..moveTo(pts.first.dx, plot.bottom);
-        for (final pt in pts) {
-          _areaPath.lineTo(pt.dx, pt.dy);
-        }
+          ..moveTo(_pts.first.dx, plot.bottom)
+          ..lineTo(_pts.first.dx, _pts.first.dy);
+        _appendPolyline(_areaPath, _pts, cubicSegs, _cubicC1, _cubicC2);
         _areaPath
-          ..lineTo(pts.last.dx, plot.bottom)
+          ..lineTo(_pts.last.dx, plot.bottom)
           ..close();
         _fill.color = _color(pal, s.colorSlot, 0.16);
         canvas.drawPath(_areaPath, _fill);
       }
-      if (pts.length >= 2) {
+      if (_pts.length >= 2) {
         _stroke
           ..color = color
           ..strokeWidth = strokeW;
         if (s.dashed) {
-          for (var i = 1; i < pts.length; i++) {
-            _drawDashedLine(canvas, pts[i - 1], pts[i], 5.0, 3.0);
+          final List<Offset> sampled;
+          if (cubicSegs > 0) {
+            _sampleCubicsInto(_pts, cubicSegs, _cubicC1, _cubicC2, _sampled);
+            sampled = _sampled;
+          } else {
+            sampled = _pts;
+          }
+          for (var i = 1; i < sampled.length; i++) {
+            _drawDashedLine(canvas, sampled[i - 1], sampled[i], 5.0, 3.0);
           }
         } else {
           _linePath
             ..reset()
-            ..moveTo(pts.first.dx, pts.first.dy);
-          for (var i = 1; i < pts.length; i++) {
-            _linePath.lineTo(pts[i].dx, pts[i].dy);
-          }
+            ..moveTo(_pts.first.dx, _pts.first.dy);
+          _appendPolyline(_linePath, _pts, cubicSegs, _cubicC1, _cubicC2);
           canvas.drawPath(_linePath, _stroke);
         }
       } else {
         _fill.color = color;
-        canvas.drawCircle(pts.first, 3.0, _fill);
+        canvas.drawCircle(_pts.first, 3.0, _fill);
+      }
+      if (selPt != null) {
+        _fill.color = focusColor;
+        canvas.drawCircle(selPt, 5.0, _fill);
+        _fill.color = surfaceColor;
+        canvas.drawCircle(selPt, 2.5, _fill);
       }
     }
     if (spec.kind != NvChartKind.sparkline) {
-      _paintReferenceLines(canvas, spec, pal, plot, axis);
+      _paintReferenceLinesExt(canvas, spec, pal, plot, axis, axis2);
     }
   }
 

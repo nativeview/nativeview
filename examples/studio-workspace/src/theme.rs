@@ -68,7 +68,7 @@ impl XRayPalette {
     }
 }
 
-/// Corner radii for Studio's self-edited [`crate::state::CornerRadiusMode`].
+/// Corner radii for Studio's self-edited [`crate::state::StudioCornerRadius`].
 pub const fn studio_radius(studio: &StudioConfig) -> Radius {
     let r = studio.radius.px() as f32;
     let pill = (r / 2.0).clamp(4.0, 12.0);

@@ -48,6 +48,27 @@ pub trait TransientOverlayHost: Send {
         touch: bool,
     ) -> bool;
 
+    /// Attempts to open an overlay for `target` (or its nearest matching ancestor in `store`)
+    /// at logical `(x, y)` inside `(view_w, view_h)` using live `backend` layout/metrics.
+    /// Defaults to [`Self::try_open_at`].
+    #[allow(clippy::too_many_arguments)]
+    fn try_open_in_backend(
+        &mut self,
+        _backend: &ShellSkiaBackend,
+        store: &NodeStore,
+        target: NodeId,
+        x: f32,
+        y: f32,
+        view_w: f32,
+        view_h: f32,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+        touch: bool,
+    ) -> bool {
+        self.try_open_at(store, target, x, y, view_w, view_h, surface, timestamp, events, touch)
+    }
+
     /// The nodes a long press opens this overlay on.
     fn long_press_trigger(&self) -> Option<fn(&NodeStore, NodeId) -> bool> {
         None
@@ -83,11 +104,40 @@ pub trait TransientOverlayHost: Send {
         events: &mut EventBatchBuf,
     ) -> OverlayInputOutcome;
 
+    /// Backend-aware variant of [`Self::handle_pointer_down`] using live `backend` + `store`
+    /// transform/clip hit-testing and subtree relayout. Defaults to [`Self::handle_pointer_down`].
+    #[allow(clippy::too_many_arguments)]
+    fn handle_pointer_down_in_backend(
+        &mut self,
+        _backend: &ShellSkiaBackend,
+        _store: &NodeStore,
+        x: f32,
+        y: f32,
+        button: u8,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> OverlayInputOutcome {
+        self.handle_pointer_down(x, y, button, surface, timestamp, events)
+    }
+
     /// What releasing the held pointer that opened the overlay at logical `(x, y)` would activate:
     /// a scene node, or a row of the overlay's own (activated through
     /// [`Self::handle_pointer_down`] at the same point). Asked for on every sample.
     fn scrub_target(&self, _x: f32, _y: f32) -> Option<ScrubTarget> {
         None
+    }
+
+    /// Backend-aware variant of [`Self::scrub_target`] using live `backend` + `store`
+    /// transform/clip hit-testing. Defaults to [`Self::scrub_target`].
+    fn scrub_target_in_backend(
+        &self,
+        _backend: &ShellSkiaBackend,
+        _store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> Option<ScrubTarget> {
+        self.scrub_target(x, y)
     }
 
     /// Routes a W3C key name while open, pushing any resulting events into `events`.
@@ -98,6 +148,20 @@ pub trait TransientOverlayHost: Send {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> OverlayInputOutcome;
+
+    /// Backend-aware variant of [`Self::handle_key`] so submenu relayouts recompute live
+    /// subtrees (`StretchTarget`, hooks, scale). Defaults to [`Self::handle_key`].
+    fn handle_key_in_backend(
+        &mut self,
+        _backend: &ShellSkiaBackend,
+        _store: &NodeStore,
+        key: &str,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> OverlayInputOutcome {
+        self.handle_key(key, surface, timestamp, events)
+    }
 
     /// Dismisses any open overlay, pushing close events into `events` when supplied.
     fn dismiss(
@@ -116,6 +180,19 @@ pub trait TransientOverlayHost: Send {
         timestamp: TimestampUs,
         events: &mut EventBatchBuf,
     ) -> bool;
+
+    /// Backend-aware variant of [`Self::sync_after_commit`] preserving live scale factor,
+    /// `MediaEnv`, `TextMeasurer`, `LeafMeasureHook`s, and trigger geometry.
+    fn sync_after_commit_in_backend(
+        &mut self,
+        _backend: &ShellSkiaBackend,
+        store: &NodeStore,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        events: &mut EventBatchBuf,
+    ) -> bool {
+        self.sync_after_commit(store, surface, timestamp, events)
+    }
 
     /// Prepares the post-scene [`PaintLayer`] snapshot for the current frame; `backend` resolves
     /// the live state-rule styles of scene nodes the overlay paints.
@@ -331,7 +408,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// What releasing a held contact at logical `(x, y)` of the open transient overlay would
     /// activate ([`TransientOverlayHost::scrub_target`]).
     pub fn transient_overlay_target(&self, x: f32, y: f32) -> Option<ScrubTarget> {
-        self.transient_overlay.as_ref().filter(|o| o.is_open())?.scrub_target(x, y)
+        self.transient_overlay
+            .as_ref()
+            .filter(|o| o.is_open())?
+            .scrub_target_in_backend(self.replica.backend(), self.replica.store(), x, y)
     }
 
     /// Returns `true` when an interactive transient overlay is currently open on this session.

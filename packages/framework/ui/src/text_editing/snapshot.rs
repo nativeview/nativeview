@@ -47,11 +47,7 @@ impl TextSnapshot {
     }
 }
 
-/// Saturating `usize` to `u32` offset conversion, for [`TextSelection`].
-#[inline]
-pub(super) fn to_u32(v: usize) -> u32 {
-    u32::try_from(v).unwrap_or(u32::MAX)
-}
+pub(super) use nativeview_abi::saturating_u32 as to_u32;
 
 /// Clamps `sel` to `text` char boundaries and returns ordered `(start, end)` byte offsets.
 #[must_use]

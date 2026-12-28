@@ -120,7 +120,8 @@ fn call_async<T: Send + 'static>(
 
 fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativeview_camera::FrameLease {
     use nativeview_camera::{
-        CpuFrameDesc, FrameColorRange, FrameColorSpace, FrameLease, FrameTransfer, NvFramePlane,
+        CpuFrameDesc, FrameColorRange, FrameColorSpace, FrameLease, FrameSourceId, FrameTransfer,
+        NvFramePlane,
         NV_VIDEO_FRAME_MAX_PLANES,
     };
     let qr = qrcodegen::QrCode::encode_text(payload, qrcodegen::QrCodeEcc::Medium).unwrap();
@@ -157,7 +158,7 @@ fn make_qr_nv12_frame(payload: &str, source_id: u32, frame_seq: u64) -> nativevi
             timestamp_ns: frame_seq,
             rotation_deg: 0,
             mirrored: false,
-            source_id,
+            source_id: FrameSourceId(source_id),
             frame_seq,
             planes: nv12_planes,
         },

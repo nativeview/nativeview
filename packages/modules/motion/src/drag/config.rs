@@ -7,18 +7,7 @@ use crate::value::sanitize_bounds;
 /// Default dimension (dp) the rubber band resists against ([`DragConfig::elastic_viewport`]).
 pub const DEFAULT_ELASTIC_VIEWPORT: f32 = 400.0;
 
-/// Axes a drag moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum DragAxis {
-    /// Horizontal only (`PanConfig::horizontal()`: lets a vertical scroll view keep vertical
-    /// drags).
-    X,
-    /// Vertical only (`PanConfig::vertical()`).
-    Y,
-    /// Both axes (a free pan).
-    #[default]
-    Both,
-}
+pub use crate::spec::DragAxis;
 
 impl DragAxis {
     /// Whether the drag moves `[x, y]`.

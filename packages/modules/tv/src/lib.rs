@@ -80,7 +80,8 @@ pub use action::{DecimalDigit, FocusDirection, RemoteAction};
 #[cfg(feature = "devtools")]
 pub use devtools::{
     DEFAULT_TV_LOG_CAPACITY, TvDevToolsRecorder, TvDpadAction, TvDpadOutcome, TvFocusLogEntry,
-    TvFocusableNodeInfo, TvStoreFocusSummary, inspect_tv_focus_nodes, tv_devtools_plugin,
+    TvFocusableNodeInfo, TvStoreFocusSummary, TvTabIndex, inspect_tv_focus_nodes,
+    tv_devtools_plugin,
 };
 pub use gamepad::{GamepadFrame, GamepadRepeater, standard_gamepad_button};
 pub use geometry::{ScrollAdjustment, ScrollRegion, SpatialRect};

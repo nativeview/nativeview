@@ -75,17 +75,7 @@ fn text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
     Ok(row.text().to_owned())
 }
 
-fn count_diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    if a.len() != b.len() {
-        return usize::MAX;
-    }
-    a.as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0.iter())
-        .filter(|(pa, pb)| pa != pb)
-        .count()
-}
+use nativeview_abi::count_diff_rgba_pixels_or_max as count_diff_pixels;
 
 /// Runs a headless CPU-Skia verification pass proving:
 /// 1. Non-uniform CPU-Skia rendering on the showcase canvas.

@@ -1,0 +1,38 @@
+[package]
+name = "nativeview-test-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Semantic UI tests, deterministic input, and route verification for NativeView apps"
+keywords = ["nativeview", "gui", "testing"]
+categories = ["development-tools", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-engine = { workspace = true, features = ["devtools"] }
+nativeview-interop = { workspace = true, features = ["reactive"] }
+nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-view = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true, features = ["text"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
+[lints]
+workspace = true

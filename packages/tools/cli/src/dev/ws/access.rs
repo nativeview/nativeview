@@ -9,7 +9,7 @@ use std::net::{IpAddr, TcpStream};
 
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tungstenite::http::uri::{Authority, Uri};
-use tungstenite::http::{header, HeaderMap, StatusCode};
+use tungstenite::http::{HeaderMap, StatusCode, header};
 
 /// The names that lead to this computer and to no other.
 #[derive(Debug, Clone, Default)]
@@ -25,15 +25,31 @@ impl Access {
 
     /// The computer is called `own`. In its network it is `own.local`, whatever its domain is.
     fn named(bind_addr: &str, own: &str) -> Self {
-        let host = bind_addr.rsplit_once(':').map_or(bind_addr, |(host, _)| host);
+        let host = bind_addr
+            .rsplit_once(':')
+            .map_or(bind_addr, |(host, _)| host);
         let short = own.split('.').next().unwrap_or(own);
-        let names = [host.to_owned(), own.to_owned(), short.to_owned(), format!("{short}.local")];
-        Self { names: names.into_iter().filter(|name| !name.starts_with('.') && !name.is_empty()).collect() }
+        let names = [
+            host.to_owned(),
+            own.to_owned(),
+            short.to_owned(),
+            format!("{short}.local"),
+        ];
+        Self {
+            names: names
+                .into_iter()
+                .filter(|name| !name.starts_with('.') && !name.is_empty())
+                .collect(),
+        }
     }
 
     /// Answers the request for a connection.
     #[expect(clippy::result_large_err, reason = "the type of the callback")]
-    pub(super) fn answer(&self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    pub(super) fn answer(
+        &self,
+        request: &Request,
+        response: Response,
+    ) -> Result<Response, ErrorResponse> {
         if self.allows(request.headers()) {
             return Ok(response);
         }
@@ -46,38 +62,61 @@ impl Access {
     fn allows(&self, headers: &HeaderMap) -> bool {
         let mut origins = headers.get_all(header::ORIGIN).iter();
         // Hosts that are no browser have no page.
-        let Some(origin) = origins.next() else { return true };
+        let Some(origin) = origins.next() else {
+            return true;
+        };
         let page = origin.to_str().ok().and_then(|o| o.parse::<Uri>().ok());
-        let Some(page) = page.as_ref().and_then(Uri::host).filter(|_| origins.next().is_none()) else {
+        let Some(page) = page
+            .as_ref()
+            .and_then(Uri::host)
+            .filter(|_| origins.next().is_none())
+        else {
             return false;
         };
-        let here = headers.get(header::HOST).and_then(|h| h.to_str().ok()?.parse::<Authority>().ok());
+        let here = headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok()?.parse::<Authority>().ok());
         is_this_computer(page)
-            || here.is_some_and(|here| here.host().eq_ignore_ascii_case(page) && self.leads_here(page))
+            || here
+                .is_some_and(|here| here.host().eq_ignore_ascii_case(page) && self.leads_here(page))
     }
 
     /// Whether `host` can only be this computer. The owner of another name can let it lead anywhere,
     /// also here ("DNS rebinding"), and then the page is theirs. In a network anybody can take a free
     /// name such as `printer.local`.
     fn leads_here(&self, host: &str) -> bool {
-        address(host).is_some() || self.names.iter().any(|name| name.eq_ignore_ascii_case(host))
+        address(host).is_some()
+            || self
+                .names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(host))
     }
 }
 
 fn address(host: &str) -> Option<IpAddr> {
-    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .ok()
 }
 
 fn is_this_computer(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host == "localhost" || host.ends_with(".localhost") || address(&host).is_some_and(|a| a.to_canonical().is_loopback())
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || address(&host).is_some_and(|a| a.to_canonical().is_loopback())
 }
 
 /// Whether the other end of `stream` is a program on this computer.
 pub(super) fn is_local(stream: &TcpStream) -> bool {
-    let Ok(peer) = stream.peer_addr() else { return false };
+    let Ok(peer) = stream.peer_addr() else {
+        return false;
+    };
     let peer = peer.ip().to_canonical();
-    peer.is_loopback() || stream.local_addr().is_ok_and(|here| here.ip().to_canonical() == peer)
+    peer.is_loopback()
+        || stream
+            .local_addr()
+            .is_ok_and(|here| here.ip().to_canonical() == peer)
 }
 
 #[cfg(test)]
@@ -100,15 +139,36 @@ mod tests {
 
     #[test]
     fn pages_from_this_computer_may_connect() {
-        for origin in ["http://localhost:3000", "https://app.localhost", "http://127.0.0.1:8080", "http://[::1]:8080"] {
-            assert!(allows("0.0.0.0:8089", Some(origin), "localhost:8089"), "{origin}");
+        for origin in [
+            "http://localhost:3000",
+            "https://app.localhost",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(
+                allows("0.0.0.0:8089", Some(origin), "localhost:8089"),
+                "{origin}"
+            );
         }
         // A phone that opened the page of `nv dev`.
-        for host in ["192.168.1.5", "[fe80::1]", "studio-mac.local", "studio-mac", "studio-mac.fritz.box"] {
+        for host in [
+            "192.168.1.5",
+            "[fe80::1]",
+            "studio-mac.local",
+            "studio-mac",
+            "studio-mac.fritz.box",
+        ] {
             let origin = format!("http://{host}:8080");
-            assert!(allows("0.0.0.0:8089", Some(&origin), &format!("{host}:8089")), "{host}");
+            assert!(
+                allows("0.0.0.0:8089", Some(&origin), &format!("{host}:8089")),
+                "{host}"
+            );
         }
-        assert!(allows("dev.example.com:8089", Some("https://dev.example.com"), "dev.example.com:8089"));
+        assert!(allows(
+            "dev.example.com:8089",
+            Some("https://dev.example.com"),
+            "dev.example.com:8089"
+        ));
     }
 
     #[test]
@@ -120,8 +180,14 @@ mod tests {
             ("http://192.168.1.66", "192.168.1.5:8089"),
             // Their name leads here now.
             ("http://evil.example:8080", "evil.example:8089"),
-            ("http://localhost.evil.example", "localhost.evil.example:8089"),
-            ("http://127.0.0.1.evil.example", "127.0.0.1.evil.example:8089"),
+            (
+                "http://localhost.evil.example",
+                "localhost.evil.example:8089",
+            ),
+            (
+                "http://127.0.0.1.evil.example",
+                "127.0.0.1.evil.example:8089",
+            ),
             ("http://evil.local:8089", "evil.local:8089"),
             ("http://evil:8089", "evil:8089"),
             ("http://studio-mac.evil.local", "studio-mac.evil.local:8089"),
@@ -129,7 +195,10 @@ mod tests {
             ("null", "localhost:8089"),
             ("", "localhost:8089"),
         ] {
-            assert!(!allows("0.0.0.0:8089", Some(origin), host), "{origin} to {host}");
+            assert!(
+                !allows("0.0.0.0:8089", Some(origin), host),
+                "{origin} to {host}"
+            );
         }
         let mut two = HeaderMap::new();
         two.append(header::ORIGIN, "http://localhost".parse().unwrap());

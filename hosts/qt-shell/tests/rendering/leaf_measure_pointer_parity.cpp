@@ -36,6 +36,7 @@
 #include <nv/host/detail/runtime_scene_guard.hpp>
 
 #include <QComboBox>
+#include <QPushButton>
 
 #include <algorithm>
 #include <array>
@@ -174,9 +175,24 @@ void test_qt_widget_all_eleven_controls_intrinsic_sizing() {
   NV_CHECK(approx(r_sel.width, expected_sel_w) && r_sel.width < 140.0f && approx(r_sel.height, expected_sel_h));
   NV_CHECK(approx(r_dp.width, NV_DATE_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_dp.height, NV_DATE_PICKER_DEFAULT_HEIGHT_PX));
+  // Native toolkit-sized segmented control: `QtWidgetSegmentedControlComponent` probes the live
+  // styled checked `QPushButton` plus inner inset + 1px track border.
+  QWidget* seg_widget = widget.nativeWidgetForNodeId(kSeg);
+  NV_CHECK(seg_widget != nullptr);
+  int max_btn_w = 0, max_btn_h = 0;
+  for (QPushButton* b : seg_widget->findChildren<QPushButton*>()) {
+    const QSize sh = b->sizeHint();
+    max_btn_w = std::max(max_btn_w, sh.width());
+    max_btn_h = std::max(max_btn_h, sh.height());
+  }
+  const float seg_inset = 2.0f * static_cast<float>(NV_SEGMENTED_CONTROL_INNER_INSET_PX + 1u);
   const float seg_min3 =
       static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX * 3u + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
-  NV_CHECK(r_seg.width >= seg_min3 - 0.5f && approx(r_seg.height, NV_SEGMENTED_CONTROL_DEFAULT_HEIGHT_PX));
+  const float expected_seg_w =
+      seg_inset + 3.0f * std::max(static_cast<float>(max_btn_w), static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX));
+  const float expected_seg_h = seg_inset + static_cast<float>(max_btn_h);
+  NV_CHECK(r_seg.width >= seg_min3 - 0.5f && approx(r_seg.width, expected_seg_w, 4.0) &&
+           max_btn_h > 0 && approx(r_seg.height, expected_seg_h));
   NV_CHECK(approx(r_cp.width, NV_COLOR_PICKER_DEFAULT_WIDTH_PX) &&
            approx(r_cp.height, NV_COLOR_PICKER_DEFAULT_HEIGHT_PX));
   NV_CHECK(approx(r_tp.width, NV_TIME_PICKER_DEFAULT_WIDTH_PX) &&
@@ -200,8 +216,8 @@ void test_qt_widget_all_eleven_controls_intrinsic_sizing() {
                     nv::segmented_control::encode_segmented_options_bytes(empty_opts));
   (void)w.set_str(kSeg, NV_TABLE_SEGMENTED_CONTROL_DESC, NV_TABLE_SEGMENTED_CONTROL_SIZING_LABELS, "");
   flush(host);
-  const float seg_min1 =
-      static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX + NV_SEGMENTED_CONTROL_INNER_INSET_PX * 2u);
+  const float seg_min1 = static_cast<float>(NV_SEGMENTED_CONTROL_MIN_SEGMENT_WIDTH_PX +
+                                            (NV_SEGMENTED_CONTROL_INNER_INSET_PX + 1u) * 2u);
   NV_CHECK(approx(scene_rect(host, kSeg).width, seg_min1));
 
   // Visual-child deferral: adding a visible 12x12 child defers `measure_leaf` to children.

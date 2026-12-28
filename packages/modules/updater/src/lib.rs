@@ -81,9 +81,9 @@ pub use config::{
     nv_updater_set_default_data_dir, nv_updater_set_embedded_config_json,
 };
 pub use crypto::{
-    NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey, in_rollout, rollout_bucket,
-    sha256_hex_bytes, stable_id_hex, validate_update_url, verify_ed25519_domain,
-    verify_ed25519_raw, verify_sha256_bytes,
+    Ed25519PublicKeyBytes, NATIVE_MANIFEST_DOMAIN, OTA_MANIFEST_DOMAIN, TrustedPublicKey,
+    in_rollout, rollout_bucket, sha256_hex_bytes, stable_id_hex, validate_update_url,
+    verify_ed25519_domain, verify_ed25519_raw, verify_sha256_bytes,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crypto::{

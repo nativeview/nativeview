@@ -333,18 +333,21 @@ impl FontNumeric {
 
     /// Parses a Tailwind / CSS keyword (`tabular-nums`, `slashed-zero`, `ordinal`, ...).
     pub fn parse(keyword: &str) -> Option<Self> {
-        Some(match keyword {
-            "normal-nums" => Self::Normal,
-            "tabular-nums" => Self::Tabular,
-            "proportional-nums" => Self::Proportional,
-            "lining-nums" => Self::Lining,
-            "oldstyle-nums" => Self::Oldstyle,
-            "slashed-zero" => Self::SlashedZero,
-            "diagonal-fractions" => Self::DiagonalFractions,
-            "stacked-fractions" => Self::StackedFractions,
-            "ordinal" => Self::Ordinal,
-            _ => return None,
-        })
+        const KEYWORDS: [(&str, FontNumeric); 9] = [
+            ("normal-nums", FontNumeric::Normal),
+            ("tabular-nums", FontNumeric::Tabular),
+            ("proportional-nums", FontNumeric::Proportional),
+            ("lining-nums", FontNumeric::Lining),
+            ("oldstyle-nums", FontNumeric::Oldstyle),
+            ("slashed-zero", FontNumeric::SlashedZero),
+            ("diagonal-fractions", FontNumeric::DiagonalFractions),
+            ("stacked-fractions", FontNumeric::StackedFractions),
+            ("ordinal", FontNumeric::Ordinal),
+        ];
+        KEYWORDS
+            .iter()
+            .find(|&&(k, _)| k == keyword)
+            .map(|&(_, v)| v)
     }
 }
 

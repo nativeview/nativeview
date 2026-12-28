@@ -71,10 +71,13 @@ pub const POLICY_SCAN_ROOTS: &[&str] = &[
 /// `(repository-relative path, code with comments and literals blanked)` of every production
 /// file under `roots`.
 pub fn scan_stripped_sources(idx: &RepoIndex, roots: &[&str], keep: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-    idx.tracked
-        .iter()
+    idx.live_files(&["hosts", "packages"])
+        .into_iter()
         .filter(|rel| roots.iter().any(|r| rel.starts_with(r)) && keep(rel) && idx.is_production_source(rel))
-        .filter_map(|rel| Some((rel.clone(), strip_path(rel, &idx.read_text(rel)?, Strip::CommentsAndStrings)?)))
+        .filter_map(|rel| {
+            let text = strip_path(&rel, &idx.read_text(&rel)?, Strip::CommentsAndStrings)?;
+            Some((rel, text))
+        })
         .collect()
 }
 

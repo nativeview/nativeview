@@ -8,7 +8,7 @@ use std::process::Command;
 use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
-use super::bundle::{android_apk_output_path, run_checked, AndroidNativeLibs};
+use super::bundle::{android_apk_output_path_for_signing, run_checked, AndroidNativeLibs};
 use super::tools::{apply_jdk_env, jdk_env_map, jdk_tool, AndroidToolchain};
 use crate::build::signing::android::{execute_android_apk_signing, ResolvedAndroidSigning};
 use crate::cargo_env::{AppContext, NvSdkRoot};
@@ -27,17 +27,7 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
+use nativeview_codec::crc32_ieee;
 
 /// Appends uncompressed (`STORE`, method 0) entries to an existing standard ZIP/APK archive in place
 /// without invoking external Unix `zip` (preserves existing `aapt2` entries byte-for-byte).
@@ -195,6 +185,7 @@ pub(crate) fn build_android_view_apk(
     manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
+    abi: &str,
     toolchain: &AndroidToolchain,
     libs: &AndroidNativeLibs,
     signing: &ResolvedAndroidSigning,
@@ -252,6 +243,7 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/progress/android/src/main/java"),
         sdk.join("packages/modules/segmented-control/android/src/main/java"),
         sdk.join("packages/modules/select/android/src/main/java"),
+        sdk.join("packages/modules/shader/android/src/main/java"),
         sdk.join("packages/modules/share/android/src/main/java"),
         sdk.join("packages/modules/slider/android/src/main/java"),
         sdk.join("packages/modules/splash/android/src/main/java"),
@@ -339,6 +331,16 @@ pub(crate) fn build_android_view_apk(
     }
     run_checked(&mut link_cmd, "aapt2 link")?;
 
+    let mut so_check: Vec<(&str, &Path)> = vec![
+        (abi, libs.shell_so.as_path()),
+        (abi, libs.image_so.as_path()),
+        (abi, libs.libcxx_shared.as_path()),
+    ];
+    if let Some(ref app_so) = libs.app_so {
+        so_check.push((abi, app_so.as_path()));
+    }
+    crate::build::hygiene::elf_align::verify_android_so_list_16kb(so_check)?;
+
     let dex_bytes = fs::read(dex_dir.join("classes.dex"))
         .map_err(|e| format!("failed to read classes.dex: {e}"))?;
     let shell_bytes = fs::read(&libs.shell_so)
@@ -369,21 +371,25 @@ pub(crate) fn build_android_view_apk(
         manifest,
         &info,
         Some("android"),
-        Some("arm64-v8a"),
+        Some(abi),
         &app.host_modules,
         &apk_assets_dir,
     )?;
     let staged_asset_entries =
         crate::build::assets_stage::collect_apk_asset_zip_entries(&apk_assets_dir)?;
 
+    let shell_entry = format!("lib/{abi}/libnv_android_shell.so");
+    let image_entry = format!("lib/{abi}/libnativeview_image.so");
+    let cxx_entry = format!("lib/{abi}/libc++_shared.so");
+    let app_entry = format!("lib/{abi}/libnv_app.so");
     let mut entries: Vec<(&str, &[u8])> = vec![
         ("classes.dex", &dex_bytes),
-        ("lib/arm64-v8a/libnv_android_shell.so", &shell_bytes),
-        ("lib/arm64-v8a/libnativeview_image.so", &image_bytes),
-        ("lib/arm64-v8a/libc++_shared.so", &cxx_bytes),
+        (&shell_entry, &shell_bytes),
+        (&image_entry, &image_bytes),
+        (&cxx_entry, &cxx_bytes),
     ];
     if let Some(ref bytes) = app_bytes {
-        entries.push(("lib/arm64-v8a/libnv_app.so", bytes.as_slice()));
+        entries.push((&app_entry, bytes.as_slice()));
     }
     for (zip_name, bytes) in &staged_asset_entries {
         entries.push((zip_name.as_str(), bytes.as_slice()));
@@ -393,7 +399,7 @@ pub(crate) fn build_android_view_apk(
     if let ResolvedAndroidSigning::Debug { keystore } = signing {
         ensure_debug_keystore(keystore, toolchain)?;
     }
-    let final_apk = android_apk_output_path(out_dir, &app.lib_name, release);
+    let final_apk = android_apk_output_path_for_signing(out_dir, &app.lib_name, release, signing);
     if let Some(parent) = final_apk.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
@@ -410,6 +416,7 @@ pub(crate) fn build_android_view_apk(
         &final_apk,
         &jdk_env,
     )?;
+    crate::build::hygiene::elf_align::verify_android_archive_16kb(&final_apk, false)?;
 
     Ok(final_apk)
 }

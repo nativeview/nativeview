@@ -2,9 +2,12 @@ use std::env;
 use std::error::Error;
 use std::path::PathBuf;
 
-fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+fn require_generated_headers() -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
     let host_cxx_inc = nativeview_module_build::core_include_dir().to_path_buf();
     let camera_cxx_inc = PathBuf::from("cxx/include");
+    let media_fit_inc = env::var_os("DEP_NV_MEDIA_FIT_INCLUDE")
+        .map(PathBuf::from)
+        .ok_or("DEP_NV_MEDIA_FIT_INCLUDE not set by nativeview-media-fit")?;
     let required = [
         host_cxx_inc.join("nv/host/api.h"),
         host_cxx_inc.join("nv/generated/nv_abi.generated.h"),
@@ -12,9 +15,10 @@ fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
         camera_cxx_inc.join("nv/camera/CameraHybridAbi.generated.h"),
         camera_cxx_inc.join("nv/camera/CameraHybridWire.generated.h"),
         camera_cxx_inc.join("nv/camera/nv_camera_policy.generated.h"),
+        media_fit_inc.join("nv/media_fit/placement_c.h"),
     ];
     nativeview_module_build::require_headers(&required)?;
-    Ok((host_cxx_inc, camera_cxx_inc))
+    Ok((host_cxx_inc, camera_cxx_inc, media_fit_inc))
 }
 
 fn apply_pkg_config(
@@ -64,7 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {
-        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
+        let (host_cxx_inc, camera_cxx_inc, media_fit_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("apple/Sources/NativeViewCameraAppleCore");
         for h in [
             "apple/Sources/NativeViewCameraAppleCore/include/nv/camera/apple/core.h",
@@ -105,6 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
+            .include(&media_fit_inc)
             .define("NV_CAMERA_APPLE_RUST_BUILD", "1")
             .flag("-std=c11")
             .flag("-fobjc-arc")
@@ -131,7 +136,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-link-lib=framework=UIKit");
         }
     } else if target_os == "windows" {
-        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
+        let (host_cxx_inc, camera_cxx_inc, media_fit_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("windows");
         for h in [
             "windows/include/nv/camera/windows/core.h",
@@ -164,6 +169,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
+            .include(&media_fit_inc)
             .define("NV_CAMERA_WIN_RUST_BUILD", "1");
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             build
@@ -202,7 +208,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-link-lib={lib}");
         }
     } else if target_os == "linux" {
-        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
+        let (host_cxx_inc, camera_cxx_inc, media_fit_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("linux");
         for h in [
             "linux/include/nv/camera/linux/core.h",
@@ -238,6 +244,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&host_cxx_inc)
             .include(&camera_cxx_inc)
+            .include(&media_fit_inc)
             .define("NV_CAMERA_LINUX_RUST_BUILD", "1")
             .flag("-std=gnu11")
             .flag("-Wall")

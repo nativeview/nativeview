@@ -481,4 +481,61 @@ void _runTrackpadRecords(Check c) {
   ]);
   c.eq(ByteData.sublistView(targeted.records).getUint32(28, Endian.little), nvEventFlagModShift, 'norm / ext stripped');
   c.eq(EventBatch.fromWireBytes(targeted.toWireBytes()).decodeEvents().length, 1, 'targeted sample passes ingress');
+
+  // Paste + visibility direct-arena wire parity (matches Rust/C++/Java/Swift/TS byte-for-byte).
+  final pv = EventBatch.encode([
+    RuntimeEvent.paste(
+      5, text: 'hi', html: '<b>x</b>',
+      files: [PasteFile(name: 'a.png', mime: 'image/png', bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]))],
+      modifiers: nvEventFlagModCtrl | nvEventFlagUtf8Bytes, surfaceId: 1, timestampUs: 77,
+    ),
+    const RuntimeEvent.paste(5, text: '', truncated: true, surfaceId: 1, timestampUs: 78),
+    RuntimeEvent.visibility(6, visible: true, ratio: 0.5, width: 100, height: 50, initial: true, surfaceId: 1, timestampUs: 79),
+  ]);
+  final pvDec = EventBatch.fromWireBytes(pv.toWireBytes()).decodeEvents();
+  c.eq(pvDec.length, 3, 'paste+vis count');
+  c.eq(pvDec[0].interaction, NvInteractionEvent.paste, 'paste kind');
+  c.eq(pvDec[0].flags, nvEventFlagModCtrl, 'paste strips framing flags');
+  c.eq(pvDec[0].rawPayload?.sublist(0, 4).join(','), '${nvPasteFlagHasText | nvPasteFlagHasHtml | nvPasteFlagHasFiles},1,2,8', 'paste words');
+  final expPaste = <int>[
+    0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0,
+    0x68, 0x69, 0x3C, 0x62, 0x3E, 0x78, 0x3C, 0x2F, 0x62, 0x3E,
+    5, 0, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0,
+    0x61, 0x2E, 0x70, 0x6E, 0x67, 0x69, 0x6D, 0x61, 0x67, 0x65, 0x2F, 0x70, 0x6E, 0x67,
+    0x89, 0x50, 0x4E, 0x47,
+  ];
+  c.eq(pvDec[0].data?.toList().join(','), expPaste.join(','), 'paste wire bytes exact');
+  c.eq(pvDec[1].payload0, nvPasteFlagHasText | nvPasteFlagTruncated, 'empty text + truncated flags');
+  c.eq(pvDec[1].data, null, 'empty text paste has no arena bytes');
+  c.eq(pvDec[2].layoutEvent, NvLayoutEvent.visibility, 'visibility kind');
+  c.eq(pvDec[2].payload0, nvVisibilityFlagVisible | nvVisibilityFlagInitial, 'visibility flags');
+  // Decoded structured paste fields round-trip cleanly.
+  c.eq(pvDec[0].pasteText, 'hi', 'decoded pasteText');
+  c.eq(pvDec[0].pasteHtml, '<b>x</b>', 'decoded pasteHtml');
+  c.eq(pvDec[0].pasteTruncated, false, 'decoded pasteTruncated');
+  c.eq(pvDec[0].pasteFiles?.length, 1, 'decoded pasteFiles count');
+  c.eq(pvDec[0].pasteFiles?[0].name, 'a.png', 'decoded paste file name');
+  c.eq(pvDec[0].pasteFiles?[0].mime, 'image/png', 'decoded paste file mime');
+  c.eq(pvDec[0].pasteFiles?[0].bytes.toList().join(','), '137,80,78,71', 'decoded paste file bytes');
+  c.eq(pvDec[1].pasteText, '', 'decoded empty pasteText');
+  c.eq(pvDec[1].pasteHtml, null, 'decoded absent pasteHtml');
+  c.eq(pvDec[1].pasteTruncated, true, 'decoded pasteTruncated true');
+  // Malformed Paste and Visibility records are rejected on ingress.
+  void expectErr(EventBatch b, EventBatchErrorKind kind, String label) {
+    var threw = false;
+    try { EventBatch.fromWireBytes(b.toWireBytes()); } on EventBatchException catch (e) { threw = e.kind == kind; }
+    c.that(threw, label);
+  }
+  expectErr(EventBatch.encode([RuntimeEvent.table(nvTableInteraction, NvInteractionEvent.paste.code, nodeId: 5, payload: [nvPasteFlagHasText, 0, 0, 0, 0, 0], data: Uint8List.fromList([0x54, 0x53, 0x41, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))]), EventBatchErrorKind.invalidPaste, 'reject non-empty zero-payload paste');
+  expectErr(EventBatch.encode([RuntimeEvent.table(nvTableInteraction, NvInteractionEvent.paste.code, nodeId: 5, payload: [nvPasteFlagHasText, 0, 2, 0, 0, 0], data: Uint8List.fromList([0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFE]))]), EventBatchErrorKind.invalidUtf8, 'reject invalid UTF-8 paste');
+  expectErr(EventBatch.encode([RuntimeEvent.table(nvTableLayout, NvLayoutEvent.visibility.code, nodeId: 6, payload: [nvVisibilityFlagVisible, 0x7FC00000, 0, 0, 0, 0])]), EventBatchErrorKind.invalidVisibility, 'reject NaN visibility ratio');
+  // Non-paste interaction events must not fall through into paste decoding.
+  final nonPaste = EventBatch.fromWireBytes(EventBatch.encode([
+    RuntimeEvent.key(NvInteractionEvent.keyDown, 5, 'Enter', 'Enter', keyCode: 13),
+    RuntimeEvent.table(nvTableInteraction, NvInteractionEvent.focus.code, nodeId: 5, data: Uint8List.fromList([1, 2, 3])),
+  ]).toWireBytes()).decodeEvents();
+  c.eq(nonPaste[0].pasteText, null, 'keyDown has no pasteText');
+  c.eq(nonPaste[0].pasteTruncated, false, 'keyDown not pasteTruncated');
+  c.eq(nonPaste[1].pasteText, null, 'focus with raw bytes does not decode as paste');
+  c.eq(nonPaste[1].pasteTruncated, false, 'focus with raw bytes not pasteTruncated');
 }

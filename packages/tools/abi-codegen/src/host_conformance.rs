@@ -16,8 +16,8 @@ use nativeview_abi::{
 use nativeview_codec::ByteWriter;
 use nativeview_codegen::abi::jni_frame;
 use nativeview_codegen::{
-    ConformanceCase, ConformanceCheck, GeneratedFile, HostConformanceVectors,
-    PackDirectConformanceVectors, PackDirectExpectedMenuItem,
+    ConformanceCase, ConformanceCheck, GeneratedFile, HostConformanceVectors, MenuItemId,
+    PackDirectConformanceVectors, PackDirectExpectedMenuItem, PayloadByteLen,
 };
 use nativeview_engine::Viewport;
 use nativeview_host_conformance::{
@@ -60,7 +60,7 @@ pub(crate) fn pack_direct_files(
 fn pack_direct_conformance_vectors() -> PackDirectConformanceVectors {
     let v = direct_pack_vectors();
     let map_item = |e: nativeview_host_conformance::ExpectedMenuItem| PackDirectExpectedMenuItem {
-        item_id: e.item_id,
+        item_id: MenuItemId(e.item_id),
         label: e.label,
         enabled: e.enabled,
         checked: e.checked,
@@ -73,7 +73,7 @@ fn pack_direct_conformance_vectors() -> PackDirectConformanceVectors {
         expected_menu_initial: v.expected_menu_initial.into_iter().map(map_item).collect(),
         expected_menu_patched: v.expected_menu_patched.into_iter().map(map_item).collect(),
         clipboard_utf8_bytes: v.clipboard_utf8.as_bytes().to_vec(),
-        clipboard_large_len: v.clipboard_large_len,
+        clipboard_large_len: PayloadByteLen(v.clipboard_large_len),
         clipboard_nul_bytes: v.clipboard_nul.to_vec(),
         standard_path_kinds: v.standard_path_kinds,
         linking_valid_url: v.linking_valid_url,

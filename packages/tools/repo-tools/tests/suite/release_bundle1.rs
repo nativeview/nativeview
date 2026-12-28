@@ -426,7 +426,7 @@ fn package_sdk(args: &[&str], env: &[(&str, &str)]) -> Run {
 #[test]
 fn package_sdk_skip_codegen_layout_exclusions_and_determinism() {
     if !has("zstd") {
-        eprintln!("skipped: zstd not installed");
+        nativeview_test_support::skip("zstd", "zstd not installed");
         return;
     }
     let d = tmp();
@@ -559,7 +559,7 @@ fn sdk_stage_fails_clearly_on_missing_or_corrupt_progress_json() {
 #[test]
 fn package_sdk_artifacts_dir_hashes_and_missing_failure() {
     if !has("zstd") {
-        eprintln!("skipped: zstd not installed");
+        nativeview_test_support::skip("zstd", "zstd not installed");
         return;
     }
     let d = tmp();
@@ -637,7 +637,10 @@ fn host_triple() -> Option<&'static str> {
 #[test]
 fn installer_local_file_install_and_checksum_failure() {
     let Some(triple) = host_triple() else {
-        eprintln!("skipped: unsupported host platform for installer test");
+        nativeview_test_support::skip(
+            "posix_installer",
+            "unsupported host platform for installer test",
+        );
         return;
     };
     let d = tmp();

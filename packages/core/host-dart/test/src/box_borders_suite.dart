@@ -94,4 +94,73 @@ void runBoxBorders(Check c) {
   final dot = NvResolvedBoxBorders.dashPattern(NvBorderStyle.dotted, 4.0);
   c.that(dot != null && (dot[0] - 0.01).abs() < 1e-5 && (dot[1] - 8.0).abs() < 1e-5, 'dotted dash pattern');
   c.that((NvResolvedBoxBorders.doubleBorderMinWidth - 1.5).abs() < 1e-5, 'double border min width');
+
+  // Trailing 3-word DashPattern decoding (dash-only + combined with ring & semantic slots).
+  const dashMeta = nvStrokeCapRound | (nvDashAlignEven << nvBoxBordersDashAlignShift);
+  final dashOnly = NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(8.0), _fbits(4.0), dashMeta]));
+  c.that(dashOnly != null && dashOnly.hasDash && !dashOnly.hasSides && !dashOnly.hasRing, 'decode dash-only');
+  if (dashOnly != null) {
+    final dp = dashOnly.dash;
+    c.that(dp == const NvDashPattern(on: 8.0, off: 4.0, cap: nvStrokeCapRound, align: nvDashAlignEven), 'dash fields');
+    final res = NvBoxBordersView.resolve(
+      baseWidth: 2.0, baseColor: 0xFF000000, baseStyle: NvBorderStyle.dashed, borders: dashOnly,
+    );
+    c.that(res.dash == dp, 'resolved propagates dash');
+    c.that((res.uniformWidth - 2.0).abs() < 1e-5, 'uniformWidth');
+  }
+  final ringSemDash = NvBoxBordersView.tryDecode(_words(<int>[
+    rFlags, _fbits(3.0), 0xFF3B82F6, _fbits(2.0), 0xFFFFFFFF,
+    0x007F007F, 0x007F007F, 0x00010000,
+    _fbits(6.0), _fbits(3.0), nvStrokeCapSquare,
+  ]));
+  c.that(ringSemDash != null && ringSemDash.hasRing && ringSemDash.hasDash && ringSemDash.dash!.cap == nvStrokeCapSquare,
+      'ring + semantic + dash');
+
+  // Reject malformed dash payloads.
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0x80000000, _fbits(4.0), 0])) == null, 'reject -0.0 dash on');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(4.0), 0x80000000, 0])) == null, 'reject -0.0 dash off');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(0.0), _fbits(0.0), 0])) == null, 'reject zero dash period');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(4.0), _fbits(4.0), 3])) == null, 'reject cap > 2');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(4.0), _fbits(4.0), 1 << 3])) == null, 'reject unknown meta bit');
+
+  // resolveDashPattern & rrectPerimeter.
+  c.that(NvResolvedBoxBorders.resolveDashPattern(NvBorderStyle.solid, 2.0, 400.0) == null, 'solid -> null');
+  final roundEven = NvResolvedBoxBorders.resolveDashPattern(
+    NvBorderStyle.dashed,
+    2.0,
+    200.0,
+    const NvDashPattern(on: 10.0, off: 6.0, cap: nvStrokeCapRound, align: nvDashAlignEven),
+  );
+  c.that(roundEven != null && roundEven.cap == nvStrokeCapRound, 'round even resolved');
+  if (roundEven != null) {
+    final p = roundEven.on + roundEven.off;
+    c.that((200.0 / p - (200.0 / p).round()).abs() < 1e-4, 'even divides perimeter');
+    c.that((roundEven.on - (10.0 * (p / 16.0) - 2.0)).abs() < 1e-4, 'round cap compensation preserves period');
+  }
+  final shortRound = NvResolvedBoxBorders.resolveDashPattern(
+    NvBorderStyle.dashed,
+    4.0,
+    200.0,
+    const NvDashPattern(on: 2.0, off: 6.0, cap: nvStrokeCapRound, align: nvDashAlignRaw),
+  );
+  c.that(shortRound != null && shortRound.on == 0.0 && (shortRound.off - 8.0).abs() < 1e-4, 'short round preserves period');
+  c.that(
+    NvResolvedBoxBorders.resolveDashPattern(
+      NvBorderStyle.dashed, 2.0, 200.0, const NvDashPattern(on: 8.0, off: 0.0),
+    ) == null,
+    'zero off -> null solid',
+  );
+  final clamped = NvResolvedBoxBorders.resolveDashPattern(
+    NvBorderStyle.dashed, 2.0, 200.0, const NvDashPattern(on: 10.0, off: 6.0, cap: 99, align: -1),
+  );
+  c.that(
+    clamped != null && clamped.cap == nvStrokeCapButt && (clamped.on - 10.0).abs() < 1e-4 && (clamped.off - 6.0).abs() < 1e-4,
+    'invalid cap/align defensively clamped to butt/raw',
+  );
+  c.that((NvResolvedBoxBorders.rrectPerimeter(100.0, 50.0, 0.0) - 300.0).abs() < 1e-3, 'sharp rect perimeter');
+  c.that((NvResolvedBoxBorders.rrectPerimeter(100.0, 100.0, 50.0) - 100.0 * 3.141592653589793).abs() < 1e-2, 'circle perimeter');
+  final circ16 = NvResolvedBoxBorders.rrectPerimeter(120.0, 80.0, 16.0, continuous: false);
+  final cont16 = NvResolvedBoxBorders.rrectPerimeter(120.0, 80.0, 16.0, continuous: true);
+  c.that(cont16 > circ16 - 5.0 && cont16 < 400.0, 'continuous squircle perimeter near circular and below sharp rect');
+  c.that(NvResolvedBoxBorders.rrectPerimeter(0.0, 50.0, 10.0) == 0.0, 'degenerate perimeter 0');
 }

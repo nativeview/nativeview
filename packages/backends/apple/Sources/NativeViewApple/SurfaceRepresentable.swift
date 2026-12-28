@@ -20,6 +20,14 @@ public enum NvAppleSurfaceSource: Equatable, Sendable {
     case dylib(String)
 }
 
+/// Controller binding synchronized by ``NvAppleSurfaceRepresentable`` across mount, updates,
+/// controller swaps, and view teardown.
+@MainActor
+public protocol NvAppleSurfaceBinding: AnyObject {
+    func attach(_ view: NvAppleSurfaceView)
+    func detach(_ view: NvAppleSurfaceView)
+}
+
 /// Thin SwiftUI wrapper over `packages/backends/apple`'s native `NSView` (`NvAppKitSurfaceView`)
 /// and `UIView` (`NvUiKitSurfaceView`) surface on macOS, iOS, iPadOS, tvOS, and visionOS.
 ///
@@ -32,7 +40,8 @@ public struct NvAppleSurfaceRepresentable {
     public let surfaceId: UInt32
     public let propsBytes: Data?
     public let onEventBytes: ((String, Data) -> Void)?
-    public let onConfigure: ((NvAppleSurfaceView) -> Void)?
+    public let binding: (any NvAppleSurfaceBinding)?
+    public let onConfigure: (@MainActor (NvAppleSurfaceView) -> Void)?
 
     public init(
         componentName: String,
@@ -40,13 +49,15 @@ public struct NvAppleSurfaceRepresentable {
         surfaceId: UInt32 = 1,
         propsBytes: Data? = nil,
         onEventBytes: ((String, Data) -> Void)? = nil,
-        onConfigure: ((NvAppleSurfaceView) -> Void)? = nil
+        binding: (any NvAppleSurfaceBinding)? = nil,
+        onConfigure: (@MainActor (NvAppleSurfaceView) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.source = .symbol(vtableSymbol)
         self.surfaceId = surfaceId
         self.propsBytes = propsBytes
         self.onEventBytes = onEventBytes
+        self.binding = binding
         self.onConfigure = onConfigure
     }
 
@@ -56,13 +67,15 @@ public struct NvAppleSurfaceRepresentable {
         surfaceId: UInt32 = 1,
         propsBytes: Data? = nil,
         onEventBytes: ((String, Data) -> Void)? = nil,
-        onConfigure: ((NvAppleSurfaceView) -> Void)? = nil
+        binding: (any NvAppleSurfaceBinding)? = nil,
+        onConfigure: (@MainActor (NvAppleSurfaceView) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.source = .dylib(dylibPath)
         self.surfaceId = surfaceId
         self.propsBytes = propsBytes
         self.onEventBytes = onEventBytes
+        self.binding = binding
         self.onConfigure = onConfigure
     }
 
@@ -73,7 +86,8 @@ public struct NvAppleSurfaceRepresentable {
         surfaceId: UInt32 = 1,
         props: [String: Any],
         onEventBytes: ((String, Data) -> Void)? = nil,
-        onConfigure: ((NvAppleSurfaceView) -> Void)? = nil
+        binding: (any NvAppleSurfaceBinding)? = nil,
+        onConfigure: (@MainActor (NvAppleSurfaceView) -> Void)? = nil
     ) {
         self.componentName = componentName
         self.source = source
@@ -81,6 +95,7 @@ public struct NvAppleSurfaceRepresentable {
         var encoded = BinWriter()
         self.propsBytes = (try? encoded.writeAny(props)).map { Data(encoded.bytes) }
         self.onEventBytes = onEventBytes
+        self.binding = binding
         self.onConfigure = onConfigure
     }
 
@@ -89,8 +104,14 @@ public struct NvAppleSurfaceRepresentable {
         var attachedSource: NvAppleSurfaceSource?
         var attachedSurfaceId: UInt32 = 0
         var lastPropsBytes: Data?
+        weak var boundController: (any NvAppleSurfaceBinding)?
 
-        func sync(view: NvAppleSurfaceView, representable: NvAppleSurfaceRepresentable) {
+        public func sync(view: NvAppleSurfaceView, representable: NvAppleSurfaceRepresentable) {
+            if boundController !== representable.binding {
+                boundController?.detach(view)
+                boundController = representable.binding
+                representable.binding?.attach(view)
+            }
             view.onNvEventBytes = representable.onEventBytes
             if attachedSource != representable.source || attachedSurfaceId != representable.surfaceId {
                 attachedSource = representable.source
@@ -107,6 +128,13 @@ public struct NvAppleSurfaceRepresentable {
                 lastPropsBytes = bytes
                 _ = view.applyNvPropsBytes(bytes)
             }
+        }
+
+        public func dismantle(view: NvAppleSurfaceView) {
+            boundController?.detach(view)
+            boundController = nil
+            view.onNvEventBytes = nil
+            view.teardownNvSession()
         }
     }
 
@@ -143,8 +171,7 @@ extension NvAppleSurfaceRepresentable: NSViewRepresentable {
     }
 
     public static func dismantleNSView(_ nsView: NvAppKitSurfaceView, coordinator: Coordinator) {
-        nsView.onNvEventBytes = nil
-        nsView.teardownNvSession()
+        coordinator.dismantle(view: nsView)
     }
 }
 #elseif canImport(UIKit)
@@ -165,8 +192,7 @@ extension NvAppleSurfaceRepresentable: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ uiView: NvUiKitSurfaceView, coordinator: Coordinator) {
-        uiView.onNvEventBytes = nil
-        uiView.teardownNvSession()
+        coordinator.dismantle(view: uiView)
     }
 }
 #endif

@@ -264,6 +264,7 @@ const DARWIN_VENDOR_SPECS: &[DarwinVendorSpec] = &[
         headers: &[
             ("packages/modules/share/cxx/include", "nv/share/nv_share_policy.generated.h"),
             ("packages/modules/share/cxx/include", "nv/share/validation.h"),
+            ("packages/modules/share/cxx/include", "nv/share/attachment.h"),
             ("packages/core/host-cxx/include", "nv/generated/nv_wire_c11.generated.h"),
             ("packages/core/host-cxx/include", "nv/host/platform/apple_foundation.h"),
         ],

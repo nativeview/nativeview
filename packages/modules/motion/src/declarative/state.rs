@@ -108,9 +108,7 @@ impl SharedMotionControl {
 
     /// Wakes the bound driver under the waker lock, so unbinding waits for an in-flight wake.
     pub(super) fn wake(&self) {
-        if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            w.wake();
-        }
+        nativeview_abi::with_locked_option(&self.waker, DriverWaker::wake);
     }
 
     /// Clears the bound driver waker (the hook that owns it is going away).

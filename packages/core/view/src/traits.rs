@@ -2,14 +2,15 @@
 //! [`TraitProvider`], [`TraitScope`], [`TraitValueScope`], [`TraitSwitch`], and [`PlatformOnly`].
 
 use core::marker::PhantomData;
+use core::panic::Location;
 
 use nativeview_interop::traits::reactive::{
-    provide_root_trait_store_in_scope, use_trait, ReactiveTraitStore, TraitScopeContext,
+    ReactiveTraitStore, TraitScopeContext, provide_root_trait_store_in_scope, use_trait,
 };
 use nativeview_interop::traits::{HostToolkit, PlatformOs, TraitKey, TraitOverrides};
 use nativeview_reactive::{
-    create_child_scope, create_effect_in_scope, current_scope_id, in_scope,
-    provide_context_in_scope, try_use_context, LocalSignal,
+    LocalSignal, create_child_scope, create_child_scope_at, create_effect_in_scope,
+    current_scope_id, in_scope, provide_context_in_scope, try_use_context,
 };
 
 use crate::context::{ChildTarget, MountCx};
@@ -22,19 +23,25 @@ use crate::view::{AnyView, ChildrenFn, View};
 pub struct TraitProvider<V> {
     store: ReactiveTraitStore,
     children: V,
+    place: &'static Location<'static>,
 }
 
 impl<V: View> TraitProvider<V> {
     /// Creates a [`TraitProvider`] exposing `store` to `children`.
+    #[track_caller]
     #[inline]
     pub fn new(store: ReactiveTraitStore, children: V) -> Self {
-        Self { store, children }
+        Self {
+            store,
+            children,
+            place: Location::caller(),
+        }
     }
 }
 
 impl<V: View> View for TraitProvider<V> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let Some(scope) = create_child_scope(current_scope_id()) else {
+        let Some(scope) = create_child_scope_at(current_scope_id(), self.place) else {
             return;
         };
         provide_root_trait_store_in_scope(scope, self.store);
@@ -50,15 +57,18 @@ impl<V: View> View for TraitProvider<V> {
 pub struct TraitScope<V> {
     overrides: Prop<TraitOverrides>,
     children: V,
+    place: &'static Location<'static>,
 }
 
 impl<V: View> TraitScope<V> {
     /// Creates a [`TraitScope`] applying static or reactive `overrides` around `children`.
+    #[track_caller]
     #[inline]
     pub fn new<M>(overrides: impl IntoProp<TraitOverrides, M>, children: V) -> Self {
         Self {
             overrides: overrides.into_prop(),
             children,
+            place: Location::caller(),
         }
     }
 }
@@ -70,14 +80,15 @@ impl<V: View> View for TraitScope<V> {
         // NEVER its own `layer_sig`), then mount `children` in a child scope carrying the pushed layer.
         // That way derived overrides like `use_trait::<SafeAreaInsets>().consuming(edges)` re-evaluate
         // cleanly against parent changes (e.g., device rotation) without reading their own layer.
-        let Some(effect_scope) = create_child_scope(current_scope_id()) else {
+        let Some(effect_scope) = create_child_scope_at(current_scope_id(), self.place) else {
             return;
         };
         let layer_sig = match self.overrides {
             Prop::Static(ov) => LocalSignal::new_in_scope(effect_scope, ov),
             reactive_ov => {
-                let initial =
-                    in_scope(effect_scope, || nativeview_reactive::untrack(|| reactive_ov.get()));
+                let initial = in_scope(effect_scope, || {
+                    nativeview_reactive::untrack(|| reactive_ov.get())
+                });
                 let sig = LocalSignal::new_in_scope(effect_scope, initial);
                 create_effect_in_scope(effect_scope, move || {
                     let next = reactive_ov.get();
@@ -103,16 +114,19 @@ impl<V: View> View for TraitScope<V> {
 pub struct TraitValueScope<K: TraitKey, V> {
     value: Prop<K::Value>,
     children: V,
+    place: &'static Location<'static>,
     _marker: PhantomData<K>,
 }
 
 impl<K: TraitKey, V: View> TraitValueScope<K, V> {
     /// Creates a [`TraitValueScope`] overriding trait `K` with `value` for `children`.
+    #[track_caller]
     #[inline]
     pub fn new<M>(value: impl IntoProp<K::Value, M>, children: V) -> Self {
         Self {
             value: value.into_prop(),
             children,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -132,6 +146,7 @@ where
         TraitScope {
             overrides,
             children: self.children,
+            place: self.place,
         }
         .mount(cx, target);
     }
@@ -141,13 +156,19 @@ where
 pub struct TraitSwitch<K: TraitKey> {
     cases: Vec<(K::Value, ChildrenFn)>,
     fallback: Option<ChildrenFn>,
+    place: &'static Location<'static>,
 }
 
 impl<K: TraitKey> TraitSwitch<K> {
     /// Creates a [`TraitSwitch`] matching `use_trait::<K>()` against `cases` with optional `fallback`.
+    #[track_caller]
     #[inline]
     pub fn new(cases: Vec<(K::Value, ChildrenFn)>, fallback: Option<ChildrenFn>) -> Self {
-        Self { cases, fallback }
+        Self {
+            cases,
+            fallback,
+            place: Location::caller(),
+        }
     }
 }
 
@@ -166,9 +187,12 @@ where
                         return render.call();
                     }
                 }
-                fallback.as_ref().map_or_else(AnyView::empty, ChildrenFn::call)
+                fallback
+                    .as_ref()
+                    .map_or_else(AnyView::empty, ChildrenFn::call)
             },
         )
+        .with_place(self.place)
         .mount(cx, target);
     }
 }
@@ -180,10 +204,12 @@ pub struct PlatformOnly {
     toolkit: Option<HostToolkit>,
     children: ChildrenFn,
     fallback: Option<ChildrenFn>,
+    place: &'static Location<'static>,
 }
 
 impl PlatformOnly {
     /// Creates a [`PlatformOnly`] guard matching optional `os` and `toolkit` criteria.
+    #[track_caller]
     #[inline]
     pub fn new(
         os: Option<PlatformOs>,
@@ -196,6 +222,7 @@ impl PlatformOnly {
             toolkit,
             children,
             fallback,
+            place: Location::caller(),
         }
     }
 }
@@ -214,6 +241,7 @@ impl View for PlatformOnly {
             },
             move || children.call(),
         )
+        .with_place(self.place)
         .fallback(move || {
             fallback
                 .as_ref()

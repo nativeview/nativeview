@@ -21,7 +21,6 @@ quote = { workspace = true }
 syn = { workspace = true }
 
 [dev-dependencies]
-criterion = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [[bench]]
@@ -29,6 +28,7 @@ name = "classes"
 harness = false
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [lints]

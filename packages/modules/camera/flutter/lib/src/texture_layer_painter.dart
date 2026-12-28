@@ -9,7 +9,8 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nativeview_camera_dart/web.dart';
 import 'package:nativeview_flutter/web.dart';
-import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart' show NvImageSampling;
+import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart'
+    show NvFraming, NvImagePlacement, NvImageSampling, NvMediaRect;
 
 import 'texture_registry.dart';
 
@@ -49,30 +50,40 @@ final class CameraTextureLayerPainter implements NvTableLayerPainter {
     final quarterTurn = (rotDeg % 180) != 0;
     final effW = quarterTurn ? entry.height : entry.width;
     final effH = quarterTurn ? entry.width : entry.height;
-    final dstRect = computeDestRect(rect, effW, effH, node.fit);
+    final placed = computeFramedPlacement(rect, effW, effH, node.framing);
+    if (placed == null) return;
+    final imageRect = placed.imageRect;
+    final clipDst = placed.dstRect;
     final mirror = shouldMirror(node.mirror, entry.isMirrored);
     final resolvedQuality = resolveFilterQuality(node.sampling, fallback: filterQuality);
 
-    if (!mirror && rotDeg == 0) {
-      context.addLayer(TextureLayer(
-        rect: dstRect,
-        textureId: entry.textureId,
-        filterQuality: resolvedQuality,
-      ));
-      return;
+    void emitTexture(PaintingContext inner, Offset _) {
+      if (!mirror && rotDeg == 0) {
+        inner.addLayer(TextureLayer(
+          rect: imageRect,
+          textureId: entry.textureId,
+          filterQuality: resolvedQuality,
+        ));
+        return;
+      }
+      final matrix = buildTransformMatrix(imageRect, rotDeg, mirror);
+      final layerRect = quarterTurn
+          ? Rect.fromCenter(center: imageRect.center, width: imageRect.height, height: imageRect.width)
+          : imageRect;
+      inner.pushTransform(true, Offset.zero, matrix, (tInner, _) {
+        tInner.addLayer(TextureLayer(
+          rect: layerRect,
+          textureId: entry.textureId,
+          filterQuality: resolvedQuality,
+        ));
+      });
     }
 
-    final matrix = buildTransformMatrix(dstRect, rotDeg, mirror);
-    final layerRect = quarterTurn
-        ? Rect.fromCenter(center: dstRect.center, width: dstRect.height, height: dstRect.width)
-        : dstRect;
-    context.pushTransform(true, Offset.zero, matrix, (inner, _) {
-      inner.addLayer(TextureLayer(
-        rect: layerRect,
-        textureId: entry.textureId,
-        filterQuality: resolvedQuality,
-      ));
-    });
+    if (clipDst != rect) {
+      context.pushClipRect(true, Offset.zero, clipDst, emitTexture);
+    } else {
+      emitTexture(context, Offset.zero);
+    }
   }
 
   /// Maps shared `ImageSampling` (`NvImageSampling`) to Flutter [FilterQuality].
@@ -130,33 +141,37 @@ final class CameraTextureLayerPainter implements NvTableLayerPainter {
         _ => entryMirrored,
       };
 
-  /// Computes destination rect inside [bounds] honoring [NvCameraResizeMode] (`cover`, `contain`, `fill`).
+  /// Computes framed `(dstRect, imageRect)` inside [bounds] via shared [NvImagePlacement.compute].
+  static ({Rect dstRect, Rect imageRect})? computeFramedPlacement(
+    Rect bounds,
+    int srcWidth,
+    int srcHeight,
+    NvFraming framing,
+  ) {
+    if (srcWidth <= 0 || srcHeight <= 0) {
+      return (dstRect: bounds, imageRect: bounds);
+    }
+    final p = NvImagePlacement.compute(
+      NvMediaRect.fromLTWH(bounds.left, bounds.top, bounds.width, bounds.height),
+      srcWidth.toDouble(),
+      srcHeight.toDouble(),
+      framing,
+    );
+    if (p == null) return null;
+    return (
+      dstRect: Rect.fromLTWH(p.dstRect.left, p.dstRect.top, p.dstRect.width, p.dstRect.height),
+      imageRect: Rect.fromLTWH(p.imageRect.left, p.imageRect.top, p.imageRect.width, p.imageRect.height),
+    );
+  }
+
+  /// Computes destination rect inside [bounds] honoring [NvCameraResizeMode] (`cover`, `contain`, `fill`, `none`, `scaleDown`).
   static Rect computeDestRect(Rect bounds, int srcWidth, int srcHeight, int fitMode) {
-    if (srcWidth <= 0 || srcHeight <= 0 || fitMode == NvCameraResizeMode.fill) {
-      return bounds;
-    }
-    final srcAspect = srcWidth / srcHeight;
-    final dstAspect = bounds.width / bounds.height;
-    final double w;
-    final double h;
-    if (fitMode == NvCameraResizeMode.contain) {
-      if (srcAspect > dstAspect) {
-        w = bounds.width;
-        h = w / srcAspect;
-      } else {
-        h = bounds.height;
-        w = h * srcAspect;
-      }
-    } else {
-      // Cover (default): fill bounds while preserving aspect ratio (parent ClipRect/ClipRRect clips overflow).
-      if (srcAspect > dstAspect) {
-        h = bounds.height;
-        w = h * srcAspect;
-      } else {
-        w = bounds.width;
-        h = w / srcAspect;
-      }
-    }
-    return Rect.fromCenter(center: bounds.center, width: w, height: h);
+    final placed = computeFramedPlacement(
+      bounds,
+      srcWidth,
+      srcHeight,
+      NvFraming(cameraResizeModeToImageFit(fitMode)),
+    );
+    return placed?.imageRect ?? bounds;
   }
 }

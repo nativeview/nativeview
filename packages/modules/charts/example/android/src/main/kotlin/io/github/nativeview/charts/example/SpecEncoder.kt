@@ -180,6 +180,23 @@ object ShowcaseSpecs {
                     }
                 }
             }
+
+            ShowcaseKind.Pie, ShowcaseKind.Donut -> {
+                b.flags = ChartModel.FLAG_SHOW_LEGEND
+                val slices = perturbSeries(floatArrayOf(42f, 26f, 16f, 10f, 6f), rev, 13)
+                b.series(0, "Split", ChartModel.ColorSlot.SERIES0, 0, slices)
+            }
+
+            ShowcaseKind.Composed -> {
+                val orders = perturbSeries(floatArrayOf(120f, 185f, 210f, 260f), rev, 17)
+                val conv = perturbSeries(floatArrayOf(14f, 22f, 27f, 35f), rev, 21)
+                b.flags = ChartModel.FLAG_SHOW_GRID or ChartModel.FLAG_SHOW_AXES or ChartModel.FLAG_SHOW_LEGEND
+                b.yScale = key.yScale.axisScale
+                b.yFormat = ChartModel.AxisFormat.NUMBER
+                b.xLabels("Q1", "Q2", "Q3", "Q4")
+                b.series(0, "Orders", ChartModel.ColorSlot.SERIES0, 1 shl 4, orders)
+                b.series(1, "Conv", ChartModel.ColorSlot.SERIES1, (3 shl 4) or ChartModel.SERIES_FLAG_SECONDARY_AXIS, conv)
+            }
         }
         return b.finish()
     }

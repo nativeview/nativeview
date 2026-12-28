@@ -487,7 +487,7 @@ fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() 
 #[test]
 fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
     use nativeview_abi::keyboard::{KeyboardInsetFlags, KeyboardInsets};
-    use nativeview_abi::{ColorScheme, DeviceTier, DisplayCutout};
+    use nativeview_abi::{ColorScheme, DeviceTier, DisplayCornerRadii, DisplayCutout};
     use nativeview_interop::traits::{
         BuiltinTraits, CanHover, ContainerSize, DeviceFormFactor, HasHardwareKeyboard, HighContrast,
         HostToolkit, Locale, PlatformOs, PointerKind, Printing, RealizedTables, ReducedMotion,
@@ -496,6 +496,7 @@ fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
 
     let mut prev = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
     let cutout = DisplayCutout::dynamic_island(393.0);
+    let corners = DisplayCornerRadii::uniform(55.0, true);
     let safe = SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0);
     let kb = KeyboardInsets::new(310.0, 250, KeyboardInsetFlags::VISIBLE);
     let locale = Locale::new("de-DE");
@@ -518,6 +519,7 @@ fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
     ov.set::<Locale>(locale);
     ov.set::<DeviceTier>(DeviceTier::Constrained);
     ov.set::<DisplayCutout>(cutout);
+    ov.set::<DisplayCornerRadii>(corners);
     ov.set::<RealizedTables>(tables.clone());
     ov.set::<Printing>(true);
     prev.surface().run_in_runtime(|| {
@@ -533,7 +535,8 @@ fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
         platform_os, device_form_factor, host_toolkit, size_class, vertical_size_class,
         container_size, orientation, safe_area, keyboard_insets, scale_factor, pointer_kind,
         can_hover, has_hardware_keyboard, color_scheme, reduced_motion, high_contrast,
-        text_scale, ui_density, locale: got_locale, device_tier, display_cutout,
+        text_scale, ui_density, locale: got_locale, device_tier, display_cutout, display_corners,
+        browser_viewport_alignment: _,
     } = *rebuilt.traits().peek_environment().builtins();
     assert_eq!(platform_os, PlatformOs::Ios);
     assert_eq!(device_form_factor, DeviceFormFactor::Phone);
@@ -556,6 +559,7 @@ fn inherit_host_state_from_preserves_every_builtin_and_host_trait() {
     assert_eq!(got_locale, locale);
     assert_eq!(device_tier, DeviceTier::Constrained);
     assert_eq!(display_cutout, cutout);
+    assert_eq!(display_corners, corners);
     assert_eq!(rebuilt.traits().peek::<RealizedTables>(), tables);
     assert!(rebuilt.traits().peek::<Printing>());
 }

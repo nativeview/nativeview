@@ -7,8 +7,8 @@ use nativeview_abi::{EventBatchBuf, EventSet, ScrollEvent, SurfaceId, TimestampU
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     AxisSnapParams, LaidOutScene, ResolvedSnapTarget, ScrollAxis, ScrollGestureEnd,
-    ScrollInputKind, ScrollTouchPhase, SnapItemSpan, TaffyStoreLayout, resolve_axis_snap,
-    scroll_snap_proximity_threshold,
+    ScrollInputKind, ScrollTouchPhase, SnapItemIndex, SnapItemSpan, TaffyStoreLayout,
+    resolve_axis_snap, scroll_snap_proximity_threshold,
 };
 use nativeview_scroll_physics::PlatformScrollPhysics;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
@@ -51,7 +51,7 @@ fn start_center_end_and_scroll_padding() {
     )
     .expect("mandatory start snap");
     // Item 1 start = 220; with scroll-padding-left = 16 -> offset = 204.
-    assert_eq!(r, ResolvedSnapTarget { offset: 204.0, item_index: 1 });
+    assert_eq!(r, ResolvedSnapTarget { offset: 204.0, item_index: SnapItemIndex(1) });
 
     // Center alignment: item 2 is [440, 640], center = 540; snapport center = 200 -> offset = 340.
     let center_items = uniform_spans(5, 200.0, 20.0, ScrollSnapAlign::Center, ScrollSnapStop::Normal);
@@ -71,7 +71,7 @@ fn start_center_end_and_scroll_padding() {
         &center_items,
     )
     .expect("mandatory center snap");
-    assert_eq!(rc, ResolvedSnapTarget { offset: 340.0, item_index: 2 });
+    assert_eq!(rc, ResolvedSnapTarget { offset: 340.0, item_index: SnapItemIndex(2) });
 
     // End alignment with scroll-padding-right = 20: snapport_end = 380.
     // Item 2 end = 640 -> offset = 640 - 380 = 260.
@@ -92,7 +92,7 @@ fn start_center_end_and_scroll_padding() {
         &end_items,
     )
     .expect("mandatory end snap");
-    assert_eq!(re, ResolvedSnapTarget { offset: 260.0, item_index: 2 });
+    assert_eq!(re, ResolvedSnapTarget { offset: 260.0, item_index: SnapItemIndex(2) });
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn rtl_flips_start_and_end_for_negative_and_positive_offsets() {
         &items,
     )
     .expect("rtl negative start");
-    assert_eq!(r, ResolvedSnapTarget { offset: -200.0, item_index: 1 });
+    assert_eq!(r, ResolvedSnapTarget { offset: -200.0, item_index: SnapItemIndex(1) });
 
     // Positive-offset RTL (`scroll_x in [0, 300]`): Item 0 = [400, 600], Item 1 = [200, 400], Item 2 = [0, 200].
     let pos_items = [
@@ -147,7 +147,7 @@ fn rtl_flips_start_and_end_for_negative_and_positive_offsets() {
     )
     .expect("rtl positive start");
     // Item 1 right edge = 400 -> 400 - 300 = 100.
-    assert_eq!(rp, ResolvedSnapTarget { offset: 100.0, item_index: 1 });
+    assert_eq!(rp, ResolvedSnapTarget { offset: 100.0, item_index: SnapItemIndex(1) });
 }
 
 #[test]
@@ -171,12 +171,12 @@ fn always_stop_prevents_skipping_on_fast_fling_both_directions() {
     // Normal skips past items 1, 2, 3 to item 4 (1200).
     assert_eq!(
         resolve_axis_snap(forward_fling, &normal_items),
-        Some(ResolvedSnapTarget { offset: 1200.0, item_index: 4 })
+        Some(ResolvedSnapTarget { offset: 1200.0, item_index: SnapItemIndex(4) })
     );
     // Always stops at item 1 (300), the first Always item strictly ahead of 20.0.
     assert_eq!(
         resolve_axis_snap(forward_fling, &always_items),
-        Some(ResolvedSnapTarget { offset: 300.0, item_index: 1 })
+        Some(ResolvedSnapTarget { offset: 300.0, item_index: SnapItemIndex(1) })
     );
 
     // Fast backward fling from 1480 toward 100 stops at item 4 (1200).
@@ -188,11 +188,11 @@ fn always_stop_prevents_skipping_on_fast_fling_both_directions() {
     };
     assert_eq!(
         resolve_axis_snap(backward_fling, &normal_items),
-        Some(ResolvedSnapTarget { offset: 0.0, item_index: 0 })
+        Some(ResolvedSnapTarget { offset: 0.0, item_index: SnapItemIndex(0) })
     );
     assert_eq!(
         resolve_axis_snap(backward_fling, &always_items),
-        Some(ResolvedSnapTarget { offset: 1200.0, item_index: 4 })
+        Some(ResolvedSnapTarget { offset: 1200.0, item_index: SnapItemIndex(4) })
     );
 
     // Slow manual drag with zero fling (projected == current == 910) lands on item 3 (900).
@@ -204,7 +204,7 @@ fn always_stop_prevents_skipping_on_fast_fling_both_directions() {
     };
     assert_eq!(
         resolve_axis_snap(slow_drag, &always_items),
-        Some(ResolvedSnapTarget { offset: 900.0, item_index: 3 })
+        Some(ResolvedSnapTarget { offset: 900.0, item_index: SnapItemIndex(3) })
     );
 }
 
@@ -248,7 +248,7 @@ fn proximity_only_captures_within_threshold() {
         },
         &items,
     );
-    assert_eq!(near, Some(ResolvedSnapTarget { offset: 500.0, item_index: 1 }));
+    assert_eq!(near, Some(ResolvedSnapTarget { offset: 500.0, item_index: SnapItemIndex(1) }));
 }
 
 fn build_carousel_scene(
@@ -404,7 +404,7 @@ fn scene_fling_snaps_to_centered_card_and_reports_item_index_zero_alloc() {
         res.0,
         Some(ResolvedSnapTarget {
             offset: 512.0,
-            item_index: 2,
+            item_index: SnapItemIndex(2),
         })
     );
     assert!(res.1.is_some());

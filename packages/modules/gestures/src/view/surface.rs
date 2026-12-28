@@ -104,7 +104,7 @@ pub(crate) struct ViewGestures {
 }
 
 /// Runs `f` inside `scope`, routing a panic to its error boundary.
-fn invoke(scope: ScopeId, f: impl FnOnce()) {
+pub(super) fn invoke(scope: ScopeId, f: impl FnOnce()) {
     if !is_scope_alive(scope) || is_scope_faulted(scope) {
         return;
     }

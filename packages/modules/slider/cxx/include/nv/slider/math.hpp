@@ -59,11 +59,17 @@ inline constexpr int kSliderIntRange = 10000;
 [[nodiscard]] constexpr host::Rgba policy_track_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_TRACK_RGBA)};
 }
+[[nodiscard]] constexpr host::Rgba policy_dark_track_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_DARK_TRACK_RGBA)};
+}
 [[nodiscard]] constexpr host::Rgba policy_thumb_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_THUMB_RGBA)};
 }
 [[nodiscard]] constexpr host::Rgba policy_thumb_border_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_THUMB_BORDER_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_dark_thumb_border_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_DARK_THUMB_BORDER_RGBA)};
 }
 [[nodiscard]] constexpr host::Rgba policy_disabled_color() noexcept {
   return host::Rgba{static_cast<uint32_t>(NV_SLIDER_DISABLED_RGBA)};

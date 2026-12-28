@@ -72,7 +72,7 @@ mod native {
         let target = tx.create();
         tx.set_children(NodeId::ROOT, &[target]);
         tx.edit::<WebView>(target)
-            .session_id(sid)
+            .session_id(nativeview_webview::WebViewSessionId(sid))
             .scrollable(true)
             .initial_url("https://nv.dev/docs");
         let mut changes = ChangeSet::default();

@@ -86,12 +86,7 @@ fn eq_any_ci(s: &str, candidates: &[&str]) -> bool {
     candidates.iter().any(|c| s.eq_ignore_ascii_case(c))
 }
 
-fn ends_with_ci(s: &str, suffix: &str) -> bool {
-    let Some(start) = s.len().checked_sub(suffix.len()) else {
-        return false;
-    };
-    s.is_char_boundary(start) && s[start..].eq_ignore_ascii_case(suffix)
-}
+use nativeview_abi::ends_with_ignore_ascii_case as ends_with_ci;
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
     let hb = haystack.as_bytes();

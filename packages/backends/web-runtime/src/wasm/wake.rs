@@ -1,6 +1,7 @@
 //! Coalesced async frame wakeup (`queueMicrotask` + `setTimeout(0)` macrotask yield on pump cap)
 //! and `ResizeObserver` listener for browser `wasm32` hosts.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Wake, Waker};
@@ -18,6 +19,12 @@ export function nv_schedule_macrotask(cb) { setTimeout(cb, 0); }")]
 extern "C" {
     fn nv_queue_microtask(cb: &JsValue);
     fn nv_schedule_macrotask(cb: &JsValue);
+}
+
+/// Schedules a one-shot browser microtask (`queueMicrotask`).
+pub(crate) fn queue_microtask(f: impl FnOnce() + 'static) {
+    let cb = Closure::once_into_js(f);
+    nv_queue_microtask(&cb);
 }
 
 struct WebFrameWaker {
@@ -249,6 +256,7 @@ pub struct WindowResizeListener {
     on_resize: Option<Closure<dyn FnMut(web_sys::Event)>>,
     resize_observer: Option<web_sys::ResizeObserver>,
     _on_observe: Option<Closure<dyn FnMut(JsValue)>>,
+    flush_scheduled: Rc<Cell<bool>>,
 }
 
 pub fn install_resize_listener<F>(
@@ -270,10 +278,25 @@ where
         .is_ok()
         .then_some(on_resize);
 
+    // Coalesce `ResizeObserver` notifications into a single owner-cancellable macrotask
+    // (`setTimeout(0)`) so viewport-driven layout/DOM commits never mutate observed descendants
+    // synchronously inside Blink's delivery loop and `Drop` immediately cancels pending timers.
     let cb_obs = callback;
     let container_obs = container.clone();
+    let flush_scheduled = Rc::new(Cell::new(false));
+    let flush_for_obs = Rc::clone(&flush_scheduled);
+    let owner_key = Rc::as_ptr(&flush_scheduled) as usize;
     let on_observe = Closure::<dyn FnMut(JsValue)>::new(move |_entries: JsValue| {
-        cb_obs(browser_viewport(&container_obs));
+        if flush_for_obs.replace(true) {
+            return;
+        }
+        let cb = Rc::clone(&cb_obs);
+        let container_flush = container_obs.clone();
+        let scheduled_flush = Rc::clone(&flush_for_obs);
+        nativeview_backend_web::microtask::enqueue_macrotask(owner_key, move || {
+            scheduled_flush.set(false);
+            cb(browser_viewport(&container_flush));
+        });
     });
     let (resize_observer, registered_observe) =
         match web_sys::ResizeObserver::new(on_observe.as_ref().unchecked_ref()) {
@@ -289,6 +312,7 @@ where
             on_resize: registered_win_resize,
             resize_observer,
             _on_observe: registered_observe,
+            flush_scheduled,
         })
     } else {
         None
@@ -297,6 +321,9 @@ where
 
 impl Drop for WindowResizeListener {
     fn drop(&mut self) {
+        let owner_key = Rc::as_ptr(&self.flush_scheduled) as usize;
+        nativeview_backend_web::microtask::cancel_owner_microtasks(owner_key);
+        self.flush_scheduled.set(false);
         if let Some(on_resize) = self.on_resize.take()
             && let Some(window) = web_sys::window()
         {

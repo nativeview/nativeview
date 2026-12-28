@@ -604,4 +604,43 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(Array(r.bytes(at: 3)), [0xDE, 0xAD, 0xBE, 0xEF])
         }
     }
+
+    func testPasteAndVisibilityWireParity() throws {
+        var b = EventBatchBuilder(eventCapacity: 4, byteCapacity: 128)
+        b.pushPaste(
+            surface: 1, node: 5, timestamp: 77,
+            text: "hi", html: "<b>x</b>",
+            files: [PasteFileInput(name: "a.png", mime: "image/png", bytes: [0x89, 0x50, 0x4E, 0x47])],
+            flags: [.modCtrl, .utf8Bytes]
+        )
+        b.pushPaste(surface: 1, node: 5, timestamp: 78, text: "", truncated: true)
+        b.pushVisibility(surface: 1, node: 6, timestamp: 79, visible: true, ratio: 0.5, width: 100, height: 50, initial: true)
+        let expected: [UInt8] = [
+            0x54, 0x53, 0x41, 0x50, 2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0,
+            0x68, 0x69, 0x3C, 0x62, 0x3E, 0x78, 0x3C, 0x2F, 0x62, 0x3E,
+            5, 0, 0, 0, 9, 0, 0, 0, 4, 0, 0, 0,
+            0x61, 0x2E, 0x70, 0x6E, 0x67, 0x69, 0x6D, 0x61, 0x67, 0x65, 0x2F, 0x70, 0x6E, 0x67,
+            0x89, 0x50, 0x4E, 0x47,
+        ]
+        try EventBatchReader.withValidatedWire(b.toWireBytes()) { r in
+            XCTAssertEqual(r.count, 3)
+            let e0 = try XCTUnwrap(r.record(at: 0))
+            XCTAssertEqual(e0.interaction, .paste)
+            XCTAssertEqual(e0.flags, .modCtrl)
+            XCTAssertEqual([e0.p0, e0.p1, e0.p2, e0.p3], [nvPasteFlagHasText | nvPasteFlagHasHtml | nvPasteFlagHasFiles, 1, 2, 8])
+            XCTAssertEqual(Array(r.bytes(at: 0)), expected)
+            let e1 = try XCTUnwrap(r.record(at: 1))
+            XCTAssertEqual(e1.p0, nvPasteFlagHasText | nvPasteFlagTruncated)
+            XCTAssertEqual(r.bytes(at: 1).count, 0)
+            let e2 = try XCTUnwrap(r.record(at: 2))
+            XCTAssertEqual(e2.layoutEvent, .visibility)
+            XCTAssertEqual(e2.p0, nvVisibilityFlagVisible | nvVisibilityFlagInitial)
+            XCTAssertEqual(e2.payloadF32(1), 0.5)
+        }
+        // Ingress rejects malformed Paste (non-empty zero-payload, bad UTF-8) and Visibility (NaN ratio).
+        var bad = EventBatchBuilder(); bad.pushTableEvent(table: Key64(nvTableInteraction), surface: 1, node: 5, timestamp: 1, event: InteractionEventId.paste.rawValue, p0: nvPasteFlagHasText, data: [UInt8]([0x54, 0x53, 0x41, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+        XCTAssertThrowsError(try EventBatchReader.withValidatedWire(bad.toWireBytes()) { _ in }) { XCTAssertEqual($0 as? EventValidationError, .invalidPaste(index: 0)) }
+        var badVis = EventBatchBuilder(); badVis.pushTableEvent(table: Key64(nvTableLayout), surface: 1, node: 6, timestamp: 1, event: LayoutEventId.visibility.rawValue, p0: nvVisibilityFlagVisible, p1: Float.nan.bitPattern)
+        XCTAssertThrowsError(try EventBatchReader.withValidatedWire(badVis.toWireBytes()) { _ in }) { XCTAssertEqual($0 as? EventValidationError, .invalidVisibility(index: 0)) }
+    }
 }

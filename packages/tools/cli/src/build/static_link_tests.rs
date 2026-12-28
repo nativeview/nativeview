@@ -424,6 +424,8 @@ fn static_ios_xcodeproj_omits_nvapp_framework_and_build_script() {
         static_app: true,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: &dir.path().join("Cargo.toml"),
         app_package_name: "static-app",
         app_lib_name: "static_app",

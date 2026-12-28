@@ -29,18 +29,22 @@ public struct NvSceneAccessibilityElement: Identifiable, Equatable, Sendable {
     public let valueNow: Float?
     public let valueMin: Float?
     public let valueMax: Float?
+    public let posInSet: Int
+    public let setSize: Int
 
     public init(
         id: NodeId, frame: CGRect, label: String, value: String?, hint: String?, role: NvAccessibilityRole,
         isInteractive: Bool, isSecure: Bool, current: NvAriaCurrent?, isSelected: Bool, isRequired: Bool,
         checked: NvAriaTriState? = nil, expanded: NvAriaTriState? = nil, live: NvAriaLive? = nil,
-        valueNow: Float? = nil, valueMin: Float? = nil, valueMax: Float? = nil
+        valueNow: Float? = nil, valueMin: Float? = nil, valueMax: Float? = nil,
+        posInSet: Int = 0, setSize: Int = 0
     ) {
         self.id = id; self.frame = frame; self.label = label; self.value = value; self.hint = hint
         self.role = role; self.isInteractive = isInteractive; self.isSecure = isSecure
         self.current = current; self.isSelected = isSelected; self.isRequired = isRequired
         self.checked = checked; self.expanded = expanded; self.live = live
         self.valueNow = valueNow; self.valueMin = valueMin; self.valueMax = valueMax
+        self.posInSet = posInSet; self.setSize = setSize
     }
 
     public var isHeading: Bool { role == .header }
@@ -185,7 +189,17 @@ public final class NvSceneStore: ObservableObject {
         var index: Int? = start
         while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i), nodeShapeContains(t, i, at: p) {
             if t.isScroll(i) { target = id; let o = scrollOffset(for: id); p.x += o.x; p.y += o.y }
-            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) && nodeShapeContains(t, $0, at: p) }
+            let nextIdx = t.paintOrderedChildren(i).last { child in
+                guard !t.isDisplayNone(child) else { return false }
+                let st = t.stickyOffset(child, store: self)
+                let localP = CGPoint(x: p.x - st.x, y: p.y - st.y)
+                return t.rect(child).contains(localP) && nodeShapeContains(t, child, at: localP)
+            }
+            if let next = nextIdx {
+                let st = t.stickyOffset(next, store: self)
+                p.x -= st.x; p.y -= st.y
+            }
+            index = nextIdx
         }
         return target
     }
@@ -271,7 +285,12 @@ public final class NvSceneStore: ObservableObject {
     ) {
         let wantOverlays = includeOverlays && (tables.boundComponents?.hasOverlaySlots == true)
         if wantOverlays || includeSelectableText {
-            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil, includeOverlays: wantOverlays, includeSelectable: includeSelectableText, overlays: &overlays, selectable: &selectable)
+            let rootMat = (translate == .zero) ? NvMat4.identity : NvMat4.translation(Float(translate.x), Float(translate.y), 0)
+            collectOverlays(
+                tables, root, inheritedVisible: true, opacity: 1, parentMat: rootMat, parentHas3D: false,
+                clip: nil, includeOverlays: wantOverlays, includeSelectable: includeSelectableText,
+                overlays: &overlays, selectable: &selectable
+            )
         }
         collect(tables, root, translate: translate, clip: nil, into: &accessibility)
     }
@@ -285,31 +304,79 @@ public final class NvSceneStore: ObservableObject {
         return (l.backgroundOverlays + l.topLayerOverlays, l.backgroundSelectableTexts + l.topLayerSelectableTexts, l.backgroundAccessibility + l.topLayerAccessibility)
     }
 
+    private static func isPureTranslation(_ mat: NvMat4) -> Bool {
+        let m = mat.m
+        return abs(m.0 - 1) <= 1e-6 && abs(m.1) <= 1e-6 && abs(m.4) <= 1e-6 && abs(m.5 - 1) <= 1e-6
+            && abs(m.3) <= 1e-6 && abs(m.7) <= 1e-6 && abs(m.15 - 1) <= 1e-6
+    }
+
+    private static func projectedBounds(of rect: CGRect, by mat: NvMat4) -> CGRect {
+        let m = mat.m
+        var minX = CGFloat.infinity, minY = CGFloat.infinity
+        var maxX = -CGFloat.infinity, maxY = -CGFloat.infinity
+        for pt in [
+            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY),
+        ] {
+            let x = Float(pt.x), y = Float(pt.y)
+            let w = m.3 * x + m.7 * y + m.15
+            guard w.isFinite && w > 1e-6 else { return .null }
+            let px = CGFloat((m.0 * x + m.4 * y + m.12) / w)
+            let py = CGFloat((m.1 * x + m.5 * y + m.13) / w)
+            guard px.isFinite && py.isFinite else { return .null }
+            minX = min(minX, px); minY = min(minY, py)
+            maxX = max(maxX, px); maxY = max(maxY, py)
+        }
+        return CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+    }
+
     private func collectOverlays(
         _ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, opacity inheritedOpacity: Double,
-        translate: CGPoint, clip: CGRect?, includeOverlays: Bool, includeSelectable: Bool,
+        parentMat: NvMat4, parentHas3D: Bool, clip: CGRect?, includeOverlays: Bool, includeSelectable: Bool,
         overlays outOverlays: inout [NvAnyOverlayDescriptor], selectable outSelectable: inout [NvSelectableTextDescriptor]
     ) {
         guard !t.isDisplayNone(i) else { return }
         let opacity = inheritedOpacity * t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
         let visible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
-        // `nv.transform` moves the node and its subtree (the Canvas paints it about the layout box).
-        // A translation moves the overlays with it; under a scale or rotation a native text view
-        // cannot follow, so the Canvas paints that subtree's text instead.
+        // Mirror `NvSceneRenderer.drawNode` matrix accumulation so non-text native overlays track
+        // full 2D/3D ancestor transforms, while rotated/scaled selectable text stays Canvas-painted.
+        let layoutRect = t.rect(i)
+        let sticky = t.stickyOffset(i, store: self)
         let transform = t.transform2D(i)
-        var translate = translate
-        var includeSelectable = includeSelectable
-        if transform != .identity {
-            translate.x += CGFloat(transform.translateX)
-            translate.y += CGFloat(transform.translateY)
-            if transform.scaleX != 1 || transform.scaleY != 1 || transform.rotateDeg != 0 || transform.has3D {
-                includeSelectable = false
-            }
+        let scopeHas3D = parentHas3D || transform.has3D
+        let baseMat = sticky != .zero
+            ? parentMat * NvMat4.translation(Float(sticky.x), Float(sticky.y), 0)
+            : parentMat
+        let ownLocal: NvMat4 = if transform.hasTransformOps {
+            transform.has3D
+                ? transform.matrix3D(x: Float(layoutRect.minX), y: Float(layoutRect.minY),
+                                     width: Float(layoutRect.width), height: Float(layoutRect.height))
+                : NvMat4.fromAffine2D(transform.matrix(x: Float(layoutRect.minX), y: Float(layoutRect.minY),
+                                                       width: Float(layoutRect.width), height: Float(layoutRect.height)))
+        } else {
+            .identity
         }
-        let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
-        let clipped = clip.map { rect.intersection($0) } ?? rect
-        if visible && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {
+        let ownMat = baseMat * ownLocal
+        let isPreserve3D = transform.transformStyle == .preserve3d
+        let ownBackfaceCulled = transform.backfaceVisibility == .hidden
+            && ownMat.isBackface(cx: Float(layoutRect.midX), cy: Float(layoutRect.midY))
+        if ownBackfaceCulled && !isPreserve3D { return }
+        if !ownMat.isInvertible2D && !isPreserve3D { return }
+
+        let pureTranslate = Self.isPureTranslation(ownMat)
+        let rect = pureTranslate
+            ? layoutRect.offsetBy(dx: CGFloat(ownMat.m.12), dy: CGFloat(ownMat.m.13))
+            : layoutRect
+        let bounds = pureTranslate ? rect : Self.projectedBounds(of: layoutRect, by: ownMat)
+        let overlayTransform: NvMat4? = pureTranslate
+            ? nil
+            : (NvMat4.translation(Float(-layoutRect.minX), Float(-layoutRect.minY), 0)
+                * ownMat
+                * NvMat4.translation(Float(layoutRect.minX), Float(layoutRect.minY), 0))
+        let nextIncludeSelectable = includeSelectable && pureTranslate
+        let clipped = clip.map { bounds.intersection($0) } ?? bounds
+        if visible && !ownBackfaceCulled && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {
             if let ov = t.registeredOverlayComponent(at: i) {
                 if includeOverlays, ov.component.mountsNativeOverlays,
                    let desc = ov.component.makeDescriptor(
@@ -317,9 +384,9 @@ public final class NvSceneStore: ObservableObject {
                        nodeId: id, borderBox: rect, visibleClip: clip, opacity: opacity
                    )
                 {
-                    outOverlays.append(desc)
+                    outOverlays.append(overlayTransform != nil ? desc.withTransform(overlayTransform) : desc)
                 }
-            } else if includeSelectable, !t.hasRegisteredPaintComponent(i) {
+            } else if nextIncludeSelectable, !t.hasRegisteredPaintComponent(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
                     let a11y = t.accessibility(i)
@@ -367,12 +434,22 @@ public final class NvSceneStore: ObservableObject {
             }
         }
         let clipsChildren = t.clipsChildren(i)
-        var next = translate
-        if t.isScroll(i) { let o = scrollOffset(for: id); next.x -= o.x; next.y -= o.y }
+        var childMat = isPreserve3D ? ownMat : (scopeHas3D ? ownMat.flattenZ() : ownMat)
+        if let persp = transform.childPerspectiveMatrix(
+            x: Float(layoutRect.minX), y: Float(layoutRect.minY),
+            width: Float(layoutRect.width), height: Float(layoutRect.height)
+        ) {
+            childMat = childMat * persp
+        }
+        if t.isScroll(i) {
+            let o = scrollOffset(for: id)
+            if o != .zero { childMat = childMat * NvMat4.translation(Float(-o.x), Float(-o.y), 0) }
+        }
         for c in t.paintOrderedChildren(i) {
-            collectOverlays(t, c, inheritedVisible: visible, opacity: opacity, translate: next,
-                            clip: clipsChildren ? clipped : clip, includeOverlays: includeOverlays,
-                            includeSelectable: includeSelectable, overlays: &outOverlays, selectable: &outSelectable)
+            collectOverlays(t, c, inheritedVisible: visible, opacity: opacity, parentMat: childMat,
+                            parentHas3D: scopeHas3D, clip: clipsChildren ? clipped : clip,
+                            includeOverlays: includeOverlays, includeSelectable: nextIncludeSelectable,
+                            overlays: &outOverlays, selectable: &outSelectable)
         }
     }
 }

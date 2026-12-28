@@ -2,7 +2,8 @@
 import Foundation
 import PackageDescription
 
-let stripPrivateApis = ProcessInfo.processInfo.environment["NV_ALLOW_PRIVATE_APIS"] == "0"
+let allowPrivateApis = ProcessInfo.processInfo.environment["NV_ALLOW_PRIVATE_APIS"] == "1"
+let stripPrivateApis = !allowPrivateApis
 let hostInclude = ["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"]
 let coreCSettings: [CSetting] =
     (stripPrivateApis ? [.define("NV_ALLOW_PRIVATE_APIS", to: "0")] : [])

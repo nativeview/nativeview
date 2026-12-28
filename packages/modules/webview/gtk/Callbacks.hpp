@@ -45,6 +45,29 @@ inline std::shared_ptr<GtkWebViewSession> lock_weak_session(gpointer data) noexc
   return weak != nullptr ? weak->lock() : nullptr;
 }
 
+inline gboolean on_authenticate(WebKitWebView*, WebKitAuthenticationRequest* request,
+                                gpointer data) {
+  auto s = lock_weak_session(data);
+  if (!s || !s->proxy) return FALSE;
+  const char* host = webkit_authentication_request_get_host(request);
+  const guint port = webkit_authentication_request_get_port(request);
+  const char* realm = webkit_authentication_request_get_realm(request);
+  const bool match = webkit_authentication_request_is_for_proxy(request) != FALSE &&
+                     webkit_authentication_request_is_retry(request) == FALSE &&
+                     host != nullptr && std::string_view(host) == "127.0.0.1" &&
+                     port == static_cast<guint>(s->proxy->port) && realm != nullptr &&
+                     std::string_view(realm) == s->proxy->realm;
+  if (match) {
+    WebKitCredential* cred = webkit_credential_new(
+        s->proxy->user.c_str(), s->proxy->password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_NONE);
+    webkit_authentication_request_authenticate(request, cred);
+    webkit_credential_free(cred);
+  } else {
+    webkit_authentication_request_cancel(request);
+  }
+  return TRUE;
+}
+
 inline void on_load_changed(WebKitWebView* view, WebKitLoadEvent ev, gpointer data) {
   auto s = lock_weak_session(data);
   if (!s) return;

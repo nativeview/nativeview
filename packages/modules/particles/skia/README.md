@@ -14,7 +14,7 @@ Skia [`SkiaTableSystem`](https://docs.rs/nativeview-particles-skia/latest/native
 
 Steps each emitter node's zero-allocation [`ParticlePool`](https://docs.rs/nativeview-particles-skia/latest/nativeview_particles_skia/?search=ParticlePool) on VSync via [`CoalescedWake`](https://docs.rs/nativeview-particles-skia/latest/nativeview_particles_skia/?search=CoalescedWake),
 paints Confetti (with 3D tumble foreshortening), Circle, Star, Sparkle, and Ring shapes in
-[`SkiaPaintPhase::Foreground`](https://docs.rs/nativeview-particles-skia/latest/nativeview_particles_skia/?search=SkiaPaintPhase%3A%3AForeground), and returns to **0 Hz at rest** (`is_time_varying == false`
+`SkiaPaintPhase::Foreground`, and returns to **0 Hz at rest** (`is_time_varying == false`
 and no further wakes once all active particles expire and streaming is off).
 
 ## License

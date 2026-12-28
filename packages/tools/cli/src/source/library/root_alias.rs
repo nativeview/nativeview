@@ -11,11 +11,11 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit;
 
-use crate::add::rewrite::{is_preceded_by_path_sep, LineIndex};
+use crate::add::rewrite::{LineIndex, is_preceded_by_path_sep};
 
 use super::import_rewrite::{
-    collect_explicit_imported_names, collect_local_defined_item_name, collect_ui_aliases,
-    edits_to_patch, is_colons, items_have_glob_prefix, token_ident_occurs, DirectChildScopes,
+    DirectChildScopes, collect_explicit_imported_names, collect_local_defined_item_name,
+    collect_ui_aliases, edits_to_patch, is_colons, items_have_glob_prefix, token_ident_occurs,
 };
 use super::is_app_rust_file;
 
@@ -342,16 +342,7 @@ fn pick_fresh_ui_alias(src: &str) -> String {
     }
 }
 
-fn items_shadow_ident(items: &[syn::Item], ident: &str) -> bool {
-    let mut names = BTreeSet::new();
-    for item in items {
-        match item {
-            syn::Item::Use(u) => collect_explicit_imported_names(&u.tree, &mut names),
-            other => collect_local_defined_item_name(other, &mut names),
-        }
-    }
-    names.contains(ident)
-}
+use super::import_rewrite::uses::items_shadow_ident;
 
 fn block_shadows_ident(block: &syn::Block, ident: &str) -> bool {
     let mut names = BTreeSet::new();
@@ -618,8 +609,10 @@ impl AliasRenameWalker<'_> {
         span: Span,
         excluded: &[(usize, usize)],
     ) {
-        let s = base + index.offset(slice, span.start());
-        let e = base + index.offset(slice, span.end());
+        let (s, e) = (
+            base + index.offset(slice, span.start()),
+            base + index.offset(slice, span.end()),
+        );
         if !excluded.iter().any(|&(es, ee)| s >= es && e <= ee) {
             self.edits.push((s, e, self.new_alias.to_owned()));
         }

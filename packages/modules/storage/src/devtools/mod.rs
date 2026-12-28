@@ -16,15 +16,9 @@ use target::{format_bytes_preview, StorageSnapshot, MAX_PREVIEW_CHARS};
 /// Stable DevTools plugin identifier for the Storage KV inspector.
 pub const STORAGE_DEVTOOLS_PLUGIN_ID: &str = "nv.storage";
 
-fn arg_str<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a str> {
-    args.iter()
-        .find(|(k, _)| k == name)
-        .and_then(|(_, v)| v.as_str())
-}
-
-fn require_arg_str<'a>(args: &'a [(String, PluginValue)], name: &str) -> Result<&'a str, String> {
-    arg_str(args, name).ok_or_else(|| format!("missing required string parameter `{name}`"))
-}
+use nativeview_view::devtools::{
+    plugin_arg_str as require_arg_str, plugin_arg_str_opt as arg_str,
+};
 
 fn storage_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {

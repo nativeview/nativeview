@@ -31,7 +31,8 @@ public enum NvOverlayGeometry {
             let s = t.isScroll(i) ? store.scrollOffset(for: nodeId) : .zero
             return t.paintOrderedChildren(i).compactMap { c in
                 guard !t.isDisplayNone(c), t.opacity(c) > 0, let cid = t.scene.nodeId(at: c) else { return nil }
-                let r = t.rect(c).offsetBy(dx: -frame.minX - s.x, dy: -frame.minY - s.y)
+                let st = t.stickyOffset(c, store: store)
+                let r = t.rect(c).offsetBy(dx: -frame.minX - s.x + st.x, dy: -frame.minY - s.y + st.y)
                 return r.width > 0 && r.height > 0 ? (cid, r) : nil
             }
         } ?? []

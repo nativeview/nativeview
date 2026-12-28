@@ -357,7 +357,7 @@ class RetainedTree {
                     }
                   }
                 }
-                if (scene.paragraph_of(i) == nullptr) if (const auto kids = scene.node_children(i)) {
+                if (const auto kids = scene.node_children(i)) {
                   for (const uint32_t child : *kids) cascade_.push_back(node_index(child));
                 }
               }

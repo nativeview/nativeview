@@ -8,6 +8,7 @@ mod flags;
 mod gesture;
 #[cfg(test)]
 mod gesture_tests;
+mod paste;
 mod pointer;
 #[cfg(test)]
 mod pointer_tests;
@@ -15,6 +16,7 @@ mod set;
 #[cfg(test)]
 mod tests;
 mod validated;
+mod visibility;
 mod wire;
 
 use nativeview_abi_macros::{EventEnum, NvAbi};
@@ -38,6 +40,19 @@ pub use drag::{
 pub(crate) use drag::DRAG_ABI_CONSTS;
 pub(crate) use flags::EVENT_FLAG_ABI_CONSTS;
 pub(crate) use gesture::GESTURE_ABI_CONSTS;
+pub(crate) use paste::PASTE_ABI_CONSTS;
+pub use paste::{
+    sanitize_paste_html, PasteEventInput, PasteFileInput, PasteFileRef, PasteFilesIter,
+    PastePayloadView, MAX_PASTE_FILES, MAX_PASTE_PAYLOAD_BYTES, NV_PASTE_FILE_HEADER_BYTES,
+    NV_PASTE_FLAG_HAS_FILES, NV_PASTE_FLAG_HAS_HTML, NV_PASTE_FLAG_HAS_TEXT,
+    NV_PASTE_FLAG_TRUNCATED, NV_PASTE_HEADER_BYTES, NV_PASTE_MAX_FILES,
+    NV_PASTE_MAX_PAYLOAD_BYTES, NV_PASTE_WIRE_MAGIC,
+};
+pub(crate) use visibility::VISIBILITY_ABI_CONSTS;
+pub use visibility::{
+    compute_viewport_intersection, VisibilityChange, VisibilityEventInput, VisibilityOptions,
+    NV_VISIBILITY_FLAG_INITIAL, NV_VISIBILITY_FLAG_VISIBLE, NV_VISIBILITY_THRESHOLD_SCALE,
+};
 pub use gesture::{
     gesture_word0, is_trackpad_kind, GestureEventInput, GestureEventKind, NvGesturePhase,
     NvGestureTouch, NvGestureTouchPhase, NvPanExt, NvTrackpadPhase, RawTrackpadInput,
@@ -148,6 +163,8 @@ pub enum InteractionEvent {
     Magnify = 15,
     /// OS trackpad two-finger rotation sample (`[x, y, delta_rad, phase]`, clockwise-positive).
     Rotate = 16,
+    /// Clipboard paste event carrying plain text, optional HTML, and size-bounded pasted files/images.
+    Paste = 17,
 }
 
 /// Events emitted by the `Scroll` table (`nv.scroll`).
@@ -177,6 +194,8 @@ pub enum LayoutEvent {
     /// Resolved node box size `(width, height)` changed (skips pure `(x, y)` shifts on native
     /// and skips `getBoundingClientRect` readbacks on Web).
     Resize = 1,
+    /// Viewport visibility intersection state changed (enter/exit transition with ratio and visible size).
+    Visibility = 2,
 }
 
 /// Events emitted by the `DragDrop` table (`nv.drag_drop`).

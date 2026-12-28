@@ -32,6 +32,10 @@ pub(crate) struct IosAppClipXcodeSpec<'a> {
     pub host_lib_name: &'a str,
     pub frameworks: &'a [String],
     pub link_flags: &'a [String],
+    /// Explicit extra `.framework` bundle names staged under `ClipFrameworks/` for the Clip target.
+    pub extra_framework_bundles: &'a [String],
+    /// Optional target-specific `PrivacyInfo.xcprivacy` XML emitted into `clip-privacy/PrivacyInfo.xcprivacy`.
+    pub privacy_manifest_xml: Option<&'a str>,
     /// Relative staging subdir under `out_dir` (e.g. `"clip-assets-stage"`) when
     /// `[apple.app_clip.assets]` overrides the main app's `[assets]` delivery config.
     pub assets_stage_rel_dir: Option<&'a str>,
@@ -54,6 +58,10 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub static_app: bool,
     pub frameworks: &'a [String],
     pub link_flags: &'a [String],
+    /// Explicit extra `.framework` bundle names staged under `Frameworks/` for the main app target.
+    pub extra_framework_bundles: &'a [String],
+    /// Optional target-specific `PrivacyInfo.xcprivacy` XML emitted into `PrivacyInfo.xcprivacy`.
+    pub privacy_manifest_xml: Option<&'a str>,
     pub app_manifest_path: &'a Path,
     pub app_package_name: &'a str,
     pub app_lib_name: &'a str,
@@ -115,7 +123,7 @@ pub(crate) fn render_xcode_rust_build_script(spec: &IosXcodeProjectSpec<'_>) -> 
         spec.min_ios,
         false,
         &[],
-        None,
+        spec.size_opt.then_some("nv-size"),
         false,
         "libnv_ios_host.a",
         "Frameworks",
@@ -138,7 +146,7 @@ pub(crate) fn render_xcode_rust_clip_build_script(
         spec.min_ios,
         clip.no_default_features,
         clip.features,
-        clip.profile,
+        clip.profile.or_else(|| spec.size_opt.then_some("nv-size")),
         true,
         clip.host_lib_name,
         "ClipFrameworks",
@@ -188,22 +196,31 @@ fn render_xcode_rust_build_script_for(
             "--config profile.nv-size.lto=\\\"fat\\\" ",
             "--config profile.nv-size.codegen-units=1 ",
             "--config profile.nv-size.panic=\\\"abort\\\" ",
-            "--config profile.nv-size.strip=\\\"symbols\\\"\"\n",
-            "  STRIP_ARGS=\"\""
+            "--config profile.nv-size.debug=2 ",
+            "--config profile.nv-size.strip=\\\"none\\\"\"\n",
+            "  STRIP_ARGS=\"-C debuginfo=2 -C strip=none\""
         )
         .to_owned()
     } else if let Some(prof) = release_profile {
         format!(
-            "  PROFILE={}\n  CARGO_PROFILE_FLAG=\"--profile {}\"\n  STRIP_ARGS=\"\"",
+            "  PROFILE={}\n  CARGO_PROFILE_FLAG=\"--profile $PROFILE\"\n  STRIP_ARGS=\"-C debuginfo=2 -C strip=none\"",
             sh_single_quote(prof),
-            prof,
         )
     } else if is_app_clip {
-        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C strip=symbols -C opt-level=s\"".to_owned()
+        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C debuginfo=2 -C strip=none -C opt-level=s\"".to_owned()
     } else {
-        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C strip=debuginfo\"".to_owned()
+        "  PROFILE=\"release\"\n  CARGO_PROFILE_FLAG=\"--release\"\n  STRIP_ARGS=\"-C debuginfo=2 -C strip=none\"".to_owned()
     };
-    let post_copy_strip = "\nif [ \"${CONFIGURATION:-Debug}\" = \"Release\" ]; then\n  strip -x \"$FW_DIR/NvApp\"\nfi";
+    let dsym_parent_dir =
+        if fw_parent_dir == "ClipFrameworks" { "ClipFrameworkDSYMs" } else { "FrameworkDSYMs" };
+    let xcode_dsym_name = if fw_parent_dir == "ClipFrameworks" {
+        "NvAppClip.framework.dSYM"
+    } else {
+        "NvApp.framework.dSYM"
+    };
+    let post_copy_strip = format!(
+        "\nif [ \"${{CONFIGURATION:-Debug}}\" = \"Release\" ]; then\n  DSYM_OUT=\"$PROJECT_DIR/{dsym_parent_dir}/NvApp.framework.dSYM\"\n  mkdir -p \"$PROJECT_DIR/{dsym_parent_dir}\"\n  rm -rf \"$DSYM_OUT\"\n  dsymutil \"$FW_DIR/NvApp\" -o \"$DSYM_OUT\"\n  if [ -n \"${{DWARF_DSYM_FOLDER_PATH:-}}\" ]; then\n    mkdir -p \"$DWARF_DSYM_FOLDER_PATH\"\n    rm -rf \"$DWARF_DSYM_FOLDER_PATH/{xcode_dsym_name}\"\n    cp -R \"$DSYM_OUT\" \"$DWARF_DSYM_FOLDER_PATH/{xcode_dsym_name}\"\n  fi\n  strip -x \"$FW_DIR/NvApp\"\nfi"
+    );
 
     format!(
         r#"#!/bin/sh

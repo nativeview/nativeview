@@ -199,7 +199,10 @@ fn build_fixture_wasm() -> Option<PathBuf> {
         .status()
         .expect("spawn cargo");
     if !status.success() {
-        eprintln!("skipping: wasm32 fixture build failed (target or offline registry missing)");
+        nativeview_test_support::skip(
+            "wasm32",
+            "wasm32 fixture build failed (target or offline registry missing)",
+        );
         return None;
     }
     Some(target_dir.join("wasm32-unknown-unknown/debug/app.wasm"))

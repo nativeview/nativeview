@@ -52,7 +52,7 @@ fn sign_envelope(
         env.into_bytes(),
         TrustedPublicKey {
             key_id: key_id.to_owned(),
-            public_key: pub_bytes,
+            public_key: pub_bytes.into(),
         },
     )
 }
@@ -324,7 +324,7 @@ fn sparkle_and_tauri_signature_enforcement_and_url_scheme_validation() {
     let (delta_sig_b64, _) = sign_ed25519_raw_from_seed(&seed, delta_bytes).unwrap();
     let trusted = vec![TrustedPublicKey {
         key_id: "release-key".into(),
-        public_key: pub_bytes,
+        public_key: pub_bytes.into(),
     }];
     let ctx = default_ctx();
 
@@ -454,7 +454,7 @@ fn minisign_ed_prehashed_blake2b_verification_and_provider_feed_url_validation()
 
     let trusted = vec![TrustedPublicKey {
         key_id: "tauri-prod".into(),
-        public_key: pub_bytes,
+        public_key: pub_bytes.into(),
     }];
     let ctx = default_ctx();
 
@@ -500,7 +500,7 @@ fn minisign_ed_prehashed_blake2b_verification_and_provider_feed_url_validation()
     // 5. Wrong public key fails verification.
     let wrong_key = vec![TrustedPublicKey {
         key_id: "wrong".into(),
-        public_key: [3u8; 32],
+        public_key: [3u8; 32].into(),
     }];
     assert!(matches!(
         verify_tauri_or_minisign_signature(&wrong_key, payload, &minisign_ed_b64),

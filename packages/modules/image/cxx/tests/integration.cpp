@@ -26,8 +26,13 @@ void test_generated_abi_and_table_coexistence() {
   static_assert(NV_MEMORY_PRESSURE_BACKGROUND == 2);
   static_assert(NV_MEMORY_PRESSURE_CRITICAL == 3);
 
-  static_assert(NV_TABLE_IMAGE_WORDS == 13u);
+  static_assert(NV_TABLE_IMAGE_WORDS == 19u);
   static_assert(NV_TABLE_IMAGE_DENSE == 0);
+  static_assert(NV_TABLE_IMAGE_STR_WORDS != 0u);
+  static_assert(NV_TABLE_IMAGE_SRCSET.word < NV_TABLE_IMAGE_WORDS);
+  static_assert(NV_TABLE_IMAGE_SIZES.word < NV_TABLE_IMAGE_WORDS);
+  static_assert(NV_TABLE_IMAGE_PLACEHOLDER_URI.word < NV_TABLE_IMAGE_WORDS);
+  static_assert(NV_TABLE_IMAGE_PRESENTATION_FLAGS.word < NV_TABLE_IMAGE_WORDS);
   static_assert(nv::image::kImageSrcKind.value == NV_TABLE_IMAGE_SRC_RESOURCE_KIND);
   static_assert(nv::image::kImageSrcKind == nv::host::Key64::of("nv.res.image_src"));
 
@@ -319,7 +324,7 @@ void test_image_paint_state() {
   assert(e1 != nullptr && !e1->empty() && e1->is_url && e1->url == long_url);
   assert(e1->cache_key.empty());  // zero URL double-storage
   assert(e1->cache_key_view() == long_url);
-  assert(e1->fit == NV_IMAGE_FIT_CONTAIN && e1->sampling == NV_IMAGE_SAMPLING_LINEAR);
+  assert(e1->framing.fit == NV_IMAGE_FIT_CONTAIN && e1->sampling == NV_IMAGE_SAMPLING_LINEAR);
   const auto* e2 = state.find(n2);
   assert(e2 != nullptr && !e2->empty() && !e2->is_url && e2->url.empty());
   assert(e2->cache_key_view() == image_cache_key(ImageSource::from_encoded(bytes_a)));

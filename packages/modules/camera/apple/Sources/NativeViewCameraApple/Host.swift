@@ -235,6 +235,32 @@ public final class AppleCameraHost: @unchecked Sendable {
         )
     }
 
+    public func updatePreviewFraming(
+        targetViewOrLayer: UnsafeMutableRawPointer,
+        isLayer: Bool,
+        resizeMode: UInt8,
+        mirrorMode: UInt8,
+        orientationLock: UInt8,
+        positionX: Float = 0.5,
+        positionY: Float = 0.5,
+        viewX: Float = 0.0,
+        viewY: Float = 0.0,
+        viewW: Float = 1.0,
+        viewH: Float = 1.0
+    ) {
+        var framing = NvCameraApplePreviewFraming(
+            position_x: positionX,
+            position_y: positionY,
+            view_x: viewX,
+            view_y: viewY,
+            view_w: viewW,
+            view_h: viewH
+        )
+        nv_camera_apple_core_update_preview_framing(
+            core, targetViewOrLayer, isLayer, resizeMode, mirrorMode, orientationLock, &framing
+        )
+    }
+
     @discardableResult
     public func emitPixelBuffer(
         sessionId: UInt32,

@@ -193,6 +193,16 @@ public final class NvAppSceneAppleHost: AppSceneProvider, @unchecked Sendable {
         }
     }
 
+    public func setAppProgress(surface: NvSurfaceToken, progress: AppProgress) throws {
+        switch progress {
+        case .clear: nv_as_apple_set_progress(core, 0, 0, 0, 0, 0)
+        case .indeterminate: nv_as_apple_set_progress(core, 1, 1, 0, 0, 0)
+        case .normal(let n): nv_as_apple_set_progress(core, 1, 0, 0, 0, n)
+        case .error(let n): nv_as_apple_set_progress(core, 1, 0, 1, 0, n)
+        case .warning(let n): nv_as_apple_set_progress(core, 1, 0, 0, 1, n)
+        }
+    }
+
     public func setAppBadge(surface: NvSurfaceToken, label: String?) throws {
         _ = surface
         try AppSceneValidation.validateBadge(label)
@@ -294,6 +304,15 @@ public final class NvAppSceneAppleHost: AppSceneProvider, @unchecked Sendable {
         return try openSurface(surface: surface, spec: singletonSpec)
     }
 
+    private func recordClosedLocked(_ closedIds: [UInt32]) -> Bool {
+        for cid in closedIds {
+            if let removed = surfaces.removeValue(forKey: cid), removed.spec.singleton {
+                singletons.removeValue(forKey: removed.spec.surfaceKey)
+            }
+        }
+        return !closedIds.isEmpty && surfaces.isEmpty
+    }
+
     public func closeSurface(surface: NvSurfaceToken, surfaceId: UInt32, force: Bool) throws {
         _ = surface
         guard surfaceId != 0 else { throw DirectError.status(ModStatus.invalidArg.rawValue) }
@@ -357,14 +376,11 @@ public final class NvAppSceneAppleHost: AppSceneProvider, @unchecked Sendable {
             }
             closedIds = ids
         }
-        for cid in closedIds {
-            if let removed = surfaces.removeValue(forKey: cid), removed.spec.singleton {
-                singletons.removeValue(forKey: removed.spec.surfaceKey)
-            }
-        }
+        let clearProgress = recordClosedLocked(closedIds)
         let args = presenceArgsLocked()
         stateLock.unlock()
 
+        if clearProgress { try setAppProgress(surface: surface, progress: .clear) }
         try? applyPresenceUnlocked(args)
         for cid in closedIds {
             del?.onCloseSurface(surfaceId: cid)
@@ -514,18 +530,15 @@ public final class NvAppSceneAppleHost: AppSceneProvider, @unchecked Sendable {
             closedIds = [surfaceId]
         }
         var presenceArgs: (AppPresence, UInt8)?
+        let clearProgress = allow && recordClosedLocked(closedIds)
         if allow {
-            for cid in closedIds {
-                if let removed = surfaces.removeValue(forKey: cid), removed.spec.singleton {
-                    singletons.removeValue(forKey: removed.spec.surfaceKey)
-                }
-            }
             presenceArgs = presenceArgsLocked()
         } else {
             rec.closePending = false
             surfaces[surfaceId] = rec
         }
         stateLock.unlock()
+        if clearProgress { try setAppProgress(surface: surface, progress: .clear) }
         if let presenceArgs { try? applyPresenceUnlocked(presenceArgs) }
         for cid in closedIds {
             del?.onCloseSurface(surfaceId: cid)

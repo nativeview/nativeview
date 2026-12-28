@@ -15,12 +15,15 @@ use super::events::read_u32_head;
 use super::store::Capability;
 use super::web_net::is_allowed_linking_url;
 use super::{
-    OriginPolicyProxy, PostReplyAction, ProxyAction, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_CAMERA,
-    SVC_CHARTS, SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM,
-    SVC_GESTURES, SVC_GPU_CANVAS, SVC_GRAPH_LAYOUT, SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS,
-    SVC_LINKING, SVC_MATH, SVC_MDX, SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NOTIFICATIONS,
-    SVC_QUERY, SVC_ROUTER, SVC_SECURE_STORE, SVC_SHARE, SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE,
-    SVC_SYNC, SVC_SYSTEM_ENV, SVC_TV, SVC_VAULT, SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
+    is_allowed_lottie_method, is_allowed_svg_method, OriginPolicyProxy, PostReplyAction,
+    ProxyAction, SVC_AI, SVC_APP_SCENE, SVC_ASSETS, SVC_AUDIO, SVC_BIOMETRICS, SVC_CAMERA,
+    SVC_CHARTS, SVC_CLIPBOARD, SVC_DESKTOP_MENU, SVC_DOCUMENT_EXTRACT, SVC_FILESYSTEM, SVC_FONTS,
+    SVC_GESTURES,
+    SVC_GPU_CANVAS, SVC_GRAPH_LAYOUT, SVC_HAPTICS, SVC_HTTP, SVC_I18N, SVC_ICONS, SVC_LINKING,
+    SVC_LOTTIE, SVC_MATH, SVC_MDX, SVC_MEDIA_FIT, SVC_MEDIA_PICKER, SVC_MOTION, SVC_NETWORK,
+    SVC_NOTIFICATIONS, SVC_PERMISSIONS, SVC_QUERY, SVC_ROUTER, SVC_SECURE_STORE, SVC_SHARE,
+    SVC_SHORTCUTS, SVC_SPLASH, SVC_STORAGE, SVC_SVG, SVC_SYNC, SVC_SYSTEM_ENV, SVC_TV, SVC_VAULT,
+    SVC_VIDEO, SVC_WEBVIEW, SVC_WEB_AUTH, SVC_WIDGETS,
 };
 
 /// Wire byte length of `CpuFrameDescriptor` (`#[nv_hybrid_struct(size = 32)]`).
@@ -58,18 +61,34 @@ impl OriginPolicyProxy {
                 post_reply: PostReplyAction::None,
             },
             SVC_DOCUMENT_EXTRACT => self.handle_document_extract(method_id, req),
+            SVC_NETWORK => self.handle_network(method_id, req),
+            SVC_LOTTIE => self.handle_lottie(method_id, req),
+            SVC_SVG => self.handle_svg(method_id, req),
             SVC_GPU_CANVAS => self.handle_gpu_canvas(method_id, req),
             SVC_FILESYSTEM => ProxyAction::Deny(NvModStatus::Unsupported),
-            SVC_ASSETS | SVC_DESKTOP_MENU | SVC_VAULT | SVC_WIDGETS => {
-                ProxyAction::Deny(NvModStatus::PermissionDenied)
-            }
+            super::SVC_WEBSOCKET
+            | super::SVC_UPDATER
+            | SVC_ASSETS
+            | SVC_AUDIO
+            | SVC_BIOMETRICS
+            | SVC_DESKTOP_MENU
+            | SVC_FONTS
+            | SVC_PERMISSIONS
+            | SVC_VAULT
+            | SVC_WIDGETS => ProxyAction::Deny(NvModStatus::PermissionDenied),
             SVC_STORAGE => self.handle_storage(method_id, req),
             SVC_SECURE_STORE => self.handle_secure_store(method_id, req),
             SVC_LINKING => self.handle_linking(method_id, req),
             SVC_CLIPBOARD => self.handle_clipboard(method_id, req),
             SVC_NOTIFICATIONS => self.handle_notifications(method_id, req),
             SVC_CAMERA => self.handle_camera(method_id, req),
-            SVC_APP_SCENE => self.handle_app_scene(method_id, req),
+            SVC_APP_SCENE => match self.admit_app_scene(method_id, req) {
+                Ok(()) => ProxyAction::Forward {
+                    req: Cow::Borrowed(req),
+                    post_reply: PostReplyAction::None,
+                },
+                Err(status) => ProxyAction::Deny(status),
+            },
             SVC_WEBVIEW => self.handle_webview(method_id, req),
             SVC_VIDEO => self.handle_video(method_id, req),
             SVC_SHARE => self.handle_share(method_id, req),
@@ -102,6 +121,41 @@ impl OriginPolicyProxy {
                 ProxyAction::Deny(NvModStatus::PermissionDenied)
             }
             _ => ProxyAction::Deny(NvModStatus::InvalidArg),
+        }
+    }
+
+    fn handle_network<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
+        if method_id != nativeview_network::NV_MOD_NETWORK_METHOD_STATUS {
+            return ProxyAction::Deny(NvModStatus::PermissionDenied);
+        }
+        if !req.is_empty() {
+            return ProxyAction::Deny(NvModStatus::Codec);
+        }
+        ProxyAction::Forward {
+            req: Cow::Borrowed(req),
+            post_reply: PostReplyAction::None,
+        }
+    }
+
+    fn handle_lottie<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
+        if is_allowed_lottie_method(method_id) {
+            ProxyAction::Forward {
+                req: Cow::Borrowed(req),
+                post_reply: PostReplyAction::None,
+            }
+        } else {
+            ProxyAction::Deny(NvModStatus::PermissionDenied)
+        }
+    }
+
+    fn handle_svg<'a>(&self, method_id: u32, req: &'a [u8]) -> ProxyAction<'a> {
+        if is_allowed_svg_method(method_id) {
+            ProxyAction::Forward {
+                req: Cow::Borrowed(req),
+                post_reply: PostReplyAction::None,
+            }
+        } else {
+            ProxyAction::Deny(NvModStatus::PermissionDenied)
         }
     }
 

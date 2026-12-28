@@ -73,24 +73,9 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-#[inline]
-fn status(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
-}
+use nativeview_abi::mod_status_result as status;
 
-/// Runs `f` on the upgraded inner state behind a C callback context, swallowing panics.
-fn with_inner(ctx: *mut c_void, f: impl FnOnce(&NativeNotificationsInner)) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if ctx.is_null() {
-            return;
-        }
-        // SAFETY: `ctx` is the boxed `Weak` owned by `OsHost`, alive until destroy returns.
-        let weak = unsafe { &*(ctx as *const Weak<NativeNotificationsInner>) };
-        if let Some(inner) = weak.upgrade() {
-            f(&inner);
-        }
-    }));
-}
+use super::with_inner;
 
 /// # Safety
 /// `endpoint` must be valid for `len` bytes (or null with `len == 0`).

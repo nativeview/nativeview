@@ -181,7 +181,7 @@ impl GestureEngineState {
         }
         self.refresh_order();
         // A contact elsewhere ends multi-tap waits of nodes it missed.
-        for k in 0..self.order_len as usize {
+        for k in 0..self.order_len.as_usize() {
             let i = self.order[k] as usize;
             let Some(x) = self.pool[i] else { continue };
             if !self.nodes[x.node as usize].is_some_and(|n| n.in_chain) {
@@ -194,7 +194,7 @@ impl GestureEngineState {
         // earlier contacts).
         self.fresh = bit;
         for pass_live in [true, false] {
-            for k in 0..self.order_len as usize {
+            for k in 0..self.order_len.as_usize() {
                 let i = self.order[k] as usize;
                 let Some(x) = self.pool[i] else { continue };
                 let in_chain = self.nodes[x.node as usize].is_some_and(|n| n.in_chain);
@@ -248,7 +248,7 @@ impl GestureEngineState {
         for node in self.nodes.iter_mut().flatten() {
             node.mask &= !bit;
         }
-        for k2 in 0..self.order_len as usize {
+        for k2 in 0..self.order_len.as_usize() {
             let i = self.order[k2] as usize;
             if self.pool[i].is_some_and(|x| x.ptrs & bit != 0) {
                 self.feed(cx, i, Input::Up(s));
@@ -322,7 +322,7 @@ impl GestureEngineState {
 
     /// Feeds every instance tracking any contact of `mask`.
     fn feed_bit<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, mask: u16, input: Input<'_>) {
-        for k in 0..self.order_len as usize {
+        for k in 0..self.order_len.as_usize() {
             let i = self.order[k] as usize;
             if self.pool[i].is_some_and(|x| x.ptrs & mask != 0) {
                 self.feed(cx, i, input);
@@ -352,7 +352,7 @@ impl GestureEngineState {
                 }
             }
             self.refresh_order();
-            for k in 0..self.order_len as usize {
+            for k in 0..self.order_len.as_usize() {
                 let i = self.order[k] as usize;
                 let Some(x) = self.pool[i] else { continue };
                 let over = self.nodes[x.node as usize].is_some_and(|n| n.mask & bit != 0);

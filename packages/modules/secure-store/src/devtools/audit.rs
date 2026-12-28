@@ -31,6 +31,40 @@ impl SecureStoreOp {
     }
 }
 
+/// Typed secret byte length (`#[repr(transparent)]` over `usize`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SecretByteLen(pub usize);
+
+impl SecretByteLen {
+    /// Returns the underlying byte length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> usize {
+        self.0
+    }
+
+    /// Returns the underlying byte length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl From<usize> for SecretByteLen {
+    #[inline(always)]
+    fn from(len: usize) -> Self {
+        Self(len)
+    }
+}
+
+impl core::fmt::Display for SecretByteLen {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// One bounded audit log entry recorded by [`AuditedSecureStore`] or [`SecureStoreInspector`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureStoreAuditEntry {
@@ -38,7 +72,7 @@ pub struct SecureStoreAuditEntry {
     pub op: SecureStoreOp,
     pub service: String,
     pub account: String,
-    pub byte_len: usize,
+    pub byte_len: SecretByteLen,
     pub succeeded: bool,
     pub detail: String,
 }
@@ -49,7 +83,7 @@ pub struct TrackedCredential {
     pub service: String,
     pub account: String,
     pub exists: bool,
-    pub byte_len: usize,
+    pub byte_len: SecretByteLen,
     pub last_op: SecureStoreOp,
     pub op_count: u64,
 }
@@ -90,7 +124,7 @@ impl AuditState {
             op,
             service: service.to_owned(),
             account: account.to_owned(),
-            byte_len,
+            byte_len: SecretByteLen(byte_len),
             succeeded,
             detail,
         });
@@ -129,7 +163,7 @@ impl SecureStoreInspector {
                 service,
                 account,
                 exists: true,
-                byte_len,
+                byte_len: SecretByteLen(byte_len),
                 last_op: SecureStoreOp::Write,
                 op_count: 0,
             });
@@ -153,12 +187,12 @@ impl SecureStoreInspector {
                         service: service.to_owned(),
                         account: account.to_owned(),
                         exists: true,
-                        byte_len: len,
+                        byte_len: SecretByteLen(len),
                         last_op: SecureStoreOp::Read,
                         op_count: 0,
                     });
                 entry.exists = true;
-                entry.byte_len = len;
+                entry.byte_len = SecretByteLen(len);
                 entry.last_op = SecureStoreOp::Read;
                 entry.op_count = entry.op_count.saturating_add(1);
                 st.push_audit(
@@ -176,7 +210,7 @@ impl SecureStoreInspector {
                     .get_mut(&(service.to_owned(), account.to_owned()))
                 {
                     entry.exists = false;
-                    entry.byte_len = 0;
+                    entry.byte_len = SecretByteLen(0);
                     entry.last_op = SecureStoreOp::Read;
                     entry.op_count = entry.op_count.saturating_add(1);
                 }
@@ -220,12 +254,12 @@ impl SecureStoreInspector {
                         service: service.to_owned(),
                         account: account.to_owned(),
                         exists: true,
-                        byte_len,
+                        byte_len: SecretByteLen(byte_len),
                         last_op: SecureStoreOp::Write,
                         op_count: 0,
                     });
                 entry.exists = true;
-                entry.byte_len = byte_len;
+                entry.byte_len = SecretByteLen(byte_len);
                 entry.last_op = SecureStoreOp::Write;
                 entry.op_count = entry.op_count.saturating_add(1);
                 st.push_audit(
@@ -265,7 +299,7 @@ impl SecureStoreInspector {
                     .get_mut(&(service.to_owned(), account.to_owned()))
                 {
                     entry.exists = false;
-                    entry.byte_len = 0;
+                    entry.byte_len = SecretByteLen(0);
                     entry.last_op = SecureStoreOp::Delete;
                     entry.op_count = entry.op_count.saturating_add(1);
                 } else {
@@ -275,7 +309,7 @@ impl SecureStoreInspector {
                             service: service.to_owned(),
                             account: account.to_owned(),
                             exists: false,
-                            byte_len: 0,
+                            byte_len: SecretByteLen(0),
                             last_op: SecureStoreOp::Delete,
                             op_count: 1,
                         },

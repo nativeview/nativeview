@@ -7,6 +7,7 @@
 
 use core::mem::{align_of, offset_of, size_of};
 
+use crate::display_corners::DisplayCornerRadii;
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, NV_EVENT_ALIGN, NV_EVENT_SIZE,
@@ -82,6 +83,14 @@ const _: () = {
     assert!(align_of::<NvIntrinsicSize>() == 4);
     assert!(offset_of!(NvIntrinsicSize, width) == 0);
     assert!(offset_of!(NvIntrinsicSize, height) == 4);
+
+    assert!(size_of::<DisplayCornerRadii>() == 20);
+    assert!(align_of::<DisplayCornerRadii>() == 4);
+    assert!(offset_of!(DisplayCornerRadii, top_left) == 0);
+    assert!(offset_of!(DisplayCornerRadii, top_right) == 4);
+    assert!(offset_of!(DisplayCornerRadii, bottom_right) == 8);
+    assert!(offset_of!(DisplayCornerRadii, bottom_left) == 12);
+    assert!(offset_of!(DisplayCornerRadii, continuous) == 16);
 
     assert!(size_of::<SurfaceToken>() == 8);
     assert!(align_of::<SurfaceToken>() == 4);
@@ -309,7 +318,8 @@ const _: () = {
     assert!(offset_of!(NvParagraphSpan, overflow_wrap) == 27);
     assert!(offset_of!(NvParagraphSpan, base_direction) == 28);
     assert!(offset_of!(NvParagraphSpan, flags) == 29);
-    assert!(offset_of!(NvParagraphSpan, _reserved) == 30);
+    assert!(offset_of!(NvParagraphSpan, text_wrap) == 30);
+    assert!(offset_of!(NvParagraphSpan, _reserved) == 31);
     assert!(offset_of!(NvParagraphSpan, full_text_off) == 32);
     assert!(offset_of!(NvParagraphSpan, full_text_len) == 36);
 
@@ -321,7 +331,8 @@ const _: () = {
     assert!(offset_of!(NvTextParagraphView, overflow_wrap) == 11);
     assert!(offset_of!(NvTextParagraphView, base_direction) == 12);
     assert!(offset_of!(NvTextParagraphView, flags) == 13);
-    assert!(offset_of!(NvTextParagraphView, _reserved) == 14);
+    assert!(offset_of!(NvTextParagraphView, text_wrap) == 14);
+    assert!(offset_of!(NvTextParagraphView, _reserved) == 15);
     assert!(offset_of!(NvTextParagraphView, text) == 16);
     assert!(offset_of!(NvTextParagraphView, font_families_slab) == 16 + 2 * PTR_SIZE);
     assert!(offset_of!(NvTextParagraphView, runs) == 16 + 4 * PTR_SIZE);
@@ -454,6 +465,8 @@ const _: () = {
     assert!(offset_of!(crate::runtime::NvFrame0Environment, viewport_width) == 60);
     assert!(offset_of!(crate::runtime::NvFrame0Environment, color_scheme) == 76);
     assert!(offset_of!(crate::runtime::NvFrame0Environment, reserved) == 78);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 64 * 8);
+    assert!(size_of::<crate::runtime::NvPlaceholderLayout>() == 20);
+    assert!(align_of::<crate::runtime::NvPlaceholderLayout>() == 4);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 65 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

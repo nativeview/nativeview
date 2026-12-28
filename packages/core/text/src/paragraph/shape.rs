@@ -6,10 +6,13 @@ use nativeview_abi::{ColorRgba, NvFontSetting, NvTextParagraphView, TextRunFlags
 use nativeview_compositor::SceneParagraph;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    paragraph_run_variations, paragraph_runs, paragraph_text_str, run_line_height_points,
+    HeuristicTextMeasurer, TextLayout, TextMeasurer, paragraph_run_variations, paragraph_runs,
+    paragraph_text_str, run_line_height_points, single_run_text_style,
 };
 use nativeview_tables::font_settings::FontTag;
 use nativeview_tables::tables::{TextDecoration, TextDecorationStyle};
+
+use super::highlights::{emit_paragraph_highlights, push_aligned_layout_run};
 
 use super::{
     build_paragraph_buffer, effective_paragraph_align, ParagraphGlyph, ShapedParagraph,
@@ -355,6 +358,21 @@ impl CosmicTextEngine {
         if para.text.is_empty() || para.runs.is_empty() || !self.has_system_fonts() {
             return self.has_system_fonts();
         }
+        if (para.span.flags & nativeview_abi::NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0 {
+            let ok = self.shape_placeholder_paragraph(para, box_width, out);
+            if ok && !para.highlights.is_empty() {
+                let text_layout = self.placeholder_text_layout(para, box_width);
+                emit_paragraph_highlights(
+                    &para.text,
+                    &text_layout,
+                    &para.highlights,
+                    para.dark_scheme,
+                    &mut out.highlight_rects,
+                    &mut out.handles,
+                );
+            }
+            return ok;
+        }
         let view = para.as_view();
         let wrap_w = wrap_width_from_rect(box_width);
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
@@ -369,6 +387,10 @@ impl CosmicTextEngine {
             return true;
         };
 
+        let want_layout = !para.highlights.is_empty();
+        let mut text_layout = TextLayout::default();
+        let mut cur_para_line: Option<usize> = None;
+        let mut para_base = 0usize;
         let mut adj_xw: Vec<(f32, f32)> = Vec::new();
         for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
             if view.max_lines > 0 && line_idx >= view.max_lines as usize {
@@ -396,6 +418,17 @@ impl CosmicTextEngine {
             };
             let adj_slice = has_variations.then_some(adj_xw.as_slice());
             let align_x = line_align_offset_logical(align, box_width, line_w);
+            if want_layout {
+                push_aligned_layout_run(
+                    &para.text,
+                    &layout_run,
+                    adj_slice,
+                    align_x,
+                    &mut cur_para_line,
+                    &mut para_base,
+                    &mut text_layout,
+                );
+            }
             collect_line_span_rects(
                 layout_run.glyphs,
                 adj_slice,
@@ -428,7 +461,7 @@ impl CosmicTextEngine {
                 if gx.is_finite() && gy.is_finite() && glyph.font_size.is_finite() {
                     out.glyphs.push(ParagraphGlyph {
                         font_id: glyph.font_id,
-                        glyph_id: glyph.glyph_id,
+                        glyph_id: crate::GlyphId(glyph.glyph_id),
                         font_size: glyph.font_size,
                         font_weight: sanitize_font_weight(run.font_weight),
                         color,
@@ -439,145 +472,93 @@ impl CosmicTextEngine {
                 }
             }
         }
-        true
-    }
-}
-
-#[cfg(test)]
-mod variation_shaping_tests {
-    use super::*;
-    use nativeview_abi::{
-        ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvStrSlice, NvTextRun, ParagraphRunCount,
-        ParagraphRunIndex, NV_BASE_DIR_AUTO, NV_LINE_HEIGHT_AUTO, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
-    };
-
-    #[test]
-    fn variable_font_measure_and_shape_widen_without_glyph_overlap() {
-        let path = "/System/Library/Fonts/Supplemental/Skia.ttf";
-        let Ok(bytes) = std::fs::read(path) else {
-            return;
-        };
-        let mut db = cosmic_text::fontdb::Database::new();
-        db.load_font_data(bytes);
-        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
-        let text = "NativeView";
-        let family = "Skia";
-        let make_run = |fv_id: u32, var_len: u16| NvTextRun {
-            text_off: ArenaOffset::ZERO,
-            text_len: ByteLen(text.len() as u32),
-            node_id: NodeId::ROOT,
-            color: 0xFFFF_FFFF,
-            background: 0,
-            font_size: 32.0,
-            letter_spacing: 0.0,
-            line_height: 0.0,
-            font_family_off: ArenaOffset::ZERO,
-            font_family_len: ByteLen(family.len() as u32),
-            font_weight: 400,
-            line_height_unit: NV_LINE_HEIGHT_AUTO,
-            font_style: 0,
-            run_flags: TextRunFlags::EMPTY,
-            font_variations: fv_id,
-            font_var_len: var_len,
-            ..NvTextRun::default()
-        };
-        let narrow_axes = [
-            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 },
-            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 0.7 },
-        ];
-        let wide_axes = [
-            NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 2.5 },
-            NvFontSetting { tag: FontTag::WDTH.to_be_u32(), value: 1.25 },
-        ];
-        let run_n = make_run(1, 2);
-        let run_w = make_run(2, 2);
-        let view_for = |r: &NvTextRun, axes: &[NvFontSetting]| NvTextParagraphView {
-            max_lines: 0,
-            run_count: 1,
-            text_align: 0,
-            white_space: 0,
-            word_break: 0,
-            overflow_wrap: 0,
-            base_direction: NV_BASE_DIR_AUTO,
-            flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
-            _reserved: 0,
-            text: NvStrSlice::from_str(text),
-            font_families_slab: NvStrSlice::from_str(family),
-            runs: r,
-            font_settings: axes.as_ptr(),
-            font_setting_count: axes.len() as u32,
-            _pad: 0,
-        };
-        let v_narrow = view_for(&run_n, &narrow_axes);
-        let v_wide = view_for(&run_w, &wide_axes);
-        assert_eq!(
-            nativeview_layout::single_run_text_style(&v_wide, &run_w)
-                .font_variations
-                .raw(),
-            2
-        );
-
-        let (w_narrow, _) = engine.measure_paragraph_view(&v_narrow, None);
-        let (w_wide, _) = engine.measure_paragraph_view(&v_wide, None);
-        assert!(
-            w_wide > w_narrow + 5.0,
-            "measure_paragraph_view must reflect wdth/wght axes: narrow={w_narrow}, wide={w_wide}"
-        );
-
-        let make_para = |r: NvTextRun, axes: &[NvFontSetting]| SceneParagraph {
-            runs: vec![r],
-            text: text.to_owned(),
-            families: family.to_owned(),
-            span: NvParagraphSpan {
-                owner_node_id: NodeId::ROOT,
-                text_off: ArenaOffset::ZERO,
-                text_len: ByteLen(text.len() as u32),
-                full_text_off: ArenaOffset::ZERO,
-                full_text_len: ByteLen(text.len() as u32),
-                run_off: ParagraphRunIndex::ZERO,
-                run_len: ParagraphRunCount(1),
-                max_lines: 0,
-                text_align: 0,
-                white_space: 0,
-                word_break: 0,
-                overflow_wrap: 0,
-                base_direction: NV_BASE_DIR_AUTO,
-                flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
-                _reserved: 0,
-            },
-            font_settings: axes.to_vec(),
-            ..SceneParagraph::default()
-        };
-        let mut shaped_n = ShapedParagraph::default();
-        let mut shaped_w = ShapedParagraph::default();
-        assert!(engine.shape_paragraph(&make_para(run_n, &narrow_axes), 1000.0, &mut shaped_n));
-        assert!(engine.shape_paragraph(&make_para(run_w, &wide_axes), 1000.0, &mut shaped_w));
-        assert!(shaped_w.glyphs.len() >= 5);
-        let span_n = shaped_n.glyphs.last().expect("narrow last").x
-            - shaped_n.glyphs.first().expect("narrow first").x;
-        let span_w = shaped_w.glyphs.last().expect("wide last").x
-            - shaped_w.glyphs.first().expect("wide first").x;
-        assert!(
-            span_w > span_n + 5.0,
-            "shape_paragraph must widen glyph positions: narrow={span_n}, wide={span_w}"
-        );
-        for pair in shaped_w.glyphs.windows(2) {
-            assert!(
-                pair[1].x >= pair[0].x,
-                "glyphs must not overlap backwards: {pair:?}"
+        if want_layout {
+            emit_paragraph_highlights(
+                &para.text,
+                &text_layout,
+                &para.highlights,
+                para.dark_scheme,
+                &mut out.highlight_rects,
+                &mut out.handles,
             );
         }
-        // Regression guard: when `axes` sets an integer `wght` in Skia.ttf's non-CSS range
-        // (`0.48..=3.2`), `compute_varied_advance_deltas` must match cosmic-text's `Weight(1)`
-        // base location (near-zero delta) rather than clamping `base_weight` to `100..=900`.
-        let face_id = shaped_n.glyphs[0].font_id;
-        let gids: Vec<u16> = shaped_n.glyphs.iter().map(|g| g.glyph_id).collect();
-        let mut deltas = Vec::new();
-        let wght_one = [NvFontSetting { tag: FontTag::WGHT.to_be_u32(), value: 1.0 }];
-        assert!(engine.compute_varied_advance_deltas(face_id, 32.0, 1, &wght_one, &gids, &mut deltas));
-        assert!(
-            deltas.iter().all(|d| d.abs() < 1e-3),
-            "integer wght=1.0 delta must be ~0 (base_loc matches cosmic-text Weight(1)), got {deltas:?}"
-        );
+        true
+    }
+
+    /// Computes a full aligned [`TextLayout`] for `para` at `box_width` (reused by pointer
+    /// hit-testing, caret positioning, and selection-range geometry on Skia desktop hosts).
+    pub fn paragraph_text_layout(&self, para: &SceneParagraph, box_width: f32) -> TextLayout {
+        if para.text.is_empty() || para.runs.is_empty() {
+            return TextLayout::empty(16.0);
+        }
+        if (para.span.flags & nativeview_abi::NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0
+            && self.has_system_fonts()
+        {
+            return self.placeholder_text_layout(para, box_width);
+        }
+        if !self.has_system_fonts() {
+            let view = para.as_view();
+            let style = single_run_text_style(&view, &para.runs[0]);
+            return HeuristicTextMeasurer.text_layout(
+                &para.text,
+                &style,
+                &[],
+                wrap_width_from_rect(box_width),
+            );
+        }
+        let view = para.as_view();
+        let wrap_w = wrap_width_from_rect(box_width);
+        let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
+        let has_variations = para.runs.iter().any(|r| r.font_var_len > 0);
+        let buffer = {
+            let mut font_system = self.lock_font_system();
+            let buf = build_paragraph_buffer(&mut font_system, &view, wrap_w);
+            self.sync_loaded_font_count(&font_system);
+            buf
+        };
+        let Some(buffer) = buffer else {
+            return TextLayout::empty(16.0);
+        };
+        let mut text_layout = TextLayout::default();
+        let mut cur_para_line: Option<usize> = None;
+        let mut para_base = 0usize;
+        let mut adj_xw: Vec<(f32, f32)> = Vec::new();
+        for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
+            if view.max_lines > 0 && line_idx >= view.max_lines as usize {
+                break;
+            }
+            let line_w = if has_variations {
+                let w = adjust_line_glyphs_for_variations(
+                    self,
+                    layout_run.glyphs,
+                    |idx| {
+                        (
+                            para.runs.get(idx).map_or(400, |r| r.font_weight),
+                            para.run_variations(idx),
+                        )
+                    },
+                    &mut adj_xw,
+                );
+                if w.is_finite() && w > 0.0 { w } else { layout_run.line_w }
+            } else {
+                layout_run.line_w
+            };
+            let adj_slice = has_variations.then_some(adj_xw.as_slice());
+            let align_x = line_align_offset_logical(align, box_width, line_w);
+            push_aligned_layout_run(
+                &para.text,
+                &layout_run,
+                adj_slice,
+                align_x,
+                &mut cur_para_line,
+                &mut para_base,
+                &mut text_layout,
+            );
+        }
+        if text_layout.lines.is_empty() {
+            TextLayout::empty(16.0)
+        } else {
+            text_layout
+        }
     }
 }

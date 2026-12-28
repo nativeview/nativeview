@@ -302,7 +302,7 @@ pub fn run_desktop_window() -> Result<(), DesktopHostError> {
         Arc::new(DateTextDesktopBridge::new()),
     )?;
     let _ = host
-        .session_mut()
+        .session_mut()?
         .add_tick_hook_with_priority(TickPriority::TIMER, Box::new(DateTextTickHook::new()));
     host.run()
 }

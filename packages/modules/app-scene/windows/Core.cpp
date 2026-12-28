@@ -123,6 +123,10 @@ nv::hybrid::AppSceneCapabilities WinAppSceneHost::capabilities(NvSurfaceToken) {
   };
 }
 
+void WinAppSceneHost::apply_progress(const detail::Progress& p) noexcept {
+  nv_as_win_set_progress(core_, p.visible, p.busy, p.failed, p.paused, p.percent);
+}
+
 void WinAppSceneHost::setAppBadge(NvSurfaceToken, const std::optional<std::string>& label) {
   detail::validate_badge(label);
   const int32_t rc = nv_as_win_set_app_badge(

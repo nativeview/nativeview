@@ -91,6 +91,12 @@ pub trait WebSessionApp: 'static {
     /// Takes and clears the flag indicating whether the last key event went unconsumed by the app.
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome;
 
+    /// Takes and clears whether any listener called `EventCx::prevent_default()` during the last
+    /// dispatch.
+    fn take_default_prevented(&mut self) -> bool {
+        false
+    }
+
     /// Drains the app's W3C pointer capture requests of the last dispatch into `sink`.
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
 
@@ -128,6 +134,9 @@ pub trait WebSessionApp: 'static {
     fn set_high_contrast(&mut self, _high_contrast: bool) -> bool {
         false
     }
+
+    /// Updates the ambient [`nativeview_abi::BrowserViewportAlignment`] reported by the browser.
+    fn set_browser_viewport_alignment(&mut self, _alignment: nativeview_abi::BrowserViewportAlignment) -> bool { false }
 
     /// Applies host key-value props (`NV_IFACE_COMPONENT::set_props`), returning `true` when
     /// application state changed and requires a re-render.
@@ -284,6 +293,7 @@ impl WebSessionApp for ReactiveWebApp {
     fn tick(&mut self, now_ms: u64) -> bool { self.app.tick(now_ms) }
     fn tick_demand(&self, now_ms: u64) -> TickDemand { self.app.tick_demand(now_ms) }
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.surface_mut().take_key_outcome() }
+    fn take_default_prevented(&mut self) -> bool { self.app.surface_mut().take_default_prevented() }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.app.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.dispatch_host_events(batch) }
@@ -292,6 +302,9 @@ impl WebSessionApp for ReactiveWebApp {
     fn set_printing(&mut self, printing: bool) -> bool { self.app.set_printing(printing) }
     fn set_reduced_motion(&mut self, reduced: bool) -> bool { self.app.set_reduced_motion(reduced) }
     fn set_high_contrast(&mut self, high_contrast: bool) -> bool { self.app.set_high_contrast(high_contrast) }
+    fn set_browser_viewport_alignment(&mut self, alignment: nativeview_abi::BrowserViewportAlignment) -> bool {
+        self.app.surface().run_in_runtime(|| self.app.traits().set_browser_viewport_alignment(alignment))
+    }
     fn set_props(&mut self, props: nativeview_abi::NvPropsRef<'_>) -> bool { self.app.set_props(props).unwrap_or(false) }
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.app.bind_direct_host_sync(env) }
     fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool { self.app.dispatch_direct_completion(id, st, p) }

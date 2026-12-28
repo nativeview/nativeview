@@ -246,12 +246,8 @@ impl HttpHybrid for WasmFetchHttpService {
     }
 
     fn send_cancel(&mut self, request_id: u64) {
-        let cb = INFLIGHT.with(|slot| slot.borrow_mut().remove(&request_id));
         // SAFETY: Imported JS `nv_http_fetch.cancel_fetch` aborts any in-flight `AbortController`.
-        unsafe { cancel_fetch(request_id) };
-        if let Some(done) = cb {
-            done(Err(NvModStatus::Cancelled));
-        }
+        nativeview_abi::cancel_local_inflight(&INFLIGHT, request_id, |id| unsafe { cancel_fetch(id) });
     }
 
     fn capabilities(&mut self) -> Result<HttpCapabilities, NvModStatus> {

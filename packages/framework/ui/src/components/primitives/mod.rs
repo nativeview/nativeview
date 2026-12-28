@@ -9,104 +9,175 @@
 pub mod animated_icon;
 pub mod attributed_text;
 pub mod avatar;
+pub mod badge_anchor;
+#[cfg(feature = "charts")]
+pub mod chart;
 #[cfg(feature = "dial")]
 pub mod dial;
+
+/// Thin-rail stroke width in high-contrast mode when a full-weight fill sits over a dial track.
+#[cfg(any(feature = "dial", feature = "gauge", feature = "svg"))]
+#[inline]
+pub(crate) fn high_contrast_rail_width(thickness: f32) -> f32 {
+    (thickness * 0.25).clamp(2.0, 3.5).min(thickness * 0.45)
+}
 #[cfg(feature = "gauge")]
 pub mod gauge;
 #[cfg(feature = "icons")]
 pub mod icon;
+#[cfg(feature = "icons")]
+pub mod icon_tile;
 pub mod indicators;
+pub mod linkified_text;
 #[cfg(feature = "progress")]
 pub mod progress;
 
-#[cfg(any(feature = "image", feature = "charts"))]
-use std::borrow::Cow;
+#[cfg(feature = "linking")]
+use crate::parts::cursor_pointer_spec;
 #[cfg(feature = "image")]
 use nativeview_abi::ColorRgba;
-#[cfg(any(feature = "linking", feature = "charts"))]
+#[cfg(feature = "linking")]
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "charts")]
-use nativeview_charts::ChartValue;
-#[cfg(feature = "charts")]
 pub use nativeview_charts::{
-    AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
-    ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup,
-    ChartTreemapItem, TreemapWeighting,
+    AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartHit, ChartHoverEvent,
+    ChartKind, ChartPalette, ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries,
+    ChartSeriesKind, ChartSpec, ChartTreemapGroup, ChartTreemapItem, ChartYAxis, LiveChartConfig,
+    LiveChartRing, TreemapWeighting,
 };
 #[cfg(feature = "image")]
-use nativeview_image::ImageValue;
-#[cfg(feature = "image")]
 pub use nativeview_image::{Framing, ImageFit, ImageSampling, ImageSrc, ObjectPosition, ViewBox};
-#[cfg(feature = "linking")]
-use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+#[cfg(feature = "image")]
+use nativeview_image::{ImageFlags, ImageValue};
 #[cfg(feature = "linking")]
 use nativeview_linking::DirectLinkingClient;
 #[cfg(feature = "linking")]
-pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend, LinkingService};
+use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 #[cfg(feature = "linking")]
-use nativeview_reactive::{provide_context, try_use_context};
-#[cfg(any(feature = "linking", feature = "charts"))]
-use nativeview_reactive::{untrack, Callback};
-#[cfg(any(feature = "charts", feature = "image"))]
+pub use nativeview_linking::{LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService};
+#[cfg(feature = "image")]
 use nativeview_reactive::LocalSignal;
+#[cfg(feature = "linking")]
+use nativeview_reactive::{Callback, untrack};
 #[cfg(feature = "image")]
 use nativeview_reactive::{Memo, ReadSignal};
+#[cfg(feature = "linking")]
+use nativeview_reactive::{provide_context, try_use_context};
 #[cfg(feature = "image")]
 use nativeview_store::Rgba;
-#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
+#[cfg(any(feature = "linking", feature = "image"))]
 use nativeview_style::TypedStyle;
-#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
+#[cfg(feature = "image")]
+use nativeview_style::{CornerRadiusMode, CornerShapeKind, S_BORDER_RADIUS, S_CORNER_RADIUS_MODE};
+#[cfg(any(feature = "linking", feature = "image"))]
 use nativeview_tables::tables::AriaRole;
-#[cfg(feature = "linking")]
-use crate::parts::cursor_pointer_spec;
-#[cfg(feature = "linking")]
-use nativeview_view::{table_fn, AnyModifier, AnyView, Node, TextProp};
+#[cfg(feature = "image")]
+use nativeview_tables::tables::{BoxShadow, CornerCurve, PointerEvents};
 #[cfg(feature = "image")]
 use nativeview_view::IntoProp;
-#[cfg(any(feature = "image", feature = "charts"))]
+#[cfg(feature = "image")]
 use nativeview_view::LeafNode;
-#[cfg(any(feature = "linking", feature = "image", feature = "charts"))]
-use nativeview_view::{component, table_value, AriaProps, ModifierList, OptProp, OptTextProp, Prop, View};
+#[cfg(feature = "linking")]
+use nativeview_view::{AnyModifier, TextProp, table_fn};
+#[cfg(any(feature = "linking", feature = "image"))]
+use nativeview_view::{AnyView, Node};
+#[cfg(any(feature = "linking", feature = "image"))]
+use nativeview_view::{
+    AriaProps, ModifierList, OptProp, OptTextProp, Prop, View, component, table_value,
+};
+#[cfg(feature = "image")]
+use std::borrow::Cow;
 
 pub use self::attributed_text::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
 };
+pub use self::avatar::{
+    Avatar, AvatarGroup, AvatarItem, AvatarRing, initials, overlap_cutout_shape,
+};
+pub use self::badge_anchor::{
+    BadgeAnchor, BadgeAnchorPlacement, IndicatorBadge, IndicatorTone, format_badge_count,
+    resolve_cutout_radius, resolve_cutout_shape,
+};
+pub use self::linkified_text::LinkifiedText;
+/// Semantic size scale shared by `Icon` and `AnimatedIcon` (automatically scaled with Dynamic
+/// Type via `Theme::scaled_control_px`).
+#[cfg(any(feature = "icons", feature = "animated-icons"))]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum IconSize {
+    /// 12px base.
+    Xs,
+    /// 16px base (inline text / compact controls).
+    Sm,
+    /// 20px base (default UI icon size).
+    #[default]
+    Md,
+    /// 24px base (toolbar / header / primary actions).
+    Lg,
+    /// 32px base (empty states / prominent callouts).
+    Xl,
+    /// Explicit base pixel dimension.
+    Px(f32),
+}
+
+#[cfg(any(feature = "icons", feature = "animated-icons"))]
+impl IconSize {
+    /// Base logical pixel dimension before Dynamic Type scaling.
+    #[inline]
+    #[must_use]
+    pub const fn base_px(self) -> f32 {
+        match self {
+            Self::Xs => 12.0,
+            Self::Sm => 16.0,
+            Self::Md => 20.0,
+            Self::Lg => 24.0,
+            Self::Xl => 32.0,
+            Self::Px(px) => px,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn resolved_px(self, theme: &crate::theme::Theme) -> f32 {
+        let base = self.base_px();
+        theme.scaled_control_px(if base.is_finite() && base > 0.0 {
+            base
+        } else {
+            20.0
+        })
+    }
+}
+
 #[cfg(feature = "animated-icons")]
 pub use self::animated_icon::{
-    compile_icon_slots, provide_animated_icon_registry, AnimatedIcon, AnimatedIconDef,
-    AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry, AnimatedIconSource,
-    AnimatedIconTrigger, IconRenderingMode, IconStyleVariant, OwnedAnimatedIconPack,
-    ResolvedAnimatedIcon, StaticAnimatedIconPack,
+    AnimatedIcon, AnimatedIconDef, AnimatedIconFlags, AnimatedIconPack, AnimatedIconRegistry,
+    AnimatedIconSource, AnimatedIconTrigger, IconRenderingMode, IconStyleVariant,
+    OwnedAnimatedIconPack, ResolvedAnimatedIcon, StaticAnimatedIconPack, compile_icon_slots,
+    provide_animated_icon_registry,
 };
-#[cfg(all(feature = "animated-icons", not(feature = "icons")))]
-pub use self::animated_icon::IconSize;
+#[cfg(feature = "charts")]
+pub use self::chart::{ChartTooltipContext, ChartView};
+#[cfg(feature = "dial")]
+pub use self::dial::{Dial, DialMarker, DialPaint, DialScale, DialShape, GradientStop};
 #[cfg(feature = "icons")]
 pub use self::icon::{
-    icon_modifier, provide_icon_registry, themed_icon, Icon, IconDef, IconFlags, IconPack, IconRegistry,
-    IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
+    Icon, IconDef, IconFlags, IconPack, IconRegistry, IconSource, OwnedIconPack, ResolvedIcon,
+    StaticIconPack, icon_modifier, provide_icon_registry, themed_icon,
 };
+#[cfg(feature = "icons")]
+pub use self::icon_tile::{IconTile, IconTilePalette, IconTileTone};
 #[cfg(feature = "date-text")]
-pub use self::indicators::{DateText, DateTextMode};
-#[cfg(feature = "dial")]
-pub use self::dial::{GradientStop, Dial, DialMarker, DialPaint, DialScale, DialShape};
+pub use self::indicators::{DateText, DateTextMode, RelativeTimestampStyle};
 #[cfg(feature = "gauge")]
 pub use self::indicators::{Gauge, GaugeStyle};
 #[cfg(feature = "progress")]
 pub use self::indicators::{NativeProgress, Progress, ProgressValue};
 #[cfg(feature = "linking")]
 use crate::components::interactive::InteractionProps;
-#[cfg(feature = "charts")]
-use crate::theme::use_theme;
 
 /// [`AnyModifier`] attaching `nv.link` (`nativeview_linking::Link`) onto any node with zero extra
 /// wrapper nodes.
 #[cfg(feature = "linking")]
 #[inline]
-pub fn link_modifier(
-    href: impl Into<String>,
-    target: LinkTarget,
-    rel: LinkRel,
-) -> AnyModifier {
+pub fn link_modifier(href: impl Into<String>, target: LinkTarget, rel: LinkRel) -> AnyModifier {
     let row = LinkValue {
         href: href.into(),
         target,
@@ -236,14 +307,14 @@ pub fn Link(
         let is_external = Prop::Derived(Box::new(move || {
             href_copy.with(|s| nativeview_linking::is_safe_external_link_url(s.as_ref()))
         }));
-        node = node.when(is_external, move || {
-            nativeview_view::TypedEventModifier::<nativeview_tables::tables::Interaction> {
-                event: InteractionEvent::Press,
-                listener: std::rc::Rc::new(move |_| {
-                    let url = untrack(|| href_copy.get());
-                    open_external_url(url.as_ref());
-                }),
-            }
+        node = node.when(is_external, move || nativeview_view::TypedEventModifier::<
+            nativeview_tables::tables::Interaction,
+        > {
+            event: InteractionEvent::Press,
+            listener: std::rc::Rc::new(move |_| {
+                let url = untrack(|| href_copy.get());
+                open_external_url(url.as_ref());
+            }),
         });
     }
 
@@ -318,6 +389,10 @@ impl IntoProp<ImageSrc, ImageSrcMemoStringMarker> for Memo<String> {
 }
 
 /// Cross-platform raster image (`nv.image`) backed by `nativeview-image`.
+///
+/// Set `inset_ring: true` to layer a subtle 1 px polarity-aware translucent inset hairline ring
+/// above opaque imagery (matching [`Avatar`]'s `inset_ring`); static `false` (the default) emits
+/// zero extra wrapper nodes.
 #[cfg(feature = "image")]
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -331,11 +406,31 @@ pub fn Image(
     #[prop(default)] tint: OptProp<ColorRgba>,
     #[prop(default)] intrinsic_width: OptProp<u16>,
     #[prop(default)] intrinsic_height: OptProp<u16>,
+    /// Optional responsive `srcset` descriptor list (validated and sanitized per URL policy).
+    #[prop(default)]
+    srcset: OptTextProp,
+    /// Optional CSS `sizes` slot list paired with width-descriptor `srcset`.
+    #[prop(default)]
+    sizes: OptTextProp,
+    /// Optional low-res / data-URI blur-up placeholder shown while the primary image loads.
+    #[prop(default)]
+    placeholder_uri: OptTextProp,
+    /// Enables smooth blur-up reveal from `placeholder_uri` (honoring reduced motion).
+    #[prop(default = false)]
+    blur_up: Prop<bool>,
+    /// Opts into deferred viewport loading (`loading="lazy"` on Web).
+    #[prop(default = false)]
+    lazy: Prop<bool>,
+    /// Renders a subtle 1 px polarity-aware semi-transparent inset perimeter hairline ring above
+    /// opaque imagery so light edges remain distinct without hard outer borders.
+    #[prop(default = false)]
+    inset_ring: Prop<bool>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
+    let needs_ring_overlay = inset_ring.is_reactive() || inset_ring.get();
     let src_copy = src.into_copy();
     let alt_copy = alt.into_copy();
     let fit_copy = fit.into_copy();
@@ -345,7 +440,14 @@ pub fn Image(
     let tint_copy = tint.into_copy();
     let iw_copy = intrinsic_width.into_copy();
     let ih_copy = intrinsic_height.into_copy();
+    let srcset_copy = srcset.into_copy();
+    let sizes_copy = sizes.into_copy();
+    let placeholder_copy = placeholder_uri.into_copy();
+    let blur_up_copy = blur_up.into_copy();
+    let lazy_copy = lazy.into_copy();
+    let inset_ring_copy = inset_ring.into_copy();
     let a11y_copy = accessibility_label.into_copy();
+    let nv_style_copy = nv_style.into_copy();
 
     let role_prop = OptProp::Derived(Box::new(move || {
         let decorative = alt_copy.get().as_deref() == Some("") && a11y_copy.get().is_none();
@@ -366,7 +468,10 @@ pub fn Image(
             ImageSrc::Url(u) if u.is_empty() => None,
             other => Some(other),
         };
-        ImageValue {
+        let flags = ImageFlags::NONE
+            .with(ImageFlags::BLUR_UP, blur_up_copy.get())
+            .with(ImageFlags::LAZY_LOAD, lazy_copy.get());
+        let mut val = ImageValue {
             src: src_opt,
             alt: alt_copy.get().map(Cow::into_owned).unwrap_or_default(),
             sampling: sampling_copy.get(),
@@ -380,134 +485,100 @@ pub fn Image(
                 .with_position(position_copy.get())
                 .with_view_box(view_box_copy.get()),
         )
+        .with_image_flags(flags);
+        if let Some(ss) = srcset_copy.get() {
+            val = val.with_validated_srcset(ss.as_ref());
+        }
+        if let Some(sz) = sizes_copy.get() {
+            val = val.with_validated_sizes(sz.as_ref());
+        }
+        if let Some(ph) = placeholder_copy.get() {
+            val = val.with_validated_placeholder_uri(ph.as_ref());
+        }
+        val
     }));
 
-    LeafNode::new()
-        .test_id(test_id)
-        .aria(AriaProps::new().role(role_prop).label(label_prop))
-        .with(table_value::<ImageValue, _>(row_prop))
-        .style(move || nv_style.get().unwrap_or_default())
-        .with(with)
-}
-
-/// Cross-platform data visualization (`nv.chart`) backed by `nativeview-charts` across Web & Skia.
-#[cfg(feature = "charts")]
-#[component]
-#[allow(clippy::too_many_arguments)]
-pub fn ChartView(
-    spec: Prop<ChartSpec>,
-    #[prop(default)] title: OptTextProp,
-    #[prop(default)] aria_label: OptTextProp,
-    #[prop(default)] palette: OptProp<ChartPalette>,
-    #[prop(default)] selected: OptProp<ChartSelection>,
-    #[prop(optional, strip_option, into)] on_select: Option<Callback<ChartSelection>>,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-) -> impl View {
-    let spec_copy = spec.into_copy();
-    let title_copy = title.into_copy();
-    let aria_copy = aria_label.into_copy();
-    let palette_copy = palette.into_copy();
-    let selected_copy = selected.into_copy();
-    let nv_style = nv_style.into_copy();
-
-    let compute_style = move || {
-        let theme = use_theme();
-        let default_h = match spec_copy.with(|s| s.kind) {
-            ChartKind::Sparkline => 28.0,
-            ChartKind::Bar
-            | ChartKind::StackedBar
-            | ChartKind::Line
-            | ChartKind::Area
-            | ChartKind::Treemap
-            | ChartKind::Heatmap => 200.0,
-        };
-        let scaled_default_h = theme.scaled_control_px(default_h);
-        TypedStyle::new()
-            .width_pct(100.0)
-            .min_width_px(0.0)
-            .min_height_px(scaled_default_h)
-            .color(theme.text.primary)
-            .merge_opt(nv_style.get().as_ref())
-    };
-
-    let row_prop = Prop::Derived(Box::new(move || {
-        let theme = use_theme();
-        ChartValue {
-            spec: Some(spec_copy.get()),
-            palette: Some(palette_copy.get().unwrap_or(theme.charts)),
-            title: title_copy.get().map(Cow::into_owned).unwrap_or_default(),
-            aria_label: aria_copy.get().map(Cow::into_owned).unwrap_or_default(),
-            ..Default::default()
-        }
-        .with_selection(selected_copy.get())
-    }));
-
-    let label_prop =
-        OptTextProp::Derived(Box::new(move || aria_copy.get().or_else(|| title_copy.get())));
-
-    let mut node = LeafNode::new()
-        .test_id(test_id)
-        .aria(AriaProps::new().role(AriaRole::Region).label(label_prop))
-        .with(table_value::<ChartValue, _>(row_prop))
-        .style(compute_style)
-        .with(with);
-
-    if let Some(cb) = on_select {
-        node = node.on_event::<nativeview_charts::Chart>(ChartEvent::Select, move |cx| {
-            if let Some(sel) = nativeview_charts::decode_chart_selection(&cx.event().payload()) {
-                let _ = cb.try_call(sel);
-            }
-        });
-        if !nativeview_style::PlatformKind::runtime().is_web() {
-            let initial_style = untrack(compute_style);
-            let (style_w, style_h) = initial_style.explicit_points_size();
-            let (def_w, def_h) = untrack(|| {
-                let theme = use_theme();
-                let kind = spec_copy.with(|s| s.kind);
-                let w = match kind {
-                    ChartKind::Sparkline => 120.0,
-                    _ => 640.0,
-                };
-                let h = theme.scaled_control_px(match kind {
-                    ChartKind::Sparkline => 28.0,
-                    _ => 200.0,
-                });
-                (w, h)
-            });
-            let measured_size =
-                LocalSignal::new((style_w.unwrap_or(def_w), style_h.unwrap_or(def_h)));
-            node = node
-                .on_layout(move |cx| {
-                    let ev = cx.event();
-                    let w = ev.width();
-                    let h = ev.height();
-                    if w.is_finite() && h.is_finite() && w > 1.0 && h > 1.0 {
-                        let _ = measured_size.try_set((w, h));
-                    }
-                })
-                .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    let ev = cx.event();
-                    if ev.pointer_button() != 0 {
-                        return;
-                    }
-                    if let (Some(nx), Some(ny)) = (ev.target_norm_x(), ev.target_norm_y()) {
-                        let (w, h) = measured_size.peek();
-                        let hit = untrack(|| {
-                            spec_copy.with(|s| {
-                                nativeview_charts::hit_test_chart(s, w, h, nx * w, ny * h)
-                            })
-                        });
-                        if let Some(sel) = hit {
-                            let _ = cb.try_call(sel);
-                        }
-                    }
-                });
-        }
+    if !needs_ring_overlay {
+        return AnyView::new(
+            LeafNode::new()
+                .test_id(test_id)
+                .aria(AriaProps::new().role(role_prop).label(label_prop))
+                .with(table_value::<ImageValue, _>(row_prop))
+                .style(move || nv_style_copy.get().unwrap_or_default())
+                .with(with),
+        );
     }
 
-    node
+    let media = LeafNode::new()
+        .data_slot("image-media")
+        .aria(AriaProps::new().role(role_prop).label(label_prop))
+        .with(table_value::<ImageValue, _>(row_prop))
+        .style(TypedStyle::new().width_pct(100.0).height_pct(100.0));
+
+    let ring_overlay = Node::new()
+        .aria(AriaProps::new().hidden(true))
+        .data_slot("image-inset-ring")
+        .style(move || {
+            let mut st = TypedStyle::new()
+                .position_absolute()
+                .inset_top_px(0.0)
+                .inset_left_px(0.0)
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .pointer_events(PointerEvents::None);
+            let mut copied_radius = false;
+            if let Some(ref outer) = nv_style_copy.get() {
+                let s = outer.style();
+                let mask = outer.style_mask().bits();
+                if s.corner_radius_mode == CornerRadiusMode::Concentric {
+                    st = st.rounded_concentric_min(s.border_radius);
+                    copied_radius = true;
+                } else if (mask & (S_BORDER_RADIUS | S_CORNER_RADIUS_MODE)) != 0
+                    || s.border_radius > 0.0
+                {
+                    st = st.radius(s.border_radius);
+                    copied_radius = true;
+                }
+                if s.corner_shape != CornerShapeKind::Round {
+                    st = st.corner_shape_kind(s.corner_shape);
+                }
+                if s.corner_curve != CornerCurve::Circular {
+                    st = st.corner_curve(s.corner_curve);
+                }
+                if let Some(shape) = outer.extra().and_then(|e| e.border_shape.as_ref()) {
+                    st = st.border_shape(shape.clone());
+                    copied_radius = true;
+                }
+            }
+            if !copied_radius {
+                st = st.rounded_concentric();
+            }
+            if inset_ring_copy.get() {
+                let rim = if crate::theme::use_theme().is_dark() {
+                    Rgba::new(255, 255, 255, 34)
+                } else {
+                    Rgba::new(0, 0, 0, 24)
+                };
+                st = st.box_shadows([BoxShadow::new(0.0, 0.0, 0.0, rim).spread(1.0).inset()]);
+            } else {
+                st = st.box_shadows([]);
+            }
+            st
+        });
+
+    AnyView::new(
+        Node::new()
+            .test_id(test_id)
+            .data_slot("image-frame")
+            .style(move || {
+                TypedStyle::new()
+                    .position_relative()
+                    .overflow_clip()
+                    .merge_opt(nv_style_copy.get().as_ref())
+            })
+            .with(with)
+            .children((media, ring_overlay)),
+    )
 }
 
 #[cfg(all(test, feature = "image", feature = "charts", feature = "linking"))]

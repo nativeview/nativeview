@@ -137,7 +137,7 @@ pub(super) fn write_plugin_ui_event(
     w: &mut ByteWriter,
     ev: &PluginUiEvent,
 ) -> Result<(), CodecError> {
-    w.write_u32(ev.node_id);
+    w.write_u32(ev.node_id.raw());
     match &ev.kind {
         PluginUiEventKind::Press => w.write_u8(1),
         PluginUiEventKind::PointerDown { x, y, button } => {
@@ -178,7 +178,7 @@ pub(super) fn write_plugin_ui_event(
 pub(super) fn read_plugin_ui_event(
     r: &mut ByteReader<'_>,
 ) -> Result<PluginUiEvent, DevToolsDecodeError> {
-    let node_id = r.read_u32()?;
+    let node_id = nativeview_abi::NodeId::from_raw_or_null(r.read_u32()?);
     let kind = match r.read_u8()? {
         1 => PluginUiEventKind::Press,
         2 => PluginUiEventKind::PointerDown {
@@ -356,7 +356,7 @@ mod tests {
             DevToolsRequest::DispatchPluginUiEvent {
                 plugin_id: "nv.router".into(),
                 event: PluginUiEvent {
-                    node_id: 9,
+                    node_id: nativeview_abi::NodeId::from_raw_or_null(9),
                     kind: PluginUiEventKind::TextChange {
                         text: "/home".into(),
                     },
@@ -371,7 +371,10 @@ mod tests {
         ];
         for req in reqs {
             let bytes = req.to_bytes().expect("encode req");
-            assert_eq!(DevToolsRequest::from_bytes(&bytes).expect("decode req"), req);
+            assert_eq!(
+                DevToolsRequest::from_bytes(&bytes).expect("decode req"),
+                req
+            );
         }
 
         let resps = vec![

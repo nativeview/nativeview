@@ -66,13 +66,15 @@ pub enum PostReplyAction {
     None,
     /// Record newly created camera `session_id` returned as `u32`.
     RecordCameraSession,
-    /// Record newly created webview `session_id` returned as `u32` along with its initial URL.
-    RecordWebViewSession {
-        /// Initial URL configured for the session.
-        initial_url: String,
+    /// Commit or cancel a prepared network route when the host replies.
+    Route(super::proxy::PendingRoute),
+    /// Release an owned session once the host closed it or reports it unknown.
+    CloseSession {
+        /// Service that owns the session.
+        service: u32,
+        /// Session the guest closed.
+        sid: u32,
     },
-    /// Record newly created video `session_id` returned as `u32`.
-    RecordVideoSession,
     /// Record newly created embedded media-picker `picker_id` returned as `u32`.
     RecordMediaPicker,
     /// Record newly opened HTTP `stream_id` returned as `u64`.

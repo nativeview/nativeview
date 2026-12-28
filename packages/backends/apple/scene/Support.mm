@@ -27,28 +27,32 @@
   CALayer *host = layer.superlayer;
   if (host == nil || host != paintHostLayer.superlayer) return;
   NSArray<CALayer *> *subs = host.sublayers;
-  const NSUInteger li = [subs indexOfObjectIdenticalTo:layer];
-  const NSUInteger si = [subs indexOfObjectIdenticalTo:paintHostLayer];
-  if (li != NSNotFound && si != NSNotFound && si + 1u != li) {
-    [paintHostLayer removeFromSuperlayer];
-    [host insertSublayer:paintHostLayer below:layer];
-  }
+  const NSUInteger li = [subs indexOfObjectIdenticalTo:layer], si = [subs indexOfObjectIdenticalTo:paintHostLayer];
+  if (li != NSNotFound && si != NSNotFound && si + 1u != li) { [paintHostLayer removeFromSuperlayer]; [host insertSublayer:paintHostLayer below:layer]; }
 }
 #if TARGET_OS_OSX
-// AppKit attaches and restacks backing layers after the NSView hierarchy changes.
-// Finish ordering in that same display pass, once the owner has its final position.
-- (void)layoutSublayersOfLayer:(CALayer *)paint {
-  if (paint == paintHostLayer) [self placePaintBelow:paintOwner];
+- (void)layoutSublayersOfLayer:(CALayer *)sub {
+  CALayer *owner = paintOwner;
+  if (owner == nil) return;
+  if (sub == paintHostLayer) { [self placePaintBelow:owner]; return; }
+  if ([sub.name isEqualToString:@"nv.ring.sibling"]) nv::apple::place_sibling_ring_above(owner, sub);
+  else if ([sub.name isEqualToString:@"nv.outline.sibling"]) nv::apple::place_sibling_outline_above(owner, sub);
+}
+- (void)clearPaintOwnerIfUnused {
+  if ((paintHostLayer != nil && paintHostLayer.delegate == self) ||
+      (siblingRingLayer != nil && siblingRingLayer.delegate == self) ||
+      (siblingOutlineLayer != nil && siblingOutlineLayer.delegate == self)) {
+    return;
+  }
+  paintOwner = nil;
 }
 #endif
 - (void)removePaint {
 #if TARGET_OS_OSX
   paintHostLayer.delegate = nil;
-  paintOwner = nil;
+  [self clearPaintOwnerIfUnused];
 #endif
-  [paintHostLayer removeFromSuperlayer];
-  paintHostLayer = nil;
-  conicGradientLayer = nil;
+  [paintHostLayer removeFromSuperlayer]; paintHostLayer = nil; conicGradientLayer = nil;
 }
 - (BOOL)needsGradientLayer {
   return backgroundGradient && backgroundGradient->stops.size() > 1u &&
@@ -57,26 +61,19 @@
 @end
 
 namespace nv::apple {
-
 namespace {
-
 using SettingsBuf = std::array<NvFontSetting, nv::host::kMaxFontSettings>;
-
 size_t pack_settings(std::span<const nv::host::FontSetting> src, SettingsBuf &dst) noexcept {
   const size_t n = std::min(src.size(), dst.size());
   for (size_t i = 0u; i < n; ++i) dst[i] = NvFontSetting{src[i].tag_be_u32, src[i].value};
   return n;
 }
-
 NvAppleTextSpec to_core_spec(const TextSpec &s, NvAppleFontSettings settings) noexcept {
-  return NvAppleTextSpec{
-      s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
-      s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
-      s.word_break, s.overflow_wrap, s.text_decoration_style, s.line_height, s.max_lines,
-      s.text_align, s.text_decoration, settings, 0.0,
-  };
+  return NvAppleTextSpec{s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
+      s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space, s.word_break,
+      s.overflow_wrap, s.text_decoration_style, s.line_height, s.max_lines, s.text_align,
+      s.text_decoration, settings, 0.0};
 }
-
 }  // namespace
 
 CGFloat backing_scale(NvPlatformView *_Nullable view) {
@@ -118,8 +115,8 @@ CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t ma
 
 NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::string_view font_family) {
   const float clean_size = (size > 0.0f && std::isfinite(size)) ? size : 16.0f;
-  CTFontRef ct = nv_apple_text_copy_font(clean_size, weight, italic, font_family.data(), font_family.size());
-  if (ct != nullptr) return (__bridge_transfer NvPlatformFont *)ct;
+  if (CTFontRef ct = nv_apple_text_copy_font(clean_size, weight, italic, font_family.data(), font_family.size()))
+    return (__bridge_transfer NvPlatformFont *)ct;
 #if TARGET_OS_OSX
   return [NSFont systemFontOfSize:clean_size];
 #else
@@ -139,9 +136,7 @@ NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) 
 
 NSDictionary<NSAttributedStringKey, id> *text_attributes(const TextSpec &spec, bool include_color, bool for_min_content) {
   SettingsBuf axes{}, features{};
-  const size_t axis_count = pack_settings(spec.font_variations, axes);
-  const size_t feature_count = pack_settings(spec.font_features, features);
-  const NvAppleTextSpec core = to_core_spec(spec, NvAppleFontSettings{axes.data(), axis_count, features.data(), feature_count});
+  const NvAppleTextSpec core = to_core_spec(spec, NvAppleFontSettings{axes.data(), pack_settings(spec.font_variations, axes), features.data(), pack_settings(spec.font_features, features)});
   return nv_apple_text_ns_attributes(&core, spec.text_rgba, include_color, for_min_content);
 }
 
@@ -150,44 +145,39 @@ NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec)
 }
 
 NSAttributedString *attributed_string_for_paragraph(const NvTextParagraphView &para) {
-  if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
+  if (!para.text.ptr || para.text.len == 0u) return nil;
   NSMutableAttributedString *out = nv_apple_text_ns_paragraph(&para, false, true, nullptr, nullptr);
   return out.length > 0u ? out : nil;
 }
 
+static CGFloat resolve_paragraph_limit(const NvTextParagraphView *para, NSAttributedString *attr, float max_width) {
+  const NvAppleTextWrap wrap = nv_apple_text_wrap_resolve(para->white_space, para->word_break, para->overflow_wrap);
+  const bool is_min = max_width == 0.0f;
+  const NvAppleTextWrap probe = is_min ? nv_apple_text_wrap_min_content(wrap) : wrap;
+  if (probe == NV_APPLE_TEXT_WRAP_NONE) return CGFLOAT_MAX;
+  if (is_min) {
+    return nv_apple_text_min_content_width(attr, probe, para->run_count <= 1u, ^CGFloat(NSAttributedString *sub) {
+      if (sub == nil || sub.length == 0u) return 0.0;
+      CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)sub);
+      if (line == nullptr) return 0.0;
+      const double adv = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+      const double ws = CTLineGetTrailingWhitespaceWidth(line);
+      CFRelease(line);
+      return static_cast<CGFloat>(std::ceil(std::max(0.0, adv - ws)));
+    });
+  }
+  return (max_width > 0.0f && std::isfinite(max_width)) ? static_cast<CGFloat>(max_width) : CGFLOAT_MAX;
+}
+
 void native_paragraph_measure(void *ctx, const NvTextParagraphView *para, float max_width,
                               float *out_width, float *out_height) {
-  (void)ctx;
-  *out_width = 0.0f;
-  *out_height = 0.0f;
-  if (para == nullptr || para->text.ptr == nullptr || para->text.len == 0u) return;
+  (void)ctx; *out_width = 0.0f; *out_height = 0.0f;
+  if (!para || !para->text.ptr || para->text.len == 0u) return;
   @autoreleasepool {
-    const NvAppleTextWrap wrap = nv_apple_text_wrap_resolve(para->white_space, para->word_break, para->overflow_wrap);
     const bool is_min = max_width == 0.0f;
-    const NvAppleTextWrap probe = is_min ? nv_apple_text_wrap_min_content(wrap) : wrap;
-    // Include paint attributes on non-min-content layouts so the cached `NvAppleTextLayout` hands
-    // off directly to first draw (`NvLabelCell` / `NvIosLabelView`) without re-shaping.
     NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(para, is_min, !is_min, nullptr, nullptr);
     if (attr.length == 0u) return;
-    CGFloat limit = CGFLOAT_MAX;
-    if (probe != NV_APPLE_TEXT_WRAP_NONE) {
-      if (is_min) {
-        // Measure single-word / cluster min-content widths directly via CoreText without inserting
-        // transient word fragments into `SharedLayoutCache` (which would evict full paragraphs).
-        limit = nv_apple_text_min_content_width(attr, probe, para->run_count <= 1u, ^CGFloat(NSAttributedString *sub) {
-          if (sub == nil || sub.length == 0u) return 0.0;
-          CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)sub);
-          if (line == nullptr) return 0.0;
-          const double adv = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
-          const double ws = CTLineGetTrailingWhitespaceWidth(line);
-          CFRelease(line);
-          return static_cast<CGFloat>(std::ceil(std::max(0.0, adv - ws)));
-        });
-      } else if (max_width > 0.0f && std::isfinite(max_width)) {
-        limit = static_cast<CGFloat>(max_width);
-      }
-    }
-    const CGSize bounds = attributed_text_size(attr, limit, para->max_lines);
+    const CGSize bounds = attributed_text_size(attr, resolve_paragraph_limit(para, attr, max_width), para->max_lines);
     *out_width = static_cast<float>(std::ceil(bounds.width));
     *out_height = static_cast<float>(std::ceil(bounds.height));
   }
@@ -215,58 +205,80 @@ uint32_t native_paragraph_hit_test(void *ctx, const NvTextParagraphView *para, f
   }
 }
 
+void native_paragraph_layout_placeholders(
+    void *ctx, const NvTextParagraphView *para, float max_width,
+    NvPlaceholderLayout *out_places, uint32_t out_cap,
+    uint32_t *out_count, float *out_width, float *out_height) {
+  (void)ctx;
+  if (out_count) *out_count = 0u;
+  if (out_width) *out_width = 0.0f;
+  if (out_height) *out_height = 0.0f;
+  if (!para || !para->text.ptr || para->text.len == 0u || !para->runs || para->run_count == 0u) return;
+  @autoreleasepool {
+    const bool is_min = max_width == 0.0f;
+    std::vector<NvAppleRunUtf16Range> ranges(para->run_count);
+    size_t count = ranges.size();
+    NSMutableAttributedString *attr = nv_apple_text_ns_paragraph(para, is_min, !is_min, ranges.data(), &count);
+    if (attr.length == 0u) return;
+    const CGFloat limit = resolve_paragraph_limit(para, attr, max_width);
+    NvAppleTextLayout *layout = [NvAppleTextLayout cachedLayoutForText:attr width:limit maxLines:para->max_lines];
+    const CGSize sz = layout.size;
+    if (out_width) *out_width = static_cast<float>(std::ceil(sz.width));
+    if (out_height) *out_height = static_cast<float>(std::ceil(sz.height));
+    uint32_t written = 0u;
+    for (uint32_t ri = 0u, rangeIdx = 0u; ri < para->run_count && rangeIdx < count && written < out_cap && out_places; ++ri) {
+      const NvTextRun &r = para->runs[ri];
+      const bool isPh = (r.run_flags & (1u << 0u)) != 0u;
+      if (!isPh && (r.text_len == 0u || static_cast<size_t>(r.text_off) + r.text_len > para->text.len)) continue;
+      const NvAppleRunUtf16Range &rg = ranges[rangeIdx++];
+      if (!isPh) continue;
+      const CGRect box = [layout placeholderRectForCharacterIndex:rg.start];
+      if (CGRectIsNull(box)) continue;
+      const float pw = (std::isfinite(r.font_size) && r.font_size > 0.0f) ? r.font_size : 0.0f;
+      const float ph = (std::isfinite(r.line_height) && r.line_height > 0.0f) ? r.line_height : 0.0f;
+      out_places[written++] = NvPlaceholderLayout{r.node_id, static_cast<float>(box.origin.x), static_cast<float>(box.origin.y), pw, ph};
+    }
+    if (out_count) *out_count = written;
+  }
+}
+
 void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
+#if !TARGET_OS_OSX
+  if ([layer.delegate isKindOfClass:[UIVisualEffectView class]]) return;
+#endif
   const CGFloat radius = std::fmax(0.0, std::fmin(static_cast<CGFloat>(border_radius), std::fmin(box.width, box.height) * 0.5));
   if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = radius;
 }
 
-static char kNvOutlineLayerKey;
 static char kNvLayerStyleCacheKey;
-static NSString *const kNvOutlineSublayerName = @"nv.outline";
-static NSString *const kNvOutlineSiblingName = @"nv.outline.sibling";
 
-NvAppliedLayerStyle *applied_layer_style(CALayer *layer) {
-  return static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey));
-}
+NvAppliedLayerStyle *applied_layer_style(CALayer *layer) { return static_cast<NvAppliedLayerStyle *>(objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey)); }
 
 void remove_layer_style(CALayer *layer) {
   if (layer == nil) return;
-  remove_outline_layer(layer);
-  clear_layer_masks(layer);
+  remove_outline_layer(layer); clear_layer_masks(layer);
   [applied_layer_style(layer) removePaint];
-  if (objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey) != nil) {
-    objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
+  if (objc_getAssociatedObject(layer, &kNvLayerStyleCacheKey) != nil) objc_setAssociatedObject(layer, &kNvLayerStyleCacheKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
   if (view == nil || (kind != NodeKind::Container && kind != NodeKind::Text)) return false;
-  if (kind == NodeKind::Container) {
-    if (![view isMemberOfClass:[NvAppleContainerView class]]) return false;
-  } else {
+  if (kind == NodeKind::Container) { if (![view isMemberOfClass:[NvAppleContainerView class]]) return false; }
+  else {
 #if TARGET_OS_OSX
     if (![view isMemberOfClass:[NvAppleStaticTextView class]]) return false;
     [(NvAppleStaticTextView *)view nvEndTextSelection];
 #else
-    if ([view isKindOfClass:[UITextView class]] || ![view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
-      return false;
-    }
+    if ([view isKindOfClass:[UITextView class]] || ![view conformsToProtocol:@protocol(NvRecyclableTextView)]) return false;
 #endif
   }
   if (view.gestureRecognizers.count > 0u) {
-    NSArray *recognizers = [view.gestureRecognizers copy];
-    for (id gr in recognizers) {
-      if ([NSStringFromClass([gr class]) isEqualToString:@"NvAppleNodePressRecognizer"]) {
-        [view removeGestureRecognizer:gr];
-      } else {
-        return false;
-      }
+    for (id gr in [view.gestureRecognizers copy]) {
+      if ([NSStringFromClass([gr class]) isEqualToString:@"NvAppleNodePressRecognizer"]) [view removeGestureRecognizer:gr];
+      else return false;
     }
   }
-  if (view.subviews.count > 0u) {
-    NSArray<NvPlatformView *> *subs = [view.subviews copy];
-    for (NvPlatformView *sv in subs) [sv removeFromSuperview];
-  }
+  if (view.subviews.count > 0u) { for (NvPlatformView *sv in [view.subviews copy]) [sv removeFromSuperview]; }
   CALayer *layer = view.layer;
   if (layer != nil && layer.sublayers.count > 0u) return false;
   if (layer != nil) {
@@ -298,14 +310,8 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view) {
 #endif
   if (kind == NodeKind::Container) {
     NvAppleContainerView *c = (NvAppleContainerView *)view;
-    c.nvNodeId = 0u;
-    c.nvFocusHost = nil;
-    c.nvFocusable = NO;
-    c.nvKeepFocusOnPress = NO;
-    c.nvVisibilityHidden = NO;
-    c.nvPointerEventsNone = NO;
-    c.nvHasClipPath = NO;
-    c.nvHasBoxShape = NO;
+    c.nvNodeId = 0u; c.nvFocusHost = nil; c.nvFocusable = NO; c.nvKeepFocusOnPress = NO;
+    c.nvVisibilityHidden = NO; c.nvPointerEventsNone = NO; c.nvHasClipPath = NO; c.nvHasBoxShape = NO;
   } else if ([view conformsToProtocol:@protocol(NvRecyclableTextView)]) {
     [(id<NvRecyclableTextView>)view nvResetForRecycle];
   }
@@ -326,67 +332,16 @@ CALayer *sibling_host(CALayer *layer) {
   return layer.superlayer;
 }
 
-void sync_outline_layer_host(CALayer *layer) {
-  if (layer == nil) return;
-  sync_box_paint_host(layer);
-  sync_custom_borders_layer_host(layer);
-  sync_focus_ring_layer_host(layer);
-  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
-  if (outline == nil) return;
-  CALayer *host = sibling_host(layer);
-  const BOOL wantSibling = [outline.name isEqualToString:kNvOutlineSiblingName] && host != nil;
-  if (wantSibling) {
-    if (outline.superlayer != host) {
-      [outline removeFromSuperlayer];
-      if (layer.superlayer == host) [host insertSublayer:outline above:layer];
-      else [host addSublayer:outline];
-    } else if (layer.superlayer == host) {
-      NSArray<CALayer *> *subs = host.sublayers;
-      const NSUInteger li = [subs indexOfObjectIdenticalTo:layer];
-      const NSUInteger oi = [subs indexOfObjectIdenticalTo:outline];
-      if (li != NSNotFound && oi != NSNotFound && oi < li) {
-        [outline removeFromSuperlayer];
-        [host insertSublayer:outline above:layer];
-      }
-    }
-    mirror_layer_geometry(outline, layer);
-    sync_y_down_geometry(outline, host);
-  } else {
-    if (outline.superlayer != layer) {
-      [outline removeFromSuperlayer];
-      [layer addSublayer:outline];
-    }
-    if (!CGRectEqualToRect(outline.frame, CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height))) {
-      outline.frame = CGRectMake(0.0, 0.0, layer.bounds.size.width, layer.bounds.size.height);
-    }
-    if (outline.opacity != 1.0f) outline.opacity = 1.0f;
-    if (outline.hidden != NO) outline.hidden = NO;
-    if (outline.zPosition != 10000.0) outline.zPosition = 10000.0;
-    if (!CATransform3DEqualToTransform(outline.transform, CATransform3DIdentity)) {
-      outline.transform = CATransform3DIdentity;
-    }
-    sync_y_down_geometry(outline, layer);
-  }
-}
-
-void remove_outline_layer(CALayer *layer) {
-  if (layer == nil) return;
-  remove_focus_ring_layer(layer);
-  remove_custom_borders_layer(layer);
-  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
-  if (outline != nil) {
-    [outline removeFromSuperlayer];
-    objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
-  NvAppliedLayerStyle *cached = applied_layer_style(layer);
-  if (cached != nil) {
-    cached->outlineRgba = 0u;
-    cached->outlineWidth = 0.0f;
-  }
-}
-
 void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box, bool paints_content) {
   if (layer == nil) return;
+#if !TARGET_OS_OSX
+  if ([layer.delegate isKindOfClass:[UIVisualEffectView class]]) {
+    const float op = style.visible ? style.opacity : 0.0f; if (layer.opacity != op) layer.opacity = op;
+    if (layer.zPosition != 0.0) layer.zPosition = 0.0;
+    return;
+  }
+  restore_uikit_ci_originals(layer);
+#endif
   NvAppliedLayerStyle *cached = applied_layer_style(layer);
   const bool init = cached != nil;
   if (!init) {
@@ -405,7 +360,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool bgChanged = gradientChanged || cached->backgroundRgba != style.background_rgba ||
                          cached->backgroundWideColor != style.background_wide_color;
   const auto &rb = style.resolved_borders;
-  const bool simpleUniformSolidBorder = !hasShape && rb.is_uniform_border() &&
+  const bool simpleUniformSolidBorder = !hasShape && !rb.has_dash && rb.is_uniform_border() &&
                                         rb.sides[0].style == NV_BORDER_STYLE_SOLID && rb.sides[0].visible();
   const float borderWidth = simpleUniformSolidBorder ? rb.sides[0].width : 0.0f;
   const bool bordersChanged = !init || cached->resolvedBorders != rb || cached->borderStyle != style.border_style;
@@ -428,11 +383,19 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
   }
   // Sublayers cover a layer's own contents, including text and drawRect: output.
-  const bool paintAsSibling = paints_content || (hasShape && layer.mask != nil && !hasClipPath);
+  const bool hasOuterShadows = std::any_of(
+      style.box_shadows.begin(), style.box_shadows.end(),
+      [](const nv::host::BoxShadow &s) { return !s.inset && (s.color >> 24u) != 0u; });
+  const bool paintAsSibling = paints_content ||
+                              (hasShape && layer.mask != nil && !hasClipPath) ||
+                              (!hasShape && hasOuterShadows && style.clips_children);
   const bool hostChanged = !init || cached->paintAsSibling != paintAsSibling;
 
-  // A shaped paint group and a rectangular gradient are mutually exclusive.
-  if (cached->borderShapeBytes.empty() != style.border_shape_bytes.empty()) [cached removePaint];
+  // A shaped/shadow paint group and a rectangular gradient are mutually exclusive.
+  if (cached->borderShapeBytes.empty() != style.border_shape_bytes.empty() ||
+      cached->boxShadows.empty() != style.box_shadows.empty()) {
+    [cached removePaint];
+  }
   // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
   if (hasShape) {
     if (shapeChanged) {
@@ -447,7 +410,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
       layer.borderWidth = static_cast<CGFloat>(borderWidth);
       if (simpleUniformSolidBorder) layer.borderColor = color_from_rgba(rb.sides[0].color).CGColor;
     }
-    if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
+    const bool filterSpills = !style.filter.empty() && nv::host::filter_paint_outset(style.filter) > 0.0f;
+    const BOOL wantMask = (style.clips_children && !filterSpills) ? YES : NO;
+    if (clipsChanged || shapeChanged || layer.masksToBounds != wantMask) layer.masksToBounds = wantMask;
   }
   if (clipPathChanged) cached->clipPathBytes.assign(style.clip_path_bytes.begin(), style.clip_path_bytes.end());
   if (maskImageChanged) cached->maskImageBytes.assign(style.mask_image_bytes.begin(), style.mask_image_bytes.end());
@@ -480,34 +445,41 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
-  apply_layer_filters(layer, style, box);
   apply_layer_blend_mode(layer, style.mix_blend_mode);
-  const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
-  const bool zChanged = layer.zPosition != nextZ;
-  if (zChanged) layer.zPosition = nextZ;
+  // Managed node views stack via subview order (`stack_views`); keep `zPosition == 0.0`.
+  const bool zChanged = layer.zPosition != 0.0;
+  if (zChanged) layer.zPosition = 0.0;
 
   cached->box = box;
-  const bool paintChanged = hasShape ? boxChanged || borderChanged || shadowsChanged
-                                     : cached->paintHostLayer != nil && (radiusChanged || curveChanged);
-  if (bgChanged || shapeChanged || paintChanged || hostChanged || (paintAsSibling && clipPathChanged)) {
+  const bool borderRadiusChanged = !init || cached->borderRadius != style.border_radius;
+  cached->borderRadius = style.border_radius;
+  const bool hasShadows = !cached->boxShadows.empty();
+  const bool paintChanged = hasShape
+      ? (boxChanged || borderChanged || shadowsChanged)
+      : (shadowsChanged ||
+         (hasShadows && (boxChanged || radiusChanged || curveChanged || borderChanged)) ||
+         (cached->paintHostLayer != nil && (radiusChanged || curveChanged)));
+  if (bgChanged || shapeChanged || paintChanged || hostChanged ||
+      (paintAsSibling && (clipPathChanged || maskImageChanged))) {
     apply_box_paint(layer, cached, gradientChanged || shapeChanged);
   }
 
-  const bool ringDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
-      || cached->borderRadius != style.border_radius || bordersChanged;
+  const bool ringDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged
+      || maskImageChanged || hostChanged || borderRadiusChanged || bordersChanged;
   if (ringDirty) {
     apply_focus_ring_layer(layer, style, box);
   }
-  const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged || hostChanged
-      || cached->borderRadius != style.border_radius
+  const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged
+      || maskImageChanged || hostChanged
+      || borderRadiusChanged
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
       || cached->outlineOffset != style.outline_offset
       || cached->outlineStyle != style.outline_style;
-  cached->borderRadius = style.border_radius;
 
   if (!outlineDirty) {
     if (opacityChanged || zChanged) sync_outline_layer_host(layer);
+    apply_layer_filters(layer, style, box);
     return;
   }
 
@@ -516,71 +488,8 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->outlineOffset = style.outline_offset;
   cached->outlineStyle = style.outline_style;
 
-  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
-  if (outline == nil) {
-    for (CALayer *sub in layer.sublayers) {
-      if (([sub.name isEqualToString:kNvOutlineSublayerName] || [sub.name isEqualToString:kNvOutlineSiblingName]) &&
-          [sub isKindOfClass:[CAShapeLayer class]]) {
-        outline = static_cast<CAShapeLayer *>(sub);
-        objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        break;
-      }
-    }
-  }
-  const auto ensure_outline = [&]() {
-    if (outline == nil) {
-      outline = [CAShapeLayer layer];
-      outline.masksToBounds = NO;
-      outline.actions = paint_layer_actions();
-      objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
-    outline.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
-  };
-  const bool outlineEnabled = style.outline_style != NV_BORDER_STYLE_NONE && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f;
-  if (hasShape && outlineEnabled) {
-    ensure_outline();
-    if (configure_box_shape_outline_layer(outline, style, box)) sync_outline_layer_host(layer);
-    else {
-      [outline removeFromSuperlayer];
-      objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    return;
-  }
-  const auto shape = nv::host::outline_stroke_shape(
-      0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
-      style.border_radius, style.outline_width, style.outline_offset);
-  if (outlineEnabled && !shape.empty()) {
-    ensure_outline();
-    outline.fillColor = nil;
-    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= nv::host::kBorderDoubleMinWidth) {
-      const float bw = shape.stroke_width / 3.0f;
-      CGMutablePathRef dp = CGPathCreateMutable();
-      for (float off : {style.outline_offset, style.outline_offset + style.outline_width - bw}) {
-        const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), style.border_radius, bw, off);
-        if (!s2.empty()) {
-          CGPathRef sub = create_rrect_path(CGRectMake(s2.x, s2.y, s2.width, s2.height), s2.radius, style.corner_curve);
-          CGPathAddPath(dp, nullptr, sub);
-          CGPathRelease(sub);
-        }
-      }
-      outline.path = dp;
-      CGPathRelease(dp);
-      outline.lineWidth = static_cast<CGFloat>(bw);
-      outline.lineDashPattern = nil;
-    } else {
-      CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
-      outline.path = p;
-      CGPathRelease(p);
-      outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
-      apply_border_dash_pattern(outline, style.outline_style, shape.stroke_width);
-    }
-    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
-    sync_outline_layer_host(layer);
-  } else if (outline != nil) {
-    [outline removeFromSuperlayer];
-    objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
+  apply_outline_layer(layer, style, box, hasShape);
+  apply_layer_filters(layer, style, box);
 }
 
 void draw_styled_text_rule(CGContextRef ctx, CGFloat x0, CGFloat x1, CGFloat y, uint8_t style, CGFloat thickness) {

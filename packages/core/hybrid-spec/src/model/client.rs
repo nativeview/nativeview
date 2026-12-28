@@ -9,7 +9,46 @@ use crate::model::direct::{
 use crate::naming::{strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
+    InterfaceId,
 };
+
+/// 1-based canonical Direct-FFI wire method opcode (`NV_MOD_<UPPER>_METHOD_<NAME>`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DirectMethodId(pub u32);
+
+impl DirectMethodId {
+    /// Returns the raw `u32` method opcode.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl core::fmt::Display for DirectMethodId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// 1-based canonical Direct-FFI wire event opcode (`NV_MOD_<UPPER>_EVENT_<NAME>`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DirectEventId(pub u32);
+
+impl DirectEventId {
+    /// Returns the raw `u32` event opcode.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl core::fmt::Display for DirectEventId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
 
 /// Lowered description of one callable method on `<Pascal>Client`.
 #[derive(Debug, Clone)]
@@ -17,7 +56,7 @@ pub struct DirectClientMethod<'a> {
     /// Source method specification (params, return type, `///` doc comments).
     pub spec: &'a HybridMethodSpec,
     /// 1-based canonical wire method opcode (`NV_MOD_<UPPER>_METHOD_<NAME>`).
-    pub method_id: u32,
+    pub method_id: DirectMethodId,
     /// Lowered camelCase method name (Swift, Kotlin, Dart, TypeScript).
     pub camel_name: String,
     /// Lowered snake_case method name (C++).
@@ -44,7 +83,7 @@ pub struct DirectClientEvent<'a> {
     /// Source event specification (params, retained flag, `///` doc comments).
     pub spec: &'a HybridEventSpec,
     /// 1-based canonical event opcode (`NV_MOD_<UPPER>_EVENT_<NAME>`).
-    pub event_id: u32,
+    pub event_id: DirectEventId,
     /// Lowered camelCase event stream property/method name.
     pub camel_name: String,
     /// Lowered snake_case event subscription name.
@@ -70,7 +109,7 @@ pub struct DirectClientModel<'a> {
     /// Module provider interface/protocol name (e.g. `"ClipboardProvider"`).
     pub provider_name: String,
     /// Canonical 32-bit `HostServiceId` / `InterfaceId`.
-    pub service_id: u32,
+    pub service_id: InterfaceId,
     /// Canonical 64-bit XXH64 schema hash.
     pub schema_hash: u64,
     /// `true` when `impl = "host"` (supports in-process same-language host calls with zero FFI hop).
@@ -106,7 +145,7 @@ impl<'a> DirectClientModel<'a> {
                 let is_fallible = ret.err != DirectErrKind::None;
                 DirectClientMethod {
                     spec: mt,
-                    method_id: (idx + 1) as u32,
+                    method_id: DirectMethodId((idx + 1) as u32),
                     camel_name: to_camel_case(&mt.name),
                     snake_name: to_snake_case(&mt.name),
                     ret,
@@ -127,7 +166,7 @@ impl<'a> DirectClientModel<'a> {
                 let stripped = strip_on_prefix(&ev.name);
                 DirectClientEvent {
                     spec: ev,
-                    event_id: (idx + 1) as u32,
+                    event_id: DirectEventId((idx + 1) as u32),
                     camel_name: stripped.clone(),
                     snake_name: to_snake_case(&stripped),
                     event_struct_name: format!("{pascal}{}Event", to_pascal_case(&ev.name)),
@@ -141,7 +180,7 @@ impl<'a> DirectClientModel<'a> {
             snake,
             client_name,
             provider_name,
-            service_id: m.interface_id().raw(),
+            service_id: m.interface_id(),
             schema_hash: m.schema_hash(spec),
             has_in_process_host: m.implementation == HybridImpl::Host,
             is_rust_impl: m.implementation == HybridImpl::Rust,

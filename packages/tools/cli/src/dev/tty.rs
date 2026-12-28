@@ -15,10 +15,10 @@ use crossbeam_channel::Sender;
 
 use super::companion::launch_companion_for_session;
 use super::control::WatchTrigger;
-use super::launch::{launch_target_for_session, DevLaunchContext, DevLaunchTarget};
+use super::launch::{DevLaunchContext, DevLaunchTarget, launch_target_for_session};
 #[cfg(unix)]
 use super::shutdown::SavedCookedStty;
-use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
+use super::shutdown::{DevShutdownCoordinator, emit_tui_terminal_reset};
 
 /// Terminal handoff mode chosen when launching `nativeview-tui-shell` from `nv dev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,9 +92,8 @@ impl DevLogSink {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("failed to create TUI log dir '{}': {e}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create TUI log dir '{}': {e}", parent.display()))?;
         }
         let file = OpenOptions::new()
             .create(true)

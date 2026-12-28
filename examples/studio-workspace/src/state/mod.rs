@@ -18,7 +18,7 @@ mod workbench;
 pub use codec::{WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION};
 pub use docs::{DocBlock, DocBlockKind, WorkspaceDoc, default_seed_docs};
 pub use models::{
-    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, CornerRadiusMode, DensityMode,
+    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, StudioCornerRadius, DensityMode,
     LayoutEngineMode, MAX_HISTORY, MAX_STRESS_ROWS, MAX_TELEMETRY_SAMPLES, MOBILE_BREAKPOINT_PT,
     Priority, Stream100kState, StudioConfig, SyncTelemetryState, SyncTransportMode, TaskItem,
     TaskStatus, WorkspaceSnapshot,

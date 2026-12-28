@@ -9,8 +9,8 @@ use nativeview_layout::{
     Size,
 };
 use nativeview_segmented_control::{
-    SegmentOptionItem, SegmentedControl, SegmentedControlMeasureHook, SegmentedControlValue,
-    SegmentedOptions, read_segmented_options,
+    SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedControlMeasureHook,
+    SegmentedControlValue, SegmentedOptions, read_segmented_options,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_test_support::count_allocs;
@@ -39,7 +39,7 @@ fn segmented_control_steady_state_reads_and_measure_hook_are_zero_alloc() {
         SegmentedControlValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index: 2,
+            selected_index: SegmentIndex(2),
             disabled: false,
             label: "Period".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),
@@ -55,7 +55,7 @@ fn segmented_control_steady_state_reads_and_measure_hook_are_zero_alloc() {
             if let Some(row) = store.try_row::<SegmentedControl>(black_box(node)) {
                 total += row.label().len();
                 if let Some(view) = read_segmented_options(&store, row.options()) {
-                    if let Some(sel) = view.get(row.selected_index() as usize) {
+                    if let Some(sel) = row.selected_index().as_usize().and_then(|i| view.get(i)) {
                         total += sel.value.len() + sel.label.len();
                     }
                     for opt in view.iter() {

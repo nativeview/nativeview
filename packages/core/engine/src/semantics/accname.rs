@@ -8,7 +8,7 @@ use crate::semantics::{
     SemanticStyleOracle, is_subtree_pruned, is_within_subtree,
     precedes_in_document,
 };
-use super::role::resolve_node_role;
+use super::role::{ResolvedRole, resolve_semantic_role};
 use nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, TextContent};
 
 const LABELLED_BY_VISITED_INLINE: usize = 16;
@@ -214,7 +214,9 @@ fn collect_name<O: SemanticStyleOracle>(
     if append_own_label(store, id, out, pending_space) {
         return;
     }
-    if in_labelledby || resolve_node_role(store, id).supports_name_from_content() {
+    if in_labelledby
+        || ResolvedRole::aria_supports_name_from_content(resolve_semantic_role(store, id))
+    {
         if let Some(tc) = store.try_row::<TextContent>(id) {
             append_normalized(out, pending_space, tc.text(), !store.is_inline(id));
         }

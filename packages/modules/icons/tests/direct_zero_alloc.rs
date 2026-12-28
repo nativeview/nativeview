@@ -200,3 +200,58 @@ fn icons_wire_dispatch_roundtrips_all_methods_and_guards_zero_alloc_hot_paths() 
     assert!(dispatch_icons_wire(&mut engine, NV_MOD_ICONS_METHOD_DESTROY_REGISTRY, req.as_slice(), |_| {}).is_err());
     assert!(dispatch_icons_wire(&mut engine, 9999, &[], |_| unreachable!()).is_err());
 }
+
+#[test]
+fn icons_direct_build_pack_leaves_svg_thread_local_cache_untouched() {
+    use nativeview_svg::SvgPicture;
+
+    const HOST_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 3L21 21"/></svg>"#;
+    const PACK_ONLY_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 20L22 4"/></svg>"#;
+
+    // 1. Warm HOST_SVG in the per-thread SVG cache.
+    let _ = SvgPicture::from_markup(HOST_SVG).expect("warm host svg");
+    let (_, warm_before) = count_allocs(|| SvgPicture::from_markup(HOST_SVG).expect("cached"));
+    assert_eq!(warm_before, 0, "HOST_SVG must be cached before build_pack");
+
+    // 2. Build a pack with 300 distinct SVG icons via DirectIconsEngine::build_pack.
+    let mut icons = Vec::with_capacity(301);
+    icons.push(IconSourceEntry {
+        name: "pack-only".to_owned(),
+        svg_markup: PACK_ONLY_SVG.to_owned(),
+        flags: 0,
+    });
+    for i in 0..300 {
+        icons.push(IconSourceEntry {
+            name: format!("g-{i}"),
+            svg_markup: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M{i} 1L20 20"/></svg>"#
+            ),
+            flags: 0,
+        });
+    }
+    let build_input = IconPackBuildInput {
+        prefix: "guest".to_owned(),
+        license_spdx: "MIT".to_owned(),
+        author: "Guest".to_owned(),
+        version: "1.0.0".to_owned(),
+        include_names: false,
+        icons,
+    };
+    let mut engine = DirectIconsEngine::new();
+    let mut req = ByteWriter::new();
+    build_input.encode(&mut req).unwrap();
+    let mut pack_bytes = Vec::new();
+    dispatch_icons_wire(&mut engine, NV_MOD_ICONS_METHOD_BUILD_PACK, req.as_slice(), |reply| {
+        pack_bytes.extend_from_slice(reply);
+    })
+    .unwrap();
+    assert!(pack_bytes.starts_with(b"NVIP"));
+
+    // 3. HOST_SVG must still be cached (0 allocs -> build_pack did not evict host entries).
+    let (_, warm_after) = count_allocs(|| SvgPicture::from_markup(HOST_SVG).expect("still cached"));
+    assert_eq!(warm_after, 0, "icons build_pack must not evict host SVG TLS cache entries");
+
+    // 4. PACK_ONLY_SVG must NOT be cached (cold parse -> build_pack did not populate TLS cache).
+    let (_, cold_pack) = count_allocs(|| SvgPicture::from_markup(PACK_ONLY_SVG).expect("cold parse"));
+    assert!(cold_pack > 0, "icons build_pack must not insert guest SVGs into TLS cache");
+}

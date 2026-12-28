@@ -18,7 +18,7 @@
 
 use nativeview_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_engine::semantics::walk_top_layer_chain;
-use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, TopLayerState};
+use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer, TopLayerState};
 
 use crate::DisplayEnv;
 
@@ -34,6 +34,8 @@ impl ChildIndex {
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     id: NodeId,
+    /// Stacking tier (`1` for [`OverlayLayer::Toast`] hoisted above modals, `0` otherwise).
+    tier: u8,
     /// Root-first ancestor chain (root .. id) in `chains` / `positions`.
     chain_start: u32,
     chain_len: u32,
@@ -355,6 +357,7 @@ impl TopLayerIndex {
                 } else if let Some((chain_start, chain_len)) = self.hoist_chain(store, env, oid) {
                     self.candidates.push(Candidate {
                         id: oid,
+                        tier: u8::from(ov.layer() == OverlayLayer::Toast),
                         chain_start,
                         chain_len,
                     });
@@ -368,7 +371,7 @@ impl TopLayerIndex {
                 &positions[c.chain_start as usize..(c.chain_start + c.chain_len) as usize]
             };
             self.candidates
-                .sort_unstable_by(|a, b| path(a).cmp(path(b)));
+                .sort_unstable_by(|a, b| a.tier.cmp(&b.tier).then_with(|| path(a).cmp(path(b))));
         }
         let hoisted_changed = self.hoisted.len() != self.candidates.len()
             || self

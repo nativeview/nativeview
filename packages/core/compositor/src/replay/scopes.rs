@@ -31,6 +31,8 @@ pub enum DeferredScope<F> {
     BlendMode(BlendMode),
     /// `mask-image` group: `(rect, renderer mask slot)`.
     MaskImage(LayoutRect, u32),
+    /// Zero-`saveLayer` cutout difference clip: `(rect, start_slot, shape_count)` into `shapes`.
+    CutoutClip(LayoutRect, u32, u32),
 }
 
 impl<F> Default for DeferredScope<F> {
@@ -110,6 +112,24 @@ impl<F: Copy> DeferredScopes<F> {
         self.shapes.get(slot as usize).expect("ShapeClip slot is on the stack")
     }
 
+    /// Pushes a zero-`saveLayer` cutout clip punching `shapes` out of `rect`.
+    #[inline]
+    pub fn push_cutout_clip(&mut self, rect: LayoutRect, shapes: &[BoxShape]) {
+        let start = self.shapes.len() as u32;
+        for shape in shapes {
+            self.shapes.push(shape.clone());
+        }
+        self.push(DeferredScope::CutoutClip(rect, start, shapes.len() as u32));
+    }
+
+    /// Returns the `index`-th shape of a [`DeferredScope::CutoutClip`] starting at `start`.
+    #[inline]
+    pub fn cutout_shape(&self, start: u32, index: u32) -> &BoxShape {
+        self.shapes
+            .get((start + index) as usize)
+            .expect("CutoutClip shape slot is on the stack")
+    }
+
     /// Pending scopes from the outermost, with their stack index.
     #[inline]
     pub fn pending(&self) -> impl Iterator<Item = (usize, DeferredScope<F>)> + '_ {
@@ -135,8 +155,14 @@ impl<F: Copy> DeferredScopes<F> {
     #[inline]
     pub fn pop(&mut self) -> Option<PoppedScope<F>> {
         let (scope, opened) = self.scopes.pop()?;
-        if matches!(scope, DeferredScope::ShapeClip(..)) {
-            self.shapes.discard_top();
+        match scope {
+            DeferredScope::ShapeClip(..) => self.shapes.discard_top(),
+            DeferredScope::CutoutClip(_, _, count) => {
+                for _ in 0..count {
+                    self.shapes.discard_top();
+                }
+            }
+            _ => {}
         }
         let was_open = self.flushed > self.len();
         self.flushed = self.flushed.min(self.len());
@@ -227,5 +253,54 @@ mod tests {
             }
         }
         assert_eq!(s.len(), INLINE_SHAPE_DEPTH + 1);
+    }
+
+    #[test]
+    fn cutout_clip_push_pop_preserves_shape_stack_balance_across_spill() {
+        let mut s = Scopes::new();
+        let rect = LayoutRect { x: 10.0, y: 20.0, width: 100.0, height: 80.0 };
+        let c1 = BoxShape::circle(0.25, 0.5, 0.1);
+        let c2 = BoxShape::circle(0.75, 0.5, 0.15);
+        let c3 = BoxShape::circle(0.5, 0.5, 0.2);
+
+        s.push_shape_clip(rect, &c3, 2.0);
+        // Push enough multi-shape cutout scopes to force spill past INLINE_SHAPE_DEPTH.
+        for _ in 0..INLINE_SHAPE_DEPTH {
+            s.push_cutout_clip(rect, &[c1.clone(), c2.clone()]);
+        }
+        s.flush_to(usize::MAX, |scope, scopes| match scope {
+            DeferredScope::ShapeClip(_, slot, _) => {
+                assert_eq!(scopes.shape(slot), &c3);
+                1
+            }
+            DeferredScope::CutoutClip(r, start, count) => {
+                assert_eq!(r, rect);
+                assert_eq!(count, 2);
+                assert_eq!(scopes.cutout_shape(start, 0), &c1);
+                assert_eq!(scopes.cutout_shape(start, 1), &c2);
+                1
+            }
+            other => panic!("unexpected scope {other:?}"),
+        });
+        for _ in 0..INLINE_SHAPE_DEPTH {
+            let popped = s.pop().expect("cutout pop");
+            assert!(matches!(popped.scope, DeferredScope::CutoutClip(_, _, 2)));
+            assert_eq!(popped.opened, Some(1));
+        }
+        let popped = s.pop().expect("shape pop");
+        assert!(matches!(popped.scope, DeferredScope::ShapeClip(_, 0, _)));
+        assert_eq!(popped.opened, Some(1));
+        assert!(s.is_empty());
+
+        // Subsequent push starts cleanly at slot 0 (no leaked shape slots).
+        s.push_cutout_clip(rect, &[c3.clone()]);
+        s.flush_to(usize::MAX, |scope, scopes| {
+            let DeferredScope::CutoutClip(_, start, count) = scope else { panic!("expected cutout") };
+            assert_eq!((start, count), (0, 1));
+            assert_eq!(scopes.cutout_shape(start, 0), &c3);
+            1
+        });
+        assert!(s.pop().is_some());
+        assert!(s.is_empty());
     }
 }

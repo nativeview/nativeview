@@ -1029,5 +1029,47 @@ class NvSceneRendererTest : RendererTestBase() {
         measurer.measureParagraphView(view, 120f, viewOut2)
         assertEquals("distinct direct-buffer settings miss paragraph cache", missesAfterFirst + 1, measurer.paragraphCacheMisses.get())
         view.detach()
+
+        // 7. Paint-only superscript: raised baseline_shift keeps the unshifted line height.
+        val plainOut = FloatArray(2)
+        val supOut = FloatArray(2)
+        measurer.measureParagraph(para("", null, 0f), 200f, plainOut)
+        measurer.measureParagraph(para("", null, 6f), 200f, supOut)
+        assertEquals("raised superscript must not inflate measured line height", plainOut[1], supOut[1], 0.01f)
+
+        // 8. Native inline placeholder layout reports wrapped positions & handles 0-width placeholders.
+        val phText = "Press \uFFFC to open command palette \uFFFC and \uFFFC end".toByteArray(Charsets.UTF_8)
+        val phTextBuf = ByteBuffer.allocateDirect(phText.size).apply { put(phText); flip() }
+        val runSz = io.github.nativeview.host.generated.NvRuntimeAbi.SIZEOF_TEXT_RUN
+        val phRuns = ByteBuffer.allocateDirect(runSz * 7).order(ByteOrder.LITTLE_ENDIAN)
+        fun putRun(idx: Int, off: Int, len: Int, nid: Int, fs: Float, lh: Float, unit: Int, flags: Int) {
+            val b = idx * runSz
+            phRuns.putInt(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_OFF, off)
+            phRuns.putInt(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_TEXT_LEN, len)
+            phRuns.putInt(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_NODE_ID, nid)
+            phRuns.putFloat(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_SIZE, fs)
+            phRuns.putFloat(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT, lh)
+            phRuns.putShort(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_FONT_WEIGHT, 400)
+            phRuns.put(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_LINE_HEIGHT_UNIT, unit.toByte())
+            phRuns.put(b + io.github.nativeview.host.generated.NvRuntimeAbi.TEXT_RUN_OFFSET_RUN_FLAGS, flags.toByte())
+        }
+        putRun(0, 0, 6, 1, 16f, 0f, 2, 0)
+        putRun(1, 6, 3, 10, 56f, 22f, 2, 1)
+        putRun(2, 9, 25, 1, 16f, 0f, 2, 0)
+        putRun(3, 34, 3, 11, 48f, 20f, 2, 1)
+        putRun(4, 37, 5, 1, 16f, 0f, 2, 0)
+        putRun(5, 42, 3, 12, 0f, 16f, 0, 1)
+        putRun(6, 45, 4, 1, 16f, 0f, 2, 0)
+        view.attach(phTextBuf, 0, phText.size, phRuns, 7, null, 0, null, 0, 0, 0, 0, 0, 0, 0)
+        val phSize = FloatArray(2)
+        val phIds = IntArray(4)
+        val phRects = FloatArray(16)
+        val phCount = measurer.layoutParagraphPlaceholdersView(view, 160f, phSize, phIds, phRects)
+        assertEquals(3, phCount)
+        assertEquals(10, phIds[0]); assertEquals(11, phIds[1]); assertEquals(12, phIds[2])
+        assertEquals(56f, phRects[2], 0.5f); assertEquals(48f, phRects[6], 0.5f); assertEquals(0f, phRects[10], 0.5f)
+        assertTrue("second placeholder wraps onto lower line: y0=${phRects[1]} y1=${phRects[5]}", phRects[5] > phRects[1])
+        assertTrue("0-width placeholder keeps positive paragraph size", phSize[0] > 40f && phSize[1] > 20f)
+        view.detach()
     }
 }

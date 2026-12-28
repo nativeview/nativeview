@@ -14,8 +14,10 @@ if(NOT TARGET nv_backend_gtk)
     Style.cpp
     Borders.cpp
     ClipFade.cpp
+    FilterCpu.cpp
     BlendMask.cpp
     Reconciler.cpp
+    StackingPromotion.cpp
     Bindings.cpp
     DropTarget.cpp
     TopLayer.cpp

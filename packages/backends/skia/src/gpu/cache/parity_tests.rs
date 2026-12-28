@@ -27,11 +27,13 @@ pub(super) struct CountingPluginSystem {
     pub(super) calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for CountingPluginSystem {
+impl crate::CompositorTableSystem for CountingPluginSystem {
     fn slot(&self) -> TableSlot {
         ParityPlugin::slot()
     }
+}
 
+impl SkiaTableSystem for CountingPluginSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(row) = store.try_row::<ParityPlugin>(node) else {

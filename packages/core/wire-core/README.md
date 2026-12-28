@@ -33,8 +33,8 @@ drive a sans-I/O [`NvWireClientSession`](https://docs.rs/nativeview-wire-core/la
 ```rust
 use nativeview_wire_core::{
     parse_wire_uri, NvWireClientSession, NvWireFrame, NvWireFrameRef, NvWireHelloAck,
-    NvWireIngestRef, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
-    NV_WIRE_CAP_SCENE_ARCHIVE,
+    NvWireIngestRef, NvWireKind, WireSessionId, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_SCENE_ARCHIVE,
 };
 
 // Frame round-trip with automatic XXH64 integrity trailer:
@@ -47,7 +47,7 @@ assert_eq!(decoded.payload, b"hi");
 let mut client = NvWireClientSession::new("secret-token", "demo-client");
 let _hello_bytes = client.build_hello().unwrap();
 let ack_payload = NvWireHelloAck {
-    session_id: 7,
+    session_id: WireSessionId(7),
     schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
     server_capabilities: NV_WIRE_CAP_SCENE_ARCHIVE,
 }

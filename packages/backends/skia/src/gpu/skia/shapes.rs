@@ -72,8 +72,11 @@ pub(crate) fn build_box_shape_path(rect: LayoutRect, shape: &BoxShape, inset_px:
     }
     let is_path = matches!(shape, BoxShape::Path(_));
     let emit_inset = if is_path { 0.0 } else { inset_px };
-    // EvenOdd matches the geometry kernel's hit-testing and the web `evenodd` output.
-    let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
+    let fill_type = match shape.fill_rule() {
+        nativeview_tables::shape::ShapeFillRule::EvenOdd => PathFillType::EvenOdd,
+        nativeview_tables::shape::ShapeFillRule::NonZero => PathFillType::Winding,
+    };
+    let mut pb = PathBuilder::new_with_fill_type(fill_type);
     emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, emit_inset, |verb| {
         feed_path_verb(&mut pb, verb);
     });
@@ -242,7 +245,7 @@ pub(crate) fn draw_shadow_shape(
     let phys_sigma = physical_blur_sigma(blur_radius, ctm_scale);
     paint.set_color(to_skia_color(color));
     if let Some(sigma) = phys_sigma {
-        paint.set_mask_filter(caches.get_or_create_blur_filter(sigma / ctm_scale));
+        paint.set_mask_filter(caches.get_or_create_gaussian_filter(sigma / ctm_scale));
     } else {
         paint.set_mask_filter(None);
     }

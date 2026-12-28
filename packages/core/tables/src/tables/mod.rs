@@ -30,8 +30,8 @@ pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffe
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaCurrent, AriaHasPopup,
     AriaLive, AriaOrientation, AriaRole, AriaTriState, ControlCoreAttrs, CursorKind, DebugId,
-    DebugIdMut, DebugIdRef, HitOutset, Interaction, InteractionMut, InteractionRef,
-    PointerCaptureMode, PointerEvents, TouchAction,
+    DebugIdMut, DebugIdRef, FocusRequestToken, HitOutset, Interaction, InteractionMut,
+    InteractionRef, PointerCaptureMode, PointerEvents, TabIndex, TouchAction,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
@@ -47,22 +47,29 @@ pub use overlay::{
 };
 pub use resources::{
     calc_field, AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView,
-    BOX_BORDERS_MAX_WORDS, BOX_SHADOWS_RECORD, MASK_IMAGE_RECORD, BoxBorders, BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
+    BOX_BORDERS_MAX_WORDS, BOX_SHADOWS_RECORD, MASK_IMAGE_RECORD, BorderSideMask, BoxBorders,
+    BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable, CalcTableIter,
-    CalcTableView, GradientStopsIter, GradientStopsView, GridRepeatView, GridSingleTracksIter,
-    GridTrackView, GridTracks, GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID,
-    MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage,
-    MaskImageKind, MaskImageRes, MaskImageView, MaskMode, NodeSelectors,
-    NodeSelectorsAttrIter, NodeSelectorsView, ResolvedBoxBorders, ResolvedRing,
-    ResolvedSideBorder, RuleSummaryMask, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT,
-    SEM_SLOT_RING, SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StyleRule, StyleRuleView, StyleRules,
-    StyleRulesIter, StyleRulesView, ring_outset_extent,
+    CalcTableView, CutoutShapesIter, CutoutShapesView, DashAlign, DashPattern, GradientStopsIter,
+    GradientStopsView, GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks,
+    GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_CALC_ENTRIES,
+    MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage, MaskImageKind,
+    MaskImageRes, MaskImageView, MaskMode, NodeSelectors, NodeSelectorsAttrIter,
+    NodeSelectorsView, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder, RingFlags, RuleSummaryMask,
+    SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
+    SEM_SLOT_TOP, StrokeCap, StyleRule, StyleRuleView, StyleRules, StyleRulesIter, StyleRulesView,
+    ring_outset_extent, FIND_ACTIVE_FILL_DARK, FIND_ACTIVE_FILL_LIGHT, FIND_PASSIVE_FILL_DARK,
+    FIND_PASSIVE_FILL_LIGHT, MAX_TEXT_HIGHLIGHT_SPANS, SELECTION_FILL_DARK, SELECTION_FILL_LIGHT,
+    SELECTION_HANDLE_DARK, SELECTION_HANDLE_LIGHT, TEXT_HIGHLIGHT_FLAG_DARK_SCHEME,
+    TEXT_HIGHLIGHT_FLAG_END_HANDLE, TEXT_HIGHLIGHT_FLAG_START_HANDLE, TEXT_HIGHLIGHT_POLICY,
+    TextHighlightKind, TextHighlightSpan, TextHighlights, TextHighlightsView,
+    resolve_highlight_color, selection_handle_color,
 };
 pub use responsive::{Responsive, ResponsiveMut, ResponsiveRef};
 pub use scroll::{
     FadingEdgeExtents, KeyboardDismissMode, MaintainVisibleContentPosition, OverflowAnchor,
     OverscrollBehavior, Scroll, ScrollAxes, ScrollChildIndex, ScrollMut, ScrollRef,
-    ScrollSnapAxis, ScrollSnapStrictness, Scrollbars, compute_fading_edge_extents,
+    ScrollSnapAxis, ScrollSnapStrictness, Scrollbars, compute_fading_edge_extents, compute_fading_edge_extents_rtl,
     fading_edge_mask_stops,
 };
 pub use shared_transition::{
@@ -72,16 +79,16 @@ pub use shared_transition::{
 pub use list_marker::{GeneratedText, ListStylePosition, ListStyleType, MarkerPart};
 pub use text::{
     FontStyle, OverflowWrap, TextAlign, TextContent, TextContentMut, TextContentRef,
-    TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, Typography, TypographyMut,
-    TypographyRef, UserSelect, VerticalAlign, WhiteSpace, WordBreak, resolve_inherited_font,
-    resolve_inherited_font_explicit, resolve_inherited_font_or_override,
+    TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TextWrap, Typography,
+    TypographyMut, TypographyRef, UserSelect, VerticalAlign, WhiteSpace, WordBreak,
+    resolve_inherited_font, resolve_inherited_font_explicit, resolve_inherited_font_or_override,
     resolve_inherited_text_overflow, resolve_inherited_text_overflow_ids,
 };
 pub use visual::{
-    BackfaceVisibility, BlendMode, BorderStyle, CornerCurve, CornerShapeKind, Isolation,
-    OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, TRANSFORM_WORDS, Transform, TransformMut,
-    TransformRef, TransformStyle, TransformValue, Visibility, Visual, VisualMut, VisualRef,
-    is_translucent_opacity, outline_outset_extent,
+    BackfaceVisibility, BlendMode, BorderStyle, CornerCurve, CornerRadiusMode, CornerShapeKind,
+    Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, TRANSFORM_WORDS, Transform,
+    TransformMut, TransformRef, TransformStyle, TransformValue, Visibility, Visual, VisualMut,
+    VisualRef, is_translucent_opacity, outline_outset_extent,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
@@ -129,6 +136,13 @@ macro_rules! define_core_tables {
         /// Idempotent and fast after the first call.
         pub fn register_core_tables() {
             $(let _ = $table::slot();)+
+            nativeview_store::NodeStore::register_inline_box_rule(
+                Layout::slot(),
+                usize::from(Layout::DISPLAY.word()),
+                Layout::DISPLAY.shift(),
+                Layout::DISPLAY.mask() >> Layout::DISPLAY.shift(),
+                (1u16 << (Display::InlineBlock as u16)) | (1u16 << (Display::InlineFlex as u16)),
+            );
         }
     };
 }

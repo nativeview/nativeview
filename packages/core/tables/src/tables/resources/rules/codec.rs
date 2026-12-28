@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::Key64;
-use nativeview_store::{FlatResource, FlatRuleList, ResourceId, ValidatedWords};
+use nativeview_store::{FlatResource, FlatRuleList, ResourceId, RowPatchView, ValidatedWords};
 
 use crate::container::CONTAINER_FLAG_HAS_NAME;
 use crate::interaction::InteractionState;
@@ -107,6 +107,14 @@ impl<'a> StyleRulesView<'a> {
             remaining: self.len(),
         }
     }
+
+    /// Decodes the [`RowPatchView`] encoded at word offset `pos` (recorded by
+    /// [`StyleRulesIter::next_with_patch_pos`]) in O(1) time with zero allocations.
+    #[inline]
+    pub fn patch_at_word(self, mut pos: usize) -> Option<RowPatchView<'a>> {
+        let words = if self.0.len() > 2 { &self.0[2..] } else { return None; };
+        FlatRuleList::read_patch(words, &mut pos)
+    }
 }
 
 /// Zero-allocation iterator over [`StyleRuleView`] entries in a [`StyleRulesView`].
@@ -117,108 +125,68 @@ pub struct StyleRulesIter<'a> {
     remaining: usize,
 }
 
-impl<'a> Iterator for StyleRulesIter<'a> {
-    type Item = StyleRuleView<'a>;
-
+impl<'a> StyleRulesIter<'a> {
+    /// Advances to the next rule, returning `(rule, patch_word_pos)` so callers can re-read
+    /// `rule.patch` later in O(1) via [`StyleRulesView::patch_at_word`] without heap storage.
     #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining == 0 {
-            return None;
-        }
+    pub fn next_with_patch_pos(&mut self) -> Option<(StyleRuleView<'a>, usize)> {
+        if self.remaining == 0 { return None; }
         let hdr = *self.words.get(self.pos)?;
         self.pos += 1;
         let mut pred = RulePredicateView::EMPTY;
-
         if (hdr & HDR_HAS_MEDIA) != 0 {
             let w0 = *self.words.get(self.pos)?;
             let w1 = *self.words.get(self.pos + 1)?;
             self.pos += 2;
             pred.media = Some(unpack_mq(w0, w1));
         }
-
         let ccount = ((hdr & HDR_CONTAINER_MASK) >> HDR_CONTAINER_SHIFT) as usize;
         pred.container_count = ccount as u8;
         for ci in 0..ccount {
-            let cq = unpack_cq(
-                *self.words.get(self.pos)?,
-                *self.words.get(self.pos + 1)?,
-                *self.words.get(self.pos + 2)?,
-            );
+            let cq = unpack_cq(*self.words.get(self.pos)?, *self.words.get(self.pos + 1)?, *self.words.get(self.pos + 2)?);
             self.pos += 3;
             let (name_key, name) = if cq.has_name() {
                 let (k, s) = read_keyed_str(self.words, &mut self.pos)?;
                 (k, Some(s))
-            } else {
-                (Key64(0), None)
-            };
+            } else { (Key64(0), None) };
             pred.containers[ci] = Some(ContainerAtomView { name_key, name, query: cq });
         }
-
-        if (hdr & HDR_HAS_SELF_STATE) != 0 {
-            let bits = *self.words.get(self.pos)?;
-            self.pos += 1;
-            pred.self_mask = InteractionState::from_bits_truncate(bits);
-        }
-
+        if (hdr & HDR_HAS_SELF_STATE) != 0 { pred.self_mask = InteractionState::from_bits_truncate(*self.words.get(self.pos)?); self.pos += 1; }
         if (hdr & HDR_HAS_GROUP) != 0 {
             let bits = *self.words.get(self.pos)?;
             self.pos += 1;
-            let (name_key, name) = if (hdr & HDR_HAS_GROUP_NAME) != 0 {
-                let (k, s) = read_keyed_str(self.words, &mut self.pos)?;
-                (k, Some(s))
-            } else {
-                (Key64(0), None)
-            };
-            pred.group = Some(TargetStateMatchView {
-                name_key,
-                name,
-                state: InteractionState::from_bits_truncate(bits),
-            });
+            let (name_key, name) = if (hdr & HDR_HAS_GROUP_NAME) != 0 { let (k, s) = read_keyed_str(self.words, &mut self.pos)?; (k, Some(s)) } else { (Key64(0), None) };
+            pred.group = Some(TargetStateMatchView { name_key, name, state: InteractionState::from_bits_truncate(bits) });
         }
-
         if (hdr & HDR_HAS_PEER) != 0 {
             let bits = *self.words.get(self.pos)?;
             self.pos += 1;
-            let (name_key, name) = if (hdr & HDR_HAS_PEER_NAME) != 0 {
-                let (k, s) = read_keyed_str(self.words, &mut self.pos)?;
-                (k, Some(s))
-            } else {
-                (Key64(0), None)
-            };
-            pred.peer = Some(TargetStateMatchView {
-                name_key,
-                name,
-                state: InteractionState::from_bits_truncate(bits),
-            });
+            let (name_key, name) = if (hdr & HDR_HAS_PEER_NAME) != 0 { let (k, s) = read_keyed_str(self.words, &mut self.pos)?; (k, Some(s)) } else { (Key64(0), None) };
+            pred.peer = Some(TargetStateMatchView { name_key, name, state: InteractionState::from_bits_truncate(bits) });
         }
-
         let acount = ((hdr & HDR_ATTR_MASK) >> HDR_ATTR_SHIFT) as usize;
         pred.attr_count = acount as u8;
-        for ai in 0..acount {
-            pred.attrs[ai] = Some(read_attr_match(self.words, &mut self.pos)?);
-        }
-
+        for ai in 0..acount { pred.attrs[ai] = Some(read_attr_match(self.words, &mut self.pos)?); }
         if (hdr & HDR_HAS_CHILD_HAS) != 0 {
             let bits = *self.words.get(self.pos)?;
             self.pos += 1;
-            let attr = if (hdr & HDR_HAS_CHILD_ATTR) != 0 {
-                Some(read_attr_match(self.words, &mut self.pos)?)
-            } else {
-                None
-            };
-            pred.has_child = Some(HasChildPredicateView {
-                state: InteractionState::from_bits_truncate(bits),
-                attr,
-                direct_only: (hdr & HDR_HAS_CHILD_DIRECT) != 0,
-            });
+            let attr = if (hdr & HDR_HAS_CHILD_ATTR) != 0 { Some(read_attr_match(self.words, &mut self.pos)?) } else { None };
+            pred.has_child = Some(HasChildPredicateView { state: InteractionState::from_bits_truncate(bits), attr, direct_only: (hdr & HDR_HAS_CHILD_DIRECT) != 0 });
         }
-
-        let struct_bits = ((hdr & HDR_STRUCTURAL_MASK) >> HDR_STRUCTURAL_SHIFT) as u8;
-        pred.structural = StructuralFlags::from_bits_truncate(struct_bits);
-
+        pred.structural = StructuralFlags::from_bits_truncate(((hdr & HDR_STRUCTURAL_MASK) >> HDR_STRUCTURAL_SHIFT) as u8);
+        let patch_pos = self.pos;
         let patch = FlatRuleList::read_patch(self.words, &mut self.pos)?;
         self.remaining -= 1;
-        Some(StyleRuleView { predicate: pred, patch })
+        Some((StyleRuleView { predicate: pred, patch }, patch_pos))
+    }
+}
+
+impl<'a> Iterator for StyleRulesIter<'a> {
+    type Item = StyleRuleView<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_patch_pos().map(|(rv, _)| rv)
     }
 }
 

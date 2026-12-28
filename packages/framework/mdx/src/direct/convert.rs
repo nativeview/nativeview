@@ -2,66 +2,23 @@
 //! crate types and `crate::spec` Hybrid FFI types.
 
 use crate::ast::{
-    Block as NativeBlock, CalloutKind as NativeCalloutKind, CardItem as NativeCardItem,
-    CodeBlock as NativeCodeBlock, ComponentNode as NativeComponentNode,
-    ComponentProp as NativeComponentProp, DirectiveBlock as NativeDirectiveBlock,
-    Frontmatter as NativeFrontmatter, Inline as NativeInline, IslandTrigger as NativeIslandTrigger,
-    ListItem as NativeListItem, MdxTableAlign as NativeMdxTableAlign, PropValue as NativePropValue,
-    SourcePos as NativeSourcePos, StepItem as NativeStepItem, TabItem as NativeTabItem,
+    Block as NativeBlock, CardItem as NativeCardItem, CodeBlock as NativeCodeBlock,
+    ComponentNode as NativeComponentNode, ComponentProp as NativeComponentProp,
+    DirectiveBlock as NativeDirectiveBlock, Frontmatter as NativeFrontmatter,
+    Inline as NativeInline, IslandTrigger as NativeIslandTrigger, ListItem as NativeListItem,
+    PropValue as NativePropValue, SourcePos as NativeSourcePos, StepItem as NativeStepItem,
+    TabItem as NativeTabItem,
 };
 use crate::highlight::{
     HighlightSpan as NativeHighlightSpan, HighlightedCode as NativeHighlightedCode,
-    MdxTokenKind as NativeMdxTokenKind,
 };
 use crate::spec::{
-    Block, CalloutKind, CardItem, CodeBlock, ComponentNode, ComponentProp, DirectiveBlock,
-    HighlightLine, HighlightSpan, Inline, IslandTrigger, KeyValue, ListItem, MdxTableAlign,
-    MdxTokenKind, PropValue, SourcePos, StepItem, TabItem, TableCell, TableRow,
+    Block, CardItem, CodeBlock, ComponentNode, ComponentProp, DirectiveBlock, HighlightLine,
+    HighlightSpan, Inline, IslandTrigger, KeyValue, ListItem, PropValue, SourcePos, StepItem,
+    TabItem, TableCell, TableRow,
 };
 
-#[inline]
-pub(super) fn to_u32(v: usize) -> u32 {
-    u32::try_from(v).unwrap_or(u32::MAX)
-}
-
-#[inline]
-const fn to_wire_token_kind(k: NativeMdxTokenKind) -> MdxTokenKind {
-    match k {
-        NativeMdxTokenKind::Plain => MdxTokenKind::Plain,
-        NativeMdxTokenKind::Keyword => MdxTokenKind::Keyword,
-        NativeMdxTokenKind::TypeName => MdxTokenKind::TypeName,
-        NativeMdxTokenKind::StringLit => MdxTokenKind::StringLit,
-        NativeMdxTokenKind::Comment => MdxTokenKind::Comment,
-        NativeMdxTokenKind::Number => MdxTokenKind::Number,
-        NativeMdxTokenKind::Function => MdxTokenKind::Function,
-        NativeMdxTokenKind::Macro => MdxTokenKind::Macro,
-        NativeMdxTokenKind::Attribute => MdxTokenKind::Attribute,
-        NativeMdxTokenKind::Punctuation => MdxTokenKind::Punctuation,
-        NativeMdxTokenKind::DiffAdd => MdxTokenKind::DiffAdd,
-        NativeMdxTokenKind::DiffDel => MdxTokenKind::DiffDel,
-    }
-}
-
-#[inline]
-const fn to_wire_table_align(a: NativeMdxTableAlign) -> MdxTableAlign {
-    match a {
-        NativeMdxTableAlign::None => MdxTableAlign::Unset,
-        NativeMdxTableAlign::Left => MdxTableAlign::Left,
-        NativeMdxTableAlign::Center => MdxTableAlign::Center,
-        NativeMdxTableAlign::Right => MdxTableAlign::Right,
-    }
-}
-
-#[inline]
-const fn to_wire_callout_kind(k: NativeCalloutKind) -> CalloutKind {
-    match k {
-        NativeCalloutKind::Tip => CalloutKind::Tip,
-        NativeCalloutKind::Info => CalloutKind::Info,
-        NativeCalloutKind::Warning => CalloutKind::Warning,
-        NativeCalloutKind::Danger => CalloutKind::Danger,
-        NativeCalloutKind::Note => CalloutKind::Note,
-    }
-}
+pub(super) use nativeview_abi::saturating_u32 as to_u32;
 
 #[inline]
 const fn to_wire_island_trigger(t: NativeIslandTrigger) -> IslandTrigger {
@@ -94,7 +51,7 @@ pub(super) fn to_wire_highlight_lines(
             tokens: spans
                 .iter()
                 .map(|t: &NativeHighlightSpan| HighlightSpan {
-                    kind: to_wire_token_kind(t.kind),
+                    kind: t.kind,
                     text: t.text(code).to_owned(),
                 })
                 .collect(),
@@ -203,7 +160,7 @@ fn to_wire_directive(dir: &NativeDirectiveBlock) -> DirectiveBlock {
             blocks,
             line,
         } => DirectiveBlock::Callout {
-            kind: to_wire_callout_kind(*kind),
+            kind: *kind,
             title: title.clone(),
             blocks: blocks.iter().map(to_wire_block).collect(),
             line: to_u32(*line),
@@ -342,7 +299,7 @@ pub(super) fn to_wire_block(block: &NativeBlock) -> Block {
             rows,
             line,
         } => Block::Table {
-            alignments: alignments.iter().copied().map(to_wire_table_align).collect(),
+            alignments: alignments.clone(),
             headers: headers
                 .iter()
                 .map(|cell| TableCell {

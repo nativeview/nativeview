@@ -33,8 +33,13 @@ namespace wv = nv::webview_cxx;
 }
 
 [[nodiscard]] inline bool ensure_directory(const std::wstring& path) noexcept {
-  if (::CreateDirectoryW(path.c_str(), nullptr) != FALSE) return true;
-  return ::GetLastError() == ERROR_ALREADY_EXISTS;
+  if (::CreateDirectoryW(path.c_str(), nullptr) == FALSE &&
+      ::GetLastError() != ERROR_ALREADY_EXISTS) {
+    return false;
+  }
+  const DWORD attrs = ::GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+         (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 }
 
 [[nodiscard]] inline std::wstring user_data_folder(

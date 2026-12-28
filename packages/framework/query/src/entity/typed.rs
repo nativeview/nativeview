@@ -154,8 +154,12 @@ impl EntityCache {
         let rev = self.alloc_server_rev();
         let mut drops = Vec::new();
         let (deleted_version, prep) = {
-            let tbl = self.tables.get_mut(table).expect("checked above");
-            let cell = tbl.records.get_mut(&entity_id).expect("checked above");
+            let Some(tbl) = self.tables.get_mut(table) else {
+                return;
+            };
+            let Some(cell) = tbl.records.get_mut(&entity_id) else {
+                return;
+            };
             let (deleted_version, dropped_srv) = cell.tombstone_server(rev, None);
             if let Some(any) = dropped_srv {
                 drops.push(any);
@@ -236,6 +240,20 @@ impl EntityCache {
         Some(shared)
     }
 
+    fn run_server_patch(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut BTreeSet<RecordKey>, &mut Vec<EntityRecomputeJob>) -> bool,
+    ) -> bool {
+        let mut changed = BTreeSet::new();
+        let mut jobs = Vec::new();
+        let patched = f(self, &mut changed, &mut jobs);
+        if patched {
+            self.apply_recompute_jobs_inline(jobs);
+            self.notify_changed(&changed);
+        }
+        patched
+    }
+
     /// Mutates ONLY the live server-committed baseline of `(E::TABLE, id)` via `f`, preserving its
     /// authoritative server version, rebasing all surviving optimistic overlays onto the updated
     /// baseline, and notifying subscribers once.
@@ -251,14 +269,9 @@ impl EntityCache {
         id: &str,
         f: impl FnOnce(&mut E),
     ) -> bool {
-        let mut changed = BTreeSet::new();
-        let mut jobs = Vec::new();
-        let patched = self.patch_server_typed_inner(id, f, &mut changed, &mut jobs);
-        if patched {
-            self.apply_recompute_jobs_inline(jobs);
-            self.notify_changed(&changed);
-        }
-        patched
+        self.run_server_patch(|this, changed, jobs| {
+            this.patch_server_typed_inner(id, f, changed, jobs)
+        })
     }
 
     pub(crate) fn patch_server_typed_inner<E: Entity + Clone>(
@@ -295,14 +308,9 @@ impl EntityCache {
         id: &str,
         f: impl FnOnce(&mut R),
     ) -> bool {
-        let mut changed = BTreeSet::new();
-        let mut jobs = Vec::new();
-        let patched = self.patch_server_record_inner(id, f, &mut changed, &mut jobs);
-        if patched {
-            self.apply_recompute_jobs_inline(jobs);
-            self.notify_changed(&changed);
-        }
-        patched
+        self.run_server_patch(|this, changed, jobs| {
+            this.patch_server_record_inner(id, f, changed, jobs)
+        })
     }
 
     pub(crate) fn patch_server_record_inner<R: EntityRecord>(

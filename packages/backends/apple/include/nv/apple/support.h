@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <TargetConditionals.h>
+#import <nv/apple/text_fast_path.h>
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -13,13 +14,6 @@ typedef NSFont NvPlatformFont;
 typedef UIView NvPlatformView;
 typedef UIFont NvPlatformFont;
 #endif
-
-/// A view that lays its content (input text) out in its node's CSS content box (border + padding)
-/// rather than its frame (the border box): the reconciler hands it the box, relative to the view's
-/// bounds, on every update and geometry-only move (percent padding follows the parent's width).
-@protocol NvContentBoxView
-- (void)setNvContentBox:(CGRect)contentBox;
-@end
 
 /// The rect a `NvContentBoxView` lays its content out in: the CSS content box the reconciler last
 /// handed it (`has_box`), offset into `bounds`, else `bounds` (not placed yet).
@@ -37,6 +31,7 @@ static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has
 #include <nv/host/core_resources.hpp>
 #include <nv/host/filter_stages.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/transform.hpp>
 
@@ -45,11 +40,6 @@ static inline CGRect nv_content_rect(CGRect bounds, CGRect content_box, bool has
 #include <string>
 #include <string_view>
 #include <vector>
-
-/// Text views that support resetting mutable state before entering the same-frame recycle pool.
-@protocol NvRecyclableTextView <NSObject>
-- (void)nvResetForRecycle;
-@end
 
 namespace nv::apple {
 
@@ -101,6 +91,7 @@ struct NodeSemantics {
   bool focusable{false};
   bool keep_focus_on_press{false};
   bool has_children{false};
+  bool has_blocking_list_descendant{false};
   bool hidden{false};
   bool modal{false};
   bool required{false};
@@ -109,6 +100,9 @@ struct NodeSemantics {
   std::optional<uint8_t> checked;
   std::optional<uint8_t> expanded;
   std::optional<uint8_t> live;
+  uint32_t pos_in_set{0u};
+  uint32_t set_size{0u};
+  uint32_t list_item_count{0u};
   bool operator==(const NodeSemantics &) const = default;
 };
 
@@ -279,6 +273,13 @@ void native_paragraph_measure(void *_Nullable ctx, const NvTextParagraphView *_N
 uint32_t native_paragraph_hit_test(void *_Nullable ctx, const NvTextParagraphView *_Nonnull para,
                                    float box_width, float x, float y);
 
+/// `NvRuntimeLayoutParagraphPlaceholdersFn` for runtime layout: lays out `para` with the exact
+/// `NvAppleTextLayout` used for painting and writes each `U+FFFC` placeholder's CoreText box.
+void native_paragraph_layout_placeholders(
+    void *_Nullable ctx, const NvTextParagraphView *_Nonnull para, float max_width,
+    NvPlaceholderLayout *_Nullable out_places, uint32_t out_cap,
+    uint32_t *_Nullable out_count, float *_Nullable out_width, float *_Nullable out_height);
+
 /// Parsed components of an `nv://pair?...` deep link (preserving canonical TLS `cert_hash` and
 /// `quic`/`wss` query parameters intact in `endpoint`).
 struct PairUrlConfig {
@@ -314,6 +315,19 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool paints_content = false);
 /// Applies `style.filter` / `style.backdrop_filter` to `layer` (`scene/Filters.mm`).
 void apply_layer_filters(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+/// Re-hides UIKit originals suppressed under a live CI overlay after paint/outline mutations.
+void rehide_uikit_ci_originals(CALayer *_Nullable layer);
+/// Restores UIKit originals before a style/paint mutation so the next CI snapshot sees live content.
+void restore_uikit_ci_originals(CALayer *_Nullable layer);
+/// Re-snapshots and re-suppresses UIKit CI content when originals became visible again.
+void refresh_uikit_ci_overlay(CALayer *_Nullable layer, CGSize box);
+/// Renders `stages` onto `source` via Core Image (shared by AppKit/UIKit for drop-shadow `spread`,
+/// morphology, and directional blur). Caller owns the returned `CGImageRef` (`CGImageRelease`).
+CGImageRef _Nullable render_filter_stages_ci(CGImageRef _Nullable source,
+                                             const nv::host::FilterStages &stages,
+                                             CGFloat scale,
+                                             bool flip_y = true,
+                                             bool already_padded = false);
 /// Applies `Visual::mix_blend_mode` (`NV_BLEND_MODE_*`) onto `layer.compositingFilter` (`scene/Filters.mm`).
 void apply_layer_blend_mode(CALayer *_Nullable layer, uint8_t blend_mode);
 
@@ -336,6 +350,13 @@ void sync_sublayer_transform_on_attach(NvPlatformView *_Nullable view);
 /// Returns `true` when `view`'s layer has `doubleSided == NO` (`backface-visibility: hidden`) and
 /// its accumulated 3D layer transform faces away from the viewer, so hit-testing skips it.
 [[nodiscard]] bool view_is_backface_culled(NvPlatformView *_Nullable view) noexcept;
+#if TARGET_OS_OSX
+/// Inverse-maps `point_in_superview` through `view.layer.transform` and its superview's
+/// `sublayerTransform` into `superview`'s untransformed coordinate space (`out_in_superview`),
+/// matching Core Animation painted geometry. Returns `false` when singular or backface-culled.
+[[nodiscard]] bool untransform_point_for_subview(
+    NSView *_Nullable view, NSPoint point_in_superview, NSPoint *_Nonnull out_in_superview) noexcept;
+#endif
 
 /// Mirrors `layer`'s geometry (bounds size, anchor, position, transform, sublayerTransform,
 /// doubleSided), opacity, hidden state and zPosition onto a `sibling` layer in the same superlayer.
@@ -397,6 +418,11 @@ bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
+/// Pure UIKit `ListItem` element-vs-container decision shared by `apply_node_accessibility` on
+/// UIKit and cross-platform unit tests.
+bool uikit_list_item_is_element(const NodeSemantics &sem, bool has_blocking_descendant) noexcept;
+/// Formats UIKit `accessibilityValue` for a `ListItem` (`"X of Y"`, appended to any existing value).
+std::string format_uikit_list_item_value(const NodeSemantics &sem, std::string_view combined_value);
 /// Applies resolved RTL/LTR layout direction to a native Apple view (`userInterfaceLayoutDirection` / `semanticContentAttribute`).
 void apply_layout_direction(NvPlatformView *_Nullable view, bool is_rtl);
 /// Clears cached accessibility semantics for `view` (call on unmount/recycle).
@@ -410,6 +436,10 @@ bool prepare_view_for_recycle(NodeKind kind, NvPlatformView *_Nullable view);
 void update_live_region_announcement(NvPlatformView *_Nullable view, const NodeSemantics &sem);
 /// Clears tracked live-region state for `view` (call on unmount so remounted regions re-announce).
 void reset_live_announcement_tracking(NvPlatformView *_Nullable view);
+/// Associates `logicalParent` as `view`'s logical scene parent while `view` is promoted into an ancestor stacking host.
+void set_logical_parent_view(NvPlatformView *_Nullable view, NvPlatformView *_Nullable logicalParent);
+/// Returns the logical scene parent view associated with a promoted `view`, or `nil` when un-promoted.
+NvPlatformView *_Nullable logical_parent_view(NvPlatformView *_Nullable view);
 /// Optional test observer invoked with `(message_utf8, assertive)` whenever a live announcement fires.
 void set_live_announcement_observer(void (*_Nullable observer)(const char *_Nonnull message, bool assertive));
 

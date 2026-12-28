@@ -5,11 +5,14 @@
 
 use nativeview_abi::codec::{ByteReader, NvDecode};
 use nativeview_abi::{
-    finite_non_neg_f32, DisplayCutout, HostEnvironmentRef, NvHostEventBatchRef, NvHostEventKind,
-    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    finite_non_neg_f32, ColorScheme, DisplayCornerRadii, DisplayCutout, HostEnvironmentRef,
+    NvHostEventBatchRef, NvHostEventKind, NV_EVENT_WINDOW_COLOR_SCHEME,
+    NV_EVENT_WINDOW_DISPLAY_CORNERS, NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HIGH_CONTRAST,
+    NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
+    NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_PRINTING, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_COLOR_SCHEME_BYTES, NV_WINDOW_HIGH_CONTRAST_BYTES,
+    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_PRINTING_BYTES,
+    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 use super::{HostToolkit, KeyboardInsets, PointerKind, RealizedTables, SafeAreaInsets};
@@ -76,6 +79,38 @@ pub fn decode_display_cutout_payload(payload: &[u8]) -> Option<DisplayCutout> {
     DisplayCutout::decode_le(payload)
 }
 
+/// Decodes a canonical 20-byte little-endian `NV_EVENT_WINDOW_DISPLAY_CORNERS` payload
+/// (`None` when `payload.len() != 20` or `continuous > 1`) into a sanitized
+/// [`DisplayCornerRadii`].
+#[inline]
+pub fn decode_display_corners_payload(payload: &[u8]) -> Option<DisplayCornerRadii> {
+    DisplayCornerRadii::try_from_le_bytes(payload)
+}
+
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_COLOR_SCHEME` payload (`1 = Light`, `2 = Dark`;
+/// `None` when malformed or unknown).
+#[inline]
+pub fn decode_color_scheme_payload(payload: &[u8]) -> Option<ColorScheme> {
+    let bytes = <[u8; NV_WINDOW_COLOR_SCHEME_BYTES as usize]>::try_from(payload).ok()?;
+    ColorScheme::try_from_u8(u8::try_from(u32::from_le_bytes(bytes)).ok()?)
+}
+
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_HIGH_CONTRAST` payload (`None` when
+/// `payload.len() != 4`).
+#[inline]
+pub fn decode_high_contrast_payload(payload: &[u8]) -> Option<bool> {
+    let bytes = <[u8; NV_WINDOW_HIGH_CONTRAST_BYTES as usize]>::try_from(payload).ok()?;
+    Some(u32::from_le_bytes(bytes) != 0)
+}
+
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_PRINTING` payload (`None` when
+/// `payload.len() != 4`).
+#[inline]
+pub fn decode_printing_payload(payload: &[u8]) -> Option<bool> {
+    let bytes = <[u8; NV_WINDOW_PRINTING_BYTES as usize]>::try_from(payload).ok()?;
+    Some(u32::from_le_bytes(bytes) != 0)
+}
+
 /// Summary of scanning one canonical `NvHostEventBatch` for window trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowTraitDispatch {
@@ -99,6 +134,20 @@ pub trait WindowEventSink {
     fn set_pointer_kind(&self, kind: PointerKind) -> bool;
     /// Applies updated hardware [`DisplayCutout`] geometry, returning `true` if it changed.
     fn set_display_cutout(&self, cutout: DisplayCutout) -> bool;
+    /// Applies updated hardware [`DisplayCornerRadii`], returning `true` if it changed.
+    fn set_display_corners(&self, corners: DisplayCornerRadii) -> bool;
+    /// Applies the host [`ColorScheme`] (`Light` / `Dark`), returning `true` if it changed.
+    fn set_color_scheme(&self, _scheme: ColorScheme) -> bool {
+        false
+    }
+    /// Applies the host high-contrast preference, returning `true` if it changed.
+    fn set_high_contrast(&self, _high_contrast: bool) -> bool {
+        false
+    }
+    /// Applies whether the host is rendering for print, returning `true` if it changed.
+    fn set_printing(&self, _printing: bool) -> bool {
+        false
+    }
 }
 
 /// Scans `batch`, forwarding canonical `SERVICE_WINDOW` push records into `sink` (zero heap
@@ -145,6 +194,30 @@ pub fn dispatch_window_records(
                 NV_EVENT_WINDOW_DISPLAY_CUTOUT => {
                     if let Some(cutout) = decode_display_cutout_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_display_cutout(cutout);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_DISPLAY_CORNERS => {
+                    if let Some(corners) = decode_display_corners_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_display_corners(corners);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_COLOR_SCHEME => {
+                    if let Some(scheme) = decode_color_scheme_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_color_scheme(scheme);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_HIGH_CONTRAST => {
+                    if let Some(high_contrast) = decode_high_contrast_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_high_contrast(high_contrast);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_PRINTING => {
+                    if let Some(printing) = decode_printing_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_printing(printing);
                     }
                     continue;
                 }

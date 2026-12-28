@@ -34,6 +34,12 @@ impl InterfaceId {
     pub const fn raw(self) -> u32 {
         self.0
     }
+
+    /// Computes the deterministic hybrid [`InterfaceId`] (`>= 0x1000_0000`) for `(kind, name)`.
+    #[inline]
+    pub const fn for_hybrid(kind: &str, name: &str) -> Self {
+        Self(nativeview_hash::hybrid_interface_id_raw(kind, name))
+    }
 }
 
 impl fmt::Display for InterfaceId {
@@ -89,7 +95,7 @@ pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static s
 /// assert_eq!(id, compute_hybrid_interface_id("module", "Clipboard"));
 /// ```
 pub const fn compute_hybrid_interface_id(kind: &str, name: &str) -> InterfaceId {
-    InterfaceId(nativeview_hash::hybrid_interface_id_raw(kind, name))
+    InterfaceId::for_hybrid(kind, name)
 }
 
 /// Foreign target languages emitted by the Hybrid FFI code generator.

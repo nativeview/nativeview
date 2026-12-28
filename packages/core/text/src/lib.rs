@@ -19,6 +19,7 @@ mod face_weight;
 pub mod fallback;
 pub mod family;
 pub mod font_source;
+pub mod id;
 pub mod outline;
 pub mod paragraph;
 mod single_line;
@@ -52,6 +53,7 @@ pub use family::{
     GenericFamilyOverrides,
 };
 pub use font_source::CosmicFontSource;
+pub use id::GlyphId;
 pub use outline::{glyph_outline_key, GlyphOutline, OutlineCommand};
 pub use paragraph::{effective_paragraph_align, ParagraphGlyph, ShapedParagraph, TextDecorStroke};
 
@@ -63,16 +65,21 @@ const MAX_MEASURE_CACHE_ENTRIES: usize = 4096;
 const MAX_MEASURE_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PARA_HIT_CACHE_ENTRIES: usize = 512;
 const MAX_PARA_HIT_CACHE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_INLINE_FLOW_CACHE_ENTRIES: usize = 128;
+const MAX_INLINE_FLOW_CACHE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Thread-safe text shaping, measurement, and glyph-outline engine backed by `cosmic-text`
 /// (HarfBuzz / `harfrust` + `fontdb`) and `skrifa`, with automatic fallback to the embedded 5x7
 /// bitmap font when no system fonts are available.
 pub struct CosmicTextEngine {
-    pub(crate) engine_id: u64,
+    pub(crate) engine_id: id::TextEngineId,
     font_system: Mutex<FontSystemSlot>,
     pub(crate) measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
         Mutex<SlabLru<u64, paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
+    pub(crate) inline_flow_cache:
+        Mutex<SlabLru<u64, paragraph::CachedInlineFlow, IdentityU64BuildHasher>>,
+    pub(crate) inline_flow_scratch: Mutex<Option<paragraph::InlineFlowScratch>>,
     pub(crate) outline_cache: Mutex<SlabLru<u64, CachedOutlineEntry, IdentityU64BuildHasher>>,
     pub(crate) has_system_fonts: AtomicBool,
     pub(crate) loaded_font_count: AtomicUsize,
@@ -387,7 +394,7 @@ impl CosmicTextEngine {
             engine_id = NEXT_ENGINE_ID.fetch_add(1, Ordering::Relaxed);
         }
         let engine = Self {
-            engine_id,
+            engine_id: id::TextEngineId(engine_id),
             font_system: Mutex::new(FontSystemSlot::new(font_system, allow_system_demand)),
             measure_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
                 MAX_MEASURE_CACHE_ENTRIES,
@@ -401,6 +408,13 @@ impl CosmicTextEngine {
                 64,
                 IdentityU64BuildHasher,
             )),
+            inline_flow_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
+                MAX_INLINE_FLOW_CACHE_ENTRIES,
+                MAX_INLINE_FLOW_CACHE_BYTES,
+                32,
+                IdentityU64BuildHasher,
+            )),
+            inline_flow_scratch: Mutex::new(None),
             outline_cache: Mutex::new(SlabLru::with_initial_capacity_and_hasher(
                 MAX_OUTLINE_CACHE_ENTRIES,
                 MAX_OUTLINE_CACHE_BYTES,
@@ -424,6 +438,8 @@ impl CosmicTextEngine {
         drop(engine.font_system.lock());
         drop(engine.measure_cache.lock());
         drop(engine.para_hit_cache.lock());
+        drop(engine.inline_flow_cache.lock());
+        drop(engine.inline_flow_scratch.lock());
         drop(engine.outline_cache.lock());
         engine
     }
@@ -460,6 +476,12 @@ impl CosmicTextEngine {
         }
         if let Ok(mut guard) = self.para_hit_cache.lock() {
             guard.clear();
+        }
+        if let Ok(mut guard) = self.inline_flow_cache.lock() {
+            guard.clear();
+        }
+        if let Ok(mut slot) = self.inline_flow_scratch.lock() {
+            *slot = None;
         }
         if let Ok(mut guard) = self.outline_cache.lock() {
             guard.clear();
@@ -514,10 +536,16 @@ impl CosmicTextEngine {
         let (b1, e1) = trim_cache(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
         let (b2, e2) = trim_cache(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
         let (b3, e3) = trim_cache(&self.outline_cache, MAX_OUTLINE_CACHE_BYTES, level);
+        let (b4, e4) = trim_cache(&self.inline_flow_cache, MAX_INLINE_FLOW_CACHE_BYTES, level);
+        if level.trim_target_bytes(MAX_INLINE_FLOW_CACHE_BYTES) == 0
+            && let Ok(mut slot) = self.inline_flow_scratch.lock()
+        {
+            *slot = None;
+        }
         self.trim_epoch.fetch_add(1, Ordering::AcqRel);
         MemoryTrimOutcome {
-            bytes_freed: b1.saturating_add(b2).saturating_add(b3),
-            entries_evicted: e1.saturating_add(e2).saturating_add(e3),
+            bytes_freed: b1.saturating_add(b2).saturating_add(b3).saturating_add(b4),
+            entries_evicted: e1.saturating_add(e2).saturating_add(e3).saturating_add(e4),
         }
     }
 

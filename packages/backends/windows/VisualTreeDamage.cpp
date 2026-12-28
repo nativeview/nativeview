@@ -17,6 +17,7 @@ void NvWinVisualTree::apply_scroll_offsets(const host::SceneReader& scene,
     if (v.scroll_x == x && v.scroll_y == y) return;
     v.scroll_x = x;
     v.scroll_y = y;
+    update_sticky_for_scroller(v.id, x, y);
     damage_ = damage_.unite(v.bounds);  // the scrolled content is clipped to the container
     touch_descendants(v);               // ... and their bounds moved with it
     changed = true;
@@ -39,11 +40,40 @@ void NvWinVisualTree::set_scroll_offset(uint32_t id, float x, float y) {
   if (v == nullptr || (v->scroll_x == x && v->scroll_y == y)) return;
   v->scroll_x = x;
   v->scroll_y = y;
+  update_sticky_for_scroller(id, x, y);
   if (std::find(scrolled_.begin(), scrolled_.end(), id) == scrolled_.end()) scrolled_.push_back(id);
   damage_ = damage_.unite(v->bounds);
   touch_descendants(*v);
   settle_damage();  // outside a sync: the bounds are refreshed now
   ++revision_;
+}
+
+void NvWinVisualTree::refresh_sticky(WinNodeVisual& v, uint32_t index) {
+  bool toggled = false;
+  const host::SceneReader* sr = scene_ != nullptr ? &scene_->reader() : nullptr;
+  const bool moved = host::refresh_node_sticky(
+      sr, sticky_index_, v.id, index, v.sticky, v.sticky_dx, v.sticky_dy, toggled, [&](uint32_t sc_id) {
+        if (const WinNodeVisual* sc = find(sc_id)) return std::pair<float, float>{sc->scroll_x, sc->scroll_y};
+        const NvScrollOffset off = sr != nullptr ? sr->scroll_offset(sc_id) : NvScrollOffset{};
+        return std::pair<float, float>{off.x, off.y};
+      });
+  if (v.synced && toggled) schedule_resort(v.stacking_host_id != 0u ? v.stacking_host_id : v.parent);
+  if (moved) {
+    touch(v);
+    touch_descendants(v);
+  }
+}
+
+void NvWinVisualTree::update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy) {
+  if (sticky_index_.empty()) return;
+  sticky_index_.update_scroller(scroller_id, sx, sy, [&](uint32_t nid, float dx, float dy) {
+    if (WinNodeVisual* n = find_mut(nid)) {
+      n->sticky_dx = dx;
+      n->sticky_dy = dy;
+      touch(*n);
+      touch_descendants(*n);
+    }
+  });
 }
 
 void NvWinVisualTree::touch(WinNodeVisual& v) {

@@ -20,6 +20,8 @@ export {
   validateMediaUri,
   VIDEO_BIND_EVENT,
   VIDEO_INITIAL_SRC_ATTR,
+  VIDEO_PIP_ATTR,
+  VIDEO_PIP_GEN_ATTR,
   VIDEO_SESSION_ATTR,
 } from '../web/js/host.js';
 
@@ -68,6 +70,15 @@ function ensureDefaultVideo(): DefaultVideo {
           w.putI32(code);
           w.putStr(message);
           hub.emit(VideoClient.SERVICE_ID, VideoEvents.error, 0, w.toBytes());
+          return ModStatus.Ok;
+        },
+        pipChanged(_surface, sessionId, active, rejected, requestGen) {
+          const w = new WireWriter();
+          w.putU32(sessionId);
+          w.putBool(active);
+          w.putBool(rejected);
+          w.putU32(requestGen);
+          hub.emit(VideoClient.SERVICE_ID, VideoEvents.pipChanged, 0, w.toBytes());
           return ModStatus.Ok;
         },
       },

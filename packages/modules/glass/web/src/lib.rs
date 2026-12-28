@@ -11,6 +11,9 @@
 
 #![warn(missing_docs)]
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod merge;
+
 use core::fmt::Write as _;
 
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
@@ -49,56 +52,35 @@ impl GlassWebSystem {
             out.push_str("isolation:isolate;");
             return;
         }
-        let flags = row.glass_flags();
+        let flags = row.glass_flags().bits();
         let interactive = (flags & GLASS_FLAG_INTERACTIVE) != 0;
         let optics = variant.resolve_optics(row.refraction(), row.specular(), interactive);
         let tint = variant.effective_tint(row.tint());
 
-        let mut bf = String::with_capacity(96);
-        if optics.blur_sigma > 0.01 {
-            let _ = write!(bf, "blur({:.2}px)", optics.blur_sigma);
+        // Format once into the caller's scratch buffer. Both prefixed and
+        // unprefixed filters reuse the same bytes without an intermediate String.
+        out.push_str("backdrop-filter:");
+        let start = out.len();
+        let _ = write!(out, "blur({:.2}px)", optics.blur_sigma);
+        if let Some(fid) = chromium_filter_id && optics.displacement_px > 0.5 {
+            let _ = write!(out, " url(#{fid})");
         }
-        if let Some(fid) = chromium_filter_id
-            && optics.displacement_px > 0.5
-        {
-            if !bf.is_empty() {
-                bf.push(' ');
-            }
-            let _ = write!(bf, "url(#{fid})");
-        }
-        if (optics.saturation - 1.0).abs() > 0.01 {
-            if !bf.is_empty() {
-                bf.push(' ');
-            }
-            let _ = write!(bf, "saturate({:.2})", optics.saturation);
-        }
-        if (optics.brightness - 1.0).abs() > 0.005 {
-            if !bf.is_empty() {
-                bf.push(' ');
-            }
-            let _ = write!(bf, "brightness({:.2})", optics.brightness);
-        }
-        if !bf.is_empty() {
-            let _ = write!(out, "backdrop-filter:{bf};-webkit-backdrop-filter:{bf};");
-        }
-
+        let _ = write!(out, " saturate({:.2}) brightness({:.2});", optics.saturation, optics.brightness);
+        let end = out.len();
+        out.push_str("-webkit-backdrop-filter:");
+        out.extend_from_within(start..end);
+        out.push_str("--nv-glass-filter:");
+        out.extend_from_within(start..end);
+        let _ = write!(out, "--nv-glass-rim:{:.3};", optics.specular * 0.58);
         if let Some(t) = tint {
-            let a = (f32::from(t.a()) / 255.0).max(optics.base_tint_alpha);
-            let _ = write!(
-                out,
-                "background-color:rgba({},{},{},{a:.3});",
-                t.r(),
-                t.g(),
-                t.b()
-            );
-        } else if optics.base_tint_alpha > 0.005 {
-            let _ = write!(
-                out,
-                "background-color:rgba(255,255,255,{:.3});",
-                optics.base_tint_alpha
-            );
+            let _ = write!(out, "--nv-glass-wash:rgba({},{},{},{:.3});--nv-glass-dark:var(--nv-glass-wash);",
+                t.r(), t.g(), t.b(), (f32::from(t.a()) / 255.).max(optics.base_tint_alpha));
+        } else {
+            let _ = write!(out, "--nv-glass-wash:rgba(255,255,255,{:.3});--nv-glass-dark:rgba(24,24,28,{:.3});",
+                optics.base_tint_alpha, optics.base_tint_alpha);
         }
-
+        // Keep a valid fallback declaration for engines without light-dark().
+        out.push_str("background-color:var(--nv-glass-wash);background-color:light-dark(var(--nv-glass-wash),var(--nv-glass-dark));");
         let spec = optics.specular;
         if spec > 0.01 {
             let key_a = (0.58 * spec).clamp(0.0, 0.92);
@@ -131,7 +113,7 @@ impl GlassWebSystem {
         if row.variant().is_container() {
             return None;
         }
-        let flags = row.glass_flags();
+        let flags = row.glass_flags().bits();
         let interactive = (flags & GLASS_FLAG_INTERACTIVE) != 0;
         let optics = row
             .variant()
@@ -200,6 +182,7 @@ fn is_chromium_browser() -> bool {
     })
 }
 
+#[cfg(target_arch = "wasm32")]
 fn filter_id_for_node(node: NodeId, id_scope: Option<&str>) -> String {
     match id_scope {
         Some(scope) if !scope.is_empty() => format!("{scope}-nv-glass-{}", node.raw()),
@@ -217,15 +200,13 @@ impl WebTableSystem for GlassWebSystem {
     }
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        Self::format_css_with_filter(store, node, None, out);
+        // Only the live commit knows the surface's id scope. The marker supplies
+        // that exact URL when it owns a standalone displacement map.
         #[cfg(target_arch = "wasm32")]
-        let fid = if is_chromium_browser() {
-            Some(filter_id_for_node(node, None))
-        } else {
-            None
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let fid: Option<String> = None;
-        Self::format_css_with_filter(store, node, fid.as_deref(), out);
+        if is_chromium_browser() && store.try_row::<Glass>(node).is_some_and(|row| !row.variant().is_container()) {
+            out.push_str("backdrop-filter:var(--nv-glass-filter) var(--nv-glass-lens, );");
+        }
     }
 
     fn commit_node(
@@ -240,41 +221,36 @@ impl WebTableSystem for GlassWebSystem {
             return;
         };
         if row.variant().is_container() {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(root) = ctx.live_element {
+                merge::update_container(root, row.merge_group(), nativeview_glass::sanitize_merge_spacing(row.merge_spacing()));
+            }
             let _ = ctx.clear_decoration(node);
             return;
         }
         #[cfg(target_arch = "wasm32")]
         {
-            if !is_chromium_browser() {
+            let interactive = row.glass_flags().contains(GLASS_FLAG_INTERACTIVE);
+            let (depth, key, spacing) = merge::group(store, node);
+            let lens_info = is_chromium_browser().then(|| {
+                let fid = filter_id_for_node(node, ctx.id_scope());
+                let markup = Self::build_chromium_svg_filter_markup(store, node, &fid);
+                (fid, markup)
+            });
+            // Zero-cost standalone fast path: skip creating a decoration element when the node is
+            // outside any merge group, non-interactive, and has no Chromium displacement lens.
+            if depth == 0 && !interactive && lens_info.as_ref().and_then(|(_, m)| m.as_ref()).is_none() {
                 let _ = ctx.clear_decoration(node);
                 return;
             }
-            let fid = filter_id_for_node(node, ctx.id_scope());
-            let Some(inner_svg) = Self::build_chromium_svg_filter_markup(store, node, &fid) else {
-                let _ = ctx.clear_decoration(node);
-                return;
-            };
-            let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-                return;
-            };
-            let svg_el = match ctx.current_decoration_element(node) {
-                Some(el) => el,
-                None => match doc.create_element_ns(Some("http://www.w3.org/2000/svg"), "svg") {
-                    Ok(el) => el,
-                    Err(_) => return,
-                },
-            };
-            svg_el.set_inner_html(&inner_svg);
-            ctx.set_styled_decoration_element(
-                node,
-                "svg",
-                svg_el,
-                "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;",
-            );
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (ctx, filter_id_for_node(node, None));
+            let marker = ctx.current_decoration_element(node).unwrap_or_else(merge::decoration);
+            // The marker owns the lens defs as well as the group registration.
+            if let Some((fid, markup)) = lens_info {
+                merge::lens(&marker, &fid, markup.as_deref().unwrap_or_default());
+            }
+            ctx.set_styled_decoration_element(node, "nv-glass-decoration", marker.clone(),
+                "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;");
+            merge::configure(&marker, depth, key, spacing, interactive, row.merge_group() == 0);
         }
     }
 }
@@ -327,6 +303,7 @@ mod tests {
         assert!(fallback_css.contains("-webkit-backdrop-filter:"));
         assert!(fallback_css.contains("box-shadow:inset 0 1px 0 0 rgba(255,255,255,"));
         assert!(fallback_css.contains("border-radius:20.00px;"));
+        assert!(fallback_css.contains("background-color:var(--nv-glass-wash);background-color:light-dark("));
         assert!(!fallback_css.contains("url(#"));
 
         let mut chromium_css = String::new();
@@ -351,5 +328,20 @@ mod tests {
         GlassWebSystem.write_inline_css(&store, c, &mut css);
         assert_eq!(css, "isolation:isolate;");
         assert!(GlassWebSystem::build_chromium_svg_filter_markup(&store, c, "x").is_none());
+    }
+
+    #[test]
+    fn standalone_merge_group_zero_emits_clean_css_without_merge_plumbing() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        GlassSpec::regular().merge_group(0).apply_to(&mut tx, n);
+        tx.commit_into(&mut ChangeSet::default());
+
+        let mut css = String::new();
+        GlassWebSystem.write_inline_css(&store, n, &mut css);
+        assert!(css.contains("--nv-glass-wash:"));
+        assert!(css.contains("--nv-glass-filter:"));
+        assert!(!css.contains("transition:"));
     }
 }

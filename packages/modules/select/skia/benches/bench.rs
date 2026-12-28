@@ -9,7 +9,7 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_backend_skia::{CpuSkiaSurface, PluginCanvas, SkiaTableSystem};
-    use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+    use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
     use nativeview_select_skia::SelectSkiaSystem;
     use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
@@ -22,7 +22,7 @@ mod native {
                 SelectOptionItem::new("us", "United States"),
                 SelectOptionItem::new("de", "Germany"),
             ])),
-            selected_index: 1,
+            selected_index: SelectIndex(1),
             placeholder: "Choose".to_owned(),
             sizing_labels: String::new(),
             disabled: false,

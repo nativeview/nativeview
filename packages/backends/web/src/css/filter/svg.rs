@@ -45,7 +45,7 @@ fn morphology(out: &mut String, input: &str, erode: bool, x: f32, y: f32, result
 
 /// A Gaussian of deviation `sigma` along `angle_deg`: an axis-aligned `feGaussianBlur` when the
 /// angle is a multiple of 90°, else an `feConvolveMatrix` line kernel (radius `<= 12` px).
-fn directional_blur(out: &mut String, sigma: f32, angle_deg: f32) {
+fn directional_gaussian(out: &mut String, sigma: f32, angle_deg: f32) {
     let (s, c) = angle_deg.to_radians().sin_cos();
     if s.abs() < 1e-4 || c.abs() < 1e-4 {
         out.push_str("%3CfeGaussianBlur stdDeviation='");
@@ -102,7 +102,7 @@ pub(super) fn write_svg_function(f: &Filter, out: &mut String) {
         Filter::Matrix(m) => svg_url(out, |o| color_matrix(o, &m)),
         Filter::Dilate { x, y } => svg_url(out, |o| morphology(o, "SourceGraphic", false, x, y, "m")),
         Filter::Erode { x, y } => svg_url(out, |o| morphology(o, "SourceGraphic", true, x, y, "m")),
-        Filter::DirectionalBlur { angle, blur } => svg_url(out, |o| directional_blur(o, blur, angle)),
+        Filter::DirectionalBlur { angle, blur } => svg_url(out, |o| directional_gaussian(o, blur, angle)),
         Filter::DropShadow { x, y, blur, spread, color } => svg_url(out, |o| {
             morphology(o, "SourceAlpha", spread < 0.0, spread.abs(), spread.abs(), "m");
             o.push_str("%3CfeGaussianBlur in='m' stdDeviation='");

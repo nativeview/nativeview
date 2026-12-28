@@ -118,14 +118,30 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
                     session.adoptInitialPresentation(
                         controls: view.controlsEnabled,
                         posterUri: view.posterUri,
-                        sampling: view.sampling
+                        sampling: view.sampling,
+                        positionX: view.positionX,
+                        positionY: view.positionY,
+                        viewX: view.viewX,
+                        viewY: view.viewY,
+                        viewW: view.viewW,
+                        viewH: view.viewH,
+                        pip: view.pipRequested,
+                        pipRequestGen: view.activePipRequestGen
                     )
                 }
                 view.bind(player: session.player, resizeMode: session.resizeMode)
                 view.updatePresentation(
                     controls: session.controlsEnabled,
                     posterUri: session.posterUri,
-                    sampling: session.sampling
+                    sampling: session.sampling,
+                    positionX: session.positionX,
+                    positionY: session.positionY,
+                    viewX: session.viewX,
+                    viewY: session.viewY,
+                    viewW: session.viewW,
+                    viewH: session.viewH,
+                    pip: session.pipEnabled,
+                    pipRequestGen: session.pipRequestGen
                 )
             }
         }
@@ -148,6 +164,14 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             containers.removeValue(forKey: sessionId)
         } else {
             containers[sessionId] = list
+        }
+    }
+
+    func notifyContainersVideoSize(sessionId: Int, width: Int, height: Int) {
+        onMain {
+            self.forEachContainer(sessionId: sessionId) {
+                $0.updateVideoSize(width: width, height: height)
+            }
         }
     }
 
@@ -177,7 +201,7 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
                 "supportsHardwareDecode": true,
                 "supportsExternalTexture": false,
                 "supportsRateControl": true,
-                "supportsPip": false,
+                "supportsPip": VideoContainerView.isPipSupported(),
             ])
         case "createPlayer":
             let sid = Self.intValue(args, "sessionId")
@@ -193,7 +217,15 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
                 session.adoptInitialPresentation(
                     controls: existing.controlsEnabled,
                     posterUri: existing.posterUri,
-                    sampling: existing.sampling
+                    sampling: existing.sampling,
+                    positionX: existing.positionX,
+                    positionY: existing.positionY,
+                    viewX: existing.viewX,
+                    viewY: existing.viewY,
+                    viewW: existing.viewW,
+                    viewH: existing.viewH,
+                    pip: existing.pipRequested,
+                    pipRequestGen: existing.activePipRequestGen
                 )
             }
             bindLiveContainers(for: session)
@@ -233,10 +265,28 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             let controls = (args["controls"] as? NSNumber)?.boolValue ?? true
             let poster = args["posterUri"] as? String ?? ""
             let sampling = Self.intValue(args, "sampling")
+            let posX = (args["positionX"] as? NSNumber)?.doubleValue
+            let posY = (args["positionY"] as? NSNumber)?.doubleValue
+            let vx = (args["viewX"] as? NSNumber)?.doubleValue
+            let vy = (args["viewY"] as? NSNumber)?.doubleValue
+            let vw = (args["viewW"] as? NSNumber)?.doubleValue
+            let vh = (args["viewH"] as? NSNumber)?.doubleValue
+            let pip = (args["pip"] as? NSNumber)?.boolValue
+            let pipGen = (args["pipRequestGen"] as? NSNumber)?.intValue
             withPlayer(args, result: result) { session in
-                session.setPresentation(controls: controls, posterUri: poster, sampling: sampling)
+                session.setPresentation(
+                    controls: controls, posterUri: poster, sampling: sampling,
+                    positionX: posX, positionY: posY, viewX: vx, viewY: vy, viewW: vw, viewH: vh,
+                    pip: pip, pipRequestGen: pipGen
+                )
                 self.forEachContainer(sessionId: session.sessionId) {
-                    $0.updatePresentation(controls: controls, posterUri: poster, sampling: sampling)
+                    $0.updatePresentation(
+                        controls: controls, posterUri: poster, sampling: sampling,
+                        positionX: session.positionX, positionY: session.positionY,
+                        viewX: session.viewX, viewY: session.viewY,
+                        viewW: session.viewW, viewH: session.viewH,
+                        pip: session.pipEnabled, pipRequestGen: session.pipRequestGen
+                    )
                 }
             }
         case "attachView":
@@ -290,7 +340,15 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             container.updatePresentation(
                 controls: session.controlsEnabled,
                 posterUri: session.posterUri,
-                sampling: session.sampling
+                sampling: session.sampling,
+                positionX: session.positionX,
+                positionY: session.positionY,
+                viewX: session.viewX,
+                viewY: session.viewY,
+                viewW: session.viewW,
+                viewH: session.viewH,
+                pip: session.pipEnabled,
+                pipRequestGen: session.pipRequestGen
             )
         }
     }

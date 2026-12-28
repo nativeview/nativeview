@@ -4,9 +4,11 @@
 //! mapping (with optional animated transform override), `display: contents` flattening, and
 //! DOM ancestor bubbling.
 
+use std::sync::Arc;
+
 use nativeview_engine::LayoutRect;
 use nativeview_store::{Length, NodeId, NodeStore};
-use nativeview_tables::layout_ext::compute_sticky_offset;
+use nativeview_tables::layout_ext::{compute_sticky_offset_directed, LayoutDirection};
 use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::{Interaction, Layout as NvLayout, Overlay, Position};
 use nativeview_tables::transform::Transform2D;
@@ -60,79 +62,91 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     pub(crate) fn sticky_delta_of_box(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
-        if !store.is_live(id) {
-            return (0.0, 0.0);
-        }
-        let l = store.row::<NvLayout>(id);
-        // Position and insets through the cascade, in one visit.
-        let (mut position, mut top, mut right, mut bottom, mut left) =
-            (l.position(), l.inset_top(), l.inset_right(), l.inset_bottom(), l.inset_left());
-        self.style_cascade().visit(store, id, |_, pv| {
-            position = pv.get_prop(NvLayout::POSITION).unwrap_or(position);
-            top = pv.get_prop(NvLayout::INSET_TOP).unwrap_or(top);
-            right = pv.get_prop(NvLayout::INSET_RIGHT).unwrap_or(right);
-            bottom = pv.get_prop(NvLayout::INSET_BOTTOM).unwrap_or(bottom);
-            left = pv.get_prop(NvLayout::INSET_LEFT).unwrap_or(left);
-        });
-        if position != Position::Sticky {
-            return (0.0, 0.0);
-        }
-        let Some(node_rect) = self.layout.layout_of(id) else {
-            return (0.0, 0.0);
+        if !store.is_live(id) { return (0.0, 0.0); }
+        let cascade = self.style_cascade();
+        let read_props = |nid: NodeId| {
+            let l = store.row::<NvLayout>(nid);
+            let (mut pos, mut t, mut r, mut b, mut lf) =
+                (l.position(), l.inset_top(), l.inset_right(), l.inset_bottom(), l.inset_left());
+            cascade.visit(store, nid, |_, pv| {
+                pos = pv.get_prop(NvLayout::POSITION).unwrap_or(pos);
+                t = pv.get_prop(NvLayout::INSET_TOP).unwrap_or(t);
+                r = pv.get_prop(NvLayout::INSET_RIGHT).unwrap_or(r);
+                b = pv.get_prop(NvLayout::INSET_BOTTOM).unwrap_or(b);
+                lf = pv.get_prop(NvLayout::INSET_LEFT).unwrap_or(lf);
+            });
+            (pos, t, r, b, lf)
         };
-        let Some(parent_id) = self.box_parent(store, id) else {
-            return (0.0, 0.0);
-        };
-        let Some(cb_rect) = self.layout.layout_of(parent_id) else {
-            return (0.0, 0.0);
-        };
+        if read_props(id).0 != Position::Sticky { return (0.0, 0.0); }
+        let Some(parent_id) = self.box_parent(store, id) else { return (0.0, 0.0); };
 
-        let mut scroller = parent_id;
+        let (mut scroller, mut found_scroller, mut scroll) =
+            (NodeId::ROOT, false, (0.0f32, 0.0f32));
+        let mut anc_chain = [NodeId::ROOT; MAX_TREE_DEPTH];
+        let mut anc_len = 0usize;
         let mut cur = Some(parent_id);
-        let mut scroll = (0.0f32, 0.0f32);
-        let mut steps = 0usize;
-        while let Some(anc) = cur {
-            if steps > MAX_TREE_DEPTH {
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(anc) = cur else { break };
+            if self.scroll.contains(anc) || cascade.is_sticky_scroll_box(store, anc) {
+                scroller = anc;
+                scroll = self.compositor_scroll_shift(store, anc);
+                found_scroller = true;
                 break;
             }
-            steps += 1;
-            let raw = anc;
-            let has_offset = self.scroll.contains(raw);
-            let is_scroll = self.is_scroll_container(store, anc);
-            if has_offset || is_scroll {
-                scroller = anc;
-                scroll = self.compositor_scroll_offset(raw);
-                break;
+            if read_props(anc).0 == Position::Sticky && anc_len < MAX_TREE_DEPTH {
+                anc_chain[anc_len] = anc;
+                anc_len += 1;
             }
             cur = self.box_parent(store, anc);
         }
+        if !found_scroller { scroll = self.compositor_scroll_shift(store, NodeId::ROOT); }
 
-        let vp_rect = self.layout.layout_of(scroller).unwrap_or(LayoutRect {
-            x: 0.0,
-            y: 0.0,
-            width: self.viewport.width,
-            height: self.viewport.height,
+        let vp = self.layout.layout_of(scroller).unwrap_or(LayoutRect {
+            x: 0.0, y: 0.0, width: self.viewport.width, height: self.viewport.height,
         });
-        let (cq_w, cq_h) = self.layout.committed_cq_basis(id);
-        let resolve = |len: Length, vp_axis: f32| {
-            len.resolve_with_container(vp_axis, cq_w, cq_h).map_or(
-                nativeview_abi::Dimension::Auto,
-                nativeview_abi::Dimension::Points,
+        let is_rtl = cascade.is_rtl(store, scroller);
+        let dir = if is_rtl { LayoutDirection::Rtl } else { LayoutDirection::Ltr };
+        let (vw, vh) = (self.viewport.width, self.viewport.height);
+
+        let eval_one = |nid: NodeId, p_id: NodeId, shift: (f32, f32)| -> (f32, f32) {
+            let (pos, t, r, b, lf) = read_props(nid);
+            if pos != Position::Sticky { return (0.0, 0.0); }
+            let Some(nr) = self.layout.layout_of(nid) else { return (0.0, 0.0); };
+            let cb = if p_id == scroller {
+                super::scroll::extent::compute_scroll_content_size_rtl(
+                    store, |n| self.layout.layout_of(n), |n| cascade.display(store, n), scroller, is_rtl,
+                ).map_or(vp, |(cw, ch)| LayoutRect {
+                    x: if is_rtl { vp.x + vp.width - cw } else { vp.x }, y: vp.y, width: cw, height: ch,
+                })
+            } else {
+                let Some(pr) = self.layout.layout_of(p_id) else { return (0.0, 0.0); };
+                pr
+            };
+            let (cq_w, cq_h) = self.layout.committed_cq_basis(nid);
+            let res = |len: Length, axis: f32| {
+                len.resolve_with_container(axis, cq_w, cq_h)
+                    .or_else(|| len.resolve_viewport(vw, vh, vh, vh, vh))
+                    .map_or(nativeview_abi::Dimension::Auto, nativeview_abi::Dimension::Points)
+            };
+            let insets = nativeview_tables::layout_ext::PositionInsets {
+                top: res(t, vp.height), right: res(r, vp.width), bottom: res(b, vp.height), left: res(lf, vp.width),
+            };
+            compute_sticky_offset_directed(
+                (nr.x + shift.0, nr.y + shift.1, nr.width, nr.height),
+                (cb.x + shift.0, cb.y + shift.1, cb.width, cb.height),
+                (vp.x, vp.y, vp.width, vp.height), scroll, insets, dir,
             )
         };
-        let insets = nativeview_tables::layout_ext::PositionInsets {
-            top: resolve(top, vp_rect.height),
-            right: resolve(right, vp_rect.width),
-            bottom: resolve(bottom, vp_rect.height),
-            left: resolve(left, vp_rect.width),
-        };
-        compute_sticky_offset(
-            (node_rect.x, node_rect.y, node_rect.width, node_rect.height),
-            (cb_rect.x, cb_rect.y, cb_rect.width, cb_rect.height),
-            (vp_rect.x, vp_rect.y, vp_rect.width, vp_rect.height),
-            scroll,
-            insets,
-        )
+
+        let mut anc_shift = (0.0f32, 0.0f32);
+        for &anc in anc_chain[..anc_len].iter().rev() {
+            if let Some(ap) = self.box_parent(store, anc) {
+                let d = eval_one(anc, ap, anc_shift);
+                anc_shift.0 += d.0;
+                anc_shift.1 += d.1;
+            }
+        }
+        eval_one(id, parent_id, anc_shift)
     }
 
     /// Reads the `Transform2D` of `id` merged word-by-word across `base -> @media -> @container -> state`,
@@ -471,11 +485,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         ov: impl HitOverrides,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
+        let accepts_non_inert = |id: NodeId| {
+            !nativeview_engine::is_subtree_inert(store, id)
+                && !nativeview_engine::is_subtree_until_found(store, id)
+                && accepts(id)
+        };
         let walk = PlanHitWalk { scene: self, store, plan, ov, outsets: scene_has_hit_outsets(self, store) };
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
                 let stop_at = (!tl.is_promoted).then_some(tl.node_id);
-                return bubble_dom_ancestors(store, hit_box, stop_at, &accepts);
+                return bubble_dom_ancestors(store, hit_box, stop_at, &accepts_non_inert);
             }
             // A modal and a non-modal backdrop scrim both block pointers to everything painted
             // below them. Only a modal makes that content inert (`is_inert_under_modal`: focus,
@@ -486,33 +505,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         let root_scope = plan.root?;
         let hit_box = walk.walk_scope(root_scope, (x, y))?;
-        bubble_dom_ancestors(store, hit_box, None, &accepts)
+        bubble_dom_ancestors(store, hit_box, None, &accepts_non_inert)
     }
 
-    /// Hit-tests `(x, y)` allowing backends to supply an animated `Transform2D` override per node
-    /// while reusing the cached zero-alloc [`StackingPlan`] and detecting live `identity <->
-    /// non-identity` animated transform transitions even without a store commit.
+    /// Hit-tests `(x, y)` allowing backends to supply an animated `Transform2D` override per node.
     pub fn hit_test_where_with_transform(
-        &self,
-        store: &NodeStore,
-        x: f32,
-        y: f32,
+        &self, store: &NodeStore, x: f32, y: f32,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         self.hit_test_where_with_overrides(store, x, y, TransformOverrides(resolve_transform), accepts)
     }
 
-    /// Like [`Self::hit_test_where_with_transform`], resolving every live override channel of
-    /// `ov` ([`HitOverrides`]), its promoted nodes included, on the cached plan (rebuilt only when
-    /// a transform, clip override, or promotion flips; zero allocations once warm).
+    /// Like [`Self::hit_test_where_with_transform`], resolving every live override channel of `ov`.
     pub fn hit_test_where_with_overrides(
-        &self,
-        store: &NodeStore,
-        x: f32,
-        y: f32,
-        ov: impl HitOverrides,
-        accepts: impl Fn(NodeId) -> bool,
+        &self, store: &NodeStore, x: f32, y: f32, ov: impl HitOverrides, accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
         // Normalize guaranteed-empty `(HitOverrideSourceId::EMPTY, 0)` (e.g. `NoFrameHooks`) to
@@ -555,5 +562,46 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let result = self.hit_test_with_plan_and_overrides(store, &plan, x, y, &ov, accepts);
         self.stacking_cache.set(plan);
         result
+    }
+
+    /// Hit-tests `(x, y)` inside `root`'s subtree using `PlanHitWalk` with full transform,
+    /// rounded-clip, `clip-path`, and `HitOverrides` support (clears & invalidates document cache
+    /// afterwards while preserving capacity, so subsequent full-scene queries never miss siblings).
+    pub fn hit_test_subtree_with_overrides(
+        &self, store: &NodeStore, root: NodeId, x: f32, y: f32, ov: impl HitOverrides, accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
+        let mut plan = self.stacking_cache.take();
+        let style = SceneStackingStyleSource::new(self.style_cascade(), HitStackingOverrides(&ov));
+        plan.build_from_root(store, root, &style);
+        let result = plan.root.and_then(|root_scope| {
+            let walk = PlanHitWalk { scene: self, store, plan: &plan, ov: &ov, outsets: scene_has_hit_outsets(self, store) };
+            bubble_dom_ancestors(store, walk.walk_scope(root_scope, (x, y))?, Some(root), &accepts)
+        });
+        plan.clear();
+        self.stacking_cache_key.set(super::StackingCacheKey::default());
+        self.stacking_cache_overrides.set(StackingOverrideState::Unkeyed);
+        self.stacking_cache.set(plan);
+        result
+    }
+
+    /// Mirrors `other`'s `TextMeasurer`, `LeafMeasureHook`s, and `LeafHitTestHook`s into `self`.
+    pub fn copy_hooks_from<Other: StoreLayoutEngine>(&mut self, other: &LaidOutScene<Other>) {
+        if !Arc::ptr_eq(&self.text_measurer, &other.text_measurer) {
+            self.set_text_measurer(Arc::clone(&other.text_measurer));
+        }
+        let m_rem = self.measure_hooks.registered_mask() & !other.measure_hooks.registered_mask();
+        for s in nativeview_store::TableSet(m_rem).iter_slots() { self.unregister_measure_hook(s); }
+        for &s in other.measure_hooks.order_slots() {
+            if let Some(h) = other.measure_hooks.get(s) && !self.measure_hooks.get(s).is_some_and(|c| Arc::ptr_eq(c, h)) {
+                self.register_measure_hook(s, Arc::clone(h));
+            }
+        }
+        let h_rem = self.hit_test_hooks.registered_mask() & !other.hit_test_hooks.registered_mask();
+        for s in nativeview_store::TableSet(h_rem).iter_slots() { self.unregister_hit_test_hook(s); }
+        for &s in other.hit_test_hooks.order_slots() {
+            if let Some(h) = other.hit_test_hooks.get(s) && !self.hit_test_hooks.get(s).is_some_and(|c| Arc::ptr_eq(c, h)) {
+                self.register_hit_test_hook(s, Arc::clone(h));
+            }
+        }
     }
 }

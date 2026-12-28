@@ -42,12 +42,23 @@
 
 use std::path::{Path, PathBuf};
 
-use nativeview_icons::{split_icon_id, IconPack};
+use nativeview_icons::IconPack;
 use nativeview_svg::macro_support::{
-    compile_error, group, ident, parse_plain_string, path, punct, single_string_arg,
-    static_words_block, svg_picture_block, PictureBinding,
+    bake_pack_archive, bake_pack_item, compile_error, group, ident, parse_pack_item_args, path,
+    punct, single_string_arg, static_words_block, svg_picture_block, BakedPackArchive,
+    BakedPackItem, PackMacroConfig, PictureBinding,
 };
 use proc_macro::{Delimiter, Literal, TokenStream, TokenTree};
+
+const ICON_MACRO_CFG: PackMacroConfig = PackMacroConfig {
+    macro_name: "icon!",
+    item_kind: "icon",
+    example_id: "lucide:search",
+    ext: "nvpack",
+    env_var: "NV_ICONS_DIR",
+    subdirs: &["assets/icons", ".nativeview/icons"],
+    fetch_cmd: "nv icons fetch",
+};
 
 /// `icon!("lucide:search")` or `icon!("lucide:search", pack = "assets/icons/lucide.nvpack")`:
 /// resolves a single icon from an `NVIP` `.nvpack` file at compile time and expands to a `const`
@@ -70,7 +81,7 @@ use proc_macro::{Delimiter, Literal, TokenStream, TokenTree};
 /// ```
 #[proc_macro]
 pub fn icon(input: TokenStream) -> TokenStream {
-    parse_icon_args(input)
+    parse_pack_item_args(input, &ICON_MACRO_CFG)
         .and_then(|(id, explicit_pack)| {
             let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
                 .map(PathBuf::from)
@@ -104,22 +115,7 @@ pub fn icon_pack(input: TokenStream) -> TokenStream {
         .map_or_else(|e| compile_error(&e), emit_baked_pack)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct BakedIcon {
-    path: String,
-    full_id: String,
-    flags: u32,
-    words: Vec<u32>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct BakedPack {
-    path: String,
-    prefix: String,
-    words: Vec<u32>,
-}
-
-fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
+fn emit_baked_icon(baked: BakedPackItem) -> TokenStream {
     let mut tail = Vec::new();
     tail.push(ident("const"));
     tail.push(ident("ICON"));
@@ -149,7 +145,7 @@ fn emit_baked_icon(baked: BakedIcon) -> TokenStream {
     svg_picture_block(&[baked.path], &baked.words, PictureBinding::Static, tail)
 }
 
-fn emit_baked_pack(baked: BakedPack) -> TokenStream {
+fn emit_baked_pack(baked: BakedPackArchive) -> TokenStream {
     let mut tail = Vec::with_capacity(32);
     tail.push(ident("const"));
     tail.push(ident("PACK"));
@@ -176,141 +172,16 @@ fn emit_baked_pack(baked: BakedPack) -> TokenStream {
     static_words_block(&[baked.path], &baked.words, tail)
 }
 
-fn parse_icon_args(input: TokenStream) -> Result<(String, Option<String>), String> {
-    let mut tokens = input.into_iter();
-    let Some(first) = tokens.next() else {
-        return Err(r#"icon! takes an icon id like icon!("lucide:search")"#.into());
-    };
-    let id = parse_plain_string(first, "icon!")?;
-    let Some(next) = tokens.next() else {
-        return Ok((id, None));
-    };
-    let TokenTree::Punct(p) = next else {
-        return Err(r#"icon! expected `, pack = "path.nvpack"` after icon id"#.into());
-    };
-    if p.as_char() != ',' {
-        return Err(r#"icon! expected `, pack = "path.nvpack"` after icon id"#.into());
-    }
-    let Some(TokenTree::Ident(key)) = tokens.next() else {
-        return Err(r#"icon! expected `pack = "path.nvpack"`"#.into());
-    };
-    if key.to_string() != "pack" {
-        return Err(format!("icon! unknown option `{key}` (only `pack` is supported)"));
-    }
-    let Some(TokenTree::Punct(eq)) = tokens.next() else {
-        return Err(r#"icon! expected `=` after `pack`"#.into());
-    };
-    if eq.as_char() != '=' {
-        return Err(r#"icon! expected `=` after `pack`"#.into());
-    }
-    let Some(val) = tokens.next() else {
-        return Err(r#"icon! expected string literal path after `pack =`"#.into());
-    };
-    let pack = parse_plain_string(val, "icon!")?;
-    if tokens.next().is_some() {
-        return Err("icon! unexpected trailing tokens".into());
-    }
-    Ok((id, Some(pack)))
-}
-
-fn resolve_pack_path(
-    prefix: &str,
-    explicit_pack: Option<&str>,
-    manifest_dir: &Path,
-) -> Result<PathBuf, String> {
-    if let Some(rel) = explicit_pack {
-        let p = manifest_dir.join(rel);
-        if p.is_file() {
-            return Ok(p);
-        }
-        return Err(format!("icon pack not found at {}", p.display()));
-    }
-    let filename = format!("{prefix}.nvpack");
-    if let Ok(env_dir) = std::env::var("NV_ICONS_DIR")
-        && !env_dir.is_empty()
-    {
-        let p = PathBuf::from(&env_dir).join(&filename);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    for ancestor in manifest_dir.ancestors() {
-        for sub in ["assets/icons", ".nativeview/icons"] {
-            let p = ancestor.join(sub).join(&filename);
-            if p.is_file() {
-                return Ok(p);
-            }
-        }
-    }
-    Err(format!(
-        "could not find `{filename}` in $NV_ICONS_DIR, `assets/icons/`, or `.nativeview/icons/` \
-         (run `nv icons fetch {prefix}` or pass `pack = \"path/to/{filename}\"`)"
-    ))
-}
-
 fn bake_icon(
     full_id: &str,
     explicit_pack: Option<&str>,
     manifest_dir: &Path,
-) -> Result<BakedIcon, String> {
-    let Some((prefix, name)) = split_icon_id(full_id) else {
-        return Err(format!(
-            "invalid icon id {full_id:?}: expected lowercase `\"<prefix>:<name>\"` (e.g. \"lucide:search\")"
-        ));
-    };
-    let pack_path = resolve_pack_path(prefix, explicit_pack, manifest_dir)?;
-    let shown = pack_path.display();
-    let bytes = std::fs::read(&pack_path).map_err(|e| format!("{shown}: {e}"))?;
-    let pack = IconPack::parse(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-    if pack.prefix() != prefix {
-        return Err(format!(
-            "{shown}: pack prefix {:?} does not match icon id {full_id:?}",
-            pack.prefix()
-        ));
-    }
-    let Some(entry) = pack.lookup_name(name) else {
-        let suggestions = pack.suggest(name, 3);
-        let hint = if suggestions.is_empty() {
-            String::new()
-        } else {
-            let formatted: Vec<String> = suggestions
-                .into_iter()
-                .map(|s| format!("\"{prefix}:{s}\""))
-                .collect();
-            format!("; did you mean {}?", formatted.join(", "))
-        };
-        return Err(format!("icon {full_id:?} not found in {shown}{hint}"));
-    };
-    let mut words = Vec::with_capacity(entry.word_len.as_usize());
-    if !pack.read_words_into(entry, &mut words) {
-        return Err(format!("{shown}: failed to read icon {full_id:?} blob words"));
-    }
-    let path_str = pack_path
-        .to_str()
-        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-        .to_owned();
-    Ok(BakedIcon {
-        path: path_str,
-        full_id: full_id.to_owned(),
-        flags: entry.flags.0,
-        words,
-    })
+) -> Result<BakedPackItem, String> {
+    bake_pack_item::<IconPack<'static>>(full_id, explicit_pack, manifest_dir, &ICON_MACRO_CFG)
 }
 
-fn bake_pack(pack_path: &Path) -> Result<BakedPack, String> {
-    let shown = pack_path.display();
-    let bytes = std::fs::read(pack_path).map_err(|e| format!("{shown}: {e}"))?;
-    let pack = IconPack::parse(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-    let prefix = pack.prefix().to_owned();
-    let path_str = pack_path
-        .to_str()
-        .ok_or_else(|| format!("{shown}: path is not valid UTF-8"))?
-        .to_owned();
-    Ok(BakedPack {
-        path: path_str,
-        prefix,
-        words: pack.to_words(),
-    })
+fn bake_pack(pack_path: &Path) -> Result<BakedPackArchive, String> {
+    bake_pack_archive::<IconPack<'static>>(pack_path)
 }
 
 #[cfg(test)]

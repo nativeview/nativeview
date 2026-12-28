@@ -3,12 +3,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_store::NodeId;
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{ScrollEvent, ScrollEventInput};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::Scroll;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use super::scroll_dom::read_scroll_xy_f64;
-use crate::events::ProgrammaticScrollGuard;
+use crate::events::{EventSinks, ProgrammaticScrollGuard, WebEventState};
 
 struct HeldScroll {
     node: NodeId,
@@ -20,7 +23,14 @@ struct HeldScroll {
 
 impl HeldScroll {
     /// Moves on towards the target. `false` once it is reached or the user took over.
-    fn follow(&mut self, guard: &RefCell<ProgrammaticScrollGuard>) -> bool {
+    /// Always queues events without invoking the host callback so callers drop `held.borrow_mut()`
+    /// before notifying a potentially re-entrant `on_event` handler.
+    fn follow(
+        &mut self,
+        guard: &RefCell<ProgrammaticScrollGuard>,
+        sinks: &EventSinks,
+        emitted: &mut bool,
+    ) -> bool {
         let now = read_scroll_xy_f64(&self.el);
         let taken_over = |now: f64, reached: f64, max: i32| {
             // Content that shrank pulls the offset back to its end by itself.
@@ -35,8 +45,18 @@ impl HeldScroll {
         }
         self.el.scroll_to_with_x_and_y(self.target.0, self.target.1);
         self.reached = read_scroll_xy_f64(&self.el);
-        if self.reached != now {
+        if (self.reached.0 - now.0).abs() > 1e-4 || (self.reached.1 - now.1).abs() > 1e-4 {
             guard.borrow_mut().record(self.node, self.reached.0, self.reached.1);
+            if sinks.state.borrow().listens::<Scroll>(self.node, ScrollEvent::Scroll) {
+                let (node, lx, ly) = (self.node, self.reached.0 as f32, self.reached.1 as f32);
+                let (sw, sh) = (self.el.scroll_width() as f32, self.el.scroll_height() as f32);
+                sinks.queue(|q, surface, timestamp| {
+                    q.push_scroll(ScrollEventInput {
+                        surface, node, timestamp, x: lx, y: ly, content_width: sw, content_height: sh,
+                    });
+                });
+                *emitted = true;
+            }
         }
         (self.reached.0 - self.target.0).abs() > 1.0 || (self.reached.1 - self.target.1).abs() > 1.0
     }
@@ -53,11 +73,12 @@ impl Drop for GrowthObserver {
     }
 }
 
-/// The held requests of one surface. Watches their content only while there are any.
+/// The held requests and initial-scroll-seed tracking of one surface.
 #[derive(Default)]
 pub(crate) struct HeldScrolls {
     held: Rc<RefCell<Vec<HeldScroll>>>,
     growth: Option<GrowthObserver>,
+    seeded_gen: Vec<u32>,
 }
 
 impl HeldScrolls {
@@ -68,6 +89,7 @@ impl HeldScrolls {
         el: &web_sys::Element,
         target: (f64, f64),
         guard: &Rc<RefCell<ProgrammaticScrollGuard>>,
+        sinks: &EventSinks,
     ) {
         self.release(node);
         let reached = read_scroll_xy_f64(el);
@@ -75,7 +97,34 @@ impl HeldScrolls {
             return;
         }
         self.held.borrow_mut().push(HeldScroll { node, el: el.clone(), target, reached });
-        self.follow_commit(guard);
+        self.follow_commit(guard, sinks);
+    }
+
+    /// Marks `id` seeded for its current generation and queues one committed `ScrollEvent::Scroll`
+    /// snapshot when `state` listens to it (deduping with [`Self::seed_newly_subscribed`] in the
+    /// same commit).
+    pub(crate) fn queue_committed_scroll(
+        &mut self,
+        id: NodeId,
+        el: &web_sys::Element,
+        state: &WebEventState,
+        sinks: &EventSinks,
+    ) {
+        if !state.listens::<Scroll>(id, ScrollEvent::Scroll) {
+            return;
+        }
+        let idx = id.index();
+        if self.seeded_gen.len() <= idx {
+            self.seeded_gen.resize(idx + 1, 0);
+        }
+        self.seeded_gen[idx] = u32::from(id.generation()) + 1;
+        let (lx, ly) = read_scroll_xy_f64(el);
+        let (sw, sh) = (el.scroll_width() as f32, el.scroll_height() as f32);
+        sinks.queue(|q, surface, timestamp| {
+            q.push_scroll(ScrollEventInput {
+                surface, node: id, timestamp, x: lx as f32, y: ly as f32, content_width: sw, content_height: sh,
+            });
+        });
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
@@ -85,23 +134,95 @@ impl HeldScrolls {
     pub(crate) fn clear(&mut self) {
         self.held.borrow_mut().clear();
         self.growth = None;
+        self.seeded_gen.clear();
+    }
+
+    /// Queues one initial `ScrollEvent::Scroll` snapshot for any connected element that newly
+    /// gained a `ScrollEvent::Scroll` listener in `changes`, independent of `layout_events_used()`.
+    pub(crate) fn seed_newly_subscribed(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        state: &WebEventState,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        sinks: &EventSinks,
+    ) {
+        for &id in &changes.removed {
+            if let Some(slot) = self.seeded_gen.get_mut(id.index()) {
+                *slot = 0;
+            }
+        }
+        let Some(tc) = changes.table(Scroll::slot()) else { return; };
+        for &id in &tc.detached {
+            if let Some(slot) = self.seeded_gen.get_mut(id.index()) {
+                *slot = 0;
+            }
+        }
+        for &id in &tc.nodes {
+            if !store.is_live(id) { continue; }
+            let idx = id.index();
+            if !state.listens::<Scroll>(id, ScrollEvent::Scroll) {
+                if let Some(slot) = self.seeded_gen.get_mut(idx) {
+                    *slot = 0;
+                }
+                continue;
+            }
+            let gen_tag = u32::from(id.generation()) + 1;
+            if self.seeded_gen.get(idx).copied().unwrap_or(0) == gen_tag {
+                continue;
+            }
+            let Some(el) = live_elements.get(&id).filter(|el| el.is_connected()) else {
+                continue;
+            };
+            if self.seeded_gen.len() <= idx {
+                self.seeded_gen.resize(idx + 1, 0);
+            }
+            self.seeded_gen[idx] = gen_tag;
+            let (lx, ly) = read_scroll_xy_f64(el);
+            let sw = el.scroll_width() as f32;
+            let sh = el.scroll_height() as f32;
+            sinks.queue(|q, surface, timestamp| {
+                q.push_scroll(ScrollEventInput {
+                    surface,
+                    node: id,
+                    timestamp,
+                    x: lx as f32,
+                    y: ly as f32,
+                    content_width: sw,
+                    content_height: sh,
+                });
+            });
+        }
     }
 
     /// Runs after every commit: new content is followed at once, content that grows by itself
     /// later (an image, a font) is watched.
-    pub(crate) fn follow_commit(&mut self, guard: &Rc<RefCell<ProgrammaticScrollGuard>>) {
+    pub(crate) fn follow_commit(
+        &mut self,
+        guard: &Rc<RefCell<ProgrammaticScrollGuard>>,
+        sinks: &EventSinks,
+    ) {
         if self.held.borrow().is_empty() {
             self.growth = None;
             return;
         }
-        self.held.borrow_mut().retain_mut(|h| h.follow(guard));
+        let mut queued = false;
+        self.held.borrow_mut().retain_mut(|h| h.follow(guard, sinks, &mut queued));
         let growth = match &mut self.growth {
             Some(growth) => growth,
             slot => {
                 let held = Rc::clone(&self.held);
                 let guard = Rc::clone(guard);
+                let sinks = sinks.clone();
                 let callback = Closure::<dyn FnMut()>::new(move || {
-                    held.borrow_mut().retain_mut(|h| h.follow(&guard));
+                    let mut any_queued = false;
+                    {
+                        let Ok(mut list) = held.try_borrow_mut() else { return; };
+                        list.retain_mut(|h| h.follow(&guard, &sinks, &mut any_queued));
+                    }
+                    if any_queued {
+                        sinks.emit(|_, _, _| {});
+                    }
                 });
                 let Ok(observer) = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref())
                 else {

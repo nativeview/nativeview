@@ -1,5 +1,5 @@
 use super::*;
-use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
+use nativeview_backend_skia::{CompositorTableSystem, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer};
 use nativeview_store::{ChangeSet, Length};
 use nativeview_tables::tables::{Direction, Display, Layout};
 
@@ -328,6 +328,10 @@ fn slider_skia_fluid_capsule_expands_on_press_and_has_no_thumb() {
 
     // Rest fluid capsule (7px tall centered at y=14 -> y in 10.5..17.5):
     // no circular white thumb at x=80, and y=8 stays black (clear).
+    {
+        let warmup = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+        assert!(SliderSkiaSystem.paint(&store, rest, &warmup));
+    }
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
     let (drew, allocs) =
@@ -432,6 +436,10 @@ fn slider_skia_bidirectional_neutral_fill_and_ticks_zero_alloc() {
     let mut buf = PixelBuffer::new(160, 28);
 
     // Fluid bidirectional fill.
+    {
+        let warmup = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
+        assert!(SliderSkiaSystem.paint(&store, fluid_neutral, &warmup));
+    }
     surf.canvas().clear(Color::BLACK);
     let target = PluginCanvas::new(surf.canvas(), 160.0, 28.0, Rgba::WHITE);
     let (drew, allocs) = nativeview_test_support::count_allocs(|| {

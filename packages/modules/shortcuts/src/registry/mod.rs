@@ -4,17 +4,29 @@
 //! - [`ShortcutRegistry::resolve`] (UI dispatch in `nativeview-ui`), and
 //! - `WebEventState::matches_prevent_default_shortcut` (synchronous Web `preventDefault()`).
 
+mod chord;
 mod conflicts;
+mod dispatch;
 mod spec;
 
+use std::borrow::Cow;
+
+use nativeview_abi::NodeId;
+
+pub use chord::{
+    ActiveShortcutInfo, PackedChord, ShortcutRegistration, ShortcutResolution, ShortcutSequence,
+    DEFAULT_CHORD_TIMEOUT_MS, MAX_CHORD_STEPS,
+};
 pub use conflicts::{detect_shortcut_conflicts, ShortcutConflict};
 #[cfg(feature = "devtools")]
 pub(crate) use conflicts::format_rule_labels;
 pub use spec::{
-    KeyTrigger, PackedShortcutRule, ShortcutInput, ShortcutInputPolicy, ShortcutSpec,
+    KeyTrigger, PackedShortcutRule, ShortcutControlPolicy, ShortcutInput, ShortcutInputPolicy,
+    ShortcutSpec,
 };
 
-use crate::bindings::MAX_SHORTCUT_BINDINGS;
+use chord::{ChordCandidate, ChordState};
+
 use crate::keys::PlatformKeyStyle;
 
 /// Typed handle identifying a mounted shortcut scope (`#[repr(transparent)]`).
@@ -42,11 +54,47 @@ struct ScopeEntry {
     blocks_lower_scopes: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct BindingEntry {
     id: ShortcutId,
     scope: ShortcutScopeId,
-    rule: PackedShortcutRule,
+    primary: PackedChord,
+    alternatives: Vec<PackedChord>,
+    group: Cow<'static, str>,
+    label: Cow<'static, str>,
+    capture: bool,
+    within: Option<NodeId>,
+}
+
+impl BindingEntry {
+    #[inline]
+    fn first_rule(&self) -> PackedShortcutRule {
+        self.primary.first()
+    }
+
+    #[inline]
+    fn chord_at(&self, alt_index: u32) -> Option<PackedChord> {
+        if alt_index == 0 {
+            Some(self.primary)
+        } else {
+            self.alternatives.get((alt_index - 1) as usize).copied()
+        }
+    }
+
+    #[inline]
+    fn matches_single(
+        &self,
+        input: &ShortcutInput<'_>,
+        platform: PlatformKeyStyle,
+    ) -> Option<PackedShortcutRule> {
+        if self.primary.is_single() && self.primary.first().matches_non_ime(input, platform) {
+            return Some(self.primary.first());
+        }
+        self.alternatives
+            .iter()
+            .find(|alt| alt.is_single() && alt.first().matches_non_ime(input, platform))
+            .map(|alt| alt.first())
+    }
 }
 
 /// Deterministic, priority-scoped keyboard shortcut registry with zero-allocation resolution.
@@ -73,6 +121,8 @@ pub struct ShortcutRegistry {
     /// Kept sorted in dispatch order: `(priority DESC, order DESC)`.
     scopes: Vec<ScopeEntry>,
     bindings: Vec<BindingEntry>,
+    chord_state: ChordState,
+    chord_scratch: Vec<ChordCandidate>,
 }
 
 impl ShortcutRegistry {
@@ -103,6 +153,9 @@ impl ShortcutRegistry {
             .scopes
             .partition_point(|s| (s.priority, s.order) > (entry.priority, entry.order));
         self.scopes.insert(pos, entry);
+        if active && blocks_lower_scopes {
+            self.chord_state.clear();
+        }
         id
     }
 
@@ -137,6 +190,9 @@ impl ShortcutRegistry {
                 .partition_point(|s| (s.priority, s.order) > (updated.priority, updated.order));
             self.scopes.insert(pos, updated);
         }
+        if !active || (active && blocks_lower_scopes) || cur.priority != priority {
+            self.chord_state.clear();
+        }
         true
     }
 
@@ -147,7 +203,11 @@ impl ShortcutRegistry {
             return false;
         };
         let changed = scope.active != active;
+        let blocks = scope.blocks_lower_scopes;
         scope.active = active;
+        if changed && (!active || blocks) {
+            self.chord_state.clear();
+        }
         changed
     }
 
@@ -158,31 +218,75 @@ impl ShortcutRegistry {
         };
         self.scopes.remove(idx);
         self.bindings.retain(|b| b.scope != id);
+        self.chord_state.clear();
         true
     }
 
-    /// Registers a shortcut binding inside `scope` and returns its typed [`ShortcutId`].
+    /// Registers a single-key shortcut binding inside `scope` and returns its typed [`ShortcutId`].
     pub fn register(&mut self, scope: ShortcutScopeId, spec: ShortcutSpec) -> ShortcutId {
+        self.register_with(scope, ShortcutRegistration::new(spec))
+    }
+
+    /// Registers a full [`ShortcutRegistration`] (chords, alternatives, `group`/`label`, `capture`,
+    /// `within`) inside `scope` and returns its typed [`ShortcutId`].
+    pub fn register_with(
+        &mut self,
+        scope: ShortcutScopeId,
+        reg: ShortcutRegistration,
+    ) -> ShortcutId {
         let id = ShortcutId(self.next_binding.0.wrapping_add(1).max(1));
         self.next_binding = id;
         self.bindings.push(BindingEntry {
             id,
             scope,
-            rule: spec.pack(),
+            primary: reg.primary.pack(),
+            alternatives: reg.alternatives.iter().map(ShortcutSequence::pack).collect(),
+            group: reg.group,
+            label: reg.label,
+            capture: reg.capture,
+            within: reg.within,
         });
         id
     }
 
     /// Updates an existing binding's [`ShortcutSpec`]. Returns `true` if the packed rule changed.
     pub fn update_binding(&mut self, id: ShortcutId, spec: ShortcutSpec) -> bool {
-        let rule = spec.pack();
+        let primary = ShortcutSequence::single(spec).pack();
         let Some(entry) = self.bindings.iter_mut().find(|b| b.id == id) else {
             return false;
         };
-        if entry.rule == rule {
+        if entry.primary == primary {
             return false;
         }
-        entry.rule = rule;
+        entry.primary = primary;
+        self.chord_state.clear();
+        true
+    }
+
+    /// Updates an existing binding's full [`ShortcutRegistration`]. Returns `true` if changed.
+    pub fn update_registration(&mut self, id: ShortcutId, reg: ShortcutRegistration) -> bool {
+        let primary = reg.primary.pack();
+        let alternatives: Vec<PackedChord> =
+            reg.alternatives.iter().map(ShortcutSequence::pack).collect();
+        let Some(entry) = self.bindings.iter_mut().find(|b| b.id == id) else {
+            return false;
+        };
+        if entry.primary == primary
+            && entry.alternatives == alternatives
+            && entry.group == reg.group
+            && entry.label == reg.label
+            && entry.capture == reg.capture
+            && entry.within == reg.within
+        {
+            return false;
+        }
+        entry.primary = primary;
+        entry.alternatives = alternatives;
+        entry.group = reg.group;
+        entry.label = reg.label;
+        entry.capture = reg.capture;
+        entry.within = reg.within;
+        self.chord_state.clear();
         true
     }
 
@@ -192,60 +296,20 @@ impl ShortcutRegistry {
             return false;
         };
         self.bindings.remove(idx);
+        self.chord_state.clear();
         true
     }
 
-    /// Resolves the highest-priority active shortcut matching `input` with **zero allocations**.
-    ///
-    /// Inactive scopes (`active == false`, e.g. closed `keep_mounted` dialogs) are skipped
-    /// completely — neither their bindings nor their `blocks_lower_scopes` barrier take effect.
+    /// Clears any in-progress multi-key chord prefix (call on window/surface blur or focus reset).
     #[inline]
-    pub fn resolve(
-        &self,
-        input: &ShortcutInput<'_>,
-        platform: PlatformKeyStyle,
-    ) -> Option<ShortcutId> {
-        if input.is_ime_composition() {
-            return None;
-        }
-        for scope in &self.scopes {
-            if !scope.active {
-                continue;
-            }
-            // Most recently registered binding in the same scope wins on conflict.
-            for binding in self.bindings.iter().rev() {
-                if binding.scope == scope.id && binding.rule.matches_non_ime(input, platform) {
-                    return Some(binding.id);
-                }
-            }
-            if scope.blocks_lower_scopes {
-                return None;
-            }
-        }
-        None
+    pub fn reset_chord(&mut self) {
+        self.chord_state.clear();
     }
 
-    /// Collects all currently reachable active [`PackedShortcutRule`]s (stopping at the first
-    /// active blocking scope, capped at [`MAX_SHORTCUT_BINDINGS`]) into `out` without allocating
-    /// when `out` already has capacity.
-    pub fn collect_active_packed(&self, out: &mut Vec<PackedShortcutRule>) {
-        out.clear();
-        for scope in &self.scopes {
-            if !scope.active {
-                continue;
-            }
-            for binding in self.bindings.iter().rev() {
-                if binding.scope == scope.id && binding.rule.is_valid() {
-                    if out.len() >= MAX_SHORTCUT_BINDINGS {
-                        return;
-                    }
-                    out.push(binding.rule);
-                }
-            }
-            if scope.blocks_lower_scopes {
-                break;
-            }
-        }
+    /// Returns `true` while awaiting the next keystroke of a multi-key chord.
+    #[inline]
+    pub fn has_pending_chord(&self) -> bool {
+        self.chord_state.is_pending()
     }
 
     /// Returns `true` when no shortcut bindings are registered in any scope.
@@ -264,6 +328,7 @@ impl ShortcutRegistry {
     pub fn clear(&mut self) {
         self.scopes.clear();
         self.bindings.clear();
+        self.chord_state.clear();
     }
 
     pub(crate) fn raw_scopes(&self) -> Vec<(ShortcutScopeId, i16, u32, bool, bool)> {
@@ -276,7 +341,7 @@ impl ShortcutRegistry {
     pub(crate) fn raw_bindings(&self) -> Vec<(ShortcutId, ShortcutScopeId, PackedShortcutRule)> {
         self.bindings
             .iter()
-            .map(|b| (b.id, b.scope, b.rule))
+            .map(|b| (b.id, b.scope, b.first_rule()))
             .collect()
     }
 }

@@ -203,7 +203,7 @@ class NvSvgPainter : SvgPicture.PathCanvas {
 
     override fun pushLayer(spec: SvgPicture.LayerSpec) {
         val canvas = activeCanvas ?: return
-        if (!spec.hasBlur() && !spec.hasShadow()) {
+        if (!spec.hasBlur() && !spec.hasShadow() && !spec.hasMorphology()) {
             if (spec.hasOpacity()) {
                 canvas.nativeCanvas.saveLayerAlpha(null, Math.round(spec.opacity * 255f))
             } else {

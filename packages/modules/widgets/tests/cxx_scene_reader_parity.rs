@@ -14,7 +14,8 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::{register_core_tables, Display, Layout, TextContent};
 use nativeview_widgets::{
     nv_widget_batch_resource_payload, register_widget_tables, ImageAccentMode, NvWidgetBatch,
-    WidgetActionCodec, WidgetActionRow, WidgetBatchSession, WidgetEntryInput, WidgetError,
+    WidgetActionCodec, WidgetActionId, WidgetActionRow, WidgetBatchSession, WidgetEntryInput,
+    WidgetError,
     WidgetFamily, WidgetProducer, WidgetStyleValue, WidgetTimelineMeta, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
@@ -50,7 +51,7 @@ impl CxxTestSession {
             &mut tx,
             action_node,
             &WidgetActionRow {
-                action_id: 0x1122_3344_5566_7788,
+                action_id: WidgetActionId(0x1122_3344_5566_7788),
                 schema_hash: 0x8877_6655_4433_2211,
                 flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
                 codec: WidgetActionCodec::NvCodec,

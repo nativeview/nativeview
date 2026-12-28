@@ -4,55 +4,104 @@ use nativeview_ui::prelude::*;
 
 #[test]
 fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {
-    let mut trap = FocusTrap::new([
-        FocusableEntry::disabled("a", true),
-        FocusableEntry::new("b"),
-        FocusableEntry::disabled("c", true),
-        FocusableEntry::new("d"),
-    ]);
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
+    use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction};
+
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (root, a, b, c, d, opener) = {
+        let mut tx = store.tx();
+        let opener = tx.create();
+        tx.edit::<DebugId>(opener).id("trigger-1");
+        tx.edit::<Accessibility>(opener).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(opener).focusable(true);
+
+        let root = tx.create();
+        let a = tx.create();
+        tx.edit::<DebugId>(a).id("a");
+        tx.edit::<Accessibility>(a).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(a).disabled(true);
+
+        let b = tx.create();
+        tx.edit::<DebugId>(b).id("b");
+        tx.edit::<Accessibility>(b).role(Some(AriaRole::Button));
+
+        let c = tx.create();
+        tx.edit::<DebugId>(c).id("c");
+        tx.edit::<Accessibility>(c).role(Some(AriaRole::Button));
+        tx.edit::<Interaction>(c).disabled(true);
+
+        let d = tx.create();
+        tx.edit::<DebugId>(d).id("d");
+        tx.edit::<Accessibility>(d).role(Some(AriaRole::Button));
+
+        tx.set_children(root, &[a, b, c, d]);
+        tx.set_children(NodeId::ROOT, &[opener, root]);
+        tx.commit_into(&mut changes);
+        (root, a, b, c, d, opener)
+    };
+    let _ = (a, c, opener);
+
+    let mut trap = FocusTrap::default();
 
     // Ignored when closed.
-    assert_eq!(trap.handle_key("Tab", false), FocusTrapAction::Ignored);
-    assert_eq!(trap.handle_key("Escape", false), FocusTrapAction::Ignored);
+    assert_eq!(trap.handle_key_in_store(&store, root, None, "Tab", false), FocusTrapAction::Ignored);
+    assert_eq!(trap.handle_key_in_store(&store, root, None, "Escape", false), FocusTrapAction::Ignored);
 
     // Activates on first enabled ("b"), remembers previous focus.
-    assert_eq!(trap.activate(Some("trigger-1".into())), Some("b"));
+    assert_eq!(trap.activate_in_store(&store, root, Some("trigger-1".into())), Some("b".into()));
     assert_eq!(trap.previous_focus(), Some("trigger-1"));
+    assert_eq!(trap.active_dom_id(), Some("b"));
 
     // Tab skips disabled "c" -> "d", wraps around skipping disabled "a" -> "b".
     assert_eq!(
-        trap.handle_key("Tab", false),
+        trap.handle_key_in_store(&store, root, Some(b), "Tab", false),
         FocusTrapAction::FocusChanged("d".into())
     );
     assert_eq!(
-        trap.handle_key("Tab", false),
+        trap.handle_key_in_store(&store, root, Some(d), "Tab", false),
         FocusTrapAction::FocusChanged("b".into())
     );
     // Shift+Tab wraps backward skipping disabled "a" -> "d".
     assert_eq!(
-        trap.handle_key("Tab", true),
+        trap.handle_key_in_store(&store, root, Some(b), "Tab", true),
         FocusTrapAction::FocusChanged("d".into())
     );
 
-    // Disabling active item moves focus to remaining enabled item.
-    trap.scope_mut().set_disabled("d", true);
-    assert_eq!(trap.active(), Some("b"));
+    // Disabling active item "d" dynamically makes next Tab land cleanly on "b".
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(d).disabled(true);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        trap.handle_key_in_store(&store, root, Some(d), "Tab", false),
+        FocusTrapAction::FocusChanged("b".into())
+    );
 
     // Escape is a runtime close request, never the trap's: it stays open and focused.
-    assert_eq!(trap.handle_key("Escape", false), FocusTrapAction::Ignored);
+    assert_eq!(trap.handle_key_in_store(&store, root, Some(b), "Escape", false), FocusTrapAction::Ignored);
     assert!(trap.is_open());
     assert_eq!(trap.active(), Some("b"));
 
-    // Deactivation clears focus and returns the previous focus.
-    assert_eq!(trap.deactivate(), Some("trigger-1".into()));
+    // Deactivation clears focus and restores the live validated trigger.
+    assert_eq!(trap.deactivate_in_store(&store), Some("trigger-1".into()));
     assert!(!trap.is_open());
     assert_eq!(trap.active(), None);
 
-    // Empty and all-disabled traps never panic.
-    let mut empty_trap = FocusTrap::new(Vec::<FocusableEntry>::new());
-    assert_eq!(empty_trap.activate(None), None);
-    assert_eq!(empty_trap.handle_key("Tab", false), FocusTrapAction::Ignored);
-    assert_eq!(empty_trap.handle_key("Tab", true), FocusTrapAction::Ignored);
+    // Empty trap never panics.
+    let empty_root = {
+        let mut tx = store.tx();
+        let e = tx.create();
+        tx.set_children(NodeId::ROOT, &[opener, root, e]);
+        tx.commit_into(&mut changes);
+        e
+    };
+    let mut empty_trap = FocusTrap::default();
+    assert_eq!(empty_trap.activate_in_store(&store, empty_root, None), None);
+    assert_eq!(empty_trap.handle_key_in_store(&store, empty_root, None, "Tab", false), FocusTrapAction::Ignored);
+    assert_eq!(empty_trap.handle_key_in_store(&store, empty_root, None, "Tab", true), FocusTrapAction::Ignored);
 }
 
 #[test]

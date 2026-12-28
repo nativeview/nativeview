@@ -457,3 +457,119 @@ fn toggling_aria_hidden_on_non_semantic_inline_wrapper_around_link_never_emits_d
     apply_and_validate(&mut ak_nodes, root_ak, &upd3);
     assert!(ak_nodes[&para_ak].children().contains(&link_ak));
 }
+
+#[test]
+fn borrowed_paragraph_text_inert_until_found_inline_and_button_accname() {
+    use nativeview_tables::tables::Interaction;
+
+    struct ParagraphTextGeo {
+        rects: HashMap<NodeId, LayoutRect>,
+        texts: HashMap<NodeId, String>,
+    }
+
+    impl A11yGeometryProvider for ParagraphTextGeo {
+        fn layout_rect(&self, id: NodeId) -> Option<LayoutRect> {
+            self.rects.get(&id).copied()
+        }
+
+        fn paragraph_text(&self, id: NodeId) -> Option<&str> {
+            self.texts.get(&id).map(String::as_str)
+        }
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (plain_para, inert_para, until_found_para, child_text_btn) = {
+        let mut tx = store.tx();
+        // 1. Plain inline paragraph served via borrowed `geo.paragraph_text()`.
+        let p_plain = tx.create();
+        let p_plain_span = tx.create();
+        tx.edit::<TextContent>(p_plain).text("");
+        tx.edit::<TextContent>(p_plain_span).text("Compiled paragraph");
+        tx.set_children(p_plain, &[p_plain_span]);
+
+        // 2. Paragraph with an `inert` inline span: must NOT use compiled `geo.paragraph_text()`.
+        let p_inert = tx.create();
+        let vis_a = tx.create();
+        let inert_span = tx.create();
+        tx.edit::<TextContent>(p_inert).text("");
+        tx.edit::<TextContent>(vis_a).text("Keep ");
+        tx.edit::<Interaction>(inert_span).inert(true);
+        tx.edit::<TextContent>(inert_span).text("InertSecret");
+        tx.set_children(p_inert, &[vis_a, inert_span]);
+
+        // 3. Paragraph with an `until_found` inline span: must NOT use compiled `geo.paragraph_text()`.
+        let p_uf = tx.create();
+        let vis_b = tx.create();
+        let uf_span = tx.create();
+        tx.edit::<TextContent>(p_uf).text("");
+        tx.edit::<TextContent>(vis_b).text("Visible ");
+        tx.edit::<Accessibility>(uf_span).until_found(true);
+        tx.edit::<TextContent>(uf_span).text("Collapsed");
+        tx.set_children(p_uf, &[vis_b, uf_span]);
+
+        // 4. Button with no explicit `aria-label` deriving its name from child `Text`.
+        let btn = tx.create();
+        let btn_lbl = tx.create();
+        tx.edit::<Accessibility>(btn).role(Some(AriaRole::Button));
+        tx.edit::<TextContent>(btn_lbl).text("Save changes");
+        tx.set_children(btn, &[btn_lbl]);
+
+        tx.set_children(NodeId::ROOT, &[p_plain, p_inert, p_uf, btn]);
+        tx.commit_into(&mut changes);
+        (p_plain, p_inert, p_uf, btn)
+    };
+
+    let mut geo = ParagraphTextGeo {
+        rects: HashMap::new(),
+        texts: HashMap::new(),
+    };
+    for (idx, nid) in [NodeId::ROOT, plain_para, inert_para, until_found_para, child_text_btn]
+        .into_iter()
+        .enumerate()
+    {
+        geo.rects.insert(
+            nid,
+            LayoutRect {
+                x: 0.0,
+                y: (idx as f32) * 30.0,
+                width: 300.0,
+                height: 24.0,
+            },
+        );
+    }
+    geo.texts
+        .insert(plain_para, "Compiled paragraph".to_owned());
+    geo.texts
+        .insert(inert_para, "Keep InertSecret".to_owned());
+    geo.texts
+        .insert(until_found_para, "Visible Collapsed".to_owned());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &geo, "AccNameRegression");
+    let find = |id: NodeId| {
+        let ak = bridge.encode_store_node_id(id);
+        update.nodes.iter().find(|(n, _)| *n == ak).map(|(_, node)| node)
+    };
+
+    assert_eq!(
+        find(plain_para).and_then(|n| n.value()),
+        Some("Compiled paragraph"),
+        "borrowed geo.paragraph_text() must be preserved, never discarded"
+    );
+    assert_eq!(
+        find(inert_para).and_then(|n| n.value()),
+        Some("Keep "),
+        "inert inline descendant must bypass compiled paragraph fast path"
+    );
+    assert_eq!(
+        find(until_found_para).and_then(|n| n.value()),
+        Some("Visible "),
+        "until_found inline descendant must bypass compiled paragraph fast path"
+    );
+    assert_eq!(
+        find(child_text_btn).and_then(|n| n.label()),
+        Some("Save changes"),
+        "button labelled by child Text must expose computed accessible name"
+    );
+}

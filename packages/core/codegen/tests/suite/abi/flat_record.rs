@@ -3,7 +3,8 @@
 
 use nativeview_codec::{
     FlatHeaderField, FlatOpFieldType, FlatRecordDesc, FlatRecordField, FlatRecordHeader,
-    FlatRecordList, FlatRecordShape, FlatRecordStr, FlatRecordTail, FloatConstraint,
+    FlatRecordList, FlatRecordShape, FlatRecordStr, FlatRecordTail, FlatRecordWordSlices,
+    FloatConstraint,
 };
 use nativeview_codegen::{
     FlatRecordSamples, flat_record_vectors, generate_flat_record_files,
@@ -167,6 +168,43 @@ fn invalid_descriptors_are_refused() {
             }),
             "max_bytes",
         ),
+        // WordSlices
+        (
+            with_shape(FlatRecordShape {
+                fields: &[COUNT],
+                tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                    name: "slice",
+                    count: "item_count",
+                    max_slice_words: 0,
+                }),
+                ..SHAPE
+            }),
+            "max_slice_words",
+        ),
+        (
+            with_shape(FlatRecordShape {
+                fields: &[COUNT],
+                tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                    name: "slice",
+                    count: "missing",
+                    max_slice_words: 16,
+                }),
+                ..SHAPE
+            }),
+            "needs a U32 field `missing`",
+        ),
+        (
+            with_shape(FlatRecordShape {
+                fields: fields![COUNT.rust_only()],
+                tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                    name: "slice",
+                    count: "item_count",
+                    max_slice_words: 16,
+                }),
+                ..SHAPE
+            }),
+            "places the word slices",
+        ),
     ];
     for (desc, expected) in cases {
         let message = error(desc);
@@ -273,4 +311,96 @@ fn core_readers_are_generated_for_five_languages() {
             file.relative_path
         );
     }
+}
+
+#[test]
+fn word_slices_generates_readers_and_vectors_for_all_five_languages() {
+    const SLICE_COUNT: FlatRecordField = FlatRecordField::u32_in("slice_count", 1, 4);
+    const PACK: FlatRecordShape = FlatRecordShape {
+        name: "Pack",
+        tag: 1,
+        fields: &[FlatRecordField::u32_in("flags", 0, 1), SLICE_COUNT],
+        tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+            name: "part",
+            count: "slice_count",
+            max_slice_words: 8,
+        }),
+    };
+    const DESC: FlatRecordDesc = FlatRecordDesc {
+        name: "WordSliceRec",
+        kind_name: "nv.res.word_slice_rec",
+        header: Some(HEADER),
+        shapes: &[PACK],
+        host_encoder: false,
+    };
+    let files = generate_flat_record_files(&[&DESC]).expect("word slice readers");
+    assert_eq!(files.len(), 5);
+    assert!(files[0].content.contains("part_bytes("));
+    assert!(files[1].content.contains("partBytes(int i)"));
+    assert!(files[2].content.contains("partBytes(int i)"));
+    assert!(files[3].content.contains("partBytes(_ i: Int)"));
+    assert!(files[4].content.contains("partBytes(i: number)"));
+
+    let samples = FlatRecordSamples {
+        desc: &DESC,
+        payloads: vec![("two parts", vec![1, 1, 2, 6, 8, 10, 20, 30])],
+        literals: vec![(
+            "two parts literal",
+            vec![1, 0, 2, 6, 8, 11, 22, 33],
+            Some(vec![1, 0, 2, 1, 11, 2, 22, 33]),
+        )],
+    };
+    let vectors = flat_record_vectors(&samples).expect("vectors");
+    assert_eq!(vectors[0].values.as_deref(), Some(&[1, 1, 2, 1, 10, 2, 20, 30][..]));
+    assert!(vectors.iter().any(|v| v.name.contains("empty") && v.values.is_none()));
+    assert!(vectors.iter().any(|v| v.name.contains("backwards") && v.values.is_none()));
+    assert!(vectors.iter().any(|v| v.name.contains("over max words") && v.values.is_none()));
+    let vec_files = generate_flat_record_vector_files(&[samples]).expect("vector files");
+    assert_eq!(vec_files.len(), 5);
+}
+
+#[test]
+fn word_slices_hardening_rejects_shared_list_count_and_pads_min_gt_one_probes() {
+    // One shape using Tail::List and another using Tail::WordSlices with the same count field must fail.
+    const LIST_SHAPE: FlatRecordShape = FlatRecordShape { name: "AsList", tag: 1, ..SHAPE };
+    const SLICES_SHAPE: FlatRecordShape = FlatRecordShape {
+        name: "AsSlices",
+        tag: 2,
+        fields: &[COUNT],
+        tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+            name: "slice",
+            count: "item_count",
+            max_slice_words: 8,
+        }),
+    };
+    let tagged = |shapes| FlatRecordDesc { header: Some(HEADER), shapes, ..GOOD };
+    assert!(error(tagged(&[LIST_SHAPE, SLICES_SHAPE])).contains("cannot share its field"));
+    assert!(error(tagged(&[SLICES_SHAPE, LIST_SHAPE])).contains("cannot share its field"));
+
+    // When `count.min > 1`, `at max words` and `over max words` probes pad with `min - 1` slices
+    // so `at max words` is accepted instead of rejected for having too few slices.
+    const MIN2_COUNT: FlatRecordField = FlatRecordField::u32_in("part_count", 2, 4);
+    const MIN2_SHAPE: FlatRecordShape = FlatRecordShape {
+        name: "MinTwo",
+        tag: 1,
+        fields: &[MIN2_COUNT],
+        tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+            name: "part",
+            count: "part_count",
+            max_slice_words: 4,
+        }),
+    };
+    const MIN2_DESC: FlatRecordDesc = FlatRecordDesc {
+        name: "MinTwoSlices",
+        kind_name: "nv.res.min_two_slices",
+        header: Some(HEADER),
+        shapes: &[MIN2_SHAPE],
+        host_encoder: false,
+    };
+    let samples = FlatRecordSamples { desc: &MIN2_DESC, payloads: vec![], literals: vec![] };
+    let vectors = flat_record_vectors(&samples).expect("min-2 vectors");
+    let at_max = vectors.iter().find(|v| v.name == "MinTwo: part at max words").expect("at max");
+    assert!(at_max.values.is_some(), "min-2 at-max-words probe must be valid");
+    let over_max = vectors.iter().find(|v| v.name == "MinTwo: part over max words").expect("over max");
+    assert!(over_max.values.is_none(), "min-2 over-max-words probe must be rejected");
 }

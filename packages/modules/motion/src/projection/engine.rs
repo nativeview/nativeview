@@ -23,6 +23,10 @@ use crate::spring::MotionPreference;
 
 /// Commit-time reads the engine needs from the store (or a C-ABI commit view).
 pub trait ProjectionSource {
+    /// Sparse text owners for automatic scale correction.
+    fn text_owners(&self) -> &[NodeId] { &[] }
+    /// Parent of a box, excluding inline paragraph runs.
+    fn box_parent(&self, _id: NodeId) -> Option<NodeId> { None }
     /// `true` when `id` is live.
     fn is_live(&self, id: NodeId) -> bool;
     /// `id`'s non-empty layout projection spec.
@@ -89,12 +93,14 @@ pub(crate) struct PNode {
     pub opacity: f32,
     pub base_tf: Transform2D,
     pub owner_seq: u64,
+    pub auto_text: bool,
     pub pending_match: bool,
     /// Reparented since the last layout (a shared node then flies in the top layer).
     pub transfer: bool,
     /// Seen by at least one layout pass.
     pub observed: bool,
     pub layout: Option<LayoutRect>,
+    pub parent_layout: Option<LayoutRect>,
     pub parent: NodeId,
     pub depth: u16,
     pub anc_start: u32,
@@ -103,6 +109,7 @@ pub(crate) struct PNode {
     pub proj_parent: u32,
     pub chain: [f32; 6],
     pub scroll_all: [f32; 2],
+    pub viewport_scroll: [f32; 2],
     pub scroll_seg: [f32; 2],
     pub flight: Option<Flight>,
     /// Lead slot whose cross-fade this covered owner follows.
@@ -125,10 +132,12 @@ impl PNode {
             opacity: 1.0,
             base_tf: Transform2D::IDENTITY,
             owner_seq: 0,
+            auto_text: false,
             pending_match: false,
             transfer: false,
             observed: false,
             layout: None,
+            parent_layout: None,
             parent: NodeId::NULL,
             depth: 0,
             anc_start: 0,
@@ -137,6 +146,7 @@ impl PNode {
             proj_parent: NO_SLOT,
             chain: IDENTITY,
             scroll_all: [0.0; 2],
+            viewport_scroll: [0.0; 2],
             scroll_seg: [0.0; 2],
             flight: None,
             follow: NO_SLOT,
@@ -154,7 +164,7 @@ impl PNode {
 pub struct ProjectionEngine {
     pub(crate) nodes: Vec<Option<PNode>>,
     pub(crate) tracked: Vec<u32>,
-    pub(crate) anc: Vec<NodeId>,
+    pub(crate) anc: Vec<(NodeId, [f32; 4])>,
     pub(crate) shared: SharedRegistry,
     pub(crate) offsets: Vec<(NodeId, [f32; 2])>,
     pub(crate) settled: Vec<NodeId>,
@@ -218,10 +228,8 @@ impl ProjectionEngine {
         !self.settled.is_empty() || self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| !n.pose.is_none()))
     }
 
-    #[inline]
-    pub(crate) fn node(&self, slot: u32) -> Option<&PNode> {
-        self.nodes.get(slot as usize).and_then(Option::as_ref)
-    }
+    #[inline] pub(crate) fn node(&self, slot: u32) -> Option<&PNode> { self.nodes.get(slot as usize).and_then(Option::as_ref) }
+    #[inline] pub(crate) fn node_mut(&mut self, slot: u32) -> Option<&mut PNode> { self.nodes.get_mut(slot as usize).and_then(Option::as_mut) }
 
     #[inline]
     pub(crate) fn slot_of(&self, id: NodeId) -> Option<u32> {
@@ -339,7 +347,7 @@ impl ProjectionEngine {
         }
     }
 
-    fn track(&mut self, id: NodeId, spec: LayoutProjection) -> u32 {
+    pub(super) fn track(&mut self, id: NodeId, spec: LayoutProjection) -> u32 {
         let slot = id.index() as u32;
         if self.nodes.len() <= slot as usize {
             self.nodes.resize_with(slot as usize + 1, || None);
@@ -356,7 +364,7 @@ impl ProjectionEngine {
 
     /// Stops tracking `slot`. A leading shared owner departs (stays matchable for its TTL) and a
     /// covered owner it revealed is scheduled to fly back from it.
-    fn untrack(&mut self, slot: u32, emit_settled: bool) {
+    pub(super) fn untrack(&mut self, slot: u32, emit_settled: bool) {
         let Some(n) = self.nodes.get_mut(slot as usize).and_then(Option::take) else {
             return;
         };
@@ -397,7 +405,7 @@ impl ProjectionEngine {
                 rect: view,
                 flight,
                 opacity: 1.0,
-                expires_s: self.now_s + f64::from(n.spec.shared.departed_ttl_ms) / 1000.0,
+                expires_s: self.now_s + f64::from(n.spec.shared.departed_ttl_ms.raw()) / 1000.0,
             });
         }
         if let Some(next) = self.shared.lead(key)
@@ -462,12 +470,13 @@ impl ProjectionEngine {
         for &id in detached.iter().chain(created).chain(touched) {
             self.sync_node(src, id);
         }
+        self.sync_text(src);
     }
 
     fn sync_node<S: ProjectionSource>(&mut self, src: &S, id: NodeId) {
         let spec = src.is_live(id).then(|| src.projection(id)).flatten();
         let Some(spec) = spec else {
-            if let Some(slot) = self.slot_of(id) {
+            if let Some(slot) = self.slot_of(id) && self.node(slot).is_some_and(|n| !n.auto_text) {
                 self.untrack(slot, true);
             }
             return;
@@ -475,11 +484,12 @@ impl ProjectionEngine {
         let slot = self.track(id, spec);
         let (radius, opacity) = (src.border_radius(id), src.opacity(id));
         let base_tf = src.transform(id).unwrap_or(Transform2D::IDENTITY);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.node_mut(slot) else { return };
         let old = n.spec;
+        n.auto_text = false;
         n.spec = spec;
         n.radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
-        n.opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
+        n.opacity = super::resolve::opacity(opacity);
         n.base_tf = base_tf;
         // A new shared key must be claimed (and matched) by a layout pass.
         if old.layout_id != spec.layout_id && spec.is_shared() {
@@ -491,13 +501,13 @@ impl ProjectionEngine {
             let mut prev = n.clone();
             prev.spec = old;
             self.release_owner(&prev);
-            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let Some(n) = self.node_mut(slot) else { return };
             n.owner_seq = 0;
             n.pending_match = false;
         }
         if old.layout_id != spec.layout_id {
             // A shared flight or cross-fade of the old key does not continue under the new one.
-            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let Some(n) = self.node_mut(slot) else { return };
             let (follow, shared) = (core::mem::replace(&mut n.follow, NO_SLOT), n.flight.is_some_and(|f| f.shared));
             if follow != NO_SLOT {
                 self.clear_partner(follow, id);
@@ -519,7 +529,7 @@ impl ProjectionEngine {
         }
         let (key, id) = (n.spec.layout_id, n.id);
         let seq = self.shared.mount(key, id);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.node_mut(slot) else { return };
         n.owner_seq = seq;
         n.pending_match = true;
     }
@@ -531,7 +541,7 @@ impl ProjectionEngine {
             return;
         };
         self.release_owner(&n);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.node_mut(slot) else { return };
         n.owner_seq = 0;
         n.pending_match = false;
     }

@@ -6,6 +6,9 @@ final class _MutableSeries {
   NvChartColorSlot colorSlot;
   bool areaFill = false;
   bool dashed = false;
+  bool smooth = false;
+  bool secondaryAxis = false;
+  int seriesKind = 0;
   final List<NvChartDataPoint> points = <NvChartDataPoint>[];
 }
 
@@ -24,13 +27,26 @@ final class _SpecCollector implements NvChartSpecSink {
   bool showGrid = false;
   bool showAxes = false;
   bool showLegend = false;
+  bool showBarLabels = false;
+  bool showCrosshair = false;
   NvChartAxisScale yScale = NvChartAxisScale.linear;
   NvChartAxisFormat yFormat = NvChartAxisFormat.auto;
   NvChartTreemapWeighting weighting = NvChartTreemapWeighting.sqrt;
+  int headerFlags = 0;
   double? yMin;
   double? yMax;
+  NvChartAxisScale y2Scale = NvChartAxisScale.linear;
+  NvChartAxisFormat y2Format = NvChartAxisFormat.auto;
+  double? y2Min;
+  double? y2Max;
+  bool hasPieConfig = false;
+  double innerRadiusRatio = 0.0;
+  double paddingAngle = 0.0;
+  String centerMetric = '';
+  String centerLabel = '';
   String xTitle = '';
   String yTitle = '';
+  String y2Title = '';
   final List<String> xLabels = <String>[];
   final List<String> yLabels = <String>[];
   final List<_MutableSeries> series = <_MutableSeries>[];
@@ -58,12 +74,15 @@ final class _SpecCollector implements NvChartSpecSink {
       failed = true;
       return;
     }
+    headerFlags = flags;
     contentHash = Key64(hashLo, hashHi);
     kind = k;
     horizontal = (flags & chartFlagHorizontal) != 0;
     showGrid = (flags & chartFlagShowGrid) != 0;
     showAxes = (flags & chartFlagShowAxes) != 0;
     showLegend = (flags & chartFlagShowLegend) != 0;
+    showBarLabels = (flags & chartFlagShowBarLabels) != 0;
+    showCrosshair = (flags & chartFlagShowCrosshair) != 0;
     yScale = s;
     yFormat = f;
     weighting = w;
@@ -74,21 +93,16 @@ final class _SpecCollector implements NvChartSpecSink {
   @override
   void onAxisLabel(int axis, int idx, String label) {
     if (failed) return;
-    if (axis < 0 || axis > chartAxisYTitle || idx < 0 || idx >= maxAxisLabels) {
-      failed = true;
-      return;
-    }
+    if (axis < 0 || axis > chartAxisCenterLabel || idx < 0 || idx >= maxAxisLabels) { failed = true; return; }
     switch (axis) {
-      case chartAxisX:
-        _setIndexed(xLabels, idx, label);
-      case chartAxisY:
-        _setIndexed(yLabels, idx, label);
-      case chartAxisXTitle:
-        xTitle = label;
-      case chartAxisYTitle:
-        yTitle = label;
-      default:
-        failed = true;
+      case chartAxisX: _setIndexed(xLabels, idx, label);
+      case chartAxisY: _setIndexed(yLabels, idx, label);
+      case chartAxisXTitle: xTitle = label;
+      case chartAxisYTitle: yTitle = label;
+      case chartAxisY2Title: y2Title = label;
+      case chartAxisCenterMetric: centerMetric = label;
+      case chartAxisCenterLabel: centerLabel = label;
+      default: break;
     }
   }
 
@@ -99,7 +113,8 @@ final class _SpecCollector implements NvChartSpecSink {
         seriesIdx >= maxChartSeries ||
         colorSlot < 0 ||
         colorSlot >= chartColorSlotCount ||
-        (flags & ~allSeriesFlags) != 0) {
+        (flags & ~allSeriesFlags) != 0 ||
+        ((flags >> 4) & 0x7) > 4) {
       failed = true;
       return;
     }
@@ -108,6 +123,9 @@ final class _SpecCollector implements NvChartSpecSink {
     s.colorSlot = NvChartColorSlot.fromWire(colorSlot);
     s.areaFill = (flags & seriesFlagAreaFill) != 0;
     s.dashed = (flags & seriesFlagDashed) != 0;
+    s.smooth = (flags & seriesFlagSmooth) != 0;
+    s.secondaryAxis = (flags & seriesFlagSecondaryAxis) != 0;
+    s.seriesKind = (flags >> 4) & 0x7;
   }
 
   @override
@@ -123,21 +141,8 @@ final class _SpecCollector implements NvChartSpecSink {
   @override
   void onReferenceLine(int axis, double value, int colorSlot, int flags, String label) {
     if (failed) return;
-    if (axis < 0 ||
-        axis > chartAxisY ||
-        colorSlot < 0 ||
-        colorSlot >= chartColorSlotCount ||
-        (flags & ~allRefLineFlags) != 0) {
-      failed = true;
-      return;
-    }
-    referenceLines.add(NvChartReferenceLine(
-      axis: axis,
-      value: value,
-      colorSlot: NvChartColorSlot.fromWire(colorSlot),
-      dashed: (flags & refLineFlagDashed) != 0,
-      label: label,
-    ));
+    if ((axis != chartAxisX && axis != chartAxisY && axis != chartAxisY2) || colorSlot < 0 || colorSlot >= chartColorSlotCount || (flags & ~allRefLineFlags) != 0) { failed = true; return; }
+    referenceLines.add(NvChartReferenceLine(axis: axis, value: value, colorSlot: NvChartColorSlot.fromWire(colorSlot), dashed: (flags & refLineFlagDashed) != 0, label: label));
   }
 
   @override
@@ -179,23 +184,33 @@ final class _SpecCollector implements NvChartSpecSink {
   @override
   void onHeatmapCell(int row, int col, double value, int colorSlot, int flags, String label) {
     if (failed) return;
-    if (row < 0 ||
-        row >= maxHeatmapDim ||
-        col < 0 ||
-        col >= maxHeatmapDim ||
-        colorSlot < 0 ||
-        colorSlot >= chartColorSlotCount ||
-        flags != 0) {
-      failed = true;
-      return;
+    if (row < 0 || row >= maxHeatmapDim || col < 0 || col >= maxHeatmapDim || colorSlot < 0 || colorSlot >= chartColorSlotCount || flags != 0) { failed = true; return; }
+    heatmapCells.add(NvChartHeatmapCell(row: row, col: col, value: value, colorSlot: NvChartColorSlot.fromWire(colorSlot), label: label));
+  }
+  @override
+  void onSecondaryAxis(int y2Scale, int y2Format, double y2Min, double y2Max) {
+    final s = NvChartAxisScale.fromWire(y2Scale);
+    final f = NvChartAxisFormat.fromWire(y2Format);
+    if (s == null || f == null) { failed = true; return; }
+    this.y2Scale = s;
+    this.y2Format = f;
+    if ((headerFlags & chartFlagHasY2Min) != 0 && y2Min.isFinite) this.y2Min = y2Min;
+    if ((headerFlags & chartFlagHasY2Max) != 0 && y2Max.isFinite) this.y2Max = y2Max;
+  }
+  @override
+  void onPieConfig(double innerRadiusRatio, double paddingAngle) {
+    if (innerRadiusRatio < 0.0 || innerRadiusRatio > 0.95 || paddingAngle < 0.0 || paddingAngle > 45.0) { failed = true; return; }
+    hasPieConfig = true;
+    this.innerRadiusRatio = innerRadiusRatio;
+    this.paddingAngle = paddingAngle;
+  }
+  @override
+  void onPointColor(int seriesIdx, int pointIdx, int colorSlot) {
+    if (seriesIdx < 0 || seriesIdx >= maxChartSeries || colorSlot < 0 || colorSlot >= chartColorSlotCount) { failed = true; return; }
+    if (seriesIdx < series.length && pointIdx >= 0 && pointIdx < series[seriesIdx].points.length) {
+      final p = series[seriesIdx].points[pointIdx];
+      series[seriesIdx].points[pointIdx] = NvChartDataPoint(x: p.x, y: p.y, label: p.label, colorSlot: NvChartColorSlot.fromWire(colorSlot));
     }
-    heatmapCells.add(NvChartHeatmapCell(
-      row: row,
-      col: col,
-      value: value,
-      colorSlot: NvChartColorSlot.fromWire(colorSlot),
-      label: label,
-    ));
   }
 
   static void _setIndexed(List<String> list, int idx, String val) {
@@ -226,13 +241,25 @@ final class _SpecCollector implements NvChartSpecSink {
         showGrid: showGrid,
         showAxes: showAxes,
         showLegend: showLegend,
+        showBarLabels: showBarLabels,
+        showCrosshair: showCrosshair,
         yScale: yScale,
         yFormat: yFormat,
         weighting: weighting,
         yMin: yMin,
         yMax: yMax,
+        y2Scale: y2Scale,
+        y2Format: y2Format,
+        y2Min: y2Min,
+        y2Max: y2Max,
+        hasPieConfig: hasPieConfig,
+        innerRadiusRatio: innerRadiusRatio,
+        paddingAngle: paddingAngle,
+        centerMetric: centerMetric,
+        centerLabel: centerLabel,
         xTitle: xTitle,
         yTitle: yTitle,
+        y2Title: y2Title,
         xLabels: List<String>.unmodifiable(xLabels),
         yLabels: List<String>.unmodifiable(yLabels),
         series: List<NvChartSeries>.unmodifiable(<NvChartSeries>[
@@ -242,6 +269,9 @@ final class _SpecCollector implements NvChartSpecSink {
               colorSlot: ms.colorSlot,
               areaFill: ms.areaFill,
               dashed: ms.dashed,
+              smooth: ms.smooth,
+              secondaryAxis: ms.secondaryAxis,
+              seriesKind: ms.seriesKind,
               points: List<NvChartDataPoint>.unmodifiable(ms.points),
             ),
         ]),

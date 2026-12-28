@@ -13,7 +13,8 @@ use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, ResolvedTextStyle, Size,
 };
 use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, FrameSourceId, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
@@ -39,7 +40,7 @@ fn cam_rgba(session_id: u32, w: u32, h: u32, rgba: [u8; 4], seq: u64) -> Externa
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,
@@ -77,7 +78,7 @@ fn cam_padded_bgra(session_id: u32, w: u32, h: u32, bgra: [u8; 4], seq: u64) -> 
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,
@@ -108,7 +109,7 @@ fn cam_nv12(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, se
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,
@@ -141,7 +142,7 @@ fn cam_yuv420(session_id: u32, w: u32, h: u32, y_val: u8, u_val: u8, v_val: u8, 
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: session_id,
+            source_id: FrameSourceId(session_id),
             timestamp_ns: seq * 16_666_667,
             frame_seq: seq,
             planes,
@@ -170,7 +171,7 @@ fn run_zero_alloc(protocol: RasterProtocol, frame_a: ExternalFrameLease, frame_b
             .width(Length::points(24.0 * 8.0))
             .height(Length::points(8.0 * 16.0));
         tx.edit::<CameraPreviewTable>(node)
-            .session_id(1)
+            .session_id(nativeview_camera::CameraSessionId(1))
             .fit(CameraResizeMode::Cover)
             .mirror(CameraMirrorMode::Always)
             .orientation_lock(CameraOrientationLock::Auto);

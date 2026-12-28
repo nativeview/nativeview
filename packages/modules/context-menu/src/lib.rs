@@ -116,7 +116,8 @@ pub use codec::{
     ContextMenuSpecView,
 };
 pub use types::{
-    AccessoryAlignment, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    AccessoryAlignment, AccessoryDelayMs, AccessoryEdge, AccessoryLocation, AccessoryTransition,
+    DeferredMenuId,
     CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER, CONTEXT_MENU_ACCESSORY_ALIGNMENT_END,
     CONTEXT_MENU_ACCESSORY_ALIGNMENT_START, CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN,
     CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET, CONTEXT_MENU_ACCESSORY_EDGE_AUTO,

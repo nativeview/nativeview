@@ -4,16 +4,17 @@ use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::{TableSemantics, TableSortDirection};
 use nativeview_reactive::{Callback, StoredValue};
 use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaOrientation, AriaRole, CursorKind};
-use nativeview_view::{table_effect, AnyView, AriaProps, Node, Text};
+use nativeview_view::{AnyView, AriaProps, Node, Text, table_effect};
 
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::{InteractionProps, with_pressable_states};
 use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::theme::use_theme;
 
 use super::handle::DataGridHandle;
 use super::types::{
-    DataGridAction, DEFAULT_DATA_GRID_COL_WIDTH, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
+    DEFAULT_DATA_GRID_COL_WIDTH, DataGridAction, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
 };
 
 const KEYBOARD_RESIZE_STEP_PX: u32 = 10;
@@ -56,8 +57,8 @@ pub(super) fn render_header_cell(
             },
             move |tx, node, sort_dir| {
                 tx.edit::<TableSemantics>(node)
-                    .row_index(1)
-                    .col_index((col + 1) as u32)
+                    .row_index(nativeview_accessibility::AriaTableIndex(1))
+                    .col_index(nativeview_accessibility::AriaTableIndex((col + 1) as u32))
                     .sort(*sort_dir);
             },
         ))
@@ -171,6 +172,7 @@ pub(super) fn render_header_cell(
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
             .style(move || {
                 let theme = use_theme();
+                let focus = theme.border.focus;
                 TypedStyle::new()
                     .width_px(6.0)
                     .height_pct(100.0)
@@ -178,9 +180,16 @@ pub(super) fn render_header_cell(
                     .capture_on_primary_down()
                     .cursor(CursorKind::ColResize)
                     .background(theme.border.subtle)
+                    .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-1.0))
             })
-            .on_press(|ev_cx| {
+            .on_press(move |ev_cx| {
                 ev_cx.stop_propagation();
+                if ev_cx.event().click_count() >= 2 && grid.reset_column_width(col) {
+                    emit(DataGridAction::ColumnResized {
+                        col,
+                        width_px: grid.col_width(col),
+                    });
+                }
             })
             .on_pan(move |ev| match ev.phase {
                 PanPhase::Start => drag_start_w.set(grid.col_width(col)),

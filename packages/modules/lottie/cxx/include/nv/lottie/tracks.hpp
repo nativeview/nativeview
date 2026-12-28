@@ -169,7 +169,7 @@ inline void eval_gradient_stops(std::span<const uint32_t> words, const LottieHea
     out.push_back(GradientStop{std::clamp(off, 0.0f, 1.0f), norm_to_u8(r), norm_to_u8(g),
                                norm_to_u8(b), norm_to_u8(std::clamp(a, 0.0f, 1.0f) * op_mul)});
   };
-  auto emit = [&](size_t foff) {
+  auto emit_stops = [&](size_t foff) {
     for (uint32_t i = 0u; i < count; ++i) {
       const size_t b = h.off_floats + foff + static_cast<size_t>(i) * 5u;
       push(bits_to_f32(words[b]), bits_to_f32(words[b + 1]), bits_to_f32(words[b + 2]),
@@ -177,14 +177,14 @@ inline void eval_gradient_stops(std::span<const uint32_t> words, const LottieHea
     }
   };
   if (kf_count == 0u) {
-    emit(first);
+    emit_stops(first);
   } else {
     const KfBracket br = find_kf_bracket(words, h.off_keyframes, NV_LOTTIE_KEYFRAME_WORDS, first, kf_count, frame);
     const size_t k0 = h.off_keyframes + static_cast<size_t>(br.i0) * NV_LOTTIE_KEYFRAME_WORDS;
     const size_t k1 = h.off_keyframes + static_cast<size_t>(br.i1) * NV_LOTTIE_KEYFRAME_WORDS;
     const float ta = bits_to_f32(words[k0]), tb_t = bits_to_f32(words[k1]);
     if (br.single || (words[k0 + 6] & 1u) != 0u || std::fabs(tb_t - ta) <= 1e-6f) {
-      emit(words[k0 + 1]);
+      emit_stops(words[k0 + 1]);
     } else {
       const float u = std::clamp((frame - ta) / (tb_t - ta), 0.0f, 1.0f);
       const float e = solve_cubic_bezier_easing(

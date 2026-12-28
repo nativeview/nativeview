@@ -147,9 +147,20 @@ pub fn project_active(root: &web_sys::Element, target: Option<&web_sys::Element>
         }
     }
     if let Some(target) = target {
+        let mut blocked = false;
         let _ = for_each_owned_ancestor(target, root, |_, node| {
-            let _ = node.set_attribute(PROJECTED_ACTIVE, "");
+            if node.has_attribute("disabled")
+                || node.has_attribute("inert")
+                || node.get_attribute("aria-disabled").as_deref() == Some("true")
+            {
+                blocked = true;
+            }
         });
+        if !blocked {
+            let _ = for_each_owned_ancestor(target, root, |_, node| {
+                let _ = node.set_attribute(PROJECTED_ACTIVE, "");
+            });
+        }
     }
 }
 

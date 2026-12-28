@@ -1,7 +1,7 @@
 // `nv.shader` Qt 6 `PaintComponent`: cached `QImage::Format_RGBA8888_Premultiplied` surfaces
 // evaluated via `nv::shader_cxx` and painted with `QPainter::drawImage` + rounded/squircle clip.
 #include <nv/shader/qt/paint_component.hpp>
-#include <nv/shader/qt/shader_widget.hpp>
+#include <nv/shader/qt/widget.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>

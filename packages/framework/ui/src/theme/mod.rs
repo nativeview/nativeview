@@ -10,6 +10,7 @@
 pub(crate) mod bridge;
 mod config;
 mod editorial;
+mod icon_tile;
 mod lch;
 mod platform_look;
 mod preset_code;
@@ -23,13 +24,14 @@ use core::fmt;
 
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nativeview_interop::traits::{
-    use_trait, use_trait_with_source, TextScale, TraitScopeContext, UiDensity,
+    TextScale, TraitScopeContext, UiDensity, use_trait, use_trait_with_source,
 };
-use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
-use nativeview_view::{component, AnyView, Node, OptProp, Prop, ScopedTheme, View};
+use nativeview_reactive::{LocalSignal, create_effect, provide_context, try_use_context, untrack};
+use nativeview_view::{AnyView, Node, OptProp, Prop, ScopedTheme, View, component};
 
 pub use config::{Appearance, ThemeConfig, ThemeMode};
-pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
+pub use icon_tile::{IconTilePalette, IconTileTone};
+pub use lch::{Oklch, apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha};
 #[cfg(feature = "charts")]
 pub use nativeview_charts::ChartPalette;
 pub use platform_look::{ChromeMaterial, PlatformLook};
@@ -37,7 +39,7 @@ pub use preset_code::{PresentationPresetKey, PresetCodeError, ThemePresetCode};
 pub use presets::Theme;
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use skin::{Skin, TenantBrand};
-pub use style_cache::{cached_theme_style, clear_ui_style_cache, ui_preset_key, UiStyleCache};
+pub use style_cache::{UiStyleCache, cached_theme_style, clear_ui_style_cache, ui_preset_key};
 pub use tokens::{
     Border, Breakpoint, CubicBezier, Elevation, FontStack, Layer, Motion, Radius, Spacing,
     SpringSpec, StateLayer, Status, Surface, Syntax, Text, TypeStyle, Typography,
@@ -81,11 +83,12 @@ impl ColorHex for ColorRgba {
 #[inline]
 pub fn use_system_appearance() -> Appearance {
     let scheme = nativeview_interop::traits::use_trait::<ColorScheme>();
-    let contrast = if nativeview_interop::traits::use_trait::<nativeview_interop::traits::HighContrast>() {
-        ContrastLevel::High
-    } else {
-        ContrastLevel::Standard
-    };
+    let contrast =
+        if nativeview_interop::traits::use_trait::<nativeview_interop::traits::HighContrast>() {
+            ContrastLevel::High
+        } else {
+            ContrastLevel::Standard
+        };
     Appearance { scheme, contrast }
 }
 
@@ -184,8 +187,7 @@ pub fn ThemeProvider(
             {
                 prev_key.set(next_key);
                 rc.set(crate::recipes::RecipeTheme::for_skin_and_look(
-                    next.skin,
-                    next.look,
+                    next.skin, next.look,
                 ));
             }
         });
@@ -213,8 +215,9 @@ pub fn ThemeProvider(
 /// ```
 pub fn use_theme() -> Theme {
     let base = try_use_context::<LocalSignal<Theme>>().map_or(Theme::LIGHT, |sig| sig.get());
-    let (scale, is_scoped) =
-        nativeview_interop::traits::use_trait_with_source::<nativeview_interop::traits::TextScale>();
+    let (scale, is_scoped) = nativeview_interop::traits::use_trait_with_source::<
+        nativeview_interop::traits::TextScale,
+    >();
     if is_scoped {
         base.apply_scoped_text_scale(scale)
     } else {

@@ -366,15 +366,18 @@ public final class ChartCanvasViewTest {
         hmUp.recycle();
         assertEquals(List.of(new ChartModel.Selection(0, 0)), hits);
 
-        // Bar chart does not swallow touch events or fire selection
+        // Bar chart dispatches tap selection on interior bars
         hits.clear();
         final ChartModel.Spec barSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR));
         assertNotNull(barSpec);
         view.setModel(new ChartModel(barSpec, ChartModel.Palette.DEFAULT_DARK, "BAR", "BAR"));
         final MotionEvent barDown = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 200f, 120f, 0);
-        assertFalse(view.onTouchEvent(barDown));
+        final MotionEvent barUp = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, 200f, 120f, 0);
+        assertTrue(view.onTouchEvent(barDown));
+        assertTrue(view.onTouchEvent(barUp));
         barDown.recycle();
-        assertTrue(hits.isEmpty());
+        barUp.recycle();
+        assertFalse("tapping a populated bar must fire selection", hits.isEmpty());
     }
 
     @Test

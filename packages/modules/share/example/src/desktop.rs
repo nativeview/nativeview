@@ -32,27 +32,11 @@ pub const WINDOW_HEIGHT: u32 = 540;
 
 /// Builds a lightweight [`NvDirectHostEnv`] resolving ops from the process global Direct-FFI
 /// registry (`DirectHostRegistry::global`).
-#[must_use]
-pub fn global_direct_env(surface: SurfaceToken) -> NvDirectHostEnv {
-    NvDirectHostEnv {
-        surface,
-        get_host_ops: Some(get_direct_host_ops),
-        ..NvDirectHostEnv::EMPTY
-    }
-}
+pub use nativeview_abi::global_direct_env;
 
 /// Drains all queued Direct-FFI async completions & events from `direct` into `app`.
 pub fn pump_direct_state(app: &mut ReactiveRuntimeApp, direct: &WebDirectState) {
-    let mut completions = Vec::new();
-    let mut events = Vec::new();
-    if direct.drain_into(&mut completions, &mut events) > 0 {
-        for c in completions {
-            let _ = app.dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
-        }
-        for ev in events {
-            let _ = app.dispatch_direct_event(ev.service_id, ev.event_id, ev.flags, &ev.payload);
-        }
-    }
+    direct.pump_into(app);
 }
 
 /// [`DesktopHostBridge`] registering a [`ShareAsyncBackend`] into Direct-FFI

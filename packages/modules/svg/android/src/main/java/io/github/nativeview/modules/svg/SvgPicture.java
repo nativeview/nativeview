@@ -134,24 +134,34 @@ public final class SvgPicture {
 
     /** Isolated compositing and filter layer parameters decoded from {@code PushLayer}. */
     public static final class LayerSpec {
-        public final float opacity, blurSigma, shadowDx, shadowDy, shadowSigma;
-        /** Drop-shadow color as Android ARGB ({@code 0xAARRGGBB}). */
-        public final int shadowArgb;
+        public final float opacity, blurSigma, shadowDx, shadowDy, shadowSigma, morphRx, morphRy, shadowSpread;
+        /** Drop-shadow color as Android ARGB ({@code 0xAARRGGBB}) and morphology op ({@code 0=erode, 1=dilate}). */
+        public final int shadowArgb, morphOp;
 
         public LayerSpec(float opacity, float blurSigma, float shadowDx, float shadowDy,
                          float shadowSigma, int shadowArgb) {
+            this(opacity, blurSigma, shadowDx, shadowDy, shadowSigma, shadowArgb, 0, 0f, 0f, 0f);
+        }
+
+        public LayerSpec(float opacity, float blurSigma, float shadowDx, float shadowDy,
+                         float shadowSigma, int shadowArgb, int morphOp, float morphRx, float morphRy, float shadowSpread) {
             this.opacity = Math.max(0f, Math.min(1f, Float.isFinite(opacity) ? opacity : 1f));
             this.blurSigma = (Float.isFinite(blurSigma) && blurSigma > 0f) ? blurSigma : 0f;
             this.shadowDx = Float.isFinite(shadowDx) ? shadowDx : 0f;
             this.shadowDy = Float.isFinite(shadowDy) ? shadowDy : 0f;
             this.shadowSigma = (Float.isFinite(shadowSigma) && shadowSigma > 0f) ? shadowSigma : 0f;
             this.shadowArgb = shadowArgb;
+            this.morphOp = morphOp == 1 ? 1 : 0;
+            this.morphRx = (Float.isFinite(morphRx) && morphRx > 0f) ? morphRx : 0f;
+            this.morphRy = (Float.isFinite(morphRy) && morphRy > 0f) ? morphRy : 0f;
+            this.shadowSpread = Float.isFinite(shadowSpread) ? shadowSpread : 0f;
         }
 
         public boolean hasOpacity() { return opacity < 1f; }
         public boolean hasBlur() { return blurSigma > 0f; }
         public boolean hasShadow() { return (shadowArgb >>> 24) != 0; }
-        public boolean isActive() { return hasOpacity() || hasBlur() || hasShadow(); }
+        public boolean hasMorphology() { return morphRx > 0f || morphRy > 0f; }
+        public boolean isActive() { return hasOpacity() || hasBlur() || hasShadow() || hasMorphology(); }
     }
 
     /**
@@ -370,11 +380,9 @@ public final class SvgPicture {
         private final GradientSlot strokeSlot = new GradientSlot();
         private int activeGradientSlot = -1;
         private final float[] dashIntervals = new float[MAX_DASH_INTERVALS];
-        private int dashCount;
-        private float dashOffset;
+        private int dashCount, pendingMorphOp, scopeDepth, scopeOverflow;
+        private float dashOffset, pendingMorphRx, pendingMorphRy, pendingShadowSpread;
         private final byte[] scopeStack = new byte[MAX_SCOPE_DEPTH];
-        private int scopeDepth;
-        private int scopeOverflow;
 
         Replay(PathCanvas canvas, float width, float height, boolean hasTint, int tint, boolean mirrorHorizontal) {
             this.canvas = canvas;
@@ -389,8 +397,8 @@ public final class SvgPicture {
             fillSlot.reset();
             strokeSlot.reset();
             activeGradientSlot = -1;
-            dashCount = 0;
-            dashOffset = 0f;
+            dashCount = pendingMorphOp = 0;
+            dashOffset = pendingMorphRx = pendingMorphRy = pendingShadowSpread = 0f;
         }
 
         @Override
@@ -575,61 +583,50 @@ public final class SvgPicture {
             if (scopeOverflow == 0 && scopeDepth < MAX_SCOPE_DEPTH) {
                 scopeStack[scopeDepth++] = SCOPE_CLIP;
                 canvas.pushClip(evenOdd != 0);
-            } else {
-                scopeOverflow++;
-                canvas.reset();
-            }
+            } else { scopeOverflow++; canvas.reset(); }
         }
 
         @Override
         public void onPopClip() {
             resetPendingPaint();
             if (!drawable) return;
-            if (scopeOverflow > 0) {
-                scopeOverflow--;
-                return;
-            }
-            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_CLIP) {
-                scopeDepth--;
-                canvas.popClip();
-            }
+            if (scopeOverflow > 0) { scopeOverflow--; return; }
+            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_CLIP) { scopeDepth--; canvas.popClip(); }
+        }
+
+        @Override
+        public void onSetLayerMorphology(int morphOp, float rx, float ry, float shadowSpread) {
+            if (!drawable) return;
+            activeGradientSlot = -1;
+            pendingMorphOp = morphOp; pendingMorphRx = rx; pendingMorphRy = ry; pendingShadowSpread = shadowSpread;
         }
 
         @Override
         public void onPushLayer(float opacity, float blurSigma, float shadowDx, float shadowDy,
                                 float shadowSigma, int shadowColor) {
+            final int mop = pendingMorphOp;
+            final float mrx = pendingMorphRx, mry = pendingMorphRy, msp = pendingShadowSpread;
             resetPendingPaint();
             if (!drawable) return;
             if (scopeOverflow == 0 && scopeDepth < MAX_SCOPE_DEPTH) {
                 scopeStack[scopeDepth++] = SCOPE_LAYER;
-                canvas.pushLayer(new LayerSpec(opacity, blurSigma, shadowDx, shadowDy, shadowSigma, argb(shadowColor)));
-            } else {
-                scopeOverflow++;
-            }
+                canvas.pushLayer(new LayerSpec(opacity, blurSigma, shadowDx, shadowDy, shadowSigma, argb(shadowColor), mop, mrx, mry, msp));
+            } else { scopeOverflow++; }
         }
 
         @Override
         public void onPopLayer() {
             resetPendingPaint();
             if (!drawable) return;
-            if (scopeOverflow > 0) {
-                scopeOverflow--;
-                return;
-            }
-            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_LAYER) {
-                scopeDepth--;
-                canvas.popLayer();
-            }
+            if (scopeOverflow > 0) { scopeOverflow--; return; }
+            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_LAYER) { scopeDepth--; canvas.popLayer(); }
         }
 
         void finish() {
             while (scopeDepth > 0) {
                 final byte kind = scopeStack[--scopeDepth];
-                if (kind == SCOPE_CLIP) {
-                    canvas.popClip();
-                } else if (kind == SCOPE_LAYER) {
-                    canvas.popLayer();
-                }
+                if (kind == SCOPE_CLIP) canvas.popClip();
+                else if (kind == SCOPE_LAYER) canvas.popLayer();
             }
         }
     }

@@ -12,15 +12,16 @@ use nativeview_layout::{
     StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
+use nativeview_tables::filter::FilterStages;
 use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackfaceVisibility, TextContent, TransformStyle,
+    is_translucent_opacity, BackfaceVisibility, CornerCurve, TextContent, TransformStyle,
 };
 use nativeview_tables::transform::{Mat4, Transform2D};
 
+use nativeview_compositor::hooks::for_each_scrollbar_thumb_rtl;
 use nativeview_compositor::{
-    for_each_scrollbar_thumb, is_node_display_none_effective, outline_outset_px_of,
-    ResolvedChunkText,
+    is_node_display_none_effective, outline_outset_px_of, ResolvedChunkText,
 };
 use nativeview_layout::{intersect_rects, intersects_clip};
 
@@ -149,9 +150,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         self.clips.last().is_some_and(|e| e.empty_clip)
     }
 
-    fn push_clip_op(&mut self, rect: LayoutRect, radius: f32) {
+    fn push_clip_op(&mut self, rect: LayoutRect, radius: f32, curve: CornerCurve) {
         self.depth_markers.push(self.ops.len());
-        self.ops.push(PaintOp::PushClip { rect, radius });
+        if curve == CornerCurve::Continuous && radius > 0.0 {
+            self.ops.push(PaintOp::PushContinuousClip { rect, radius });
+        } else {
+            self.ops.push(PaintOp::PushClip { rect, radius });
+        }
     }
 
     fn pop_clip_op(&mut self) {
@@ -195,6 +200,21 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 self.ops.pop();
             } else {
                 self.ops.push(PaintOp::PopClipPath);
+            }
+        }
+    }
+
+    fn push_filter_op(&mut self, stages: FilterStages) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushFilter(stages));
+    }
+
+    fn pop_filter_op(&mut self) {
+        if let Some(m) = self.depth_markers.pop() {
+            if self.ops.len() == m + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopFilter);
             }
         }
     }
@@ -324,7 +344,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     self.push_border_shape_clip_op(world_rect, shape, style.border_width.max(0.0));
                     pushed_border_shape_clip = true;
                 } else {
-                    self.push_clip_op(world_rect, style.border_radius.max(0.0));
+                    self.push_clip_op(world_rect, style.border_radius.max(0.0), style.corner_curve);
                     pushed_clip = true;
                 }
                 if !any_tf && !prev_empty {
@@ -476,13 +496,34 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         self.tf_stack.push((child_mat, scope_has_3d, children_keep_z));
         let own_hidden = scope.hidden || own_hidden_backface;
 
+        let filters = (!own_hidden).then(|| self.resolve_filters(id));
+        if let Some(ref f) = filters
+            && !f.backdrop.is_empty()
+        {
+            let border_shape = self.resolve_border_shape(id);
+            self.ops.push(PaintOp::PaintBackdropFilter {
+                rect: world_rect,
+                radius: style.border_radius.max(0.0),
+                curve: style.corner_curve,
+                shape: border_shape,
+                stages: f.backdrop,
+            });
+        }
+        let pushed_filter = filters.as_ref().is_some_and(|f| !f.content.is_empty());
+        if let Some(ref f) = filters
+            && pushed_filter
+        {
+            self.push_filter_op(f.content);
+        }
+
+        let filter_outset = filters.as_ref().map_or(0.0, |f| f.content.paint_outset());
         let clip_rect = self.current_clip_rect();
         let in_clip = any_tf
             || (!self.is_clipped_empty()
                 && intersects_clip(
                     clip_rect,
                     world_rect,
-                    1.0 + f32::from(outline_outset_px_of(&style)),
+                    1.0 + f32::from(outline_outset_px_of(&style)).max(filter_outset),
                 ));
 
         let start = scope.items_start as usize;
@@ -533,7 +574,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
         if !own_hidden
             && in_clip
-            && nativeview_layout::shows_scrollbars(self.store, id)
+            && self.layout_tree.scene().effective_shows_scrollbars(self.store, id)
             && let Some(raw_content) = self.layout_tree.scene().scroll_content_size(self.store, id)
         {
             let axes = self.layout_tree.scene().scroll_axes_allow(self.store, id);
@@ -541,15 +582,27 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 nativeview_layout::effective_scrollbar_content(world_rect, raw_content, axes);
             let offset = self.layout_tree.scene().scroll_offset(id);
             let overscroll = self.layout_tree.scene().scroll_overscroll(id);
-            for_each_scrollbar_thumb(world_rect, offset, content, overscroll, |r, rad, col| {
-                self.ops.push(PaintOp::FillRoundedRect {
-                    rect: r,
-                    radius: rad,
-                    color: col,
-                });
-            });
+            let is_rtl = self.layout_tree.scene().style_cascade().is_rtl(self.store, id);
+            for_each_scrollbar_thumb_rtl(
+                world_rect,
+                offset,
+                content,
+                overscroll,
+                is_rtl,
+                |r, rad, col| {
+                    self.ops.push(PaintOp::FillRoundedRect {
+                        rect: r,
+                        radius: rad,
+                        color: col,
+                    });
+                },
+            );
         }
 
+        if pushed_filter {
+            self.transition_clips(scope.clip_scroll, any_tf);
+            self.pop_filter_op();
+        }
         if pushed_tf {
             if pushed_clip_path {
                 self.transition_clips(scope.clip_scroll, any_tf);

@@ -1,6 +1,8 @@
 #[cfg(feature = "ssr")]
 mod border_shape;
 #[cfg(feature = "ssr")]
+mod border_shape_overflow;
+#[cfg(feature = "ssr")]
 mod border_shape_patch;
 #[cfg(feature = "ssr")]
 mod class_naming;

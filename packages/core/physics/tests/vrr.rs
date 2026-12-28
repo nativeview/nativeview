@@ -1,7 +1,8 @@
 //! Comprehensive edge-case tests for [`VrrFramePacer`] and [`TouchInputPredictor`].
 
 use nativeview_physics::{
-    TouchInputPredictor, TouchInputPredictorConfig, VrrFramePacer, VrrFramePacerConfig, VrrTier,
+    Micros, TouchInputPredictor, TouchInputPredictorConfig, VrrFramePacer, VrrFramePacerConfig,
+    VrrTier,
 };
 
 #[test]
@@ -124,7 +125,7 @@ fn touch_predictor_handles_micro_dt_inf_pause_reset_negative_lead_horizon_zero_a
     // 5. `predict_us(0)` and `max_horizon_us == 0` produce identical results (no confidence jump).
     let p_zero_h = tp.predict_us(0).expect("horizon 0");
     let mut tp_zero_max = TouchInputPredictor::new(TouchInputPredictorConfig {
-        max_horizon_us: 0,
+        max_horizon_us: Micros::ZERO,
         ..TouchInputPredictorConfig::TOUCH_120HZ
     });
     for i in 0..4u64 {
@@ -147,7 +148,7 @@ fn touch_predictor_handles_micro_dt_inf_pause_reset_negative_lead_horizon_zero_a
     assert_eq!(after_pause.vx_dp_per_s, 0.0);
 
     let mut tp_no_pause = TouchInputPredictor::new(TouchInputPredictorConfig {
-        pause_reset_us: 0,
+        pause_reset_us: Micros::ZERO,
         ..TouchInputPredictorConfig::TOUCH_120HZ
     });
     assert!(tp_no_pause.push(0, 0.0, 0.0));

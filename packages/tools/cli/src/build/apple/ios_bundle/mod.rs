@@ -334,7 +334,7 @@ pub(crate) fn package_ios_sim_app_bundle_with_runtime(
             && cfg!(target_os = "macos")
             && crate::build::package::macos_universal::is_macho_binary(&executable_path)
         {
-            ensure_ios_frameworks_rpath(&executable_path)?;
+            super::ensure_frameworks_rpath(&executable_path, "@executable_path/Frameworks")?;
         }
     }
 
@@ -540,6 +540,26 @@ pub(crate) fn build_ios_sim_app(
         &sdkroot,
         static_app_lib.as_ref().map(BuiltStaticAppLib::as_cache_input),
     )?;
+    let clip_mod_perms = app_clip.then(|| {
+        super::clip::effective_app_clip_module_permissions(app, host_modules, clip_crate)
+    });
+    let effective_mod_perms: &[nativeview_cli::manifest::ModulePermission] =
+        clip_mod_perms.as_deref().unwrap_or(&app.module_permissions);
+    let target_manifest = if app_clip && effective_mod_perms != app.module_permissions.as_slice() {
+        NvManifest::load_for_app(&app.manifest_dir, effective_mod_perms)
+            .map_err(|e| e.to_string())?
+    } else {
+        manifest.clone()
+    };
+    let (pruned_manifest, prune_report) = crate::build::hygiene::permissions::prune_unreachable_permissions(
+        &target_manifest, host_modules, effective_mod_perms, wire_enabled,
+    );
+    if let Some(msg) = prune_report.summary_line() {
+        println!("==> iOS packaging hygiene: {msg}");
+    }
+    crate::build::hygiene::permissions::verify_apple_purpose_strings(
+        &pruned_manifest, host_modules, effective_mod_perms,
+    )?;
     let info = app.manifest_app_info();
     println!(
         "==> Packaging iOS Simulator {} bundle (signing: {})...",
@@ -549,7 +569,7 @@ pub(crate) fn build_ios_sim_app(
     package_ios_sim_app_bundle_with_runtime(
         out_dir,
         &app.manifest_dir,
-        manifest,
+        &pruned_manifest,
         &info,
         &shell_bin,
         dylib.as_deref(),
@@ -560,39 +580,4 @@ pub(crate) fn build_ios_sim_app(
         release,
         build_number,
     )
-}
-
-fn ensure_ios_frameworks_rpath(executable_path: &Path) -> Result<(), String> {
-    let exe_str = executable_path.display().to_string();
-    let out = Command::new("otool")
-        .args(["-l", &exe_str])
-        .output()
-        .map_err(|e| format!("failed to run `otool -l`: {e}"))?;
-    if !out.status.success()
-        || String::from_utf8_lossy(&out.stdout).contains("@executable_path/Frameworks")
-    {
-        return Ok(());
-    }
-    let add = Command::new("install_name_tool")
-        .args(["-add_rpath", "@executable_path/Frameworks", &exe_str])
-        .output()
-        .map_err(|e| format!("failed to run `install_name_tool`: {e}"))?;
-    if add.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&add.stderr);
-    if stderr.contains("larger updated load commands do not fit") {
-        let deps = Command::new("otool").args(["-L", &exe_str]).output().ok();
-        let needs_rpath = deps.is_some_and(|d| {
-            d.status.success() && String::from_utf8_lossy(&d.stdout).contains("@rpath/")
-        });
-        if !needs_rpath {
-            return Ok(());
-        }
-    }
-    Err(format!(
-        "`install_name_tool -add_rpath @executable_path/Frameworks {exe_str}` failed with {}: {}",
-        add.status,
-        stderr.trim()
-    ))
 }

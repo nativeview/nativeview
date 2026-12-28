@@ -202,9 +202,7 @@ unsafe extern "C" {
     -> i32;
 }
 
-pub(super) fn status(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(NvModStatus::from_i32(rc)) }
-}
+pub(super) use nativeview_abi::mod_status_result as status;
 
 /// Owns the C host; shared with WNS worker threads so a slow channel request never outlives it.
 pub(super) struct Handle {

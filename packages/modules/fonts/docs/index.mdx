@@ -1,0 +1,42 @@
+---
+title: "Fonts"
+type: how-to
+description: "Register fonts dynamically with the OS, inspect OpenType metadata and variable axes, and build web font manifests."
+order: 0
+---
+
+# Fonts
+
+Register TrueType and OpenType fonts dynamically with native operating systems (and WOFF2 on Web/CSS), inspect TrueType and OpenType metadata in pure Rust, and prepare Google Fonts or local font manifests for `web-pack`.
+
+## Register a font at runtime
+
+Pass font bytes to `register_bytes` or a local file path (or URL on Web) to `register_file`. Keep the returned `RegisteredFont.handle` to unload it later with `unregister`.
+
+<LangTabs>
+
+```rust file=../examples/register.rs region=register
+```
+
+```swift file=../examples/swift/main.swift region=register
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=register
+```
+
+```dart file=../examples/dart/main.dart region=register
+```
+
+```cpp file=../examples/cpp/main.cpp region=register
+```
+
+```typescript file=../examples/typescript/main.ts region=register
+```
+
+</LangTabs>
+
+## Inspect metadata and prepare web manifests
+
+Call `inspect_font` on raw TrueType, OpenType, or TTC bytes to read family names, weight, italic or oblique style, `units_per_em`, and variable axes. For WOFF and WOFF2 inputs, `inspect_font` detects the container format without decompressing font tables.
+
+Build Google Fonts CSS2 URLs and subset rules with `GoogleFontRequest` and `parse_google_fonts_css`. Compute minimal character ranges with `unicode_range_for_text`. Emit deterministic `@font-face` CSS and preload links with `FontManifest`.

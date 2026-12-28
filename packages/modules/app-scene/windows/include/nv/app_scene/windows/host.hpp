@@ -46,6 +46,7 @@ class WinAppSceneHost final : public AppSceneHostBase {
   std::vector<nv::hybrid::DisplayInfo> listDisplays(NvSurfaceToken surface) override;
 
  protected:
+  void apply_progress(const detail::Progress& progress) noexcept override;
   int32_t apply_os_presence(nv::hybrid::AppPresence presence) noexcept override;
   void dispatch_ui_sync(std::function<void()> fn) override;
 

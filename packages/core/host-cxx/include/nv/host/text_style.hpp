@@ -161,18 +161,24 @@ inline void apply_typography_row(TextStyle& s, const RowRef& r, const SceneReade
   return s;
 }
 
+/// Inline placeholder bit on `NvTextRun::run_flags` (`NV_TEXT_RUN_FLAG_PLACEHOLDER`).
+inline constexpr uint8_t kTextRunFlagPlaceholder = 1u << 0u;
+/// Paragraph span flag indicating at least one placeholder run (`NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS`).
+inline constexpr uint8_t kParagraphFlagHasPlaceholders = 1u << 3u;
+
 /// `true` when a text node must paint its compiled runs rather than its plain node text style:
-/// several runs, or one run core resolved differently from the node's own inherited style
-/// (its color, e.g. a list marker's `::marker` color; hidden, highlighted, font settings, or a
-/// superscript / subscript size and baseline shift).
+/// several runs, a placeholder run, or one run core resolved differently from the node's own
+/// inherited style (its color, e.g. a list marker's `::marker` color; hidden, highlighted, font
+/// settings, or a superscript / subscript size and baseline shift).
 [[nodiscard]] inline bool paragraph_needs_runs(const NvTextParagraphView& para, const TextStyle& style) noexcept {
   if (para.runs == nullptr || para.run_count == 0u) return false;
-  if (para.run_count > 1u) return true;
+  if (para.run_count > 1u || (para.flags & kParagraphFlagHasPlaceholders) != 0u) return true;
   const NvTextRun& r = para.runs[0];
-  return r.color != style.color || (r.run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u || (r.background >> 24u) != 0u ||
-         r.font_family != style.font_family_res || r.font_variations != style.font_variations ||
-         r.font_features != style.font_features || r.baseline_shift != 0.0f || r.font_size != style.font_size ||
-         r.text_decoration != style.text_decoration || r.text_decoration_style != style.text_decoration_style;
+  return r.color != style.color || (r.run_flags & (NV_TEXT_RUN_FLAG_HIDDEN | kTextRunFlagPlaceholder)) != 0u ||
+         (r.background >> 24u) != 0u || r.font_family != style.font_family_res ||
+         r.font_variations != style.font_variations || r.font_features != style.font_features ||
+         r.baseline_shift != 0.0f || r.font_size != style.font_size || r.text_decoration != style.text_decoration ||
+         r.text_decoration_style != style.text_decoration_style;
 }
 
 /// Zero-allocation lookup of the nearest inherited `nv.typography.color` along `idx`'s ancestors.

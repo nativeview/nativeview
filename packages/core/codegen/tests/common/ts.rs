@@ -95,11 +95,7 @@ pub fn run_tsc_no_emit(tsconfig: &Path) {
             .arg(tsconfig);
         c
     } else {
-        assert!(
-            std::env::var_os("NV_REQUIRE_TSC").is_none() && std::env::var_os("CI").is_none(),
-            "`tsc` (or `npx`) is required (NV_REQUIRE_TSC / CI) but neither was found"
-        );
-        eprintln!("SKIP: neither `tsc` nor `npx` found");
+        nativeview_test_support::skip_required_in_ci("tsc", "neither `tsc` nor `npx` found");
         return;
     };
     let out = cmd.output().expect("run tsc --noEmit");

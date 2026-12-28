@@ -176,7 +176,7 @@ impl SkiaCanvasRenderer {
         clear_color: ColorRgba,
         overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
-        direct_context: Option<&mut DirectContext>,
+        mut direct_context: Option<&mut DirectContext>,
     ) {
         let has_overlays = !overlays.layers.is_empty() || overlays.hud_banner.is_some();
         if damage.is_empty() && !has_overlays {
@@ -184,9 +184,10 @@ impl SkiaCanvasRenderer {
         }
         if damage.is_full() || has_overlays {
             target.clear(to_skia_color(clear_color));
-            self.paint_scene_with_gpu_context(scene, target, scale_factor, plugins, direct_context);
+            self.paint_scene_with_gpu_context(scene, target, scale_factor, plugins, direct_context.as_deref_mut());
+            let mut layer_ctx = crate::LayerPaintCtx::new_gpu(target, scale_factor, self, plugins, direct_context);
             for layer in overlays.layers {
-                layer.paint(target, scale_factor);
+                layer.paint_with_ctx(&mut layer_ctx);
             }
             if let Some(banner) = overlays.hud_banner {
                 self.paint_hud_banner(target, scale_factor, banner);

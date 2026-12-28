@@ -45,6 +45,9 @@ namespace nv::text_input_windows {
 
 /// Reads `control`'s current text as `\n`-normalized UTF-8 (`\r` stripped).
 [[nodiscard]] std::string control_text(HWND control);
+
+/// Returns the UTF-16 code-unit start index of the final native Uniscribe cluster in `text[0..len)`.
+[[nodiscard]] size_t win32_final_cluster_start(const wchar_t* text, size_t len);
 #endif
 
 }  // namespace nv::text_input_windows

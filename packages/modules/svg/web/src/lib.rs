@@ -522,6 +522,7 @@ mod tests {
                         sigma: 3.0,
                         color: ColorRgba::rgba(0, 0, 0, 180),
                     }),
+                    ..LayerEffect::default()
                 },
                 children: Arc::from([SvgItem::Clip {
                     path: Arc::from([

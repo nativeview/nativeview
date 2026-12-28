@@ -304,6 +304,13 @@ pub(crate) fn build_ios_companion(
 
     let info_plist_xml = manifest.emit_ios_info_plist(&info);
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
+    let privacy_manifest_xml =
+        crate::build::hygiene::privacy::render_apple_privacy_manifest_xml(&app.host_modules);
+    let extra_fw_bundles = crate::build::apple::ios_device::reconcile_ios_framework_dir(
+        &plan.out_dir.join("Frameworks"),
+        &link_manifest.framework_bundles,
+        false,
+    )?;
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {
         out_dir: &plan.out_dir,
         executable: &executable,
@@ -319,6 +326,8 @@ pub(crate) fn build_ios_companion(
         static_app: false,
         frameworks: &link_manifest.frameworks,
         link_flags: &link_manifest.link_flags,
+        extra_framework_bundles: &extra_fw_bundles,
+        privacy_manifest_xml: Some(&privacy_manifest_xml),
         app_manifest_path: &app.manifest_path,
         app_package_name: &app.package_name,
         app_lib_name: &app.lib_name,

@@ -501,9 +501,10 @@ pub(crate) fn node_may_be_relayout_boundary(store: &NodeStore, id: NodeId) -> bo
     responsive_rules_any(store, id, RuleLists::All, may_contain)
 }
 
-/// Bitmask of `Visual` words whose edits may flip [`sync::NodeStyleFlags::RELAYOUT_BOUNDARY`].
-pub(crate) const VISUAL_OVERFLOW_WORD_MASK: u32 =
-    (1 << Visual::OVERFLOW_X.word()) | (1 << Visual::OVERFLOW_Y.word());
+/// Bitmask of `Visual` words whose edits may flip `NodeStyleFlags::{RELAYOUT_BOUNDARY, CONCENTRIC}`.
+pub(crate) const VISUAL_OVERFLOW_WORD_MASK: u32 = (1 << Visual::OVERFLOW_X.word())
+    | (1 << Visual::OVERFLOW_Y.word())
+    | Visual::CORNER_RADIUS_MODE.word_mask();
 
 /// Bitmask of `Layout` words whose edits may flip [`sync::NodeStyleFlags`] (`container_type`,
 /// `position`, `calc_exprs`, or any `Length` field that can hold `cqw`–`cqb` or `vw`–`vmax`).

@@ -8,7 +8,7 @@ use nativeview_crdt::text::{
 use nativeview_crdt::{OpId, PeerId, Step};
 
 use super::DirectSyncEngine;
-use super::convert::{from_crdt_value, map_status, map_sync_error, to_crdt_value};
+use super::convert::{from_crdt_value, map_sync_error, to_crdt_value};
 use crate::doc::{TextCommand, TextRevision, TextUpdate};
 use crate::error::SyncError;
 use crate::handles::StateKey;
@@ -89,7 +89,7 @@ impl DirectSyncEngine {
                 .doc()
                 .slot_for_key(state_key)
                 .map_or(0, |slot| entry.client.doc().text_revision(slot).raw());
-            (rev, map_status(entry.client.status()), true)
+            (rev, entry.client.status(), true)
         };
         if mutated {
             let _ = push_sync_doc_changed(RoomDirtyEvent {
@@ -271,7 +271,7 @@ impl DirectSyncEngine {
             }
             .map_err(map_sync_error)?;
             let keys = entry.drain_dirty_key_names();
-            (acted, keys, map_status(entry.client.status()))
+            (acted, keys, entry.client.status())
         };
         if acted {
             let _ = push_sync_doc_changed(RoomDirtyEvent {
@@ -286,7 +286,7 @@ impl DirectSyncEngine {
         Ok(acted)
     }
 
-    pub(super) fn text_can_undo_impl(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
+    fn text_history_flag_impl(&self, room: SyncRoomHandle, is_redo: bool) -> Result<bool, NvModStatus> {
         let mut st = self.lock_inner();
         let entry = st
             .rooms
@@ -295,52 +295,46 @@ impl DirectSyncEngine {
         for ids in entry.client.take_refused() {
             entry.text_history.forget(ids);
         }
-        Ok(entry.text_history.can_undo())
+        Ok(if is_redo {
+            entry.text_history.can_redo()
+        } else {
+            entry.text_history.can_undo()
+        })
+    }
+
+    pub(super) fn text_can_undo_impl(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
+        self.text_history_flag_impl(room, false)
     }
 
     pub(super) fn text_can_redo_impl(&self, room: SyncRoomHandle) -> Result<bool, NvModStatus> {
-        let mut st = self.lock_inner();
-        let entry = st
-            .rooms
-            .get_mut(&room.raw())
-            .ok_or(NvModStatus::NullHandle)?;
-        for ids in entry.client.take_refused() {
-            entry.text_history.forget(ids);
-        }
-        Ok(entry.text_history.can_redo())
+        self.text_history_flag_impl(room, true)
     }
 }
 
+const EXPAND_PAIRS: [(SyncMarkExpand, MarkExpand); 4] = [
+    (SyncMarkExpand::None, MarkExpand::None),
+    (SyncMarkExpand::Before, MarkExpand::Before),
+    (SyncMarkExpand::After, MarkExpand::After),
+    (SyncMarkExpand::Both, MarkExpand::Both),
+];
+
 fn from_sync_expand(e: SyncMarkExpand) -> MarkExpand {
-    match e {
-        SyncMarkExpand::None => MarkExpand::None,
-        SyncMarkExpand::Before => MarkExpand::Before,
-        SyncMarkExpand::After => MarkExpand::After,
-        SyncMarkExpand::Both => MarkExpand::Both,
-    }
+    EXPAND_PAIRS
+        .iter()
+        .find_map(|&(s, m)| (s == e).then_some(m))
+        .unwrap_or(MarkExpand::None)
 }
 
 fn to_sync_expand(e: MarkExpand) -> SyncMarkExpand {
-    match e {
-        MarkExpand::None => SyncMarkExpand::None,
-        MarkExpand::Before => SyncMarkExpand::Before,
-        MarkExpand::After => SyncMarkExpand::After,
-        MarkExpand::Both => SyncMarkExpand::Both,
-    }
+    EXPAND_PAIRS
+        .iter()
+        .find_map(|&(s, m)| (m == e).then_some(s))
+        .unwrap_or(SyncMarkExpand::None)
 }
 
 fn to_sync_anchor(a: TextAnchor) -> SyncTextAnchor {
-    let side = if a.is_edge() {
-        match a.side {
-            AnchorSide::Before => 0,
-            AnchorSide::After => 3,
-        }
-    } else {
-        match a.side {
-            AnchorSide::Before => 1,
-            AnchorSide::After => 2,
-        }
-    };
+    const SIDES: [[u8; 2]; 2] = [[2, 1], [3, 0]];
+    let side = SIDES[usize::from(a.is_edge())][usize::from(a.side == AnchorSide::Before)];
     SyncTextAnchor {
         peer_id: a.id.peer.0,
         seq: a.id.seq,

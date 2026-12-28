@@ -122,7 +122,7 @@ impl<P: RoomPolicy + Send + 'static> WireDispatchCtx<P> {
             kind,
             flags,
             sequence: seq,
-            payload_len,
+            payload_len: nativeview_wire_core::ByteLen(payload_len),
         };
         let Some(encoded) = encode_into_bytes(buf, header, &pkt.payload) else {
             return Ok(false);

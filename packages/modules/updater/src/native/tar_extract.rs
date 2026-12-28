@@ -41,7 +41,6 @@ fn extract_tar_reader_secure<R: Read>(mut reader: R, dest_root: &Path) -> Result
 
         let typeflag = header[156];
         let raw_size = parse_tar_size(&header[124..136])?;
-        let mode = parse_tar_octal(&header[100..108]).unwrap_or(0o644);
         let name_field = read_cstr(&header[0..100])?;
         let prefix_field = read_cstr(&header[345..500])?;
         let link_field = read_cstr(&header[157..257])?;
@@ -148,6 +147,7 @@ fn extract_tar_reader_secure<R: Read>(mut reader: R, dest_root: &Path) -> Result
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
+                    let mode = parse_tar_octal(&header[100..108]).unwrap_or(0o644);
                     let safe_mode = if (mode & 0o111) != 0 { 0o755 } else { 0o644 };
                     let _ = fs::set_permissions(&target_path, fs::Permissions::from_mode(safe_mode));
                 }

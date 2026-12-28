@@ -28,30 +28,19 @@ int main() {
   const auto stm = fading_edge_mask_stops(sm, em, 200.0f);
   CHECK(stm.has_value() && stm->alphas[0] == 0.0f && stm->alphas[3] == 0.0f);
 
-  // Continuous corner curve emission + cross-language golden coordinates matching Rust `squircle.rs` within 1e-4.
-  int moves = 0, lines = 0, cubics = 0, closes = 0;
-  std::vector<std::array<float, 6>> cubic_pts;
-  float move_x = 0.0f, move_y = 0.0f, first_line_x = 0.0f, first_line_y = 0.0f;
-  emit_continuous_rrect(
-      10.0f, 20.0f, 200.0f, 120.0f, 20.0f,
-      [&](float x, float y) { ++moves; move_x = x; move_y = y; },
-      [&](float x, float y) { if (lines == 0) { first_line_x = x; first_line_y = y; } ++lines; },
-      [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
-        ++cubics;
-        cubic_pts.push_back({c1x, c1y, c2x, c2y, x, y});
-      },
-      [&]() { ++closes; });
-  CHECK(moves == 1 && lines == 4 && cubics == 12 && closes == 1);
-  CHECK(std::abs(move_x - 40.57330f) < 1e-4f && std::abs(move_y - 20.0f) < 1e-4f);
-  CHECK(std::abs(first_line_x - 179.42670f) < 1e-4f && std::abs(first_line_y - 20.0f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[0][0] - 190.99283f) < 1e-4f && std::abs(cubic_pts[0][1] - 20.0f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[0][2] - 194.80157f) < 1e-4f && std::abs(cubic_pts[0][4] - 199.07981f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[0][5] - 22.17987f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[1][0] - 202.84305f) < 1e-4f && std::abs(cubic_pts[1][1] - 24.09734f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[1][2] - 205.90266f) < 1e-4f && std::abs(cubic_pts[1][3] - 27.15695f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[1][4] - 207.82013f) < 1e-4f && std::abs(cubic_pts[1][5] - 30.92019f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[2][0] - 210.0f) < 1e-4f && std::abs(cubic_pts[2][1] - 35.19842f) < 1e-4f);
-  CHECK(std::abs(cubic_pts[2][3] - 39.00717f) < 1e-4f && std::abs(cubic_pts[2][5] - 50.57330f) < 1e-4f);
+  // Continuous corner encoder emits canonical 68-byte `BoxShape::Rect` (`TAG_RECT = 1`, 4 `Squircle` corners).
+  const auto sq_bytes = encode_continuous_rrect_box_shape(20.0f);
+  CHECK(sq_bytes.size() == kContinuousRRectBoxShapeBytes);
+  CHECK(box_shape_active(sq_bytes));
+  CHECK(nv_load_u32_le(sq_bytes.data()) == 1u);
+  for (size_t i = 0u; i < 4u; ++i) {
+    const size_t base = (1u + i * 4u) * 4u;
+    CHECK(std::bit_cast<float>(nv_load_u32_le(sq_bytes.data() + base + 0u)) == 0.0f);
+    CHECK(std::bit_cast<float>(nv_load_u32_le(sq_bytes.data() + base + 4u)) == 20.0f);
+    CHECK(nv_load_u32_le(sq_bytes.data() + base + 8u) == 1u);
+    CHECK(std::bit_cast<float>(nv_load_u32_le(sq_bytes.data() + base + 12u)) == 0.0f);
+  }
+  // Live `emit_continuous_rrect` & `continuous_rrect_contains_point` verified in `tests/runtime/box_shape.cpp`.
 
   // `resolve_scroll_fading_stops`.
   const auto both = resolve_scroll_fading_stops(100.0f, 0.0f, 500.0f, 500.0f, 200.0f, 200.0f, 40.0f, true, true);

@@ -26,7 +26,7 @@ use crate::spec::{
     push_sync_doc_changed, push_sync_outbound_ready, push_sync_presence_changed,
 };
 use crate::wire::{MAX_PRESENCE_FRAME_BYTES, SyncBody, SyncFrame};
-use convert::{from_crdt_value, map_op_id, map_reason, map_status, map_sync_error, to_crdt_value};
+use convert::{from_crdt_value, map_op_id, map_reason, map_sync_error, to_crdt_value};
 use entry::RoomEntry;
 use random::HostRandom;
 
@@ -90,7 +90,7 @@ impl DirectSyncEngine {
                 .client
                 .doc_mut()
                 .drain_dirty_slots(&mut entry.dirty_scratch);
-            (op, map_status(entry.client.status()))
+            (op, entry.client.status())
         };
         let _ = push_sync_doc_changed(RoomDirtyEvent {
             room_id: room.raw(),
@@ -177,7 +177,7 @@ impl SyncHybrid for DirectSyncEngine {
         let st = self.lock_inner();
         st.rooms
             .get(&room.raw())
-            .map(|e| map_status(e.client.status()))
+            .map(|e| e.client.status())
             .ok_or(NvModStatus::NullHandle)
     }
 
@@ -214,7 +214,7 @@ impl SyncHybrid for DirectSyncEngine {
                 .get_mut(&room.raw())
                 .ok_or(NvModStatus::NullHandle)?;
             entry.client.connect();
-            map_status(entry.client.status())
+            entry.client.status()
         };
         let _ = push_sync_doc_changed(RoomDirtyEvent {
             room_id: room.raw(),
@@ -234,7 +234,7 @@ impl SyncHybrid for DirectSyncEngine {
                 .ok_or(NvModStatus::NullHandle)?;
             let had_peers = entry.client.presence().active_count() > 0;
             entry.client.disconnect();
-            (map_status(entry.client.status()), had_peers)
+            (entry.client.status(), had_peers)
         };
         let _ = push_sync_doc_changed(RoomDirtyEvent {
             room_id: room.raw(),

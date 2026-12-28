@@ -21,6 +21,7 @@ impl SharePreset {
             title: self.title.map(str::to_owned),
             text: self.text.map(str::to_owned),
             url: self.url.map(str::to_owned),
+            attachment: None,
             file_paths: Vec::new(),
             subject: self.subject.map(str::to_owned),
         }

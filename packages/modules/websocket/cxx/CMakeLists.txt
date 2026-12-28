@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.24)
+project(nv_websocket_cxx LANGUAGES C CXX)
+
+set(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+include("${NV_REPO_ROOT}/cxx/cmake/NvModuleCxx.cmake")
+nv_define_cxx_abi_target(NAME websocket INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+if(PROJECT_IS_TOP_LEVEL)
+  enable_testing()
+  if(NOT TARGET nv::host_cxx)
+    add_subdirectory("${NV_REPO_ROOT}/packages/core/host-cxx" "${CMAKE_CURRENT_BINARY_DIR}/nv_host_cxx")
+  endif()
+  add_executable(nv_websocket_cxx_test tests/client.cpp)
+  target_compile_features(nv_websocket_cxx_test PRIVATE cxx_std_20)
+  target_link_libraries(nv_websocket_cxx_test PRIVATE nv::websocket_cxx nv::host_cxx)
+  add_test(NAME websocket_cxx_test COMMAND nv_websocket_cxx_test)
+endif()

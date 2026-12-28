@@ -5,22 +5,25 @@
 mod aria;
 mod drag_scroll;
 mod scroll_memory;
+mod visibility;
 
 use core::marker::PhantomData;
+use core::panic::Location;
 
 use nativeview_reactive::{
-    create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
-    on_node_cleanup_in_scope, untrack, ScopeId,
+    ChildPlace, ScopeId, create_effect_with_payload_in_scope, current_scope_id, in_scope,
+    on_node_cleanup_in_scope, untrack,
 };
 use nativeview_store::{NodeId, NvTable, TableValue, Transaction};
 use smallvec::SmallVec;
 
-use crate::context::{with_mount_cx, MountCx};
+use crate::context::{MountCx, with_mount_cx};
 use crate::prop::{IntoProp, Prop};
 
-pub use aria::{merge_aria_ids, AriaProps};
+pub use aria::{AriaProps, merge_aria_ids};
 pub use drag_scroll::{DragProps, ScrollProps};
 pub use scroll_memory::{ScrollMemory, ScrollPosition};
+pub use visibility::{OnVisibleModifier, on_visible, on_visible_with};
 
 /// Attaches word tables, reactive bindings, listeners, or side-table metadata onto a mounted
 /// [`NodeId`].
@@ -138,7 +141,9 @@ impl ModifierFn {
     /// Builds a fresh [`ModifierList`] (empty for the default factory).
     #[inline]
     pub fn call(&self) -> ModifierList {
-        self.build.as_ref().map_or_else(ModifierList::new, |build| build())
+        self.build
+            .as_ref()
+            .map_or_else(ModifierList::new, |build| build())
     }
 
     /// Returns `true` for the default factory, which never builds a modifier.
@@ -211,8 +216,25 @@ impl_modifier_tuple!((0, M0), (1, M1), (2, M2));
 impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3));
 impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3), (4, M4));
 impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3), (4, M4), (5, M5));
-impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3), (4, M4), (5, M5), (6, M6));
-impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3), (4, M4), (5, M5), (6, M6), (7, M7));
+impl_modifier_tuple!(
+    (0, M0),
+    (1, M1),
+    (2, M2),
+    (3, M3),
+    (4, M4),
+    (5, M5),
+    (6, M6)
+);
+impl_modifier_tuple!(
+    (0, M0),
+    (1, M1),
+    (2, M2),
+    (3, M3),
+    (4, M4),
+    (5, M5),
+    (6, M6),
+    (7, M7)
+);
 
 // ===========================================================================
 // Conditional Modifiers: WhenModifier & WhenTableModifier<T>
@@ -227,16 +249,19 @@ impl_modifier_tuple!((0, M0), (1, M1), (2, M2), (3, M3), (4, M4), (5, M5), (6, M
 pub struct WhenModifier<Mod, F> {
     cond: Prop<bool>,
     factory: F,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> Mod>,
 }
 
 impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> WhenModifier<Mod, F> {
     /// Creates a conditional modifier that runs `factory` whenever `cond` becomes `true`.
+    #[track_caller]
     #[inline]
     pub fn new<M>(cond: impl IntoProp<bool, M>, factory: F) -> Self {
         Self {
             cond: cond.into_prop(),
             factory,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -248,6 +273,7 @@ impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> WhenModifier<Mod, F> {
         WhenTableModifier {
             cond: self.cond,
             factory: self.factory,
+            place: self.place,
             _marker: PhantomData,
         }
     }
@@ -262,6 +288,7 @@ impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier for WhenModifie
                 (self.factory)().apply(cx, node);
             }
             reactive_cond => {
+                let place = ChildPlace::reserve_at(node_scope, self.place);
                 let mut active_scope: Option<ScopeId> = None;
                 let factory = self.factory;
                 create_effect_with_payload_in_scope(node_scope, move |payload| {
@@ -275,7 +302,7 @@ impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier for WhenModifie
                                 if !cx.tx.store().is_live(node) {
                                     return;
                                 }
-                                if let Some(child_scope) = create_child_scope(node_scope) {
+                                if let Some(child_scope) = place.create_scope() {
                                     active_scope = Some(child_scope);
                                     in_scope(child_scope, || {
                                         (factory)().apply(cx, node);
@@ -302,16 +329,19 @@ impl<Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier for WhenModifie
 pub struct WhenTableModifier<T: NvTable, Mod, F> {
     cond: Prop<bool>,
     factory: F,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> (T, Mod)>,
 }
 
 impl<T: NvTable, Mod: Modifier + 'static, F: Fn() -> Mod + 'static> WhenTableModifier<T, Mod, F> {
     /// Creates a conditional modifier that runs `factory` while `cond` is `true` and detaches `T` otherwise.
+    #[track_caller]
     #[inline]
     pub fn new<M>(cond: impl IntoProp<bool, M>, factory: F) -> Self {
         Self {
             cond: cond.into_prop(),
             factory,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -329,6 +359,7 @@ impl<T: NvTable, Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier
                 (self.factory)().apply(cx, node);
             }
             reactive_cond => {
+                let place = ChildPlace::reserve_at(cur_scope, self.place);
                 let mut active_scope: Option<ScopeId> = None;
                 let factory = self.factory;
                 create_effect_with_payload_in_scope(cur_scope, move |payload| {
@@ -342,7 +373,7 @@ impl<T: NvTable, Mod: Modifier + 'static, F: Fn() -> Mod + 'static> Modifier
                                 if !cx.tx.store().is_live(node) {
                                     return;
                                 }
-                                if let Some(child_scope) = create_child_scope(cur_scope) {
+                                if let Some(child_scope) = place.create_scope() {
                                     active_scope = Some(child_scope);
                                     // Register table detach + listener resync FIRST (LIFO -> runs
                                     // AFTER any inner listener removals on `child_scope` dispose!).
@@ -400,7 +431,9 @@ impl<F: FnOnce(&mut Transaction<'_>, NodeId) + 'static> Modifier for TableFnModi
 
 /// Creates a one-shot [`Modifier`] writing directly to `Transaction<'_>` on mount.
 #[inline]
-pub fn table_fn(f: impl FnOnce(&mut Transaction<'_>, NodeId) + 'static) -> TableFnModifier<impl FnOnce(&mut Transaction<'_>, NodeId) + 'static> {
+pub fn table_fn(
+    f: impl FnOnce(&mut Transaction<'_>, NodeId) + 'static,
+) -> TableFnModifier<impl FnOnce(&mut Transaction<'_>, NodeId) + 'static> {
     TableFnModifier(f)
 }
 

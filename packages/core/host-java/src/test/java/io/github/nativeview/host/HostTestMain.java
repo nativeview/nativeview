@@ -28,6 +28,8 @@ public final class HostTestMain {
         FlatRecordTest.run(c);
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
+        StickyPositionTest.run(c);
+        SceneStackingTest.run(c);
         WindowEventsTest.run(c);
         ServiceRegistryTest.run(c);
         NativeTransportTest.run(c);

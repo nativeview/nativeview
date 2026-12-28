@@ -67,9 +67,13 @@ let _store = ReactiveSurface::render_to_store(|| {
 # fn main() {}
 ```
 
-For keyed lists, use `Presence::for_keyed(mode, items, key_fn, render)`.
+For keyed lists, use `Presence::for_keyed(mode, items, key_fn, render)`. Set entry and exit defaults with `.variants(enter, exit)`. A child can override either direction independently. Use `.stagger_children(StaggerSpec::new(25))` to add 25 ms between consecutive children in their initial order.
 
 </LangOnly>
+
+## Revealing content
+
+Use `ClipUncover` to reveal a label without changing its line breaks. Lay out the content at full width and clip the outer surface to the rectangle returned by `rect`. Reversing the reveal keeps the spring's velocity.
 
 ## FLIP Layout Animations
 
@@ -81,6 +85,8 @@ When a node's laid-out rectangle moves or resizes between commits, FLIP layout p
 - `.layout_spring(SpringSpec)`: overrides `DEFAULT_PROJECTION_SPRING` for that node.
 
 ## Shared-Element Transitions
+
+Text inside a resizing box keeps its original proportions. When a shared element returns to a scrolled list, it follows the new position of its destination.
 
 Give two nodes in different views the same `layout_id` inside a `LayoutGroup` and the incoming node flies from the departing node's rectangle.
 

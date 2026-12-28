@@ -17,7 +17,6 @@ use crate::writer::CodeWriter;
 
 use super::super::codec_emitter::{emit_swift_borrowing_method_open, swift_default_value, swift_param_type, swift_type};
 use super::super::swift_label;
-use super::super::types_emitter::swift_type_has_default;
 use super::batch::{emit_swift_batch_builder, emit_swift_direct_client_submit_batch};
 use super::client::emit_swift_unified_client;
 use super::host::emit_swift_direct_host;
@@ -121,7 +120,7 @@ fn emit_swift_module_event(
         if idx > 0 {
             write!(out, ", ");
         }
-        if swift_type_has_default(&p.ty, spec) {
+        if crate::targets::hybrid_type_has_default(&p.ty, spec) {
             write!(
                 out,
                 "{}: {} = {}",

@@ -261,7 +261,7 @@ fn embedded_grid_node(picker_id: u32) -> impl View {
 At the `NodeStore` layer, the same table row can be written and read directly:
 
 ```rust
-use nativeview_media_picker::MediaPicker;
+use nativeview_media_picker::{MediaPicker, MediaPickerId};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 let mut store = NodeStore::new();
@@ -269,14 +269,14 @@ let mut tx = store.tx();
 let node = tx.create();
 tx.set_children(NodeId::ROOT, &[node]);
 tx.edit::<MediaPicker>(node)
-    .picker_id(42)
+    .picker_id(MediaPickerId(42))
     .border_radius_dp(18.0)
     .interactive(true);
 let mut changes = ChangeSet::default();
 tx.commit_into(&mut changes);
 
 let row = store.try_row::<MediaPicker>(node).expect("MediaPicker row");
-assert_eq!(row.picker_id(), 42);
+assert_eq!(row.picker_id(), MediaPickerId(42));
 assert_eq!(row.border_radius_dp(), 18.0);
 assert!(row.interactive());
 ```

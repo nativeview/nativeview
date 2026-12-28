@@ -62,8 +62,8 @@ impl RecordCell {
         for overlay in &self.overlays {
             match overlay {
                 StoredOverlay::Field(ov) => match ov.kind {
-                    OverlayKind::Insert(_) => live = true,
-                    OverlayKind::Patch(_) => {}
+                    OverlayKind::Insert { .. } => live = true,
+                    OverlayKind::Patch { .. } => {}
                     OverlayKind::Delete => live = false,
                 },
                 StoredOverlay::Typed { kind, .. } => match kind {
@@ -423,11 +423,11 @@ impl RecordCell {
         for overlay in &self.overlays {
             match overlay {
                 StoredOverlay::Field(ov) => match &ov.kind {
-                    OverlayKind::Insert(fields) => {
+                    OverlayKind::Insert { fields } => {
                         let version = current.as_ref().map_or(0, |r| r.version);
                         current = Some(EntityRow::new(id.clone(), fields.clone(), version));
                     }
-                    OverlayKind::Patch(patch) => {
+                    OverlayKind::Patch { patch } => {
                         if let Some(ref mut row) = current
                             && !row.deleted
                         {
@@ -542,12 +542,12 @@ impl RecordCell {
                     steps.push(EntityRecomputeStep::Delete);
                 }
                 StoredOverlay::Field(field_ov) => match &field_ov.kind {
-                    OverlayKind::Insert(fields) => {
+                    OverlayKind::Insert { fields } => {
                         let ver = row_state.as_ref().map_or(0, |r| r.version);
                         row_state = Some(EntityRow::new(id.clone(), fields.clone(), ver));
                         steps.push(EntityRecomputeStep::InvalidateTyped(row_state.clone()));
                     }
-                    OverlayKind::Patch(patch) => {
+                    OverlayKind::Patch { patch } => {
                         if let Some(ref mut row) = row_state {
                             apply_field_patch(&mut row.fields, patch);
                         }

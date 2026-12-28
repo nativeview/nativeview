@@ -4,7 +4,8 @@ library;
 
 export 'src/runtime/event_batch.dart';
 export 'src/generated/nv_abi_ffi.generated.dart';
-export 'src/generated/nv_runtime_abi.generated.dart' hide NvLeafMeasureInput;
+export 'src/generated/nv_runtime_abi.generated.dart'
+    hide NvLeafMeasureInput, NvRuntimeLayoutParagraphPlaceholdersNative;
 export 'src/ffi/default_runtime_transport.dart';
 export 'src/ffi/hybrid.dart' hide checkedNativeBytes;
 export 'src/ffi/local_event_sink.dart';

@@ -74,6 +74,13 @@ pub struct SliverController {
     signals: SliverSignals,
 }
 
+impl crate::view::PrepareRectEngine<SliverSignals> for SliverEngine {
+    #[inline]
+    fn prepare_rect(&mut self, signals: SliverSignals, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
+        self.on_prepare_rect(signals, x, y, width, height, now_ms);
+    }
+}
+
 impl SliverController {
     /// Creates a [`SliverController`] from `config`.
     pub fn new(config: SliverControllerConfig) -> Self {
@@ -337,8 +344,7 @@ impl SliverController {
 
     /// Expands speculative overscan for `ScrollEvent::Prepare` without mutating scroll offset.
     pub fn on_prepare_rect(self, x: f32, y: f32, width: f32, height: f32, now_ms: u64) {
-        self.engine
-            .with_mut(|eng| eng.on_prepare_rect(self.signals, x, y, width, height, now_ms));
+        crate::view::dispatch_prepare_rect(self.engine, self.signals, [x, y, width, height], now_ms);
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {

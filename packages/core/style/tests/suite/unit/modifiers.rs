@@ -31,6 +31,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
             .user_select(UserSelect::None);
         tx.edit::<Scroll>(n)
             .axes(ScrollAxes::Both)
+            .scrollbars(Scrollbars::Always)
             .overscroll_behavior_x(OverscrollBehavior::Contain)
             .overscroll_behavior_y(OverscrollBehavior::None)
             .overflow_anchor(OverflowAnchor::None);
@@ -59,6 +60,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
             | OVERRIDE_OVERFLOW_WRAP
             | OVERRIDE_TEXT_DECORATION
             | OVERRIDE_USER_SELECT
+            | OVERRIDE_SCROLLBARS
             | OVERRIDE_OVERSCROLL_X
             | OVERRIDE_OVERSCROLL_Y
             | OVERRIDE_OVERFLOW_ANCHOR
@@ -84,6 +86,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
         .overflow_wrap(OverflowWrap::Normal)
         .text_decoration(TextDecoration::empty())
         .user_select(UserSelect::Text)
+        .scrollbar_none()
         .overscroll_behavior_x(OverscrollBehavior::Auto)
         .overscroll_behavior_y(OverscrollBehavior::Auto)
         .overflow_anchor(OverflowAnchor::Auto)
@@ -135,6 +138,7 @@ fn non_bitmask_standalone_modifiers_are_protected_on_apply_and_clear_without_det
     assert_eq!(typo.text_decoration(), TextDecoration::UNDERLINE);
     assert_eq!(typo.user_select(), UserSelect::None);
     let sc = store.try_row::<Scroll>(node).expect("Scroll");
+    assert_eq!(sc.scrollbars(), Scrollbars::Always);
     assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
     assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::None);
     assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
@@ -534,5 +538,94 @@ fn hit_outset_applies_merges_composes_axes_clears_and_respects_overrides() {
 
     // State-rule patches carry the outset too (`hover:hit-outset-*`).
     let hover = TypedStyle::new().on_hover_with(|p| p.hit_outset(8.0).hit_outset_y(2.0));
+    assert!(hover != TypedStyle::new());
+}
+
+#[test]
+fn scrollbars_apply_clear_merge_and_override_precedence() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Builders & value accessors.
+    let s_none = TypedStyle::new().overflow_x(Overflow::Auto).scrollbar_none();
+    let s_always = TypedStyle::new().overflow_x(Overflow::Auto).scrollbar_always();
+    let s_auto = TypedStyle::new().overflow_x(Overflow::Auto).scrollbar_auto();
+    assert_eq!(s_none.scrollbars_value(), Some(Scrollbars::Never));
+    assert_eq!(s_always.scrollbars_value(), Some(Scrollbars::Always));
+    assert_eq!(s_auto.scrollbars_value(), Some(Scrollbars::Auto));
+    assert_eq!(
+        TypedStyle::new().scrollbars(Scrollbars::Never),
+        TypedStyle::new().scrollbar_none()
+    );
+
+    // Apply `overflow-x-auto + scrollbar_none` materialises `Scroll` with `Scrollbars::Never`.
+    {
+        let mut tx = store.tx();
+        s_none.apply_to_tx_with_prev(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    let sc = store.row::<Scroll>(node);
+    assert_eq!(sc.axes(), ScrollAxes::Horizontal);
+    assert_eq!(sc.scrollbars(), Scrollbars::Never);
+
+    // Merging preserves `scrollbars` when rhs omits it and overrides when rhs sets it.
+    let preserved = s_none.clone().merged(&TypedStyle::new().opacity(0.8));
+    assert_eq!(preserved.scrollbars_value(), Some(Scrollbars::Never));
+    let overridden = s_none.clone().merged(&TypedStyle::new().scrollbar_always());
+    assert_eq!(overridden.scrollbars_value(), Some(Scrollbars::Always));
+
+    // Dropping `scrollbars` from the next style resets `Scroll::scrollbars` back to `Scrollbars::Auto`.
+    let without_sb = TypedStyle::new().overflow_x(Overflow::Auto);
+    {
+        let mut tx = store.tx();
+        s_none.clear_diff_from(Some(&without_sb), &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Scroll>(node).scrollbars(), Scrollbars::Auto);
+
+    // Re-apply `Always`, then full clear resets back to `Auto`.
+    {
+        let mut tx = store.tx();
+        s_always.apply_to_tx_with_prev(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Scroll>(node).scrollbars(), Scrollbars::Always);
+    {
+        let mut tx = store.tx();
+        s_always.clear_diff_from(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Scroll>(node).scrollbars(), Scrollbars::Auto);
+
+    // `StyleOverrideMask::mark_scrollbars()` protects standalone `Scroll::scrollbars` on apply & clear.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(node).scrollbars(Scrollbars::Always);
+        tx.commit_into(&mut changes);
+    }
+    let mut ov = StyleOverrideMask::new();
+    ov.mark_scrollbars();
+    assert!(ov.has_extra(OVERRIDE_SCROLLBARS));
+    {
+        let mut tx = store.tx();
+        s_none.apply_to_tx_with_prev(None, &mut tx, node, Some(&ov));
+        s_none.clear_diff_from(None, &mut tx, node, Some(&ov));
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Scroll>(node).scrollbars(), Scrollbars::Always);
+
+    // Conditional state-rule patches carry `scrollbars` too (`hover:scrollbar-*`).
+    let hover = TypedStyle::new()
+        .on_hover_with(|p| p.scrollbar_none())
+        .on_active_with(|p| p.scrollbar_always())
+        .on_focus_with(|p| p.scrollbar_auto());
     assert!(hover != TypedStyle::new());
 }

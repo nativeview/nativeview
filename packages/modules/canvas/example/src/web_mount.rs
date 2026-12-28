@@ -3,14 +3,10 @@
 
 use nativeview_backend_web::WebTableRegistry;
 use nativeview_backend_web_runtime::{mount_reactive_app_with, WebSurfaceController};
-use nativeview_canvas_web::CanvasWebSystem;
+use nativeview_canvas_web::register_canvas_web;
 use wasm_bindgen::prelude::*;
 
 use crate::app::ShowcaseApp;
-
-fn register_canvas_web(reg: &mut WebTableRegistry) {
-    reg.register(CanvasWebSystem::new());
-}
 
 /// Live handle returned to `web/index.html` keeping the mounted browser showcase alive.
 #[wasm_bindgen]

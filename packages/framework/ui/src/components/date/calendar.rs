@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_i18n::{CalendarDate, NameWidth};
-use nativeview_reactive::{untrack, Callback, CopyProp, Memo};
+use nativeview_reactive::{Callback, CopyProp, Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
     AriaLive, AriaRole, AriaTriState, Interaction, Overflow, OverflowWrap, OverlayLayer, TextAlign,
@@ -16,15 +16,16 @@ use nativeview_view::{
 };
 
 use crate::components::date_picker_grid::CalendarMonthGrid;
-use crate::parts::OverlaySpec;
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::{InteractionProps, with_pressable_states};
 use crate::components::overlays::{anchored_position_data, apply_anchored_viewport_bounds};
-use crate::components::roles::{calendar_day_colors, ControlColors};
+use crate::components::roles::{ControlColors, calendar_day_colors};
+use crate::parts::OverlaySpec;
 use crate::positioning::{ComputedPosition, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::{use_theme, Layer};
+use crate::theme::{Layer, use_theme};
 
-pub(crate) const DEFAULT_FALLBACK_DATE: CalendarDate = CalendarDate {
+/// Default fallback date (`2026-01-01`) when no `today` or `value` is supplied.
+pub const DEFAULT_FALLBACK_DATE: CalendarDate = CalendarDate {
     year: 2026,
     month: 1,
     day: 1,
@@ -35,14 +36,23 @@ fn iso_date(d: CalendarDate) -> String {
     format!("{:04}-{:02}-{:02}", d.year, d.month, d.day)
 }
 
+/// Callbacks wired into [`render_calendar_dialog`] for month stepping, date selection,
+/// keyboard navigation, hover range previews, and dismissal.
 #[derive(Clone)]
-pub(crate) struct CalendarCallbacks {
+pub struct CalendarCallbacks {
+    /// Navigate to the previous calendar month.
     pub on_prev: Callback<()>,
+    /// Navigate to the next calendar month.
     pub on_next: Callback<()>,
+    /// Select a day cell.
     pub on_select: Callback<CalendarDate>,
+    /// Keydown listener on the `role="grid"` body.
     pub on_grid_key: EventListener,
+    /// Optional hover callback for date-range previewing.
     pub on_hover_date: Option<Callback<CalendarDate>>,
+    /// Optional pointer-leave callback clearing range hover preview.
     pub on_leave_grid: Option<Callback<()>>,
+    /// Dismiss the calendar popover dialog.
     pub on_close: Callback<()>,
 }
 
@@ -53,7 +63,7 @@ pub(crate) struct CalendarCallbacks {
 /// The 7 weekday headers and 6×7 day cells are mounted once and reactively updated in-place via
 /// `grid: Memo<CalendarMonthGrid>`, avoiding full grid teardown on month switches or hover moves.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_calendar_dialog(
+pub fn render_calendar_dialog(
     base_id: String,
     grid: Memo<CalendarMonthGrid>,
     weekday_width: CopyProp<NameWidth>,
@@ -242,7 +252,11 @@ pub(crate) fn render_calendar_dialog(
                             .tab_index(move || {
                                 let c = grid.with(|g| g.cells[flat_idx]);
                                 let cell_dis = disabled.get() || c.is_disabled;
-                                Some(if c.is_focused && !cell_dis { 0i16 } else { -1i16 })
+                                Some(if c.is_focused && !cell_dis {
+                                    0i16
+                                } else {
+                                    -1i16
+                                })
                             }),
                     )
                     .with(cell_data_mod)
@@ -337,7 +351,11 @@ pub(crate) fn render_calendar_dialog(
                                     .text_style(TypedTextStyle {
                                         color: fg,
                                         font_size: theme.typography.ui.size,
-                                        font_weight: if is_endpoint || c.is_today { 600 } else { 400 },
+                                        font_weight: if is_endpoint || c.is_today {
+                                            600
+                                        } else {
+                                            400
+                                        },
                                         text_align: TextAlign::Center,
                                         opacity: 1.0,
                                     })
@@ -511,11 +529,7 @@ pub(crate) fn render_calendar_dialog(
                 .child(
                     Node::new()
                         .test_id(next_tid)
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::Button)
-                                .label("Next month"),
-                        )
+                        .aria(AriaProps::new().role(AriaRole::Button).label("Next month"))
                         .with(
                             InteractionProps::new()
                                 .disabled(disabled)
@@ -534,8 +548,9 @@ pub(crate) fn render_calendar_dialog(
         .child(grid_node)
 }
 
-pub(crate) fn resolve_dp(open: bool, disabled: bool) -> crate::recipes::DatePickerSlots {
-    use crate::recipes::{try_use_recipe_theme, DatePickerRecipe, DatePickerRecipeProps};
+/// Resolves [`crate::recipes::DatePickerSlots`] from the active recipe theme.
+pub fn resolve_dp(open: bool, disabled: bool) -> crate::recipes::DatePickerSlots {
+    use crate::recipes::{DatePickerRecipe, DatePickerRecipeProps, try_use_recipe_theme};
     use nativeview_style::SlotRecipe;
     let props = DatePickerRecipeProps { open, disabled };
     match try_use_recipe_theme() {
@@ -544,7 +559,8 @@ pub(crate) fn resolve_dp(open: bool, disabled: bool) -> crate::recipes::DatePick
     }
 }
 
-pub(crate) fn dp_pos(
+/// Computes anchored popover positioning options and coordinates for a calendar dialog.
+pub fn dp_pos(
     anchor_rect: nativeview_reactive::CopyProp<Option<crate::positioning::Rect>>,
     overlay_size: nativeview_reactive::CopyProp<Option<crate::positioning::Size>>,
     viewport: nativeview_reactive::CopyProp<Option<crate::positioning::Viewport>>,
@@ -570,14 +586,18 @@ pub(crate) fn dp_pos(
 }
 
 /// A date picker's visible label (see [`FieldText::label_view`]).
-pub(crate) fn dp_label_view(
+pub fn dp_label_view(
     field: &crate::parts::FieldText,
     disabled_copy: nativeview_reactive::CopyProp<bool>,
     slot_label: nativeview_style::StyleSpec,
 ) -> impl View + use<> {
     field.label_view(
         "date-picker-label",
-        move || resolve_dp(false, disabled_copy.get()).label.merge(slot_label.clone()),
+        move || {
+            resolve_dp(false, disabled_copy.get())
+                .label
+                .merge(slot_label.clone())
+        },
         None,
     )
 }

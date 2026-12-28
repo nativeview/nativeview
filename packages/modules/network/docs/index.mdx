@@ -1,0 +1,49 @@
+---
+title: "Network"
+type: how-to
+description: "Check the default network route before starting a transfer."
+order: 0
+stage: module-network
+---
+
+# Network
+
+Check the default network route before starting a transfer.
+
+## Read the current route
+
+Use `status()` before starting an upload. Subscribe to `changed` to retry queued work when a connection returns. Keep retries idempotent because a route can disappear and return while a request is in flight.
+
+<LangTabs>
+
+```rust file=../examples/transfer.rs region=check
+```
+
+```swift file=../examples/swift/main.swift region=check
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=check
+```
+
+```dart file=../examples/dart/main.dart region=check
+```
+
+```cpp file=../examples/cpp/main.cpp region=check
+```
+
+```typescript file=../examples/typescript/main.ts region=check
+```
+
+</LangTabs>
+
+## Interpret the result
+
+An online route does not guarantee that your server is reachable. Handle timeouts, captive portals and server errors separately.
+
+A metered connection may incur charges. A constrained path can reflect a user preference to conserve data. An expensive path may use cellular data or a personal hotspot. A false flag can also mean the platform has no cost information.
+
+## Check platform support
+
+Apple reports path changes after the monitor starts. Android reports the default network’s internet capability. Browsers report the online hint and any connection information they expose. A browser can report an unknown interface even on Wi-Fi.
+
+GTK and Qt share the Linux monitor. NetworkManager provides the interface type when available. Windows reads the default route on interface and routing changes. It also checks the network list manager every five seconds for cost changes. In Flutter, dispose the network monitor with the screen that owns it.

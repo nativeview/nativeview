@@ -21,12 +21,12 @@ use nativeview_wire::{
 
 use self::outbound::OutboundFifo;
 use crate::direct::{
-    DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
+    DirectCallId, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
 };
 
 impl DirectWireSink for OutboundFifo {
     fn on_reply(&self, tag: DirectCallTag, status: i32, payload: &[u8]) {
-        self.enqueue_call_resp(tag.group, tag.call_id, status, payload.to_vec());
+        self.enqueue_call_resp(tag.group, tag.call_id.raw(), status, payload.to_vec());
     }
 
     fn on_event(
@@ -74,7 +74,7 @@ fn on_frame(dispatcher: &DirectWireDispatcher, epoch: u64, payload: &[u8]) {
         } => dispatcher.call(
             DirectCallTag {
                 group: epoch,
-                call_id,
+                call_id: DirectCallId(call_id),
             },
             InterfaceId(service_id),
             None,

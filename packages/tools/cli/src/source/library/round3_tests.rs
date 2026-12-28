@@ -123,7 +123,11 @@ fn h3_thin_shell_with_prelude_glob_routes_copy_to_common_crate_and_compiles() {
         ),
     )
     .unwrap();
-    fs::write(common_dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        common_dir.join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     fs::write(
         web_dir.join("Cargo.toml"),
@@ -187,7 +191,10 @@ pub fn WebShell() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(resp, DevToolsResponse::Source(_)), "H3 failed: {resp:?}");
+    assert!(
+        matches!(resp, DevToolsResponse::Source(_)),
+        "H3 failed: {resp:?}"
+    );
     assert!(common_dir.join("src/ui/badge.rs").is_file());
     assert!(!web_dir.join("src/ui/badge.rs").exists());
     run_cargo_check(dir.path(), &ws);
@@ -207,7 +214,11 @@ fn h5_m1_crate_root_ui_alias_and_umbrella_use_ui_compile_cleanly_without_e0255()
     let dir1 = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir1.path().join("src")).unwrap();
     write_fixture_cargo_toml(dir1.path(), &ws, "nv-h5-alias-ui");
-    fs::write(dir1.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir1.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib1_src = r#"use nativeview_ui as ui;
 #[allow(unused_imports)]
@@ -228,8 +239,11 @@ pub fn App() -> impl View {
     let lib1_rs = dir1.path().join("src/lib.rs");
     fs::write(&lib1_rs, lib1_src).unwrap();
     let lib1_canon = canonicalize_preserving_missing(&lib1_rs);
-    let sources1 = SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
-    sources1.lock().adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
+    let sources1 =
+        SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
+    sources1
+        .lock()
+        .adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
     let watch = mock_watch_loop();
 
     let badge_lib = ui_root.join("src/components/inputs/actions/badge.rs");
@@ -248,16 +262,28 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r1, DevToolsResponse::Source(_)), "H5 case 1 failed: {r1:?}");
+    assert!(
+        matches!(r1, DevToolsResponse::Source(_)),
+        "H5 case 1 failed: {r1:?}"
+    );
     let after1 = fs::read_to_string(&lib1_rs).unwrap();
     assert!(after1.contains("pub mod ui;"), "{after1}");
-    assert!(after1.contains("use nativeview_ui as __nv_ui_lib;"), "{after1}");
-    assert!(after1.contains("crate::ui::badge::Badge(\"ViaAlias\")"), "{after1}");
+    assert!(
+        after1.contains("use nativeview_ui as __nv_ui_lib;"),
+        "{after1}"
+    );
+    assert!(
+        after1.contains("crate::ui::badge::Badge(\"ViaAlias\")"),
+        "{after1}"
+    );
     assert!(!after1.contains("::self"), "{after1}");
     run_cargo_check(dir1.path(), &ws);
 
     // Single undo restores `lib.rs` byte-exact!
-    assert!(matches!(sources1.serve(SourceRequest::Undo, &watch), DevToolsResponse::Source(_)));
+    assert!(matches!(
+        sources1.serve(SourceRequest::Undo, &watch),
+        DevToolsResponse::Source(_)
+    ));
     assert_eq!(fs::read_to_string(&lib1_rs).unwrap(), lib1_src);
 
     // Case 2: Umbrella crate root `lib.rs` with plain `use nativeview::ui;`.
@@ -275,7 +301,11 @@ pub fn App() -> impl View {
     if lock.is_file() {
         let _ = fs::copy(&lock, dir2.path().join("Cargo.lock"));
     }
-    fs::write(dir2.path().join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
+    fs::write(
+        dir2.path().join("nativeview.toml"),
+        "[ui]\ndir = \"src/ui\"\n",
+    )
+    .unwrap();
 
     let lib2_src = r#"use nativeview::prelude::{component, view, View};
 use nativeview::ui;
@@ -294,7 +324,9 @@ pub fn App() -> impl View {
     fs::write(&lib2_rs, lib2_src).unwrap();
     let lib2_canon = canonicalize_preserving_missing(&lib2_rs);
     let sources2 = SharedSources::with_library_roots(&[dir2.path().join("src")], &[ui_root]);
-    sources2.lock().adopt_build([(&lib2_canon, &lib2_src.to_owned())]);
+    sources2
+        .lock()
+        .adopt_build([(&lib2_canon, &lib2_src.to_owned())]);
 
     let r2 = sources2.serve(
         SourceRequest::Edit(SourceEdit {
@@ -309,10 +341,19 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r2, DevToolsResponse::Source(_)), "H5/M1 case 2 failed: {r2:?}");
+    assert!(
+        matches!(r2, DevToolsResponse::Source(_)),
+        "H5/M1 case 2 failed: {r2:?}"
+    );
     let after2 = fs::read_to_string(&lib2_rs).unwrap();
-    assert!(after2.contains("use nativeview::ui as __nv_ui_lib;"), "{after2}");
-    assert!(after2.contains("crate::ui::badge::Badge(\"UmbrellaUi\")"), "{after2}");
+    assert!(
+        after2.contains("use nativeview::ui as __nv_ui_lib;"),
+        "{after2}"
+    );
+    assert!(
+        after2.contains("crate::ui::badge::Badge(\"UmbrellaUi\")"),
+        "{after2}"
+    );
     run_cargo_check(dir2.path(), &ws);
 }
 
@@ -349,7 +390,8 @@ fn b2_self_form_scoped_inner_ui_and_crate_super_ui_compile_cleanly() {
     let (bl, bc) = line_col_of(&badge_src, "\"badge-root\"");
 
     // B2.1: `use nativeview::ui::{self, Button};` in crate root + nested `{ui::{self, Badge}}` unit proof.
-    let nested_self = "use nativeview::{ui::{self, Button}};\npub fn f() { let _ = ui::Badge(\"n\"); }\n";
+    let nested_self =
+        "use nativeview::{ui::{self, Button}};\npub fn f() { let _ = ui::Badge(\"n\"); }\n";
     let (nested_out, _) =
         rewrite_app_file_for_copied_symbols(nested_self, &["Badge"], "crate::ui::badge");
     assert!(
@@ -375,8 +417,11 @@ pub fn App() -> impl View {
     let lib1_rs = dir1.path().join("src/lib.rs");
     fs::write(&lib1_rs, lib1_src).unwrap();
     let lib1_canon = canonicalize_preserving_missing(&lib1_rs);
-    let sources1 = SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
-    sources1.lock().adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
+    let sources1 =
+        SharedSources::with_library_roots(&[dir1.path().join("src")], &[ui_root.clone()]);
+    sources1
+        .lock()
+        .adopt_build([(&lib1_canon, &lib1_src.to_owned())]);
     let r1 = sources1.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -390,10 +435,19 @@ pub fn App() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r1, DevToolsResponse::Source(_)), "B2.1 failed: {r1:?}");
+    assert!(
+        matches!(r1, DevToolsResponse::Source(_)),
+        "B2.1 failed: {r1:?}"
+    );
     let after1 = fs::read_to_string(&lib1_rs).unwrap();
-    assert!(after1.contains("use nativeview::ui::{self as __nv_ui_lib, Button};"), "{after1}");
-    assert!(after1.contains("crate::ui::badge::Badge(\"SelfForm\")"), "{after1}");
+    assert!(
+        after1.contains("use nativeview::ui::{self as __nv_ui_lib, Button};"),
+        "{after1}"
+    );
+    assert!(
+        after1.contains("crate::ui::badge::Badge(\"SelfForm\")"),
+        "{after1}"
+    );
     run_cargo_check(dir1.path(), &ws);
 
     // B2.2 + B2.3 combined compile-checked fixture:
@@ -474,7 +528,10 @@ pub fn PagesView() -> impl View {
         }),
         &watch,
     );
-    assert!(matches!(r2, DevToolsResponse::Source(_)), "B2.2/B2.3 failed: {r2:?}");
+    assert!(
+        matches!(r2, DevToolsResponse::Source(_)),
+        "B2.2/B2.3 failed: {r2:?}"
+    );
     let after_lib2 = fs::read_to_string(&lib2_rs).unwrap();
     let after_pages = fs::read_to_string(&pages_rs).unwrap();
     assert!(
@@ -494,7 +551,10 @@ pub fn PagesView() -> impl View {
     run_cargo_check(dir2.path(), &ws);
 
     // Single undo restores BOTH `lib.rs` and `pages.rs` byte-exact!
-    assert!(matches!(sources2.serve(SourceRequest::Undo, &watch), DevToolsResponse::Source(_)));
+    assert!(matches!(
+        sources2.serve(SourceRequest::Undo, &watch),
+        DevToolsResponse::Source(_)
+    ));
     assert_eq!(fs::read_to_string(&lib2_rs).unwrap(), lib2_src);
     assert_eq!(fs::read_to_string(&pages_rs).unwrap(), pages_src);
 }
@@ -633,8 +693,24 @@ fn single_colon_paths_super_glob_aliases_and_second_copy_displaced_alias() {
     // 3. Target filter skips sibling bin/test/example targets when `lib.rs` is the target root.
     let src_root = Path::new("/app/src");
     let lib_rs = Path::new("/app/src/lib.rs");
-    assert!(is_same_crate_target_file(src_root, lib_rs, Path::new("/app/src/pages.rs")));
-    assert!(!is_same_crate_target_file(src_root, lib_rs, Path::new("/app/src/main.rs")));
-    assert!(!is_same_crate_target_file(src_root, lib_rs, Path::new("/app/src/bin/tool.rs")));
-    assert!(!is_same_crate_target_file(src_root, lib_rs, Path::new("/app/tests/integ.rs")));
+    assert!(is_same_crate_target_file(
+        src_root,
+        lib_rs,
+        Path::new("/app/src/pages.rs")
+    ));
+    assert!(!is_same_crate_target_file(
+        src_root,
+        lib_rs,
+        Path::new("/app/src/main.rs")
+    ));
+    assert!(!is_same_crate_target_file(
+        src_root,
+        lib_rs,
+        Path::new("/app/src/bin/tool.rs")
+    ));
+    assert!(!is_same_crate_target_file(
+        src_root,
+        lib_rs,
+        Path::new("/app/tests/integ.rs")
+    ));
 }

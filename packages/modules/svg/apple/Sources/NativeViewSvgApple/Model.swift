@@ -467,6 +467,10 @@ private struct ShapeCollector: NvSvgPictureSink {
         resetPendingPaint()
     }
 
+    mutating func onSetLayerMorphology(morphOp: UInt32, rx: Float, ry: Float, shadowSpread: Float) {
+        activeGradientSlot = -1
+    }
+
     mutating func onPushLayer(
         opacity: Float, blurSigma: Float, shadowDx: Float, shadowDy: Float, shadowSigma: Float, shadowColor: UInt32
     ) {

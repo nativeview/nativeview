@@ -27,7 +27,19 @@ fn open_nonblocking(path: &Path, no_follow: bool) -> Result<std::fs::File, Asset
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK | if no_follow { libc::O_NOFOLLOW } else { 0 });
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        // Always allow opening directories/reparse handles so we inspect the opened handle
+        // directly (avoiding path-swap TOCTOU races between metadata and open).
+        let flags = FILE_FLAG_BACKUP_SEMANTICS
+            | if no_follow { FILE_FLAG_OPEN_REPARSE_POINT } else { 0 };
+        options.custom_flags(flags);
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let meta = if no_follow { std::fs::symlink_metadata(path) } else { std::fs::metadata(path) };
         if !meta.map_err(|e| io_error(path, &e))?.is_file() {
@@ -51,23 +63,56 @@ pub fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<AssetPayload, 
 }
 
 fn read_regular_file(path: &Path, max_bytes: usize, no_follow: bool) -> Result<AssetPayload, AssetError> {
-    let file = open_nonblocking(path, no_follow)?;
-    let meta = file.metadata().map_err(|e| io_error(path, &e))?;
-    if !meta.is_file() {
-        return Err(AssetError::NotRegularFile);
-    }
-    let len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
-    if len > max_bytes {
-        return Err(AssetError::TooLarge { size: len, limit: max_bytes });
-    }
+    let (file, len) = open_regular(path, max_bytes, no_follow)?;
     let mut buf = Vec::with_capacity(len);
-    file.take(max_bytes as u64 + 1)
+    file.take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut buf)
         .map_err(|e| io_error(path, &e))?;
     if buf.len() > max_bytes {
         return Err(AssetError::TooLarge { size: buf.len(), limit: max_bytes });
     }
     Ok(AssetPayload::new(buf))
+}
+
+/// Opens a regular file without following a final symlink and caps reads at
+/// the observed length. Growth after opening cannot extend the stream.
+pub fn open_bounded_file(path: &Path, max_bytes: usize) -> Result<std::io::Take<std::fs::File>, AssetError> {
+    let (file, len) = open_regular(path, max_bytes, true)?;
+    Ok(file.take(len as u64))
+}
+
+fn open_regular(path: &Path, max_bytes: usize, no_follow: bool) -> Result<(std::fs::File, usize), AssetError> {
+    let file = open_nonblocking(path, no_follow)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_DISK};
+        // SAFETY: `file` is an open, owned Win32 file handle for the duration of this call.
+        if unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK {
+            return Err(AssetError::NotRegularFile);
+        }
+    }
+    let meta = file.metadata().map_err(|e| io_error(path, &e))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if no_follow && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(AssetError::PathTraversal);
+        }
+    }
+    if !meta.is_file() {
+        return Err(AssetError::NotRegularFile);
+    }
+    let raw_len = meta.len();
+    if raw_len > max_bytes as u64 {
+        return Err(AssetError::TooLarge {
+            size: usize::try_from(raw_len).unwrap_or(usize::MAX),
+            limit: max_bytes,
+        });
+    }
+    let len = raw_len as usize;
+    Ok((file, len))
 }
 
 /// Reads `<root>/<rel>` where `rel` is a percent-encoded relative asset path, after resolving

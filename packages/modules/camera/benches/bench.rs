@@ -19,6 +19,7 @@ mod native {
         CameraConstraintKind, CameraDimensions, CameraFormatInfo, CameraMirrorMode,
         CameraOrientationLock, CameraPixelFormatKind, CameraPreviewTable, CameraResizeMode,
         CameraStabilizationMode, CpuFrameDesc, FrameBackpressureGate, FrameColorRange,
+        FrameSourceId,
         FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, LatestFrameSlot,
         NvFramePlane,
     };
@@ -37,7 +38,7 @@ mod native {
                 color_range: FrameColorRange::Full,
                 rotation_deg: 90,
                 mirrored: false,
-                source_id: 1,
+                source_id: FrameSourceId(1),
                 timestamp_ns: 1_000,
                 frame_seq: 1,
                 planes: [
@@ -160,7 +161,7 @@ mod native {
         for i in 0..32u32 {
             let n = tx.create();
             tx.edit::<CameraPreviewTable>(n)
-                .session_id(i + 1)
+                .session_id(nativeview_camera::CameraSessionId(i + 1))
                 .fit(CameraResizeMode::Cover)
                 .mirror(CameraMirrorMode::Auto)
                 .orientation_lock(CameraOrientationLock::Auto);
@@ -175,7 +176,7 @@ mod native {
                 let mut sum = 0u64;
                 for &n in &nodes {
                     if let Some(row) = store.try_row::<CameraPreviewTable>(black_box(n)) {
-                        sum += u64::from(row.session_id()) + (row.fit() as u64);
+                        sum += u64::from(row.session_id().0) + (row.fit() as u64);
                     }
                 }
                 black_box(sum)

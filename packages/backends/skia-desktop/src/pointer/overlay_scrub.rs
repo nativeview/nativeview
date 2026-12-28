@@ -11,6 +11,57 @@ use crate::{DesktopApp, DesktopHostError};
 
 pub(super) const MOUSE: PointerKey = PointerKey::new(PointerType::Mouse, 1);
 
+/// Per-button mouse state for an open transient overlay (context menu): tracks which buttons'
+/// downs were consumed by the overlay (so only matching button ups are suppressed) and which
+/// specific mouse button owns an active held-scrub session.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct TransientOverlayMouseState {
+    suppress_up_mask: u8,
+    scrub_button: Option<u8>,
+}
+
+impl TransientOverlayMouseState {
+    #[inline]
+    const fn bit(button: u8) -> u8 {
+        if button < 8 { 1u8 << button } else { 0 }
+    }
+
+    #[inline]
+    pub(crate) fn mark_consumed_down(&mut self, button: u8) {
+        self.suppress_up_mask |= Self::bit(button);
+    }
+
+    #[inline]
+    pub(crate) fn mark_scrub_owner(&mut self, button: u8) {
+        self.suppress_up_mask |= Self::bit(button);
+        self.scrub_button = Some(button);
+    }
+
+    /// Consumes a matching `PointerUp(button)` for the transient overlay, returning
+    /// `Some(is_scrub_owner)` when this button's down was owned by the overlay.
+    #[inline]
+    pub(crate) fn take_up(&mut self, button: u8) -> Option<bool> {
+        let is_owner = self.scrub_button == Some(button);
+        let mask = Self::bit(button);
+        if is_owner {
+            self.scrub_button = None;
+            self.suppress_up_mask &= !mask;
+            return Some(true);
+        }
+        if (self.suppress_up_mask & mask) != 0 {
+            self.suppress_up_mask &= !mask;
+            return Some(false);
+        }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        self.suppress_up_mask = 0;
+        self.scrub_button = None;
+    }
+}
+
 impl<A: DesktopApp> DesktopSession<A> {
     fn overlay_scrub(&self) -> Option<PointerKey> {
         self.replica.backend().layout_tree().scene().host_scrub()
@@ -32,7 +83,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .map(|ev| (ev.node(), ev.x(), ev.y()));
         let (Some((target, x, y)), Some(ov)) = (request, self.transient_overlay.as_mut()) else { return false };
         let (w, h) = (self.viewport.width, self.viewport.height);
-        let opened = ov.try_open_at(self.replica.store(), target, x, y, w, h, self.surface_id, TimestampUs(now_us()), events, contact.kind == PointerType::Touch);
+        let opened = ov.try_open_in_backend(self.replica.backend(), self.replica.store(), target, x, y, w, h, self.surface_id, TimestampUs(now_us()), events, contact.kind == PointerType::Touch);
         if opened {
             let _ = self.scrub_overlay(events, InteractionEvent::PointerDown, contact, x, y);
         }
@@ -114,8 +165,18 @@ impl<A: DesktopApp> DesktopSession<A> {
             && matches!(target, Some(ScrubTarget::Host(_)))
             && let Some(ov) = self.transient_overlay.as_mut()
         {
-            visual_changed |=
-                ov.handle_pointer_down(x, y, button, self.surface_id, TimestampUs(now_us()), &mut events).visual_changed;
+            visual_changed |= ov
+                .handle_pointer_down_in_backend(
+                    self.replica.backend(),
+                    self.replica.store(),
+                    x,
+                    y,
+                    button,
+                    self.surface_id,
+                    TimestampUs(now_us()),
+                    &mut events,
+                )
+                .visual_changed;
         }
         let res = self.finalize_input_turn(&mut events, visual_changed);
         self.event_batch_scratch = events;
@@ -161,7 +222,19 @@ impl<A: DesktopApp> DesktopSession<A> {
             let ts = TimestampUs(now_us());
             self.transient_overlay
                 .as_mut()
-                .is_some_and(|ov| ov.handle_pointer_down(x, y, 0, self.surface_id, ts, &mut events).visual_changed)
+                .is_some_and(|ov| {
+                    ov.handle_pointer_down_in_backend(
+                        self.replica.backend(),
+                        self.replica.store(),
+                        x,
+                        y,
+                        0,
+                        self.surface_id,
+                        ts,
+                        &mut events,
+                    )
+                    .visual_changed
+                })
         };
         if kind == InteractionEvent::PointerDown {
             self.transient_overlay_touch = Some(id);

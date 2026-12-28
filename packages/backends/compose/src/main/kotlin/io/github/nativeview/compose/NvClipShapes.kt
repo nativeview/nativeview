@@ -1,9 +1,22 @@
 package io.github.nativeview.compose
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -14,46 +27,213 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import io.github.nativeview.android.internal.NvBoxContour
+import io.github.nativeview.android.internal.NvBoxOutline
+import io.github.nativeview.android.internal.NvMaskPainter
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
+import kotlinx.coroutines.launch
 
-/** Click handler that gates native taps against active `clip-path` and `border_shape` without consuming outside hits. */
-internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float, onClick: () -> Unit): Modifier {
+/**
+ * Press/hover/focus overlay clipped strictly to [outline] while leaving [ContentDrawScope.drawContent]
+ * (including overflowing child badges) unclipped.
+ */
+private data class NvClippedIndication(private val outline: NvBoxOutline) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        NvClippedIndicationNode(interactionSource, outline)
+}
+
+private class NvClippedIndicationNode(
+    private val interactionSource: InteractionSource,
+    private val outline: NvBoxOutline,
+) : Modifier.Node(), DrawModifierNode {
+    private val contour = NvBoxContour()
+    private var isPressed = false
+    private var isHovered = false
+    private var isFocused = false
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            var pressCount = 0; var hoverCount = 0; var focusCount = 0
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> pressCount++
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressCount--
+                    is HoverInteraction.Enter -> hoverCount++
+                    is HoverInteraction.Exit -> hoverCount--
+                    is FocusInteraction.Focus -> focusCount++
+                    is FocusInteraction.Unfocus -> focusCount--
+                }
+                val p = pressCount > 0; val h = hoverCount > 0; val f = focusCount > 0
+                if (p != isPressed || h != isHovered || f != isFocused) {
+                    isPressed = p; isHovered = h; isFocused = f
+                    invalidateDraw()
+                }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val alpha = when {
+            isPressed -> 0.3f
+            isHovered || isFocused -> 0.1f
+            else -> return
+        }
+        if (!contour.resolve(outline, 0f, 0f, size.width, size.height, 0f)) return
+        val canvas = drawContext.canvas.nativeCanvas
+        val saved = canvas.save()
+        contour.clip(canvas)
+        drawRect(color = Color.Black.copy(alpha = alpha), size = size)
+        canvas.restoreToCount(saved)
+    }
+}
+
+/**
+ * Click handler that clips press indication to the box's rounded outline without clipping
+ * overflowing children, gates native taps against active `clip-path` / `border_shape`, and
+ * preserves focus, press indication, KeyDown-matched keyboard activation (Enter/Space), and
+ * accessibility `onClick` semantics.
+ *
+ * Pure perspective `translate_z` (including enclosing stage `perspective_origin`) runs on Compose's
+ * `graphicsLayer` with full transformed pointer hit-bounds; nodes inside a canvas-drawn
+ * `drawWithContent` projective/shear matrix subtree (`inCanvasMatrixSubtree`) route pointer taps
+ * through the surface-level [nvMatrixHitRouter] so painted regions outside layout bounds are
+ * hittable while untransformed layout ghosts never fire.
+ */
+@Composable
+internal fun Modifier.nvClickable(
+    node: NvNode,
+    scene: NvSceneState,
+    visible: Boolean,
+    density: Float,
+    inCanvasMatrixSubtree: Boolean = false,
+    onClick: () -> Unit,
+): Modifier {
     if (!visible || node.pointerEventsNone || !node.pressable) return this
     val clip = node.box.clipPath
     val borderShape = node.box.borderShape
-    if (clip == null && borderShape == null) return clickable(onClick = onClick)
-    fun hits(x: Float, y: Float, w: Float, h: Float): Boolean {
-        if (clip != null && !BoxShapeNative.containsPointScaled(clip.bytes, x, y, w, h, density)) return false
-        if (borderShape != null && !BoxShapeNative.containsPointScaled(borderShape.bytes, x, y, w, h, density)) return false
-        return true
+    val cutoutMask = node.box.maskImage?.takeIf { it.tag == NvRuntimeAbi.MASK_IMAGE_TAG_CUTOUT }
+    val clippedIndication = if (!node.box.clipsOverflow && node.box.radius > 0f) {
+        val outline = remember(node.box.radius, node.box.continuousCorners, density) { node.box.outline(density) }
+        remember(outline) { NvClippedIndication(outline) }
+    } else null
+    if (clip == null && borderShape == null && cutoutMask == null && !inCanvasMatrixSubtree) {
+        if (clippedIndication != null) {
+            val interactionSource = remember(node.id) { MutableInteractionSource() }
+            return clickable(interactionSource = interactionSource, indication = clippedIndication, onClick = onClick)
+        }
+        return clickable(onClick = onClick)
     }
-    return pointerInput(node.id, clip, borderShape, density) {
+    val interactionSource = remember(node.id) { MutableInteractionSource() }
+    if (inCanvasMatrixSubtree) {
+        DisposableEffect(scene, node.id, interactionSource) {
+            scene.matrixInteractions.put(node.id, interactionSource)
+            onDispose {
+                if (scene.matrixInteractions.get(node.id) === interactionSource) {
+                    scene.matrixInteractions.remove(node.id)
+                }
+            }
+        }
+    }
+    val indication = clippedIndication ?: LocalIndication.current
+    val armedKey = remember(node.id) { arrayOfNulls<Key>(1) }
+    val base = this
+        .semantics { onClick { onClick(); true } }
+        .indication(interactionSource, indication)
+        .onFocusChanged { if (!it.isFocused) armedKey[0] = null }
+        .focusable(interactionSource = interactionSource)
+        .onKeyEvent { event ->
+            val isActivateKey = event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar
+            when {
+                isActivateKey && event.type == KeyEventType.KeyDown -> {
+                    armedKey[0] = event.key
+                    true
+                }
+                isActivateKey && event.type == KeyEventType.KeyUp -> {
+                    if (armedKey[0] == event.key) {
+                        armedKey[0] = null
+                        onClick()
+                        true
+                    } else {
+                        armedKey[0] = null
+                        false
+                    }
+                }
+                else -> {
+                    armedKey[0] = null
+                    false
+                }
+            }
+        }
+    // Canvas-matrix subtrees route pointer taps exclusively through surface-level `nvMatrixHitRouter`
+    // so painted regions outside layout bounds hit and untransformed layout ghosts never fire.
+    if (inCanvasMatrixSubtree) return base
+    return base.pointerInput(node.id, clip, borderShape, cutoutMask, density, interactionSource) {
+        fun hits(x: Float, y: Float, w: Float, h: Float): Boolean {
+            if (clip != null && !BoxShapeNative.containsPointScaled(clip.bytes, x, y, w, h, density)) return false
+            if (borderShape != null && !BoxShapeNative.containsPointScaled(borderShape.bytes, x, y, w, h, density)) return false
+            if (cutoutMask != null && !NvMaskPainter.containsPoint(cutoutMask, x, y, w, h, density)) return false
+            return true
+        }
         awaitPointerEventScope {
-            while (true) {
-                val down = awaitPointerEvent(PointerEventPass.Main).primaryPressDown() ?: continue
-                if (!hits(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat())) continue
-                down.consume()
+            var activePress: PressInteraction.Press? = null
+            try {
                 while (true) {
-                    val ev = awaitPointerEvent(PointerEventPass.Main)
-                    val cur = ev.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!cur.pressed) {
-                        if (!cur.isConsumed && cur.position.x >= 0f && cur.position.y >= 0f &&
+                    val down = awaitPointerEvent(PointerEventPass.Main).primaryPressDown() ?: continue
+                    if (!hits(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat())) continue
+                    down.consume()
+                    val press = PressInteraction.Press(down.position)
+                    activePress = press
+                    interactionSource.tryEmit(press)
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Main)
+                        val cur = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (cur.pressed) {
+                            if (cur.isConsumed) break
+                            continue
+                        }
+                        val inside = !cur.isConsumed &&
+                            cur.position.x >= 0f && cur.position.y >= 0f &&
                             cur.position.x <= size.width && cur.position.y <= size.height &&
                             hits(cur.position.x, cur.position.y, size.width.toFloat(), size.height.toFloat())
-                        ) {
+                        if (inside) {
                             cur.consume()
+                            interactionSource.tryEmit(PressInteraction.Release(press))
+                            activePress = null
                             onClick()
                         }
                         break
                     }
+                    activePress?.let {
+                        interactionSource.tryEmit(PressInteraction.Cancel(it))
+                        activePress = null
+                    }
+                }
+            } finally {
+                activePress?.let {
+                    interactionSource.tryEmit(PressInteraction.Cancel(it))
+                    activePress = null
                 }
             }
         }

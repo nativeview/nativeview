@@ -84,6 +84,9 @@ pub struct InteractionTracker {
     prev_dirty_scratch: Vec<NodeId>,
     /// Reusable buffer for assembling the next leaf-to-root ancestor chain.
     next_chain_scratch: Vec<NodeId>,
+    /// Monotonic revision bumped whenever any tracked pseudo-state, modality, drag, or disabled
+    /// bit changes (0-alloc O(1) invalidation check for downstream style cascades).
+    revision: u64,
     /// Reusable buffer snapshotting prior [`InteractionState`] of candidate nodes.
     candidate_scratch: Vec<(NodeId, InteractionState)>,
 }
@@ -92,6 +95,85 @@ impl InteractionTracker {
     /// Creates an empty [`InteractionTracker`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Copies `src`'s live interaction state into `self` while reusing existing `Vec`/`HashSet`
+    /// capacities (zero heap allocations in steady state; transient scratch vectors are cleared).
+    pub fn copy_from(&mut self, src: &Self) {
+        self.hovered_chain.clone_from(&src.hovered_chain);
+        self.active_chain.clone_from(&src.active_chain);
+        self.active_key = src.active_key;
+        self.active_blocked = src.active_blocked;
+        self.drag_over_chain.clone_from(&src.drag_over_chain);
+        self.pointers.clone_from(&src.pointers);
+        self.scrub.clone_from(&src.scrub);
+        self.click.clone_from(&src.click);
+        self.focus_chain.clone_from(&src.focus_chain);
+        self.focused = src.focused;
+        self.focus_modality = src.focus_modality;
+        self.last_input_modality = src.last_input_modality;
+        self.focused_is_text_entry = src.focused_is_text_entry;
+        self.focus_anchor.copy_from(&src.focus_anchor);
+        self.disabled.clear();
+        self.disabled.extend(src.disabled.iter().copied());
+        self.entered_scratch.clear();
+        self.exited_scratch.clear();
+        self.drag_entered_scratch.clear();
+        self.drag_exited_scratch.clear();
+        self.prev_dirty_scratch.clear();
+        self.next_chain_scratch.clear();
+        self.candidate_scratch.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Monotonic revision counter bumped on every interaction-state or focus-modality change.
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Mirrors a host-owned leaf-to-root `:hover` ancestor chain into the tracker (0-alloc steady
+    /// state), returning `true` and bumping [`Self::revision`] when the chain changed.
+    pub fn sync_hover_chain(&mut self, chain: &[NodeId]) -> bool {
+        if self.hovered_chain.as_slice() == chain {
+            return false;
+        }
+        self.hovered_chain.clear();
+        self.hovered_chain.extend_from_slice(chain);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Mirrors a host-owned leaf-to-root `:active` ancestor chain into the tracker (0-alloc steady
+    /// state), returning `true` and bumping [`Self::revision`] when the chain changed.
+    pub fn sync_active_chain(&mut self, chain: &[NodeId]) -> bool {
+        if self.active_chain.as_slice() == chain {
+            return false;
+        }
+        self.active_chain.clear();
+        self.active_chain.extend_from_slice(chain);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Mirrors a host-owned leaf-to-root `:focus` / `:focus-within` chain and [`FocusModality`]
+    /// into the tracker (0-alloc steady state), returning `true` and bumping [`Self::revision`]
+    /// when focus or focus modality changed.
+    pub fn sync_focus_chain(&mut self, chain: &[NodeId], modality: FocusModality) -> bool {
+        let next_focused = chain.first().copied();
+        let effective_mod = if next_focused.is_some() { modality } else { FocusModality::Pointer };
+        if self.focused == next_focused
+            && self.focus_chain.as_slice() == chain
+            && self.focus_modality == effective_mod
+        {
+            return false;
+        }
+        self.focused = next_focused;
+        self.focus_modality = effective_mod;
+        self.focus_chain.clear();
+        self.focus_chain.extend_from_slice(chain);
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
     /// Returns the deepest currently hovered node, if any.
@@ -289,11 +371,18 @@ impl InteractionTracker {
     }
 
     /// Computes the exact active [`InteractionState`] flags for `id` (O(chains); pointer slots
-    /// never feed the cascade).
+    /// never feed the cascade). Disabled nodes (and descendants of disabled ancestors in the
+    /// hovered/active chain) never receive `:hover` or `:active`.
     #[inline]
     pub fn state(&self, id: NodeId) -> InteractionState {
         let mut s = InteractionState::NONE;
-        if self.hovered_chain.contains(&id) {
+        let is_disabled = self.disabled.contains(&id);
+        if !is_disabled
+            && let Some(pos) = self.hovered_chain.iter().position(|&n| n == id)
+            && !self.hovered_chain[pos..]
+                .iter()
+                .any(|n| self.disabled.contains(n))
+        {
             s |= InteractionState::HOVER;
         }
         if self.focus_chain.contains(&id) {
@@ -309,13 +398,18 @@ impl InteractionTracker {
                 s |= InteractionState::FOCUS_VISIBLE;
             }
         }
-        if self.active_chain.contains(&id) {
+        if !is_disabled
+            && let Some(pos) = self.active_chain.iter().position(|&n| n == id)
+            && !self.active_chain[pos..]
+                .iter()
+                .any(|n| self.disabled.contains(n))
+        {
             s |= InteractionState::ACTIVE;
         }
         if self.drag_over_chain.contains(&id) {
             s |= InteractionState::DRAG_OVER;
         }
-        if self.disabled.contains(&id) {
+        if is_disabled {
             s |= InteractionState::DISABLED;
         }
         s
@@ -323,23 +417,32 @@ impl InteractionTracker {
 
     /// Marks `id` disabled or enabled (zero-alloc when `disabled` set already has capacity).
     /// Disabling clears `active`, `focused` (including when `id` is an ancestor of the focused
-    /// node), `:focus-within` ancestors, and every pointer capture on `id`.
+    /// node), `:focus-within` ancestors, and every pointer capture on `id`, and suppresses
+    /// `:hover` on `id` and any hovered descendants.
     pub fn set_disabled_slice(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.candidate_scratch.clear();
         self.push_candidate_id(id);
+        if self.hovered_chain.contains(&id) {
+            self.push_candidates_of(|t| &t.hovered_chain);
+        }
         let clears_focus =
             disabled && (self.focused == Some(id) || self.focus_chain.contains(&id));
         if clears_focus {
             self.push_candidates_of(|t| &t.focus_chain);
         }
         if disabled {
-            if self.active_chain.contains(&id) {
+            let clears_active = self.active_chain.contains(&id);
+            if clears_active {
                 self.push_candidates_of(|t| &t.active_chain);
                 self.push_candidates_of(|t| &t.hovered_chain);
                 let _ = self.drop_scrub_node_if(|_| true);
             }
             self.disabled.insert(id);
-            self.active_chain.retain(|&n| n != id);
+            if clears_active {
+                // Disabling any ancestor in `active_chain` suppresses `:active` on its descendants too.
+                self.active_chain.clear();
+                self.active_blocked = true;
+            }
             self.drag_over_chain.retain(|&n| n != id);
             if clears_focus {
                 self.focused = None;
@@ -375,7 +478,11 @@ impl InteractionTracker {
             c.retain(|&id| keep(id));
             changed |= c.len() != n;
         }
-        changed | self.pointers.prune_captures(|id| !keep(id))
+        let res = changed | self.pointers.prune_captures(|id| !keep(id));
+        if res {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        res
     }
 
     /// Removes `id` from all tracked chains, captures, focus, and disabled state (zero-alloc),
@@ -408,6 +515,12 @@ impl InteractionTracker {
 
     /// Resets all tracked interaction state (retaining scratch capacity).
     pub fn clear(&mut self) {
+        let had_state = !self.hovered_chain.is_empty()
+            || !self.active_chain.is_empty()
+            || !self.drag_over_chain.is_empty()
+            || !self.focus_chain.is_empty()
+            || self.focused.is_some()
+            || !self.disabled.is_empty();
         self.hovered_chain.clear();
         self.active_chain.clear();
         self.active_key = None;
@@ -428,5 +541,8 @@ impl InteractionTracker {
         self.prev_dirty_scratch.clear();
         self.next_chain_scratch.clear();
         self.candidate_scratch.clear();
+        if had_state {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 }

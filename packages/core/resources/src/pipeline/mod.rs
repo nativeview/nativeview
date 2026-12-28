@@ -12,6 +12,8 @@ pub use clock::ResourceClock;
 pub use state::{AsyncResourceState, ResourceGeneration};
 pub use wake::CoalescedWake;
 #[cfg(not(target_arch = "wasm32"))]
+pub use wake::TimedNodeStates;
+#[cfg(not(target_arch = "wasm32"))]
 pub use worker::{
     EnqueueOutcome, ResourceWorkerConfig, ResourceWorkerJob, ResourceWorkerPool,
     DEFAULT_MAX_WORKER_QUEUE_CAP,

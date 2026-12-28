@@ -1,108 +1,147 @@
 //! Yoga node property/child synchronization, subtree seeding, and box-tree typography propagation
 //! for [`YogaLayoutEngine`].
 
+mod children;
 mod delta;
 
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_list_style};
-use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Display, Layout, ListStylePosition, Scroll, Transform,
-    Visual,
-};
-use nativeview_tables::transform::Transform2D;
+use nativeview_tables::tables::{BoxBorders, Direction, Display, Layout, ListStylePosition, Scroll, Visual};
 
 use crate::ffi::{
-    encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
-    nv_yg_node_apply_layout_ext, nv_yg_node_mark_dirty, nv_yg_node_new_with_config,
+    encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_config_set_point_scale_factor,
+    nv_yg_node_apply_layout, nv_yg_node_apply_layout_ext, nv_yg_node_calculate_layout,
+    nv_yg_node_get_layout_rect, nv_yg_node_mark_dirty, nv_yg_node_new_with_config,
     nv_yg_node_set_children,
 };
-use crate::measure::{YogaNodeEntry, preserve_scroll_child_intrinsic_size};
+use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
-
-/// Returns `true` when a `Position::Static` box establishes a containing block for
-/// `Position::Absolute` descendants under CSS (matching `TaffyStoreLayout`'s
-/// `StyleView::is_containing_block`: `AriaRole::ListItem` for outside `::marker`s, or any
-/// non-identity `Transform`).
-#[inline]
-pub(super) fn static_node_forms_containing_block(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.role() == Some(AriaRole::ListItem))
-        || store
-            .try_row::<Transform>(id)
-            .is_some_and(|t| Transform2D::from_ref(t).establishes_containing_block())
-}
+use crate::sizing::{
+    apply_indefinite_pct_height, preserve_scroll_child_intrinsic_size,
+    static_node_forms_containing_block,
+};
 
 impl YogaLayoutEngine {
     pub(crate) fn ensure_node(&mut self, store: &NodeStore, id: NodeId, epoch: u32) -> bool {
-        if store.is_inline(id) {
-            return false;
-        }
+        self.ensure_node_with_state(store, id, epoch, None, 0.0)
+    }
+
+    pub(crate) fn ensure_node_with_state(
+        &mut self, store: &NodeStore, id: NodeId, epoch: u32,
+        interaction: Option<&InteractionTracker>, fallback_w: f32,
+    ) -> bool {
+        if store.is_inline(id) { return false; }
         if let Some(entry) = self.nodes.get(&id) {
-            if epoch != 0 && entry.synced_epoch == epoch {
-                return true;
-            }
+            if epoch != 0 && entry.synced_epoch == epoch { return true; }
         } else {
             // SAFETY: `self.config` is a live `YGConfigRef` owned by `self`.
             let yg_node = unsafe { nv_yg_node_new_with_config(self.config) };
-            if yg_node.is_null() {
-                self.layout_dirty = true;
-                return false;
+            if yg_node.is_null() { self.layout_dirty = true; return false; }
+            let mut entry = YogaNodeEntry::new(yg_node);
+            if let Some(inter) = interaction {
+                (entry.state_display, entry.state_insets) = self.resolve_state_props(store, id, inter, fallback_w);
             }
-            self.nodes.insert(id, YogaNodeEntry::new(yg_node));
+            self.nodes.insert(id, entry);
         }
         self.sync_node_props(store, id, epoch);
         true
     }
 
     pub(crate) fn sync_node_props(&mut self, store: &NodeStore, id: NodeId, epoch: u32) {
-        if store.is_inline(id) {
-            return;
-        }
-        let Some(entry) = self.nodes.get_mut(&id) else {
-            return;
-        };
-        let mut eff_display = entry
-            .state_display
+        self.sync_node_props_impl(store, id, epoch, false, None);
+    }
+
+    /// Re-applies Yoga layout props for a deferred stretched-row `%`-height descendant.
+    pub(crate) fn sync_node_props_deferred(&mut self, store: &NodeStore, id: NodeId, allow_deferred: bool) {
+        self.sync_node_props_impl(store, id, 0, allow_deferred, None);
+    }
+
+    /// Applies full synced Yoga props (preserving folded padding/border/state insets) with
+    /// temporary width/height overrides for localized subtree relayout.
+    pub(crate) fn sync_node_props_with_size_override(
+        &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>, clear_min_max: bool,
+    ) {
+        self.sync_node_props_impl(store, id, 0, false, Some((known_w, known_h, clear_min_max)));
+    }
+
+    fn sync_node_props_impl(
+        &mut self, store: &NodeStore, id: NodeId, epoch: u32, allow_deferred: bool,
+        size_override: Option<(Option<f32>, Option<f32>, bool)>,
+    ) {
+        if store.is_inline(id) { return; }
+        let has_base_pct = store.try_row::<Layout>(id).is_some_and(|l| {
+            l.padding_left().is_percent() || l.padding_right().is_percent()
+                || l.padding_top().is_percent() || l.padding_bottom().is_percent()
+        });
+        let cached_pct = self.nodes.get(&id).and_then(|e| e.resolved_pct_insets);
+        let fallback_pct = (has_base_pct && cached_pct.is_none()).then(|| {
+            let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
+            let cb_w = self.containing_block_width_laid_out(store, id, fb, None);
+            paragraph_content_insets_yoga(store, id, cb_w, None)
+        });
+        let Some(entry) = self.nodes.get_mut(&id) else { return };
+        if !has_base_pct { entry.resolved_pct_insets = None; }
+        let mut eff_display = entry.state_display
             .unwrap_or_else(|| nativeview_layout::DisplayEnv::default().display(store, id));
-        if id == self.active_root && eff_display == Display::Contents {
-            eff_display = Display::Flex;
-        }
-        let hidden_node = eff_display == Display::None;
-        let is_contents = eff_display == Display::Contents;
+        if id == self.active_root && eff_display == Display::Contents { eff_display = Display::Flex; }
+        let (hidden_node, is_contents) = (eff_display == Display::None, eff_display == Display::Contents);
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
-        entry.is_hoisted_overlay = hoisted_overlay;
-        entry.is_display_contents = is_contents;
-        let (layout, visual, scroll) = (
-            store.try_row::<Layout>(id),
-            store.try_row::<Visual>(id),
-            store.try_row::<Scroll>(id),
-        );
+        (entry.is_hoisted_overlay, entry.is_display_contents, entry.is_display_none) = (hoisted_overlay, is_contents, hidden_node);
+        let (layout, visual, scroll) = (store.try_row::<Layout>(id), store.try_row::<Visual>(id), store.try_row::<Scroll>(id));
         let mut props = layout.as_ref().map_or(
-            NvYogaLayoutProps {
-                flex_shrink: 1.0,
-                ..Default::default()
-            },
+            NvYogaLayoutProps { flex_shrink: 1.0, ..Default::default() },
             NvYogaLayoutProps::from_store_layout,
         );
-        let preserve =
-            !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
+        let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
-        if props.flex_shrink > 0.0 && preserve {
-            props.flex_shrink = 0.0;
-        }
+        if props.flex_shrink > 0.0 && preserve { props.flex_shrink = 0.0; }
         let mut ext = NvYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref(), scroll.as_ref());
+        let (cleared, deferred_host) = apply_indefinite_pct_height(
+            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, &mut props, &mut ext,
+        );
+        entry.pct_height_indefinite = cleared;
+        if !allow_deferred && size_override.is_none() {
+            match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {
+                (false, true) => self.deferred_stretch_count += 1,
+                (true, false) => self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.deferred_stretch_host = deferred_host;
+        }
         if let Some(ref l) = layout {
             props.apply_padding_insets(
-                &mut ext,
-                l.padding_inline_logical(),
+                &mut ext, l.padding_inline_logical(),
                 self.resolved_rtl.get(id.index()).copied().unwrap_or(false),
-                l.padding_phys_left(),
-                l.padding_phys_right(),
+                l.padding_phys_left(), l.padding_phys_right(),
             );
+        }
+        if let Some((il, it, ir, ib)) = entry.state_insets.or(entry.resolved_pct_insets).or(fallback_pct) {
+            (props.pad_left, props.pad_top, props.pad_right, props.pad_bottom) = (il, it, ir, ib);
+            (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
+            ext.border_width = 0.0;
+        } else if let Some(ref vis) = visual {
+            let rtl = self.resolved_rtl.get(id.index()).copied().unwrap_or(false);
+            let bb = (!vis.box_borders().is_none())
+                .then(|| store.resource::<BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
+                .flatten();
+            let [bt, br, bbot, bl] = BoxBorders::resolve_layout_widths(
+                vis.border_width(), vis.border_style(), bb.as_ref(), rtl,
+            );
+            if bt == br && br == bbot && bbot == bl {
+                ext.border_width = bt;
+            } else {
+                if ext.has_pad_start != 0 || ext.has_pad_end != 0 {
+                    let (pl, pr) = if rtl { (ext.pad_end, ext.pad_start) } else { (ext.pad_start, ext.pad_end) };
+                    (props.pad_left, props.pad_right) = (pl, pr);
+                    (ext.has_pad_start, ext.has_pad_end, ext.pad_start, ext.pad_end) = (0, 0, 0.0, 0.0);
+                }
+                (props.pad_top, props.pad_right, props.pad_bottom, props.pad_left) =
+                    (props.pad_top + bt, props.pad_right + br, props.pad_bottom + bbot, props.pad_left + bl);
+                ext.border_width = 0.0;
+            }
         }
         let forms_cb = static_node_forms_containing_block(store, id);
         entry.forms_cb = forms_cb;
@@ -127,6 +166,22 @@ impl YogaLayoutEngine {
             ((ext.left_tag, ext.left_val), (ext.right_tag, ext.right_val)) =
                 if rtl { (hang, free) } else { (free, hang) };
         }
+        if let Some((kw, kh, clear_mm)) = size_override {
+            if let Some(w) = kw {
+                props.width_tag = 1;
+                props.width_val = w;
+                if clear_mm { (props.min_width_tag, props.max_width_tag) = (0, 0); }
+            }
+            if let Some(h) = kh {
+                props.height_tag = 1;
+                props.height_val = h;
+                if clear_mm { (props.min_height_tag, props.max_height_tag) = (0, 0); }
+            }
+            if clear_mm && kw.is_some() && kh.is_some() { ext.box_sizing = 0; }
+            if ext.direction == 0 && self.resolved_rtl.get(id.index()).copied().unwrap_or(false) {
+                ext.direction = 2;
+            }
+        }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.
         unsafe {
             nv_yg_node_apply_layout(entry.yg_node, &props);
@@ -135,16 +190,9 @@ impl YogaLayoutEngine {
 
         let is_para = store.is_inline_context_root(id);
         let has_box_children = has_yoga_box_children(
-            store,
-            &self.top_layer,
-            self.dry_run,
-            self.active_root,
-            &self.hoisted_overlays,
-            id,
+            store, &self.top_layer, self.dry_run, self.active_root, &self.hoisted_overlays, id,
         );
-        let has_leaf_hook = !is_para
-            && !has_box_children
-            && !self.measure_hooks.is_empty()
+        let has_leaf_hook = !is_para && !has_box_children && !self.measure_hooks.is_empty()
             && (store.node_tables(id).raw() & self.measure_hooks.registered_mask()) != 0;
         if is_para {
             if !entry.is_paragraph {
@@ -159,51 +207,35 @@ impl YogaLayoutEngine {
             }
         } else if has_leaf_hook {
             entry.is_paragraph = false;
-            if !entry.measure_attached {
-                entry.attach_measure_hook(id);
-            }
+            if !entry.measure_attached { entry.attach_measure_hook(id); }
             // SAFETY: `entry.yg_node` is a live owned Yoga node whose leaf hook table may have changed.
             unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
         } else if entry.is_paragraph || entry.measure_hook.is_some() {
             entry.is_paragraph = false;
             entry.detach_and_free_measure_state();
         }
-        if epoch != 0 {
-            entry.synced_epoch = epoch;
-        }
+        if epoch != 0 { entry.synced_epoch = epoch; }
     }
 
     /// Propagates inherited `Typography` + `Direction` from `root` down the box tree (stopping at
     /// paragraph roots) into [`ParagraphStore`].
     pub(crate) fn propagate_typography(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        interaction: Option<&InteractionTracker>,
+        &mut self, store: &NodeStore, root: NodeId, interaction: Option<&InteractionTracker>,
     ) {
-        if !self.typo_dirty {
-            return;
-        }
+        if !self.typo_dirty { return; }
         self.typo_dirty = false;
         self.ensure_inherit_capacity(store.capacity());
         self.typo_stack.clear();
-        self.typo_stack
-            .push((root, false, ResolvedTextStyle::default(), 0));
+        self.typo_stack.push((root, false, ResolvedTextStyle::default(), 0));
 
         while let Some((id, parent_rtl, parent_text, depth)) = self.typo_stack.pop() {
-            if depth > MAX_TREE_DEPTH || !store.is_live(id) {
-                continue;
-            }
+            if depth > MAX_TREE_DEPTH || !store.is_live(id) { continue; }
             let idx = id.index();
-            let rtl = if let Some(l) = store.try_row::<Layout>(id) {
-                match l.direction() {
-                    Direction::Inherit => parent_rtl,
-                    Direction::Ltr => false,
-                    Direction::Rtl => true,
-                }
-            } else {
-                parent_rtl
-            };
+            let rtl = store.try_row::<Layout>(id).map_or(parent_rtl, |l| match l.direction() {
+                Direction::Inherit => parent_rtl,
+                Direction::Ltr => false,
+                Direction::Rtl => true,
+            });
             if store.is_inline(id) {
                 // An inline run has no box, but out-of-flow roots nested in it (open overlay
                 // cards) do and inherit through it.
@@ -219,26 +251,17 @@ impl YogaLayoutEngine {
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = resolve_inherited_text(store, id, parent_text);
             if prev_rtl != rtl
-                && store
-                    .try_row::<Layout>(id)
-                    .is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0)
+                && (store.try_row::<Layout>(id).is_some_and(|l| l.padding_phys_left() > 0.0 || l.padding_phys_right() > 0.0)
+                    || store.try_row::<Visual>(id).is_some_and(|v| !v.box_borders().is_none()))
             {
                 self.sync_node_props(store, id, 0);
                 self.layout_dirty = true;
             }
-
             if store.is_inline_context_root(id) {
                 let (layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
-                    store,
-                    id,
-                    parent_text,
-                    parent_rtl,
-                    interaction,
-                    None,
+                    store, id, parent_text, parent_rtl, interaction, None,
                 );
-                if layout_changed {
-                    self.mark_paragraph_dirty(id);
-                }
+                if layout_changed { self.mark_paragraph_dirty(id); }
             }
             if depth < MAX_TREE_DEPTH {
                 let text = self.resolved_text[idx];
@@ -249,104 +272,23 @@ impl YogaLayoutEngine {
         }
     }
 
-    pub(crate) fn sync_children_of(&mut self, store: &NodeStore, parent: NodeId, epoch: u32) {
-        if store.is_inline(parent) {
-            return;
-        }
-        let Some((parent_yg, already_synced)) = self
-            .nodes
-            .get(&parent)
-            .map(|e| (e.yg_node, epoch != 0 && e.children_synced_epoch == epoch))
-        else {
-            return;
-        };
-        if already_synced {
-            return;
-        }
-        self.child_scratch.clear();
-        let mut attached_ids = core::mem::take(&mut self.attach_scratch);
-        attached_ids.clear();
-        let is_para = store.is_inline_context_root(parent);
-        if !is_para {
-            for &cid in store.children(parent) {
-                if !store.is_inline(cid)
-                    && !self.exclude_overlay_from_dom_parent(cid)
-                    && let Some(child_entry) = self.nodes.get(&cid)
-                {
-                    self.child_scratch.push(child_entry.yg_node);
-                    attached_ids.push(cid);
-                }
-            }
-            if !self.dry_run && parent == self.active_root && !self.hoisted_overlays.is_empty() {
-                for &ov in &self.hoisted_overlays {
-                    if let Some(child_entry) = self.nodes.get(&ov) {
-                        self.child_scratch.push(child_entry.yg_node);
-                        attached_ids.push(ov);
-                    }
-                }
-            }
-        }
-        for &cid in &attached_ids {
-            if let Some(ce) = self.nodes.get_mut(&cid) {
-                ce.yoga_parent = Some(parent);
-            }
-        }
-        self.attach_scratch = attached_ids;
-        let has_children = !self.child_scratch.is_empty();
-        // SAFETY: `parent_yg` and every handle in `self.child_scratch` are live owned Yoga nodes.
-        unsafe {
-            nv_yg_node_set_children(
-                parent_yg,
-                self.child_scratch.as_ptr(),
-                self.child_scratch.len(),
-            );
-        }
-        let has_leaf_hook = !is_para
-            && !has_children
-            && !self.measure_hooks.is_empty()
-            && (store.node_tables(parent).raw() & self.measure_hooks.registered_mask()) != 0;
-        if let Some(entry) = self.nodes.get_mut(&parent) {
-            if epoch != 0 {
-                entry.children_synced_epoch = epoch;
-            }
-            if has_children {
-                entry.is_paragraph = false;
-                if entry.measure_attached || entry.measure_hook.is_some() {
-                    entry.detach_and_free_measure_state();
-                }
-            } else if is_para && !entry.measure_attached {
-                entry.is_paragraph = true;
-                entry.attach_measure_hook(parent);
-                // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
-                self.typo_dirty = true;
-            } else if has_leaf_hook && !entry.measure_attached {
-                entry.attach_measure_hook(parent);
-                // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
-            }
-        }
+    /// Iteratively seeds `root` and all live box descendants up to [`MAX_TREE_DEPTH`].
+    pub(crate) fn sync_subtree_if_unseen_with_env(&mut self, store: &NodeStore, root: NodeId, env: &nativeview_layout::DisplayEnv<'_>) {
+        self.sync_subtree_if_unseen_with_state(store, root, env, None, 0.0);
     }
 
-    /// Iteratively seeds `root` and all live box descendants up to [`MAX_TREE_DEPTH`].
-    pub(crate) fn sync_subtree_if_unseen(&mut self, store: &NodeStore, root: NodeId) {
+    pub(crate) fn sync_subtree_if_unseen_with_state(
+        &mut self, store: &NodeStore, root: NodeId, env: &nativeview_layout::DisplayEnv<'_>,
+        interaction: Option<&InteractionTracker>, fallback_w: f32,
+    ) {
         let epoch = self.next_sync_epoch();
         self.sync_stack.clear();
         self.sync_stack.push((root, 0, false));
         while let Some((id, depth, children_pushed)) = self.sync_stack.pop() {
-            if depth > MAX_TREE_DEPTH || !store.is_live(id) || store.is_inline(id) {
-                continue;
-            }
-            if children_pushed {
-                self.sync_children_of(store, id, epoch);
-                continue;
-            }
-            if !self.ensure_node(store, id, epoch) {
-                continue;
-            }
+            if depth > MAX_TREE_DEPTH || !store.is_live(id) || store.is_inline(id) { continue; }
+            if children_pushed { self.sync_children_of_with_env(store, id, epoch, env); continue; }
+            if !self.ensure_node_with_state(store, id, epoch, interaction, fallback_w) { continue; }
             if store.is_inline_context_root(id) {
-                // A paragraph measures its runs itself; the out-of-flow roots nested in them
-                // (open overlay cards) still need Yoga nodes, attached hoisted to the root.
                 if depth < MAX_TREE_DEPTH {
                     let stack = &mut self.sync_stack;
                     store.for_each_box_child_rev(id, |c| stack.push((c, depth + 1, false)));
@@ -357,50 +299,197 @@ impl YogaLayoutEngine {
             if !children.is_empty() && depth < MAX_TREE_DEPTH {
                 self.sync_stack.push((id, depth, true));
                 for &child in children.iter().rev() {
-                    if !store.is_inline(child) {
-                        self.sync_stack.push((child, depth + 1, false));
-                    }
+                    if !store.is_inline(child) { self.sync_stack.push((child, depth + 1, false)); }
                 }
-            } else {
-                self.sync_children_of(store, id, epoch);
-            }
+            } else { self.sync_children_of_with_env(store, id, epoch, env); }
         }
     }
 
-    /// Re-resolves `id`'s pseudo-state `display` when its `StateRules` patch `display` /
-    /// `position` (Web parity: `:hover { display: none }` reflows). Returns whether the
-    /// effective display changed (props re-applied, layout dirty).
-    pub(crate) fn refresh_state_display(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        interaction: &InteractionTracker,
-    ) -> bool {
-        if !store.is_live(id) || store.is_inline(id) {
-            return false;
-        }
-        let display = nativeview_layout::state_rules_patch_box(store, id).then(|| {
-            nativeview_layout::DisplayEnv::with_interaction(Some(interaction)).display(store, id)
-        });
-        let Some(entry) = self.nodes.get_mut(&id) else {
-            return false;
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn resolve_state_props(
+        &self, store: &NodeStore, id: NodeId, interaction: &InteractionTracker, fallback_w: f32,
+    ) -> (Option<Display>, Option<(f32, f32, f32, f32)>) {
+        let env = nativeview_layout::DisplayEnv::with_interaction(Some(interaction));
+        let display = nativeview_layout::state_rules_patch_box(store, id).then(|| env.display(store, id));
+        let cascade = nativeview_layout::StyleCascade {
+            responsive: &nativeview_layout::NoResponsivePatches, interaction: Some(interaction), inert: None,
         };
-        if entry.state_display == display {
-            return false;
+        let mut active_insets = false;
+        cascade.visit(store, id, |_, pv| {
+            active_insets |= pv.get_prop(Layout::PADDING_LEFT).is_some()
+                || pv.get_prop(Layout::PADDING_RIGHT).is_some()
+                || pv.get_prop(Layout::PADDING_TOP).is_some()
+                || pv.get_prop(Layout::PADDING_BOTTOM).is_some()
+                || pv.get_prop(Layout::PADDING_INLINE_LOGICAL).is_some()
+                || pv.get_prop(Layout::PADDING_PHYS_LEFT).is_some()
+                || pv.get_prop(Layout::PADDING_PHYS_RIGHT).is_some()
+                || pv.get_prop(Visual::BORDER_WIDTH).is_some()
+                || pv.get_prop(Visual::BORDER_STYLE).is_some()
+                || pv.get_res_id(Visual::BOX_BORDERS).is_some();
+        });
+        let insets = active_insets.then(|| {
+            let cb_w = self.containing_block_width_estimate(store, id, fallback_w, Some(interaction));
+            cascade.paragraph_content_insets(store, id, cb_w)
+        });
+        (display, insets)
+    }
+
+    /// Re-resolves `id`'s pseudo-state `display`, `order`, and active padding/border insets so
+    /// focus/hover rules update Yoga props while clearing `state_insets` to `None` when inactive.
+    pub(crate) fn refresh_state_display(&mut self, store: &NodeStore, id: NodeId, interaction: &InteractionTracker) -> bool {
+        if !store.is_live(id) || store.is_inline(id) { return false; }
+        let env = nativeview_layout::DisplayEnv::with_interaction(Some(interaction));
+        let order_patched = nativeview_tables::interaction::style_rules_of(store, id)
+            .is_some_and(|r| r.iter().any(|rv| rv.predicate.has_state() && rv.patch.get_prop(Layout::ORDER).is_some()));
+        let fallback_w = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
+        let (display, next_insets) = self.resolve_state_props(store, id, interaction, fallback_w);
+        let (mut disp_changed, mut insets_changed, mut had_order) = (false, false, false);
+        if let Some(entry) = self.nodes.get_mut(&id) {
+            had_order = entry.had_state_order;
+            entry.had_state_order = order_patched;
+            if entry.state_display != display { entry.state_display = display; disp_changed = true; }
+            if entry.state_insets != next_insets { entry.state_insets = next_insets; insets_changed = true; }
         }
-        entry.state_display = display;
-        self.sync_node_props(store, id, 0);
-        self.layout_dirty = true;
-        true
+        if disp_changed || insets_changed {
+            self.sync_node_props(store, id, 0);
+            if insets_changed { self.mark_paragraph_dirty(id); }
+            if disp_changed && !store.is_inline_context_root(id) && !store.children(id).is_empty() {
+                self.sync_children_of_with_env(store, id, 0, &env);
+            }
+            self.layout_dirty = true;
+        }
+        if order_patched || had_order || disp_changed {
+            let mut cur = store.parent(id);
+            for _ in 0..MAX_TREE_DEPTH {
+                let Some(p) = cur.filter(|&p| store.is_live(p)) else { break };
+                if !self.nodes.get(&p).is_some_and(|e| e.is_display_contents) {
+                    if !store.is_inline(p) && !store.is_inline_context_root(p) {
+                        self.sync_children_of_with_env(store, p, 0, &env);
+                        self.layout_dirty = true;
+                    }
+                    break;
+                }
+                cur = store.parent(p).filter(|&gp| gp != p);
+            }
+        }
+        disp_changed || insets_changed
     }
 
     pub(crate) fn mark_paragraph_dirty(&mut self, pid: NodeId) {
-        if let Some(entry) = self.nodes.get(&pid)
-            && entry.measure_attached
-        {
+        if let Some(entry) = self.nodes.get(&pid) && entry.measure_attached {
             self.layout_dirty = true;
             // SAFETY: `entry.yg_node` is a live owned Yoga node.
             unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
         }
     }
+
+    pub(crate) fn prelayout_placeholder_widgets(&mut self, store: &NodeStore, root_avail_w: f32, scale: f32, use_laid_out_para_width: bool) -> bool {
+        self.prelayout_placeholder_widgets_with_interaction(store, root_avail_w, scale, use_laid_out_para_width, None)
+    }
+
+    pub(crate) fn prelayout_placeholder_widgets_with_interaction(
+        &mut self, store: &NodeStore, root_avail_w: f32, scale: f32, use_laid_out_para_width: bool, interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        use nativeview_abi::{TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS};
+        let mut roots = core::mem::take(&mut self.ph_scratch.prelayout_roots);
+        roots.clear();
+        for s in self.paragraphs.spans() {
+            if (s.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0 { continue; }
+            let (mut d, mut cur) = (0usize, store.parent(s.owner_node_id));
+            while let Some(p) = cur { d += 1; if d >= MAX_TREE_DEPTH { break; } cur = store.parent(p).filter(|&gp| gp != p); }
+            roots.push((d, s.owner_node_id));
+        }
+        if roots.is_empty() { self.ph_scratch.prelayout_roots = roots; return false; }
+        roots.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        let (mut avail_chain, mut wids, mut sizes) = (
+            core::mem::take(&mut self.ph_scratch.avail_chain),
+            core::mem::take(&mut self.ph_scratch.wids),
+            core::mem::take(&mut self.ph_scratch.sizes),
+        );
+        let mut any_changed = false;
+        for &(_, pid) in &roots {
+            let avail_w = if use_laid_out_para_width && let Some(p_yg) = self.nodes.get(&pid).map(|e| e.yg_node) {
+                // SAFETY: `p_yg` is a live owned Yoga node already laid out in the initial pass.
+                let pr = unsafe { nv_yg_node_get_layout_rect(p_yg) };
+                if pr.width.is_finite() && pr.width > 0.0 {
+                    let cb_w = self.containing_block_width_laid_out(store, pid, root_avail_w, interaction);
+                    let (pl, _, pr_in, _) = paragraph_content_insets_yoga(store, pid, cb_w, interaction);
+                    (pr.width - pl - pr_in).max(0.0)
+                } else { paragraph_avail_width_yoga(store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) }
+            } else { paragraph_avail_width_yoga(store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) };
+            wids.clear();
+            if let Some(v) = self.paragraphs.layout_paragraph_view(store, pid) {
+                for r in nativeview_layout::paragraph_runs(&v) {
+                    if r.run_flags.contains(TextRunFlags::PLACEHOLDER) { wids.push(r.node_id); }
+                }
+            }
+            sizes.clear();
+            {
+                let _scope = ActiveYogaMeasureScope::enter(
+                    store, &self.paragraphs, &*self.text_measurer,
+                    &self.measure_hooks, &self.resolved_text, &self.measurer_panicked,
+                );
+                for &wid in &wids {
+                    if !store.is_live(wid) { continue; }
+                    let Some(&yg) = self.nodes.get(&wid).map(|e| &e.yg_node) else { continue };
+                    // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays active.
+                    let raw = unsafe {
+                        nv_yg_config_set_point_scale_factor(self.config, scale);
+                        nv_yg_node_calculate_layout(yg, avail_w, f32::NAN);
+                        nv_yg_node_get_layout_rect(yg)
+                    };
+                    let (ml, mr, mt, mb) = widget_margins_yoga(store, wid, avail_w);
+                    sizes.push((wid, (raw.width.max(0.0) + ml + mr).max(0.0), (raw.height.max(0.0) + mt + mb).max(0.0)));
+                }
+            }
+            if self.paragraphs.update_placeholder_sizes(pid, &sizes) {
+                self.mark_paragraph_dirty(pid);
+                any_changed = true;
+            }
+        }
+        (self.ph_scratch.prelayout_roots, self.ph_scratch.avail_chain, self.ph_scratch.wids, self.ph_scratch.sizes) = (roots, avail_chain, wids, sizes);
+        any_changed
+    }
+}
+
+#[inline]
+fn yoga_len_px(len: nativeview_store::Length, basis: f32) -> f32 {
+    if len.is_points() && len.value().is_finite() { len.value() }
+    else if len.is_percent() && len.value().is_finite() && basis.is_finite() { len.value() * 0.01 * basis }
+    else { 0.0 }
+}
+
+pub(crate) fn widget_margins_yoga(store: &NodeStore, wid: NodeId, basis: f32) -> (f32, f32, f32, f32) {
+    store.try_row::<Layout>(wid).map_or((0.0, 0.0, 0.0, 0.0), |l| {
+        (yoga_len_px(l.margin_left(), basis), yoga_len_px(l.margin_right(), basis),
+         yoga_len_px(l.margin_top(), basis), yoga_len_px(l.margin_bottom(), basis))
+    })
+}
+
+pub(crate) fn paragraph_content_insets_yoga(store: &NodeStore, pid: NodeId, basis: f32, interaction: Option<&InteractionTracker>) -> (f32, f32, f32, f32) {
+    nativeview_layout::StyleCascade { responsive: &nativeview_layout::NoResponsivePatches, interaction, inert: None }
+        .paragraph_content_insets(store, pid, basis)
+}
+
+fn paragraph_avail_width_yoga(store: &NodeStore, pid: NodeId, root: NodeId, root_w: f32, interaction: Option<&InteractionTracker>, chain: &mut Vec<NodeId>) -> f32 {
+    chain.clear();
+    let mut cur = Some(pid);
+    for _ in 0..=MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        chain.push(n);
+        if n == root { break; }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    let mut w = root_w;
+    for &n in chain.iter().rev() {
+        let cb_w = w;
+        if let Some(l) = store.try_row::<Layout>(n) {
+            let (lw, mw) = (yoga_len_px(l.width(), cb_w), yoga_len_px(l.max_width(), cb_w));
+            if lw > 0.0 { w = if w.is_finite() { w.min(lw) } else { lw }; }
+            if mw > 0.0 { w = if w.is_finite() { w.min(mw) } else { mw }; }
+        }
+        let (pl, _, pr, _) = paragraph_content_insets_yoga(store, n, cb_w, interaction);
+        if w.is_finite() { w = (w - pl - pr).max(0.0); }
+    }
+    w
 }

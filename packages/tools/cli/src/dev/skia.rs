@@ -11,11 +11,11 @@ use crossbeam_channel::Receiver;
 use nativeview_cli::manifest::NvManifest;
 
 use crate::build::apple::macos_bundle::{macos_bundle_id, package_or_reuse_macos_dev_bundle};
-use crate::build::host_cache::{ensure_host_shell, HostShell};
+use crate::build::host_cache::{HostShell, ensure_host_shell};
 use crate::build::pipeline::append_manifest_shell_args;
 use crate::cargo_env::{AppContext, BuildProfile, NvSdkRoot};
 
-use super::shutdown::{emit_tui_terminal_reset, DevShutdownCoordinator};
+use super::shutdown::{DevShutdownCoordinator, emit_tui_terminal_reset};
 use super::tui::tui_shell_args;
 
 /// How `nv dev` executes a desktop preview host shell for the active app.
@@ -28,10 +28,7 @@ pub(crate) enum SkiaLaunchMode {
     /// descriptions, entitlements, or non-standard `LSUIElement` presence, then exec
     /// `Contents/MacOS/<Executable>` directly (retaining `ChildProcessGuard` PID/stdio control)
     /// with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>`.
-    MacosAppBundle {
-        out_dir: PathBuf,
-        bundle_id: String,
-    },
+    MacosAppBundle { out_dir: PathBuf, bundle_id: String },
 }
 
 /// Deterministic launch plan computed for `nv dev` desktop preview (unit-testable without spawning).
@@ -91,8 +88,15 @@ pub(crate) fn resolve_desktop_shell_binary(
             return resolve_explicit_shell_bin(env_var, &explicit);
         }
         println!("[dev] ensuring binary-only host `{pkg}` is up to date...");
-        let host =
-            ensure_host_shell(sdk_root, target_dir, shell, BuildProfile::Debug, true, &[], None)?;
+        let host = ensure_host_shell(
+            sdk_root,
+            target_dir,
+            shell,
+            BuildProfile::Debug,
+            true,
+            &[],
+            None,
+        )?;
         return Ok(host.binary_path);
     }
     let target_name = shell.cmake_target_name().unwrap_or(shell.as_str());
@@ -238,7 +242,10 @@ pub(crate) fn spawn_and_wait_shell_with_shutdown(
     if status.success() {
         Ok(())
     } else {
-        Err(format!("`{}` exited with status {status}", launch_bin.display()))
+        Err(format!(
+            "`{}` exited with status {status}",
+            launch_bin.display()
+        ))
     }
 }
 
@@ -284,7 +291,9 @@ pub(crate) fn run_desktop_shell_subprocess(
             if reused {
                 println!("[dev] reusing cached macOS `.app` bundle ({bundle_id})");
             } else {
-                println!("[dev] packaged signed macOS `.app` bundle ({bundle_id}) for TCC/presence");
+                println!(
+                    "[dev] packaged signed macOS `.app` bundle ({bundle_id}) for TCC/presence"
+                );
             }
             executable_path
         }

@@ -9,6 +9,7 @@ import android.util.Rational
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.AppPresence
+import io.github.nativeview.hybrid.AppProgress
 import io.github.nativeview.hybrid.AppSceneCapabilities
 import io.github.nativeview.hybrid.AppSceneHostBridge
 import io.github.nativeview.hybrid.DismissPolicy
@@ -154,12 +155,9 @@ class AndroidAppSceneHost(
         AndroidAppSceneHelpers.dispatchLauncherBadgeBroadcast(appContext, ACTION_UPDATE_BADGE, count)
     }
 
+    override fun setAppProgress(surfaceToken: Long, progress: AppProgress) {}
     override fun requestAppQuit(surfaceToken: Long) {
-        val act = currentActivity()
-            ?: throw DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code,
-                "no attached Activity to quit",
-            )
+        val act = currentActivity() ?: throw DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "no attached Activity to quit")
         runOnMainAsync { act.finishAffinity() }
     }
 

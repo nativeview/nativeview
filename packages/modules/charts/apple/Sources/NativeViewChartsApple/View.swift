@@ -25,7 +25,7 @@ public struct NvChartView: View, Equatable {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if model.spec.showLegend && !model.spec.series.isEmpty && isCartesian {
+            if model.spec.showLegend && !model.spec.series.isEmpty && (isCartesian || model.spec.kind == .pie || model.spec.kind == .donut) {
                 legendRow
             }
             chartContent
@@ -39,8 +39,8 @@ public struct NvChartView: View, Equatable {
 
     private var isCartesian: Bool {
         switch model.spec.kind {
-        case .bar, .stackedBar, .line, .area: return true
-        case .sparkline, .treemap, .heatmap: return false
+        case .bar, .stackedBar, .line, .area, .composed: return true
+        case .sparkline, .treemap, .heatmap, .pie, .donut: return false
         }
     }
 
@@ -68,8 +68,11 @@ public struct NvChartView: View, Equatable {
 
     private struct SeriesPointItem: Identifiable {
         let id: String
+        let seriesIdx: Int
+        let pointIdx: Int
         let category: String
         let value: Double
+        let colorSlot: NvChartColorSlot?
     }
 
     private struct RefLineItem: Identifiable {
@@ -121,21 +124,65 @@ public struct NvChartView: View, Equatable {
             let val = Double(pt.y)
             guard isValidPlotValue(val) else { return nil }
             let cat = categoryLabel(index: pIdx, point: pt)
-            return SeriesPointItem(id: "\(entry.index):\(pIdx):\(cat)", category: cat, value: val)
+            return SeriesPointItem(id: "\(entry.index):\(pIdx):\(cat)", seriesIdx: entry.index, pointIdx: pIdx, category: cat, value: val, colorSlot: pt.colorSlot)
         }
     }
 
     private var legendRow: some View {
-        let entries = resolvedSeries()
-        return HStack(spacing: 12) {
-            ForEach(entries) { entry in
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(paletteColor(entry.series.colorSlot))
-                        .frame(width: 8, height: 8)
-                    Text(entry.displayName)
-                        .font(.caption)
-                        .foregroundStyle(paletteColor(.textMuted))
+        HStack(spacing: 12) {
+            if (model.spec.kind == .pie || model.spec.kind == .donut), let first = model.spec.series.first {
+                ForEach(Array(first.points.enumerated()), id: \.offset) { idx, pt in
+                    let lbl = !pt.label.isEmpty ? pt.label : (idx < model.spec.xLabels.count ? model.spec.xLabels[idx] : "")
+                    if !lbl.isEmpty {
+                        HStack(spacing: 4) {
+                            Circle().fill(paletteColor(pt.colorSlot ?? NvChartColorSlot(rawValue: UInt8(idx % 6)) ?? .series0)).frame(width: 8, height: 8)
+                            Text(lbl).font(.caption).foregroundStyle(paletteColor(.textMuted))
+                        }
+                    }
+                }
+            } else {
+                ForEach(resolvedSeries()) { entry in
+                    HStack(spacing: 4) {
+                        Circle().fill(paletteColor(entry.series.colorSlot)).frame(width: 8, height: 8)
+                        Text(entry.displayName).font(.caption).foregroundStyle(paletteColor(.textMuted))
+                    }
+                }
+            }
+        }
+    }
+
+    private func isMarked(_ g: Int, _ i: Int, target: NvChartSelection?) -> Bool {
+        target.map { Int($0.groupIdx) == g && Int($0.itemIdx) == i } ?? false
+    }
+
+    private func hoveredCategory(categories: [String]) -> String? {
+        guard model.spec.showCrosshair, let hov = model.hovered else { return nil }
+        let idx = Int(hov.itemIdx)
+        return idx < categories.count ? categories[idx] : nil
+    }
+
+    @ChartContentBuilder
+    private func hoverCrosshairMark(horizontalValueAxis: Bool, categories: [String]) -> some ChartContent {
+        if let cat = hoveredCategory(categories: categories) {
+            if horizontalValueAxis {
+                RuleMark(y: .value("Hover", cat)).foregroundStyle(paletteColor(.focus)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            } else {
+                RuleMark(x: .value("Hover", cat)).foregroundStyle(paletteColor(.focus)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func tapOverlay(for proxy: ChartProxy) -> some View {
+        GeometryReader { geo in
+            let plotFrame = geo[proxy.plotAreaFrame]
+            Color.clear.contentShape(Rectangle()).onTapGesture { loc in
+                guard let onSelect, plotFrame.width > 1, plotFrame.height > 1 else { return }
+                let frame = NvChartLayout.computeChartFrame(spec: model.spec, width: Double(geo.size.width), height: Double(geo.size.height))
+                let nx = (Double(loc.x) - Double(plotFrame.minX)) / Double(plotFrame.width)
+                let ny = (Double(loc.y) - Double(plotFrame.minY)) / Double(plotFrame.height)
+                if let hit = NvChartLayout.hitTestChart(spec: model.spec, width: Double(geo.size.width), height: Double(geo.size.height), x: frame.plot.x + nx * frame.plot.w, y: frame.plot.y + ny * frame.plot.h) {
+                    onSelect(hit)
                 }
             }
         }
@@ -156,6 +203,10 @@ public struct NvChartView: View, Equatable {
             treemapChart
         case .heatmap:
             heatmapChart
+        case .pie, .donut:
+            pieDonutChart
+        case .composed:
+            composedChart
         }
     }
 
@@ -163,127 +214,103 @@ public struct NvChartView: View, Equatable {
 
     @ViewBuilder
     private var barChart: some View {
-        let domain = NvChartLayout.valueDomain(for: model.spec)
-        let entries = resolvedSeries()
-        let categories = orderedCategories()
-        let multiSeries = entries.count > 1
+        let domain = NvChartLayout.valueDomain(for: model.spec), entries = resolvedSeries(), categories = orderedCategories(), multiSeries = entries.count > 1
         Chart {
             ForEach(entries) { entry in
-                let color = paletteColor(entry.series.colorSlot)
-                let pts = validPoints(for: entry)
-                ForEach(pts) { item in
+                ForEach(validPoints(for: entry)) { item in
+                    let isSel = isMarked(item.seriesIdx, item.pointIdx, target: model.selected)
+                    let isHov = isMarked(item.seriesIdx, item.pointIdx, target: model.hovered)
+                    let fillCol = isSel ? paletteColor(.focus) : paletteColor(item.colorSlot ?? entry.series.colorSlot)
+                    let op = (model.selected != nil && !isSel && !isHov) ? 0.65 : 1.0
                     if isHorizontalBar {
-                        BarMark(
-                            x: .value("Value", item.value),
-                            y: .value("Category", item.category)
-                        )
-                        .foregroundStyle(color)
-                        .position(by: .value("Series", multiSeries ? entry.seriesKey : "single"))
-                        .accessibilityLabel("\(entry.displayName) \(item.category)")
-                        .accessibilityValue(model.spec.yFormat.format(item.value))
+                        BarMark(x: .value("Value", item.value), y: .value("Category", item.category))
+                            .foregroundStyle(fillCol.opacity(op))
+                            .position(by: .value("Series", multiSeries ? entry.seriesKey : "single"))
+                            .accessibilityLabel("\(entry.displayName) \(item.category)")
+                            .accessibilityValue(model.spec.yFormat.format(item.value))
                     } else {
-                        BarMark(
-                            x: .value("Category", item.category),
-                            y: .value("Value", item.value)
-                        )
-                        .foregroundStyle(color)
-                        .position(by: .value("Series", multiSeries ? entry.seriesKey : "single"))
-                        .accessibilityLabel("\(entry.displayName) \(item.category)")
-                        .accessibilityValue(model.spec.yFormat.format(item.value))
+                        BarMark(x: .value("Category", item.category), y: .value("Value", item.value))
+                            .foregroundStyle(fillCol.opacity(op))
+                            .position(by: .value("Series", multiSeries ? entry.seriesKey : "single"))
+                            .accessibilityLabel("\(entry.displayName) \(item.category)")
+                            .accessibilityValue(model.spec.yFormat.format(item.value))
                     }
                 }
             }
             referenceLineMarks(horizontalValueAxis: isHorizontalBar, categories: categories)
+            hoverCrosshairMark(horizontalValueAxis: isHorizontalBar, categories: categories)
         }
         .modifier(CartesianChartAxesModifier(spec: model.spec, gridColor: paletteColor(.grid), domain: domain, isSparkline: false))
+        .chartOverlay { proxy in tapOverlay(for: proxy) }
     }
 
     @ViewBuilder
     private var stackedBarChart: some View {
-        let domain = NvChartLayout.valueDomain(for: model.spec)
-        let categories = orderedCategories()
-        let segments = stackedSegments(domain: domain)
+        let domain = NvChartLayout.valueDomain(for: model.spec), categories = orderedCategories(), segments = stackedSegments(domain: domain)
         Chart {
             ForEach(segments) { seg in
-                let color = paletteColor(seg.colorSlot)
+                let isSel = isMarked(seg.seriesIdx, seg.pointIdx, target: model.selected)
+                let isHov = isMarked(seg.seriesIdx, seg.pointIdx, target: model.hovered)
+                let fillCol = isSel ? paletteColor(.focus) : paletteColor(seg.colorSlot)
+                let op = (model.selected != nil && !isSel && !isHov) ? 0.65 : 1.0
                 if isHorizontalBar {
-                    BarMark(
-                        xStart: .value("Start", seg.start),
-                        xEnd: .value("End", seg.end),
-                        y: .value("Category", seg.category)
-                    )
-                    .foregroundStyle(color)
-                    .accessibilityLabel("\(seg.seriesName) \(seg.category)")
-                    .accessibilityValue(model.spec.yFormat.format(seg.value))
+                    BarMark(xStart: .value("Start", seg.start), xEnd: .value("End", seg.end), y: .value("Category", seg.category))
+                        .foregroundStyle(fillCol.opacity(op))
+                        .accessibilityLabel("\(seg.seriesName) \(seg.category)")
+                        .accessibilityValue(model.spec.yFormat.format(seg.value))
                 } else {
-                    BarMark(
-                        x: .value("Category", seg.category),
-                        yStart: .value("Start", seg.start),
-                        yEnd: .value("End", seg.end)
-                    )
-                    .foregroundStyle(color)
-                    .accessibilityLabel("\(seg.seriesName) \(seg.category)")
-                    .accessibilityValue(model.spec.yFormat.format(seg.value))
+                    BarMark(x: .value("Category", seg.category), yStart: .value("Start", seg.start), yEnd: .value("End", seg.end))
+                        .foregroundStyle(fillCol.opacity(op))
+                        .accessibilityLabel("\(seg.seriesName) \(seg.category)")
+                        .accessibilityValue(model.spec.yFormat.format(seg.value))
                 }
             }
             referenceLineMarks(horizontalValueAxis: isHorizontalBar, categories: categories)
+            hoverCrosshairMark(horizontalValueAxis: isHorizontalBar, categories: categories)
         }
         .modifier(CartesianChartAxesModifier(spec: model.spec, gridColor: paletteColor(.grid), domain: domain, isSparkline: false))
+        .chartOverlay { proxy in tapOverlay(for: proxy) }
     }
-
-    // MARK: - Line, Area & Sparkline
 
     @ViewBuilder
     private func lineAreaChart(isSparkline: Bool) -> some View {
-        let domain = NvChartLayout.valueDomain(for: model.spec)
-        let entries = resolvedSeries()
-        let categories = orderedCategories()
-        let forceArea = model.spec.kind == .area
+        let domain = NvChartLayout.valueDomain(for: model.spec), entries = resolvedSeries(), categories = orderedCategories(), forceArea = model.spec.kind == .area
         Chart {
             ForEach(entries) { entry in
-                let color = paletteColor(entry.series.colorSlot)
-                let pts = validPoints(for: entry)
-                let stroke = StrokeStyle(
-                    lineWidth: isSparkline ? 1.75 : 2.0,
-                    lineCap: .round,
-                    lineJoin: .round,
-                    dash: entry.series.dashed ? [5, 3] : []
-                )
+                let color = paletteColor(entry.series.colorSlot), pts = validPoints(for: entry)
+                let interp: InterpolationMethod = entry.series.smooth ? .monotone : .linear
+                let stroke = StrokeStyle(lineWidth: isSparkline ? 1.75 : 2.0, lineCap: .round, lineJoin: .round, dash: entry.series.dashed ? [5, 3] : [])
                 ForEach(pts) { item in
                     if (forceArea || entry.series.areaFill) && pts.count >= 2 {
-                        AreaMark(
-                            x: .value("X", item.category),
-                            y: .value("Y", item.value),
-                            series: .value("Series", entry.seriesKey)
-                        )
-                        .foregroundStyle(color.opacity(0.22))
+                        AreaMark(x: .value("X", item.category), y: .value("Y", item.value), series: .value("Series", entry.seriesKey))
+                            .foregroundStyle(color.opacity(0.22)).interpolationMethod(interp)
                     }
                     if pts.count == 1 {
-                        PointMark(
-                            x: .value("X", item.category),
-                            y: .value("Y", item.value)
-                        )
-                        .foregroundStyle(color)
-                        .accessibilityLabel("\(entry.displayName) \(item.category)")
-                        .accessibilityValue(model.spec.yFormat.format(item.value))
+                        PointMark(x: .value("X", item.category), y: .value("Y", item.value))
+                            .foregroundStyle(paletteColor(item.colorSlot ?? entry.series.colorSlot))
+                            .accessibilityLabel("\(entry.displayName) \(item.category)")
+                            .accessibilityValue(model.spec.yFormat.format(item.value))
                     } else {
-                        LineMark(
-                            x: .value("X", item.category),
-                            y: .value("Y", item.value),
-                            series: .value("Series", entry.seriesKey)
-                        )
-                        .foregroundStyle(color)
-                        .lineStyle(stroke)
-                        .accessibilityLabel("\(entry.displayName) \(item.category)")
-                        .accessibilityValue(model.spec.yFormat.format(item.value))
+                        LineMark(x: .value("X", item.category), y: .value("Y", item.value), series: .value("Series", entry.seriesKey))
+                            .foregroundStyle(color).interpolationMethod(interp).lineStyle(stroke)
+                            .accessibilityLabel("\(entry.displayName) \(item.category)")
+                            .accessibilityValue(model.spec.yFormat.format(item.value))
+                    }
+                    if item.colorSlot != nil || isMarked(item.seriesIdx, item.pointIdx, target: model.selected) || isMarked(item.seriesIdx, item.pointIdx, target: model.hovered) {
+                        let selOrHov = isMarked(item.seriesIdx, item.pointIdx, target: model.selected) || isMarked(item.seriesIdx, item.pointIdx, target: model.hovered)
+                        PointMark(x: .value("X", item.category), y: .value("Y", item.value))
+                            .foregroundStyle(selOrHov ? paletteColor(.focus) : paletteColor(item.colorSlot ?? entry.series.colorSlot))
+                            .symbolSize(selOrHov ? 52 : 28)
                     }
                 }
             }
             if !isSparkline {
                 referenceLineMarks(horizontalValueAxis: false, categories: categories)
+                hoverCrosshairMark(horizontalValueAxis: false, categories: categories)
             }
         }
         .modifier(CartesianChartAxesModifier(spec: model.spec, gridColor: paletteColor(.grid), domain: domain, isSparkline: isSparkline))
+        .chartOverlay { proxy in tapOverlay(for: proxy) }
     }
 
     // MARK: - Treemap
@@ -538,6 +565,8 @@ public struct NvChartView: View, Equatable {
 
     private struct StackedSegment: Identifiable {
         let id: String
+        let seriesIdx: Int
+        let pointIdx: Int
         let category: String
         let seriesName: String
         let colorSlot: NvChartColorSlot
@@ -573,9 +602,11 @@ public struct NvChartView: View, Equatable {
                 }
                 out.append(StackedSegment(
                     id: "\(ci):\(si)",
+                    seriesIdx: si,
+                    pointIdx: ci,
                     category: categoryLabel(index: ci, point: pt),
                     seriesName: series.name.isEmpty ? "Series \(si + 1)" : series.name,
-                    colorSlot: series.colorSlot,
+                    colorSlot: pt.colorSlot ?? series.colorSlot,
                     start: start,
                     end: end,
                     value: v
@@ -590,7 +621,7 @@ public struct NvChartView: View, Equatable {
         return NvChartSelection(groupIdx: g, itemIdx: i)
     }
 
-    private func paletteColor(_ slot: NvChartColorSlot) -> Color {
+    func paletteColor(_ slot: NvChartColorSlot) -> Color {
         let rgba = model.palette.color(slot)
         return Color(
             .sRGB,

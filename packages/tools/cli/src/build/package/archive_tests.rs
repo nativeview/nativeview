@@ -404,8 +404,8 @@ fn nvdelta_round_trips_achieves_high_compression_and_rejects_wrong_base_and_tamp
     assert_eq!(NVDELTA_HEADER_LEN, 96);
     assert_eq!(hdr.version, NVDELTA_VERSION);
     assert!(hdr.window_log >= 20);
-    assert_eq!(hdr.base_len, base.len() as u64);
-    assert_eq!(hdr.target_len, target.len() as u64);
+    assert_eq!(hdr.base_len.raw(), base.len() as u64);
+    assert_eq!(hdr.target_len.raw(), target.len() as u64);
     assert!(
         delta.len() < target.len() / 10,
         "expected >90% delta reduction (delta={} bytes, target={} bytes)",

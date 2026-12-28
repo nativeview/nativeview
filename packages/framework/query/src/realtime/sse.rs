@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use nativeview_http::{
-    HttpClient, HttpHeader, HttpRequest, ReconnectingSseStream, SseConnectionState,
-    SseReconnectConfig, SseStreamError, SseStreamOptions, DEFAULT_MAX_SSE_EVENT_BYTES,
+    HttpClient, HttpHeader, HttpRequest, ReconnectingSseStream, SseReconnectConfig,
+    SseStreamOptions, DEFAULT_MAX_SSE_EVENT_BYTES,
 };
 
 use super::{
@@ -133,10 +133,7 @@ impl HttpSseRealtimeSource {
     /// Appends a custom HTTP header (e.g. `Authorization`, `Cookie`) sent on every connect.
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.push(HttpHeader {
-            name: name.into(),
-            value: value.into(),
-        });
+        self.headers.push(HttpHeader::new(name, value));
         self
     }
 
@@ -192,28 +189,6 @@ impl HttpSseRealtimeSource {
 impl Drop for HttpSseRealtimeSource {
     fn drop(&mut self) {
         self.close();
-    }
-}
-
-fn map_sse_state(state: SseConnectionState) -> RealtimeConnectionState {
-    match state {
-        SseConnectionState::Connecting => RealtimeConnectionState::Connecting,
-        SseConnectionState::Connected => RealtimeConnectionState::Connected,
-        SseConnectionState::Reconnecting { attempt, delay_ms } => {
-            RealtimeConnectionState::Reconnecting { attempt, delay_ms }
-        }
-        SseConnectionState::Paused => RealtimeConnectionState::Paused,
-        SseConnectionState::Closed => RealtimeConnectionState::Closed,
-    }
-}
-
-fn map_sse_error(err: &SseStreamError) -> RealtimeError {
-    match err {
-        SseStreamError::Unauthorized(code) => RealtimeError::Unauthorized(*code),
-        SseStreamError::Forbidden(code) => RealtimeError::Forbidden(*code),
-        SseStreamError::HttpStatus(code) => RealtimeError::HttpStatus(*code),
-        SseStreamError::Transport(msg) => RealtimeError::Transport(msg.clone()),
-        SseStreamError::FrameTooLarge => RealtimeError::FrameTooLarge,
     }
 }
 
@@ -373,7 +348,17 @@ fn run_sse_worker(
                     if cancel_for_state.load(Ordering::Acquire) || ctrl.mode != RunMode::Running {
                         return;
                     }
-                    let mapped = map_sse_state(st);
+                    let mapped = match st.map_or_reconnecting(
+                        RealtimeConnectionState::Connecting,
+                        RealtimeConnectionState::Connected,
+                        RealtimeConnectionState::Paused,
+                        RealtimeConnectionState::Closed,
+                    ) {
+                        Ok(m) => m,
+                        Err((attempt, delay_ms)) => {
+                            RealtimeConnectionState::Reconnecting { attempt, delay_ms }
+                        }
+                    };
                     ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
                     (ctrl.state_seq, mapped)
                 };
@@ -387,7 +372,13 @@ fn run_sse_worker(
                 if !running {
                     return;
                 }
-                err_cb(map_sse_error(err));
+                err_cb(err.fold(
+                    RealtimeError::Unauthorized,
+                    RealtimeError::Forbidden,
+                    RealtimeError::HttpStatus,
+                    |msg| RealtimeError::Transport(msg.to_owned()),
+                    || RealtimeError::FrameTooLarge,
+                ));
             });
 
         if let Some(id) = last_event_id {

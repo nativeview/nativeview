@@ -4,8 +4,12 @@
 use core::f32::consts::{FRAC_PI_2, TAU};
 
 use nativeview_abi::ColorRgba;
-use nativeview_primitives::rotary_dial::{DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD};
-use nativeview_svg::{CircularArc, FillRule, GradientStop, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape};
+use nativeview_primitives::rotary_dial::{
+    DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
+};
+use nativeview_svg::{
+    CircularArc, FillRule, GradientStop, Paint, SvgItem, SvgPicture, VectorPathCmd, VectorShape,
+};
 
 /// Part of the circle a dial covers.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -30,7 +34,10 @@ impl DialShape {
         match self {
             Self::Open => (DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD),
             Self::Ring => (-FRAC_PI_2, TAU),
-            Self::Arc { start_rad, sweep_rad } if start_rad.is_finite() && sweep_rad.is_finite() => (start_rad, sweep_rad),
+            Self::Arc {
+                start_rad,
+                sweep_rad,
+            } if start_rad.is_finite() && sweep_rad.is_finite() => (start_rad, sweep_rad),
             Self::Arc { .. } => Self::Open.angles(),
         }
     }
@@ -94,11 +101,7 @@ pub enum DialLayerRole {
     HighContrastSolid,
 }
 
-/// Thin-rail stroke width in high-contrast mode when a full-weight fill sits over the track.
-#[inline]
-pub(super) fn high_contrast_rail_width(thickness: f32) -> f32 {
-    (thickness * 0.25).clamp(2.0, 3.5).min(thickness * 0.45)
-}
+pub(super) use crate::components::primitives::high_contrast_rail_width;
 
 /// Unlit-dot diameter in high-contrast mode when full-size lit dots sit over the track.
 #[inline]
@@ -130,7 +133,12 @@ impl DialGeometry {
     pub fn arc(&self) -> CircularArc {
         let (start, sweep) = self.shape.angles();
         let center = self.size * 0.5;
-        CircularArc::new((center, center), center - self.thickness * 0.5, start, sweep)
+        CircularArc::new(
+            (center, center),
+            center - self.thickness * 0.5,
+            start,
+            sweep,
+        )
     }
 
     /// `scale` with an optional circular cut-out gap (and optional marker dot) around `gap`.
@@ -159,7 +167,11 @@ impl DialGeometry {
             });
         }
         if let Some(paint) = gap.dot_paint {
-            items.push(SvgItem::Shape(self.arc().slice(gap.at, gap.at).stroke(self.thickness, paint)));
+            items.push(SvgItem::Shape(
+                self.arc()
+                    .slice(gap.at, gap.at)
+                    .stroke(self.thickness, paint),
+            ));
         }
         SvgPicture::from_items(view_box, items)
     }
@@ -186,7 +198,16 @@ impl DialGeometry {
         let (lo, hi) = (from.min(to) - EPS, from.max(to) + end);
 
         if let DialScale::MajorMinorTicks { count, major_every } = self.scale {
-            self.paint_major_minor(out, arc, count, major_every, paint, major_paint, (lo, hi), role);
+            self.paint_major_minor(
+                out,
+                arc,
+                count,
+                major_every,
+                paint,
+                major_paint,
+                (lo, hi),
+                role,
+            );
             return;
         }
 
@@ -194,14 +215,25 @@ impl DialGeometry {
             DialScale::Band => {
                 match role {
                     DialLayerRole::Normal => match paint {
-                        DialPaint::Gradient(stops) => out.extend(arc.stroke_gradient(self.thickness, stops, from, to)),
-                        _ => out.push(arc.slice(from, to).stroke(self.thickness, paint.color_at(0.0))),
+                        DialPaint::Gradient(stops) => {
+                            out.extend(arc.stroke_gradient(self.thickness, stops, from, to))
+                        }
+                        _ => out.push(
+                            arc.slice(from, to)
+                                .stroke(self.thickness, paint.color_at(0.0)),
+                        ),
                     },
                     DialLayerRole::HighContrastRail => {
-                        out.push(arc.slice(from, to).stroke(high_contrast_rail_width(self.thickness), Paint::CURRENT_COLOR));
+                        out.push(arc.slice(from, to).stroke(
+                            high_contrast_rail_width(self.thickness),
+                            Paint::CURRENT_COLOR,
+                        ));
                     }
                     DialLayerRole::HighContrastSolid => {
-                        out.push(arc.slice(from, to).stroke(self.thickness, Paint::CURRENT_COLOR));
+                        out.push(
+                            arc.slice(from, to)
+                                .stroke(self.thickness, Paint::CURRENT_COLOR),
+                        );
                     }
                 }
                 return;
@@ -241,7 +273,15 @@ impl DialGeometry {
             }
             return;
         }
-        Self::push_colored_marks(out, arc, arc.marks(count).filter(|t| (lo..=hi).contains(t)), paint, -half, half, width);
+        Self::push_colored_marks(
+            out,
+            arc,
+            arc.marks(count).filter(|t| (lo..=hi).contains(t)),
+            paint,
+            -half,
+            half,
+            width,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -259,8 +299,15 @@ impl DialGeometry {
         let base_w = (self.size / 64.0).clamp(1.0, self.thickness);
         let (minor_w, major_w, minor_frac, major_frac) = match role {
             DialLayerRole::Normal => (base_w, (base_w * 1.55).min(self.thickness), 0.62, 1.0),
-            DialLayerRole::HighContrastRail => ((base_w * 0.85).max(1.0).min(self.thickness), (base_w * 1.25).min(self.thickness), 0.36, 0.58),
-            DialLayerRole::HighContrastSolid => (base_w, (base_w * 1.65).min(self.thickness), 0.60, 1.0),
+            DialLayerRole::HighContrastRail => (
+                (base_w * 0.85).max(1.0).min(self.thickness),
+                (base_w * 1.25).min(self.thickness),
+                0.36,
+                0.58,
+            ),
+            DialLayerRole::HighContrastSolid => {
+                (base_w, (base_w * 1.65).min(self.thickness), 0.60, 1.0)
+            }
         };
         let minor_outer = (self.thickness - minor_w) * 0.5;
         let minor_inner = minor_outer - (self.thickness - minor_w).max(0.0) * minor_frac;
@@ -271,7 +318,9 @@ impl DialGeometry {
         if role != DialLayerRole::Normal {
             let (mut minor_path, mut major_path) = (Vec::new(), Vec::new());
             for (i, t) in arc.marks(count).enumerate() {
-                if !(lo..=hi).contains(&t) { continue; }
+                if !(lo..=hi).contains(&t) {
+                    continue;
+                }
                 if is_major(i) {
                     arc.push_tick(&mut major_path, t, major_inner, major_outer);
                 } else {
@@ -279,18 +328,36 @@ impl DialGeometry {
                 }
             }
             if !minor_path.is_empty() {
-                out.push(VectorShape::stroked(minor_path, Paint::CURRENT_COLOR, minor_w));
+                out.push(VectorShape::stroked(
+                    minor_path,
+                    Paint::CURRENT_COLOR,
+                    minor_w,
+                ));
             }
             if !major_path.is_empty() {
-                out.push(VectorShape::stroked(major_path, Paint::CURRENT_COLOR, major_w));
+                out.push(VectorShape::stroked(
+                    major_path,
+                    Paint::CURRENT_COLOR,
+                    major_w,
+                ));
             }
             return;
         }
-        let minor_ts = arc.marks(count).enumerate().filter(|&(i, t)| (lo..=hi).contains(&t) && !is_major(i)).map(|(_, t)| t);
+        let minor_ts = arc
+            .marks(count)
+            .enumerate()
+            .filter(|&(i, t)| (lo..=hi).contains(&t) && !is_major(i))
+            .map(|(_, t)| t);
         Self::push_colored_marks(out, arc, minor_ts, paint, minor_inner, minor_outer, minor_w);
         if major_every > 0 {
-            let mp = major_paint.filter(|p| **p != DialPaint::None).unwrap_or(paint);
-            let major_ts = arc.marks(count).enumerate().filter(|&(i, t)| (lo..=hi).contains(&t) && is_major(i)).map(|(_, t)| t);
+            let mp = major_paint
+                .filter(|p| **p != DialPaint::None)
+                .unwrap_or(paint);
+            let major_ts = arc
+                .marks(count)
+                .enumerate()
+                .filter(|&(i, t)| (lo..=hi).contains(&t) && is_major(i))
+                .map(|(_, t)| t);
             Self::push_colored_marks(out, arc, major_ts, mp, major_inner, major_outer, major_w);
         }
     }
@@ -312,7 +379,12 @@ impl DialGeometry {
             {
                 out.push(VectorShape::stroked(path, c, width));
             }
-            arc.push_tick(&mut run.get_or_insert_with(|| (color, Vec::new())).1, t, inner, outer);
+            arc.push_tick(
+                &mut run.get_or_insert_with(|| (color, Vec::new())).1,
+                t,
+                inner,
+                outer,
+            );
         }
         if let Some((c, path)) = run {
             out.push(VectorShape::stroked(path, c, width));
@@ -320,7 +392,12 @@ impl DialGeometry {
     }
 
     /// The whole scale in `track` under `role` (with optional `major_track` for `MajorMinorTicks`).
-    pub fn track_with_role(&self, track: &DialPaint, major_track: Option<&DialPaint>, role: DialLayerRole) -> Vec<VectorShape> {
+    pub fn track_with_role(
+        &self,
+        track: &DialPaint,
+        major_track: Option<&DialPaint>,
+        role: DialLayerRole,
+    ) -> Vec<VectorShape> {
         let mut shapes = Vec::new();
         self.paint_with_role(&mut shapes, track, major_track, 0.0, 1.0, role);
         shapes
@@ -333,7 +410,13 @@ impl DialGeometry {
     }
 
     /// The scale between `origin` and `value` (fractions) in `fill` under `role`.
-    pub fn fill_with_role(&self, fill: &DialPaint, origin: f32, value: f32, role: DialLayerRole) -> Vec<VectorShape> {
+    pub fn fill_with_role(
+        &self,
+        fill: &DialPaint,
+        origin: f32,
+        value: f32,
+        role: DialLayerRole,
+    ) -> Vec<VectorShape> {
         let mut shapes = Vec::new();
         if (value - origin).abs() > EPS {
             self.paint_with_role(&mut shapes, fill, None, origin, value, role);

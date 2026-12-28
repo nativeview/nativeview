@@ -25,11 +25,11 @@ struct VideoViewTraits {
   }
   static bool attach(const std::shared_ptr<Registry>& registry, uint32_t session, void* hwnd,
                      const Row& row, const nv::win::WinSessionViewBounds&) noexcept {
-    return attach_session_hwnd(registry, session, hwnd, row.fit);
+    return attach_session_hwnd(registry, session, hwnd, row.framing);
   }
   static void update(const std::shared_ptr<Registry>& registry, uint32_t session, const Row& row,
                      const nv::win::WinSessionViewBounds&) noexcept {
-    update_session_video(registry, session, row.fit);
+    update_session_video(registry, session, row.framing);
   }
   static void detach(const std::shared_ptr<Registry>& registry, uint32_t session,
                      void* hwnd) noexcept {

@@ -10,6 +10,7 @@ pub mod loader_common;
 pub mod origins;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rustc;
+pub mod skip;
 #[cfg(feature = "text")]
 pub mod text;
 pub mod view_fixtures;
@@ -20,3 +21,4 @@ pub use alloc::{
     measure_process_allocs, thread_allocs, trace_allocs,
 };
 pub use golden::rgb_l1;
+pub use skip::{SKIP_REPORT_ENV, require_env_var, skip, skip_required_in_ci};

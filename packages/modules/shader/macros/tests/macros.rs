@@ -5,8 +5,8 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_shader::{
-    Shader, ShaderFlags, ShaderLanguage, ShaderPreset, ShaderSource, ShaderUniformValue,
-    ShaderUniforms, ShaderView,
+    Shader, ShaderLanguage, ShaderPreset, ShaderSource, ShaderUniformValue, ShaderUniforms,
+    ShaderView,
 };
 use nativeview_shader_macros::{include_shader, shader};
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
@@ -300,7 +300,7 @@ fn inline_shader_all_six_targets_reflection_and_nodestore_interning() {
     let row = store.try_row::<Shader>(node).expect("shader row");
     assert_eq!(row.preset(), ShaderPreset::Custom);
     assert_eq!(row.time_s(), 1.25);
-    let flags = ShaderFlags(row.shader_flags());
+    let flags = row.shader_flags();
     assert!(flags.animate());
     assert!(!flags.clip_to_bounds());
     assert!(flags.paused());

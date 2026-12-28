@@ -23,6 +23,14 @@ final class Nv{{ r.name }}View {
   /// Longest accepted list.
   static const int max{{ l.pascal }}s = {{ l.max }};
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+  /// Largest accepted slice count.
+  static const int max{{ ws.pascal }}s = {{ ws.max }};
+
+  /// Largest accepted word length of one slice.
+  static const int max{{ ws.pascal }}Words = {{ ws.max_slice_words }};
+{%- endif %}
 {% if let Some(h) = r.header %}
   final int tag;
 {%- for f in h.fields %}
@@ -37,9 +45,15 @@ final class Nv{{ r.name }}View {
   /// `null` for shapes without it.
   final String? {{ s.camel }};
 {%- endif %}
-{%- if r.list.is_some() %}
+{%- if self.needs_data() %}
   final ByteData _data;
+{%- endif %}
+{%- if r.list.is_some() %}
   final int _items;
+{%- endif %}
+{%- if r.slices.is_some() %}
+  final Uint8List _bytes;
+  final int _slicesTable;
 {%- endif %}
 
   /// The record in [bytes], or `null` when it is malformed.
@@ -64,6 +78,9 @@ final class Nv{{ r.name }}View {
 {%- endif %}
 {%- if r.list.is_some() %}
     var items = 0;
+{%- endif %}
+{%- if r.slices.is_some() %}
+    var slicesTable = 0;
 {%- endif %}
 {%- for s in r.shapes %}
 {%- if r.header.is_some() %}
@@ -121,6 +138,11 @@ final class Nv{{ r.name }}View {
       if (!{{ t.policy_camel() }}Allowed(bytes, {{ s.after + 4 }}, {{ s.after + 4 }} + len)) return null;
 {%- endif %}
       {{ t.camel }} = decodeUtf8PreserveBom(Uint8List.sublistView(bytes, {{ s.after + 4 }}, {{ s.after + 4 }} + len));
+{%- endif %}
+{%- else if s.has_slices %}
+{%- if let Some(ws) = r.slices %}
+      slicesTable = {{ s.after / 4 }};
+      if (!_valid{{ ws.pascal }}s(data, size, slicesTable, {{ ws.count.camel }})) return null;
 {%- endif %}
 {%- else %}
       if (size != {{ s.after }}) return null;
@@ -180,6 +202,32 @@ final class Nv{{ r.name }}View {
     }
 {%- endif %}
     return true;
+  }
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+  /// Sub-slice [i] bytes (empty when out of range).
+  Uint8List {{ ws.camel }}Bytes(int i) {
+    if (i < 0 || i >= {{ ws.count.camel }}) return Uint8List(0);
+    final startWord = i == 0
+        ? _slicesTable + {{ ws.count.camel }}
+        : _data.getUint32((_slicesTable + i - 1) * 4, Endian.little);
+    final endWord = _data.getUint32((_slicesTable + i) * 4, Endian.little);
+    return Uint8List.sublistView(_bytes, startWord * 4, endWord * 4);
+  }
+
+  /// Whether [count] word-slices whose end table starts at word [tableWords] end the record.
+  static bool _valid{{ ws.pascal }}s(ByteData data, int size, int tableWords, int count) {
+    final totalWords = size >> 2;
+    final dataStart = tableWords + count;
+    if (dataStart > totalWords) return false;
+    var prev = dataStart;
+    for (var i = 0; i < count; i++) {
+      final end = data.getUint32((tableWords + i) * 4, Endian.little);
+      if (end <= prev || end > totalWords || end - prev > {{ ws.max_slice_words }}) return false;
+      prev = end;
+    }
+    return prev == totalWords;
   }
 {%- endif %}
 }

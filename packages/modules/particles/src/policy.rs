@@ -28,7 +28,7 @@ nativeview_abi::nv_policy! {
         },
         PolicyConsumer {
             lang: PolicyLang::TypeScript,
-            path: "packages/modules/particles/ts/",
+            path: "packages/modules/particles/js/",
         },
     ];
     /// Flag bit enabling gentle stationary sparkle fade for reduced motion.
@@ -77,6 +77,16 @@ nativeview_abi::nv_policy! {
     pub const PARTICLES_COIN_PALETTE_RGBA: [u64; 6] = [
         0xFF15_CCFA, 0xFF0B_9EF5, 0xFF8A_F0FE, 0xFF06_77D9, 0xFF4D_D3FC, 0xFFCD_F7FF,
     ];
+    /// Positive bias added to preset `gravity_px` entries so signed gravities fit in unsigned policy tables.
+    pub const PARTICLES_PRESET_GRAVITY_BIAS_PX: u32 = 1000;
+    /// Confetti preset tuple: `[count, birth_rate, lifetime_ms, velocity_px, spread_deg, gravity_biased, drag_pct, spin_deg, scale_pct, origin_y_pct]`.
+    pub const PARTICLES_PRESET_CONFETTI: [u32; 10] = [72, 28, 1700, 380, 72, 1460, 135, 300, 105, 72];
+    /// Sparkles preset tuple: `[count, birth_rate, lifetime_ms, velocity_px, spread_deg, gravity_biased, drag_pct, spin_deg, scale_pct, origin_y_pct]`.
+    pub const PARTICLES_PRESET_SPARKLES: [u32; 10] = [48, 20, 1250, 110, 360, 975, 180, 140, 115, 50];
+    /// Celebration burst preset tuple: `[count, birth_rate, lifetime_ms, velocity_px, spread_deg, gravity_biased, drag_pct, spin_deg, scale_pct, origin_y_pct]`.
+    pub const PARTICLES_PRESET_CELEBRATION: [u32; 10] = [96, 36, 1600, 340, 360, 1300, 110, 260, 110, 48];
+    /// Coin burst preset tuple: `[count, birth_rate, lifetime_ms, velocity_px, spread_deg, gravity_biased, drag_pct, spin_deg, scale_pct, origin_y_pct]`.
+    pub const PARTICLES_PRESET_COIN: [u32; 10] = [40, 18, 1450, 420, 56, 1680, 65, 220, 115, 75];
 }
 
 const _: () = {

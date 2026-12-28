@@ -144,7 +144,12 @@ class Painter {
       begin_filter(p, world);
     }
     if (mask_view.has_value() && !has_deferred_mask) {
-      if (auto mb = d2d_internal::build_mask_opacity_brush(rt_, *mask_view, r)) {
+      if (mask_view->tag == NV_MASK_IMAGE_TAG_CUTOUT) {
+        const bool clip_to_box = (mask_view->cutout_flags & NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX) != 0u;
+        if (ID2D1Geometry* cg = d2d_internal::build_cutout_geometry(factory_, r, *mask_view, n.shadow_reach)) {
+          p.mask_layer = push_layer(cg, 1.0f, clip_to_box ? &r : nullptr);
+        }
+      } else if (auto mb = d2d_internal::build_mask_opacity_brush(rt_, *mask_view, r)) {
         p.mask_layer = push_layer(nullptr, 1.0f, &r, mb.Detach());
       }
     }
@@ -217,37 +222,30 @@ class Painter {
   /// Scrollbar thumbs, border, outline and foreground components, over the children.
   void paint_after_children(const WinNodeVisual& n, const PaintFrame& f) {
     const Rect& r = f.rect;
-    if (f.visible && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) paint_scrollbar_thumbs(n, r);
+    if (!f.visible) return;
+    const bool in_r = dirty_ == nullptr || dirty_->intersects(f.painted(r));
+    const bool in_out = dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach)));
+    if (in_r) paint_scrollbar_thumbs(n, r);
     const float radius = corner_radius(n, r);
-    const bool has_shape = n.has_border_shape();
-    const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
-    if (f.visible && n.resolved_borders.has_visible_border() && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
-      d2d_internal::paint_box_borders_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
-    }
-    if (f.visible && n.resolved_borders.has_visible_ring() &&
-        (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
-      d2d_internal::paint_focus_ring_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
-    }
-    if (f.visible && n.visual.outline_style != NV_BORDER_STYLE_NONE && (n.visual.outline_color >> 24u) != 0u &&
-        (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
+    const bool has_shape = n.has_border_shape(), continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
+    if (n.resolved_borders.has_visible_border() && in_r) d2d_internal::paint_box_borders_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
+    if (n.resolved_borders.has_visible_ring() && in_out) d2d_internal::paint_focus_ring_d2d(rt_, factory_, brush_, cache_, n, r, radius, continuous);
+    if (n.visual.outline_style != NV_BORDER_STYLE_NONE && (n.visual.outline_color >> 24u) != 0u && in_out) {
       d2d_internal::paint_box_outline_d2d(rt_, factory_, brush_, cache_, n, r, continuous);
     }
-    if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
-        (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
+    if (!r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() && in_r) {
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
-      if (!content.empty()) {
-        if (has_shape) {
-          if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
-            D2DGeometryClipGuard fg_guard(rt_, g, to_d2d(r), /*take_mask=*/true);
-            if (fg_guard.active()) paint_components_local(n, content, host::PaintLayer::Foreground);
-          }
-        } else {
-          Layer fg_clip;
-          bool fg_axis = false;
-          if (push_clip(r, corner_radius(n, r), continuous, fg_clip, fg_axis)) {
-            paint_components_local(n, content, host::PaintLayer::Foreground);
-            pop_clip(fg_clip, fg_axis);
-          }
+      if (content.empty()) return;
+      if (has_shape) {
+        if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
+          D2DGeometryClipGuard fg_guard(rt_, g, to_d2d(r), /*take_mask=*/true);
+          if (fg_guard.active()) paint_components_local(n, content, host::PaintLayer::Foreground);
+        }
+      } else {
+        Layer fg_clip; bool fg_axis = false;
+        if (push_clip(r, radius, continuous, fg_clip, fg_axis)) {
+          paint_components_local(n, content, host::PaintLayer::Foreground);
+          pop_clip(fg_clip, fg_axis);
         }
       }
     }
@@ -443,54 +441,32 @@ class Painter {
     }
   }
 
-  /// Fills `r` with `brush` along `shape` (a `border_shape`) when given, else rounded by `radius`.
   void fill_brush(const Rect& r, float radius, bool continuous, std::span<const uint8_t> shape, ID2D1Brush* brush) {
-    if (!shape.empty()) {
-      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, shape, 0.0f)) {
-        rt_->FillGeometry(g, brush);
-        g->Release();
-      }
-    } else if (radius > 0.0f && continuous) {
-      if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush); g->Release(); }
-    } else if (radius > 0.0f) {
-      rt_->FillRoundedRectangle(D2D1::RoundedRect(to_d2d(r), radius, radius), brush);
-    } else {
-      rt_->FillRectangle(to_d2d(r), brush);
-    }
+    if (!shape.empty()) { if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, shape, 0.0f)) { rt_->FillGeometry(g, brush); g->Release(); } }
+    else if (radius > 0.0f && continuous) { if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush); g->Release(); } }
+    else if (radius > 0.0f) rt_->FillRoundedRectangle(D2D1::RoundedRect(to_d2d(r), radius, radius), brush);
+    else rt_->FillRectangle(to_d2d(r), brush);
   }
 
-  void fill_color(const Rect& r, float radius, D2D1_COLOR_F color, bool continuous = false) {
-    brush_->SetColor(color);
-    fill_brush(r, radius, continuous, {}, brush_);
-  }
+  void fill_color(const Rect& r, float radius, D2D1_COLOR_F color, bool continuous = false) { brush_->SetColor(color); fill_brush(r, radius, continuous, {}, brush_); }
+  void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) { fill_color(r, radius, to_d2d(rgba, alpha), continuous); }
 
-  /// The box's background (gradient, wide-gamut or sRGB solid) in its border shape or rounded rect.
   void paint_background(const WinNodeVisual& n, const Rect& r, float radius, bool continuous) {
-    const std::span<const uint8_t> shape =
-        n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
+    const std::span<const uint8_t> shape = n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
     if (n.background_gradient.has_value()) {
       if (n.background_gradient->kind == host::BackgroundFill::Kind::Conic) {
         if (ID2D1Geometry* g = !shape.empty() ? static_cast<ID2D1Geometry*>(build_box_shape_geometry(factory_, r, shape, 0.0f)) : box_geometry(r, radius, continuous)) {
           { D2DGeometryClipGuard guard(rt_, g, to_d2d(r)); if (guard.active()) d2d_internal::fill_conic_wedges(rt_, factory_, brush_, cache_, *n.background_gradient, r); }
           g->Release(); return;
         }
-      } else if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
-        fill_brush(r, radius, continuous, shape, brush.Get()); return;
-      }
+      } else if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) { fill_brush(r, radius, continuous, shape, brush.Get()); return; }
     }
     if (n.background_wide_color.has_value()) {
       if (!n.background_wide_color->is_visible()) return;
       brush_->SetColor(d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_));
-    } else if ((n.visual.background >> 24u) != 0u) {
-      brush_->SetColor(to_d2d(n.visual.background));
-    } else {
-      return;
-    }
+    } else if ((n.visual.background >> 24u) != 0u) brush_->SetColor(to_d2d(n.visual.background));
+    else return;
     fill_brush(r, radius, continuous, shape, brush_);
-  }
-
-  void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
-    fill_color(r, radius, to_d2d(rgba, alpha), continuous);
   }
 
   /// Translates `rt_` to `content` origin and invokes `PaintComponent::paint` with node-local
@@ -527,49 +503,40 @@ class Painter {
 
   void text(const WinNodeVisual& n, const Rect& r) {
     const std::string& shown = n.text;
-    constexpr float alpha = 1.0f;
     const TextPaint& style = n.text_style;
     const std::span<const WinTextRun> runs(n.text_runs);
     if (shown.empty() || (runs.empty() && (style.color >> 24u) == 0u)) return;
     IDWriteTextLayout* layout = cache_.layout(text_, n.id, shown, style, r.width, r.height, runs);
     if (layout == nullptr) return;
-    D2D1_DRAW_TEXT_OPTIONS options =
-        style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
+    D2D1_DRAW_TEXT_OPTIONS options = style.max_lines > 0u || n.clips() ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
+    auto hit_range = [&](UINT32 pos, UINT32 len, std::vector<DWRITE_HIT_TEST_METRICS>& out) -> bool {
+      UINT32 count = 0u;
+      const HRESULT probe = layout->HitTestTextRange(pos, len, r.x, r.y, nullptr, 0u, &count);
+      if (!((probe == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || SUCCEEDED(probe)) && count > 0u)) return false;
+      out.resize(count);
+      return SUCCEEDED(layout->HitTestTextRange(pos, len, r.x, r.y, out.data(), count, &count)) && count > 0u;
+    };
     shifted_.clear();
-    bool masked = false;  // a hidden run paints in a transparent brush, which color glyphs ignore
+    bool masked = false;  // hidden runs paint in a transparent brush, which color glyphs ignore
+    std::vector<DWRITE_HIT_TEST_METRICS> metrics;
     if (!runs.empty()) {
-      std::vector<DWRITE_HIT_TEST_METRICS> bg_metrics;
       bool bg_clipped = false, bg_axis = false;
       Layer bg_clip;
       UINT32 u16_pos = 0u;
       for (const WinTextRun& run : runs) {
         if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
         const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(std::string_view(shown).substr(run.text_off, run.text_len)).size());
-        if (len > 0u) {
+        if (len > 0u && (run.flags & host::kTextRunFlagPlaceholder) == 0u) {
           const bool hidden = (run.flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
           masked = masked || hidden;
-          if (!hidden && (run.background >> 24u) != 0u) {
-            UINT32 metric_count = 0u;
-            const HRESULT probe = layout->HitTestTextRange(u16_pos, len, r.x, r.y, nullptr, 0u, &metric_count);
-            if ((probe == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) || SUCCEEDED(probe)) && metric_count > 0u) {
-              bg_metrics.resize(metric_count);
-              if (SUCCEEDED(layout->HitTestTextRange(u16_pos, len, r.x, r.y, bg_metrics.data(), metric_count,
-                                                     &metric_count))) {
-                if (!bg_clipped && options == D2D1_DRAW_TEXT_OPTIONS_CLIP) {
-                  bg_axis = push_rect_clip(r, bg_clip);
-                  bg_clipped = true;
-                }
-                brush_->SetColor(to_d2d(run.background, alpha));
-                for (UINT32 m = 0u; m < metric_count; ++m) {
-                  const DWRITE_HIT_TEST_METRICS& hm = bg_metrics[m];
-                  if (hm.width > 0.0f && hm.height > 0.0f) {
-                    rt_->FillRectangle(D2D1::RectF(hm.left, hm.top, hm.left + hm.width, hm.top + hm.height), brush_);
-                  }
-                }
-              }
+          if (!hidden && (run.background >> 24u) != 0u && hit_range(u16_pos, len, metrics)) {
+            if (!bg_clipped && options == D2D1_DRAW_TEXT_OPTIONS_CLIP) { bg_axis = push_rect_clip(r, bg_clip); bg_clipped = true; }
+            brush_->SetColor(to_d2d(run.background));
+            for (const auto& hm : metrics) {
+              if (hm.width > 0.0f && hm.height > 0.0f) rt_->FillRectangle(D2D1::RectF(hm.left, hm.top, hm.left + hm.width, hm.top + hm.height), brush_);
             }
           }
-          if (ID2D1SolidColorBrush* rb = cache_.solid_brush(root_rt_, hidden ? 0u : run.color, alpha)) {
+          if (ID2D1SolidColorBrush* rb = cache_.solid_brush(root_rt_, hidden ? 0u : run.color, 1.0f)) {
             (void)layout->SetDrawingEffect(rb, DWRITE_TEXT_RANGE{u16_pos, len});
             if (run.baseline_shift != 0.0f && !hidden) shifted_.push_back({u16_pos, len, run.baseline_shift, rb});
           }
@@ -578,14 +545,14 @@ class Painter {
       }
       if (bg_clipped) pop_clip(bg_clip, bg_axis);
     }
-    brush_->SetColor(to_d2d(style.color, alpha));
-    // A line clamp or a clipping box ends at the layout box: lines DirectWrite laid out past
-    // its max height must not paint (`CLIP` clips to the layout box).
-    // Color glyphs (emoji) unless ranges are masked with a transparent brush (hidden runs, shift passes).
+    std::vector<std::pair<host::SelectionHandleGeom, uint32_t>> handles;
+    d2d_internal::draw_text_highlights(rt_, brush_, layout, n, r, options == D2D1_DRAW_TEXT_OPTIONS_CLIP, handles);
+    brush_->SetColor(to_d2d(style.color));
     if (!masked && shifted_.empty()) options = options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
     draw_text_layout(rt_, layout, D2D1::Point2F(r.x, r.y), brush_, options, shifted_,
                      shifted_.empty() ? nullptr : cache_.solid_brush(root_rt_, 0u, 1.0f));
     d2d_internal::draw_styled_text_decorations(rt_, factory_, brush_, cache_, layout, r, shown, style, runs);
+    d2d_internal::draw_selection_handles(rt_, brush_, handles);
   }
 
   /// A backdrop replay inside a backdrop replay is painted; one level deeper is not.

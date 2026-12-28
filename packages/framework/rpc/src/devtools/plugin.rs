@@ -158,9 +158,7 @@ fn entry_to_value(e: RpcTraceEntry) -> PluginValue {
     ])
 }
 
-fn find_arg<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
+use nativeview_view::devtools::plugin_arg as find_arg;
 
 fn handle_action(
     recorder: &RpcDevToolsRecorder,
@@ -504,22 +502,4 @@ fn render_rpc_row(
     row.into_any_view()
 }
 
-fn reactive_pill(
-    label: impl Fn() -> String + 'static,
-    colors: impl Fn() -> (nativeview_abi::ColorRgba, nativeview_abi::ColorRgba) + 'static,
-) -> AnyView {
-    Node::new()
-        .style(move || {
-            let (fg, bg) = colors();
-            TypedStyle::new()
-                .flex_shrink(0.0)
-                .padding_xy(6.0, 2.0)
-                .border_radius(4.0)
-                .bg(bg)
-                .text_color(fg)
-                .font_size(10.0)
-                .font_weight(600)
-        })
-        .child(Text(label))
-        .into_any_view()
-}
+use nativeview_view::devtools::kit::dt_badge_reactive as reactive_pill;

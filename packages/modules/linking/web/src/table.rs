@@ -4,9 +4,11 @@
 //! (`_blank` / `_parent`), and `rel` (`noopener` / `noreferrer` / `nofollow`, automatically
 //! adding `noopener noreferrer` when `target == LinkTarget::Blank`).
 
+use std::borrow::Cow;
+
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
-    is_safe_web_url, WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
+    id_scope, is_safe_web_url, WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
     WebTableSystem,
 };
 use nativeview_linking::{Link, LinkRel, LinkTarget};
@@ -77,6 +79,23 @@ pub fn install_linking_web(backend: &mut WebBackend) {
     backend.register_table_system(LinkWebSystem);
 }
 
+/// Scopes same-document `#fragment` hrefs with `id_scope` so skip links and in-page anchors
+/// inside scoped Web islands match the scoped target DOM `id` (`<scope>--<target>`).
+/// Returns `Cow::Borrowed(href)` with zero heap allocation when unscoped or non-fragment.
+#[inline]
+fn resolve_scoped_href<'a>(href: &'a str, scope: Option<&str>) -> Cow<'a, str> {
+    if let Some(frag) = href.strip_prefix('#')
+        && !frag.is_empty()
+        && let Cow::Owned(scoped_id) = id_scope::scope_dom_id(scope, frag)
+    {
+        let mut out = String::with_capacity(scoped_id.len() + 1);
+        out.push('#');
+        out.push_str(&scoped_id);
+        return Cow::Owned(out);
+    }
+    Cow::Borrowed(href)
+}
+
 impl WebTableSystem for LinkWebSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
@@ -102,7 +121,7 @@ impl WebTableSystem for LinkWebSystem {
         &self,
         store: &NodeStore,
         node: NodeId,
-        _id_scope: Option<&str>,
+        id_scope: Option<&str>,
         out: &mut String,
     ) {
         let Some(link) = store.try_row::<Link>(node) else {
@@ -110,7 +129,8 @@ impl WebTableSystem for LinkWebSystem {
         };
         let href = link.href();
         if is_safe_web_url(href) {
-            write_attr("href", href, out);
+            let scoped = resolve_scoped_href(href, id_scope);
+            write_attr("href", &scoped, out);
         }
         let target = link_target_attr(link.target());
         if !target.is_empty() {
@@ -139,7 +159,8 @@ impl WebTableSystem for LinkWebSystem {
         if sync_all || (dirty_words & HREF_WORD_MASK) != 0 {
             let href = link.href();
             if is_safe_web_url(href) {
-                ctx.set_attr(node, "href", href);
+                let scoped = resolve_scoped_href(href, ctx.id_scope());
+                ctx.set_attr(node, "href", &scoped);
             } else {
                 ctx.remove_attr(node, "href");
             }

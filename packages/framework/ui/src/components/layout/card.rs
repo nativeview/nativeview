@@ -68,10 +68,10 @@ pub fn Card(
         .class(root_class)
         .with(table_effect(
             move || {
-                if let Some(s) = nv_style.get() {
-                    if (s.style_mask().bits() & nativeview_style::S_COLOR_SCHEME) != 0 {
-                        return s.style().color_scheme;
-                    }
+                if let Some(s) = nv_style.get()
+                    && (s.style_mask().bits() & nativeview_style::S_COLOR_SCHEME) != 0
+                {
+                    return s.style().color_scheme;
                 }
                 if use_theme_values().is_dark {
                     ColorSchemeHint::Dark

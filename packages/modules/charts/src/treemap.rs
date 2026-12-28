@@ -6,19 +6,7 @@
 
 use crate::palette::ChartColorSlot;
 
-/// Area weighting strategy for treemap tiles.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Sqrt)]
-pub enum TreemapWeighting {
-    /// Proportional directly to raw tile weight.
-    Raw = 0,
-    /// Square-root balanced weighting keeping small tiles legible beside large outliers.
-    #[default]
-    Sqrt = 1,
-    /// Equal area assigned to every positive-weight tile.
-    Equal = 2,
-}
+pub use crate::spec::TreemapWeighting;
 
 impl TreemapWeighting {
     /// Transforms a raw non-negative weight into its effective layout area weight.

@@ -15,8 +15,9 @@ use crate::mask::S_BG;
 use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
     OVERRIDE_BOX_SHADOWS, OVERRIDE_CLIP_PATH, OVERRIDE_FADING_EDGE_LENGTH,
-    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES,
-    OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
+    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLLBARS,
+    OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS,
+    OVERRIDE_SCROLL_SNAP_STRICTNESS,
 };
 use crate::payload::{scalars, TxTableSink};
 use crate::{AnchorStyle, TypedStyle};
@@ -299,7 +300,8 @@ impl TypedStyle {
         let ex = self.extra.as_deref();
         if nativeview_tables::usage::scroll_used() {
             let has_scroll_extras = ex.is_some_and(|e| {
-                e.overscroll_behavior_x.is_some()
+                e.scrollbars.is_some()
+                    || e.overscroll_behavior_x.is_some()
                     || e.overscroll_behavior_y.is_some()
                     || e.overflow_anchor.is_some()
                     || e.fading_edge_length.is_some()
@@ -369,6 +371,7 @@ impl TypedStyle {
     ) {
         let extra = self.extra.as_deref();
         let ov_extra = overrides.map_or(0, |o| o.extra);
+        let write_sb = extra.and_then(|e| e.scrollbars).filter(|_| ov_extra & OVERRIDE_SCROLLBARS == 0);
         let write_ox = extra.and_then(|e| e.overscroll_behavior_x).filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
         let write_oy = extra.and_then(|e| e.overscroll_behavior_y).filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
         let write_oa = extra.and_then(|e| e.overflow_anchor).filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
@@ -380,7 +383,8 @@ impl TypedStyle {
         let write_spr = extra.and_then(|e| e.scroll_padding_right).filter(|_| allow_sp);
         let write_spb = extra.and_then(|e| e.scroll_padding_bottom).filter(|_| allow_sp);
         let write_spl = extra.and_then(|e| e.scroll_padding_left).filter(|_| allow_sp);
-        let has_any_extra = write_ox.is_some()
+        let has_any_extra = write_sb.is_some()
+            || write_ox.is_some()
             || write_oy.is_some()
             || write_oa.is_some()
             || write_fe.is_some()
@@ -412,6 +416,7 @@ impl TypedStyle {
         if has_scroll || derived_axes.is_some() {
             let mut sc = tx.edit_unmarked::<Scroll>(node);
             if let Some(axes) = derived_axes { sc = sc.axes(axes); }
+            if let Some(sb) = write_sb { sc = sc.scrollbars(sb); }
             if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
             if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
             if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }

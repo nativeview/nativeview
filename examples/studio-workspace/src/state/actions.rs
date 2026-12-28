@@ -9,7 +9,7 @@ use crate::ui::palette::{PaletteHostEffect, execute_palette_action, filter_palet
 
 use super::WorkspaceState;
 use super::models::{
-    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, CornerRadiusMode, DensityMode,
+    AccentTheme, ActiveView, BoardFilter, ChannelKind, ChatMessage, StudioCornerRadius, DensityMode,
     LayoutEngineMode, MAX_STRESS_ROWS, MAX_TELEMETRY_SAMPLES, Priority, SyncTelemetryState,
     TaskItem, TaskStatus,
 };
@@ -289,7 +289,7 @@ impl WorkspaceState {
         self.refresh_traits();
     }
 
-    pub fn set_radius(&mut self, radius: CornerRadiusMode) {
+    pub fn set_radius(&mut self, radius: StudioCornerRadius) {
         if self.current.studio.radius == radius {
             return;
         }

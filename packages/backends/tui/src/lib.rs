@@ -113,7 +113,7 @@ pub use color::{
 };
 pub use flush::{
     AnsiFlusher, CursorShape, HardwareCursor, Osc94Indicator, ProgramResume, ProgramStatus,
-    ProgramStatusKind, ProgramStatusState, ScreenMode, TerminalChrome,
+    ProgramStatusKind, ProgramStatusState, ScreenMode, LinearReader, ScreenReaderMode, TerminalChrome,
 };
 use nativeview_compositor::RetainedTableRegistry;
 pub use nativeview_compositor::{CompositorTableSystem, RetainedEditHost};
@@ -419,9 +419,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
     /// Updates `MediaEnv::dark_mode` from a terminal [`ColorScheme`] (`Dark` / `Light`), returning
     /// `true` when the polarity changed.
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        let mut env = self.layout_scene.media_env();
-        env.dark_mode = scheme.is_dark();
-        self.set_media_env(env)
+        self.set_media_env(self.layout_scene.media_env_with_color_scheme(scheme))
     }
 
     /// Installs a renderer-neutral [`CompositorFrameHook`] on this backend.

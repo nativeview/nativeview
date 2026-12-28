@@ -35,7 +35,7 @@ class JavaShareBridge {
  public:
   bool bind(JNIEnv* env, jclass cls) noexcept {
     if (!methods_.bind(env, cls, {{{"canShareFromNative", "()I"},
-                                   {"shareFromNative", "(J[B[B[B[[B[B)I"},
+                                   {"shareFromNative", "(J[B[B[B[[B[B[B[BLjava/nio/ByteBuffer;)I"},
                                    {"cancelFromNative", "(J)V"}}})) {
       return false;
     }
@@ -93,11 +93,27 @@ class JavaShareBridge {
       }
     }
 
+    jbyteArray name = nullptr;
+    jbyteArray mime = nullptr;
+    jobject data = nullptr;
+    uint8_t empty = 0;
+    if (ok && payload.attachment) {
+      const auto& file = *payload.attachment;
+      name = to_jbytes_or_null(env, file.name);
+      mime = to_jbytes_or_null(env, file.mimeType);
+      // Java consumes the view synchronously before dispatching the chooser.
+      data = env->NewDirectByteBuffer(file.data.empty() ? &empty : const_cast<uint8_t*>(file.data.data()),
+                                      static_cast<jlong>(file.data.size()));
+      ok = name && mime && data && !env->ExceptionCheck();
+    }
     int32_t rc = NV_MOD_INTERNAL_ERROR;
     if (ok) {
       rc = static_cast<int32_t>(env->CallStaticIntMethod(
-          t.cls, t.mid, static_cast<jlong>(request_id), jtitle, jtext, jurl, jfiles, jsubject));
+          t.cls, t.mid, static_cast<jlong>(request_id), jtitle, jtext, jurl, jfiles, jsubject, name, mime, data));
     }
+    if (name) env->DeleteLocalRef(name);
+    if (mime) env->DeleteLocalRef(mime);
+    if (data) env->DeleteLocalRef(data);
     if (jtitle != nullptr) env->DeleteLocalRef(jtitle);
     if (jtext != nullptr) env->DeleteLocalRef(jtext);
     if (jurl != nullptr) env->DeleteLocalRef(jurl);
@@ -182,8 +198,8 @@ JNIEXPORT void JNICALL Java_io_github_nativeview_share_ShareNative_nativeUnregis
 
 JNIEXPORT void JNICALL Java_io_github_nativeview_share_ShareNative_nativeCompleteShare(
     JNIEnv* env, jclass, jlong request_id, jint status, jint outcome, jbyteArray activity_type) {
-  Provider::instance().host.complete(static_cast<uint64_t>(request_id), static_cast<int32_t>(status),
-                                     static_cast<int32_t>(outcome), nv::host::jni::optional_bytes(env, activity_type));
+  nv::host::jni::complete_optional_bytes(
+      Provider::instance().host, env, request_id, status, outcome, activity_type);
 }
 
 }  // extern "C"

@@ -120,10 +120,7 @@ pub struct PermissionStore {
 
 impl Drop for PermissionStore {
     fn drop(&mut self) {
-        self.writer_tx.take();
-        if let Some(handle) = self.writer_thread.take() {
-            let _ = handle.join();
-        }
+        nativeview_abi::shutdown_writer_thread(&mut self.writer_tx, &mut self.writer_thread);
     }
 }
 

@@ -1,0 +1,4 @@
+module DragOutHybridAbi [system] {
+  header "nv/drag_out/DragOutHybridAbi.generated.h"
+  export *
+}

@@ -15,7 +15,10 @@ use nativeview_style::{tw, TypedStyle};
 use nativeview_ui::{ListOption, Select, SelectSlots};
 use nativeview_view::{component, Show, View};
 
-use crate::state::{navigate_to, use_docs_state, DocsLanguage, DocsState};
+use crate::state::{
+    docs_language_for_sdk_route, docs_language_sdk_route, navigate_to, use_docs_state,
+    DocsLanguage, DocsState,
+};
 
 /// MDX tag of [`LangTabs`].
 pub const LANG_TABS_TAG: &str = nativeview_mdx::LANG_TABS_COMPONENT;
@@ -27,7 +30,6 @@ pub const LANG_ONLY_TAG: &str = nativeview_mdx::LANG_ONLY_COMPONENT;
 /// Parses the comma-separated `lang` attribute of `<LangOnly lang="rust,cpp">`.
 pub fn parse_lang_only_list(raw: &str) -> Result<Vec<DocsLanguage>, String> {
     nativeview_mdx::parse_lang_only_languages(raw)
-        .map(|langs| langs.into_iter().map(DocsLanguage::from_api).collect())
 }
 
 /// Returns `true` when `comp` (`<LangOnly>`) is visible for `active`.
@@ -63,7 +65,7 @@ const LANG_GROUP_PREFIX: &str = "nv-lang:";
 /// value names none, so typos surface in `nativeview-docs-site check`), else its fence tag.
 #[must_use]
 pub fn code_block_language(block: &CodeBlock) -> Option<DocsLanguage> {
-    nativeview_mdx::code_block_sdk_language(block).map(DocsLanguage::from_api)
+    nativeview_mdx::code_block_sdk_language(block)
 }
 
 /// Tabs-group key of a `<LangTabs>` offering `languages`, unique per `scope_key`.
@@ -117,8 +119,8 @@ pub fn LangTabs(
 pub fn select_language(state: DocsState, language: DocsLanguage) {
     let target = state.with_untracked(|s| {
         let content_route = s.config.content_route_for(s.active_route.as_str())?;
-        DocsLanguage::for_sdk_route(&content_route)?;
-        let sdk_route = language.sdk_route();
+        docs_language_for_sdk_route(&content_route)?;
+        let sdk_route = docs_language_sdk_route(language);
         s.site
             .page(&sdk_route)
             .map(|_| s.config.docs_route_for_content(&sdk_route))

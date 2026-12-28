@@ -276,10 +276,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     /// Allocates a hoisted temporary name (`$tN`) declared in the function prelude.
     pub(crate) fn temp_name(&self) -> String {
-        let mut temps = self.temps.borrow_mut();
-        let name = format!("$t{}", temps.len());
-        temps.push(name.clone());
-        name
+        alloc_temp_name(&self.temps)
     }
 
     /// Allocates a hoisted temporary holding `value`.
@@ -432,4 +429,12 @@ fn punned_unions<'tcx>(
         })
         .map(|(ty, _)| ty)
         .collect()
+}
+
+/// Allocates a hoisted temporary name (`$tN`) in `temps`.
+pub(crate) fn alloc_temp_name(temps: &std::cell::RefCell<Vec<String>>) -> String {
+    let mut temps = temps.borrow_mut();
+    let name = format!("$t{}", temps.len());
+    temps.push(name.clone());
+    name
 }

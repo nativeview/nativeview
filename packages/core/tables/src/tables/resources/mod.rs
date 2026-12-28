@@ -10,11 +10,13 @@ mod grid_tracks;
 mod mask_image;
 mod paint_res;
 pub mod rules;
+mod text_highlights;
 
 pub use box_borders::{
-    BOX_BORDERS_MAX_WORDS, BoxBorders, BoxBordersView, ResolvedBoxBorders, ResolvedRing,
-    ResolvedSideBorder, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING,
-    SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, ring_outset_extent,
+    BOX_BORDERS_MAX_WORDS, BorderSideMask, BoxBorders, BoxBordersView, DashAlign, DashPattern,
+    ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder, RingFlags, SEM_SLOT_BOTTOM,
+    SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StrokeCap,
+    ring_outset_extent,
 };
 pub use calc_table::{
     calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,
@@ -24,7 +26,10 @@ pub use grid_tracks::{
     GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks, GridTracksIter,
     GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_REPEAT_TRACKS,
 };
-pub use mask_image::{MASK_IMAGE_RECORD, MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode};
+pub use mask_image::{
+    CutoutShapesIter, CutoutShapesView, MASK_IMAGE_RECORD, MaskImage, MaskImageKind, MaskImageRes,
+    MaskImageView, MaskMode,
+};
 pub use paint_res::{
     BOX_SHADOWS_RECORD, BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,
@@ -37,6 +42,16 @@ pub use rules::{
     StyleRule, StyleRuleView, StyleRules, StyleRulesIter, StyleRulesView, TargetStateMatch,
     TargetStateMatchView, is_valid_data_attr_key, is_valid_data_attr_val, is_valid_selector_ident,
     layer_name,
+};
+pub use text_highlights::{
+    FIND_ACTIVE_FILL_DARK, FIND_ACTIVE_FILL_LIGHT, FIND_PASSIVE_FILL_DARK, FIND_PASSIVE_FILL_LIGHT,
+    MAX_TEXT_HIGHLIGHT_SPANS, POLICY_FIND_ACTIVE_FILL_DARK, POLICY_FIND_ACTIVE_FILL_LIGHT,
+    POLICY_FIND_PASSIVE_FILL_DARK, POLICY_FIND_PASSIVE_FILL_LIGHT, POLICY_SELECTION_FILL_DARK,
+    POLICY_SELECTION_FILL_LIGHT, POLICY_SELECTION_HANDLE_DARK, POLICY_SELECTION_HANDLE_LIGHT,
+    SELECTION_FILL_DARK, SELECTION_FILL_LIGHT, SELECTION_HANDLE_DARK, SELECTION_HANDLE_LIGHT,
+    TEXT_HIGHLIGHT_FLAG_DARK_SCHEME, TEXT_HIGHLIGHT_FLAG_END_HANDLE,
+    TEXT_HIGHLIGHT_FLAG_START_HANDLE, TEXT_HIGHLIGHT_POLICY, TextHighlightKind, TextHighlightSpan,
+    TextHighlights, TextHighlightsView, resolve_highlight_color, selection_handle_color,
 };
 
 use nativeview_abi::Key64;
@@ -94,6 +109,17 @@ impl<V: IndexedView> Iterator for IndexedViewIter<V> {
 }
 
 impl<V: IndexedView> ExactSizeIterator for IndexedViewIter<V> {}
+
+impl<V: IndexedView> DoubleEndedIterator for IndexedViewIter<V> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.idx >= self.end {
+            return None;
+        }
+        self.end -= 1;
+        self.view.view_get(self.end)
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // AriaRelations

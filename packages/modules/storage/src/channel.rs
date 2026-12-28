@@ -80,12 +80,44 @@ impl BroadcastPayload {
     pub fn is_empty(&self) -> bool { self.as_bytes().is_empty() }
 }
 
+/// Typed broadcast channel endpoint / sender identifier (`#[repr(transparent)]` over `u64`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct BroadcastEndpointId(pub u64);
+
+impl BroadcastEndpointId {
+    /// Returns the underlying `u64` endpoint identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u64 { self.0 }
+
+    /// Returns the underlying `u64` endpoint identifier.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u64 { self.0 }
+}
+
+impl From<u64> for BroadcastEndpointId {
+    #[inline(always)]
+    fn from(id: u64) -> Self { Self(id) }
+}
+
+impl core::fmt::Display for BroadcastEndpointId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BroadcastSubId(u64);
+
 /// Delivered message received by a [`BroadcastChannel`] subscriber.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BroadcastMessage {
     /// Reference-counted channel name (`Arc::clone` avoids per-delivery String allocations).
     pub channel: Arc<str>,
-    pub sender_id: u64,
+    pub sender_id: BroadcastEndpointId,
     pub payload: BroadcastPayload,
 }
 
@@ -246,7 +278,7 @@ impl LocalBroadcastHub {
             DispatchTargets::One(cb) => {
                 cb(BroadcastMessage {
                     channel: Arc::clone(channel),
-                    sender_id,
+                    sender_id: BroadcastEndpointId(sender_id),
                     payload: build_payload(),
                 });
                 Ok(1)
@@ -258,13 +290,13 @@ impl LocalBroadcastHub {
                     for cb in rest {
                         cb(BroadcastMessage {
                             channel: Arc::clone(channel),
-                            sender_id,
+                            sender_id: BroadcastEndpointId(sender_id),
                             payload: payload.clone(),
                         });
                     }
                     last(BroadcastMessage {
                         channel: Arc::clone(channel),
-                        sender_id,
+                        sender_id: BroadcastEndpointId(sender_id),
                         payload,
                     });
                 }
@@ -283,7 +315,7 @@ impl LocalBroadcastHub {
 pub struct BroadcastSubscription {
     hub: Arc<LocalBroadcastHub>,
     channel: Arc<str>,
-    sub_id: u64,
+    sub_id: BroadcastSubId,
     active: AtomicBool,
 }
 
@@ -295,7 +327,7 @@ impl BroadcastSubscription {
 
     fn detach(&self) {
         if self.active.swap(false, Ordering::AcqRel) {
-            self.hub.remove_subscriber(&self.channel, self.sub_id);
+            self.hub.remove_subscriber(&self.channel, self.sub_id.0);
         }
     }
 }
@@ -308,7 +340,7 @@ impl Drop for BroadcastSubscription {
 pub struct BroadcastChannel {
     hub: Arc<LocalBroadcastHub>,
     name: Arc<str>,
-    endpoint_id: u64,
+    endpoint_id: BroadcastEndpointId,
 }
 
 impl BroadcastChannel {
@@ -319,7 +351,7 @@ impl BroadcastChannel {
     pub fn open_in(hub: Arc<LocalBroadcastHub>, name: impl Into<String>) -> Result<Self, StorageError> {
         let name_str = name.into();
         validate_channel_name(&name_str)?;
-        let endpoint_id = hub.open_endpoint();
+        let endpoint_id = BroadcastEndpointId(hub.open_endpoint());
         Ok(Self { hub, name: Arc::from(name_str), endpoint_id })
     }
 
@@ -327,30 +359,30 @@ impl BroadcastChannel {
     pub fn name(&self) -> &str { &self.name }
 
     #[must_use]
-    pub const fn endpoint_id(&self) -> u64 { self.endpoint_id }
+    pub const fn endpoint_id(&self) -> u64 { self.endpoint_id.0 }
 
     #[must_use]
-    pub fn is_closed(&self) -> bool { !self.hub.is_endpoint_open(self.endpoint_id) }
+    pub fn is_closed(&self) -> bool { !self.hub.is_endpoint_open(self.endpoint_id.0) }
 
     #[must_use]
     pub fn subscriber_count(&self) -> usize { self.hub.subscriber_count(&self.name) }
 
     pub fn post_text(&self, text: &str) -> Result<(), StorageError> {
         validate_broadcast_payload_len(text.len())?;
-        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id, || BroadcastPayload::Text(text.to_owned()))?;
+        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id.0, || BroadcastPayload::Text(text.to_owned()))?;
         Ok(())
     }
 
     pub fn post_bytes(&self, bytes: &[u8]) -> Result<(), StorageError> {
         validate_broadcast_payload_len(bytes.len())?;
-        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id, || BroadcastPayload::Bytes(bytes.to_vec()))?;
+        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id.0, || BroadcastPayload::Bytes(bytes.to_vec()))?;
         Ok(())
     }
 
     /// Posts an owned [`BroadcastPayload`] with **0 heap allocations** for 0 or 1 subscriber.
     pub fn post(&self, payload: BroadcastPayload) -> Result<(), StorageError> {
         validate_broadcast_payload_len(payload.byte_len())?;
-        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id, || payload)?;
+        let _ = self.hub.publish_if_open(&self.name, self.endpoint_id.0, || payload)?;
         Ok(())
     }
 
@@ -358,16 +390,16 @@ impl BroadcastChannel {
         &self,
         on_message: impl Fn(BroadcastMessage) + Send + Sync + 'static,
     ) -> Result<BroadcastSubscription, StorageError> {
-        let sub_id = self.hub.add_subscriber_if_open(&self.name, self.endpoint_id, Arc::new(on_message))?;
+        let sub_id = self.hub.add_subscriber_if_open(&self.name, self.endpoint_id.0, Arc::new(on_message))?;
         Ok(BroadcastSubscription {
             hub: Arc::clone(&self.hub),
             channel: Arc::clone(&self.name),
-            sub_id,
+            sub_id: BroadcastSubId(sub_id),
             active: AtomicBool::new(true),
         })
     }
 
-    pub fn close(&self) { self.hub.close_endpoint(&self.name, self.endpoint_id); }
+    pub fn close(&self) { self.hub.close_endpoint(&self.name, self.endpoint_id.0); }
 }
 
 impl Drop for BroadcastChannel {

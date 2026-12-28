@@ -10,14 +10,14 @@ pub mod types;
 pub mod view;
 
 pub use clipboard::{
-    encode_range_csv, encode_range_delimited, encode_range_tsv, parse_csv_grid,
-    parse_delimited_grid, parse_tsv_grid,
+    encode_range_csv, encode_range_delimited, encode_range_tsv, export_range_csv_safe,
+    parse_csv_grid, parse_delimited_grid, parse_tsv_grid,
 };
-pub use handle::{use_data_grid, DataGridHandle};
+pub use handle::{DataGridHandle, use_data_grid};
 pub use state::DataGridState;
 pub use types::{
-    CellCoord, CellRange, DataGridAction, DataGridColumn, DataGridSort, DataGridViewportSlice,
-    DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH,
+    CellCoord, CellRange, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
+    DataGridAction, DataGridColumn, DataGridSort, DataGridViewportSlice, MAX_DATA_GRID_COL_WIDTH,
     MIN_DATA_GRID_COL_WIDTH,
 };
 pub use view::{DataGrid, DataGridCellRenderer};

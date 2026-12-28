@@ -64,7 +64,7 @@ fn camera_web_system_renders_slim_presentation_attrs_and_inline_css() {
     let mut tx = store.tx();
     let n = tx.create();
     tx.edit::<CameraPreviewTable>(n)
-        .session_id(7)
+        .session_id(nativeview_camera::CameraSessionId(7))
         .fit(CameraResizeMode::Contain)
         .mirror(CameraMirrorMode::Always)
         .orientation_lock(CameraOrientationLock::Portrait);
@@ -103,7 +103,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.edit::<CameraPreviewTable>(n)
-            .session_id(100)
+            .session_id(nativeview_camera::CameraSessionId(100))
             .fit(CameraResizeMode::Cover)
             .mirror(CameraMirrorMode::Always)
             .orientation_lock(CameraOrientationLock::Auto);
@@ -140,7 +140,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     //    attrs and update `data-nv-camera-session` in place with 0 allocations.
     {
         let mut tx = store.tx();
-        tx.edit::<CameraPreviewTable>(n).session_id(101);
+        tx.edit::<CameraPreviewTable>(n).session_id(nativeview_camera::CameraSessionId(101));
         tx.commit_into(&mut changes);
     }
     let (res, session_only_allocs) = count_allocs(|| renderer.commit(&store, &changes));
@@ -194,7 +194,9 @@ fn auto_mirror_is_left_to_the_host_and_session_changes_stay_zero_alloc() {
     let n = {
         let mut tx = store.tx();
         let n = tx.create();
-        tx.edit::<CameraPreviewTable>(n).session_id(3).mirror(CameraMirrorMode::Auto);
+        tx.edit::<CameraPreviewTable>(n)
+            .session_id(nativeview_camera::CameraSessionId(3))
+            .mirror(CameraMirrorMode::Auto);
         tx.set_children(NodeId::ROOT, &[n]);
         tx.commit_into(&mut changes);
         n
@@ -209,7 +211,7 @@ fn auto_mirror_is_left_to_the_host_and_session_changes_stay_zero_alloc() {
     // Switching sessions re-binds through the host event, never rewrites the inline CSS.
     {
         let mut tx = store.tx();
-        tx.edit::<CameraPreviewTable>(n).session_id(4);
+        tx.edit::<CameraPreviewTable>(n).session_id(nativeview_camera::CameraSessionId(4));
         tx.commit_into(&mut changes);
     }
     let (res, allocs) = count_allocs(|| renderer.commit(&store, &changes));

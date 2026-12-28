@@ -50,6 +50,10 @@ struct {{ r.name }}View {
 {%- if let Some(l) = r.list %}
   static constexpr uint32_t kMax{{ l.pascal }}s = {{ l.max }}u;
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+  static constexpr uint32_t kMax{{ ws.pascal }}s = {{ ws.max }}u;
+  static constexpr uint32_t kMax{{ ws.pascal }}Words = {{ ws.max_slice_words }}u;
+{%- endif %}
 {%- if let Some(h) = r.header %}
   uint32_t tag{0u};
 {%- for f in h.fields %}
@@ -90,6 +94,21 @@ struct {{ r.name }}View {
 {%- endif %}
 {%- endfor %}
     return out;
+  }
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+  const uint8_t* {{ ws.name }}_base{nullptr};
+  uint32_t {{ ws.name }}_table_words{0u};
+
+  /// Sub-slice `i` bytes (empty span when `i >= {{ ws.count.name }}` or absent).
+  [[nodiscard]] std::span<const uint8_t> {{ ws.name }}_bytes(uint32_t i) const noexcept {
+    if ({{ ws.name }}_base == nullptr || i >= {{ ws.count.name }}) return {};
+    const uint32_t start = (i == 0u)
+        ? ({{ ws.name }}_table_words + {{ ws.count.name }})
+        : nv_load_u32_le({{ ws.name }}_base + static_cast<size_t>({{ ws.name }}_table_words + i - 1u) * 4u);
+    const uint32_t end =
+        nv_load_u32_le({{ ws.name }}_base + static_cast<size_t>({{ ws.name }}_table_words + i) * 4u);
+    return { {{ ws.name }}_base + static_cast<size_t>(start) * 4u, static_cast<size_t>(end - start) * 4u };
   }
 {%- endif %}
 };
@@ -137,6 +156,25 @@ namespace detail {
   (void)record;
 {%- endif %}
   return true;
+}
+}  // namespace detail
+{%- endif %}
+{%- if let Some(ws) = r.slices %}
+
+namespace detail {
+/// Whether `count` word-slices whose end table starts at word `table_words` end the record of `size` bytes.
+[[nodiscard]] inline bool valid_{{ r.snake }}_{{ ws.name }}s(
+    const uint8_t* record, size_t size, uint32_t table_words, uint32_t count) noexcept {
+  const size_t total_words = size / 4u;
+  const uint64_t data_start = uint64_t{table_words} + uint64_t{count};
+  if (data_start > total_words) return false;
+  size_t prev = static_cast<size_t>(data_start);
+  for (uint32_t i = 0u; i < count; ++i) {
+    const size_t end = nv_load_u32_le(record + static_cast<size_t>(table_words + i) * 4u);
+    if (end <= prev || end > total_words || (end - prev) > {{ ws.max_slice_words }}u) return false;
+    prev = end;
+  }
+  return prev == total_words;
 }
 }  // namespace detail
 {%- endif %}
@@ -214,6 +252,12 @@ namespace detail {
 {%- if let Some(policy) = t.policy %}
     if (!{{ policy }}_allowed(out.{{ t.name }})) return std::nullopt;
 {%- endif %}
+{%- endif %}
+{%- else if s.has_slices %}
+{%- if let Some(ws) = r.slices %}
+    if (!detail::valid_{{ r.snake }}_{{ ws.name }}s(p, size, {{ s.after / 4 }}u, out.{{ ws.count.name }})) return std::nullopt;
+    out.{{ ws.name }}_base = p;
+    out.{{ ws.name }}_table_words = {{ s.after / 4 }}u;
 {%- endif %}
 {%- else %}
     if (size != {{ s.after }}u) return std::nullopt;

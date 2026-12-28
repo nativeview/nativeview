@@ -7,7 +7,7 @@ use nativeview_codec::{
     FloatConstraint,
 };
 
-use crate::gradient::SpreadMethod;
+use crate::gradient::{MorphologyOperator, SpreadMethod};
 use crate::MAX_SVG_OPS;
 
 pub(crate) const OP_MOVE_TO: u32 = 1;
@@ -25,6 +25,7 @@ pub(crate) const OP_PUSH_CLIP: u32 = 12;
 pub(crate) const OP_POP_CLIP: u32 = 13;
 pub(crate) const OP_PUSH_LAYER: u32 = 14;
 pub(crate) const OP_POP_LAYER: u32 = 15;
+pub(crate) const OP_SET_LAYER_MORPHOLOGY: u32 = 16;
 
 /// Maximum number of color stops allowed in a single SVG gradient.
 pub const MAX_SVG_GRADIENT_STOPS: usize = 64;
@@ -35,6 +36,14 @@ pub const MAX_SVG_SCOPE_DEPTH: usize = 32;
 /// Maximum Gaussian blur or drop-shadow standard deviation (`stdDeviation`) accepted in a flat
 /// `nv.res.svg_picture` stream (bounds blur kernel radii against GPU/CPU DoS).
 pub const MAX_SVG_FILTER_SIGMA: f32 = 256.0;
+/// Maximum morphological kernel radius (`<feMorphology radius="...">` or shadow spread) accepted
+/// in a flat `nv.res.svg_picture` stream.
+pub const MAX_SVG_MORPHOLOGY_RADIUS: f32 = 128.0;
+
+/// Morphology operator discriminant: erode (`0`).
+pub const MORPHOLOGY_ERODE: u32 = MorphologyOperator::Erode.as_u32();
+/// Morphology operator discriminant: dilate (`1`).
+pub const MORPHOLOGY_DILATE: u32 = MorphologyOperator::Dilate.as_u32();
 
 /// Gradient slot discriminant targeting a shape's fill paint.
 pub const GRADIENT_SLOT_FILL: u32 = 0;
@@ -302,6 +311,16 @@ pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
             name: "PopLayer",
             opcode: OP_POP_LAYER,
             fields: &[],
+        },
+        FlatOpDesc {
+            name: "SetLayerMorphology",
+            opcode: OP_SET_LAYER_MORPHOLOGY,
+            fields: &[
+                u32_field("morph_op"),
+                non_neg("rx"),
+                non_neg("ry"),
+                coord("shadow_spread"),
+            ],
         },
     ],
 };

@@ -17,7 +17,9 @@ pub(super) fn next_fit(mode: CameraResizeMode) -> CameraResizeMode {
     match mode {
         CameraResizeMode::Cover => CameraResizeMode::Contain,
         CameraResizeMode::Contain => CameraResizeMode::Fill,
-        CameraResizeMode::Fill => CameraResizeMode::Cover,
+        CameraResizeMode::Fill | CameraResizeMode::None | CameraResizeMode::ScaleDown => {
+            CameraResizeMode::Cover
+        }
     }
 }
 

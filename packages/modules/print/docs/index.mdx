@@ -1,0 +1,44 @@
+---
+title: "Print"
+type: how-to
+description: "Present system print dialogs for PDF bytes, HTML markup, and the active page."
+order: 0
+---
+
+# Print
+
+Send generated PDF bytes, HTML documents, or the active screen to the system print dialog with paper size, orientation, margin, duplex, and color options.
+
+## Check capabilities and print a PDF
+
+Inspect `capabilities()` before presenting a print dialog. Call `print_pdf()` with validated PDF bytes and `PrintOptions`.
+
+<LangTabs>
+
+```rust file=../examples/print_pdf.rs region=print
+```
+
+```swift file=../examples/swift/main.swift region=print
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=print
+```
+
+```dart file=../examples/dart/main.dart region=print
+```
+
+```cpp file=../examples/cpp/main.cpp region=print
+```
+
+```typescript file=../examples/typescript/main.ts region=print
+```
+
+</LangTabs>
+
+## Print HTML or the active page
+
+Call `print_html()` to print standalone HTML markup. Call `print_current()` to print the active view or browser page with generated `@page` CSS rules. Call `cancel_active()` to abort an active print job when supported by the host.
+
+## Check platform support
+
+Web invokes `window.print()` with `@page` styling and opens a print tab fallback on mobile browsers. Apple uses `NSPrintOperation` with `PDFKit` on macOS. iOS presents `UIPrintInteractionController`. Android submits jobs through `PrintManager` backed by `PdfRenderer` or a system WebView. Windows prints the active window with `PrintDlgW` and `PrintWindow`. Raw PDF and HTML payloads return `Unsupported` on Windows. Linux uses GTK4 `GtkPrintOperation` or the XDG desktop portal Print interface.

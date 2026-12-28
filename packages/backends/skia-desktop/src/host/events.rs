@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use nativeview_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
 use nativeview_engine::VsyncPacer;
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, TimestampUs};
 use nativeview_interop::WindowRect;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -63,6 +63,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         ) {
             eprintln!("[nativeview-backend-skia-desktop] {label} error: {err}");
         }
+        sw.sync_display_corners();
         sw.sync_ime_state();
         sw.sync_a11y_state(true);
         sw.request_redraw();
@@ -230,15 +231,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let _ = self.dispatch_per_window_theme();
             }
             WindowEvent::CursorMoved { position, .. } => {
+                let ts = TimestampUs(crate::session::now_us());
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
                 let scale = sw.session.viewport().scale_factor.max(0.001);
                 let mods = sw.modifiers;
-                sw.pending_input.queue_cursor_move(
+                sw.pending_input.queue_cursor_move_at(
                     position.x as f32 / scale,
                     position.y as f32 / scale,
                     mods,
+                    ts,
                 );
             }
             WindowEvent::CursorLeft { .. } => {
@@ -260,6 +263,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 button,
                 ..
             } => {
+                let ts = TimestampUs(crate::session::now_us());
                 self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 let mut chrome_cmd = None;
@@ -282,7 +286,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     }
                     if chrome_cmd.is_none() {
                         let mods = sw.modifiers;
-                        match sw.session.handle_pointer_down_logical(x, y, btn, mods) {
+                        match sw.session.handle_pointer_down_logical_at(x, y, btn, mods, ts) {
                             Ok(true) => {
                                 let (_, exhausted) = Self::pump_window_async(sw, false);
                                 reschedule = exhausted;
@@ -309,6 +313,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 button,
                 ..
             } => {
+                let ts = TimestampUs(crate::session::now_us());
                 self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 {
@@ -317,11 +322,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     };
                     let (x, y) = sw.session.cursor_logical();
                     let mods = sw.modifiers;
-                    match sw.session.handle_pointer_up_logical_ex(
+                    match sw.session.handle_pointer_up_logical_ex_at(
                         x,
                         y,
                         pointer_btn_code(button),
                         mods,
+                        ts,
                     ) {
                         Ok(true) => {
                             let (_, exhausted) = Self::pump_window_async(sw, false);
@@ -340,6 +346,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Touch(touch) => {
+                let ts = nativeview_abi::TimestampUs(crate::session::now_us());
                 self.flush_pending_input(window_id, true);
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
@@ -353,7 +360,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 };
                 let pressure = touch.force.map(|f| f.normalized() as f32);
                 let (x, y) = (touch.location.x as f32 / scale, touch.location.y as f32 / scale);
-                match sw.session.handle_touch_logical(phase, touch.id, x, y, pressure) {
+                match sw.session.handle_touch_logical_at(phase, touch.id, x, y, pressure, ts) {
                     Ok(true) => {
                         sw.sync_cursor_state();
                         sw.sync_a11y_state(false);

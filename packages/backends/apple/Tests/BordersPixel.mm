@@ -8,6 +8,7 @@
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/offscreen_capture.h>
 #import <nv/apple/support.h>
+#include <nv/host/box_shape.hpp>
 
 #include <bit>
 #include <cstdio>
@@ -42,6 +43,43 @@ void check(bool cond, const char *msg) {
     std::fprintf(stderr, "FAIL: %s\n", msg);
     ++g_failures;
   }
+}
+
+std::vector<uint8_t> make_rect_shape(float l, float t, float r, float b) {
+  const uint32_t words[2 + 4 * 6] = {
+      2u, 4u,
+      0u, std::bit_cast<uint32_t>(l), 0u, std::bit_cast<uint32_t>(t), 0u, 0u,
+      0u, std::bit_cast<uint32_t>(r), 0u, std::bit_cast<uint32_t>(t), 0u, 0u,
+      0u, std::bit_cast<uint32_t>(r), 0u, std::bit_cast<uint32_t>(b), 0u, 0u,
+      0u, std::bit_cast<uint32_t>(l), 0u, std::bit_cast<uint32_t>(b), 0u, 0u,
+  };
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+std::vector<uint8_t> make_cutout_mask(uint32_t flags, const std::vector<std::vector<uint8_t>> &holes) {
+  const uint32_t headerWords = 3u + static_cast<uint32_t>(holes.size());
+  std::vector<uint32_t> maskWords = {
+      NV_MASK_IMAGE_TAG_CUTOUT | (NV_MASK_MODE_ALPHA << 8u),
+      flags,
+      static_cast<uint32_t>(holes.size()),
+  };
+  uint32_t cursor = headerWords;
+  size_t holeBytes = 0u;
+  for (const auto &h : holes) {
+    cursor += static_cast<uint32_t>(h.size() / 4u);
+    maskWords.push_back(cursor);
+    holeBytes += h.size();
+  }
+  std::vector<uint8_t> out(maskWords.size() * 4u + holeBytes);
+  std::memcpy(out.data(), maskWords.data(), maskWords.size() * 4u);
+  size_t off = maskWords.size() * 4u;
+  for (const auto &h : holes) {
+    std::memcpy(out.data() + off, h.data(), h.size());
+    off += h.size();
+  }
+  return out;
 }
 
 void test_per_side_orientation(bool childFlipped) {
@@ -218,6 +256,322 @@ void test_blend_mode_recycle_and_superview_ci_filters() {
   check(parent2.layerUsesCoreImageFilters, "new superview.layerUsesCoreImageFilters enabled");
 }
 
+void test_scalar_continuous_shadows_cutout_mask_and_custom_dash() {
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 140, 140)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+
+  NSView *box = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(20, 20, 100, 80)];
+  box.wantsLayer = YES;
+  [root addSubview:box];
+
+  nv::apple::NodeStyle style{};
+  style.visible = true;
+  style.opacity = 1.0f;
+  style.background_rgba = 0xFFEB6325u;  // vivid blue fill (ABGR: R=0x25, G=0x63, B=0xEB)
+  style.border_radius = 24.0f;
+  style.corner_curve = NV_CORNER_CURVE_CONTINUOUS;
+  style.border_width = 4.0f;
+  style.border_rgba = 0xFFDD5500u;
+  style.border_style = NV_BORDER_STYLE_DASHED;
+  style.resolved_borders = nv::host::resolve_box_borders(4.0f, 0xFFDD5500u, NV_BORDER_STYLE_DASHED, nullptr, false);
+  style.resolved_borders.has_dash = true;
+  style.resolved_borders.dash = nv::host::DashPattern{
+      12.0f, 8.0f, static_cast<uint8_t>(NV_STROKE_CAP_ROUND), static_cast<uint8_t>(NV_DASH_ALIGN_EVEN)};
+  style.box_shadows = {
+      nv::host::BoxShadow{0.0f, 12.0f, 4.0f, 0.0f, 0xDC000000u, false},
+      nv::host::BoxShadow{0.0f, 6.0f, 0.0f, 2.0f, 0xFF0000FFu, true},  // red inset spread+offset
+  };
+  nv::apple::apply_common_layer_style(box.layer, style, CGSizeMake(100, 80), false);
+  nv::apple::sync_outline_layer_host(box.layer);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  const bool ok = nv::apple::capture_view_to_bgra(root, 140, 140, 1.0f, bgra, pw, ph, &err);
+  check(ok && pw == 140 && ph == 140, "capture scalar continuous shadows + dash");
+  if (ok) {
+    const Px corner = sample(bgra, pw, 22, 22);  // outside 24px continuous corner on first frame!
+    const Px center = sample(bgra, pw, 70, 60);  // inside blue fill
+    const Px outer = sample(bgra, pw, 70, 108);  // below bottom edge (y = 20 + 80 = 100)
+    const Px insetTop = sample(bgra, pw, 70, 26);  // inside top padding edge (20 + 4 + 2)
+    const Px insetBot = sample(bgra, pw, 70, 93);  // inside bottom padding edge (no red band because offsetY = +6)
+    check(corner.r > 235 && corner.g > 235 && corner.b > 235,
+          "first-frame shadowed rounded box must NOT paint square corner fill");
+    check(center.b > 200 && center.r < 80, "first-frame shadowed rounded box paints blue interior");
+    check(outer.r < 220, "scalar continuous rrect paints outer shadow below box");
+    check(insetTop.r > 200 && insetTop.g < 50 && insetTop.b < 50, "scalar continuous rrect paints shifted red inset band at top");
+    check(insetBot.b > 200 && insetBot.r < 80, "shifted inset band does not paint at bottom edge");
+  }
+
+  // `rounded_full()` (9999.0) circular dashed border + inner shadowed circle must keep crisp circular corners.
+  NSView *rootCirc = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  rootCirc.wantsLayer = YES;
+  rootCirc.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *circ = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(20, 20, 60, 60)];
+  circ.wantsLayer = YES;
+  [rootCirc addSubview:circ];
+  nv::apple::NodeStyle circStyle{};
+  circStyle.visible = true;
+  circStyle.opacity = 1.0f;
+  circStyle.background_rgba = 0xFFEB6325u;
+  circStyle.border_radius = 9999.0f;
+  circStyle.corner_curve = NV_CORNER_CURVE_CONTINUOUS;
+  circStyle.border_width = 2.0f;
+  circStyle.border_rgba = 0xFF0000FFu;
+  circStyle.border_style = NV_BORDER_STYLE_DASHED;
+  circStyle.resolved_borders = nv::host::resolve_box_borders(2.0f, 0xFF0000FFu, NV_BORDER_STYLE_DASHED, nullptr, false);
+  circStyle.resolved_borders.has_dash = true;
+  circStyle.resolved_borders.dash = nv::host::DashPattern{
+      6.0f, 5.0f, static_cast<uint8_t>(NV_STROKE_CAP_ROUND), static_cast<uint8_t>(NV_DASH_ALIGN_EVEN)};
+  circStyle.box_shadows = {nv::host::BoxShadow{0.0f, 2.0f, 4.0f, 0.0f, 0x40000000u, true}};
+  nv::apple::apply_common_layer_style(circ.layer, circStyle, CGSizeMake(60, 60), false);
+  nv::apple::sync_outline_layer_host(circ.layer);
+  bgra.clear();
+  const bool okCirc = nv::apple::capture_view_to_bgra(rootCirc, 100, 100, 1.0f, bgra, pw, ph, &err);
+  check(okCirc, "capture rounded_full dashed circle");
+  if (okCirc) {
+    const Px circCorner = sample(bgra, pw, 22, 22);
+    const Px circCenter = sample(bgra, pw, 50, 50);
+    check(circCorner.r > 235 && circCorner.g > 235 && circCorner.b > 235,
+          "rounded_full dashed+shadowed circle stays circular at outer corner");
+    check(circCenter.b > 200 && circCenter.r < 80,
+          "rounded_full dashed+shadowed circle paints blue interior");
+  }
+
+  // MaskImageKind::Cutout with 2 rectangular holes + !clip_to_box preserving outer outline.
+  const auto maskBytes = make_cutout_mask(0u, {
+      make_rect_shape(10.0f, 10.0f, 30.0f, 30.0f),
+      make_rect_shape(50.0f, 40.0f, 70.0f, 60.0f),
+  });
+
+  NSView *root2 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 100)];
+  root2.wantsLayer = YES;
+  root2.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *cut = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(20, 20, 80, 70)];
+  cut.wantsLayer = YES;
+  [root2 addSubview:cut];
+  nv::apple::NodeStyle cutStyle{};
+  cutStyle.visible = true;
+  cutStyle.opacity = 1.0f;
+  cutStyle.background_rgba = 0xFF0000FFu;  // red
+  cutStyle.mask_image_bytes = maskBytes;
+  nv::apple::apply_common_layer_style(cut.layer, cutStyle, CGSizeMake(80, 70), false);
+  check(!nv::apple::clip_path_contains_point(cut.layer, CGPointMake(20, 20), CGSizeMake(80, 70)), "cutout hole1 excludes hit-test");
+  check(!nv::apple::clip_path_contains_point(cut.layer, CGPointMake(60, 50), CGSizeMake(80, 70)), "cutout hole2 excludes hit-test");
+  check(nv::apple::clip_path_contains_point(cut.layer, CGPointMake(40, 35), CGSizeMake(80, 70)), "cutout body accepts hit-test");
+  bgra.clear();
+  const bool ok2 = nv::apple::capture_view_to_bgra(root2, 120, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok2, "capture cutout mask view");
+  if (ok2) {
+    const Px pH1 = sample(bgra, pw, 40, 40);
+    const Px pH2 = sample(bgra, pw, 80, 70);
+    const Px pBody = sample(bgra, pw, 60, 55);
+    check(pH1.r > 235 && pH1.g > 235 && pH1.b > 235, "cutout hole1 punched to white backdrop");
+    check(pH2.r > 235 && pH2.g > 235 && pH2.b > 235, "cutout hole2 punched to white backdrop");
+    check(pBody.r > 220 && pBody.g < 30 && pBody.b < 30, "cutout body stays solid red");
+  }
+
+  // Protruding clip_to_box: true cutout must NOT turn `hole \ bounds` opaque and leak overflowing content.
+  const auto clipMaskBytes = make_cutout_mask(NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX, {
+      make_rect_shape(-12.0f, 15.0f, 20.0f, 45.0f),
+  });
+  NSView *root3 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 100)];
+  root3.wantsLayer = YES;
+  root3.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *cut3 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(20, 20, 80, 60)];
+  cut3.wantsLayer = YES;
+  [root3 addSubview:cut3];
+  CALayer *overflow = [CALayer layer];
+  overflow.frame = CGRectMake(-15, 10, 50, 40);
+  overflow.backgroundColor = [NSColor colorWithSRGBRed:0.0 green:0.0 blue:1.0 alpha:1.0].CGColor;
+  [cut3.layer addSublayer:overflow];
+  nv::apple::NodeStyle clipCutStyle{};
+  clipCutStyle.visible = true;
+  clipCutStyle.opacity = 1.0f;
+  clipCutStyle.background_rgba = 0xFF0000FFu;  // red
+  clipCutStyle.mask_image_bytes = clipMaskBytes;
+  nv::apple::apply_common_layer_style(cut3.layer, clipCutStyle, CGSizeMake(80, 60), false);
+  check(!nv::apple::clip_path_contains_point(cut3.layer, CGPointMake(-6, 30), CGSizeMake(80, 60)),
+        "protruding clip_to_box cutout excludes hole \\ bounds hit-test");
+  check(!nv::apple::clip_path_contains_point(cut3.layer, CGPointMake(10, 30), CGSizeMake(80, 60)),
+        "protruding clip_to_box cutout excludes bounds ∩ hole hit-test");
+  check(nv::apple::clip_path_contains_point(cut3.layer, CGPointMake(55, 30), CGSizeMake(80, 60)),
+        "protruding clip_to_box cutout accepts body hit-test");
+  bgra.clear();
+  const bool ok3 = nv::apple::capture_view_to_bgra(root3, 120, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok3, "capture protruding clip_to_box cutout view");
+  if (ok3) {
+    const Px pHoleOut = sample(bgra, pw, 14, 50);  // local (-6, 30): inside overflow AND hole \ bounds
+    const Px pOverOut = sample(bgra, pw, 14, 32);  // local (-6, 12): inside overflow \ bounds outside hole
+    const Px pHoleIn = sample(bgra, pw, 30, 50);   // local (10, 30): inside overflow AND bounds ∩ hole
+    const Px pOverIn = sample(bgra, pw, 48, 50);   // local (28, 30): inside overflow ∩ (bounds \ hole)
+    const Px pBody3 = sample(bgra, pw, 75, 50);    // local (55, 30): inside bounds \ hole
+    check(pHoleOut.r > 235 && pHoleOut.g > 235 && pHoleOut.b > 235,
+          "protruding clip_to_box cutout does not leak overflow in hole \\ bounds");
+    check(pOverOut.r > 235 && pOverOut.g > 235 && pOverOut.b > 235,
+          "protruding clip_to_box cutout clips overflow outside bounds");
+    check(pHoleIn.r > 235 && pHoleIn.g > 235 && pHoleIn.b > 235,
+          "protruding clip_to_box cutout punches hole inside bounds");
+    check(pOverIn.b > 220 && pOverIn.r < 30 && pOverIn.g < 30,
+          "protruding clip_to_box cutout preserves child inside bounds \\ hole");
+    check(pBody3.r > 220 && pBody3.g < 30 && pBody3.b < 30,
+          "protruding clip_to_box cutout preserves red body");
+  }
+}
+
+void test_unflipped_inset_shadow_and_dynamic_mask_host() {
+  // Unflipped AppKit NSView must orient inset shadow Y-down (positive offset_y paints at TOP edge).
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *box = [[NvUnflippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  box.wantsLayer = YES;
+  [root addSubview:box];
+
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.background_rgba = 0xFFE6E6E6u;
+  st.box_shadows = {nv::host::BoxShadow{0.0f, 10.0f, 0.0f, 0.0f, 0xFF0000FFu, true}};
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(80, 80), false);
+  nv::apple::sync_outline_layer_host(box.layer);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  const bool ok = nv::apple::capture_view_to_bgra(root, 100, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok, "capture unflipped inset shadow view");
+  if (ok) {
+    const Px topBand = sample(bgra, pw, 50, 15);
+    const Px botArea = sample(bgra, pw, 50, 85);
+    check(topBand.r > 200 && topBand.g < 50 && topBand.b < 50, "unflipped view: inset shadow paints at top");
+    check(botArea.r > 200 && botArea.g > 200 && botArea.b > 200, "unflipped view: bottom edge stays unshaded");
+  }
+
+  // Dynamically adding/removing mask_image moves protruding outline & ring between sublayer and sibling host.
+  NSView *root2 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 100)];
+  root2.wantsLayer = YES;
+  root2.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *hostBox = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(20, 20, 80, 60)];
+  hostBox.wantsLayer = YES;
+  [root2 addSubview:hostBox];
+
+  nv::apple::NodeStyle ms{};
+  ms.visible = true;
+  ms.opacity = 1.0f;
+  ms.background_rgba = 0xFFE6E6E6u;
+  ms.outline_width = 4.0f;
+  ms.outline_offset = 2.0f;
+  ms.outline_rgba = 0xFF0000FFu;  // red at 2..6px outside box (y = 14..18)
+  ms.outline_style = NV_BORDER_STYLE_SOLID;
+  ms.resolved_borders.ring.width = 4.0f;
+  ms.resolved_borders.ring.color = 0xFF00FF00u;  // green at 8..12px outside box (y = 8..12)
+  ms.resolved_borders.ring.offset_width = 8.0f;
+  ms.resolved_borders.ring.inset = false;
+  nv::apple::apply_common_layer_style(hostBox.layer, ms, CGSizeMake(80, 60), false);
+  nv::apple::sync_outline_layer_host(hostBox.layer);
+
+  // Dynamically add a clip_to_box mask_image: protruding outline & ring must relocate to sibling host.
+  const auto dynamic_cutout = make_cutout_mask(NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX, {
+      make_rect_shape(25.0f, 15.0f, 55.0f, 45.0f),
+  });
+  ms.mask_image_bytes = dynamic_cutout;
+  nv::apple::apply_common_layer_style(hostBox.layer, ms, CGSizeMake(80, 60), false);
+  nv::apple::sync_outline_layer_host(hostBox.layer);
+  check(hostBox.layer.mask != nil, "dynamic mask_image add sets layer.mask");
+
+  bgra.clear();
+  const bool ok2 = nv::apple::capture_view_to_bgra(root2, 120, 100, 1.0f, bgra, pw, ph, &err);
+  check(ok2, "capture dynamic mask_image sibling ring/outline view");
+  if (ok2) {
+    const Px outPx = sample(bgra, pw, 60, 16);
+    const Px ringPx = sample(bgra, pw, 60, 10);
+    const Px holePx = sample(bgra, pw, 60, 50);
+    check(outPx.r > 200 && outPx.g < 50 && outPx.b < 50,
+          "dynamic mask_image add keeps protruding outline visible on sibling host");
+    check(ringPx.g > 200 && ringPx.r < 50 && ringPx.b < 50,
+          "dynamic mask_image add keeps protruding ring visible on sibling host");
+    check(holePx.r > 235 && holePx.g > 235 && holePx.b > 235,
+          "dynamic mask_image add punches cutout hole");
+  }
+
+  // Dynamically remove mask_image: outline & ring return cleanly to sublayers on hostBox.layer.
+  ms.mask_image_bytes = {};
+  nv::apple::apply_common_layer_style(hostBox.layer, ms, CGSizeMake(80, 60), false);
+  nv::apple::sync_outline_layer_host(hostBox.layer);
+  check(hostBox.layer.mask == nil, "dynamic mask_image removal clears layer.mask");
+  check(root2.layer.sublayers.count == 1u, "dynamic mask_image removal returns sibling ring/outline to sublayers");
+}
+
+std::vector<uint8_t> make_star_path_shape(bool non_zero) {
+  const float pts[5][2] = {{50.0f, 0.0f}, {80.0f, 100.0f}, {0.0f, 38.0f}, {100.0f, 38.0f}, {20.0f, 100.0f}};
+  std::vector<uint32_t> w;
+  w.push_back(non_zero ? NV_BOX_SHAPE_TAG_PATH_NONZERO : 7u);
+  w.push_back(6u);  // 1 MoveTo + 4 LineTo + 1 Close
+  for (int i = 0; i < 5; ++i) {
+    w.push_back(i == 0 ? 0u : 1u);
+    w.push_back(0u); w.push_back(std::bit_cast<uint32_t>(pts[i][0]));
+    w.push_back(0u); w.push_back(std::bit_cast<uint32_t>(pts[i][1]));
+  }
+  w.push_back(4u);  // CMD_CLOSE
+  std::vector<uint8_t> out(w.size() * 4u);
+  std::memcpy(out.data(), w.data(), out.size());
+  return out;
+}
+
+void test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test() {
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 220, 120)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+
+  NSView *nzBox = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 100, 100)];
+  nzBox.wantsLayer = YES;
+  [root addSubview:nzBox];
+
+  NSView *eoBox = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(110, 10, 100, 100)];
+  eoBox.wantsLayer = YES;
+  [root addSubview:eoBox];
+
+  const auto nzShape = make_star_path_shape(true);
+  const auto eoShape = make_star_path_shape(false);
+  check(nv::host::box_shape_is_nonzero(nzShape), "star NonZero tag detected");
+  check(!nv::host::box_shape_is_nonzero(eoShape), "star EvenOdd tag detected");
+
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.background_rgba = 0xFFFF0000u;  // blue (ABGR)
+  st.clip_path_bytes = nzShape;
+  nv::apple::apply_common_layer_style(nzBox.layer, st, CGSizeMake(100, 100), false);
+  st.clip_path_bytes = eoShape;
+  nv::apple::apply_common_layer_style(eoBox.layer, st, CGSizeMake(100, 100), false);
+
+  // Hit-testing parity matches rendered clip rule.
+  check(nv::apple::clip_path_contains_point(nzBox.layer, CGPointMake(50, 52), CGSizeMake(100, 100)),
+        "Apple NonZero star center hits");
+  check(!nv::apple::clip_path_contains_point(eoBox.layer, CGPointMake(50, 52), CGSizeMake(100, 100)),
+        "Apple EvenOdd star center misses");
+  check(nv::apple::clip_path_contains_point(eoBox.layer, CGPointMake(50, 20), CGSizeMake(100, 100)),
+        "Apple EvenOdd star top arm hits");
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  const bool ok = nv::apple::capture_view_to_bgra(root, 220, 120, 1.0f, bgra, pw, ph, &err);
+  check(ok, "capture Apple SVG clip-path star view");
+  if (ok) {
+    const Px nzCenter = sample(bgra, pw, 60, 62);
+    const Px nzArm = sample(bgra, pw, 60, 28);
+    const Px eoCenter = sample(bgra, pw, 160, 62);
+    const Px eoArm = sample(bgra, pw, 160, 28);
+    check(nzCenter.b > 220 && nzCenter.r < 30, "Apple NonZero star center painted blue");
+    check(nzArm.b > 220 && nzArm.r < 30, "Apple NonZero star arm painted blue");
+    check(eoCenter.r > 230 && eoCenter.g > 230 && eoCenter.b > 230, "Apple EvenOdd star center clipped white");
+    check(eoArm.b > 220 && eoArm.r < 30, "Apple EvenOdd star arm painted blue");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -228,6 +582,9 @@ int main() {
     test_standalone_unflipped_layer_cgcontext();
     test_dotted_border_gaps_and_border_shape_per_side();
     test_blend_mode_recycle_and_superview_ci_filters();
+    test_scalar_continuous_shadows_cutout_mask_and_custom_dash();
+    test_unflipped_inset_shadow_and_dynamic_mask_host();
+    test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test();
   }
   if (g_failures == 0) {
     std::printf("nv_apple_borders_pixel_test: all checks passed\n");

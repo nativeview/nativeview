@@ -6,11 +6,15 @@
 
 mod dpr;
 mod painter;
+pub mod readback;
 
 use dpr as dpr_watcher;
 pub use dpr::CanvasDprWatcherCounts;
 #[cfg(target_arch = "wasm32")]
 pub use painter::{WebCanvas2dPainter, WebCanvas2dSink};
+#[cfg(target_arch = "wasm32")]
+pub use readback::canvas_element_to_blob;
+pub use readback::parse_canvas_data_url;
 
 use core::fmt::Write as _;
 use std::sync::Arc;
@@ -88,6 +92,12 @@ impl CanvasWebSystem {
     fn has_direct(&self, node: NodeId) -> bool {
         self.direct.as_ref().is_some_and(|reg| reg.contains(node))
     }
+}
+
+/// Registers a default [`CanvasWebSystem`] onto `registry`.
+#[inline]
+pub fn register_canvas_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    registry.register(CanvasWebSystem::new());
 }
 
 impl WebTableSystem for CanvasWebSystem {

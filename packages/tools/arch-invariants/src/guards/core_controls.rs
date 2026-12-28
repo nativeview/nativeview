@@ -20,7 +20,7 @@ use crate::{RepoIndex, Violation};
 
 const COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 /// The draft-safe sync (`use_form_value`, restored-draft claiming).
-const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/inputs/form_bindings.rs";
+const FORM_SYNC_FILE: &str = "packages/framework/ui/src/parts/form/bindings.rs";
 /// The form's own field components (`FormField`), whose value is read from the controller, so their
 /// writes are the controller's state rather than a control clobbering a restored draft.
 const FORM_FIELD_FILE: &str = "packages/framework/ui/src/components/inputs/form_view.rs";
@@ -44,7 +44,7 @@ const TOOLTIP_CONSUMERS: &[&str] = &[
     "selection/native_segmented_control.rs",
     "selection/native_select.rs",
     "selection/select.rs",
-    "inputs/slider.rs",
+    "inputs/slider/mod.rs",
     "inputs/range_slider.rs",
 ];
 
@@ -238,12 +238,17 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
         (
             &[
                 "notify_focus(",
+                "notify_focus_target(",
                 "tip.on_focus.call(",
                 "tip.on_focus.try_call(",
                 "(tip.on_focus)(",
                 "tip.on_focus.run(",
+                "tip.on_focus_target.call(",
+                "tip.on_focus_target.try_call(",
+                "(tip.on_focus_target)(",
+                "tip.on_focus_target.run(",
             ],
-            "report focus via `TooltipTriggerContext::notify_focus`",
+            "report focus via `TooltipTriggerContext::notify_focus` or `notify_focus_target`",
         ),
         (
             &[
@@ -376,7 +381,9 @@ pub fn check_controls_form_draft_safe(idx: &RepoIndex) -> Vec<Violation> {
     for (rel, src) in component_sources(idx) {
         scan_form_draft_writes(&rel, &src, &mut out);
     }
-    let sync = idx.read_text(FORM_SYNC_FILE).expect("form_bindings.rs");
+    let sync = idx
+        .read_text(FORM_SYNC_FILE)
+        .expect("parts/form/bindings.rs");
     for needle in DRAFT_SYNC_NEEDLES {
         if !contains_code(&sync, needle) {
             out.push(Violation::new(
@@ -473,8 +480,10 @@ mod tests {
     fn tooltip_scan_requires_merge_and_focus_reporting() {
         let rel = "packages/framework/ui/src/components/forms.rs";
         let good = "let t = use_tooltip_trigger();\nmerge_aria_describedby(d, t);\nTooltipTriggerContext::notify_focus(t, d);\nTooltipTriggerContext::notify_blur(t);\n";
+        let good_target = "let t = use_tooltip_trigger();\nmerge_aria_describedby(d, t);\nTooltipTriggerContext::notify_focus_target(t, d, id);\nTooltipTriggerContext::notify_blur(t);\n";
         let mut out = Vec::new();
         scan_tooltip_consumer(rel, good, true, &mut out);
+        scan_tooltip_consumer(rel, good_target, true, &mut out);
         assert!(out.is_empty(), "{out:?}");
 
         scan_tooltip_consumer(rel, "let t = use_tooltip_trigger();\n", true, &mut out);

@@ -396,6 +396,8 @@ pub trait DesktopApp {
     fn take_close_request(&mut self) -> bool { false }
     /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of [`Self::dispatch_events`].
     fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { nativeview_abi::KeyOutcome::Consumed }
+    /// Takes whether any listener called `EventCx::prevent_default()` during [`Self::dispatch_events`].
+    fn take_default_prevented(&mut self) -> bool { false }
     /// Drains the W3C pointer capture requests of the last [`Self::dispatch_events`]
     /// (`RuntimeApp::drain_pointer_capture_requests`).
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) {}
@@ -458,6 +460,8 @@ pub trait DesktopApp {
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }
+    /// Synchronizes an in-process desktop session's active text measurer into the app.
+    fn set_host_text_measurer(&mut self, _measurer: Option<nativeview_engine::HostTextMeasurer>) {}
     /// Returns where each of `nodes` comes from, with the places of its fields when `fields` is set.
     #[cfg(feature = "devtools")]
     fn origins_of(&self, nodes: &[nativeview_abi::NodeId], _fields: bool) -> Vec<nativeview_engine::devtools::NodeOrigin> {
@@ -530,7 +534,7 @@ pub fn run_desktop_preview_with_bridge(dylib_path: PathBuf, options: DesktopPrev
 pub fn render_headless_screenshot_with_bridge(dylib_path: PathBuf, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
     nativeview_backend_skia::CosmicTextEngine::prewarm_shared();
     let mut host = DesktopWindowHost::new_with_bridge(dylib_path, options, host_bridge)?;
-    host.session_mut().write_screenshot(&screenshot_path)?;
+    host.session_mut()?.write_screenshot(&screenshot_path)?;
     host.save_frame0_if_configured();
     Ok(())
 }
@@ -561,10 +565,11 @@ pub fn render_paired_headless_screenshot(pair_config: PairConnectConfig, options
 pub fn render_paired_headless_screenshot_with_bridge(pair_config: PairConnectConfig, options: DesktopPreviewOptions, screenshot_path: PathBuf, host_bridge: Arc<dyn DesktopHostBridge>) -> Result<(), DesktopHostError> {
     let deadline = std::time::Instant::now() + pair_config.initial_frame_timeout;
     let mut host = DesktopWindowHost::new_paired_with_bridge(pair_config, options, host_bridge)?;
-    while std::time::Instant::now() < deadline && host.session_mut().app_mut().wait_for_frame(PAIRED_SCREENSHOT_QUIET).is_ok() {
-        host.session_mut().ingest_frame()?;
+    let session = host.session_mut()?;
+    while std::time::Instant::now() < deadline && session.app_mut().wait_for_frame(PAIRED_SCREENSHOT_QUIET).is_ok() {
+        session.ingest_frame()?;
     }
-    host.session_mut().write_screenshot(&screenshot_path)?;
-    host.session_mut().app_mut().disconnect();
+    session.write_screenshot(&screenshot_path)?;
+    session.app_mut().disconnect();
     Ok(())
 }

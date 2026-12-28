@@ -18,12 +18,131 @@ use nativeview_ui::{
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, Show, Text, View};
 
 use crate::render::{focusable_mod, html_data_attrs_static, scroll_y};
+use crate::route::DocsRoute;
 use crate::search_helpers::search_match_segments;
+use crate::search_provider::DocsSearchEntity;
 use crate::shell::icons;
 use crate::state::{DocsLanguage, DocsState, SearchIndexSource, navigate_to_target, use_docs_state};
-use crate::tokens::{control_radius, eyebrow, icon, kbd, quiet_row, surface, text, COMPACT_MAX_PX};
+use crate::tokens::{
+    control_radius, count_badge, eyebrow, icon, kbd, quiet_row, surface, text, COMPACT_MAX_PX,
+};
 
 const MAX_SEARCH_HITS: usize = 10;
+
+/// Unified search result row rendered in [`SearchModal`] (pluggable entity/intent hit OR compiled
+/// docs/API search hit).
+#[derive(Clone, PartialEq)]
+enum SearchRow {
+    Entity(DocsSearchEntity),
+    Doc(SearchHit),
+}
+
+fn open_row(state: DocsState, row: &SearchRow) {
+    match row {
+        SearchRow::Doc(hit) => open_hit(state, hit),
+        SearchRow::Entity(entity) => {
+            if let Some(cb) = &entity.on_select {
+                cb();
+            }
+            if let Some(raw_route) = &entity.route {
+                let route = state.with_untracked(|s| {
+                    if s.custom_pages.contains(raw_route) {
+                        DocsRoute::new(raw_route)
+                    } else {
+                        s.localized_route_for_content(raw_route)
+                    }
+                });
+                navigate_to_target(state, Some(route), entity.anchor.clone());
+            } else {
+                state.close_search();
+            }
+        }
+    }
+}
+
+fn entity_row(
+    state: DocsState,
+    idx: usize,
+    count: usize,
+    entity: DocsSearchEntity,
+    query: &str,
+) -> AnyView {
+    let is_sel = move || idx == state.search_selected().min(count - 1);
+    let tid = format!("docs-search-hit-{idx}");
+    let a11y_label = match &entity.subtitle {
+        Some(sub) => format!("{} — {sub}", entity.title),
+        None => entity.title.clone(),
+    };
+    let subtitle = entity.subtitle.clone().map(|sub| {
+        HighlightedSearchText::new(
+            sub,
+            query.to_owned(),
+            move || use_theme().typography.label.size,
+            400,
+            move || use_theme().text.secondary,
+        )
+    });
+    let badge = entity.badge.clone().map(count_badge);
+    let title = entity.title.clone();
+    let row_for_press = SearchRow::Entity(entity);
+    AnyView::new(
+        Node::new()
+            .debug_id(tid.clone())
+            .test_id(tid)
+            .aria(AriaProps::new().role(AriaRole::Option).label(a11y_label).selected(move || {
+                Some(if is_sel() { AriaTriState::True } else { AriaTriState::False })
+            }))
+            .with(focusable_mod())
+            .style(move || {
+                let theme = use_theme();
+                let (bg, border) = if is_sel() {
+                    (theme.status.accent.subtle, theme.status.accent.border)
+                } else {
+                    (ColorRgba::TRANSPARENT, ColorRgba::TRANSPARENT)
+                };
+                let hover = theme.state.hover;
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .align_items(FlexAlign::FlexStart)
+                    .gap(10.0)
+                    .padding_xy(10.0, 8.0)
+                    .radius(control_radius(&theme))
+                    .bg(bg)
+                    .border(1.0, border)
+                    .cursor(CursorKind::Pointer)
+                    .on_hover_with(|p| if is_sel() { p } else { p.bg(hover) })
+            })
+            .on_press(move |_| open_row(state, &row_for_press))
+            .child(
+                Node::new()
+                    .style(TypedStyle::new().padding_top(2.0))
+                    .child(icon(icons::SEARCH, 15.0, |t| t.text.secondary)),
+            )
+            .child(
+                Node::new()
+                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(2.0))
+                    .child(
+                        Node::new()
+                            .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0))
+                            .child(HighlightedSearchText::new(
+                                title,
+                                query.to_owned(),
+                                move || use_theme().typography.ui.size,
+                                500,
+                                move || use_theme().text.primary,
+                            ))
+                            .child(badge),
+                    )
+                    .child(subtitle),
+            )
+            .child(Show::new(is_sel, || {
+                Node::new()
+                    .style(TypedStyle::new().flex_shrink(0.0).padding_top(2.0))
+                    .child(icon(icons::ENTER, 14.0, |t| t.text.secondary))
+            })),
+    )
+}
 
 #[component]
 fn SearchModalShortcuts() -> impl View {
@@ -117,7 +236,7 @@ fn HighlightedSearchText(
 }
 
 fn open_hit(state: DocsState, hit: &SearchHit) {
-    let route = state.with_untracked(|s| s.config.docs_route_for_content(&hit.route));
+    let route = state.with_untracked(|s| s.localized_route_for_content(&hit.route));
     let anchor = (!hit.anchor.is_empty()).then(|| hit.anchor.clone());
     navigate_to_target(state, Some(route), anchor);
 }
@@ -193,10 +312,11 @@ fn hit_row(state: DocsState, idx: usize, count: usize, hit: SearchHit, query: &s
     )
 }
 
-fn results_list(state: DocsState, hits: Vec<SearchHit>, query: &str) -> AnyView {
-    let count = hits.len();
+fn results_list(state: DocsState, rows: Vec<SearchRow>, query: &str) -> AnyView {
+    let count = rows.len();
     if count == 0 {
-        let msg = format!("No results for \u{201c}{}\u{201d}", query.trim());
+        let prefix = state.ui_strings().search_empty_prefix;
+        let msg = format!("{prefix} \u{201c}{}\u{201d}", query.trim());
         return AnyView::new(
             Node::new()
                 .test_id("docs-search-empty")
@@ -208,48 +328,68 @@ fn results_list(state: DocsState, hits: Vec<SearchHit>, query: &str) -> AnyView 
         );
     }
     let mut views = Vec::with_capacity(count * 2);
+    let mut last_group: Option<String> = None;
     let mut last_route: Option<String> = None;
-    for (idx, hit) in hits.into_iter().enumerate() {
-        if last_route.as_deref() != Some(hit.route.as_str()) {
-            last_route = Some(hit.route.clone());
-            // `group_by_page` leads with the page hit, which already names the page: only a group
-            // of heading hits gets the page title above it.
-            if is_heading_hit(&hit) {
-                let heading = hit.title.clone();
-                views.push(AnyView::new(Text(heading).style(move || {
-                    eyebrow(&use_theme()).padding_left(10.0).padding_top(if idx == 0 { 4.0 } else { 12.0 }).padding_bottom(4.0)
-                })));
-            } else if idx > 0 {
-                views.push(AnyView::new(Node::new().style(TypedStyle::new().height_px(8.0).flex_shrink(0.0))));
+    for (idx, row) in rows.into_iter().enumerate() {
+        match row {
+            SearchRow::Entity(entity) => {
+                last_route = None;
+                if last_group.as_deref() != Some(entity.group.as_str()) {
+                    last_group = Some(entity.group.clone());
+                    let heading = entity.group.clone();
+                    views.push(AnyView::new(Text(heading).style(move || {
+                        eyebrow(&use_theme())
+                            .padding_left(10.0)
+                            .padding_top(if idx == 0 { 4.0 } else { 12.0 })
+                            .padding_bottom(4.0)
+                    })));
+                }
+                views.push(entity_row(state, idx, count, entity, query));
+            }
+            SearchRow::Doc(hit) => {
+                last_group = None;
+                if last_route.as_deref() != Some(hit.route.as_str()) {
+                    last_route = Some(hit.route.clone());
+                    if is_heading_hit(&hit) {
+                        let heading = hit.title.clone();
+                        views.push(AnyView::new(Text(heading).style(move || {
+                            eyebrow(&use_theme())
+                                .padding_left(10.0)
+                                .padding_top(if idx == 0 { 4.0 } else { 12.0 })
+                                .padding_bottom(4.0)
+                        })));
+                    } else if idx > 0 {
+                        views.push(AnyView::new(
+                            Node::new().style(TypedStyle::new().height_px(8.0).flex_shrink(0.0)),
+                        ));
+                    }
+                }
+                views.push(hit_row(state, idx, count, hit, query));
             }
         }
-        views.push(hit_row(state, idx, count, hit, query));
     }
     AnyView::new(views)
 }
 
-/// Modal `⌘K` search palette backed by the compiled binary inverted + trigram search index.
+/// Modal `⌘K` search palette backed by the compiled binary inverted + trigram search index
+/// plus pluggable [`crate::AsyncSearchProvider`] / [`crate::IntentSynonymIndex`] entity hits.
 #[component]
 pub fn SearchModal() -> impl View {
     let state = use_docs_state();
-    let hits_memo = Memo::new(move || {
-        if state.search_open() {
-            group_by_page(state.search_hits(MAX_SEARCH_HITS))
-        } else {
-            Vec::new()
+    let rows_memo = Memo::new(move || {
+        if !state.search_open() {
+            return Vec::new();
         }
+        let entities = state.entity_search_hits(MAX_SEARCH_HITS);
+        let docs = group_by_page(state.search_hits(MAX_SEARCH_HITS));
+        let mut combined = Vec::with_capacity(entities.len() + docs.len());
+        combined.extend(entities.into_iter().map(SearchRow::Entity));
+        combined.extend(docs.into_iter().map(SearchRow::Doc));
+        combined
     });
 
     Dialog::new(move || state.search_open())
         .accessibility_label("Search documentation")
-        .focusable_ids(move || {
-            let len = hits_memo.with(Vec::len);
-            let mut ids = Vec::with_capacity(len + 2);
-            ids.push("docs-search-input".to_string());
-            ids.extend((0..len).map(|idx| format!("docs-search-hit-{idx}")));
-            ids.push("docs-search-close".to_string());
-            ids
-        })
         .previous_focus("docs-search-trigger")
         .close_on_escape(true)
         .close_on_backdrop(true)
@@ -273,11 +413,20 @@ pub fn SearchModal() -> impl View {
                         state.search_query(),
                         state.search_index_source(),
                         state.signals.api_index_rev().get(),
+                        state.signals.entity_search_rev().get(),
                         state.language(),
+                        state.locale(),
                     )
                 },
-                move |(query, _, _, _): &(String, SearchIndexSource, u64, DocsLanguage)| {
-                    results_list(state, hits_memo.get(), query)
+                move |(query, _, _, _, _, _): &(
+                    String,
+                    SearchIndexSource,
+                    u64,
+                    u64,
+                    DocsLanguage,
+                    String,
+                )| {
+                    results_list(state, rows_memo.get(), query)
                 },
             );
 
@@ -298,13 +447,13 @@ pub fn SearchModal() -> impl View {
                                     .accessibility_label("Search documentation query")
                                     .aria_controls("docs-search-results")
                                     .aria_activedescendant(move || {
-                                        let count = hits_memo.with(Vec::len);
+                                        let count = rows_memo.with(Vec::len);
                                         (count > 0).then(|| {
                                             format!("docs-search-hit-{}", state.search_selected().min(count - 1))
                                         })
                                     })
                                     .autofocus(move || state.search_open())
-                                    .placeholder("Search pages, headings, and APIs…")
+                                    .placeholder(move || state.ui_strings().search_placeholder)
                                     .value(move || state.search_query())
                                     .nv_style(move || {
                                         let theme = use_theme();
@@ -321,18 +470,21 @@ pub fn SearchModal() -> impl View {
                                                 .ring_none(),
                                         )
                                     })
-                                    .on_change(move |next: String| state.set_search_query(next))
+                                    .on_change(move |next: String| {
+                                        state.set_search_query(next);
+                                        state.trigger_async_entity_search(MAX_SEARCH_HITS);
+                                    })
                                     .on_key_down(Rc::new(move |cx| match cx.event().key() {
                                         "ArrowDown" | "ArrowUp" => {
                                             let step = if cx.event().key() == "ArrowDown" { 1 } else { -1 };
                                             cx.stop_propagation();
-                                            state.move_search_selection(step, hits_memo.with(Vec::len));
+                                            state.move_search_selection(step, rows_memo.with(Vec::len));
                                         }
                                         "Enter" => {
                                             cx.stop_propagation();
                                             let idx = state.with_untracked(|s| s.search_selected);
-                                            if let Some(hit) = hits_memo.with(|h| h.get(idx).or_else(|| h.first()).cloned()) {
-                                                open_hit(state, &hit);
+                                            if let Some(row) = rows_memo.with(|h| h.get(idx).or_else(|| h.first()).cloned()) {
+                                                open_row(state, &row);
                                             }
                                         }
                                         "Escape" | "Esc" => {
@@ -395,8 +547,8 @@ pub fn SearchModal() -> impl View {
                                     .child(key_hint(("esc", None), "close")),
                             )
                             .child(Text(move || {
-                                let n = hits_memo.with(Vec::len);
-                                if n == 1 { "1 result".to_owned() } else { format!("{n} results") }
+                                let n = rows_memo.with(Vec::len);
+                                state.ui_strings().format_result_count(n)
                             })
                             .style(move || {
                                 let theme = use_theme();

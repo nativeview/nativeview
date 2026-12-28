@@ -8,6 +8,7 @@ mod api_multilang;
 mod api_reference;
 mod code_highlighter;
 mod design_system_demos;
+mod embeddable_locale_walkthrough;
 mod external_links;
 mod persistent_stage;
 mod popover;

@@ -30,11 +30,11 @@ namespace {
 using namespace nv::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 20u);
+  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 24u);
   static_assert(NV_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NV_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 20u);
+  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 24u);
 
   static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NV_TEXT_INPUT_EVENT_SUBMIT == 1);
@@ -42,6 +42,7 @@ void test_generated_constants_and_hints() {
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE == 3);
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
   static_assert(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE == 5);
+  static_assert(NV_TEXT_INPUT_EVENT_SELECTION_RECT == 6);
 
   static_assert(NV_TEXT_INPUT_EVENT_SET_CHANGE == 1u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_SUBMIT == 2u);
@@ -49,6 +50,7 @@ void test_generated_constants_and_hints() {
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE == 8u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE == 32u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_SELECTION_RECT == 64u);
 
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_CHANGE) == NV_TEXT_INPUT_EVENT_SET_CHANGE);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SUBMIT) == NV_TEXT_INPUT_EVENT_SET_SUBMIT);
@@ -56,7 +58,8 @@ void test_generated_constants_and_hints() {
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_END) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE) == NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE);
-  static_assert(event_set_bit(static_cast<NvTextInputEvent>(6)) == 0u);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SELECTION_RECT) == NV_TEXT_INPUT_EVENT_SET_SELECTION_RECT);
+  static_assert(event_set_bit(static_cast<NvTextInputEvent>(7)) == 0u);
 
   static_assert(NV_INPUT_KIND_TEXT == 0u);
   static_assert(NV_INPUT_KIND_PASSWORD == 2u);

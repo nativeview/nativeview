@@ -92,11 +92,12 @@ pub use classes::utility::{
     LineHeightValue, MaskEdge, MaskModeKind, MaskStopBound, MaskStopValue, NamedSizeToken,
     OverflowKind,
     OverscrollKind, PositionKind, RadiusValue, RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis,
-    ScrollSnapStop, ScrollSnapStrictness, ShadowKind, SizeProperty, SizeValue, SpacingEdge,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollbarsKind, ShadowKind, SizeProperty, SizeValue,
+    SpacingEdge,
     SpacingValue, StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
-    TextOverflowValue, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
-    TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind, WordBreakKind,
-    ZIndexValue,
+    TextOverflowValue, TextTransformKind, TextWrapKind, TouchActionKind, TrackingValue,
+    TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl, VisibilityKind, WhiteSpaceKind,
+    WordBreakKind, ZIndexValue,
 };
 pub use classes::variant::{
     classify_static_variant, parse_custom_variant_condition, AnchoredFallback, BreakpointVariant,

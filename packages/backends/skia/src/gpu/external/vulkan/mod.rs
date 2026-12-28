@@ -394,21 +394,21 @@ mod tests {
     #[test]
     fn vk_chroma_location_and_owned_fd_guard_work() {
         assert_eq!(
-            dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES),
+            dmabuf::pick_vk_chroma_offset(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES),
             Some(vk::ChromaLocation::COSITED_EVEN)
         );
         assert_eq!(
-            dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES),
+            dmabuf::pick_vk_chroma_offset(ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES),
             Some(vk::ChromaLocation::MIDPOINT)
         );
         assert_eq!(
-            dmabuf::pick_vk_chroma_location(
+            dmabuf::pick_vk_chroma_offset(
                 ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES
                     | ash_vk::FormatFeatureFlags::MIDPOINT_CHROMA_SAMPLES
             ),
             Some(vk::ChromaLocation::COSITED_EVEN)
         );
-        assert_eq!(dmabuf::pick_vk_chroma_location(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE), None);
+        assert_eq!(dmabuf::pick_vk_chroma_offset(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE), None);
 
         // OwnedFdGuard: rejects negative fds, dup+drop closes only the dup'd fd, take transfers.
         assert!(dmabuf::OwnedFdGuard::duplicate(-1).is_none());

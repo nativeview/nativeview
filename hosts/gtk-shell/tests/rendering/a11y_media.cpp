@@ -337,7 +337,8 @@ void test_a11y_inputs_images_and_styles() {
   NV_CHECK(!GTK_IS_PICTURE(host.widget_for_node_id(kImgUrl)));
 #endif
 
-  // --- Construct-only role change recreates the widget in place (same parent slot).
+  // --- Construct-only role change recreates the widget cleanly (both while promoted via
+  // `opacity < 1` stacking context and unpromoted in-place inside `column`).
   GtkWidget* column = host.widget_for_node_id(kColumn);
   g_object_add_weak_pointer(G_OBJECT(check), reinterpret_cast<gpointer*>(&check));
   app.w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_SWITCH);
@@ -345,7 +346,16 @@ void test_a11y_inputs_images_and_styles() {
   GtkWidget* sw = host.widget_for_node_id(kCheck);
   NV_CHECK(check == nullptr);  // the old widget was destroyed (its address may be reused)
   NV_CHECK(role_of(sw) == GTK_ACCESSIBLE_ROLE_SWITCH);
-  NV_CHECK(gtk_widget_get_parent(sw) == column && gtk_widget_get_prev_sibling(sw) == heading);
+  NV_CHECK(gtk_widget_get_parent(sw) == gtk_widget_get_parent(column));  // promoted to root SC
+
+  g_object_add_weak_pointer(G_OBJECT(sw), reinterpret_cast<gpointer*>(&sw));
+  app.w.set_f32(kCheck, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 1.0f);
+  app.w.set(kCheck, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_CHECKBOX);
+  flush(host);
+  GtkWidget* restored = host.widget_for_node_id(kCheck);
+  NV_CHECK(sw == nullptr);
+  NV_CHECK(role_of(restored) == GTK_ACCESSIBLE_ROLE_CHECKBOX);
+  NV_CHECK(gtk_widget_get_parent(restored) == column && gtk_widget_get_prev_sibling(restored) == heading);
 
   // --- Removal drops the widget and its CSS rule.
   const std::string cls = "-node-" + std::to_string(kImgFile) + " {";
@@ -436,10 +446,47 @@ void test_aria_roles_map_to_concrete_gtk_roles() {
   g_object_unref(aside);
 }
 
+void test_list_item_set_position_excludes_hidden_items() {
+  constexpr uint32_t kList = 2u, kA = 3u, kB = 4u, kC = 5u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kList);
+  a11y(w, kList, NV_ARIA_ROLE_LIST, "Items");
+  for (auto [id, lbl] : std::array<std::pair<uint32_t, const char*>, 3>{{{kA, "One"}, {kB, "Two"}, {kC, "Three"}}}) {
+    w.create(id);
+    a11y(w, id, NV_ARIA_ROLE_LIST_ITEM, lbl);
+    w.set(id, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(20.0f));
+  }
+  w.set(kB, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
+  const uint32_t list_kids[] = {kA, kB, kC};
+  const uint32_t root_kids[] = {kList};
+  w.set_children(kList, list_kids);
+  w.set_children(1u, root_kids);
+
+  NvGtkHost host;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  const auto sa = host.accessibility_info_for_node_id(kA);
+  const auto sc = host.accessibility_info_for_node_id(kC);
+  NV_CHECK(sa.has_value() && sa->role == GTK_ACCESSIBLE_ROLE_LIST_ITEM && sa->pos_in_set == 1u && sa->set_size == 2u);
+  NV_CHECK(sc.has_value() && sc->role == GTK_ACCESSIBLE_ROLE_LIST_ITEM && sc->pos_in_set == 2u && sc->set_size == 2u);
+
+  // Unhiding item B renumbers A/B/C to 1/3, 2/3, 3/3 via runtime list sibling delta dirtying.
+  w.set(kB, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_FLEX);
+  flush(host);
+  const auto sa2 = host.accessibility_info_for_node_id(kA);
+  const auto sb2 = host.accessibility_info_for_node_id(kB);
+  const auto sc2 = host.accessibility_info_for_node_id(kC);
+  NV_CHECK(sa2.has_value() && sa2->pos_in_set == 1u && sa2->set_size == 3u);
+  NV_CHECK(sb2.has_value() && sb2->pos_in_set == 2u && sb2->set_size == 3u);
+  NV_CHECK(sc2.has_value() && sc2->pos_in_set == 3u && sc2->set_size == 3u);
+}
+
 }  // namespace
 
 void nv_test_gtk_a11y_and_media() {
   test_a11y_inputs_images_and_styles();
   test_rejecting_controlled_input();
   test_aria_roles_map_to_concrete_gtk_roles();
+  test_list_item_set_position_excludes_hidden_items();
 }

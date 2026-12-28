@@ -13,21 +13,21 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 
 use nativeview_abi::{FrameId, SurfaceId};
-use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend, WakeBridge, WakeCallback};
+use nativeview_engine::{WakeBridge, WakeCallback};
 
 mod diagnostics;
 pub use diagnostics::set_surface_warning_sink;
 mod memory_pressure;
 use memory_pressure::MemoryPressureBus;
-pub use memory_pressure::{on_memory_pressure, on_memory_pressure_in_scope, MemoryPressureBridge};
+pub use memory_pressure::{MemoryPressureBridge, on_memory_pressure, on_memory_pressure_in_scope};
 #[cfg(feature = "devtools")]
 mod devtools;
 mod ops;
 #[cfg(test)]
 mod tests;
 use nativeview_reactive::{
-    dispose_scope, flush_with_payload, in_scope, FlushMode, FlushResult, ReactiveRuntime, ScopeId,
-    SharedAtomBridge, SnapshotError, WaitForWork, MAX_FLUSH_PASSES,
+    FlushMode, FlushResult, MAX_FLUSH_PASSES, ReactiveRuntime, ScopeId, SharedAtomBridge,
+    SnapshotError, WaitForWork, dispose_scope, flush_with_payload, in_scope,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeSlotTable, NodeStore};
@@ -116,6 +116,7 @@ pub struct ReactiveSurface {
     root_factory: Option<Box<dyn FnOnce() -> AnyView>>,
     ever_polled_work: bool,
     warned_unpolled_work: bool,
+    last_host_measurer: Option<nativeview_engine::HostTextMeasurer>,
     #[cfg(test)]
     unpolled_work_warning_count: usize,
     #[cfg(any(test, feature = "probe"))]
@@ -190,6 +191,7 @@ impl ReactiveSurface {
             root_factory: Some(Box::new(move || AnyView::passed_on(root()))),
             ever_polled_work: false,
             warned_unpolled_work: false,
+            last_host_measurer: None,
             #[cfg(test)]
             unpolled_work_warning_count: 0,
             #[cfg(any(test, feature = "probe"))]
@@ -417,7 +419,10 @@ impl ReactiveSurface {
     #[inline]
     fn has_new_edits(&self) -> bool {
         #[cfg(feature = "origins")]
-        return self.component_trace.as_ref().is_some_and(|trace| trace.has_new_edits());
+        return self
+            .component_trace
+            .as_ref()
+            .is_some_and(|trace| trace.has_new_edits());
         #[cfg(not(feature = "origins"))]
         false
     }
@@ -555,6 +560,15 @@ impl ReactiveSurface {
         #[cfg(feature = "origins")]
         crate::origins::component_page::ComponentPageHost::ensure_overlay_attached(&mut mount_cx);
 
+        if mount_cx
+            .events
+            .post_dispatch
+            .run_reconcile_hooks(&mut mount_cx.tx)
+            && self.runtime.has_dirty_work()
+        {
+            let _ = flush_mount_cx(&self.active_cx_ptr, &mut mount_cx);
+            mount_cx.commit_dirty_parents();
+        }
         mount_cx.tx.commit_into(&mut self.last_changes);
         let remaining_external = self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
@@ -563,75 +577,5 @@ impl ReactiveSurface {
             || self.has_pending_component_page();
         self.runtime.set_external_dirty(remaining_external);
         &self.last_changes
-    }
-
-    /// Convenience wrapper accepting [`FrameId`].
-    #[inline]
-    pub fn reconcile_frame(&mut self, frame_id: FrameId) -> &ChangeSet {
-        self.reconcile(frame_id)
-    }
-
-    /// Reconciles `frame_id` and commits directly into `backend` with zero wire serialization.
-    #[inline]
-    pub fn commit_to<B: StoreBackend>(
-        &mut self,
-        frame_id: FrameId,
-        backend: &mut B,
-    ) -> Result<BackendApplyStats, BackendError> {
-        let _ = self.reconcile(frame_id);
-        self.flush_pending_extensions(backend);
-        let stats = backend.commit(&self.store, &self.last_changes)?;
-        if !self.ever_polled_work && !self.warned_unpolled_work {
-            self.check_unpolled_work_warning();
-        }
-        Ok(stats)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn check_unpolled_work_warning(&mut self) {
-        if self.runtime.has_ready_tasks() {
-            self.warned_unpolled_work = true;
-            #[cfg(test)]
-            {
-                self.unpolled_work_warning_count += 1;
-            }
-            diagnostics::emit_unpolled_work_warning(self.surface_id);
-        }
-    }
-}
-
-impl Drop for ReactiveSurface {
-    fn drop(&mut self) {
-        // Enter this surface's runtime FIRST so `shared_bridge.clear_for_drop()` disposes this
-        // surface's triggers (never an outer active surface's runtime!) and all dropped closures,
-        // tasks, `on_cleanup`, and `on_node_cleanup` callbacks see this runtime.
-        let _enter = self.runtime.enter();
-        let _writer = WrittenBy::CALLER.enter();
-        self.runtime.set_end_of_wave_hook(None);
-        self.shared_bridge.clear_for_drop();
-        self.root_factory = None;
-        self.post_mount.clear();
-        self.pending_extensions.clear();
-        let tx = self.store.tx();
-        let mut mount_cx = MountCx {
-            tx,
-            regions: &mut self.regions,
-            events: &mut self.events,
-            style_overrides: &mut self.style_overrides,
-            node_scopes: &mut self.node_scopes,
-            post_mount: &mut self.post_mount,
-            node_rects: &mut self.node_rects,
-            pending_extensions: &mut self.pending_extensions,
-            applied_extension_keys: &mut self.applied_extension_keys,
-            mounted_split_chunks: &mut self.mounted_split_chunks,
-            #[cfg(feature = "devtools")]
-            component_trace: self.component_trace.as_deref_mut(),
-            #[cfg(any(test, feature = "probe"))]
-            probe: &mut self.probe,
-        };
-        mount_cx.dispose_scope(ScopeId::ROOT);
-        mount_cx.tx.commit_into(&mut self.last_changes);
-        self.post_mount.clear();
     }
 }

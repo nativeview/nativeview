@@ -6,6 +6,7 @@
 #include "nv/text_input/controlled.hpp"
 #include "nv/text_input/conversation.hpp"
 #include "nv/text_input/hints.hpp"
+#include "nv/text_input/nv_text_input_selection_policy.generated.h"
 #include "nv/text_input/nv_text_input_tables.generated.h"
 #include "nv/text_input/spans.hpp"
 
@@ -78,6 +79,9 @@ struct TextInputSnapshot {
   uint32_t selection_start = 0u;  // programmatic selection anchor (UTF-8 byte offset)
   uint32_t selection_end = 0u;    // programmatic selection focus / active caret (UTF-8 byte offset)
   uint32_t selection_gen = 0u;    // `0` = host-owned; bump to apply `(selection_start, selection_end)`
+  uint32_t rect_query_start = NV_TEXT_INPUT_RECT_QUERY_LIVE;  // explicit rect query start byte (or LIVE)
+  uint32_t rect_query_end = NV_TEXT_INPUT_RECT_QUERY_LIVE;    // explicit rect query end byte (or LIVE)
+  uint32_t rect_query_gen = 0u;                               // `0` = idle; bump to answer one rect query
   uint32_t conversation_context_res = 0u;  // `nv.res.conversation_context` resource ID (`0` = none)
   std::optional<uint32_t> placeholder_color_rgba;  // `std::nullopt` = platform default / muted text ink
 
@@ -133,6 +137,9 @@ struct TextInputSnapshot {
   out.selection_start = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_START);
   out.selection_end = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
   out.selection_gen = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
+  out.rect_query_start = r.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_START);
+  out.rect_query_end = r.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_END);
+  out.rect_query_gen = r.bits(NV_TABLE_TEXT_INPUT_RECT_QUERY_GEN);
   out.conversation_context_res = r.bits(NV_TABLE_TEXT_INPUT_CONVERSATION_CONTEXT);
   out.placeholder_color_rgba = r.opt_u32(NV_TABLE_TEXT_INPUT_PLACEHOLDER_COLOR);
   return true;

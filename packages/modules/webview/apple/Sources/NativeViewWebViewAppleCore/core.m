@@ -1,4 +1,5 @@
 #import "internal.h"
+#import "proxy.h"
 
 #include <CommonCrypto/CommonDigest.h>
 
@@ -49,27 +50,7 @@ bool nv_apple_webview_is_safe_url(const char * _Nullable url, size_t len) {
 }
 
 bool nv_apple_webview_is_valid_data_partition(const char * _Nullable partition, size_t len) {
-  if (partition == NULL || len == 0u || len > (size_t)NV_WEBVIEW_MAX_DATA_PARTITION_BYTES) {
-    return false;
-  }
-  if (len == 1u && partition[0] == '.') {
-    return false;
-  }
-  bool prev_dot = false;
-  for (size_t i = 0u; i < len; ++i) {
-    const unsigned char c = (unsigned char)partition[i];
-    const bool alnum = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-    if (!(alnum || c == '.' || c == '_' || c == '-')) {
-      return false;
-    }
-    if (c == '.') {
-      if (prev_dot) return false;
-      prev_dot = true;
-    } else {
-      prev_dot = false;
-    }
-  }
-  return true;
+  return nv_webview_is_valid_partition_part(partition, len);
 }
 
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
@@ -99,39 +80,6 @@ static size_t nv_wv_clamp_utf8_len(const char *bytes, size_t len, size_t max_byt
   return end;
 }
 
-NSString * _Nullable nv_wv_nsstring(const char * _Nullable utf8, size_t len) {
-  if (len == 0u) return @"";
-  if (utf8 == NULL) return nil;
-  return [[NSString alloc] initWithBytes:utf8 length:len encoding:NSUTF8StringEncoding];
-}
-
-NSString * _Nullable nv_wv_trimmed_safe_url(const char * _Nullable utf8, size_t len) {
-  if (!nv_apple_webview_is_safe_url(utf8, len)) return nil;
-  size_t off = 0u;
-  while (off < len && utf8[off] == ' ') ++off;
-  return [[NSString alloc] initWithBytes:utf8 + off length:len - off encoding:NSUTF8StringEncoding];
-}
-
-NSString *nv_wv_stringify_js_result(id _Nullable result) {
-  if (result == nil) return @"undefined";
-  if (result == [NSNull null]) return @"null";
-  if ([result isKindOfClass:[NSString class]]) return (NSString *)result;
-  if ([result isKindOfClass:[NSNumber class]]) {
-    NSNumber *num = (NSNumber *)result;
-    if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
-      return num.boolValue ? @"true" : @"false";
-    }
-    return num.stringValue;
-  }
-  if ([NSJSONSerialization isValidJSONObject:result]) {
-    NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
-    if (json != nil) {
-      NSString *str = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
-      if (str != nil) return str;
-    }
-  }
-  return [result description] ?: @"";
-}
 
 @implementation NvWebViewEvalEntry
 @end
@@ -196,9 +144,28 @@ NSString *nv_wv_stringify_js_result(id _Nullable result) {
   return self.ownerSurfaceId == sid && self.ownerReloadGen == gen;
 }
 
+- (void)flushPendingLoad {
+  if (self.cleanedUp || self.guestRulesPending || self.webView == nil) return;
+  if (self.pendingHtml != nil) {
+    NSString *html = self.pendingHtml;
+    NSURL *base = self.pendingHtmlBaseUrl;
+    self.pendingHtml = nil;
+    self.pendingHtmlBaseUrl = nil;
+    self.pendingUrl = nil;
+    [self.webView loadHTMLString:html baseURL:base];
+  } else if (self.pendingUrl != nil) {
+    NSURL *url = self.pendingUrl;
+    self.pendingUrl = nil;
+    [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
+  }
+}
+
 - (void)teardown {
   if (self.cleanedUp) return;
   self.cleanedUp = YES;
+  self.pendingUrl = nil;
+  self.pendingHtml = nil;
+  self.pendingHtmlBaseUrl = nil;
   self.proxy.session = nil;
   self.proxy.registry = nil;
   if (self.contentController != nil) {
@@ -207,6 +174,7 @@ NSString *nv_wv_stringify_js_result(id _Nullable result) {
   }
   if (self.webView != nil) {
     self.webView.navigationDelegate = nil;
+    self.webView.UIDelegate = nil;
     [self.webView stopLoading];
     [self.webView removeFromSuperview];
     self.webView = nil;
@@ -226,15 +194,33 @@ NSString *nv_wv_stringify_js_result(id _Nullable result) {
 @end
 
 @implementation NvWebViewAppleProxy
+- (void)webView:(WKWebView *)webView
+    requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+    initiatedByFrame:(WKFrameInfo *)frame
+    type:(WKMediaCaptureType)type
+    decisionHandler:(void (^)(WKPermissionDecision))decisionHandler
+    API_AVAILABLE(macos(12.0), ios(15.0)) {
+  (void)webView; (void)origin; (void)frame; (void)type;
+  decisionHandler(WKPermissionDecisionDeny);
+}
 
 - (void)webView:(WKWebView *)webView
     decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
                     decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
   (void)webView;
-  NSString *urlStr = navigationAction.request.URL.absoluteString ?: @"";
+  NvWebViewAppleSession *s = self.session;
+  if (s != nil && s.guestRulesPending) {
+    decisionHandler(WKNavigationActionPolicyCancel);
+    return;
+  }
+  NSURL *reqUrl = navigationAction.request.URL;
+  NSString *urlStr = reqUrl.absoluteString ?: @"";
   NSData *utf8 = [urlStr dataUsingEncoding:NSUTF8StringEncoding];
-  const bool allowed =
+  bool allowed =
       utf8 != nil && nv_apple_webview_is_safe_url((const char *)utf8.bytes, utf8.length);
+  if (allowed && s != nil && s.isGuestRoute) {
+    allowed = nv_wv_is_allowed_guest_url(reqUrl, urlStr);
+  }
   decisionHandler(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
@@ -422,13 +408,31 @@ int32_t nv_webview_apple_create_session(
   }
   NSString *partitionStr = nil;
   NSUUID *partitionUuid = nil;
+  NvWebViewProxyParts routeParts;
+  memset(&routeParts, 0, sizeof(routeParts));
+  bool hasRoute = false;
   if (has_data_partition) {
-    if (!nv_apple_webview_is_valid_data_partition(data_partition, data_partition_len)) {
+    if (!data_partition || data_partition_len > NV_WEBVIEW_MAX_DATA_PARTITION_BYTES) {
       return NV_WEBVIEW_APPLE_INVALID_ARG;
     }
-    partitionStr = nv_wv_nsstring(data_partition, data_partition_len);
-    if (partitionStr == nil) return NV_WEBVIEW_APPLE_INVALID_ARG;
-    partitionUuid = nv_wv_partition_uuid(data_partition, data_partition_len);
+    if (ephemeral && data_partition_len >= 7u && memcmp(data_partition, "http://", 7u) == 0) {
+      if (!nv_webview_parse_proxy_uri(data_partition, data_partition_len, &routeParts)) {
+        return NV_WEBVIEW_APPLE_INVALID_ARG;
+      }
+      hasRoute = true;
+      partitionStr = nv_wv_nsstring(routeParts.partition, routeParts.partition_len);
+      if (partitionStr == nil) return NV_WEBVIEW_APPLE_INVALID_ARG;
+    } else {
+      if (!nv_apple_webview_is_valid_data_partition(data_partition, data_partition_len)) {
+        return NV_WEBVIEW_APPLE_INVALID_ARG;
+      }
+      partitionStr = nv_wv_nsstring(data_partition, data_partition_len);
+      if (partitionStr == nil) return NV_WEBVIEW_APPLE_INVALID_ARG;
+      partitionUuid = nv_wv_partition_uuid(data_partition, data_partition_len);
+    }
+  }
+  if (hasRoute && nsUrl != nil && !nv_wv_is_allowed_guest_url(nsUrl, trimmedUrl)) {
+    return NV_WEBVIEW_APPLE_INVALID_ARG;
   }
   NvWebViewAppleRegistryObj *obj = nv_wv_reg_obj(reg);
   __block uint32_t createdId = 0u;
@@ -450,14 +454,17 @@ int32_t nv_webview_apple_create_session(
         cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
       }
     }
+    if (hasRoute && !nv_wv_install_proxy(cfg.websiteDataStore, &routeParts)) return;
     cfg.defaultWebpagePreferences.allowsContentJavaScript = javascript_enabled ? YES : NO;
     NvWebViewAppleProxy *proxy = [[NvWebViewAppleProxy alloc] init];
     [cfg.userContentController addScriptMessageHandler:proxy name:@"nv"];
+    if (hasRoute) nv_wv_install_guest_scripts(cfg.userContentController, javascript_enabled);
 
     WKWebView *wv = [[WKWebView alloc] initWithFrame:CGRectZero configuration:cfg];
     wv.allowsBackForwardNavigationGestures = allows_back_forward ? YES : NO;
     if (uaStr != nil) wv.customUserAgent = uaStr;
     wv.navigationDelegate = proxy;
+    if (hasRoute) wv.UIDelegate = proxy;
 
     NvWebViewAppleSession *session = [[NvWebViewAppleSession alloc] init];
     session.sessionId = sid;
@@ -466,6 +473,7 @@ int32_t nv_webview_apple_create_session(
     session.allowsBackForward = allows_back_forward ? YES : NO;
     session.javascriptEnabled = javascript_enabled ? YES : NO;
     session.ephemeral = ephemeral ? YES : NO;
+    session.isGuestRoute = hasRoute ? YES : NO;
     session.dataPartition = partitionStr;
     session.webView = wv;
     session.contentController = cfg.userContentController;
@@ -476,10 +484,19 @@ int32_t nv_webview_apple_create_session(
 
     if (nsUrl != nil) {
       session.lastRequestedUrl = trimmedUrl;
-      [wv loadRequest:[NSURLRequest requestWithURL:nsUrl]];
+      session.pendingUrl = nsUrl;
+    }
+    if (hasRoute) {
+      nv_wv_attach_guest_content_rules(session);
+    } else {
+      [session flushPendingLoad];
     }
     createdId = sid;
   });
+  if (createdId == 0u) {
+    *out_session_id = 0u;
+    return NV_WEBVIEW_APPLE_UNSUPPORTED;
+  }
   *out_session_id = createdId;
   return NV_WEBVIEW_APPLE_OK;
 #else

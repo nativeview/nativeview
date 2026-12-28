@@ -55,6 +55,17 @@ impl DesktopApp for SurfaceApp {
         self.surface.dispatch_events(events)
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.surface.drain_pointer_capture_requests(sink);
+    }
+
     fn take_key_outcome(&mut self) -> KeyOutcome {
         self.surface.take_key_outcome()
     }

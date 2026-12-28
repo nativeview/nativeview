@@ -78,10 +78,33 @@ pub fn grapheme_boundaries_into(s: &str, out: &mut Vec<usize>) {
     out.push(s.len());
 }
 
+/// Returns a zero-allocation, single-pass borrowing iterator over `(byte_index, cluster)` UAX #29
+/// extended grapheme clusters in `s`.
+#[inline]
+pub fn grapheme_indices(s: &str) -> impl Iterator<Item = (usize, &str)> {
+    s.grapheme_indices(true)
+}
+
 /// Returns the number of UAX #29 extended grapheme clusters in `s`.
 #[inline]
 pub fn grapheme_count(s: &str) -> usize {
     s.graphemes(true).count()
+}
+
+/// Counts `(passed, total)` UAX #29 extended grapheme clusters in `s` relative to `rel_byte`
+/// with zero heap allocations: `passed` is the number of cluster starts strictly before `rel_byte`,
+/// and `total` is at least `1`.
+#[inline]
+pub fn grapheme_fraction_in(s: &str, rel_byte: usize) -> (usize, usize) {
+    let mut total = 0usize;
+    let mut passed = 0usize;
+    for (idx, _) in s.grapheme_indices(true) {
+        total += 1;
+        if idx < rel_byte {
+            passed += 1;
+        }
+    }
+    (passed, total.max(1))
 }
 
 /// Returns the prefix of `s` holding at most `max` UAX #29 extended grapheme clusters.

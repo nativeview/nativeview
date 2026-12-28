@@ -506,21 +506,7 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
     }
 }
 
-fn is_float_inner(inner: &TypeInner) -> bool {
-    matches!(
-        inner,
-        TypeInner::Scalar(Scalar {
-            kind: ScalarKind::Float,
-            ..
-        }) | TypeInner::Vector {
-            scalar: Scalar {
-                kind: ScalarKind::Float,
-                ..
-            },
-            ..
-        }
-    )
-}
+use super::usage::is_float_type as is_float_inner;
 
 enum BaseKind {
     Struct(Handle<Type>),

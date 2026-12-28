@@ -8,8 +8,8 @@ use nativeview_engine::ext::gesture::{
 use nativeview_engine::tracker::PointerType;
 
 use crate::spec::{
-    Composition as SpecComposition, FrameDemand, GestureCommandAction, GestureOutcome,
-    GesturePhase, GestureRecognizerState, GestureRelation, GestureSpecNode,
+    Composition as SpecComposition, FrameDemand, GestureOutcome, GesturePhase,
+    GestureRecognizerState, GestureRelation, GestureSpecNode,
     LongPressConfig as SpecLongPressConfig, ManualConfig as SpecManualConfig,
     OffsetRange as SpecOffsetRange, PanConfig as SpecPanConfig, PinchConfig as SpecPinchConfig,
     PointerFilter as SpecPointerFilter, PointerKind, PointerPhase,
@@ -18,28 +18,19 @@ use crate::spec::{
     TreePriority as SpecTreePriority,
 };
 use crate::{
-    ButtonMask, CommandAction, Composition, GestureEvent, GestureHandle, GestureSpec,
-    LongPressConfig, ManualConfig, NodeGestures, OffsetRange, PanConfig, PinchConfig,
-    PointerFilter, PointerKinds, RelationKind, RotateConfig, SwipeConfig, SwipeDirection,
-    TapConfig, TreePriority,
+    ButtonMask, Composition, GestureEvent, GestureHandle, GestureSpec, LongPressConfig,
+    ManualConfig, NodeGestures, OffsetRange, PanConfig, PinchConfig, PointerFilter, PointerKinds,
+    RelationKind, RotateConfig, SwipeConfig, SwipeDirection, TapConfig, TreePriority,
 };
 
 #[inline]
 pub(crate) fn to_pointer_type(k: PointerKind) -> PointerType {
-    match k {
-        PointerKind::Mouse => PointerType::Mouse,
-        PointerKind::Pen => PointerType::Pen,
-        PointerKind::Touch => PointerType::Touch,
-    }
+    PointerType::try_from_u8(k as u8).unwrap_or(PointerType::Mouse)
 }
 
 #[inline]
 pub(crate) fn from_pointer_type(k: PointerType) -> PointerKind {
-    match k {
-        PointerType::Mouse => PointerKind::Mouse,
-        PointerType::Pen => PointerKind::Pen,
-        PointerType::Touch => PointerKind::Touch,
-    }
+    PointerKind::from_repr(u32::from(k as u8)).unwrap_or(PointerKind::Mouse)
 }
 
 #[inline]
@@ -55,45 +46,24 @@ pub(crate) fn to_pointer_phase(p: PointerPhase) -> CorePointerPhase {
 
 #[inline]
 pub(crate) fn to_trackpad_kind(k: TrackpadKind) -> TrackpadGestureKind {
-    match k {
-        TrackpadKind::Magnify => TrackpadGestureKind::Magnify,
-        TrackpadKind::Rotate => TrackpadGestureKind::Rotate,
-    }
+    TrackpadGestureKind::try_from_u8((k as u8).wrapping_add(TrackpadGestureKind::Magnify as u8))
+        .unwrap_or(TrackpadGestureKind::Magnify)
 }
 
 #[inline]
 pub(crate) fn to_trackpad_phase(p: TrackpadPhase) -> NvTrackpadPhase {
-    match p {
-        TrackpadPhase::Began => NvTrackpadPhase::Began,
-        TrackpadPhase::Changed => NvTrackpadPhase::Changed,
-        TrackpadPhase::Ended => NvTrackpadPhase::Ended,
-        TrackpadPhase::Cancelled => NvTrackpadPhase::Cancelled,
-    }
+    NvTrackpadPhase::try_from_u8(p as u8).unwrap_or(NvTrackpadPhase::Began)
 }
 
 #[inline]
 pub(crate) fn from_gesture_phase(p: NvGesturePhase) -> GesturePhase {
-    match p {
-        NvGesturePhase::Undetermined => GesturePhase::Undetermined,
-        NvGesturePhase::Began => GesturePhase::Began,
-        NvGesturePhase::Active => GesturePhase::Active,
-        NvGesturePhase::Update => GesturePhase::Update,
-        NvGesturePhase::End => GesturePhase::End,
-        NvGesturePhase::Failed => GesturePhase::Failed,
-        NvGesturePhase::Cancelled => GesturePhase::Cancelled,
-    }
+    GesturePhase::from_repr(u32::from(p as u8)).unwrap_or(GesturePhase::Undetermined)
 }
 
 #[inline]
 pub(crate) fn from_gesture_state(s: GestureState) -> GestureRecognizerState {
-    match s {
-        GestureState::Undetermined => GestureRecognizerState::Undetermined,
-        GestureState::Began => GestureRecognizerState::Began,
-        GestureState::Active => GestureRecognizerState::Active,
-        GestureState::End => GestureRecognizerState::End,
-        GestureState::Failed => GestureRecognizerState::Failed,
-        GestureState::Cancelled => GestureRecognizerState::Cancelled,
-    }
+    GestureRecognizerState::from_repr(u32::from(s as u8))
+        .unwrap_or(GestureRecognizerState::Undetermined)
 }
 
 #[inline]
@@ -104,16 +74,6 @@ pub(crate) fn from_tick_demand(d: TickDemand) -> FrameDemand {
         TickDemand::AfterMs(delay_ms) => FrameDemand::AfterMs {
             delay_ms: u64::from(delay_ms),
         },
-    }
-}
-
-#[inline]
-pub(crate) fn to_command_action(a: GestureCommandAction) -> CommandAction {
-    match a {
-        GestureCommandAction::Begin => CommandAction::Begin,
-        GestureCommandAction::Activate => CommandAction::Activate,
-        GestureCommandAction::Fail => CommandAction::Fail,
-        GestureCommandAction::End => CommandAction::End,
     }
 }
 
@@ -307,7 +267,7 @@ pub(crate) fn from_gesture_event(target: u32, slot: u32, ev: GestureEvent) -> Op
             x: e.common.x, y: e.common.y,
             pointer_count: u32::from(e.common.pointer_count),
             timestamp_us: e.common.timestamp.0,
-            duration_ms: e.duration_ms,
+            duration_ms: e.duration_ms.raw(),
             pointer_kind: from_pointer_type(e.pointer_type),
         },
         GestureEvent::Pan(e) => GestureOutcome::Pan {

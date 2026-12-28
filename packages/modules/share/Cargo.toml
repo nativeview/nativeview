@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**", "/apple/Sources/NativeViewShareAppleCore/**", "/windows/core.c", "/windows/core.h", "/linux/core.c", "/linux/include/**", "/cxx/include/nv/share/validation.h"]
+include = ["/Cargo.toml", "/README.md", "/build.rs", "/docs/**", "/src/**", "/tests/**", "/benches/**", "/apple/Sources/NativeViewShareAppleCore/**", "/windows/core.c", "/windows/*.h", "/windows/include/**", "/linux/core.c", "/linux/include/**", "/cxx/include/nv/share/validation.h"]
 
 [package.metadata.docs.rs]
 features = ["spec"]
@@ -22,7 +22,7 @@ spec = []
 # Linux XDG Desktop Portal / xdg-email / xdg-open, Windows Win32 IDataTransferManagerInterop)
 # and Rust FFI wrapper (`NativeShare`). Leave disabled on pure-spec clients and dynamically
 # loaded app dylibs so only the host process links the OS core.
-native = []
+native = ["dep:tempfile"]
 # Opt-in NativeView DevTools share-sheet simulator plugin (`ViewDevToolsPlugin` + `NV02`).
 devtools = [
     "dep:nativeview-engine",
@@ -33,6 +33,7 @@ devtools = [
 ]
 
 [dependencies]
+tempfile = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, optional = true }
 nativeview-host-services = { workspace = true }

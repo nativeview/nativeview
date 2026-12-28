@@ -12,22 +12,23 @@ use cosmic_text::{fontdb, Family};
 /// CSS generic font-family slots that can be bound to concrete family names at runtime
 /// (for example, deterministic marketing/SVG exports binding `system-ui` and `sans-serif` to
 /// `"Inter"` and `monospace` / `ui-monospace` to `"JetBrains Mono"`).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GenericFamily {
     /// `system-ui`, `-apple-system`, `BlinkMacSystemFont`, `ui-sans-serif`.
-    SystemUi,
+    SystemUi = 0,
     /// `sans-serif`.
-    SansSerif,
+    SansSerif = 1,
     /// `serif`, `ui-serif`.
-    Serif,
+    Serif = 2,
     /// `monospace`.
-    Monospace,
+    Monospace = 3,
     /// `ui-monospace`.
-    UiMonospace,
+    UiMonospace = 4,
     /// `cursive`.
-    Cursive,
+    Cursive = 5,
     /// `fantasy`.
-    Fantasy,
+    Fantasy = 6,
 }
 
 impl GenericFamily {
@@ -35,15 +36,7 @@ impl GenericFamily {
 
     #[inline]
     const fn index(self) -> usize {
-        match self {
-            Self::SystemUi => 0,
-            Self::SansSerif => 1,
-            Self::Serif => 2,
-            Self::Monospace => 3,
-            Self::UiMonospace => 4,
-            Self::Cursive => 5,
-            Self::Fantasy => 6,
-        }
+        self as usize
     }
 
     /// Maps this generic slot to the corresponding `cosmic_text::Family` fallback enum.

@@ -54,6 +54,37 @@ pub const ALL_TABLE_SEMANTICS_ATTRS: [&str; 7] = [
     "aria-sort",
 ];
 
+nativeview_store::word_newtype! {
+    /// 1-based WAI-ARIA table row or column index (`0` = unset).
+    pub struct AriaTableIndex(pub u32);
+}
+
+impl AriaTableIndex {
+    /// Unset table coordinate (`0`).
+    pub const UNSET: Self = Self(0);
+
+    /// Returns the raw 1-based coordinate (`0` = unset).
+    #[inline(always)]
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the raw 1-based coordinate (`0` = unset).
+    #[inline(always)]
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// Encodes the coordinate into its wire `u32` word representation.
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_word(self) -> u32 {
+        self.0
+    }
+}
+
 /// Cross-platform table/grid ARIA & AccessKit semantics (`nv.table_semantics`).
 ///
 /// Kept separate from `nativeview_tables::tables::Accessibility` so non-table nodes carry zero table
@@ -70,10 +101,10 @@ pub struct TableSemantics {
     pub col_count: u32,
     /// 1-based row index (`0` = unset; maps to `aria-rowindex` / 0-based AccessKit `row_index`).
     #[effect(semantics)]
-    pub row_index: u32,
+    pub row_index: AriaTableIndex,
     /// 1-based column index (`0` = unset; maps to `aria-colindex` / 0-based AccessKit `column_index`).
     #[effect(semantics)]
-    pub col_index: u32,
+    pub col_index: AriaTableIndex,
     /// Row span (`0` or `1` = unset; maps to `aria-rowspan` / AccessKit `row_span`).
     #[effect(semantics)]
     pub row_span: u16,
@@ -94,8 +125,8 @@ impl TableSemanticsRef<'_> {
         for (attr, val) in [
             ("aria-rowcount", self.row_count()),
             ("aria-colcount", self.col_count()),
-            ("aria-rowindex", self.row_index()),
-            ("aria-colindex", self.col_index()),
+            ("aria-rowindex", self.row_index().raw()),
+            ("aria-colindex", self.col_index().raw()),
         ] {
             if val > 0 {
                 emit(attr, nativeview_abi::num::format_u64(&mut buf, u64::from(val)));
@@ -140,13 +171,13 @@ pub(crate) fn apply_table_semantics(
         h.write(&[43]);
         hash_u32(h, cc);
     }
-    let ri = ts.row_index();
+    let ri = ts.row_index().raw();
     if ri > 0 {
         node.set_row_index((ri - 1) as usize);
         h.write(&[44]);
         hash_u32(h, ri);
     }
-    let ci = ts.col_index();
+    let ci = ts.col_index().raw();
     if ci > 0 {
         node.set_column_index((ci - 1) as usize);
         h.write(&[45]);
@@ -187,7 +218,7 @@ mod tests {
     use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
     use nativeview_tables::tables::{Accessibility, AriaRole, CORE_TABLE_DESCS};
 
-    use super::{AriaSortDirection, TableSemantics, TableSortDirection};
+    use super::{AriaSortDirection, AriaTableIndex, TableSemantics, TableSortDirection};
     use crate::geometry::A11yGeometryProvider;
     use crate::{AccessKitTreeBridge, StoreEpoch};
 
@@ -200,7 +231,7 @@ mod tests {
 
     #[test]
     fn table_semantics_is_sparse_module_table_outside_core_and_keeps_accessibility_compact() {
-        assert_eq!(Accessibility::DESC.defaults.len(), 13);
+        assert_eq!(Accessibility::DESC.defaults.len(), 15);
         assert!(
             !CORE_TABLE_DESCS.iter().any(|d| d.key == TableSemantics::KEY),
             "TableSemantics must live in nativeview-accessibility, not CORE_TABLE_DESCS"
@@ -216,8 +247,8 @@ mod tests {
             tx.edit::<TableSemantics>(n)
                 .row_count(10)
                 .col_count(4)
-                .row_index(2)
-                .col_index(3)
+                .row_index(AriaTableIndex(2))
+                .col_index(AriaTableIndex(3))
                 .row_span(2)
                 .col_span(3)
                 .sort(Some(AriaSortDirection::Ascending));
@@ -228,8 +259,8 @@ mod tests {
         let row = store.try_row::<TableSemantics>(n).expect("TableSemantics row");
         assert_eq!(row.row_count(), 10);
         assert_eq!(row.col_count(), 4);
-        assert_eq!(row.row_index(), 2);
-        assert_eq!(row.col_index(), 3);
+        assert_eq!(row.row_index(), AriaTableIndex(2));
+        assert_eq!(row.col_index(), AriaTableIndex(3));
         assert_eq!(row.row_span(), 2);
         assert_eq!(row.col_span(), 3);
         assert_eq!(row.sort(), Some(AriaSortDirection::Ascending));
@@ -251,13 +282,13 @@ mod tests {
 
             let row = tx.create();
             tx.edit::<Accessibility>(row).role(Some(AriaRole::Row));
-            tx.edit::<TableSemantics>(row).row_index(1);
+            tx.edit::<TableSemantics>(row).row_index(AriaTableIndex(1));
 
             let th = tx.create();
             tx.edit::<Accessibility>(th).role(Some(AriaRole::ColumnHeader));
             tx.edit::<TableSemantics>(th)
-                .row_index(1)
-                .col_index(2)
+                .row_index(AriaTableIndex(1))
+                .col_index(AriaTableIndex(2))
                 .row_span(2)
                 .col_span(3)
                 .sort(Some(AriaSortDirection::Ascending));

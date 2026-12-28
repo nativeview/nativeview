@@ -5,20 +5,12 @@ public enum NvTextRes {
     public static let kind: Key64 = NvTables.Typography.fontFamilyResourceKind
     public static let maxBytes: Int = Int(nvResTextMaxBytes)
 
-    @inline(__always)
-    private static func loadU32(_ bytes: UnsafeRawBufferPointer, at off: Int) -> UInt32 {
-        UInt32(bytes[off])
-            | (UInt32(bytes[off + 1]) << 8)
-            | (UInt32(bytes[off + 2]) << 16)
-            | (UInt32(bytes[off + 3]) << 24)
-    }
-
     /// Validates an `nv.res.text` payload and returns a zero-copy borrowed UTF-8 byte slice
     /// (`bytes[4 ..< 4 + byteLen]`), or `nil` on malformed alignment, lying length, non-zero pad
     /// bytes, oversized length, or invalid UTF-8.
     public static func decodeBytes(_ bytes: UnsafeRawBufferPointer) -> UnsafeRawBufferPointer? {
         guard (bytes.count & 3) == 0, bytes.count >= 4 else { return nil }
-        let lenU32 = loadU32(bytes, at: 0)
+        let lenU32 = NvLittleEndian.loadU32(bytes, at: 0)
         guard lenU32 <= nvResTextMaxBytes else { return nil }
         let len = Int(lenU32)
         let padded = (len + 3) & ~3

@@ -10,9 +10,15 @@ use crate::state::{navigate_to, use_docs_state, DocsState};
 
 fn open_first_match(state: DocsState, root_slug: Option<&str>) {
     let target = state.with_untracked(|s| {
-        let items = s.config.scoped_sidebar_items(&s.site.nav.items, root_slug);
+        let locale_items = crate::locale::filter_nav_for_locale(
+            &s.site.nav.items,
+            &s.config.locales,
+            Some(s.config.default_locale_code()),
+            &s.locale,
+        );
+        let items = s.config.scoped_sidebar_items(&locale_items, root_slug);
         let hits = filter_nodes(&items, s.sidebar.filter());
-        first_route(&hits).map(|r| s.config.docs_route_for_content(r))
+        first_route(&hits).map(|r| s.localized_route_for_content(r))
     });
     if let Some(route) = target {
         navigate_to(state, route);

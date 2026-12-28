@@ -232,6 +232,35 @@ impl Framing {
         self.view_box.is_full() && self.position.sanitized() == ObjectPosition::CENTER
     }
 
+    /// Appends CSS `object-position` (when not centered) and `object-view-box` (when not the whole
+    /// content) for `self` into `out`. Writes nothing and allocates nothing when [`Self::is_plain`].
+    #[inline]
+    pub fn write_css_position_and_view_box(self, out: &mut String) {
+        if self.is_plain() {
+            return;
+        }
+        let pos = self.position.sanitized();
+        if pos != ObjectPosition::CENTER {
+            out.push_str("object-position:");
+            write_css_pct(pos.x * 100.0, out);
+            out.push(' ');
+            write_css_pct(pos.y * 100.0, out);
+            out.push(';');
+        }
+        let vb = self.view_box;
+        if !vb.is_full() {
+            out.push_str("object-view-box:xywh(");
+            write_css_pct(vb.x * 100.0, out);
+            out.push(' ');
+            write_css_pct(vb.y * 100.0, out);
+            out.push(' ');
+            write_css_pct(vb.w.max(0.0) * 100.0, out);
+            out.push(' ');
+            write_css_pct(vb.h.max(0.0) * 100.0, out);
+            out.push_str(");");
+        }
+    }
+
     /// Size `(w, h)` of a `(content_w, content_h)` framed part scaled into a `(box_w, box_h)` box.
     #[inline]
     pub(crate) fn fitted_size(self, box_w: f32, box_h: f32, content_w: f32, content_h: f32) -> (f32, f32) {
@@ -250,5 +279,71 @@ impl From<ImageFit> for Framing {
     #[inline]
     fn from(fit: ImageFit) -> Self {
         Self::new(fit)
+    }
+}
+
+/// Formats `pct` as a compact CSS percentage (`0%`, `-12.5%`, `33.33%`) with at most 2 decimals.
+fn write_css_pct(pct: f32, out: &mut String) {
+    use core::fmt::Write as _;
+    let scaled = (f64::from(pct) * 100.0).round() as i64;
+    if scaled == 0 {
+        out.push_str("0%");
+        return;
+    }
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let whole = abs / 100;
+    let frac = abs % 100;
+    let _ = write!(out, "{whole}");
+    if frac != 0 {
+        out.push('.');
+        if frac % 10 == 0 {
+            let _ = write!(out, "{}", frac / 10);
+        } else {
+            let _ = write!(out, "{frac:02}");
+        }
+    }
+    out.push('%');
+}
+
+#[cfg(test)]
+mod css_tests {
+    use super::*;
+
+    fn css(framing: Framing) -> String {
+        let mut out = String::new();
+        framing.write_css_position_and_view_box(&mut out);
+        out
+    }
+
+    #[test]
+    fn write_css_position_and_view_box_handles_plain_aligned_cropped_and_non_finite() {
+        assert_eq!(css(Framing::new(ImageFit::Cover)), "");
+        assert_eq!(
+            css(Framing::new(ImageFit::Cover).with_position(ObjectPosition::new(0.0, 1.0))),
+            "object-position:0% 100%;"
+        );
+        assert_eq!(
+            css(Framing::new(ImageFit::Contain).with_view_box(ViewBox::grid_cell(4, 2, 1, 1))),
+            "object-view-box:xywh(25% 50% 25% 50%);"
+        );
+        assert_eq!(
+            css(Framing::new(ImageFit::Fill)
+                .with_view_box(ViewBox::new(-0.125, 0.0, 1.25, 0.5))
+                .with_position(ObjectPosition::new(0.25, 0.5))),
+            "object-position:25% 50%;object-view-box:xywh(-12.5% 0% 125% 50%);"
+        );
+        assert_eq!(
+            css(Framing::new(ImageFit::Fill).with_view_box(ViewBox::new(0.0, 0.0, -1.0, 1.0))),
+            "object-view-box:xywh(0% 0% 0% 100%);"
+        );
+        assert_eq!(
+            css(Framing::new(ImageFit::Fill)
+                .with_view_box(ViewBox::new(f32::NAN, 0.0, 0.5, 0.5))
+                .with_position(ObjectPosition::new(f32::INFINITY, 0.5))),
+            ""
+        );
     }
 }

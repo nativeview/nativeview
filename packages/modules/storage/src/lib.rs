@@ -55,9 +55,9 @@ use nativeview_codec::{CodecError, DEFAULT_MAX_ITEMS};
 
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
 pub use channel::{
-    validate_broadcast_payload_len, validate_channel_name, BroadcastChannel, BroadcastMessage,
-    BroadcastPayload, BroadcastSubscription, LocalBroadcastHub, MAX_BROADCAST_PAYLOAD_BYTES,
-    MAX_CHANNEL_NAME_LEN,
+    validate_broadcast_payload_len, validate_channel_name, BroadcastChannel, BroadcastEndpointId,
+    BroadcastMessage, BroadcastPayload, BroadcastSubscription, LocalBroadcastHub,
+    MAX_BROADCAST_PAYLOAD_BYTES, MAX_CHANNEL_NAME_LEN,
 };
 pub use cookies::{
     cookie_path_matches, decode_cookie_value, encode_cookie_value, format_http_date,
@@ -116,6 +116,13 @@ pub enum StorageError {
     Corrupt(String),
     /// Internal storage manager failure.
     Internal(String),
+}
+
+pub(crate) fn check_storage_available(unavailable: &Option<String>) -> Result<(), StorageError> {
+    if let Some(reason) = unavailable {
+        return Err(StorageError::Unavailable(reason.clone()));
+    }
+    Ok(())
 }
 
 impl From<std::io::Error> for StorageError {

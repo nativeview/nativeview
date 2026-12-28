@@ -505,6 +505,10 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
         self.inner.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.inner.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
@@ -522,6 +526,10 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
 
     fn notify_memory_pressure(&mut self, level: nativeview_abi::MemoryPressureLevel) {
         self.inner.surface_mut().notify_memory_pressure(level);
+    }
+
+    fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) {
+        self.inner.set_host_text_measurer(measurer);
     }
 
     fn install_tick_hooks(&mut self, hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {

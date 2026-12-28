@@ -258,17 +258,16 @@ pub(crate) fn point_in_text_foreground<R: crate::scene::ResponsivePatches + ?Siz
     measurer: &dyn TextMeasurer,
     paragraphs: Option<&crate::ParagraphStore>,
     cascade: &crate::scene::StyleCascade<'_, R>,
+    insets: (f32, f32, f32, f32),
     id: NodeId,
-    wx: f32,
-    wy: f32,
-    rect: LayoutRect,
-    pt: (f32, f32),
+    wx: f32, wy: f32,
+    rect: LayoutRect, pt: (f32, f32),
 ) -> bool {
     if let Some(para) = paragraphs.and_then(|p| p.paragraph_view(store, id)) {
         if para.text.len == 0 || para.run_count == 0 {
             return false;
         }
-        let (cl, ct, cr, cb) = cascade.paragraph_content_insets(store, id, rect.width);
+        let (cl, ct, cr, cb) = insets;
         let content_w = (rect.width - cl - cr).max(0.0);
         let content_h = (rect.height - ct - cb).max(0.0);
         let (tw, th) = measurer.measure_paragraph(&para, Some(content_w));

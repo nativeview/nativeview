@@ -6,29 +6,7 @@ use crate::route::Routable;
 
 use super::views::Views;
 
-/// Wire-compatible navigation transition kind (matches navigation packet byte `[9]`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
-pub enum NavigationAction {
-    /// Passive state snapshot broadcast without mutating history.
-    Snapshot = 0,
-    /// Pushed a new route onto the history stack.
-    Push = 1,
-    /// Replaced the current route entry in place.
-    Replace = 2,
-    /// Popped or stepped backward in history.
-    Pop = 3,
-    /// Popped all entries back to the root entry.
-    PopToRoot = 4,
-    /// Switched the active tab.
-    SwitchTab = 5,
-    /// Applied an inbound deep-link route.
-    DeepLink = 6,
-    /// Opened a modal overlay route.
-    OpenModal = 7,
-    /// Dismissed the top-most modal overlay.
-    DismissModal = 8,
-}
+pub use crate::spec::NavigationAction;
 
 /// Errors returned when a navigation transition is rejected or out of bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]

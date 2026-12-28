@@ -25,6 +25,7 @@ Options:
   --no-ws                 Disable WebSocket hot-reload client
   --width <cols>          Headless terminal width in cells (default: 80)
   --height <rows>         Headless terminal height in cells (default: 24)
+  --screen-reader         Append plain-text accessibility announcements (also NV_TUI_SCREEN_READER=1)
   --inline                Render inline in the normal terminal scrollback buffer (no alt screen)
   --max-rows <rows>       Maximum inline view height in rows (enables --inline)
   --screenshot <path>     Render headlessly to a UTF-8 cell-grid text file (`-` for stdout) and exit
@@ -42,6 +43,7 @@ pub(crate) struct CliConfig {
     pub(crate) ws_url: Option<String>,
     pub(crate) width: u16,
     pub(crate) height: u16,
+    pub(crate) screen_reader: bool,
     pub(crate) inline: bool,
     pub(crate) max_rows: Option<u16>,
     pub(crate) screenshot_path: Option<PathBuf>,
@@ -88,6 +90,7 @@ where
     let mut disable_ws = false;
     let mut width = DEFAULT_COLS;
     let mut height = DEFAULT_ROWS;
+    let mut screen_reader = false;
     let mut inline = false;
     let mut max_rows: Option<u16> = None;
     let mut screenshot_path: Option<PathBuf> = None;
@@ -116,6 +119,7 @@ where
             }
             "--width" => width = parse_pos_u16(&mut iter, "--width")?,
             "--height" => height = parse_pos_u16(&mut iter, "--height")?,
+            "--screen-reader" => screen_reader = true,
             "--inline" => inline = true,
             "--max-rows" => {
                 max_rows = Some(parse_pos_u16(&mut iter, "--max-rows")?);
@@ -159,6 +163,7 @@ where
         ws_url,
         width,
         height,
+        screen_reader,
         inline,
         max_rows,
         screenshot_path,

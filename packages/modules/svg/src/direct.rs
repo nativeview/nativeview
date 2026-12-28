@@ -30,7 +30,8 @@ impl SvgHybrid for DirectSvgEngine {
     fn parse_markup(markup: &str) -> Result<Vec<u8>, NvModStatus> {
         #[cfg(feature = "markup")]
         {
-            let pic = SvgPicture::from_markup(markup).map_err(|_| NvModStatus::InvalidArg)?;
+            let pic =
+                SvgPicture::from_markup_uncached(markup).map_err(|_| NvModStatus::InvalidArg)?;
             let mut words = Vec::new();
             if !pic.write_words(&mut words) {
                 return Err(NvModStatus::Codec);

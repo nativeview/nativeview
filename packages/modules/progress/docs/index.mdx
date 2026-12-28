@@ -74,16 +74,25 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
+```swift title="Swift (iOS/macOS via NativeViewApple; watchOS via NativeViewWatchOS)"
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
-// Or import NativeViewProgressSwiftUI and call registry.register(NvProgressOverlayComponent()).
+// Or import NativeViewProgressWatchOS and call registry.register(NvProgressOverlayComponent()).
 // NativeViewProgressApple also exports NvProgressView and NvProgressModel.
 
 let controller = try NvSurfaceController(
     dylibPath: "/path/to/libmy_app.dylib",
     components: NvStandardComponents.makeRegistry()
 )
+#else
+import NativeViewApple
+
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "ProgressDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
+)
+#endif
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose or Android Views)"
@@ -331,7 +340,7 @@ Every host leaf consumes the `nv.progress` table schema directly, evaluates iden
 | **Skia** | `nativeview-progress-skia` (`ProgressSkiaSystem`) | Rounded pill track and filled bar on `SkiaCanvas` (inset by padding/border) | Centered indeterminate capsule (`35%` width) | Evaluates timer interval per frame (`is_time_varying`); `with_fixed_now` for deterministic snapshots |
 | **macOS (AppKit)** | `nv::progress_apple` (`Plugin.mm`) | `NSProgressIndicator` (`NvMacProgressIndicator`) | Switches to `NSProgressIndicatorStyleSpinning` when `width <= height * 1.5 && height >= 16`; pauses when hidden or off-window | Native AppKit accessibility; host timer sync |
 | **iOS / visionOS (UIKit)** | `nv::progress_apple` (`Plugin.mm`) | `UIProgressView` (determinate/timer) | `UIActivityIndicatorView` (`NvIosActivityIndicator`), pausing when hidden or off-window | Native UIKit accessibility; host timer sync |
-| **Apple SwiftUI** | `NativeViewProgressApple` & `NativeViewProgressSwiftUI` | `ProgressView(value:total:)` / `ProgressView(timerInterval:countsDown:)` | `ProgressView()` (`.linear` for wide/short frames, circular spinner otherwise) | Native `timerInterval` support (`snapshotEpochS` for WidgetKit); forwards label, value, and hint |
+| **Apple SwiftUI** | `NativeViewProgressApple` & `NativeViewProgressWatchOS` | `ProgressView(value:total:)` / `ProgressView(timerInterval:countsDown:)` | `ProgressView()` (`.linear` for wide/short frames, circular spinner otherwise) | Native `timerInterval` support (`snapshotEpochS` for WidgetKit); forwards label, value, and hint |
 | **Android Views** | `io.github.nativeview.modules.progress` (`NvProgressAndroidComponent`) | Horizontal `android.widget.ProgressBar` (1000-step range) + `ProgressRemoteViews` for App Widgets | Native `ProgressBar.setIndeterminate(true)` with `indeterminateTintList` | Coalesced 1 Hz main-looper ticker; `withFixedNow` for deterministic tests |
 | **Android Jetpack Compose** | `NvProgressComposeComponent` | Material 3 `LinearProgressIndicator` | Material 3 indeterminate `LinearProgressIndicator` | `NvComposeSecondTicker` + `ProgressBarRangeInfo` semantics |
 | **Linux (GTK4)** | `nv::progress_gtk` (`GtkProgressComponent`) | `GtkProgressBar` with scoped CSS for trough/progress tint, border, and radius | Native `GtkProgressBar` pulse mode | `GTK_ACCESSIBLE_ROLE_PROGRESS_BAR`; `GtkFixed` container deferral for visual children |

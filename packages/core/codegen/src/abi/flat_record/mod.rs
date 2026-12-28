@@ -7,12 +7,17 @@
 //! verdict and values, and every host suite reads them.
 
 mod model;
+mod probes;
+mod validate;
 pub mod vectors;
 
 use askama::Template;
 use nativeview_codec::FlatRecordDesc;
 
-use model::{CXX as CXX_LANG, DART as DART_LANG, Field, JAVA as JAVA_LANG, Lang, Record, SWIFT as SWIFT_LANG, TS as TS_LANG};
+use model::{
+    CXX as CXX_LANG, DART as DART_LANG, Field, JAVA as JAVA_LANG, Lang, Record,
+    SWIFT as SWIFT_LANG, TS as TS_LANG,
+};
 
 use super::{CXX, DART, JAVA, SWIFT, TS, render};
 use crate::abi::flat_op::ScalarKind;
@@ -99,15 +104,23 @@ record_templates! {
 }
 
 impl JavaRecord<'_> {
-    /// [`Self::members`] and the list's words.
+    /// [`Self::members`] plus any list words and word-slice backing arrays.
     fn stored(&self) -> Vec<(&'static str, String)> {
         let mut out = self.members();
         out.extend(self.r.list.iter().map(|_| ("int[]", "items".to_owned())));
+        if self.r.slices.is_some() {
+            out.push(("int[]", "sliceEnds".to_owned()));
+            out.push(("byte[]", "sliceBytes".to_owned()));
+        }
         out
     }
 
     fn params(&self) -> String {
-        let out: Vec<String> = self.stored().iter().map(|(ty, name)| format!("{ty} {name}")).collect();
+        let out: Vec<String> = self
+            .stored()
+            .iter()
+            .map(|(ty, name)| format!("{ty} {name}"))
+            .collect();
         out.join(", ")
     }
 
@@ -119,16 +132,30 @@ impl JavaRecord<'_> {
     /// Statements that read `f` (`byte` / `word`: plus this offset) of the item at byte `p`, check it
     /// as `var` and store the value to report in `out`, where the item starts at `o`.
     fn item_word(&self, f: &Field, byte: &str, word: &str, var: &str) -> Vec<String> {
-        let sum = |parts: [&str; 3]| parts.into_iter().filter(|p| !p.is_empty() && *p != "0").collect::<Vec<_>>().join(" + ");
+        let sum = |parts: [&str; 3]| {
+            parts
+                .into_iter()
+                .filter(|p| !p.is_empty() && *p != "0")
+                .collect::<Vec<_>>()
+                .join(" + ")
+        };
         let from = sum(["p", &f.at.to_string(), byte]);
         let to = sum(["o", &(f.at / 4).to_string(), word]);
-        let (ty, get) = if f.is_float() { ("float", "getFloat") } else { ("int", "getInt") };
+        let (ty, get) = if f.is_float() {
+            ("float", "getFloat")
+        } else {
+            ("int", "getInt")
+        };
         let mut out = vec![format!("final {ty} {var} = buf.{get}({from});")];
         if f.is_checked() {
             out.push(format!("if ({}) return null;", f.bad(&Self::LANG, var)));
         }
         let value = f.clamp(&Self::LANG, var);
-        let value = if f.is_float() { format!("Float.floatToRawIntBits({value})") } else { value };
+        let value = if f.is_float() {
+            format!("Float.floatToRawIntBits({value})")
+        } else {
+            value
+        };
         out.push(format!("out[{to}] = {value};"));
         out
     }
@@ -136,8 +163,10 @@ impl JavaRecord<'_> {
     /// Whether [`Self::stored`] member `name` of type `ty` equals `o`'s; floats compare by bits.
     fn same(&self, ty: &str, name: &str) -> String {
         match ty {
-            "float" => format!("Float.floatToRawIntBits({name}) == Float.floatToRawIntBits(o.{name})"),
-            "int[]" => format!("Arrays.equals({name}, o.{name})"),
+            "float" => {
+                format!("Float.floatToRawIntBits({name}) == Float.floatToRawIntBits(o.{name})")
+            }
+            "int[]" | "byte[]" => format!("Arrays.equals({name}, o.{name})"),
             "String" => format!("Objects.equals({name}, o.{name})"),
             _ => format!("{name} == o.{name}"),
         }
@@ -146,7 +175,7 @@ impl JavaRecord<'_> {
     fn hash(&self, ty: &str, name: &str) -> String {
         match ty {
             "float" => format!("Float.floatToRawIntBits({name})"),
-            "int[]" => format!("Arrays.hashCode({name})"),
+            "int[]" | "byte[]" => format!("Arrays.hashCode({name})"),
             "String" => format!("Objects.hashCode({name})"),
             "boolean" => format!("({name} ? 1 : 0)"),
             _ => name.to_owned(),
@@ -155,20 +184,50 @@ impl JavaRecord<'_> {
 }
 
 impl DartRecord<'_> {
+    fn needs_data(&self) -> bool {
+        self.r.list.is_some() || self.r.slices.is_some()
+    }
+
     fn params(&self) -> String {
-        let mut out: Vec<String> = self.members().iter().map(|(_, name)| format!("this.{name}")).collect();
-        out.extend(self.r.list.iter().map(|_| "this._data, this._items".to_owned()));
+        let mut out: Vec<String> = self
+            .members()
+            .iter()
+            .map(|(_, name)| format!("this.{name}"))
+            .collect();
+        if self.needs_data() {
+            out.push("this._data".to_owned());
+        }
+        if self.r.list.is_some() {
+            out.push("this._items".to_owned());
+        }
+        if self.r.slices.is_some() {
+            out.push("this._bytes".to_owned());
+            out.push("this._slicesTable".to_owned());
+        }
         out.join(", ")
     }
 
     fn args(&self) -> String {
         let mut out: Vec<String> = self.members().into_iter().map(|(_, name)| name).collect();
-        out.extend(self.r.list.iter().map(|_| "data, items".to_owned()));
+        if self.needs_data() {
+            out.push("data".to_owned());
+        }
+        if self.r.list.is_some() {
+            out.push("items".to_owned());
+        }
+        if self.r.slices.is_some() {
+            out.push("bytes".to_owned());
+            out.push("slicesTable".to_owned());
+        }
         out.join(", ")
     }
 }
 
 impl TsRecord<'_> {
+    fn needs_view(&self) -> bool {
+        self.r.list.is_some() || self.r.slices.is_some()
+    }
+
     /// The public members the constructor sets: `(type, name)`.
     fn ts_members(&self) -> Vec<(&'static str, &str)> {
         let r = self.r;
@@ -183,14 +242,40 @@ impl TsRecord<'_> {
     }
 
     fn ts_params(&self) -> String {
-        let mut out: Vec<String> = self.ts_members().iter().map(|(ty, name)| format!("{name}: {ty}")).collect();
-        out.extend(self.r.list.iter().map(|_| "view: DataView, items: number".to_owned()));
+        let mut out: Vec<String> = self
+            .ts_members()
+            .iter()
+            .map(|(ty, name)| format!("{name}: {ty}"))
+            .collect();
+        if self.needs_view() {
+            out.push("view: DataView".to_owned());
+        }
+        if self.r.list.is_some() {
+            out.push("items: number".to_owned());
+        }
+        if self.r.slices.is_some() {
+            out.push("raw: Uint8Array".to_owned());
+            out.push("slicesTable: number".to_owned());
+        }
         out.join(", ")
     }
 
     fn ts_args(&self) -> String {
-        let mut out: Vec<&str> = self.ts_members().into_iter().map(|(_, name)| name).collect();
-        out.extend(self.r.list.iter().flat_map(|_| ["view", "items"]));
+        let mut out: Vec<&str> = self
+            .ts_members()
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        if self.needs_view() {
+            out.push("view");
+        }
+        if self.r.list.is_some() {
+            out.push("items");
+        }
+        if self.r.slices.is_some() {
+            out.push("bytes");
+            out.push("slicesTable");
+        }
         out.join(", ")
     }
 }
@@ -220,7 +305,10 @@ pub fn generate_flat_record_files(
             &SwiftRecord { r },
             format!("{SWIFT}/Sources/NativeViewHost/Nv{name}View.generated.swift"),
         )?);
-        files.push(render(&TsRecord { r }, format!("{TS}/src/generated/nv_{snake}.generated.ts"))?);
+        files.push(render(
+            &TsRecord { r },
+            format!("{TS}/src/generated/nv_{snake}.generated.ts"),
+        )?);
     }
     Ok(files)
 }

@@ -31,7 +31,14 @@ pub(crate) enum CommitError {
 
 impl CommitError {
     fn with_rollback(self, rollback_errors: Vec<String>) -> Self {
-        if rollback_errors.is_empty() { self } else { Self::Io(format!("{self}; rollback failures: {}", rollback_errors.join("; "))) }
+        if rollback_errors.is_empty() {
+            self
+        } else {
+            Self::Io(format!(
+                "{self}; rollback failures: {}",
+                rollback_errors.join("; ")
+            ))
+        }
     }
 }
 
@@ -94,9 +101,20 @@ enum PreparedOp {
 }
 
 enum CommittedOp {
-    Overwritten { path: PathBuf, backup: Vec<u8>, perms: Permissions },
-    Created { path: PathBuf, created_dirs: Vec<PathBuf> },
-    Deleted { path: PathBuf, backup: Vec<u8>, perms: Permissions },
+    Overwritten {
+        path: PathBuf,
+        backup: Vec<u8>,
+        perms: Permissions,
+    },
+    Created {
+        path: PathBuf,
+        created_dirs: Vec<PathBuf>,
+    },
+    Deleted {
+        path: PathBuf,
+        backup: Vec<u8>,
+        perms: Permissions,
+    },
 }
 
 /// Core commit implementation with injectable `rename` / `create_link` / `remove` hooks for
@@ -131,10 +149,11 @@ where
                     Ok(false) => {}
                     Err(err) => {
                         let rb = cleanup_prepared(&prepared);
-                        return Err(
-                            CommitError::Io(format!("cannot stat {}: {err}", path.display()))
-                                .with_rollback(rb),
-                        );
+                        return Err(CommitError::Io(format!(
+                            "cannot stat {}: {err}",
+                            path.display()
+                        ))
+                        .with_rollback(rb));
                     }
                 }
                 let created_dirs = match ensure_parent_dirs(path) {
@@ -159,7 +178,11 @@ where
                     }
                 }
             }
-            DiskOp::Replace { path, expected, text } => {
+            DiskOp::Replace {
+                path,
+                expected,
+                text,
+            } => {
                 let perms = match check_writable_metadata(path) {
                     Ok(p) => p,
                     Err(err) => {
@@ -221,53 +244,77 @@ where
     let mut iter = prepared.into_iter();
     while let Some(op) = iter.next() {
         match op {
-            PreparedOp::Create { path, tmp_path, created_dirs } => {
-                match create_fn(&tmp_path, &path) {
-                    Ok(()) => {
-                        let _ = fs::remove_file(&tmp_path);
-                        if !created_dirs.is_empty() {
-                            outcome.created_dirs.push((path.clone(), created_dirs.clone()));
-                        }
-                        committed.push(CommittedOp::Created { path, created_dirs });
+            PreparedOp::Create {
+                path,
+                tmp_path,
+                created_dirs,
+            } => match create_fn(&tmp_path, &path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    if !created_dirs.is_empty() {
+                        outcome
+                            .created_dirs
+                            .push((path.clone(), created_dirs.clone()));
                     }
-                    Err(err) => {
-                        let _ = fs::remove_file(&tmp_path);
-                        let primary = if err.kind() == ErrorKind::AlreadyExists {
-                            CommitError::FileExists(path)
-                        } else {
-                            CommitError::Io(format!("cannot create {}: {err}", path.display()))
-                        };
-                        return Err(abort_phase2(iter, committed, &created_dirs, primary));
-                    }
+                    committed.push(CommittedOp::Created { path, created_dirs });
                 }
-            }
-            PreparedOp::Replace { path, tmp_path, backup, perms } => {
+                Err(err) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    let primary = if err.kind() == ErrorKind::AlreadyExists {
+                        CommitError::FileExists(path)
+                    } else {
+                        CommitError::Io(format!("cannot create {}: {err}", path.display()))
+                    };
+                    return Err(abort_phase2(iter, committed, &created_dirs, primary));
+                }
+            },
+            PreparedOp::Replace {
+                path,
+                tmp_path,
+                backup,
+                perms,
+            } => {
                 if let Err(primary) = recheck_unchanged(&path, &backup) {
                     let _ = fs::remove_file(&tmp_path);
                     return Err(abort_phase2(iter, committed, &[], primary));
                 }
                 match rename_fn(&tmp_path, &path) {
                     Ok(()) => {
-                        committed.push(CommittedOp::Overwritten { path, backup, perms });
+                        committed.push(CommittedOp::Overwritten {
+                            path,
+                            backup,
+                            perms,
+                        });
                     }
                     Err(err) => {
                         let _ = fs::remove_file(&tmp_path);
-                        let primary = CommitError::Io(format!("cannot commit {}: {err}", path.display()));
+                        let primary =
+                            CommitError::Io(format!("cannot commit {}: {err}", path.display()));
                         return Err(abort_phase2(iter, committed, &[], primary));
                     }
                 }
             }
-            PreparedOp::Delete { path, backup, perms, prune_dirs } => {
+            PreparedOp::Delete {
+                path,
+                backup,
+                perms,
+                prune_dirs,
+            } => {
                 if let Err(primary) = recheck_unchanged(&path, &backup) {
                     return Err(abort_phase2(iter, committed, &[], primary));
                 }
                 match remove_fn(&path) {
                     Ok(()) => {
                         all_prune_dirs.extend(prune_dirs);
-                        committed.push(CommittedOp::Deleted { path, backup, perms });
+                        committed.push(CommittedOp::Deleted {
+                            path,
+                            backup,
+                            perms,
+                        });
                     }
                     Err(err) => {
-                        let primary = CommitError::Io(format!("cannot delete {}: {err}", path.display()));
+                        let primary =
+                            CommitError::Io(format!("cannot delete {}: {err}", path.display()));
                         return Err(abort_phase2(iter, committed, &[], primary));
                     }
                 }
@@ -277,8 +324,17 @@ where
     // Prune empty created directories only after ALL deletes in the batch have completed,
     // sorted deepest-first so multi-file directory creation undoes cleanly.
     if !all_prune_dirs.is_empty() {
-        let mut unique: Vec<PathBuf> = all_prune_dirs.into_iter().collect::<HashSet<_>>().into_iter().collect();
-        unique.sort_by(|a, b| b.components().count().cmp(&a.components().count()).then_with(|| b.cmp(a)));
+        let mut unique: Vec<PathBuf> = all_prune_dirs
+            .into_iter()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        unique.sort_by(|a, b| {
+            b.components()
+                .count()
+                .cmp(&a.components().count())
+                .then_with(|| b.cmp(a))
+        });
         for dir in unique {
             let _ = fs::remove_dir(&dir);
         }
@@ -317,13 +373,18 @@ fn recheck_unchanged(path: &Path, expected: &[u8]) -> Result<(), CommitError> {
 /// Atomically links staged `tmp_path` to `target` without clobbering any existing file.
 /// Falls back to `O_CREAT | O_EXCL` copy when hard links are rejected by the filesystem (e.g.
 /// `Unsupported` or `EPERM` on FAT/FUSE), removing any partial target if the fallback write fails.
-fn create_link_no_clobber(tmp_path: &Path, target: &Path) -> std::io::Result<()> {
+pub(super) fn create_link_no_clobber(tmp_path: &Path, target: &Path) -> std::io::Result<()> {
     match fs::hard_link(tmp_path, target) {
         Ok(()) => Ok(()),
-        Err(err) if matches!(err.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => Err(err),
+        Err(err) if matches!(err.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {
+            Err(err)
+        }
         Err(_) => {
             let bytes = fs::read(tmp_path)?;
-            let mut file = OpenOptions::new().write(true).create_new(true).open(target)?;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)?;
             if let Err(write_err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
                 drop(file);
                 let _ = fs::remove_file(target);
@@ -383,11 +444,18 @@ fn write_temp_sibling(
     for _ in 0..32 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_path = dir.join(format!(".nv-edit-{pid}-{seq}.tmp"));
-        match OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
             Ok(mut file) => {
                 if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
                     let _ = fs::remove_file(&tmp_path);
-                    return Err(format!("cannot write temp file for {}: {err}", target.display()));
+                    return Err(format!(
+                        "cannot write temp file for {}: {err}",
+                        target.display()
+                    ));
                 }
                 drop(file);
                 if let Some(p) = perms
@@ -403,11 +471,17 @@ fn write_temp_sibling(
             }
             Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
             Err(err) => {
-                return Err(format!("cannot stage temp file for {}: {err}", target.display()));
+                return Err(format!(
+                    "cannot stage temp file for {}: {err}",
+                    target.display()
+                ));
             }
         }
     }
-    Err(format!("cannot allocate unique temp file for {}", target.display()))
+    Err(format!(
+        "cannot allocate unique temp file for {}",
+        target.display()
+    ))
 }
 
 fn cleanup_dirs(dirs: &[PathBuf]) -> Vec<String> {
@@ -425,7 +499,11 @@ fn cleanup_dirs(dirs: &[PathBuf]) -> Vec<String> {
 
 fn cleanup_one(op: &PreparedOp) -> Vec<String> {
     match op {
-        PreparedOp::Create { tmp_path, created_dirs, .. } => {
+        PreparedOp::Create {
+            tmp_path,
+            created_dirs,
+            ..
+        } => {
             let _ = fs::remove_file(tmp_path);
             cleanup_dirs(created_dirs)
         }
@@ -465,8 +543,16 @@ fn rollback(committed: Vec<CommittedOp>) -> Vec<String> {
     let mut errs = Vec::new();
     for op in committed.into_iter().rev() {
         match op {
-            CommittedOp::Overwritten { path, backup, perms }
-            | CommittedOp::Deleted { path, backup, perms } => {
+            CommittedOp::Overwritten {
+                path,
+                backup,
+                perms,
+            }
+            | CommittedOp::Deleted {
+                path,
+                backup,
+                perms,
+            } => {
                 restore_file(&path, &backup, &perms, &mut errs);
             }
             CommittedOp::Created { path, created_dirs } => {
@@ -488,7 +574,10 @@ fn restore_file(path: &Path, backup: &[u8], perms: &Permissions, errs: &mut Vec<
             if let Err(err) = fs::rename(&tmp, path) {
                 let _ = fs::remove_file(&tmp);
                 if let Err(werr) = fs::write(path, backup) {
-                    errs.push(format!("restore {}: rename={err}, write={werr}", path.display()));
+                    errs.push(format!(
+                        "restore {}: rename={err}, write={werr}",
+                        path.display()
+                    ));
                 } else if let Err(perr) = fs::set_permissions(path, perms.clone()) {
                     errs.push(format!("restore perms {}: {perr}", path.display()));
                 }
@@ -496,153 +585,13 @@ fn restore_file(path: &Path, backup: &[u8], perms: &Permissions, errs: &mut Vec<
         }
         Err(terr) => {
             if let Err(werr) = fs::write(path, backup) {
-                errs.push(format!("restore {}: stage={terr}, write={werr}", path.display()));
+                errs.push(format!(
+                    "restore {}: stage={terr}, write={werr}",
+                    path.display()
+                ));
             } else if let Err(perr) = fs::set_permissions(path, perms.clone()) {
                 errs.push(format!("restore perms {}: {perr}", path.display()));
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn create_over_existing_untracked_file_fails_without_clobbering_or_stray_temps() {
-        let dir = tempfile::tempdir().unwrap();
-        let existing = dir.path().join("untracked.rs");
-        fs::write(&existing, "// user's untracked file\n").unwrap();
-
-        let err = commit_disk_ops(
-            &[DiskOp::Create { path: existing.clone(), text: "// overwritten\n".into() }],
-            &HashMap::new(),
-        )
-        .unwrap_err();
-        assert_eq!(err, CommitError::FileExists(existing.clone()));
-        assert_eq!(fs::read_to_string(&existing).unwrap(), "// user's untracked file\n");
-
-        // Also verify race condition where the file appears between Phase 1 and Phase 2 (hard_link).
-        let raced = dir.path().join("raced.rs");
-        let err_race = commit_disk_ops_with(
-            &[DiskOp::Create { path: raced.clone(), text: "new\n".into() }],
-            &HashMap::new(),
-            |from, to| fs::rename(from, to),
-            |from, to| { fs::write(to, "// appeared mid-commit\n")?; create_link_no_clobber(from, to) },
-            |path| fs::remove_file(path),
-        ).unwrap_err();
-        assert_eq!(err_race, CommitError::FileExists(raced.clone()));
-        assert_eq!(fs::read_to_string(&raced).unwrap(), "// appeared mid-commit\n");
-        let temps: Vec<_> = fs::read_dir(dir.path()).unwrap().flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
-        assert!(temps.is_empty(), "stray temp files: {temps:?}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn commit_preserves_file_permissions_and_rejects_readonly_targets() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let exec = dir.path().join("script.rs");
-        fs::write(&exec, "old").unwrap();
-        fs::set_permissions(&exec, Permissions::from_mode(0o750)).unwrap();
-
-        commit_disk_ops(
-            &[DiskOp::Replace { path: exec.clone(), expected: "old".into(), text: "new".into() }],
-            &HashMap::new(),
-        )
-        .unwrap();
-        assert_eq!(fs::metadata(&exec).unwrap().permissions().mode() & 0o777, 0o750);
-
-        let ro = dir.path().join("readonly.rs");
-        fs::write(&ro, "locked").unwrap();
-        fs::set_permissions(&ro, Permissions::from_mode(0o444)).unwrap();
-
-        let err = commit_disk_ops(
-            &[DiskOp::Replace { path: ro.clone(), expected: "locked".into(), text: "hacked".into() }],
-            &HashMap::new(),
-        )
-        .unwrap_err();
-        assert_eq!(err, CommitError::ReadOnly(ro.clone()));
-        assert_eq!(fs::read_to_string(&ro).unwrap(), "locked");
-        // Restore write bit so tempdir cleanup succeeds cleanly.
-        fs::set_permissions(&ro, Permissions::from_mode(0o644)).unwrap();
-    }
-
-    #[test]
-    fn create_in_new_directory_rolls_back_and_undo_prunes_empty_dirs() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("components/cards/badge.rs");
-        let failing = dir.path().join("b.rs");
-        fs::write(&failing, "b0").unwrap();
-
-        let err = commit_disk_ops_with(
-            &[
-                DiskOp::Create { path: nested.clone(), text: "pub fn badge() {}\n".into() },
-                DiskOp::Replace { path: failing.clone(), expected: "b0".into(), text: "b1".into() },
-            ],
-            &HashMap::new(),
-            |_, _| Err(std::io::Error::new(ErrorKind::PermissionDenied, "boom")),
-            |from, to| create_link_no_clobber(from, to),
-            |p| fs::remove_file(p),
-        ).unwrap_err();
-        assert!(err.to_string().contains("boom"));
-        assert!(!dir.path().join("components").exists(), "created parent dirs must roll back");
-
-        let outcome = commit_disk_ops(
-            &[DiskOp::Create { path: nested.clone(), text: "pub fn badge() {}\n".into() }],
-            &HashMap::new(),
-        ).unwrap();
-        assert!(nested.exists());
-        let prune: HashMap<PathBuf, Vec<PathBuf>> = outcome.created_dirs.into_iter().collect();
-        assert_eq!(prune.get(&nested).map(Vec::len), Some(2));
-        commit_disk_ops(
-            &[DiskOp::Delete { path: nested.clone(), expected: "pub fn badge() {}\n".into() }],
-            &prune,
-        ).unwrap();
-        assert!(!nested.exists() && !dir.path().join("components").exists());
-    }
-
-    #[test]
-    fn concurrent_modification_is_rejected_and_rollback_failures_are_surfaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = dir.path().join("a.rs");
-        fs::write(&a, "edited-by-user").unwrap();
-        let err = commit_disk_ops(
-            &[DiskOp::Replace { path: a.clone(), expected: "stale".into(), text: "tool".into() }],
-            &HashMap::new(),
-        )
-        .unwrap_err();
-        assert_eq!(err, CommitError::ConcurrentModification(a.clone()));
-        assert_eq!(fs::read_to_string(&a).unwrap(), "edited-by-user");
-
-        // Verify rollback failures are surfaced in the compound error (L2).
-        let b = dir.path().join("b.rs");
-        let c = dir.path().join("c.rs");
-        fs::write(&b, "b0").unwrap();
-        fs::write(&c, "c0").unwrap();
-        let err2 = commit_disk_ops_with(
-            &[
-                DiskOp::Replace { path: b.clone(), expected: "b0".into(), text: "b1".into() },
-                DiskOp::Replace { path: c.clone(), expected: "c0".into(), text: "c1".into() },
-            ],
-            &HashMap::new(),
-            |from, to| {
-                if to == c {
-                    // Replace `b` with a directory so rolling back `b` fails and gets reported.
-                    let _ = fs::remove_file(&b);
-                    let _ = fs::create_dir(&b);
-                    return Err(std::io::Error::new(ErrorKind::Other, "fail c"));
-                }
-                fs::rename(from, to)
-            },
-            |from, to| create_link_no_clobber(from, to),
-            |p| fs::remove_file(p),
-        )
-        .unwrap_err();
-        let msg = err2.to_string();
-        assert!(msg.contains("fail c") && msg.contains("rollback failures"), "{msg}");
-        let _ = fs::remove_dir(&b);
     }
 }

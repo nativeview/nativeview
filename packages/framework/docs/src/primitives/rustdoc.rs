@@ -163,6 +163,6 @@ impl CrateDocSource {
 
     /// Reactive [`Self::query_in`] against the mounted docs app's index and active SDK language.
     pub fn from_state(state: DocsState, crate_name: &str) -> Option<CrateDoc> {
-        Self::query_in(&state.api_index(), crate_name, state.language().to_api())
+        Self::query_in(&state.api_index(), crate_name, state.language())
     }
 }

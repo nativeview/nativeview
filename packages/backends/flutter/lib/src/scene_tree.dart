@@ -73,6 +73,18 @@ final class NvSceneTree {
   final TableReader? interaction;
   final TableReader? transform;
 
+  /// Decoded `Visual::text_highlights` spans for node [index] (empty when absent).
+  List<NvTextHighlightSpan> textHighlightsOf(int index) {
+    final tbl = visual;
+    final res = resources;
+    if (tbl == null || res == null) return const <NvTextHighlightSpan>[];
+    final row = s.rowOf(tbl, index);
+    if (row < 0) return const <NvTextHighlightSpan>[];
+    final id = tbl.resource(row, VisualTable.textHighlights);
+    if (id == 0) return const <NvTextHighlightSpan>[];
+    return nvDecodeTextHighlights(res.payload(id, expectedKind: nvTextHighlightsResKind));
+  }
+
   /// Root slot index, or `-1` before the first published frame.
   int get root => s.indexOf(rootNodeId);
 
@@ -89,11 +101,30 @@ final class NvSceneTree {
     return Offset(x, y);
   }
 
-  /// On-screen rect of [index]: its published rect minus every ancestor's scroll shift, re-based
-  /// onto the viewport origin of the open top-layer root it is hoisted under.
+  /// CSS `position: sticky` delta `(dx, dy)` for slot [index] (O(1) zero-alloc on non-sticky).
+  Offset stickyOffset(int index) {
+    final (dx, dy) = nvComputeSceneStickyOffset(s, layout, visual, scroll, index);
+    return (dx == 0.0 && dy == 0.0) ? Offset.zero : Offset(dx, dy);
+  }
+
+  bool isSticky(int index) => nvIsStickyNode(s, layout, index);
+
+  /// On-screen rect of [index]: its published rect minus every ancestor's scroll shift plus self
+  /// and ancestor sticky deltas, re-based onto the viewport origin of any hoisted top-layer root.
   Rect visualRect(int index) {
     final ov = s.overlays..resolveVisualOffset(index);
-    return rectOf(index).shift(Offset(ov.visualDx, ov.visualDy));
+    var stx = 0.0, sty = 0.0;
+    var cur = index;
+    for (var step = 0; step < 512 && cur > 0; step++) {
+      final (dx, dy) = nvComputeSceneStickyOffset(s, layout, visual, scroll, cur);
+      stx += dx;
+      sty += dy;
+      if (isTopLayerRoot(cur)) break;
+      final p = s.parentId(cur);
+      if (p == 0) break;
+      cur = s.indexOf(p);
+    }
+    return rectOf(index).shift(Offset(ov.visualDx + stx, ov.visualDy + sty));
   }
 
   /// `true` when [index] is a top-layer root: open overlays paint in their own pass; closed ones
@@ -383,28 +414,40 @@ final class NvSceneTree {
     return interaction!.eventMask(row, InteractionTable.eventsWord);
   }
 
-  /// Live child slot indices of [index] in paint order (stable `z_index` sort when any is set).
-  /// Paragraph roots own their inline subtree through compiled runs, so they expose no box children,
-  /// and inline descendants are never traversed as separate boxes.
+  /// Live non-inline box child slot indices of [index] in paint order (stable `z_index` sort),
+  /// descending through inline span wrappers so embedded widget boxes (`Display::InlineBlock`)
+  /// inside paragraph roots paint, hit-test, and expose accessibility semantics.
   List<int> paintOrder(int index) {
-    if (s.paragraphSlot(index) >= 0) {
-      return const <int>[];
-    }
-    final ids = s.children(index);
+    final rootIds = s.children(index);
+    if (rootIds.isEmpty) return const <int>[];
     final out = <int>[];
-    var anyZ = false;
-    for (final id in ids) {
-      final i = s.indexOf(id);
-      if (i > 0 && !s.isInline(i) && !isTopLayerRoot(i)) {
+    var anyRank = false;
+    final stack = <List<int>>[rootIds];
+    while (stack.isNotEmpty) {
+      for (final id in stack.removeLast()) {
+        final i = s.indexOf(id);
+        if (i <= 0 || isTopLayerRoot(i)) continue;
+        if (s.isInline(i)) {
+          if (stack.length < 64) {
+            final nested = s.children(i);
+            if (nested.isNotEmpty) stack.add(nested);
+          }
+          continue;
+        }
         out.add(i);
-        anyZ = anyZ || zIndex(i) != 0;
+        anyRank = anyRank || zIndex(i) != 0 || isSticky(i);
       }
     }
-    if (anyZ && out.length > 1) {
+    if (anyRank && out.length > 1) {
+      int rankOf(int slot) {
+        final z = zIndex(slot);
+        return (z << 1) | (z == 0 && isSticky(slot) ? 1 : 0);
+      }
+
       final order = List<int>.generate(out.length, (i) => i);
       order.sort((a, b) {
-        final z = zIndex(out[a]).compareTo(zIndex(out[b]));
-        return z != 0 ? z : a.compareTo(b);
+        final r = rankOf(out[a]).compareTo(rankOf(out[b]));
+        return r != 0 ? r : a.compareTo(b);
       });
       return [for (final i in order) out[i]];
     }
@@ -472,12 +515,40 @@ final class NvSceneTree {
     return resolver.containsPoint(bytes, localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
   }
 
+  /// `true` when no active `Visual.maskImage` cutout (`nvMaskImageTagCutout`) excludes
+  /// [localPoint] on [index] (outside [rect] when `clip_to_box` is set, or inside any cutout hole).
+  bool _cutoutMaskAllows(int index, Rect rect, Offset localPoint) {
+    final res = resources;
+    if (res == null) return true;
+    final vr = s.rowOf(visual, index);
+    if (vr < 0) return true;
+    final id = visual!.resource(vr, VisualTable.maskImage);
+    if (id == 0) return true;
+    final bytes = res.payload(id, expectedKind: VisualTable.maskImageResourceKind);
+    if (bytes == null) return true;
+    final mask = NvMaskImageView.tryDecode(bytes);
+    if (mask == null || mask.tag != nvMaskImageTagCutout) return true;
+    final clipToBox = (mask.cutoutFlags & nvMaskCutoutFlagClipToBox) != 0;
+    if (clipToBox && !rect.contains(localPoint)) return false;
+    final resolver = boxShapes;
+    if (resolver == null || rect.width <= 0.0 || rect.height <= 0.0) return true;
+    final lx = localPoint.dx - rect.left;
+    final ly = localPoint.dy - rect.top;
+    for (var i = 0; i < mask.cutoutCount; i++) {
+      final shapeBytes = mask.cutoutShapeBytes(i);
+      if (shapeBytes.isEmpty) continue;
+      if (resolver.containsPoint(shapeBytes, lx, ly, rect.width, rect.height)) return false;
+    }
+    return true;
+  }
+
   int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept,
       {Float64List? parentMat3D}) {
     if (!w.enter(index) || isDisplayNone(index)) {
       return null;
     }
-    final rect = rectOf(index).shift(-shift);
+    final nodeShift = shift - stickyOffset(index);
+    final rect = rectOf(index).shift(-nodeShift);
     final tr = s.rowOf(transform, index);
     final hasOwn3D = tr >= 0 && nvTransformHas3D(transform!, tr);
     final scopeHas3D = parentMat3D != null || hasOwn3D;
@@ -503,7 +574,9 @@ final class NvSceneTree {
       localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
       if (localPoint == null) return null;
     }
-    if (localPoint != null && !_boxShapeContains(index, VisualTable.clipPath, rect, localPoint)) {
+    if (localPoint != null &&
+        (!_boxShapeContains(index, VisualTable.clipPath, rect, localPoint) ||
+            !_cutoutMaskAllows(index, rect, localPoint))) {
       return null;
     }
     final inside = !ownBackfaceCulled && localPoint != null && rect.contains(localPoint) &&
@@ -512,7 +585,7 @@ final class NvSceneTree {
       return null;
     }
     final kids = paintOrder(index);
-    final childShift = shift + scrollShift(index);
+    final childShift = nodeShift + scrollShift(index);
     final nextPoint = scopeHas3D ? point : localPoint!;
     for (var i = kids.length - 1; i >= 0; i--) {
       final hit = _deepestAt(w, kids[i], nextPoint, childShift, accept, parentMat3D: childMat3D);

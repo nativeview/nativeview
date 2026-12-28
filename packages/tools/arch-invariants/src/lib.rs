@@ -225,7 +225,7 @@ pub fn is_binary_ext(rel: &str) -> bool {
     const EXTS: &[&str] = &[
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".ttf", ".otf", ".woff",
         ".woff2", ".wasm", ".pdf", ".zip", ".gz", ".tar", ".tgz", ".jar", ".class", ".dex",
-        ".so", ".dylib", ".dll", ".a", ".o", ".rlib", ".svg", ".ppm",
+        ".so", ".dylib", ".dll", ".a", ".o", ".rlib", ".svg", ".ppm", ".nvpack",
     ];
     EXTS.iter().any(|ext| {
         rel.len() >= ext.len()

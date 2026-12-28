@@ -8,8 +8,10 @@
 
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/host/drag_events.hpp>
+#include <nv/host/environment.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -386,6 +388,236 @@ void test_external_drag_and_drop() {
   app.on_event = {};
 }
 
+void test_display_corners_push_and_dedup() {
+  const auto host_owner = make_host();
+  NvWinHost& host = *host_owner;
+  struct Capture {
+    int count = 0;
+    uint32_t last_svc = 0u;
+    uint32_t last_ev = 0u;
+    std::vector<uint8_t> last_payload;
+  } cap;
+  auto on_event = [](void* ctx, NvHostServiceId svc, uint32_t ev, uint32_t, NvOwnedBuf payload) {
+    auto* c = static_cast<Capture*>(ctx);
+    ++c->count;
+    c->last_svc = svc;
+    c->last_ev = ev;
+    c->last_payload.assign(payload.ptr, payload.ptr + payload.len);
+    if (payload.release != nullptr) payload.release(payload.release_ctx);
+  };
+  NV_CHECK(host.session().runtime().set_host_event_callback(on_event, &cap) == NV_RUNTIME_OK);
+
+  // Initial zero matches the default latch: deduplicated.
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u}));
+  NV_CHECK(cap.count == 0);
+
+  // Non-zero push delivers canonical 20-byte LE payload on NV_SERVICE_WINDOW.
+  NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 8.0f, 8.0f, 0u}));
+  NV_CHECK(cap.count == 1 && cap.last_svc == NV_SERVICE_WINDOW && cap.last_ev == NV_EVENT_WINDOW_DISPLAY_CORNERS &&
+           cap.last_payload.size() == NV_WINDOW_DISPLAY_CORNERS_BYTES);
+  float tl = 0.0f, tr = 0.0f, br = 0.0f, bl = 0.0f;
+  uint32_t cont = 99u;
+  std::memcpy(&tl, cap.last_payload.data() + 0u, 4u);
+  std::memcpy(&tr, cap.last_payload.data() + 4u, 4u);
+  std::memcpy(&br, cap.last_payload.data() + 8u, 4u);
+  std::memcpy(&bl, cap.last_payload.data() + 12u, 4u);
+  std::memcpy(&cont, cap.last_payload.data() + 16u, 4u);
+  NV_CHECK(tl == 0.0f && tr == 0.0f && br == 8.0f && bl == 8.0f && cont == 0u);
+
+  // Identical (including negative/NaN sanitized to 0) is deduplicated.
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{-0.0f, -2.0f, 8.0f, 8.0f, 0u}));
+  NV_CHECK(cap.count == 1);
+
+  // Transition back to maximized/square zeros emits once, then deduplicates.
+  NV_CHECK(host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u}));
+  NV_CHECK(cap.count == 2);
+  NV_CHECK(!host.set_display_corners(NvDisplayCornerRadii{0.0f, 0.0f, 0.0f, 0.0f, 0u}));
+  NV_CHECK(cap.count == 2);
+
+  NV_CHECK(host.session().runtime().clear_host_event_callback() == NV_RUNTIME_OK);
+}
+
+void test_win32_corner_radius_policy() {
+  // DWMWCP_DEFAULT(0): rounded only when WS_CAPTION | WS_THICKFRAME is set (WS_POPUP flyout -> 0).
+  NV_CHECK(h::resolve_win32_corner_radius(0u, true, true, false, false) == 8.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(0u, true, false, false, false) == 0.0f);
+  // Explicit DWM preferences: DONOTROUND(1) -> 0, ROUND(2) -> 8, ROUNDSMALL(3) -> 4, unknown -> 0.
+  NV_CHECK(h::resolve_win32_corner_radius(1u, true, true, false, false) == 0.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(1u, true, false, false, false) == 0.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(2u, true, true, false, false) == 8.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(2u, true, false, false, false) == 8.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(3u, true, true, false, false) == 4.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(3u, true, false, false, false) == 4.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(4u, true, true, false, false) == 0.0f);
+  // Maximized, fullscreen, and Windows 10 (dwm_ok=false) always return 0.0f.
+  NV_CHECK(h::resolve_win32_corner_radius(2u, true, true, true, false) == 0.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(3u, true, true, false, true) == 0.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(0u, false, true, false, false) == 0.0f);
+  NV_CHECK(h::resolve_win32_corner_radius(2u, false, true, false, false) == 0.0f);
+}
+
+void test_keyboard_reveal_destroy_safety() {
+  constexpr uint32_t kScroll = 2u;
+  constexpr uint32_t kTop = 3u;
+  constexpr uint32_t kBottom = 4u;
+  constexpr uint32_t kTail = 5u;
+
+  auto run_case = [](bool with_scroll_listener, bool destroy_in_callback) {
+    ScriptedApp app;
+    h::Nv02Writer& w = app.w;
+    w.create(1u);
+    w.create(kScroll);
+    sized(w, kScroll, 200.0f, 400.0f);
+    w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_BOTH);
+    if (with_scroll_listener) {
+      w.set_events(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, NV_SCROLL_EVENT_SET_SCROLL);
+    }
+    w.create(kTop);
+    sized(w, kTop, 320.0f, 260.0f);
+    w.create(kBottom);
+    sized(w, kBottom, 320.0f, 40.0f);
+    w.set_bool(kBottom, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+    w.create(kTail);
+    sized(w, kTail, 320.0f, 300.0f);
+    const uint32_t skids[] = {kTop, kBottom, kTail};
+    w.set_children(kScroll, skids);
+    const uint32_t rkids[] = {kScroll};
+    w.set_children(1u, rkids);
+
+    WinHostConfig cfg{};
+    cfg.width = 400.0f;
+    cfg.height = 400.0f;
+    auto host_owner = make_host(cfg);
+    NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+    NV_CHECK(host_owner->dispatch_scroll(kScroll, 24.0f, 0.0f));
+    NV_CHECK(host_owner->set_focused_node(kBottom));
+    NV_CHECK(host_owner->focused_node() == kBottom);
+
+    bool destroyed = false;
+    if (destroy_in_callback) {
+      host_owner->set_on_change([&]() {
+        if (host_owner != nullptr) {
+          destroyed = true;
+          host_owner.reset();
+        }
+      });
+    }
+
+    NV_CHECK(host_owner->push_keyboard_insets(200.0f, 150u, NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    if (destroy_in_callback) {
+      NV_CHECK(destroyed && host_owner == nullptr);
+    } else {
+      const auto* sc = host_owner->visual_tree().find(kScroll);
+      NV_CHECK(sc != nullptr && sc->scroll_y >= 100.0f);
+      NV_CHECK(std::fabs(sc->scroll_x - 24.0f) < 0.5f);
+    }
+  };
+
+  // Normal keyboard reveal preserves horizontal scroll and clears focused field above the IME.
+  run_case(true, false);
+  // Synchronous host destruction inside `scrolled` -> `notify_if_changed` must not UAF on either
+  // the scroll-listener (`dispatch`) or no-listener (`pump`) branch, nor in `push_keyboard_insets`.
+  run_case(true, true);
+  run_case(false, true);
+
+  // Synchronous host destruction inside the host-event observer during `push_keyboard_insets`
+  // must keep `HostSession` valid until `push_host_event` returns and never touch `this` after.
+  {
+    auto host_owner = make_host();
+    bool destroyed = false;
+    struct DestroyCtx {
+      std::unique_ptr<NvWinHost>* owner;
+      bool* destroyed;
+    } ctx{&host_owner, &destroyed};
+    auto on_event = [](void* raw, NvHostServiceId svc, uint32_t ev, uint32_t, NvOwnedBuf payload) {
+      auto* c = static_cast<DestroyCtx*>(raw);
+      if (payload.release != nullptr) payload.release(payload.release_ctx);
+      if (svc == NV_SERVICE_WINDOW && ev == NV_EVENT_WINDOW_KEYBOARD_INSETS && *c->owner != nullptr) {
+        *c->destroyed = true;
+        c->owner->reset();
+      }
+    };
+    NV_CHECK(host_owner->session().runtime().set_host_event_callback(on_event, &ctx) == NV_RUNTIME_OK);
+    NV_CHECK(host_owner->push_keyboard_insets(200.0f, 150u, NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    NV_CHECK(destroyed && host_owner == nullptr);
+  }
+
+  // Synchronous host destruction inside `set_on_post_sync` during a keyboard push with no focused
+  // node must not UAF after `sync_views()` returns inside `NvWinHost::pump()`.
+  {
+    ScriptedApp app;
+    app.w.create(1u);
+    auto host_owner = make_host();
+    NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+    NV_CHECK(host_owner->focused_node() == 0u);
+    bool destroyed = false;
+    host_owner->set_on_post_sync([&]() {
+      if (host_owner != nullptr) {
+        destroyed = true;
+        host_owner.reset();
+      }
+    });
+    NV_CHECK(host_owner->push_keyboard_insets(200.0f, 150u, NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    NV_CHECK(destroyed && host_owner == nullptr);
+  }
+
+  // Synchronous host destruction inside `set_on_scene_sync` during a keyboard push must keep
+  // `HostSession` alive until `RuntimeSceneGuard` releases and never touch `this` after.
+  {
+    ScriptedApp app;
+    app.w.create(1u);
+    auto host_owner = make_host();
+    NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+    NV_CHECK(host_owner->focused_node() == 0u);
+    bool destroyed = false;
+    host_owner->set_on_scene_sync([&](const nv::host::RuntimeSceneGuard&) {
+      if (host_owner != nullptr) {
+        destroyed = true;
+        host_owner.reset();
+      }
+    });
+    NV_CHECK(host_owner->push_keyboard_insets(200.0f, 150u, NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    NV_CHECK(destroyed && host_owner == nullptr);
+  }
+
+  // Synchronous host destruction inside `on_change_` while `drain_pending_scrolls()` applies a
+  // scroll enqueued during `on_scene_sync_` must return cleanly without touching dead members.
+  {
+    ScriptedApp app;
+    h::Nv02Writer& w = app.w;
+    w.create(1u);
+    w.create(kScroll);
+    sized(w, kScroll, 200.0f, 200.0f);
+    w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL);
+    w.create(kTop);
+    sized(w, kTop, 180.0f, 600.0f);
+    const uint32_t skids[] = {kTop};
+    w.set_children(kScroll, skids);
+    const uint32_t rkids[] = {kScroll};
+    w.set_children(1u, rkids);
+
+    auto host_owner = make_host();
+    NV_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+    NV_CHECK(host_owner->focused_node() == 0u);
+    bool enqueued = false;
+    bool destroyed = false;
+    host_owner->set_on_scene_sync([&](const nv::host::RuntimeSceneGuard&) {
+      if (!enqueued && host_owner != nullptr) {
+        enqueued = true;
+        NV_CHECK(host_owner->dispatch_scroll(kScroll, 0.0f, 40.0f));
+      }
+    });
+    host_owner->set_on_change([&]() {
+      if (enqueued && host_owner != nullptr) {
+        destroyed = true;
+        host_owner.reset();
+      }
+    });
+    NV_CHECK(host_owner->push_keyboard_insets(200.0f, 150u, NV_KEYBOARD_INSET_FLAG_VISIBLE));
+    NV_CHECK(enqueued && destroyed && host_owner == nullptr);
+  }
+}
+
 }  // namespace
 
 void nv_test_win_keyboard_ime_and_frame0() {
@@ -394,4 +626,7 @@ void nv_test_win_keyboard_ime_and_frame0() {
   test_multiline_crlf_utf16_offsets_and_numeric_formatting();
   test_frame0_file_and_bytes_boot();
   test_external_drag_and_drop();
+  test_display_corners_push_and_dedup();
+  test_win32_corner_radius_policy();
+  test_keyboard_reveal_destroy_safety();
 }

@@ -18,6 +18,9 @@ pub static ANCHOR: UsageWitness = UsageWitness::new();
 /// `BoxShape` / `ShapeEdit` builder is written.
 pub static BOX_SHAPE: UsageWitness = UsageWitness::new();
 
+/// Marked whenever `Visual::corner_radius_mode` (`CornerRadiusMode::Concentric`) is written.
+pub static CONCENTRIC_CORNERS: UsageWitness = UsageWitness::new();
+
 /// Marked whenever a non-default `Visual::color_scheme` is written.
 pub static COLOR_SCHEME: UsageWitness = UsageWitness::new();
 
@@ -56,6 +59,9 @@ pub static FILTER: UsageWitness = UsageWitness::new();
 /// Marked whenever `Visual::mask_image` is written.
 pub static MASK_IMAGE: UsageWitness = UsageWitness::new();
 
+/// Marked whenever `Visual::text_highlights` is written (selection / find-in-page highlights).
+pub static TEXT_HIGHLIGHTS: UsageWitness = UsageWitness::new();
+
 /// Marked whenever `Visual::box_borders` is written (per-side borders / focus ring).
 pub static BOX_BORDERS: UsageWitness = UsageWitness::new();
 
@@ -93,6 +99,7 @@ pub fn mark_interaction_events(set: EventSet<InteractionEvent>) {
         || set.contains(InteractionEvent::PointerCancel)
         || set.contains(InteractionEvent::PointerEnter)
         || set.contains(InteractionEvent::PointerLeave)
+        || set.contains(InteractionEvent::Wheel)
         || set.contains(InteractionEvent::ContextMenu)
     {
         POINTER_EVENTS.mark();
@@ -116,7 +123,16 @@ pub fn anchor_used() -> bool {
 /// Returns `true` if custom box shapes, clip paths, or non-round corner shapes are reachable.
 #[inline(always)]
 pub fn box_shape_used() -> bool {
-    BOX_SHAPE.is_used() || WIRE_DECODER_WITNESS.is_used() || CONST_PATCH_WITNESS.is_used()
+    BOX_SHAPE.is_used()
+        || CONCENTRIC_CORNERS.is_used()
+        || WIRE_DECODER_WITNESS.is_used()
+        || CONST_PATCH_WITNESS.is_used()
+}
+
+/// Returns `true` if concentric corner radius propagation is reachable.
+#[inline(always)]
+pub fn concentric_corners_used() -> bool {
+    CONCENTRIC_CORNERS.is_used() || WIRE_DECODER_WITNESS.is_used() || CONST_PATCH_WITNESS.is_used()
 }
 
 /// Returns `true` if per-subtree `Visual::color_scheme` is reachable.
@@ -210,6 +226,12 @@ pub fn filter_used() -> bool {
 #[inline(always)]
 pub fn mask_image_used() -> bool {
     MASK_IMAGE.is_used() || WIRE_DECODER_WITNESS.is_used()
+}
+
+/// Returns `true` if `Visual::text_highlights` (selection / find-in-page spans) is reachable.
+#[inline(always)]
+pub fn text_highlights_used() -> bool {
+    TEXT_HIGHLIGHTS.is_used() || WIRE_DECODER_WITNESS.is_used()
 }
 
 /// Returns `true` if `Visual::box_borders` (per-side borders / focus ring) CSS emission is reachable.

@@ -6,7 +6,7 @@ use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size, StyledRange, TextStyle,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{FontStyle, OverflowWrap, WhiteSpace};
+use nativeview_tables::tables::{FontStyle, OverflowWrap, Typography, WhiteSpace};
 
 use crate::{TextInput, TextInputSpan, TextInputSpansView, is_rich, painted_spans};
 
@@ -20,11 +20,16 @@ pub struct RichTextMeasure;
 /// How the text of a field is set.
 pub(super) fn text_style(store: &NodeStore, node: NodeId, multiline: bool) -> TextStyle<&str> {
     let (font_size, font_weight) = resolved_typography(store, node);
+    let (font_style, line_height) = store.try_row::<Typography>(node).map_or(
+        (FontStyle::Normal, nativeview_store::Length::AUTO),
+        |t| (t.font_style(), t.line_height()),
+    );
     TextStyle {
         font_family: resolved_font_family(store, node),
         font_size,
         font_weight,
-        font_style: FontStyle::Normal,
+        font_style,
+        line_height,
         white_space: if multiline {
             WhiteSpace::PreWrap
         } else {

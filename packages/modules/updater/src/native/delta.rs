@@ -13,7 +13,7 @@ use zstd::zstd_safe::{self, CCtx, CParameter, DCtx, DParameter};
 use crate::crypto::verify_sha256_bytes;
 use crate::error::UpdaterError;
 
-/// 8-byte magic header identifying an NVE zstd binary delta file (`"NVDELTA1"`).
+/// 8-byte magic header identifying a NativeView zstd binary delta file (`"NVDELTA1"`).
 pub const NVDELTA_MAGIC: &[u8; 8] = b"NVDELTA1";
 /// Current `.nvdelta` binary container format version (`1`).
 pub const NVDELTA_VERSION: u32 = 1;
@@ -45,6 +45,40 @@ pub fn validate_delta_sizes(base_len: u64, target_len: u64) -> Result<(), Update
     Ok(())
 }
 
+/// Typed 64-bit byte length stored in an `NVDELTA1` header (`#[repr(transparent)]` over `u64`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct DeltaByteLen(pub u64);
+
+impl DeltaByteLen {
+    /// Returns the underlying byte length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Returns the underlying byte length.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for DeltaByteLen {
+    #[inline(always)]
+    fn from(len: u64) -> Self {
+        Self(len)
+    }
+}
+
+impl core::fmt::Display for DeltaByteLen {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Parsed 96-byte `NVDELTA1` header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeltaHeader {
@@ -53,9 +87,9 @@ pub struct DeltaHeader {
     /// Zstd `WindowLog` / `WindowLogMax` parameter required to reconstruct the target.
     pub window_log: u32,
     /// Exact byte length of the base input file.
-    pub base_len: u64,
+    pub base_len: DeltaByteLen,
     /// Exact byte length of the reconstructed target file.
-    pub target_len: u64,
+    pub target_len: DeltaByteLen,
     /// Raw 32-byte SHA-256 digest of the base input.
     pub base_sha256: [u8; 32],
     /// Raw 32-byte SHA-256 digest of the target output.
@@ -112,8 +146,8 @@ pub fn parse_delta_header(delta: &[u8]) -> Result<DeltaHeader, UpdaterError> {
     Ok(DeltaHeader {
         version,
         window_log,
-        base_len,
-        target_len,
+        base_len: DeltaByteLen(base_len),
+        target_len: DeltaByteLen(target_len),
         base_sha256,
         target_sha256,
     })
@@ -180,7 +214,7 @@ pub fn generate_delta(base: &[u8], target: &[u8], level: i32) -> Result<Vec<u8>,
 /// base and target SHA-256 digests.
 pub fn apply_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, UpdaterError> {
     let header = parse_delta_header(delta)?;
-    if base.len() as u64 != header.base_len {
+    if base.len() as u64 != header.base_len.0 {
         return Err(UpdaterError::DeltaApplyFailed(format!(
             "base length mismatch: expected {}, got {}",
             header.base_len,
@@ -197,7 +231,7 @@ pub fn apply_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, UpdaterError> {
     }
 
     let payload = &delta[NVDELTA_HEADER_LEN..];
-    let target_len = usize::try_from(header.target_len).map_err(|_| {
+    let target_len = usize::try_from(header.target_len.0).map_err(|_| {
         UpdaterError::DeltaApplyFailed("target_len exceeds platform usize".into())
     })?;
 

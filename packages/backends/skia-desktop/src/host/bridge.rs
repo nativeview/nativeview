@@ -309,6 +309,17 @@ pub trait DesktopHostBridge: Send + Sync {
         Box::new(NoopA11yAdapter)
     }
 
+    /// Attaches a Win32 touch-keyboard (`IInputPaneInterop`) observer to `window`, returning an
+    /// RAII guard dropped strictly before `window` on its STA owner thread. Default returns `None`.
+    fn attach_win32_input_pane(
+        &self,
+        _window: &Window,
+        _window_id: winit::window::WindowId,
+        _proxy: EventLoopProxy<HostWakeEvent>,
+    ) -> Option<Box<dyn Any>> {
+        None
+    }
+
     /// Optional Yoga layout engine builder (injected by shells compiled with `--features yoga`).
     fn build_alt_layout_engine(&self) -> Result<DynLayoutEngine, DesktopHostError> {
         Err(DesktopHostError::Layout(
@@ -437,6 +448,9 @@ pub trait DesktopHostBridge: Send + Sync {
     fn refresh_os_theme_on_focus(&self) -> bool {
         false
     }
+
+    /// Associates the app's primary OS window with services that target its taskbar entry.
+    fn set_primary_window(&self, _window: Option<&Window>) {}
 
     /// Records the display HiDPI `scale_factor` associated with `surface_id`.
     fn register_surface_scale(&self, _surface_id: SurfaceId, _scale_factor: f32) {}

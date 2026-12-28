@@ -9,7 +9,7 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_backend_web::WebBackend;
-    use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+    use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
     use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
     fn bench_select_web_ssr(c: &mut Criterion) {
@@ -26,7 +26,7 @@ mod native {
             let n = tx.create();
             SelectValue {
                 options: Some(opts.clone()),
-                selected_index: (i % 5) - 1,
+                selected_index: SelectIndex((i % 5) - 1),
                 placeholder: "Choose country".to_owned(),
                 sizing_labels: String::new(),
                 disabled: i % 8 == 0,

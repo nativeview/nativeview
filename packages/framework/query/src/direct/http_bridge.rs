@@ -149,7 +149,7 @@ pub(super) fn build_http_rpc_request(
     headers.extend(cfg.extra_headers.iter().cloned());
     let mut req = HttpRequest::post(url, body.to_vec());
     req.headers = headers;
-    req.timeout_ms = cfg.timeout_ms;
+    req.timeout_ms = cfg.timeout_ms.0;
     req.max_response_bytes = cfg.max_response_bytes;
     req.follow_redirects = false;
     req

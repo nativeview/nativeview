@@ -28,7 +28,7 @@ fn bench_gpu_canvas_tui_paint(c: &mut Criterion) {
         tx.edit::<Layout>(node)
             .width(Length::points(32.0 * 8.0))
             .height(Length::points(12.0 * 16.0));
-        tx.edit::<GpuSurface>(node).surface_id(1).frame_rev(1);
+        tx.edit::<GpuSurface>(node).surface_id(nativeview_gpu_canvas::GpuSurfaceId(1)).frame_rev(1);
         tx.commit_into(&mut changes);
     }
 

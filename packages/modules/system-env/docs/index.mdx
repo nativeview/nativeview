@@ -15,6 +15,14 @@ Use it when your app needs to adapt styling, motion, typography, or formatting t
 
 Pair it with `nativeview-ui` (`ThemeProvider` / `ThemeConfig`) to drive component themes, `nativeview-style` (`TypedStyle`) for conditional layout and motion rules, and `nativeview-app` (`use_direct_host` / `use_direct_event`) inside `view!` components.
 
+## Observe media queries
+
+On Web, `nativeview_system_env_web::match_media(query)` uses the browser's CSS parser. Check the returned probe with `matches()` or call `subscribe(callback)` and keep the returned guard. The callback receives the current value and then changes until you drop the guard.
+
+On native hosts, `nativeview_system_env::match_media(query)` evaluates preferences, display resolution, viewport dimensions in pixels, orientation, primary pointer precision, forced colors, and screen or print mode. Combine conditions with `and` or comma-separated alternatives. Unsupported branches do not match.
+
+For a snapshot, use `probe.matches(&media_env, &theme)`. For updates, use `probe.subscribe(&bus, callback)` with the event bus that receives system theme snapshots. Publish the surface's `MediaEnv` on that bus when its size or input devices change.
+
 </LangOnly>
 
 ## Quickstart

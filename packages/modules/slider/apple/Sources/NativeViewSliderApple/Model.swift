@@ -180,12 +180,15 @@ public struct NvSliderModel: Hashable, Sendable {
     public static var fluidExpandedThicknessPx: Double { Double(NvSliderPolicy.sliderFluidExpandedThicknessPx) }
     public static var fluidStretchLimitPx: Double { Double(NvSliderPolicy.sliderFluidStretchLimitPx) }
     public static var fluidIconNudgePx: Double { Double(NvSliderPolicy.sliderFluidIconNudgePx) }
+    public static var fluidThinningRatio: Double { Double(NvSliderPolicy.sliderFluidThinningMille) / 1000.0 }
     public static var tickDiameterPx: Double { Double(NvSliderPolicy.sliderTickDiameterPx) }
     public static var maxRenderedTicks: Int { NvSliderPolicy.sliderMaxRenderedTicks }
     public static var defaultFillColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderFillRgba)) }
     public static var defaultTrackColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderTrackRgba)) }
+    public static var defaultDarkTrackColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderDarkTrackRgba)) }
     public static var defaultThumbColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbRgba)) }
     public static var defaultThumbBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderThumbBorderRgba)) }
+    public static var defaultDarkThumbBorderColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderDarkThumbBorderRgba)) }
     public static var defaultDisabledColor: Rgba { Rgba(packed: UInt32(truncatingIfNeeded: NvSliderPolicy.sliderDisabledRgba)) }
 
     /// Resolved active rail fill color, applying ``defaultDisabledColor`` when disabled and

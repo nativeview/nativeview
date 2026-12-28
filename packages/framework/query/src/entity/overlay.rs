@@ -398,23 +398,11 @@ impl EntityCache {
                 }
                 for ov in &mut cell.overlays {
                     match ov {
-                        StoredOverlay::Field(f) => match &mut f.kind {
-                            OverlayKind::Insert(fields) => {
-                                for val in fields.values_mut() {
-                                    if val.rewrite_temp_id(tmp_id, server_id) {
-                                        touched = true;
-                                    }
-                                }
+                        StoredOverlay::Field(f) => {
+                            if f.kind.rewrite_temp_id(tmp_id, server_id) {
+                                touched = true;
                             }
-                            OverlayKind::Patch(patch) => {
-                                for op in patch.values_mut() {
-                                    if op.rewrite_temp_id(tmp_id, server_id) {
-                                        touched = true;
-                                    }
-                                }
-                            }
-                            OverlayKind::Delete => {}
-                        },
+                        }
                         StoredOverlay::Typed {
                             kind: TypedOverlayKind::Insert(tv),
                             ..
@@ -528,7 +516,9 @@ mod tests {
             owner_tag: 0,
             table: "tasks".into(),
             id: EntityId::new("t1"),
-            kind: OverlayKind::Insert(Default::default()),
+            kind: OverlayKind::Insert {
+                fields: Default::default(),
+            },
         });
         // Add a second indexed target `k2` whose record cell has no overlay owned by `mid`.
         cache

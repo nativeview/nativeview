@@ -186,7 +186,7 @@ fn merge_override_color_preservation_and_clear_semantics() {
         .merged(&TypedStyle::new().bg(ColorRgba::rgb(15, 23, 42)));
     let spec = recolored.motion_style().expect("motion spec preserved across color writes");
     assert_eq!(spec.target, Some(TransitionTarget::Colors));
-    assert_eq!(spec.duration_ms, Some(200));
+    assert_eq!(spec.duration_ms, Some(nativeview_abi::DurationMs(200)));
 
     // Partial fragment merge overrides only the fields it specifies.
     let tweaked = base
@@ -194,8 +194,8 @@ fn merge_override_color_preservation_and_clear_semantics() {
         .merged(&TypedStyle::new().duration_ms(320).delay_ms(40).spring_gentle());
     let t_spec = tweaked.motion_style().expect("merged motion spec");
     assert_eq!(t_spec.target, Some(TransitionTarget::Colors));
-    assert_eq!(t_spec.duration_ms, Some(320));
-    assert_eq!(t_spec.delay_ms, Some(40));
+    assert_eq!(t_spec.duration_ms, Some(nativeview_abi::DurationMs(320)));
+    assert_eq!(t_spec.delay_ms, Some(nativeview_abi::DurationMs(40)));
     assert_eq!(t_spec.easing, Some(EasingCurve::Spring(SpringSpec::gentle())));
 
     // `transition_none()` suppresses transitions on merge and clears existing Motion rows.
@@ -404,8 +404,8 @@ fn motion_style_extension_clone_merge_noop_apply_and_clear_are_zero_alloc() {
         }
     });
     assert_eq!(merge_allocs, 0, "in-place MotionStyleSpec merge must allocate 0 bytes");
-    assert_eq!(unique.motion_style().and_then(|m| m.duration_ms), Some(240));
-    assert_eq!(unique.motion_style().and_then(|m| m.delay_ms), Some(20));
+    assert_eq!(unique.motion_style().and_then(|m| m.duration_ms), Some(nativeview_abi::DurationMs(240)));
+    assert_eq!(unique.motion_style().and_then(|m| m.delay_ms), Some(nativeview_abi::DurationMs(20)));
 
     // 3. No-op diff apply (`apply_to_tx_with_prev`) and `clear_diff_from` allocate 0 bytes.
     let mut store = NodeStore::new();

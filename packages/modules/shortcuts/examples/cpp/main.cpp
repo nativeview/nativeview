@@ -105,6 +105,7 @@ int main() {
       1u,  // PRIMARY
       nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::Physical{nv::hybrid::PhysicalKeyCode::KeyK}},
       nv::hybrid::ShortcutInputPolicy::AllowInTextInput,
+      nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
       true,
       false,
   };

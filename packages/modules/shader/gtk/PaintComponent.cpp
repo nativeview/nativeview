@@ -2,7 +2,7 @@
 // surfaces evaluated via `nv::shader_cxx` with rounded / G2 continuous squircle clipping.
 #include <nv/shader/gtk/gl_renderer.hpp>
 #include <nv/shader/gtk/paint_component.hpp>
-#include <nv/shader/gtk/shader_widget.hpp>
+#include <nv/shader/gtk/widget.hpp>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/core_resources.hpp>

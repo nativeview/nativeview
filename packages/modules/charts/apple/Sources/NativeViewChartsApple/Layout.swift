@@ -179,6 +179,11 @@ extension NvAxisFormat {
 }
 
 public enum NvChartLayout {
+    /// Returns the number of discrete category slots across labels and series points.
+    public static func categoryCount(_ spec: NvChartSpecModel) -> Int {
+        Swift.max(spec.xLabels.count, spec.series.map(\.points.count).max() ?? 0)
+    }
+
     /// Computes plot margins and inner rectangle matching `nativeview_charts::geometry::compute_chart_frame`.
     public static func computeChartFrame(
         spec: NvChartSpecModel,
@@ -203,8 +208,10 @@ public enum NvChartLayout {
             )
         }
 
-        let isCartesian = spec.kind == .bar || spec.kind == .stackedBar || spec.kind == .line || spec.kind == .area
-        let hasLegend = spec.showLegend && !spec.series.isEmpty && isCartesian
+        let isCartesian = spec.kind == .bar || spec.kind == .stackedBar || spec.kind == .line || spec.kind == .area || spec.kind == .composed
+        let isPolar = spec.kind == .pie || spec.kind == .donut
+        let hasLegend = spec.showLegend && !spec.series.isEmpty && (isCartesian || isPolar)
+        let hasY2 = isCartesian && spec.hasSecondaryYAxis
         let top: Double = hasLegend ? 28.0 : 12.0
         let legendY: Double? = hasLegend ? 14.0 : nil
 
@@ -214,6 +221,8 @@ public enum NvChartLayout {
         switch spec.kind {
         case .treemap:
             left = 4.0; right = 4.0; bottom = 4.0
+        case .pie, .donut:
+            left = 12.0; right = 12.0; bottom = 12.0
         case .heatmap:
             left = (spec.yLabels.isEmpty ? 12.0 : 72.0) + (spec.yTitle.isEmpty ? 0.0 : 14.0)
             right = 12.0
@@ -225,7 +234,7 @@ public enum NvChartLayout {
             bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 26.0 : 40.0) : 10.0
         default:
             left = spec.showAxes ? (spec.yTitle.isEmpty ? 54.0 : 68.0) : 10.0
-            right = 16.0
+            right = (spec.showAxes && hasY2) ? 54.0 : 16.0
             bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 28.0 : 40.0) : 10.0
         }
 
@@ -271,60 +280,6 @@ public enum NvChartLayout {
             )
         }
         return NvHeatmapLayout(rows: maxRow, cols: maxCol, cellW: cellW, cellH: cellH, gap: gap, cells: cells)
-    }
-
-    /// Hit-tests a treemap or heatmap chart at chart-local pixel coordinates `(x, y)` inside
-    /// `(width, height)`, matching `nativeview_charts::geometry::hit_test_chart`.
-    public static func hitTestChart(
-        spec: NvChartSpecModel,
-        width: Double,
-        height: Double,
-        x: Double,
-        y: Double
-    ) -> NvChartSelection? {
-        guard width.isFinite, height.isFinite, width > 1.0, height > 1.0, x.isFinite, y.isFinite else {
-            return nil
-        }
-        let frame = computeChartFrame(spec: spec, width: width, height: height)
-        let plot = frame.plot
-        switch spec.kind {
-        case .treemap:
-            let layout = computeTreemap(spec: spec, refWidth: plot.w, refHeight: plot.h)
-            for tile in layout.tiles {
-                let tx = plot.x + tile.rect.x * plot.w
-                let ty = plot.y + tile.rect.y * plot.h
-                let tw = tile.rect.w * plot.w
-                let th = tile.rect.h * plot.h
-                if tw >= 1.0,
-                   th >= 1.0,
-                   x >= tx,
-                   x <= tx + tw,
-                   y >= ty,
-                   y <= ty + th,
-                   let g = UInt16(exactly: tile.groupIdx),
-                   let i = UInt16(exactly: tile.itemIdx)
-                {
-                    return NvChartSelection(groupIdx: g, itemIdx: i)
-                }
-            }
-            return nil
-        case .heatmap:
-            let layout = computeHeatmapLayout(spec: spec, plot: plot)
-            for cell in layout.cells {
-                if x >= cell.x,
-                   x <= cell.x + cell.w,
-                   y >= cell.y,
-                   y <= cell.y + cell.h,
-                   let r = UInt16(exactly: cell.row),
-                   let c = UInt16(exactly: cell.col)
-                {
-                    return NvChartSelection(groupIdx: r, itemIdx: c)
-                }
-            }
-            return nil
-        case .bar, .stackedBar, .line, .area, .sparkline:
-            return nil
-        }
     }
 
     /// Computes deterministic 2-level nested squarified treemap rects in `[0..1]×[0..1]`.
@@ -429,33 +384,35 @@ public enum NvChartLayout {
         let isLog = spec.yScale == .log10
         var lo = Double.infinity
         var hi = -Double.infinity
-        if spec.kind == .stackedBar {
-            let count = Swift.max(spec.xLabels.count, spec.series.map(\.points.count).max() ?? 0)
+        let isComposed = spec.kind == .composed
+        let hasStacked = spec.kind == .stackedBar || (isComposed && spec.series.contains { !$0.secondaryAxis && $0.isStackedBarInComposed })
+        if hasStacked {
+            let count = categoryCount(spec)
             for i in 0..<count {
-                var pos = 0.0
-                var neg = 0.0
-                for s in spec.series where i < s.points.count {
+                var pos = 0.0, neg = 0.0, minPos = Double.infinity, anyS = false
+                for s in spec.series where (!isComposed || !s.secondaryAxis) && (spec.kind == .stackedBar || s.isStackedBarInComposed) && i < s.points.count {
                     let y = Double(s.points[i].y)
                     if y.isFinite {
-                        if y >= 0 { pos += y } else { neg += y }
+                        anyS = true
+                        if y > 0 { minPos = Swift.min(minPos, y); pos += y } else if y < 0 { neg += y }
                     }
                 }
-                if isLog {
-                    if pos > 0 {
-                        lo = Swift.min(lo, pos)
-                        hi = Swift.max(hi, pos)
+                if anyS {
+                    if isLog {
+                        if pos > 0 {
+                            lo = Swift.min(lo, minPos.isFinite ? minPos * 0.5 : pos * 0.5)
+                            hi = Swift.max(hi, pos)
+                        }
+                    } else {
+                        lo = Swift.min(lo, neg); hi = Swift.max(hi, pos)
                     }
-                } else {
-                    lo = Swift.min(lo, neg)
-                    hi = Swift.max(hi, pos)
                 }
             }
-        } else {
-            for s in spec.series {
-                for pt in s.points where pt.y.isFinite && (!isLog || pt.y > 0) {
-                    lo = Swift.min(lo, Double(pt.y))
-                    hi = Swift.max(hi, Double(pt.y))
-                }
+        }
+        for s in spec.series where (!isComposed || !s.secondaryAxis) && spec.kind != .stackedBar && !(isComposed && s.isStackedBarInComposed) {
+            for pt in s.points where pt.y.isFinite && (!isLog || pt.y > 0) {
+                lo = Swift.min(lo, Double(pt.y))
+                hi = Swift.max(hi, Double(pt.y))
             }
         }
         for ref in spec.referenceLines where ref.axis == NvChartSpecModel.axisY && ref.value.isFinite && (!isLog || ref.value > 0) {

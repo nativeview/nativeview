@@ -519,7 +519,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
                         kind: NvWireKind::Presence,
                         flags: NV_WIRE_FLAG_DATAGRAM,
                         sequence: seq,
-                        payload_len: payload.len() as u32,
+                        payload_len: nativeview_wire_core::ByteLen(payload.len() as u32),
                     };
                     let _ =
                         encode_wire_frame_into_vec(header, payload, &mut scratch.wire_frame_buf)?;

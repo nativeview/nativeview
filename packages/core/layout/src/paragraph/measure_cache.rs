@@ -144,6 +144,7 @@ pub fn paragraph_view_layout_hash(paragraph: &NvTextParagraphView) -> u64 {
         paragraph.word_break,
         paragraph.overflow_wrap,
         paragraph.base_direction,
+        paragraph.text_wrap,
     ]);
     lh.update_u64(text_bytes.len() as u64);
     lh.update(text_bytes);

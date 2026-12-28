@@ -23,15 +23,9 @@ use audit::{mask_secret_preview, SecureStoreSnapshot};
 /// Stable DevTools plugin identifier for the SecureStore & Vault inspector.
 pub const SECURE_STORE_DEVTOOLS_PLUGIN_ID: &str = "nv.secure_store";
 
-fn arg_str<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a str> {
-    args.iter()
-        .find(|(k, _)| k == name)
-        .and_then(|(_, v)| v.as_str())
-}
-
-fn require_arg_str<'a>(args: &'a [(String, PluginValue)], name: &str) -> Result<&'a str, String> {
-    arg_str(args, name).ok_or_else(|| format!("missing required string parameter `{name}`"))
-}
+use nativeview_view::devtools::{
+    plugin_arg_str as require_arg_str, plugin_arg_str_opt as arg_str,
+};
 
 fn secure_store_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {
@@ -85,13 +79,13 @@ fn credential_to_value(c: &TrackedCredential) -> PluginValue {
         ("service", PluginValue::str(c.service.clone())),
         ("account", PluginValue::str(c.account.clone())),
         ("exists", PluginValue::Bool(c.exists)),
-        ("byte_len", PluginValue::Int(c.byte_len as i64)),
+        ("byte_len", PluginValue::Int(c.byte_len.0 as i64)),
         ("last_op", PluginValue::str(c.last_op.as_str())),
         ("op_count", PluginValue::Int(c.op_count as i64)),
         ("masked", PluginValue::Bool(true)),
         (
             "value_preview",
-            PluginValue::str(mask_secret_preview(c.exists, c.byte_len)),
+            PluginValue::str(mask_secret_preview(c.exists, c.byte_len.0)),
         ),
     ])
 }
@@ -107,7 +101,7 @@ fn snapshot_to_plugin_value(snap: &SecureStoreSnapshot) -> PluginValue {
                 ("op", PluginValue::str(a.op.as_str())),
                 ("service", PluginValue::str(a.service.clone())),
                 ("account", PluginValue::str(a.account.clone())),
-                ("byte_len", PluginValue::Int(a.byte_len as i64)),
+                ("byte_len", PluginValue::Int(a.byte_len.0 as i64)),
                 ("succeeded", PluginValue::Bool(a.succeeded)),
                 ("detail", PluginValue::str(a.detail.clone())),
             ])

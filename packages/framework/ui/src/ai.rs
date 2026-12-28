@@ -5,13 +5,15 @@
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
-use nativeview_ai::{AiProvider, AiRouter, SmartReplyEntry, SmartReplyRequest, SmartReplySuggestion};
+use nativeview_ai::{
+    AiProvider, AiRouter, SmartReplyEntry, SmartReplyRequest, SmartReplySuggestion,
+};
 use nativeview_reactive::{
-    create_effect, provide_context, spawn, try_use_context, untrack, Callback, LocalSignal,
+    Callback, LocalSignal, create_effect, provide_context, spawn, try_use_context, untrack,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_text_input::ConversationContext;
-use nativeview_view::{component, AnyView, ModifierList, OptProp, OptTextProp, Prop, View};
+use nativeview_view::{AnyView, ModifierList, OptProp, OptTextProp, Prop, View, component};
 
 use crate::components::inputs::suggestions::{
     SuggestionBar, SuggestionDisplayMode, SuggestionItem, SuggestionRenderContext,
@@ -69,10 +71,7 @@ pub fn conversation_to_smart_reply_request(
         .entries
         .iter()
         .map(|e| {
-            let is_self = context
-                .self_identifiers
-                .iter()
-                .any(|id| id == &e.sender_id);
+            let is_self = context.self_identifiers.iter().any(|id| id == &e.sender_id);
             let sender_name = context
                 .participants
                 .iter()
@@ -83,7 +82,7 @@ pub fn conversation_to_smart_reply_request(
                 sender_name,
                 text: e.text.clone(),
                 is_self,
-                sent_at_unix_ms: e.sent_at_unix_ms,
+                sent_at_unix_ms: e.sent_at_unix_ms.raw(),
             }
         })
         .collect();
@@ -282,7 +281,8 @@ pub fn ReplySuggestions(
     } else {
         OptProp::Static(None)
     };
-    let state = use_reply_suggestions_with(gated_context, active_provider, max_suggestions, tone_hint);
+    let state =
+        use_reply_suggestions_with(gated_context, active_provider, max_suggestions, tone_hint);
 
     let items_prop = Prop::Derived(Box::new(move || {
         if show_bar {

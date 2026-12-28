@@ -94,6 +94,70 @@ fn extracts_reexported_struct_with_inherent_method_and_function() {
 }
 
 #[test]
+fn extracts_structured_member_examples_from_rustdoc_sections() {
+    let json: Value = serde_json::json!({
+        "root": 0,
+        "index": {
+            "0": {
+                "name": "sample_crate",
+                "docs": "Sample crate.",
+                "inner": { "module": { "items": [1] } }
+            },
+            "1": {
+                "name": "CaptureConfig",
+                "docs": "Camera capture config.",
+                "span": { "filename": "packages/sample/src/lib.rs", "begin": [1, 1] },
+                "inner": {
+                    "struct": {
+                        "generics": { "params": [] },
+                        "kind": { "plain": { "fields": [2] } },
+                        "impls": [3]
+                    }
+                }
+            },
+            "2": {
+                "name": "resolution",
+                "docs": "Target output size.\n\n# Examples\n\n- `\"1920x1080\"` — Full HD\n- `\"3840x2160\"` — 4K UHD",
+                "inner": { "struct_field": { "primitive": "str" } }
+            },
+            "3": {
+                "inner": { "impl": { "trait": null, "is_synthetic": false, "items": [4] } }
+            },
+            "4": {
+                "name": "with_preset",
+                "docs": "Builds a preset.\n\n# Examples\n\nQuick start:\n```rust,no_run\n# use sample_crate::CaptureConfig;\nlet cfg = CaptureConfig::with_preset();\n```",
+                "inner": {
+                    "function": {
+                        "header": { "is_const": false, "is_async": false, "is_unsafe": false },
+                        "generics": { "params": [] },
+                        "sig": { "inputs": [], "output": { "generic": "Self" } }
+                    }
+                }
+            }
+        }
+    });
+
+    let extracted = extract_crate(&json, &HashMap::new(), 0, "sample-crate", "sample_crate", "0.1.0", false)
+        .expect("extract");
+    let item = &extracted.items[0];
+    assert_eq!(item.members.len(), 2);
+
+    let field = item.members.iter().find(|m| m.name == "resolution").expect("field");
+    assert_eq!(field.examples.len(), 2);
+    assert_eq!(field.examples[0].code, "\"1920x1080\"");
+    assert_eq!(field.examples[0].label.as_deref(), Some("Full HD"));
+    assert_eq!(field.examples[0].language, None);
+    assert_eq!(field.examples[1].code, "\"3840x2160\"");
+    assert_eq!(field.examples[1].label.as_deref(), Some("4K UHD"));
+
+    let method = item.members.iter().find(|m| m.name == "with_preset").expect("method");
+    assert_eq!(method.examples.len(), 1);
+    assert_eq!(method.examples[0].label.as_deref(), Some("Quick start"));
+    assert_eq!(method.examples[0].language.as_deref(), Some("rust"));
+    assert_eq!(method.examples[0].code, "let cfg = CaptureConfig::with_preset();");
+}
+
+#[test]
 fn extracts_crate_local_trait_impl_methods_with_inherited_docs_and_prefers_inherent() {
     let fn_self_u32 = || {
         serde_json::json!({

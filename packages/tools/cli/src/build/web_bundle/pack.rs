@@ -517,6 +517,8 @@ export default async function init(url) {{
         assert!(pwa_dir.join(&ext_display.path).is_file());
 
         let html = fs::read_to_string(pwa_dir.join("index.html")).expect("read index.html");
+        // Packed HTML must stay subpath-portable (no hardcoded `<base href="/">` breaking `/preview/`).
+        assert!(!html.contains("<base "), "packed HTML should keep portable relative base: {html}");
         assert!(html.contains("<style data-nv-fonts>"), "{html}");
         assert!(html.contains("data:font/woff2;base64,"), "{html}");
         assert!(

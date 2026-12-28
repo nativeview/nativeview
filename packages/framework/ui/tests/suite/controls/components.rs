@@ -423,13 +423,26 @@ fn navigation_and_overlays_app() -> impl View {
         .open(dialog_open)
         .title("Confirm Action")
         .description("Are you sure?")
-        .focusable_ids(vec!["dlg-cancel".into(), "dlg-ok".into()])
         .previous_focus("open-dialog")
         .on_focus_change(move |f: Option<String>| {
             last_focus.set(f.unwrap_or_else(|| "none".into()));
         })
         .on_close(move |()| dialog_open.set(false))
-        .children(ChildrenFn::new(|| AnyView::new(Text("Dialog Body"))))
+        .children(ChildrenFn::new(|| {
+            AnyView::new((
+                Text("Dialog Body"),
+                Button::builder()
+                    .id("dlg-cancel")
+                    .test_id("dlg-cancel")
+                    .children(AnyView::new(Text("Cancel")))
+                    .build(),
+                Button::builder()
+                    .id("dlg-ok")
+                    .test_id("dlg-ok")
+                    .children(AnyView::new(Text("OK")))
+                    .build(),
+            ))
+        }))
         .build();
 
     view! {

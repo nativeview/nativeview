@@ -3,19 +3,20 @@
 //! paired with a [`SpringSpec`]-driven [`DisclosureSpring`] controller for smooth native motion.
 
 use nativeview_abi::InteractionEvent;
-use nativeview_motion::{MotionPreference, SpringSpec, SpringState};
-use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal};
+use nativeview_motion::value::{use_animated_signal, with_spring};
+use nativeview_motion::{ClipUncover, MotionPreference, SpringSpec, SpringState};
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaRole, AriaTriState, Overflow};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, For, ModifierList, Node, OptProp,
-    OptTextProp, Prop, Text, TextProp, View,
+    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View,
+    component, use_controlled_signal,
 };
 
-use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, AccordionRecipe, AccordionRecipeProps,
-    AccordionSlots,
+    AccordionRecipe, AccordionRecipeProps, AccordionSlots, merge_slot_and_class,
+    try_use_recipe_theme,
 };
 
 /// Physics-backed disclosure animation state using [`SpringSpec`] for native hosts while Web
@@ -33,7 +34,9 @@ impl DisclosureSpring {
     pub fn new(open: bool) -> Self {
         let initial = if open { 1.0 } else { 0.0 };
         Self {
-            spec: SpringSpec::snappy(),
+            // Critical damping keeps a monotonic reveal from toggling between
+            // measured and automatic height while the spring settles.
+            spec: SpringSpec::from_damping_ratio(1.0, 0.32),
             state: SpringState::settled(initial),
             open,
             motion_preference: MotionPreference::Full,
@@ -107,14 +110,22 @@ pub fn Disclosure(
     children: AnyView,
 ) -> impl View {
     let open_ctrl = use_controlled_signal(open, default_open, on_open_change);
-    let spring = LocalSignal::new(DisclosureSpring::new(untrack(|| open_ctrl.get())));
-    create_effect(move || {
-        let is_open = open_ctrl.get();
-        spring.with_mut(|s| {
-            if s.is_open() != is_open {
-                s.set_open(is_open);
-            }
+    // The browser animates native details content, including without JavaScript.
+    // Match both `wasm32` and native Web SSR (`HostToolkit::WebDom`) so SSR and hydration
+    // emit the exact same node tree with zero mismatches.
+    // Other hosts measure the unshrunk child once per intrinsic-size change and
+    // animate its parent's clip. This keeps wrapping stable through interruptions.
+    let is_web_dom = nativeview_style::PlatformKind::runtime().is_web()
+        || untrack(|| {
+            nativeview_interop::traits::use_trait::<nativeview_interop::traits::HostToolkit>()
+                == nativeview_interop::traits::HostToolkit::WebDom
         });
+    let native = !(crate::parts::WEB_HTML_ENABLED && is_web_dom);
+    let progress = native.then(|| {
+        let initial = DisclosureSpring::new(untrack(|| open_ctrl.get()));
+        use_animated_signal(initial.progress(), move || {
+            with_spring(if open_ctrl.get() { 1.0 } else { 0.0 }, initial.spec)
+        })
     });
 
     let id_str = untrack(|| id.get()).map(std::borrow::Cow::into_owned);
@@ -231,15 +242,44 @@ pub fn Disclosure(
                         .class(move || resolve_acc().chevron.merge(slot_chevron.clone())),
                 ),
         )
-        .child(
-            Node::new()
+        .child({
+            let content = Node::new()
                 .debug_id(content_id.clone())
                 .test_id(content_id)
                 .data_slot("disclosure-content")
                 .with(content_data_mod)
                 .class(move || resolve_acc().content.merge(slot_content.clone()))
-                .child(children),
-        )
+                .style(TypedStyle::new().flex_shrink(0.0));
+            if let Some(progress) = progress {
+                let measured = LocalSignal::new(None::<f32>);
+                let content = content
+                    .on_resize(move |cx| {
+                        let height = cx.event().height();
+                        if height.is_finite() && height >= 0.0 {
+                            measured.set_if_changed(Some(height));
+                        }
+                    })
+                    .child(children);
+                AnyView::new(
+                    Node::new()
+                        .inert(move || progress.get() <= 0.0)
+                        .style(move || {
+                            let style = TypedStyle::new()
+                                .overflow_mode(Overflow::Hidden)
+                                .flex_shrink(0.0);
+                            match (measured.get(), progress.get()) {
+                                (_, p) if p <= 0.0 => style.height_px(0.0),
+                                (_, 1.0) if open_ctrl.get() => style.height_auto(),
+                                (Some(full), p) => style.height_px(ClipUncover::extent(full, p)),
+                                (None, _) => style.height_auto(),
+                            }
+                        })
+                        .child(content),
+                )
+            } else {
+                AnyView::new(content.child(children))
+            }
+        })
 }
 
 /// Data item rendered inside an [`Accordion`].
@@ -292,9 +332,8 @@ pub fn Accordion(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
 ) -> impl View {
-    let open_ids: LocalSignal<Vec<String>> = LocalSignal::new(
-        default_open_id.map(|id| vec![id]).unwrap_or_default(),
-    );
+    let open_ids: LocalSignal<Vec<String>> =
+        LocalSignal::new(default_open_id.map(|id| vec![id]).unwrap_or_default());
 
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-accordion", tid_str.as_deref());

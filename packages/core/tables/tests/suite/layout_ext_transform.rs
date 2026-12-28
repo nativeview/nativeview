@@ -4,7 +4,8 @@
 use nativeview_abi::{Dimension, EdgeInsets};
 use nativeview_store::NodeStore;
 use nativeview_tables::layout_ext::{
-    compute_sticky_offset, LayoutDirection, LogicalInlineEdges, PositionInsets,
+    clamp_sticky_axis, compute_sticky_offset, compute_sticky_offset_directed, LayoutDirection,
+    LogicalInlineEdges, PositionInsets,
 };
 use nativeview_tables::transform::{affine_concat, Transform2D};
 use nativeview_tables::{RowPatch, StylePatchExt};
@@ -296,6 +297,94 @@ fn sticky_offset_clamps_before_during_and_after_containing_block() {
     assert_eq!(
         compute_sticky_offset(item, container, viewport, (0.0, 480.0), insets),
         (0.0, 340.0)
+    );
+
+    // Simultaneous top + bottom: bottom pulls up at sy=0, normal flow in middle, top pushes down at sy=600.
+    let both_y = PositionInsets {
+        top: Dimension::Points(10.0),
+        bottom: Dimension::Points(10.0),
+        ..PositionInsets::AUTO
+    };
+    let mid_item = (0.0, 500.0, 300.0, 40.0);
+    let tall_cb = (0.0, 0.0, 300.0, 1000.0);
+    let small_vp = (0.0, 0.0, 300.0, 200.0);
+    assert_eq!(
+        compute_sticky_offset(mid_item, tall_cb, small_vp, (0.0, 0.0), both_y),
+        (0.0, -350.0)
+    );
+    assert_eq!(
+        compute_sticky_offset(mid_item, tall_cb, small_vp, (0.0, 400.0), both_y),
+        (0.0, 0.0)
+    );
+    assert_eq!(
+        compute_sticky_offset(mid_item, tall_cb, small_vp, (0.0, 600.0), both_y),
+        (0.0, 110.0)
+    );
+
+    // Simultaneous left + right over-constrained (item wider than sticky view rect):
+    // Per CSS Position 3 §3.5, reduce the secondary inset (`eff_end = vsz - start - isz`) so the
+    // sticky view rect equals the item size while retaining the directional clamp:
+    // LTR pins start edge to `vis_start + 10` (`-490` at sx=0, `+110` at sx=600);
+    // RTL pins end edge to `vis_end - 10` (`-500` at sx=0, clamped to cb_min).
+    let wide_item = (500.0, 0.0, 300.0, 40.0);
+    let wide_cb = (0.0, 0.0, 1000.0, 40.0);
+    let narrow_vp = (0.0, 0.0, 200.0, 40.0);
+    let both_x = PositionInsets {
+        left: Dimension::Points(10.0),
+        right: Dimension::Points(10.0),
+        ..PositionInsets::AUTO
+    };
+    assert_eq!(
+        compute_sticky_offset_directed(wide_item, wide_cb, narrow_vp, (0.0, 0.0), both_x, LayoutDirection::Ltr),
+        (-490.0, 0.0)
+    );
+    assert_eq!(
+        compute_sticky_offset_directed(wide_item, wide_cb, narrow_vp, (600.0, 0.0), both_x, LayoutDirection::Ltr),
+        (110.0, 0.0)
+    );
+    assert_eq!(
+        compute_sticky_offset_directed(wide_item, wide_cb, narrow_vp, (0.0, 0.0), both_x, LayoutDirection::Rtl),
+        (-500.0, 0.0)
+    );
+    // One-sided oversized end inset (`right: 10` only, LTR): auto contributes 0 -> effective right
+    // reduces to `200 - 0 - 300 = -100` -> `vis_end - (-100) - 300 = 400` -> `dx = -100`.
+    let right_only = PositionInsets { right: Dimension::Points(10.0), ..PositionInsets::AUTO };
+    assert_eq!(
+        compute_sticky_offset_directed(wide_item, wide_cb, narrow_vp, (400.0, 0.0), right_only, LayoutDirection::Ltr),
+        (-100.0, 0.0)
+    );
+    // One-sided oversized start inset (`left: 10` only, RTL): effective left reduces to -100 -> dx = +100.
+    let left_only = PositionInsets { left: Dimension::Points(10.0), ..PositionInsets::AUTO };
+    assert_eq!(
+        compute_sticky_offset_directed((0.0, 0.0, 300.0, 40.0), wide_cb, narrow_vp, (200.0, 0.0), left_only, LayoutDirection::Rtl),
+        (100.0, 0.0)
+    );
+
+    // Negative inset delays sticking until scrolled past |inset|; zero inset sticks immediately.
+    assert_close(
+        clamp_sticky_axis(100.0, 40.0, 0.0, 500.0, 0.0, 300.0, 105.0, Some(-10.0), None, true),
+        0.0,
+        1e-5,
+        "negative inset not yet reached",
+    );
+    assert_close(
+        clamp_sticky_axis(100.0, 40.0, 0.0, 500.0, 0.0, 300.0, 120.0, Some(-10.0), None, true),
+        10.0,
+        1e-5,
+        "negative inset engaged",
+    );
+    // Containing block smaller than item + NaN safety -> zero overshoot, finite result.
+    assert_close(
+        clamp_sticky_axis(10.0, 80.0, 10.0, 40.0, 0.0, 200.0, 100.0, Some(0.0), None, true),
+        0.0,
+        1e-5,
+        "containing block smaller than item",
+    );
+    assert_close(
+        clamp_sticky_axis(f32::NAN, 40.0, 0.0, 400.0, 0.0, 200.0, f32::INFINITY, Some(f32::NAN), None, true),
+        0.0,
+        1e-5,
+        "non-finite inputs sanitized",
     );
 }
 

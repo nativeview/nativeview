@@ -103,7 +103,7 @@ impl DemoSession {
             &mut tx,
             text_node,
             &WidgetActionRow {
-                action_id: 0x1234,
+                action_id: nativeview_widgets::WidgetActionId(0x1234),
                 schema_hash: 0x5678,
                 flags: 0,
                 codec: WidgetActionCodec::NvCodec,

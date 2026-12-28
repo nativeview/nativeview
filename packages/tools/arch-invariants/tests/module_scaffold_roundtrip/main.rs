@@ -239,7 +239,16 @@ fn scaffolded_modules_pass_every_repository_guard() {
             let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
             let spec = format!("packages/modules/{}/src/spec.rs", plan.name.kebab);
             assert!(rels.contains(&spec.as_str()), "[INV:module-scaffold-roundtrip] spec-only probe missing {spec}");
-            assert!(!rels.iter().any(|r| r.ends_with("/build.rs")), "[INV:module-scaffold-roundtrip] spec-only probe must not emit build.rs: {rels:?}");
+            let build_rs = plan
+                .files
+                .iter()
+                .find(|f| f.rel == format!("packages/modules/{}/build.rs", plan.name.kebab))
+                .expect("[INV:module-scaffold-roundtrip] spec-only probe must emit per-crate build.rs");
+            assert!(
+                build_rs.content.contains("emit_spec_bindings"),
+                "[INV:module-scaffold-roundtrip] spec-only build.rs must call emit_spec_bindings():\n{}",
+                build_rs.content
+            );
         }
     }
     eprintln!("[INV:module-scaffold-roundtrip] {} guards on all {} shapes: {:.2?}", REPO_GUARDS.len(), probe_plans().len(), start.elapsed());
@@ -345,17 +354,48 @@ fn overlay_guards_catch_a_broken_scaffold() {
 }
 
 /// `[INV:module-scaffold-roundtrip]` + `[INV:progress-ssot-synced]`: scaffolding a previously
-/// deferred module (e.g. `audio`) removes it from `deferred_modules` so every repo guard stays
-/// green, and corrupting `docs/progress-history.jsonl` is caught by `progress_guard`.
+/// deferred module removes it from `deferred_modules` so every repo guard stays green, and
+/// corrupting `docs/progress-history.jsonl` is caught by `progress_guard`.
 #[test]
 fn scaffold_reintroducing_deferred_module_passes_and_corrupted_history_fails() {
+    let root = repo_root();
+    let probe_root = probe_dir("reintroduce-deferred-root");
+    for rel in [
+        "Cargo.toml",
+        "packages/tools/abi-codegen/Cargo.toml",
+        "packages/tools/cli/Cargo.toml",
+        "docs/content/modules/_meta.toml",
+        "docs/progress-history.jsonl",
+    ] {
+        let dst = probe_root.join(rel);
+        fs::create_dir_all(dst.parent().expect("parent")).expect("mkdir");
+        fs::copy(root.join(rel), &dst).expect("copy config file");
+    }
+    fs::create_dir_all(probe_root.join("packages/backends")).expect("mkdir backends");
+    fs::create_dir_all(probe_root.join("packages/modules")).expect("mkdir modules");
+
+    let mut base_doc = nativeview_progress_schema::parse_progress_json(
+        &fs::read_to_string(root.join("docs/progress.json")).expect("read progress.json"),
+    )
+    .expect("parse progress.json");
+    base_doc.deferred_modules.push(nativeview_progress_schema::DeferredModule {
+        id: "scaffold-probe-deferred".into(),
+        reason: "Synthetic deferred module probe for [INV:module-scaffold-roundtrip].".into(),
+    });
+    base_doc.canonicalize();
+    fs::write(
+        probe_root.join("docs/progress.json"),
+        base_doc.to_canonical_json_pretty().expect("serialize progress.json"),
+    )
+    .expect("write probe progress.json");
+
     let req = ModuleRequest::new(
-        "audio",
-        "Re-introduced deferred audio module probe",
+        "scaffold-probe-deferred",
+        "Re-introduced deferred module probe",
         vec![Leaf::Web],
         false,
     );
-    let plan = plan_module(&repo_root(), &req).expect("plan deferred module audio");
+    let plan = plan_module(&probe_root, &req).expect("plan synthetic deferred module");
     let progress_file = plan
         .files
         .iter()
@@ -363,10 +403,10 @@ fn scaffold_reintroducing_deferred_module_passes_and_corrupted_history_fails() {
         .expect("docs/progress.json edit");
     let doc = nativeview_progress_schema::parse_progress_json(&progress_file.content).expect("parse");
     assert!(
-        !doc.deferred_modules.iter().any(|d| d.id == "audio"),
-        "scaffolding `audio` must drop it from deferred_modules"
+        !doc.deferred_modules.iter().any(|d| d.id == "scaffold-probe-deferred"),
+        "scaffolding a deferred module must drop it from deferred_modules"
     );
-    let idx = plan_overlay(&plan, "reintroduce-audio");
+    let idx = plan_overlay(&plan, "reintroduce-deferred");
     let violations = added_violations(&idx);
     assert!(
         violations.is_empty(),

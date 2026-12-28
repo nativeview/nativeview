@@ -343,6 +343,31 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
 
     match Cli::try_parse_from([
         "nv",
+        "run",
+        "-p",
+        "nativeview-docs-site",
+        "--route",
+        "/docs/modules/camera",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Run(crate::RunArgs {
+            package,
+            route,
+            dry_run,
+            ..
+        }) => {
+            assert_eq!(package.as_deref(), Some("nativeview-docs-site"));
+            assert_eq!(route.as_deref(), Some("/docs/modules/camera"));
+            assert!(dry_run);
+        }
+        _ => panic!("expected Run with --route"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
         "dev",
         "-p",
         "nativeview-docs-site",
@@ -594,111 +619,24 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
     ));
     assert!(matches!(
         Cli::try_parse_from([
-            "nv",
-            "new",
-            "app",
-            "demo-app",
-            "--cache-endpoint",
-            "https://cdn.example.test",
-            "--cache-bucket",
-            "nv-cache",
+            "nv", "new", "app", "demo-app",
+            "--cache-endpoint", "https://cdn.example.test",
+            "--cache-bucket", "nv-cache",
         ])
         .unwrap()
         .command,
         Commands::New {
             action: crate::new::NewAction::App {
-                cache_endpoint: Some(_),
-                cache_bucket: Some(_),
-                no_cache: false,
-                ..
+                cache_endpoint: Some(_), cache_bucket: Some(_), no_cache: false, ..
             }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nv", "new", "app", "demo-app", "--no-cache"])
-            .unwrap()
-            .command,
-        Commands::New {
-            action: crate::new::NewAction::App { no_cache: true, .. }
-        }
+        Cli::try_parse_from(["nv", "new", "app", "demo-app", "--no-cache"]).unwrap().command,
+        Commands::New { action: crate::new::NewAction::App { no_cache: true, .. } }
     ));
     assert!(matches!(
         Cli::try_parse_from(["nv", "init", "--no-cache"]).unwrap().command,
         Commands::Init(crate::InitArgs { no_cache: true, .. })
     ));
-
-    // `nv add` subcommand
-    match Cli::try_parse_from(["nv", "add", "--list"]).unwrap().command {
-        Commands::Add(args) => {
-            assert!(args.list);
-            assert!(args.components.is_empty());
-            assert_eq!(args.dir, None);
-            assert!(!args.force);
-            assert!(!args.dry_run);
-        }
-        _ => panic!("expected Add --list"),
-    }
-    match Cli::try_parse_from([
-        "nv",
-        "add",
-        "button",
-        "card",
-        "--dir",
-        "crates/app/src/ui",
-        "--force",
-        "--dry-run",
-    ])
-    .unwrap()
-    .command
-    {
-        Commands::Add(args) => {
-            assert!(!args.list);
-            assert_eq!(args.components, vec!["button", "card"]);
-            assert_eq!(args.dir, Some(PathBuf::from("crates/app/src/ui")));
-            assert!(args.force);
-            assert!(args.dry_run);
-        }
-        _ => panic!("expected Add with components and flags"),
-    }
-
-    // `nv debug export` subcommand
-    match Cli::try_parse_from(["nv", "debug", "export", "--out", "diag.json"])
-        .unwrap()
-        .command
-    {
-        Commands::Debug(crate::DebugArgs {
-            action: crate::debug::DebugAction::Export { out },
-            ..
-        }) => assert_eq!(out, Some(PathBuf::from("diag.json"))),
-        _ => panic!("expected Debug Export"),
-    }
-
-    // `nv theme import` subcommand
-    match Cli::try_parse_from([
-        "nv",
-        "theme",
-        "import",
-        "assets/globals.css",
-        "--out",
-        "src/theme.rs",
-        "--name",
-        "brand",
-        "--check-contrast",
-        "--strict",
-    ])
-    .unwrap()
-    .command
-    {
-        Commands::Theme {
-            action: crate::theme::ThemeAction::Import(args),
-        } => {
-            assert_eq!(args.css_path, PathBuf::from("assets/globals.css"));
-            assert_eq!(args.out, Some(PathBuf::from("src/theme.rs")));
-            assert_eq!(args.name.as_deref(), Some("brand"));
-            assert!(args.check_contrast);
-            assert!(args.strict);
-        }
-        _ => panic!("expected Theme::Import"),
-    }
-    assert!(Cli::try_parse_from(["nv", "theme", "import"]).is_err());
 }

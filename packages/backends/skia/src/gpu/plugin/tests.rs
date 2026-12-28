@@ -250,10 +250,12 @@ fn inherited_text_color_change_re_records() {
         tag: u32,
     }
     struct CurrentColorSystem;
-    impl SkiaTableSystem for CurrentColorSystem {
+    impl crate::CompositorTableSystem for CurrentColorSystem {
         fn slot(&self) -> TableSlot {
             CurrentColorPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for CurrentColorSystem {
         fn composites_src_over(&self) -> bool {
             true
         }
@@ -320,10 +322,12 @@ fn inherited_text_color_change_re_records() {
 #[test]
 fn default_isolation_keeps_a_plugin_clear_from_punching_through_the_backdrop() {
     struct ClearingSystem;
-    impl SkiaTableSystem for ClearingSystem {
+    impl crate::CompositorTableSystem for ClearingSystem {
         fn slot(&self) -> TableSlot {
             ParityPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for ClearingSystem {
         fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
             target.canvas().clear(Color::TRANSPARENT);
             crate::table_system::fill_test_rect(
@@ -449,10 +453,12 @@ fn a_translucent_post_draw_clear_replaces_only_its_own_plugins_pixels() {
         tag: u32,
     }
     struct GreenSystem;
-    impl SkiaTableSystem for GreenSystem {
+    impl crate::CompositorTableSystem for GreenSystem {
         fn slot(&self) -> TableSlot {
             ParityPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for GreenSystem {
         fn composites_src_over(&self) -> bool {
             true
         }
@@ -463,10 +469,12 @@ fn a_translucent_post_draw_clear_replaces_only_its_own_plugins_pixels() {
         }
     }
     struct ClearingCanvasSystem;
-    impl SkiaTableSystem for ClearingCanvasSystem {
+    impl crate::CompositorTableSystem for ClearingCanvasSystem {
         fn slot(&self) -> TableSlot {
             ClearingCanvasPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for ClearingCanvasSystem {
         fn composites_src_over(&self) -> bool {
             true
         }
@@ -537,10 +545,12 @@ fn a_translucent_post_draw_clear_replaces_only_its_own_plugins_pixels() {
 fn picture_bytes_count_large_path_data() {
     const POINTS: usize = 100_000;
     struct PolylineSystem;
-    impl SkiaTableSystem for PolylineSystem {
+    impl crate::CompositorTableSystem for PolylineSystem {
         fn slot(&self) -> TableSlot {
             ParityPlugin::slot()
         }
+    }
+    impl SkiaTableSystem for PolylineSystem {
         fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
             let mut builder = skia_safe::PathBuilder::new();
             builder.move_to((0.0, 0.0));

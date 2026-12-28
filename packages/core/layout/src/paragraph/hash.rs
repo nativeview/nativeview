@@ -19,6 +19,7 @@ pub(super) fn compute_paragraph_hashes(
         span.word_break,
         span.overflow_wrap,
         span.base_direction,
+        span.text_wrap,
     ]);
     lh.update_u64(text_bytes.len() as u64);
     lh.update(text_bytes);
@@ -60,7 +61,11 @@ pub(super) fn update_run_layout_hash(lh: &mut Xxh64Hasher, r: &NvTextRun, fam_ha
     lh.update(&r.line_height.to_bits().to_le_bytes());
     lh.update_u64(fam_hash);
     lh.update(&r.font_weight.to_le_bytes());
-    lh.update(&[r.line_height_unit, r.font_style, r.run_flags.raw() & TextRunFlags::NOWRAP.raw()]);
+    lh.update(&[
+        r.line_height_unit,
+        r.font_style,
+        r.run_flags.raw() & (TextRunFlags::NOWRAP.raw() | TextRunFlags::PLACEHOLDER.raw()),
+    ]);
     lh.update(&r.font_variations.to_le_bytes());
     lh.update(&r.font_features.to_le_bytes());
 }

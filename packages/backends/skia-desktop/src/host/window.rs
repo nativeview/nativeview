@@ -240,39 +240,24 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
-    /// Returns an immutable reference to the primary [`DesktopSession`].
-    pub fn session(&self) -> &DesktopSession<A> {
-        if let Some(wid) = self.primary_window_id
-            && let Some(win) = self.windows.get(&wid)
-        {
-            return &win.session;
-        }
-        self.primary_session
-            .as_ref()
+    /// Returns the primary [`DesktopSession`]: the primary window's, else the not-yet-windowed
+    /// one, else any window's; errors once every window (and its session) is gone.
+    pub fn session(&self) -> Result<&DesktopSession<A>, DesktopHostError> {
+        self.primary_window_id
+            .and_then(|wid| self.windows.get(&wid))
+            .map(|w| &w.session)
+            .or(self.primary_session.as_ref())
             .or_else(|| self.windows.values().next().map(|w| &w.session))
-            .expect("DesktopWindowHost has no active session")
+            .ok_or_else(no_active_session)
     }
 
-    /// Returns a mutable reference to the primary [`DesktopSession`].
-    pub fn session_mut(&mut self) -> &mut DesktopSession<A> {
-        if let Some(wid) = self.primary_window_id
-            && self.windows.contains_key(&wid)
-        {
-            return &mut self
-                .windows
-                .get_mut(&wid)
-                .expect("primary_window_id verified present in self.windows")
-                .session;
+    /// Mutable counterpart of [`Self::session`].
+    pub fn session_mut(&mut self) -> Result<&mut DesktopSession<A>, DesktopHostError> {
+        match self.primary_window_id.filter(|wid| self.windows.contains_key(wid)) {
+            Some(wid) => self.windows.get_mut(&wid).map(|w| &mut w.session),
+            None => self.primary_session.as_mut().or_else(|| self.windows.values_mut().next().map(|w| &mut w.session)),
         }
-        if let Some(primary) = self.primary_session.as_mut() {
-            return primary;
-        }
-        &mut self
-            .windows
-            .values_mut()
-            .next()
-            .expect("DesktopWindowHost has no active session")
-            .session
+        .ok_or_else(no_active_session)
     }
 
     /// Returns the injected [`DesktopHostBridge`].
@@ -428,20 +413,20 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
         if let Err(err) = session.resize(size.width.max(1), size.height.max(1), scale) {
-            eprintln!(
-                "[nativeview-backend-skia-desktop] initial resize/render failed for surface {surface_id}: {err}"
-            );
+            eprintln!("[nativeview-backend-skia-desktop] initial resize/render failed for surface {surface_id}: {err}");
         }
         apply_window_state(&window, desc.state);
 
-        let global_changed = window
-            .theme()
-            .is_some_and(|t| self.host_services.update_global_theme_from_winit(t));
+        let global_changed = window.theme().is_some_and(|t| self.host_services.update_global_theme_from_winit(t));
         if global_changed && !self.windows.is_empty() {
             self.dispatch_per_window_theme();
         }
+        if surface_id == self.options.surface_id {
+            self.host_services.set_primary_window(Some(&window));
+        }
         self.host_services.register_surface_scale(surface_id, scale);
         let window_id = window.id();
+        let input_pane_guard = self.host_services.attach_win32_input_pane(&window, window_id, proxy.clone());
         let tick_proxy = proxy.clone();
         session.set_tick_wake_callback(Some(Arc::new(move || { let _ = tick_proxy.send_event(HostWakeEvent::AppWake); })));
         let vsync_pacer = match self.vsync_pacer_factory.as_mut() {
@@ -453,6 +438,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             presenter,
             a11y_adapter,
             vsync_pacer,
+            _input_pane_guard: input_pane_guard,
             window: window.clone(),
             session,
             recovery: PresenterRecoveryState::new(self.options.preferred_backend, self.options.vsync),
@@ -465,6 +451,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             ime_allowed: false,
             last_ime_cursor_rect: None,
             last_cursor: nativeview_backend_skia::CursorKind::Auto,
+            last_display_corners: None,
             last_telemetry: None,
             a11y_synced_store_gen: store_gen,
             redraw_pending: false,
@@ -488,6 +475,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         sw.sync_title();
         sw.sync_ime_state();
+        sw.sync_display_corners();
         if is_primary {
             let _ = sw.present_pixels();
             if fast_handoff && let Some(fl) = self.macos_fast_launch.as_ref() { fl.handoff(&sw.window, true); }
@@ -521,12 +509,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let should_exit = self.host_services.quit_requested()
             || (self.host_services.should_exit_on_last_window_closed()
                 && (remaining_windows == 0 || (primary_closed && self.exit_on_primary_close)));
-        if should_exit {
-            self.clear_for_exit();
-            event_loop.exit();
-            return;
-        }
+        if should_exit { self.clear_for_exit(); event_loop.exit(); return; }
         if primary_closed {
+            self.host_services.set_primary_window(None);
             self.save_frame0_if_configured();
         }
         for (wid, sid) in wids {
@@ -545,6 +530,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             self.primary_surface = None;
         }
     }
+}
+
+fn no_active_session() -> DesktopHostError {
+    DesktopHostError::Window("DesktopWindowHost has no active session".to_owned())
 }
 
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
@@ -623,6 +612,11 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::PluginInvalidated => self.handle_plugin_invalidated(),
             HostWakeEvent::ExternalFrame => self.handle_external_frame(),
             HostWakeEvent::VsyncTick(window_id) => self.handle_vsync_tick(window_id),
+            HostWakeEvent::KeyboardInsets { window_id, insets } => {
+                if let Some(sw) = self.windows.get_mut(&window_id) && sw.session.set_keyboard_insets(insets) {
+                    let _ = sw.session.render_and_rasterize(); sw.request_redraw();
+                }
+            }
         }
     }
 

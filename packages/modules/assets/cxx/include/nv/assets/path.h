@@ -6,6 +6,8 @@
 #ifndef NV_ASSET_PATH_H
 #define NV_ASSET_PATH_H
 
+#include <nv/host/api.h>
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -52,13 +54,6 @@ static inline const char *nv_asset_strip_scheme(const char *uri, size_t len, siz
   }
   *rel_len = len - n;
   return uri + n;
-}
-
-static inline int nv_asset_hex(unsigned char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
 }
 
 /* Strict UTF-8 (no overlongs, surrogates, or code points above U+10FFFF), like `String::from_utf8`. */
@@ -126,8 +121,8 @@ static inline NvAssetStatus nv_asset_decode_relative(const char *rel, size_t len
     unsigned char byte;
     if (rel[i] == '%') {
       if (len - i < 3u) return NV_ASSET_INVALID_URI;
-      const int h = nv_asset_hex((unsigned char)rel[i + 1u]);
-      const int l = nv_asset_hex((unsigned char)rel[i + 2u]);
+      const int h = nv_ascii_hex((uint8_t)rel[i + 1u]);
+      const int l = nv_ascii_hex((uint8_t)rel[i + 2u]);
       if (h < 0 || l < 0) return NV_ASSET_INVALID_URI;
       byte = (unsigned char)((h << 4) | l);
       i += 3u;

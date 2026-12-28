@@ -11,14 +11,14 @@ use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
 pub use nativeview_text_input::{
-    text_input_selection, AutofillHint, ConversationContext, ConversationEntry, ConversationFlags,
-    ConversationKind, ConversationParticipant, InputKind, InputMode, TextInput as TextInputTable,
-    TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputValue,
-    TextSelection,
+    AutofillHint, ConversationContext, ConversationEntry, ConversationFlags, ConversationKind,
+    ConversationParticipant, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent,
+    TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputValue, TextRectQuery,
+    TextSelection, TextSelectionRect, text_input_selection, text_input_selection_rect,
 };
 use nativeview_view::{
-    component, table_value, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
-    OptTextProp, Prop, TextProp, TypedEventModifier, View,
+    AriaProps, EventListener, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp,
+    TypedEventModifier, View, component, table_value,
 };
 
 use crate::components::interactive::InteractionProps;
@@ -38,9 +38,12 @@ pub fn NativeTextInput(
     #[prop(default)] conversation_context: OptProp<ConversationContext>,
     #[prop(default)] selection: OptProp<TextSelection>,
     #[prop(default = 0)] selection_gen: Prop<u32>,
+    #[prop(default)] rect_query: OptProp<TextRectQuery>,
+    #[prop(default = 0)] rect_query_gen: Prop<u32>,
     #[prop(default)] placeholder: OptTextProp,
     /// Placeholder text color (the platform's placeholder color when unset).
-    #[prop(default)] placeholder_color: OptProp<ColorRgba>,
+    #[prop(default)]
+    placeholder_color: OptProp<ColorRgba>,
     #[prop(default)] pattern: OptTextProp,
     #[prop(default = false)] multiline: Prop<bool>,
     #[prop(default = false)] secure: Prop<bool>,
@@ -73,6 +76,7 @@ pub fn NativeTextInput(
     #[prop(default)] with: ModifierList,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_selection_change: Option<Callback<TextSelection>>,
+    #[prop(optional, strip_option, into)] on_selection_rect: Option<Callback<TextSelectionRect>>,
     #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_composition_start: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_composition_update: Option<Callback<String>>,
@@ -93,6 +97,8 @@ pub fn NativeTextInput(
     let conversation_context_copy = conversation_context.into_copy();
     let selection_copy = selection.into_copy();
     let selection_gen_copy = selection_gen.into_copy();
+    let rect_query_copy = rect_query.into_copy();
+    let rect_query_gen_copy = rect_query_gen.into_copy();
     let placeholder_copy = placeholder.into_copy();
     let placeholder_color_copy = placeholder_color.into_copy();
     let pattern_copy = pattern.into_copy();
@@ -132,11 +138,10 @@ pub fn NativeTextInput(
                 .get()
                 .map(Cow::into_owned)
                 .unwrap_or_default(),
-            placeholder_color: placeholder_color_copy.get().map(nativeview_store::Rgba::from),
-            pattern: pattern_copy
+            placeholder_color: placeholder_color_copy
                 .get()
-                .map(Cow::into_owned)
-                .unwrap_or_default(),
+                .map(nativeview_store::Rgba::from),
+            pattern: pattern_copy.get().map(Cow::into_owned).unwrap_or_default(),
             multiline: multiline_copy.get(),
             secure: is_secure,
             read_only: read_only_copy.get(),
@@ -157,6 +162,17 @@ pub fn NativeTextInput(
             selection_end: selection_copy.get().map_or(0, |s| s.focus),
             selection_gen: selection_gen_copy.get(),
             rich,
+            rect_query_start: rect_query_copy
+                .get()
+                .unwrap_or_default()
+                .to_table_bounds()
+                .0,
+            rect_query_end: rect_query_copy
+                .get()
+                .unwrap_or_default()
+                .to_table_bounds()
+                .1,
+            rect_query_gen: rect_query_gen_copy.get(),
         }
     }));
 
@@ -165,11 +181,15 @@ pub fn NativeTextInput(
         if kind == InputKind::Hidden {
             None
         } else {
-            Some(a11y_role_copy.get().unwrap_or(if kind == InputKind::Search {
-                AriaRole::SearchBox
-            } else {
-                AriaRole::TextBox
-            }))
+            Some(
+                a11y_role_copy
+                    .get()
+                    .unwrap_or(if kind == InputKind::Search {
+                        AriaRole::SearchBox
+                    } else {
+                        AriaRole::TextBox
+                    }),
+            )
         }
     }));
 
@@ -185,6 +205,7 @@ pub fn NativeTextInput(
                 .labelled_by(aria_labelledby)
                 .described_by(aria_describedby)
                 .invalid(aria_invalid)
+                .required(required_copy)
                 .has_popup(aria_haspopup)
                 .expanded(aria_expanded)
                 .controls(aria_controls)
@@ -194,13 +215,9 @@ pub fn NativeTextInput(
         .with(
             InteractionProps::new()
                 .disabled(disabled_copy)
-                .focusable(move || {
-                    resolved_kind.get() != InputKind::Hidden && !disabled_copy.get()
-                })
+                .focusable(move || resolved_kind.get() != InputKind::Hidden && !disabled_copy.get())
                 .captures_text_keys(move || resolved_kind.get() != InputKind::Hidden)
-                .autofocus(move || {
-                    resolved_kind.get() != InputKind::Hidden && autofocus_copy.get()
-                })
+                .autofocus(move || resolved_kind.get() != InputKind::Hidden && autofocus_copy.get())
                 .tab_index(move || {
                     if resolved_kind.get() == InputKind::Hidden {
                         None
@@ -243,6 +260,13 @@ pub fn NativeTextInput(
         node = node.on_event::<TextInputTable>(TextInputEvent::SelectionChange, move |cx| {
             if let Some(sel) = text_input_selection(cx.event()) {
                 let _ = sel_cb.try_call(sel);
+            }
+        });
+    }
+    if let Some(rect_cb) = on_selection_rect {
+        node = node.on_event::<TextInputTable>(TextInputEvent::SelectionRect, move |cx| {
+            if let Some(rect) = text_input_selection_rect(cx.event()) {
+                let _ = rect_cb.try_call(rect);
             }
         });
     }

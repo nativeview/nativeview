@@ -43,18 +43,7 @@ pub struct TocHeading {
     pub line: usize,
 }
 
-/// Column alignment in a GFM table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MdxTableAlign {
-    /// No explicit alignment marker.
-    None,
-    /// Left-aligned column (`:---`).
-    Left,
-    /// Center-aligned column (`:---:`).
-    Center,
-    /// Right-aligned column (`---:`).
-    Right,
-}
+pub use crate::spec::{CalloutKind, MdxTableAlign};
 
 /// Fenced code block AST node with pre-computed syntax highlighting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,21 +92,6 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
     /// 1-based starting line number.
     pub line: usize,
-}
-
-/// Semantic kind of a `:::callout` directive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CalloutKind {
-    /// Helpful tip or best practice.
-    Tip,
-    /// Neutral informational note.
-    Info,
-    /// Cautionary warning.
-    Warning,
-    /// Critical or destructive danger notice.
-    Danger,
-    /// General editorial note.
-    Note,
 }
 
 impl CalloutKind {

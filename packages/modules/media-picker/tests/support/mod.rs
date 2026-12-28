@@ -17,7 +17,7 @@ pub fn store_with_row(picker_id: u32) -> (NodeStore, NodeId) {
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     tx.edit::<MediaPicker>(node)
-        .picker_id(picker_id)
+        .picker_id(nativeview_media_picker::MediaPickerId(picker_id))
         .border_radius_dp(16.0)
         .interactive(true);
     let mut changes = ChangeSet::default();

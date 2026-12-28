@@ -16,6 +16,10 @@ const int chartAxisX = 0;
 const int chartAxisY = 1;
 const int chartAxisXTitle = 2;
 const int chartAxisYTitle = 3;
+const int chartAxisY2 = 4;
+const int chartAxisY2Title = 5;
+const int chartAxisCenterMetric = 6;
+const int chartAxisCenterLabel = 7;
 
 const int chartFlagHorizontal = 1 << 0;
 const int chartFlagShowGrid = 1 << 1;
@@ -23,12 +27,18 @@ const int chartFlagShowAxes = 1 << 2;
 const int chartFlagShowLegend = 1 << 3;
 const int chartFlagHasYMin = 1 << 4;
 const int chartFlagHasYMax = 1 << 5;
-const int allChartFlags = chartFlagHorizontal |
-    chartFlagShowGrid |
-    chartFlagShowAxes |
-    chartFlagShowLegend |
-    chartFlagHasYMin |
-    chartFlagHasYMax;
+const int chartFlagShowBarLabels = 1 << 6;
+const int chartFlagHasY2Min = 1 << 7;
+const int chartFlagHasY2Max = 1 << 8;
+const int chartFlagShowCrosshair = 1 << 9;
+const int allChartFlags = (1 << 10) - 1;
+
+// Wire opcodes matching `packages/modules/charts/src/flat/encode.rs` & `nv_chart_spec.generated.dart`.
+const int opChartSecondaryAxis = 8;
+const int opChartPieConfig = 9;
+const int opChartPointColor = 10;
+const double maxPieInnerRadiusRatio = 0.95;
+const double maxPiePaddingAngle = 45.0;
 
 const int maxChartSeries = 256;
 const int maxTreemapGroups = 256;
@@ -39,20 +49,16 @@ const int maxHeatmapLabelBytes = 128;
 
 const int seriesFlagAreaFill = 1 << 0;
 const int seriesFlagDashed = 1 << 1;
-const int allSeriesFlags = seriesFlagAreaFill | seriesFlagDashed;
+const int seriesFlagSmooth = 1 << 2;
+const int seriesFlagSecondaryAxis = 1 << 3;
+const int allSeriesFlags = 0x7F;
 const int refLineFlagDashed = 1 << 0;
 const int allRefLineFlags = refLineFlagDashed;
 const int tileFlagHatched = 1 << 0;
 const int allTileFlags = tileFlagHatched;
 
 enum NvChartKind {
-  bar,
-  stackedBar,
-  line,
-  area,
-  sparkline,
-  treemap,
-  heatmap;
+  bar, stackedBar, line, area, sparkline, treemap, heatmap, pie, donut, composed;
 
   static NvChartKind? fromWire(int raw) => raw >= 0 && raw < values.length ? values[raw] : null;
 }
@@ -103,10 +109,11 @@ final class NvChartSelection {
 }
 
 final class NvChartDataPoint {
-  const NvChartDataPoint({required this.x, required this.y, this.label = ''});
+  const NvChartDataPoint({required this.x, required this.y, this.label = '', this.colorSlot});
   final double x;
   final double y;
   final String label;
+  final NvChartColorSlot? colorSlot;
 }
 
 final class NvChartSeries {
@@ -115,13 +122,22 @@ final class NvChartSeries {
     this.colorSlot = NvChartColorSlot.series0,
     this.areaFill = false,
     this.dashed = false,
+    this.smooth = false,
+    this.secondaryAxis = false,
+    this.seriesKind = 0,
     this.points = const <NvChartDataPoint>[],
   });
   final String name;
   final NvChartColorSlot colorSlot;
   final bool areaFill;
   final bool dashed;
+  final bool smooth;
+  final bool secondaryAxis;
+  final int seriesKind;
   final List<NvChartDataPoint> points;
+
+  bool get isBarInComposed => seriesKind == 1 || seriesKind == 2;
+  bool get isStackedBarInComposed => seriesKind == 2;
 }
 
 final class NvChartReferenceLine {
@@ -189,13 +205,25 @@ final class NvChartSpecData {
     this.showGrid = true,
     this.showAxes = true,
     this.showLegend = false,
+    this.showBarLabels = false,
+    this.showCrosshair = false,
     this.yScale = NvChartAxisScale.linear,
     this.yFormat = NvChartAxisFormat.auto,
     this.weighting = NvChartTreemapWeighting.sqrt,
     this.yMin,
     this.yMax,
+    this.y2Scale = NvChartAxisScale.linear,
+    this.y2Format = NvChartAxisFormat.auto,
+    this.y2Min,
+    this.y2Max,
+    this.hasPieConfig = false,
+    this.innerRadiusRatio = 0.0,
+    this.paddingAngle = 0.0,
+    this.centerMetric = '',
+    this.centerLabel = '',
     this.xTitle = '',
     this.yTitle = '',
+    this.y2Title = '',
     this.xLabels = const <String>[],
     this.yLabels = const <String>[],
     this.series = const <NvChartSeries>[],
@@ -210,13 +238,25 @@ final class NvChartSpecData {
   final bool showGrid;
   final bool showAxes;
   final bool showLegend;
+  final bool showBarLabels;
+  final bool showCrosshair;
   final NvChartAxisScale yScale;
   final NvChartAxisFormat yFormat;
   final NvChartTreemapWeighting weighting;
   final double? yMin;
   final double? yMax;
+  final NvChartAxisScale y2Scale;
+  final NvChartAxisFormat y2Format;
+  final double? y2Min;
+  final double? y2Max;
+  final bool hasPieConfig;
+  final double innerRadiusRatio;
+  final double paddingAngle;
+  final String centerMetric;
+  final String centerLabel;
   final String xTitle;
   final String yTitle;
+  final String y2Title;
   final List<String> xLabels;
   final List<String> yLabels;
   final List<NvChartSeries> series;
@@ -251,6 +291,14 @@ final class NvChartSpecData {
     NvChartSpec.streamValidatedView(view, collector);
     return collector.failed ? null : collector.build();
   }
+
+  /// Returns `true` when any series, reference line, title, or bound targets the secondary Y2 axis.
+  bool get hasSecondaryYAxis =>
+      series.any((s) => s.secondaryAxis) ||
+      referenceLines.any((r) => r.axis == chartAxisY2) ||
+      y2Title.isNotEmpty ||
+      y2Min != null ||
+      y2Max != null;
 
   /// Encodes this spec into a canonical `nv.res.chart_spec` flat word stream with valid XXH64 hash.
   /// Throws [ArgumentError] on any wire-spec violation matching `ChartSpec::write_words`.
@@ -296,8 +344,12 @@ final class NvChartSpecData {
     if (showGrid) flags |= chartFlagShowGrid;
     if (showAxes) flags |= chartFlagShowAxes;
     if (showLegend) flags |= chartFlagShowLegend;
+    if (showBarLabels) flags |= chartFlagShowBarLabels;
+    if (showCrosshair) flags |= chartFlagShowCrosshair;
     if (yMin != null) flags |= chartFlagHasYMin;
     if (yMax != null) flags |= chartFlagHasYMax;
+    if (y2Min != null) flags |= chartFlagHasY2Min;
+    if (y2Max != null) flags |= chartFlagHasY2Max;
 
     putU32(0);
     putU32(0);
@@ -327,6 +379,29 @@ final class NvChartSpecData {
 
     if (xTitle.isNotEmpty) emitAxisLabel(chartAxisXTitle, 0, xTitle);
     if (yTitle.isNotEmpty) emitAxisLabel(chartAxisYTitle, 0, yTitle);
+    if (y2Title.isNotEmpty) emitAxisLabel(chartAxisY2Title, 0, y2Title);
+    if (centerMetric.isNotEmpty) emitAxisLabel(chartAxisCenterMetric, 0, centerMetric);
+    if (centerLabel.isNotEmpty) emitAxisLabel(chartAxisCenterLabel, 0, centerLabel);
+    if (y2Scale != NvChartAxisScale.linear || y2Format != NvChartAxisFormat.auto || y2Min != null || y2Max != null) {
+      countOp();
+      putU32(opChartSecondaryAxis);
+      putU32(y2Scale.index);
+      putU32(y2Format.index);
+      putF32(y2Min ?? 0.0, 'y2Min');
+      putF32(y2Max ?? 0.0, 'y2Max');
+    }
+    if (hasPieConfig || innerRadiusRatio != 0.0 || paddingAngle != 0.0) {
+      if (!innerRadiusRatio.isFinite || innerRadiusRatio < 0.0 || innerRadiusRatio > maxPieInnerRadiusRatio) {
+        throw ArgumentError.value(innerRadiusRatio, 'innerRadiusRatio', 'must be 0.0..=$maxPieInnerRadiusRatio');
+      }
+      if (!paddingAngle.isFinite || paddingAngle < 0.0 || paddingAngle > maxPiePaddingAngle) {
+        throw ArgumentError.value(paddingAngle, 'paddingAngle', 'must be 0.0..=$maxPiePaddingAngle');
+      }
+      countOp();
+      putU32(opChartPieConfig);
+      putF32(innerRadiusRatio, 'innerRadiusRatio', nonNegative: true);
+      putF32(paddingAngle, 'paddingAngle', nonNegative: true);
+    }
     for (var i = 0; i < xLabels.length; i++) {
       emitAxisLabel(chartAxisX, i, xLabels[i]);
     }
@@ -338,23 +413,36 @@ final class NvChartSpecData {
       var sFlags = 0;
       if (s.areaFill) sFlags |= seriesFlagAreaFill;
       if (s.dashed) sFlags |= seriesFlagDashed;
+      if (s.smooth) sFlags |= seriesFlagSmooth;
+      if (s.secondaryAxis) sFlags |= seriesFlagSecondaryAxis;
+      sFlags |= (s.seriesKind & 0x7) << 4;
       countOp();
       putU32(NvChartSpec.opSeriesMeta);
       putU32(si);
       putU32(s.colorSlot.index);
       putU32(sFlags);
       putStr(s.name, maxChartLabelBytes, 'series.name');
-      for (final pt in s.points) {
+      for (var pi = 0; pi < s.points.length; pi++) {
+        final pt = s.points[pi];
         countOp();
         putU32(NvChartSpec.opDataPoint);
         putU32(si);
         putF32(pt.x, 'point.x');
         putF32(pt.y, 'point.y');
         putStr(pt.label, maxChartLabelBytes, 'point.label');
+        if (pt.colorSlot != null) {
+          countOp();
+          putU32(opChartPointColor);
+          putU32(si);
+          putU32(pi);
+          putU32(pt.colorSlot!.index);
+        }
       }
     }
     for (final r in referenceLines) {
-      if (r.axis < 0 || r.axis > chartAxisY) throw ArgumentError.value(r.axis, 'referenceLine.axis', 'must be 0..1');
+      if (r.axis != chartAxisX && r.axis != chartAxisY && r.axis != chartAxisY2) {
+        throw ArgumentError.value(r.axis, 'referenceLine.axis', 'must be X, Y, or Y2');
+      }
       countOp();
       putU32(NvChartSpec.opReferenceLine);
       putU32(r.axis);

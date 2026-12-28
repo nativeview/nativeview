@@ -20,7 +20,7 @@ use crate::{GestureCommand, GestureEngineState, GestureEvent, GestureHost};
 
 use convert::{
     compile_node_gestures, from_gesture_event, from_gesture_state, from_tick_demand,
-    to_command_action, to_pointer_phase, to_pointer_type, to_trackpad_kind, to_trackpad_phase,
+    to_pointer_phase, to_pointer_type, to_trackpad_kind, to_trackpad_phase,
 };
 
 const HEADLESS_SURFACE: SurfaceId = SurfaceId::new(1, 0);
@@ -387,7 +387,7 @@ impl GesturesHybrid for DirectGesturesEngine {
         a.engine.commands().push(GestureCommand {
             node,
             slot: slot_u16,
-            action: to_command_action(action),
+            action,
         });
         a.out.clear();
         let mut reqs = StepRequests {

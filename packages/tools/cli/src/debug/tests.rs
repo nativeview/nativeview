@@ -105,7 +105,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
                     {
                         let ctx = DevToolsContext {
                             viewport: vp,
-                            overlay_flags: 0x01,
+                            overlay_flags: nativeview_engine::devtools::OverlayFlags(0x01),
                             selected_node: None,
                             hovered_node: None,
                             layout_of: &|_| None,
@@ -203,7 +203,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
         &ControlRequest::Debug {
             host_id: None,
             request: DevToolsRequest::SetFieldOverride {
-                node_id: card_info.node_id,
+                node_id: card_info.node_id.raw(),
                 table: "nv.visual".into(),
                 field: "background".into(),
                 value: WireValue::None,
@@ -221,7 +221,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
         &ControlRequest::Debug {
             host_id: None,
             request: DevToolsRequest::GetNodeDetail {
-                node_id: card_info.node_id,
+                node_id: card_info.node_id.raw(),
                 include_defaults: false,
             },
             timeout_ms: 3_000,
@@ -248,7 +248,7 @@ fn debug_rpc_roundtrips_over_loopback_control_and_ws_with_source_text() {
         &session,
         &ControlRequest::Debug {
             host_id: None,
-            request: DevToolsRequest::ResetOverrides { node_id: Some(card_info.node_id) },
+            request: DevToolsRequest::ResetOverrides { node_id: Some(card_info.node_id.raw()) },
             timeout_ms: 3_000,
         },
         Duration::from_secs(4),
@@ -400,7 +400,7 @@ fn detached_devtools_ws_peer_forwards_through_dev_hub_without_polluting_hosts() 
     let DevToolsResponse::Ack { ok, .. } = rpc(
         2,
         &DevToolsRequest::SetFieldOverride {
-            node_id: card.node_id,
+            node_id: card.node_id.raw(),
             table: "nv.visual".into(),
             field: "background".into(),
             value: WireValue::None,

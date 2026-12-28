@@ -100,7 +100,7 @@ pub struct ReconnectingSseStream<'a> {
     reconnect_count: u32,
     backoff_attempt: u32,
     on_state_change: Option<Box<dyn FnMut(SseConnectionState) + Send>>,
-    on_error: Option<Box<dyn FnMut(&SseStreamError) + Send>>,
+    on_error: Option<super::options::SseErrorHandler>,
     scratch: [u8; 4096],
 }
 
@@ -471,6 +471,7 @@ fn is_retryable_http_error(err: &HttpError) -> bool {
         | HttpError::TooManyRedirects { .. }
         | HttpError::ResponseTooLarge { .. }
         | HttpError::Decompression(_)
+        | HttpError::CertificatePinMismatch { .. }
         | HttpError::Cancelled => false,
     }
 }

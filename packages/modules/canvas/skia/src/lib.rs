@@ -4,11 +4,12 @@
 //! draw through one [`SkiaCanvasPainter`] (`GuardedPainter<SkiaCanvasSink>`) onto the
 //! renderer's [`PluginCanvas`], which records them into a cached Skia picture.
 
+mod readback;
 mod sink;
 
 pub use sink::{SkiaCanvasPainter, SkiaCanvasSink};
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+use nativeview_backend_skia::{CompositorTableSystem, PluginCanvas, SkiaTableSystem};
 use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
@@ -42,11 +43,29 @@ impl CanvasSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for CanvasSkiaSystem {
+impl CompositorTableSystem for CanvasSkiaSystem {
     fn slot(&self) -> TableSlot {
         Canvas::slot()
     }
 
+    fn may_handle_remove_node(&self) -> bool {
+        self.direct.is_some()
+    }
+
+    fn remove_node(&self, node: NodeId) {
+        if let Some(reg) = &self.direct {
+            reg.remove(node);
+        }
+    }
+
+    fn reset(&self) {
+        if let Some(reg) = &self.direct {
+            reg.clear();
+        }
+    }
+}
+
+impl SkiaTableSystem for CanvasSkiaSystem {
     /// [`SkiaCanvasSink`] isolates its own `Clear` / `Src` clears.
     fn composites_src_over(&self) -> bool {
         true
@@ -67,22 +86,6 @@ impl SkiaTableSystem for CanvasSkiaSystem {
         };
         dl.replay(&mut painter);
         true
-    }
-
-    fn may_handle_remove_node(&self) -> bool {
-        self.direct.is_some()
-    }
-
-    fn remove_node(&self, node: NodeId) {
-        if let Some(reg) = &self.direct {
-            reg.remove(node);
-        }
-    }
-
-    fn reset(&self) {
-        if let Some(reg) = &self.direct {
-            reg.clear();
-        }
     }
 }
 

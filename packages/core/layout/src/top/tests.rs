@@ -386,3 +386,23 @@ fn subtree_root_scopes_hoisting_and_disconnected_overlays_stay_inline() {
     assert!(!t.index.sync(&t.store, &changes, &STATIC));
     assert_eq!(t.index.state(orphan), TopLayerState::None);
 }
+
+#[test]
+fn toast_layer_hoists_above_modals_regardless_of_document_order() {
+    let mut store = NodeStore::new();
+    let mut ids = [NodeId::NULL; 4];
+    let changes = commit(&mut store, |tx| {
+        ids = [(); 4].map(|_| tx.create());
+        let [toast_a, modal, popover, toast_b] = ids;
+        tx.set_children(NodeId::ROOT, &[toast_a, modal, popover, toast_b]);
+        open(tx, toast_a, OverlayLayer::Toast);
+        open(tx, modal, OverlayLayer::Modal);
+        open(tx, popover, OverlayLayer::Popover);
+        open(tx, toast_b, OverlayLayer::Toast);
+    });
+    let [toast_a, modal, popover, toast_b] = ids;
+    let mut index = TopLayerIndex::new();
+    assert!(index.sync(&store, &changes, &STATIC));
+    // Non-toast overlays preserve document order; Toast overlays promote above them in doc order.
+    assert_eq!(index.hoisted(), &[modal, popover, toast_a, toast_b]);
+}

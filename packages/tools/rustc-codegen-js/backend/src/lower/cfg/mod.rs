@@ -83,7 +83,7 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
     (body, struct_temps, has_sp_frame)
 }
 
-fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
+pub(crate) fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
     let n = blocks.len();
     let mut seen = vec![false; n];
     if n == 0 {

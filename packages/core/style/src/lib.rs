@@ -123,7 +123,7 @@ pub use payload::{ConstPackedStyle, ConstStyleBuilder, StylePayload};
 pub use spec::{
     cn, with_thread_style_cache, DynamicStyleFn, IntoStyleSpec, PackedStyle, SlotRecipe,
     impl_variant_cases, RepeatableInput, SlotRecipeResolved, StyleList, StyleSpec,
-    ThemeStyleCache, VariantCases,
+    ClockStyleCache, ThemeStyleCache, VariantCases,
 };
 pub use tokens::{
     clear_runtime_platform_kind, radii_from_base, scoped_runtime_platform_kind,
@@ -133,7 +133,10 @@ pub use tokens::{
     SafeAreaEdge, SemanticColor, SemanticRadius, SemanticShadow, SemanticTextSize, StyleEnv,
     ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
-pub use nativeview_tables::tables::{BlendMode, BoxBorders, MaskImage, MaskImageKind, MaskMode};
+pub use nativeview_tables::tables::{
+    BlendMode, BoxBorders, CornerRadiusMode, DashAlign, DashPattern, MaskImage, MaskImageKind,
+    MaskMode, StrokeCap,
+};
 pub use nativeview_tables::rules::{
     AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
     StructuralFlags, TargetStateMatch,
@@ -150,17 +153,19 @@ pub use transition::{
     DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };
 pub use mask::{
-    LayoutExtMask, LayoutMask, StyleMask, E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION,
+    ExtraOverrideMask, LayoutExtMask, LayoutMask, StyleMask, E_ASPECT_RATIO, E_COL_GAP,
+    E_CONTAINER_TYPE, E_DIRECTION,
     E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY,
     E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
-    E_LAYOUT_TABLE_BITS, E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY,
-    E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
+    E_LAYOUT_TABLE_BITS, E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_ORDER,
+    E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS,
     L_ALIGN_SELF,
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
     L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
     L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
     L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
-    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
+    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE,
+    S_OPACITY, S_OUTLINE_COLOR,
     S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
     S_Z_INDEX,
 };
@@ -170,7 +175,7 @@ pub use mask::overrides::{
     OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
     OVERRIDE_CLIP_PATH,
     OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
-    OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN,
+    OVERRIDE_SCROLLBARS, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_ALIGN,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STOP, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
     OVERRIDE_HIT_OUTSET, OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
@@ -185,7 +190,8 @@ pub use mask::overrides::{
 };
 pub use nativeview_engine::shape::{BoxShapeExt, Callout, Cutout, EdgeNotch};
 pub use nativeview_tables::shape::{
-    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
+    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule,
+    ShapePath, pct, px,
 };
 pub use nativeview_tables::tables::Side;
 pub use material::{sanitize_blur_intensity, BlurMaterial};
@@ -363,6 +369,43 @@ impl TypedStyle {
         Self::new().flex_col()
     }
 
+    /// Shorthand for `position: absolute; inset: 0`.
+    #[inline]
+    #[origins(callers)]
+    pub fn abs_fill() -> Self {
+        Self::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_right_px(0.0)
+            .inset_bottom_px(0.0)
+            .inset_left_px(0.0)
+    }
+
+    /// Shorthand for `position: absolute; top: 0; left: 0; width: 100%; height: 100%`.
+    #[inline]
+    #[origins(callers)]
+    pub fn full_bleed() -> Self {
+        Self::new()
+            .position_absolute()
+            .inset_top_px(0.0)
+            .inset_left_px(0.0)
+            .width_pct(100.0)
+            .height_pct(100.0)
+    }
+
+    /// Shorthand for a vertical bordered card panel (`flex-col`, `gap`, `padding`, `bg`, `1px` border, `radius`).
+    #[inline]
+    #[origins(callers)]
+    pub fn card_panel(padding: f32, gap: f32, radius: f32, bg: ColorRgba, border: ColorRgba) -> Self {
+        Self::new()
+            .flex_col()
+            .gap(gap)
+            .padding(padding)
+            .bg(bg)
+            .border(1.0, border)
+            .radius(radius)
+    }
+
     /// Read-only view of the typed layout properties (mutate via builder methods so field masks
     /// stay in sync).
     #[inline]
@@ -536,13 +579,16 @@ pub mod __macro_support {
     pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
         calc_field, AlignSelf, BlendMode, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp,
-        CalcTable, ContainerType, CornerCurve, CornerShapeKind, Display, FlexWrap, FontStyle,
+        CalcTable, ContainerType, CornerCurve, CornerRadiusMode, CornerShapeKind, DashAlign,
+        DashPattern, Display, FlexWrap, FontStyle,
         GridAutoFlow, Isolation, ListStylePosition, ListStyleType, MaskImage, MaskImageKind,
         MaskMode, Overflow, OverflowWrap, OverscrollBehavior,
-        PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Side,
-        TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TouchAction,
-        UserSelect, VerticalAlign, Visibility, WhiteSpace,
+        PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+        Scrollbars, Side, StrokeCap,
+        TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TextWrap,
+        TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
+    pub use crate::mask::S_CORNER_RADIUS_MODE;
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,
     };

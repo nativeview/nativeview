@@ -25,24 +25,6 @@ use nativeview_tables::tables::{Layout, Position};
 #[cfg(target_arch = "wasm32")]
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
 
-#[cfg(target_arch = "wasm32")]
-#[inline]
-fn resolve_inherited_text_color(store: &NodeStore, node: NodeId) -> nativeview_abi::ColorRgba {
-    let mut cur = Some(node);
-    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
-        let Some(n) = cur else {
-            break;
-        };
-        if let Some(row) = store.try_row::<nativeview_tables::tables::Typography>(n)
-            && row.is_color_explicit()
-        {
-            return nativeview_abi::ColorRgba::from(row.color());
-        }
-        cur = store.parent(n).filter(|&p| p != n);
-    }
-    nativeview_abi::ColorRgba::from(nativeview_store::Rgba::BLACK)
-}
-
 /// [`WebTableSystem`] plugin for [`Lottie`] (`nv.lottie`).
 #[derive(Debug, Clone)]
 pub struct LottieWebSystem {
@@ -175,7 +157,9 @@ impl WebTableSystem for LottieWebSystem {
                         });
                         let primary_color = cfg.tint_color().or_else(|| {
                             if cfg.inherit_text_color() {
-                                Some(resolve_inherited_text_color(store, node))
+                                Some(nativeview_tables::resolve_inherited_text_color(
+                                    store, node,
+                                ))
                             } else {
                                 None
                             }

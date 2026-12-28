@@ -56,7 +56,7 @@ impl Drop for OwnedFdGuard {
 /// Picks a valid YCbCr chroma sample location advertised by `feats`, returning `None` if neither
 /// cosited nor midpoint sampling is supported for this format/modifier.
 #[inline]
-pub(super) fn pick_vk_chroma_location(
+pub(super) fn pick_vk_chroma_offset(
     feats: ash_vk::FormatFeatureFlags,
 ) -> Option<vk::ChromaLocation> {
     if feats.contains(ash_vk::FormatFeatureFlags::COSITED_CHROMA_SAMPLES) {
@@ -137,7 +137,7 @@ fn build_dmabuf_ycbcr_info(
     sk_fmt: vk::Format,
     feats: ash_vk::FormatFeatureFlags,
 ) -> Option<vk::YcbcrConversionInfo> {
-    let chroma_loc = pick_vk_chroma_location(feats)?;
+    let chroma_loc = pick_vk_chroma_offset(feats)?;
     let (model, range) = resolve_vk_ycbcr_model_and_range(frame);
     let chroma_filter =
         if feats.contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER) {

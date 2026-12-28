@@ -13,8 +13,7 @@ pub(super) fn ts_param_ident(raw: &str) -> String {
         | "extends" | "false" | "finally" | "for" | "function" | "if" | "implements" | "import"
         | "in" | "instanceof" | "interface" | "let" | "new" | "null" | "package" | "private"
         | "protected" | "public" | "return" | "static" | "super" | "switch" | "this" | "throw"
-        | "true" | "try" | "typeof" | "undefined" | "var" | "void" | "while" | "with"
-        | "yield" => {
+        | "true" | "try" | "typeof" | "undefined" | "var" | "void" | "while" | "with" | "yield" => {
             format!("{ident}_")
         }
         _ => ident,
@@ -56,14 +55,15 @@ pub(super) fn ts_type(ty: &HybridType, imports: &mut TsImports) -> String {
 }
 
 /// TypeScript parameter type for client / batch / spec entry points: widens `HybridType::Bytes`
-/// to `Uint8Array | string` (`Uint8Array | string | null` when optional).
+/// to `Uint8Array | string` (`Uint8Array | string | null` when optional) and structs to
+/// `<Struct>Input` so callers may omit defaulted fields.
 pub(super) fn ts_param_type(ty: &HybridType, imports: &mut TsImports) -> String {
     match ty {
         HybridType::Bytes => "Uint8Array | string".to_string(),
         HybridType::Optional(inner) if matches!(inner.as_ref(), HybridType::Bytes) => {
             "Uint8Array | string | null".to_string()
         }
-        other => ts_type(other, imports),
+        other => super::defaults::ts_input_type(other, imports),
     }
 }
 
@@ -112,15 +112,12 @@ pub(super) fn emit_ts_bin_write(
         }
         HybridType::Vec(inner) => {
             writeln!(out, "{indent}{{");
-            writeln!(out, "{indent}  const _mark{d} = {w}.beginArray({expr}.length);");
-            writeln!(out, "{indent}  for (const _el{d} of {expr}) {{");
-            emit_ts_bin_write(
+            writeln!(
                 out,
-                &format!("{indent}    "),
-                w,
-                &format!("_el{d}"),
-                inner,
+                "{indent}  const _mark{d} = {w}.beginArray({expr}.length);"
             );
+            writeln!(out, "{indent}  for (const _el{d} of {expr}) {{");
+            emit_ts_bin_write(out, &format!("{indent}    "), w, &format!("_el{d}"), inner);
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {w}.end(_mark{d});");
             writeln!(out, "{indent}}}");
@@ -133,13 +130,7 @@ pub(super) fn emit_ts_bin_write(
             );
             writeln!(out, "{indent}  const _mark{d} = {w}.beginArray({len});");
             writeln!(out, "{indent}  for (const _el{d} of {expr}) {{");
-            emit_ts_bin_write(
-                out,
-                &format!("{indent}    "),
-                w,
-                &format!("_el{d}"),
-                inner,
-            );
+            emit_ts_bin_write(out, &format!("{indent}    "), w, &format!("_el{d}"), inner);
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {w}.end(_mark{d});");
             writeln!(out, "{indent}}}");
@@ -173,10 +164,7 @@ pub(super) fn emit_ts_bin_read(
                 "{indent}{dst} = _nv.readIntInRange({r}, -2147483648, 2147483647);"
             );
         }
-        HybridType::U32
-        | HybridType::Usize
-        | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_) => {
+        HybridType::U32 | HybridType::Usize | HybridType::ConstPtr(_) | HybridType::MutPtr(_) => {
             writeln!(
                 out,
                 "{indent}{dst} = _nv.readIntInRange({r}, 0, 0xffff_ffff);"
@@ -211,7 +199,10 @@ pub(super) fn emit_ts_bin_read(
             let elem_ty = ts_type(inner, imports);
             writeln!(out, "{indent}{dst} = {r}.readArray((_n{d}) => {{");
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
-            writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
+            writeln!(
+                out,
+                "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{"
+            );
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
             emit_ts_bin_read(
                 out,
@@ -234,7 +225,10 @@ pub(super) fn emit_ts_bin_read(
                 "{indent}  if (_n{d} !== {len}) throw new _nv.BinCodecError(_n{d} < {len} ? 'truncated' : 'tooLarge', `expected fixed array of length {len}, got ${{_n{d}}}`);"
             );
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
-            writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
+            writeln!(
+                out,
+                "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{"
+            );
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
             emit_ts_bin_read(
                 out,

@@ -53,19 +53,7 @@ unsafe fn decode_data(data: *const RawDataEntry, count: usize) -> Vec<Notificati
         .collect()
 }
 
-/// Runs `f` with the live inner state behind a callback `ctx` (a boxed `Weak`), catching panics.
-fn with_inner(ctx: *mut c_void, f: impl FnOnce(&NativeNotificationsInner)) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if ctx.is_null() {
-            return;
-        }
-        // SAFETY: `ctx` is the boxed `Weak` owned by `OsHost`, alive until destroy returns.
-        let weak = unsafe { &*(ctx as *const Weak<NativeNotificationsInner>) };
-        if let Some(inner) = weak.upgrade() {
-            f(&inner);
-        }
-    }));
-}
+use super::with_inner;
 
 unsafe extern "C" fn on_event(ctx: *mut c_void, ev: *const RawEvent) {
     with_inner(ctx, |inner| {

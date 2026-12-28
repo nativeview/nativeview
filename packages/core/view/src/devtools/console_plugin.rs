@@ -9,20 +9,16 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{ColorRgba, FlexAlign, NodeId};
-use nativeview_engine::devtools::{
-    DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
-};
+use nativeview_abi::{ColorRgba, FlexAlign, NodeId, TimestampMs};
+use nativeview_engine::devtools::{DevToolsPluginMeta, PluginActionDesc, PluginValue};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 
 use crate::control::{For, Show};
 use crate::devtools::kit::{
-    dt_badge, dt_button, dt_chip, dt_empty, dt_kv, dt_scroll_pane, dt_section, dt_toolbar,
-    DtPalette,
+    DtPalette, dt_badge, dt_button, dt_chip, dt_empty, dt_kv, dt_scroll_pane, dt_section,
+    dt_toolbar,
 };
 use crate::devtools::{PluginUiContext, ViewDevToolsPlugin};
 use crate::{IntoAnyView, Node, Text, View};
@@ -32,7 +28,9 @@ pub const DEFAULT_CONSOLE_CAPACITY: usize = 512;
 
 /// Severity level for a structured [`ConsoleLogEntry`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_abi::ReprEnum)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_abi::ReprEnum,
+)]
 pub enum ConsoleLogLevel {
     /// Verbose trace diagnostic.
     Trace = 0,
@@ -102,7 +100,7 @@ pub struct ConsoleLogEntry {
     /// Optional inspected node associated with this log entry.
     pub node_id: Option<NodeId>,
     /// Wall-clock timestamp in milliseconds since Unix epoch (or caller-supplied timestamp).
-    pub timestamp_ms: u64,
+    pub timestamp_ms: TimestampMs,
 }
 
 impl ConsoleLogEntry {
@@ -114,10 +112,14 @@ impl ConsoleLogEntry {
             ("message", PluginValue::str(self.message.clone())),
             (
                 "node_id",
-                self.node_id
-                    .map_or(PluginValue::Null, |id| PluginValue::Int(i64::from(id.raw()))),
+                self.node_id.map_or(PluginValue::Null, |id| {
+                    PluginValue::Int(i64::from(id.raw()))
+                }),
             ),
-            ("timestamp_ms", PluginValue::Int(self.timestamp_ms as i64)),
+            (
+                "timestamp_ms",
+                PluginValue::Int(self.timestamp_ms.raw() as i64),
+            ),
         ])
     }
 }
@@ -151,6 +153,13 @@ struct ConsoleLogInner {
     next_seq: u64,
     version: u64,
     entries: VecDeque<ConsoleLogEntry>,
+}
+
+impl nativeview_abi::RevDequeState for ConsoleLogInner {
+    type Entry = ConsoleLogEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<ConsoleLogEntry>, &mut u64) {
+        (&mut self.entries, &mut self.version)
+    }
 }
 
 /// Thread-safe bounded ring buffer storing structured runtime console logs for DevTools.
@@ -191,7 +200,10 @@ impl DevToolsConsoleLog {
 
     /// Maximum number of retained log entries before oldest entries are evicted.
     pub fn capacity(&self) -> usize {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).capacity
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capacity
     }
 
     /// Current number of retained log entries.
@@ -246,7 +258,7 @@ impl DevToolsConsoleLog {
             target: target.into(),
             message: message.into(),
             node_id,
-            timestamp_ms,
+            timestamp_ms: TimestampMs(timestamp_ms),
         });
         seq
     }
@@ -278,20 +290,12 @@ impl DevToolsConsoleLog {
 
     /// Clears all retained log entries.
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.entries.clear();
-        guard.version = guard.version.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.inner);
     }
 
     /// Returns a cloned snapshot of all retained entries (oldest first).
     pub fn entries(&self) -> Vec<ConsoleLogEntry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).entries)
     }
 
     /// Returns a cloned snapshot of retained entries with `entry.level >= min_level`.
@@ -330,26 +334,8 @@ pub fn devtools_console() -> &'static Arc<DevToolsConsoleLog> {
     GLOBAL_CONSOLE.get_or_init(DevToolsConsoleLog::shared)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn now_epoch_ms() -> u64 {
-    0
-}
-
-fn param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {
-    PluginParamDesc {
-        name: name.into(),
-        kind: kind.into(),
-        required,
-        description: description.into(),
-    }
-}
+use super::plugin::{plugin_arg as arg_lookup, plugin_param as param};
+use nativeview_abi::now_epoch_ms;
 
 fn console_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {
@@ -363,8 +349,18 @@ fn console_plugin_meta() -> DevToolsPluginMeta {
                 name: "log".into(),
                 description: "Append a structured log entry to the DevTools console stream.".into(),
                 params: vec![
-                    param("level", "string", true, "Severity: trace | debug | info | warn | error."),
-                    param("target", "string", false, "Subsystem target (defaults to \"app\")."),
+                    param(
+                        "level",
+                        "string",
+                        true,
+                        "Severity: trace | debug | info | warn | error.",
+                    ),
+                    param(
+                        "target",
+                        "string",
+                        false,
+                        "Subsystem target (defaults to \"app\").",
+                    ),
                     param("message", "string", true, "Log message text."),
                     param("node_id", "int", false, "Optional NodeId raw value."),
                 ],
@@ -387,10 +383,6 @@ fn console_plugin_meta() -> DevToolsPluginMeta {
             },
         ],
     }
-}
-
-fn arg_lookup<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
 }
 
 fn level_colors(level: ConsoleLogLevel, p: DtPalette) -> (ColorRgba, ColorRgba) {
@@ -536,25 +528,27 @@ pub fn console_devtools_plugin(log: Arc<DevToolsConsoleLog>) -> ViewDevToolsPlug
         let log_stream = dt_section(
             "Log Stream",
             pal,
-            vec![Show::new(
-                move || {
-                    let _ = (ctx.refresh_tick.get(), ui_rev.get(), filter_sig.get());
-                    !show_log.entries_filtered(show_min.get()).is_empty()
-                },
-                move || {
-                    let (each_log, each_min) = (Arc::clone(&list_log), Rc::clone(&list_min));
-                    For::new(
-                        move || {
-                            let _ = (ctx.refresh_tick.get(), ui_rev.get(), filter_sig.get());
-                            each_log.entries_filtered(each_min.get())
-                        },
-                        |e| e.seq,
-                        move |item| render_console_row(item.get(), pal),
-                    )
-                },
-            )
-            .fallback(move || dt_empty("No console entries matching current filter.", pal))
-            .into_any_view()],
+            vec![
+                Show::new(
+                    move || {
+                        let _ = (ctx.refresh_tick.get(), ui_rev.get(), filter_sig.get());
+                        !show_log.entries_filtered(show_min.get()).is_empty()
+                    },
+                    move || {
+                        let (each_log, each_min) = (Arc::clone(&list_log), Rc::clone(&list_min));
+                        For::new(
+                            move || {
+                                let _ = (ctx.refresh_tick.get(), ui_rev.get(), filter_sig.get());
+                                each_log.entries_filtered(each_min.get())
+                            },
+                            |e| e.seq,
+                            move |item| render_console_row(item.get(), pal),
+                        )
+                    },
+                )
+                .fallback(move || dt_empty("No console entries matching current filter.", pal))
+                .into_any_view(),
+            ],
         )
         .into_any_view();
 
@@ -619,8 +613,8 @@ pub fn console_devtools_plugin(log: Arc<DevToolsConsoleLog>) -> ViewDevToolsPlug
             let raw = arg_lookup(args, "min_level")
                 .and_then(PluginValue::as_str)
                 .ok_or_else(|| "missing required string argument `min_level`".to_owned())?;
-            let level = ConsoleLogLevel::parse(raw)
-                .ok_or_else(|| format!("invalid min_level `{raw}`"))?;
+            let level =
+                ConsoleLogLevel::parse(raw).ok_or_else(|| format!("invalid min_level `{raw}`"))?;
             act_min.set(level);
             let matching = act_log.entries_filtered(level).len();
             Ok(PluginValue::map([

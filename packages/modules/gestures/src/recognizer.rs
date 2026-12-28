@@ -1,6 +1,8 @@
 //! [`Recognizer`]: one graph leaf (a recognizer kind and its configuration) and its
 //! single-source word encoding inside a [`GestureGraphRes`](crate::GestureGraphRes).
 
+use nativeview_abi::DurationMs;
+
 use crate::config::{
     CustomConfig, LongPressConfig, ManualConfig, OffsetRange, PARAM_WORDS, PanConfig, PinchConfig,
     PointerFilter, RotateConfig, SwipeConfig, SwipeDirection, TapConfig,
@@ -75,15 +77,15 @@ impl Recognizer {
             Self::Tap(c) => {
                 p[..5].copy_from_slice(&[
                     c.count as u32,
-                    c.max_duration_ms,
-                    c.max_delay_ms,
+                    c.max_duration_ms.raw(),
+                    c.max_delay_ms.raw(),
                     c.max_distance_dp.to_bits(),
                     c.max_spacing_dp.to_bits(),
                 ]);
                 tag::TAP
             }
             Self::LongPress(c) => {
-                p[..2].copy_from_slice(&[c.min_duration_ms, c.max_distance_dp.to_bits()]);
+                p[..2].copy_from_slice(&[c.min_duration_ms.raw(), c.max_distance_dp.to_bits()]);
                 tag::LONG_PRESS
             }
             Self::Pan(c) => {
@@ -106,7 +108,7 @@ impl Recognizer {
                 }
                 p[0] = flags;
                 p[1] = c.min_distance_dp.to_bits();
-                p[2] = c.activate_after_long_press_ms.unwrap_or(0);
+                p[2] = c.activate_after_long_press_ms.map_or(0, DurationMs::raw);
                 tag::PAN
             }
             Self::Swipe(c) => {
@@ -114,7 +116,7 @@ impl Recognizer {
                     c.directions.bits() as u32,
                     c.min_velocity_dp_s.to_bits(),
                     c.min_distance_dp.to_bits(),
-                    c.max_duration_ms,
+                    c.max_duration_ms.raw(),
                 ]);
                 tag::SWIPE
             }
@@ -150,14 +152,14 @@ impl Recognizer {
         Some(match tag {
             tag::TAP => Self::Tap(TapConfig {
                 count: p[0] as u8,
-                max_duration_ms: p[1],
-                max_delay_ms: p[2],
+                max_duration_ms: DurationMs(p[1]),
+                max_delay_ms: DurationMs(p[2]),
                 max_distance_dp: f(p[3]),
                 max_spacing_dp: f(p[4]),
                 pointers,
             }),
             tag::LONG_PRESS => Self::LongPress(LongPressConfig {
-                min_duration_ms: p[0],
+                min_duration_ms: DurationMs(p[0]),
                 max_distance_dp: f(p[1]),
                 pointers,
             }),
@@ -172,7 +174,8 @@ impl Recognizer {
                     active_offset_y: range(1),
                     fail_offset_x: range(2),
                     fail_offset_y: range(3),
-                    activate_after_long_press_ms: (p[0] & PAN_LONG_PRESS != 0).then_some(p[2]),
+                    activate_after_long_press_ms: (p[0] & PAN_LONG_PRESS != 0)
+                        .then_some(DurationMs(p[2])),
                     manual_activation: p[0] & PAN_MANUAL != 0,
                     pointers,
                 })
@@ -181,7 +184,7 @@ impl Recognizer {
                 directions: SwipeDirection::from_bits_truncate(p[0] as u8),
                 min_velocity_dp_s: f(p[1]),
                 min_distance_dp: f(p[2]),
-                max_duration_ms: p[3],
+                max_duration_ms: DurationMs(p[3]),
                 pointers,
             }),
             tag::PINCH => Self::Pinch(PinchConfig {
@@ -226,7 +229,7 @@ impl Recognizer {
                 Self::Pan(c) => {
                     nonneg(c.min_distance_dp)
                         && ranges_ok(c)
-                        && c.activate_after_long_press_ms != Some(0)
+                        && c.activate_after_long_press_ms != Some(DurationMs::ZERO)
                 }
                 Self::Swipe(c) => {
                     !c.directions.is_empty()

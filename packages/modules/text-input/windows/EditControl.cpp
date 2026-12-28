@@ -62,6 +62,15 @@ COLORREF colorref(uint32_t rgba) noexcept {
   return RGB(rgba & 0xFFu, (rgba >> 8u) & 0xFFu, (rgba >> 16u) & 0xFFu);
 }
 
+struct Busy {
+  bool& flag;
+  bool prev;
+  explicit Busy(bool& f) noexcept : flag(f), prev(std::exchange(f, true)) {}
+  ~Busy() { flag = prev; }
+};
+
+}  // namespace
+
 std::wstring to_control_text(std::string_view utf8) {
   const std::wstring w = host::utf8_to_wstring_lossy(utf8);
   std::wstring out;
@@ -72,15 +81,6 @@ std::wstring to_control_text(std::string_view utf8) {
   }
   return out;
 }
-
-struct Busy {
-  bool& flag;
-  bool prev;
-  explicit Busy(bool& f) noexcept : flag(f), prev(std::exchange(f, true)) {}
-  ~Busy() { flag = prev; }
-};
-
-}  // namespace
 
 std::string read_control_text_win32(HWND control) {
   const int len = ::GetWindowTextLengthW(control);
@@ -124,42 +124,59 @@ void WinTextInputComponent::sync_native_children(WinNativeSyncContext& ctx, NvWi
   if (host_ == nullptr || parent_ == nullptr) return;
   const float safe_scale =
       (std::isfinite(ctx.scale) && ctx.scale > 0.0f) ? std::clamp(ctx.scale, 0.25f, 16.0f) : 1.0f;
-  const Busy busy(busy_);
-  for (auto it = fields_.begin(); it != fields_.end();) {
-    if (tree.find(it->first) == nullptr) {
-      destroy_hwnd(it->second);
-      it = fields_.erase(it);
-    } else {
-      ++it;
+  struct PendingRect { uint32_t id; bool is_explicit; uint32_t scheduled_gen; };
+  std::vector<PendingRect> pending_rects;
+  {
+    const Busy busy(busy_);
+    for (auto it = fields_.begin(); it != fields_.end();) {
+      if (tree.find(it->first) == nullptr) { destroy_hwnd(it->second); it = fields_.erase(it); } else { ++it; }
+    }
+    for (auto& [id, f] : fields_) {
+      const WinNodeVisual* v = tree.find(id);
+      if (v == nullptr) continue;
+      const bool multiline = f.snap.effective_multiline();
+      const bool secure = f.snap.effective_secure();
+      const bool wants_rich = !secure && f.snap.spans_res != 0u && ensure_richedit_loaded();
+      bool restore_focus = false;
+      std::optional<nv::text_input::TextSelection> carried_selection;
+      if (f.hwnd != nullptr && (f.multiline != multiline || f.secure != secure || (!f.is_rich && wants_rich))) {
+        restore_focus = (::GetFocus() == f.hwnd);
+        carried_selection = read_control_selection(f, read_control_text_win32(f.hwnd));
+        destroy_hwnd(f);
+        tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
+      }
+      const auto frame = tree.frame_of(id);
+      if (!frame) continue;
+      if (f.hwnd == nullptr) create_hwnd(id, f, multiline, secure, wants_rich);
+      if (f.hwnd != nullptr) {
+        tree.set_native_view_handle(id, WinNativeViewHandle{f.hwnd});
+        const uint32_t prev_gen = f.selection.last_selection_gen();
+        f.last_scale = safe_scale;
+        const bool wants_rect = f.snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_RECT);
+        if (!wants_rect && f.listens_selection_rect) f.selection_rect.on_unsubscribed();
+        f.listens_selection_rect = wants_rect;
+        update_hwnd(id, f, *v, *frame, safe_scale);
+        if (carried_selection) nv::text_input::restore_selection(f.selection, prev_gen, *carried_selection, selection_io(f));
+        if (restore_focus) ::SetFocus(f.hwnd);
+        if (f.selection_rect.has_pending_query(f.snap.rect_query_gen)) pending_rects.push_back({id, true, f.snap.rect_query_gen});
+        if (wants_rect && (::GetFocus() == f.hwnd)) pending_rects.push_back({id, false, 0u});
+      }
     }
   }
-  for (auto& [id, f] : fields_) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr) continue;
-    const bool multiline = f.snap.effective_multiline();
-    const bool secure = f.snap.effective_secure();
-    const bool wants_rich = !secure && f.snap.spans_res != 0u && ensure_richedit_loaded();
-    bool restore_focus = false;
-    std::optional<nv::text_input::TextSelection> carried_selection;
-    if (f.hwnd != nullptr && (f.multiline != multiline || f.secure != secure || (!f.is_rich && wants_rich))) {
-      // Recreating the control (`EDIT` <-> `RICHEDIT50W`, multiline / secure toggles) keeps the
-      // user's caret: the new control gets the app's text from `update_hwnd`, then this selection.
-      restore_focus = (::GetFocus() == f.hwnd);
-      carried_selection = read_control_selection(f, read_control_text_win32(f.hwnd));
-      destroy_hwnd(f);
-      tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
-    }
-    const auto frame = tree.frame_of(id);
-    if (!frame) continue;
-    if (f.hwnd == nullptr) create_hwnd(id, f, multiline, secure, wants_rich);
-    if (f.hwnd != nullptr) {
-      tree.set_native_view_handle(id, WinNativeViewHandle{f.hwnd});
-      const uint32_t prev_gen = f.selection.last_selection_gen();
-      update_hwnd(id, f, *v, *frame, safe_scale);
-      if (carried_selection) {
-        nv::text_input::restore_selection(f.selection, prev_gen, *carried_selection, selection_io(f));
+  if (!pending_rects.empty()) {
+    const auto comp_alive = alive_, host_alive = host_->alive_token();
+    for (const PendingRect& p : pending_rects) {
+      if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire)) break;
+      if (const auto it = fields_.find(p.id); it != fields_.end() && it->second.hwnd != nullptr && ::IsWindow(it->second.hwnd)) {
+        Field& cur = it->second;
+        if (p.is_explicit) {
+          if (p.scheduled_gen == cur.snap.rect_query_gen && cur.selection_rect.has_pending_query(p.scheduled_gen)) {
+            maybe_emit_selection_rect(p.id, cur.hwnd, cur.snap.rect_query_start, cur.snap.rect_query_end, p.scheduled_gen);
+          }
+        } else if (cur.listens_selection_rect && (::GetFocus() == cur.hwnd)) {
+          maybe_emit_selection_rect(p.id, cur.hwnd, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+        }
       }
-      if (restore_focus) ::SetFocus(f.hwnd);
     }
   }
 }
@@ -393,6 +410,7 @@ void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
         ::SendMessageW(field.hwnd, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
       },
       [this](Field& field) { return selection_io(field); });
+  if (comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire)) emit_live_selection_rect(id, control);
 }
 
 bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
@@ -412,7 +430,10 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
       }
       flush_controlled_change(id, control);
       return true;
-    case EN_SETFOCUS: (void)host_->dispatch_focus(id, true); return true;
+    case EN_SETFOCUS:
+      (void)host_->dispatch_focus(id, true);
+      if (comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire)) emit_live_selection_rect(id, control);
+      return true;
     case EN_KILLFOCUS: {
       if (f.composing) {
         f.composing = false;
@@ -462,15 +483,16 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
   const bool single_line = it != self->fields_.end() && !it->second.multiline;
   switch (msg) {
     case WM_IME_STARTCOMPOSITION:
+      if (it != self->fields_.end()) it->second.suppress_char_scan_code = 0u;
       if (it != self->fields_.end() && self->host_ != nullptr) {
         it->second.composing = true;
         it->second.pending_change_after_compose = false;
-        (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                     NV_TEXT_INPUT_EVENT_COMPOSITION_START, {});
+        (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_START, {});
         if (!node_alive()) return 0;
       }
       break;
     case WM_IME_COMPOSITION:
+      if (it != self->fields_.end()) it->second.suppress_char_scan_code = 0u;
       if (it != self->fields_.end() && self->host_ != nullptr) {
         if ((lparam & GCS_COMPSTR) != 0) {
           it->second.composing = true;
@@ -478,6 +500,7 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
           (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                        NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit);
           if (!node_alive()) return 0;
+          self->emit_live_selection_rect(id, hwnd);
         }
         if ((lparam & GCS_RESULTSTR) != 0) {
           const std::string committed = read_ime_string(hwnd, GCS_RESULTSTR);
@@ -488,16 +511,11 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
             const bool pending = std::exchange(cur->second.pending_change_after_compose, false);
             if (!pending && committed.empty()) self->composition_cancelled(cur->second);
             if (was_composing) {
-              (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                           NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
+              (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
               if (!node_alive()) return res;
             }
             if (pending || !committed.empty()) self->flush_controlled_change(id, hwnd);
-            if (node_alive()) {
-              if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
-                self->sync_field_spans(id, cur2->second);
-              }
-            }
+            if (node_alive()) if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) self->sync_field_spans(id, cur2->second);
           }
           return res;
         }
@@ -510,14 +528,9 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         cur->second.composing = false;
         const bool pending = std::exchange(cur->second.pending_change_after_compose, false);
         if (!pending) self->composition_cancelled(cur->second);
-        (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                     NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+        (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (node_alive() && pending) self->flush_controlled_change(id, hwnd);
-        if (node_alive()) {
-          if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) {
-            self->sync_field_spans(id, cur2->second);
-          }
-        }
+        if (node_alive()) if (const auto cur2 = self->fields_.find(id); cur2 != self->fields_.end()) self->sync_field_spans(id, cur2->second);
       }
       return res;
     }
@@ -526,26 +539,24 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
       if (self->host_ != nullptr) {
         const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, true);
         const bool composing = it != self->fields_.end() && it->second.composing;
+        if (it != self->fields_.end()) it->second.suppress_char_scan_code = 0u;
         const uint32_t flags = mk.flags | (composing ? NV_EVENT_FLAG_COMPOSING : 0u);
-        const bool no_cmd =
-            (flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
-        if (wparam == VK_TAB && no_cmd && !composing && self->on_tab_ != nullptr) {
-          (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, flags, mk.key_code);
-          if (node_alive() && self->on_tab_ != nullptr) {
-            self->on_tab_(self->window_user_, (flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
+        const bool no_cmd = (flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
+        uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+        (void)self->host_->dispatch_key_ex(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, flags, mk.key_code, &disp);
+        if (!node_alive()) return 0;
+        if (!composing && nv::host::key_default_prevented(disp)) {
+          const uint16_t sc = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
+          if (sc != 0u && wparam != VK_SHIFT && wparam != VK_CONTROL && wparam != VK_MENU && wparam != VK_LWIN && wparam != VK_RWIN) {
+            if (const auto cur = self->fields_.find(id); cur != self->fields_.end()) cur->second.suppress_char_scan_code = sc;
           }
           return 0;
         }
+        if (wparam == VK_TAB && no_cmd && !composing && self->on_tab_ != nullptr) { self->on_tab_(self->window_user_, (flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u); return 0; }
         if (wparam == VK_RETURN && single_line && !composing) {
-          (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, flags, mk.key_code);
-          if (!node_alive()) return 0;
-          (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                       NV_TEXT_INPUT_EVENT_SUBMIT,
-                                                       read_control_text_win32(hwnd));
+          (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SUBMIT, read_control_text_win32(hwnd));
           return 0;
         }
-        (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, flags, mk.key_code);
-        if (!node_alive()) return 0;
       }
       if (const auto cur = self->fields_.find(id); cur != self->fields_.end() && !cur->second.is_rich) {
         const LRESULT res = ::DefSubclassProc(hwnd, msg, wparam, lparam);
@@ -553,6 +564,14 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         return res;
       }
       break;
+    }
+    case WM_KILLFOCUS:
+      if (it != self->fields_.end()) it->second.suppress_char_scan_code = 0u;
+      break;
+    case WM_VSCROLL: case WM_HSCROLL: case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {
+      const LRESULT res = ::DefSubclassProc(hwnd, msg, wparam, lparam);
+      if (node_alive()) self->maybe_emit_selection_rect(id, hwnd, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+      return res;
     }
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
@@ -577,6 +596,17 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
       }
       break;
     case WM_CHAR:
+    case WM_SYSCHAR:
+      if (it != self->fields_.end() && it->second.suppress_char_scan_code != 0u) {
+        const uint16_t sc = static_cast<uint16_t>((lparam >> 16) & 0xFFu);
+        if (sc == it->second.suppress_char_scan_code) {
+          // Keep armed across UTF-16 high surrogate so the paired low surrogate is also dropped.
+          if (!(wparam >= 0xD800 && wparam <= 0xDBFF)) it->second.suppress_char_scan_code = 0u;
+          return 0;
+        }
+        it->second.suppress_char_scan_code = 0u;
+      }
+      if (msg == WM_SYSCHAR) break;
       if (wparam == L'\r' && single_line) return 0;
       if (wparam == L'\t' && self->on_tab_ != nullptr &&
           ((::GetKeyState(VK_CONTROL) | ::GetKeyState(VK_MENU) | ::GetKeyState(VK_LWIN) | ::GetKeyState(VK_RWIN)) &

@@ -1,11 +1,13 @@
 //! Universal tiny (< 2.5 KiB minified, < 1.1 KiB brotli) island runtime bootstrapper.
 //!
-//! Observes `[data-nv-island]` elements via `IntersectionObserver` (`visible`),
+//! Observes [`nativeview_island::attr::ISLAND`] elements via `IntersectionObserver` (`visible`),
 //! `requestIdleCallback` (`idle`), or first `pointerdown`/`focusin`/`keydown` (`interaction`),
 //! loads only the required island chunk via `document.__nvHost.loadChunk` (working with both
 //! `wasm-split` and `rustc-codegen-js` dynamic ESM chunks) or `data-nv-src` / `data-nv-js-src`,
 //! hydrates only that island's DOM subtree, and optionally prefetches same-origin static links
 //! alongside CSS `@view-transition { navigation: auto }`.
+
+use nativeview_island::attr;
 
 use crate::manifest::{contains_header_control_chars, escape_attr};
 
@@ -54,7 +56,7 @@ impl IslandBootstrapOptions {
 }
 
 /// Minified universal island bootstrapper core (< 2.5 KiB raw, < 1.1 KiB brotli).
-const ISLAND_BOOT_CORE_JS: &str = concat!(
+const ISLAND_BOOT_HEAD_JS: &str = concat!(
     "const d=document,h=()=>(d.__nvHost??={}),I=()=>(h().islands??={}),M=()=>(h().modules??={}),",
     "G=(e,k)=>e.getAttribute(\"data-nv-\"+k)||\"\",S=(e,k,v)=>e.setAttribute(\"data-nv-\"+k,v),st=(s,v)=>S(s.el,\"island-state\",s.state=v);",
     "const V=\"visible\",N=\"interaction\",P={visible:[1,V],viewport:[1,V],idle:[2,\"idle\"],interaction:[3,N],interact:[3,N],event:[3,N],adaptive:[4,\"adaptive\"]};",
@@ -68,7 +70,11 @@ const ISLAND_BOOT_CORE_JS: &str = concat!(
     "const load=async s=>{",
     "const{el:e,id}=s,pr=G(e,\"props\"),ck=G(e,\"chunk\"),src=G(e,\"src\"),js=G(e,\"js-src\");",
     "S(e,\"hydrated\",\"true\");",
-    "e.dispatchEvent(new CustomEvent(\"nv:island-hydrated\",{bubbles:1,detail:{islandId:id,trigger:s.tn,props:pr}}));",
+    "e.dispatchEvent(new CustomEvent(\""
+);
+
+const ISLAND_BOOT_MID_JS: &str = concat!(
+    "\",{bubbles:1,detail:{islandId:id,trigger:s.tn,props:pr}}));",
     "if(!ck&&!src&&!js)return st(s,\"mounted\");",
     "st(s,\"loading\");",
     "try{",
@@ -78,7 +84,11 @@ const ISLAND_BOOT_CORE_JS: &str = concat!(
     "else return st(s,\"static\");",
     "st(s,\"mounted\")",
     "}catch(x){st(s,\"failed\");console.error(\"[nv] island \"+id,x)}};",
-    "const boot=sc=>{const out=[],all=I();for(const e of(sc||d).querySelectorAll(\"[data-nv-island]\")){const id=G(e,\"island\");if(!id||all[id])continue;const[tr,tn]=P[G(e,\"hydrate\").trim().toLowerCase()]||[0,\"load\"];const s=all[id]={owner:0,el:e,id,tr,tn,state:\"pending\",ctrl:null,cancel:null};st(s,\"pending\");s.cancel=w(e,tr,()=>{s.cancel=null;load(s)});out.push(s)}return out};",
+    "const boot=sc=>{const out=[],all=I();for(const e of(sc||d).querySelectorAll(\"["
+);
+
+const ISLAND_BOOT_TAIL_JS: &str = concat!(
+    "]\")){const id=G(e,\"island\");if(!id||all[id])continue;const[tr,tn]=P[G(e,\"hydrate\").trim().toLowerCase()]||[0,\"load\"];const s=all[id]={owner:0,el:e,id,tr,tn,state:\"pending\",ctrl:null,cancel:null};st(s,\"pending\");s.cancel=w(e,tr,()=>{s.cancel=null;load(s)});out.push(s)}return out};",
     "h().islandApi=Object.assign(h().islandApi||{},{boot,get:id=>I()[id]||null});",
     "d.readyState===\"loading\"?d.addEventListener(\"DOMContentLoaded\",()=>boot(),{once:1}):boot();"
 );
@@ -93,8 +103,8 @@ const ISLAND_PREFETCH_JS: &str = concat!(
     "[\"pointerenter\",\"focusin\"].forEach(x=>d.addEventListener(x,go,1))}"
 );
 
-/// Emits the self-contained `<script type="module" data-nv-island-boot>` universal island
-/// bootstrapper (`< 2.4 KiB` raw, `< 1.1 KiB` brotli).
+/// Emits the self-contained `<script type="module">` universal island bootstrapper (marked with
+/// [`attr::BOOT_SCRIPT`], `< 2.4 KiB` raw, `< 1.1 KiB` brotli).
 #[must_use]
 pub fn render_island_bootstrap_script(opts: &IslandBootstrapOptions) -> String {
     let nonce_attr = opts
@@ -109,8 +119,11 @@ pub fn render_island_bootstrap_script(opts: &IslandBootstrapOptions) -> String {
     } else {
         ""
     };
+    let boot_attr = attr::BOOT_SCRIPT;
+    let hydrated_ev = attr::HYDRATED_EVENT;
+    let island_attr = attr::ISLAND;
     format!(
-        "<script type=\"module\" data-nv-island-boot{nonce_attr}>{ISLAND_BOOT_CORE_JS}{prefetch}</script>"
+        "<script type=\"module\" {boot_attr}{nonce_attr}>{ISLAND_BOOT_HEAD_JS}{hydrated_ev}{ISLAND_BOOT_MID_JS}{island_attr}{ISLAND_BOOT_TAIL_JS}{prefetch}</script>"
     )
 }
 

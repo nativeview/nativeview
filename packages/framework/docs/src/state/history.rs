@@ -8,6 +8,14 @@ use crate::scroll_spy::PageScroll;
 use super::DocsAppState;
 
 impl DocsAppState {
+    /// Builder that applies an initial heading anchor slug (e.g. from `--route /docs/foo#bar`
+    /// or `nv://open?route=...#bar`) before Frame 1 reconciliation.
+    #[must_use]
+    pub fn with_initial_anchor(mut self, anchor: Option<String>) -> Self {
+        self.jump_to(anchor);
+        self
+    }
+
     /// Key of the active history entry (`nativeview_router::RouteEntry::entry_id`).
     #[inline]
     pub fn history_entry(&self) -> u64 {

@@ -30,8 +30,8 @@ pub use async_slab::DirectAsyncSlab;
 pub use event_hub::{DirectDrainScratch, DirectEventHub, DirectSurfaceQueue};
 pub use small_bytes::SmallBytes;
 pub use wire_dispatch::{
-    DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher, DirectWireSink,
-    DEFAULT_MAX_IN_FLIGHT,
+    DirectCallId, DirectCallPolicy, DirectCallTag, DirectWireDispatchConfig, DirectWireDispatcher,
+    DirectWireSink, DEFAULT_MAX_IN_FLIGHT,
 };
 
 /// Process-global monotonic generator for `SurfaceToken::reload_gen` so multiple `SurfaceRuntime`s

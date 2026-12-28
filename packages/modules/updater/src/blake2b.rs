@@ -27,13 +27,17 @@ const SIGMA: [[usize; 16]; 12] = [
     [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
 ];
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct BlockBufLen(usize);
+
 /// Streaming RFC 7693 unkeyed BLAKE2b-512 hasher.
 #[derive(Clone)]
 pub struct Blake2b512 {
     h: [u64; 8],
     t: u128,
     buf: [u8; 128],
-    buf_len: usize,
+    buf_len: BlockBufLen,
 }
 
 impl Default for Blake2b512 {
@@ -53,19 +57,19 @@ impl Blake2b512 {
             h,
             t: 0,
             buf: [0u8; 128],
-            buf_len: 0,
+            buf_len: BlockBufLen(0),
         }
     }
 
     /// Absorbs `data` into the hasher.
     pub fn update(&mut self, mut data: &[u8]) {
-        if self.buf_len > 0 && self.buf_len + data.len() > 128 {
-            let take = 128 - self.buf_len;
-            self.buf[self.buf_len..128].copy_from_slice(&data[..take]);
+        if self.buf_len.0 > 0 && self.buf_len.0 + data.len() > 128 {
+            let take = 128 - self.buf_len.0;
+            self.buf[self.buf_len.0..128].copy_from_slice(&data[..take]);
             self.t = self.t.wrapping_add(128);
             let block = self.buf;
             self.compress(&block, false);
-            self.buf_len = 0;
+            self.buf_len = BlockBufLen(0);
             data = &data[take..];
         }
         while data.len() > 128 {
@@ -76,16 +80,16 @@ impl Blake2b512 {
             data = &data[128..];
         }
         if !data.is_empty() {
-            self.buf[self.buf_len..self.buf_len + data.len()].copy_from_slice(data);
-            self.buf_len += data.len();
+            self.buf[self.buf_len.0..self.buf_len.0 + data.len()].copy_from_slice(data);
+            self.buf_len.0 += data.len();
         }
     }
 
     /// Finalizes the hash and returns the 64-byte BLAKE2b-512 digest.
     #[must_use]
     pub fn finalize(mut self) -> [u8; 64] {
-        self.t = self.t.wrapping_add(self.buf_len as u128);
-        self.buf[self.buf_len..128].fill(0);
+        self.t = self.t.wrapping_add(self.buf_len.0 as u128);
+        self.buf[self.buf_len.0..128].fill(0);
         let block = self.buf;
         self.compress(&block, true);
         let mut out = [0u8; 64];

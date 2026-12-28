@@ -127,12 +127,12 @@ public enum NvContextMenuAccessoryEdge: UInt8, Hashable, Sendable {
 }
 
 /// Cross-axis alignment for an `NvContextMenuAccessory`.
-public enum NvContextMenuAccessoryAlignment: UInt8, Hashable, Sendable {
-    case start = 0
-    case center = 1
-    case end = 2
-    case stretchTarget = 3
-    case stretchScreen = 4
+public enum NvContextMenuAccessoryAlignment: Hashable, Sendable {
+    case start
+    case center
+    case end
+    case stretchTarget
+    case stretchScreen
 
     public init?(wire: UInt32) {
         switch Int(wire) {

@@ -16,21 +16,30 @@ thread_local! {
     static LAST_FFI_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Formats a caught panic payload into a human-readable message.
+/// Extracts a human-readable string from a `catch_unwind` panic payload, falling back to
+/// `fallback` when the payload is neither `&str` nor `String`.
 #[cold]
 #[inline(never)]
+#[must_use]
 #[expect(
     clippy::disallowed_methods,
-    reason = "FFI catch_unwind panic payload boundary requires std::any::Any downcast"
+    reason = "extracts &str/String from std::panic::catch_unwind Any payload"
 )]
-pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
+pub fn format_panic_payload_or(payload: &(dyn Any + Send), fallback: &str) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_owned()
     } else if let Some(s) = payload.downcast_ref::<String>() {
         s.clone()
     } else {
-        "non-string panic payload".to_owned()
+        fallback.to_owned()
     }
+}
+
+/// Formats a caught panic payload into a human-readable message.
+#[cold]
+#[inline(never)]
+pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
+    format_panic_payload_or(payload, "non-string panic payload")
 }
 
 /// Runs `f` across an `extern "C"` FFI boundary, clearing `slot` first and recording
@@ -580,26 +589,10 @@ macro_rules! export_nv_app {
                 set_wake_callback: Some(__nv_set_wake_callback),
             };
 
-            static __NV_LAYOUT_API: NvLayoutApi = NvLayoutApi {
-                measure: __nv_measure,
-                hit_test: __nv_hit_test,
-            };
-
-            static __NV_COMPONENT_API: NvComponentApi = NvComponentApi {
-                set_props: __nv_set_props,
-                drain_emitted_events: __nv_drain_emitted_events,
-            };
-
-            static __NV_DEV_API: NvDevApi = NvDevApi {
-                apply_hot_patch: __nv_apply_hot_patch,
-                snapshot_state: __nv_snapshot_state,
-                restore_state: __nv_restore_state,
-            };
-
-            static __NV_HOST_API: NvHostApi = NvHostApi {
-                bind_host: __nv_bind_host,
-                dispatch_host_events: __nv_dispatch_host_events,
-            };
+            static __NV_LAYOUT_API: NvLayoutApi = NvLayoutApi { measure: __nv_measure, hit_test: __nv_hit_test };
+            static __NV_COMPONENT_API: NvComponentApi = NvComponentApi { set_props: __nv_set_props, drain_emitted_events: __nv_drain_emitted_events };
+            static __NV_DEV_API: NvDevApi = NvDevApi { apply_hot_patch: __nv_apply_hot_patch, snapshot_state: __nv_snapshot_state, restore_state: __nv_restore_state };
+            static __NV_HOST_API: NvHostApi = NvHostApi { bind_host: __nv_bind_host, dispatch_host_events: __nv_dispatch_host_events };
 
             static __NV_DIRECT_HOST_API: NvDirectHostApi = NvDirectHostApi {
                 bind_direct_host: __nv_bind_direct_host,
@@ -612,19 +605,13 @@ macro_rules! export_nv_app {
                 match interface_id {
                     NV_IFACE_SURFACE => &__NV_SURFACE_API as *const NvSurfaceApi as *const c_void,
                     NV_IFACE_LAYOUT => &__NV_LAYOUT_API as *const NvLayoutApi as *const c_void,
-                    NV_IFACE_COMPONENT => {
-                        &__NV_COMPONENT_API as *const NvComponentApi as *const c_void
-                    }
+                    NV_IFACE_COMPONENT => &__NV_COMPONENT_API as *const NvComponentApi as *const c_void,
                     NV_IFACE_DEV => &__NV_DEV_API as *const NvDevApi as *const c_void,
                     NV_IFACE_HOST => &__NV_HOST_API as *const NvHostApi as *const c_void,
-                    NV_IFACE_DIRECT_HOST => {
-                        &__NV_DIRECT_HOST_API as *const NvDirectHostApi as *const c_void
-                    }
+                    NV_IFACE_DIRECT_HOST => &__NV_DIRECT_HOST_API as *const NvDirectHostApi as *const c_void,
                     NV_IFACE_POINTER => &__NV_POINTER_API as *const NvPointerApi as *const c_void,
                     NV_IFACE_FRAME => &__NV_FRAME_API as *const NvFrameApi as *const c_void,
-                    NV_IFACE_TICK_HOOKS => {
-                        &__NV_TICK_HOOKS_API as *const NvTickHooksApi as *const c_void
-                    }
+                    NV_IFACE_TICK_HOOKS => &__NV_TICK_HOOKS_API as *const NvTickHooksApi as *const c_void,
                     NV_IFACE_INSPECT => &__NV_INSPECT_API as *const NvInspectApi as *const c_void,
                     _ => ::std::ptr::null(),
                 }
@@ -634,7 +621,7 @@ macro_rules! export_nv_app {
 }
 
 pub mod c_abi;
-pub mod c_abi_hook;
+pub use c_abi::hook as c_abi_hook;
 mod contract;
 pub mod exported;
 pub mod frame;

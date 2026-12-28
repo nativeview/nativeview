@@ -26,17 +26,18 @@ pub enum StageTone {
 }
 
 impl StageTone {
-    /// Resolves the solid indicator fill color strictly from [`Theme`] tokens.
+    /// Resolves the WCAG 1.4.11 indicator color strictly from [`Theme`] tokens.
     #[inline]
     pub const fn fill_color(self, theme: &Theme) -> ColorRgba {
-        match self {
-            Self::Neutral => theme.border.strong,
-            Self::Accent => theme.status.accent.solid,
-            Self::Success => theme.status.success.solid,
-            Self::Warning => theme.status.warning.solid,
-            Self::Danger => theme.status.danger.solid,
-            Self::Info => theme.status.info.solid,
-        }
+        let tone = match self {
+            Self::Neutral => return theme.border.strong,
+            Self::Accent => theme.status.accent,
+            Self::Success => theme.status.success,
+            Self::Warning => theme.status.warning,
+            Self::Danger => theme.status.danger,
+            Self::Info => theme.status.info,
+        };
+        tone.text
     }
 
     /// Maps this tone to its matching [`BadgeVariant`].
@@ -114,11 +115,7 @@ pub struct StageColumn {
 impl StageColumn {
     /// Creates a [`StageColumn`] with an `id`, `title`, and `cards`.
     #[must_use]
-    pub fn new(
-        id: impl Into<String>,
-        title: impl Into<String>,
-        cards: Vec<StageCard>,
-    ) -> Self {
+    pub fn new(id: impl Into<String>, title: impl Into<String>, cards: Vec<StageCard>) -> Self {
         Self {
             id: id.into(),
             title: title.into(),

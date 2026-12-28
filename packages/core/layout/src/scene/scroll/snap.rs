@@ -8,9 +8,10 @@ use nativeview_abi::{
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Display, Layout, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
+    Display, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
 };
 
+use super::super::style_cascade::{ResponsivePatches, StyleCascade};
 use super::engine::ScrollAxis;
 
 const SNAP_EPS: f32 = 0.5;
@@ -63,7 +64,7 @@ pub struct ResolvedSnapTarget {
     /// Clamped resting scroll offset along this axis (logical px).
     pub offset: f32,
     /// 0-based index among the container's snap-aligned items.
-    pub item_index: u32,
+    pub item_index: SnapItemIndex,
 }
 
 /// Proximity capture distance in logical pixels derived from the single-source ABI constants.
@@ -202,7 +203,7 @@ where
             None => true,
             Some((best_d, best_t)) => {
                 dist + TIE_EPS < best_d
-                    || ((dist - best_d).abs() <= TIE_EPS && item.index < best_t.item_index)
+                    || ((dist - best_d).abs() <= TIE_EPS && item.index < best_t.item_index.raw())
             }
         };
         if better_free {
@@ -210,7 +211,7 @@ where
                 dist,
                 ResolvedSnapTarget {
                     offset: target,
-                    item_index: item.index,
+                    item_index: SnapItemIndex(item.index),
                 },
             ));
         }
@@ -222,13 +223,13 @@ where
                     Some(prev) => {
                         target + TIE_EPS < prev.offset
                             || ((target - prev.offset).abs() <= TIE_EPS
-                                && item.index < prev.item_index)
+                                && item.index < prev.item_index.raw())
                     }
                 };
                 if closer_to_origin {
                     always_barrier = Some(ResolvedSnapTarget {
                         offset: target,
-                        item_index: item.index,
+                        item_index: SnapItemIndex(item.index),
                     });
                 }
             } else if moving_backward
@@ -240,13 +241,13 @@ where
                     Some(prev) => {
                         target > prev.offset + TIE_EPS
                             || ((target - prev.offset).abs() <= TIE_EPS
-                                && item.index < prev.item_index)
+                                && item.index < prev.item_index.raw())
                     }
                 };
                 if closer_to_origin {
                     always_barrier = Some(ResolvedSnapTarget {
                         offset: target,
-                        item_index: item.index,
+                        item_index: SnapItemIndex(item.index),
                     });
                 }
             }
@@ -276,27 +277,53 @@ pub fn resolve_axis_snap(
     resolve_axis_snap_iter(params, items.iter().copied())
 }
 
+/// Typed 0-based snap-aligned item index yielded by [`SceneSnapItemIter`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SnapItemIndex(pub u32);
+
+impl SnapItemIndex {
+    /// Returns the raw `u32` item index.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the next saturating item index.
+    #[inline(always)]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl From<u32> for SnapItemIndex {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
 /// Zero-allocation iterator over a scroll container's direct box children (flattening
 /// `Display::Contents` and skipping `Display::None`) yielding [`SnapItemSpan`] records along `axis`.
-pub struct SceneSnapItemIter<'a, FL, FD> {
+pub struct SceneSnapItemIter<'a, FL, R: ResponsivePatches + ?Sized = dyn ResponsivePatches + 'a> {
     store: &'a NodeStore,
     layout_of: FL,
-    display_of: FD,
+    cascade: StyleCascade<'a, R>,
     origin_x: f32,
     origin_y: f32,
     axis: ScrollAxis,
     stack: [(&'a [NodeId], usize); MAX_CONTENTS_DEPTH],
     depth: usize,
-    next_index: u32,
+    next_index: SnapItemIndex,
 }
 
-impl<'a, FL, FD> SceneSnapItemIter<'a, FL, FD> {
+impl<'a, FL, R: ResponsivePatches + ?Sized> SceneSnapItemIter<'a, FL, R> {
     /// Creates a stack-only child span iterator rooted at `container_id`.
     #[inline]
     pub fn new(
         store: &'a NodeStore,
         layout_of: FL,
-        display_of: FD,
+        cascade: StyleCascade<'a, R>,
         container_id: NodeId,
         origin_x: f32,
         origin_y: f32,
@@ -307,21 +334,20 @@ impl<'a, FL, FD> SceneSnapItemIter<'a, FL, FD> {
         Self {
             store,
             layout_of,
-            display_of,
+            cascade,
             origin_x,
             origin_y,
             axis,
             stack,
             depth: 1,
-            next_index: 0,
+            next_index: SnapItemIndex(0),
         }
     }
 }
 
-impl<FL, FD> Iterator for SceneSnapItemIter<'_, FL, FD>
+impl<FL, R: ResponsivePatches + ?Sized> Iterator for SceneSnapItemIter<'_, FL, R>
 where
     FL: Fn(NodeId) -> Option<LayoutRect>,
-    FD: Fn(NodeId) -> Display,
 {
     type Item = SnapItemSpan;
 
@@ -337,7 +363,7 @@ where
             if !self.store.is_live(cid) {
                 continue;
             }
-            match (self.display_of)(cid) {
+            match self.cascade.display(self.store, cid) {
                 Display::None => continue,
                 Display::Contents => {
                     if self.depth < MAX_CONTENTS_DEPTH {
@@ -348,18 +374,15 @@ where
                 }
                 _ => {}
             }
-            let Some(layout) = self.store.try_row::<Layout>(cid) else {
-                continue;
-            };
-            let align = layout.scroll_snap_align();
+            let (align, stop) = self.cascade.scroll_snap_item(self.store, cid);
             if align == ScrollSnapAlign::None {
                 continue;
             }
             let Some(rect) = (self.layout_of)(cid) else {
                 continue;
             };
-            let index = self.next_index;
-            self.next_index = self.next_index.saturating_add(1);
+            let index = self.next_index.raw();
+            self.next_index = self.next_index.next();
             let (start, extent) = match self.axis {
                 ScrollAxis::X => (rect.x - self.origin_x, rect.width),
                 ScrollAxis::Y => (rect.y - self.origin_y, rect.height),
@@ -368,7 +391,7 @@ where
                 start,
                 extent,
                 align,
-                stop: layout.scroll_snap_stop(),
+                stop,
                 index,
             });
         }
@@ -376,13 +399,58 @@ where
     }
 }
 
+/// Resolved container-level scroll-snap settings through the full style cascade.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedSnapContainer {
+    /// Cascaded `scroll-snap-type` axis (`None`, `X`, `Y`, `Both`).
+    pub axis: ScrollSnapAxis,
+    /// Cascaded `scroll-snap-type` strictness (`Proximity`, `Mandatory`).
+    pub strictness: ScrollSnapStrictness,
+    /// Cascaded `[top, right, bottom, left]` `scroll-padding` insets in logical pixels.
+    pub padding: [f32; 4],
+}
+
+impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
+    /// Resolves container-level `(scroll_snap_axis, scroll_snap_strictness, scroll_padding)` for
+    /// `id` in one `base -> @media -> @container -> state` cascade visit (zero allocations),
+    /// honoring responsive/state overrides even when `id` has no base `Scroll` row.
+    #[inline]
+    pub fn scroll_snap_container(&self, store: &NodeStore, id: NodeId) -> ResolvedSnapContainer {
+        let (mut axis, mut strictness, mut pt, mut pr, mut pb, mut pl) =
+            match store.try_row::<Scroll>(id) {
+                Some(sc) => (
+                    sc.scroll_snap_axis(),
+                    sc.scroll_snap_strictness(),
+                    sc.scroll_padding_top(),
+                    sc.scroll_padding_right(),
+                    sc.scroll_padding_bottom(),
+                    sc.scroll_padding_left(),
+                ),
+                None => (ScrollSnapAxis::None, ScrollSnapStrictness::Proximity, 0, 0, 0, 0),
+            };
+        self.visit(store, id, |_, pv| {
+            if let Some(a) = pv.get_prop(Scroll::SCROLL_SNAP_AXIS) { axis = a; }
+            if let Some(s) = pv.get_prop(Scroll::SCROLL_SNAP_STRICTNESS) { strictness = s; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_TOP) { pt = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_RIGHT) { pr = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_BOTTOM) { pb = v; }
+            if let Some(v) = pv.get_prop(Scroll::SCROLL_PADDING_LEFT) { pl = v; }
+        });
+        ResolvedSnapContainer {
+            axis,
+            strictness,
+            padding: [f32::from(pt), f32::from(pr), f32::from(pb), f32::from(pl)],
+        }
+    }
+}
+
 /// Resolves the item-level scroll-snap target for `container_id` along `axis` directly from
-/// `NodeStore` and laid-out box rectangles with **zero heap allocations**.
+/// `NodeStore`, `cascade`, and laid-out box rectangles with **zero heap allocations**.
 #[allow(clippy::too_many_arguments)]
-pub fn resolve_scene_axis_snap(
+pub fn resolve_scene_axis_snap<R: ResponsivePatches + ?Sized>(
     store: &NodeStore,
     layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
-    display_of: impl Fn(NodeId) -> Display,
+    cascade: StyleCascade<'_, R>,
     is_rtl: bool,
     container_id: NodeId,
     axis: ScrollAxis,
@@ -391,8 +459,8 @@ pub fn resolve_scene_axis_snap(
     velocity: f32,
     max_scroll: f32,
 ) -> Option<ResolvedSnapTarget> {
-    let sc = store.try_row::<Scroll>(container_id)?;
-    let (snap_x, snap_y) = sc.scroll_snap_axis().axes();
+    let snap = cascade.scroll_snap_container(store, container_id);
+    let (snap_x, snap_y) = snap.axis.axes();
     let axis_enabled = match axis {
         ScrollAxis::X => snap_x,
         ScrollAxis::Y => snap_y,
@@ -401,6 +469,7 @@ pub fn resolve_scene_axis_snap(
         return None;
     }
     let container_rect = layout_of(container_id)?;
+    let [pad_t, pad_r, pad_b, pad_l] = snap.padding;
     let (viewport, pad_start, pad_end, axis_rtl, min_offset, max_offset) = match axis {
         ScrollAxis::X => {
             let (lo, hi) = if is_rtl {
@@ -408,19 +477,12 @@ pub fn resolve_scene_axis_snap(
             } else {
                 (0.0, max_scroll.max(0.0))
             };
-            (
-                container_rect.width,
-                f32::from(sc.scroll_padding_left()),
-                f32::from(sc.scroll_padding_right()),
-                is_rtl,
-                lo,
-                hi,
-            )
+            (container_rect.width, pad_l, pad_r, is_rtl, lo, hi)
         }
         ScrollAxis::Y => (
             container_rect.height,
-            f32::from(sc.scroll_padding_top()),
-            f32::from(sc.scroll_padding_bottom()),
+            pad_t,
+            pad_b,
             false,
             0.0,
             max_scroll.max(0.0),
@@ -429,7 +491,7 @@ pub fn resolve_scene_axis_snap(
     let iter = SceneSnapItemIter::new(
         store,
         layout_of,
-        display_of,
+        cascade,
         container_id,
         container_rect.x,
         container_rect.y,
@@ -445,7 +507,7 @@ pub fn resolve_scene_axis_snap(
             max_offset,
             pad_start,
             pad_end,
-            strictness: sc.scroll_snap_strictness(),
+            strictness: snap.strictness,
             is_rtl: axis_rtl,
         },
         iter,
@@ -458,10 +520,10 @@ pub fn resolve_scene_axis_snap(
 /// with the smaller snap distance for `SnapAxis::Both`). Returns `None` when the container does
 /// not have item-level scroll snapping or has no snap-aligned items.
 #[allow(clippy::too_many_arguments)]
-pub fn resolve_scene_active_snap_index(
+pub fn resolve_scene_active_snap_index<R: ResponsivePatches + ?Sized>(
     store: &NodeStore,
     layout_of: impl Fn(NodeId) -> Option<LayoutRect> + Copy,
-    display_of: impl Fn(NodeId) -> Display + Copy,
+    cascade: StyleCascade<'_, R>,
     is_rtl: bool,
     container_id: NodeId,
     offset_x: f32,
@@ -469,12 +531,13 @@ pub fn resolve_scene_active_snap_index(
     max_x: f32,
     max_y: f32,
 ) -> Option<u32> {
-    let sc = store.try_row::<Scroll>(container_id)?;
-    let axis = sc.scroll_snap_axis();
+    let snap = cascade.scroll_snap_container(store, container_id);
+    let axis = snap.axis;
     if !axis.is_active() {
         return None;
     }
     let container_rect = layout_of(container_id)?;
+    let [pad_t, pad_r, pad_b, pad_l] = snap.padding;
     let resolve_mandatory = |ax: ScrollAxis| -> Option<(f32, u32)> {
         let (cur, viewport, ps, pe, ax_rtl, lo, hi) = match ax {
             ScrollAxis::X => {
@@ -483,21 +546,13 @@ pub fn resolve_scene_active_snap_index(
                 } else {
                     (0.0, max_x.max(0.0))
                 };
-                (
-                    offset_x,
-                    container_rect.width,
-                    f32::from(sc.scroll_padding_left()),
-                    f32::from(sc.scroll_padding_right()),
-                    is_rtl,
-                    lo,
-                    hi,
-                )
+                (offset_x, container_rect.width, pad_l, pad_r, is_rtl, lo, hi)
             }
             ScrollAxis::Y => (
                 offset_y,
                 container_rect.height,
-                f32::from(sc.scroll_padding_top()),
-                f32::from(sc.scroll_padding_bottom()),
+                pad_t,
+                pad_b,
                 false,
                 0.0,
                 max_y.max(0.0),
@@ -506,7 +561,7 @@ pub fn resolve_scene_active_snap_index(
         let iter = SceneSnapItemIter::new(
             store,
             layout_of,
-            display_of,
+            cascade,
             container_id,
             container_rect.x,
             container_rect.y,
@@ -527,7 +582,7 @@ pub fn resolve_scene_active_snap_index(
             },
             iter,
         )?;
-        Some(((res.offset - cur).abs(), res.item_index))
+        Some(((res.offset - cur).abs(), res.item_index.raw()))
     };
 
     match axis {

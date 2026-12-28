@@ -1,14 +1,10 @@
 package io.github.nativeview.share
 
 import android.app.Activity
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.IntentSender
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
@@ -72,14 +68,7 @@ class AndroidShareHost(
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent == null || intent.action != chosenAction) return
             val reqCode = intent.getIntExtra(EXTRA_NV_REQUEST_CODE, 0)
-            if (reqCode == 0) return
-            val chosen: ComponentName? = if (Build.VERSION.SDK_INT >= 33) {
-                intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT, ComponentName::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT)
-            }
-            onChooserTargetSelected(reqCode, chosen)
+            if (reqCode != 0) onChooserTargetSelected(reqCode, NativeShareHost.extractChosenComponent(intent))
         }
     }
 
@@ -91,7 +80,7 @@ class AndroidShareHost(
         (activity ?: NativeShareHost.currentHostActivity())?.let(::WeakReference)
 
     init {
-        registerChosenReceiver()
+        receiverRegistered = nativeHost.registerReceiverCompat(chosenTargetReceiver, chosenAction)
         NativeShareHost.registerActiveDelegate(this)
     }
 
@@ -178,7 +167,10 @@ class AndroidShareHost(
             snapshot
         }
         NativeShareHost.unregisterActiveDelegate(this)
-        unregisterChosenReceiver()
+        if (receiverRegistered) {
+            receiverRegistered = false
+            nativeHost.unregisterReceiverQuietly(chosenTargetReceiver)
+        }
         for (pending in pendingToCancel) {
             try {
                 pending.onDone(WireCodec.ModStatus.CANCELLED.code, null)
@@ -199,14 +191,31 @@ class AndroidShareHost(
             onDone(WireCodec.ModStatus.CANCELLED.code, null)
             return
         }
+        val staged = try {
+            payload.attachment?.let { file ->
+                nativeHost.stageAttachment(payload.title, payload.text, payload.url, payload.filePaths, payload.subject, file.name,
+                    file.mimeType, java.nio.ByteBuffer.wrap(file.data))
+            }
+        } catch (_: android.content.ActivityNotFoundException) {
+            onDone(NativeShareHost.STATUS_UNSUPPORTED, null)
+            return
+        } catch (_: IllegalArgumentException) {
+            onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
+            return
+        } catch (_: java.io.IOException) {
+            onDone(NativeShareHost.STATUS_IO_ERROR, null)
+            return
+        }
+        val files = if (staged == null) payload.filePaths else payload.filePaths + staged
         if (!ShareValidator.isValidPayload(
                 payload.title,
                 payload.text,
                 payload.url,
-                payload.filePaths,
+                files,
                 payload.subject,
             )
         ) {
+            nativeHost.discardAttachment(staged)
             onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
             return
         }
@@ -226,29 +235,36 @@ class AndroidShareHost(
             }
         }
         superseded?.onDone?.invoke(WireCodec.ModStatus.CANCELLED.code, null)
-        if (alreadyCancelled) return
+        if (alreadyCancelled) {
+            nativeHost.discardAttachment(staged)
+            return
+        }
 
         uiExecutor.execute {
             val active = synchronized(lock) {
                 !disposed && codeByRequestId[requestId] == reqCode
             }
-            if (!active) return@execute
+            if (!active) {
+                nativeHost.discardAttachment(staged)
+                return@execute
+            }
 
             val activity = activityRef?.get() ?: NativeShareHost.currentHostActivity()
             val useResultCode = activity != null && !activity.isFinishing && !activity.isDestroyed
-            val chosenSender = createChosenIntentSender(reqCode)
+            val chosenSender = nativeHost.createChosenIntentSender(chosenAction, EXTRA_NV_REQUEST_CODE, reqCode)
             val status = nativeHost.launchShare(
                 activity,
                 if (useResultCode) reqCode else 0,
                 payload.title,
                 payload.text,
                 payload.url,
-                payload.filePaths,
+                files,
                 payload.subject,
                 chosenSender,
             )
 
             if (status != NativeShareHost.STATUS_OK) {
+                nativeHost.discardAttachment(staged)
                 val pending = synchronized(lock) {
                     if (codeByRequestId[requestId] == reqCode) {
                         codeByRequestId.remove(requestId)
@@ -294,47 +310,6 @@ class AndroidShareHost(
                 }
                 cancelled.add(requestId)
             }
-        }
-    }
-
-    private fun createChosenIntentSender(requestCode: Int): IntentSender? {
-        return try {
-            val ctx = nativeHost.appContext()
-            val callback = Intent(chosenAction)
-                .setPackage(ctx.packageName)
-                .putExtra(EXTRA_NV_REQUEST_CODE, requestCode)
-            // ChooserActivity populates Intent.EXTRA_CHOSEN_COMPONENT on this PendingIntent, so
-            // FLAG_MUTABLE is required on API 31+ (scoped explicitly to our own package above).
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            PendingIntent.getBroadcast(ctx, requestCode, callback, flags)?.intentSender
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun registerChosenReceiver() {
-        try {
-            val ctx = nativeHost.appContext()
-            val filter = IntentFilter(chosenAction)
-            if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(chosenTargetReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                ctx.registerReceiver(chosenTargetReceiver, filter)
-            }
-            receiverRegistered = true
-        } catch (_: Throwable) {
-            receiverRegistered = false
-        }
-    }
-
-    private fun unregisterChosenReceiver() {
-        if (!receiverRegistered) return
-        receiverRegistered = false
-        try {
-            nativeHost.appContext().unregisterReceiver(chosenTargetReceiver)
-        } catch (_: Throwable) {
         }
     }
 

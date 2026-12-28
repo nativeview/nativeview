@@ -12,6 +12,14 @@
 #endif
 {%- endif %}
 
+/* Qt headers without `QT_NO_KEYWORDS` define `slots` as a macro; guard generated struct fields
+ * named `slots` (e.g. Lottie) without disturbing caller macros outside this header. */
+#ifdef slots
+#define NV_TABLES_RESTORE_QT_SLOTS 1
+#pragma push_macro("slots")
+#undef slots
+#endif
+
 NV_EXTERN_C_BEGIN
 
 /* Constant expressions in C++ (`static_assert`-able), plain read-only data in C. */
@@ -150,5 +158,10 @@ inline Nv{{ t.ident }}Row nv_decode_{{ t.snake }}_row(const TableReaderT& table,
 {%- endfor %}
 #endif /* __cplusplus */
 {%- endif %}
+
+#ifdef NV_TABLES_RESTORE_QT_SLOTS
+#pragma pop_macro("slots")
+#undef NV_TABLES_RESTORE_QT_SLOTS
+#endif
 
 #endif /* {{ guard }} */

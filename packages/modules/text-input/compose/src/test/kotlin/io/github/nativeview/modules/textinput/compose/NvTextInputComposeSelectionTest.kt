@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.TestScene
@@ -123,16 +125,28 @@ class NvTextInputComposeSelectionTest {
         selectionStart: Int = 0,
         selectionEnd: Int = 0,
         selectionGen: Int = 0,
+        rectQueryStart: Int = io.github.nativeview.modules.textinput.NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+        rectQueryEnd: Int = io.github.nativeview.modules.textinput.NvTextInputSelectionRect.LIVE_QUERY_SENTINEL,
+        rectQueryGen: Int = 0,
+        multiline: Boolean = false,
+        fieldWidthDp: Float = 200f,
+        fieldHeightDp: Float = 40f,
         listeners: Int = TextInput.Listeners.CHANGE or TextInput.Listeners.SELECTION_CHANGE,
         frameDirty: IntArray? = null,
     ): TestScene {
-        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f)
+        val s = TestScene().node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, fieldWidthDp, fieldHeightDp)
         val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, value)
+        if (multiline) s.set(inp, 3, TextInput.MULTILINE, 1)
         if (valueGen != 0) s.set(inp, 3, TextInput.VALUE_GEN, valueGen)
         if (selectionStart != 0) s.set(inp, 3, TextInput.SELECTION_START, selectionStart)
         if (selectionEnd != 0) s.set(inp, 3, TextInput.SELECTION_END, selectionEnd)
         if (selectionGen != 0) s.set(inp, 3, TextInput.SELECTION_GEN, selectionGen)
+        if (rectQueryGen != 0) {
+            s.set(inp, 3, TextInput.RECT_QUERY_START, rectQueryStart)
+            s.set(inp, 3, TextInput.RECT_QUERY_END, rectQueryEnd)
+            s.set(inp, 3, TextInput.RECT_QUERY_GEN, rectQueryGen)
+        }
         if (listeners != 0) s.setEvents(inp, 3, TextInput.EVENTS_WORD, listeners)
         s.set(s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS), 3, NvTables.DebugId.TEST_ID, "field")
         s.dirty = frameDirty
@@ -415,5 +429,177 @@ class NvTextInputComposeSelectionTest {
         compose.waitForIdle()
         assertEquals(TextRange(2, 7), currentSelectionRange())
         assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
+    }
+
+    @Test
+    fun selectionRectHandlesSoftWrapBoundaryMixedBidiScrollAndDedup() {
+        val mixed = "ab \u05E9\u05DC\u05D5\u05DD cd efghijkl mnopqrst"
+        val host = FakeRuntimeHost(
+            fieldScene(
+                value = mixed,
+                multiline = true,
+                fieldWidthDp = 72f,
+                fieldHeightDp = 90f,
+                rectQueryStart = 0,
+                rectQueryEnd = 12, // covers mixed LTR + RTL run across line 0
+                rectQueryGen = 1,
+                listeners = TextInput.Listeners.SELECTION_RECT,
+            ),
+        )
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
+        compose.setContent { NvSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+
+        val rects1 = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }
+        assertEquals("explicit query gen 1 emits exactly once", 1, rects1.size)
+        val r1 = rects1.single()
+        assertEquals(1, r1.payloadU32(0, 5))
+        val flags1 = r1.payloadU32(0, 4)
+        assertTrue((flags1 and NvTextInputSelectionPolicy.TEXT_INPUT_RECT_FLAG_PRESENT) != 0)
+        assertTrue((flags1 and NvTextInputSelectionPolicy.TEXT_INPUT_RECT_FLAG_RANGE) != 0)
+        assertTrue(r1.payloadF32(0, 2) > 0f)
+
+        // Repeated render with the same rectQueryGen must NOT double-emit.
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) })
+
+        // Range ending at a line boundary ("first\nsecond", [0, 5)) stays confined to line 0 height.
+        host.rings.clear()
+        host.scene = fieldScene(
+            value = "first\nsecond",
+            valueGen = 1,
+            multiline = true,
+            fieldWidthDp = 160f,
+            fieldHeightDp = 80f,
+            rectQueryStart = 0,
+            rectQueryEnd = 5,
+            rectQueryGen = 2,
+            listeners = TextInput.Listeners.SELECTION_RECT,
+            frameDirty = intArrayOf(3),
+        )
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        val line0H = host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }.payloadF32(0, 3)
+
+        host.rings.clear()
+        host.scene = fieldScene(
+            value = "first\nsecond",
+            valueGen = 1,
+            multiline = true,
+            fieldWidthDp = 160f,
+            fieldHeightDp = 80f,
+            rectQueryStart = 0,
+            rectQueryEnd = 12,
+            rectQueryGen = 3,
+            listeners = TextInput.Listeners.SELECTION_RECT,
+            frameDirty = intArrayOf(3),
+        )
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        val twoLineH = host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }.payloadF32(0, 3)
+        assertTrue("half-open [0, 5) height ($line0H) must stay strictly below 2-line height ($twoLineH)", line0H < twoLineH)
+    }
+
+    @Test
+    fun manualScrollUpdatesSelectionRectWithUnchangedCaret() {
+        val longMultiline = (1..20).joinToString("\n") { "line $it content" }
+        val host = FakeRuntimeHost(
+            fieldScene(
+                value = longMultiline,
+                multiline = true,
+                fieldWidthDp = 160f,
+                fieldHeightDp = 48f,
+                selectionStart = 0,
+                selectionEnd = 0,
+                selectionGen = 1,
+                listeners = TextInput.Listeners.SELECTION_RECT,
+            ),
+        )
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
+        compose.setContent { NvSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").requestFocus()
+        compose.waitForIdle()
+
+        val initialRect = host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }
+        val initialFlags = initialRect.payloadU32(0, 4)
+        assertEquals("caret stays at offset 0 before scroll", TextRange(0), currentSelectionRange())
+        assertEquals(0, initialFlags and NvTextInputSelectionPolicy.TEXT_INPUT_RECT_FLAG_CLIPPED)
+
+        host.rings.clear()
+        compose.onNodeWithTag("field").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+
+        assertEquals("manual scroll keeps caret unchanged at offset 0", TextRange(0), currentSelectionRange())
+        val afterScroll = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }
+        assertTrue("manual scroll with unchanged caret must emit updated SelectionRect", afterScroll.isNotEmpty())
+        val finalFlags = afterScroll.last().payloadU32(0, 4)
+        assertTrue(
+            "caret at line 0 becomes clipped once manually scrolled down",
+            (finalFlags and NvTextInputSelectionPolicy.TEXT_INPUT_RECT_FLAG_CLIPPED) != 0,
+        )
+    }
+
+    @Test
+    fun simultaneousValueReplacementAndRectQueryWaitsForMatchingLayout() {
+        val host = FakeRuntimeHost(
+            fieldScene(
+                value = "hi",
+                valueGen = 0,
+                fieldWidthDp = 260f,
+                fieldHeightDp = 40f,
+                rectQueryStart = 2,
+                rectQueryEnd = 2,
+                rectQueryGen = 1,
+                listeners = TextInput.Listeners.SELECTION_RECT,
+            ),
+        )
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
+        compose.setContent { NvSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+        val shortX = host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) }.payloadF32(0, 0)
+
+        // Short-to-long replacement + simultaneous explicit query past old length ("hi" -> 22 chars).
+        host.rings.clear()
+        host.scene = fieldScene(
+            value = "hello world longer txt",
+            valueGen = 1,
+            fieldWidthDp = 260f,
+            fieldHeightDp = 40f,
+            rectQueryStart = 22,
+            rectQueryEnd = 22,
+            rectQueryGen = 2,
+            listeners = TextInput.Listeners.SELECTION_RECT,
+            frameDirty = intArrayOf(3),
+        )
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        val longEvents = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) && it.payloadU32(0, 5) == 2 }
+        assertEquals("short-to-long query emits once against new layout", 1, longEvents.size)
+        val longX = longEvents.single().payloadF32(0, 0)
+        assertTrue("caret at byte 22 ($longX) must be right of byte 2 ($shortX)", longX > shortX)
+
+        // Long-to-short replacement + simultaneous explicit query on new short text ("ok").
+        host.rings.clear()
+        host.scene = fieldScene(
+            value = "ok",
+            valueGen = 2,
+            fieldWidthDp = 260f,
+            fieldHeightDp = 40f,
+            rectQueryStart = 1,
+            rectQueryEnd = 2,
+            rectQueryGen = 3,
+            listeners = TextInput.Listeners.SELECTION_RECT,
+            frameDirty = intArrayOf(3),
+        )
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        val shrunkEvents = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_RECT) && it.payloadU32(0, 5) == 3 }
+        assertEquals("long-to-short query emits once against shrunk layout", 1, shrunkEvents.size)
+        assertTrue(shrunkEvents.single().payloadF32(0, 0) < longX)
     }
 }

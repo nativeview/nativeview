@@ -111,9 +111,7 @@ impl OverrideSyncState {
 
     #[inline]
     fn wake_tick_hook(&self) {
-        if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            w.wake();
-        }
+        nativeview_abi::with_locked_option(&self.waker, TickHookWaker::wake);
     }
 
     pub(crate) fn publish(&self, raw_overrides: &[NvPublishOverride], settled: &[(NodeId, u32)], resources: &GuestResources) {
@@ -259,7 +257,7 @@ impl AppTickHook for GuestOverridesTickHook {
     }
 
     fn bind_waker(&mut self, waker: TickHookWaker) {
-        self.sync.bind_waker(waker.clone());
+        self.sync.bind_waker(waker);
         self.waker = Some(waker);
     }
 }

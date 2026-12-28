@@ -1,6 +1,7 @@
 import * as _nv from '@nativeview/host';
 import {
   HttpClient,
+  HttpEvents,
   decodeDownloadRequestWire,
   decodeHttpRequestWire,
   decodeResumeTransferRequestWire,
@@ -43,22 +44,9 @@ interface HttpWasmExportsV2 extends HttpDirectWasmExports {
     tokenPtr: number,
     tokenLen: number,
   ): void;
-  nv_http_wasm_emit_response_head(streamId: bigint, ptr: number, len: number): number;
-  nv_http_wasm_emit_stream_chunk(streamId: bigint, ptr: number, len: number, eof: number): number;
-  nv_http_wasm_emit_stream_closed(
-    streamId: bigint,
-    status: number,
-    hasMetrics: number,
-    ptr: number,
-    len: number,
-  ): number;
-  nv_http_wasm_emit_transfer_progress(ptr: number, len: number): number;
-  nv_http_wasm_emit_transfer_state(ptr: number, len: number): number;
   nv_http_wasm_set_transfer_list(ptr: number, len: number): number;
   nv_http_wasm_set_resume_url(ptr: number, len: number): number;
 }
-
-const UTF8_DECODER = new TextDecoder();
 
 export interface LoadHttpWasmOptions {
   readonly serviceWorker?: ServiceWorkerContainerLike | null;
@@ -99,20 +87,27 @@ export async function loadHttpWasm(
   let wasmExports!: HttpWasmExportsV2;
   let disposed = false;
 
-  const copyFromWasm = (ptr: number, len: number): Uint8Array<ArrayBuffer> => {
+  const wasmView = (ptr: number, len: number): Uint8Array => {
     const n = len >>> 0;
-    if (n === 0) return new Uint8Array(0);
-    return new Uint8Array(wasmExports.memory.buffer, ptr >>> 0, n).slice();
+    if (n === 0) return _nv.EMPTY_BYTES;
+    const start = ptr >>> 0;
+    const mem = host.bytesView();
+    if (start === 0 || start + n > mem.byteLength) {
+      throw new _nv.DirectError(_nv.ModStatus.Codec, `invalid WASM slice ptr=${start} len=${n}`);
+    }
+    return typeof SharedArrayBuffer !== 'undefined' && mem.buffer instanceof SharedArrayBuffer
+      ? mem.slice(start, start + n)
+      : mem.subarray(start, start + n);
   };
 
   const withWasmBytes = <T>(bytes: Uint8Array, fn: (ptr: number, len: number) => T): T => {
     if (bytes.byteLength === 0) return fn(0, 0);
-    const ptr = wasmExports.nv_hybrid_alloc(bytes.byteLength) >>> 0;
+    const mark = host.mark();
     try {
-      new Uint8Array(wasmExports.memory.buffer, ptr, bytes.byteLength).set(bytes);
-      return fn(ptr, bytes.byteLength);
+      const ptr = host.bytes(bytes);
+      return fn(ptr, host.len);
     } finally {
-      wasmExports.nv_hybrid_free(ptr, bytes.byteLength);
+      host.release(mark);
     }
   };
 
@@ -121,13 +116,13 @@ export async function loadHttpWasm(
     serviceWorker: options.serviceWorker,
     perfImpl: options.perfImpl,
     onProgress(progress) {
-      if (disposed || !wasmExports) return;
+      if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
       const w = new _nv.WireWriter();
       encodeTransferProgressWire(w, progress);
-      withWasmBytes(w.asView(), (ptr, len) => wasmExports.nv_http_wasm_emit_transfer_progress(ptr, len));
+      host.emitHostEvent(HttpClient.SERVICE_ID, HttpEvents.transferProgress, 0, w.toBytes());
     },
     onState(event) {
-      if (disposed || !wasmExports) return;
+      if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
       const w = new _nv.WireWriter();
       encodeTransferStateEventWire(w, {
         transferId: event.transferId,
@@ -136,7 +131,7 @@ export async function loadHttpWasm(
         errorMessage: event.errorMessage,
         metrics: event.metrics ? toWireMetrics(event.metrics) : null,
       });
-      withWasmBytes(w.asView(), (ptr, len) => wasmExports.nv_http_wasm_emit_transfer_state(ptr, len));
+      host.emitHostEvent(HttpClient.SERVICE_ID, HttpEvents.transferState, 0, w.toBytes());
     },
   });
 
@@ -146,7 +141,7 @@ export async function loadHttpWasm(
       start_fetch(requestId: bigint, reqPtr: number, reqLen: number): number {
         let req: HttpRequest;
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           req = decodeHttpRequestWire(r);
           r.requireEnd();
         } catch {
@@ -195,7 +190,7 @@ export async function loadHttpWasm(
       ): number {
         let req: HttpRequest;
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           req = decodeHttpRequestWire(r);
           r.requireEnd();
         } catch {
@@ -206,36 +201,48 @@ export async function loadHttpWasm(
             toBrowserRequest(req),
             {
               onHead(head) {
-                if (disposed) return;
+                if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
                 const w = new _nv.WireWriter();
+                w.putU64(streamId);
                 encodeHttpResponseHeadWire(w, {
                   status: head.status,
                   headers: head.headers,
                   finalUrl: head.finalUrl,
                   protocol: head.protocol as HttpProtocol,
                 });
-                withWasmBytes(w.asView(), (ptr, len) =>
-                  wasmExports.nv_http_wasm_emit_response_head(streamId, ptr, len),
-                );
+                host.emitHostEvent(HttpClient.SERVICE_ID, HttpEvents.responseHead, 0, w.toBytes());
               },
               onChunk(chunk, eof) {
-                if (disposed) return;
-                withWasmBytes(chunk, (ptr, len) =>
-                  wasmExports.nv_http_wasm_emit_stream_chunk(streamId, ptr, len, eof ? 1 : 0),
-                );
+                if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
+                // Frame `[u64 streamId][u32 len][chunk][u8 eof]` directly in JS (single copy,
+                // zero WASM round-trip), slicing chunks > WIRE_DEFAULT_MAX_BYTES into valid frames.
+                const max = _nv.WIRE_DEFAULT_MAX_BYTES;
+                let off = 0;
+                do {
+                  const n = Math.min(chunk.byteLength - off, max);
+                  const payload = new Uint8Array(13 + n);
+                  const dv = new DataView(payload.buffer);
+                  dv.setBigUint64(0, streamId, true);
+                  dv.setUint32(8, n, true);
+                  if (n > 0) payload.set(n === chunk.byteLength ? chunk : chunk.subarray(off, off + n), 12);
+                  off += n;
+                  payload[12 + n] = eof && off >= chunk.byteLength ? 1 : 0;
+                  host.emitHostEvent(HttpClient.SERVICE_ID, HttpEvents.streamChunk, 0, payload);
+                } while (off < chunk.byteLength);
               },
               onClosed(status, metrics) {
                 activeStreams.delete(streamId);
-                if (disposed) return;
+                if (disposed || !host.hasEventListeners(HttpClient.SERVICE_ID)) return;
+                const w = new _nv.WireWriter();
+                w.putU64(streamId);
+                w.putI32(status);
                 if (metrics) {
-                  const w = new _nv.WireWriter();
+                  w.putBool(true);
                   encodeHttpTransactionMetricsWire(w, toWireMetrics(metrics));
-                  withWasmBytes(w.asView(), (ptr, len) =>
-                    wasmExports.nv_http_wasm_emit_stream_closed(streamId, status, 1, ptr, len),
-                  );
                 } else {
-                  wasmExports.nv_http_wasm_emit_stream_closed(streamId, status, 0, 0, 0);
+                  w.putBool(false);
                 }
+                host.emitHostEvent(HttpClient.SERVICE_ID, HttpEvents.streamClosed, 0, w.toBytes());
               },
             },
             {
@@ -259,27 +266,19 @@ export async function loadHttpWasm(
         return 0;
       },
 
-      write_stream_chunk(
-        requestId: bigint,
-        streamId: bigint,
-        dataPtr: number,
-        dataLen: number,
-        eof: number,
-      ): number {
-        const entry = activeStreams.get(streamId);
-        if (!entry) return HttpStatus.NotFound;
-        const data = copyFromWasm(dataPtr, dataLen);
-        void entry.controller.writeChunk(data, eof !== 0).then(
-          () => {
-            if (!disposed) wasmExports.nv_http_wasm_write_chunk_done(requestId, 0);
-          },
-          (err) => {
-            if (!disposed) {
-              wasmExports.nv_http_wasm_write_chunk_done(requestId, statusCodeFromError(err));
-            }
-          },
-        );
-        return 0;
+      write_stream_chunk(requestId: bigint, streamId: bigint, dataPtr: number, dataLen: number, eof: number): number {
+        try {
+          const entry = activeStreams.get(streamId);
+          if (!entry) return HttpStatus.NotFound;
+          const data = host.readBytes(dataPtr >>> 0, dataLen >>> 0);
+          void entry.controller.writeChunk(data, eof !== 0).then(
+            () => { if (!disposed) wasmExports.nv_http_wasm_write_chunk_done(requestId, 0); },
+            (err) => { if (!disposed) wasmExports.nv_http_wasm_write_chunk_done(requestId, statusCodeFromError(err)); },
+          );
+          return 0;
+        } catch (err) {
+          return statusCodeFromError(err);
+        }
       },
 
       cancel_stream(streamId: bigint): number {
@@ -293,7 +292,7 @@ export async function loadHttpWasm(
       send_beacon(reqPtr: number, reqLen: number): number {
         let req: HttpRequest;
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           req = decodeHttpRequestWire(r);
           r.requireEnd();
         } catch {
@@ -313,7 +312,7 @@ export async function loadHttpWasm(
 
       start_download(sessionId: bigint, reqPtr: number, reqLen: number): number {
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           const req = decodeDownloadRequestWire(r);
           r.requireEnd();
           transfers.startDownload(sessionId, {
@@ -335,7 +334,7 @@ export async function loadHttpWasm(
 
       start_upload(sessionId: bigint, reqPtr: number, reqLen: number): number {
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           const req = decodeUploadRequestWire(r);
           r.requireEnd();
           transfers.startUpload(sessionId, {
@@ -354,30 +353,25 @@ export async function loadHttpWasm(
       },
 
       pause_transfer(requestId: bigint, idPtr: number, idLen: number): number {
-        const transferId = UTF8_DECODER.decode(copyFromWasm(idPtr, idLen));
-        void transfers.pauseTransfer(transferId).then(
-          (token) => {
-            if (disposed) return;
-            if (!token) {
-              wasmExports.nv_http_wasm_pause_complete(requestId, 0, 0, 0, 0);
-            } else {
-              withWasmBytes(token, (ptr, len) =>
-                wasmExports.nv_http_wasm_pause_complete(requestId, 0, 1, ptr, len),
-              );
-            }
-          },
-          (err) => {
-            if (!disposed) {
-              wasmExports.nv_http_wasm_pause_complete(requestId, statusCodeFromError(err), 0, 0, 0);
-            }
-          },
-        );
-        return 0;
+        try {
+          const transferId = host.readStr(idPtr >>> 0, idLen >>> 0);
+          void transfers.pauseTransfer(transferId).then(
+            (token) => {
+              if (disposed) return;
+              if (!token) wasmExports.nv_http_wasm_pause_complete(requestId, 0, 0, 0, 0);
+              else withWasmBytes(token, (ptr, len) => wasmExports.nv_http_wasm_pause_complete(requestId, 0, 1, ptr, len));
+            },
+            (err) => { if (!disposed) wasmExports.nv_http_wasm_pause_complete(requestId, statusCodeFromError(err), 0, 0, 0); },
+          );
+          return 0;
+        } catch (err) {
+          return statusCodeFromError(err);
+        }
       },
 
       resume_transfer(sessionId: bigint, reqPtr: number, reqLen: number): number {
         try {
-          const r = new _nv.WireReader(copyFromWasm(reqPtr, reqLen));
+          const r = host.readAt(reqPtr >>> 0, reqLen >>> 0);
           const req = decodeResumeTransferRequestWire(r);
           r.requireEnd();
           transfers.resumeTransfer(sessionId, {
@@ -398,7 +392,7 @@ export async function loadHttpWasm(
 
       cancel_transfer(idPtr: number, idLen: number): number {
         try {
-          transfers.cancelTransfer(UTF8_DECODER.decode(copyFromWasm(idPtr, idLen)));
+          transfers.cancelTransfer(host.readStr(idPtr >>> 0, idLen >>> 0));
           return 0;
         } catch (err) {
           return statusCodeFromError(err);
@@ -406,26 +400,17 @@ export async function loadHttpWasm(
       },
 
       list_transfers(sessionId: bigint): number {
-        const list = transfers.listTransfers(sessionId);
-        const w = new _nv.WireWriter();
-        w.putLen(list.length);
-        for (const info of list) {
-          encodeTransferInfoWire(w, {
-            transferId: info.transferId,
-            sessionId: info.sessionId,
-            url: info.url,
-            isUpload: info.isUpload,
-            state: info.state as HttpTransferState,
-            bytesTransferred: info.bytesTransferred,
-            totalBytes: info.totalBytes,
-            destPath: info.destPath,
-            statusCode: info.statusCode,
-            errorMessage: info.errorMessage,
-          });
+        try {
+          const list = transfers.listTransfers(sessionId);
+          const w = new _nv.WireWriter();
+          w.putLen(list.length);
+          for (const info of list) {
+            encodeTransferInfoWire(w, { ...info, state: info.state as HttpTransferState });
+          }
+          return withWasmBytes(w.asView(), (ptr, len) => wasmExports.nv_http_wasm_set_transfer_list(ptr, len));
+        } catch (err) {
+          return statusCodeFromError(err);
         }
-        return withWasmBytes(w.asView(), (ptr, len) =>
-          wasmExports.nv_http_wasm_set_transfer_list(ptr, len),
-        );
       },
 
       cancel_session(sessionId: bigint): void {
@@ -445,7 +430,7 @@ export async function loadHttpWasm(
         try {
           transfers.openSession(sessionId, {
             omitCredentials: omitCredentials !== 0,
-            backgroundId: idLen > 0 ? UTF8_DECODER.decode(copyFromWasm(idPtr, idLen)) : null,
+            backgroundId: idLen > 0 ? host.readStr(idPtr >>> 0, idLen >>> 0) : null,
           });
           return 0;
         } catch (err) {
@@ -455,7 +440,7 @@ export async function loadHttpWasm(
 
       ack_background_session(idPtr: number, idLen: number): number {
         try {
-          transfers.ackBackgroundSession(UTF8_DECODER.decode(copyFromWasm(idPtr, idLen)));
+          transfers.ackBackgroundSession(host.readStr(idPtr >>> 0, idLen >>> 0));
           return 0;
         } catch (err) {
           return statusCodeFromError(err);
@@ -464,7 +449,7 @@ export async function loadHttpWasm(
 
       resume_url(tokenPtr: number, tokenLen: number): number {
         try {
-          const { url } = decodeResumeToken(copyFromWasm(tokenPtr, tokenLen));
+          const { url } = decodeResumeToken(wasmView(tokenPtr, tokenLen));
           return withWasmBytes(_nv.encodeUtf8Strict(url), (ptr, len) =>
             wasmExports.nv_http_wasm_set_resume_url(ptr, len),
           );

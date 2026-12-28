@@ -2,22 +2,22 @@
 
 use nativeview_abi::{
     ColorRgba, Key64, NV_BOX_BORDERS_ANY_SIDE_MASK, NV_BOX_BORDERS_BORDER_STYLE_MAX,
-    NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, NV_BOX_BORDERS_FLAG_LOGICAL_INLINE,
-    NV_BOX_BORDERS_FLAG_RING_COLOR, NV_BOX_BORDERS_FLAG_RING_INSET,
-    NV_BOX_BORDERS_FLAG_RING_INSET_SET, NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR,
-    NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH, NV_BOX_BORDERS_FLAG_RING_WIDTH,
-    NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_RING_ANY_MASK, NV_BOX_BORDERS_RING_WORDS,
-    NV_BOX_BORDERS_SEMANTIC_WORDS, NV_BOX_BORDERS_SIDES_WORDS, NV_BOX_BORDERS_SIDE_COLOR_SHIFT,
-    NV_BOX_BORDERS_SIDE_STYLE_SHIFT, NV_BOX_BORDERS_SIDE_WIDTH_SHIFT,
-    NV_BOX_BORDERS_STYLE_BITS_PER_SIDE, NV_BOX_BORDERS_STYLE_BITS_SHIFT,
-    NV_BOX_BORDERS_STYLE_MASK, SEMANTIC_COLOR_COUNT,
+    NV_BOX_BORDERS_DASH_WORDS, NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
+    NV_BOX_BORDERS_FLAG_LOGICAL_INLINE, NV_BOX_BORDERS_FLAG_RING_COLOR,
+    NV_BOX_BORDERS_FLAG_RING_INSET, NV_BOX_BORDERS_FLAG_RING_INSET_SET,
+    NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR, NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH,
+    NV_BOX_BORDERS_FLAG_RING_WIDTH, NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_RING_ANY_MASK,
+    NV_BOX_BORDERS_RING_WORDS, NV_BOX_BORDERS_SEMANTIC_WORDS, NV_BOX_BORDERS_SIDES_WORDS,
+    NV_BOX_BORDERS_SIDE_COLOR_SHIFT, NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
+    NV_BOX_BORDERS_SIDE_WIDTH_SHIFT, NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
+    NV_BOX_BORDERS_STYLE_BITS_SHIFT, NV_BOX_BORDERS_STYLE_MASK, SEMANTIC_COLOR_COUNT,
 };
 use nativeview_store::{FlatResource, Rgba, SemanticColorSlot, ValidatedWords};
 
 use crate::tables::visual::BorderStyle;
 
 use super::{
-    sanitize_non_neg, BoxBorders, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
+    sanitize_non_neg, BoxBorders, DashPattern, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
 };
 
 impl BoxBorders {
@@ -41,7 +41,7 @@ impl BoxBorders {
         };
         let mut sides = [default_side; 4];
         let Some(b) = borders else {
-            return ResolvedBoxBorders { sides, ring: None };
+            return ResolvedBoxBorders { sides, ring: None, dash: None };
         };
         if b.has_sides() {
             for phys in 0..4 {
@@ -54,20 +54,19 @@ impl BoxBorders {
                 } else {
                     phys
                 };
-                let bit = 1u8 << slot;
-                let style = if (b.side_style_mask & bit) != 0 {
+                let style = if b.side_style_mask.has_side(slot) {
                     b.styles[slot]
                 } else {
                     base_style
                 };
                 let width = if style == BorderStyle::None {
                     0.0
-                } else if (b.side_width_mask & bit) != 0 {
+                } else if b.side_width_mask.has_side(slot) {
                     sanitize_non_neg(b.widths[slot])
                 } else {
                     raw_base
                 };
-                let color = if (b.side_color_mask & bit) != 0 {
+                let color = if b.side_color_mask.has_side(slot) {
                     palette
                         .and_then(|p| b.semantic_slots[slot].resolve(p))
                         .map_or(b.colors[slot], Rgba::from)
@@ -77,11 +76,11 @@ impl BoxBorders {
                 sides[phys] = ResolvedSideBorder { width, color, style };
             }
         }
-        let ring = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_WIDTH) != 0
+        let ring = if b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_WIDTH)
             && b.ring_width.is_finite()
             && b.ring_width > 0.0
         {
-            let ring_color = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_COLOR) != 0 {
+            let ring_color = if b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_COLOR) {
                 palette
                     .and_then(|p| b.semantic_slots[SEM_SLOT_RING].resolve(p))
                     .map_or(b.ring_color, Rgba::from)
@@ -89,12 +88,12 @@ impl BoxBorders {
                 // Default focus ring color when `ring` / `ring-2` is specified without `ring-<color>`:
                 Self::DEFAULT_RING_COLOR
             };
-            let offset_width = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH) != 0 {
+            let offset_width = if b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH) {
                 sanitize_non_neg(b.ring_offset_width)
             } else {
                 0.0
             };
-            let offset_color = if (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR) != 0 {
+            let offset_color = if b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR) {
                 palette
                     .and_then(|p| b.semantic_slots[SEM_SLOT_RING_OFFSET].resolve(p))
                     .map_or(b.ring_offset_color, Rgba::from)
@@ -106,12 +105,12 @@ impl BoxBorders {
                 color: ring_color,
                 offset_width,
                 offset_color,
-                inset: (b.ring_flags & NV_BOX_BORDERS_FLAG_RING_INSET_SET) != 0 && b.ring_inset,
+                inset: b.ring_flags.intersects_bits(NV_BOX_BORDERS_FLAG_RING_INSET_SET) && b.ring_inset,
             })
         } else {
             None
         };
-        ResolvedBoxBorders { sides, ring }
+        ResolvedBoxBorders { sides, ring, dash: b.dash.filter(|d| d.is_wire_valid()) }
     }
 }
 
@@ -141,13 +140,16 @@ pub struct ResolvedRing {
     pub inset: bool,
 }
 
-/// Fully resolved per-side borders (`[Top, Right, Bottom, Left]`) and optional focus ring.
+/// Fully resolved per-side borders (`[Top, Right, Bottom, Left]`), optional focus ring, and
+/// optional custom dash pattern.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedBoxBorders {
     /// Physical per-side borders `[Top, Right, Bottom, Left]`.
     pub sides: [ResolvedSideBorder; 4],
     /// Optional active focus/accent ring (`width > 0.0`).
     pub ring: Option<ResolvedRing>,
+    /// Optional custom dash pattern for dashed/dotted strokes.
+    pub dash: Option<DashPattern>,
 }
 
 impl ResolvedBoxBorders {
@@ -175,6 +177,20 @@ impl ResolvedBoxBorders {
             self.sides[2].width,
             self.sides[3].width,
         ]
+    }
+
+    /// Returns the effective uniform border width in logical pixels, treating `BorderStyle::None`
+    /// as `0.0`. For non-uniform sides, returns the minimum side width so inset geometry (such as
+    /// inset shadows) never clips into thinner edges.
+    #[inline]
+    pub fn uniform_width(&self) -> f32 {
+        let eff = |s: ResolvedSideBorder| {
+            if s.style == BorderStyle::None { 0.0 } else { sanitize_non_neg(s.width) }
+        };
+        eff(self.sides[0])
+            .min(eff(self.sides[1]))
+            .min(eff(self.sides[2]))
+            .min(eff(self.sides[3]))
     }
 }
 
@@ -213,17 +229,45 @@ impl<'a> BoxBordersView<'a> {
         (self.flags() & NV_BOX_BORDERS_FLAG_LOGICAL_INLINE) != 0
     }
 
+    #[inline(always)]
+    const fn base_words(self) -> usize {
+        NV_BOX_BORDERS_HEADER_WORDS as usize
+            + if self.has_sides() { NV_BOX_BORDERS_SIDES_WORDS as usize } else { 0 }
+            + if self.has_ring() { NV_BOX_BORDERS_RING_WORDS as usize } else { 0 }
+            + if self.has_semantic_slots() { NV_BOX_BORDERS_SEMANTIC_WORDS as usize } else { 0 }
+    }
+
+    /// Returns `true` when a trailing 3-word [`DashPattern`] section is present.
+    #[inline(always)]
+    pub const fn has_dash(self) -> bool {
+        self.0.len() == self.base_words() + NV_BOX_BORDERS_DASH_WORDS as usize
+    }
+
+    /// Decodes the optional trailing [`DashPattern`], if present.
+    #[inline]
+    pub fn dash(self) -> Option<DashPattern> {
+        let base = self.base_words();
+        if self.0.len() != base + NV_BOX_BORDERS_DASH_WORDS as usize {
+            return None;
+        }
+        Some(DashPattern::from_valid_words(&[
+            self.0[base],
+            self.0[base + 1],
+            self.0[base + 2],
+        ]))
+    }
+
     /// Decodes this zero-copy view into a stack-resident [`BoxBorders`] value (0 allocations).
     #[inline]
     pub fn to_owned(self) -> BoxBorders {
         let w = self.0;
         let flags = w[0];
         let mut out = BoxBorders::EMPTY;
-        out.side_width_mask = ((flags >> NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0F) as u8;
-        out.side_color_mask = ((flags >> NV_BOX_BORDERS_SIDE_COLOR_SHIFT) & 0x0F) as u8;
-        out.side_style_mask = ((flags >> NV_BOX_BORDERS_SIDE_STYLE_SHIFT) & 0x0F) as u8;
+        out.side_width_mask = super::BorderSideMask(((flags >> NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0F) as u8);
+        out.side_color_mask = super::BorderSideMask(((flags >> NV_BOX_BORDERS_SIDE_COLOR_SHIFT) & 0x0F) as u8);
+        out.side_style_mask = super::BorderSideMask(((flags >> NV_BOX_BORDERS_SIDE_STYLE_SHIFT) & 0x0F) as u8);
         out.logical_inline = (flags & NV_BOX_BORDERS_FLAG_LOGICAL_INLINE) != 0;
-        out.ring_flags = flags & NV_BOX_BORDERS_RING_ANY_MASK;
+        out.ring_flags = super::RingFlags(flags & NV_BOX_BORDERS_RING_ANY_MASK);
         out.ring_inset = (flags & NV_BOX_BORDERS_FLAG_RING_INSET) != 0;
 
         let mut cursor = NV_BOX_BORDERS_HEADER_WORDS as usize;
@@ -262,6 +306,14 @@ impl<'a> BoxBordersView<'a> {
                 SemanticColorSlot::from_raw((s2 & 0xFFFF) as u16).unwrap_or(SemanticColorSlot::NONE);
             out.semantic_slots[5] =
                 SemanticColorSlot::from_raw((s2 >> 16) as u16).unwrap_or(SemanticColorSlot::NONE);
+            cursor += NV_BOX_BORDERS_SEMANTIC_WORDS as usize;
+        }
+        if w.len() == cursor + NV_BOX_BORDERS_DASH_WORDS as usize {
+            out.dash = Some(DashPattern::from_valid_words(&[
+                w[cursor],
+                w[cursor + 1],
+                w[cursor + 2],
+            ]));
         }
         out
     }
@@ -287,9 +339,6 @@ impl FlatResource for BoxBorders {
         let has_sides = (flags & NV_BOX_BORDERS_ANY_SIDE_MASK) != 0;
         let has_ring = (flags & NV_BOX_BORDERS_RING_ANY_MASK) != 0;
         let has_sem = (flags & NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS) != 0;
-        if !has_sides && !has_ring {
-            return false;
-        }
         if (flags & NV_BOX_BORDERS_FLAG_RING_INSET) != 0
             && (flags & NV_BOX_BORDERS_FLAG_RING_INSET_SET) == 0
         {
@@ -311,11 +360,15 @@ impl FlatResource for BoxBorders {
                 return false;
             }
         }
-        let expected_len = NV_BOX_BORDERS_HEADER_WORDS as usize
+        let base_len = NV_BOX_BORDERS_HEADER_WORDS as usize
             + if has_sides { NV_BOX_BORDERS_SIDES_WORDS as usize } else { 0 }
             + if has_ring { NV_BOX_BORDERS_RING_WORDS as usize } else { 0 }
             + if has_sem { NV_BOX_BORDERS_SEMANTIC_WORDS as usize } else { 0 };
-        if words.len() != expected_len {
+        let has_dash = words.len() == base_len + NV_BOX_BORDERS_DASH_WORDS as usize;
+        if words.len() != base_len && !has_dash {
+            return false;
+        }
+        if !has_sides && !has_ring && !has_dash {
             return false;
         }
 
@@ -408,6 +461,16 @@ impl FlatResource for BoxBorders {
             if !any_bound {
                 return false;
             }
+            cursor += NV_BOX_BORDERS_SEMANTIC_WORDS as usize;
+        }
+        if has_dash
+            && !DashPattern::validate_words(&[
+                words[cursor],
+                words[cursor + 1],
+                words[cursor + 2],
+            ])
+        {
+            return false;
         }
         true
     }

@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;glass;lottie;particles;gpu-canvas;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;glass;lottie;particles;gpu-canvas;shader;toggle;checkbox;slider;select;date-picker;segmented-control;color-picker;time-picker;stepper;gauge;progress;date-text;charts;notifications;share;web-auth;webview;video" CACHE STRING "Semicolon-separated NV modules linked into nv-qt-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -244,7 +244,13 @@ if(TARGET nv::backend_qt_quick)
   add_test(NAME qt_quick_test COMMAND nv_qt_quick_test)
   set_tests_properties(qt_quick_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
-  nv_host_sanitize(nv_backend_qt_quick nv_qt_quick_test)
+  add_executable(nv_qt_quick_filters_test tests/quick/filters.cpp)
+  nv_set_desktop_warnings(nv_qt_quick_filters_test QT_MSVC)
+  target_link_libraries(nv_qt_quick_filters_test PRIVATE nv::backend_qt_quick nv::host_test_support)
+  add_test(NAME qt_quick_filters_test COMMAND nv_qt_quick_filters_test)
+  set_tests_properties(qt_quick_filters_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+  nv_host_sanitize(nv_backend_qt_quick nv_qt_quick_test nv_qt_quick_filters_test)
 endif()
 
 if(NOT TARGET nv::gpu_canvas_qt)
@@ -279,3 +285,10 @@ endif()
 add_test(NAME qt_native_component_test COMMAND nv_qt_native_component_test)
 set_tests_properties(qt_native_component_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 nv_host_sanitize(nv_native_component_qt nv_qt_native_component_test)
+
+add_executable(nv_qt_filters_test tests/rendering/filters.cpp)
+nv_set_desktop_warnings(nv_qt_filters_test QT_MSVC)
+target_link_libraries(nv_qt_filters_test PRIVATE nv::backend_qt nv::host_test_support)
+add_test(NAME qt_filters_test COMMAND nv_qt_filters_test)
+set_tests_properties(qt_filters_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+nv_host_sanitize(nv_qt_filters_test)

@@ -6,22 +6,9 @@ use nativeview_abi::NvModStatus;
 
 use crate::error::ExtractError;
 use crate::spec::{
-    DocumentExtractHybrid, DocumentKind as WireDocumentKind, ExtractOptions as WireExtractOptions,
+    DocumentExtractHybrid, DocumentKind, ExtractOptions as WireExtractOptions,
     ExtractedDocument as WireExtractedDocument,
 };
-
-#[inline]
-const fn from_wire_kind(kind: WireDocumentKind) -> crate::DocumentKind {
-    crate::DocumentKind::from_u8(kind as u8)
-}
-
-#[inline]
-const fn to_wire_kind(kind: crate::DocumentKind) -> WireDocumentKind {
-    match WireDocumentKind::try_from_u32(kind.as_u8() as u32) {
-        Some(v) => v,
-        None => WireDocumentKind::Unknown,
-    }
-}
 
 #[inline]
 fn from_wire_options(opts: WireExtractOptions) -> crate::ExtractOptions {
@@ -49,7 +36,7 @@ pub fn to_wire_options(opts: &crate::ExtractOptions) -> WireExtractOptions {
 fn to_wire_document(doc: crate::ExtractedDocument) -> WireExtractedDocument {
     WireExtractedDocument {
         name: doc.name,
-        kind: to_wire_kind(doc.kind),
+        kind: doc.kind,
         mime: doc.mime,
         text: doc.text,
         page_count: doc.page_count,
@@ -119,13 +106,13 @@ pub struct DirectDocumentExtractEngine;
 
 impl DocumentExtractHybrid for DirectDocumentExtractEngine {
     #[inline]
-    fn detect_kind(name: &str, bytes: &[u8]) -> WireDocumentKind {
-        to_wire_kind(crate::detect_kind(name, bytes))
+    fn detect_kind(name: &str, bytes: &[u8]) -> DocumentKind {
+        crate::detect_kind(name, bytes)
     }
 
     #[inline]
-    fn detect_mime(kind: WireDocumentKind, name: &str, bytes: &[u8]) -> String {
-        crate::detect_mime(from_wire_kind(kind), name, bytes).to_owned()
+    fn detect_mime(kind: DocumentKind, name: &str, bytes: &[u8]) -> String {
+        crate::detect_mime(kind, name, bytes).to_owned()
     }
 
     fn extract_bytes(
@@ -192,10 +179,7 @@ impl DocumentExtractHybrid for DirectDocumentExtractEngine {
     }
 
     fn extract_bytes_async_cancel(request_id: u64) {
-        #[cfg(not(target_arch = "wasm32"))]
-        async_jobs::cancel(request_id);
-        #[cfg(target_arch = "wasm32")]
-        let _ = request_id;
+        cancel_async_job(request_id);
     }
 
     fn extract_file_async(
@@ -249,9 +233,13 @@ impl DocumentExtractHybrid for DirectDocumentExtractEngine {
     }
 
     fn extract_file_async_cancel(request_id: u64) {
-        #[cfg(not(target_arch = "wasm32"))]
-        async_jobs::cancel(request_id);
-        #[cfg(target_arch = "wasm32")]
-        let _ = request_id;
+        cancel_async_job(request_id);
     }
+}
+
+fn cancel_async_job(request_id: u64) {
+    #[cfg(not(target_arch = "wasm32"))]
+    async_jobs::cancel(request_id);
+    #[cfg(target_arch = "wasm32")]
+    let _ = request_id;
 }

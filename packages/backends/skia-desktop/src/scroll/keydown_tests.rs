@@ -154,15 +154,16 @@ fn desktop_session_forwards_wheel_scroll_and_typed_keydown_events() {
 
     assert_eq!(session.pixel_buffer().get_rgb(50, 20), Some((239, 68, 68)));
     assert_eq!(session.pixel_buffer().get_rgb(50, 120), Some((0, 0, 0)));
+    assert_eq!(session.app().scroll_events, vec![(NodeId::new(2, 0), 0.0, 0.0, 200.0, 240.0)]);
     assert!(!session.handle_scroll_logical(220.0, 140.0, 0.0, 60.0).unwrap());
 
     assert!(session.handle_scroll_logical(50.0, 50.0, 0.0, 100.0).unwrap());
-    assert_eq!(session.app().scroll_events[0], (NodeId::new(2, 0), 0.0, 100.0, 200.0, 240.0));
+    assert_eq!(session.app().scroll_events[1], (NodeId::new(2, 0), 0.0, 100.0, 200.0, 240.0));
     assert_eq!(session.pixel_buffer().get_rgb(50, 20), Some((16, 185, 129)));
     assert_eq!(session.pixel_buffer().get_rgb(50, 80), Some((37, 99, 235)));
     assert_eq!(session.pixel_buffer().get_rgb(50, 120), Some((0, 0, 0)));
     assert!(session.handle_scroll_logical(50.0, 50.0, 0.0, 500.0).unwrap());
-    assert_eq!(session.app().scroll_events[1].2, 140.0);
+    assert_eq!(session.app().scroll_events[2].2, 140.0);
 
     assert!(session.handle_keydown("k", true, false, false, false).unwrap());
     assert!(session.app().palette_open);
@@ -284,15 +285,18 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         }
     }
 
-    impl SkiaTableSystem for MockEditableSystem {
+    impl nativeview_backend_skia::CompositorTableSystem for MockEditableSystem {
         fn slot(&self) -> TableSlot {
             Interaction::slot()
         }
-        fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
-            false
-        }
         fn edit_handler(&self) -> Option<&dyn EditHandler> {
             Some(self)
+        }
+    }
+
+    impl SkiaTableSystem for MockEditableSystem {
+        fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
+            false
         }
     }
 

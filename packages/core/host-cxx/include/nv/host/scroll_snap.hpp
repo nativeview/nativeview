@@ -86,18 +86,20 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
     const SceneReader& scene, const SceneTables& t, uint32_t container_idx, float current_x, float current_y,
     float projected_x, float projected_y, float velocity_x, float velocity_y, float viewport_w, float viewport_h,
     float content_w, float content_h, bool force_mandatory = false) noexcept {
-  const auto clean_off = [](float v, float max_v) noexcept {
-    if (!std::isfinite(v)) return 0.0f;
-    return std::clamp(v, 0.0f, std::max(0.0f, max_v));
+  const auto clean_range = [](float v, float lo, float hi) noexcept {
+    return std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0f;
   };
   const float max_x = (std::isfinite(content_w) && std::isfinite(viewport_w)) ? std::max(0.0f, content_w - viewport_w) : 0.0f;
   const float max_y = (std::isfinite(content_h) && std::isfinite(viewport_h)) ? std::max(0.0f, content_h - viewport_h) : 0.0f;
-  SceneScrollSnapResult out{};
-  out.x = clean_off(projected_x, max_x);
-  out.y = clean_off(projected_y, max_y);
-
   const NvNodeRow* row = scene.row(container_idx);
   const NvLayoutRect* crect_ptr = scene.rect(container_idx);
+  const bool is_rtl = row != nullptr && effective_is_rtl(scene, t.layout, container_idx);
+  const float min_x = is_rtl ? -max_x : 0.0f;
+  const float hi_x = is_rtl ? 0.0f : max_x;
+  SceneScrollSnapResult out{};
+  out.x = clean_range(projected_x, min_x, hi_x);
+  out.y = clean_range(projected_y, 0.0f, max_y);
+
   if (row == nullptr || crect_ptr == nullptr) return out;
   const RowRef sr = t.scroll.at(container_idx, *row);
   if (!sr.present()) return out;
@@ -115,7 +117,7 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   if (snap_axis == NV_SCROLL_SNAP_AXIS_NONE) {
     if (!paging) return out;
     if (allow_x && viewport_w > 0.0f) {
-      out.x = paging_snap_axis(out.x, viewport_w, content_w);
+      out.x = is_rtl ? -paging_snap_axis(-out.x, viewport_w, content_w) : paging_snap_axis(out.x, viewport_w, content_w);
       out.snapped_x = true;
     }
     if (allow_y && viewport_h > 0.0f) {
@@ -130,15 +132,14 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   const float pad_right = static_cast<float>(sr.bits(NV_TABLE_SCROLL_SCROLL_PADDING_RIGHT));
   const float pad_bottom = static_cast<float>(sr.bits(NV_TABLE_SCROLL_SCROLL_PADDING_BOTTOM));
   const float pad_left = static_cast<float>(sr.bits(NV_TABLE_SCROLL_SCROLL_PADDING_LEFT));
-  const bool is_rtl = effective_is_rtl(scene, t.layout, container_idx);
 
   const bool snap_x = allow_x && (snap_axis == NV_SCROLL_SNAP_AXIS_X || snap_axis == NV_SCROLL_SNAP_AXIS_BOTH);
   const bool snap_y = allow_y && (snap_axis == NV_SCROLL_SNAP_AXIS_Y || snap_axis == NV_SCROLL_SNAP_AXIS_BOTH);
 
   std::optional<ItemSnapAxisResult> res_x;
   if (snap_x && viewport_w > 0.0f) {
-    const ItemSnapAxisParams px{clean_off(current_x, max_x), out.x,      velocity_x, viewport_w, 0.0f,
-                                max_x,                       pad_left,   pad_right,  strictness, is_rtl};
+    const ItemSnapAxisParams px{clean_range(current_x, min_x, hi_x), out.x,      velocity_x, viewport_w, min_x,
+                                hi_x,                                pad_left,   pad_right,  strictness, is_rtl};
     res_x = resolve_item_snap_axis(px, [&](auto&& emit_span) noexcept {
       detail::for_each_snap_child(scene, t.layout, container_idx,
                                   [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
@@ -156,8 +157,8 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
 
   std::optional<ItemSnapAxisResult> res_y;
   if (snap_y && viewport_h > 0.0f) {
-    const ItemSnapAxisParams py{clean_off(current_y, max_y), out.y,      velocity_y, viewport_h, 0.0f,
-                                max_y,                       pad_top,    pad_bottom, strictness, false};
+    const ItemSnapAxisParams py{clean_range(current_y, 0.0f, max_y), out.y,      velocity_y, viewport_h, 0.0f,
+                                max_y,                               pad_top,    pad_bottom, strictness, false};
     res_y = resolve_item_snap_axis(py, [&](auto&& emit_span) noexcept {
       detail::for_each_snap_child(scene, t.layout, container_idx,
                                   [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {

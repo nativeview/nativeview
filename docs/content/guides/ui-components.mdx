@@ -20,23 +20,36 @@ Author `nativeview-ui` components in Rust with `view!`. Embed them in Swift, Kot
 ```rust title="Rust (mount nativeview-ui inside UiProvider)" file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=mount_surface
 ```
 
-```swift title="Swift (SwiftUI + NativeViewStandardSwift)"
+```swift title="Swift (SwiftUI on iOS/macOS and watchOS)"
 import SwiftUI
-import NativeViewSwiftUI
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
+#else
+import NativeViewApple
+#endif
 
 struct UiSurfaceView: View {
+    #if os(watchOS)
     @StateObject private var controller = try! NvSurfaceController(
         dylibPath: "/path/to/libmy_app.dylib",
         components: NvStandardComponents.makeRegistry()
     )
+    #endif
 
     var body: some View {
+        #if os(watchOS)
         NvSurfaceRepresentable(
             componentName: "ActionBarApp",
             props: [:],
             controller: controller
         )
+        #else
+        NvAppleSurfaceRepresentable(
+            componentName: "ActionBarApp",
+            dylibPath: "/path/to/libmy_app.dylib"
+        )
+        #endif
     }
 }
 ```
@@ -158,7 +171,7 @@ Form controls take their current value and an `on_change` callback. Keep the val
 
 ## Grow a field with its text
 
-`AutoResizeTextarea` is as tall as the text it holds, so the page scrolls and the field does not. Use it for text that is part of a longer page, such as a comment or a paragraph of a document. Style it with `text_style`.
+`AutoResizeTextarea` grows and shrinks with the text it holds. Leave `min_rows` and `max_rows` unset so the enclosing page scrolls instead of the field. Set those row limits to clamp the height to Dynamic Type line-height multiples, with excess lines scrolling inside the field. Style it with `text_style`. Pass `rect_query` and `on_selection_rect` (driven by a query generation counter) when you need surface-space caret or selection coordinates to anchor a slash menu or mention popover.
 
 <LangOnly lang="rust">
 
@@ -177,6 +190,8 @@ Form controls take their current value and an `on_change` callback. Keep the val
 ```
 
 </LangOnly>
+
+You can also try the Rolling OTP Input demo in the demos gallery to see grouped slots, error recovery, and verification feedback together.
 
 ## Use a fluid slider
 
@@ -227,6 +242,21 @@ Pair `Sheet` with `SheetDock` when a compose flow should minimize into a bottom 
 
 Call `minimize()` on the dock handle to dock programmatically, or pass `dock_preview` to cross-fade bar content during the transition. Set `transition_mode` to `HeroTransitionMode::CrossPlatform` if you want the cross-platform spring morph on iOS instead of the native sheet transition.
 
+## Open a rounded drawer
+
+`Drawer` presents a floating sheet whose outer corners adapt to the physical display corners on iOS, Android, macOS, Windows, Linux, Flutter, and mobile Safari. It lifts above the soft keyboard automatically and slides from any edge through `SheetEdge`.
+
+<LiveDemo id="rounded-drawer" hydrate="interaction" height={380} />
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/rounded_drawer.rs region=rounded_drawer
+```
+
+</LangOnly>
+
+Pass `footer` for a pinned action bar. Set `floating: false` when you want a flush edge sheet.
+
 ## Connect passages of two texts
 
 `use_passage_links` connects two texts that scroll on their own, such as a text and its translation. Give passages that belong together the same key on both sides. `align` then scrolls the other text until the counterpart stands at the same height. The text the user picked from does not move, unless the passage is out of sight.
@@ -270,7 +300,7 @@ In a small window, a title bar takes room that the text needs. `ScrollAway` slid
 
 ## Confirm an action with a toast
 
-A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it.
+A toast reports the result of an action without interrupting the user. Add a `ToastProvider` once near the root, then call `use_toast()` wherever you need it. Toasts stay interactive above open modal dialogs and sheets, support keyed in-place updates, and can pair with `UndoToastBridge` for destructive actions.
 
 <LangOnly lang="rust">
 
@@ -281,16 +311,97 @@ A toast reports the result of an action without interrupting the user. Add a `To
 
 Screen readers announce toasts automatically.
 
+## Compose popovers, menus, and non-modal sheets
+
+Pass a custom `trigger` view to `Popover` or a dropdown menu while keeping its label as the accessible name. Use `PopoverAnchor` and `PopoverArrow` to anchor panels to an external wrapper with a directional arrow. Build menus with headings, separators, checkboxes, radios, and shortcut hints through `MenuItem`. Set `modal` to `false` on a side sheet to keep nearby lists and boards interactive.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=overlay_composition
+```
+
+</LangOnly>
+
+## Schedule events on a time grid
+
+`TimeGridScheduleView` switches between month, week, day, and agenda layouts while partitioning overlapping timed events side by side. It renders multi-day spanning bars, splits overnight events across midnight, and collapses extra lanes behind an overflow popover.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=schedule_view
+```
+
+</LangOnly>
+
+## Paint a categorical cell matrix
+
+`CellPaintGrid` lets people click or drag across a two-dimensional matrix to assign brush categories such as availability or shifts. Use Shift plus arrow keys to select a rectangle, then press a number key to fill every selected cell.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=cell_paint_grid
+```
+
+</LangOnly>
+
+## Navigate with a gliding sidebar
+
+`SidebarLayout` pairs a collapsible navigation sidebar with a main content area and gliding active and hover indicators. Use `SidebarSubgroup` for nested branches: collapsing a branch that holds the active row glides the highlight onto the parent row, and re-expanding glides it back down. Click items, hover across rows, collapse Projects, or toggle the rail button below:
+
+<LiveDemo id="sidebar-glide" hydrate="interaction" height={460} />
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=sidebar_glide
+```
+
+</LangOnly>
+
+Enable `gliding` and `hover_glide` on a tab list to share the same anchor-glide indicator on horizontal or vertical tab bars.
+
+## Build a production data table
+
+`DataTable` pairs multi-column sorting, column reordering, priority auto-hiding, collapsible row groups, live facet counts, bulk selection, inline cell editing, and spreadsheet-safe CSV export. Pass `use_data_table` with your column specs, and enable selection or editing directly on the state.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=data_table
+```
+
+</LangOnly>
+
+## Standard controls and feedback utilities
+
+Use `Skeleton` and `Spinner` for loading states that pause under reduced motion. Use `EmptyState` for zero-data panels and `AlertDialog` for confirmations that reject backdrop dismissal by default while keeping Escape enabled with explicit focus placement. Pair `Toggle` and `ToggleGroup` for pressed-state buttons with right-to-left roving focus. Use `PasswordInput` for a reveal toggle without layout shift and `HoldToConfirm` for pointer and keyboard press-and-hold actions. Add `Breadcrumb` and `SkipLink` for landmark navigation. Render user text with `LinkifiedText` for safe inline URL and email linking.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=standard_controls
+```
+
+</LangOnly>
+
+## Scroll areas and resizable split panes
+
+Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over a transparent track outside fading edge masks. Thumbs expand on pointer hover or drag, fade while idle, flip to the left edge in right-to-left layouts, and contain horizontal overscroll to avoid browser back-swipe gestures. Pair it with `SplitPane` to build master-detail layouts that measure container size dynamically and snap dividers cleanly to 25%, 50%, or 75% on release.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/ui_components.rs region=scroll_area
+```
+
+</LangOnly>
+
 ## All components
 
 | Group | Components |
 |---|---|
-| Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [SplitPane](/api/nativeview-ui/struct.SplitPane) |
-| Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress) |
-| Forms | [Input](/api/nativeview-ui/struct.Input), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
-| Navigation | [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
-| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [Sheet](/api/nativeview-ui/struct.Sheet), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
-| Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList) |
+| Layout | [Stack](/api/nativeview-ui/struct.Stack), [Row](/api/nativeview-ui/struct.Row), [Col](/api/nativeview-ui/struct.Col), [Card](/api/nativeview-ui/struct.Card), [Separator](/api/nativeview-ui/struct.Separator), [ScrollArea](/api/nativeview-ui/struct.ScrollArea), [SplitPane](/api/nativeview-ui/struct.SplitPane), [RoundedScreen](/api/nativeview-ui/struct.RoundedScreen), [EmptyState](/api/nativeview-ui/struct.EmptyState) |
+| Actions | [Button](/api/nativeview-ui/struct.Button), [IconButton](/api/nativeview-ui/struct.IconButton), [Toggle](/api/nativeview-ui/struct.Toggle), [ToggleGroup](/api/nativeview-ui/struct.ToggleGroup), [HoldToConfirm](/api/nativeview-ui/struct.HoldToConfirm), [Badge](/api/nativeview-ui/struct.Badge), [Progress](/api/nativeview-ui/struct.Progress), [Spinner](/api/nativeview-ui/struct.Spinner), [Skeleton](/api/nativeview-ui/struct.Skeleton) |
+| Forms | [Input](/api/nativeview-ui/struct.Input), [PasswordInput](/api/nativeview-ui/struct.PasswordInput), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
+| Navigation | [SkipLink](/api/nativeview-ui/struct.SkipLink), [Breadcrumb](/api/nativeview-ui/struct.Breadcrumb), [Pagination](/api/nativeview-ui/struct.Pagination), [SidebarLayout](/api/nativeview-ui/struct.SidebarLayout), [Sidebar](/api/nativeview-ui/struct.Sidebar), [GlideScope](/api/nativeview-ui/struct.GlideScope), [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
+| Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [AlertDialog](/api/nativeview-ui/struct.AlertDialog), [Sheet](/api/nativeview-ui/struct.Sheet), [Drawer](/api/nativeview-ui/struct.Drawer), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
+| Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [LinkifiedText](/api/nativeview-ui/struct.LinkifiedText), [Table](/api/nativeview-ui/struct.Table), [DataGrid](/api/nativeview-ui/struct.DataGrid), [DataTable](/api/nativeview-ui/struct.DataTable), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList), [TimeGridScheduleView](/api/nativeview-ui/struct.TimeGridScheduleView), [CellPaintGrid](/api/nativeview-ui/struct.CellPaintGrid) |
 
 Each name links to its API reference with the full list of props.
 

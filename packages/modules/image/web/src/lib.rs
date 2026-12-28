@@ -20,19 +20,40 @@ use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
     is_safe_web_url, ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
-use nativeview_image::{read_image_src, Image, ImageFit, ImageSampling, ImageSrcView};
+use nativeview_image::{
+    read_image_src, sanitize_srcset_with, validate_sizes, Image, ImageFit, ImageFlags,
+    ImageSampling, ImageSrcView,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::Layout;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
+pub mod capture;
+mod capture_css;
+mod encoded_bytes;
 mod framing;
 
 #[cfg(target_arch = "wasm32")]
 mod emulation;
 
+#[cfg(target_arch = "wasm32")]
+pub use capture::{with_excluded_elements, ExclusionRestoreGuard};
+pub use capture::{
+    build_foreign_object_svg, decode_web_capture_data_url, encode_web_capture_bounded,
+    encode_web_capture_bounded_with_downscale, WebCaptureBackend, WebCaptureFrame,
+    DATA_CAPTURE_EXCLUDE_ATTR,
+};
+pub use encoded_bytes::{encode_ssr_data_uri, MAX_SSR_INLINE_IMAGE_BYTES};
+
 const SRC_WORD_MASK: u32 = 1u32 << Image::SRC.word();
-/// Words whose change can start, update or stop the `object-view-box` emulation.
+const FLAGS_WORD_MASK: u32 = 1u32 << Image::PRESENTATION_FLAGS.word();
+const RESPONSIVE_WORD_MASK: u32 = (1u32 << Image::SRCSET.word())
+    | (1u32 << Image::SIZES.word())
+    | (1u32 << Image::PLACEHOLDER_URI.word());
+/// Words whose change can start, update or stop the `object-view-box` / `EncodedBytes` / blur-up sync.
 const FRAMING_WORD_MASK: u32 = SRC_WORD_MASK
+    | FLAGS_WORD_MASK
+    | RESPONSIVE_WORD_MASK
     | (1u32 << Image::FIT.word())
     | (1u32 << Image::POSITION_X.word())
     | (1u32 << Image::POSITION_Y.word())
@@ -72,9 +93,12 @@ fn is_data_uri(url: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
 }
 
-/// Returns `true` when `node` explicitly opts into `loading="lazy"` via [`HtmlDataAttrs`]
-/// (`data-loading="lazy"` / `loading="lazy"`).
-fn wants_lazy_loading(store: &NodeStore, node: NodeId) -> bool {
+/// Returns `true` when `node` opts into `loading="lazy"` via `ImageFlags::LAZY_LOAD` or
+/// [`HtmlDataAttrs`] (`data-loading="lazy"` / `loading="lazy"`).
+fn wants_lazy_loading(store: &NodeStore, node: NodeId, flags: ImageFlags) -> bool {
+    if flags.contains(ImageFlags::LAZY_LOAD) {
+        return true;
+    }
     let Some(row) = store.try_row::<HtmlDataAttrs>(node) else {
         return false;
     };
@@ -84,6 +108,15 @@ fn wants_lazy_loading(store: &NodeStore, node: NodeId) -> bool {
     list.iter().any(|(k, v)| {
         (k == "loading" || k == "data-loading") && v.eq_ignore_ascii_case("lazy")
     })
+}
+
+/// Sanitizes a responsive `srcset` string, mapping `asset://` candidates to `assets/<rel>` and
+/// dropping unsafe URLs.
+fn web_image_srcset(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        return String::new();
+    }
+    sanitize_srcset_with(raw, web_image_src)
 }
 
 #[inline]
@@ -104,13 +137,7 @@ fn format_u16(mut value: u16, buf: &mut [u8; 5]) -> &str {
 #[inline]
 #[must_use]
 pub const fn image_fit_css(fit: ImageFit) -> &'static str {
-    match fit {
-        ImageFit::Cover => "cover",
-        ImageFit::Contain => "contain",
-        ImageFit::Fill => "fill",
-        ImageFit::None => "none",
-        ImageFit::ScaleDown => "scale-down",
-    }
+    fit.css_keyword()
 }
 
 /// [`WebTableSystem`] plugin for [`Image`] (`nv.image`).
@@ -131,11 +158,23 @@ pub const fn image_fit_css(fit: ImageFit) -> &'static str {
 ///   ([`nativeview_backend_web::WebCap::ObjectViewBox`]), a cropped image hides its own content
 ///   under the matching `@supports not (...)` rule and is painted from the shared placement by
 ///   the live emulation (background + padding clip, `ResizeObserver` while tracked).
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+struct SystemDropGuard(u64);
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for SystemDropGuard {
+    fn drop(&mut self) {
+        encoded_bytes::wasm::dispose_system(self.0);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImageWebSystem {
-    /// Tells this surface's nodes from other surfaces' in the shared emulation state.
+    /// Tells this surface's nodes from other surfaces' in shared emulation/blob/reveal state,
+    /// releasing all system-owned resources when the last clone drops.
     #[cfg(target_arch = "wasm32")]
-    system_id: u64,
+    system: std::sync::Arc<SystemDropGuard>,
 }
 
 impl Default for ImageWebSystem {
@@ -153,8 +192,16 @@ impl ImageWebSystem {
         static NEXT_SYSTEM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             #[cfg(target_arch = "wasm32")]
-            system_id: NEXT_SYSTEM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            system: std::sync::Arc::new(SystemDropGuard(
+                NEXT_SYSTEM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            )),
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    fn system_id(&self) -> u64 {
+        self.system.0
     }
 }
 
@@ -194,13 +241,29 @@ impl WebTableSystem for ImageWebSystem {
         let Some(img) = store.try_row::<Image>(node) else {
             return;
         };
-        if let Some(ImageSrcView::Url(url)) = read_image_src(store, img.src())
-            && let Some(src) = web_image_src(url)
-        {
-            if !is_data_uri(&src) && wants_lazy_loading(store, node) {
-                write_attr("loading", "lazy", out);
+        let flags = img.image_flags();
+        match read_image_src(store, img.src()) {
+            Some(ImageSrcView::Url(url)) => {
+                if let Some(src) = web_image_src(url) {
+                    if !is_data_uri(&src) && wants_lazy_loading(store, node, flags) {
+                        write_attr("loading", "lazy", out);
+                    }
+                    let srcset = web_image_srcset(img.srcset());
+                    if !srcset.is_empty() {
+                        if let Some(sizes) = validate_sizes(img.sizes()) {
+                            write_attr("sizes", sizes, out);
+                        }
+                        write_attr("srcset", &srcset, out);
+                    }
+                    write_attr("src", &src, out);
+                }
             }
-            write_attr("src", &src, out);
+            Some(ImageSrcView::EncodedBytes(bytes)) => {
+                if let Some(data_uri) = encode_ssr_data_uri(bytes) {
+                    write_attr("src", &data_uri, out);
+                }
+            }
+            None => {}
         }
         let alt = img.alt();
         if !alt.is_empty() {
@@ -220,7 +283,7 @@ impl WebTableSystem for ImageWebSystem {
     /// The live `object-view-box` emulation's placement, so the core's inline-style write keeps it.
     fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
         #[cfg(target_arch = "wasm32")]
-        emulation::write_inline_css(self.system_id, _node, _out);
+        emulation::write_inline_css(self.system_id(), _node, _out);
     }
 
     fn write_structural_css(
@@ -241,23 +304,41 @@ impl WebTableSystem for ImageWebSystem {
         if img.sampling() == ImageSampling::Nearest {
             out.push_str("image-rendering:pixelated;");
         }
-        // HTML `width`/`height` attributes act as presentational hints (`width: Wpx; height: Hpx;`).
-        // Because core layout CSS omits `Dimension::Auto` axes, constraining only one axis in CSS
-        // (e.g. `width: 100%` or `max-width: 100%`) would otherwise leave the unconstrained axis
-        // pinned to the raw HTML pixel attribute. Emit `height:auto;` (or `width:auto;`) so the
-        // browser preserves the intrinsic aspect ratio with zero CLS.
-        if img.intrinsic_width().is_some_and(|v| v > 0)
-            && img.intrinsic_height().is_some_and(|v| v > 0)
-            && let Some(layout) = store.try_row::<Layout>(node)
+        let flags = img.image_flags();
+        if flags.contains(ImageFlags::INSET_RING) {
+            out.push_str("outline:1px solid color-mix(in srgb,currentColor 12%,transparent);outline-offset:-1px;");
+        }
+        if flags.contains(ImageFlags::BLUR_UP)
+            && let Some(ph) = img.validated_placeholder_uri()
+            && let Some(ph_url) = web_image_src(ph)
         {
-            let width_auto = layout.width().is_auto();
-            let height_auto = layout.height().is_auto();
-            let width_constrained = !width_auto || !layout.max_width().is_auto();
-            let height_constrained = !height_auto || !layout.max_height().is_auto();
-            if height_auto && width_constrained {
-                out.push_str("height:auto;");
-            } else if width_auto && height_constrained {
-                out.push_str("width:auto;");
+            out.push_str("background-image:");
+            encoded_bytes::write_css_url(&ph_url, out);
+            out.push_str(";background-size:cover;background-position:center;background-repeat:no-repeat;");
+        }
+        // Reserved aspect-ratio box prevents CLS before image decode completes, paired with
+        // single-axis `height:auto;` / `width:auto;` preservation.
+        if let (Some(w), Some(h)) = (
+            img.intrinsic_width().filter(|&v| v > 0),
+            img.intrinsic_height().filter(|&v| v > 0),
+        ) {
+            let mut w_buf = [0u8; 5];
+            let mut h_buf = [0u8; 5];
+            out.push_str("aspect-ratio:");
+            out.push_str(format_u16(w, &mut w_buf));
+            out.push('/');
+            out.push_str(format_u16(h, &mut h_buf));
+            out.push(';');
+            if let Some(layout) = store.try_row::<Layout>(node) {
+                let width_auto = layout.width().is_auto();
+                let height_auto = layout.height().is_auto();
+                let width_constrained = !width_auto || !layout.max_width().is_auto();
+                let height_constrained = !height_auto || !layout.max_height().is_auto();
+                if height_auto && width_constrained {
+                    out.push_str("height:auto;");
+                } else if width_auto && height_constrained {
+                    out.push_str("width:auto;");
+                }
             }
         }
     }
@@ -281,7 +362,31 @@ impl WebTableSystem for ImageWebSystem {
     #[cfg(target_arch = "wasm32")]
     fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         if let Some(img) = store.try_row::<Image>(node) {
-            emulation::sync(self.system_id, node, el, img.framing());
+            let sid = self.system_id();
+            let src_id = img.src();
+            let (bytes, src_content_hash) = match read_image_src(store, src_id) {
+                Some(ImageSrcView::EncodedBytes(b)) => {
+                    (Some(b), nativeview_abi::xxh64(b, b.len() as u64))
+                }
+                Some(ImageSrcView::Url(u)) => (None, nativeview_abi::xxh64(u.as_bytes(), u.len() as u64)),
+                None => (None, 0),
+            };
+            encoded_bytes::wasm::sync_encoded_bytes(sid, node, el, src_id, bytes);
+            let blur_enabled = img.image_flags().contains(ImageFlags::BLUR_UP)
+                && img.validated_placeholder_uri().and_then(web_image_src).is_some()
+                && !src_id.is_none();
+            let srcset_hash = nativeview_abi::xxh64(img.srcset().as_bytes(), img.srcset().len() as u64);
+            let emulation_owns_bg = !img.framing().view_box.is_full()
+                && !nativeview_backend_web::web_caps().has(nativeview_backend_web::WebCap::ObjectViewBox);
+            encoded_bytes::wasm::sync_blur_up(
+                sid,
+                node,
+                el,
+                (src_id, src_content_hash, srcset_hash),
+                blur_enabled,
+                emulation_owns_bg,
+            );
+            emulation::sync(sid, node, el, img.framing());
         }
     }
 
@@ -294,8 +399,9 @@ impl WebTableSystem for ImageWebSystem {
     fn after_live_commit(
         &self,
         _store: &NodeStore,
-        _live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
+        live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
     ) {
+        encoded_bytes::wasm::after_commit(self.system_id(), live);
         emulation::after_commit();
     }
 
@@ -308,6 +414,8 @@ impl WebTableSystem for ImageWebSystem {
     ) {
         let Some(img) = store.try_row::<Image>(node) else {
             ctx.remove_attr(node, "loading");
+            ctx.remove_attr(node, "sizes");
+            ctx.remove_attr(node, "srcset");
             ctx.remove_attr(node, "src");
             ctx.remove_attr(node, "alt");
             ctx.remove_attr(node, "width");
@@ -318,20 +426,76 @@ impl WebTableSystem for ImageWebSystem {
         if sync_all || (dirty_words & FRAMING_WORD_MASK) != 0 {
             ctx.request_connected_sync(node);
         }
-        if sync_all || (dirty_words & SRC_WORD_MASK) != 0 {
-            if let Some(ImageSrcView::Url(url)) = read_image_src(store, img.src())
-                && let Some(src) = web_image_src(url)
-            {
-                // Set `loading` before `src` so dynamic DOM `<img>` nodes defer fetches per HTML §4.8.4.3.5.
-                if !is_data_uri(&src) && wants_lazy_loading(store, node) {
-                    ctx.set_attr_if_changed(node, "loading", "lazy");
-                } else {
+        let src_dirty = sync_all || (dirty_words & SRC_WORD_MASK) != 0;
+        let flags_dirty = sync_all || (dirty_words & FLAGS_WORD_MASK) != 0;
+        let resp_dirty = sync_all || (dirty_words & RESPONSIVE_WORD_MASK) != 0;
+        if src_dirty || flags_dirty || resp_dirty {
+            let flags = img.image_flags();
+            match read_image_src(store, img.src()) {
+                Some(ImageSrcView::Url(url)) => {
+                    if let Some(src) = web_image_src(url) {
+                        // Keep `loading` & responsive attrs independent of `src` rewrites so
+                        // fit/sampling/flag-only commits never rewrite an uncommitted `src`.
+                        if src_dirty || flags_dirty {
+                            if !is_data_uri(&src) && wants_lazy_loading(store, node, flags) {
+                                ctx.set_attr_if_changed(node, "loading", "lazy");
+                            } else {
+                                ctx.remove_attr(node, "loading");
+                            }
+                        }
+                        if src_dirty || resp_dirty {
+                            let srcset = web_image_srcset(img.srcset());
+                            if !srcset.is_empty() {
+                                if let Some(sizes) = validate_sizes(img.sizes()) {
+                                    ctx.set_attr_if_changed(node, "sizes", sizes);
+                                } else {
+                                    ctx.remove_attr(node, "sizes");
+                                }
+                                ctx.set_attr_if_changed(node, "srcset", &srcset);
+                            } else {
+                                ctx.remove_attr(node, "sizes");
+                                ctx.remove_attr(node, "srcset");
+                            }
+                        }
+                        if src_dirty {
+                            ctx.set_attr_if_changed(node, "src", &src);
+                        }
+                    } else if src_dirty {
+                        ctx.remove_attr(node, "src");
+                        ctx.remove_attr(node, "srcset");
+                        ctx.remove_attr(node, "sizes");
+                        ctx.remove_attr(node, "loading");
+                    }
+                }
+                Some(ImageSrcView::EncodedBytes(bytes)) if src_dirty => {
+                    ctx.remove_attr(node, "loading");
+                    ctx.remove_attr(node, "sizes");
+                    ctx.remove_attr(node, "srcset");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        if let Some(data_uri) = encode_ssr_data_uri(bytes) {
+                            ctx.set_attr_if_changed(node, "src", &data_uri);
+                        } else {
+                            ctx.remove_attr(node, "src");
+                        }
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let _ = bytes;
+                        // Invalidate the plugin attribute mirror so returning to a previous URL A
+                        // (`URL A -> EncodedBytes -> URL A`) writes `src="URL A"` before Blob revoke.
+                        ctx.remove_attr(node, "src");
+                        ctx.request_connected_sync(node);
+                    }
+                }
+                Some(ImageSrcView::EncodedBytes(_)) => {}
+                None if src_dirty => {
+                    ctx.remove_attr(node, "src");
+                    ctx.remove_attr(node, "srcset");
+                    ctx.remove_attr(node, "sizes");
                     ctx.remove_attr(node, "loading");
                 }
-                ctx.set_attr_if_changed(node, "src", &src);
-            } else {
-                ctx.remove_attr(node, "src");
-                ctx.remove_attr(node, "loading");
+                None => {}
             }
         }
         if sync_all || (dirty_words & ALT_WORD_MASK) != 0 {

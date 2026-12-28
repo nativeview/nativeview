@@ -385,10 +385,13 @@ fn fill(target: &PluginCanvas<'_>, (x, y, w, h): (f32, f32, f32, f32), c: ColorR
     target.canvas().draw_rect(Rect::from_xywh(x, y, w, h), &paint);
 }
 
-impl SkiaTableSystem for RichPluginSystem {
+impl nativeview_backend_skia::CompositorTableSystem for RichPluginSystem {
     fn slot(&self) -> TableSlot {
         RichPluginTable::slot()
     }
+}
+
+impl SkiaTableSystem for RichPluginSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<RichPluginTable>(node) else {
             return false;

@@ -34,45 +34,22 @@ pub const ALL_SAMPLINGS: [ImageSampling; 4] = [
 
 #[must_use]
 pub const fn fit_label(fit: ImageFit) -> &'static str {
-    match fit {
-        ImageFit::Cover => "Cover",
-        ImageFit::Contain => "Contain",
-        ImageFit::Fill => "Fill",
-        ImageFit::None => "None",
-        ImageFit::ScaleDown => "ScaleDown",
-    }
+    fit.label()
 }
 
 #[must_use]
 pub const fn fit_token(fit: ImageFit) -> &'static str {
-    match fit {
-        ImageFit::Cover => "cover",
-        ImageFit::Contain => "contain",
-        ImageFit::Fill => "fill",
-        ImageFit::None => "none",
-        ImageFit::ScaleDown => "scale-down",
-    }
+    fit.css_keyword()
 }
 
 #[must_use]
 pub const fn fit_test_id(fit: ImageFit) -> &'static str {
-    match fit {
-        ImageFit::Cover => "fit-cover",
-        ImageFit::Contain => "fit-contain",
-        ImageFit::Fill => "fit-fill",
-        ImageFit::None => "fit-none",
-        ImageFit::ScaleDown => "fit-scale-down",
-    }
+    fit.test_id()
 }
 
 #[must_use]
 pub const fn sampling_label(s: ImageSampling) -> &'static str {
-    match s {
-        ImageSampling::Auto => "Auto",
-        ImageSampling::Nearest => "Nearest",
-        ImageSampling::Linear => "Linear",
-        ImageSampling::High => "High",
-    }
+    s.label()
 }
 
 #[must_use]
@@ -87,12 +64,7 @@ pub const fn sampling_token(s: ImageSampling) -> &'static str {
 
 #[must_use]
 pub const fn sampling_test_id(s: ImageSampling) -> &'static str {
-    match s {
-        ImageSampling::Auto => "sampling-auto",
-        ImageSampling::Nearest => "sampling-nearest",
-        ImageSampling::Linear => "sampling-linear",
-        ImageSampling::High => "sampling-high",
-    }
+    s.test_id()
 }
 
 #[must_use]

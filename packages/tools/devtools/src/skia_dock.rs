@@ -11,14 +11,16 @@ use nativeview_backend_skia_desktop::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
     RuntimeAppDesktopBridge,
 };
-use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 use nativeview_engine::Viewport;
+use nativeview_engine::devtools::{DevToolsRequest, DevToolsResponse};
 
-use crate::dock::{
-    DevToolsDockMode, DockSplitRects, DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH,
-};
-use crate::state::{DevToolsCallbacks, DevToolsState, FnTransport, SharedTransport, OVERLAY_PICKER};
 use crate::build_devtools_app;
+use crate::dock::{
+    DEFAULT_DOCK_BOTTOM_HEIGHT, DEFAULT_DOCK_RIGHT_WIDTH, DevToolsDockMode, DockSplitRects,
+};
+use crate::state::{
+    DevToolsCallbacks, DevToolsState, FnTransport, OVERLAY_PICKER, SharedTransport,
+};
 
 /// Composes an inspected [`DesktopSession`] alongside an isolated DevTools [`DesktopSession`]
 /// inside one logical viewport (Mode B docked right/bottom by default, switchable to Mode A
@@ -57,8 +59,8 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
         };
         let app = Rc::new(RefCell::new(app_session));
         let app_for_transport = Rc::clone(&app);
-        let transport: SharedTransport = Rc::new(RefCell::new(FnTransport(
-            move |req: &DevToolsRequest| {
+        let transport: SharedTransport =
+            Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
                 let raw = match req.to_bytes() {
                     Ok(b) => b,
                     Err(e) => {
@@ -68,17 +70,15 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
                         };
                     }
                 };
-                let (resp_bytes, _redraw) = app_for_transport
-                    .borrow_mut()
-                    .handle_devtools_request(&raw);
+                let (resp_bytes, _redraw) =
+                    app_for_transport.borrow_mut().handle_devtools_request(&raw);
                 DevToolsResponse::from_bytes(&resp_bytes).unwrap_or_else(|e| {
                     DevToolsResponse::Error {
                         code: 500,
                         message: e.to_string(),
                     }
                 })
-            },
-        )));
+            })));
 
         let dock_mode = Rc::new(Cell::new(initial_dock));
         let closed = Rc::new(Cell::new(false));
@@ -87,6 +87,7 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
         let callbacks = DevToolsCallbacks {
             on_dock_change: Some(Rc::new(move |mode| dock_cb_cell.set(mode))),
             on_close: Some(Rc::new(move || close_cb_cell.set(true))),
+            has_dev_status_channel: true,
             ..DevToolsCallbacks::default()
         };
 
@@ -191,9 +192,34 @@ impl<A: DesktopApp + 'static> DockedSkiaSession<A> {
         DockSplitRects::compute(self.window_w, self.window_h, mode, self.panel_extent)
     }
 
+    /// Drains any `HotPatchMsg::DevStatus` messages received by the inspected app session and
+    /// forwards them into [`DevToolsState::report_dev_status`].
+    pub fn sync_dev_statuses(&mut self) {
+        let statuses = self.app.borrow_mut().drain_dev_statuses();
+        if !statuses.is_empty() {
+            self.with_state(|state| {
+                for msg in &statuses {
+                    state.report_dev_status(msg, false);
+                }
+            });
+        }
+    }
+
+    /// Processes a `HotPatchMsg` on the inspected app session and forwards any resulting
+    /// `DevStatus` updates into the docked DevTools panel.
+    pub fn handle_hot_patch(
+        &mut self,
+        msg: nativeview_engine::HotPatchMsg,
+    ) -> Result<bool, DesktopHostError> {
+        let changed = self.app.borrow_mut().handle_hot_patch(msg)?;
+        self.sync_dev_statuses();
+        Ok(changed)
+    }
+
     /// Renders both the inspected app and (when docked) the isolated DevTools panel, compositing
     /// them into one unified RGBA [`PixelBuffer`] with a 4px divider.
     pub fn render_and_composite(&mut self) -> Result<&PixelBuffer, DesktopHostError> {
+        self.sync_dev_statuses();
         let rects = self.split_rects();
         let scale = self.scale_factor;
         let full_pw = (self.window_w * scale).round().max(1.0) as u32;

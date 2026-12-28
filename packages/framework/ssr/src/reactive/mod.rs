@@ -21,7 +21,7 @@ use bytes::Bytes;
 use http::Response;
 use nativeview_abi::SurfaceId;
 #[cfg(feature = "hyper")]
-use nativeview_backend_web::{streaming_http_headers, NV_STREAM_KEEPALIVE_COMMENT};
+use nativeview_backend_web::NV_STREAM_KEEPALIVE_COMMENT;
 use nativeview_backend_web::{sanitize_stream_slot_id, StreamingError};
 #[cfg(feature = "hyper")]
 use nativeview_http_hyper::HttpBody;
@@ -35,9 +35,9 @@ use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 
 use crate::options::SsrPageOptions;
 #[cfg(feature = "hyper")]
-use crate::options::{StreamPlan, FAST_PATH_HTTP_HEADERS};
+use crate::options::StreamPlan;
 #[cfg(feature = "hyper")]
-use crate::render::{build_http_response, send_chunk_until_deadline};
+use crate::render::send_chunk_until_deadline;
 #[cfg(feature = "hyper")]
 use crate::SsrLocalPool;
 use crate::SsrError;
@@ -81,6 +81,10 @@ struct InDeferredReactiveSuspense(bool);
 /// Output produced by [`ReactiveSsr::render_to_string_with_snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReactiveSsrOutput {
+    /// Final response status after mounting the root.
+    pub status: http::StatusCode,
+    /// Committed HTTP fields, preserving repeated cookies.
+    pub headers: http::HeaderMap,
     /// Complete HTML5 document (including any embedded `StateSlab` hydration snapshot tag).
     pub html: String,
     /// Raw `StateSlab` binary snapshot bytes from `ReactiveSurface::dump_all_state()`.
@@ -209,18 +213,37 @@ impl ReactiveSsr {
         root: impl FnOnce() -> V + 'static,
     ) -> Result<ReactiveSsrOutput, SsrError> {
         if let Some(bytes) = page.shell()? {
-            let html = String::from_utf8(bytes.to_vec()).map_err(|e| SsrError::Render(e.to_string()))?;
-            return Ok(ReactiveSsrOutput { html, state_snapshot: Vec::new() });
+            let control = crate::ResponseControl::new(page.response.clone());
+            let response = page.commit_response(&control, false)?;
+            let html = if crate::response::bodyless(response.status()) {
+                String::new()
+            } else {
+                String::from_utf8(bytes.to_vec()).map_err(|e| SsrError::Render(e.to_string()))?
+            };
+            return Ok(ReactiveSsrOutput {
+                status: response.status(),
+                headers: response.into_parts().0.headers,
+                html,
+                state_snapshot: Vec::new(),
+            });
         }
         register_web_html_tables();
         let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
+        let control = page.install_response(&surface);
         let mut backend = (page.web_backend)();
         let mut frame_id = 1u64;
         flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
 
+        let response = page.commit_response(&control, false)?;
         let state_snapshot = surface.dump_all_state();
-        let html = render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot);
+        let html = if crate::response::bodyless(response.status()) {
+            String::new()
+        } else {
+            render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot)
+        };
         Ok(ReactiveSsrOutput {
+            status: response.status(),
+            headers: response.into_parts().0.headers,
             html,
             state_snapshot,
         })
@@ -321,18 +344,8 @@ pub(crate) async fn drive_tokio_prepared_ssr(
     };
 
     let mut state = match prepared {
-        PreparedSsr::FastPath {
-            status,
-            link_header,
-            body,
-        } => {
-            let resp = build_http_response(
-                status,
-                &FAST_PATH_HTTP_HEADERS,
-                link_header.as_deref(),
-                HttpBody::full(body),
-            );
-            let _ = headers_tx.send(resp);
+        PreparedSsr::FastPath { response, body } => {
+            let _ = headers_tx.send(Ok(response.map(|_| HttpBody::full(body))));
             return;
         }
         PreparedSsr::Streaming(state) => state,
@@ -344,19 +357,7 @@ pub(crate) async fn drive_tokio_prepared_ssr(
         return;
     }
 
-    let stream_headers = streaming_http_headers();
-    let resp = match build_http_response(
-        state.status(),
-        &stream_headers,
-        state.link_header(),
-        HttpBody::stream(rx),
-    ) {
-        Ok(r) => r,
-        Err(err) => {
-            let _ = headers_tx.send(Err(err));
-            return;
-        }
-    };
+    let resp = std::mem::take(&mut state.response).map(|_| HttpBody::stream(rx));
 
     if headers_tx.send(Ok(resp)).is_err() {
         return;

@@ -6,7 +6,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::gpu::skia_primitives::{draw_bitmap_text_skia, TextDrawParams};
-use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem, TextAlign};
+use nativeview_backend_skia::{CompositorTableSystem, PluginCanvas, SkiaTableSystem, TextAlign};
 use nativeview_date_text::{DateText, StackTextBuf};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
@@ -37,17 +37,19 @@ impl DateTextSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for DateTextSkiaSystem {
+impl CompositorTableSystem for DateTextSkiaSystem {
     fn slot(&self) -> TableSlot {
         DateText::slot()
     }
 
-    fn composites_src_over(&self) -> bool {
-        true
-    }
-
     fn watched_slots(&self) -> nativeview_store::TableSet {
         nativeview_store::TableSet(Typography::slot().bit())
+    }
+}
+
+impl SkiaTableSystem for DateTextSkiaSystem {
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn may_be_time_varying(&self) -> bool {

@@ -4,6 +4,7 @@
 #include <nv/host/drag_events.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/scrollbar.hpp>
+#include <nv/host/stacking.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -82,15 +83,21 @@ gboolean on_scroll_settle_timeout(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
+void on_hadj_changed(GtkAdjustment* hadj, gpointer data) {
+  auto* v = static_cast<GtkNodeView*>(data);
+  if (v != nullptr && gtk_internal::reconcile_hadj(*v, hadj) && v->host != nullptr) {
+    v->host->sync_sticky_for_scrolled_widget(*v);
+  }
+}
+
+void on_scroll_value_changed(GtkAdjustment* adj, gpointer data) {
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->fading_edge_length > 0.0f && v->fade_bin != nullptr) gtk_widget_queue_draw(v->fade_bin);
-  if (v->scrolling_programmatically || v->host == nullptr) {
-    gtk_internal::cancel_scroll_settle(*v);
-    return;
-  }
+  if (v->host != nullptr && v->widget != nullptr) v->host->sync_sticky_for_scrolled_widget(*v);
+  if (v->scrolling_programmatically || v->host == nullptr) { gtk_internal::cancel_scroll_settle(*v); return; }
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
-  const auto x = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_hadjustment(sw)));
+  float x = 0.0f;
+  if (!gtk_internal::resolve_user_scroll_x(*v, adj, gtk_scrolled_window_get_hadjustment(sw), x)) return;
   const auto y = static_cast<float>(gtk_adjustment_get_value(gtk_scrolled_window_get_vadjustment(sw)));
   const uint32_t id = v->id;
   const bool snapping = v->has_scroll_snap();
@@ -106,10 +113,6 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   }
 }
 
-// Lightweight `GtkWidget` container subclass that renders registered `GtkPaintComponent` plugins
-// directly inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK
-// widgets, 1-branch bypass on plain nodes) and places children with a `GtkCustomLayout` using
-// exact NV layout rects (zero `GTK_IS_FIXED` Liskov violation).
 struct NvGtkPaintFixed {
   GtkWidget parent_instance;
   GtkNodeView* view;
@@ -180,17 +183,6 @@ void nv_gtk_paint_fixed_class_init(NvGtkPaintFixedClass* klass) {
   GTK_WIDGET_CLASS(klass)->contains = &nv_gtk_paint_fixed_contains;
 }
 
-void nv_gtk_fixed_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* natural, int* minimum_baseline,
-                          int* natural_baseline) {
-  // NV's layout engine computes every box's exact size and sets `gtk_widget_set_size_request`.
-  // Returning 0 here keeps containers from inflating to enclose overflowing children
-  // (which would otherwise defeat `GTK_OVERFLOW_HIDDEN` clipping and exact layout frames).
-  if (minimum != nullptr) *minimum = 0;
-  if (natural != nullptr) *natural = 0;
-  if (minimum_baseline != nullptr) *minimum_baseline = -1;
-  if (natural_baseline != nullptr) *natural_baseline = -1;
-}
-
 void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int /*baseline*/) {
   const auto* self = reinterpret_cast<const NvGtkPaintFixed*>(widget);
   // GTK4's layout-manager coordinate origin is already inset by the widget's CSS border width.
@@ -206,10 +198,9 @@ void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int
     int alloc_w = nat_w;
     int alloc_h = 0;
     if (const GtkNodeView* cv = gtk_internal::view_at_or_above(child); cv != nullptr && cv->widget == child) {
-      x = cv->local.x - border_x;
-      y = cv->local.y - border_y;
-      alloc_w = px(cv->local.width);
-      alloc_h = px(cv->local.height);
+      const NvLayoutRect& loc = cv->effective_local();
+      x = loc.x + cv->sticky_dx - border_x; y = loc.y + cv->sticky_dy - border_y;
+      alloc_w = px(loc.width); alloc_h = px(loc.height);
       gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, std::max(alloc_w, min_w), &min_h, &nat_h, nullptr, nullptr);
     } else {
       gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, alloc_w, &min_h, &nat_h, nullptr, nullptr);
@@ -228,7 +219,7 @@ void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int
 void nv_gtk_paint_fixed_init(NvGtkPaintFixed* self) {
   self->view = nullptr;
   gtk_widget_set_layout_manager(GTK_WIDGET(self),
-                                gtk_custom_layout_new(nullptr, &nv_gtk_fixed_measure, &nv_gtk_fixed_allocate));
+                                gtk_custom_layout_new(nullptr, &zero_measure, &nv_gtk_fixed_allocate));
 }
 
 GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
@@ -291,22 +282,34 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   }
   const bool borders_changed = update_box_borders(v, node);
   const uint32_t next_border_color = v.resolved_borders.sides[0].visible() ? v.resolved_borders.sides[0].color : 0u;
+  const bool was_rtl = v.is_rtl;
+  v.is_rtl = scene_ != nullptr && host::effective_is_rtl(scene_->reader(), tables_.layout, node.index);
+  if (v.synced && was_rtl != v.is_rtl && v.kind == WidgetKind::Scrolled) {
+    gtk_internal::apply_rtl_direction_flip(v);
+    mark_scroll_extents(v.content);
+  }
+  sync_stacking_rank(v, node.index);
+  sync_ordered_container(node.index, v.ordered_container, v.ordered_container_known);
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
   gtk_widget_set_visible(w, !node.display_none && !node.visibility_hidden);
-  const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
+  const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE ||
+                     node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
-  // `filter`: lowered `nv.res.filter_list` stages.
-  if (!resource_unchanged(v, node.visual.filter, v.applied_filter_res)) {
-    v.applied_filter_res = node.visual.filter;
-    const host::FilterStages next_filter =
-        node.visual.filter == 0u ? host::FilterStages{}
-                                 : host::read_filter_stages(scene_resource(node.visual.filter, host::kFilterListKind));
-    if (!(next_filter == v.filter)) {
-      v.filter = next_filter;
-      if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) gtk_widget_queue_draw(parent);
+  auto sync_filter = [&](uint32_t res_id, uint32_t& applied_id, host::FilterStages& dst, bool is_backdrop) {
+    if (resource_unchanged(v, res_id, applied_id)) return;
+    applied_id = res_id;
+    const host::FilterStages next = res_id == 0u ? host::FilterStages{}
+        : host::read_filter_stages(scene_resource(res_id, host::kFilterListKind));
+    if (next == dst) return;
+    dst = next;
+    if (GtkWidget* parent = w != nullptr ? gtk_widget_get_parent(w) : nullptr) {
+      if (is_backdrop) gtk_internal::sync_blend_host_class(parent);
+      gtk_widget_queue_draw(parent);
     }
-  }
+  };
+  sync_filter(node.visual.filter, v.applied_filter_res, v.filter, false);
+  sync_filter(node.visual.backdrop_filter, v.applied_backdrop_filter_res, v.backdrop_filter, true);
   // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
   const auto update_box_shape = [&](uint32_t res_id, uint32_t& applied_id, std::vector<uint8_t>& bytes) -> bool {
     if (resource_unchanged(v, res_id, applied_id)) return false;
@@ -429,6 +432,8 @@ GtkWidget* NvGtkHost::Adapter::detach_unmounted(uint32_t id, Handle& view) {
     remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target));
     v->drop_target = nullptr;
   }
+  host->sticky_index_.erase(v->id); host->forget_stacking_node(v->id, v);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
   gtk_internal::detach_from_parent(v->widget);
   g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
   GtkWidget* w = v->widget;
@@ -477,10 +482,10 @@ GtkNodeView* NvGtkHost::Adapter::create(const host::NodeData& node) {
       gtk_widget_set_parent(v->content, v->fade_bin);
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->widget), v->fade_bin);
       GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
-      v->h_handler = g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "value-changed",
-                                      host::to_gcallback(&on_scroll_value_changed), v);
-      v->v_handler = g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed",
-                                      host::to_gcallback(&on_scroll_value_changed), v);
+      GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+      v->h_handler = g_signal_connect(hadj, "value-changed", host::to_gcallback(&on_scroll_value_changed), v);
+      v->h_changed_handler = g_signal_connect(hadj, "changed", host::to_gcallback(&on_hadj_changed), v);
+      v->v_handler = g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed", host::to_gcallback(&on_scroll_value_changed), v);
       v->scroll_ctrl = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
       gtk_event_controller_set_propagation_phase(v->scroll_ctrl, GTK_PHASE_BUBBLE);
       g_signal_connect(v->scroll_ctrl, "scroll", host::to_gcallback(&on_scroll_contain), v);
@@ -495,51 +500,50 @@ GtkNodeView* NvGtkHost::Adapter::create(const host::NodeData& node) {
 
 void NvGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
   ++host->reconcile_update_count_;
-  GtkWidget* w = v->widget;
+  auto sync_label = [&](GtkWidget* w) {
+    const std::string text(node.text);
+    const char* cur = gtk_label_get_text(GTK_LABEL(w));
+    if (cur == nullptr || text != cur) gtk_label_set_text(GTK_LABEL(w), text.c_str());
+    if (node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, node.text_style)) {
+      const auto resolved = host::resolve_paragraph_font_settings(*node.paragraph, [&](uint32_t id, host::Key64 k) { return host->scene_resource(id, k); });
+      PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), resolved.view, true);
+      gtk_label_set_attributes(GTK_LABEL(w), attrs); pango_attr_list_unref(attrs);
+    } else { gtk_label_set_attributes(GTK_LABEL(w), nullptr); }
+    const host::TextStyle& t = node.text_style;
+    gtk_label_set_wrap(GTK_LABEL(w), t.wrap() != host::TextWrap::None ? TRUE : FALSE);
+    gtk_label_set_wrap_mode(GTK_LABEL(w), gtk_internal::pango_wrap(t.wrap()));
+    const auto lines = static_cast<int>(std::min<uint32_t>(t.max_lines, std::numeric_limits<int>::max()));
+    gtk_label_set_lines(GTK_LABEL(w), lines > 0 ? lines : -1);
+    gtk_label_set_ellipsize(GTK_LABEL(w), t.max_lines > 0u ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
+    const float xalign = t.text_align == NV_TEXT_ALIGN_CENTER ? 0.5f : (t.text_align == NV_TEXT_ALIGN_END || t.text_align == NV_TEXT_ALIGN_RIGHT) ? 1.0f : 0.0f;
+    gtk_label_set_selectable(GTK_LABEL(w), (t.user_select == NV_USER_SELECT_TEXT || t.user_select == NV_USER_SELECT_ALL) ? TRUE : FALSE);
+    gtk_label_set_xalign(GTK_LABEL(w), xalign);
+    gtk_label_set_justify(GTK_LABEL(w), t.text_align == NV_TEXT_ALIGN_JUSTIFY ? GTK_JUSTIFY_FILL : xalign == 0.5f ? GTK_JUSTIFY_CENTER : xalign == 1.0f ? GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_LEFT);
+  };
   switch (v->kind) {
-    case WidgetKind::Label: {
-      const std::string text(node.text);
-      const char* current = gtk_label_get_text(GTK_LABEL(w));
-      if (current == nullptr || text != current) gtk_label_set_text(GTK_LABEL(w), text.c_str());
-      if (node.paragraph.has_value() && host::paragraph_needs_runs(*node.paragraph, node.text_style)) {
-        const auto resolved = host::resolve_paragraph_font_settings(
-            *node.paragraph, [&](uint32_t id, host::Key64 kind) { return host->scene_resource(id, kind); });
-        PangoAttrList* attrs = host->build_paragraph_attrs(gtk_widget_get_pango_context(w), resolved.view, true);
-        gtk_label_set_attributes(GTK_LABEL(w), attrs);
-        pango_attr_list_unref(attrs);
-      } else {
-        gtk_label_set_attributes(GTK_LABEL(w), nullptr);
-      }
-      const host::TextStyle& t = node.text_style;
-      gtk_label_set_wrap(GTK_LABEL(w), t.wrap() != host::TextWrap::None ? TRUE : FALSE);
-      gtk_label_set_wrap_mode(GTK_LABEL(w), gtk_internal::pango_wrap(t.wrap()));
-      const auto lines = static_cast<int>(std::min<uint32_t>(t.max_lines, std::numeric_limits<int>::max()));
-      gtk_label_set_lines(GTK_LABEL(w), lines > 0 ? lines : -1);
-      gtk_label_set_ellipsize(GTK_LABEL(w), t.max_lines > 0u ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
-      const float xalign = t.text_align == NV_TEXT_ALIGN_CENTER                                         ? 0.5f
-                           : (t.text_align == NV_TEXT_ALIGN_END || t.text_align == NV_TEXT_ALIGN_RIGHT) ? 1.0f
-                                                                                                         : 0.0f;
-      const gboolean selectable =
-          (t.user_select == NV_USER_SELECT_TEXT || t.user_select == NV_USER_SELECT_ALL) ? TRUE : FALSE;
-      gtk_label_set_selectable(GTK_LABEL(w), selectable);
-      gtk_label_set_xalign(GTK_LABEL(w), xalign);
-      gtk_label_set_justify(GTK_LABEL(w), t.text_align == NV_TEXT_ALIGN_JUSTIFY ? GTK_JUSTIFY_FILL
-                                          : xalign == 0.5f                       ? GTK_JUSTIFY_CENTER
-                                          : xalign == 1.0f                       ? GTK_JUSTIFY_RIGHT
-                                                                                 : GTK_JUSTIFY_LEFT);
-      break;
-    }
+    case WidgetKind::Label: sync_label(v->widget); break;
     case WidgetKind::Scrolled: host->update_scroll(*v, node); break;
     case WidgetKind::Fixed:
+      if (node.paragraph.has_value() && (node.paragraph->flags & host::kParagraphFlagHasPlaceholders) != 0u) {
+        if (v->own_label == nullptr) {
+          v->own_label = gtk_label_new(""); gtk_label_set_yalign(GTK_LABEL(v->own_label), 0.0f);
+          gtk_fixed_put(GTK_FIXED(v->content), v->own_label, 0.0, 0.0);
+        }
+        sync_label(v->own_label);
+      } else if (v->own_label != nullptr) { gtk_fixed_remove(GTK_FIXED(v->content), v->own_label); v->own_label = nullptr; }
+      break;
     case WidgetKind::NativeComponent: break;
   }
-  host->apply_chrome(*v, node);
+  host->apply_chrome(*v, node); host->refresh_sticky(*v, node.index);
+  if (v->own_label != nullptr) gtk_widget_set_size_request(v->own_label, static_cast<int>(std::ceil(v->content_width())), static_cast<int>(std::ceil(v->content_height())));
   v->synced = true;
 }
 
 void NvGtkHost::Adapter::move(GtkNodeView*& v, const host::NodeGeometry& node) {
   ++host->reconcile_move_count_;
-  host->apply_geometry(*v, node);
+  host->sync_stacking_rank(*v, node.index);
+  host->apply_geometry(*v, node); host->refresh_sticky(*v, node.index);
+  if (v->own_label != nullptr) gtk_widget_set_size_request(v->own_label, static_cast<int>(std::ceil(v->content_width())), static_cast<int>(std::ceil(v->content_height())));
   if (v->kind == WidgetKind::NativeComponent) {
     if (auto* native = host->components_.native_for_slot(v->primary_slot)) {
       GtkNativeSyncContext ctx{host->root_widget_, host};
@@ -550,20 +554,16 @@ void NvGtkHost::Adapter::move(GtkNodeView*& v, const host::NodeGeometry& node) {
 
 void NvGtkHost::Adapter::update_root(const host::NodeData& node) {
   std::optional<host::BackgroundFill> bg_fill;
-  if (node.visual.background_fill != 0u) {
-    bg_fill = host::decode_background_fill(host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
+  if (node.visual.background_fill != 0u) bg_fill = host::decode_background_fill(host->scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
+  const std::string cls = host->scoped_class(node.id);
+  const std::string rule = "." + cls + " {\n  background-color: " + gtk_internal::css_background_fill(bg_fill, node.visual.background) + ";\n}\n";
+  if (!gtk_widget_has_css_class(host->root_widget_, cls.c_str())) {
+    gtk_widget_add_css_class(host->root_widget_, cls.c_str()); gtk_widget_add_css_class(host->viewport_widget_, cls.c_str());
   }
-  const std::string rule = "." + host->scoped_class(node.id) + " {\n  background-color: " +
-                           gtk_internal::css_background_fill(bg_fill, node.visual.background) + ";\n}\n";
-  if (!gtk_widget_has_css_class(host->root_widget_, host->scoped_class(node.id).c_str())) {
-    gtk_widget_add_css_class(host->root_widget_, host->scoped_class(node.id).c_str());
-    gtk_widget_add_css_class(host->viewport_widget_, host->scoped_class(node.id).c_str());
-  }
-  host->set_css_rule(node.id, rule);
-  gtk_internal::set_root_blend_backdrop(host->root_widget_, node.visual.background, bg_fill);
-  host->root_disabled_ = node.interaction.disabled;
-  gtk_widget_set_sensitive(host->root_widget_, !host->root_disabled_ ? TRUE : FALSE);
+  host->set_css_rule(node.id, rule); gtk_internal::set_root_blend_backdrop(host->root_widget_, node.visual.background, bg_fill);
+  host->root_disabled_ = node.interaction.disabled; gtk_widget_set_sensitive(host->root_widget_, !host->root_disabled_ ? TRUE : FALSE);
   gtk_internal::apply_accessibility(host->root_widget_, gtk_internal::node_semantics(node));
+  host->sync_ordered_container(node.index, host->root_ordered_container_, host->root_ordered_known_);
 }
 
 void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
@@ -578,69 +578,67 @@ void NvGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (v->kind == WidgetKind::Scrolled) {
     gtk_internal::cancel_scroll_settle(*v);
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
-    g_signal_handler_disconnect(gtk_scrolled_window_get_hadjustment(sw), v->h_handler);
+    GtkAdjustment* hadj = gtk_scrolled_window_get_hadjustment(sw);
+    g_signal_handler_disconnect(hadj, v->h_handler);
+    if (v->h_changed_handler != 0u) g_signal_handler_disconnect(hadj, v->h_changed_handler);
     g_signal_handler_disconnect(gtk_scrolled_window_get_vadjustment(sw), v->v_handler);
-    if (v->scroll_ctrl != nullptr) {
-      remove_controller(*v, v->scroll_ctrl);
-      v->scroll_ctrl = nullptr;
-    }
-    // The content may outlive this view (GTK refs): it must not lead back to freed memory.
+    if (v->scroll_ctrl != nullptr) { remove_controller(*v, v->scroll_ctrl); v->scroll_ctrl = nullptr; }
     g_object_set_data(G_OBJECT(v->content), kScrollOwnerKey, nullptr);
     gtk_internal::unparent_children(v->content);
-    if (v->fade_bin != nullptr) {
-      gtk_internal::detach_fade_bin(v->fade_bin);
-      gtk_widget_unparent(v->content);
-      v->fade_bin = nullptr;
-    }
+    if (v->fade_bin != nullptr) { gtk_internal::detach_fade_bin(v->fade_bin); gtk_widget_unparent(v->content); v->fade_bin = nullptr; }
     gtk_scrolled_window_set_child(sw, nullptr);
   } else if (v->kind == WidgetKind::Fixed) {
     reinterpret_cast<NvGtkPaintFixed*>(v->widget)->view = nullptr;
-    gtk_internal::unparent_children(v->content);
+    v->own_label = nullptr; gtk_internal::unparent_children(v->content);
   }
-  if (v->focus != nullptr) {
-    remove_controller(*v, v->focus);
-    v->focus = nullptr;
-  }
+  if (v->focus != nullptr) { remove_controller(*v, v->focus); v->focus = nullptr; }
   if (v->click != nullptr) remove_controller(*v, GTK_EVENT_CONTROLLER(v->click));
-  if (v->drop_target != nullptr) {
-    remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target));
-    v->drop_target = nullptr;
-  }
-  gtk_internal::detach_from_parent(v->widget);
-  g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
-  g_object_unref(v->widget);
-  delete v;
-  v = nullptr;
+  if (v->drop_target != nullptr) { remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target)); v->drop_target = nullptr; }
+  host->sticky_index_.erase(v->id); host->forget_stacking_node(v->id, v);
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  gtk_internal::detach_from_parent(v->widget); g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
+  g_object_unref(v->widget); delete v; v = nullptr;
 }
 
 void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** parent_view,
                                        std::span<GtkNodeView** const> kids) {
   GtkWidget* container = parent_view != nullptr ? (*parent_view)->content : host->root_widget_;
-  if (container == nullptr) return;  // leaf widgets (label, ...) render no children
+  if (container == nullptr) return;
   host->mark_scroll_extents(container);
   const bool is_fixed = GTK_IS_FIXED(container);
+  const host::SceneReader* sr = host->scene_ != nullptr ? &host->scene_->reader() : nullptr;
+  std::vector<GtkNodeView*> ordered; ordered.reserve(kids.size()); uint32_t ord = 0u;
+  for (GtkNodeView** kid : kids) { (*kid)->sibling_order = ord++; if ((*kid)->stacking_host_id == 0u) ordered.push_back(*kid); }
+  if (const uint32_t host_id = parent_view != nullptr ? (*parent_view)->id : (sr != nullptr ? sr->node_id(host::kRootIndex) : 0u); host_id != 0u) {
+    if (const auto pit = host->promoted_by_host_.find(host_id); pit != host->promoted_by_host_.end()) {
+      for (const uint32_t pid : pit->second) {
+        if (auto* pf = host->tree_.find(pid); pf != nullptr && *pf != nullptr && (*pf)->stacking_host_id == host_id) ordered.push_back(*pf);
+      }
+    }
+  }
+  if (!host->promoted_nodes_.empty() || !host->stacking_candidates_.empty()) host->any_stacking_dirty_in_sync_ = true;
+  host->sort_stacked_views(ordered, sr);
+  GtkWidget* own_lbl = (parent_view != nullptr && (*parent_view)->own_label != nullptr) ? (*parent_view)->own_label : nullptr;
+  bool placed_label = (own_lbl == nullptr);
   GtkWidget* prev = nullptr;
-  for (GtkNodeView** kid : kids) {
-    GtkNodeView* k = *kid;
+  for (GtkNodeView* k : ordered) {
+    if (!placed_label && k->paint_rank > 0) {
+      if (gtk_widget_get_prev_sibling(own_lbl) != prev) gtk_widget_insert_after(own_lbl, container, prev);
+      prev = own_lbl; placed_label = true;
+    }
     const bool moved_here = gtk_widget_get_parent(k->widget) != container;
-    if (moved_here) {
-      host->mark_scroll_extents(gtk_widget_get_parent(k->widget));
-      gtk_internal::detach_from_parent(k->widget);
-    }
-    // Paint order == scene child order. (Re-inserting resets a `GtkFixed` child's position, so the
-    // position is applied afterwards, always.)
+    if (moved_here) { host->mark_scroll_extents(gtk_widget_get_parent(k->widget)); gtk_internal::detach_from_parent(k->widget); }
     if (moved_here || gtk_widget_get_prev_sibling(k->widget) != prev) gtk_widget_insert_after(k->widget, container, prev);
-    if (is_fixed) {
-      place_in_fixed(container, *k, k->local.x, k->local.y);
-    } else {
-      gtk_widget_queue_allocate(container);
-    }
+    const NvLayoutRect& loc = k->effective_local();
+    if (is_fixed) place_in_fixed(container, *k, loc.x + k->sticky_dx, loc.y + k->sticky_dy); else gtk_widget_queue_allocate(container);
     prev = k->widget;
   }
-  // Anything after the last scene child is stale (moved away or removed from this parent).
+  if (!placed_label) {
+    if (gtk_widget_get_prev_sibling(own_lbl) != prev) gtk_widget_insert_after(own_lbl, container, prev);
+    prev = own_lbl;
+  }
   while (GtkWidget* extra = prev != nullptr ? gtk_widget_get_next_sibling(prev) : gtk_widget_get_first_child(container)) {
-    if (is_fixed) gtk_fixed_remove(GTK_FIXED(container), extra);
-    else gtk_widget_unparent(extra);
+    if (is_fixed) gtk_fixed_remove(GTK_FIXED(container), extra); else gtk_widget_unparent(extra);
   }
   gtk_internal::sync_blend_host_class(container);
 }

@@ -9,12 +9,12 @@ use nativeview_i18n::CalendarTime;
 use nativeview_reactive::{Callback, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Interaction;
-pub use nativeview_time_picker::{TimePicker as TimePickerTable, TimePickerEvent, TimePickerValue};
 use nativeview_time_picker::{
     MAX_TIME_SECONDS, TIME_NONE, clamp_time, decode_time_payload, format_iso_time,
     normalize_step_seconds, normalize_time_bounds, pack_time, parse_iso_time, shows_seconds,
     step_time_seconds, unpack_time,
 };
+pub use nativeview_time_picker::{TimePicker as TimePickerTable, TimePickerEvent, TimePickerValue};
 use nativeview_view::{
     AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, TextProp, TypedEventModifier,
     View, component, table_value,
@@ -65,6 +65,8 @@ pub fn NativeTimePicker(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let value_copy = value.into_copy();
     let min_copy = min_time.into_copy();
     let max_copy = max_time.into_copy();
@@ -93,7 +95,10 @@ pub fn NativeTimePicker(
             step_seconds: normalize_step_seconds(step_copy.get()),
             use_24h: use_24h_copy.get(),
             disabled: disabled_copy.get(),
-            placeholder: placeholder_copy.get().map(Cow::into_owned).unwrap_or_default(),
+            placeholder: placeholder_copy
+                .get()
+                .map(Cow::into_owned)
+                .unwrap_or_default(),
             label: a11y_copy.get().map(Cow::into_owned).unwrap_or_default(),
             tint: tint_copy.get().map(nativeview_store::Rgba::from),
         }
@@ -116,25 +121,31 @@ pub fn NativeTimePicker(
                 .map(|s| Cow::Owned(s.to_owned()))
                 .unwrap_or(Cow::Borrowed(""))
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            let trimmed = draft.trim();
-            if trimmed.is_empty() {
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(None);
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                let trimmed = draft.trim();
+                if trimmed.is_empty() {
+                    if let Some(handler) = on_change {
+                        let _ = handler.try_call(None);
+                    }
+                } else if let Some(parsed) = parse_iso_time(trimmed) {
+                    let (lo, hi) = untrack(|| {
+                        normalize_time_bounds(
+                            calendar_time_to_secs(min_copy.get()),
+                            calendar_time_to_secs(max_copy.get()),
+                        )
+                    });
+                    let clamped = secs_to_calendar_time(clamp_time(parsed, lo, hi));
+                    if let Some(handler) = on_change {
+                        let _ = handler.try_call(clamped);
+                    }
                 }
-            } else if let Some(parsed) = parse_iso_time(trimmed) {
-                let (lo, hi) = untrack(|| {
-                    normalize_time_bounds(
-                        calendar_time_to_secs(min_copy.get()),
-                        calendar_time_to_secs(max_copy.get()),
-                    )
-                });
-                let clamped = secs_to_calendar_time(clamp_time(parsed, lo, hi));
-                if let Some(handler) = on_change {
-                    let _ = handler.try_call(clamped);
-                }
-            }
-        });
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -184,11 +195,14 @@ pub fn NativeTimePicker(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }
@@ -266,7 +280,11 @@ pub fn NativeTimePicker(
                         });
                         let next_secs = match key {
                             "Home" => Some(if lo != TIME_NONE { lo } else { 0 }),
-                            "End" => Some(if hi != TIME_NONE { hi } else { MAX_TIME_SECONDS }),
+                            "End" => Some(if hi != TIME_NONE {
+                                hi
+                            } else {
+                                MAX_TIME_SECONDS
+                            }),
                             _ => {
                                 let delta = match key {
                                     "ArrowUp" => 1,

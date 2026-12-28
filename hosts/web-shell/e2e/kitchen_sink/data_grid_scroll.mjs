@@ -100,19 +100,52 @@ const INSTALL = `(() => {
 })()`;
 
 export async function runDataGridScrollSuite({ cdp, evalJs, waitForCondition, clickElement }) {
-  await waitForCondition(cdp, "Virtualization demos", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-datagrid"]')));
-  await clickElement(cdp, findByTestId("ks-vl-demo-datagrid"), "Switch to DataGrid demo");
-  await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Free");
-  // A new grid starts where the last one was.
-  await clickElement(cdp, findByTestId("ks-dg-jump-top"), "Back to the top");
-  await clickElement(cdp, findByTestId("ks-dg-scroll-edge"), "Hold the scroll edge");
-  await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Hold");
-  for (const [x, y] of [[0, 3000], [0, 250000], [0, 249000], [3000, 249000], [0, 0]]) {
-    const at = await evalJs(cdp, `__grid.jump(${x}, ${y})`);
-    if (at.holes || !at.moved) throw new Error(`DataGrid Hold: jump to ${x},${y} left the viewport uncovered: ${JSON.stringify(at)}`);
-    await waitForCondition(cdp, "cells after a jump", () => { const s = window.__grid.settled(); return s.rows && s.cols && s.holes === 0; });
+  const roWarnings = [];
+  const onConsole = (p) => {
+    const text = (p.args || []).map((a) => (a.value !== undefined ? String(a.value) : a.description || "")).join(" ");
+    if (/ResizeObserver/i.test(text)) roWarnings.push(`[console.${p.type}] ${text}`);
+  };
+  const onLog = (p) => {
+    const text = String(p.entry?.text || "");
+    if (/ResizeObserver/i.test(text)) roWarnings.push(`[log.${p.entry?.level || "unknown"}] ${text}`);
+  };
+  cdp.on("Runtime.consoleAPICalled", onConsole);
+  cdp.on("Log.entryAdded", onLog);
+  await evalJs(
+    cdp,
+    `(() => {
+      window.__nvRoErrors = [];
+      if (!window.__nvRoListenerInstalled) {
+        window.__nvRoListenerInstalled = true;
+        window.addEventListener('error', (e) => {
+          if (/ResizeObserver/i.test(String(e.message || ''))) window.__nvRoErrors.push(String(e.message));
+        });
+      }
+    })()`
+  );
+  try {
+    await waitForCondition(cdp, "Virtualization demos", () => Boolean(document.querySelector('[data-testid="ks-vl-demo-datagrid"]')));
+    await clickElement(cdp, findByTestId("ks-vl-demo-datagrid"), "Switch to DataGrid demo");
+    await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Free");
+    // A new grid starts where the last one was.
+    await clickElement(cdp, findByTestId("ks-dg-jump-top"), "Back to the top");
+    await clickElement(cdp, findByTestId("ks-dg-scroll-edge"), "Hold the scroll edge");
+    await scrollEveryWay({ cdp, evalJs, waitForCondition }, "Hold");
+    for (const [x, y] of [[0, 3000], [0, 250000], [0, 249000], [3000, 249000], [0, 0]]) {
+      const at = await evalJs(cdp, `__grid.jump(${x}, ${y})`);
+      if (at.holes || !at.moved) throw new Error(`DataGrid Hold: jump to ${x},${y} left the viewport uncovered: ${JSON.stringify(at)}`);
+      await waitForCondition(cdp, "cells after a jump", () => { const s = window.__grid.settled(); return s.rows && s.cols && s.holes === 0; });
+    }
+    const pageRoErrors = await evalJs(cdp, `window.__nvRoErrors || []`);
+    const allRo = [...roWarnings, ...pageRoErrors];
+    if (allRo.length > 0) {
+      throw new Error(`DataGrid emitted ${allRo.length} ResizeObserver loop warning(s): ${JSON.stringify(allRo.slice(0, 5))}`);
+    }
+    console.log("    PASS DataGrid Hold: cells cover the viewport before the app follows a jump (0 ResizeObserver loop warnings)");
+  } finally {
+    cdp.off?.("Runtime.consoleAPICalled", onConsole);
+    cdp.off?.("Log.entryAdded", onLog);
   }
-  console.log("    PASS DataGrid Hold: cells cover the viewport before the app follows a jump");
 }
 
 async function scrollEveryWay({ cdp, evalJs, waitForCondition }, edge) {

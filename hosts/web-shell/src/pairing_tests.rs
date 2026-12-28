@@ -82,13 +82,64 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server received the host environment");
     assert_eq!(env_msg.frame.kind, NvWireKind::HostEvents);
+    let batch = nativeview_abi::NvHostEventBatchRef::parse(&env_msg.frame.payload).unwrap();
+    let recs: Vec<_> = batch.iter().collect();
+    let expected_env_bytes = web_session.backend().host_environment_batch();
+    let expected_env = nativeview_abi::NvHostEventBatchRef::parse(&expected_env_bytes)
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    assert_eq!(recs[0].service_id.raw(), nativeview_abi::SERVICE_WINDOW);
     assert_eq!(
-        env_msg.frame.payload,
-        web_session.backend().host_environment_batch(),
-        "the paired app gets the web host's own environment report"
+        recs[0].method_or_event_or_channel,
+        nativeview_abi::NV_EVENT_WINDOW_HOST_ENVIRONMENT
     );
-    let env = nativeview_abi::NvHostEventBatchRef::parse(&env_msg.frame.payload).unwrap();
-    let env = nativeview_abi::HostEnvironmentRef::parse(env.iter().next().unwrap().payload).unwrap();
+    assert_eq!(
+        recs[0].payload, expected_env.payload,
+        "the paired app gets the web host's own environment report first"
+    );
+    assert!(
+        recs.iter().any(|r| {
+            r.method_or_event_or_channel == nativeview_abi::NV_EVENT_WINDOW_SAFE_AREA_INSETS
+                && r.payload == nativeview_abi::SafeAreaInsets::ZERO.to_le_bytes()
+        }),
+        "handshake HostEvents includes baseline zero safe-area insets"
+    );
+    let (cutout_zero, cutout_len) = nativeview_abi::DisplayCutout::NONE.to_le_bytes();
+    assert!(
+        recs.iter().any(|r| {
+            r.method_or_event_or_channel == nativeview_abi::NV_EVENT_WINDOW_DISPLAY_CUTOUT
+                && r.payload == &cutout_zero[..cutout_len]
+        }),
+        "handshake HostEvents includes baseline NONE display cutout"
+    );
+    assert!(
+        recs.iter().any(|r| {
+            r.method_or_event_or_channel == nativeview_abi::NV_EVENT_WINDOW_DISPLAY_CORNERS
+                && r.payload == nativeview_abi::DisplayCornerRadii::ZERO.to_le_bytes()
+        }),
+        "handshake HostEvents includes baseline zero display corners"
+    );
+    assert!(
+        recs.iter().any(|r| {
+            r.method_or_event_or_channel == nativeview_abi::NV_EVENT_WINDOW_KEYBOARD_INSETS
+                && r.payload == nativeview_abi::keyboard::KeyboardInsets::HIDDEN.to_le_bytes()
+        }),
+        "handshake HostEvents includes baseline hidden keyboard insets"
+    );
+    let zero_u32 = 0u32.to_le_bytes();
+    for (event_id, label) in [
+        (nativeview_abi::NV_EVENT_WINDOW_REDUCED_MOTION, "reduced motion"),
+        (nativeview_abi::NV_EVENT_WINDOW_HIGH_CONTRAST, "high contrast"),
+        (nativeview_abi::NV_EVENT_WINDOW_PRINTING, "printing"),
+    ] {
+        assert!(
+            recs.iter().any(|r| r.method_or_event_or_channel == event_id && r.payload == zero_u32),
+            "handshake HostEvents includes baseline false {label}"
+        );
+    }
+    let env = nativeview_abi::HostEnvironmentRef::parse(recs[0].payload).unwrap();
     assert_eq!(env.host_toolkit, nativeview_abi::NV_HOST_TOOLKIT_WEB_DOM);
     assert!(env.table_keys().len() > 0, "the dev web systems realize tables");
 

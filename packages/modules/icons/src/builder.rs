@@ -62,11 +62,7 @@ struct PendingIcon {
 /// file with an XXH64 integrity hash.
 #[derive(Default)]
 pub struct IconPackBuilder {
-    prefix: String,
-    license_spdx: String,
-    author: String,
-    version: String,
-    include_names: bool,
+    meta: nativeview_resources::word_pack::PackBuilderMeta,
     icons: Vec<PendingIcon>,
 }
 
@@ -74,37 +70,33 @@ impl IconPackBuilder {
     /// Creates a new builder for icon collection `prefix` (e.g., `"lucide"`).
     pub fn new(prefix: impl Into<String>) -> Self {
         Self {
-            prefix: prefix.into(),
-            license_spdx: String::new(),
-            author: String::new(),
-            version: String::new(),
-            include_names: true,
+            meta: nativeview_resources::word_pack::PackBuilderMeta::new(prefix),
             icons: Vec::new(),
         }
     }
 
     /// Sets the SPDX license identifier stored in pack metadata (e.g. `"ISC"` or `"MIT"`).
     pub fn license_spdx(mut self, license: impl Into<String>) -> Self {
-        self.license_spdx = license.into();
+        self.meta.license_spdx = license.into();
         self
     }
 
     /// Sets the author or upstream maintainer string stored in pack metadata.
     pub fn author(mut self, author: impl Into<String>) -> Self {
-        self.author = author.into();
+        self.meta.author = author.into();
         self
     }
 
     /// Sets the icon collection version string stored in pack metadata.
     pub fn version(mut self, version: impl Into<String>) -> Self {
-        self.version = version.into();
+        self.meta.version = version.into();
         self
     }
 
     /// Controls whether the UTF-8 short-name table is embedded (default `true`; set `false` for
     /// smallest possible production bundles when search/suggestions are not needed).
     pub fn include_names(mut self, include: bool) -> Self {
-        self.include_names = include;
+        self.meta.include_names = include;
         self
     }
 
@@ -128,7 +120,7 @@ impl IconPackBuilder {
         } else {
             flags
         };
-        let key = icon_key_parts(&self.prefix, &name);
+        let key = icon_key_parts(&self.meta.prefix, &name);
         self.icons.push(PendingIcon {
             name,
             key,
@@ -153,8 +145,8 @@ impl IconPackBuilder {
 
     /// Encodes the pack into canonical 4-byte-aligned `NVIP` v1 bytes.
     pub fn build(mut self) -> Result<Vec<u8>, IconPackBuildError> {
-        if !is_valid_segment(&self.prefix) {
-            return Err(IconPackBuildError::InvalidPrefix(self.prefix));
+        if !is_valid_segment(&self.meta.prefix) {
+            return Err(IconPackBuildError::InvalidPrefix(self.meta.prefix));
         }
         if self.icons.len() > MAX_PACK_ICONS as usize {
             return Err(IconPackBuildError::TooManyIcons);
@@ -168,10 +160,10 @@ impl IconPackBuilder {
 
         // 1. Metadata section.
         let mut meta = ByteWriter::new();
-        write_len_str(&mut meta, &self.prefix)?;
-        write_len_str(&mut meta, &self.license_spdx)?;
-        write_len_str(&mut meta, &self.author)?;
-        write_len_str(&mut meta, &self.version)?;
+        write_len_str(&mut meta, &self.meta.prefix)?;
+        write_len_str(&mut meta, &self.meta.license_spdx)?;
+        write_len_str(&mut meta, &self.meta.author)?;
+        write_len_str(&mut meta, &self.meta.version)?;
         let meta_bytes = meta.into_bytes();
         if meta_bytes.len() > MAX_META_BYTES {
             return Err(IconPackBuildError::MetadataTooLarge);
@@ -187,13 +179,13 @@ impl IconPackBuilder {
         let mut index_entries: Vec<[u32; 6]> = Vec::with_capacity(self.icons.len());
 
         for icon in &self.icons {
-            let (word_offset, word_len) = find_or_append_blob(
+            let (word_offset, word_len) = nativeview_resources::word_pack::intern_word_blob(
                 &mut blob_words,
                 &mut dedup,
                 icon.content_hash,
                 &icon.words,
             );
-            let name_offset = if self.include_names {
+            let name_offset = if self.meta.include_names {
                 let off = names.len() as u32;
                 names.write_u16(icon.name.len() as u16);
                 names.write_raw(icon.name.as_bytes());
@@ -214,7 +206,7 @@ impl IconPackBuilder {
         let index_offset = meta_offset + meta_padded;
         let index_bytes = index_entries.len() * NVIP_INDEX_ENTRY_BYTES;
         let names_vec = names.into_bytes();
-        let (flags, names_offset, names_len, blobs_offset) = if self.include_names {
+        let (flags, names_offset, names_len, blobs_offset) = if self.meta.include_names {
             let noff = index_offset + index_bytes;
             let nlen = names_vec.len();
             let boff = noff + align4(nlen);
@@ -254,7 +246,7 @@ impl IconPackBuilder {
         }
 
         // Optional names table + alignment padding.
-        if self.include_names {
+        if self.meta.include_names {
             out.write_raw(&names_vec);
             pad_zeros(&mut out, align4(names_len) - names_len);
         }
@@ -281,26 +273,4 @@ fn pad_zeros(out: &mut ByteWriter, count: usize) {
     for _ in 0..count {
         out.write_u8(0);
     }
-}
-
-fn find_or_append_blob(
-    slab: &mut Vec<u32>,
-    dedup: &mut HashMap<u64, Vec<(u32, u32)>>,
-    content_hash: u64,
-    words: &[u32],
-) -> (u32, u32) {
-    if let Some(candidates) = dedup.get(&content_hash) {
-        for &(off, len) in candidates {
-            let start = off as usize;
-            let end = start + len as usize;
-            if slab.get(start..end) == Some(words) {
-                return (off, len);
-            }
-        }
-    }
-    let off = slab.len() as u32;
-    let len = words.len() as u32;
-    slab.extend_from_slice(words);
-    dedup.entry(content_hash).or_default().push((off, len));
-    (off, len)
 }

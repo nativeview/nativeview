@@ -22,11 +22,13 @@ use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod trait_impl;
-pub use trait_impl::register_lazy_web_systems;
+pub use trait_impl::{register_lazy_web_systems, reset_committed_states};
+#[cfg(target_arch = "wasm32")]
+pub use trait_impl::ensure_surface_element;
 mod caps;
 pub mod css_lock;
 #[cfg(target_arch = "wasm32")]
-pub mod reduced_motion;
+pub mod reduce_animations;
 mod ctx;
 mod decoration;
 mod entry;
@@ -606,30 +608,11 @@ impl StoreBackend for WebStoreRenderer {
 
     fn set_viewport(&mut self, _surface_id: nativeview_abi::SurfaceId, _viewport: nativeview_engine::Viewport) {}
 
-    fn commit(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-    ) -> Result<BackendApplyStats, BackendError> {
+    fn commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> Result<BackendApplyStats, BackendError> {
         let mut mutations = self.commit_core(store, changes);
-        mutations += self.commit_plugins(
-            store,
-            changes,
-            None,
-            #[cfg(target_arch = "wasm32")]
-            None,
-            #[cfg(target_arch = "wasm32")]
-            &[],
-        );
-
-        // Ensure Typography is referenced cleanly if needed.
+        mutations += self.commit_plugins(store, changes, None, #[cfg(target_arch = "wasm32")] None, #[cfg(target_arch = "wasm32")] &[]);
         let _ = Typography::KEY;
-
-        Ok(BackendApplyStats {
-            op_count: mutations,
-            mutation_count: mutations,
-            ..Default::default()
-        })
+        Ok(BackendApplyStats { op_count: mutations, mutation_count: mutations, ..Default::default() })
     }
 
     fn reset(&mut self) {

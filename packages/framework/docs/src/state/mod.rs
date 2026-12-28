@@ -25,16 +25,24 @@ pub use crate::hooks::{
     DocsState, DocsStateHandle, navigate_to, navigate_to_target, sync_route_from_router,
     use_docs_state, use_follow_os_appearance,
 };
+use crate::locale::resolve_localized_page;
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
+use crate::search_provider::DocsSearchEntity;
 use nativeview_router::RouterState;
 
 use crate::scroll_spy::{DocsScrollSpyState, PageScroll};
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme, system_appearance};
 
-pub use api_helpers::{api_breadcrumbs, api_page_title, api_toc_headings, is_api_content_route};
+pub use api_helpers::{
+    api_breadcrumbs, api_breadcrumbs_in_locale, api_crate_for_public_route, api_page_title,
+    api_toc_headings, is_api_content_route,
+};
 pub use disclosure::{category_key, SidebarDisclosure};
-pub use language::{DocsLanguage, DocsLanguageCell, SDKS_ROUTE};
+pub use language::{
+    docs_language_for_sdk_route, docs_language_sdk_route, DocsLanguage, DocsLanguageCell,
+    SDKS_ROUTE,
+};
 use nav_helpers::find_breadcrumbs;
 pub use stage::{
     chapter_slug_for_content_route, provide_stage_context, stage_key_for, stage_slot_for_state,
@@ -53,6 +61,7 @@ pub struct DocsAppState {
     pub api_index: Arc<ApiIndex>,
     search_index_source: SearchIndexSource,
     search_scratch: Arc<Mutex<SearchQueryScratch>>,
+    pub(crate) locale_visibility: search::LocaleSearchVisibility,
     /// Site title, prefixes, navigation sections, and host handle configuration.
     pub config: DocsSiteConfig,
     /// Registry of live interactive playgrounds referenced by `:::demo` / `<LiveDemo>`.
@@ -63,6 +72,16 @@ pub struct DocsAppState {
     pub host_services: DocsHostServices,
     /// Currently active normalized documentation route.
     pub active_route: DocsRoute,
+    /// Currently active human documentation locale code (e.g. `"en"`, `"de"`).
+    pub locale: String,
+    /// Async entity search hits from the latest settled [`crate::AsyncSearchProvider`] query.
+    pub(crate) async_entity_hits: Vec<DocsSearchEntity>,
+    /// Monotonic generation guarding async search responses against out-of-order commits.
+    pub(crate) entity_search_gen: u64,
+    /// Monotonic revision bumped whenever `async_entity_hits` or `entity_search_loading` changes.
+    pub(crate) entity_search_rev: u64,
+    /// Whether an async search provider query is currently in flight.
+    pub(crate) entity_search_loading: bool,
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
     /// host across surface rebuilds via [`Self::with_theme_mode`].
     pub theme_mode: ThemeModeCell,
@@ -153,10 +172,26 @@ impl DocsAppState {
         let reduced_motion = snapshot.as_ref().is_some_and(|snap| snap.reduced_motion);
         let search_index = Arc::clone(&site.search_index);
         let search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&search_index)));
+        let locale_visibility = search::LocaleSearchVisibility::build(&site, &search_index, &config);
         let is_known_route = custom_pages.contains(initial_route.as_str())
             || config
-                .content_route_for(initial_route.as_str())
-                .is_some_and(|cr| is_api_content_route(&cr) || site.has_page(&cr));
+                .unlocalized_content_route(initial_route.as_str())
+                .is_some_and(|u| is_api_content_route(&u))
+            || config.content_route_for(initial_route.as_str()).is_some_and(|cr| {
+                site.has_page(&cr)
+                    || (!config.locales.is_empty() && {
+                        let (loc, _) = config.detect_locale_in_route(initial_route.as_str());
+                        resolve_localized_page(
+                            &site,
+                            &config.locales,
+                            Some(config.default_locale_code()),
+                            config.prefix_default_locale,
+                            &loc,
+                            &cr,
+                        )
+                        .is_some()
+                    })
+            });
         let resolved_route = if is_known_route {
             initial_route
         } else if let Some(first) = site.pages.first() {
@@ -164,6 +199,7 @@ impl DocsAppState {
         } else {
             initial_route
         };
+        let (initial_locale, _) = config.detect_locale_in_route(resolved_route.as_str());
         let sidebar = SidebarDisclosure::new(
             &site.nav.items,
             config.content_route_for(resolved_route.as_str()).as_deref(),
@@ -175,40 +211,19 @@ impl DocsAppState {
 
         let sidebar_collapsed = config.sidebar_collapsed_by_default(resolved_route.as_str());
         let mut state = Self {
-            site,
-            search_index,
-            api_index: Arc::new(ApiIndex::default()),
-            search_index_source: SearchIndexSource::Embedded,
-            search_scratch,
-            config,
-            playgrounds,
-            custom_pages,
-            host_services,
-            active_route: resolved_route.clone(),
-            theme_mode: ThemeModeCell::default(),
-            language: DocsLanguageCell::default(),
-            appearance,
-            text_scale,
-            platform_look: PlatformLook::Auto,
-            reduced_motion,
-            inspector_open: false,
-            viewport,
-            viewport_rev: 0,
-            page_rev: 0,
-            mobile_drawer_open: false,
-            sidebar_collapsed,
-            sidebar_user_pinned: None,
-            sidebar,
-            search_open: false,
-            search_query: String::new(),
-            search_selected: 0,
-            active_tabs: BTreeMap::new(),
-            copied_code_key: None,
-            copied_code_seq: 0,
-            active_anchor,
-            anchor_nav_seq: 0,
-            scroll_spy,
-            router: RouterState::new(resolved_route),
+            site, search_index, api_index: Arc::new(ApiIndex::default()),
+            search_index_source: SearchIndexSource::Embedded, search_scratch, locale_visibility,
+            config, playgrounds, custom_pages, host_services,
+            active_route: resolved_route.clone(), locale: initial_locale,
+            async_entity_hits: Vec::new(), entity_search_gen: 0, entity_search_rev: 0,
+            entity_search_loading: false, theme_mode: ThemeModeCell::default(),
+            language: DocsLanguageCell::default(), appearance, text_scale,
+            platform_look: PlatformLook::Auto, reduced_motion, inspector_open: false,
+            viewport, viewport_rev: 0, page_rev: 0, mobile_drawer_open: false,
+            sidebar_collapsed, sidebar_user_pinned: None, sidebar, search_open: false,
+            search_query: String::new(), search_selected: 0, active_tabs: BTreeMap::new(),
+            copied_code_key: None, copied_code_seq: 0, active_anchor, anchor_nav_seq: 0,
+            scroll_spy, router: RouterState::new(resolved_route),
         };
         state.adopt_sdk_route_language();
         state
@@ -230,6 +245,8 @@ impl DocsAppState {
     /// Swap the active [`SearchIndex`] and re-size the reusable query scratch workspace.
     pub fn replace_search_index(&mut self, index: Arc<SearchIndex>, source: SearchIndexSource) {
         self.search_scratch = Arc::new(Mutex::new(SearchQueryScratch::for_index(&index)));
+        self.locale_visibility =
+            search::LocaleSearchVisibility::build(&self.site, &index, &self.config);
         self.search_index = index;
         self.search_index_source = source;
     }
@@ -281,32 +298,32 @@ impl DocsAppState {
         Ok(count)
     }
 
-    /// Returns `true` when the active route points into the embedded `/api` reference section.
+    /// Returns `true` when the active route points into the embedded `/api` reference section
+    /// (including locale-prefixed routes such as `/docs/de/api/...`).
     pub fn is_api_route(&self) -> bool {
         self.config
-            .content_route_for(self.active_route.as_str())
+            .unlocalized_content_route(self.active_route.as_str())
             .is_some_and(|cr| is_api_content_route(&cr))
     }
 
-    /// Resolve the active compiled page, returning `None` on `/api` routes.
+    /// Resolve the active compiled page (honoring human-locale prefix & fallback routing when
+    /// locales are configured), returning `None` on `/api` routes.
     pub fn current_page(&self) -> Option<&CompiledPage> {
-        let content_route = self.config.content_route_for(self.active_route.as_str())?;
-        if is_api_content_route(&content_route) {
+        let (effective, _) = self.effective_content_route(self.active_route.as_str())?;
+        if is_api_content_route(&effective) {
             return None;
         }
-        self.site
-            .page(&content_route)
-            .or_else(|| self.site.first_page())
+        self.site.page(&effective).or_else(|| self.site.first_page())
     }
 
     /// Return Prev/Next pagination links for the active route.
     pub fn prev_next(&self) -> PrevNext {
-        let Some(content_route) = self.config.content_route_for(self.active_route.as_str()) else {
+        let Some((effective, _)) = self.effective_content_route(self.active_route.as_str()) else {
             return PrevNext::default();
         };
         self.site
             .prev_next
-            .get(&content_route)
+            .get(&effective)
             .cloned()
             .unwrap_or_default()
     }
@@ -331,17 +348,30 @@ impl DocsAppState {
             .map(|s| s.to_vec())
             .unwrap_or_default();
         self.scroll_spy.reset_for_page(&toc, scroll);
-        if let Some(content_route) = self.config.content_route_for(route.as_str()) {
+        if let Some((content_route, _)) = self.effective_content_route(route.as_str()) {
             self.sidebar.reveal(&self.site.nav.items, &content_route);
         }
         let default_collapsed = self.config.sidebar_collapsed_by_default(route.as_str());
         self.sidebar_collapsed = self.sidebar_user_pinned.unwrap_or(default_collapsed);
+        let mut search_invalidated = false;
+        if !self.config.locales.is_empty() && !self.custom_pages.contains(route.as_str()) {
+            let (detected, _) = self.config.detect_locale_in_route(route.as_str());
+            if self.locale != detected {
+                self.locale = detected;
+                search_invalidated = true;
+            }
+        }
         self.active_route = route;
         self.adopt_sdk_route_language();
         self.mobile_drawer_open = false;
         self.search_open = false;
-        self.search_query.clear();
-        self.search_selected = 0;
+        if !self.search_query.is_empty() || search_invalidated {
+            self.search_query.clear();
+            self.search_selected = 0;
+            self.invalidate_async_entity_search();
+        } else {
+            self.search_selected = 0;
+        }
         self.copied_code_key = None;
     }
 
@@ -543,11 +573,17 @@ impl DocsAppState {
 
     /// Compute the breadcrumb trail `(title, route)` for the active route from `CompiledSite::nav`.
     pub fn breadcrumbs(&self) -> Vec<(String, String)> {
-        let Some(target) = self.config.content_route_for(self.active_route.as_str()) else {
+        let Some((target, _)) = self.effective_content_route(self.active_route.as_str()) else {
             return Vec::new();
         };
         if is_api_content_route(&target) {
-            return api_breadcrumbs(&self.api_index, &self.config, &target, self.language().to_api());
+            return api_breadcrumbs_in_locale(
+                &self.api_index,
+                &self.config,
+                &target,
+                self.language(),
+                (!self.config.locales.is_empty()).then_some(self.locale.as_str()),
+            );
         }
         let mut trail = Vec::new();
         if find_breadcrumbs(&self.site.nav.items, &target, &mut trail) {
@@ -557,44 +593,35 @@ impl DocsAppState {
                     let resolved = if route.is_empty() {
                         String::new()
                     } else {
-                        self.config.docs_route_for_content(&route).as_str().to_string()
+                        self.localized_route_for_content(&route).as_str().to_string()
                     };
                     (title, resolved)
                 })
                 .collect();
         }
         if let Some(page) = self.current_page() {
-            vec![(
-                page.title.clone(),
-                self.config
-                    .docs_route_for_content(&page.route)
-                    .as_str()
-                    .to_string(),
-            )]
+            vec![(page.title.clone(), self.localized_route_for_content(&page.route).as_str().to_string())]
         } else {
             Vec::new()
         }
     }
 }
 
-fn page_toc_for_route<'a>(
-    site: &'a CompiledSite,
-    config: &DocsSiteConfig,
-    route: &DocsRoute,
-) -> Option<&'a [nativeview_mdx::TocHeading]> {
+fn page_toc_for_route<'a>(site: &'a CompiledSite, config: &DocsSiteConfig, route: &DocsRoute) -> Option<&'a [nativeview_mdx::TocHeading]> {
     let content_route = config.content_route_for(route.as_str())?;
-    let page = site.page(&content_route).or_else(|| site.first_page())?;
+    let page = if !config.locales.is_empty() {
+        let (loc, _) = config.detect_locale_in_route(route.as_str());
+        resolve_localized_page(site, &config.locales, Some(config.default_locale_code()), config.prefix_default_locale, &loc, &content_route)
+            .map(|(p, _)| p)
+            .or_else(|| site.page(&content_route))
+            .or_else(|| site.first_page())?
+    } else {
+        site.page(&content_route).or_else(|| site.first_page())?
+    };
     Some(&page.toc)
 }
 
-fn first_toc_heading(
-    site: &CompiledSite,
-    config: &DocsSiteConfig,
-    route: &DocsRoute,
-) -> Option<String> {
+fn first_toc_heading(site: &CompiledSite, config: &DocsSiteConfig, route: &DocsRoute) -> Option<String> {
     let toc = page_toc_for_route(site, config, route)?;
-    toc.iter()
-        .find(|h| h.level == 2)
-        .or_else(|| toc.iter().find(|h| h.level == 3))
-        .map(|h| h.id.clone())
+    toc.iter().find(|h| h.level == 2).or_else(|| toc.iter().find(|h| h.level == 3)).map(|h| h.id.clone())
 }

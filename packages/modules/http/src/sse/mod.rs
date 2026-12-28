@@ -20,6 +20,40 @@ pub const DEFAULT_MAX_SSE_EVENT_BYTES: usize = 1024 * 1024;
 /// peer sends an extreme `retry:` directive (such as `u64::MAX`).
 pub const MAX_SSE_RETRY_DELAY_MS: u64 = 24 * 60 * 60 * 1_000;
 
+/// Typed SSE reconnection delay in milliseconds (`#[repr(transparent)]` over `u64`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct SseRetryMs(pub u64);
+
+impl SseRetryMs {
+    /// Returns the underlying millisecond value.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Returns the underlying millisecond value.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for SseRetryMs {
+    #[inline(always)]
+    fn from(ms: u64) -> Self {
+        Self(ms)
+    }
+}
+
+impl fmt::Display for SseRetryMs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// One dispatched Server-Sent Event per the WHATWG EventSource specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
@@ -30,7 +64,7 @@ pub struct SseEvent {
     /// Last event ID in effect when this event was dispatched.
     pub id: String,
     /// Optional server-suggested reconnection delay in milliseconds (`retry:`).
-    pub retry_ms: Option<u64>,
+    pub retry_ms: Option<SseRetryMs>,
 }
 
 /// Lifecycle state of a reconnecting Server-Sent Events client.
@@ -53,6 +87,27 @@ pub enum SseConnectionState {
     Closed,
 }
 
+impl SseConnectionState {
+    /// Projects non-reconnecting variants to caller-supplied values or returns
+    /// `Err((attempt, delay_ms))` for [`Self::Reconnecting`].
+    #[inline]
+    pub const fn map_or_reconnecting<T: Copy>(
+        self,
+        connecting: T,
+        connected: T,
+        paused: T,
+        closed: T,
+    ) -> Result<T, (u32, u64)> {
+        match self {
+            Self::Connecting => Ok(connecting),
+            Self::Connected => Ok(connected),
+            Self::Paused => Ok(paused),
+            Self::Closed => Ok(closed),
+            Self::Reconnecting { attempt, delay_ms } => Err((attempt, delay_ms)),
+        }
+    }
+}
+
 /// Typed error reported by cross-platform SSE clients (`nativeview-http` and `nativeview-http-web`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SseStreamError {
@@ -69,6 +124,26 @@ pub enum SseStreamError {
 }
 
 impl SseStreamError {
+    /// Folds this stream error into a caller-defined domain error type.
+    #[must_use]
+    #[inline]
+    pub fn fold<T>(
+        &self,
+        unauthorized: impl FnOnce(u16) -> T,
+        forbidden: impl FnOnce(u16) -> T,
+        http_status: impl FnOnce(u16) -> T,
+        transport: impl FnOnce(&str) -> T,
+        frame_too_large: impl FnOnce() -> T,
+    ) -> T {
+        match self {
+            Self::Unauthorized(code) => unauthorized(*code),
+            Self::Forbidden(code) => forbidden(*code),
+            Self::HttpStatus(code) => http_status(*code),
+            Self::Transport(msg) => transport(msg),
+            Self::FrameTooLarge => frame_too_large(),
+        }
+    }
+
     /// Classifies a non-200 HTTP status code into [`SseStreamError`].
     #[must_use]
     #[inline]
@@ -166,9 +241,9 @@ pub struct SseReconnectConfig {
     pub max_reconnects: u32,
     /// Base delay between reconnects in milliseconds when the server has not sent a `retry:`
     /// field (default: `1_000` ms).
-    pub default_retry_ms: u64,
+    pub default_retry_ms: SseRetryMs,
     /// Upper bound in milliseconds for exponential backoff delays (default: `30_000` ms).
-    pub max_retry_ms: u64,
+    pub max_retry_ms: SseRetryMs,
 }
 
 impl Default for SseReconnectConfig {
@@ -176,8 +251,8 @@ impl Default for SseReconnectConfig {
         Self {
             enabled: true,
             max_reconnects: 5,
-            default_retry_ms: 1_000,
-            max_retry_ms: 30_000,
+            default_retry_ms: SseRetryMs(1_000),
+            max_retry_ms: SseRetryMs(30_000),
         }
     }
 }
@@ -190,8 +265,8 @@ impl SseReconnectConfig {
         Self {
             enabled: false,
             max_reconnects: 0,
-            default_retry_ms: 1_000,
-            max_retry_ms: 30_000,
+            default_retry_ms: SseRetryMs(1_000),
+            max_retry_ms: SseRetryMs(30_000),
         }
     }
 
@@ -215,7 +290,7 @@ impl SseReconnectConfig {
     #[must_use]
     #[inline]
     pub const fn with_default_retry_ms(mut self, default_retry_ms: u64) -> Self {
-        self.default_retry_ms = default_retry_ms;
+        self.default_retry_ms = SseRetryMs(default_retry_ms);
         self
     }
 
@@ -223,7 +298,7 @@ impl SseReconnectConfig {
     #[must_use]
     #[inline]
     pub const fn with_max_retry_ms(mut self, max_retry_ms: u64) -> Self {
-        self.max_retry_ms = max_retry_ms;
+        self.max_retry_ms = SseRetryMs(max_retry_ms);
         self
     }
 
@@ -236,14 +311,14 @@ impl SseReconnectConfig {
     pub const fn delay_ms_for_attempt(&self, attempt: u32, server_retry_ms: Option<u64>) -> u64 {
         let base = match server_retry_ms {
             Some(ms) => ms,
-            None => self.default_retry_ms,
+            None => self.default_retry_ms.0,
         };
         let shift = attempt.saturating_sub(1);
         let clamped_shift = if shift > 30 { 30 } else { shift };
         let factor = 1u64 << clamped_shift;
         let raw = base.saturating_mul(factor);
-        let upper = if self.max_retry_ms > base {
-            self.max_retry_ms
+        let upper = if self.max_retry_ms.0 > base {
+            self.max_retry_ms.0
         } else {
             base
         };

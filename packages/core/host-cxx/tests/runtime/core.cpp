@@ -467,21 +467,23 @@ void test_event_bits() {
   static_assert(event_set_bit(NV_INTERACTION_EVENT_PRESS) == NV_INTERACTION_EVENT_SET_PRESS);
   static_assert(event_set_bit(NV_INTERACTION_EVENT_WHEEL) == NV_INTERACTION_EVENT_SET_WHEEL);
   static_assert(event_set_bit(NV_INTERACTION_EVENT_POINTER_CANCEL) == NV_INTERACTION_EVENT_SET_POINTER_CANCEL);
+  static_assert(event_set_bit(NV_INTERACTION_EVENT_PASTE) == NV_INTERACTION_EVENT_SET_PASTE);
   static_assert(event_set_bit(NV_SCROLL_EVENT_SCROLL) == NV_SCROLL_EVENT_SET_SCROLL);
   static_assert(event_set_bit(NV_SCROLL_EVENT_SNAP) == NV_SCROLL_EVENT_SET_SNAP);
   static_assert(event_set_bit(NV_SCROLL_EVENT_PREPARE) == NV_SCROLL_EVENT_SET_PREPARE);
   static_assert(event_set_bit(NV_LAYOUT_EVENT_LAYOUT) == NV_LAYOUT_EVENT_SET_LAYOUT);
   static_assert(event_set_bit(NV_LAYOUT_EVENT_RESIZE) == NV_LAYOUT_EVENT_SET_RESIZE);
-  CHECK(event_set_bit(static_cast<NvInteractionEvent>(13)) == 0u);
+  static_assert(event_set_bit(NV_LAYOUT_EVENT_VISIBILITY) == NV_LAYOUT_EVENT_SET_VISIBILITY);
+  CHECK(event_set_bit(static_cast<NvInteractionEvent>(18)) == 0u);
   CHECK(event_set_bit(static_cast<NvScrollEvent>(3)) == 0u);
-  CHECK(event_set_bit(static_cast<NvLayoutEvent>(2)) == 0u);
+  CHECK(event_set_bit(static_cast<NvLayoutEvent>(3)) == 0u);
   uint32_t all_int = 0u;
-  for (uint32_t k = 0u; k <= static_cast<uint32_t>(NV_INTERACTION_EVENT_POINTER_CANCEL); ++k) {
+  for (uint32_t k = 0u; k <= static_cast<uint32_t>(NV_INTERACTION_EVENT_PASTE); ++k) {
     const uint32_t bit = event_set_bit(static_cast<NvInteractionEvent>(k));
     CHECK(bit != 0u && (bit & (bit - 1u)) == 0u);
     all_int |= bit;
   }
-  CHECK(all_int == (1u << 13u) - 1u);
+  CHECK(all_int == (1u << 18u) - 1u);
 }
 
 void test_display_none_and_closed_overlay_are_hidden() {

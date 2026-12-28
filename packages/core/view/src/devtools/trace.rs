@@ -7,7 +7,7 @@
 
 use core::num::NonZeroU32;
 
-use nativeview_reactive::{parent_scope_of, ScopeId};
+use nativeview_reactive::{ScopeId, parent_scope_of};
 use nativeview_store::{NodeId, NodeSlotTable};
 use rustc_hash::FxHashMap;
 
@@ -123,7 +123,10 @@ impl ComponentTrace {
         parent_scope: ScopeId,
         parent_node: NodeId,
     ) -> ComponentId {
-        self.mounted = self.mounted.checked_add(1).expect("fewer than 2^32 components mount");
+        self.mounted = self
+            .mounted
+            .checked_add(1)
+            .expect("fewer than 2^32 components mount");
         let id = ComponentId(NonZeroU32::new(self.mounted).expect("counted from 1"));
         let parent = self
             .active_stack

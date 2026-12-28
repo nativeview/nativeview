@@ -57,12 +57,17 @@ struct NodeSemantics {
   std::string labelled_by;
   std::string described_by;
   std::string active_descendant;
+  uint32_t pos_in_set = 0u;
+  uint32_t set_size = 0u;
 
   friend bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept;
 };
 
 [[nodiscard]] NodeSemantics node_semantics(const host::NodeData& node,
                                            std::optional<host::AriaRelations> relations = std::nullopt);
+void fill_computed_accessible_name(NodeSemantics& sem, const host::SceneReader& scene,
+                                   const host::SceneTables& tables, const host::NodeData& node,
+                                   const std::optional<host::AriaRelations>& relations);
 
 [[nodiscard]] QAccessible::State accessible_state(const NodeSemantics& s) noexcept;
 /// Accessible value: `value_text`, else `value_now` when finite, else empty.

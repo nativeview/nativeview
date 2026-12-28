@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -105,7 +104,7 @@ fun NvImage(
         if (resolved != null) {
             val quality = filterQuality(sampling, resolved.width, resolved.height, reqW, reqH)
             val painter = remember(resolved, framing, quality) {
-                FramedBitmapPainter(resolved.asImageBitmap(), framing, quality)
+                FramedBitmapPainter(resolved, framing, quality)
             }
             Image(
                 painter = painter,

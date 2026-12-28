@@ -13,7 +13,7 @@ use nativeview_engine::devtools::{
     NodeDetailInfo, PluginSurfaceFrame, ReactiveGraphWire, TimelineSnapshot, TreeSnapshot,
     WarningEntry, WireValue,
 };
-use nativeview_reactive::{untrack, LocalSignal};
+use nativeview_reactive::{LocalSignal, untrack};
 
 use crate::a11y::OsA11yTreeSnapshot;
 use crate::dock::DevToolsDockMode;
@@ -79,6 +79,10 @@ pub struct DevToolsCallbacks {
     pub on_reconnect: Option<ReconnectFn>,
     /// Initial detached remote endpoint metadata shown on Frame 1.
     pub initial_remote: Option<RemoteConnectionInfo>,
+    /// `true` when the host forwards `HotPatchMsg::DevStatus` into [`DevToolsState::report_dev_status`].
+    pub has_dev_status_channel: bool,
+    /// Optional poller returning queued `HotPatchMsg::DevStatus` messages from a WS transport.
+    pub poll_dev_statuses: Option<Rc<dyn Fn() -> Vec<String>>>,
 }
 
 /// Active inline field editor draft (`table`, `field`, `raw_text`).
@@ -251,16 +255,9 @@ impl DevToolsState {
                     }
                 }
                 self.source_refreshed();
-                self.overlay_flags.set(snap.overlay_flags);
-                let host_sel = snap
-                    .selected_node
-                    .filter(|id| snap.nodes.iter().any(|n| n.node_id == *id));
+                self.overlay_flags.set(snap.overlay_flags.bits());
                 let cur_sel = untrack(|| self.selected_id.get());
-                let next_sel = cur_sel
-                    .filter(|id| snap.nodes.iter().any(|n| n.node_id == *id))
-                    .or(host_sel)
-                    .or_else(|| snap.nodes.first().map(|n| n.node_id));
-                self.tree.set(Some(snap));
+                let next_sel = self.apply_tree_refresh_selection(snap, cur_sel);
                 self.status_error.set(None);
                 if next_sel != cur_sel {
                     self.selected_id.set(next_sel);
@@ -374,6 +371,7 @@ impl DevToolsState {
 
     /// Selects `node_id`, pins it in the host overlay, expands its ancestors, and loads its detail.
     pub fn select_node(&self, node_id: u32) {
+        self.clear_pending_focus();
         self.expand_ancestors(node_id);
         self.selected_id.set(Some(node_id));
         self.editing.set(None);
@@ -469,8 +467,11 @@ impl DevToolsState {
             let Some(tree) = self.tree.get() else {
                 return out;
             };
-            let parent_map: BTreeMap<u32, u32> =
-                tree.nodes.iter().map(|n| (n.node_id, n.parent_id)).collect();
+            let parent_map: BTreeMap<u32, u32> = tree
+                .nodes
+                .iter()
+                .map(|n| (n.node_id.raw(), n.parent_id.raw()))
+                .collect();
             let mut cur = node_id;
             for _ in 0..128 {
                 let Some(&p) = parent_map.get(&cur) else {
@@ -594,13 +595,13 @@ impl DevToolsState {
         };
         let next = detail.forced_pseudo ^ bit;
         match self.request(&DevToolsRequest::SetForcedPseudo {
-            node_id: detail.node_id,
+            node_id: detail.node_id.raw(),
             pseudo_mask: next,
         }) {
             DevToolsResponse::Ack { message, .. } => {
                 self.status_error.set(None);
                 self.status_note.set(Some(message));
-                self.fetch_detail(detail.node_id);
+                self.fetch_detail(detail.node_id.raw());
             }
             DevToolsResponse::Error { message, .. } => {
                 self.status_error.set(Some(message));
@@ -635,5 +636,9 @@ impl DevToolsState {
 
     pub(crate) fn has_close_callback(&self) -> bool {
         self.callbacks.on_close.is_some()
+    }
+
+    pub(crate) fn callbacks(&self) -> &DevToolsCallbacks {
+        &self.callbacks
     }
 }

@@ -2,7 +2,7 @@
 
 use nativeview_store::{NvTable, Res, Rgba, WordEnum};
 
-use super::resources::{BackgroundFillRes, BoxBorders, BoxShadows, MaskImageRes};
+use super::resources::{BackgroundFillRes, BoxBorders, BoxShadows, MaskImageRes, TextHighlights};
 use super::ColorSchemeHint;
 use crate::filter::FilterListRes;
 use crate::shape::{BoxShapeRes, CornerKind};
@@ -55,6 +55,19 @@ pub enum CornerCurve {
     Circular = 0,
     /// Continuous G2 curvature squircle (`kCACornerCurveContinuous` / CSS `corner-shape: squircle`).
     Continuous = 1,
+}
+
+/// Controls whether a box uses explicit radii or computes concentric radii from its enclosing
+/// rounded container (`Visual::corner_radius_mode`, packed into W8 bit 12).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum CornerRadiusMode {
+    /// Use explicit `border_radius` / `border_shape` corners (default).
+    #[default]
+    Explicit = 0,
+    /// Derive per-corner radii concentrically from the enclosing rounded container or hardware
+    /// display corners (`(outer - inset).max(border_radius)`).
+    Concentric = 1,
 }
 
 /// Composable uniform corner shape keyword packed into `Visual` W8 (CSS `corner-shape`).
@@ -299,6 +312,10 @@ pub struct Visual {
     /// When `true`, `border_shape` `BoxShape::Rect` corners encode logical `[SS, SE, EE, ES]` and mirror horizontally in RTL (packs into `visibility`'s paint word).
     #[effect(paint)]
     pub corners_logical: bool,
+    /// Whether corner radii are explicit or concentrically derived from the enclosing container (packs into `visibility`'s paint word, W8 bit 12).
+    #[effect(paint)]
+    #[witness(crate::usage::CONCENTRIC_CORNERS)]
+    pub corner_radius_mode: CornerRadiusMode,
     /// Optional per-side borders and decoupled layout-neutral focus ring (`nv.res.box_borders`).
     #[effect(layout, paint)]
     #[witness(crate::usage::BOX_BORDERS)]
@@ -345,6 +362,10 @@ pub struct Visual {
     #[effect(paint)]
     #[witness(crate::usage::MASK_IMAGE)]
     pub mask_image: Res<MaskImageRes>,
+    /// Optional active text selection & find-in-page highlight spans (`nv.res.text_highlights`).
+    #[effect(paint)]
+    #[witness(crate::usage::TEXT_HIGHLIGHTS)]
+    pub text_highlights: Res<TextHighlights>,
 }
 
 /// Outward paint/damage expansion beyond a node's border box caused by an outline.

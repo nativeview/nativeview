@@ -16,6 +16,7 @@
 #define NV_PATH_VERB_LINE_TO ((uint8_t)1)
 #define NV_PATH_VERB_CUBIC_TO ((uint8_t)2)
 #define NV_PATH_VERB_CLOSE ((uint8_t)3)
+#define NV_BOX_SHAPE_TAG_PATH_NONZERO ((uint32_t)8)
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,8 @@ NV_RUNTIME_API uint8_t nv_box_shape_resolve(const uint8_t* shape_bytes, uint32_t
 NV_RUNTIME_API uint8_t nv_box_shape_contains_point(const uint8_t* shape_bytes, uint32_t shape_len, float px, float py,
                                                    float width, float height);
 NV_RUNTIME_API uint8_t nv_box_shape_offsets_exactly(const uint8_t* shape_bytes, uint32_t shape_len);
+NV_RUNTIME_API uint8_t nv_box_shape_rect_radii(const uint8_t* shape_bytes, uint32_t shape_len, float width,
+                                               float height, float* out_radii);
 
 #ifdef __cplusplus
 }  // extern "C"
@@ -88,17 +91,33 @@ template <typename SinkFn>
   return true;
 }
 
+/// Decodes the leading little-endian tag word of a 4-byte-aligned `nv.res.box_shape` payload,
+/// returning `0` when the buffer is null, truncated, or unaligned.
+[[nodiscard]] inline uint32_t box_shape_tag(const uint8_t* bytes, size_t len) noexcept {
+  if (bytes == nullptr || len < 4u || (len & 3u) != 0u) return 0u;
+  return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8u) |
+         (static_cast<uint32_t>(bytes[2]) << 16u) | (static_cast<uint32_t>(bytes[3]) << 24u);
+}
+
 /// Returns `true` when `bytes[..len]` is a non-empty, 4-byte-aligned, non-`None` (`tag != 0`)
 /// `nv.res.box_shape` payload.
 [[nodiscard]] inline bool box_shape_active(const uint8_t* bytes, size_t len) noexcept {
-  if (bytes == nullptr || len < 4u || (len & 3u) != 0u) return false;
-  const uint32_t tag = static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8u) |
-                       (static_cast<uint32_t>(bytes[2]) << 16u) | (static_cast<uint32_t>(bytes[3]) << 24u);
-  return tag != 0u;
+  return box_shape_tag(bytes, len) != 0u;
 }
 
 [[nodiscard]] inline bool box_shape_active(std::span<const uint8_t> bytes) noexcept {
   return box_shape_active(bytes.data(), bytes.size());
+}
+
+/// Returns `true` when `bytes[..len]` is a `BoxShape::Path` authored with the `NonZero` winding
+/// fill rule (`TAG_PATH_NONZERO = 8`, the CSS `clip-path: path(...)` default); all other active
+/// shapes use `EvenOdd`.
+[[nodiscard]] inline bool box_shape_is_nonzero(const uint8_t* bytes, size_t len) noexcept {
+  return box_shape_tag(bytes, len) == NV_BOX_SHAPE_TAG_PATH_NONZERO;
+}
+
+[[nodiscard]] inline bool box_shape_is_nonzero(std::span<const uint8_t> bytes) noexcept {
+  return box_shape_is_nonzero(bytes.data(), bytes.size());
 }
 
 /// `true` when the shape honours `inset_px` exactly (all shapes except `BoxShape::Path`), so an
@@ -106,6 +125,20 @@ template <typename SinkFn>
 [[nodiscard]] inline bool box_shape_offsets_exactly(std::span<const uint8_t> bytes) noexcept {
   return bytes.size() <= static_cast<size_t>(UINT32_MAX) &&
          nv_box_shape_offsets_exactly(bytes.data(), static_cast<uint32_t>(bytes.size())) != 0;
+}
+
+/// Extracts per-corner radii `[TL, TR, BR, BL]` from a rect-like (`Rect`, `Inset`, `Capsule`)
+/// `nv.res.box_shape` payload for box `(w, h)`. Sets `out_continuous` when any corner uses a
+/// continuous/superellipse curve (`status == 2`); returns `false` for non-rect or invalid shapes.
+[[nodiscard]] inline bool box_shape_rect_radii(std::span<const uint8_t> bytes, float w, float h,
+                                               float (&out_radii)[4], bool& out_continuous) noexcept {
+  out_radii[0] = out_radii[1] = out_radii[2] = out_radii[3] = 0.0f;
+  out_continuous = false;
+  if (bytes.size() > static_cast<size_t>(UINT32_MAX)) return false;
+  const uint8_t st = nv_box_shape_rect_radii(bytes.data(), static_cast<uint32_t>(bytes.size()), w, h, out_radii);
+  if (st == 0u) return false;
+  out_continuous = (st == 2u);
+  return true;
 }
 
 /// Evaluates whether local point `(px, py)` inside `(0..w, 0..h)` lies within `bytes[..len]`.

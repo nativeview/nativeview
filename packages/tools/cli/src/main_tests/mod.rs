@@ -1,5 +1,6 @@
 mod deploy;
 mod release;
+mod run_route;
 mod subcommands;
 
 use std::path::PathBuf;

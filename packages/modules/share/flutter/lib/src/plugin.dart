@@ -124,7 +124,12 @@ final class FlutterShareAdapter implements SharePlatformAdapter {
             'title': payload.title,
             'text': payload.text,
             'url': payload.url,
-            'filePaths': List<String>.of(payload.filePaths),
+            'filePaths': payload.filePaths,
+            if (payload.attachment case final file?) ...{
+              'fileName': file.name,
+              'mimeType': file.mimeType,
+              'bytes': file.data,
+            },
             'subject': payload.subject,
           },
         );

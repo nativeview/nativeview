@@ -9,9 +9,11 @@
 mod adaptive;
 mod chunks;
 mod early_start;
+mod image;
 mod island;
 mod island_loader;
 mod policy;
+mod soft_nav;
 mod url;
 
 use nativeview_codec::json::push_string;
@@ -26,9 +28,11 @@ pub use self::chunks::initial_chunks_statement;
 pub use self::early_start::{
     EarlyCacheMode, EarlyCredentials, EarlyFetchMethod, EarlyFetchSpec, EarlySyncSpec,
 };
+pub use self::image::ImagePreloadSpec;
 pub use self::island::{IslandAssetSpec, WebHydrationMode};
 pub use self::island_loader::{IslandBootstrapOptions, render_island_bootstrap_script};
 pub use self::policy::{PreconnectOrigin, SpeculationPolicy};
+pub use self::soft_nav::SoftNavigationPolicy;
 pub(crate) use self::url::normalize_origin_url;
 
 /// Shared web boot optimization plan consumed by standalone HTML rewriting, hosting adapters,
@@ -58,10 +62,12 @@ pub struct WebBootPlan {
     /// Optional server-side [`DeviceTier`] from HTTP Client Hints (`Constrained` disables
     /// speculation and skips non-critical manifest preloads).
     pub device_tier: Option<DeviceTier>,
-    /// Route-scoped split chunk IDs mounted on Frame 0 for this page (preloaded in parallel with
-    /// Primary WASM and instantiated before Frame 0 hydrates so SSR routes have 0 hydration
-    /// mismatches).
+    /// Route-scoped split chunk IDs mounted on Frame 0 for this page.
     pub initial_chunks: Vec<String>,
+    /// Optional responsive LCP image `<link rel="preload" as="image" imagesrcset="...">` specs.
+    pub image_preloads: Vec<ImagePreloadSpec>,
+    /// Progressive client-side soft-navigation policy (defaults to [`SoftNavigationPolicy::Auto`]).
+    pub soft_navigation: SoftNavigationPolicy,
 }
 
 impl WebBootPlan {
@@ -81,6 +87,8 @@ impl WebBootPlan {
             adaptive_boot: AdaptiveBootPolicy::default(),
             device_tier: None,
             initial_chunks: Vec::new(),
+            image_preloads: Vec::new(),
+            soft_navigation: SoftNavigationPolicy::Auto,
         }
     }
 
@@ -101,6 +109,8 @@ impl WebBootPlan {
             adaptive_boot: AdaptiveBootPolicy::default(),
             device_tier: None,
             initial_chunks: Vec::new(),
+            image_preloads: Vec::new(),
+            soft_navigation: SoftNavigationPolicy::Auto,
         }
     }
 
@@ -476,6 +486,7 @@ impl WebBootPlan {
                 entries.push(entry);
             }
         }
+        self.append_image_preload_entries(&mut entries);
         if let Some(href) = self.resolved_favicon_href() {
             let escaped = escape_attr(&href);
             let tag = match nativeview_codec::media_type::for_url(&href).filter(|m| m.starts_with("image/")) {

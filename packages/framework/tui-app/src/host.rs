@@ -308,6 +308,31 @@ impl AppHost {
         }
     }
 
+    /// Emits any pending host-computed edit geometry events (such as caret/selection bounding
+    /// rects) from the TUI backend into `batch` and dispatches them to the app.
+    pub(crate) fn flush_edit_geometry_events(
+        &mut self,
+        ts: nativeview_abi::TimestampUs,
+        batch: &mut EventBatchBuf,
+        close_buf: &mut EventBatchBuf,
+    ) -> bool {
+        batch.clear();
+        {
+            let (store, backend) = self.store_and_backend();
+            nativeview_backend_tui::RetainedEditHost::sync_edit_geometry_events(
+                backend,
+                store,
+                nativeview_abi::SurfaceId::ROOT,
+                ts,
+                batch,
+            );
+        }
+        if batch.is_empty() {
+            return false;
+        }
+        self.dispatch_events_with_close(batch, close_buf).0
+    }
+
     pub(crate) fn dispatch_events_with_close(
         &mut self,
         batch: &EventBatchBuf,

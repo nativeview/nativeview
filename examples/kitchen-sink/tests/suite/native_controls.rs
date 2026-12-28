@@ -280,7 +280,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             .try_row::<SelectTable>(sel_id)
             .unwrap()
             .selected_index(),
-        -1
+        nativeview_select::SelectIndex::NONE
     );
     {
         let mut batch = EventBatchBuf::new();
@@ -294,7 +294,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .try_row::<SelectTable>(sel_id)
                 .unwrap()
                 .selected_index(),
-            -1,
+            nativeview_select::SelectIndex::NONE,
             "disabled option index 2 and out-of-bounds index 99 must be rejected"
         );
         assert!(status_text(&app).contains("select=none"));
@@ -310,7 +310,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .try_row::<SelectTable>(sel_id)
                 .unwrap()
                 .selected_index(),
-            1
+            nativeview_select::SelectIndex(1)
         );
         assert!(status_text(&app).contains("select=linux"));
         assert!(
@@ -326,7 +326,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         let store = app.surface().store();
         assert_eq!(
             store.try_row::<SelectTable>(sel_id).unwrap().selected_index(),
-            3,
+            nativeview_select::SelectIndex(3),
             "selecting Windows in styled Select must update NativeSelect selected_index to 3"
         );
         assert!(
@@ -420,7 +420,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             .try_row::<SegmentedControlTable>(seg_id)
             .unwrap()
             .selected_index(),
-        0
+        nativeview_segmented_control::SegmentIndex(0)
     );
     {
         let mut batch = EventBatchBuf::new();
@@ -434,7 +434,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .try_row::<SegmentedControlTable>(seg_id)
                 .unwrap()
                 .selected_index(),
-            0,
+            nativeview_segmented_control::SegmentIndex(0),
             "disabled segment index 3 and out-of-bounds index 9 must be rejected"
         );
         assert!(status_text(&app).contains("segment=day "));
@@ -450,7 +450,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .try_row::<SegmentedControlTable>(seg_id)
                 .unwrap()
                 .selected_index(),
-            1
+            nativeview_segmented_control::SegmentIndex(1)
         );
         let styled_week = store.get_by_test_id("ks-styled-segmented-week").unwrap();
         assert_eq!(
@@ -470,7 +470,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
                 .try_row::<SegmentedControlTable>(seg_id)
                 .unwrap()
                 .selected_index(),
-            2,
+            nativeview_segmented_control::SegmentIndex(2),
             "pressing styled Month segment must update NativeSegmentedControl to index 2"
         );
         assert!(status_text(&app).contains("segment=month "));
@@ -493,7 +493,13 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         assert!(app.dispatch_events(batch.as_validated()));
         app.commit_to(FrameId(275), &mut headless).unwrap();
         let store = app.surface().store();
-        assert_eq!(store.try_row::<SegmentedControlTable>(seg_id).unwrap().selected_index(), 0);
+        assert_eq!(
+            store
+                .try_row::<SegmentedControlTable>(seg_id)
+                .unwrap()
+                .selected_index(),
+            nativeview_segmented_control::SegmentIndex(0)
+        );
         let styled_day = store.get_by_test_id("ks-styled-segmented-day").unwrap();
         assert_eq!(store.try_row::<Interaction>(styled_day).unwrap().tab_index(), Some(0));
     }

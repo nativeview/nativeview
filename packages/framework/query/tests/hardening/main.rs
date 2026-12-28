@@ -8,7 +8,7 @@ mod committed_and_remote_clear;
 mod entity;
 mod entity_server_ops;
 mod outbox;
-mod query_realtime;
+mod realtime;
 
 use std::collections::BTreeMap;
 

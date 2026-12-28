@@ -11,6 +11,7 @@
 mod ambient;
 mod fingerprint;
 
+use core::panic::Location;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,25 +19,25 @@ use std::rc::Rc;
 use nativeview_abi::ColorRgba;
 use nativeview_interop::traits::TraitScopeContext;
 use nativeview_reactive::{
-    create_child_scope, create_effect_in_scope, create_effect_with_payload_in_scope,
-    current_scope_id, in_scope, on_node_cleanup_in_scope, provide_context_in_scope,
-    try_use_context, untrack, LocalSignal, ReadSignal,
+    LocalSignal, ReadSignal, create_child_scope, create_child_scope_at, create_effect_in_scope,
+    create_effect_with_payload_in_scope, current_scope_id, in_scope, on_node_cleanup_in_scope,
+    provide_context_in_scope, try_use_context, untrack,
 };
 use nativeview_store::TokenPaletteId;
 use nativeview_style::{
     IntoColorExpr, LengthExpr, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
 };
 
-pub(crate) use self::ambient::{
-    ambient_theme_values, provide_ambient_style_env_in_scope, synthesize_ambient_style_env,
-    AmbientStyleEnvMemo,
-};
 use self::ambient::mount_ambient_theme_signal;
+pub(crate) use self::ambient::{
+    AmbientStyleEnvMemo, ambient_theme_values, provide_ambient_style_env_in_scope,
+    synthesize_ambient_style_env,
+};
 use self::fingerprint::{
-    opt_style_env_bits_eq, style_env_bits_eq, theme_values_content_eq, ThemeEpochLedger,
+    ThemeEpochLedger, opt_style_env_bits_eq, style_env_bits_eq, theme_values_content_eq,
 };
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::prop::{IntoOptProp, IntoProp, OptProp, Prop};
 use crate::view::{AnyView, IntoAnyView, View};
 
@@ -191,15 +192,26 @@ pub fn use_length_token(len: LengthExpr) -> f32 {
     match len {
         LengthExpr::Px(v) | LengthExpr::Pct(v) => {
             let max = nativeview_abi::num::MAX_STYLE_SCALAR;
-            if v.is_finite() { v.clamp(-max, max) } else { 0.0 }
+            if v.is_finite() {
+                v.clamp(-max, max)
+            } else {
+                0.0
+            }
         }
         LengthExpr::SafeArea(edge) => use_style_env().safe_inset(edge),
         LengthExpr::KeyboardBottom => use_style_env().sanitized_keyboard_bottom(),
         LengthExpr::Hairline => use_style_env().hairline_px(),
-        LengthExpr::CalcAdd { base_safe, offset_px } => {
+        LengthExpr::CalcAdd {
+            base_safe,
+            offset_px,
+        } => {
             let env = use_style_env();
             let max = nativeview_abi::num::MAX_STYLE_SCALAR;
-            let off = if offset_px.is_finite() { offset_px.clamp(-max, max) } else { 0.0 };
+            let off = if offset_px.is_finite() {
+                offset_px.clamp(-max, max)
+            } else {
+                0.0
+            };
             (env.safe_inset(base_safe) + off).max(0.0)
         }
         LengthExpr::Radius(_) | LengthExpr::Custom { .. } => {
@@ -225,9 +237,11 @@ pub struct ScopedTheme {
     env: OptProp<StyleEnv>,
     theme_id: Option<Cow<'static, str>>,
     children: AnyView,
+    place: &'static Location<'static>,
 }
 
 impl Default for ScopedTheme {
+    #[track_caller]
     #[inline]
     fn default() -> Self {
         Self::builder()
@@ -236,6 +250,7 @@ impl Default for ScopedTheme {
 
 impl ScopedTheme {
     /// Creates a [`ScopedTheme`] with an explicit static or reactive [`ThemeValues`] base.
+    #[track_caller]
     #[must_use]
     #[inline]
     pub fn new<M>(theme: impl IntoProp<ThemeValues, M>) -> Self {
@@ -244,6 +259,7 @@ impl ScopedTheme {
 
     /// Creates a [`ScopedTheme`] layering a partial [`ThemeOverride`] on top of the nearest
     /// ancestor [`ScopedTheme`] (or ambient theme fallback).
+    #[track_caller]
     #[must_use]
     #[inline]
     pub fn with_override<M>(override_with: impl IntoOptProp<ThemeOverride, M>) -> Self {
@@ -251,6 +267,7 @@ impl ScopedTheme {
     }
 
     /// Creates a [`ScopedTheme`] overriding only the active [`StyleEnv`] for its subtree.
+    #[track_caller]
     #[must_use]
     #[inline]
     pub fn with_env<M>(env: impl IntoOptProp<StyleEnv, M>) -> Self {
@@ -258,6 +275,7 @@ impl ScopedTheme {
     }
 
     /// Builder entrypoint used by the `view!` macro (`ScopedTheme(...) { ... }`).
+    #[track_caller]
     #[must_use]
     #[inline]
     pub fn builder() -> Self {
@@ -267,6 +285,7 @@ impl ScopedTheme {
             env: OptProp::default(),
             theme_id: None,
             children: AnyView::empty(),
+            place: Location::caller(),
         }
     }
 
@@ -332,7 +351,7 @@ impl ScopedTheme {
 impl View for ScopedTheme {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let parent_scope = try_use_context::<ThemeScope>();
-        let Some(effect_scope) = create_child_scope(current_scope_id()) else {
+        let Some(effect_scope) = create_child_scope_at(current_scope_id(), self.place) else {
             return;
         };
 
@@ -341,8 +360,10 @@ impl View for ScopedTheme {
         let owns_palette = !(self.theme.is_none()
             && matches!(self.override_with, OptProp::Static(None))
             && parent_scope.is_some());
-        let is_static_palette =
-            matches!((&self.theme, &self.override_with), (Some(Prop::Static(_)), OptProp::Static(_)));
+        let is_static_palette = matches!(
+            (&self.theme, &self.override_with),
+            (Some(Prop::Static(_)), OptProp::Static(_))
+        );
 
         let theme_sig = match (self.theme, self.override_with) {
             // Inherit parent theme directly with zero extra effects when neither theme nor override
@@ -366,7 +387,9 @@ impl View for ScopedTheme {
             (theme_opt, override_prop) => {
                 let parent_theme = parent_scope.as_ref().map(|p| p.theme);
                 let mut initial = in_scope(effect_scope, || {
-                    untrack(|| resolve_scoped_theme(parent_theme, theme_opt.as_ref(), &override_prop))
+                    untrack(|| {
+                        resolve_scoped_theme(parent_theme, theme_opt.as_ref(), &override_prop)
+                    })
                 });
                 let ledger = RefCell::new(ThemeEpochLedger::new());
                 ledger.borrow_mut().reconcile(&mut initial, &cache.borrow());
@@ -376,7 +399,9 @@ impl View for ScopedTheme {
                     let mut next =
                         resolve_scoped_theme(parent_theme, theme_opt.as_ref(), &override_prop);
                     if sig.with_untracked(|cur| !theme_values_content_eq(cur, &next)) {
-                        ledger.borrow_mut().reconcile(&mut next, &cache_for_effect.borrow());
+                        ledger
+                            .borrow_mut()
+                            .reconcile(&mut next, &cache_for_effect.borrow());
                         let _ = sig.try_set(next);
                     }
                 });
@@ -386,9 +411,9 @@ impl View for ScopedTheme {
 
         let env_sig = match self.env {
             OptProp::Static(None) => parent_scope.as_ref().and_then(|p| p.env),
-            OptProp::Static(Some(env_val)) => {
-                Some(ScopedEnvSource::Always(LocalSignal::new_in_scope(effect_scope, env_val)))
-            }
+            OptProp::Static(Some(env_val)) => Some(ScopedEnvSource::Always(
+                LocalSignal::new_in_scope(effect_scope, env_val),
+            )),
             OptProp::SignalSome(src) => {
                 let initial = in_scope(effect_scope, || untrack(|| src.get()));
                 let sig = LocalSignal::new_in_scope(effect_scope, initial);
@@ -419,7 +444,8 @@ impl View for ScopedTheme {
         let palette_id = if !owns_palette {
             parent_scope.as_ref().and_then(|p| p.palette_id)
         } else {
-            let initial_colors = in_scope(effect_scope, || untrack(|| theme_sig.with(|t| t.colors)));
+            let initial_colors =
+                in_scope(effect_scope, || untrack(|| theme_sig.with(|t| t.colors)));
             let pid = if let Some(ref parent) = parent_scope {
                 let p = cx.tx.alloc_scoped_token_palette(
                     parent.palette_id,

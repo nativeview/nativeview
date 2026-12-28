@@ -15,6 +15,7 @@
 #include <nv_host_modules.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/launch_options.hpp>
+#include <nv/os_modules/apple_splash_hooks.hpp>
 
 #include <optional>
 #include <string>
@@ -109,7 +110,7 @@ BOOL attach_surface_with_props(NvAppKitSurfaceView* root_view,
                                NSError** out_error);
 #endif
 
-void attach_splash_window(void* window) noexcept;
-void notify_splash_first_frame() noexcept;
+using nv::os_modules::apple_splash::attach_splash_window;
+using nv::os_modules::apple_splash::notify_splash_first_frame;
 
 }  // namespace nv::macos

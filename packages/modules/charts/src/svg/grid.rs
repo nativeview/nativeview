@@ -11,19 +11,25 @@ use crate::treemap::treemap_pill_vertical;
 use crate::ChartSelection;
 
 fn write_web_tile_open(
-    group_idx: usize,
-    item_idx: usize,
-    label: &str,
-    detail: &str,
+    idx: (usize, usize),
+    labels: (&str, &str),
+    value: f32,
+    anchor: (f32, f32),
     opts: WebSvgOptions,
+    hovered: Option<ChartSelection>,
     out: &mut String,
 ) {
-    let is_selected = group_idx <= u16::MAX as usize
-        && item_idx <= u16::MAX as usize
-        && opts.selected == Some(ChartSelection::new(group_idx as u16, item_idx as u16));
+    let (group_idx, item_idx) = idx;
+    let (label, detail) = labels;
+    let (ax, ay) = anchor;
+    let cur = (group_idx <= u16::MAX as usize && item_idx <= u16::MAX as usize)
+        .then(|| ChartSelection::new(group_idx as u16, item_idx as u16));
+    let is_selected = cur.is_some() && cur == opts.selected;
+    let is_hovered = cur.is_some() && cur == hovered;
     let _ = write!(
         out,
-        "<g class=\"nv-ch-tile\" tabindex=\"0\" data-nv-chart-group=\"{group_idx}\" data-nv-chart-item=\"{item_idx}\""
+        "<g class=\"nv-ch-tile\"{} data-nv-chart-group=\"{group_idx}\" data-nv-chart-item=\"{item_idx}\" data-nv-chart-val=\"{value:.4}\" data-nv-chart-ax=\"{ax:.1}\" data-nv-chart-ay=\"{ay:.1}\"",
+        if opts.interactive { " tabindex=\"0\"" } else { "" }
     );
     if opts.interactive {
         let pressed = if is_selected { "true" } else { "false" };
@@ -37,6 +43,9 @@ fn write_web_tile_open(
     }
     if is_selected {
         out.push_str(" data-selected=\"true\"");
+    }
+    if is_hovered {
+        out.push_str(" data-hovered=\"true\"");
     }
     out.push_str("><title>");
     write_xml_escaped(label, out);
@@ -52,6 +61,7 @@ pub(crate) fn emit_treemap(
     mode: ColorMode<'_>,
     plot: PlotRect,
     opts: WebSvgOptions,
+    hovered: Option<ChartSelection>,
     out: &mut String,
 ) {
     let layout = compute_treemap_for_spec(spec, plot);
@@ -158,7 +168,15 @@ pub(crate) fn emit_treemap(
             continue;
         }
         if mode.is_web() {
-            write_web_tile_open(tile.group_idx, tile.item_idx, &item.label, &item.detail, opts, out);
+            write_web_tile_open(
+                (tile.group_idx, tile.item_idx),
+                (&item.label, &item.detail),
+                item.weight,
+                (tx + tw * 0.5, ty + th * 0.5),
+                opts,
+                hovered,
+                out,
+            );
         }
         let _ = write!(
             out,
@@ -222,6 +240,7 @@ pub(crate) fn emit_heatmap(
     mode: ColorMode<'_>,
     plot: PlotRect,
     opts: WebSvgOptions,
+    hovered: Option<ChartSelection>,
     out: &mut String,
 ) {
     let layout = compute_heatmap_layout(spec, plot);
@@ -277,7 +296,15 @@ pub(crate) fn emit_heatmap(
                 (true, false) => (col_lbl, val_text),
                 (true, true) => (val_text, ""),
             };
-            write_web_tile_open(cell.row, cell.col, title_label, detail_label, opts, out);
+            write_web_tile_open(
+                (cell.row, cell.col),
+                (title_label, detail_label),
+                data.value,
+                (cell.x + cell.w * 0.5, cell.y + cell.h * 0.5),
+                opts,
+                hovered,
+                out,
+            );
         }
         let _ = write!(
             out,

@@ -1,5 +1,6 @@
 // `nv.text_input` Qt Quick `NativeViewComponent` plugin (`QQuickPaintedItem`): mounting, scene
 // sync, painting, and input-method queries. Editing and IME live in `QuickEdit.cpp`.
+#include "CaretRect.hpp"
 #include "QuickItem.hpp"
 
 #include <nv/qt/quick_item.hpp>
@@ -7,7 +8,9 @@
 #include <nv/text_input/hints.hpp>
 
 #include <QFontMetricsF>
+#include <QMetaObject>
 #include <QPainter>
+#include <QPointer>
 
 #include <algorithm>
 #include <memory>
@@ -34,7 +37,9 @@ NvQtQuickTextInputItem::NvQtQuickTextInputItem(QtQuickTextInputComponent* owner,
 
 void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, const QtTextStyle& style,
                                                 const QRectF& content_box, bool disabled,
-                                                const nv::text_input::DecodedTextInputSpans* decoded_spans) {
+                                                const nv::text_input::DecodedTextInputSpans* decoded_spans,
+                                                QQuickItem* root_item) {
+  root_item_ = root_item;
   bool dirty = false;
   const bool next_multiline = snap.effective_multiline();
   const bool next_secure = snap.effective_secure();
@@ -55,9 +60,16 @@ void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, c
     style_ = style;
     content_box_ = content_box;
     disabled_ = disabled;
+    ++layout_rev_;
     dirty = true;
   }
   listens_selection_change_ = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+  const bool wants_rect = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_RECT);
+  if (!wants_rect && listens_selection_rect_) {
+    selection_rect_.on_unsubscribed();
+    live_rect_cache_valid_ = false;
+  }
+  listens_selection_rect_ = wants_rect;
   const bool composing = composing_ || !preedit_.isEmpty();
   bool written = false;
   if (!composing &&
@@ -66,6 +78,7 @@ void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, c
     edit_ = nv::qt::scene_string(snap.value, multiline_);
     caret_ = static_cast<int>(edit_.size());
     anchor_ = caret_;
+    ++edit_rev_;
     dirty = true;
     written = true;
   }
@@ -78,6 +91,7 @@ void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, c
     const std::string_view source =
         use_raw_crlf ? std::string_view(snap.value) : std::string_view(displayed);
     if (sync_qt_spans(secure_, snap.spans_res, decoded_spans, source, style_.font, spans_, use_raw_crlf)) {
+      ++layout_rev_;
       dirty = true;
     }
   }
@@ -91,10 +105,32 @@ void NvQtQuickTextInputItem::sync_from_snapshot(const TextInputSnapshot& snap, c
     if (im_enabled_changed) queries |= Qt::ImEnabled;
     notify_input_method(queries);
   }
+  current_rect_query_gen_ = snap.rect_query_gen;
+  const bool run_query = selection_rect_.has_pending_query(snap.rect_query_gen);
+  const bool run_live = wants_rect && (focused_ || hasActiveFocus());
+  if (run_query || run_live) {
+    const uint32_t qs = snap.rect_query_start, qe = snap.rect_query_end, qg = snap.rect_query_gen;
+    const QPointer<NvQtQuickTextInputItem> guard(this);
+    QMetaObject::invokeMethod(this, [guard, run_query, run_live, qs, qe, qg] {
+      if (guard.isNull()) return;
+      if (run_query) guard->emit_selection_rect(qs, qe, qg);
+      if (!guard.isNull() && run_live) {
+        guard->emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+      }
+    }, Qt::QueuedConnection);
+  }
 }
 
 void NvQtQuickTextInputItem::on_focus() {
   focused_ = true;
+  if (listens_selection_rect_) {
+    const QPointer<NvQtQuickTextInputItem> guard(this);
+    QMetaObject::invokeMethod(this, [guard] {
+      if (!guard.isNull() && guard->listens_selection_rect_) {
+        guard->emit_selection_rect(nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
+      }
+    }, Qt::QueuedConnection);
+  }
   if (selection_.last_selection_gen() == 0u) {
     caret_ = static_cast<int>(edit_.size());
     anchor_ = caret_;
@@ -113,45 +149,65 @@ void NvQtQuickTextInputItem::paint(QPainter* p) {
   QtTextStyle style = style_;
   style.wrap = multiline_ ? host::TextWrap::BreakWord : host::TextWrap::None;
   style.max_lines = multiline_ ? 0 : 1;
-  const QString shown = secure_ ? QString(edit_.size(), QChar(0x2022)) : edit_;
-  const int caret = std::clamp(caret_, 0, static_cast<int>(shown.size()));
-  QString text = shown;
-  text.insert(caret, preedit_);
+  const int caret = std::clamp(caret_, 0, static_cast<int>(edit_.size()));
+  const int anchor = std::clamp(anchor_, 0, static_cast<int>(edit_.size()));
+  static const QList<QTextLayout::FormatRange> kEmptySpans;
+  const auto& active_spans = (!secure_ && spans_.active) ? spans_.formats : kEmptySpans;
+
+  QTextLayout tl;
+  QString shown;
+  int pre_len = 0;
+  build_qt_quick_text_layout(tl, edit_, preedit_, style, content, multiline_, secure_, caret, active_spans, true,
+                             shown, pre_len);
+  const qreal scroll_x = compute_qt_quick_scroll_x(tl, caret + pre_len, content, multiline_);
+  const QPointF draw_origin(content.left() - scroll_x, content.top());
+
   p->save();
   p->setClipRect(content);
-  if (text.isEmpty() && !placeholder_.isEmpty()) {
+  if (shown.isEmpty() && !placeholder_.isEmpty()) {
     QtTextStyle dim = style;
     dim.color.setAlphaF(style.color.alphaF() * 0.5f);
     (void)nv::qt::layout_text(placeholder_, dim, content.width(), p, content.topLeft());
-  } else if (!secure_ && spans_.active && !spans_.formats.isEmpty()) {
-    QString layout_str = text;
-    if (multiline_) layout_str.replace(QChar(u'\n'), QChar::LineSeparator);
-    const QList<QTextLayout::FormatRange> formats =
-        preedit_.isEmpty() ? spans_.formats
-                           : shift_format_ranges_for_preedit(spans_.formats, caret, static_cast<int>(preedit_.size()));
-    (void)layout_cache_.paint(layout_str, style, content.width(), p, content.topLeft(), formats);
   } else {
-    (void)nv::qt::layout_text(text, style, content.width(), p, content.topLeft());
+    if (focused_ && anchor != caret && pre_len == 0) {
+      const int lo = std::min(anchor, caret), hi = std::max(anchor, caret);
+      QColor sel_bg = style.color;
+      sel_bg.setAlphaF(std::max(0.15f, style.color.alphaF() * 0.25f));
+      for (int i = 0; i < tl.lineCount(); ++i) {
+        const QTextLine ln = tl.lineAt(i);
+        const int a = std::max(lo, ln.textStart()), b = std::min(hi, ln.textStart() + ln.textLength());
+        if (a >= b) continue;
+        float min_x = std::numeric_limits<float>::infinity(), max_x = -std::numeric_limits<float>::infinity();
+        union_qtextline_range_x(tl, ln, a, b, static_cast<float>(draw_origin.x()), min_x, max_x);
+        if (std::isfinite(min_x) && max_x > min_x) {
+          p->fillRect(QRectF(min_x, draw_origin.y() + ln.y(), max_x - min_x, ln.height()), sel_bg);
+        }
+      }
+    }
+    p->setPen(style.color);
+    tl.draw(p, draw_origin);
   }
-  const QFontMetricsF fm(style.font);
-  const qreal line = fm.height();
-  const int anchor = std::clamp(anchor_, 0, static_cast<int>(shown.size()));
-  if (focused_ && anchor != caret && preedit_.isEmpty() && !multiline_) {
-    const int lo = std::min(anchor, caret);
-    const int hi = std::max(anchor, caret);
-    QColor sel_bg = style.color;
-    sel_bg.setAlphaF(std::max(0.15f, style.color.alphaF() * 0.25f));
-    const qreal sx0 = content.left() + fm.horizontalAdvance(shown.left(lo));
-    const qreal sx1 = content.left() + fm.horizontalAdvance(shown.left(hi));
-    p->fillRect(QRectF(sx0, content.top(), std::max(0.0, sx1 - sx0), line), sel_bg);
-  }
-  if (!preedit_.isEmpty()) {
-    const qreal x0 = content.left() + fm.horizontalAdvance(shown.left(caret));
-    p->fillRect(QRectF(x0, content.top() + line - 1.0, fm.horizontalAdvance(preedit_), 1.0), style.color);
+  const qreal fallback_h = std::max<qreal>(1.0, QFontMetricsF(style.font).height());
+  if (pre_len > 0) {
+    for (int i = 0; i < tl.lineCount(); ++i) {
+      const QTextLine ln = tl.lineAt(i);
+      const int a = std::max(caret, ln.textStart()), b = std::min(caret + pre_len, ln.textStart() + ln.textLength());
+      if (a >= b) continue;
+      float min_x = std::numeric_limits<float>::infinity(), max_x = -std::numeric_limits<float>::infinity();
+      union_qtextline_range_x(tl, ln, a, b, static_cast<float>(draw_origin.x()), min_x, max_x);
+      if (std::isfinite(min_x) && max_x > min_x) {
+        p->fillRect(QRectF(min_x, draw_origin.y() + ln.y() + ln.height() - 1.0, max_x - min_x, 1.0), style.color);
+      }
+    }
   }
   if (focused_ && !read_only_) {
-    const qreal x = content.left() + fm.horizontalAdvance(text.left(caret + static_cast<int>(preedit_.size())));
-    p->fillRect(QRectF(std::min(x, content.right() - 1.0), content.top(), 1.0, line), style.color);
+    const int cpos = caret + pre_len;
+    const QTextLine ln = tl.lineCount() > 0 ? tl.lineForTextPosition(cpos) : QTextLine();
+    const qreal cx = draw_origin.x() + (ln.isValid() ? ln.cursorToX(cpos) : 0.0);
+    const qreal cy = draw_origin.y() + (ln.isValid() ? ln.y() : 0.0);
+    const qreal ch = ln.isValid() ? std::max<qreal>(1.0, ln.height()) : fallback_h;
+    p->fillRect(QRectF(std::clamp(cx, content.left(), std::max(content.left(), content.right() - 1.0)), cy, 1.0, ch),
+                style.color);
   }
   p->restore();
 }
@@ -165,9 +221,23 @@ QVariant NvQtQuickTextInputItem::inputMethodQuery(Qt::InputMethodQuery query) co
     case Qt::ImHints:
       return static_cast<int>(resolve_input_method_hints(secure_, multiline_, effective_mode_));
     case Qt::ImCursorRectangle: {
-      const QFontMetricsF fm(style_.font);
-      const QPointF at = position() + content_box_.topLeft();
-      return QRectF(at.x() + fm.horizontalAdvance(edit_.left(caret_)), at.y(), 1.0, fm.height());
+      const QRectF content = content_box_.isValid() && !content_box_.isEmpty() ? content_box_ : boundingRect();
+      const int caret = std::clamp(caret_, 0, static_cast<int>(edit_.size()));
+      static const QList<QTextLayout::FormatRange> kEmptySpans;
+      const auto& active_spans = (!secure_ && spans_.active) ? spans_.formats : kEmptySpans;
+      QTextLayout tl;
+      QString shown;
+      int pre_len = 0;
+      build_qt_quick_text_layout(tl, edit_, preedit_, style_, content, multiline_, secure_, caret, active_spans, true,
+                                 shown, pre_len);
+      const int cpos = caret + pre_len;
+      const qreal scroll_x = compute_qt_quick_scroll_x(tl, cpos, content, multiline_);
+      const QPointF at = position() + content.topLeft() - QPointF(scroll_x, 0.0);
+      const QTextLine ln = tl.lineCount() > 0 ? tl.lineForTextPosition(cpos) : QTextLine();
+      const qreal cx = at.x() + (ln.isValid() ? ln.cursorToX(cpos) : 0.0);
+      const qreal cy = at.y() + (ln.isValid() ? ln.y() : 0.0);
+      const qreal ch = ln.isValid() ? std::max<qreal>(1.0, ln.height()) : std::max<qreal>(1.0, QFontMetricsF(style_.font).height());
+      return QRectF(cx, cy, 1.0, ch);
     }
     default: return QQuickPaintedItem::inputMethodQuery(query);
   }
@@ -216,7 +286,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
       const host::NodeData node = host::read_node(scene, tables, it.index, ts);
       const QtTextStyle style = nv::qt::text_style(ts);
       const QRectF content(node.content.x, node.content.y, node.content.width, node.content.height);
-      item->sync_from_snapshot(snap, style, content, node.interaction.disabled, spans_cache_.find(it.id));
+      item->sync_from_snapshot(snap, style, content, node.interaction.disabled, spans_cache_.find(it.id), ctx.root_item);
 
       if (ctx.host != nullptr) {
         const QString placeholder = nv::qt::scene_string(snap.placeholder);

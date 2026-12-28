@@ -6,14 +6,17 @@
 //! absolutely positioned box hanging before the item (`inset-inline-end: 100%`) or, inside, the
 //! item's first in-flow box. Its text comes from the counter the browser keeps, formatted with
 //! the predefined counter styles the native hosts implement (`nativeview_tables::tables::
-//! list_marker`). Marker style is inherited like `Typography`: every node that sets a list field
-//! emits the resolved value as an inherited custom property, which the marker element reads.
+//! list_marker`).
+//!
+//! Counter style (`list_style_type`) and marker template (`list_marker`) emit independent
+//! inherited custom properties (`--nv-mkd-t`/`--nv-mkt`/`--nv-mk-dsuf` vs
+//! `--nv-mkd-m`/`--nv-mk-lit`/`--nv-mk-pre`/`--nv-mk-suf`) resolved at `:where(.nv-mk)::before`,
+//! so nested lists, `@media`/state patches, and dynamic updates never clobber or freeze each
+//! other across ancestors.
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::list_marker::{
-    marker_parts, resolve_inherited_list_style, InheritedListStyle,
-};
+use nativeview_tables::tables::list_marker::{marker_parts, MARKER_COUNTER_PLACEHOLDER};
 use crate::css::text::write_css_string;
 use crate::css::values::WriteCss;
 use nativeview_tables::tables::{
@@ -30,9 +33,11 @@ macro_rules! list_base_css {
             ":where(ul.nv,ol.nv){list-style:none;margin:0;padding:0;counter-reset:nv-li}",
             ":where(li.nv){position:relative;counter-increment:nv-li}",
             ":where(ol.nv[reversed]>li.nv){counter-increment:nv-li -1}",
-            ":where(.nv-mk){display:var(--nv-mkd,none);position:var(--nv-mkp,absolute);inset-inline-end:100%;top:0;",
-            "white-space:pre;text-transform:none;user-select:none;-webkit-user-select:none;color:var(--nv-mkk)}",
-            ":where(.nv-mk)::before{content:var(--nv-mkc,none)}",
+            ":where(.nv-mk){display:var(--nv-mkd-m,var(--nv-mkd-t,none));position:var(--nv-mkp,absolute);",
+            "inset-inline-end:100%;top:var(--nv-mky,auto);white-space:pre;text-transform:none;",
+            "user-select:none;-webkit-user-select:none;color:var(--nv-mkk)}",
+            ":where(.nv-mk)::before{content:var(--nv-mk-lit,var(--nv-mk-pre,\"\") counter(nv-li,var(--nv-mkt,decimal)) var(--nv-mk-suf,var(--nv-mk-dsuf,\"\")))}",
+            ":where(.nv-mk)::after{display:var(--nv-mk-d2,none);content:var(--nv-mk-mid,\"\") counter(nv-li,var(--nv-mkt,decimal)) var(--nv-mk-suf2,\"\") counter(nv-li,var(--nv-mk-c3,var(--nv-mkt,decimal))) var(--nv-mk-suf3,\"\")}",
         )
     };
 }
@@ -66,7 +71,11 @@ pub(crate) fn write_list_inline_css(store: &NodeStore, id: NodeId, out: &mut Str
     // The counter starts one step before the first item's value.
     let first = match (a11y.list_start(), a11y.reversed()) {
         (Some(start), _) => i64::from(start),
-        (None, _) => store.children(id).iter().filter(|&&c| nativeview_tables::tables::list_marker::is_counted_list_item(store, c)).count() as i64,
+        (None, _) => store
+            .children(id)
+            .iter()
+            .filter(|&&c| nativeview_tables::tables::list_marker::is_counted_list_item(store, c))
+            .count() as i64,
     };
     let reset = if a11y.reversed() { first + 1 } else { first - 1 };
     out.push_str("counter-reset:nv-li ");
@@ -84,13 +93,13 @@ pub(crate) fn counts_items(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
-/// The inherited marker custom properties for the list fields `t` sets explicitly on `id`.
-pub(crate) fn write_list_style_css(store: &NodeStore, id: NodeId, t: &TypographyRef<'_>, out: &mut String) {
-    let sets_content = t.is_list_style_type_explicit() || t.is_list_marker_explicit();
-    if sets_content {
-        // Content combines the nearest type and template: resolve both at this node.
-        let style = resolve_inherited_list_style(store, id);
-        write_marker_content(&style, store.text_res(style.template), out);
+/// The inherited marker custom properties for the list fields `t` sets explicitly on a node.
+pub(crate) fn write_list_style_css(store: &NodeStore, t: &TypographyRef<'_>, out: &mut String) {
+    if t.is_list_style_type_explicit() {
+        write_marker_type(t.list_style_type(), out);
+    }
+    if t.is_list_marker_explicit() {
+        write_marker_template(store.text_res(t.list_marker()), out);
     }
     if t.is_list_style_position_explicit() {
         write_marker_position(t.list_style_position(), out);
@@ -106,33 +115,14 @@ pub(crate) fn write_patch_list_css(
     tw: &[nativeview_store::Word],
     tm: &[u32],
     list_marker_id: Option<nativeview_store::ResourceId>,
-    node_id: Option<NodeId>,
     store: Option<&NodeStore>,
     out: &mut String,
 ) {
-    let has_type = nativeview_store::prop_written(tm, Typography::LIST_STYLE_TYPE);
-    if has_type || list_marker_id.is_some() {
-        let base = match (store, node_id) {
-            (Some(s), Some(id)) => resolve_inherited_list_style(s, id),
-            _ => InheritedListStyle::default(),
-        };
-        let kind = if has_type {
-            Typography::LIST_STYLE_TYPE.get(tw)
-        } else {
-            base.kind
-        };
-        let template_id = list_marker_id.unwrap_or(base.template);
-        let template = store.map_or("", |s| s.text_res(template_id));
-        let style = InheritedListStyle {
-            kind,
-            template: if template.is_empty() {
-                nativeview_store::ResourceId::NONE
-            } else {
-                template_id
-            },
-            ..base
-        };
-        write_marker_content(&style, template, out);
+    if nativeview_store::prop_written(tm, Typography::LIST_STYLE_TYPE) {
+        write_marker_type(Typography::LIST_STYLE_TYPE.get(tw), out);
+    }
+    if let Some(template_id) = list_marker_id {
+        write_marker_template(store.map_or("", |s| s.text_res(template_id)), out);
     }
     if nativeview_store::prop_written(tm, Typography::LIST_STYLE_POSITION) {
         write_marker_position(Typography::LIST_STYLE_POSITION.get(tw), out);
@@ -142,37 +132,91 @@ pub(crate) fn write_patch_list_css(
     }
 }
 
-/// `--nv-mkd` (marker box shown) and `--nv-mkc` (the `content` producing the marker text).
-pub(crate) fn write_marker_content(style: &InheritedListStyle, template: &str, out: &mut String) {
-    if !style.kind.has_marker(template) {
-        out.push_str("--nv-mkd:none;--nv-mkc:none;");
+/// Counter-style custom properties (`--nv-mkd-t`, `--nv-mkt`, `--nv-mk-dsuf`), independent of any
+/// ancestor or descendant marker template.
+pub(crate) fn write_marker_type(kind: ListStyleType, out: &mut String) {
+    if kind == ListStyleType::None {
+        out.push_str("--nv-mkd-t:none;--nv-mkt:decimal;--nv-mk-dsuf:\"\";");
         return;
     }
-    out.push_str("--nv-mkd:block;--nv-mkc:");
-    if template.is_empty() {
-        write_counter(style.kind, out);
-        out.push(' ');
-        write_css_string(style.kind.suffix(), out);
-    } else {
-        let mut first = true;
-        for part in marker_parts(template) {
-            if !first {
-                out.push(' ');
-            }
-            first = false;
-            match part {
-                MarkerPart::Text(text) => write_css_string(text, out),
-                MarkerPart::Counter => write_counter(style.kind, out),
-            }
-        }
-    }
+    out.push_str("--nv-mkd-t:block;--nv-mkt:");
+    out.push_str(kind.counter_style().css_name());
+    out.push_str(";--nv-mk-dsuf:");
+    write_css_string(kind.suffix(), out);
     out.push(';');
 }
 
-fn write_counter(kind: ListStyleType, out: &mut String) {
-    out.push_str("counter(nv-li,");
-    out.push_str(kind.counter_style().css_name());
-    out.push(')');
+/// Template custom properties (`--nv-mkd-m`, `--nv-mk-lit`, `--nv-mk-pre`, `--nv-mk-suf`),
+/// independent of any ancestor or descendant `list_style_type`.
+///
+/// An empty template (`""`) emits guaranteed-invalid `initial` values so a nested list cleanly
+/// clears an inherited ancestor template without clobbering its own or inherited `list_style_type`.
+pub(crate) fn write_marker_template(template: &str, out: &mut String) {
+    if template.is_empty() {
+        out.push_str(
+            "--nv-mkd-m:initial;--nv-mk-lit:initial;--nv-mk-pre:initial;--nv-mk-suf:initial;\
+             --nv-mk-d2:initial;--nv-mk-mid:initial;--nv-mk-suf2:initial;--nv-mk-c3:initial;--nv-mk-suf3:initial;",
+        );
+        return;
+    }
+    let ph_len = MARKER_COUNTER_PLACEHOLDER.len();
+    let mut segs = [""; 4];
+    let mut count = 0usize;
+    let mut rest = template;
+    while let Some(at) = rest.find(MARKER_COUNTER_PLACEHOLDER) {
+        if count < 3 {
+            segs[count] = &rest[..at];
+        }
+        count += 1;
+        rest = &rest[at + ph_len..];
+    }
+    if count <= 3 {
+        segs[count] = rest;
+    }
+    match count {
+        0 => {
+            out.push_str("--nv-mkd-m:block;--nv-mk-lit:");
+            write_css_string(template, out);
+            out.push_str(";--nv-mk-d2:none;");
+        }
+        1 => {
+            out.push_str("--nv-mkd-m:block;--nv-mk-lit:initial;--nv-mk-pre:");
+            write_css_string(segs[0], out);
+            out.push_str(";--nv-mk-suf:");
+            write_css_string(segs[1], out);
+            out.push_str(";--nv-mk-d2:none;");
+        }
+        2 | 3 => {
+            out.push_str("--nv-mkd-m:block;--nv-mk-lit:initial;--nv-mk-pre:");
+            write_css_string(segs[0], out);
+            out.push_str(";--nv-mk-suf:\"\";--nv-mk-d2:inline;--nv-mk-mid:");
+            write_css_string(segs[1], out);
+            out.push_str(";--nv-mk-suf2:");
+            write_css_string(segs[2], out);
+            if count == 2 {
+                out.push_str(";--nv-mk-c3:none;--nv-mk-suf3:\"\";");
+            } else {
+                out.push_str(";--nv-mk-c3:initial;--nv-mk-suf3:");
+                write_css_string(segs[3], out);
+                out.push(';');
+            }
+        }
+        _ => {
+            out.push_str("--nv-mkd-m:block;--nv-mk-d2:none;--nv-mk-lit:");
+            let mut first = true;
+            for part in marker_parts(template) {
+                if !first {
+                    out.push(' ');
+                }
+                first = false;
+                match part {
+                    MarkerPart::Text(text) => write_css_string(text, out),
+                    MarkerPart::Counter => out.push_str("counter(nv-li,var(--nv-mkt,decimal))"),
+                }
+            }
+            out.push(';');
+        }
+    }
 }
 
 fn write_marker_position(position: ListStylePosition, out: &mut String) {
@@ -190,4 +234,3 @@ fn write_marker_color(color: Option<ColorRgba>, out: &mut String) {
     }
     out.push(';');
 }
-

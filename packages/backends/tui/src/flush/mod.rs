@@ -8,6 +8,8 @@
 pub mod chrome;
 pub mod cursor;
 pub mod inline;
+mod linear;
+pub use linear::{LinearReader, ScreenReaderMode};
 pub mod osc_wire;
 #[cfg(test)]
 mod chrome_tests;

@@ -19,7 +19,9 @@ use nativeview_abi::{
     NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS,
 };
 
-use crate::app::c_abi_hook::SharedTickHooks;
+pub mod hook;
+
+use self::hook::SharedTickHooks;
 use crate::app::module::NvAppModule;
 use crate::ext::frame::{TickDemand, TickHookId};
 use crate::runtime_app::CapabilityUnsupported;

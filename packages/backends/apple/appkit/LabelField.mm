@@ -4,6 +4,7 @@
 #import <nv/apple/mac_label_field.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/support.h>
+#import <nv/apple/text_fast_path.h>
 #import <nv/apple/text_layout.h>
 #import "SelectionEditorInternal.h"
 
@@ -540,7 +541,14 @@ using nv::apple::text_is_left_anchored;
   const CGRect box = nv_content_rect(self.bounds, _nvContentBox, _nvHasContentBox);
   if (_attributedStringValue.length == 0u || box.size.width <= 0.0) return;
   if (self.nvActiveSelectionEditor == nil) {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    if (ctx != nullptr && nv_apple_draw_single_line_fast_path(
+                              ctx, _attributedStringValue, box, _nvMaxLines, _nvNoWrap != NO, false, 0xFF000000u)) {
+      _layout = nil;
+      return;
+    }
     [[self _nvEnsureLayoutForBox:box] drawAtPoint:box.origin];
+    if (!_nvSelectable) _layout = nil;
   }
 }
 

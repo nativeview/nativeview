@@ -144,10 +144,7 @@ pub struct CompanionStore {
 impl Drop for CompanionStore {
     fn drop(&mut self) {
         // Close the channel first so the writer drains all queued persists and exits cleanly.
-        self.writer_tx.take();
-        if let Some(handle) = self.writer_thread.take() {
-            let _ = handle.join();
-        }
+        nativeview_abi::shutdown_writer_thread(&mut self.writer_tx, &mut self.writer_thread);
     }
 }
 

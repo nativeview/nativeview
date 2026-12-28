@@ -63,6 +63,27 @@ inline constexpr UINT WM_APP_WAKE = WM_APP + 1u;
 inline constexpr UINT WM_APP_SYNC_NATIVE_VIEWS = WM_APP + 2u;
 /// UIA assistive-technology action marshaled from a COM worker thread onto the UI thread.
 inline constexpr UINT WM_APP_A11Y_ACTION = WM_APP + 3u;
+/// WinRT touch-keyboard (`IInputPane`) occlusion change marshaled onto the UI thread.
+inline constexpr UINT WM_APP_KEYBOARD_INSETS = WM_APP + 4u;
+
+/// Type-erased RAII observer guard owned by `NvWinHostWindow` (dropped before `DestroyWindow`).
+struct WinOwnedGuard {
+  virtual ~WinOwnedGuard() = default;
+};
+
+struct WinKeyboardInsetEvent {
+  float height = 0.0f;
+  uint16_t animation_duration_ms = 0u;
+  uint16_t flags = 0u;
+};
+
+struct WinKeyboardDeliveryState {
+  std::mutex mu;
+  HWND wake_hwnd = nullptr;
+  WinKeyboardInsetEvent pending{};
+  bool has_pending = false;
+  bool revoked = false;
+};
 
 struct WinHostWindowOptions {
   std::string title{"NV Windows Host Shell"};
@@ -84,6 +105,8 @@ struct WinWindowHooks {
                      int32_t* out_x, int32_t* out_y, int32_t* out_w, int32_t* out_h,
                      uint32_t* out_dpi)> logical_rect_to_physical;
   WinA11yProviderFactory create_a11y_provider;
+  std::function<std::unique_ptr<WinOwnedGuard>(HWND hwnd, std::function<void(WinKeyboardInsetEvent)> on_insets)>
+      attach_input_pane;
 };
 
 /// Device resources of ONE render target, owned next to it (window member, screenshot local) and
@@ -128,6 +151,10 @@ class D2DPaintCache {
   ID2D1StrokeStyle* decoration_stroke(ID2D1Factory* factory, bool dotted) noexcept;
   /// Cached factory-owned stroke style for `BorderStyle` (`Dashed`, `Dotted`, or `Solid`+round).
   ID2D1StrokeStyle* border_stroke(ID2D1Factory* factory, uint8_t style, bool round_join = false) noexcept;
+  /// Cached factory-owned stroke style for `BorderStyle` + optional custom `DashPattern`.
+  ID2D1StrokeStyle* border_stroke(ID2D1Factory* factory, uint8_t style, float stroke_width, float perimeter,
+                                  bool has_dash, const host::DashPattern& dash, bool round_join = false,
+                                  float render_stroke_width = -1.0f) noexcept;
   /// Cached unit-radius conic wedge path geometry (`opaque=true` adds +0.004 rad seam overlap).
   ID2D1PathGeometry* conic_wedge(ID2D1Factory* factory, bool opaque) noexcept;
   /// Bounded 32-entry LRU lookup/insert for decoded `Visual::mask_image` `ID2D1Bitmap`s on `rt`.
@@ -200,6 +227,18 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dot_stroke_;
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> dash_stroke_;
   Microsoft::WRL::ComPtr<ID2D1StrokeStyle> border_strokes_[6];  // [round_join ? 3 : 0] + {solid_round, dashed, dotted}
+  struct CustomStrokeKey {
+    uint32_t on_bits = 0u;
+    uint32_t off_bits = 0u;
+    uint8_t cap = 0u;
+    bool round_join = false;
+    friend bool operator==(const CustomStrokeKey&, const CustomStrokeKey&) noexcept = default;
+  };
+  struct CustomStrokeEntry {
+    CustomStrokeKey key;
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> stroke;
+  };
+  std::vector<CustomStrokeEntry> custom_strokes_;
   struct MaskBitmapEntry {
     std::string uri;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
@@ -309,6 +348,10 @@ class NvWinHostWindow {
   /// Unexpected Win32 mouse capture loss (`WM_CAPTURECHANGED`): cancels only the mouse pointer.
   void cancel_mouse_pointer();
   void press_focus(float x, float y);
+  void handle_selection_pointer(NvInteractionEvent kind, float x, float y, uint64_t ts_us, bool is_touch);
+  bool handle_selection_key(std::string_view key, uint32_t flags);
+  bool handle_paste_clipboard(uint32_t flags);
+  void sync_selection_visuals();
   /// The live OS drag slop and double-click time for the core gesture arena.
   void report_gesture_settings();
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
@@ -346,6 +389,8 @@ class NvWinHostWindow {
   /// Cleared on destruction / `WM_DESTROY` so callbacks that destroy `this` stop touching members.
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::unique_ptr<WinA11yProvider> a11y_;
+  std::unique_ptr<WinOwnedGuard> input_pane_guard_;
+  std::shared_ptr<WinKeyboardDeliveryState> keyboard_delivery_ = std::make_shared<WinKeyboardDeliveryState>();
   std::mutex a11y_mu_;
   std::vector<WinA11yAction> a11y_actions_;
   ID2D1Factory* d2d_factory_ = nullptr;
@@ -358,7 +403,7 @@ class NvWinHostWindow {
   bool native_sync_posted_ = false;
   bool in_dpi_change_ = false;
   bool syncing_native_inline_ = false;
-  bool live_paint_timer_active_ = false;
+  UINT live_paint_interval_ms_ = 0u;
   bool tick_timer_active_ = false;
   bool scroll_snap_timer_active_ = false;
   bool wheel_pinch_timer_active_ = false;
@@ -373,6 +418,8 @@ class NvWinHostWindow {
   std::function<void(uint32_t)> on_deactivate_;
   std::function<void(std::string_view)> on_setting_change_;
   std::function<void(uint32_t)> on_dpi_changed_;
+  host::CanvasTextSelection selection_;
+  std::vector<host::SelectableTextNode> selection_nodes_;
 };
 
 }  // namespace nv::win

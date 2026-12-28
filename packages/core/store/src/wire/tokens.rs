@@ -15,7 +15,7 @@ use crate::tx::Transaction;
 
 use super::budget::SessionBudget;
 use super::{
-    pad4, pad4_checked, Op, WireError, MAX_WIRE_PALETTE_ID, TOKEN_SUB_BINDINGS,
+    pad4, Op, WireError, MAX_WIRE_PALETTE_ID, TOKEN_SUB_BINDINGS,
     TOKEN_SUB_NODE_SCOPES, TOKEN_SUB_PALETTES, TOKEN_SUB_SUPPRESS_TRANSITIONS,
 };
 
@@ -163,37 +163,6 @@ pub(super) fn encode_tokens(
     }
 }
 
-struct BodyReader<'a> {
-    b: &'a [u8],
-    at: usize,
-}
-
-impl<'a> BodyReader<'a> {
-    #[inline]
-    fn remaining(&self) -> usize {
-        self.b.len().saturating_sub(self.at)
-    }
-
-    #[inline]
-    fn u32(&mut self) -> Result<u32, WireError> {
-        let end = self.at.checked_add(4).ok_or(WireError::Truncated)?;
-        let s = self.b.get(self.at..end).ok_or(WireError::Truncated)?;
-        self.at = end;
-        Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-    }
-
-    fn bytes(&mut self, len: usize) -> Result<&'a [u8], WireError> {
-        let end = self.at.checked_add(len).ok_or(WireError::Truncated)?;
-        let next = pad4_checked(end).ok_or(WireError::Truncated)?;
-        if next > self.b.len() {
-            return Err(WireError::Truncated);
-        }
-        let s = &self.b[self.at..end];
-        self.at = next;
-        Ok(s)
-    }
-}
-
 /// Decodes and applies one `Op::SyncTokens` record onto `tx` with strict bounds, slot, and
 /// session-budget validation. Returns the number of payload bytes consumed from `body`.
 pub(super) fn decode_tokens(
@@ -204,7 +173,7 @@ pub(super) fn decode_tokens(
     scopes_scratch: &mut Vec<(NodeId, TokenPaletteId)>,
     budget: &mut SessionBudget,
 ) -> Result<usize, WireError> {
-    let mut r = BodyReader { b: body, at: 0 };
+    let mut r = super::decode::R { b: body, at: 0 };
     match sub_op {
         TOKEN_SUB_PALETTES => {
             if (count as usize) > r.remaining() / 12 {

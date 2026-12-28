@@ -143,7 +143,7 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
     assert_eq!(a0.offset_y, -12.0);
     assert!(a0.interactive);
     assert_eq!(a0.transition, AccessoryTransition::Slide);
-    assert_eq!(a0.transition_delay_ms, 120);
+    assert_eq!(a0.transition_delay_ms.raw(), 120);
 
     let a1 = accessories.get(1).expect("acc 1");
     assert_eq!(a1.node_id, acc_menu_bottom);
@@ -154,7 +154,7 @@ fn context_menu_roundtrip_submenus_preview_accessories_deferred_and_events() {
     assert_eq!(a1.offset_y, 8.0);
     assert!(!a1.interactive);
     assert_eq!(a1.transition, AccessoryTransition::Fade);
-    assert_eq!(a1.transition_delay_ms, 1000);
+    assert_eq!(a1.transition_delay_ms.raw(), 1000);
     assert_eq!(accessories.iter().count(), 2);
 
     let top: Vec<_> = spec_view.items().iter().collect();

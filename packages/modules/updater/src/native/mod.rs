@@ -43,9 +43,9 @@ pub use bridge::{
 };
 #[cfg(feature = "native")]
 pub use delta::{
-    DeltaHeader, MAX_DELTA_BASE_BYTES, MAX_DELTA_TARGET_BYTES, NVDELTA_MAGIC, NVDELTA_VERSION,
-    apply_delta, apply_delta_files, apply_delta_with_fallback, create_delta, encode_nvdelta,
-    generate_delta, parse_delta_header, validate_delta_sizes,
+    DeltaByteLen, DeltaHeader, MAX_DELTA_BASE_BYTES, MAX_DELTA_TARGET_BYTES, NVDELTA_MAGIC,
+    NVDELTA_VERSION, apply_delta, apply_delta_files, apply_delta_with_fallback, create_delta,
+    encode_nvdelta, generate_delta, parse_delta_header, validate_delta_sizes,
 };
 pub use identity::{
     ENV_REPLACED_FROM_PID, ENV_SWAP_GENERATION, ProcessBootIdentity, cached_reconcile_outcome,

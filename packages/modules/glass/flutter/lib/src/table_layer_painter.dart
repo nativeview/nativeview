@@ -1,5 +1,5 @@
 /// Thin Flutter [NvTableLayerPainter] Scene Adapter for `nv.glass` ([GlassTable]), delegating
-/// filter construction and overlay painting to shared `glass_effect.dart` primitives.
+/// filter construction and overlay painting to shared `effect.dart` primitives.
 library;
 
 import 'dart:ui' as ui;
@@ -9,7 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_glass_dart/nativeview_glass_dart.dart';
 
-import 'glass_effect.dart';
+import 'effect.dart';
 
 /// `nv.glass` (`packages/modules/glass`): renders Liquid Glass inside the node clip pushed by
 /// [NvScenePainter] with shared O(1) [BackdropKey] blur grouping and 0 Hz at rest.

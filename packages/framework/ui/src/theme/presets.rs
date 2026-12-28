@@ -74,7 +74,6 @@ pub struct Theme {
     pub density: UiDensity,
     /// Active sanitized Dynamic Type scale multiplier (`[0.5, 3.5]`, default `1.0`).
     pub text_scale: f32,
-    pub(super) explicit_text_scale: bool,
     pub(super) base_radius: Radius,
 }
 
@@ -255,7 +254,6 @@ impl Theme {
             motion: Motion::DEFAULT,
             density: UiDensity::Comfortable,
             text_scale: TextScale::DEFAULT,
-            explicit_text_scale: false,
             base_radius: skin.base_radius(),
         };
         theme.with_accent(skin.default_accent())
@@ -303,7 +301,6 @@ impl Theme {
             motion,
             density,
             text_scale,
-            explicit_text_scale: false,
             base_radius: radius,
         }
     }
@@ -405,12 +402,9 @@ impl Theme {
     }
 
     #[inline]
-    const fn with_text_scale_inner(mut self, scale: f32, explicit: bool) -> Self {
+    const fn with_text_scale_inner(mut self, scale: f32) -> Self {
         let s = TextScale::sanitize(scale);
         self.text_scale = s;
-        if explicit {
-            self.explicit_text_scale = true;
-        }
         self.typography = Typography::scaled_from(self.skin.base_typography(), s);
         self.spacing = self.base_spacing().scaled(s);
         self.radius = self.base_radius.scaled(s);
@@ -421,26 +415,27 @@ impl Theme {
     /// double-scales, strictly 0 heap allocations).
     #[inline]
     pub const fn with_text_scale(self, scale: f32) -> Self {
-        self.with_text_scale_inner(scale, true)
+        self.with_text_scale_inner(scale)
     }
 
     /// Applies an ambient [`TextScale`] trait value.
     ///
-    /// Preserves an explicit [`Self::with_text_scale`] pin when `trait_scale` is at the default
-    /// `1.0×` baseline; any non-default `trait_scale` rescales cleanly from canonical base tokens
-    /// (`Typography::DEFAULT`) with zero double-scaling and zero heap allocations.
+    /// Preserves any pre-scaled theme (`with_text_scale` or `apply_trait_text_scale`) when
+    /// `trait_scale` is at the default `1.0×` baseline; any non-default `trait_scale` rescales
+    /// cleanly from the skin's canonical base tokens (`self.skin.base_typography()`) with zero
+    /// double-scaling and zero heap allocations.
     #[inline]
     pub const fn apply_trait_text_scale(self, trait_scale: f32) -> Self {
         let s = TextScale::sanitize(trait_scale);
         let default_diff = s - 1.0;
-        if self.explicit_text_scale && default_diff >= -f32::EPSILON && default_diff <= f32::EPSILON {
+        if default_diff >= -f32::EPSILON && default_diff <= f32::EPSILON {
             return self;
         }
         let diff = self.text_scale - s;
         if diff >= -f32::EPSILON && diff <= f32::EPSILON {
             return self;
         }
-        self.with_text_scale_inner(s, false)
+        self.with_text_scale_inner(s)
     }
 
     /// Applies an explicit `<TraitScope::<TextScale>>` override unconditionally (including back
@@ -453,7 +448,7 @@ impl Theme {
         if diff >= -f32::EPSILON && diff <= f32::EPSILON {
             return self;
         }
-        self.with_text_scale_inner(s, false)
+        self.with_text_scale_inner(s)
     }
 
     /// Scales a base minimum interactive control dimension (button/input height, icon button,

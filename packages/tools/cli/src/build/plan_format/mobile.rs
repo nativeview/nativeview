@@ -5,14 +5,17 @@ use std::path::Path;
 
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
-use crate::build::android::apksim::{apksim_launch_args, APKSIM_ENV_VAR};
+use crate::build::android::apksim::{apksim_launch_args_with_route, APKSIM_ENV_VAR};
 use crate::build::android::bundle::{
-    android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
-    android_debug_keystore, android_image_cabi_rustc_args, android_image_cabi_spec_for_target,
-    android_runtime_spec, android_shell_cache_dir, ANDROID_JNI_CMAKE_DIR, ANDROID_RUST_TARGET,
+    android_apk_output_path_for_signing, android_app_cdylib_spec, android_cmake_configure_args,
+    android_compose_gradle_task, android_debug_keystore, android_image_cabi_rustc_args,
+    android_image_cabi_spec_for_target, android_runtime_spec, android_shell_cache_dir,
+    ANDROID_JNI_CMAKE_DIR, ANDROID_RUST_TARGET,
 };
 use crate::build::android::compose::compose_project_dir;
-use crate::build::android::run::{android_am_start_args, android_launch_component, extract_pair_ws_port};
+use crate::build::android::run::{
+    android_am_start_args, android_launch_component, extract_pair_ws_port,
+};
 use crate::build::android::tools::NinjaLocation;
 use crate::build::apple::clip::{app_clip_static_leaf_spec, merge_app_clip_features};
 use crate::build::apple::ios_bundle::{
@@ -22,6 +25,7 @@ use crate::build::apple::ios_bundle::{
 use crate::build::host_cache::{cmake_build_args, HostShell};
 use crate::build::options::PlanRunOptions;
 use crate::build::pipeline::{BuildTarget, ResolvedBuildPlan};
+use crate::build::signing::android::resolve_android_signing;
 use crate::build::signing::apple::{resolve_apple_signing, ApplePlatform};
 use crate::build::signing::plan::{append_android_signing_plan, append_apple_signing_plan};
 use crate::build::signing::OsEnv;
@@ -315,7 +319,17 @@ pub(super) fn format_android_plan(
         &img_lib,
         &NinjaLocation::OnPath,
     );
-    let apk_path = android_apk_output_path(&plan.out_dir, &app.lib_name, plan.release);
+    let ks = android_debug_keystore(&app.target_directory);
+    let signing = resolve_android_signing(
+        manifest,
+        &plan.signing,
+        ks.clone(),
+        plan.release,
+        &app.manifest_dir,
+        &OsEnv,
+    )?;
+    let apk_path =
+        android_apk_output_path_for_signing(&plan.out_dir, &app.lib_name, plan.release, &signing);
 
     if sdk_root.is_packaged_sdk() {
         out.push_str(&format!(
@@ -342,7 +356,6 @@ pub(super) fn format_android_plan(
 
     match shell {
         AndroidShell::View => {
-            let ks = android_debug_keystore(&app.target_directory);
             let libs = if pair_only || static_app_key.is_some() {
                 "lib/arm64-v8a/{libnv_android_shell.so,libnativeview_image.so,libc++_shared.so}"
             } else {
@@ -366,10 +379,9 @@ pub(super) fn format_android_plan(
             )?;
         }
         AndroidShell::Compose => {
-            let ks = android_debug_keystore(&app.target_directory);
             let proj = compose_project_dir(&app.target_directory, &app.lib_name);
             let gradlew = sdk_root.path().join("packages/backends/compose/gradlew");
-            let task = if plan.release { "assembleRelease" } else { "assembleDebug" };
+            let (task, _) = android_compose_gradle_task(plan.release, &signing);
             let has_camera = app.host_modules.iter().any(|m| m == "camera");
             let deps = if has_camera {
                 "io.github.nativeview:nativeview-standard-android, io.github.nativeview:camera"
@@ -403,9 +415,15 @@ pub(super) fn format_android_plan(
 
     if let Some(run) = run_opts {
         if plan.target == BuildTarget::AndroidSim {
-            let args =
-                apksim_launch_args(&apk_path, run.device, run.headless, run.pair_uri, run.shell_args)
-                    .join(" ");
+            let args = apksim_launch_args_with_route(
+                &apk_path,
+                run.device,
+                run.headless,
+                run.pair_uri,
+                run.route,
+                run.shell_args,
+            )
+            .join(" ");
             out.push_str(&format!("\n[run]\n  cmd  {APKSIM_ENV_VAR}=1 android {args}\n"));
         } else {
             let serial = run.device.unwrap_or("<first-online-adb-device>");
@@ -415,7 +433,8 @@ pub(super) fn format_android_plan(
                 .and_then(extract_pair_ws_port)
                 .map(|p| format!("  cmd  adb -s {serial} reverse tcp:{p} tcp:{p}\n"))
                 .unwrap_or_default();
-            let am_cmd = android_am_start_args(serial, &component, run.pair_uri).join(" ");
+            let am_cmd =
+                android_am_start_args(serial, &component, run.pair_uri, run.route).join(" ");
             out.push_str(&format!(
                 "\n[run]\n  cmd  adb -s {serial} install -r {}\n{reverse_line}  cmd  adb {am_cmd}\n",
                 apk_path.display(),

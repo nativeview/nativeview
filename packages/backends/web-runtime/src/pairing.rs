@@ -5,9 +5,13 @@
 use std::collections::VecDeque;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, NvHostEventBatchBuilder, SurfaceId, TimestampUs, WindowStateLatch,
-    ROOT_NODE_ID,
+    DisplayCornerRadii, DisplayCutout, EventBatchBuf, EventFlags, NvHostEventBatchBuilder,
+    SafeAreaInsets, SurfaceId, TimestampUs, WindowStateLatch, NV_EVENT_WINDOW_DISPLAY_CORNERS,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HIGH_CONTRAST,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_PRINTING, NV_EVENT_WINDOW_REDUCED_MOTION,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, ROOT_NODE_ID, SERVICE_WINDOW,
 };
+use nativeview_abi::keyboard::KeyboardInsets;
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{BackendError, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
@@ -236,6 +240,49 @@ impl PairedWebSession {
         register_tables();
         let window_state = WindowStateLatch::new();
         let _ = window_state.ingest_batch(&backend.host_environment_batch());
+        let mut window_batch = NvHostEventBatchBuilder::with_capacity(768);
+        // Seed a complete baseline snapshot (zero safe area, no cutout, zero display corners,
+        // hidden keyboard, and default false reduced-motion/high-contrast/printing) so a newly
+        // connected client with defaults clears any non-zero state latched by a previous peer.
+        let zero_u32 = 0u32.to_le_bytes();
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+            &SafeAreaInsets::ZERO.to_le_bytes(),
+        );
+        let (cutout_buf, cutout_len) = DisplayCutout::NONE.to_le_bytes();
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_DISPLAY_CUTOUT,
+            &cutout_buf[..cutout_len],
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_DISPLAY_CORNERS,
+            &DisplayCornerRadii::ZERO.to_le_bytes(),
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_KEYBOARD_INSETS,
+            &KeyboardInsets::HIDDEN.to_le_bytes(),
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_REDUCED_MOTION,
+            &zero_u32,
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_HIGH_CONTRAST,
+            &zero_u32,
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_PRINTING,
+            &zero_u32,
+        );
+        let _ = window_state.ingest_batch(window_batch.as_bytes());
+        window_batch.clear();
         let replica = StoreWireReplica::new(backend, nativeview_tables::tables::core_realization_order());
         Self {
             surface_id,
@@ -244,8 +291,25 @@ impl PairedWebSession {
             viewport,
             outbound_queue: VecDeque::new(),
             window_state,
-            window_batch: NvHostEventBatchBuilder::new(),
+            window_batch,
         }
+    }
+
+    /// Encodes host-event records directly into the session's reusable `NvHostEventBatchBuilder`
+    /// scratch buffer (zero intermediate `Vec<u8>` allocation), updates the latch, and queues an
+    /// outbound frame when connected. Returns `true` when `write` emitted at least one record.
+    pub fn report_host_events_with(
+        &mut self,
+        write: impl FnOnce(&mut NvHostEventBatchBuilder) -> bool,
+    ) -> bool {
+        self.window_batch.clear();
+        if !write(&mut self.window_batch) {
+            return false;
+        }
+        if self.window_state.ingest_batch(self.window_batch.as_bytes()) {
+            self.queue_window_state();
+        }
+        true
     }
 
     /// Reports this host's window state (an `NvHostEventBatch`: host environment, insets; other
@@ -383,10 +447,34 @@ impl PairedWebSession {
         self.outbound_queue.pop_front()
     }
 
-    /// Drains pending DOM events from `WebBackend` and encodes them into an outbound wire frame.
+    /// Re-evaluates pure-Rust style-driven `LayoutEvent::Visibility` transitions against the
+    /// replicated [`NodeStore`] using the backend's current `MediaEnv` and `InteractionTracker`.
+    pub fn refresh_visibility(&mut self) {
+        let (store, backend) = self.replica.store_and_backend_mut();
+        backend.refresh_visibility(store);
+    }
+
+    /// Re-evaluates pure-Rust style-driven visibility transitions and queues an outbound
+    /// `EventBatch` wire frame when connected and any events were emitted.
+    pub fn refresh_visibility_and_queue_events(&mut self) -> bool {
+        match self.drain_dom_events_as_wire_frame() {
+            Ok(Some(pkt)) => {
+                self.outbound_queue.push_back(pkt);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Re-evaluates pure-Rust style-driven visibility transitions, drains pending DOM events from
+    /// `WebBackend`, and encodes them into an outbound wire frame.
     pub fn drain_dom_events_as_wire_frame(&mut self) -> Result<Option<Vec<u8>>, String> {
         let mut events = EventBatchBuf::new();
-        self.replica.backend_mut().drain_events(&mut events);
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.refresh_visibility(store);
+            backend.drain_events(&mut events);
+        }
         if events.is_empty() || !self.client.is_connected() {
             return Ok(None);
         }
@@ -394,14 +482,19 @@ impl PairedWebSession {
         Ok((!pkt.is_empty()).then_some(pkt))
     }
 
-    /// Updates the local viewport and encodes a root layout event frame if connected.
+    /// Updates the local viewport, refreshes style-driven visibility transitions, and encodes a
+    /// root layout event frame (including any newly emitted visibility events) if connected.
     pub fn encode_viewport_resize(
         &mut self,
         viewport: Viewport,
     ) -> Result<Option<Vec<u8>>, String> {
         let surface_id = self.surface_id;
         self.viewport = viewport;
-        self.replica.backend_mut().set_viewport(surface_id, viewport);
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.set_viewport(surface_id, viewport);
+            backend.refresh_visibility(store);
+        }
 
         if !self.client.is_connected()
             || !viewport.width.is_finite()
@@ -414,6 +507,7 @@ impl PairedWebSession {
 
         let mut batch = EventBatchBuf::with_capacity(1, 0);
         batch.push_viewport(surface_id, TimestampUs::ZERO, viewport.width, viewport.height);
+        self.replica.backend_mut().drain_events(&mut batch);
         let pkt = self.client.encode_input_events(&batch)?;
         Ok((!pkt.is_empty()).then_some(pkt))
     }

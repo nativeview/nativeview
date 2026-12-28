@@ -442,10 +442,8 @@ fn write_container_and_selector_body(
 
     // Native rule path (when there are no containers or every container atom has a native condition).
     if c_count == 0 || all_have_native {
-        for slot in &containers[..c_count] {
-            if let Some((cond, _, _)) = slot {
-                let _ = write!(out, "@container {cond}{{");
-            }
+        for (cond, _, _) in containers[..c_count].iter().flatten() {
+            let _ = write!(out, "@container {cond}{{");
         }
         write_selector(pred, class_name, naming, false, out);
         out.push('{');
@@ -474,26 +472,24 @@ fn write_container_and_selector_body(
             closes += 1;
         }
         let mut scoped_prefix = false;
-        for slot in &containers[..c_count] {
-            if let Some((native_cond, fbq, fb_size)) = slot {
-                if let Some(fbq) = *fbq {
-                    if !fb_size.is_empty() {
-                        let _ = write!(out, "@container {fb_size}{{");
-                        closes += 1;
-                    }
-                    let sel = anchored_fallback_attr_selector(fbq);
-                    let limit = if fbq.is_side_query() {
-                        "[data-nv-anchor-side],[data-nv-anchor-fallback]"
-                    } else {
-                        "[data-nv-anchor-fallback]"
-                    };
-                    let _ = write!(out, "@scope ({sel}) to ({limit}){{");
-                    closes += 1;
-                    scoped_prefix = true;
-                } else if !native_cond.is_empty() {
-                    let _ = write!(out, "@container {native_cond}{{");
+        for (native_cond, fbq, fb_size) in containers[..c_count].iter().flatten() {
+            if let Some(fbq) = *fbq {
+                if !fb_size.is_empty() {
+                    let _ = write!(out, "@container {fb_size}{{");
                     closes += 1;
                 }
+                let sel = anchored_fallback_attr_selector(fbq);
+                let limit = if fbq.is_side_query() {
+                    "[data-nv-anchor-side],[data-nv-anchor-fallback]"
+                } else {
+                    "[data-nv-anchor-fallback]"
+                };
+                let _ = write!(out, "@scope ({sel}) to ({limit}){{");
+                closes += 1;
+                scoped_prefix = true;
+            } else if !native_cond.is_empty() {
+                let _ = write!(out, "@container {native_cond}{{");
+                closes += 1;
             }
         }
         write_selector(pred, class_name, naming, scoped_prefix, out);

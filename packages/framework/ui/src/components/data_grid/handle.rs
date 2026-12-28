@@ -1,8 +1,7 @@
 //! Copyable reactive controller [`DataGridHandle`] and [`use_data_grid`] hook with fine-grained
 //! revision signals (`viewport_rev`, `selection_rev`, `layout_rev`, `sort_rev`, `scroll_seq`).
 
-
-use nativeview_reactive::{batch, Signal, StoredValue};
+use nativeview_reactive::{Signal, StoredValue, batch};
 
 use super::state::DataGridState;
 use super::types::{
@@ -310,17 +309,26 @@ impl DataGridHandle {
         moved
     }
 
-    /// Resizes column `col` to `width_px`, syncing native scroll if clamping occurred.
-    pub fn resize_column(&self, col: usize, width_px: u32) -> bool {
+    fn mutate_column(&self, f: impl FnOnce(&mut DataGridState) -> bool) -> bool {
         let (changed, clamped) = self.with_state_mut(|s| {
             let (px, py) = (s.scroll_x(), s.scroll_y());
-            let c = s.resize_column(col, width_px);
+            let c = f(s);
             (c, scroll_changed(px, py, s))
         });
         if changed {
             self.bump_layout(clamped);
         }
         changed
+    }
+
+    /// Resizes column `col` to `width_px`, syncing native scroll if clamping occurred.
+    pub fn resize_column(&self, col: usize, width_px: u32) -> bool {
+        self.mutate_column(|s| s.resize_column(col, width_px))
+    }
+
+    /// Resets column `col` to its natural/default width (double-click resize reset).
+    pub fn reset_column_width(&self, col: usize) -> bool {
+        self.mutate_column(|s| s.reset_column_width(col))
     }
 
     /// Resizes body row `row` to `height_px`, syncing native scroll if clamping occurred.
@@ -401,12 +409,7 @@ impl DataGridHandle {
     }
 
     /// Handles a keyboard navigation / clipboard shortcut and syncs programmatic scroll when needed.
-    pub fn handle_key(
-        &self,
-        key: &str,
-        shift: bool,
-        primary_mod: bool,
-    ) -> Option<DataGridAction> {
+    pub fn handle_key(&self, key: &str, shift: bool, primary_mod: bool) -> Option<DataGridAction> {
         let (action, scrolled) = self.with_state_mut(|s| {
             let (px, py) = (s.scroll_x(), s.scroll_y());
             let act = s.handle_key(key, shift, primary_mod);

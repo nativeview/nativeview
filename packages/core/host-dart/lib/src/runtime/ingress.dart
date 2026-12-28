@@ -90,6 +90,10 @@ extension RuntimeSessionHost on RuntimeSession {
   void pushDisplayCutoutReport(Uint8List payload) =>
       pushHostEvent(nvServiceWindow, nvEventWindowDisplayCutoutReport, payload);
 
+  /// Pushes `NV_EVENT_WINDOW_DISPLAY_CORNERS` (`20` bytes LE).
+  void pushDisplayCorners(NvDisplayCornerRadiiData corners) =>
+      pushHostEvent(nvServiceWindow, nvEventWindowDisplayCorners, corners.encodeLeBytes());
+
   /// Enqueues an inbound host channel message and triggers the runtime wake callback.
   void publishHostChannel(int channelId, {int flags = 0, Uint8List? payload}) => api.check(
         api.publishHostChannel(_live, channelId, flags, _borrow(payload ?? _emptyBytes)),

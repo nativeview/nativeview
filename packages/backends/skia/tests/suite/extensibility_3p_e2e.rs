@@ -6,7 +6,8 @@
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{
-    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    CompositorTableSystem, CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem,
 };
 use skia_safe::{Color, Color4f, Paint, Rect};
 use nativeview_store::wire::{WireDecoder, WireEncoder};
@@ -37,11 +38,13 @@ struct MockSkiaMapTable {
 
 struct MockSkiaMapSystem;
 
-impl SkiaTableSystem for MockSkiaMapSystem {
+impl CompositorTableSystem for MockSkiaMapSystem {
     fn slot(&self) -> TableSlot {
         MockSkiaMapTable::slot()
     }
+}
 
+impl SkiaTableSystem for MockSkiaMapSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<MockSkiaMapTable>(node) else {
             return false;

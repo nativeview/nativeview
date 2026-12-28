@@ -61,7 +61,7 @@ fn every_port_runs_the_generated_vectors() {
         ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "closeKeyVectors"),
         ("packages/core/host-ts/test/overlay_slab.test.ts", "TOP_LAYER_PRESS_VECTORS"),
         ("packages/core/host-ts/test/overlay_slab.test.ts", "CLOSE_KEY_VECTORS"),
-        ("packages/modules/web-html/web/src/overlay.rs", "hide_popovers_until("),
+        ("packages/modules/web-html/web/src/top_layer.rs", "hide_popovers_until("),
     ];
     let missing: Vec<String> = suites
         .iter()

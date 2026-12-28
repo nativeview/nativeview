@@ -7,15 +7,15 @@
 
 use nativeview_abi::{ContrastLevel, Polarity};
 use nativeview_interop::traits::UiDensity;
-use nativeview_reactive::{create_effect, provide_context, untrack, LocalSignal};
+use nativeview_reactive::{LocalSignal, create_effect, provide_context, untrack};
 use nativeview_style::ThemeOverride;
-use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
+use nativeview_view::{AnyView, OptProp, Prop, ScopedTheme, View, component};
 
 use crate::presentation::{PresentationPolicy, PresentationPolicyProvider};
 use crate::recipes::{RecipeTheme, RecipeThemeProvider};
 use crate::theme::{
-    normalized_theme_values, use_system_appearance, wrap_color_scheme_node, Accent, Skin,
-    TenantBrand, Theme, ThemeMode,
+    Accent, Skin, TenantBrand, Theme, ThemeMode, normalized_theme_values, use_system_appearance,
+    wrap_color_scheme_node,
 };
 
 /// Resolves ONE canonical [`Theme`] from orthogonal `Skin × Polarity × TenantBrand` axes against
@@ -151,7 +151,9 @@ pub fn UiProvider(
     }));
 
     let recipe_prop = Prop::Derived(Box::new(move || {
-        recipes.get().unwrap_or_else(|| RecipeTheme::for_skin(skin.get()))
+        recipes
+            .get()
+            .unwrap_or_else(|| RecipeTheme::for_skin(skin.get()))
     }));
 
     let policy_prop = Prop::Derived(Box::new(move || {
@@ -191,14 +193,14 @@ mod tests {
     #[cfg(feature = "button")]
     use nativeview_store::Rgba;
     #[cfg(feature = "button")]
-    use nativeview_style::{tw, SemanticColor, SemanticRadius};
-    #[cfg(feature = "button")]
-    use nativeview_tables::tables::Visual;
+    use nativeview_style::{SemanticColor, SemanticRadius, tw};
     #[cfg(feature = "button")]
     use nativeview_tables::TestIdExt;
     #[cfg(feature = "button")]
+    use nativeview_tables::tables::Visual;
+    #[cfg(feature = "button")]
     use nativeview_view::Node;
-    use nativeview_view::{use_theme_values, ReactiveSurface, Text};
+    use nativeview_view::{ReactiveSurface, Text, use_theme_values};
 
     #[cfg(feature = "button")]
     use crate::components::Button;
@@ -272,7 +274,10 @@ mod tests {
                 });
                 let mut headless = HeadlessBackend::new();
                 surface.commit_to(FrameId(1), &mut headless).unwrap();
-                assert!(observed.get(), "parity check ran for {skin:?} × {polarity:?}");
+                assert!(
+                    observed.get(),
+                    "parity check ran for {skin:?} × {polarity:?}"
+                );
             }
         }
     }
@@ -338,8 +343,14 @@ mod tests {
         let (primary_1, fg_1, spacing_1, radius_1) = *observed.borrow();
         assert_eq!(primary_1, cobalt_theme.status.accent.solid);
         assert_eq!(fg_1, cobalt_theme.status.accent.on_solid);
-        assert_eq!(spacing_1, 2.0, "Compact density must set ScopedTheme spacing_unit to 2.0");
-        assert_eq!(radius_1, 12.0, "theme_override base_radius must still apply");
+        assert_eq!(
+            spacing_1, 2.0,
+            "Compact density must set ScopedTheme spacing_unit to 2.0"
+        );
+        assert_eq!(
+            radius_1, 12.0,
+            "theme_override base_radius must still apply"
+        );
 
         let box_id = surface
             .store()
@@ -371,7 +382,10 @@ mod tests {
         assert_eq!(primary_2, rose_theme.status.accent.solid);
         assert_eq!(fg_2, rose_theme.status.accent.on_solid);
         assert_ne!(primary_2, primary_1);
-        assert_eq!(spacing_2, 6.0, "Spacious density must set ScopedTheme spacing_unit to 6.0");
+        assert_eq!(
+            spacing_2, 6.0,
+            "Spacious density must set ScopedTheme spacing_unit to 6.0"
+        );
         assert_eq!(radius_2, 12.0);
 
         let bg_2 = surface
@@ -424,7 +438,12 @@ mod tests {
                     .children(AnyView::new(Text(move || {
                         let t = use_theme();
                         let tv = use_theme_values();
-                        saw_c.set((t.skin, t.is_high_contrast(), tv.high_contrast, tv.spacing_unit));
+                        saw_c.set((
+                            t.skin,
+                            t.is_high_contrast(),
+                            tv.high_contrast,
+                            tv.spacing_unit,
+                        ));
                         "hc"
                     })))
                     .build(),
@@ -433,9 +452,16 @@ mod tests {
         let mut headless = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut headless).unwrap();
         let (skin, theme_hc, tv_hc, spacing_unit) = saw.get();
-        assert_eq!(skin, Skin::Shadcn, "HighContrast polarity preserves the orthogonal Skin");
+        assert_eq!(
+            skin,
+            Skin::Shadcn,
+            "HighContrast polarity preserves the orthogonal Skin"
+        );
         assert!(theme_hc, "UiProvider theme must honor ambient HighContrast");
-        assert!(tv_hc, "UiProvider ScopedTheme ThemeValues must honor ambient HighContrast");
+        assert!(
+            tv_hc,
+            "UiProvider ScopedTheme ThemeValues must honor ambient HighContrast"
+        );
         assert!(
             (spacing_unit - 2.5).abs() < 1e-5,
             "expected normalized spacing_unit 2.5, got {spacing_unit}"

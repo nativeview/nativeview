@@ -294,6 +294,54 @@ pub struct DropShadow {
     pub color: ColorRgba,
 }
 
+/// Morphological filter operator (`<feMorphology operator="erode|dilate">`).
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+#[repr_enum(fallback = Erode)]
+pub enum MorphologyOperator {
+    /// Shrinks bright/opaque regions (`operator="erode"`).
+    #[default]
+    Erode = 0,
+    /// Expands bright/opaque regions (`operator="dilate"`).
+    Dilate = 1,
+}
+
+impl MorphologyOperator {
+    /// Canonical SVG `operator` attribute keyword.
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Erode => "erode",
+            Self::Dilate => "dilate",
+        }
+    }
+}
+
+/// Morphological dilation or erosion filter effect (`<feMorphology>`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MorphologyEffect {
+    /// Whether to erode or dilate.
+    pub operator: MorphologyOperator,
+    /// Horizontal radius in `viewBox` units (`>= 0.0`).
+    pub rx: f32,
+    /// Vertical radius in `viewBox` units (`>= 0.0`).
+    pub ry: f32,
+}
+
+impl MorphologyEffect {
+    /// Creates an active morphology effect (`rx`, `ry` clamped non-negative).
+    #[inline]
+    pub const fn new(operator: MorphologyOperator, rx: f32, ry: f32) -> Self {
+        Self { operator, rx, ry }
+    }
+
+    /// Returns `true` when at least one radius is positive and finite.
+    #[inline]
+    pub fn is_active(self) -> bool {
+        (self.rx.is_finite() && self.rx > 0.0) || (self.ry.is_finite() && self.ry > 0.0)
+    }
+}
+
 /// Compositing and filter parameters for an isolated [`crate::SvgItem::Layer`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayerEffect {
@@ -303,6 +351,10 @@ pub struct LayerEffect {
     pub blur_sigma: f32,
     /// Optional drop shadow applied to the layer.
     pub drop_shadow: Option<DropShadow>,
+    /// Optional morphological filter (`<feMorphology>`) applied before blur/drop-shadow.
+    pub morphology: Option<MorphologyEffect>,
+    /// Signed spread radius on [`Self::drop_shadow`] (`> 0` dilates, `< 0` erodes `SourceAlpha`).
+    pub shadow_spread: f32,
 }
 
 impl Default for LayerEffect {
@@ -312,6 +364,8 @@ impl Default for LayerEffect {
             opacity: 1.0,
             blur_sigma: 0.0,
             drop_shadow: None,
+            morphology: None,
+            shadow_spread: 0.0,
         }
     }
 }
@@ -324,6 +378,8 @@ impl LayerEffect {
             opacity,
             blur_sigma: 0.0,
             drop_shadow: None,
+            morphology: None,
+            shadow_spread: 0.0,
         }
     }
 
@@ -334,6 +390,8 @@ impl LayerEffect {
             opacity: 1.0,
             blur_sigma,
             drop_shadow: None,
+            morphology: None,
+            shadow_spread: 0.0,
         }
     }
 
@@ -344,21 +402,60 @@ impl LayerEffect {
             opacity: 1.0,
             blur_sigma: 0.0,
             drop_shadow: Some(shadow),
+            morphology: None,
+            shadow_spread: 0.0,
         }
     }
 
-    /// Returns `true` when at least one visual effect (opacity `< 1`, blur, or visible drop shadow) is active.
+    /// Creates a drop-shadow layer effect with signed `spread` (`> 0` dilate, `< 0` erode).
+    #[inline]
+    pub const fn drop_shadow_with_spread(shadow: DropShadow, spread: f32) -> Self {
+        Self {
+            opacity: 1.0,
+            blur_sigma: 0.0,
+            drop_shadow: Some(shadow),
+            morphology: None,
+            shadow_spread: spread,
+        }
+    }
+
+    /// Creates a morphological (`<feMorphology>`) layer effect.
+    #[inline]
+    pub const fn morphology(operator: MorphologyOperator, rx: f32, ry: f32) -> Self {
+        Self {
+            opacity: 1.0,
+            blur_sigma: 0.0,
+            drop_shadow: None,
+            morphology: Some(MorphologyEffect { operator, rx, ry }),
+            shadow_spread: 0.0,
+        }
+    }
+
+    /// Returns `true` when this layer carries an active foreground morphology or shadow spread.
+    #[inline]
+    pub fn has_morphology_or_spread(&self) -> bool {
+        self.morphology.is_some_and(MorphologyEffect::is_active)
+            || (self.drop_shadow.is_some_and(|s| s.color.a > 0)
+                && self.shadow_spread.is_finite()
+                && self.shadow_spread != 0.0)
+    }
+
+    /// Returns `true` when at least one visual effect (opacity `< 1`, blur, morphology, or visible
+    /// drop shadow) is active.
     #[inline]
     pub fn is_active(&self) -> bool {
         self.opacity < 1.0
             || self.blur_sigma > 0.0
+            || self.morphology.is_some_and(MorphologyEffect::is_active)
             || self.drop_shadow.is_some_and(|s| s.color.a > 0)
     }
 
     /// Returns `true` when this layer requires an SVG `<filter>` definition in `<defs>`.
     #[inline]
     pub fn needs_filter_def(&self) -> bool {
-        self.blur_sigma > 0.0 || self.drop_shadow.is_some_and(|s| s.color.a > 0)
+        self.blur_sigma > 0.0
+            || self.morphology.is_some_and(MorphologyEffect::is_active)
+            || self.drop_shadow.is_some_and(|s| s.color.a > 0)
     }
 }
 

@@ -183,16 +183,21 @@ public extension NvSceneStore {
 
     internal func collect(
         _ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool = true, translate: CGPoint, clip: CGRect?,
-        into out: inout [NvSceneAccessibilityElement]
+        insideListItem: Bool = false, into out: inout [NvSceneAccessibilityElement]
     ) {
         guard !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) else { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
         let nodeVisible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
-        let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
+        let st = t.stickyOffset(i, store: self)
+        let shifted = CGPoint(x: translate.x + st.x, y: translate.y + st.y)
+        let rect = t.rect(i).offsetBy(dx: shifted.x, dy: shifted.y)
         let visible = clip.map { rect.intersection($0) } ?? rect
         let isVisible = nodeVisible && !visible.isNull && visible.width > 0 && visible.height > 0
         let effPresentation = Self.isEffectivePresentation(t, i, a11y: a11y)
+        let isList = a11y?.role == .list
+        let isListItem = a11y?.role == .listItem
+        var childInsideListItem = isList ? false : insideListItem
         if isVisible && !effPresentation {
             let overlayInfo = t.registeredOverlayComponent(at: i).flatMap { $0.component.accessibilityInfo(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i) }
             let fallback = t.registeredPaintComponent(at: i).flatMap { $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i) }
@@ -205,33 +210,40 @@ public extension NvSceneStore {
                 if let ovValue = overlayInfo.value, !ovValue.isEmpty { value = ovValue }
                 if hint == nil, let ovHint = overlayInfo.hint, !ovHint.isEmpty, label != ovHint { hint = ovHint }
             } else if label.isEmpty {
-                if interactive { appendAccessibleText(t, i, inheritedVisible: nodeVisible, into: &label); if label.isEmpty, let fb = fallback { label = fb.label } }
+                if interactive || isListItem { appendAccessibleText(t, i, inheritedVisible: nodeVisible, isRoot: true, into: &label); if label.isEmpty, let fb = fallback { label = fb.label } }
                 else if role != .none { label = t.text(i) ?? fallback?.label ?? "" }
             }
             let hasLive = a11y?.live != nil && a11y?.live != .off
             let hasRange = a11y?.valueNow != nil && a11y?.valueMin != nil && a11y?.valueMax != nil
-            if interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil ||
+            let hasListPos = (a11y?.posInSet ?? 0) > 0 && (a11y?.setSize ?? 0) > 0
+            let hasRichA11y = interactive || role == .header || role == .image ||
                 a11y?.current != nil || a11y?.selected != nil || a11y?.checked != nil ||
-                a11y?.expanded != nil || a11y?.required == true || hasLive || hasRange {
+                a11y?.expanded != nil || a11y?.required == true || hasLive || hasRange || hasListPos ||
+                (value?.isEmpty == false) || (hint?.isEmpty == false)
+            let skipPlainInListItem = insideListItem && !isList && !isListItem && !hasRichA11y
+            if !skipPlainInListItem && (hasRichA11y || (!label.isEmpty && role != .none) || a11y?.label != nil) {
                 out.append(NvSceneAccessibilityElement(
                     id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
                     role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true,
                     current: a11y?.current, isSelected: a11y?.selected == .true_ || a11y?.current != nil,
                     isRequired: a11y?.required == true,
                     checked: a11y?.checked, expanded: a11y?.expanded, live: a11y?.live,
-                    valueNow: a11y?.valueNow, valueMin: a11y?.valueMin, valueMax: a11y?.valueMax))
+                    valueNow: a11y?.valueNow, valueMin: a11y?.valueMin, valueMax: a11y?.valueMax,
+                    posInSet: a11y?.posInSet ?? 0, setSize: a11y?.setSize ?? 0))
                 if interactive { return }  // A control's subtree is its label.
+                if isListItem { childInsideListItem = true }
             }
         }
         let clipsChildren = t.clipsChildren(i)
-        var next = translate
+        var next = shifted
         if t.isScroll(i) {
             let o = scrollOffset(for: id)
             next.x -= o.x
             next.y -= o.y
         }
         for c in t.paintOrderedChildren(i) {
-            collect(t, c, inheritedVisible: nodeVisible, translate: next, clip: clipsChildren ? visible : clip, into: &out)
+            collect(t, c, inheritedVisible: nodeVisible, translate: next, clip: clipsChildren ? visible : clip,
+                    insideListItem: childInsideListItem, into: &out)
         }
     }
 
@@ -260,16 +272,17 @@ public extension NvSceneStore {
         return .none
     }
 
-    private func appendAccessibleText(_ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, into out: inout String) {
+    private func appendAccessibleText(_ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, isRoot: Bool = true, into out: inout String) {
         if t.isDisplayNone(i) { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
+        if !isRoot, a11y?.role == .list || a11y?.role == .listItem { return }
         let vis: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         if vis, let chunk = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? (t.text(i)?.isEmpty == false ? t.text(i) : nil) {
             if !out.isEmpty { out.append(" ") }
             out.append(chunk)
             return
         }
-        for c in t.paintOrderedChildren(i) { appendAccessibleText(t, c, inheritedVisible: vis, into: &out) }
+        for c in t.paintOrderedChildren(i) { appendAccessibleText(t, c, inheritedVisible: vis, isRoot: false, into: &out) }
     }
 }

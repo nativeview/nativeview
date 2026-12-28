@@ -6,12 +6,13 @@
 //!
 //! ```rust
 //! use nativeview_app_scene::{
-//!     AppPresence, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
+//!     AppPresence, AppProgress, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
 //! };
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let scene = MemoryAppScene::new();
 //!     scene.set_app_presence(AppPresence::Adaptive)?;
+//!     scene.set_app_progress(AppProgress::Indeterminate)?;
 //!
 //!     let settings_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
 //!         "settings", "Settings", 680.0, 480.0,
@@ -26,11 +27,18 @@
 //!     );
 //!     let _flyout_id = scene.toggle_surface(flyout)?.expect("flyout opened");
 //!
+//!     scene.set_app_progress(AppProgress::Normal(75))?;
+//!     scene.set_app_progress(AppProgress::Clear)?;
 //!     scene.close_surface(settings_id, true)?;
 //!     assert_eq!(scene.effective_presence(), AppPresence::Accessory);
 //!     Ok(())
 //! }
 //! ```
+//!
+//! Progress is app-wide. The Dock, Windows taskbar and compatible terminals show a percentage,
+//! an indeterminate indicator, or a paused or failed operation. Linux launchers receive the
+//! percentage and use urgency for errors. Web and mobile hosts accept updates without changing
+//! the badge. Clear the indicator when work finishes.
 //!
 //! ## Platform Support
 //!
@@ -72,7 +80,7 @@ pub use spec::{
     decode_app_scene_surface_state_changed, emit_app_scene_displays_changed,
     emit_app_scene_presence_changed, emit_app_scene_surface_bounds_changed,
     emit_app_scene_surface_lifecycle, emit_app_scene_surface_state_changed,
-    register_app_scene_wire_bridge, AppPresence, AppSceneBackend, AppSceneCapabilities,
+    register_app_scene_wire_bridge, AppPresence, AppProgress, AppSceneBackend, AppSceneCapabilities,
     AppSceneContract, AppSceneDisplaysChangedEvent, AppScenePresenceChangedEvent, AppSceneProvider,
     AppSceneService, AppSceneSurfaceBoundsChangedEvent, AppSceneSurfaceLifecycleEvent,
     AppSceneSurfaceStateChangedEvent, DirectAppSceneClient, DismissPolicy, DisplayInfo,
@@ -88,7 +96,7 @@ pub use coordinator::{
 };
 pub use memory::MemoryAppScene;
 #[cfg(feature = "native")]
-pub use native::NativeAppScenePlatform;
+pub use native::{input_pane_occluded_to_insets, NativeAppScenePlatform, WinInputPaneObserver};
 pub use policy::{
     APP_SCENE_POLICY, APP_SCENE_SURFACE_POLICY, FLYOUT_ANCHOR_GAP_PX, FLYOUT_SCREEN_MARGIN_PX,
     MAX_APP_BADGE_BYTES, MAX_INITIAL_PROPS_BYTES, MAX_SURFACE_KEY_BYTES, MAX_TRAY_ICON_DIM_PX,
@@ -106,6 +114,7 @@ use nativeview_interop::WindowFlags;
 
 pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_APP_SCENE_METHOD_CAPABILITIES;
 pub const METHOD_SET_APP_PRESENCE: u32 = spec::NV_MOD_APP_SCENE_METHOD_SET_APP_PRESENCE;
+pub const METHOD_SET_APP_PROGRESS: u32 = spec::NV_MOD_APP_SCENE_METHOD_SET_APP_PROGRESS;
 pub const METHOD_SET_APP_BADGE: u32 = spec::NV_MOD_APP_SCENE_METHOD_SET_APP_BADGE;
 pub const METHOD_REQUEST_APP_QUIT: u32 = spec::NV_MOD_APP_SCENE_METHOD_REQUEST_APP_QUIT;
 pub const METHOD_OPEN_SURFACE: u32 = spec::NV_MOD_APP_SCENE_METHOD_OPEN_SURFACE;
@@ -212,6 +221,19 @@ impl AppSceneEvent {
                     presence: ev.presence,
                 })
             }
+        }
+    }
+}
+
+impl AppProgress {
+    /// Normalize a request before storing it or updating the system indicator.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        match self {
+            Self::Normal(n) => Self::Normal(n.min(100)),
+            Self::Error(n) => Self::Error(n.min(100)),
+            Self::Warning(n) => Self::Warning(n.min(100)),
+            Self::Indeterminate | Self::Clear => self,
         }
     }
 }

@@ -38,21 +38,6 @@ pub(crate) struct IosArchiveSigningOptions {
     pub asc_auth_key: Option<AscAuthKey>,
 }
 
-/// Converts a manifest [`nativeview_cli::manifest::IosExportMethod`] into [`IosExportMethod`].
-#[must_use]
-pub(crate) const fn export_method_from_manifest(
-    method: nativeview_cli::manifest::IosExportMethod,
-) -> IosExportMethod {
-    match method {
-        nativeview_cli::manifest::IosExportMethod::AppStoreConnect => {
-            IosExportMethod::AppStoreConnect
-        }
-        nativeview_cli::manifest::IosExportMethod::AdHoc => IosExportMethod::AdHoc,
-        nativeview_cli::manifest::IosExportMethod::Development => IosExportMethod::Development,
-        nativeview_cli::manifest::IosExportMethod::Enterprise => IosExportMethod::Enterprise,
-    }
-}
-
 /// Output `.ipa` path (`<stem>-v<version>.ipa`).
 pub(crate) fn ios_ipa_path(out_dir: &Path, stem: &str, version: &str) -> PathBuf {
     out_dir.join(format!("{stem}-v{version}.ipa"))
@@ -216,24 +201,25 @@ pub(crate) fn push_asc_auth_flags(cmd: &mut ResolvedCommand, auth: Option<&AscAu
 /// Builds the `xcodebuild archive` command supporting Automatic (with optional ASC API key) and
 /// Manual (`PROVISIONING_PROFILE_SPECIFIER` + `CODE_SIGN_IDENTITY`) signing.
 pub(crate) fn build_ios_archive_command(
-    xcodeproj: &Path,
-    scheme: &str,
-    configuration: &str,
-    derived_data: Option<&Path>,
-    archive_path: &Path,
-    signing: &IosArchiveSigningOptions,
+    xcodeproj: &Path, scheme: &str, configuration: &str, derived_data: Option<&Path>,
+    archive_path: &Path, signing: &IosArchiveSigningOptions,
+) -> ResolvedCommand {
+    build_ios_archive_command_for(xcodeproj, scheme, configuration, derived_data, archive_path, signing, false)
+}
+
+/// Builds `xcodebuild archive`, adding `SKIP_INSTALL=NO` only when `standalone_app_clip` is true
+/// (so Xcode installs `Products/Applications/<Clip>.app` while embedded Clips keep `SKIP_INSTALL = YES`).
+pub(crate) fn build_ios_archive_command_for(
+    xcodeproj: &Path, scheme: &str, configuration: &str, derived_data: Option<&Path>,
+    archive_path: &Path, signing: &IosArchiveSigningOptions, standalone_app_clip: bool,
 ) -> ResolvedCommand {
     let mut cmd = ResolvedCommand::new("xcodebuild");
     cmd.args([
         "-project", &xcodeproj.display().to_string(),
-        "-scheme", scheme,
-        "-configuration", configuration,
-        "-sdk", "iphoneos",
-        "-destination", "generic/platform=iOS",
+        "-scheme", scheme, "-configuration", configuration,
+        "-sdk", "iphoneos", "-destination", "generic/platform=iOS",
     ]);
-    if let Some(dd) = derived_data {
-        cmd.args(["-derivedDataPath", &dd.display().to_string()]);
-    }
+    if let Some(dd) = derived_data { cmd.args(["-derivedDataPath", &dd.display().to_string()]); }
     cmd.args(["-archivePath", &archive_path.display().to_string()]);
     if let Some(ref profile) = signing.provisioning_profile_specifier {
         let identity = signing.code_sign_identity.as_deref().unwrap_or("Apple Distribution");
@@ -246,6 +232,7 @@ pub(crate) fn build_ios_archive_command(
         cmd.arg("-allowProvisioningUpdates");
         push_asc_auth_flags(&mut cmd, signing.asc_auth_key.as_ref());
     }
+    if standalone_app_clip { cmd.arg("SKIP_INSTALL=NO"); }
     cmd.args([&format!("DEVELOPMENT_TEAM={}", signing.team_id), "NV_SKIP_CARGO_PHASE=1", "archive"]);
     cmd
 }
@@ -438,13 +425,9 @@ pub(crate) fn execute_ios_archive_and_export(
         "==> Archiving {}.xcarchive via xcodebuild ({}, team={})...",
         spec.scheme_name, spec.configuration, spec.signing.team_id
     );
-    let archive_cmd = build_ios_archive_command(
-        spec.xcodeproj_dir,
-        spec.scheme_name,
-        spec.configuration,
-        spec.derived_data,
-        &archive_path,
-        spec.signing,
+    let archive_cmd = build_ios_archive_command_for(
+        spec.xcodeproj_dir, spec.scheme_name, spec.configuration, spec.derived_data,
+        &archive_path, spec.signing, spec.standalone_app_clip,
     );
     let empty_env = BTreeMap::new();
     run_resolved_command(&archive_cmd, &empty_env).map_err(|e| {
@@ -468,6 +451,16 @@ pub(crate) fn execute_ios_archive_and_export(
             "`xcodebuild archive` succeeded but expected app bundle was not found at '{}'",
             archived_app.display()
         ));
+    }
+    crate::build::apple::ios_device::validate_ios_device_bundle_distribution_eligibility(
+        &archived_app,
+    )?;
+    if spec.configuration.eq_ignore_ascii_case("Release") {
+        crate::build::hygiene::privacy::stage_framework_dsyms_into_xcarchive(
+            spec.out_dir,
+            &archive_path,
+        )?;
+        crate::build::hygiene::privacy::verify_archive_dsym_uuids(&archive_path)?;
     }
     let app_clip = if let Some(cexe) = spec.clip_exe {
         validate_archived_app_clip(&archived_app, cexe, spec.standalone_app_clip)?
@@ -521,7 +514,9 @@ pub(crate) fn execute_ios_archive_and_export(
         if spec.upload {
             uploaded = true;
         } else if let Some(dir) = export_dir {
-            ipa_path_out = Some(find_exported_ipa(&dir, spec.scheme_name)?);
+            let ipa = find_exported_ipa(&dir, spec.scheme_name)?;
+            crate::build::hygiene::privacy::validate_exported_ipa(&ipa)?;
+            ipa_path_out = Some(ipa);
             export_dir_out = Some(dir);
         }
     }

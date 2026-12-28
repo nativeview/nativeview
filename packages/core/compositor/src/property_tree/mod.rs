@@ -153,6 +153,10 @@ impl TransformNode {
     }
 }
 
+/// Scroll container flag packed into [`ScrollPropertyNode::allow_axes`] (`bit 2`) indicating RTL
+/// horizontal layout so overlay thumbs and fading edges map negative `scroll_raw_x` accurately.
+pub const SCROLL_FLAG_RTL: u8 = 1 << 2;
+
 /// Cold scroll geometry & offset state stored sparsely only for `Scroll` containers.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScrollPropertyNode {
@@ -174,7 +178,7 @@ pub struct ScrollPropertyNode {
     pub overscroll_y: f32,
     /// Scroll container fading-edge length in logical pixels (`0.0` = disabled).
     pub fading_edge_length: f32,
-    /// Permitted scroll axes bitmask (`bit 0 = horizontal`, `bit 1 = vertical`).
+    /// Permitted scroll axes & direction bitmask (`bit 0 = horizontal`, `bit 1 = vertical`, `bit 2 = RTL`).
     pub allow_axes: u8,
 }
 

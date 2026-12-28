@@ -2,32 +2,35 @@
 //! SubTrigger, SubContent}`) shared by dropdown menus and context menus, with safe-polygon
 //! [`crate::hover_corridor::HoverCorridor`] support for cascading submenus.
 
+mod cascade;
 mod sub;
+mod sub_kbd;
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{provide_context, try_use_context, untrack, Callback, CopyProp};
+use nativeview_reactive::{Callback, CopyProp, provide_context, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction, OverlayLayer};
 use nativeview_view::{
-    component, use_controlled_signal, AnyModifier, AnyView, AriaProps, ChildrenFn,
-    ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, Show, TypedEventModifier,
-    View,
+    AnyModifier, AnyView, AriaProps, ChildrenFn, ControlledSignal, ModifierList, Node, OptProp,
+    OptTextProp, Prop, Show, TypedEventModifier, View, component, use_controlled_signal,
 };
 
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
-use crate::overlay::{overlay_modifiers, use_close_latch, with_overlay_close, CloseLatch};
-use crate::pressable::Pressable;
+use crate::overlay::{CloseLatch, overlay_modifiers, use_close_latch, with_overlay_close};
+use crate::pressable::{PressActivationKeys, Pressable};
 
-pub use self::sub::{
-    attach_leaf_corridor_modifiers, attach_panel_corridor_modifier, provide_menu_level, Sub,
-    SubContent, SubTrigger,
-};
+pub use self::cascade::{Sub, SubContent, SubTrigger};
 use self::sub::{MenuLevel, PendingSubHover};
+pub use self::sub::{
+    MenuLevelHandle, attach_leaf_corridor_modifiers, attach_panel_corridor_modifier,
+    is_menu_level_item_active, open_menu_submenu, provide_existing_menu_level, provide_menu_level,
+    sync_menu_level_order,
+};
 
 #[derive(Clone)]
 struct MenuContext {
@@ -52,10 +55,7 @@ pub fn Root(
     children: AnyView,
 ) -> impl View {
     let open_sig = use_controlled_signal(open, default_open, on_open_change);
-    let open_copy = CopyProp::from_derived({
-        let s = open_sig.clone();
-        move || s.get()
-    });
+    let open_copy = CopyProp::from_derived(move || open_sig.get());
     let latch = use_close_latch(open_copy);
     let explicit_id = untrack(|| id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-menu", explicit_id.as_deref());
@@ -82,7 +82,7 @@ pub fn Trigger(
 ) -> impl View {
     let ctx = try_use_context::<MenuContext>();
     let expanded = ctx.as_ref().map(|c| {
-        let s = c.open.clone();
+        let s = c.open;
         OptProp::Derived(Box::new(move || {
             Some(if s.get() {
                 AriaTriState::True
@@ -142,6 +142,33 @@ pub fn Content(
         let level = MenuLevel::new();
         provide_context(level.clone());
         let mut mods = ModifierList::new();
+        let lvl_key = level.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::KeyDown,
+            listener: Rc::new(move |cx| {
+                let ev = cx.event();
+                if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                    return;
+                }
+                let is_rtl = untrack(|| {
+                    nativeview_interop::traits::try_use_trait::<nativeview_interop::traits::Locale>(
+                    )
+                    .is_some_and(|l| l.is_rtl())
+                });
+                if lvl_key
+                    .kbd
+                    .dispatch_root_content_key(ev.key(), ev.repeat(), ev.shift(), is_rtl)
+                {
+                    cx.stop_propagation();
+                }
+            }),
+        }));
+        mods.push(AnyModifier::new(nativeview_view::table_fn(|tx, n| {
+            tx.edit::<Interaction>(n)
+                .focusable(true)
+                .tab_index(Some(-1i16))
+                .roving_focus_group(true);
+        })));
         #[cfg(feature = "overlays")]
         {
             let lvl_move = level.clone();
@@ -155,10 +182,8 @@ pub fn Content(
         let mut cid = None;
         let mut close_hook = None;
         if let Some(c) = ctx.as_ref() {
-            let open_copy = CopyProp::from_derived({
-                let s = c.open.clone();
-                move || s.get()
-            });
+            let s = c.open;
+            let open_copy = CopyProp::from_derived(move || s.get());
             let c_close = c.clone();
             let on_close = Callback::new(move |()| c_close.set_open(false));
             mods.extend_list(overlay_modifiers(
@@ -186,7 +211,9 @@ pub fn Content(
         if nv_style_copy.is_reactive() || untrack(|| nv_style_copy.get().is_some()) {
             node = node.style(move || nv_style_copy.get().unwrap_or_default());
         }
-        node.child(children.call())
+        let rendered = children.call();
+        let _ = level.kbd.focus_first();
+        node.child(rendered)
     })
 }
 
@@ -205,24 +232,53 @@ pub fn Item(
 ) -> impl View {
     let ctx = try_use_context::<MenuContext>();
     let level = try_use_context::<MenuLevel>();
+    let item_tid = untrack(|| test_id.get()).map(Cow::into_owned);
+    let reg_id = use_instance_id("nv-menu-item", item_tid.as_deref());
+    let dis_copy = disabled.into_copy();
     let on_press = Callback::new(move |()| {
+        if untrack(|| dis_copy.get()) {
+            return;
+        }
         if let Some(cb) = on_select {
             let _ = cb.try_call(());
         }
-        if close_on_select
-            && let Some(c) = ctx.as_ref()
-        {
+        if close_on_select && let Some(c) = ctx.as_ref() {
             c.set_open(false);
         }
     });
 
     let mut mods = ModifierList::new();
-    if let Some(lvl) = level {
+    if let Some(lvl) = level.clone() {
+        let reg_id_c = reg_id.clone();
+        lvl.kbd
+            .register_item(reg_id.clone(), untrack(|| dis_copy.get()), false, on_press);
+        let lvl_dis = lvl.clone();
+        let reg_id_dis = reg_id.clone();
+        nativeview_reactive::create_effect(move || {
+            lvl_dis.kbd.set_item_disabled(&reg_id_dis, dis_copy.get());
+        });
+        let lvl_clean = lvl.clone();
+        nativeview_reactive::on_cleanup(move || lvl_clean.kbd.unregister_item(&reg_id_c));
+        let lvl_foc = lvl.clone();
+        let reg_id_foc = reg_id.clone();
+        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Focus,
+            listener: Rc::new(move |_| lvl_foc.kbd.set_active_id(&reg_id_foc)),
+        }));
+        let lvl_tab = lvl.clone();
+        let reg_id_tab = reg_id.clone();
+        mods.push(AnyModifier::new(nativeview_view::table_effect(
+            Prop::Derived(Box::new(move || lvl_tab.kbd.tab_index_for(&reg_id_tab))),
+            |tx, node, &ti| {
+                tx.edit::<Interaction>(node).tab_index(Some(ti));
+            },
+        )));
         let lvl_enter = lvl.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
                 let h = PendingSubHover {
+                    #[cfg(feature = "overlays")]
                     submenu_id: None,
                     open_sub: None,
                 };
@@ -260,9 +316,16 @@ pub fn Item(
     }
     mods.extend_list(with);
 
+    let activation = if level.is_some() {
+        PressActivationKeys::None
+    } else {
+        PressActivationKeys::EnterAndSpace
+    };
     Pressable::builder()
-        .disabled(disabled)
+        .id(reg_id)
+        .disabled(Prop::Derived(Box::new(move || dis_copy.get())))
         .role(AriaRole::MenuItem)
+        .activation_keys(activation)
         .on_press(on_press)
         .test_id(test_id)
         .data_slot("menu-item")
@@ -291,3 +354,6 @@ pub fn Separator(
     }
     node
 }
+
+#[cfg(test)]
+mod tests;

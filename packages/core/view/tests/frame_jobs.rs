@@ -38,7 +38,7 @@ fn next_frame() {
     spend(16_000);
 }
 
-const SHARE: FrameShare = FrameShare { budget_us: 4_000, max_steps: 1 };
+const SHARE: FrameShare = FrameShare { budget_us: nativeview_abi::DurationUs(4_000), max_steps: 1 };
 
 type Log = Rc<RefCell<Vec<usize>>>;
 

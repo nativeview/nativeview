@@ -30,10 +30,7 @@ struct PickerSimLog {
 
 impl PickerSimLog {
     fn push(&mut self, msg: String) {
-        if self.events.len() >= MAX_LOG {
-            let _ = self.events.remove(0);
-        }
-        self.events.push(msg);
+        nativeview_abi::push_bounded(&mut self.events, MAX_LOG, msg);
     }
 
     fn next_sample(&mut self, kind: MediaKind, uri: Option<&str>) -> PickedMedia {

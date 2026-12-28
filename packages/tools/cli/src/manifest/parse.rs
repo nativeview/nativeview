@@ -71,6 +71,7 @@ struct RawAppSection {
     url_schemes: Vec<String>,
     #[serde(default)]
     splash: Option<splash::RawSplashSection>,
+    keyboard_mode: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -145,6 +146,7 @@ struct RawAndroidAppLink {
 struct RawAndroidSection {
     min_sdk: Option<u32>,
     target_sdk: Option<u32>,
+    version_code: Option<u32>,
     #[serde(default)]
     abis: Vec<String>,
     #[serde(default)]
@@ -178,6 +180,17 @@ impl NvManifest {
         let presence = match raw.app.presence.as_deref() {
             Some(s) => AppPresenceConfig::parse(s)?,
             None => AppPresenceConfig::Standard,
+        };
+        let keyboard_mode = match raw.app.keyboard_mode.as_deref() {
+            Some(s) => nativeview_abi::KeyboardMode::from_name(s).ok_or_else(|| {
+                ManifestError::InvalidField {
+                    field: "app.keyboard_mode",
+                    reason: format!(
+                        "invalid value '{s}' (expected \"auto\", \"overlay\", or \"resize\")"
+                    ),
+                }
+            })?,
+            None => nativeview_abi::KeyboardMode::Auto,
         };
         let name = raw.app.name.as_deref().map(|v| validate_non_empty_label("app.name", v)).transpose()?;
         let id = raw.app.id.as_deref().map(|v| validate_app_id("app.id", v)).transpose()?;
@@ -219,13 +232,15 @@ impl NvManifest {
         // `[permissions]` lowers first; the platform sections below override it.
         let lowered = permissions::lower_permissions(raw.permissions, module_permissions)?;
         let mut usage_descriptions = lowered.usage_descriptions.clone();
+        let mut explicit_usage_descriptions = std::collections::BTreeSet::new();
         for (k, v) in raw.apple.usage_descriptions {
-            usage_descriptions.insert(
-                validate_non_empty_label("apple.usage_descriptions", &k)?,
-                validate_non_empty_label("apple.usage_descriptions", &v)?,
-            );
+            let key = validate_non_empty_label("apple.usage_descriptions", &k)?;
+            let val = validate_non_empty_label("apple.usage_descriptions", &v)?;
+            explicit_usage_descriptions.insert(key.clone());
+            usage_descriptions.insert(key, val);
         }
         let mut entitlements = lowered.entitlements.clone();
+        let mut explicit_entitlements = std::collections::BTreeSet::new();
         for (k, v) in raw.apple.entitlements {
             let key = validate_non_empty_label("apple.entitlements", &k)?;
             let validated_val = match v {
@@ -266,6 +281,7 @@ impl NvManifest {
                     reason: "`com.apple.application-identifier` must be a non-empty string (e.g. \"$(AppIdentifierPrefix)io.example.app\")".to_owned(),
                 });
             }
+            explicit_entitlements.insert(key.clone());
             entitlements.insert(key, validated_val);
         }
         let team_id = raw
@@ -466,7 +482,9 @@ impl NvManifest {
             url_schemes,
             associated_domains,
             usage_descriptions,
+            explicit_usage_descriptions,
             entitlements,
+            explicit_entitlements,
             uses_non_exempt_encryption,
             export_compliance_code,
             dmg,
@@ -474,13 +492,27 @@ impl NvManifest {
         };
 
         let mut android_permissions = lowered.android_permissions.clone();
+        let mut explicit_permissions = std::collections::BTreeSet::new();
         for p in raw.android.permissions {
-            android_permissions.insert(validate_non_empty_label("android.permissions", &p)?, None);
+            let name = validate_non_empty_label("android.permissions", &p)?;
+            explicit_permissions.insert(name.clone());
+            android_permissions.insert(name, None);
         }
         let permissions = android_permissions
             .into_iter()
             .map(|(name, max_sdk)| AndroidPermission { name, max_sdk })
             .collect();
+        if let Some(code) = raw.android.version_code
+            && (code == 0 || code > types::MAX_ANDROID_VERSION_CODE)
+        {
+            return Err(ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "must be in Google Play range 1..={}",
+                    types::MAX_ANDROID_VERSION_CODE
+                ),
+            });
+        }
         let min_sdk = raw.android.min_sdk.unwrap_or(24);
         let target_sdk = raw.android.target_sdk.unwrap_or(35);
         if min_sdk == 0 || target_sdk == 0 || min_sdk > target_sdk {
@@ -548,11 +580,13 @@ impl NvManifest {
         let android = AndroidSection {
             min_sdk,
             target_sdk,
+            version_code: raw.android.version_code,
             abis,
             url_schemes: android_url_schemes,
             app_links,
             sha256_cert_fingerprints,
             permissions,
+            explicit_permissions,
             features: lowered.android_feature_list(),
             updater: android_updater,
         };
@@ -584,6 +618,7 @@ impl NvManifest {
                 icon,
                 url_schemes: app_url_schemes,
                 splash,
+                keyboard_mode,
             },
             build: build_section,
             assets: assets_section,

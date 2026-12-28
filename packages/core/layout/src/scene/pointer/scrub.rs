@@ -19,7 +19,7 @@ use nativeview_engine::is_within_subtree;
 use nativeview_engine::tracker::{PointerKey, PointerType, ScrubHaptic};
 use nativeview_store::NodeStore;
 
-use super::resolve::Emit;
+use super::resolve::{CAPTURED_FLAGS, Emit};
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::LaidOutScene;
 use crate::StoreLayoutEngine;
@@ -52,7 +52,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.sync_tracker(store, &mut r);
             self.scrub_trigger = None;
         }
-        self.apply_scrub(store, &em, phase, hit, out, &mut r);
+        self.apply_scrub(store, &em, phase, hit, false, out, &mut r);
         r.truncated |= truncated.get();
         r
     }
@@ -78,12 +78,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         r: &mut PointerResolution,
     ) {
+        self.drive_held_scrub_inner(store, em, out, p, r, false);
+    }
+
+    fn drive_held_scrub_inner(
+        &mut self,
+        store: &NodeStore,
+        em: &Emit<'_, '_>,
+        out: &mut EventBatchBuf,
+        p: &PointerProbe,
+        r: &mut PointerResolution,
+        captured: bool,
+    ) {
         let Some(trigger) = self.scrub_trigger.filter(|_| self.interaction.scrub().owns(p.key)) else {
             return;
         };
         if matches!(p.phase, InteractionEvent::PointerMove | InteractionEvent::PointerUp | InteractionEvent::PointerCancel) {
             let hit = p.hit.and_then(|n| self.menu_control(store, trigger, n)).map(ScrubTarget::Node);
-            self.apply_scrub(store, em, p.phase, hit, out, r);
+            self.apply_scrub(store, em, p.phase, hit, captured, out, r);
+            if matches!(p.phase, InteractionEvent::PointerUp | InteractionEvent::PointerCancel) {
+                self.scrub_trigger = None;
+            }
         }
     }
 
@@ -103,12 +118,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Feeds one hit-tested sample of `em.key` to the scrub and emits what it changed.
+    #[allow(clippy::too_many_arguments)]
     fn apply_scrub(
         &mut self,
         store: &NodeStore,
         em: &Emit<'_, '_>,
         phase: InteractionEvent,
         hit: Option<ScrubTarget>,
+        captured: bool,
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
     ) {
@@ -134,7 +151,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.sync_tracker(store, r);
         if let Some(target) = step.activated.or_else(|| self.interaction.scrub().target().copied()) {
             r.outcome.insert(PointerOutcomeFlags::TARGETED);
-            if let (ScrubTarget::Node(node), InteractionEvent::PointerMove) = (target, phase) {
+            if !captured
+                && let (ScrubTarget::Node(node), InteractionEvent::PointerMove) = (target, phase)
+            {
                 em.push(out, InteractionEvent::PointerMove, node, EventFlags::EMPTY);
             }
         }
@@ -164,6 +183,118 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             cur = store.parent(cur).filter(|&p| p != cur)?;
         }
         None
+    }
+
+    /// Nearest `InteractionEvent::ContextMenu` listener at or above `start`, yielding to any
+    /// closer native `menu_trigger` (e.g. an `nv.context_menu` row without a Custom listener)
+    /// and rejecting disabled subtrees.
+    pub(super) fn context_menu_listener_target(
+        &self,
+        store: &NodeStore,
+        start: NodeId,
+    ) -> Option<NodeId> {
+        if self.is_subtree_disabled(store, start) {
+            return None;
+        }
+        let mut cur = start;
+        for _ in 0..crate::MAX_TREE_DEPTH {
+            if !store.is_connected(cur) {
+                return None;
+            }
+            if has_direct_listener(store, cur, InteractionEvent::ContextMenu) {
+                return Some(cur);
+            }
+            if self.menu_trigger.is_some_and(|is_trigger| is_trigger(store, cur)) {
+                return None;
+            }
+            match store.parent(cur) {
+                Some(parent) if parent != cur => cur = parent,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Resolves the Windows button-up `Custom` `ContextMenu` target symmetrically with button-down:
+    /// checks the deepest painted down/up nodes first so a nested non-listening native
+    /// `menu_trigger` child blocks an outer Custom `ContextMenu` listener.
+    pub(super) fn resolve_secondary_up_context_target(
+        &self,
+        store: &NodeStore,
+        slot: nativeview_engine::tracker::PointerSlot,
+        p: &PointerProbe,
+    ) -> Option<NodeId> {
+        let down_src = (!slot.down_painted.is_null())
+            .then_some(slot.down_painted)
+            .or_else(|| (!slot.down_target.is_null()).then_some(slot.down_target))?;
+        let up_src = p.painted.or(p.hit)?;
+        // Both endpoints must belong to a Custom listener (not blocked by a nested native trigger).
+        let _ = self.context_menu_listener_target(store, down_src)?;
+        let _ = self.context_menu_listener_target(store, up_src)?;
+        Self::common_ancestor(store, down_src, up_src)
+            .and_then(|t| self.context_menu_listener_target(store, t))
+    }
+
+    /// Drives a secondary mouse button held scrub (no gesture arena owns it): feeds `Move`,
+    /// `Cancel`, and the held button's `Up` through [`Self::drive_held_scrub`], balances the
+    /// initial `PointerDown` + pending pointer capture on release or cancel, and cleans up the
+    /// pointer slot.
+    pub(super) fn drive_secondary_held_scrub(
+        &mut self,
+        store: &NodeStore,
+        em: &Emit<'_, '_>,
+        out: &mut EventBatchBuf,
+        p: &PointerProbe,
+        r: &mut PointerResolution,
+    ) {
+        let slot_before = self.interaction.pointers().get(p.key).copied();
+        let down_button = slot_before.map_or(2, |s| s.down_button);
+        let matching_up = p.phase == InteractionEvent::PointerUp && p.button == down_button;
+        let cap = self.settle_capture(store, em, out);
+        if p.phase != InteractionEvent::PointerUp || matching_up {
+            self.drive_held_scrub_inner(store, em, out, p, r, cap.is_some());
+        }
+        r.outcome.insert(PointerOutcomeFlags::CONSUMED);
+        if let Some(cap) = cap {
+            self.mark_captured(p.key, cap, r);
+        }
+        if p.phase == InteractionEvent::PointerMove {
+            if let Some(cap) = cap {
+                em.push(out, InteractionEvent::PointerMove, cap, CAPTURED_FLAGS);
+            }
+        } else if p.phase == InteractionEvent::PointerCancel {
+            self.scrub_trigger = None;
+            let end = self.interaction.pointer_cancel(p.key);
+            if let Some(slot) = end.slot {
+                self.emit_cancel(store, em, out, &slot);
+            }
+        } else if matching_up {
+            self.scrub_trigger = None;
+            if let Some(cap) = cap {
+                let end_kind = if r.clicked.is_none() {
+                    InteractionEvent::PointerUp
+                } else {
+                    InteractionEvent::PointerCancel
+                };
+                em.push(out, end_kind, cap, CAPTURED_FLAGS);
+                em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+            } else if r.clicked.is_none() {
+                let down_target = slot_before
+                    .map(|s| s.down_target)
+                    .filter(|&n| !n.is_null() && store.is_connected(n));
+                if let Some(target) = down_target.or(p.hit) {
+                    em.push(out, InteractionEvent::PointerUp, target, EventFlags::EMPTY);
+                }
+            } else if let Some(down_target) = slot_before
+                .map(|s| s.down_target)
+                .filter(|&n| !n.is_null() && store.is_connected(n) && Some(n) != r.clicked)
+            {
+                em.push(out, InteractionEvent::PointerCancel, down_target, EventFlags::EMPTY);
+            }
+            if self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
+                let _ = self.interaction.pointers_mut().end(p.key);
+            }
+        }
     }
 
     /// A second contact went down on the surface (`ev`): ends a running scrub without activation.

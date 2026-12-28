@@ -1,5 +1,6 @@
 //! Lowering a [`FilterList`] to the three primitive [`FilterStage`]s hosts implement.
 
+use nativeview_abi::Xxh64Hasher;
 use nativeview_store::Rgba;
 
 use super::{ColorMatrix, Filter, FilterList};
@@ -118,6 +119,53 @@ impl FilterStages {
             FilterStage::DirectionalBlur { sigma, .. } => acc + 3.0 * sigma,
             FilterStage::Matrix(_) | FilterStage::Morphology { erode: true, .. } => acc,
         })
+    }
+
+    /// Deterministic 64-bit content hash over the lowered stage chain (`xxh64`, zero allocations).
+    /// Canonicalizes `-0.0` to `+0.0` so equivalent stages always share the same cache entry.
+    #[inline]
+    #[must_use]
+    pub fn stage_hash(&self) -> u64 {
+        #[inline(always)]
+        fn canon_f32_bits(v: f32) -> u32 {
+            if v == 0.0 { 0 } else { v.to_bits() }
+        }
+        let mut h = Xxh64Hasher::new(0x4649_4C54_5354_4731);
+        h.update_u32(u32::from(self.len));
+        for stage in self.as_slice() {
+            match *stage {
+                FilterStage::Blur { sigma } => {
+                    h.update_u32(1);
+                    h.update_u32(canon_f32_bits(sigma));
+                }
+                FilterStage::Matrix(m) => {
+                    h.update_u32(2);
+                    for v in m.0 {
+                        h.update_u32(canon_f32_bits(v));
+                    }
+                }
+                FilterStage::DropShadow { dx, dy, sigma, spread, color } => {
+                    h.update_u32(3);
+                    h.update_u32(canon_f32_bits(dx));
+                    h.update_u32(canon_f32_bits(dy));
+                    h.update_u32(canon_f32_bits(sigma));
+                    h.update_u32(canon_f32_bits(spread));
+                    h.update_u32(color.0);
+                }
+                FilterStage::Morphology { erode, rx, ry } => {
+                    h.update_u32(4);
+                    h.update_u32(u32::from(erode));
+                    h.update_u32(canon_f32_bits(rx));
+                    h.update_u32(canon_f32_bits(ry));
+                }
+                FilterStage::DirectionalBlur { sigma, angle_deg } => {
+                    h.update_u32(5);
+                    h.update_u32(canon_f32_bits(sigma));
+                    h.update_u32(canon_f32_bits(angle_deg));
+                }
+            }
+        }
+        h.digest()
     }
 }
 

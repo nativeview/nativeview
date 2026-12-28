@@ -27,12 +27,14 @@ const CONTROL_SELECTOR: &str = "button:not([disabled]):not([aria-disabled='true'
 /// A pointer and where it is.
 #[derive(Debug, Clone, Copy)]
 pub struct Contact {
+    /// Stable pointer key identifying this contact across pointer events.
     pub key: PointerKey,
     /// Client position.
     pub at: [f32; 2],
 }
 
 impl Contact {
+    /// Extracts a [`Contact`] snapshot from a browser `PointerEvent`.
     pub fn of(ev: &web_sys::PointerEvent) -> Self {
         let kind = PointerType::try_from_u8(super::pointer_type_code(ev)).unwrap_or(PointerType::Mouse);
         Self {
@@ -45,6 +47,7 @@ impl Contact {
 /// What a contact is over: an element that a click activates.
 #[derive(Debug, Clone)]
 pub struct ScrubHit {
+    /// DOM element targeted by the current scrub contact.
     pub el: web_sys::HtmlElement,
     /// A row the surface highlights itself, by its stable position (a live update may replace its
     /// element). `None`: a control, highlighted by its `:active` style.
@@ -268,7 +271,7 @@ impl ScrubSurface for NodeMenu {
     /// is dragged over hear `PointerLeave` / `PointerEnter` / `PointerMove` from here.
     fn sampled(&self, contact: Contact, target: Option<&ScrubHit>, changed: bool) {
         let chain = target.map(|t| collect_ancestors(&t.el, &self.root)).unwrap_or_default();
-        let sample = Sample::of_contact(contact);
+        let sample = Sample::of_contact(contact, &self.root);
         if changed {
             let ids: Vec<NodeId> = chain.iter().map(|&(id, _)| id).collect();
             enter_chain(&self.sinks, &self.hover, &sample, &ids);

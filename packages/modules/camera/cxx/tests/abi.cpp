@@ -102,11 +102,13 @@ void test_video_frame_abi_and_callbacks() {
 }
 
 void test_generated_table_and_direct_ffi_constants() {
-  static_assert(NV_TABLE_CAMERA_PREVIEW_WORDS == 3u, "slim 3-word CameraPreviewTable");
+  static_assert(NV_TABLE_CAMERA_PREVIEW_WORDS == 9u, "9-word CameraPreviewTable with framing");
   static_assert(NV_TABLE_CAMERA_PREVIEW_STR_WORDS == 0u, "zero string words");
   static_assert(NV_CAMERA_RESIZE_MODE_COVER == 0u);
   static_assert(NV_CAMERA_RESIZE_MODE_CONTAIN == 1u);
   static_assert(NV_CAMERA_RESIZE_MODE_FILL == 2u);
+  static_assert(NV_CAMERA_RESIZE_MODE_NONE == 3u);
+  static_assert(NV_CAMERA_RESIZE_MODE_SCALE_DOWN == 4u);
   static_assert(NV_CAMERA_MIRROR_MODE_AUTO == 0u);
   static_assert(NV_CAMERA_MIRROR_MODE_NEVER == 1u);
   static_assert(NV_CAMERA_MIRROR_MODE_ALWAYS == 2u);

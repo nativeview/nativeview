@@ -2,13 +2,12 @@
 //! `userSpaceOnUse` & `objectBoundingBox`, `gradientTransform`, `spreadMethod`, `<stop>`) and
 //! exact Bézier path bounding boxes.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use roxmltree::Node;
 
 use super::values::{color, invalid, length_or_pct, opacity, transform};
-use super::{is_svg, SvgMarkupError, XLINK_NS};
+use super::{is_svg, Builder, SvgMarkupError};
 use crate::desc::MAX_SVG_GRADIENT_STOPS;
 use crate::gradient::{
     Affine2D, Gradient, GradientStop, LinearGradient, RadialGradient, SpreadMethod,
@@ -134,18 +133,16 @@ fn cubic_bounds_1d(p0: f32, p1: f32, p2: f32, p3: f32) -> (f32, f32) {
     (lo, hi)
 }
 
-fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
-    node.attribute("href")
-        .or_else(|| node.attribute((XLINK_NS, "href")))
-}
+use super::defs::node_href;
 
 fn collect_gradient_chain<'a>(
     start: Node<'a, 'a>,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
+    builder: &mut Builder<'a>,
 ) -> Result<Vec<Node<'a, 'a>>, SvgMarkupError> {
     let mut chain = Vec::new();
     let mut cur = start;
     for _ in 0..MAX_HREF_CHAIN {
+        builder.budget.charge_element(cur)?;
         if chain.iter().any(|n: &Node<'_, '_>| n.id() == cur.id()) {
             return Err(invalid("href", node_href(cur).unwrap_or_default()));
         }
@@ -158,7 +155,7 @@ fn collect_gradient_chain<'a>(
             .strip_prefix('#')
             .filter(|id| !id.is_empty())
             .ok_or_else(|| invalid("href", href))?;
-        let target = *by_id.get(target_id).ok_or_else(|| invalid("href", href))?;
+        let target = *builder.by_id.get(target_id).ok_or_else(|| invalid("href", href))?;
         if !is_svg(target, "linearGradient") && !is_svg(target, "radialGradient") {
             return Err(invalid("href", href));
         }
@@ -224,32 +221,37 @@ fn parse_stop(
     ))
 }
 
-fn collect_stops(
-    chain: &[Node<'_, '_>],
+fn collect_stops<'a>(
+    chain: &[Node<'a, 'a>],
+    builder: &mut Builder<'a>,
     paint_opacity: f32,
     inherited_color: Option<ColorRgba>,
 ) -> Result<Vec<GradientStop>, SvgMarkupError> {
-    let Some(stop_owner) = chain
-        .iter()
-        .find(|n| n.children().any(|c| c.is_element() && is_svg(c, "stop")))
-    else {
-        return Ok(Vec::new());
-    };
     let mut stops = Vec::new();
-    let mut prev_offset = 0.0f32;
-    for child in stop_owner
-        .children()
-        .filter(|c| c.is_element() && is_svg(*c, "stop"))
-    {
-        if stops.len() >= MAX_SVG_GRADIENT_STOPS {
-            return Err(SvgMarkupError::TooLarge);
+    for owner in chain {
+        let mut prev_offset = 0.0f32;
+        for child in owner.children() {
+            builder.budget.charge_visit()?;
+            if !child.is_element() {
+                continue;
+            }
+            builder.budget.charge_attr_bytes(child)?;
+            if !is_svg(child, "stop") {
+                continue;
+            }
+            if stops.len() >= MAX_SVG_GRADIENT_STOPS {
+                return Err(SvgMarkupError::TooLarge);
+            }
+            let mut s = parse_stop(child, paint_opacity, inherited_color)?;
+            if s.offset < prev_offset {
+                s.offset = prev_offset;
+            }
+            prev_offset = s.offset;
+            stops.push(s);
         }
-        let mut s = parse_stop(child, paint_opacity, inherited_color)?;
-        if s.offset < prev_offset {
-            s.offset = prev_offset;
+        if !stops.is_empty() {
+            break;
         }
-        prev_offset = s.offset;
-        stops.push(s);
     }
     Ok(stops)
 }
@@ -259,14 +261,15 @@ fn collect_stops(
 pub(super) fn resolve_gradient<'a>(
     attr: &str,
     id: &str,
-    by_id: &HashMap<&'a str, Node<'a, 'a>>,
-    view_box: (f32, f32, f32, f32),
+    builder: &mut Builder<'a>,
     local_bbox: Option<(f32, f32, f32, f32)>,
     element_transform: Affine2D,
     paint_opacity: f32,
     inherited_color: Option<ColorRgba>,
 ) -> Result<ResolvedGradient, SvgMarkupError> {
-    let target = *by_id
+    let view_box = builder.view_box;
+    let target = *builder
+        .by_id
         .get(id)
         .ok_or_else(|| invalid(attr, &format!("url(#{id})")))?;
     let is_linear = is_svg(target, "linearGradient");
@@ -275,8 +278,8 @@ pub(super) fn resolve_gradient<'a>(
         return Err(invalid(attr, &format!("url(#{id})")));
     }
 
-    let chain = collect_gradient_chain(target, by_id)?;
-    let stops = collect_stops(&chain, paint_opacity, inherited_color)?;
+    let chain = collect_gradient_chain(target, builder)?;
+    let stops = collect_stops(&chain, builder, paint_opacity, inherited_color)?;
     if stops.is_empty() {
         return Ok(ResolvedGradient::None);
     }

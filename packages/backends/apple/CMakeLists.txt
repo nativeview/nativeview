@@ -11,6 +11,7 @@ if(NOT TARGET nv_backend_apple)
   set(_nv_apple_sources
     "${_nv_apple_core_dir}/text.m"
     "${_nv_apple_core_dir}/sheet_anim.m"
+    "${_nv_apple_core_dir}/private_spi.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Support.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Filters.mm"
@@ -19,6 +20,8 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/MaskSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ShapeSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/BordersSupport.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPath.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPathViews.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardObserver.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"
@@ -76,6 +79,9 @@ if(NOT TARGET nv_backend_apple)
   option(NV_ALLOW_PRIVATE_APIS "Probe Apple private SPIs at runtime; OFF strips them for strict App Store builds" ON)
   if(NOT NV_ALLOW_PRIVATE_APIS)
     target_compile_definitions(nv_backend_apple PUBLIC NV_ALLOW_PRIVATE_APIS=0)
+    if(TARGET nv_host_cxx)
+      target_compile_definitions(nv_host_cxx INTERFACE NV_ALLOW_PRIVATE_APIS=0)
+    endif()
   endif()
 
   target_link_libraries(nv_backend_apple PUBLIC
@@ -108,5 +114,38 @@ if(NOT TARGET nv_backend_apple)
     )
     target_compile_options(nv_apple_borders_pixel_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
     target_link_libraries(nv_apple_borders_pixel_test PRIVATE nv_backend_apple)
+
+    add_executable(nv_apple_filters_pixel_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/FiltersPixel.mm")
+    set_target_properties(nv_apple_filters_pixel_test PROPERTIES
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(nv_apple_filters_pixel_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+    target_link_libraries(nv_apple_filters_pixel_test PRIVATE nv_backend_apple)
+    add_test(NAME nv_apple_filters_pixel_test COMMAND nv_apple_filters_pixel_test)
+
+    add_executable(nv_apple_sticky_position_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/StickyPosition.mm")
+    set_target_properties(nv_apple_sticky_position_test PROPERTIES
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(nv_apple_sticky_position_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+    target_include_directories(nv_apple_sticky_position_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/tests/support/include"
+    )
+    target_link_libraries(nv_apple_sticky_position_test PRIVATE nv_backend_apple)
+    add_test(NAME nv_apple_sticky_position_test COMMAND nv_apple_sticky_position_test)
+
+    add_executable(nv_apple_stacking_parity_test "${CMAKE_CURRENT_SOURCE_DIR}/Tests/StackingParity.mm")
+    set_target_properties(nv_apple_stacking_parity_test PROPERTIES
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(nv_apple_stacking_parity_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+    target_include_directories(nv_apple_stacking_parity_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../core/host-cxx/tests/support/include"
+    )
+    target_link_libraries(nv_apple_stacking_parity_test PRIVATE nv_backend_apple)
+    add_test(NAME nv_apple_stacking_parity_test COMMAND nv_apple_stacking_parity_test)
   endif()
 endif()

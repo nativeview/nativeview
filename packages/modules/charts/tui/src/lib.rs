@@ -32,7 +32,7 @@ use nativeview_backend_tui::{
     TuiPainter, TuiTableRegistry, TuiTableSystem,
 };
 use nativeview_charts::{
-    chart_selection_of, Chart, ChartKind, ChartPalette, ChartSelection, ChartSpec,
+    chart_hover_of, chart_selection_of, Chart, ChartKind, ChartPalette, ChartSelection, ChartSpec,
 };
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::{LeafMeasureContext, LeafMeasureHook, Size, StoreLayoutEngine};
@@ -56,6 +56,8 @@ pub struct ChartsTuiCacheKey {
     pub palette: ChartPalette,
     /// Optional active selection `(group_idx, item_idx)`.
     pub selected: Option<ChartSelection>,
+    /// Optional hovered element `(group_idx, item_idx)`.
+    pub hovered: Option<ChartSelection>,
     /// Node width in terminal columns.
     pub cols: u16,
     /// Node height in terminal rows.
@@ -293,6 +295,7 @@ impl TuiTableSystem for ChartsTuiSystem {
             }
         });
         let selected = chart_selection_of(row);
+        let hovered = chart_hover_of(row);
         let raw_rec = painter.recommended_raster_size(cols, rows);
         let is_unicode = matches!(painter.raster_protocol(), RasterProtocol::Unicode(_));
         let (rec_px_w, rec_px_h) = painter
@@ -308,6 +311,7 @@ impl TuiTableSystem for ChartsTuiSystem {
             spec_hash: spec_view.content_hash(),
             palette,
             selected,
+            hovered,
             cols,
             rows,
             rec_px_w,
@@ -328,6 +332,7 @@ impl TuiTableSystem for ChartsTuiSystem {
                         spec: &spec,
                         palette: &palette,
                         selected,
+                        hovered,
                         cols,
                         rows,
                         rec_px_w,

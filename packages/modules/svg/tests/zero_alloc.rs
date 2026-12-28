@@ -56,6 +56,7 @@ fn validate_visit_ops_and_presized_emit_are_zero_alloc() {
                     sigma: 3.0,
                     color: ColorRgba::rgba(0, 0, 0, 128),
                 }),
+                ..LayerEffect::default()
             },
             children: Arc::from([SvgItem::Clip {
                 path: Arc::from(rect),

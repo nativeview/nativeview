@@ -19,6 +19,28 @@ impl NodeStore {
         self.structure_epoch
     }
 
+    /// Returns `true` when the currently open transaction has uncommitted node lifecycle or child
+    /// ordering mutations (`created`, `removed`, or `reparented`).
+    #[inline]
+    pub fn has_pending_structure_changes(&self) -> bool {
+        !self.created.is_empty() || !self.removed.is_empty() || !self.reparented.as_slice().is_empty()
+    }
+
+    /// Returns `true` when the currently open transaction has uncommitted row attaches, detaches,
+    /// or word writes on table `slot`.
+    #[inline]
+    pub fn has_pending_table_changes(&self, slot: TableSlot) -> bool {
+        self.columns
+            .get(slot.0 as usize)
+            .and_then(|c| c.as_ref())
+            .is_some_and(|c| {
+                c.attached_this_frame
+                    || c.detached_this_frame
+                    || c.written_words_this_frame != 0
+                    || !c.dirty.as_slice().is_empty()
+            })
+    }
+
     /// Monotonic commit epoch bumped whenever any table carrying `table_flags::STACKING_CONTEXT`
     /// is attached or detached on any node.
     #[inline]

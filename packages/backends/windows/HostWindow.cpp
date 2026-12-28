@@ -197,14 +197,16 @@ NvWinHostWindow::~NvWinHostWindow() {
     host_->set_on_scene_sync({});
     host_->set_on_post_sync({});
   }
+  { std::lock_guard<std::mutex> lock(keyboard_delivery_->mu); keyboard_delivery_->revoked = true; keyboard_delivery_->wake_hwnd = nullptr; }
   revoke_drop_target();
+  input_pane_guard_.reset();
   destroy_a11y();
   if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
     teardown(options_.surface_id);
   }
   if (host_ != nullptr) host_->visual_tree().detach_native_children();
-  if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
-  live_paint_timer_active_ = false;
+  if (live_paint_interval_ms_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+  live_paint_interval_ms_ = 0u;
   kill_tick_timer();
   kill_scroll_snap_timer();
   kill_wheel_pinch_timer();
@@ -287,6 +289,14 @@ bool NvWinHostWindow::create(HINSTANCE instance, std::string* error) {
     a11y_ = hooks_.create_a11y_provider(hwnd_, ::GetFocus() == hwnd_,
                                         [this](WinA11yAction act) { enqueue_a11y_action(std::move(act)); });
   }
+  if (hooks_.attach_input_pane) {
+    { std::lock_guard<std::mutex> lock(keyboard_delivery_->mu); keyboard_delivery_->revoked = false; keyboard_delivery_->wake_hwnd = hwnd_; }
+    input_pane_guard_ = hooks_.attach_input_pane(hwnd_, [delivery = keyboard_delivery_](WinKeyboardInsetEvent ev) {
+      HWND target = nullptr;
+      { std::lock_guard<std::mutex> lock(delivery->mu); if (delivery->revoked) return; delivery->pending = ev; delivery->has_pending = true; target = delivery->wake_hwnd; }
+      if (target != nullptr) (void)::PostMessageW(target, WM_APP_KEYBOARD_INSETS, 0, 0);
+    });
+  }
   // Wakes fire on any thread, also inline inside attach / restore_state: always queue them.
   host_->set_wake_poster([this] {
     if (HWND target = wake_hwnd_.load(std::memory_order_acquire); target != nullptr) {
@@ -320,6 +330,7 @@ void NvWinHostWindow::show(int cmd_show) {
   if (hwnd_ == nullptr) return;
   ::ShowWindow(hwnd_, cmd_show);
   ::UpdateWindow(hwnd_);
+  if (host_ != nullptr) (void)host_->sync_window_display_corners(hwnd_);
   sync_tick_timer();
   sync_live_paint_timer();
 }
@@ -402,8 +413,8 @@ void NvWinHostWindow::notify_memory_pressure(NvMemoryPressureLevel level) noexce
 }
 
 void NvWinHostWindow::hibernate() noexcept {
-  if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
-  live_paint_timer_active_ = false;
+  if (live_paint_interval_ms_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+  live_paint_interval_ms_ = 0u;
   kill_tick_timer();
   kill_scroll_snap_timer();
   kill_wheel_pinch_timer();
@@ -459,13 +470,10 @@ void NvWinHostWindow::sync_tick_timer() noexcept {
 }
 
 void NvWinHostWindow::sync_live_paint_timer() noexcept {
-  const bool want = hwnd_ != nullptr && host_ != nullptr && host_->has_live_paint();
-  if (want && !live_paint_timer_active_) {
-    live_paint_timer_active_ = ::SetTimer(hwnd_, kLivePaintTimerId, 1000u, nullptr) != 0u;
-  } else if (!want && live_paint_timer_active_) {
-    if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
-    live_paint_timer_active_ = false;
-  }
+  const UINT interval = hwnd_ && host_ ? host_->visual_tree().components().live_paint_interval_ms() : 0u;
+  if (interval == live_paint_interval_ms_) return;
+  if (live_paint_interval_ms_ && hwnd_ && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
+  live_paint_interval_ms_ = interval && ::SetTimer(hwnd_, kLivePaintTimerId, interval, nullptr) ? interval : 0u;
 }
 
 void NvWinHostWindow::on_change() {
@@ -550,6 +558,7 @@ void NvWinHostWindow::sync_surface_size(float scale_override) {
     host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
     schedule_native_sync();  // native children follow the DPI scale
   }
+  (void)host_->sync_window_display_corners(hwnd_);
   ::InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -620,6 +629,14 @@ void NvWinHostWindow::on_key(WPARAM wparam, LPARAM lparam, bool pressed) {
   const uint32_t prev_focus = host_->focused_node();
   const KeyResult r = host_->handle_key(pressed, mk.key, mk.code, mk.flags, mk.key_code);
   if (!alive->load(std::memory_order_acquire)) return;
+  if (pressed && !r.default_prevented && (mk.flags & NV_EVENT_FLAG_MOD_CTRL) != 0u &&
+      (mk.flags & (NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u && (mk.key == "v" || mk.key == "V")) {
+    (void)handle_paste_clipboard(mk.flags);
+    if (!alive->load(std::memory_order_acquire)) return;
+  }
+  if (pressed && !r.handled) {
+    (void)handle_selection_key(mk.key, mk.flags);
+  }
   if (r.focused_node != prev_focus) {
     sync_native_focus(r.focused_node);
     if (!alive->load(std::memory_order_acquire)) return;

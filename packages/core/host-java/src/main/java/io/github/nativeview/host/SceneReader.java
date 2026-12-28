@@ -379,9 +379,9 @@ public final class SceneReader {
     }
 
     /** Contiguous UTF-8 text of compiled paragraph {@code slot}. */
-    public String paragraphText(int slot) {
-        return paragraphs.text(slot);
-    }
+    public String paragraphText(int slot) { return paragraphs.text(slot); }
+    /** Logical (untruncated) UTF-8 text of compiled paragraph {@code slot} for accessibility. */
+    public String paragraphFullText(int slot) { return paragraphs.fullText(slot); }
 
     public int flags(int index) {
         return rowU8(index, NvRuntimeAbi.NODE_ROW_OFFSET_FLAGS);

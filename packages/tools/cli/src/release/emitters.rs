@@ -308,12 +308,7 @@ fn url_path_without_query(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
-fn ends_with_ci(haystack: &str, suffix: &str) -> bool {
-    let Some(start) = haystack.len().checked_sub(suffix.len()) else {
-        return false;
-    };
-    haystack.is_char_boundary(start) && haystack[start..].eq_ignore_ascii_case(suffix)
-}
+use nativeview_abi::ends_with_ignore_ascii_case as ends_with_ci;
 
 /// Returns `true` ONLY for content-addressed or content-hashed PWA assets that are safe to serve
 /// with long-lived `Cache-Control: public, max-age=31536000, immutable`.

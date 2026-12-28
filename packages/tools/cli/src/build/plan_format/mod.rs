@@ -31,6 +31,107 @@ use super::static_leaf::{
 };
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
+/// Validates and normalizes `--route <route>` for `cargo nv run`.
+///
+/// Accepts either a route path (`docs/modules/camera`, `/docs/modules/camera#install`) or a
+/// canonical `nv://open?route=<percent-encoded>` deep link, returning a normalized `'/'`-prefixed
+/// route forwarded via `--prop route=<route>`.
+pub(crate) fn normalize_run_route(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("--route requires a non-empty route path".to_owned());
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
+        return Err("--route must not contain control characters or backslashes".to_owned());
+    }
+    let decoded = if trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("nv://")) {
+        parse_nv_open_route(trimmed)?
+    } else {
+        trimmed.to_owned()
+    };
+    let clean = decoded.trim();
+    let first_sep = clean.find(['/', '?', '#']).unwrap_or(clean.len());
+    let has_scheme = clean[..first_sep].contains(':');
+    let path_only = clean.split(['?', '#']).next().unwrap_or(clean);
+    if clean.is_empty()
+        || clean.starts_with("//")
+        || clean.contains("://")
+        || has_scheme
+        || path_only.split('/').any(|seg| seg == "..")
+        || clean.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+    {
+        return Err(format!("invalid --route '{trimmed}': expected an app-internal route path"));
+    }
+    Ok(if clean.starts_with('/') { clean.to_owned() } else { format!("/{clean}") })
+}
+
+fn parse_nv_open_route(raw: &str) -> Result<String, String> {
+    let rest = raw
+        .get(5..)
+        .ok_or_else(|| format!("invalid --route deep link '{raw}': expected `nv://open?route=...`"))?;
+    let (host, query_and_frag) = rest
+        .split_once('?')
+        .ok_or_else(|| format!("invalid --route deep link '{raw}': expected `nv://open?route=...`"))?;
+    if !host.trim_end_matches('/').eq_ignore_ascii_case("open") {
+        return Err(format!("invalid --route deep link '{raw}': expected `nv://open?route=...`"));
+    }
+    let (query, outer_frag) = match query_and_frag.split_once('#') {
+        Some((q, f)) => (q, (!f.is_empty()).then_some(f)),
+        None => (query_and_frag, None),
+    };
+    let mut route_val: Option<String> = None;
+    let mut anchor_val: Option<String> = None;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k.eq_ignore_ascii_case("route") && !v.is_empty() {
+                route_val = Some(
+                    percent_decode_route(v)
+                        .map_err(|e| format!("invalid --route deep link '{raw}': {e}"))?,
+                );
+            } else if k.eq_ignore_ascii_case("anchor") && !v.is_empty() {
+                anchor_val = Some(
+                    percent_decode_route(v)
+                        .map_err(|e| format!("invalid --route deep link '{raw}': {e}"))?,
+                );
+            }
+        }
+    }
+    let mut route = route_val.ok_or_else(|| {
+        format!("invalid --route deep link '{raw}': missing `route=` query parameter")
+    })?;
+    if !route.contains('#') {
+        if let Some(a) = anchor_val {
+            route.push('#');
+            route.push_str(&a);
+        } else if let Some(f) = outer_frag {
+            route.push('#');
+            route.push_str(f);
+        }
+    }
+    Ok(route)
+}
+
+fn percent_decode_route(input: &str) -> Result<String, &'static str> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("truncated percent-encoding");
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16).ok_or("invalid hex digit")?;
+            let lo = (bytes[i + 2] as char).to_digit(16).ok_or("invalid hex digit")?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "non-UTF-8 percent-encoding")
+}
+
 /// Formats a deterministic `--dry-run` plan for `nv build` or `nv run`.
 pub(crate) fn format_app_plan(
     app: &AppContext,
@@ -126,8 +227,9 @@ pub(crate) fn format_app_plan(
                 out.push_str(&format!("  ext  {}\n", plan.out_dir.join("extension").display()));
             }
             if let Some(run) = run_opts {
+                let suffix = run.route.unwrap_or("/");
                 out.push_str(&format!(
-                    "\n[run]\n  serve {} at http://localhost:{}/\n",
+                    "\n[run]\n  serve {} at http://localhost:{}{suffix}\n",
                     pwa_dir.display(),
                     run.http_port
                 ));

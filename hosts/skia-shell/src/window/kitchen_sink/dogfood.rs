@@ -412,7 +412,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
             .try_row::<nativeview_segmented_control::SegmentedControl>(seg_id)
             .unwrap()
             .selected_index(),
-        2,
+        nativeview_segmented_control::SegmentIndex(2),
         "reverse sync must update NativeSegmentedControl store row selected_index to 2"
     );
 

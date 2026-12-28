@@ -45,6 +45,7 @@ fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
     }
     let web = WebBackend::new();
     let opts = SsrDocumentOptions {
+        head: Default::default(),
         title: "Docs & Test".to_owned(),
         description: Some("A \"quoted\" description".to_owned()),
         canonical_url: Some("https://nativeview.org/docs/".to_owned()),
@@ -59,6 +60,7 @@ fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
         hydration_mode: SsrHydrationMode::Full,
         disable_view_transitions: false,
         style_nonce: Some("abc123".to_owned()),
+        ..Default::default()
     };
     let via_render = web.render_ssr_document(&store, &opts);
     let ssr = web.render_ssr(&store);
@@ -86,7 +88,7 @@ fn external_ssr_stylesheet_links_hashed_css_and_preserves_page_chunk() {
         rule_hashes: vec!["n1".to_owned()],
         html: "<div class=\"nv n1\">hi</div>".to_owned(),
         root_hash: 42,
-        discovered_islands: Vec::new(),
+        discovered_roots: Vec::new(),
     };
     let opts = SsrDocumentOptions {
         title: "External CSS".to_owned(),

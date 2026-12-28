@@ -111,6 +111,48 @@ pub use vrr::{
 };
 pub use waapi::{sample_decay_waapi_stops, sample_spring_waapi_stops, WaapiStop};
 
+/// Zero-cost `#[repr(transparent)]` microsecond timestamp or duration used by stylus/VRR solvers.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Micros(pub u64);
+
+impl Micros {
+    /// Zero microseconds (`0`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the underlying `u64` microsecond value.
+    #[inline(always)]
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// Saturating difference `self - rhs` in microseconds.
+    #[inline(always)]
+    pub const fn saturating_sub(self, rhs: Self) -> Self {
+        Self(self.0.saturating_sub(rhs.0))
+    }
+}
+
+impl From<u64> for Micros {
+    #[inline(always)]
+    fn from(v: u64) -> Self {
+        Self(v)
+    }
+}
+
+impl From<Micros> for u64 {
+    #[inline(always)]
+    fn from(v: Micros) -> Self {
+        v.0
+    }
+}
+
+impl core::fmt::Display for Micros {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[inline]
 pub(crate) fn positive_or(v: f32, fallback: f32) -> f32 {
     if v.is_finite() && v > 0.0 {

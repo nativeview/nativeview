@@ -16,42 +16,7 @@ Construct a query cache client and subscribe to a cached procedure slot:
 
 <LangTabs>
 
-```rust
-use nativeview_query::{ManualClock, QueryClient, QueryClientConfig, QueryOptions, Shared};
-use nativeview_rpc::{
-    BoxFuture, CborCodec, RawCall, RawReply, ReplyKind, Transport, TransportError, procedures,
-};
-
-procedures! {
-    query Echo = "demo.v1.Echo/Ping" (u64) -> u64, ();
-}
-
-struct MockTransport;
-impl Transport for MockTransport {
-    fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
-        Box::pin(async move {
-            Ok(RawReply {
-                http_status: 200,
-                kind: ReplyKind::Ok,
-                invalidated_tags: Vec::new(),
-                invalidate_all: false,
-                body: req.body,
-            })
-        })
-    }
-}
-
-fn main() {
-    let client = QueryClient::with_clock(
-        MockTransport,
-        CborCodec::default(),
-        Shared::new(ManualClock::new(1_000)),
-        QueryClientConfig::default(),
-    );
-    let handle = client.subscribe::<Echo>(&42, QueryOptions::default()).unwrap();
-    assert!(client.read::<Echo>(handle).is_pending());
-    client.unsubscribe(handle);
-}
+```rust file=../../../../examples/nativeview-docs-site/snippets/query.rs region=quickstart
 ```
 
 ```swift file=../examples/swift/Sources/QuerySwiftExample/main.swift region=quickstart
@@ -83,6 +48,8 @@ The Rust example requires `nativeview-query` and `nativeview-rpc` in `Cargo.toml
 - **Tag & wildcard invalidation**: associates queries with cache tags and invalidates matching slots or all slots (`*`), including automatic invalidation from server `Nv-Invalidate` response headers.
 - **In-flight deduplication & generation guards**: coalesces concurrent requests for the same query key and discards out-of-order stale responses.
 - **Layered optimistic updates (`OptimisticTx`, `OptimisticHandle`)**: applies local optimistic patches that rebase across concurrent mutations and retire once post-action refetches settle.
+- **Keyset infinite & windowed queries (`InfinitePageStore`, `InfiniteQueryOptions`, plus reactive `use_infinite_query` in `nativeview-query-view`)**: fetches forward and backward cursor pages, deduplicates visible overlapping items non-destructively by stable key, evicts off-window pages while keeping reloadable cursor history, and cancels in-flight fetches on unmount.
+- **Relational entity cache & persistent mutation outbox (`EntityCache`, `SnapshotStamp`, `RealtimeRowPatch`, `MutationQueue`, `ConflictPolicy`, `OutboxLock`)**: separates server-committed rows from per-record indexed non-mutating optimistic overlays, preserves deletion watermarks across tombstone GC, enforces per-record FIFO ordering with atomic `tmp:` to server ID rewriting across dependent mutations, resolves token-checked field-level conflicts (`KeepMine`, `KeepTheirs`, `Merge`), requires atomic fenced persistence via `OutboxLock` and durable client IDs for cross-tab reload adoption, and provides bounded mutation-backed Undo/Redo.
 - **SSR hydration & offline persistence (`DehydrateCursor`, `QueryPersister`, `FilePersister`, `MemoryPersister`)**: dehydrates settled or streaming-pending entries into compact `NV0Q` v2 binary snapshots and persists cache state across restarts with offline age adjustment.
 - **Multi-tab cache sync (`QuerySyncBridge`, `QuerySyncTransport`, `MemoryBroadcastBus`)**: broadcasts tag invalidations, settled data updates, and slot removals across tabs or windows with loop suppression.
 

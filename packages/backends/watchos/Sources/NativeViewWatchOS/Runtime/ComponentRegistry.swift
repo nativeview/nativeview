@@ -47,7 +47,9 @@ public protocol NvSwiftUIPaintComponent: AnyObject, Sendable {
     func isTimeVarying(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool
     /// Optional fallback VoiceOver role and label when `nv.accessibility` omits them (e.g. `nv.image` `alt`).
     func accessibilityFallback(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NvAccessibilityRole, label: String)?
-    /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
+    /// Applies changes even when the scene has no dirty rows.
+    func setReducedMotion(_ reduced: Bool)
+    /// Responds to OS memory pressure.
     func onMemoryPressure(_ level: NvMemoryPressureLevel)
 }
 
@@ -55,6 +57,7 @@ public extension NvSwiftUIPaintComponent {
     var phase: NvSwiftUIPaintPhase { .beforeBorders }
     func isTimeVarying(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool { false }
     func accessibilityFallback(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NvAccessibilityRole, label: String)? { nil }
+    func setReducedMotion(_ reduced: Bool) {}
     func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
 }
 
@@ -91,11 +94,33 @@ public struct NvAnyOverlayDescriptor: Identifiable, Equatable, Sendable {
     public let frame: CGRect
     public let visibleClip: CGRect?
     public let opacity: Double
+    /// Local-space 4×4 transform (`T(-frame.origin) * surfaceMat * T(frame.origin)`) applied to
+    /// non-text overlays when this node or an ancestor has a non-translation `nv.transform`.
+    public let transform: NvMat4?
     private let box: any AnyOverlayPayloadBox
 
-    public init<T: Equatable & Sendable>(id: NodeId, tableKey: Key64, frame: CGRect, visibleClip: CGRect?, opacity: Double, payload: T) {
-        self.id = id; self.tableKey = tableKey; self.frame = frame; self.visibleClip = visibleClip; self.opacity = opacity
+    public init<T: Equatable & Sendable>(
+        id: NodeId, tableKey: Key64, frame: CGRect, visibleClip: CGRect?, opacity: Double,
+        transform: NvMat4? = nil, payload: T
+    ) {
+        self.id = id; self.tableKey = tableKey; self.frame = frame; self.visibleClip = visibleClip
+        self.opacity = opacity; self.transform = transform
         self.box = TypedOverlayPayloadBox(value: payload)
+    }
+
+    private init(
+        id: NodeId, tableKey: Key64, frame: CGRect, visibleClip: CGRect?, opacity: Double,
+        transform: NvMat4?, box: any AnyOverlayPayloadBox
+    ) {
+        self.id = id; self.tableKey = tableKey; self.frame = frame; self.visibleClip = visibleClip
+        self.opacity = opacity; self.transform = transform; self.box = box
+    }
+
+    public func withTransform(_ transform: NvMat4?) -> NvAnyOverlayDescriptor {
+        NvAnyOverlayDescriptor(
+            id: id, tableKey: tableKey, frame: frame, visibleClip: visibleClip,
+            opacity: opacity, transform: transform, box: box
+        )
     }
 
     public func payload<T>(as type: T.Type = T.self) -> T? { box.rawValue as? T }
@@ -103,7 +128,7 @@ public struct NvAnyOverlayDescriptor: Identifiable, Equatable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.tableKey == rhs.tableKey && lhs.frame == rhs.frame &&
             lhs.visibleClip == rhs.visibleClip && lhs.opacity == rhs.opacity &&
-            lhs.box.isEqual(to: rhs.box)
+            lhs.transform == rhs.transform && lhs.box.isEqual(to: rhs.box)
     }
 }
 
@@ -272,6 +297,19 @@ public struct BoundComponentSlots: @unchecked Sendable {
 public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
     public static let maxSlots = 128
     private let lock = NSLock()
+    private var reducedMotion = false
+
+    @MainActor
+    func setReducedMotion(_ reduced: Bool) {
+        lock.lock()
+        guard reducedMotion != reduced else { lock.unlock(); return }
+        reducedMotion = reduced
+        _revision &+= 1
+        let snapshot = entries
+        lock.unlock()
+        for component in snapshot { component.setReducedMotion(reduced) }
+    }
+
     private var entries: [any NvSwiftUIPaintComponent] = []
     private var overlayEntries: [any NvSwiftUIOverlayComponent] = []
     private var _revision: UInt64 = 0, nextObserverId: UInt64 = 1
@@ -298,7 +336,9 @@ public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
         for c in components { entries.removeAll { $0.tableKey == c.tableKey }; entries.append(c) }
         _revision &+= 1
         let cbs = Array(observers.values)
+        let reduced = reducedMotion
         lock.unlock()
+        for component in components { component.setReducedMotion(reduced) }
         for cb in cbs { cb() }
     }
 

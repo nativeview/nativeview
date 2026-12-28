@@ -32,14 +32,7 @@ pub const WINDOW_HEIGHT: u32 = 780;
 
 /// Builds a lightweight [`NvDirectHostEnv`] resolving ops from the process global Direct-FFI
 /// registry (`DirectHostRegistry::global`), matching the live desktop Skia host path.
-#[must_use]
-pub fn global_direct_env(surface: SurfaceToken) -> NvDirectHostEnv {
-    NvDirectHostEnv {
-        surface,
-        get_host_ops: Some(get_direct_host_ops),
-        ..NvDirectHostEnv::EMPTY
-    }
-}
+pub use nativeview_abi::global_direct_env;
 
 /// [`DesktopHostBridge`] registering a [`NotificationsAsyncBackend`] into Direct-FFI
 /// (`NV_MOD_NOTIFICATIONS_SERVICE_ID`) and unregistering cleanly on drop.

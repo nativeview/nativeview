@@ -21,7 +21,7 @@ use nativeview_view::{AnyView, AriaProps, Node, Text, TraitScope, View, componen
 
 use crate::collab::{StudioPeerMeta, SyncConnectionAction, try_use_studio_sync};
 use crate::direct_host;
-use crate::state::{AccentTheme, CornerRadiusMode, DensityMode, LayoutEngineMode, WorkspaceState};
+use crate::state::{AccentTheme, StudioCornerRadius, DensityMode, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
 use crate::ui::native_views::{KeychainSyncRow, OptionalMediaCards};
@@ -114,10 +114,10 @@ const ACCENTS: &[(AccentTheme, &str, &str)] = &[
     (AccentTheme::Green, "accent-green", "Green"),
     (AccentTheme::Amber, "accent-amber", "Amber"),
 ];
-const RADII: &[(CornerRadiusMode, &str, &str)] = &[
-    (CornerRadiusMode::Sharp, "radius-sharp", "Sharp"),
-    (CornerRadiusMode::Soft, "radius-soft", "Soft"),
-    (CornerRadiusMode::Pill, "radius-pill", "Pill"),
+const RADII: &[(StudioCornerRadius, &str, &str)] = &[
+    (StudioCornerRadius::Sharp, "radius-sharp", "Sharp"),
+    (StudioCornerRadius::Soft, "radius-soft", "Soft"),
+    (StudioCornerRadius::Pill, "radius-pill", "Pill"),
 ];
 const DENSITIES: &[(DensityMode, &str, &str)] = &[
     (DensityMode::Normal, "density-normal", "Normal"),

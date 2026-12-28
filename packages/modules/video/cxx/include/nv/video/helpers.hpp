@@ -9,6 +9,7 @@
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/surface_sessions.hpp>
 #include <nv/host/table_reader.hpp>
+#include <nv/media_fit/placement.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -141,12 +142,27 @@ struct ProgressThrottle {
   }
 };
 
+/// Converts `VideoResizeMode` (`Contain=0, Cover=1, Fill=2, None=3, ScaleDown=4`) to `NV_IMAGE_FIT_*`.
+[[nodiscard]] constexpr uint32_t video_fit_to_image_fit(uint32_t fit) noexcept {
+  switch (fit) {
+    case NV_VIDEO_RESIZE_MODE_COVER: return NV_IMAGE_FIT_COVER;
+    case NV_VIDEO_RESIZE_MODE_FILL: return NV_IMAGE_FIT_FILL;
+    case NV_VIDEO_RESIZE_MODE_NONE: return NV_IMAGE_FIT_NONE;
+    case NV_VIDEO_RESIZE_MODE_SCALE_DOWN: return NV_IMAGE_FIT_SCALE_DOWN;
+    case NV_VIDEO_RESIZE_MODE_CONTAIN:
+    default: return NV_IMAGE_FIT_CONTAIN;
+  }
+}
+
 /// Decoded presentation row from `nv.video_player`.
 struct VideoPlayerRowState {
   uint32_t session_id = 0u;
   uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
   bool controls = true;
+  bool pip = false;
+  uint32_t pip_request_gen = 0u;
   uint32_t sampling = NV_IMAGE_SAMPLING_AUTO;
+  nv::media_fit::Framing framing{NV_IMAGE_FIT_CONTAIN};
   std::string poster_uri;
   std::string initial_src;
 
@@ -163,11 +179,25 @@ struct VideoPlayerRowState {
   out.session_id = table.u32(*r, NV_TABLE_VIDEO_PLAYER_SESSION_ID).value_or(0u);
   const uint32_t raw_fit =
       table.enum_value(*r, NV_TABLE_VIDEO_PLAYER_FIT).value_or(NV_VIDEO_RESIZE_MODE_CONTAIN);
-  out.fit = (raw_fit <= NV_VIDEO_RESIZE_MODE_FILL) ? raw_fit : NV_VIDEO_RESIZE_MODE_CONTAIN;
+  out.fit = (raw_fit <= NV_VIDEO_RESIZE_MODE_SCALE_DOWN) ? raw_fit : NV_VIDEO_RESIZE_MODE_CONTAIN;
   out.controls = table.boolean(*r, NV_TABLE_VIDEO_PLAYER_CONTROLS).value_or(true);
+  out.pip = table.boolean(*r, NV_TABLE_VIDEO_PLAYER_PIP).value_or(false);
+  out.pip_request_gen = table.u32(*r, NV_TABLE_VIDEO_PLAYER_PIP_REQUEST_GEN).value_or(0u);
   const uint32_t raw_sampling =
       table.enum_value(*r, NV_TABLE_VIDEO_PLAYER_SAMPLING).value_or(NV_IMAGE_SAMPLING_AUTO);
   out.sampling = (raw_sampling <= NV_IMAGE_SAMPLING_HIGH) ? raw_sampling : NV_IMAGE_SAMPLING_AUTO;
+  out.framing = nv::media_fit::Framing(
+      video_fit_to_image_fit(out.fit),
+      nv::media_fit::ObjectPosition{
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_POSITION_X).value_or(0.5f),
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_POSITION_Y).value_or(0.5f),
+      },
+      nv::media_fit::ViewBox{
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_VIEW_X).value_or(0.0f),
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_VIEW_Y).value_or(0.0f),
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_VIEW_W).value_or(1.0f),
+          table.f32(*r, NV_TABLE_VIDEO_PLAYER_VIEW_H).value_or(1.0f),
+      });
   if (const auto sp = table.str(*r, NV_TABLE_VIDEO_PLAYER_POSTER_URI)) {
     const std::string_view poster = scene.text(sp->offset, sp->len).value_or(std::string_view{});
     out.poster_uri.assign(poster.data(), poster.size());

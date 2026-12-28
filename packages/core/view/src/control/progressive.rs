@@ -5,18 +5,22 @@
 //! `< 16 ms` on every platform without any backend or ABI changes. When [`MountBudget::EAGER`] is provided in context (e.g. during SSR
 //! or [`crate::ReactiveSurface::render_to_store`]), all items mount synchronously on Frame 1.
 
+use core::panic::Location;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use nativeview_abi::DurationUs;
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, in_scope, on_cleanup, try_use_context, ScopeId, Signal,
+    ScopeId, Signal, create_child_scope_at, current_scope_id, in_scope, on_cleanup, try_use_context,
 };
 use nativeview_store::TokenPaletteId;
 use nativeview_style::TypedStyle;
 
 use crate::context::{ChildTarget, MountCx};
-use crate::events::{register_frame_job, FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep};
+use crate::events::{
+    FrameJob, FrameJobHandle, FrameRank, FrameShare, FrameStep, register_frame_job,
+};
 use crate::node::Node;
 use crate::origins::WrittenBy;
 use crate::region::RegionId;
@@ -34,7 +38,7 @@ pub struct MountBudget {
     /// Maximum items mounted per incremental frame tick.
     pub max_items_per_frame: usize,
     /// Per-frame time budget in microseconds, shared with the surface's other [`FrameJob`]s.
-    pub frame_budget_us: u64,
+    pub frame_budget_us: DurationUs,
     /// When `true` (e.g. SSR), mount every item synchronously on Frame 1 with zero deferred work.
     pub eager: bool,
 }
@@ -44,7 +48,7 @@ impl MountBudget {
     pub const DEFAULT: Self = Self {
         initial_count: 16,
         max_items_per_frame: 12,
-        frame_budget_us: 6_000,
+        frame_budget_us: DurationUs(6_000),
         eager: false,
     };
 
@@ -52,7 +56,7 @@ impl MountBudget {
     pub const EAGER: Self = Self {
         initial_count: usize::MAX,
         max_items_per_frame: usize::MAX,
-        frame_budget_us: u64::MAX,
+        frame_budget_us: DurationUs(u64::MAX),
         eager: true,
     };
 }
@@ -148,6 +152,10 @@ fn resolve_budget(explicit: Option<MountBudget>) -> MountBudget {
 // ProgressiveMount
 // ===========================================================================
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+struct EnsureIndex(usize);
+
 /// Mounts a sequence of items progressively across frames into a zero-wrapper [`RegionId`].
 ///
 /// Frame 1 mounts `initial_count` items synchronously (or all items when [`MountBudget::EAGER`]
@@ -157,14 +165,16 @@ pub struct ProgressiveMount<I, V, F> {
     items: Vec<I>,
     render: F,
     budget: Option<MountBudget>,
-    ensure_index: Option<usize>,
+    ensure_index: Option<EnsureIndex>,
     estimated_item_height: Option<f32>,
     handle: Option<ProgressiveHandle>,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> V>,
 }
 
 impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> ProgressiveMount<I, V, F> {
     /// Creates a [`ProgressiveMount`] over `items`, rendering each `(item, index)` with `render`.
+    #[track_caller]
     #[inline]
     pub fn new(items: impl IntoIterator<Item = I>, render: F) -> Self {
         Self {
@@ -174,6 +184,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> ProgressiveM
             ensure_index: None,
             estimated_item_height: None,
             handle: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -188,7 +199,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> ProgressiveM
     /// Guarantees that items `0..=index` mount synchronously on Frame 1 (e.g. `#anchor` deep link).
     #[inline]
     pub fn ensure_index(mut self, index: Option<usize>) -> Self {
-        self.ensure_index = index;
+        self.ensure_index = index.map(EnsureIndex);
         self
     }
 
@@ -224,7 +235,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         let budget = resolve_budget(self.budget);
         let ensure_floor = self
             .ensure_index
-            .map_or(0, |idx| idx.saturating_add(1))
+            .map_or(0, |idx| idx.0.saturating_add(1))
             .max(handle.inner.sync_floor.get());
         let initial = if budget.eager {
             total
@@ -257,29 +268,35 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
 
         // Optional single tail spacer to preserve scroll height until complete.
         let spacer = self.estimated_item_height.and_then(|item_h| {
-                let spacer_group = target.push_group(cx);
-                let spacer_scope = create_child_scope(owner_scope)?;
-                let height_sig = Signal::new_in_scope(
-                    spacer_scope,
-                    (total - mounted_now) as f32 * item_h,
-                );
-                in_scope(spacer_scope, || {
-                    let mut sub = ChildTarget::region(spacer_group, palette);
-                    let by = WrittenBy::now();
-                    Node::added(by)
-                        .style(move || {
-                            let height = height_sig.get();
-                            by.style(TypedStyle::new(), move |s| {
-                                s.width_pct(100.0).height_px(height).flex_shrink(0.0)
-                            })
+            let spacer_group = target.push_group(cx);
+            let spacer_scope = create_child_scope_at(owner_scope, self.place)?;
+            let height_sig =
+                Signal::new_in_scope(spacer_scope, (total - mounted_now) as f32 * item_h);
+            in_scope(spacer_scope, || {
+                let mut sub = ChildTarget::region(spacer_group, palette);
+                let by = WrittenBy::now();
+                Node::added(by)
+                    .style(move || {
+                        let height = height_sig.get();
+                        by.style(TypedStyle::new(), move |s| {
+                            s.width_pct(100.0).height_px(height).flex_shrink(0.0)
                         })
-                        .mount(cx, &mut sub);
-                });
-                Some(TailSpacer { group: spacer_group, scope: spacer_scope, height: height_sig, item_h })
+                    })
+                    .mount(cx, &mut sub);
             });
+            Some(TailSpacer {
+                group: spacer_group,
+                scope: spacer_scope,
+                height: height_sig,
+                item_h,
+            })
+        });
 
         let job = register_frame_job(ProgressiveJob {
-            slot: RegionSlot { group: items_group, palette },
+            slot: RegionSlot {
+                group: items_group,
+                palette,
+            },
             remaining: RefCell::new(remaining.into_iter()),
             render,
             total,
@@ -377,17 +394,20 @@ pub struct Deferred<V, F, FB = fn() -> ()> {
     render: F,
     fallback: Option<FB>,
     budget: Option<MountBudget>,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> V>,
 }
 
 impl<V: View + 'static, F: FnOnce() -> V + 'static> Deferred<V, F, fn() -> ()> {
     /// Creates a [`Deferred`] view that mounts `render()` on the next frame tick.
+    #[track_caller]
     #[inline]
     pub fn new(render: F) -> Self {
         Self {
             render,
             fallback: None,
             budget: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -404,6 +424,7 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static, FB> Deferred<V, F, FB> {
             render: self.render,
             fallback: Some(fallback),
             budget: self.budget,
+            place: self.place,
             _marker: PhantomData,
         }
     }
@@ -435,7 +456,7 @@ where
         let owner_scope = current_scope_id();
 
         let fallback_scope = self.fallback.and_then(|fallback| {
-            let scope = create_child_scope(owner_scope)?;
+            let scope = create_child_scope_at(owner_scope, self.place)?;
             in_scope(scope, || {
                 let mut sub = ChildTarget::region(group, palette);
                 fallback().mount(cx, &mut sub);
@@ -458,7 +479,7 @@ struct DeferredJob<F> {
     slot: RegionSlot,
     fallback_scope: Cell<Option<ScopeId>>,
     render: Cell<Option<F>>,
-    budget_us: u64,
+    budget_us: DurationUs,
 }
 
 impl<V: View + 'static, F: FnOnce() -> V + 'static> FrameJob for DeferredJob<F> {
@@ -467,7 +488,10 @@ impl<V: View + 'static, F: FnOnce() -> V + 'static> FrameJob for DeferredJob<F> 
     }
 
     fn share(&self) -> FrameShare {
-        FrameShare { budget_us: self.budget_us, max_steps: 1 }
+        FrameShare {
+            budget_us: self.budget_us,
+            max_steps: 1,
+        }
     }
 
     fn step(&self, cx: &mut MountCx<'_>) -> FrameStep {

@@ -3,10 +3,78 @@
 /// out as fitting paints on one line.
 library;
 
+import 'dart:ui' as ui show ParagraphBuilder, PlaceholderAlignment;
+
 import 'package:flutter/painting.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
+
+/// Zero-widget inline placeholder span for [TextPainter] (`Display::InlineBlock` / `WidgetSpan`).
+final class _NvPlaceholderSpan extends PlaceholderSpan {
+  const _NvPlaceholderSpan({required super.alignment}) : super(baseline: TextBaseline.alphabetic);
+
+  @override
+  void build(
+    ui.ParagraphBuilder builder, {
+    TextScaler textScaler = TextScaler.noScaling,
+    List<PlaceholderDimensions>? dimensions,
+  }) {
+    if (dimensions == null || builder.placeholderCount >= dimensions.length) return;
+    final d = dimensions[builder.placeholderCount];
+    builder.addPlaceholder(
+      d.size.width,
+      d.size.height,
+      alignment,
+      baseline: d.baseline,
+      baselineOffset: d.baselineOffset,
+    );
+  }
+
+  @override
+  bool debugAssertIsValid() => true;
+
+  @override
+  bool visitChildren(InlineSpanVisitor visitor) => visitor(this);
+
+  @override
+  bool visitDirectChildren(InlineSpanVisitor visitor) => true;
+
+  @override
+  InlineSpan? getSpanForPositionVisitor(TextPosition position, Accumulator offset) {
+    if (position.offset == offset.value) return this;
+    offset.increment(1);
+    return null;
+  }
+
+  @override
+  int? codeUnitAtVisitor(int index, Accumulator offset) {
+    final local = index - offset.value;
+    offset.increment(1);
+    return local == 0 ? PlaceholderSpan.placeholderCodeUnit : null;
+  }
+
+  @override
+  RenderComparison compareTo(InlineSpan other) =>
+      identical(this, other) || (other is _NvPlaceholderSpan && other.alignment == alignment && other.baseline == baseline)
+          ? RenderComparison.identical
+          : RenderComparison.layout;
+
+  @override
+  void computeToPlainText(StringBuffer buffer, {bool includeSemanticsLabels = true, bool includePlaceholders = true}) {
+    if (includePlaceholders) buffer.write('\uFFFC');
+  }
+
+  @override
+  void computeSemanticsInformation(List<InlineSpanSemanticsInformation> collector) {}
+}
+
+ui.PlaceholderAlignment _placeholderAlignment(int verticalAlign) => switch (verticalAlign) {
+      1 || 5 || 6 => ui.PlaceholderAlignment.top,
+      2 => ui.PlaceholderAlignment.middle,
+      3 || 4 || 7 => ui.PlaceholderAlignment.bottom,
+      _ => ui.PlaceholderAlignment.aboveBaseline,
+    };
 
 /// Wrap width of text painted in a box [boxWidth] wide at [devicePixelRatio]: layout rounds box
 /// edges to the physical pixel grid, so a text box can be up to one device pixel narrower than the
@@ -50,6 +118,10 @@ final class NvRunKey {
     this.variations = const [],
     this.features = const [],
     this.baselineShift = 0,
+    this.placeholder = false,
+    this.placeholderWidth = 0,
+    this.placeholderHeight = 0,
+    this.placeholderAlign = 0,
   });
 
   final String text;
@@ -71,9 +143,16 @@ final class NvRunKey {
   /// Core-resolved superscript / subscript baseline shift in logical points (positive raises);
   /// paint-only, the line keeps its unshifted metrics.
   final double baselineShift;
+  final bool placeholder;
+  final double placeholderWidth;
+  final double placeholderHeight;
+  final int placeholderAlign;
 
-  /// This run as a [TextSpan]; with [visible] `false` it keeps its shape but paints nothing.
-  TextSpan toSpan({bool visible = true}) {
+  /// This run as an [InlineSpan]; with [visible] `false` it keeps its shape but paints nothing.
+  InlineSpan toSpan({bool visible = true}) {
+    if (placeholder) {
+      return _NvPlaceholderSpan(alignment: _placeholderAlignment(placeholderAlign));
+    }
     final lhPts = switch (lineHeightUnit) {
       lineHeightPoints when lineHeight > 0 => lineHeight,
       lineHeightPercent when lineHeight > 0 => size * lineHeight / 100.0,
@@ -122,12 +201,17 @@ final class NvRunKey {
       other.decorationStyle == decorationStyle &&
       other.hidden == hidden &&
       other.baselineShift == baselineShift &&
+      other.placeholder == placeholder &&
+      other.placeholderWidth == placeholderWidth &&
+      other.placeholderHeight == placeholderHeight &&
+      other.placeholderAlign == placeholderAlign &&
       _sameSettings(other.variations, variations) &&
       _sameSettings(other.features, features);
 
   @override
   int get hashCode => Object.hash(text, color, background, size, weight, italic, family, letterSpacing, lineHeight,
-      lineHeightUnit, decoration, decorationStyle, hidden, baselineShift, Object.hashAll(variations), Object.hashAll(features));
+      lineHeightUnit, decoration, decorationStyle, hidden, baselineShift, placeholder, placeholderWidth,
+      placeholderHeight, placeholderAlign, Object.hashAll(variations), Object.hashAll(features));
 }
 
 bool _sameSettings(NvFontSettingList a, NvFontSettingList b) {
@@ -145,28 +229,34 @@ String nvTagString(int w) =>
 /// Run key of [run] showing [text] in [family] (empty: [fallbackFamily]) with its decoded
 /// [variations] / [features]; an unset font size falls back to [fallbackSize].
 NvRunKey nvRunKey(String text, TextRun run, String family,
-        {required double fallbackSize,
-        required String? fallbackFamily,
-        NvFontSettingList variations = const [],
-        NvFontSettingList features = const []}) =>
-    NvRunKey(
-      text,
-      color: run.color,
-      background: run.background,
-      size: run.fontSize.isFinite && run.fontSize > 0 ? run.fontSize : fallbackSize,
-      weight: run.fontWeight,
-      italic: run.fontStyle != NvFontStyle.normal,
-      family: family.isEmpty ? fallbackFamily : family,
-      letterSpacing: run.letterSpacing.isFinite ? run.letterSpacing : 0.0,
-      lineHeight: run.lineHeight.isFinite ? run.lineHeight : 0.0,
-      lineHeightUnit: run.lineHeightUnit,
-      decoration: run.textDecoration,
-      decorationStyle: run.textDecorationStyle,
-      hidden: (run.runFlags & textRunFlagHidden) != 0,
-      variations: variations,
-      features: features,
-      baselineShift: run.baselineShift.isFinite ? run.baselineShift : 0.0,
-    );
+    {required double fallbackSize,
+    required String? fallbackFamily,
+    NvFontSettingList variations = const [],
+    NvFontSettingList features = const []}) {
+  final isPh = (run.runFlags & textRunFlagPlaceholder) != 0;
+  return NvRunKey(
+    isPh ? '\uFFFC' : text,
+    color: run.color,
+    background: run.background,
+    size: !isPh && run.fontSize.isFinite && run.fontSize > 0 ? run.fontSize : (fallbackSize > 0 ? fallbackSize : 16.0),
+    weight: run.fontWeight,
+    italic: !isPh && run.fontStyle != NvFontStyle.normal,
+    family: family.isEmpty ? fallbackFamily : family,
+    letterSpacing: !isPh && run.letterSpacing.isFinite ? run.letterSpacing : 0.0,
+    lineHeight: !isPh && run.lineHeight.isFinite ? run.lineHeight : 0.0,
+    lineHeightUnit: isPh ? 0 : run.lineHeightUnit,
+    decoration: isPh ? 0 : run.textDecoration,
+    decorationStyle: run.textDecorationStyle,
+    hidden: (run.runFlags & textRunFlagHidden) != 0,
+    variations: isPh ? const [] : variations,
+    features: isPh ? const [] : features,
+    baselineShift: !isPh && run.baselineShift.isFinite ? run.baselineShift : 0.0,
+    placeholder: isPh,
+    placeholderWidth: isPh && run.fontSize.isFinite && run.fontSize > 0 ? run.fontSize : 0.0,
+    placeholderHeight: isPh && run.lineHeight.isFinite && run.lineHeight > 0 ? run.lineHeight : 0.0,
+    placeholderAlign: isPh ? run.lineHeightUnit : 0,
+  );
+}
 
 /// Unlaid-out painter of [runs], wrapping with [align] / [textDirection] and ellipsizing after
 /// [maxLines] (`null` / `0` = unlimited). With [layer] `null` every unshifted run paints and
@@ -179,18 +269,30 @@ TextPainter nvParagraphPainter(
   required int? maxLines,
   TextWidthBasis widthBasis = TextWidthBasis.parent,
   int? layer,
-}) =>
-    TextPainter(
-      text: TextSpan(children: [
-        for (var i = 0; i < runs.length; i++)
-          runs[i].toSpan(visible: layer == null ? runs[i].baselineShift == 0 : i == layer),
-      ]),
-      textAlign: align,
-      textDirection: textDirection,
-      maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
-      ellipsis: maxLines == null || maxLines == 0 ? null : '…',
-      textWidthBasis: widthBasis,
-    );
+}) {
+  final painter = TextPainter(
+    text: TextSpan(children: [
+      for (var i = 0; i < runs.length; i++)
+        runs[i].toSpan(visible: layer == null ? runs[i].baselineShift == 0 : i == layer),
+    ]),
+    textAlign: align,
+    textDirection: textDirection,
+    maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
+    ellipsis: maxLines == null || maxLines == 0 ? null : '…',
+    textWidthBasis: widthBasis,
+  );
+  List<PlaceholderDimensions>? dims;
+  for (final r in runs) {
+    if (!r.placeholder) continue;
+    (dims ??= <PlaceholderDimensions>[]).add(PlaceholderDimensions(
+      size: Size(r.placeholderWidth, r.placeholderHeight),
+      alignment: _placeholderAlignment(r.placeholderAlign),
+      baseline: TextBaseline.alphabetic,
+    ));
+  }
+  if (dims != null) painter.setPlaceholderDimensions(dims);
+  return painter;
+}
 
 /// `(text, style, box width, max lines, white-space, font settings versions)`.
 typedef NvTextKey = (String, NvTextStyle, double, int?, int, int);

@@ -91,8 +91,4 @@ impl<C> Default for Edits<C> {
     }
 }
 
-/// The compiler names files the way its system writes paths. Tools always write `/`.
-fn is_same_file(edited: &str, compiled: &str) -> bool {
-    let slashes = |b: u8| if b == b'\\' { b'/' } else { b };
-    edited.len() == compiled.len() && edited.bytes().map(slashes).eq(compiled.bytes().map(slashes))
-}
+use nativeview_abi::hot_patch::is_same_file;

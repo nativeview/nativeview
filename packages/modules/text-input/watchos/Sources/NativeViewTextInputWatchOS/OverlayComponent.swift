@@ -1,5 +1,6 @@
 import CNvAbi
 import CoreGraphics
+import CoreText
 import Foundation
 import NativeViewHost
 import NativeViewWatchOS
@@ -25,7 +26,11 @@ public struct NvTextInputProps: Equatable, Sendable {
     public let selectionStart: UInt32
     public let selectionEnd: UInt32
     public let selectionGen: UInt32
+    public let rectQueryStart: UInt32
+    public let rectQueryEnd: UInt32
+    public let rectQueryGen: UInt32
     public let listensSelectionChange: Bool
+    public let listensSelectionRect: Bool
     public let placeholderColorRgba: UInt32?
 
     public init(
@@ -45,7 +50,11 @@ public struct NvTextInputProps: Equatable, Sendable {
         selectionStart: UInt32 = 0,
         selectionEnd: UInt32 = 0,
         selectionGen: UInt32 = 0,
+        rectQueryStart: UInt32 = NvTextSelectionRect.liveQuerySentinel,
+        rectQueryEnd: UInt32 = NvTextSelectionRect.liveQuerySentinel,
+        rectQueryGen: UInt32 = 0,
         listensSelectionChange: Bool = false,
+        listensSelectionRect: Bool = false,
         placeholderColorRgba: UInt32? = nil
     ) {
         self.value = value
@@ -64,7 +73,11 @@ public struct NvTextInputProps: Equatable, Sendable {
         self.selectionStart = selectionStart
         self.selectionEnd = selectionEnd
         self.selectionGen = selectionGen
+        self.rectQueryStart = rectQueryStart
+        self.rectQueryEnd = rectQueryEnd
+        self.rectQueryGen = rectQueryGen
         self.listensSelectionChange = listensSelectionChange
+        self.listensSelectionRect = listensSelectionRect
         self.placeholderColorRgba = placeholderColorRgba
     }
 
@@ -110,10 +123,18 @@ public struct NvTextInputProps: Equatable, Sendable {
             selectionStart: table.u32(row, NvTextInputTables.TextInput.selectionStart) ?? 0,
             selectionEnd: table.u32(row, NvTextInputTables.TextInput.selectionEnd) ?? 0,
             selectionGen: table.u32(row, NvTextInputTables.TextInput.selectionGen) ?? 0,
+            rectQueryStart: table.u32(row, NvTextInputTables.TextInput.rectQueryStart) ?? NvTextSelectionRect.liveQuerySentinel,
+            rectQueryEnd: table.u32(row, NvTextInputTables.TextInput.rectQueryEnd) ?? NvTextSelectionRect.liveQuerySentinel,
+            rectQueryGen: table.u32(row, NvTextInputTables.TextInput.rectQueryGen) ?? 0,
             listensSelectionChange: table.hasEvent(
                 row,
                 eventsWord: NvTextInputTables.TextInput.eventsWord,
                 bit: NvTextInputTables.TextInput.Listeners.selectionChange
+            ),
+            listensSelectionRect: table.hasEvent(
+                row,
+                eventsWord: NvTextInputTables.TextInput.eventsWord,
+                bit: NvTextInputTables.TextInput.Listeners.selectionRect
             ),
             placeholderColorRgba: table.u32(row, NvTextInputTables.TextInput.placeholderColor)
         )
@@ -317,6 +338,153 @@ public final class NvTextInputOverlayComponent: NvSwiftUIOverlayComponent, Senda
 private struct NvWatchTextInputView: View {
     let descriptor: NvTextInputDescriptor
     let controller: NvSurfaceController
+    @State private var lastQueryGen: UInt32 = 0
+    @State private var rectTracker = NvControlledSelectionRect()
+
+    private static func utf8ByteToGraphemeCount(in text: String, byteOffset: Int) -> Int {
+        let clamped = max(0, min(byteOffset, text.utf8.count))
+        var bytes = 0
+        var count = 0
+        for ch in text {
+            let n = ch.utf8.count
+            if bytes + n > clamped { break }
+            bytes += n
+            count += 1
+        }
+        return count
+    }
+
+    @discardableResult
+    private func emitFieldSelectionRect(queryGen: UInt32) -> Bool {
+        let f = descriptor.frame
+        guard f.width > 0, f.height > 0 else { return false }
+        let raw = descriptor.props.value
+        let shown = descriptor.props.secure ? String(repeating: "\u{2022}", count: raw.count) : raw
+        let padX = min(8.0, f.width * 0.15)
+        let inner = f.insetBy(dx: padX, dy: 0)
+        let isLive = queryGen == 0 || descriptor.props.rectQueryStart == NvTextSelectionRect.liveQuerySentinel
+        let endU8 = UInt32(raw.utf8.count)
+        let loU8: UInt32
+        let hiU8: UInt32
+        if isLive {
+            if descriptor.props.selectionGen != 0 {
+                let s = min(descriptor.props.selectionStart, descriptor.props.selectionEnd)
+                let e = max(descriptor.props.selectionStart, descriptor.props.selectionEnd)
+                loU8 = min(s, endU8)
+                hiU8 = min(e, endU8)
+            } else {
+                loU8 = endU8
+                hiU8 = endU8
+            }
+        } else {
+            let s = min(descriptor.props.rectQueryStart, descriptor.props.rectQueryEnd)
+            let e = max(descriptor.props.rectQueryStart, descriptor.props.rectQueryEnd)
+            loU8 = min(s, endU8)
+            hiU8 = min(e, endU8)
+        }
+        let isRange = loU8 < hiU8
+        let font = NvTypographyEngine.shared.font(
+            size: descriptor.style.fontSize,
+            weight: descriptor.style.fontWeight,
+            italic: descriptor.style.italic,
+            family: descriptor.style.fontFamily
+        )
+        var attrs: [NSAttributedString.Key: Any] = [:]
+        if let font {
+            attrs[kCTFontAttributeName as NSAttributedString.Key] = font
+        }
+        let attr = NSAttributedString(string: shown, attributes: attrs)
+        let lo16 = descriptor.props.secure
+            ? Self.utf8ByteToGraphemeCount(in: raw, byteOffset: Int(loU8))
+            : NvTextSelection.utf8ByteToUtf16Offset(in: raw, byteOffset: Int(loU8))
+        let hi16 = descriptor.props.secure
+            ? Self.utf8ByteToGraphemeCount(in: raw, byteOffset: Int(hiU8))
+            : NvTextSelection.utf8ByteToUtf16Offset(in: raw, byteOffset: Int(hiU8))
+        var rawMinX: CGFloat = 0, rawMaxX: CGFloat = 2.0, rawMinY: CGFloat = 0, rawMaxY: CGFloat = 16.0
+        var isRtl = false
+        if descriptor.props.multiline && !shown.isEmpty {
+            let fs = CTFramesetterCreateWithAttributedString(attr)
+            let boxH: CGFloat = 100_000.0
+            let path = CGPath(rect: CGRect(x: 0, y: 0, width: max(1.0, inner.width), height: boxH), transform: nil)
+            let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+            let lines = (CTFrameGetLines(frame) as? [CTLine]) ?? []
+            var origins = [CGPoint](repeating: .zero, count: lines.count)
+            CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+            var found = false
+            for (idx, ctLine) in lines.enumerated() {
+                let lr = CTLineGetStringRange(ctLine)
+                let ls = lr.location, le = lr.location + lr.length
+                var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+                _ = CTLineGetTypographicBounds(ctLine, &asc, &desc, &lead)
+                let lh = max(1.0, asc + desc + lead)
+                let topY = boxH - origins[idx].y - asc
+                if isRange {
+                    let a = max(lo16, ls), b = min(hi16, le)
+                    if a >= b { continue }
+                    let lx0 = origins[idx].x + CTLineGetOffsetForStringIndex(ctLine, a, nil)
+                    let lx1 = origins[idx].x + CTLineGetOffsetForStringIndex(ctLine, b, nil)
+                    if !found {
+                        rawMinX = min(lx0, lx1); rawMaxX = max(lx0, lx1); rawMinY = topY; rawMaxY = topY + lh; found = true
+                    } else {
+                        rawMinX = min(rawMinX, min(lx0, lx1)); rawMaxX = max(rawMaxX, max(lx0, lx1))
+                        rawMinY = min(rawMinY, topY); rawMaxY = max(rawMaxY, topY + lh)
+                    }
+                } else if (lo16 >= ls && lo16 < le) || (idx == lines.count - 1 && lo16 == le) {
+                    let cx = origins[idx].x + CTLineGetOffsetForStringIndex(ctLine, lo16, nil)
+                    rawMinX = cx; rawMaxX = cx + 2.0; rawMinY = topY; rawMaxY = topY + lh
+                    if let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun], let firstRun = runs.first {
+                        isRtl = CTRunGetStatus(firstRun).contains(.rightToLeft)
+                    }
+                    found = true
+                    break
+                }
+            }
+            if !isRange && shown.hasSuffix("\n") && lo16 == shown.utf16.count, let lastLine = lines.last, let lastOrig = origins.last {
+                var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+                _ = CTLineGetTypographicBounds(lastLine, &asc, &desc, &lead)
+                let lh = max(1.0, asc + desc + lead)
+                rawMinX = 0; rawMaxX = 2.0; rawMinY = boxH - lastOrig.y - asc + lh; rawMaxY = rawMinY + lh
+            } else if !found, let firstLine = lines.first {
+                var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+                _ = CTLineGetTypographicBounds(firstLine, &asc, &desc, &lead)
+                rawMaxY = max(1.0, asc + desc + lead)
+            }
+        } else {
+            let line = CTLineCreateWithAttributedString(attr)
+            var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &asc, &desc, &lead)
+            let lineH = max(1.0, asc + desc + lead)
+            let x0 = CTLineGetOffsetForStringIndex(line, lo16, nil)
+            let x1 = isRange ? CTLineGetOffsetForStringIndex(line, hi16, nil) : x0 + 2.0
+            if let runs = CTLineGetGlyphRuns(line) as? [CTRun], let firstRun = runs.first {
+                isRtl = CTRunGetStatus(firstRun).contains(.rightToLeft)
+            }
+            let dy = !descriptor.props.multiline && inner.height > lineH ? (inner.height - lineH) * 0.5 : 0.0
+            rawMinX = min(x0, x1); rawMaxX = max(x0, x1); rawMinY = dy; rawMaxY = dy + lineH
+        }
+        let absX0 = inner.minX + rawMinX, absX1 = inner.minX + rawMaxX
+        let absY0 = inner.minY + rawMinY, absY1 = inner.minY + rawMaxY
+        let clipped = absX0 < f.minX - 0.5 || absX1 > f.maxX + 0.5 || absY0 < f.minY - 0.5 || absY1 > f.maxY + 0.5
+        let rx0 = max(f.minX, min(f.maxX, absX0)), rx1 = max(f.minX, min(f.maxX, absX1))
+        let ry0 = max(f.minY, min(f.maxY, absY0)), ry1 = max(f.minY, min(f.maxY, absY1))
+        let rect = NvTextSelectionRect(
+            x: Float(rx0), y: Float(ry0), width: Float(isRange ? max(0.0, rx1 - rx0) : 2.0),
+            height: Float(max(1.0, ry1 - ry0)), isRange: isRange, clipped: clipped,
+            rtl: isRtl, composing: false, queryGen: queryGen
+        )
+        guard rectTracker.shouldEmit(rect) else { return true }
+        let words = rect.encodePayload()
+        return controller.dispatchBatch { batch in
+            batch.pushTableEvent(
+                table: NvTextInputTables.TextInput.key,
+                surface: controller.surfaceId,
+                node: descriptor.id.raw,
+                timestamp: EventRecord.nowUs(),
+                event: NvTextInputTables.TextInput.Event.selectionRect.rawValue,
+                p0: words[0], p1: words[1], p2: words[2], p3: words[3], p4: words[4], p5: words[5]
+            )
+        }
+    }
 
     private var binding: Binding<String> {
         Binding(
@@ -374,6 +542,41 @@ private struct NvWatchTextInputView: View {
                     event: NvTextInputTables.TextInput.Event.submit.rawValue,
                     text: descriptor.props.value
                 )
+            }
+        }
+        .onChange(of: descriptor.props.rectQueryGen) { nextGen in
+            if nextGen == 0 {
+                lastQueryGen = 0
+            } else if nextGen != lastQueryGen && emitFieldSelectionRect(queryGen: nextGen) {
+                lastQueryGen = nextGen
+            }
+        }
+        .onChange(of: descriptor.frame) { _ in
+            let gen = descriptor.props.rectQueryGen
+            if gen != 0 && gen != lastQueryGen {
+                if emitFieldSelectionRect(queryGen: gen) { lastQueryGen = gen }
+            } else if descriptor.props.listensSelectionRect {
+                emitFieldSelectionRect(queryGen: 0)
+            }
+        }
+        .onChange(of: descriptor.props.value) { _ in
+            if descriptor.props.listensSelectionRect { emitFieldSelectionRect(queryGen: 0) }
+        }
+        .onChange(of: descriptor.props.selectionStart) { _ in
+            if descriptor.props.listensSelectionRect { emitFieldSelectionRect(queryGen: 0) }
+        }
+        .onChange(of: descriptor.props.selectionEnd) { _ in
+            if descriptor.props.listensSelectionRect { emitFieldSelectionRect(queryGen: 0) }
+        }
+        .onChange(of: descriptor.props.listensSelectionRect) { listening in
+            if listening { emitFieldSelectionRect(queryGen: 0) } else { rectTracker.onUnsubscribed() }
+        }
+        .onAppear {
+            let gen = descriptor.props.rectQueryGen
+            if gen != 0 && gen != lastQueryGen {
+                if emitFieldSelectionRect(queryGen: gen) { lastQueryGen = gen }
+            } else if descriptor.props.listensSelectionRect {
+                emitFieldSelectionRect(queryGen: 0)
             }
         }
         .accessibilityLabel(descriptor.accessibilityLabel)

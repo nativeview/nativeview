@@ -68,6 +68,7 @@ mod cdylib_exports;
 #[cfg_attr(docsrs, doc(cfg(feature = "devtools")))]
 pub mod devtools;
 pub mod direct;
+pub mod held;
 pub mod keys;
 pub mod registry;
 #[cfg(feature = "runtime")]
@@ -82,12 +83,15 @@ pub use devtools::{
     inspect_shortcuts_store, shortcuts_devtools_plugin, ShortcutBindingInfo,
     ShortcutRegistryAccess, ShortcutScopeInfo, ShortcutStoreNodeInfo, SimulatedKeyResult,
 };
+pub use held::HeldModifiersState;
 pub use keys::{
     KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
 };
 pub use registry::{
-    detect_shortcut_conflicts, KeyTrigger, PackedShortcutRule, ShortcutConflict, ShortcutId,
-    ShortcutInput, ShortcutInputPolicy, ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
+    detect_shortcut_conflicts, ActiveShortcutInfo, KeyTrigger, PackedChord, PackedShortcutRule,
+    ShortcutConflict, ShortcutControlPolicy, ShortcutId, ShortcutInput, ShortcutInputPolicy,
+    ShortcutRegistration, ShortcutRegistry, ShortcutResolution, ShortcutScopeId, ShortcutSequence,
+    ShortcutSpec, DEFAULT_CHORD_TIMEOUT_MS, MAX_CHORD_STEPS,
 };
 #[cfg(feature = "runtime")]
 pub use runtime_interceptor::{install_shortcuts_runtime, ShortcutsRuntimeInterceptor};
@@ -120,6 +124,8 @@ pub fn register_shortcuts_tables() {
 #[derive(Debug, Default, Clone)]
 pub struct ActiveShortcuts {
     rules: Vec<PackedShortcutRule>,
+    /// Optional per-rule expiration timestamp in ms (`0` = no expiry); empty when no pending chords.
+    deadlines: Vec<u64>,
 }
 
 impl ActiveShortcuts {
@@ -151,12 +157,14 @@ impl ActiveShortcuts {
     #[inline]
     pub fn clear(&mut self) {
         self.rules.clear();
+        self.deadlines.clear();
     }
 
     /// Replaces the cached rules with `rules`.
     #[inline]
     pub fn set_rules(&mut self, rules: impl IntoIterator<Item = PackedShortcutRule>) {
         self.rules.clear();
+        self.deadlines.clear();
         self.rules.extend(rules);
     }
 
@@ -181,6 +189,7 @@ impl ActiveShortcuts {
     /// Rebuilds the cached rules directly from all connected [`Shortcuts`] rows in `store`.
     pub fn refresh_from_store(&mut self, store: &NodeStore) {
         self.rules.clear();
+        self.deadlines.clear();
         let Some(TableStorage {
             owners, row_count, ..
         }) = store.table_storage(Shortcuts::slot())
@@ -194,7 +203,21 @@ impl ActiveShortcuts {
             if let Some(row) = store.try_row::<Shortcuts>(nid)
                 && let Some(view) = store.resource::<ShortcutBindings>(row.bindings())
             {
-                self.rules.extend(view.iter());
+                let pending = view.pending_chord_count();
+                if pending > 0 {
+                    if self.deadlines.len() < self.rules.len() {
+                        self.deadlines.resize(self.rules.len(), 0);
+                    }
+                    for (idx, rule) in view.iter().enumerate() {
+                        self.rules.push(rule);
+                        self.deadlines.push(view.pending_deadline_at(idx));
+                    }
+                } else {
+                    self.rules.extend(view.iter());
+                    if !self.deadlines.is_empty() {
+                        self.deadlines.resize(self.rules.len(), 0);
+                    }
+                }
             }
         }
     }
@@ -216,6 +239,34 @@ impl ActiveShortcuts {
             .is_some_and(|rule| rule.prevent_default())
     }
 
+    /// Like [`Self::slice_matches_prevent_default`], skipping any rule whose parallel deadline
+    /// (`> 0`) has already expired relative to `now_ms`.
+    #[inline]
+    pub fn slice_matches_prevent_default_at(
+        rules: &[PackedShortcutRule],
+        deadlines: &[u64],
+        input: &ShortcutInput<'_>,
+        platform: PlatformKeyStyle,
+        now_ms: u64,
+    ) -> bool {
+        if rules.is_empty() || input.is_ime_composition() {
+            return false;
+        }
+        if deadlines.is_empty() || now_ms == 0 {
+            return Self::slice_matches_prevent_default(rules, input, platform);
+        }
+        for (idx, rule) in rules.iter().enumerate() {
+            let exp = deadlines.get(idx).copied().unwrap_or(0);
+            if exp > 0 && now_ms > exp {
+                continue;
+            }
+            if rule.matches_non_ime(input, platform) {
+                return rule.prevent_default();
+            }
+        }
+        false
+    }
+
     /// Returns `true` if the highest-priority active shortcut rule matching `input` requests
     /// `preventDefault()` (matching [`ShortcutRegistry::resolve`] priority shadowing).
     #[inline]
@@ -225,6 +276,24 @@ impl ActiveShortcuts {
         platform: PlatformKeyStyle,
     ) -> bool {
         Self::slice_matches_prevent_default(&self.rules, input, platform)
+    }
+
+    /// Like [`Self::matches_prevent_default`], ignoring any pending chord continuations whose
+    /// deadline has already passed at `now_ms`.
+    #[inline]
+    pub fn matches_prevent_default_at(
+        &self,
+        input: &ShortcutInput<'_>,
+        platform: PlatformKeyStyle,
+        now_ms: u64,
+    ) -> bool {
+        Self::slice_matches_prevent_default_at(
+            &self.rules,
+            &self.deadlines,
+            input,
+            platform,
+            now_ms,
+        )
     }
 }
 

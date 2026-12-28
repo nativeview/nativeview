@@ -37,12 +37,18 @@ void JavaMeasurer::release(JNIEnv* env) noexcept {
   release_buffers(env);
   if (target != nullptr && env != nullptr) env->DeleteGlobalRef(target);
   if (view_obj != nullptr && env != nullptr) env->DeleteGlobalRef(view_obj);
+  if (ph_node_ids != nullptr && env != nullptr) env->DeleteGlobalRef(ph_node_ids);
+  if (ph_rects != nullptr && env != nullptr) env->DeleteGlobalRef(ph_rects);
   target = nullptr;
   view_obj = nullptr;
   view_attach = nullptr;
   view_detach = nullptr;
   measure_view_method = nullptr;
   hit_test_view_method = nullptr;
+  layout_placeholders_view_method = nullptr;
+  ph_node_ids = nullptr;
+  ph_rects = nullptr;
+  ph_cap = 0;
 }
 
 }  // namespace nv::android
@@ -214,6 +220,73 @@ uint32_t on_hit_test(void* ctx, const NvTextParagraphView* para, float box_width
   return hit;
 }
 
+/// `NvRuntimeLayoutParagraphPlaceholdersFn` over `NativeRuntime.TextMeasurer#layoutParagraphPlaceholdersView`.
+void on_layout_placeholders(void* ctx, const NvTextParagraphView* para, float max_width,
+                            NvPlaceholderLayout* out_places, uint32_t out_cap,
+                            uint32_t* out_count, float* out_w, float* out_h) {
+  if (out_count != nullptr) *out_count = std::numeric_limits<uint32_t>::max();  // unsupported sentinel -> heuristic
+  if (out_w != nullptr) *out_w = 0.0f;
+  if (out_h != nullptr) *out_h = 0.0f;
+  auto* s = static_cast<AndroidSurface*>(ctx);
+  constexpr uint32_t kMaxPhCap = static_cast<uint32_t>(std::numeric_limits<jsize>::max() / 4);
+  if (para == nullptr || out_cap > kMaxPhCap || s->jvm == nullptr || s->measurer.target == nullptr ||
+      s->measurer.layout_placeholders_view_method == nullptr || s->measurer.view_obj == nullptr || s->measure_out == nullptr) return;
+  with_env(s->jvm, [&](JNIEnv* env) {
+    if (env->PushLocalFrame(16) != JNI_OK) { nv::android::clear_exception(env); return; }
+    const jsize need = static_cast<jsize>(std::max<uint32_t>(out_cap, 1u));
+    if (s->measurer.ph_cap < need || s->measurer.ph_node_ids == nullptr || s->measurer.ph_rects == nullptr) {
+      jintArray ids_loc = env->NewIntArray(need);
+      jfloatArray rects_loc = env->NewFloatArray(need * 4);
+      if (ids_loc && rects_loc && !env->ExceptionCheck()) {
+        auto ids_g = static_cast<jintArray>(env->NewGlobalRef(ids_loc));
+        auto rects_g = static_cast<jfloatArray>(env->NewGlobalRef(rects_loc));
+        if (ids_g && rects_g && !env->ExceptionCheck()) {
+          if (s->measurer.ph_node_ids) env->DeleteGlobalRef(s->measurer.ph_node_ids);
+          if (s->measurer.ph_rects) env->DeleteGlobalRef(s->measurer.ph_rects);
+          s->measurer.ph_node_ids = ids_g; s->measurer.ph_rects = rects_g; s->measurer.ph_cap = need;
+        } else {
+          if (ids_g) env->DeleteGlobalRef(ids_g);
+          if (rects_g) env->DeleteGlobalRef(rects_g);
+        }
+      }
+      if (ids_loc) env->DeleteLocalRef(ids_loc);
+      if (rects_loc) env->DeleteLocalRef(rects_loc);
+      nv::android::clear_exception(env);
+    }
+    if (s->measurer.ph_cap >= need && s->measurer.ph_node_ids && s->measurer.ph_rects &&
+        attach_paragraph_view(env, s->measurer, *para)) {
+      const float nan_out[2] = {NAN, NAN};
+      env->SetFloatArrayRegion(s->measure_out, 0, 2, nan_out);
+      const jint n = !env->ExceptionCheck() ? env->CallIntMethod(
+          s->measurer.target, s->measurer.layout_placeholders_view_method, s->measurer.view_obj, max_width,
+          s->measure_out, s->measurer.ph_node_ids, s->measurer.ph_rects) : -1;
+      if (!env->ExceptionCheck() && n >= 0) {
+        float wh[2] = {0.0f, 0.0f};
+        env->GetFloatArrayRegion(s->measure_out, 0, 2, wh);
+        if (!env->ExceptionCheck()) { if (out_w) *out_w = wh[0]; if (out_h) *out_h = wh[1]; }
+        const uint32_t take = std::min<uint32_t>(static_cast<uint32_t>(n), std::min<uint32_t>(out_cap, static_cast<uint32_t>(s->measurer.ph_cap)));
+        if (take == 0u || out_places == nullptr) {
+          if (!env->ExceptionCheck() && out_count) *out_count = 0u;
+        } else if (!env->ExceptionCheck()) {
+          jint* ids = env->GetIntArrayElements(s->measurer.ph_node_ids, nullptr);
+          jfloat* rects = env->GetFloatArrayElements(s->measurer.ph_rects, nullptr);
+          if (ids && rects) {
+            for (uint32_t i = 0u; i < take; ++i)
+              out_places[i] = NvPlaceholderLayout{static_cast<uint32_t>(ids[i]), rects[i * 4u], rects[i * 4u + 1u], rects[i * 4u + 2u], rects[i * 4u + 3u]};
+            if (out_count) *out_count = take;
+          }
+          if (rects) env->ReleaseFloatArrayElements(s->measurer.ph_rects, rects, JNI_ABORT);
+          if (ids) env->ReleaseIntArrayElements(s->measurer.ph_node_ids, ids, JNI_ABORT);
+        }
+      }
+      nv::android::clear_exception(env);
+      env->CallVoidMethod(s->measurer.view_obj, s->measurer.view_detach);
+    }
+    nv::android::clear_exception(env);
+    env->PopLocalFrame(nullptr);
+  });
+}
+
 /// Resolves `target`'s `name` + `sig` method and creates a `GlobalRef` into `out` without
 /// modifying any existing slot; `false` on failure (with pending JNI exceptions cleared).
 bool prepare_callback(JNIEnv* env, nv::android::JavaCallback& out, jobject target, const char* name,
@@ -348,6 +421,12 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasu
     clear_exception(env);
     hit_mid = nullptr;
   }
+  jmethodID ph_mid = env->GetMethodID(
+      cls, "layoutParagraphPlaceholdersView", "(Lio/github/nativeview/host/ParagraphView;F[F[I[F)I");
+  if (ph_mid == nullptr || env->ExceptionCheck()) {
+    clear_exception(env);
+    ph_mid = nullptr;
+  }
   env->DeleteLocalRef(cls);
   if (measure_mid == nullptr || hit_mid == nullptr) {
     s->last_error = "TextMeasurer missing measureParagraphView(ParagraphView, ...) or hitTestParagraphView(ParagraphView, ...)";
@@ -402,6 +481,7 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasu
   jobject prev_target = std::exchange(s->measurer.target, global);
   jmethodID prev_measure = std::exchange(s->measurer.measure_view_method, measure_mid);
   jmethodID prev_hit = std::exchange(s->measurer.hit_test_view_method, hit_mid);
+  jmethodID prev_ph = std::exchange(s->measurer.layout_placeholders_view_method, ph_mid);
   jobject prev_view = std::exchange(s->measurer.view_obj, view_global);
   jmethodID prev_attach = std::exchange(s->measurer.view_attach, view_attach);
   jmethodID prev_detach = std::exchange(s->measurer.view_detach, view_detach);
@@ -410,12 +490,14 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasu
     s->measurer.target = prev_target;
     s->measurer.measure_view_method = prev_measure;
     s->measurer.hit_test_view_method = prev_hit;
+    s->measurer.layout_placeholders_view_method = prev_ph;
     s->measurer.view_obj = prev_view;
     s->measurer.view_attach = prev_attach;
     s->measurer.view_detach = prev_detach;
     env->DeleteGlobalRef(global);
     env->DeleteGlobalRef(view_global);
   } else {
+    (void)s->session.set_paragraph_placeholder_measurer(ph_mid != nullptr ? &on_layout_placeholders : nullptr, s);
     s->measurer.release_buffers(env);
     if (prev_target != nullptr) env->DeleteGlobalRef(prev_target);
     if (prev_view != nullptr) env->DeleteGlobalRef(prev_view);

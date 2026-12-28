@@ -14,6 +14,29 @@ use crate::property_tree::FilterSlot;
 use super::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins};
 
+impl crate::CompositorFrameHookList {
+    /// Viewport box used by pointer normalization, including any promoted ancestor.
+    pub fn visual_rect<L: StoreLayoutEngine>(
+        &self, scene: &LaidOutScene<L>, store: &NodeStore, id: NodeId,
+    ) -> Option<LayoutRect> {
+        scene.visual_rect_with_promotions(
+            store, id,
+            |n, base| self.resolve_transform(n, base),
+            |n, base| self.resolve_rect(n, base),
+            |n| promoted_box(scene, store, self, n),
+        )
+    }
+}
+
+fn promoted_box<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    scene: &LaidOutScene<L>, store: &NodeStore, hooks: &H, id: NodeId,
+) -> Option<LayoutRect> {
+    if !hooks.has_top_layer_promotions() || !hooks.is_top_layer_promoted(id) {
+        return None;
+    }
+    scene.promoted_box(store, id, hooks.promoted_rect(id), |n, base| hooks.resolve_rect(n, base))
+}
+
 impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneSyncEnv<'_, L, H, P> {
     /// Returns `true` when a frame hook promotes `id` into the top layer.
     #[inline]
@@ -40,12 +63,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
                 height: ro.height,
             });
         }
-        if !self.is_promoted(id) {
-            return None;
-        }
-        self.layout_scene.promoted_box(self.store, id, self.frame_hooks.promoted_rect(id), |n, base| {
-            self.frame_hooks.resolve_rect(n, base)
-        })
+        promoted_box(self.layout_scene, self.store, self.frame_hooks, id)
     }
 
     /// See [`resolve_clip_shape`].

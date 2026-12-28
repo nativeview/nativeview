@@ -11,4 +11,6 @@ pub(crate) mod tools;
 pub(crate) mod view;
 
 #[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
 mod tests;

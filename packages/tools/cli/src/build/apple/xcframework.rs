@@ -237,6 +237,9 @@ pub(crate) fn run_xcframework_with_roots(
                 "xcodebuild -create-xcframework failed with exit status {status}"
             ));
         }
+        crate::build::hygiene::xcframework_abi::validate_xcframework_swift_abi_stability(
+            &xcf.output_path,
+        )?;
     }
 
     Ok(format_xcframework_plan(&plan, &[]))

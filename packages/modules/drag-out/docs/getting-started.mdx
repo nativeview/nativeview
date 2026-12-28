@@ -1,0 +1,46 @@
+---
+title: "Get started"
+type: how-to
+description: "Add drag-out to your app and test a session without a device."
+order: 1
+---
+
+# Get started
+
+Add `nativeview-drag-out` to your crate. Browser builds also add `nativeview-drag-out-web`.
+
+## Convert a shared payload
+
+A drag request can be built from a shared drag payload, or from file, image, URI, and text items. Pass an absolute path or a `file:` URL for files.
+
+<LangTabs>
+
+```rust file=../examples/drag_out.rs region=start
+```
+
+```swift file=../examples/swift/main.swift region=start
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=start
+```
+
+```dart file=../examples/dart/main.dart region=start
+```
+
+```cpp file=../examples/cpp/main.cpp region=start
+```
+
+```typescript file=../examples/typescript/main.ts region=start
+```
+
+</LangTabs>
+
+## Handle the result
+
+Start completes with the chosen operation, or as cancelled when the user or host aborted the session. Subscribe to session events if you need started, moved, and ended while the pointer is down.
+
+On iOS and the Web, start the drag from the user gesture the platform requires. Other desktop hosts can start immediately from the current pointer event.
+
+## Test without a device
+
+Use `MemoryDragOut` with a queued outcome and a session subscription to check validation, `file:` URL rewriting, and session events without an OS window.

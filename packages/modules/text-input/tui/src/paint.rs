@@ -170,6 +170,11 @@ pub(crate) fn paint_text_input(
     } else {
         None
     };
+    let preedit_cursor = preedit.map(|p| {
+        focus
+            .ime_preedit_cursor
+            .map_or(p.len(), |(_, ce)| clamp_grapheme_boundary(p, ce.min(p.len())))
+    });
 
     let muted_fg = ensure_min_contrast(
         muted_glyph_color(painter.is_dark_color_scheme()),
@@ -197,7 +202,7 @@ pub(crate) fn paint_text_input(
         _ => (muted_fg, CellAttrs::DIM),
     };
 
-    let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index);
+    let caret_byte = clamp_grapheme_boundary(committed, focus.caret_byte_index.raw());
     let selection = if is_focused && preedit.is_none() {
         focus.selection_range()
     } else {
@@ -244,6 +249,7 @@ pub(crate) fn paint_text_input(
             committed,
             caret_byte,
             preedit,
+            preedit_cursor,
             selection,
             spans,
             inner,
@@ -259,6 +265,7 @@ pub(crate) fn paint_text_input(
             committed,
             caret_byte,
             preedit,
+            preedit_cursor,
             selection,
             spans,
             is_secure,
@@ -280,6 +287,7 @@ fn paint_single_line(
     committed: &str,
     caret_byte: usize,
     preedit: Option<&str>,
+    preedit_cursor: Option<usize>,
     selection: Option<(usize, usize)>,
     spans: Option<TextInputSpansView<'_>>,
     is_secure: bool,
@@ -293,8 +301,12 @@ fn paint_single_line(
 ) {
     let mode_2027 = painter.mode_2027();
     let preedit_cols = preedit.map_or(0, |p| display_width_slice(p, false, mode_2027));
+    let preedit_caret_cols = preedit.map_or(0, |p| {
+        let cur = preedit_cursor.unwrap_or(p.len()).min(p.len());
+        display_width_slice(&p[..cur], false, mode_2027)
+    });
     let caret_col = display_width_slice(&committed[..caret_byte], is_secure, mode_2027)
-        .saturating_add(preedit_cols);
+        .saturating_add(preedit_caret_cols);
     let visible_cols = usize::from(inner.width).max(1);
     let caret_gw = if preedit.is_some() || is_secure {
         1usize
@@ -428,6 +440,7 @@ fn paint_multiline(
     committed: &str,
     caret_byte: usize,
     preedit: Option<&str>,
+    preedit_cursor: Option<usize>,
     selection: Option<(usize, usize)>,
     spans: Option<TextInputSpansView<'_>>,
     inner: CellRect,
@@ -450,28 +463,38 @@ fn paint_multiline(
         mode_2027,
     };
 
-    // Pass 1: locate (caret_row, caret_col) without allocating.
-    // `for_each_cell_line` already emits an empty trailing `CellLine` for trailing `\n`, and
-    // `fallback_pos` tracks the last line whose `byte_start <= caret_byte` so carets sitting
-    // inside trimmed multi-space soft-wrap gaps stay on that line instead of jumping to doc end.
-    let mut caret_pos: Option<(usize, usize)> = None;
-    let mut fallback_pos = (0usize, 0usize);
-    let mut line_idx = 0usize;
-    for_each_cell_line(committed, opts, |line| {
-        if caret_pos.is_none() && caret_byte >= line.byte_start && caret_byte <= line.byte_end {
-            let prefix = &committed[line.byte_start..caret_byte];
-            let c = display_width_slice(prefix, false, mode_2027);
-            caret_pos = Some((line_idx, c));
+    // Lay out the exact displayed string (zero-alloc borrow when no IME preedit is active) so
+    // wrapped preedit lines, scroll offsets, RTL padding, and hardware caret match `FieldText`.
+    let (shown, pre_range, caret_shown) = match preedit.filter(|p| !p.is_empty()) {
+        Some(pre) => {
+            let mut buf = String::with_capacity(committed.len() + pre.len());
+            buf.push_str(&committed[..caret_byte]);
+            buf.push_str(pre);
+            buf.push_str(&committed[caret_byte..]);
+            let cur = clamp_grapheme_boundary(pre, preedit_cursor.unwrap_or(pre.len()).min(pre.len()));
+            (std::borrow::Cow::Owned(buf), Some(caret_byte..caret_byte + pre.len()), caret_byte + cur)
         }
-        if line.byte_start <= caret_byte {
-            fallback_pos = (line_idx, line.cols);
+        None => (std::borrow::Cow::Borrowed(committed), None, caret_byte),
+    };
+    let shown_str: &str = &shown;
+
+    // Pass 1: locate (caret_row, caret_col) matching `TextLayout::line_at()`'s exact boundary
+    // rule (the last line whose `byte_start <= caret_shown`, so soft-wrap boundaries sit at col 0
+    // of the wrapped line while trimmed multi-space gaps stay at the end of the preceding line).
+    let mut caret_pos = (0usize, 0usize);
+    let mut line_idx = 0usize;
+    for_each_cell_line(shown_str, opts, |line| {
+        if line.byte_start <= caret_shown {
+            let col = if caret_shown <= line.byte_end {
+                display_width_slice(&shown_str[line.byte_start..caret_shown], false, mode_2027)
+            } else {
+                line.cols
+            };
+            caret_pos = (line_idx, col);
         }
         line_idx += 1;
     });
-    let (caret_row, mut caret_col) = caret_pos.unwrap_or(fallback_pos);
-    if let Some(pre) = preedit {
-        caret_col = caret_col.saturating_add(display_width_slice(pre, false, mode_2027));
-    }
+    let (caret_row, caret_col) = caret_pos;
 
     let scroll_rows = if is_focused && caret_row >= visible_rows {
         caret_row + 1 - visible_rows
@@ -480,50 +503,20 @@ fn paint_multiline(
     };
 
     // Pass 2: paint visible lines in `scroll_rows .. scroll_rows + visible_rows`.
-    let preedit_cols = preedit.map_or(0, |p| display_width_slice(p, false, mode_2027));
     let mut caret_line_rtl_pad = 0u16;
     let mut span_cursor = 0usize;
     let mut row = 0usize;
     let preedit_attrs = base_attrs.union(CellAttrs::UNDERLINE);
-    let paint_preedit = |p: &mut TuiPainter<'_>,
-                         pre: &str,
-                         base_x: u16,
-                         local_y: u16,
-                         col: &mut usize| {
-        for pg in pre.graphemes(true) {
-            let pw = grapheme_width(pg, mode_2027);
-            if pw == 0 {
-                continue;
-            }
-            if *col + usize::from(pw) <= max_cols {
-                p.put_grapheme(
-                    base_x.saturating_add(*col as u16),
-                    local_y,
-                    pg,
-                    pw,
-                    base_fg,
-                    None,
-                    preedit_attrs,
-                );
-            }
-            *col += usize::from(pw);
-        }
-    };
 
     painter.with_clip(inner, |p| {
-        for_each_cell_line(committed, opts, |line| {
+        for_each_cell_line(shown_str, opts, |line| {
             let cur_row = row;
             row += 1;
             if cur_row < scroll_rows || cur_row >= scroll_rows + visible_rows {
                 return;
             }
-            let line_total_cols = if cur_row == caret_row {
-                line.cols.saturating_add(preedit_cols)
-            } else {
-                line.cols
-            };
-            let line_rtl_pad = if is_rtl && line_total_cols < max_cols {
-                (max_cols - line_total_cols) as u16
+            let line_rtl_pad = if is_rtl && line.cols < max_cols {
+                (max_cols - line.cols) as u16
             } else {
                 0
             };
@@ -534,25 +527,32 @@ fn paint_multiline(
             let local_y = inner.y.saturating_add((cur_row - scroll_rows) as u16);
             let mut col = 0usize;
             for (gi, g) in line.text.grapheme_indices(true) {
-                let abs_byte = line.byte_start + gi;
-                if let Some(pre) = preedit
-                    && abs_byte == caret_byte
-                {
-                    paint_preedit(p, pre, base_x, local_y, &mut col);
-                }
                 let gw = grapheme_width(g, mode_2027);
                 if gw == 0 {
                     continue;
                 }
+                let abs_byte = line.byte_start + gi;
                 if col + usize::from(gw) <= max_cols {
-                    let sp = span_at(spans, committed, abs_byte, &mut span_cursor);
-                    let (fg, bg, mut attrs) = apply_span_style(sp, base_fg, base_attrs);
-                    if let Some((sel_s, sel_e)) = selection
-                        && abs_byte >= sel_s
-                        && abs_byte < sel_e
+                    let (fg, bg, attrs) = if let Some(ref pr) = pre_range
+                        && abs_byte >= pr.start
+                        && abs_byte < pr.end
                     {
-                        attrs = attrs.union(CellAttrs::REVERSE);
-                    }
+                        (base_fg, None, preedit_attrs)
+                    } else {
+                        let orig_byte = match &pre_range {
+                            Some(pr) if abs_byte >= pr.end => abs_byte - pr.len(),
+                            _ => abs_byte,
+                        };
+                        let sp = span_at(spans, committed, orig_byte, &mut span_cursor);
+                        let (fg, bg, mut attrs) = apply_span_style(sp, base_fg, base_attrs);
+                        if let Some((sel_s, sel_e)) = selection
+                            && orig_byte >= sel_s
+                            && orig_byte < sel_e
+                        {
+                            attrs = attrs.union(CellAttrs::REVERSE);
+                        }
+                        (fg, bg, attrs)
+                    };
                     p.put_grapheme(
                         base_x.saturating_add(col as u16),
                         local_y,
@@ -564,12 +564,6 @@ fn paint_multiline(
                     );
                 }
                 col += usize::from(gw);
-            }
-            if let Some(pre) = preedit
-                && caret_byte == line.byte_end
-                && cur_row == caret_row
-            {
-                paint_preedit(p, pre, base_x, local_y, &mut col);
             }
         });
     });

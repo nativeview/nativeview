@@ -3,12 +3,13 @@
 use core::hash::Hash;
 use core::marker::PhantomData;
 use core::ops::Range;
+use core::panic::Location;
 
 use nativeview_reactive::{ReadSignal, ScopeId};
 
 use super::range::ForKeyedRange;
 use super::retain::RetainPolicy;
-use super::rows::{make_retain_factory, mount_keyed, RetainFactory, RowHooks};
+use super::rows::{RetainFactory, RowHooks, make_retain_factory, mount_keyed};
 use crate::context::{ChildTarget, MountCx};
 use crate::prop::{IntoProp, Prop};
 use crate::view::View;
@@ -21,6 +22,7 @@ pub struct ForKeyed<K: 'static, VF, V> {
     each: Prop<Vec<K>>,
     render_row: VF,
     retain: Option<RetainFactory<K, ()>>,
+    place: &'static Location<'static>,
     _marker: PhantomData<fn() -> V>,
 }
 
@@ -31,23 +33,27 @@ where
     V: View + 'static,
 {
     /// Creates a keyed list reconciler mounting `render_row(key)` once per unique key in `each`.
+    #[track_caller]
     #[inline]
     pub fn new<M>(each: impl IntoProp<Vec<K>, M>, render_row: VF) -> Self {
         Self {
             each: each.into_prop(),
             render_row,
             retain: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
 
     /// Signal-backed variant borrowing `&[K]` with zero `Vec<K>` clone during reconciliation.
+    #[track_caller]
     #[inline]
     pub fn from_signal(each: impl Into<ReadSignal<Vec<K>>>, render_row: VF) -> Self {
         Self {
             each: Prop::Signal(each.into()),
             render_row,
             retain: None,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -67,14 +73,13 @@ where
     V: View + 'static,
 {
     /// Zero-`Vec` range-based keyed list ideal for `VirtualList` `start..end` windows!
+    #[track_caller]
     #[inline]
-    pub fn range<M>(
-        range: impl IntoProp<Range<usize>, M>,
-        render_row: VF,
-    ) -> ForKeyedRange<VF, V> {
+    pub fn range<M>(range: impl IntoProp<Range<usize>, M>, render_row: VF) -> ForKeyedRange<VF, V> {
         ForKeyedRange {
             range: range.into_prop(),
             render_row,
+            place: Location::caller(),
             _marker: PhantomData,
         }
     }
@@ -113,6 +118,7 @@ where
         mount_keyed(
             cx,
             target,
+            self.place,
             self.each,
             self.retain,
             |rows, keys: &[K]| {

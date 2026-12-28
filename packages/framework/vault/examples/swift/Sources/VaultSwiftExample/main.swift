@@ -7,22 +7,11 @@ import NativeViewVaultDirect
 
 private typealias NvRuntimeGetInterfaceFn = @convention(c) (UInt32) -> UnsafePointer<NvRuntimeApi>?
 
-private func findRepoRoot() -> URL? {
-    var cur = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    while cur.path != "/" {
-        if FileManager.default.fileExists(atPath: cur.appendingPathComponent("Cargo.lock").path) {
-            return cur
-        }
-        cur.deleteLastPathComponent()
-    }
-    return nil
-}
-
 @main
 enum VaultSwiftExample {
     static func main() async throws {
         let env = ProcessInfo.processInfo.environment
-        let repoRoot = findRepoRoot()
+        let repoRoot = NvExamplePaths.findRepoRoot()
         let rtPath = env["NV_RUNTIME_LIB"].flatMap { $0.isEmpty ? nil : $0 }
             ?? repoRoot?.appendingPathComponent("target/debug/libnv_runtime.dylib").path
         let modPath = env["NV_VAULT_DYLIB"].flatMap { $0.isEmpty ? nil : $0 }

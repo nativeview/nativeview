@@ -96,6 +96,10 @@ target_include_directories(nv_android_shell PRIVATE
 if(NOT MSVC)
   target_compile_options(nv_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
+if(ANDROID)
+  # Google Play Android 15+ 16 KB page-size alignment for PT_LOAD segments.
+  target_link_options(nv_android_shell PRIVATE "-Wl,-z,max-page-size=16384")
+endif()
 set(_nv_use_shared_runtime FALSE)
 if(NV_ANDROID_SHARED_RUNTIME AND NOT NV_ENABLE_COMPANION AND NOT NV_RUNTIME_WHOLE_ARCHIVE AND NOT NV_RUNTIME_SKIP_CARGO)
   if(NOT NV_RUNTIME_PREBUILT_LIB OR NV_RUNTIME_PREBUILT_LIB MATCHES "\\.(dylib|so|dll)$")
@@ -324,6 +328,7 @@ if(NOT ANDROID)
         set(_nv_kotlin_direct_sources
           ${NV_ANDROID_DIRECT_KOTLIN_SPECS}
           "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectFfiJniTest.kt"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/android/jni/DirectProviders.kt"
         )
         set(NV_KOTLIN_JAR "${CMAKE_CURRENT_BINARY_DIR}/nv-direct-ffi-jni-test.jar")
         add_custom_command(

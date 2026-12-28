@@ -1,6 +1,6 @@
 //! Typed schema structs, enums, and error types for validated `nativeview.toml` manifests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Deserialize;
@@ -169,6 +169,8 @@ pub struct AppSection {
     pub url_schemes: Vec<String>,
     /// Optional declarative OS splash screen configuration (`[app.splash]`).
     pub splash: Option<super::SplashSection>,
+    /// Soft keyboard presentation mode (`auto`, `overlay`, or `resize`).
+    pub keyboard_mode: nativeview_abi::KeyboardMode,
 }
 
 /// `Info.plist` boolean key enabling passwordless self-install to `/Applications` when launched from a `.dmg`.
@@ -266,8 +268,12 @@ pub struct AppleSection {
     pub associated_domains: Vec<String>,
     /// Privacy usage description keys (e.g. `NSCameraUsageDescription`) emitted to `Info.plist`.
     pub usage_descriptions: BTreeMap<String, String>,
+    /// Usage description keys explicitly declared under `[apple.usage_descriptions]` (preserved by pruning).
+    pub explicit_usage_descriptions: BTreeSet<String>,
     /// Key-value entries emitted to the Apple `.entitlements` plist.
     pub entitlements: BTreeMap<String, EntitlementValue>,
+    /// Entitlement keys explicitly declared under `[apple.entitlements]` (preserved by pruning).
+    pub explicit_entitlements: BTreeSet<String>,
     /// App Store export compliance declaration (`ITSAppUsesNonExemptEncryption`).
     ///
     /// Defaults to `false` so automated TestFlight and App Store Connect uploads clear the
@@ -295,7 +301,9 @@ impl Default for AppleSection {
             url_schemes: Vec::new(),
             associated_domains: Vec::new(),
             usage_descriptions: BTreeMap::new(),
+            explicit_usage_descriptions: BTreeSet::new(),
             entitlements: BTreeMap::new(),
+            explicit_entitlements: BTreeSet::new(),
             uses_non_exempt_encryption: false,
             export_compliance_code: None,
             dmg: None,
@@ -313,7 +321,7 @@ impl AppleSection {
     }
 
     /// Minimum iOS deployment target for NitroUI `nitro-ui-pkg` exports: defaults to `"16.0"`
-    /// (matching NitroUI 0.3.0 `.nitro/app/Package.swift`), and clamps any explicit `[apple].min_ios`
+    /// (matching NitroUI 0.6.1 `.nitro/app/Package.swift`), and clamps any explicit `[apple].min_ios`
     /// above `16.0` to `"16.0"` so SwiftPM's `NitroUIApp` (`[.iOS(.v16)]`) accepts the package.
     pub fn resolved_nitro_min_ios(&self) -> &str {
         if self.min_ios_explicit {
@@ -349,6 +357,8 @@ pub struct AndroidSection {
     pub min_sdk: u32,
     /// Target Android API level (`targetSdk`, default `35`).
     pub target_sdk: u32,
+    /// Optional explicit Android `versionCode` (>= 1); derived deterministically from SemVer when omitted.
+    pub version_code: Option<u32>,
     /// Target Android ABIs (empty = default `["arm64-v8a"]`).
     pub abis: Vec<String>,
     /// Custom URL schemes registered as VIEW/DEFAULT/BROWSABLE `<intent-filter>` entries.
@@ -360,6 +370,8 @@ pub struct AndroidSection {
     /// `<uses-permission>` entries emitted into `AndroidManifest.xml`, sorted by name:
     /// `[permissions]` lowering plus `[android].permissions`.
     pub permissions: Vec<AndroidPermission>,
+    /// Permission names explicitly declared under `[android].permissions` (preserved by pruning).
+    pub explicit_permissions: BTreeSet<String>,
     /// `<uses-feature>` entries from `[permissions]`, sorted by name.
     pub features: Vec<AndroidFeature>,
     /// `[android.updater]` distribution policy (`play` default vs `direct`).
@@ -371,16 +383,21 @@ impl Default for AndroidSection {
         Self {
             min_sdk: 24,
             target_sdk: 35,
+            version_code: None,
             abis: Vec::new(),
             url_schemes: Vec::new(),
             app_links: Vec::new(),
             sha256_cert_fingerprints: Vec::new(),
             permissions: Vec::new(),
+            explicit_permissions: BTreeSet::new(),
             features: Vec::new(),
             updater: AndroidUpdaterSection::default(),
         }
     }
 }
+
+/// Maximum `android:versionCode` accepted by Google Play Console.
+pub const MAX_ANDROID_VERSION_CODE: u32 = 2_100_000_000;
 
 impl AndroidSection {
     /// Returns the resolved target ABI list, defaulting to `["arm64-v8a"]` when unset.
@@ -391,6 +408,79 @@ impl AndroidSection {
         } else {
             self.abis.clone()
         }
+    }
+
+    /// Resolves a Play-valid Android `versionCode` (`1..=2_100_000_000`): uses explicit
+    /// `[android].version_code` when configured, otherwise bijectively maps `major.minor.patch`
+    /// (`minor <= 99`, `patch <= 99`, non-zero) to `major * 10_000 + minor * 100 + patch`.
+    /// Unrepresentable versions (e.g. `0.0.0`, `1.2.100`, non-numeric, or overflow) fail closed
+    /// with an actionable diagnostic instructing `[android].version_code`.
+    pub fn resolved_version_code(&self, info: &ManifestAppInfo) -> Result<u32, ManifestError> {
+        if let Some(code) = self.version_code {
+            if code == 0 || code > MAX_ANDROID_VERSION_CODE {
+                return Err(ManifestError::InvalidField {
+                    field: "android.version_code",
+                    reason: format!(
+                        "version_code {code} is out of Google Play range 1..={MAX_ANDROID_VERSION_CODE}"
+                    ),
+                });
+            }
+            return Ok(code);
+        }
+        let trimmed = info.package_version.trim();
+        if trimmed.contains(['-', '+']) {
+            return Err(ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "package version '{}' carries prerelease/build metadata which collides under default SemVer mapping; set `[android].version_code = <integer>` (1..={MAX_ANDROID_VERSION_CODE}) explicitly",
+                    info.package_version
+                ),
+            });
+        }
+        let segs: Vec<&str> = trimmed.split('.').collect();
+        if segs.len() != 3 {
+            return Err(ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "cannot derive unique Android versionCode from package version '{}'; set `[android].version_code = <integer>` (1..={MAX_ANDROID_VERSION_CODE}) explicitly",
+                    info.package_version
+                ),
+            });
+        }
+        let parse_u32 = |seg: &str| {
+            seg.trim().parse::<u32>().map_err(|_| ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "cannot derive Android versionCode from non-numeric version '{}'; set `[android].version_code = <integer>` explicitly",
+                    info.package_version
+                ),
+            })
+        };
+        let major = parse_u32(segs[0])?;
+        let minor = parse_u32(segs[1])?;
+        let patch = parse_u32(segs[2])?;
+        if minor >= 100 || patch >= 100 {
+            return Err(ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "package version '{}' has minor/patch >= 100 which collides under default mapping; set `[android].version_code = <integer>` (1..={MAX_ANDROID_VERSION_CODE}) explicitly",
+                    info.package_version
+                ),
+            });
+        }
+        let derived = major
+            .checked_mul(10_000)
+            .and_then(|v| v.checked_add(minor * 100))
+            .and_then(|v| v.checked_add(patch))
+            .filter(|&v| (1..=MAX_ANDROID_VERSION_CODE).contains(&v))
+            .ok_or_else(|| ManifestError::InvalidField {
+                field: "android.version_code",
+                reason: format!(
+                    "package version '{}' produces Android versionCode outside 1..={MAX_ANDROID_VERSION_CODE}; set `[android].version_code = <integer>` explicitly",
+                    info.package_version
+                ),
+            })?;
+        Ok(derived)
     }
 }
 

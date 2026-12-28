@@ -7,7 +7,9 @@
 
 #![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_button::policy::{
     button_border_width, button_corner_radius, button_font_size, button_padding_x,
     button_variant_border, button_variant_fg, button_variant_fill,
@@ -31,15 +33,10 @@ fn set_paint_rgba(paint: &mut Paint, style: PaintStyle, c: Rgba) {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ButtonSkiaSystem;
 
-impl SkiaTableSystem for ButtonSkiaSystem {
+impl CompositorTableSystem for ButtonSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Button::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -55,6 +52,13 @@ impl SkiaTableSystem for ButtonSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for ButtonSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

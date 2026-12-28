@@ -150,7 +150,7 @@ impl TuiTableSystem for ShaderTuiSystem {
         self.fixed_time_s.is_none()
             && store
                 .try_row::<Shader>(node)
-                .is_some_and(|row| ShaderFlags(row.shader_flags()).is_running())
+                .is_some_and(|row| row.shader_flags().is_running())
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, painter: &mut TuiPainter<'_>) -> bool {
@@ -180,7 +180,7 @@ impl TuiTableSystem for ShaderTuiSystem {
         let preset = row.preset();
         let source_res = row.source();
         let uniforms_res = row.uniforms();
-        let flags = ShaderFlags(row.shader_flags());
+        let flags = row.shader_flags();
         let time_s = self.resolve_time(row.time_s(), flags);
         let key = ShaderCacheKey {
             preset,

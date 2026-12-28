@@ -40,12 +40,13 @@ bool _hasVisibleContent(String value) {
   return false;
 }
 
-void _validateSingleLine(String value, int maxBytes, String fieldName) {
+void _validateChars(String value, int maxBytes, String fieldName, {bool multiline = false}) {
   if (utf8.encode(value).length > maxBytes) {
     throw DirectException(ModStatus.invalidArg.code, 'share $fieldName exceeds $maxBytes bytes');
   }
   for (final cp in value.runes) {
-    if (cp < 0x0020 || cp == 0x007F || _isUnicodeDisallowed(cp)) {
+    final ctrl = cp < 0x0020 && (!multiline || (cp != 0x0A && cp != 0x0D && cp != 0x09));
+    if (ctrl || cp == 0x007F || _isUnicodeDisallowed(cp)) {
       throw DirectException(
         ModStatus.invalidArg.code,
         'share $fieldName contains disallowed control characters',
@@ -54,21 +55,13 @@ void _validateSingleLine(String value, int maxBytes, String fieldName) {
   }
 }
 
-void _validateMultilineText(String value, int maxBytes) {
-  if (utf8.encode(value).length > maxBytes) {
-    throw DirectException(ModStatus.invalidArg.code, 'share text exceeds $maxBytes bytes');
-  }
-  for (final cp in value.runes) {
-    if ((cp < 0x0020 && cp != 0x0A && cp != 0x0D && cp != 0x09) ||
-        cp == 0x007F ||
-        _isUnicodeDisallowed(cp)) {
-      throw DirectException(
-        ModStatus.invalidArg.code,
-        'share text contains disallowed control characters',
-      );
-    }
-  }
-}
+final RegExp _invalidFileName = RegExp(
+  r'[<>:"/\\|?*]|[. ]$|^(con|prn|aux|nul|(com|lpt)[0-9\u00b9\u00b2\u00b3])( *\.|$)',
+  caseSensitive: false,
+);
+final RegExp _validMimeType = RegExp(
+  r'^[a-zA-Z0-9!#$&^_.+-]{1,127}/[a-zA-Z0-9!#$&^_.+-]{1,127}$',
+);
 
 /// Validates a share URL (`http://`, `https://`, or `mailto:` only, up to [NvSharePolicy.maxShareUrlBytes]).
 void validateShareUrl(String url) {
@@ -98,45 +91,49 @@ void validateShareFilePath(String path) {
   if (path.isEmpty || !_hasVisibleContent(path)) {
     throw DirectException(ModStatus.invalidArg.code, 'share file path must not be empty');
   }
-  _validateSingleLine(path, NvSharePolicy.maxShareFilePathBytes, 'filePath');
+  _validateChars(path, NvSharePolicy.maxShareFilePathBytes, 'filePath');
 }
 
 /// Validates an optional share activity identifier against [NvSharePolicy].
 void validateShareActivityType(String? activityType) {
   if (activityType == null || activityType.isEmpty) return;
-  _validateSingleLine(activityType, NvSharePolicy.maxShareActivityTypeBytes, 'activityType');
+  _validateChars(activityType, NvSharePolicy.maxShareActivityTypeBytes, 'activityType');
 }
 
 /// Validates [payload] strictly against [NvSharePolicy] and shared contract rules.
 void validateSharePayload(SharePayload payload) {
-  final title = payload.title;
-  if (title != null) {
-    _validateSingleLine(title, NvSharePolicy.maxShareTitleBytes, 'title');
+  if (payload.title case final title?) {
+    _validateChars(title, NvSharePolicy.maxShareTitleBytes, 'title');
   }
-  final subject = payload.subject;
-  if (subject != null) {
-    _validateSingleLine(subject, NvSharePolicy.maxShareSubjectBytes, 'subject');
+  if (payload.subject case final subject?) {
+    _validateChars(subject, NvSharePolicy.maxShareSubjectBytes, 'subject');
   }
   var hasText = false;
-  final text = payload.text;
-  if (text != null) {
-    _validateMultilineText(text, NvSharePolicy.maxShareTextBytes);
+  if (payload.text case final text?) {
+    _validateChars(text, NvSharePolicy.maxShareTextBytes, 'text', multiline: true);
     hasText = _hasVisibleContent(text);
   }
   var hasUrl = false;
-  final url = payload.url;
-  if (url != null) {
+  if (payload.url case final url?) {
     validateShareUrl(url);
     hasUrl = true;
   }
-  if (payload.filePaths.length > NvSharePolicy.maxShareFilePaths) {
+  final file = payload.attachment;
+  if (file != null) {
+    _validateChars(file.name, NvSharePolicy.maxShareFileNameBytes, 'filename');
+    if (!_hasVisibleContent(file.name) ||
+        _invalidFileName.hasMatch(file.name) ||
+        !_validMimeType.hasMatch(file.mimeType)) {
+      throw DirectException(ModStatus.invalidArg.code, 'invalid share attachment');
+    }
+  }
+  if (payload.filePaths.length + (file == null ? 0 : 1) > NvSharePolicy.maxShareFilePaths) {
     throw DirectException(ModStatus.invalidArg.code, 'too many share file paths');
   }
   for (final fp in payload.filePaths) {
     validateShareFilePath(fp);
   }
-  final hasFiles = payload.filePaths.isNotEmpty;
-  if (!hasText && !hasUrl && !hasFiles) {
+  if (!hasText && !hasUrl && payload.filePaths.isEmpty && file == null) {
     throw DirectException(
       ModStatus.invalidArg.code,
       'share payload must contain non-empty text, url, or filePaths',

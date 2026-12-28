@@ -1,0 +1,83 @@
+[package]
+name = "nativeview-audio"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Low-latency audio playback, Now Playing controls, microphone capture, waveform peaks, and speech recognition"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "audio"
+java_package = "io.github.nativeview.audio"
+swift_target = "NativeViewAudioApple"
+
+[package.metadata.nativeview.permissions]
+microphone = true
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "audio"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "audio"
+guard_target = "nv_audio_cxx"
+target = "nv::audio_linux"
+raw_targets = ["nv_audio_linux"]
+include = "<nv/audio/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::AudioHostRegistration, nv::audio::make_linux_host> audio_;\n"
+set_sink = "    audio_.set_event_sink(sink);\n"
+register = "    rc = audio_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    audio_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "audio"
+guard_target = "nv_audio_cxx"
+target = "nv::audio_win"
+raw_targets = ["nv_audio_win"]
+include = "<nv/audio/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::AudioHostRegistration, nv::audio::make_windows_host> audio_;\n"
+set_sink = "    audio_.set_event_sink(sink);\n"
+register = "    rc = audio_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    audio_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "audio"
+guard_target = "nv_audio_cxx"
+target = "nv::audio_apple"
+raw_targets = ["nv_audio_apple"]
+include = "<nv/audio/apple/host.generated.hpp>"
+members = "  NvDirectEventSink audio_sink_{};\n"
+set_sink = "    audio_sink_ = sink;\n"
+register = "    rc = nv::audio::bind_apple(reg, unreg, wire, audio_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::audio::unbind_apple();\n"

@@ -210,19 +210,14 @@ impl HostAppScene {
             }
             return Ok(());
         }
-        let (closed, promo) = {
+        let (closed, promo, clear_progress) = {
             let mut st = self.lock();
             let closed = st.wm.close_window(sid).map_err(map_wm_error)?;
             st.drain_wm_events();
-            for &cid in &closed {
-                if let Some(removed) = st.surfaces.remove(&cid)
-                    && removed.singleton
-                {
-                    st.singletons.remove(&removed.key);
-                }
-            }
-            (closed, (st.requested_presence, st.has_promoting_window()))
+            let clear_progress = st.record_closed(&closed);
+            (closed, (st.requested_presence, st.has_promoting_window()), clear_progress)
         };
+        if clear_progress { self.platform.set_app_progress(crate::AppProgress::Clear); }
         let _ = self.platform.set_app_presence(promo.0, promo.1);
         self.dispatch_command(AppSceneCommand::CloseSurface {
             surface_id: sid,
@@ -268,6 +263,11 @@ impl AppSceneBackend for HostAppScene {
     fn set_app_badge(&self, label: Option<String>) -> Result<(), nativeview_abi::NvModStatus> {
         validate_badge(label.as_deref())?;
         self.platform.set_app_badge(label.as_deref()).map_err(Into::into)
+    }
+
+    fn set_app_progress(&self, progress: crate::AppProgress) -> Result<(), nativeview_abi::NvModStatus> {
+        self.platform.set_app_progress(progress);
+        Ok(())
     }
 
     fn request_app_quit(&self) -> Result<(), nativeview_abi::NvModStatus> {
@@ -496,22 +496,17 @@ impl AppSceneBackend for HostAppScene {
 
     fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), nativeview_abi::NvModStatus> {
         let surface_id = crate::validate_surface_id(surface_id)?;
-        let (closed, promo) = {
+        let (closed, promo, clear_progress) = {
             let mut st = self.lock();
             let closed = st
                 .wm
                 .respond_close_request(surface_id, allow)
                 .map_err(map_wm_error)?;
             st.drain_wm_events();
-            for &cid in &closed {
-                if let Some(removed) = st.surfaces.remove(&cid)
-                    && removed.singleton
-                {
-                    st.singletons.remove(&removed.key);
-                }
-            }
-            (closed, (st.requested_presence, st.has_promoting_window()))
+            let clear_progress = st.record_closed(&closed);
+            (closed, (st.requested_presence, st.has_promoting_window()), clear_progress)
         };
+        if clear_progress { self.platform.set_app_progress(crate::AppProgress::Clear); }
         let _ = self.platform.set_app_presence(promo.0, promo.1);
         self.dispatch_command(AppSceneCommand::RespondCloseRequest {
             surface_id,

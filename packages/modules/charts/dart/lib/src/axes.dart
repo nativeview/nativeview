@@ -21,6 +21,14 @@ final class ChartPlotRect {
     final by = math.min(dy, math.max(0.0, h * 0.25));
     return ChartPlotRect(x + bx, y + by, math.max(0.0, w - bx * 2.0), math.max(0.0, h - by * 2.0));
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChartPlotRect && x == other.x && y == other.y && w == other.w && h == other.h;
+
+  @override
+  int get hashCode => Object.hash(x, y, w, h);
 }
 
 final class ChartFrame {
@@ -213,7 +221,9 @@ ChartFrame computeChartFrame(NvChartSpecData spec, double width, double height) 
       plot: ChartPlotRect(pad, pad, math.max(1.0, w - pad * 2.0), math.max(1.0, h - pad * 2.0)),
     );
   }
-  final hasLegend = spec.showLegend && spec.series.isNotEmpty && isCartesianChart(spec);
+  final isPolar = spec.kind == NvChartKind.pie || spec.kind == NvChartKind.donut;
+  final hasY2 = spec.kind == NvChartKind.composed && spec.hasSecondaryYAxis;
+  final hasLegend = spec.showLegend && spec.series.isNotEmpty && (isCartesianChart(spec) || isPolar);
   final top = hasLegend ? 28.0 : 12.0;
   final double left;
   final double right;
@@ -222,6 +232,10 @@ ChartFrame computeChartFrame(NvChartSpecData spec, double width, double height) 
     left = 4.0;
     right = 4.0;
     bottom = 4.0;
+  } else if (isPolar) {
+    left = 12.0;
+    right = 12.0;
+    bottom = 12.0;
   } else if (spec.kind == NvChartKind.heatmap) {
     left = (spec.yLabels.isEmpty ? 12.0 : 72.0) + (spec.yTitle.isNotEmpty ? 14.0 : 0.0);
     right = 12.0;
@@ -233,7 +247,7 @@ ChartFrame computeChartFrame(NvChartSpecData spec, double width, double height) 
     bottom = spec.showAxes ? (spec.xTitle.isNotEmpty ? 40.0 : 26.0) : 10.0;
   } else {
     left = spec.showAxes ? (spec.yTitle.isNotEmpty ? 68.0 : 54.0) : 10.0;
-    right = 16.0;
+    right = (spec.showAxes && hasY2) ? 54.0 : 16.0;
     bottom = spec.showAxes ? (spec.xTitle.isNotEmpty ? 40.0 : 28.0) : 10.0;
   }
   return ChartFrame(
@@ -244,49 +258,68 @@ ChartFrame computeChartFrame(NvChartSpecData spec, double width, double height) 
   );
 }
 
-ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) {
+ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) =>
+    computeChartValueAxisFor(spec, secondary: false, maxTicks: maxTicks);
+
+ChartAxisLayout computeChartValueAxisFor(NvChartSpecData spec, {required bool secondary, int maxTicks = 5}) {
   final target = maxTicks.clamp(2, 12);
-  final isLog = spec.yScale == NvChartAxisScale.log10;
+  final scale = secondary ? spec.y2Scale : spec.yScale;
+  final fmt = secondary ? spec.y2Format : spec.yFormat;
+  final rawMin = secondary ? spec.y2Min : spec.yMin;
+  final rawMax = secondary ? spec.y2Max : spec.yMax;
+  final refAxis = secondary ? chartAxisY2 : chartAxisY;
+  final isLog = scale == NvChartAxisScale.log10;
   var lo = double.infinity;
   var hi = double.negativeInfinity;
 
-  if (spec.kind == NvChartKind.stackedBar) {
+  final isComposed = spec.kind == NvChartKind.composed;
+  bool matchesAxis(NvChartSeries s) => isComposed ? (s.secondaryAxis == secondary) : !secondary;
+
+  final hasStacked = (spec.kind == NvChartKind.stackedBar && !secondary) ||
+      (isComposed && spec.series.any((s) => s.secondaryAxis == secondary && s.isStackedBarInComposed));
+  if (hasStacked) {
     final count = chartCategoryCount(spec);
     for (var i = 0; i < count; i++) {
       var pos = 0.0;
       var neg = 0.0;
+      var minPos = double.infinity;
+      var anyS = false;
       for (final s in spec.series) {
+        if (!matchesAxis(s)) continue;
+        if (isComposed && !s.isStackedBarInComposed) continue;
         if (i < s.points.length && s.points[i].y.isFinite) {
+          anyS = true;
           final y = s.points[i].y;
-          if (y >= 0.0) {
-            pos += y;
-          } else {
-            neg += y;
+          if (y > 0.0) { minPos = math.min(minPos, y); pos += y; } else if (y < 0.0) { neg += y; }
+        }
+      }
+      if (anyS) {
+        if (isLog) {
+          if (pos > 0.0) {
+            lo = math.min(lo, minPos.isFinite ? minPos * 0.5 : pos * 0.5);
+            hi = math.max(hi, pos);
           }
-        }
-      }
-      if (isLog) {
-        if (pos > 0.0) {
-          lo = math.min(lo, pos);
+        } else {
+          lo = math.min(lo, neg);
           hi = math.max(hi, pos);
-        }
-      } else {
-        lo = math.min(lo, neg);
-        hi = math.max(hi, pos);
-      }
-    }
-  } else {
-    for (final s in spec.series) {
-      for (final pt in s.points) {
-        if (pt.y.isFinite && (!isLog || pt.y > 0.0)) {
-          lo = math.min(lo, pt.y);
-          hi = math.max(hi, pt.y);
         }
       }
     }
   }
+  for (final s in spec.series) {
+    if (!matchesAxis(s)) continue;
+    if (spec.kind == NvChartKind.stackedBar || (isComposed && s.isStackedBarInComposed)) {
+      continue;
+    }
+    for (final pt in s.points) {
+      if (pt.y.isFinite && (!isLog || pt.y > 0.0)) {
+        lo = math.min(lo, pt.y);
+        hi = math.max(hi, pt.y);
+      }
+    }
+  }
   for (final r in spec.referenceLines) {
-    if (r.axis == chartAxisY && r.value.isFinite && (!isLog || r.value > 0.0)) {
+    if (r.axis == refAxis && r.value.isFinite && (!isLog || r.value > 0.0)) {
       lo = math.min(lo, r.value);
       hi = math.max(hi, r.value);
     }
@@ -295,8 +328,8 @@ ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) 
     lo = isLog ? 1.0 : 0.0;
     hi = isLog ? 10.0 : 1.0;
   }
-  final forcedMin = spec.yMin != null && spec.yMin!.isFinite ? spec.yMin : null;
-  final forcedMax = spec.yMax != null && spec.yMax!.isFinite ? spec.yMax : null;
+  final forcedMin = rawMin != null && rawMin.isFinite ? rawMin : null;
+  final forcedMax = rawMax != null && rawMax.isFinite ? rawMax : null;
   if (forcedMin != null) lo = forcedMin;
   if (forcedMax != null) hi = forcedMax;
   if (hi < lo) {
@@ -321,14 +354,14 @@ ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) 
       ticks.add(ChartAxisTick(
         value: val,
         position: ((e - expLo) / span).clamp(0.0, 1.0),
-        label: formatChartAxisValue(val, spec.yFormat),
+        label: formatChartAxisValue(val, fmt),
       ));
     }
     if (ticks.isEmpty || (ticks.last.position - 1.0).abs() > 1e-3) {
       ticks.add(ChartAxisTick(
         value: niceMax,
         position: 1.0,
-        label: formatChartAxisValue(niceMax, spec.yFormat),
+        label: formatChartAxisValue(niceMax, fmt),
       ));
     }
     return ChartAxisLayout(min: niceMin, max: niceMax, scale: NvChartAxisScale.log10, ticks: ticks);
@@ -337,7 +370,7 @@ ChartAxisLayout computeChartValueAxis(NvChartSpecData spec, [int maxTicks = 5]) 
   if (forcedMin == null && lo > 0.0) lo = 0.0;
   if ((hi - lo).abs() < 1e-9) {
     if (hi == 0.0) {
-      hi = spec.yFormat == NvChartAxisFormat.percent ? 100.0 : 1.0;
+      hi = fmt == NvChartAxisFormat.percent ? 100.0 : 1.0;
     } else {
       final pad = hi.abs() * 0.2;
       lo -= pad;

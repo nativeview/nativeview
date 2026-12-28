@@ -36,6 +36,7 @@ impl LaunchProps {
         let missing = match flag {
             "--prop" => "--prop requires a key=value argument",
             "--demo" => "--demo requires a non-empty slug argument",
+            "--route" => "--route requires a non-empty route argument",
             "--theme" => "--theme requires 'dark' or 'light'",
             "--chrome" => "--chrome requires 'full' or 'minimal'",
             _ => return Ok(false),
@@ -49,6 +50,18 @@ impl LaunchProps {
                     return Err(missing.to_owned());
                 }
                 self.set("demo", slug.to_owned());
+            }
+            "--route" => {
+                let raw = value.trim();
+                if raw.is_empty() || raw.bytes().any(|b| b.is_ascii_control()) {
+                    return Err(missing.to_owned());
+                }
+                let normalized = if raw.starts_with('/') {
+                    raw.to_owned()
+                } else {
+                    format!("/{raw}")
+                };
+                self.set("route", normalized);
             }
             "--theme" => {
                 let scheme = ColorScheme::parse(&value)
@@ -129,6 +142,16 @@ mod tests {
         ] {
             assert_eq!(parse(args).unwrap_err(), err, "{args:?}");
         }
+    }
+
+    #[test]
+    fn route_flag_normalizes_and_validates() {
+        let p = parse(&["--route", "docs/modules/camera"]).unwrap();
+        assert_eq!(p.entries, entries(&[("route", "/docs/modules/camera")]));
+        let p2 = parse(&["--route=/docs/guides/routing"]).unwrap();
+        assert_eq!(p2.entries, entries(&[("route", "/docs/guides/routing")]));
+        assert!(parse(&["--route", "  "]).is_err());
+        assert!(parse(&["--route"]).is_err());
     }
 
     #[test]

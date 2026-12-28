@@ -21,11 +21,14 @@
 
 mod engine;
 mod flight;
+mod morph;
+pub use morph::SharedSurfaceMorph;
 mod observe;
 mod resolve;
 pub(crate) mod scale_correct;
 mod shared;
 mod table;
+mod text;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "view")]

@@ -1,0 +1,40 @@
+---
+title: "Sensors"
+type: how-to
+description: "Stream accelerometer, gyroscope, magnetometer, attitude quaternion, and pedometer updates."
+order: 0
+---
+
+# Sensors
+
+Stream OS-backed motion and orientation sensors with configurable sampling intervals and automatic hardware power-down on unsubscribe.
+
+## Probe hardware and subscribe
+
+Call `capabilities()` or `availability()` before subscribing. Hosts without IMU hardware report `SensorAvailability::Unsupported`. Drop `SensorSubscriptionGuard` or call `unsubscribe()` as soon as readings are no longer needed.
+
+<LangTabs>
+
+```rust file=../examples/motion.rs region=stream
+```
+
+```swift file=../examples/swift/main.swift region=stream
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=stream
+```
+
+```dart file=../examples/dart/main.dart region=stream
+```
+
+```cpp file=../examples/cpp/main.cpp region=stream
+```
+
+```typescript file=../examples/typescript/main.ts region=stream
+```
+
+</LangTabs>
+
+## Check platform support
+
+Apple uses `CMMotionManager` and `CMPedometer` on iOS and watchOS. Desktop macOS hosts without motion hardware report `Unsupported`. Android uses `SensorManager` for IMU streams and pedometer step counts, prompting for `ACTIVITY_RECOGNITION` on Android 10 and newer. Windows uses WinRT `Windows.Devices.Sensors` for accelerometer, gyroscope, magnetometer, and attitude when hardware is present, and reports `Unsupported` for pedometer. Linux reports `Unsupported` for raw sensor streams because `iio-sensor-proxy` exposes only discrete screen orientations. Browsers prefer the Generic Sensor API and fall back to `DeviceMotionEvent` and `DeviceOrientationEvent`. On iOS Safari, call `request_permission()` from a user gesture before subscribing.

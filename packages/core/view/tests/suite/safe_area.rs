@@ -259,3 +259,206 @@ fn display_cutout_hooks_read_scoped_simulation_and_raw_os_cutout() {
     assert_eq!(surface.store().row::<TextContent>(scoped).text(), "dynamic-island:true");
     assert_eq!(surface.store().row::<TextContent>(raw_node).text(), "notch:false");
 }
+
+#[test]
+fn display_corner_radii_hooks_read_scoped_override_and_window_event_dispatch() {
+    use nativeview_abi::{
+        NvHostEventBatchBuilder, NV_EVENT_WINDOW_DISPLAY_CORNERS, SERVICE_WINDOW,
+    };
+    use nativeview_interop::traits::dispatch_window_events;
+    use nativeview_view::{
+        use_display_corner_radii, use_window_display_corner_radii, DisplayCornerRadii,
+    };
+
+    let mut raw = TraitStore::new();
+    raw.set::<DisplayCornerRadii>(DisplayCornerRadii::uniform(55.0, true));
+    let store = ReactiveTraitStore::new_root(raw);
+    let store_for_mount = store.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            (
+                Text(|| {
+                    let c = use_display_corner_radii();
+                    format!(
+                        "{}:{}:{}:{}:{}",
+                        c.top_left, c.top_right, c.bottom_right, c.bottom_left, c.is_continuous()
+                    )
+                })
+                .test_id("unscoped-corners"),
+                TraitValueScope::<DisplayCornerRadii, _>::new(
+                    || DisplayCornerRadii::new(16.0, 16.0, 24.0, 24.0, false),
+                    (
+                        Text(|| {
+                            let c = use_display_corner_radii();
+                            format!(
+                                "{}:{}:{}:{}:{}",
+                                c.top_left,
+                                c.top_right,
+                                c.bottom_right,
+                                c.bottom_left,
+                                c.is_continuous()
+                            )
+                        })
+                        .test_id("scoped-corners"),
+                        Text(|| {
+                            let c = use_window_display_corner_radii();
+                            format!(
+                                "{}:{}:{}:{}:{}",
+                                c.top_left,
+                                c.top_right,
+                                c.bottom_right,
+                                c.bottom_left,
+                                c.is_continuous()
+                            )
+                        })
+                        .test_id("window-corners"),
+                    ),
+                ),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let unscoped = surface.store().find_by_test_id("unscoped-corners").expect("unscoped");
+    let scoped = surface.store().find_by_test_id("scoped-corners").expect("scoped");
+    let window = surface.store().find_by_test_id("window-corners").expect("window");
+    assert_eq!(surface.store().row::<TextContent>(unscoped).text(), "55:55:55:55:true");
+    assert_eq!(surface.store().row::<TextContent>(scoped).text(), "16:16:24:24:false");
+    assert_eq!(surface.store().row::<TextContent>(window).text(), "55:55:55:55:true");
+
+    // Dispatch canonical NV_EVENT_WINDOW_DISPLAY_CORNERS push: unscoped & window hooks update,
+    // while TraitValueScope override remains isolated.
+    let updated = DisplayCornerRadii::new(38.0, 38.0, 44.0, 44.0, true);
+    let mut b = NvHostEventBatchBuilder::with_capacity(64);
+    b.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CORNERS, &updated.to_le_bytes())
+        .expect("push display corners");
+    let batch = b.into_bytes();
+
+    surface.run_in_runtime(|| {
+        let d = dispatch_window_events(&batch, &store).expect("valid batch");
+        assert!(d.any_trait_changed && !d.has_other_records);
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(surface.store().row::<TextContent>(unscoped).text(), "38:38:44:44:true");
+    assert_eq!(surface.store().row::<TextContent>(scoped).text(), "16:16:24:24:false");
+    assert_eq!(surface.store().row::<TextContent>(window).text(), "38:38:44:44:true");
+
+    // Malformed payload (`continuous = 2`) is rejected without disturbing live state.
+    let mut bad_payload = updated.to_le_bytes();
+    bad_payload[16..20].copy_from_slice(&2u32.to_le_bytes());
+    let mut b_bad = NvHostEventBatchBuilder::with_capacity(64);
+    b_bad
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_DISPLAY_CORNERS, &bad_payload)
+        .expect("push bad display corners");
+    let bad_batch = b_bad.into_bytes();
+
+    surface.run_in_runtime(|| {
+        let d = dispatch_window_events(&bad_batch, &store).expect("valid batch");
+        assert!(!d.any_trait_changed);
+    });
+    surface.reconcile(FrameId(3));
+    assert_eq!(surface.store().row::<TextContent>(window).text(), "38:38:44:44:true");
+}
+
+#[test]
+fn browser_viewport_alignment_hook_reads_root_updates_and_scoped_overrides() {
+    use nativeview_abi::{infer_browser_viewport_alignment, SafariViewportInput};
+    use nativeview_view::{
+        use_browser_viewport_alignment, BrowserViewportAlignment, FoldableDisplayMode,
+        SafariToolbarMode,
+    };
+
+    const IOS26_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1";
+
+    let store = ReactiveTraitStore::new_root(TraitStore::new());
+    let store_for_mount = store.clone();
+
+    let override_alignment = BrowserViewportAlignment {
+        display_corners: DisplayCornerRadii::iphone_duo_cover(false, false),
+        screen_width: 466.0,
+        screen_height: 678.0,
+        top_inset: Some(0.0),
+        visible_bottom: Some(580.0),
+        toolbar_side_inset: Some(24.0),
+        right_rail: 84.0,
+        toolbar_mode: SafariToolbarMode::Bottom,
+        foldable_mode: FoldableDisplayMode::CoverPortrait,
+        is_safari: true,
+        is_iphone: true,
+        ios_major_version: 27,
+        can_render_under_toolbar: true,
+        ..BrowserViewportAlignment::NONE
+    };
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        TraitProvider::new(
+            store_for_mount,
+            (
+                Text(|| {
+                    let a = use_browser_viewport_alignment();
+                    format!(
+                        "{}:{:?}:{:?}:{}",
+                        a.can_render_under_toolbar,
+                        a.toolbar_mode,
+                        a.foldable_mode,
+                        a.right_rail
+                    )
+                })
+                .test_id("root-align"),
+                TraitValueScope::<BrowserViewportAlignment, _>::new(
+                    move || override_alignment,
+                    Text(|| {
+                        let a = use_browser_viewport_alignment();
+                        format!(
+                            "{}:{:?}:{:?}:{}",
+                            a.can_render_under_toolbar,
+                            a.toolbar_mode,
+                            a.foldable_mode,
+                            a.right_rail
+                        )
+                    })
+                    .test_id("scoped-align"),
+                ),
+            ),
+        )
+    });
+
+    surface.reconcile(FrameId(1));
+    let root_node = surface.store().find_by_test_id("root-align").expect("root-align");
+    let scoped_node = surface.store().find_by_test_id("scoped-align").expect("scoped-align");
+    assert_eq!(
+        surface.store().row::<TextContent>(root_node).text(),
+        "false:NotApplicable:None:0"
+    );
+    assert_eq!(
+        surface.store().row::<TextContent>(scoped_node).text(),
+        "true:Bottom:CoverPortrait:84"
+    );
+
+    let compact = infer_browser_viewport_alignment(SafariViewportInput {
+        user_agent: IOS26_UA,
+        screen_width: 393.0,
+        screen_height: 852.0,
+        dpr: 3.0,
+        small_viewport_height: 695.0,
+        large_viewport_height: 735.0,
+        viewport_width: 393.0,
+        viewport_height: 695.0,
+        visual_viewport_height: 695.0,
+        ..Default::default()
+    });
+    surface.run_in_runtime(|| {
+        assert!(store.set_browser_viewport_alignment(compact));
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        surface.store().row::<TextContent>(root_node).text(),
+        "true:Compact:None:0"
+    );
+    assert_eq!(
+        surface.store().row::<TextContent>(scoped_node).text(),
+        "true:Bottom:CoverPortrait:84"
+    );
+}

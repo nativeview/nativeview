@@ -1,3 +1,4 @@
+import { BaseHTMLElement, parseNumAttr } from '@nativeview/host';
 import { NvGaugeStyle } from '../ts/nv_gauge_tables.generated.ts';
 import {
   gaugeStyleToken,
@@ -10,17 +11,6 @@ import {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RING_RADIUS = 16;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
-function parseNumAttr(value: string | null, fallback: number): number {
-  if (value === null || value.trim() === '') return fallback;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : fallback;
-}
-
-const BaseHTMLElement: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
 
 /**
  * Light-DOM Custom Element `<nv-gauge>` rendering circular SVG rings and linear `<meter>` bars

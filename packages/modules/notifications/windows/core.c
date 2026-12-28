@@ -2,6 +2,7 @@
  * the WinRT toast engine once configured or to the `Shell_NotifyIconW` balloon fallback. */
 #include "core.h"
 #include "toast_xml.h"
+#include <nv/host/api.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -410,9 +411,7 @@ int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host,
 
 int32_t nv_notifications_win_capabilities(NvNotificationsWinHost* host,
                                           NvHybridNotificationsCapabilities* out_caps) {
-  if (host == NULL || out_caps == NULL) return NV_MOD_INVALID_ARG;
-  memset(out_caps, 0, sizeof(*out_caps));
-  return NV_MOD_OK;
+  return nv_zero_out_if_valid(host, out_caps, sizeof(*out_caps)) ? NV_MOD_OK : NV_MOD_INVALID_ARG;
 }
 
 int32_t nv_notifications_win_check_permission(NvNotificationsWinHost* host, uint8_t* out_perm) {

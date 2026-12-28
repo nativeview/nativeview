@@ -227,22 +227,22 @@ impl MacosFastLaunch {
     pub(crate) fn prepare_window(&self, window: &Window, align_to_planned: bool) {
         #[cfg(target_os = "macos")]
         {
-            if !self.handle.is_null() {
-                if let Some(ns_win) = ns_window_obj(window) {
-                    if align_to_planned {
-                        // SAFETY: `self.handle` is valid for the lifetime of `Self`.
-                        let rect = unsafe { ffi::nv_macos_fast_launch_planned_rect(self.handle) };
-                        if rect.valid != 0 {
-                            ns_win.setFrameOrigin(objc2_foundation::NSPoint::new(
-                                rect.frame_x,
-                                rect.frame_y,
-                            ));
-                        }
+            if !self.handle.is_null()
+                && let Some(ns_win) = ns_window_obj(window)
+            {
+                if align_to_planned {
+                    // SAFETY: `self.handle` is valid for the lifetime of `Self`.
+                    let rect = unsafe { ffi::nv_macos_fast_launch_planned_rect(self.handle) };
+                    if rect.valid != 0 {
+                        ns_win.setFrameOrigin(objc2_foundation::NSPoint::new(
+                            rect.frame_x,
+                            rect.frame_y,
+                        ));
                     }
-                    let ptr = objc2::rc::Retained::as_ptr(&ns_win) as *mut core::ffi::c_void;
-                    // SAFETY: `ptr` is a live `NSWindow*` on the main thread.
-                    unsafe { ffi::nv_macos_fast_launch_prepare_window(self.handle, ptr) };
                 }
+                let ptr = objc2::rc::Retained::as_ptr(&ns_win) as *mut core::ffi::c_void;
+                // SAFETY: `ptr` is a live `NSWindow*` on the main thread.
+                unsafe { ffi::nv_macos_fast_launch_prepare_window(self.handle, ptr) };
             }
         }
         #[cfg(not(target_os = "macos"))]

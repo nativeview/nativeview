@@ -12,6 +12,45 @@ pub fn is_api_content_route(content_route: &str) -> bool {
     trimmed == "/api" || trimmed.starts_with("/api/")
 }
 
+/// Extracts the `<crate>` segment from a public API reference route under `config.docs_prefix`
+/// (with or without a configured locale prefix, e.g. `/docs/api/<crate>/...` or
+/// `/docs/de/api/<crate>/...`), returning `None` for non-API routes such as `/docs/guides/api/foo`
+/// or unknown locale prefixes.
+#[must_use]
+pub fn api_crate_for_public_route<'a>(
+    config: &DocsSiteConfig,
+    public_route: &'a str,
+) -> Option<&'a str> {
+    let mut segs = public_route
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .split('/')
+        .filter(|s| !s.is_empty());
+    for prefix_seg in config.docs_prefix.split('/').filter(|s| !s.is_empty()) {
+        if segs.next()? != prefix_seg {
+            return None;
+        }
+    }
+    let first = segs.next()?;
+    let api_seg = if first == "api" {
+        first
+    } else if config
+        .locales
+        .iter()
+        .any(|l| l.code.eq_ignore_ascii_case(first))
+    {
+        segs.next()?
+    } else {
+        return None;
+    };
+    if api_seg != "api" {
+        return None;
+    }
+    segs.next()
+}
+
 /// Build the breadcrumb trail `(label, public_route)` for an `/api/...` route.
 pub fn api_breadcrumbs(
     index: &ApiIndex,
@@ -19,48 +58,42 @@ pub fn api_breadcrumbs(
     content_route: &str,
     language: ApiLanguage,
 ) -> Vec<(String, String)> {
-    let api_root = config.docs_route_for_content("/api").as_str().to_owned();
+    api_breadcrumbs_in_locale(index, config, content_route, language, None)
+}
+
+/// Build the breadcrumb trail `(label, public_route)` for an `/api/...` route, preserving
+/// `active_locale` prefixing when multi-locale routing is enabled.
+pub fn api_breadcrumbs_in_locale(
+    index: &ApiIndex,
+    config: &DocsSiteConfig,
+    content_route: &str,
+    language: ApiLanguage,
+    active_locale: Option<&str>,
+) -> Vec<(String, String)> {
+    let route_for = |content: &str| match active_locale {
+        Some(loc) if !config.locales.is_empty() => {
+            config.localized_docs_route(loc, content).as_str().to_owned()
+        }
+        _ => config.docs_route_for_content(content).as_str().to_owned(),
+    };
+    let api_root = route_for("/api");
     let mut trail = vec![("API Reference".to_owned(), api_root)];
     match index.lookup_route_in(content_route, language) {
         Some(ApiRouteMatch::Index) => trail,
         Some(ApiRouteMatch::Crate { krate, .. }) => {
-            trail.push((
-                krate.name.clone(),
-                config
-                    .docs_route_for_content(&krate.route())
-                    .as_str()
-                    .to_owned(),
-            ));
+            trail.push((krate.name.clone(), route_for(&krate.route())));
             trail
         }
         Some(ApiRouteMatch::Item { krate, item, .. }) => {
-            trail.push((
-                krate.name.clone(),
-                config
-                    .docs_route_for_content(&krate.route())
-                    .as_str()
-                    .to_owned(),
-            ));
-            trail.push((
-                item.display_name(),
-                config
-                    .docs_route_for_content(&item.route(&krate.name))
-                    .as_str()
-                    .to_owned(),
-            ));
+            trail.push((krate.name.clone(), route_for(&krate.route())));
+            trail.push((item.display_name(), route_for(&item.route(&krate.name))));
             trail
         }
         None => {
             if let Some((crate_idx, item_name, _)) = index.unavailable_route_context(content_route)
             {
                 let krate = &index.crates[crate_idx];
-                trail.push((
-                    krate.name.clone(),
-                    config
-                        .docs_route_for_content(&krate.route())
-                        .as_str()
-                        .to_owned(),
-                ));
+                trail.push((krate.name.clone(), route_for(&krate.route())));
                 trail.push((item_name, String::new()));
             }
             trail
@@ -188,5 +221,42 @@ pub fn api_page_title(
             };
             Some(format!("{} in {ns} — API", item.display_name()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::locale::DocsLocaleConfig;
+
+    #[test]
+    fn api_crate_extractor_matches_only_exact_api_and_configured_locale_routes() {
+        let cfg = DocsSiteConfig::new("Docs")
+            .with_docs_prefix("/docs")
+            .with_locales(
+                vec![DocsLocaleConfig::english(), DocsLocaleConfig::german()],
+                "en",
+            );
+        assert_eq!(
+            api_crate_for_public_route(&cfg, "/docs/api/nativeview-camera"),
+            Some("nativeview-camera")
+        );
+        assert_eq!(
+            api_crate_for_public_route(&cfg, "/docs/de/api/nativeview-camera/struct.Camera#new"),
+            Some("nativeview-camera")
+        );
+        assert_eq!(api_crate_for_public_route(&cfg, "/docs/api"), None);
+        assert_eq!(api_crate_for_public_route(&cfg, "/docs/de/api"), None);
+        assert_eq!(api_crate_for_public_route(&cfg, "/docs/guides/api/foo"), None);
+        assert_eq!(api_crate_for_public_route(&cfg, "/docs/de/guides/api/foo"), None);
+        assert_eq!(api_crate_for_public_route(&cfg, "/docs/zz/api/nativeview-camera"), None);
+        assert_eq!(api_crate_for_public_route(&cfg, "/api/nativeview-camera"), None);
+
+        let root_cfg = DocsSiteConfig::new("Root Docs");
+        assert_eq!(
+            api_crate_for_public_route(&root_cfg, "/api/nativeview-ui/struct.Button"),
+            Some("nativeview-ui")
+        );
+        assert_eq!(api_crate_for_public_route(&root_cfg, "/guides/api/foo"), None);
     }
 }

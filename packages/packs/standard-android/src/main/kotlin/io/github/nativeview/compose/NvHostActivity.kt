@@ -7,16 +7,18 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import io.github.nativeview.android.internal.NvKeyboardReveal
 import io.github.nativeview.haptics.compose.BindComposeHaptics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -36,10 +38,9 @@ open class NvHostActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        window.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
-        )
+        val kbMode = NvKeyboardReveal.applyFromActivity(this)
+        val resizesForIme = kbMode == NvKeyboardReveal.MODE_RESIZE ||
+            (kbMode == NvKeyboardReveal.MODE_AUTO && android.os.Build.VERSION.SDK_INT < 30)
         val metrics = resources.displayMetrics
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
@@ -54,6 +55,7 @@ open class NvHostActivity : ComponentActivity() {
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
         val c = NvSurfaceController(host, services.hosts.composeRegistry())
         controller = c
+        val initialProps = if (initialPair == null) intent?.let(::encodeLaunchProps) else null
         c.start(
             initialPair ?: sourceOf(
                 appPath = intent?.getStringExtra(EXTRA_APP_PATH),
@@ -61,12 +63,15 @@ open class NvHostActivity : ComponentActivity() {
                 pairToken = null,
                 bundledApp = applicationInfo.nativeLibraryDir + "/libnv_app.so",
             ),
+            initialProps = initialProps,
         )
         setContent {
             BindComposeHaptics(services.hosts.haptics)
-            Box(Modifier.fillMaxSize()) {
-                NvSurface(c, Modifier.fillMaxSize())
-                c.error?.let { BasicText(it, Modifier.padding(20.dp), style = TextStyle(color = Color.White)) }
+            CompositionLocalProvider(LocalNvComposeResizesForIme provides resizesForIme) {
+                Box(Modifier.fillMaxSize().then(if (resizesForIme) Modifier.imePadding() else Modifier)) {
+                    NvSurface(c, Modifier.fillMaxSize())
+                    c.error?.let { BasicText(it, Modifier.padding(20.dp), style = TextStyle(color = Color.White)) }
+                }
             }
         }
         window.decorView.post {
@@ -86,7 +91,41 @@ open class NvHostActivity : ComponentActivity() {
             controller?.start(pair)
             return
         }
+        applyLaunchProps(intent)
         linking?.onNewIntent(intent)
+    }
+
+    /** Optional surface key extracted by subclass activities (e.g. AppScene multi-window hosts). */
+    protected open fun initialSurfaceKey(source: Intent): String? = null
+
+    private fun encodeLaunchProps(source: Intent): ByteArray? {
+        val data = source.data
+        val isPairUri = data != null && "nv".equals(data.scheme, ignoreCase = true) &&
+            "pair".equals(data.host, ignoreCase = true)
+        var route = source.getStringExtra(EXTRA_ROUTE)?.trim()?.takeIf { it.isNotEmpty() }
+        if (route == null && !isPairUri && data != null && data.isHierarchical) {
+            route = data.getQueryParameter(EXTRA_ROUTE)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val cleanKey = initialSurfaceKey(source)?.trim()?.takeIf { it.isNotEmpty() }
+        val count = (if (route != null) 1 else 0) + (if (cleanKey != null) 1 else 0)
+        if (count == 0) return null
+        val w = io.github.nativeview.host.BinWriter(64)
+        val mark = w.beginMap(count)
+        if (route != null) {
+            w.writeMapKey(EXTRA_ROUTE)
+            w.writeStr(route)
+        }
+        if (cleanKey != null) {
+            w.writeMapKey("surface_key")
+            w.writeStr(cleanKey)
+        }
+        w.end(mark)
+        return w.toByteArray()
+    }
+
+    /** Forwards launch/replacement `route` and optional `surface_key` into `controller?.setProps`. */
+    protected fun applyLaunchProps(source: Intent) {
+        encodeLaunchProps(source)?.let { controller?.setProps(it) }
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -122,6 +161,7 @@ open class NvHostActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_APP_PATH = "nv_app_path"
+        const val EXTRA_ROUTE = "route"
         const val EXTRA_PAIR_CONNECT = "pair_connect"
         const val EXTRA_PAIR_TOKEN = "pair_token"
 

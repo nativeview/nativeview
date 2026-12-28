@@ -170,16 +170,18 @@ impl Filter {
         *self == self.identity_like()
     }
 
-    /// The value a renderer uses: non-finite values become the identity, `blur`, `brightness`,
-    /// `contrast`, `saturate` and the shadow deviation floor at `0`, and `grayscale`, `invert`,
-    /// `opacity`, `sepia` clamp to `0..=1` (the spec's "UAs must clamp the values to 1"; the
-    /// clamp also absorbs spring overshoot). `hue-rotate` is kept as is.
+    /// The value a renderer uses: non-finite values become the identity, `blur`, `directional-blur`
+    /// and shadow deviation clamp to `0..=MAX_FILTER_BLUR_SIGMA`, morphology / shadow spread radii
+    /// clamp to `MAX_FILTER_MORPHOLOGY_RADIUS`, `brightness`/`contrast`/`saturate` floor at `0`,
+    /// and `grayscale`/`invert`/`opacity`/`sepia` clamp to `0..=1`. `hue-rotate` is kept as is.
     #[must_use]
     pub fn sanitized(self) -> Self {
         let unit = |v: f32, id: f32| finite_or(v, id).clamp(0.0, 1.0);
         let pos = |v: f32, id: f32| finite_or(v, id).max(0.0);
+        let sigma = |v: f32| finite_or(v, 0.0).clamp(0.0, MAX_FILTER_BLUR_SIGMA);
+        let morph = |v: f32| finite_or(v, 0.0).clamp(0.0, MAX_FILTER_MORPHOLOGY_RADIUS);
         match self {
-            Self::Blur(v) => Self::Blur(pos(v, 0.0)),
+            Self::Blur(v) => Self::Blur(sigma(v)),
             Self::Brightness(v) => Self::Brightness(pos(v, 1.0)),
             Self::Contrast(v) => Self::Contrast(pos(v, 1.0)),
             Self::Saturate(v) => Self::Saturate(pos(v, 1.0)),
@@ -191,14 +193,17 @@ impl Filter {
             Self::DropShadow { x, y, blur, spread, color } => Self::DropShadow {
                 x: finite_or(x, 0.0),
                 y: finite_or(y, 0.0),
-                blur: pos(blur, 0.0),
-                spread: finite_or(spread, 0.0),
+                blur: sigma(blur),
+                spread: finite_or(spread, 0.0)
+                    .clamp(-MAX_FILTER_MORPHOLOGY_RADIUS, MAX_FILTER_MORPHOLOGY_RADIUS),
                 color,
             },
             Self::Matrix(m) => Self::Matrix(if m.is_finite() { m } else { ColorMatrix::IDENTITY }),
-            Self::Dilate { x, y } => Self::Dilate { x: pos(x, 0.0), y: pos(y, 0.0) },
-            Self::Erode { x, y } => Self::Erode { x: pos(x, 0.0), y: pos(y, 0.0) },
-            Self::DirectionalBlur { angle, blur } => Self::DirectionalBlur { angle: finite_or(angle, 0.0), blur: pos(blur, 0.0) },
+            Self::Dilate { x, y } => Self::Dilate { x: morph(x), y: morph(y) },
+            Self::Erode { x, y } => Self::Erode { x: morph(x), y: morph(y) },
+            Self::DirectionalBlur { angle, blur } => {
+                Self::DirectionalBlur { angle: finite_or(angle, 0.0), blur: sigma(blur) }
+            }
         }
     }
 
@@ -247,6 +252,12 @@ impl core::fmt::Debug for FilterList {
         f.debug_list().entries(self.as_slice()).finish()
     }
 }
+
+/// Maximum blur / directional-blur / drop-shadow standard deviation (points) accepted by renderers.
+pub const MAX_FILTER_BLUR_SIGMA: f32 = 256.0;
+
+/// Maximum dilate / erode / drop-shadow spread radius (points) accepted by renderers.
+pub const MAX_FILTER_MORPHOLOGY_RADIUS: f32 = 128.0;
 
 impl FilterList {
     /// Maximum functions in one list, and so stages in one chain.

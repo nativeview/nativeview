@@ -52,6 +52,15 @@ inline constexpr GUID kIidWebMessageHandler = {
     0x57213f19u, 0x00e6u, 0x49fau, {0x8eu, 0x07u, 0x89u, 0x8eu, 0xa0u, 0x1eu, 0xcbu, 0xd2u}};
 inline constexpr GUID kIidExecuteScriptHandler = {
     0x49511172u, 0xcc67u, 0x4bcau, {0x99u, 0x23u, 0x13u, 0x71u, 0x12u, 0xf4u, 0xc4u, 0xccu}};
+inline constexpr GUID kIidPermissionRequestedHandler = {
+    0x15e1c6a3u, 0xc72au, 0x4df3u, {0x91u, 0xd7u, 0xd0u, 0x97u, 0xfbu, 0xecu, 0x6bu, 0xfdu}};
+inline constexpr GUID kIidNewWindowRequestedHandler = {
+    0xd4c185feu, 0xc81cu, 0x4989u, {0x97u, 0xafu, 0x2du, 0x3fu, 0xa7u, 0xabu, 0x56u, 0x51u}};
+inline constexpr GUID kIidWebResourceRequestedHandler = {
+    0xab00b74cu, 0x15f1u, 0x4646u, {0x80u, 0xe8u, 0xe7u, 0x63u, 0x41u, 0xd2u, 0x5du, 0x71u}};
+
+inline constexpr int kPermissionStateDeny = 2;
+inline constexpr int kWebResourceContextAll = 0;
 
 struct ICoreWebView2;
 struct ICoreWebView2_13;
@@ -66,6 +75,10 @@ struct ICoreWebView2Settings2;
 struct ICoreWebView2NavStartingArgs;
 struct ICoreWebView2NavCompletedArgs;
 struct ICoreWebView2WebMessageArgs;
+struct ICoreWebView2PermissionRequestedArgs;
+struct ICoreWebView2NewWindowRequestedArgs;
+struct ICoreWebView2WebResourceRequest;
+struct ICoreWebView2WebResourceRequestedArgs;
 
 struct ICoreWebView2SettingsVtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2Settings*, REFIID, void**);
@@ -143,6 +156,69 @@ struct ICoreWebView2WebMessageArgs {
   const ICoreWebView2WebMessageArgsVtbl* lpVtbl;
 };
 
+struct ICoreWebView2PermissionRequestedArgsVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2PermissionRequestedArgs*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2PermissionRequestedArgs*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2PermissionRequestedArgs*);
+  HRESULT(STDMETHODCALLTYPE* get_Uri)(ICoreWebView2PermissionRequestedArgs*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* get_PermissionKind)(ICoreWebView2PermissionRequestedArgs*, int*);
+  HRESULT(STDMETHODCALLTYPE* get_IsUserInitiated)(ICoreWebView2PermissionRequestedArgs*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* get_State)(ICoreWebView2PermissionRequestedArgs*, int*);
+  HRESULT(STDMETHODCALLTYPE* put_State)(ICoreWebView2PermissionRequestedArgs*, int);
+  HRESULT(STDMETHODCALLTYPE* GetDeferral)(ICoreWebView2PermissionRequestedArgs*, void**);
+};
+struct ICoreWebView2PermissionRequestedArgs {
+  const ICoreWebView2PermissionRequestedArgsVtbl* lpVtbl;
+};
+
+struct ICoreWebView2NewWindowRequestedArgsVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2NewWindowRequestedArgs*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2NewWindowRequestedArgs*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2NewWindowRequestedArgs*);
+  HRESULT(STDMETHODCALLTYPE* get_Uri)(ICoreWebView2NewWindowRequestedArgs*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* put_NewWindow)(ICoreWebView2NewWindowRequestedArgs*, ICoreWebView2*);
+  HRESULT(STDMETHODCALLTYPE* get_NewWindow)(ICoreWebView2NewWindowRequestedArgs*, ICoreWebView2**);
+  HRESULT(STDMETHODCALLTYPE* put_Handled)(ICoreWebView2NewWindowRequestedArgs*, BOOL);
+  HRESULT(STDMETHODCALLTYPE* get_Handled)(ICoreWebView2NewWindowRequestedArgs*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* get_IsUserInitiated)(ICoreWebView2NewWindowRequestedArgs*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* GetDeferral)(ICoreWebView2NewWindowRequestedArgs*, void**);
+  HRESULT(STDMETHODCALLTYPE* get_WindowFeatures)(ICoreWebView2NewWindowRequestedArgs*, void**);
+};
+struct ICoreWebView2NewWindowRequestedArgs {
+  const ICoreWebView2NewWindowRequestedArgsVtbl* lpVtbl;
+};
+
+struct ICoreWebView2WebResourceRequestVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2WebResourceRequest*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2WebResourceRequest*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2WebResourceRequest*);
+  HRESULT(STDMETHODCALLTYPE* get_Uri)(ICoreWebView2WebResourceRequest*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* put_Uri)(ICoreWebView2WebResourceRequest*, LPCWSTR);
+  HRESULT(STDMETHODCALLTYPE* get_Method)(ICoreWebView2WebResourceRequest*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* put_Method)(ICoreWebView2WebResourceRequest*, LPCWSTR);
+  HRESULT(STDMETHODCALLTYPE* get_Content)(ICoreWebView2WebResourceRequest*, void**);
+  HRESULT(STDMETHODCALLTYPE* put_Content)(ICoreWebView2WebResourceRequest*, void*);
+  HRESULT(STDMETHODCALLTYPE* get_Headers)(ICoreWebView2WebResourceRequest*, void**);
+};
+struct ICoreWebView2WebResourceRequest {
+  const ICoreWebView2WebResourceRequestVtbl* lpVtbl;
+};
+
+struct ICoreWebView2WebResourceRequestedArgsVtbl {
+  HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2WebResourceRequestedArgs*, REFIID, void**);
+  ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2WebResourceRequestedArgs*);
+  ULONG(STDMETHODCALLTYPE* Release)(ICoreWebView2WebResourceRequestedArgs*);
+  HRESULT(STDMETHODCALLTYPE* get_Request)(ICoreWebView2WebResourceRequestedArgs*,
+                                          ICoreWebView2WebResourceRequest**);
+  HRESULT(STDMETHODCALLTYPE* get_Response)(ICoreWebView2WebResourceRequestedArgs*, void**);
+  HRESULT(STDMETHODCALLTYPE* put_Response)(ICoreWebView2WebResourceRequestedArgs*, void*);
+  HRESULT(STDMETHODCALLTYPE* GetDeferral)(ICoreWebView2WebResourceRequestedArgs*, void**);
+  HRESULT(STDMETHODCALLTYPE* get_ResourceContext)(ICoreWebView2WebResourceRequestedArgs*, int*);
+};
+struct ICoreWebView2WebResourceRequestedArgs {
+  const ICoreWebView2WebResourceRequestedArgsVtbl* lpVtbl;
+};
+
 struct ICoreWebView2Vtbl {
   HRESULT(STDMETHODCALLTYPE* QueryInterface)(ICoreWebView2*, REFIID, void**);
   ULONG(STDMETHODCALLTYPE* AddRef)(ICoreWebView2*);
@@ -197,6 +273,25 @@ struct ICoreWebView2Vtbl {
   HRESULT(STDMETHODCALLTYPE* GoForward)(ICoreWebView2*);
   HRESULT(STDMETHODCALLTYPE* GetDevToolsProtocolEventReceiver)(ICoreWebView2*, LPCWSTR, void**);
   HRESULT(STDMETHODCALLTYPE* Stop)(ICoreWebView2*);
+  HRESULT(STDMETHODCALLTYPE* add_NewWindowRequested)(ICoreWebView2*, void*, EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_NewWindowRequested)(ICoreWebView2*, EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* add_DocumentTitleChanged)(ICoreWebView2*, void*, EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_DocumentTitleChanged)(ICoreWebView2*, EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* get_DocumentTitle)(ICoreWebView2*, LPWSTR*);
+  HRESULT(STDMETHODCALLTYPE* AddHostObjectToScript)(ICoreWebView2*, LPCWSTR, void*);
+  HRESULT(STDMETHODCALLTYPE* RemoveHostObjectFromScript)(ICoreWebView2*, LPCWSTR);
+  HRESULT(STDMETHODCALLTYPE* OpenDevToolsWindow)(ICoreWebView2*);
+  HRESULT(STDMETHODCALLTYPE* add_ContainsFullScreenElementChanged)(ICoreWebView2*, void*,
+                                                                   EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_ContainsFullScreenElementChanged)(ICoreWebView2*,
+                                                                      EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* get_ContainsFullScreenElement)(ICoreWebView2*, BOOL*);
+  HRESULT(STDMETHODCALLTYPE* add_WebResourceRequested)(ICoreWebView2*, void*, EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_WebResourceRequested)(ICoreWebView2*, EventRegistrationToken);
+  HRESULT(STDMETHODCALLTYPE* AddWebResourceRequestedFilter)(ICoreWebView2*, LPCWSTR, int);
+  HRESULT(STDMETHODCALLTYPE* RemoveWebResourceRequestedFilter)(ICoreWebView2*, LPCWSTR, int);
+  HRESULT(STDMETHODCALLTYPE* add_WindowCloseRequested)(ICoreWebView2*, void*, EventRegistrationToken*);
+  HRESULT(STDMETHODCALLTYPE* remove_WindowCloseRequested)(ICoreWebView2*, EventRegistrationToken);
 };
 struct ICoreWebView2 {
   const ICoreWebView2Vtbl* lpVtbl;

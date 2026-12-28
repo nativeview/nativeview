@@ -25,8 +25,9 @@ use nativeview_tables::tables::{
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
-    OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
+    OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH,
+    S_CORNER_RADIUS_MODE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 use crate::pending_patch::PendingStylePatch;
 use nativeview_tables::rules::RulePredicate;
@@ -148,15 +149,13 @@ impl TypedStyle {
         self
     }
 
-    /// Sets uniform `border-radius` in logical points.
-    ///
-    /// If `border_shape` is already a [`crate::BoxShape::Rect`] (for example set via
-    /// [`Self::corner_shape`] before `.radius(...)`), updates all four corners' radii while
-    /// preserving their [`crate::CornerKind`].
+    /// Sets uniform `border-radius` in logical points (also updating any rect `border_shape`
+    /// corners while preserving their [`crate::CornerKind`] and resetting concentric mode).
     pub fn radius(mut self, radius: f32) -> Self {
         let r = Self::sanitize(radius).max(0.0);
         self.style.border_radius = r;
-        self.style_mask |= S_BORDER_RADIUS;
+        self.style.corner_radius_mode = nativeview_tables::tables::CornerRadiusMode::Explicit;
+        self.style_mask |= S_BORDER_RADIUS | S_CORNER_RADIUS_MODE;
         if self
             .extra
             .as_deref()

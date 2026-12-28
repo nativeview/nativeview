@@ -236,3 +236,89 @@ fn share_error_roundtrips_with_mod_status() {
         assert!(!err.to_string().is_empty());
     }
 }
+
+#[test]
+fn memory_attachment_moves_bytes_and_rejects_ambiguous_names_and_types() {
+    let bytes = vec![0, 0xff, 42];
+    let ptr = bytes.as_ptr();
+    let payload = nativeview_share::SharePayload::bytes(bytes, "résumé.pdf", "application/pdf");
+    assert_eq!(payload.attachment.as_ref().unwrap().data.as_ptr(), ptr);
+    assert!(payload.validate().is_ok());
+    assert!(
+        nativeview_share::SharePayload::bytes(vec![], "empty.txt", "text/plain")
+            .validate()
+            .is_ok()
+    );
+    for name in [
+        "",
+        ".",
+        "..",
+        "../a",
+        "C:\\bad",
+        "/etc",
+        "a\0b",
+        "x\u{202e}jpg",
+        "CON", "CON .txt", "COM0", "LPT0.txt", "COM¹.pdf", "LPT² .bin", "COM³",
+        "a.",
+    ] {
+        assert!(
+            nativeview_share::SharePayload::bytes(vec![], name, "text/plain")
+                .validate()
+                .is_err(),
+            "{name}"
+        );
+    }
+    for mime in ["", "text", "text/", "/pdf", "x/y/z", "text/plain\n", "*/*"] {
+        assert!(
+            nativeview_share::SharePayload::bytes(vec![], "a", mime)
+                .validate()
+                .is_err(),
+            "{mime}"
+        );
+    }
+}
+
+#[test]
+fn memory_attachment_direct_client_and_combined_limit_enforcement() {
+    let mem = Arc::new(MemoryShare::new());
+    let owned = box_share_host_ops(Arc::clone(&mem));
+    let client =
+        DirectShareClient::from_owned_ops(&owned, SurfaceToken::NULL).expect("valid share ops");
+
+    // 15 file_paths + 1 attachment == MAX_SHARE_FILE_PATHS (16) is accepted.
+    let fifteen: Vec<String> = (0..(MAX_SHARE_FILE_PATHS - 1))
+        .map(|i| format!("/tmp/part-{i}.bin"))
+        .collect();
+    let combined = SharePayload::bytes(vec![0, 0xfe, 0xff], "report.pdf", "application/pdf")
+        .with_title("Quarterly Report")
+        .with_file_paths(fifteen);
+    let settled = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&settled);
+    let _ = client.share(combined.clone(), Box::new(move |res| {
+        *slot.lock().unwrap() = Some(res);
+    }));
+    assert_eq!(
+        *settled.lock().unwrap(),
+        Some(Ok(ShareResult {
+            outcome: ShareOutcome::Completed,
+            activity_type: Some("memory.share".to_owned()),
+        }))
+    );
+    let recorded = mem.shared_payloads();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0], combined);
+
+    // 16 file_paths + 1 attachment == 17 is rejected by ShareRules before reaching MemoryShare.
+    let sixteen: Vec<String> = (0..MAX_SHARE_FILE_PATHS)
+        .map(|i| format!("/tmp/part-{i}.bin"))
+        .collect();
+    let overflow = SharePayload::bytes(vec![1], "extra.bin", "application/octet-stream")
+        .with_file_paths(sixteen);
+    let err_out = Arc::new(Mutex::new(None));
+    let err_slot = Arc::clone(&err_out);
+    let _ = client.share(overflow, Box::new(move |res| {
+        *err_slot.lock().unwrap() = Some(res);
+    }));
+    assert_eq!(*err_out.lock().unwrap(), Some(Err(NvModStatus::InvalidArg)));
+    assert_eq!(mem.shared_payloads().len(), 1);
+}

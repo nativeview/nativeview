@@ -1,0 +1,81 @@
+[package]
+name = "nativeview-permissions"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Check, request and observe application permissions"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "permissions"
+java_package = "io.github.nativeview.permissions"
+swift_target = "NativeViewPermissionsApple"
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-host-services.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "permissions"
+guard_target = "nv_permissions_cxx"
+target = "nv::permissions_linux"
+raw_targets = ["nv_permissions_linux"]
+include = "<nv/permissions/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::PermissionsHostRegistration, nv::permissions::make_linux_host> permissions_;\n"
+set_sink = "    permissions_.set_event_sink(sink);\n"
+register = "    rc = permissions_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    permissions_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "permissions"
+guard_target = "nv_permissions_cxx"
+target = "nv::permissions_win"
+raw_targets = ["nv_permissions_win"]
+include = "<nv/permissions/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::PermissionsHostRegistration, nv::permissions::make_windows_host> permissions_;\n"
+set_sink = "    permissions_.set_event_sink(sink);\n"
+register = "    rc = permissions_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    permissions_.unregister();\n"
+
+[[bench]]
+name = "dispatch"
+harness = false
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "permissions"
+guard_target = "nv_permissions_cxx"
+target = "nv::permissions_apple"
+raw_targets = ["nv_permissions_apple"]
+include = "<nv/permissions/apple/host.generated.hpp>"
+members = "  NvDirectEventSink permissions_sink_{};\n"
+set_sink = "    permissions_sink_ = sink;\n"
+register = "    rc = nv::permissions::bind_apple(reg, unreg, wire, permissions_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::permissions::unbind_apple();\n"

@@ -52,14 +52,14 @@ impl WalletCard {
 
 /// Bottom navigation tabs in the floating pill bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NavTab {
+pub enum SplashNavTab {
     Home,
     Cards,
     Pay,
     Profile,
 }
 
-impl NavTab {
+impl SplashNavTab {
     /// All four bottom navigation tabs in display order.
     pub const ALL: [Self; 4] = [Self::Home, Self::Cards, Self::Pay, Self::Profile];
 

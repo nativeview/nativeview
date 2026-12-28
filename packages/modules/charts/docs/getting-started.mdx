@@ -1,22 +1,23 @@
 ---
 title: "Getting Started & App Wiring"
-description: "Add nativeview-charts to your app, bind ChartSpec and ChartPalette in view!, register Web and Skia host adapters, and handle selection events."
+description: "Install nativeview-charts, render ChartView with reactive data and themes, export SVG, and handle interactive selection events."
+type: how-to
 order: 1
 ---
 
-# Getting Started & App Wiring
+# Getting started
 
-## Headless Multi-Language SDK (`ChartsClient`)
+Add charts to a Rust, Swift, Kotlin, Dart, C++, or TypeScript application, connect reactive data and palettes, and handle user selection events.
 
-Render standalone SVG documents, compute 2-level squarified treemap layouts, hit-test treemaps and heatmaps, and format nice-tick axes from Rust, Swift, Kotlin, Dart, C++, or TypeScript using the same pure-Rust engine.
+## Install the package
 
-### Adding the Dependency
+Choose the dependency configuration for your language:
 
 <LangTabs>
 
 ```toml title="Cargo.toml" sdk=rust
 [dependencies]
-nativeview-charts = "0.1"
+nativeview-charts = "0.2"
 ```
 
 ```swift title="Package.swift"
@@ -45,7 +46,7 @@ dependencies {
 
 ```yaml title="pubspec.yaml" sdk=dart
 dependencies:
-  nativeview_charts_dart: ^0.1.0
+  nativeview_charts_dart: ^0.2.0
 ```
 
 ```cmake title="CMakeLists.txt" sdk=cpp
@@ -56,53 +57,20 @@ target_link_libraries(my_app PRIVATE nv::charts_cxx nv::charts_lib nv::runtime_s
 ```json title="package.json" sdk=typescript
 {
   "dependencies": {
-    "@nativeview/charts": "^0.1.0"
+    "@nativeview/charts": "^0.2.0"
   }
 }
 ```
 
 </LangTabs>
 
-### Headless Quick Start
+## Render a headless chart
 
-Render a standalone bar chart SVG, lay out a treemap, and format a byte-scale axis label:
+Generate a standalone SVG bar chart, compute a treemap layout, and format axis units without a window or browser:
 
 <LangTabs>
 
-```rust
-use nativeview_charts::{
-    format_axis_value, layout_treemap, render_standalone_svg, AxisFormat, ChartColorSlot,
-    ChartPalette, ChartSeries, ChartSpec, TreemapGroupInput, TreemapTileInput, TreemapWeighting,
-};
-
-let spec = ChartSpec::bar()
-    .show_grid(true)
-    .show_axes(true)
-    .show_legend(true)
-    .y_format(AxisFormat::Number)
-    .x_labels(["Q1", "Q2", "Q3", "Q4"])
-    .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]));
-
-let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
-assert!(svg.starts_with("<svg ") && svg.contains("Revenue"));
-
-let treemap = layout_treemap(
-    &[TreemapGroupInput { group_idx: 0, color_slot: ChartColorSlot::Series0, label: "Core" }],
-    &[TreemapTileInput {
-        group_idx: 0,
-        item_idx: 0,
-        weight: 60.0,
-        color_slot: ChartColorSlot::Series0,
-        hatched: false,
-        label: "runtime",
-        detail: "60 KB",
-    }],
-    TreemapWeighting::Sqrt,
-    640.0,
-    360.0,
-);
-assert_eq!(treemap.tiles.len(), 1);
-assert_eq!(format_axis_value(2048.0, AxisFormat::Bytes), "2KB");
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=headless_quickstart
 ```
 
 ```swift file=../examples/swift/Sources/ChartsSwiftExample/main.swift region=quickstart
@@ -124,333 +92,94 @@ assert_eq!(format_axis_value(2048.0, AxisFormat::Bytes), "2KB");
 
 <LangOnly lang="rust">
 
-## Installation (UI Component & Host Renderers)
+## Mount an interactive chart
 
-Add `nativeview-charts` to your `Cargo.toml`, along with the host adapter crates your targets use:
+Use `ChartView` inside `view!` to render reactive data with automatic theme palettes, hover tooltips, and click selection:
 
-```toml
-[dependencies]
-nativeview-charts = "0.1"
-
-# For desktop Skia apps:
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-nativeview-charts-skia = "0.1"
-
-# For browser WASM / SSR apps:
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-nativeview-charts-web = "0.1"
-```
-
-Applications using the `nativeview` umbrella crate with `features = ["ui"]` already have access to chart primitives; add `nativeview-charts` directly when you need standalone SVG rendering, custom host paint components, or headless layout utilities.
-
-## Wiring a Chart in `view!`
-
-Charts attach to a standard `Node` through the `Chart` (`nv.chart`) sparse node table. Keep `ChartSpec` and `ChartPalette` in separate `table_effect` modifiers so switching between light and dark themes updates only the palette resource without rebuilding geometry or rewriting Web SVG DOM:
-
-```rust,ignore
-use nativeview_charts::{
-    AxisFormat, Chart, ChartColorSlot, ChartPalette, ChartSeries, ChartSpec,
-};
-use nativeview_reactive::{LocalSignal, Memo};
-use nativeview_style::TypedStyle;
-use nativeview_view::{component, table_effect, view, View};
-
-#[component]
-pub fn RevenueChart() -> impl View {
-    let dark_mode = LocalSignal::new(true);
-    let quarter_values = LocalSignal::new(vec![42.0_f32, 58.0, 71.0, 84.0]);
-
-    let spec_memo = Memo::new(move || {
-        ChartSpec::bar()
-            .show_grid(true)
-            .show_axes(true)
-            .show_legend(true)
-            .y_format(AxisFormat::Number)
-            .x_labels(["Q1", "Q2", "Q3", "Q4"])
-            .series(ChartSeries::from_ys(
-                "Revenue",
-                ChartColorSlot::Series0,
-                quarter_values.get(),
-            ))
-    });
-
-    let spec_modifier = table_effect(
-        move || spec_memo.get(),
-        |tx, node, spec| {
-            tx.edit::<Chart>(node)
-                .spec(Some(spec))
-                .title("Quarterly Revenue")
-                .aria_label("Quarterly revenue bar chart");
-        },
-    );
-
-    let palette_modifier = table_effect(
-        move || {
-            if dark_mode.get() {
-                ChartPalette::DEFAULT_DARK
-            } else {
-                ChartPalette::DEFAULT_LIGHT
-            }
-        },
-        |tx, node, palette| {
-            tx.edit::<Chart>(node).palette(Some(palette));
-        },
-    );
-
-    view! {
-        Node(
-            test_id: "revenue-chart",
-            with: (spec_modifier, palette_modifier),
-            style: TypedStyle::new().width_px(640.0).height_px(320.0),
-        )
-    }
-}
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=standalone_chart_view
 ```
 
 <Callout kind="tip">
-Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing from a parent container). Both `ChartSkiaSystem` and native paint components paint inside the node's resolved layout rect; zero-size nodes are skipped.
+Give every chart explicit width and height via `TypedStyle` or a flex container so it never collapses to zero size.
 </Callout>
 
-</LangOnly>
+## Handle selection events
 
-## Registering Host Renderers
+Every chart kind emits `ChartSelection` when clicked or activated by keyboard. Decode incoming events with `chart_select_event` and mirror the selection onto `ChartValue`:
 
-`nativeview-charts` is decoupled from backends. Register the platform's table system or paint component when initializing your host surface:
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=selection_events
+```
 
-<Tabs>
-  <Tab label="Web">
+## Export web SVG markup
 
-Register `ChartWebSystem` on `WebTableRegistry` inside your `#[cfg(target_arch = "wasm32")]` mount entrypoint:
+Use `render_standalone_svg` for self-contained reports and emails, or `write_web_svg_inner_with_options` for CSP-safe interactive browser markup referencing CSS variables:
 
-<LangOnly lang="rust">
-
-```rust,ignore
-#[cfg(target_arch = "wasm32")]
-use nativeview_backend_web::WebTableRegistry;
-#[cfg(target_arch = "wasm32")]
-use nativeview_backend_web_runtime::{mount_reactive_app_with, WebSurfaceController};
-#[cfg(target_arch = "wasm32")]
-use nativeview_charts_web::ChartWebSystem;
-
-#[cfg(target_arch = "wasm32")]
-fn register_charts_web(reg: &mut WebTableRegistry) {
-    reg.register(ChartWebSystem);
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn mount(container_id: &str) -> Result<WebSurfaceController, wasm_bindgen::JsValue> {
-    mount_reactive_app_with(RevenueChart::new, container_id, register_charts_web)
-}
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=web_svg_export
 ```
 
 </LangOnly>
 
-  </Tab>
-  <Tab label="Desktop Skia">
+## Embed on other platforms
 
-Register `ChartSkiaSystem` in `DesktopHostBridge::configure_backend`:
-
-<LangOnly lang="rust">
-
-```rust,ignore
-use std::sync::Arc;
-use nativeview_charts_skia::ChartSkiaSystem;
-use nativeview_desktop_host::{
-    CoreHostServices, DesktopHostBridge, ShellSkiaBackend,
-};
-
-pub struct ChartDesktopBridge {
-    core: Arc<CoreHostServices>,
-}
-
-impl DesktopHostBridge for ChartDesktopBridge {
-    fn core_services(&self) -> &Arc<CoreHostServices> {
-        &self.core
-    }
-
-    fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-        backend.register_table_system(ChartSkiaSystem);
-    }
-}
-```
-
-</LangOnly>
-
-  </Tab>
-  <Tab label="Native Host Leaves">
-
-Native shells register their language-specific paint component or view for the `nv.chart` table:
-
-- **Apple (ObjC++/C++):** `nv::charts::apple::make_charts_paint_component()` (`<nv/charts/apple/plugin.h>`)
-- **Apple (SwiftUI):** `NvChartView(model:onSelect:)` (`NativeViewChartsApple`) or `NvChartPaintComponent` (`NativeViewChartsSwiftUI`)
-- **Android / Compose:** `ChartCanvasView` (`io.github.nativeview.modules.charts`) or `NvChartsComposeComponent`
-- **Windows:** `nv::charts_windows::make_charts_paint_component()` (`<nv/charts/windows/paint_component.hpp>`)
-- **Linux GTK4:** `nv::charts_gtk::make_charts_paint_component()` (`<nv/charts/gtk/paint_component.hpp>`)
-- **Linux Qt 6:** `nv::charts_qt::make_charts_paint_component()` (`<nv/charts/qt/paint_component.hpp>`)
-- **Flutter:** `NvChartTablePainter` / `NvChartPainter` (`package:nativeview_charts_flutter/nativeview_charts_flutter.dart`)
-
-  </Tab>
-</Tabs>
-
-## Interactive Selection and Events
-
-Treemap tiles and heatmap cells support selection via `ChartSelection` (`group_idx` / `item_idx` for treemaps, or `row` / `col` for heatmaps) and `ChartEvent::Select`.
-
-On hosts that emit `ChartEvent::Select` (such as Web and native interactive hosts), decode incoming events with `chart_select_event` or `decode_chart_selection`, and mirror the active selection back onto the `Chart` row with `ChartValue::with_selection` or `selected_group` / `selected_item`:
-
-<LangOnly lang="rust">
-
-```rust
-use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nativeview_charts::{
-    chart_select_event, ChartEventBufExt, ChartSelection, ChartValue,
-};
-use nativeview_store::NodeId;
-
-fn main() {
-    // 1. Emit a ChartEvent::Select into an event batch (as a host or test harness does).
-    let mut batch = EventBatchBuf::new();
-    let clicked = ChartSelection::new(1, 2);
-    batch.push_chart_select(SurfaceId::new(1, 0), NodeId::ROOT, TimestampUs(1_000), clicked);
-
-    // 2. Decode the validated event in your event dispatcher.
-    let validated = batch.as_validated();
-    let decoded = validated
-        .iter()
-        .find_map(|ev| chart_select_event(&ev))
-        .expect("ChartEvent::Select present");
-    assert_eq!(decoded, clicked);
-
-    // 3. Store the active selection on a ChartValue row.
-    let value = ChartValue::default().with_selection(Some(decoded));
-    assert_eq!(value.selection(), Some(ChartSelection::new(1, 2)));
-}
-```
-
-</LangOnly>
-
-On paint-only hosts (such as Desktop Skia), pass chart-local pointer coordinates directly into `hit_test_chart(&spec, width, height, x, y)` to resolve the `Option<ChartSelection>`.
-
-## Standalone & Web SVG Export
-
-You can render any `ChartSpec` to SVG without a running UI runtime:
-
-- `render_standalone_svg(&spec, &palette, width, height)` returns a self-contained `<svg ...>...</svg>` string with resolved hex/`rgba(...)` colors, safe for Markdown, reports, or email.
-- `write_web_svg_inner_with_options(&spec, title, aria_label, width, height, opts, &mut out)` writes CSP-safe inner SVG markup referencing `var(--nv-chart-*)` CSS custom properties, with optional `WebSvgOptions { interactive, selected }` attributes for keyboard and screen-reader selection.
-
-<LangOnly lang="rust">
-
-```rust
-use nativeview_charts::{
-    write_web_svg_inner_with_options, ChartColorSlot, ChartHeatmapCell, ChartSelection,
-    ChartSpec, WebSvgOptions,
-};
-
-fn main() {
-    let spec = ChartSpec::heatmap()
-        .x_labels(["Mon", "Tue"])
-        .y_labels(["API", "DB"])
-        .heatmap_cell(ChartHeatmapCell::new(0, 0, 12.0, ChartColorSlot::Series0).label("12"))
-        .heatmap_cell(ChartHeatmapCell::new(0, 1, 28.0, ChartColorSlot::Series1).label("28"))
-        .heatmap_cell(ChartHeatmapCell::new(1, 0, 7.0, ChartColorSlot::Series0).label("7"))
-        .heatmap_cell(ChartHeatmapCell::new(1, 1, 41.0, ChartColorSlot::Series2).label("41"));
-
-    let mut inner = String::new();
-    let opts = WebSvgOptions {
-        interactive: true,
-        selected: Some(ChartSelection::new(1, 1)),
-    };
-    write_web_svg_inner_with_options(
-        &spec,
-        "Error Heatmap",
-        "Service errors by day",
-        320.0,
-        180.0,
-        opts,
-        &mut inner,
-    );
-
-    assert!(inner.contains("var(--nv-chart-"));
-    assert!(inner.contains("data-selected=\"true\""));
-    assert!(inner.contains("aria-pressed=\"true\""));
-}
-```
-
-</LangOnly>
-
-## Using from Other Languages
-
-The interactive `nv.chart` UI component is consumed across languages through embedded NativeView surfaces, standard host packs, or `cargo nv codegen export <spec.rs> --target swiftui,compose,flutter,web,rn --out generated/export` wrappers (distinct from the headless `ChartsClient` service SDK documented above and Rust-only internal crates).
+Use the native chart component for your UI framework directly:
 
 <LangTabs>
 
-```rust title="Rust (NodeStore attachment)"
-use nativeview_charts::{Chart, ChartColorSlot, ChartPalette, ChartSeries, ChartSpec};
-use nativeview_store::{NodeId, NodeStore};
-
-fn attach_bar_chart(store: &mut NodeStore, node: NodeId) {
-    let spec = ChartSpec::bar().series(ChartSeries::from_ys(
-        "Revenue",
-        ChartColorSlot::Series0,
-        [42.0, 58.0, 71.0, 84.0],
-    ));
-    let mut tx = store.tx();
-    tx.edit::<Chart>(node)
-        .spec(Some(spec))
-        .palette(Some(ChartPalette::DEFAULT_DARK));
-}
+```rust file=../../../../examples/nativeview-docs-site/snippets/charts.rs region=standalone_chart_view
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewChartsSwiftUI and call registry.register(NvChartPaintComponent()).
-// NativeViewChartsApple also exports standalone SwiftUI NvChartView(model:onSelect:).
+```swift title="SwiftUI (iOS, macOS, watchOS)"
+import NativeViewChartsApple
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
+NvChartView(model: NvChartModel(spec: spec, palette: .defaultDark, title: "Revenue")) { sel in
+    selected = sel
+}
+.frame(height: 220)
+```
+
+```kotlin title="Jetpack Compose or Android Views"
+import io.github.nativeview.modules.charts.compose.NvChart
+
+NvChart(
+    spec = spec,
+    palette = ChartModel.Palette.DEFAULT_DARK,
+    title = "Revenue",
+    modifier = Modifier.fillMaxWidth().height(220.dp),
+    onSelect = { sel -> selected = sel },
 )
 ```
 
-```kotlin title="Kotlin (Jetpack Compose or Android Views)"
-import io.github.nativeview.compose.NvStandardAndroidComponents
-// Or register directly from nativeview-charts-compose / nativeview-charts-android:
-// NvComposeComponentRegistry().register(io.github.nativeview.modules.charts.compose.NvChartsComposeComponent())
-// NvAndroidComponentRegistry().register(io.github.nativeview.modules.charts.NvChartsAndroidComponent())
-// Android Views also exports standalone ChartCanvasView.
+```dart title="Flutter"
+import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 
-val composeComponents = NvStandardAndroidComponents.composeRegistry()
-val viewsComponents = NvStandardAndroidComponents.androidRegistry()
-```
-
-```dart title="Dart / Flutter (standard pack or individual leaf)"
-import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-// Individual leaf: package:nativeview_charts_flutter/nativeview_charts_flutter.dart
-// provides NvChartTablePainter() and NvChartPainter (paint-only, no overlay required).
-
-Widget buildSurface(NvCanvasController controller) => NvCanvasView(
-  controller: controller,
-  tablePainters: standardFlutterTablePainters(),
-);
+NvChart(
+  spec: spec,
+  palette: NvChartPalette.defaultDark,
+  title: 'Revenue',
+  onSelect: (sel) => setState(() => selected = sel),
+)
 ```
 
 ```cpp title="C++20 (GTK4, Qt 6, Windows)"
-#include <nv/charts/gtk/paint_component.hpp>      // nv::charts_gtk::make_charts_paint_component()
-// #include <nv/charts/qt/paint_component.hpp>    // nv::charts_qt::make_charts_paint_component()
-// #include <nv/charts/windows/paint_component.hpp> // nv::charts_windows::make_charts_paint_component()
+#include <nv/charts/gtk/chart.hpp>
 
-void register_charts(nv::gtk::NvGtkHost& host) {
-  host.register_component(nv::charts_gtk::make_charts_paint_component());
-}
+nv::charts_gtk::NvChartWidget chart;
+chart.set_spec_bytes(spec_bytes);
+chart.set_on_select([](nv::charts::ChartSelection sel) {
+  // Handle selection.
+});
 ```
 
-```typescript title="TypeScript (Web & React Native exported surface)"
-// The `nv.chart` UI component has no standalone TS wrapper package.
-// Embed the Rust surface via `nv build --target web-pkg` (@nativeview/web) or
-// `--target rn-pkg` (@nativeview/rn), or export a typed wrapper with `cargo nv codegen export --target web,rn`.
-// Web renders inline `<svg>` with `--nv-chart-*` variables via `nativeview-charts-web`.
-export {};
+```typescript title="TypeScript (<nv-chart> and React)"
+import { createNvChart, defineNvChartElement, loadChartsWasm } from '@nativeview/charts';
+
+defineNvChartElement();
+const { client } = await loadChartsWasm(wasmBytes);
+const el = document.createElement('nv-chart');
+el.client = client;
+el.spec = spec;
+el.onSelect = (sel) => console.log(sel);
+document.body.appendChild(el);
 ```
 
 </LangTabs>

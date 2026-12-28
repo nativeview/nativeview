@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NodeId, NvGesturePhase};
+use nativeview_abi::{NodeId, NvGesturePhase, TimestampMs};
 use nativeview_engine::devtools::{
-    DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
+    DevToolsPluginMeta, PluginActionDesc, PluginValue,
 };
 use nativeview_engine::ext::gesture::GestureState;
 use nativeview_view::devtools::ViewDevToolsPlugin;
@@ -110,13 +110,46 @@ impl From<NvGesturePhase> for GestureLogState {
     }
 }
 
+/// Typed pointer/contact identifier recorded in [`GestureTransitionEntry`] (`0` for trackpad or
+/// synthetic transitions).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GesturePointerId(pub u32);
+
+impl GesturePointerId {
+    /// Returns the raw `u32` pointer identifier.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Returns the raw `u32` pointer identifier.
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for GesturePointerId {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for GesturePointerId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// One recorded recognizer state transition in [`GestureDevToolsRecorder`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GestureTransitionEntry {
     /// Monotonic 1-based sequence number.
     pub seq: u64,
-    /// Target `NodeId` raw value.
-    pub node_id: u32,
+    /// Target scene [`NodeId`].
+    pub node_id: NodeId,
     /// Recognizer kind label (e.g. `"Tap"`, `"Pan"`, `"LongPress"`).
     pub recognizer_kind: String,
     /// State prior to transition.
@@ -124,27 +157,27 @@ pub struct GestureTransitionEntry {
     /// State after transition.
     pub to_state: GestureLogState,
     /// Pointer / contact identifier (`0` for trackpad or synthetic).
-    pub pointer_id: u32,
+    pub pointer_id: GesturePointerId,
     /// Optional human-readable detail (e.g. `"dx=18.0 dy=2.0"`, `"count=2"`).
     pub detail: String,
     /// Event timestamp in milliseconds.
-    pub timestamp_ms: u64,
+    pub timestamp_ms: TimestampMs,
 }
 
 impl GestureTransitionEntry {
     fn to_plugin_value(&self) -> PluginValue {
         PluginValue::map([
             ("seq", PluginValue::Int(self.seq as i64)),
-            ("node_id", PluginValue::Int(i64::from(self.node_id))),
+            ("node_id", PluginValue::Int(i64::from(self.node_id.raw()))),
             (
                 "recognizer_kind",
                 PluginValue::str(self.recognizer_kind.clone()),
             ),
             ("from_state", PluginValue::str(self.from_state.as_str())),
             ("to_state", PluginValue::str(self.to_state.as_str())),
-            ("pointer_id", PluginValue::Int(i64::from(self.pointer_id))),
+            ("pointer_id", PluginValue::Int(i64::from(self.pointer_id.raw()))),
             ("detail", PluginValue::str(self.detail.clone())),
-            ("timestamp_ms", PluginValue::Int(self.timestamp_ms as i64)),
+            ("timestamp_ms", PluginValue::Int(self.timestamp_ms.raw() as i64)),
         ])
     }
 }
@@ -155,6 +188,13 @@ struct RecorderInner {
     next_seq: u64,
     version: u64,
     entries: VecDeque<GestureTransitionEntry>,
+}
+
+impl nativeview_abi::RevDequeState for RecorderInner {
+    type Entry = GestureTransitionEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<GestureTransitionEntry>, &mut u64) {
+        (&mut self.entries, &mut self.version)
+    }
 }
 
 /// Thread-safe bounded ring buffer recording gesture recognizer state transitions for DevTools.
@@ -214,13 +254,13 @@ impl GestureDevToolsRecorder {
         }
         guard.entries.push_back(GestureTransitionEntry {
             seq,
-            node_id,
+            node_id: NodeId::from_raw_or_null(node_id),
             recognizer_kind: recognizer_kind.into(),
             from_state,
             to_state,
-            pointer_id,
+            pointer_id: GesturePointerId(pointer_id),
             detail: detail.into(),
-            timestamp_ms,
+            timestamp_ms: TimestampMs(timestamp_ms),
         });
         seq
     }
@@ -250,9 +290,7 @@ impl GestureDevToolsRecorder {
 
     /// Clears all recorded transition entries.
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.entries.clear();
-        guard.version = guard.version.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.inner);
     }
 
     /// Current number of retained entries.
@@ -292,14 +330,7 @@ impl GestureDevToolsRecorder {
     }
 }
 
-fn param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {
-    PluginParamDesc {
-        name: name.into(),
-        kind: kind.into(),
-        required,
-        description: description.into(),
-    }
-}
+use nativeview_view::devtools::{plugin_arg as arg_lookup, plugin_param as param};
 
 fn gestures_plugin_meta() -> DevToolsPluginMeta {
     DevToolsPluginMeta {
@@ -336,9 +367,6 @@ fn gestures_plugin_meta() -> DevToolsPluginMeta {
     }
 }
 
-fn arg_lookup<'a>(args: &'a [(String, PluginValue)], name: &str) -> Option<&'a PluginValue> {
-    args.iter().find(|(k, _)| k == name).map(|(_, v)| v)
-}
 
 /// Builds the Gestures DevTools plugin (`"nv.gestures"`) with live `GestureTable` inspection,
 /// interactive transition log UI, node-attached `Elements` inspector section, and headless actions.

@@ -16,8 +16,9 @@
 //! ```rust
 //! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 //! use nativeview_segmented_control::{
-//!     SegmentOptionItem, SegmentedControl, SegmentedControlEventBufExt, SegmentedControlValue,
-//!     SegmentedOptions, read_segmented_options, segmented_control_event_index,
+//!     SegmentIndex, SegmentOptionItem, SegmentedControl, SegmentedControlEventBufExt,
+//!     SegmentedControlValue, SegmentedOptions, read_segmented_options,
+//!     segmented_control_event_index,
 //! };
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore};
 //!
@@ -34,7 +35,7 @@
 //!     SegmentedControlValue {
 //!         sizing_labels: options.sizing_labels(),
 //!         options: Some(options),
-//!         selected_index: 1,
+//!         selected_index: SegmentIndex(1),
 //!         disabled: false,
 //!         label: "Calendar view".to_owned(),
 //!         tint: None,
@@ -44,7 +45,7 @@
 //!
 //!     let row = store.try_row::<SegmentedControl>(node).expect("segmented control row");
 //!     let opts = read_segmented_options(&store, row.options()).expect("options resource");
-//!     assert_eq!(opts.get(row.selected_index() as usize).unwrap().label, "Week");
+//!     assert_eq!(opts.get(row.selected_index().as_usize().unwrap()).unwrap().label, "Week");
 //!
 //!     let mut batch = EventBatchBuf::new();
 //!     batch.push_segmented_control_change(SurfaceId::ROOT, node, TimestampUs(1), Some(2));
@@ -79,10 +80,10 @@ use nativeview_store::{NodeStore, NvTable, Res, ResourceId, Rgba, Str};
 #[cfg(feature = "layout")]
 pub use layout_hooks::SegmentedControlMeasureHook;
 pub use types::{
-    MAX_SEGMENT_STR_BYTES, MAX_SEGMENTS, SEGMENT_NONE, SEGMENT_OPTION_FLAG_DISABLED,
+    MAX_SEGMENT_STR_BYTES, MAX_SEGMENTS, SEGMENT_NONE, SEGMENT_OPTION_FLAG_DISABLED, SegmentIndex,
     SegmentOptionItem, SegmentOptionRef, SegmentedControlEvent, SegmentedOptions,
-    SegmentedOptionsIter, SegmentedOptionsKind, SegmentedOptionsView, decode_segment_index, encode_segment_index,
-    resolve_segment_nav_key, segment_index_from_norm,
+    SegmentedOptionsIter, SegmentedOptionsKind, SegmentedOptionsView, decode_segment_index,
+    encode_segment_index, resolve_segment_nav_key, segment_index_from_norm,
 };
 
 /// Semantic native segmented control node table (`nv.segmented_control`).
@@ -105,8 +106,8 @@ pub struct SegmentedControl {
     pub sizing_labels: Str,
     /// Zero-based index of the currently selected segment (`< 0` = none selected).
     #[effect(measure, paint, semantics)]
-    #[default(-1)]
-    pub selected_index: i32,
+    #[default(SegmentIndex::NONE)]
+    pub selected_index: SegmentIndex,
     /// Whether user interaction is disabled.
     #[effect(paint, semantics)]
     pub disabled: bool,
@@ -195,7 +196,7 @@ mod tests {
         SegmentedControlValue {
             sizing_labels: options.sizing_labels(),
             options: Some(options),
-            selected_index: 2,
+            selected_index: SegmentIndex(2),
             disabled: true,
             label: "Time range".to_owned(),
             tint: Some(Rgba::rgb(37, 99, 235)),
@@ -207,7 +208,7 @@ mod tests {
             .try_row::<SegmentedControl>(def_n)
             .expect("default segmented control row");
         assert!(def_row.options().is_none());
-        assert_eq!(def_row.selected_index(), -1);
+        assert_eq!(def_row.selected_index(), SegmentIndex::NONE);
         assert!(!def_row.disabled());
         assert_eq!(def_row.label(), "");
         assert_eq!(def_row.tint(), None);
@@ -215,7 +216,7 @@ mod tests {
         let row = store
             .try_row::<SegmentedControl>(n)
             .expect("written segmented control row");
-        assert_eq!(row.selected_index(), 2);
+        assert_eq!(row.selected_index(), SegmentIndex(2));
         assert_eq!(row.sizing_labels(), "Day\nWeek\nΜήνας");
         assert!(row.disabled());
         assert_eq!(row.label(), "Time range");

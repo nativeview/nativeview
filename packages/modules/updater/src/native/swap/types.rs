@@ -22,102 +22,96 @@ pub struct UpdatePlatformBridge {
 }
 
 /// Platform target bundle layout swapped by [`DesktopSwapper`](super::DesktopSwapper).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SwapTargetKind {
     /// macOS `.app` bundle (codesign verify + quarantine strip + same-volume atomic swap).
-    MacOsAppBundle,
+    MacOsAppBundle = 0,
     /// Linux `.AppImage` single-file bundle (atomic rename + `chmod +x`).
-    LinuxAppImage,
-    /// Legacy alias for Linux `.AppImage` or standalone binary.
-    LinuxAppImageOrBinary,
+    LinuxAppImage = 1,
     /// Linux app-owned multi-file installation directory (binary + `usr/lib/` + config).
-    LinuxInstallDir,
+    LinuxInstallDir = 2,
     /// Windows app-owned staged directory replaced by a detached PID-wait swapper script.
-    WindowsStagedDir,
+    WindowsStagedDir = 3,
     /// Standalone single executable binary (ELF / Mach-O / PE).
-    SingleBinary,
+    SingleBinary = 4,
+    /// Legacy alias for Linux `.AppImage` or standalone binary.
+    LinuxAppImageOrBinary = 5,
 }
 
 impl SwapTargetKind {
+    const LABELS: [(Self, &'static str); 5] = [
+        (Self::MacOsAppBundle, "macos_app"),
+        (Self::LinuxAppImage, "linux_appimage"),
+        (Self::LinuxInstallDir, "linux_dir"),
+        (Self::WindowsStagedDir, "windows_dir"),
+        (Self::SingleBinary, "single_binary"),
+    ];
+
     pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::MacOsAppBundle => "macos_app",
-            Self::LinuxAppImage | Self::LinuxAppImageOrBinary => "linux_appimage",
-            Self::LinuxInstallDir => "linux_dir",
-            Self::WindowsStagedDir => "windows_dir",
-            Self::SingleBinary => "single_binary",
-        }
+        let idx = match self {
+            Self::LinuxAppImageOrBinary => Self::LinuxAppImage as usize,
+            other => other as usize,
+        };
+        Self::LABELS[idx].1
     }
 
     pub(crate) fn parse(raw: &str) -> Result<Self, UpdaterError> {
-        match raw {
-            "macos_app" => Ok(Self::MacOsAppBundle),
-            "linux_appimage" => Ok(Self::LinuxAppImage),
-            "linux_dir" => Ok(Self::LinuxInstallDir),
-            "windows_dir" => Ok(Self::WindowsStagedDir),
-            "single_binary" => Ok(Self::SingleBinary),
-            other => Err(UpdaterError::InvalidArg(format!(
-                "unknown swap target kind `{other}`"
-            ))),
-        }
+        Self::LABELS
+            .iter()
+            .find_map(|&(kind, label)| (label == raw).then_some(kind))
+            .ok_or_else(|| UpdaterError::InvalidArg(format!("unknown swap target kind `{raw}`")))
     }
 }
 
 /// Durable journal phase persisted inside `pending.json` for crash recovery across every rename,
 /// detached handoff, launch, and confirmation boundary.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SwapPhase {
     /// Preparing staged bundle prior to moving the live target.
-    Staging,
+    Staging = 0,
     /// Staged prior to detached swapper launch.
-    Staged,
+    Staged = 1,
     /// Handed off to a live detached swapper helper (`helper_pid` waiting for `launcher_pid`).
-    HandedOff,
+    HandedOff = 2,
     /// About to rename live `target_path` to `backup_path`.
-    BackingUp,
+    BackingUp = 3,
     /// `target_path` was moved to `backup_path`; promoting `staged_path` to `target_path`.
-    Swapping,
+    Swapping = 4,
     /// Swap completed on disk; about to launch the updated binary.
-    Launching,
+    Launching = 5,
     /// Updated binary launched; awaiting `healthy.marker`.
-    Verifying,
+    Verifying = 6,
     /// Health verified; durably promoting `pending.archive` and persisting `native_state.json`
     /// before retiring backup and `pending.json` (replayable on crash).
-    Confirming,
+    Confirming = 7,
     /// Rollback is actively restoring `backup_path` back to `target_path`.
-    RollingBack,
+    RollingBack = 8,
 }
 
 impl SwapPhase {
+    const LABELS: [(Self, &'static str); 9] = [
+        (Self::Staging, "staging"),
+        (Self::Staged, "staged"),
+        (Self::HandedOff, "handed_off"),
+        (Self::BackingUp, "backing_up"),
+        (Self::Swapping, "swapping"),
+        (Self::Launching, "launching"),
+        (Self::Verifying, "verifying"),
+        (Self::Confirming, "confirming"),
+        (Self::RollingBack, "rolling_back"),
+    ];
+
     pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Staging => "staging",
-            Self::Staged => "staged",
-            Self::HandedOff => "handed_off",
-            Self::BackingUp => "backing_up",
-            Self::Swapping => "swapping",
-            Self::Launching => "launching",
-            Self::Verifying => "verifying",
-            Self::Confirming => "confirming",
-            Self::RollingBack => "rolling_back",
-        }
+        Self::LABELS[self as usize].1
     }
 
     pub(crate) fn parse(raw: &str) -> Result<Self, UpdaterError> {
-        match raw {
-            "staging" => Ok(Self::Staging),
-            "staged" => Ok(Self::Staged),
-            "handed_off" => Ok(Self::HandedOff),
-            "backing_up" => Ok(Self::BackingUp),
-            "swapping" => Ok(Self::Swapping),
-            "launching" => Ok(Self::Launching),
-            "verifying" => Ok(Self::Verifying),
-            "confirming" => Ok(Self::Confirming),
-            "rolling_back" => Ok(Self::RollingBack),
-            other => Err(UpdaterError::InvalidArg(format!(
-                "unknown swap phase `{other}`"
-            ))),
-        }
+        Self::LABELS
+            .iter()
+            .find_map(|&(phase, label)| (label == raw).then_some(phase))
+            .ok_or_else(|| UpdaterError::InvalidArg(format!("unknown swap phase `{raw}`")))
     }
 }
 

@@ -64,7 +64,7 @@ fn button_action_mod(action_id: &'static str, payload: &'static str) -> impl Mod
     table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
         tx.set(node, WidgetAction::ACTION_ID, Key64::of(action_id).0);
         tx.set(node, WidgetAction::ACTION_SCHEMA_HASH, Key64::of(action_id).0);
-        tx.set(node, WidgetAction::ACTION_FLAGS, 0u8);
+        tx.set(node, WidgetAction::ACTION_FLAGS, nativeview_widgets::WidgetActionFlags::EMPTY);
         tx.set(node, WidgetAction::CODEC, WidgetActionCodec::NvCodec);
         tx.set_str(node, WidgetAction::ROUTE, action_id);
         let res = WidgetActionPayload::new(payload.as_bytes().to_vec());

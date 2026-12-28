@@ -15,7 +15,8 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::overrides::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
+    ExtraOverrideMask, StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE,
+    OVERRIDE_BOX_BORDERS,
     OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CURSOR,
     OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
     OVERRIDE_FONT_WEIGHT, OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER,
@@ -30,12 +31,13 @@ use crate::mask::{
     E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_AUTO_COLS, E_GRID_AUTO_FLOW,
     E_GRID_AUTO_ROWS, E_GRID_COLS, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY,
     E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
-    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X,
-    E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK,
+    E_MAR_INLINE_END, E_MAR_INLINE_START, E_ORDER, E_PAD_INLINE_END, E_PAD_INLINE_START,
+    E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK,
     L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
     L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
     L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
-    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE,
+    S_FONT_SIZE, S_OPACITY,
     S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 use crate::{StylePayload, TypedStyle};
@@ -61,7 +63,7 @@ pub struct ConstPackedStyle {
     layout_mask: LayoutMask,
     style_mask: StyleMask,
     layout_ext_mask: LayoutExtMask,
-    extra_mask: u64,
+    extra_mask: ExtraOverrideMask,
     has_semantic_colors: bool,
     #[cfg(feature = "origins")]
     pub(crate) place: nativeview_store::origins::Place,
@@ -95,7 +97,7 @@ impl ConstPackedStyle {
             layout_mask: LayoutMask::from_bits(layout_mask),
             style_mask: StyleMask::from_bits(style_mask),
             layout_ext_mask: LayoutExtMask::from_bits(layout_ext_mask),
-            extra_mask,
+            extra_mask: ExtraOverrideMask::from_bits(extra_mask),
             has_semantic_colors,
             #[cfg(feature = "origins")]
             place: core::panic::Location::caller(),
@@ -156,7 +158,7 @@ impl ConstPackedStyle {
     /// Extra `OVERRIDE_*` bits written by this descriptor.
     #[inline(always)]
     pub const fn extra_mask(&self) -> u64 {
-        self.extra_mask
+        self.extra_mask.bits()
     }
 
     /// Returns `true` if any field written by `self` overlaps a standalone override in `ov`
@@ -170,7 +172,7 @@ impl ConstPackedStyle {
         if (lm & ov_lm) != 0
             || (self.style_mask.bits() & ov.effective_style_bits()) != 0
             || (em & ov_em) != 0
-            || (self.extra_mask & ov.extra) != 0
+            || self.extra_mask.intersects(ov.extra)
         {
             return true;
         }
@@ -485,6 +487,7 @@ pub(crate) fn override_word_masks(
             mark_prop_mask(out, Layout::MARGIN_INLINE_LOGICAL);
         }
         if em & E_CONTAINER_TYPE != 0 { mark_prop_mask(out, Layout::CONTAINER_TYPE); }
+        if em & E_ORDER != 0 { mark_prop_mask(out, Layout::ORDER); }
         if em & E_CALC_EXPRS != 0 {
             out[Layout::CALC_EXPRS.word() as usize] = u32::MAX;
         }
@@ -506,6 +509,7 @@ pub(crate) fn override_word_masks(
         if sm & S_BORDER_STYLE != 0 { mark_prop_mask(out, Visual::BORDER_STYLE); }
         if sm & S_OUTLINE_STYLE != 0 { mark_prop_mask(out, Visual::OUTLINE_STYLE); }
         if sm & S_CORNERS_LOGICAL != 0 { mark_prop_mask(out, Visual::CORNERS_LOGICAL); }
+        if sm & S_CORNER_RADIUS_MODE != 0 { mark_prop_mask(out, Visual::CORNER_RADIUS_MODE); }
         if sm & S_COLOR_SCHEME != 0 { mark_prop_mask(out, Visual::COLOR_SCHEME); }
         if sm & S_OUTLINE_COLOR != 0 { mark_prop_mask(out, Visual::OUTLINE_COLOR); }
         if sm & S_OUTLINE_WIDTH != 0 { mark_prop_mask(out, Visual::OUTLINE_WIDTH); }

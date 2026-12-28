@@ -49,17 +49,18 @@ std::vector<uint8_t> build_trim_check_asset_bytes() {
   };
   const uint32_t none = NV_LOTTIE_NONE_INDEX;
   std::vector<uint32_t> w = {
-      // Header (16 words)
+      // Header (20 words — NVLT v2)
       NV_LOTTIE_ASSET_MAGIC, NV_LOTTIE_ASSET_VERSION, 0xCAFEBABEu, 1u,
       f32_bits(160.0f), f32_bits(160.0f), f32_bits(60.0f), f32_bits(0.0f), f32_bits(60.0f),
       1u, 5u, 3u, 2u, 1u, static_cast<uint32_t>(floats.size()), 1u,
+      0u, 0u, 0u, 0u,
       // Comp 0 (2 words)
       0u, 1u,
       // Layer 0 (18 words)
       NV_LOTTIE_LAYER_SHAPE, none,
       f32_bits(0.0f), f32_bits(60.0f), f32_bits(0.0f),
       none, none, none, none, none,
-      0u, 5u, 0u, 0u, f32_bits(1.0f), 0u, 0u, 0u,
+      0u, 5u, 0u, 0u, f32_bits(1.0f), 0u, 0u, none,
       // Shape 0: GroupStart (12 words)
       NV_LOTTIE_SHAPE_GROUP_START, none, none, none, none, none, none, none, 3u, 0u, 0u, 0u,
       // Shape 1: Path
@@ -71,9 +72,9 @@ std::vector<uint8_t> build_trim_check_asset_bytes() {
       // Shape 4: GroupEnd
       NV_LOTTIE_SHAPE_GROUP_END, none, none, none, none, none, none, none, 0u, 0u, 0u, 0u,
       // Tracks (3 * 4 words)
-      3u, 0u, 0u, 0u,
-      1u, 3u, 0u, 0u,
-      1u, 0u, 2u, 0u,
+      3u, 0u, 0u, none,
+      1u, 3u, 0u, none,
+      1u, 0u, 2u, none,
       // Keyframes (2 * 8 words)
       f32_bits(0.0f), 4u, f32_bits(0.0f), f32_bits(0.0f), f32_bits(1.0f), f32_bits(1.0f), 0u, 0u,
       f32_bits(60.0f), 5u, f32_bits(0.0f), f32_bits(0.0f), f32_bits(1.0f), f32_bits(1.0f), 0u, 0u,

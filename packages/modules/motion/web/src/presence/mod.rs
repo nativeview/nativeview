@@ -154,7 +154,7 @@ fn lerp_values(from: &ChannelValues, to: &ChannelValues, mask: ChannelMask, p: f
                 v.filter = from
                     .filter
                     .interpolate(&to.filter, p)
-                    .unwrap_or_else(|| if p < 0.5 { from.filter } else { to.filter })
+                    .unwrap_or(if p < 0.5 { from.filter } else { to.filter })
                     .sanitized();
             }
             // Presence poses never set corners or backdrop filter lists.
@@ -224,6 +224,7 @@ pub enum PresenceFill {
 
 /// What a commit asks the DOM for.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::large_enum_variant, reason = "transient stack return value per commit; avoids heap allocation")]
 pub enum PresenceAction {
     /// Replace the element's presence animation with `segment`; settle `settle` once it finishes.
     Animate {
@@ -270,6 +271,18 @@ pub struct PresenceInputs {
     pub reduced: bool,
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+fn active_end(delay: f64, duration: f64, iterations: f64) -> Option<f64> {
+    let end = delay + duration * iterations;
+    (duration > 0.0 && iterations > 0.0 && end.is_finite() && end > 0.0).then_some(end)
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn return_time(time: f64, delay: f64, duration: f64, iterations: f64) -> Option<f64> {
+    let end = active_end(delay, duration, iterations)?;
+    (time.is_finite() && time > 0.0).then_some(time.min(end))
+}
+
 fn reduced_spec(spec: TransitionSpec, reduced: bool) -> TransitionSpec {
     if reduced && spec.reduced_motion_instant {
         TransitionSpec::new(spec.property, 0).easing(EasingCurve::Linear)
@@ -305,15 +318,21 @@ pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Opt
                 Some((pose, spec)) => {
                     let (seg, cur, (_, rate)) = live(&record);
                     let (mask, to) = pose.split(inp.authored);
+                    // The replacement animation must carry still-visible entry channels
+                    // back to rest even when the exit pose only changes another channel.
+                    let mask = seg.map_or(mask, |s| mask.union(s.mask));
                     let spec = reduced_spec(spec, inp.reduced);
                     let velocity = carried_velocity(spec, seg, rate, &cur, &to, mask);
                     let segment = PresenceSegment { mask, from: cur, to, spec, velocity };
                     record.segment = Some(segment);
                     PresenceAction::Animate { segment, fill: PresenceFill::Forwards, settle: Some(token) }
                 }
-                None => PresenceAction::AwaitKeyframes {
+                None => {
+                    record.segment = None;
+                    PresenceAction::AwaitKeyframes {
                     token,
                     timeout_ms: if inp.reduced { 0.0 } else { inp.keyframes_ms } + SAFETY_MARGIN_MS,
+                    }
                 },
             });
         }
@@ -418,6 +437,25 @@ pub struct WebPresence {
 }
 
 impl WebPresence {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn before_live_commit(
+        &self, store: &NodeStore, changes: &nativeview_store::ChangeSet,
+        live: &HashMap<NodeId, web_sys::Element>,
+    ) {
+        for &node in &changes.touched {
+            if let Some(record) = self.record(node)
+                && let Some(token) = record.exiting
+                && record.segment.is_none()
+                && store.is_live(node)
+                && read_presence_motion(store, node).is_none_or(|p| p.exiting.is_none())
+                && let Some(el) = live.get(&node)
+                && !dom::prefers_reduced_motion()
+            {
+                dom::reverse_exit(el, token);
+            }
+        }
+    }
+
     /// Plans and starts `node`'s presence animation after its `nv.motion` row changed.
     pub fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId) {
         let presence = read_presence_motion(store, node);
@@ -435,6 +473,7 @@ impl WebPresence {
             starting_pose: store
                 .try_row::<Motion>(node)
                 .and_then(|m| store.resource::<StartingPose>(m.starting_pose()))
+                .filter(|_| !ctx.is_hydrating(node))
                 .map(|p| p.pose()),
             authored: ChannelValues::authored(store, node),
             elapsed_ms,
@@ -483,7 +522,7 @@ impl WebPresence {
 
     /// Starts waiting for `node`'s keyframe exit once its element is connected and styled.
     #[cfg(target_arch = "wasm32")]
-    pub fn sync_connected(&self, node: NodeId, el: &web_sys::Element) {
+    pub fn sync_connected(&self, node: NodeId, el: &web_sys::Element, accepts: impl Fn(&str) -> bool) {
         loop {
             // Never hold the lock across the DOM calls (a settle may re-enter this system).
             let next = {
@@ -493,7 +532,7 @@ impl WebPresence {
             let Some((_, token, timeout_ms)) = next else {
                 return;
             };
-            dom::await_keyframes(el, token, timeout_ms);
+            dom::await_keyframes(el, token, timeout_ms, &accepts);
         }
     }
 

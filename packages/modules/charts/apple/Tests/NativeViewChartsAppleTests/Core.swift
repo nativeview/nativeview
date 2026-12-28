@@ -284,7 +284,7 @@ final class NativeViewChartsAppleTests: XCTestCase {
         badHash[4] ^= 1
         XCTAssertNil(NvChartSpecModel.decode(bytes: badHash))
         // Unknown header flag bit fails.
-        let badFlags = encodeChartSpecBytes(kind: .bar, flags: 1 << 7, opCount: 0, opWords: [])
+        let badFlags = encodeChartSpecBytes(kind: .bar, flags: 1 << 10, opCount: 0, opWords: [])
         XCTAssertNil(NvChartSpecModel.decode(bytes: badFlags))
         // Invalid ChartKind fails (valid hash, out-of-range enum).
         var badKindWords: [UInt32] = [0, 0, 0, 99, 0, 0, 0, 0, 0, 0]
@@ -358,9 +358,16 @@ final class NativeViewChartsAppleTests: XCTestCase {
         rows[nodeIdx].flags = nodeRowFlagLive
         rows[nodeIdx].table_set.0 = UInt32(1) << slot
         let rects = [StubLayoutRect](repeating: StubLayoutRect(), count: rows.count)
-        // `nv.chart` sparse row (9 words): events=0, spec=11, palette=12, title=(0, len), aria=(off, len),
-        // selectedGroup=Some(2), selectedItem=Some(5) (bit0Present encoding: (v << 1) | 1).
-        let tableWords: [UInt32] = [0, 11, 12, 0, titleLen, ariaOff, ariaLen, (2 << 1) | 1, (5 << 1) | 1]
+        // `nv.chart` sparse row sized from generated `NvChartsTables.Chart.defaults`.
+        var tableWords = NvChartsTables.Chart.defaults
+        tableWords[Int(NvChartsTables.Chart.spec.word)] = 11
+        tableWords[Int(NvChartsTables.Chart.palette.word)] = 12
+        tableWords[Int(NvChartsTables.Chart.title.word)] = 0
+        tableWords[Int(NvChartsTables.Chart.title.word) + 1] = titleLen
+        tableWords[Int(NvChartsTables.Chart.ariaLabel.word)] = ariaOff
+        tableWords[Int(NvChartsTables.Chart.ariaLabel.word) + 1] = ariaLen
+        tableWords[Int(NvChartsTables.Chart.selectedGroup.word)] = (2 << 1) | 1
+        tableWords[Int(NvChartsTables.Chart.selectedItem.word)] = (5 << 1) | 1
         let owners: [UInt32] = [nodeId.raw]
         let dir: [UInt32] = [0]
         var pages = [UInt32](repeating: 0, count: Int(nvRowIndexPageLen))
@@ -443,5 +450,56 @@ final class NativeViewChartsAppleTests: XCTestCase {
         XCTAssertEqual(axDesc.series.count, 2)
         #endif
         #endif
+    }
+
+    func testLogarithmicStackedBarDomainsPrimaryAndSecondary() throws {
+        func appendSeries(_ idx: UInt32, slot: UInt32, flags: UInt32, name: String, ys: [Float], ops: inout [UInt32], count: inout UInt32) {
+            ops.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, idx, slot, flags])
+            appendStrWords(name, to: &ops)
+            count += 1
+            for (i, y) in ys.enumerated() {
+                ops.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, idx, Float(i).bitPattern, y.bitPattern])
+                appendStrWords("", to: &ops)
+                count += 1
+            }
+        }
+
+        // 1. Standalone Log10 stacked bar (`40 + 60 = 100`) reserves a lower bound strictly below 40.
+        var ops1: [UInt32] = []; var cnt1: UInt32 = 0
+        appendSeries(0, slot: 0, flags: 0, name: "Base", ys: [40], ops: &ops1, count: &cnt1)
+        appendSeries(1, slot: 1, flags: 0, name: "Top", ys: [60], ops: &ops1, count: &cnt1)
+        let logStack = try XCTUnwrap(NvChartSpecModel.decode(bytes: encodeChartSpecBytes(
+            kind: .stackedBar, yScale: .log10, opCount: cnt1, opWords: ops1
+        )))
+        let d1 = NvChartLayout.valueDomain(for: logStack)
+        XCTAssertLessThan(d1.lowerBound, 40.0)
+        XCTAssertGreaterThanOrEqual(d1.upperBound, 100.0)
+
+        // 2. Dual-axis Composed Log10 stacks on Y1 (`10 + 90`) and Y2 (`40 + 60`).
+        var ops2: [UInt32] = [8, UInt32(NvAxisScale.log10.rawValue), UInt32(NvAxisFormat.auto.rawValue), Float(0).bitPattern, Float(0).bitPattern]
+        var cnt2: UInt32 = 1
+        let stackedFlag: UInt32 = 2 << 4
+        appendSeries(0, slot: 0, flags: stackedFlag, name: "L1", ys: [10], ops: &ops2, count: &cnt2)
+        appendSeries(1, slot: 1, flags: stackedFlag, name: "L2", ys: [90], ops: &ops2, count: &cnt2)
+        appendSeries(2, slot: 2, flags: stackedFlag | NvChartSpecModel.seriesFlagSecondaryAxis, name: "R1", ys: [40], ops: &ops2, count: &cnt2)
+        appendSeries(3, slot: 3, flags: stackedFlag | NvChartSpecModel.seriesFlagSecondaryAxis, name: "R2", ys: [60], ops: &ops2, count: &cnt2)
+        let compLog = try XCTUnwrap(NvChartSpecModel.decode(bytes: encodeChartSpecBytes(
+            kind: .composed, yScale: .log10, opCount: cnt2, opWords: ops2
+        )))
+        let c1 = NvChartLayout.valueDomain(for: compLog)
+        let c2 = NvChartLayout.secondaryValueDomain(for: compLog)
+        XCTAssertLessThan(c1.lowerBound, 10.0)
+        XCTAssertGreaterThanOrEqual(c1.upperBound, 100.0)
+        XCTAssertLessThan(c2.lowerBound, 40.0)
+        XCTAssertGreaterThanOrEqual(c2.upperBound, 100.0)
+        XCTAssertTrue(compLog.hasSecondaryYAxis)
+
+        // 3. Standalone Line with right-assigned series still populates Y1 domain cleanly.
+        var ops3: [UInt32] = []; var cnt3: UInt32 = 0
+        appendSeries(0, slot: 0, flags: NvChartSpecModel.seriesFlagSecondaryAxis, name: "R", ys: [25, 75], ops: &ops3, count: &cnt3)
+        let standalone = try XCTUnwrap(NvChartSpecModel.decode(bytes: encodeChartSpecBytes(
+            kind: .line, opCount: cnt3, opWords: ops3
+        )))
+        XCTAssertGreaterThanOrEqual(NvChartLayout.valueDomain(for: standalone).upperBound, 75.0)
     }
 }

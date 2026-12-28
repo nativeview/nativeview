@@ -10,13 +10,41 @@
 
 namespace nv::win {
 
+namespace {
+template <typename DispatchFn, typename SyncFn>
+bool dispatch_and_sync(bool syncing, uint32_t node_id, const std::shared_ptr<std::atomic<bool>>& alive,
+                       uint32_t* out_disposition, DispatchFn&& dispatch_fn, SyncFn&& sync_fn) {
+  if (syncing || node_id == 0u) {
+    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    return false;
+  }
+  const auto guard = alive;
+  const bool changed = dispatch_fn();
+  if (guard->load(std::memory_order_acquire)) sync_fn();
+  return changed;
+}
+}  // namespace
+
+bool NvWinHost::dispatch_key_ex(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
+                                uint32_t flags, uint32_t key_code, uint32_t* out_disposition) {
+  return dispatch_and_sync(
+      syncing_, node_id, alive_, out_disposition,
+      [&] { return session_->dispatch_key_ex(node_id, kind, key, code, flags, key_code, out_disposition); },
+      [&] { sync_views(); });
+}
+
 bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                               uint32_t flags, uint32_t key_code) {
-  if (syncing_ || node_id == 0u) return false;
-  const auto alive = alive_;
-  const bool changed = session_->dispatch_key(node_id, kind, key, code, flags, key_code);
-  if (alive->load(std::memory_order_acquire)) sync_views();
-  return changed;
+  return dispatch_key_ex(node_id, kind, key, code, flags, key_code, nullptr);
+}
+
+bool NvWinHost::dispatch_paste_ex(uint32_t node_id, std::optional<std::string_view> text,
+                                  std::optional<std::string_view> html, std::span<const host::PasteFileSpan> files,
+                                  bool truncated, uint32_t flags, uint32_t* out_disposition) {
+  return dispatch_and_sync(
+      syncing_, node_id, alive_, out_disposition,
+      [&] { return session_->dispatch_paste_ex(node_id, text, html, files, truncated, flags, out_disposition); },
+      [&] { sync_views(); });
 }
 
 bool NvWinHost::is_node_disabled(uint32_t node_id) const noexcept {
@@ -50,6 +78,12 @@ bool NvWinHost::set_focused_node(uint32_t node_id) {
   }
   if (focused_ != 0u && tree_.find(focused_) != nullptr) {
     changed |= dispatch(session_->events().focus(focused_, true));
+    if (alive->load(std::memory_order_acquire) && has_keyboard_insets_ &&
+        (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_VISIBLE) != 0u &&
+        (last_keyboard_flags_ & NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) == 0u &&
+        last_keyboard_height_ > 0.5f) {
+      changed |= reveal_above_keyboard(focused_, last_keyboard_height_);
+    }
   }
   return changed;
 }
@@ -92,9 +126,11 @@ KeyResult NvWinHost::handle_key(bool pressed, std::string_view key, std::string_
   if (target != 0u) {
     const WinNodeVisual* tv = tree_.find(target);
     const bool listened = tv != nullptr && tv->wants(kind);
-    r.changed = dispatch_key(target, kind, key, code, flags, key_code) || r.changed;
+    uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    r.changed = dispatch_key_ex(target, kind, key, code, flags, key_code, &disp) || r.changed;
     r.dispatched = true;
-    r.handled = r.handled || listened || r.changed || owns_close_request;
+    r.default_prevented = pressed && host::key_default_prevented(disp);
+    r.handled = r.handled || listened || r.changed || owns_close_request || r.default_prevented;
     if (!alive->load(std::memory_order_acquire)) return r;
   }
 
@@ -125,40 +161,57 @@ KeyResult NvWinHost::handle_key(bool pressed, std::string_view key, std::string_
   return r;
 }
 
-bool NvWinHost::scroll_into_view(uint32_t node_id) {
-  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
-  const auto alive = alive_;
-  std::vector<uint32_t> ancestors;
-  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.parent_in_layer(cur)) {
-    if (const WinNodeVisual* p = tree_.parent_in_layer(cur); p != nullptr && p->scrollable()) {
-      ancestors.push_back(p->id);
+namespace {
+
+bool scroll_into_view_impl(NvWinHost& host,
+                           NvWinVisualTree& tree,
+                           std::shared_ptr<std::atomic<bool>> alive,
+                           uint32_t node_id,
+                           float bottom_limit_dips,
+                           bool has_bottom_limit,
+                           bool allow_horizontal) {
+  // Stack-local storage is zero-alloc on trees <= 64 scroll ancestors and immune to nested re-entrancy.
+  uint32_t stack_buf[64];
+  size_t stack_len = 0u;
+  std::vector<uint32_t> overflow;
+  for (const WinNodeVisual* cur = tree.find(node_id); cur != nullptr; cur = tree.parent_in_layer(cur)) {
+    if (const WinNodeVisual* p = tree.parent_in_layer(cur); p != nullptr && p->scrollable()) {
+      if (stack_len < std::size(stack_buf)) stack_buf[stack_len++] = p->id;
+      else overflow.push_back(p->id);
     }
   }
+  const size_t total = stack_len + overflow.size();
   bool any_scrolled = false;
-  for (const uint32_t sc_id : ancestors) {
+  for (size_t i = 0u; i < total; ++i) {
     if (!alive->load(std::memory_order_acquire)) return any_scrolled;
-    const WinNodeVisual* sc = tree_.find(sc_id);
-    const auto sc_frame = tree_.frame_of(sc_id);
-    const auto tgt_frame = tree_.frame_of(node_id);
+    const uint32_t sc_id = i < stack_len ? stack_buf[i] : overflow[i - stack_len];
+    const WinNodeVisual* sc = tree.find(sc_id);
+    const auto sc_frame = tree.frame_of(sc_id);
+    const auto tgt_frame = tree.frame_of(node_id);
     if (sc == nullptr || !sc_frame || !tgt_frame) continue;
     const Rect& vp = sc_frame->rect;
     const Rect& tr = tgt_frame->rect;
     float dx = 0.0f, dy = 0.0f;
-    if (tr.x < vp.x) {
-      dx = tr.x - vp.x;
-    } else if (tr.right() > vp.right()) {
-      dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
+    if (allow_horizontal) {
+      if (tr.x < vp.x) {
+        dx = tr.x - vp.x;
+      } else if (tr.right() > vp.right()) {
+        dx = std::min(tr.right() - vp.right(), tr.x - vp.x);
+      }
     }
-    if (tr.y < vp.y) {
-      dy = tr.y - vp.y;
-    } else if (tr.bottom() > vp.bottom()) {
-      dy = std::min(tr.bottom() - vp.bottom(), tr.y - vp.y);
+    const float vp_bottom = has_bottom_limit ? std::min(vp.bottom(), bottom_limit_dips) : vp.bottom();
+    if (vp_bottom > vp.y) {
+      if (tr.y < vp.y) {
+        dy = tr.y - vp.y;
+      } else if (tr.bottom() > vp_bottom) {
+        dy = std::min(tr.bottom() - vp_bottom, tr.y - vp.y);
+      }
     }
     if (std::abs(dx) > 1e-3f || std::abs(dy) > 1e-3f) {
       const float prev_x = sc->scroll_x, prev_y = sc->scroll_y;
-      if (dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
+      if (host.dispatch_scroll(sc_id, prev_x + dx, prev_y + dy)) {
         if (!alive->load(std::memory_order_acquire)) return true;
-        if (const WinNodeVisual* after = tree_.find(sc_id);
+        if (const WinNodeVisual* after = tree.find(sc_id);
             after != nullptr &&
             (std::abs(after->scroll_x - prev_x) > 1e-4f || std::abs(after->scroll_y - prev_y) > 1e-4f)) {
           any_scrolled = true;
@@ -167,6 +220,25 @@ bool NvWinHost::scroll_into_view(uint32_t node_id) {
     }
   }
   return any_scrolled;
+}
+
+}  // namespace
+
+bool NvWinHost::scroll_into_view(uint32_t node_id) {
+  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
+  return scroll_into_view_impl(*this, tree_, alive_, node_id, 0.0f, false, true);
+}
+
+bool NvWinHost::reveal_above_keyboard(uint32_t node_id, float keyboard_height_dips) {
+  if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
+  if (!std::isfinite(keyboard_height_dips) || keyboard_height_dips <= 0.5f) return false;
+#ifdef NV_KEYBOARD_REVEAL_MARGIN_PX
+  constexpr float kRevealMarginDips = static_cast<float>(NV_KEYBOARD_REVEAL_MARGIN_PX);
+#else
+  constexpr float kRevealMarginDips = 8.0f;
+#endif
+  const float limit_y = std::max(0.0f, config_.height - keyboard_height_dips - kRevealMarginDips);
+  return scroll_into_view_impl(*this, tree_, alive_, node_id, limit_y, true, false);
 }
 
 }  // namespace nv::win

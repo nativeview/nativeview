@@ -67,24 +67,6 @@ help: the trait `EventEnum` is not implemented for `NotAnEvent`
             nativeview_abi::event::gesture::GestureEventKind
   = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: the method `raw` exists for struct `EventSet<NotAnEvent>`, but its trait bounds were not satisfied
- --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
-  |
-4 | struct NotAnEvent;
-  | ----------------- doesn't satisfy `NotAnEvent: EventEnum`
-5 |
-6 | #[derive(NvTable)]
-  |          ^^^^^^^ method cannot be called on `EventSet<NotAnEvent>` due to unsatisfied trait bounds
-  |
-  = note: the following trait bounds were not satisfied:
-          `NotAnEvent: EventEnum`
-note: the trait `EventEnum` must be implemented
- --> $WORKSPACE/packages/core/abi/src/event/set.rs
-  |
-  | pub trait EventEnum: Copy + Eq + 'static {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
-
 error[E0277]: the trait bound `NotAnEvent: EventEnum` is not satisfied
  --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
   |
@@ -105,4 +87,22 @@ help: the trait `EventEnum` is not implemented for `NotAnEvent`
             nativeview_abi::event::LayoutEvent
             nativeview_abi::event::ScrollEvent
             nativeview_abi::event::gesture::GestureEventKind
+  = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: the method `raw` exists for struct `EventSet<NotAnEvent>`, but its trait bounds were not satisfied
+ --> tests/ui/schema/bad_table_events_not_enum.rs:6:10
+  |
+4 | struct NotAnEvent;
+  | ----------------- doesn't satisfy `NotAnEvent: EventEnum`
+5 |
+6 | #[derive(NvTable)]
+  |          ^^^^^^^ method cannot be called on `EventSet<NotAnEvent>` due to unsatisfied trait bounds
+  |
+  = note: the following trait bounds were not satisfied:
+          `NotAnEvent: EventEnum`
+note: the trait `EventEnum` must be implemented
+ --> $WORKSPACE/packages/core/abi/src/event/set.rs
+  |
+  | pub trait EventEnum: Copy + Eq + 'static {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

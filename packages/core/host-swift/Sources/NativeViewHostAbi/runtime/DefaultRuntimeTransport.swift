@@ -71,7 +71,7 @@ public enum NvDefaultRuntimeTransport {
                 return existing
             }
             if let cached = s.session {
-                NvServiceRegistry.shared.setDefaultTransport(cached.routerTransport)
+                cached.registerOnSessionStack()
                 return cached.routerTransport
             }
             // Installs its router transport as the default.

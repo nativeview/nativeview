@@ -56,9 +56,7 @@ pub(crate) fn select(
     }
 }
 
-pub(crate) fn lock(fields: &Mutex<RichFields>) -> MutexGuard<'_, RichFields> {
-    fields.lock().unwrap_or_else(|e| e.into_inner())
-}
+pub(crate) use nativeview_abi::lock_unpoison as lock;
 
 /// Events that come this close together come from one click.
 const SAME_CLICK_MS: f64 = 50.0;

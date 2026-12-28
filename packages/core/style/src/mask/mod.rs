@@ -1,6 +1,7 @@
 //! Typed field-presence bitmasks ([`LayoutMask`], [`StyleMask`], [`LayoutExtMask`]).
 
 pub(crate) mod overrides;
+pub use overrides::ExtraOverrideMask;
 pub(crate) use overrides::{OVERRIDE_MASK_IMAGE, OVERRIDE_MIX_BLEND_MODE};
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
@@ -43,6 +44,12 @@ impl LayoutMask {
     #[inline]
     pub const fn intersects(self, bits: u32) -> bool {
         (self.0 & bits) != 0
+    }
+
+    /// Returns `self` with `bits` set.
+    #[inline]
+    pub const fn or_bits(self, bits: u32) -> Self {
+        Self(self.0 | bits)
     }
 
     /// Returns `self` with every bit present in `mask` cleared.
@@ -152,6 +159,12 @@ impl StyleMask {
         (self.0 & bits) != 0
     }
 
+    /// Returns `self` with `bits` set.
+    #[inline]
+    pub const fn or_bits(self, bits: u32) -> Self {
+        Self(self.0 | bits)
+    }
+
     /// Returns `self` with every bit present in `mask` cleared.
     #[inline]
     pub const fn without(self, mask: Self) -> Self {
@@ -250,6 +263,12 @@ impl LayoutExtMask {
     #[inline]
     pub const fn intersects(self, bits: u32) -> bool {
         (self.0 & bits) != 0
+    }
+
+    /// Returns `self` with `bits` set.
+    #[inline]
+    pub const fn or_bits(self, bits: u32) -> Self {
+        Self(self.0 | bits)
     }
 
     /// Returns `self` with every bit present in `mask` cleared.
@@ -409,6 +428,8 @@ pub const S_BORDER_STYLE: u32 = 1 << 14;
 pub const S_OUTLINE_STYLE: u32 = 1 << 15;
 /// `StyleMask` bit for `Visual::corners_logical`.
 pub const S_CORNERS_LOGICAL: u32 = 1 << 16;
+/// `StyleMask` bit for `Visual::corner_radius_mode`.
+pub const S_CORNER_RADIUS_MODE: u32 = 1 << 17;
 
 /// Combined `StyleMask` bits targeting the `Visual` table.
 pub const S_VISUAL_BITS: u32 = S_BG
@@ -420,6 +441,7 @@ pub const S_VISUAL_BITS: u32 = S_BG
     | S_BORDER_STYLE
     | S_OUTLINE_STYLE
     | S_CORNERS_LOGICAL
+    | S_CORNER_RADIUS_MODE
     | S_COLOR_SCHEME
     | S_OUTLINE_COLOR
     | S_OUTLINE_WIDTH
@@ -483,6 +505,8 @@ pub const E_CALC_EXPRS: u32 = 1 << 24;
 pub const E_ROW_GAP_CALC: u32 = 1 << 25;
 /// `LayoutExtMask` bit for `Layout::column_gap` driven by a `calc()` expression.
 pub const E_COL_GAP_CALC: u32 = 1 << 26;
+/// `LayoutExtMask` bit for CSS Flex/Grid item visual order (`Layout::order`).
+pub const E_ORDER: u32 = 1 << 27;
 
 /// Combined `LayoutExtMask` bits for logical inline padding.
 pub const E_PAD_INLINE_ANY: u32 = E_PAD_INLINE_START | E_PAD_INLINE_END;
@@ -511,7 +535,8 @@ pub const E_LAYOUT_TABLE_BITS: u32 = E_DISPLAY
     | E_CONTAINER_TYPE
     | E_CALC_EXPRS
     | E_ROW_GAP_CALC
-    | E_COL_GAP_CALC;
+    | E_COL_GAP_CALC
+    | E_ORDER;
 
 // Overflow axis presence bits (`TypedStyle::overflow_axes`).
 pub(crate) const OV_X: u8 = 1 << 0;

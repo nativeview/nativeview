@@ -78,4 +78,12 @@ class CancelTracker final {
   std::deque<uint64_t> tombstone_order_;
 };
 
+/// Lazily initializes `slot` under `mu` and returns a shared reference to the tracker.
+[[nodiscard]] inline std::shared_ptr<CancelTracker> ensure_cancel_tracker(
+    std::mutex& mu, std::shared_ptr<CancelTracker>& slot) {
+  std::lock_guard<std::mutex> lock(mu);
+  if (!slot) slot = std::make_shared<CancelTracker>();
+  return slot;
+}
+
 }  // namespace nv::host

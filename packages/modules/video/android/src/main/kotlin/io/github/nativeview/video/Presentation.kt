@@ -5,6 +5,7 @@ import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.hybrid.VideoPlayerConfig
+import io.github.nativeview.mediafit.MediaFitPlacement
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
 
 /** A video presentation captured while the scene is acquired. No borrowed buffers escape. */
@@ -14,7 +15,25 @@ data class VideoPlayerSpec(
     val controls: Boolean,
     val posterUri: String,
     val initialSrc: String,
+    val positionX: Float = 0.5f,
+    val positionY: Float = 0.5f,
+    val viewX: Float = 0f,
+    val viewY: Float = 0f,
+    val viewW: Float = 1f,
+    val viewH: Float = 1f,
+    val pip: Boolean = false,
+    val pipRequestGen: Int = 0,
 ) {
+    fun toMediaFitFraming(): MediaFitPlacement.Framing = MediaFitPlacement.Framing(
+        SurfaceSizing.videoFitToImageFit(fit),
+        positionX,
+        positionY,
+        viewX,
+        viewY,
+        viewW,
+        viewH,
+    )
+
     companion object {
         fun capture(scene: SceneReader, table: TableReader, nodeIndex: Int): VideoPlayerSpec? {
             if (nodeIndex <= 0) return null
@@ -26,6 +45,14 @@ data class VideoPlayerSpec(
                 controls = table.bool(row, VideoPlayer.CONTROLS),
                 posterUri = scene.text(table, row, VideoPlayer.POSTER_URI).orEmpty(),
                 initialSrc = scene.text(table, row, VideoPlayer.INITIAL_SRC).orEmpty(),
+                positionX = table.f32(row, VideoPlayer.POSITION_X),
+                positionY = table.f32(row, VideoPlayer.POSITION_Y),
+                viewX = table.f32(row, VideoPlayer.VIEW_X),
+                viewY = table.f32(row, VideoPlayer.VIEW_Y),
+                viewW = table.f32(row, VideoPlayer.VIEW_W),
+                viewH = table.f32(row, VideoPlayer.VIEW_H),
+                pip = table.bool(row, VideoPlayer.PIP),
+                pipRequestGen = table.u32(row, VideoPlayer.PIP_REQUEST_GEN),
             )
         }
     }

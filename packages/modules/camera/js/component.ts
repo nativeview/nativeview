@@ -1,4 +1,6 @@
-export type NvCameraPreviewFit = 'cover' | 'contain' | 'fill';
+import { NvMediaSessionElement, parseNumAttr } from '@nativeview/host';
+
+export type NvCameraPreviewFit = 'cover' | 'contain' | 'fill' | 'none' | 'scale-down';
 export type NvCameraPreviewMirror = 'auto' | 'never' | 'always';
 export type NvCameraPreviewOrientation =
   | 'auto'
@@ -16,14 +18,31 @@ export const CAMERA_ORIENTATION_ATTR = 'data-nv-camera-orientation';
 export interface NvCameraPreviewProps {
   sessionId?: number;
   fit?: NvCameraPreviewFit;
+  positionX?: number;
+  positionY?: number;
+  viewX?: number;
+  viewY?: number;
+  viewW?: number;
+  viewH?: number;
   mirror?: NvCameraPreviewMirror;
   orientation?: NvCameraPreviewOrientation;
 }
 
-const OBSERVED_ATTRIBUTES = ['session-id', 'fit', 'mirror', 'orientation'] as const;
+const OBSERVED_ATTRIBUTES = [
+  'session-id',
+  'fit',
+  'position-x',
+  'position-y',
+  'view-x',
+  'view-y',
+  'view-w',
+  'view-h',
+  'mirror',
+  'orientation',
+] as const;
 
 function normalizeFit(value: string | null | undefined): NvCameraPreviewFit {
-  if (value === 'contain' || value === 'fill') return value;
+  if (value === 'contain' || value === 'fill' || value === 'none' || value === 'scale-down') return value;
   return 'cover';
 }
 
@@ -44,50 +63,53 @@ function normalizeOrientation(value: string | null | undefined): NvCameraPreview
   return 'auto';
 }
 
-const BaseHTMLElement: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
-
 /**
  * Light-DOM Custom Element `<nv-camera-preview>` mounting a native `<video autoplay playsinline muted>`
  * element bound to `@nativeview/camera`'s browser camera host (`Previews`) via `nvcamerapreview`
  * events.
  */
-export class NvCameraPreviewElement extends BaseHTMLElement {
+export class NvCameraPreviewElement extends NvMediaSessionElement<NvCameraPreviewFit> {
   static readonly observedAttributes: readonly string[] = OBSERVED_ATTRIBUTES;
 
   private _video: HTMLVideoElement | null = null;
-  private _sessionId = 0;
-  private _fit: NvCameraPreviewFit = 'cover';
+  private _positionX = 0.5;
+  private _positionY = 0.5;
+  private _viewX = 0;
+  private _viewY = 0;
+  private _viewW = 1;
+  private _viewH = 1;
   private _mirror: NvCameraPreviewMirror = 'auto';
   private _orientation: NvCameraPreviewOrientation = 'auto';
+
+  constructor() {
+    super('cover');
+  }
+
+  protected override normalizeFit(value: string | null | undefined): NvCameraPreviewFit {
+    return normalizeFit(value);
+  }
 
   get videoElement(): HTMLVideoElement | null {
     return this._video;
   }
 
-  get sessionId(): number {
-    return this._sessionId;
-  }
+  get positionX(): number { return this._positionX; }
+  set positionX(v: number) { if (Number.isFinite(v)) { this._positionX = v; this.syncVideoElement(); } }
 
-  set sessionId(value: number) {
-    const next = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
-    if (this._sessionId === next) return;
-    this._sessionId = next;
-    this.syncVideoElement();
-  }
+  get positionY(): number { return this._positionY; }
+  set positionY(v: number) { if (Number.isFinite(v)) { this._positionY = v; this.syncVideoElement(); } }
 
-  get fit(): NvCameraPreviewFit {
-    return this._fit;
-  }
+  get viewX(): number { return this._viewX; }
+  set viewX(v: number) { if (Number.isFinite(v)) { this._viewX = v; this.syncVideoElement(); } }
 
-  set fit(value: NvCameraPreviewFit) {
-    const next = normalizeFit(value);
-    if (this._fit === next) return;
-    this._fit = next;
-    this.syncVideoElement();
-  }
+  get viewY(): number { return this._viewY; }
+  set viewY(v: number) { if (Number.isFinite(v)) { this._viewY = v; this.syncVideoElement(); } }
+
+  get viewW(): number { return this._viewW; }
+  set viewW(v: number) { if (Number.isFinite(v)) { this._viewW = v; this.syncVideoElement(); } }
+
+  get viewH(): number { return this._viewH; }
+  set viewH(v: number) { if (Number.isFinite(v)) { this._viewH = v; this.syncVideoElement(); } }
 
   get mirror(): NvCameraPreviewMirror {
     return this._mirror;
@@ -133,6 +155,24 @@ export class NvCameraPreviewElement extends BaseHTMLElement {
       case 'fit':
         this._fit = normalizeFit(newValue);
         break;
+      case 'position-x':
+        this._positionX = parseNumAttr(newValue, 0.5);
+        break;
+      case 'position-y':
+        this._positionY = parseNumAttr(newValue, 0.5);
+        break;
+      case 'view-x':
+        this._viewX = parseNumAttr(newValue, 0);
+        break;
+      case 'view-y':
+        this._viewY = parseNumAttr(newValue, 0);
+        break;
+      case 'view-w':
+        this._viewW = parseNumAttr(newValue, 1);
+        break;
+      case 'view-h':
+        this._viewH = parseNumAttr(newValue, 1);
+        break;
       case 'mirror':
         this._mirror = normalizeMirror(newValue);
         break;
@@ -168,10 +208,28 @@ export class NvCameraPreviewElement extends BaseHTMLElement {
     video.dispatchEvent(new Event(CAMERA_PREVIEW_EVENT, { bubbles: true }));
   }
 
-  private syncVideoElement(): void {
+  protected override syncVideoElement(): void {
     const video = this._video;
     if (!video) return;
     video.style.objectFit = this._fit;
+    if (this._positionX !== 0.5 || this._positionY !== 0.5) {
+      video.style.objectPosition = `${Math.round(this._positionX * 1000) / 10}% ${Math.round(this._positionY * 1000) / 10}%`;
+    } else {
+      video.style.objectPosition = '';
+    }
+    const isFullVb = this._viewX === 0 && this._viewY === 0 && this._viewW === 1 && this._viewH === 1;
+    if (!isFullVb) {
+      const value = `xywh(${Math.round(this._viewX * 1000) / 10}% ${Math.round(this._viewY * 1000) / 10}% ${Math.round(Math.max(0, this._viewW) * 1000) / 10}% ${Math.round(Math.max(0, this._viewH) * 1000) / 10}%)`;
+      if (typeof video.style.setProperty === 'function') {
+        video.style.setProperty('object-view-box', value);
+      } else {
+        (video.style as unknown as Record<string, string>)['object-view-box'] = value;
+      }
+    } else if (typeof video.style.removeProperty === 'function') {
+      video.style.removeProperty('object-view-box');
+    } else {
+      delete (video.style as unknown as Record<string, string>)['object-view-box'];
+    }
     if (this._mirror === 'always') {
       video.style.scale = '-1 1';
     } else if (this._mirror === 'never') {

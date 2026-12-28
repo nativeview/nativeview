@@ -99,7 +99,7 @@ fn move_caret(
             }
             let field = st.focus.focused_node.unwrap_or(now.focus.field);
             let rect = (ctx.rect_of)(field).unwrap_or_default();
-            let caret = st.focus.caret_byte_index;
+            let caret = st.focus.caret_byte_index.raw();
             let (at, x) = caret_after(st, ctx, field, rect, step, extend, goal_x);
             goal = x;
             match at.filter(|&at| at != caret || st.focus.selection_range().is_some() && !extend) {
@@ -196,17 +196,21 @@ pub(super) fn handle_key(
             return DONE;
         }
         FocusedKeyAction::Paste => {
-            let Some(text) = clipboard.get_text() else {
-                return EditKeyOutcome::Ignored;
-            };
-            ask(
-                ctx,
-                region,
-                TextCommand::Paste,
-                range,
-                &sanitize_pasted_multiline(&text),
-            );
-            return DONE;
+            let mut pasted = false;
+            clipboard.with_text(&mut |opt| {
+                let Some(text) = opt else {
+                    return;
+                };
+                ask(
+                    ctx,
+                    region,
+                    TextCommand::Paste,
+                    range,
+                    &sanitize_pasted_multiline(text),
+                );
+                pasted = true;
+            });
+            return if pasted { DONE } else { EditKeyOutcome::Ignored };
         }
         FocusedKeyAction::Insert(ref text) if breaks || apart => {
             ask(ctx, region, TextCommand::Insert, range, text);

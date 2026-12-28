@@ -3,6 +3,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use nativeview_abi::DurationUs;
+
 use crate::{FilesystemBackend, StandardPathKind};
 
 /// Default bounded ring-buffer capacity for recorded filesystem operations.
@@ -59,7 +61,7 @@ pub struct FilesystemOpEntry {
     /// Byte count read/written (or reported metadata size).
     pub bytes: u64,
     /// Elapsed operation duration in microseconds.
-    pub duration_us: u64,
+    pub duration_us: DurationUs,
     /// Error description if the operation failed.
     pub error: Option<String>,
 }
@@ -203,7 +205,7 @@ impl FilesystemDevToolsRecorder {
             kind,
             path: path.into(),
             bytes,
-            duration_us,
+            duration_us: DurationUs(duration_us),
             error,
         });
         guard.revision = guard.revision.wrapping_add(1);
@@ -253,13 +255,7 @@ impl FilesystemDevToolsRecorder {
 
     /// Returns all currently retained entries in oldest-to-newest order.
     pub fn entries(&self) -> Vec<FilesystemOpEntry> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.inner).entries)
     }
 
     /// Returns aggregate operation statistics.

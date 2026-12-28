@@ -1,0 +1,42 @@
+---
+title: "Audio"
+type: how-to
+description: "Play audio clips at variable speeds, publish Now Playing controls, record with RMS metering, extract waveform peaks, and transcribe speech."
+order: 0
+---
+
+# Audio
+
+Play audio clips at variable speeds, publish OS Now Playing metadata, capture microphone audio with RMS metering, extract offline PCM waveform peaks, and run OS or browser speech recognition.
+
+## Play clips and control speed
+
+Call `capabilities` first to check which features the active host supports. Load PCM or WAV bytes with `load_clip`, then start playback with `play`. Adjust the playhead with `seek` and change speed with `set_rate` (1.0x, 1.5x, or 2.0x). Control playback gain with `set_volume`.
+
+<LangTabs>
+
+```rust file=../examples/play.rs region=play
+```
+
+```swift file=../examples/swift/main.swift region=play
+```
+
+```kotlin file=../examples/kotlin/Main.kt region=play
+```
+
+```dart file=../examples/dart/main.dart region=play
+```
+
+```cpp file=../examples/cpp/main.cpp region=play
+```
+
+```typescript file=../examples/typescript/main.ts region=play
+```
+
+</LangTabs>
+
+## Capture audio, waveform peaks, and speech
+
+Start microphone recording with `start_capture` and listen to `capture_meter` events for live RMS and peak levels. Call `stop_capture` to receive the recorded buffer. Pass raw PCM slices to `extract_peaks_pcm16_le_into` or `extract_peaks_f32_into` for zero-allocation offline waveform rendering.
+
+Call `start_speech` when `capabilities().speech_to_text` is true. Hosts without an OS recognizer (Linux, Windows, or browsers without Web Speech) report `speech_to_text = false` and return `Unsupported`.

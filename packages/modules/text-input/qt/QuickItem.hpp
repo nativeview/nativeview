@@ -11,6 +11,7 @@
 
 #include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
+#include <nv/text_input/rect.hpp>
 #include <nv/text_input/state.hpp>
 
 #include <QGuiApplication>
@@ -49,7 +50,8 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
 
   void sync_from_snapshot(const nv::text_input::TextInputSnapshot& snap, const nv::qt::QtTextStyle& style,
                           const QRectF& content_box, bool disabled,
-                          const nv::text_input::DecodedTextInputSpans* decoded_spans);
+                          const nv::text_input::DecodedTextInputSpans* decoded_spans,
+                          QQuickItem* root_item = nullptr);
 
   void set_content_box(const QRectF& content_box) {
     if (content_box_ != content_box) {
@@ -89,10 +91,12 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
 
   void apply_edit(const QString& text, int caret);
   void emit_selection_change();
+  void emit_selection_rect(uint32_t qstart, uint32_t qend, uint32_t qgen);
   void set_user_selection(int anchor, int caret);
 
   QtQuickTextInputComponent* owner_;
   nv::qt::QtHost* host_;
+  QQuickItem* root_item_ = nullptr;
   uint32_t id_;
   bool multiline_ = false;
   uint8_t effective_mode_ = NV_INPUT_MODE_TEXT;
@@ -101,6 +105,7 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   bool disabled_ = false;
   bool focused_ = false;
   bool listens_selection_change_ = false;
+  bool listens_selection_rect_ = false;
   uint32_t max_length_ = 0u;
   QString placeholder_;
   QString edit_;
@@ -115,6 +120,20 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   nv::qt::TextLayoutCache layout_cache_;
   nv::text_input::ControlledText control_;
   nv::text_input::ControlledSelection selection_;
+  nv::text_input::ControlledSelectionRect selection_rect_;
+  uint32_t current_rect_query_gen_ = 0u;
+  uint64_t edit_rev_ = 0u;
+  uint64_t layout_rev_ = 0u;
+  struct LiveRectCacheKey {
+    uint64_t edit_rev = 0u, layout_rev = 0u;
+    int anchor = 0, caret = 0;
+    QPointF origin;
+    QRectF content;
+    bool composing = false;
+    bool operator==(const LiveRectCacheKey&) const = default;
+  };
+  bool live_rect_cache_valid_ = false;
+  LiveRectCacheKey live_rect_cache_{};
   std::atomic<uint64_t> paint_count_{0u};
 };
 

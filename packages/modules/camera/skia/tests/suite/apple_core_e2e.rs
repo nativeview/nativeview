@@ -204,7 +204,7 @@ fn build_scene(session_id: u32) -> (NodeStore, SkiaBackend, Arc<CameraFrameHub>)
         .height(Length::points(160.0));
     tx.edit::<Visual>(preview).border_radius(24.0);
     tx.edit::<CameraPreviewTable>(preview)
-        .session_id(session_id)
+        .session_id(nativeview_camera::CameraSessionId(session_id))
         .fit(CameraResizeMode::Fill)
         .mirror(CameraMirrorMode::Auto)
         .orientation_lock(CameraOrientationLock::Auto);

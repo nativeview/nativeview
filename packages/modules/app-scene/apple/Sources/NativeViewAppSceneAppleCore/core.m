@@ -338,6 +338,7 @@ void nv_as_apple_core_shutdown(NativeViewAsAppleCore* core) {
   obs = st->displayObserver;
   st->displayObserver = nil;
   pthread_mutex_unlock(&st->mu);
+  nv_as_apple_clear_overlay(st);
   if (obs != nil) {
     [[NSNotificationCenter defaultCenter] removeObserver:obs];
     obs.owner = nil;

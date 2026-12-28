@@ -4,7 +4,7 @@
 use core::fmt;
 use std::sync::Arc;
 
-use nativeview_rpc::{Action, Procedure, Tag64, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX};
+use nativeview_rpc::{Action, DEFAULT_MAX_FORM_FIELDS, DEFAULT_RPC_PREFIX, Procedure, Tag64};
 
 use crate::cors::CorsPolicy;
 use crate::csrf::validate_same_origin_redirect;
@@ -73,6 +73,8 @@ impl FormRoute {
 /// Configuration for [`crate::Server`].
 #[derive(Clone)]
 pub struct ServerConfig {
+    /// Raw HTTP routes, middleware and telemetry.
+    pub http: crate::HttpRouter,
     /// URL path prefix for RPC procedures (default: `"/rpc"`).
     pub rpc_prefix: String,
     /// Hard maximum incoming request body size in bytes (default: `1 MiB`).
@@ -115,7 +117,8 @@ impl ServerConfig {
         path: impl Into<String>,
         success_redirect: impl Into<String>,
     ) -> Self {
-        self.form_routes.push(FormRoute::new::<P>(path, success_redirect));
+        self.form_routes
+            .push(FormRoute::new::<P>(path, success_redirect));
         self
     }
 
@@ -146,6 +149,7 @@ impl ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            http: Default::default(),
             rpc_prefix: DEFAULT_RPC_PREFIX.to_owned(),
             max_body_bytes: 1024 * 1024,
             max_form_fields: DEFAULT_MAX_FORM_FIELDS,
@@ -188,9 +192,5 @@ pub(crate) fn strip_rpc_prefix<'a>(path: &'a str, clean_prefix: &str) -> Option<
         let after = path.strip_prefix(clean_prefix)?;
         after.strip_prefix('/')?
     };
-    if rest.is_empty() {
-        None
-    } else {
-        Some(rest)
-    }
+    if rest.is_empty() { None } else { Some(rest) }
 }

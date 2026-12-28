@@ -25,6 +25,7 @@ import {
   SurfaceRole,
   encodeAppSceneCapabilitiesWire,
   encodeSurfaceBoundsUpdateWire,
+  type AppProgress,
   type AppSceneCapabilities,
   type AppSceneProvider,
   type DisplayInfo,
@@ -81,6 +82,8 @@ class MemoryAppSceneProvider implements AppSceneProvider {
   }
   setAppPresence(p: AppPresence): void { this.presence = p; }
   setAppBadge(_label: string | null): void {}
+  progress: AppProgress = { tag: 'Clear' };
+  setAppProgress(progress: AppProgress): void { this.progress = progress; }
   requestAppQuit(): void {}
   openSurface(spec: SurfaceOpenSpec): number {
     const id = this.nextId++;
@@ -176,6 +179,10 @@ test('AppSceneClient default registry and in-process provider', () => {
     assert.equal(sid, 1);
     client.setAppPresence(AppPresence.Accessory);
     assert.equal(provider.presence, AppPresence.Accessory);
+    client.setAppProgress({ tag: 'Warning', value: 42 });
+    assert.deepEqual(provider.progress, { tag: 'Warning', value: 42 });
+    client.setAppProgress({ tag: 'Clear' });
+    assert.deepEqual(provider.progress, { tag: 'Clear' });
     client.closeSurface(sid, true);
     assert.equal(provider.surfaces.size, 0);
   } finally {

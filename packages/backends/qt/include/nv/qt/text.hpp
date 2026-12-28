@@ -4,7 +4,9 @@
 #pragma once
 
 #include <nv/host/font_settings.hpp>
+#include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/text_selection.hpp>
 
 #include <QColor>
 #include <QFont>
@@ -91,7 +93,14 @@ class TextLayoutCache {
   }
 
   QSizeF paint(const QString& text, const QtTextStyle& style, qreal width, QPainter* painter = nullptr,
-               QPointF origin = {}, const QList<QTextLayout::FormatRange>& formats = {});
+               QPointF origin = {}, const QList<QTextLayout::FormatRange>& formats = {},
+               std::span<const host::TextHighlightSpan> highlights = {}, bool dark_scheme = false,
+               std::string_view utf8_source = {});
+
+  /// Maps a content-local point to the nearest UTF-16 code-unit offset in the cached layout.
+  [[nodiscard]] int hit_test_utf16(QPointF local) const noexcept;
+  /// Exact content-local selection touch handle geometry recorded during the last paint pass.
+  [[nodiscard]] const host::SelectionHandles& painted_handles() const noexcept { return painted_handles_; }
 
  private:
   QString text_;
@@ -102,6 +111,7 @@ class TextLayoutCache {
   QSizeF size_;
   int visible_ = 0;
   bool truncated_ = false;
+  host::SelectionHandles painted_handles_{};
 };
 
 /// Runtime paragraph measurer (`NvRuntimeMeasureParagraphFn` semantics): `para` laid out with
@@ -113,5 +123,10 @@ class TextLayoutCache {
 /// `(x, y)` inside `box_width` to the owning run's `NodeId`, or `0` on miss / trailing whitespace /
 /// `HIDDEN` run.
 [[nodiscard]] uint32_t hit_test_paragraph(const NvTextParagraphView& para, float box_width, float x, float y);
+
+/// Runtime paragraph placeholder layout (`NvRuntimeLayoutParagraphPlaceholdersFn` semantics).
+void layout_paragraph_placeholders(const NvTextParagraphView& para, float max_width,
+                                   NvPlaceholderLayout* out_places, uint32_t out_cap,
+                                   uint32_t* out_count, float* out_width, float* out_height);
 
 }  // namespace nv::qt

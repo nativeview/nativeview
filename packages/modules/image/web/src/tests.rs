@@ -594,4 +594,5 @@ fn intrinsic_dimensions_emit_auto_cross_axis_only_for_single_axis_constraints() 
     let free = css_for_node(&|_tx, _n| {});
     assert!(!free.contains("height:auto;"), "unconstrained img must not emit height:auto: {free}");
     assert!(!free.contains("width:auto;"), "unconstrained img must not emit width:auto: {free}");
+    assert!(free.contains("aspect-ratio:2560/1600;"), "must reserve aspect-ratio box: {free}");
 }

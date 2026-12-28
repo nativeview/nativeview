@@ -30,6 +30,45 @@ pub enum PointerEvents {
     None = 1,
 }
 
+/// Edge-triggered 2-bit programmatic focus-request token (`None = 0`, cycling `A -> B -> C -> A`
+/// on every request) packing into the last 2 free bits of [`Interaction`] with zero word growth.
+///
+/// Hosts compare the committed token against the last token consumed for that `NodeId`: any
+/// transition to a different non-`None` token focuses the node once without mutating or polluting
+/// declarative `autofocus`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
+pub enum FocusRequestToken {
+    /// No programmatic focus request pending.
+    #[default]
+    None = 0,
+    /// Focus request generation 1.
+    A = 1,
+    /// Focus request generation 2.
+    B = 2,
+    /// Focus request generation 3.
+    C = 3,
+}
+
+impl FocusRequestToken {
+    /// Advances to the next non-`None` token (`None|C -> A -> B -> C`), guaranteeing a diff on
+    /// repeated programmatic focus requests to the same node.
+    #[inline]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::None | Self::C => Self::A,
+            Self::A => Self::B,
+            Self::B => Self::C,
+        }
+    }
+
+    /// Returns `true` when this token represents an active programmatic focus request.
+    #[inline]
+    pub const fn is_some(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 word_flags! {
     /// CSS `touch-action`: the touch / pen gestures the core gesture arena may take over from a
     /// contact that starts on this node. The effective value of a contact intersects the values
@@ -103,6 +142,10 @@ pub struct Interaction {
     /// Disables user interaction and marks the node disabled in semantics/state rules.
     #[effect(semantics, events, paint)]
     pub disabled: bool,
+    /// Author-settable HTML `inert`: makes this node and its entire subtree non-interactive,
+    /// unfocusable, and hidden from assistive technologies.
+    #[effect(semantics, events, paint)]
+    pub inert: bool,
     /// Allows this node to receive keyboard/programmatic focus.
     #[effect(semantics, events)]
     pub focusable: bool,
@@ -121,6 +164,9 @@ pub struct Interaction {
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
     pub autofocus: bool,
+    /// Edge-triggered programmatic focus-request token (2 bits, zero word growth).
+    #[effect(semantics, events)]
+    pub focus_request: FocusRequestToken,
     /// A primary press inside this node keeps focus where it is (HTML `mousedown`
     /// `preventDefault`): listbox options and other popup items that must never steal focus
     /// from their combobox / trigger.
@@ -250,14 +296,41 @@ impl HitOutset {
 
 const _: () = {
     // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
+    // `inert` (1 bit) packs into W1 (`semantics|events|paint`) alongside `disabled` (2/32 bits);
     // `capture_mode` (1 bit), `touch_action` (4 bits), `autofocus` (1 bit),
-    // `keep_focus_on_press` (1 bit), `pointer_events` (2 bits), `captures_text_keys` (1 bit),
-    // `roving_focus_group` (1 bit), and `global_key_target` (1 bit) pack into the existing
-    // `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 30/32
-    // bits, 0 extra words; the four `hit_outset_*` sides fill W4 (5 words total,
-    // `[INV:interaction-zero-word-growth]`).
+    // `focus_request` (2 bits), `keep_focus_on_press` (1 bit), `pointer_events` (2 bits),
+    // `captures_text_keys` (1 bit), `roving_focus_group` (1 bit), and `global_key_target` (1 bit)
+    // pack into the existing `semantics|events` word alongside `focusable` (1 bit) and
+    // `tab_index` (17 bits) — 32/32 bits, 0 extra words; the four `hit_outset_*` sides fill W4
+    // (5 words total, `[INV:interaction-zero-word-growth]`).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
+
+/// Typed explicit HTML/focus tab index (`ControlCoreAttrs::tab_index`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabIndex(pub i16);
+
+impl TabIndex {
+    /// Returns the raw signed `i16` tab index.
+    #[inline(always)]
+    pub const fn raw(self) -> i16 {
+        self.0
+    }
+
+    /// Returns the raw signed `i16` tab index.
+    #[inline(always)]
+    pub const fn get(self) -> i16 {
+        self.0
+    }
+}
+
+impl From<i16> for TabIndex {
+    #[inline(always)]
+    fn from(v: i16) -> Self {
+        Self(v)
+    }
+}
 
 /// Which control semantics a node's core [`Accessibility`] / [`Interaction`] rows already own, so a
 /// control leaf emits its own fallback (role, label, disabled, focus order) only where they do not.
@@ -274,7 +347,7 @@ pub struct ControlCoreAttrs {
     /// `Interaction::focusable` (`true` without an `Interaction` row).
     pub focusable: bool,
     /// `Interaction::tab_index`.
-    pub tab_index: Option<i16>,
+    pub tab_index: Option<TabIndex>,
 }
 
 impl ControlCoreAttrs {
@@ -291,7 +364,7 @@ impl ControlCoreAttrs {
             effective_disabled: row_disabled || disabled,
             label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
             focusable: inter.as_ref().is_none_or(|i| i.focusable()),
-            tab_index: inter.as_ref().and_then(|i| i.tab_index()),
+            tab_index: inter.as_ref().and_then(|i| i.tab_index()).map(TabIndex),
         }
     }
 }
@@ -315,23 +388,84 @@ mod tests {
         tx.edit::<Interaction>(n)
             .captures_text_keys(true)
             .roving_focus_group(true)
-            .global_key_target(true);
+            .global_key_target(true)
+            .inert(true);
         tx.commit_into(&mut changes);
 
         let row = store.row::<Interaction>(n);
         assert!(row.captures_text_keys());
         assert!(row.roving_focus_group());
         assert!(row.global_key_target());
+        assert!(row.inert());
         assert!(!row.focusable());
         assert!(!row.disabled());
 
         let mut tx = store.tx();
-        tx.edit::<Interaction>(n).roving_focus_group(false);
+        tx.edit::<Interaction>(n).roving_focus_group(false).inert(false);
         tx.commit_into(&mut changes);
         let row = store.row::<Interaction>(n);
         assert!(row.captures_text_keys());
         assert!(!row.roving_focus_group());
         assert!(row.global_key_target());
+        assert!(!row.inert());
+    }
+
+    #[test]
+    fn focus_request_token_round_trips_wraparound_and_preserves_adjacent_fields() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let n = {
+            let mut tx = store.tx();
+            let id = tx.create();
+            tx.commit_into(&mut changes);
+            id
+        };
+        assert_eq!(store.try_row::<Interaction>(n).map(|r| r.focus_request()), None);
+
+        // Verify next() cycle: None -> A -> B -> C -> A.
+        let cycle = [
+            FocusRequestToken::None,
+            FocusRequestToken::A,
+            FocusRequestToken::B,
+            FocusRequestToken::C,
+        ];
+        assert_eq!(FocusRequestToken::None.next(), FocusRequestToken::A);
+        assert_eq!(FocusRequestToken::A.next(), FocusRequestToken::B);
+        assert_eq!(FocusRequestToken::B.next(), FocusRequestToken::C);
+        assert_eq!(FocusRequestToken::C.next(), FocusRequestToken::A);
+
+        for tab_idx in [None, Some(i16::MIN), Some(-1), Some(0), Some(i16::MAX)] {
+            for &tok in &cycle {
+                let mut tx = store.tx();
+                tx.edit::<Interaction>(n)
+                    .disabled(true)
+                    .inert(true)
+                    .focusable(true)
+                    .tab_index(tab_idx)
+                    .autofocus(true)
+                    .keep_focus_on_press(true)
+                    .pointer_events(Some(PointerEvents::None))
+                    .captures_text_keys(true)
+                    .roving_focus_group(true)
+                    .global_key_target(true)
+                    .focus_request(tok);
+                tx.commit_into(&mut changes);
+
+                let row = store.row::<Interaction>(n);
+                assert_eq!(row.focus_request(), tok);
+                assert_eq!(row.focus_request().is_some(), tok != FocusRequestToken::None);
+                assert_eq!(row.tab_index(), tab_idx);
+                assert!(row.disabled());
+                assert!(row.inert());
+                assert!(row.focusable());
+                assert!(row.autofocus());
+                assert!(row.keep_focus_on_press());
+                assert_eq!(row.pointer_events(), Some(PointerEvents::None));
+                assert!(row.captures_text_keys());
+                assert!(row.roving_focus_group());
+                assert!(row.global_key_target());
+            }
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@
 mod cells;
 mod data;
 mod focus;
+mod sections;
 mod theme;
 mod ui;
 

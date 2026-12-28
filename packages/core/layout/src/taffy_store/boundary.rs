@@ -22,6 +22,7 @@ use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{Baselines, LayoutInput, RunMode, SizingMode};
 
+use super::concentric::ConcentricParent;
 use super::container::scope::{ActiveContainer, ContainerScope, scope_with_anchors};
 use super::responsive::{RuleLists, responsive_rules_any};
 use super::view::LayoutView;
@@ -139,6 +140,7 @@ pub(super) struct BoundaryRecord {
     pub(super) layout: BoundaryLayoutInfo,
     pub(super) layout_valid: bool,
     pub(super) parent_origin: (f32, f32),
+    pub(super) enclosing_concentric: ConcentricParent,
     pub(super) hoisted: bool,
     pub(super) round_valid: bool,
 }
@@ -406,6 +408,8 @@ impl TaffyStoreLayout {
                 resp_pass_gen: self.resp_pass_gen,
                 cache_gen: None,
                 boxes: &mut self.boxes,
+                placeholder_meta: Some(&mut self.placeholder_meta),
+                placeholder_scratch: Some(&mut self.placeholder_scratch),
                 box_edges: None,
                 hoisted: Some(&mut self.hoisted),
                 box_children: &self.box_children,
@@ -438,6 +442,7 @@ impl TaffyStoreLayout {
         self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
         self.changed_rects.clear();
         self.all_rects_changed = false;
+        self.concentric.begin_pass(store.capacity(), true);
         let mut envs_changed = false;
         for i in 0..count {
             let b = self.dirty_boundaries[i];
@@ -458,6 +463,7 @@ impl TaffyStoreLayout {
                 b,
                 rec.parent_origin,
                 enclosing,
+                rec.enclosing_concentric,
                 rec.hoisted,
                 interaction,
             );

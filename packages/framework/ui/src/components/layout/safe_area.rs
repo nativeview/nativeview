@@ -4,17 +4,20 @@
 
 use nativeview_abi::EdgeInsets;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-pub use nativeview_view::{
-    use_display_cutout, use_safe_area_insets, use_window_display_cutout,
-    use_window_safe_area_insets, DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags,
-    DisplayCutoutKind, NvDisplayCutoutRect, SafeArea, SafeAreaEdges, SafeAreaInsets,
-};
 use nativeview_view::{
-    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View,
+    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, TraitValueScope, View, component,
+};
+pub use nativeview_view::{
+    BrowserViewportAlignment, DisplayCornerRadii, DisplayCutout, DisplayCutoutEdge,
+    DisplayCutoutFlags, DisplayCutoutKind, FoldableDisplayMode, NvDisplayCutoutRect,
+    SafariToolbarMode, SafeArea, SafeAreaEdges, SafeAreaInsets, ScreenOrientationKind,
+    use_browser_viewport_alignment, use_display_corner_radii, use_display_cutout,
+    use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
+    use_window_safe_area_insets,
 };
 
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, AppShellRecipe, AppShellRecipeProps, AppShellSlots,
+    AppShellRecipe, AppShellRecipeProps, AppShellSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 
 /// Safe-by-default root application shell (`100% × 100%`, edge-to-edge canvas background) with

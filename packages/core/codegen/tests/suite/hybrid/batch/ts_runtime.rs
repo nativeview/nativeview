@@ -213,7 +213,7 @@ fn ts_wasm32_batch_bidirectional_memory_grow_and_adversarial() {
         return;
     }
     let Some(wasm_rustc) = Rustc::locate_wasm32() else {
-        eprintln!("SKIP: wasm32-unknown-unknown target unavailable");
+        nativeview_test_support::skip("wasm32", "wasm32-unknown-unknown target unavailable");
         return;
     };
 

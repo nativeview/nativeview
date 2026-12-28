@@ -15,10 +15,12 @@ use crate::spec::{
     MediaPickerCapabilities, MediaPickerOptions, PickedMedia, SystemCaptureOptions,
 };
 
+use crate::table::MediaPickerId;
+
 /// Snapshot of an active embedded inline picker session in [`MemoryMediaPicker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoryEmbeddedSessionSnapshot {
-    pub picker_id: u32,
+    pub picker_id: MediaPickerId,
     pub owner_surface: SurfaceToken,
     pub options: EmbeddedPickerOptions,
     pub selected: Vec<PickedMedia>,
@@ -218,7 +220,7 @@ impl MediaPickerBackend for MemoryMediaPicker {
         g.sessions.insert(
             id,
             MemoryEmbeddedSessionSnapshot {
-                picker_id: id,
+                picker_id: MediaPickerId(id),
                 owner_surface: surface,
                 options: opts,
                 selected: Vec::new(),

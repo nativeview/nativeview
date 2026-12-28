@@ -41,14 +41,6 @@ internal fun buildGlassClipShape(borderRadiusDp: Float, continuousCorners: Boole
         }
     }
 
-private fun argbToPackedRgba(argb: Int): Int {
-    val a = (argb ushr 24) and 0xFF
-    val r = (argb ushr 16) and 0xFF
-    val g = (argb ushr 8) and 0xFF
-    val b = argb and 0xFF
-    return (a shl 24) or (b shl 16) or (g shl 8) or r
-}
-
 /**
  * Standalone Jetpack Compose Liquid Glass container (`NvGlass`) backed by [NvGlassSurfaceView]
  * (shared O(1) backdrop blur pyramid + Android 13+ AGSL lens refraction shader, 0 Hz at rest) on
@@ -95,7 +87,7 @@ fun NvGlass(
             .mergeSpacingDp(mergeSpacingDp)
             .opacity(opacity)
         if (tintArgb != null) {
-            builder.tintRgba(argbToPackedRgba(tintArgb))
+            builder.tintRgba(Rgba.fromArgb(tintArgb))
         }
         builder.build()
     }

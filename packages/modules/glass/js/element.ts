@@ -1,3 +1,4 @@
+import { BaseHTMLElement, parseBoolAttr, parseNumAttr } from '@nativeview/host';
 import { NvGlassPolicy } from '../ts/nv_glass_policy.generated.ts';
 import { NvGlassVariant } from '../ts/nv_glass_tables.generated.ts';
 import {
@@ -7,24 +8,6 @@ import {
   sanitizeMergeSpacing,
   type GlassVariantInput,
 } from './optics.ts';
-
-function parseBoolAttr(value: string | null, defaultValue: boolean): boolean {
-  if (value === null) return defaultValue;
-  const lower = value.trim().toLowerCase();
-  if (lower === 'false' || lower === '0' || lower === 'no') return false;
-  return true;
-}
-
-function parseNumAttr(value: string | null, defaultValue: number): number {
-  if (value === null || value.trim() === '') return defaultValue;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : defaultValue;
-}
-
-const BaseHTMLElement: typeof HTMLElement =
-  typeof HTMLElement !== 'undefined'
-    ? HTMLElement
-    : (class {} as unknown as typeof HTMLElement);
 
 /**
  * Light-DOM Custom Element `<nv-glass>` rendering a Liquid Glass material container with CSS

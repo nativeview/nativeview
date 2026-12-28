@@ -17,8 +17,7 @@ use nativeview_backend_tui::{
 use nativeview_compositor::{CompositorTableSystem, PluginPaintPhase};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_particles::{
-    read_particle_config, EmissionMode, Particle, ParticlePool, ParticleShape, Particles,
-    TickDemand,
+    read_particle_config, EmissionMode, Particle, ParticleShape, Particles, TickDemand,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::Layout;
@@ -26,21 +25,7 @@ use nativeview_tables::tables::Layout;
 const CELL_LOGICAL_W: f32 = 8.0;
 const CELL_LOGICAL_H: f32 = 16.0;
 
-struct TuiNodeEmitter {
-    pool: ParticlePool,
-    last_tick: Option<Instant>,
-    active_cache: bool,
-}
-
-impl TuiNodeEmitter {
-    fn new(node: NodeId) -> Self {
-        Self {
-            pool: ParticlePool::with_salt(u64::from(node.raw())),
-            last_tick: None,
-            active_cache: false,
-        }
-    }
-}
+use nativeview_particles::TimedNodeEmitter as TuiNodeEmitter;
 
 /// [`TuiTableSystem`] rendering [`Particles`] (`nv.particles`) as colored Unicode/Braille cells.
 #[derive(Clone, Default)]

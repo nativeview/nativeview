@@ -4,7 +4,7 @@
 pub use nativeview_resources::external_frame::{
     CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease, ExternalTextureId,
     FrameBackingKind, FrameBackpressureGate, FrameColorRange, FrameColorSpace, FramePermit,
-    FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot, NvFrameMapCpuFn, NvFramePlane,
+    FramePixelFormat, FrameSourceId, FrameTransfer, FrameWakeFn, LatestFrameSlot, NvFrameMapCpuFn, NvFramePlane,
     NvFrameReleaseFn, NvFrameRetainFn, NvFrameUnmapCpuFn, NvMappedPlane, NvVideoFrame,
     OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES, MAX_IN_FLIGHT_FRAMES,
     NV_FRAME_FLAG_CPU_MAPPABLE, NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED,

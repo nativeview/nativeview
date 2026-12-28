@@ -341,6 +341,119 @@ let avatar = TypedStyle::new()
 
 `clip_path` and `border_shape` compose. When a node has both and clips its children, content is visible only where the two shapes overlap. Each is a separate style property, so removing one keeps the other.
 
+## Cutout masks
+
+Use `MaskImage::cutout` or `MaskImage::cutout_one` to punch transparent holes through a node and its children. Unlike an opaque border painted in the background color, a cutout stays transparent over gradients, blurred glass, and hover fills.
+
+<LangOnly lang="rust">
+
+```rust title="Punching a circular hole out of a surface" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=cutout_mask_direct
+```
+
+</LangOnly>
+
+Pass any `BoxShape` to a cutout mask, including circles, stadiums, and responsive shapes built with `DimCoord`. Remove an active mask by setting `mask_none()` on the style.
+
+### Overlapping avatar groups
+
+`AvatarGroup` uses cutout masks to carve a transparent crescent out of each avatar so the next circle sits in clean negative space. Pass `AvatarItem` values when each person has a portrait view, or pass `names` for initials.
+
+<LangOnly lang="rust">
+
+```rust title="Avatar stack with transparent crescent cutouts" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=cutout_avatar_group
+```
+
+</LangOnly>
+
+| Prop | Effect |
+| :--- | :--- |
+| `overlap_ratio` | Fraction of the avatar diameter overlapping the previous circle (`0.0..=0.75`). |
+| `cutout_gap` | Transparent crescent width between adjacent circles in logical pixels. |
+| `extra_count` | Additional people folded into the trailing `+N` overflow circle without remounting existing portraits. |
+| `direction` | Optional layout direction override; mirrors overlaps and cutouts automatically in RTL. |
+
+### Corner badges with cutouts
+
+`BadgeAnchor` places a floating badge on a logical corner of an icon or avatar and punches a matching transparent cutout through the anchor. Pick a corner with `BadgeAnchorPlacement`, which mirrors horizontally in RTL layouts.
+
+<LangOnly lang="rust">
+
+```rust title="Notification dot punching through a bell icon" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=badge_anchor_cutout
+```
+
+</LangOnly>
+
+| Placement | LTR corner | RTL corner |
+| :--- | :--- | :--- |
+| `BadgeAnchorPlacement::TopEnd` | Top-right | Top-left |
+| `BadgeAnchorPlacement::BottomEnd` | Bottom-right | Bottom-left |
+| `BadgeAnchorPlacement::TopStart` | Top-left | Top-right |
+| `BadgeAnchorPlacement::BottomStart` | Bottom-left | Bottom-right |
+
+Set `cutout_gap` to derive the transparent halo automatically from `badge_size`. Pass `cutout_radius` instead when you need an explicit pixel radius. For wider count pills, pass `badge_width` so the cutout becomes a centered stadium. When `visible` turns `false`, both the badge and the cutout disappear, restoring the full anchor geometry.
+
+## Concentric nested radii
+
+Nested surfaces look balanced when each inner corner shares a center with the enclosing container. Call `rounded_concentric()` on a child style to derive each corner's radius automatically from the nearest rounded ancestor and the child's inset.
+
+When a nested control needs a minimum corner curve even far from the outer edge, call `rounded_concentric_min(floor)` instead. To compute an inner radius explicitly in Rust, call `Radius::inner(outer, inset)` or `Radius::inner_min(outer, inset, min)`.
+
+For bottom bars and edge-hugging chrome on rounded screens, read the hardware screen corners with `use_display_corner_radii()`.
+
+<LangOnly lang="rust">
+
+```rust title="Floating pill dock matched to display and container corners" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=concentric_nested_radii
+```
+
+</LangOnly>
+
+| Helper | Behavior |
+| :--- | :--- |
+| `rounded_concentric()` | Computes each corner radius from the enclosing container radius minus the edge inset. |
+| `rounded_concentric_min(floor)` | Computes concentric corner radii while keeping each corner at least `floor` pixels. |
+| `Radius::inner(outer, inset)` | Pure `const fn` returning `(outer - inset).max(0.0)`. |
+| `Radius::inner_min(outer, inset, min)` | Pure `const fn` returning `(outer - inset).max(min.min(outer))` (clamping `min` to `outer` and returning `0.0` when `outer <= 0.0`). |
+| `use_display_corner_radii()` | Reactive hook returning the current window's hardware `DisplayCornerRadii`. |
+
+In utility strings, `rounded-concentric` enables concentric rounding on any node. Setting an explicit corner radius later in the same style overrides concentric mode.
+
+### Continuous squircle icon tiles
+
+`IconTile` pairs a continuous squircle container with a centered monochrome `Icon` and an automatic light or dark palette. By default it uses `rounded_concentric_min` with a proportional floor so tiles stay softly rounded inside deep card layouts.
+
+<LangOnly lang="rust">
+
+```rust title="Tinted squircle icon tiles for list rows" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=icon_tile_squircle
+```
+
+</LangOnly>
+
+### Rounded screen frames
+
+Wrap a root view or device preview in `RoundedScreen` to clip content to the active display corners and pass those corners to nested controls. Descendants that call `use_display_corner_radii()` inherit the screen corners automatically.
+
+Style inner cards with `rounded_concentric()` or `rounded_concentric_min(12.0)` so each corner stays concentric with the outer screen frame.
+
+<LangOnly lang="rust">
+
+```rust title="Rounded screen frame with a concentric inner card" file=../../../examples/nativeview-docs-site/snippets/rounded_drawer.rs region=rounded_screen
+```
+
+</LangOnly>
+
+## Rounded dashed borders
+
+Standard dashed borders can leave uneven gaps where a closed loop meets its starting point. Combine `BorderStyle::Dashed` with `border_dash(DashPattern::rounded_even(dash, gap))` to paint round-capped dashes spaced evenly around the full perimeter of a circle, pill, or rounded rectangle.
+
+<LangOnly lang="rust">
+
+```rust title="Evenly distributed rounded-dash invite ring and avatar ring" file=../../../examples/nativeview-docs-site/snippets/cutouts_and_concentric.rs region=dashed_ring_even
+```
+
+</LangOnly>
+
+On `Avatar`, pass `AvatarRing::dashed()` to wrap a portrait in a concentric rounded-dash ring with a transparent inner gap.
+
 ## How Shapes Render on Each Platform
 
 Shapes resolve to path geometry in one shared Rust implementation, so each platform draws the same outline from the same numbers:

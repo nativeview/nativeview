@@ -8,11 +8,49 @@ use crate::schema::export::GeneratedFile;
 
 use super::{CXX, render_with_cap};
 
+/// Zero-cost `#[repr(transparent)]` menu item identifier for pack-direct conformance vectors.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MenuItemId(pub u32);
+
+impl MenuItemId {
+    /// Returns the underlying `u32` menu item identifier.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl core::fmt::Display for MenuItemId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Zero-cost `#[repr(transparent)]` byte length for conformance test payloads.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PayloadByteLen(pub usize);
+
+impl PayloadByteLen {
+    /// Returns the underlying `usize` byte length.
+    #[inline(always)]
+    pub const fn as_usize(self) -> usize {
+        self.0
+    }
+}
+
+impl core::fmt::Display for PayloadByteLen {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Expected state of one realized native OS menu item.
 #[derive(Debug, Clone)]
 pub struct PackDirectExpectedMenuItem {
     /// Stable menu item identifier.
-    pub item_id: u32,
+    pub item_id: MenuItemId,
     /// Expected realized item label/title.
     pub label: &'static str,
     /// Expected enabled state.
@@ -39,7 +77,7 @@ pub struct PackDirectConformanceVectors {
     /// UTF-8 clipboard round-trip payload bytes.
     pub clipboard_utf8_bytes: Vec<u8>,
     /// Length of the >16 KiB clipboard round-trip payload.
-    pub clipboard_large_len: usize,
+    pub clipboard_large_len: PayloadByteLen,
     /// Embedded-NUL clipboard payload bytes that must be rejected.
     pub clipboard_nul_bytes: Vec<u8>,
     /// All `StandardPathKind` discriminants verified against `filesystem::standard_path`.
@@ -64,7 +102,11 @@ fn validate(v: &PackDirectConformanceVectors) -> Result<(), CodegenError> {
         s.bytes()
             .all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\'' | b'\\'))
     };
-    let bad = |msg: String| Err(CodegenError::validation(format!("pack direct conformance: {msg}")));
+    let bad = |msg: String| {
+        Err(CodegenError::validation(format!(
+            "pack direct conformance: {msg}"
+        )))
+    };
     for h in &v.hosts {
         if !plain(h) {
             return bad(format!("host `{h}` needs escaping"));
@@ -83,10 +125,16 @@ fn validate(v: &PackDirectConformanceVectors) -> Result<(), CodegenError> {
             return bad(format!("invalid menu case `{name}` needs escaping"));
         }
         if bytes.is_empty() {
-            return bad(format!("invalid menu case `{name}` wire payload must be non-empty"));
+            return bad(format!(
+                "invalid menu case `{name}` wire payload must be non-empty"
+            ));
         }
     }
-    for item in v.expected_menu_initial.iter().chain(v.expected_menu_patched.iter()) {
+    for item in v
+        .expected_menu_initial
+        .iter()
+        .chain(v.expected_menu_patched.iter())
+    {
         if !plain(item.label) {
             return bad(format!("menu label `{}` needs escaping", item.label));
         }
@@ -103,6 +151,12 @@ pub fn generate_pack_direct_conformance_files(
     module_headers: &[&str],
 ) -> Result<Vec<GeneratedFile>, CodegenError> {
     validate(v)?;
-    let path = format!("{CXX}/tests/support/include/nv/host/testing/pack_direct_conformance.generated.hpp");
-    Ok(vec![render_with_cap(&CxxPackDirectConformance { v, module_headers }, path, 256 * 1024)?])
+    let path = format!(
+        "{CXX}/tests/support/include/nv/host/testing/pack_direct_conformance.generated.hpp"
+    );
+    Ok(vec![render_with_cap(
+        &CxxPackDirectConformance { v, module_headers },
+        path,
+        256 * 1024,
+    )?])
 }

@@ -337,3 +337,213 @@ fn rust_text_measurer_swaps_and_resets() {
     rt.tick(0.0).unwrap();
     assert_ne!(height(&rt), 12.0);
 }
+
+#[test]
+fn c_abi_placeholder_measurer_drives_wrapped_rtl_boxes_and_zero_width_placeholder() {
+    use nativeview_abi::{NvPlaceholderLayout, TextRunFlags};
+    use nativeview_tables::tables::{Direction, Display};
+
+    unsafe extern "C" fn measure_ph(
+        ctx: *mut c_void,
+        paragraph: *const NvTextParagraphView,
+        _max_width: f32,
+        out_w: *mut f32,
+        out_h: *mut f32,
+    ) {
+        // SAFETY: `ctx` is an `AtomicUsize`; pointers are runtime-owned for the call.
+        unsafe {
+            (*ctx.cast::<AtomicUsize>()).fetch_add(1, Ordering::Relaxed);
+            let _ = &*paragraph;
+            *out_w = 140.0;
+            *out_h = 44.0;
+        }
+    }
+
+    unsafe extern "C" fn layout_ph(
+        _ctx: *mut c_void,
+        paragraph: *const NvTextParagraphView,
+        max_width: f32,
+        out_places: *mut NvPlaceholderLayout,
+        out_cap: u32,
+        out_count: *mut u32,
+        out_w: *mut f32,
+        out_h: *mut f32,
+    ) {
+        // SAFETY: Runtime-owned buffers for the synchronous layout call.
+        unsafe {
+            let view = &*paragraph;
+            let runs = paragraph_runs(view);
+            let rtl = view.base_direction == nativeview_abi::NV_BASE_DIR_RTL;
+            let mut n = 0u32;
+            for r in runs {
+                if !r.run_flags.contains(TextRunFlags::PLACEHOLDER) { continue; }
+                if n < out_cap && !out_places.is_null() {
+                    let (x, y) = if rtl {
+                        (212.0 - n as f32 * 96.0, 2.0)
+                    } else if n == 0 {
+                        (44.0, 2.0)
+                    } else {
+                        (18.0, 28.0)
+                    };
+                    *out_places.add(n as usize) = NvPlaceholderLayout {
+                        node_id: r.node_id,
+                        x,
+                        y,
+                        width: r.font_size,
+                        height: r.line_height,
+                    };
+                    n += 1;
+                }
+            }
+            *out_count = n;
+            *out_w = if max_width.is_finite() { max_width.min(260.0) } else { 260.0 };
+            *out_h = if rtl { 26.0 } else { 52.0 };
+        }
+    }
+
+    let s = Surface::new();
+    let calls = AtomicUsize::new(0);
+    let ctx = (&raw const calls).cast_mut().cast::<c_void>();
+    // SAFETY: Live handle; `calls` outlives the registration (cleared below).
+    assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, Some(measure_ph), None, ctx) }, OK);
+    assert_eq!(unsafe { (s.api.set_paragraph_placeholder_measurer)(s.h, Some(layout_ph), std::ptr::null_mut()) }, OK);
+
+    // 1. Wrapped LTR paragraph with 2 inline widgets (including a 0-width placeholder!).
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (para, w0, w1, w_zero) = {
+        let mut tx = store.tx();
+        let para = tx.create();
+        tx.edit::<Layout>(para).width(Length::points(180.0));
+        tx.edit::<Typography>(para).font_size(16.0);
+        tx.edit::<TextContent>(para).text("");
+        let t1 = tx.create();
+        tx.edit::<Layout>(t1).display(Display::Inline);
+        tx.edit::<TextContent>(t1).text("Press ");
+        let w0 = tx.create();
+        tx.edit::<Layout>(w0).display(Display::InlineBlock).width(Length::points(48.0)).height(Length::points(20.0));
+        let t2 = tx.create();
+        tx.edit::<Layout>(t2).display(Display::Inline);
+        tx.edit::<TextContent>(t2).text(" then ");
+        let w1 = tx.create();
+        tx.edit::<Layout>(w1).display(Display::InlineBlock).width(Length::points(52.0)).height(Length::points(20.0));
+        let w_zero = tx.create();
+        tx.edit::<Layout>(w_zero).display(Display::InlineBlock).width(Length::points(0.0)).height(Length::points(16.0));
+        tx.set_children(para, &[t1, w0, t2, w1, w_zero]);
+        tx.set_children(NodeId::ROOT, &[para]);
+        tx.commit_into(&mut changes);
+        (para, w0, w1, w_zero)
+    };
+    let mut enc = WireEncoder::default();
+    s.submit(&encode(&store, &changes, &mut enc));
+
+    let rect_of = |id: NodeId| {
+        let v = s.acquire();
+        // SAFETY: Scene lock held until `release()`.
+        let r = unsafe { *v.rects.add(id.index()) };
+        s.release();
+        r
+    };
+    let r0 = rect_of(w0);
+    let r1 = rect_of(w1);
+    let rz = rect_of(w_zero);
+    assert_eq!((r0.x, r0.y, r0.width, r0.height), (44.0, 2.0, 48.0, 20.0));
+    assert_eq!((r1.x, r1.y, r1.width, r1.height), (18.0, 28.0, 52.0, 20.0));
+    assert_eq!(rz.width, 0.0, "0-width placeholder must not zero out paragraph layout");
+    assert!(rect_of(para).height >= 50.0, "paragraph must keep native measured height with 0-width placeholder");
+
+    // 2. Switching to RTL must publish the host callback's RTL coordinates verbatim.
+    let mut changes2 = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(para).width(Length::points(260.0)).direction(Direction::Rtl);
+        tx.commit_into(&mut changes2);
+    }
+    s.submit(&encode(&store, &changes2, &mut enc));
+    let r0_rtl = rect_of(w0);
+    let r1_rtl = rect_of(w1);
+    assert_eq!((r0_rtl.x, r0_rtl.y), (212.0, 2.0));
+    assert_eq!((r1_rtl.x, r1_rtl.y), (116.0, 2.0));
+
+    // SAFETY: Live handle; clean up callbacks before `calls` drops.
+    assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) }, OK);
+}
+
+#[test]
+fn host_placeholder_measurer_unsupported_sentinel_falls_back_to_heuristic() {
+    use nativeview_abi::{NvPlaceholderLayout, NvTextParagraphView};
+    use nativeview_tables::tables::{Display, Layout, TextContent, Typography};
+
+    unsafe extern "C" fn measure_stub(
+        _ctx: *mut c_void,
+        _paragraph: *const NvTextParagraphView,
+        _max_width: f32,
+        out_w: *mut f32,
+        out_h: *mut f32,
+    ) {
+        // SAFETY: Runtime-owned out slots.
+        unsafe {
+            *out_w = 120.0;
+            *out_h = 24.0;
+        }
+    }
+
+    unsafe extern "C" fn layout_ph_unsupported(
+        _ctx: *mut c_void,
+        _paragraph: *const NvTextParagraphView,
+        _max_width: f32,
+        _out_places: *mut NvPlaceholderLayout,
+        _out_cap: u32,
+        out_count: *mut u32,
+        out_w: *mut f32,
+        out_h: *mut f32,
+    ) {
+        // SAFETY: Runtime-owned out slots. `u32::MAX` signals unsupported -> heuristic fallback.
+        unsafe {
+            *out_count = u32::MAX;
+            *out_w = 0.0;
+            *out_h = 0.0;
+        }
+    }
+
+    let s = Surface::new();
+    // SAFETY: Live handle; callbacks are static function pointers cleared before drop.
+    assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, Some(measure_stub), None, std::ptr::null_mut()) }, OK);
+    assert_eq!(
+        unsafe { (s.api.set_paragraph_placeholder_measurer)(s.h, Some(layout_ph_unsupported), std::ptr::null_mut()) },
+        OK
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (para, w0) = {
+        let mut tx = store.tx();
+        let para = tx.create();
+        tx.edit::<Layout>(para).width(Length::points(220.0));
+        tx.edit::<Typography>(para).font_size(16.0);
+        tx.edit::<TextContent>(para).text("");
+        let t1 = tx.create();
+        tx.edit::<Layout>(t1).display(Display::Inline);
+        tx.edit::<TextContent>(t1).text("Press ");
+        let w0 = tx.create();
+        tx.edit::<Layout>(w0).display(Display::InlineBlock).width(Length::points(48.0)).height(Length::points(20.0));
+        tx.set_children(para, &[t1, w0]);
+        tx.set_children(NodeId::ROOT, &[para]);
+        tx.commit_into(&mut changes);
+        (para, w0)
+    };
+    let mut enc = WireEncoder::default();
+    s.submit(&encode(&store, &changes, &mut enc));
+
+    let v = s.acquire();
+    // SAFETY: Scene lock held until `release()`.
+    let pr = unsafe { *v.rects.add(para.index()) };
+    let wr = unsafe { *v.rects.add(w0.index()) };
+    s.release();
+    assert!(pr.height >= 20.0, "unsupported sentinel must fall back to heuristic instead of collapsing height (got {pr:?})");
+    assert!(wr.x > 0.0, "heuristic fallback must place widget after leading text (got {wr:?})");
+    assert_eq!((wr.width, wr.height), (48.0, 20.0));
+
+    // SAFETY: Live handle; clean up callbacks.
+    assert_eq!(unsafe { (s.api.set_paragraph_measurer)(s.h, None, None, std::ptr::null_mut()) }, OK);
+}

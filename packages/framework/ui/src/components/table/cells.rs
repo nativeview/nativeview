@@ -5,23 +5,23 @@ use nativeview_reactive::Callback;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, component,
 };
 
 #[cfg(feature = "button")]
 use crate::components::actions::Pressable;
 #[cfg(not(feature = "button"))]
 use crate::components::interactive::InteractionProps;
-use crate::recipes::{merge_slot_and_class, TableRecipeProps};
+use crate::recipes::{TableRecipeProps, merge_slot_and_class};
 use crate::theme::use_theme;
 
 #[cfg(feature = "web-html")]
-use super::styles::{push_html_table_cell_mod, HtmlTableCellSpec};
-use super::styles::{
-    base_cell_style, push_numeric_data_mod, push_table_semantics_mod, push_tag_mod,
-    sort_button_style, sort_glyph, TableAlign, TableHeaderScope, TableSemanticsSpec, TableTag,
+use crate::components::table::styles::{HtmlTableCellSpec, push_html_table_cell_mod};
+use crate::components::table::styles::{
+    TableAlign, TableHeaderScope, TableSemanticsSpec, TableTag, base_cell_style,
+    push_numeric_data_mod, push_table_semantics_mod, push_tag_mod, sort_button_style, sort_glyph,
 };
-use super::{resolve_table_recipe, use_table_context, use_table_slots};
+use crate::parts::{resolve_table_recipe, use_table_context, use_table_slots};
 
 /// Semantic table header cell (`<th scope="...">` on Web, AccessKit `ColumnHeader` / `RowHeader`).
 #[component]
@@ -101,7 +101,11 @@ pub fn TableHeaderCell(
             .font_weight(600)
             .line_height_ratio(theme.typography.ui.line_height)
             .color(theme.text.primary);
-        if ctx.sticky_header && matches!(cur_scope, TableHeaderScope::Col | TableHeaderScope::ColGroup)
+        if ctx.sticky_header
+            && matches!(
+                cur_scope,
+                TableHeaderScope::Col | TableHeaderScope::ColGroup
+            )
         {
             style = style
                 .bg(theme.surface.subtle)

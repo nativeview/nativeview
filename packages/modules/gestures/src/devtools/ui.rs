@@ -37,8 +37,8 @@ fn render_node_row(
 ) -> impl View {
     let p_now = pal();
     let label = match &snap.test_id {
-        Some(tid) => format!("#{} ({tid})", snap.node_id),
-        None => format!("#{}", snap.node_id),
+        Some(tid) => format!("#{} ({tid})", snap.node_id.raw()),
+        None => format!("#{}", snap.node_id.raw()),
     };
     let kinds: String = snap
         .leaves
@@ -91,7 +91,7 @@ fn render_transition_row(
     let p_now = pal();
     let (from_fg, from_bg) = state_colors(entry.from_state, p_now);
     let (to_fg, to_bg) = state_colors(entry.to_state, p_now);
-    let mut meta = format!("#{} {} ptr={}", entry.node_id, entry.recognizer_kind, entry.pointer_id);
+    let mut meta = format!("#{} {} ptr={}", entry.node_id.raw(), entry.recognizer_kind, entry.pointer_id);
     if !entry.detail.is_empty() {
         meta.push_str(" · ");
         meta.push_str(&entry.detail);
@@ -201,7 +201,7 @@ pub(super) fn build_gestures_tab(
                         let _ = ctx.refresh_tick.get();
                         nc.borrow().clone()
                     },
-                    |n| n.node_id,
+                    |n| n.node_id.raw(),
                     move |item| render_node_row(item.get(), pal),
                 )
             },

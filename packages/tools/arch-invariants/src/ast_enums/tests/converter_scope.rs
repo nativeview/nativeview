@@ -155,3 +155,89 @@ fn view_to_owned_payload_tag_and_derived_forwarders_are_not_converters() {
         "view->owned, payload->tag, derived forwarder, and or-pattern classification must not be flagged: {violations:?}"
     );
 }
+
+#[test]
+fn hybrid_spec_enums_flag_same_crate_duplicates_but_allow_cross_crate_and_tagged_wire_projections() {
+    let core_src = r#"
+        pub enum FlyoutEdge { Top, Bottom, Left, Right, Auto }
+    "#;
+    let mod_spec_src = r#"
+        #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "app_scene")]
+        pub mod ffi {
+            #[nv_hybrid_enum]
+            pub enum FlyoutEdge { Top = 0, Bottom = 1, Left = 2, Right = 3, Auto = 4 }
+            #[nv_hybrid_enum]
+            pub enum ImageFit { Cover = 0, Contain = 1, Fill = 2, None = 3, ScaleDown = 4 }
+            #[nv_hybrid_tagged_enum]
+            pub enum StaggerFrom { First, Index { idx: u32 } }
+        }
+    "#;
+    let same_crate_dup_src = r#"
+        pub enum ImageFit { Cover, Contain, Fill, None, ScaleDown }
+        pub enum StaggerFrom { First, Index(usize) }
+    "#;
+    let ast_core = syn::parse_file(core_src).expect("valid");
+    let ast_spec = syn::parse_file(mod_spec_src).expect("valid");
+    let ast_dup = syn::parse_file(same_crate_dup_src).expect("valid");
+    let mut violations = Vec::new();
+    scan_duplicate_enums_and_converters(
+        &[
+            ("packages/core/interop/src/window/mod.rs".into(), core_src, &ast_core),
+            ("packages/modules/app-scene/src/spec.rs".into(), mod_spec_src, &ast_spec),
+            ("packages/modules/app-scene/src/lib.rs".into(), same_crate_dup_src, &ast_dup),
+        ],
+        &mut violations,
+    );
+    assert!(
+        !violations.iter().any(|v| v.reason.contains("FlyoutEdge")),
+        "cross-crate hybrid wire enum must not collide with core enum: {violations:?}"
+    );
+    assert!(
+        !violations.iter().any(|v| v.reason.contains("StaggerFrom")),
+        "tagged hybrid wire enum projection must not collide with Rust domain enum: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.reason.contains("ImageFit")),
+        "same-crate unit #[nv_hybrid_enum] duplicate must stay flagged: {violations:?}"
+    );
+}
+
+#[test]
+fn wrapped_derived_decoder_forwarders_are_allowed_while_manual_int_matches_fail() {
+    let src = r#"
+        pub enum BlurMaterial { UltraThin = 0, Thin = 1, Regular = 2, Thick = 3 }
+        impl BlurMaterial {
+            pub const fn from_hint_word(word: u32) -> Result<Option<Self>, ()> {
+                if word == 0 { return Ok(None); }
+                match Self::try_from_word(word - 1) {
+                    Some(m) => Ok(Some(m)),
+                    None => Err(()),
+                }
+            }
+            pub fn from_word_via_fn_item(word: u32) -> Option<Self> {
+                u8::try_from(word).ok().and_then(Self::try_from_u8)
+            }
+            pub const fn from_u8(raw: u8) -> Option<Self> {
+                match raw {
+                    0 => Some(Self::UltraThin),
+                    1 => Some(Self::Thin),
+                    2 => Some(Self::Regular),
+                    3 => Some(Self::Thick),
+                    _ => None,
+                }
+            }
+        }
+    "#;
+    let ast = syn::parse_file(src).expect("valid");
+    let mut violations = Vec::new();
+    scan_duplicate_enums_and_converters(&[("packages/core/style/src/material.rs".into(), src, &ast)], &mut violations);
+    assert!(
+        !violations.iter().any(|v| v.reason.contains("`fn from_hint_word`")
+            || v.reason.contains("`fn from_word_via_fn_item`")),
+        "delegating to `Self::try_from_word`/`Self::try_from_u8` without manual int arms must not be flagged: {violations:?}"
+    );
+    assert!(
+        violations.iter().any(|v| v.reason.contains("`fn from_u8`")),
+        "manual compact int-match decoder must stay flagged: {violations:?}"
+    );
+}

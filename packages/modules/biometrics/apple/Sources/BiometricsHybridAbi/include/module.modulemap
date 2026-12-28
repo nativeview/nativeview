@@ -1,0 +1,1 @@
+extern module BiometricsHybridAbi "../../../../cxx/include/module.modulemap"

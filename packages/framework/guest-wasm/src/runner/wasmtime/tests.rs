@@ -437,7 +437,7 @@ fn bench_docs_site_jsc_vs_wasmtime() {
     use std::time::Instant;
 
     let Ok(wasm_path) = std::env::var("NV_BENCH_DOCS_WASM") else {
-        eprintln!("skipping: NV_BENCH_DOCS_WASM not set");
+        nativeview_test_support::skip("BENCH_DOCS_WASM", "NV_BENCH_DOCS_WASM not set");
         return;
     };
     let wasm = fs::read(&wasm_path).expect("read NV_BENCH_DOCS_WASM");

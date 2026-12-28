@@ -111,9 +111,11 @@ pub use events::pointer::{hold as menu_request, pointer_ext as pointer_event_ext
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]
 pub use ssr::{
-    decode_island_props, encode_island_props, view_transition_script_tag, DiscoveredIsland,
-    SsrIslandMode, SsrRenderOptions, NV_VIEW_TRANSITION_CSS, VIEW_TRANSITION_SCRIPT_FN,
-    islands as ssr_islands, ssg, stream as ssr_stream, streaming, variants as ssr_variants,
+    decode_root_props, encode_root_props, reader_enhance_script_tag, soft_nav_script_tag,
+    view_transition_script_tag, DiscoveredRoot, SsrPartitionMode, SsrRenderOptions,
+    SsrSoftNavigation, NV_READER_ENHANCE_CSS, NV_VIEW_TRANSITION_CSS, READER_ENHANCE_SCRIPT_FN,
+    SOFT_NAV_SCRIPT_FN, VIEW_TRANSITION_SCRIPT_FN, partition as ssr_partition, soft_nav, ssg,
+    stream as ssr_stream, streaming, variants as ssr_variants,
 };
 pub use table as table_system;
 #[cfg(target_arch = "wasm32")]
@@ -229,10 +231,12 @@ pub use streaming::{
 };
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
 pub use nativeview_abi::MemoryPressureLevel;
+#[cfg(target_arch = "wasm32")]
+pub use table_system::ensure_surface_element;
 pub use table_system::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, register_lazy_web_systems,
-    RealizedWebNode, WebStoreRenderer, WebSystemCommitCtx, WebTableCaps, WebTableRegistry,
-    WebTableSystem, DECORATION_ATTR,
+    reset_committed_states, RealizedWebNode, WebStoreRenderer, WebSystemCommitCtx, WebTableCaps,
+    WebTableRegistry, WebTableSystem, DECORATION_ATTR,
 };
 pub use caps::{ProbeTarget, WebCap, WebCapProbe, WebCaps};
 #[cfg(target_arch = "wasm32")]
@@ -244,7 +248,8 @@ pub struct WebBackend {
     /// Must precede `overlay_layer` so `WebInspectorState::drop` sees `strong_count() == 0`.
     pub(crate) liveness: Rc<()>,
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
-    pub(crate) viewport: Viewport,
+    pub(crate) viewport: Viewport, pub(crate) media_env: nativeview_tables::media::MediaEnv, pub(crate) interaction_tracker: Rc<RefCell<nativeview_engine::InteractionTracker>>,
+    pub(crate) display_corners: nativeview_abi::DisplayCornerRadii,
     pub(crate) id_scope: Option<String>,
     pub(crate) renderer: WebStoreRenderer,
     #[cfg(not(target_arch = "wasm32"))] pub(crate) stylesheet: StyleSheetCache,
@@ -288,11 +293,17 @@ pub struct WebBackend {
     pub(crate) last_requested_scroll_seq: Vec<(NodeId, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) scrollbar_vars_init: Option<(web_sys::Document, f32, f32, f32, bool, Option<web_sys::MediaQueryList>)>,
     #[cfg(target_arch = "wasm32")] pub(crate) held_scrolls: wasm::held_scroll::HeldScrolls,
     #[cfg(target_arch = "wasm32")]
     pub(crate) maintain_scroll: Option<Box<dyn wasm::hooks::MaintainScrollHook>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_autofocus: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) last_focus_request: Vec<(NodeId, u8)>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_focus_request: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_roving_focus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
@@ -305,6 +316,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")] pub(crate) programmatic_snap_guard: Rc<RefCell<events::ProgrammaticScrollGuard>>,
     #[cfg(target_arch = "wasm32")] pub(crate) anchor_fallback: Option<Box<dyn wasm::hooks::AnchorFallbackHook>>,
     #[cfg(target_arch = "wasm32")] pub(crate) box_shapes: Option<Box<dyn wasm::hooks::BoxShapeHook>>,
+    #[cfg(target_arch = "wasm32")] pub(crate) concentric: Option<Box<dyn wasm::hooks::ConcentricHook>>,
     #[cfg(target_arch = "wasm32")] pub(crate) view_transitions: Option<Box<dyn wasm::hooks::ViewTransitionHook>>,
     #[cfg(target_arch = "wasm32")] pub(crate) transition_suppress_epoch: Rc<Cell<u64>>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
@@ -318,43 +330,20 @@ impl Default for WebBackend {
 
 impl WebBackend {
     /// Attaches or clears the optional [`DomOverlayLayer`] (`8 B` / 1 branch when `None`).
-    #[inline]
-    pub fn set_overlay_layer(&mut self, layer: Option<Box<dyn DomOverlayLayer>>) {
-        self.overlay_layer = layer.map(|l| Box::new(table_system::OverlaySlot(l)));
-    }
-
+    #[inline] pub fn set_overlay_layer(&mut self, layer: Option<Box<dyn DomOverlayLayer>>) { self.overlay_layer = layer.map(|l| Box::new(table_system::OverlaySlot(l))); }
     /// Borrows the attached [`DomOverlayLayer`], if any.
-    #[inline]
-    pub fn overlay_layer(&self) -> Option<&dyn DomOverlayLayer> {
-        self.overlay_layer.as_deref().map(|s| s.0.as_ref())
-    }
-
+    #[inline] pub fn overlay_layer(&self) -> Option<&dyn DomOverlayLayer> { self.overlay_layer.as_deref().map(|s| s.0.as_ref()) }
     /// Mutably borrows the attached [`DomOverlayLayer`], if any.
-    #[inline]
-    pub fn overlay_layer_mut(&mut self) -> Option<&mut (dyn DomOverlayLayer + 'static)> {
-        self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut())
-    }
-
+    #[inline] pub fn overlay_layer_mut(&mut self) -> Option<&mut (dyn DomOverlayLayer + 'static)> { self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut()) }
     /// Returns the live DOM element map (`wasm32`, for overlay layers).
     #[cfg(target_arch = "wasm32")]
-    #[inline]
-    pub fn live_elements(&self) -> &HashMap<NodeId, web_sys::Element> {
-        &self.live_elements
-    }
+    #[inline] pub fn live_elements(&self) -> &HashMap<NodeId, web_sys::Element> { &self.live_elements }
 
     /// Borrows both the mutable overlay layer and the live DOM element map (`wasm32`).
     #[cfg(target_arch = "wasm32")]
     #[inline]
-    pub fn overlay_layer_and_live_elements_mut(
-        &mut self,
-    ) -> (
-        Option<&mut (dyn DomOverlayLayer + 'static)>,
-        &HashMap<NodeId, web_sys::Element>,
-    ) {
-        (
-            self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut()),
-            &self.live_elements,
-        )
+    pub fn overlay_layer_and_live_elements_mut(&mut self) -> (Option<&mut (dyn DomOverlayLayer + 'static)>, &HashMap<NodeId, web_sys::Element>) {
+        (self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut()), &self.live_elements)
     }
 
     /// Creates a new [`WebBackend`] with an empty [`WebTableRegistry`] and stylesheet cache.
@@ -363,7 +352,8 @@ impl WebBackend {
             instance_id: NEXT_WEB_BACKEND_ID.fetch_add(1, Ordering::Relaxed),
             liveness: Rc::new(()),
             surface_id: Rc::new(Cell::new(SurfaceId::ROOT)),
-            viewport: Viewport::default(),
+            viewport: Viewport::default(), media_env: nativeview_tables::media::MediaEnv::default(), interaction_tracker: Rc::new(RefCell::new(nativeview_engine::InteractionTracker::default())),
+            display_corners: nativeview_abi::DisplayCornerRadii::ZERO,
             id_scope: None,
             renderer: WebStoreRenderer::new(),
             #[cfg(not(target_arch = "wasm32"))] stylesheet: StyleSheetCache::new(),
@@ -393,9 +383,12 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] retagged_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
+            #[cfg(target_arch = "wasm32")] scrollbar_vars_init: None,
             #[cfg(target_arch = "wasm32")] held_scrolls: wasm::held_scroll::HeldScrolls::default(),
             #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),
+            #[cfg(target_arch = "wasm32")] last_focus_request: Vec::new(),
+            #[cfg(target_arch = "wasm32")] pending_focus_request: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_roving_focus: Vec::new(),
             #[cfg(target_arch = "wasm32")] focus_anchor: nativeview_engine::FocusAnchor::default(),
             #[cfg(target_arch = "wasm32")] focus_dfs_scratch: Vec::new(),
@@ -404,6 +397,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] programmatic_snap_guard: Rc::new(RefCell::new(events::ProgrammaticScrollGuard::default())),
             #[cfg(target_arch = "wasm32")] anchor_fallback: None,
             #[cfg(target_arch = "wasm32")] box_shapes: None,
+            #[cfg(target_arch = "wasm32")] concentric: None,
             #[cfg(target_arch = "wasm32")] view_transitions: None,
             #[cfg(target_arch = "wasm32")] transition_suppress_epoch: Rc::new(Cell::new(0)),
             overlay_layer: None,
@@ -479,6 +473,8 @@ impl WebBackend {
             surface_id: Rc::clone(&self.surface_id),
             events: Rc::clone(&self.pending_events),
             state: Rc::clone(&self.event_state),
+            #[cfg(target_arch = "wasm32")]
+            interaction: Rc::clone(&self.interaction_tracker),
             on_event: Rc::clone(&self.on_event),
             #[cfg(target_arch = "wasm32")]
             native_sweeps: Rc::clone(&self.native_event_bridges.sweeps),
@@ -529,16 +525,12 @@ impl WebBackend {
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn mount_root(&self) -> Option<&web_sys::Element> { self.mount_root.as_ref() }
-    /// Looks up a retained dropped browser `File` by its handle ID (`wasm32` only).
+    /// Captures only this surface's file registry, so drop handlers can
+    /// retain a `File` while the event pump borrows the session mutably.
     #[cfg(target_arch = "wasm32")]
-    pub fn dropped_file(&self, handle_id: u64) -> Option<web_sys::File> {
-        self.dropped_files.borrow_mut().get(handle_id).cloned()
-    }
-    /// Starts an async `Blob.arrayBuffer()` read for dropped file `handle_id` (`wasm32` only).
-    #[cfg(target_arch = "wasm32")]
-    pub fn read_dropped_file(&self, handle_id: u64) -> Option<js_sys::Promise> {
-        let file = self.dropped_file(handle_id)?;
-        Some(AsRef::<web_sys::Blob>::as_ref(&file).array_buffer())
+    pub fn dropped_file_resolver(&self) -> impl Fn(nativeview_abi::DragFileHandle) -> Option<web_sys::File> + Clone + use<> {
+        let files = Rc::clone(&self.dropped_files);
+        move |handle| files.borrow_mut().get(handle.raw()).cloned()
     }
     /// Returns the number of dropped browser `File` handles currently cached (`wasm32` only).
     #[cfg(target_arch = "wasm32")]
@@ -571,6 +563,12 @@ impl WebBackend {
     pub fn stylesheet_rule_count(&self) -> usize {
         #[cfg(not(target_arch = "wasm32"))] { self.stylesheet.rule_count() }
         #[cfg(target_arch = "wasm32")] { self.stylesheet.as_deref().map_or(0, |s| s.rule_count()) }
+    }
+    /// Updates hardware [`nativeview_abi::DisplayCornerRadii`] for viewport-level concentric corners.
+    pub fn set_display_corners(&mut self, corners: nativeview_abi::DisplayCornerRadii) {
+        self.display_corners = corners.sanitized();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(c) = self.concentric.as_deref_mut() { c.set_display_corners(self.display_corners); }
     }
     /// Returns the active surface [`Viewport`].
     #[inline] pub fn viewport(&self) -> Viewport { self.viewport }
@@ -628,7 +626,7 @@ impl WebBackend {
     pub(crate) fn sync_dom_listeners(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mut delegator) = self.delegated_events {
-            delegator.sync_listeners(&self.event_state.borrow(), self.renderer.registry());
+            delegator.sync_listeners(&self.event_state.borrow(), self.renderer.registry(), &self.live_elements);
         }
     }
 

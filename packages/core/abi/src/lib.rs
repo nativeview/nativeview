@@ -86,6 +86,7 @@ pub mod appearance;
 pub mod bitflags;
 pub(crate) mod box_borders;
 pub(crate) mod mask_image;
+pub mod display_corners;
 pub mod display_cutout;
 pub mod document_head;
 pub mod event;
@@ -111,20 +112,27 @@ pub mod semantic_color;
 pub mod safe_area;
 pub mod sink;
 pub mod style_types;
+pub mod svg_path;
 pub mod table;
 pub mod value;
 
 pub use a11y_action::{char_index_to_byte_offset, A11yAction, ResolvedA11yAction};
 pub use appearance::{ColorScheme, ContrastLevel, CssPropertySyntax, DeviceTier, Polarity};
+pub use display_corners::{
+    infer_browser_viewport_alignment, BrowserViewportAlignment, DisplayCornerRadii,
+    DisplayCornerRadii as NvDisplayCornerRadii, FoldableDisplayMode, SafariToolbarMode,
+    SafariViewportInput, ScreenOrientationKind,
+};
 pub use display_cutout::{
     DisplayCutout, DisplayCutoutEdge, DisplayCutoutFlags, DisplayCutoutKind, DisplayCutoutSource,
     NvDisplayCutoutRect, NvDisplayCutoutReport,
 };
 pub use keyboard::{
-    effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets, KeyboardMode,
+    effective_bottom_inset, AnimationDurationMs, KeyboardInsetFlags, KeyboardInsets,
+    KeyboardInsets as NvKeyboardInsets, KeyboardMode,
 };
 pub use reveal::reveal_delta;
-pub use safe_area::{SafeAreaEdges, SafeAreaInsets};
+pub use safe_area::{SafeAreaEdges, SafeAreaInsets, SafeAreaInsets as NvSafeAreaInsets};
 pub use semantic_color::{SemanticColor, TokenId, SEMANTIC_COLOR_COUNT};
 pub use event::{
     drag_event_forbids_payload_bytes, DragDropEvent, DragEventInput, DragEventMeta, DragFileEntry,
@@ -150,16 +158,35 @@ pub use event::{
     NvPanExt, NvTrackpadPhase, RawTrackpadInput, NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE_SHIFT,
     NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK, NV_GESTURE_TOUCH_SHIFT, NV_GESTURE_TOUCH_SIZE,
     NV_PAN_EXT_SIZE, NV_TABLE_GESTURE,
+    compute_viewport_intersection, sanitize_paste_html, PasteEventInput, PasteFileInput,
+    PasteFileRef, PasteFilesIter, PastePayloadView, VisibilityChange, VisibilityEventInput,
+    VisibilityOptions, MAX_PASTE_FILES, MAX_PASTE_PAYLOAD_BYTES, NV_PASTE_FILE_HEADER_BYTES,
+    NV_PASTE_FLAG_HAS_FILES, NV_PASTE_FLAG_HAS_HTML, NV_PASTE_FLAG_HAS_TEXT,
+    NV_PASTE_FLAG_TRUNCATED, NV_PASTE_HEADER_BYTES, NV_PASTE_MAX_FILES,
+    NV_PASTE_MAX_PAYLOAD_BYTES, NV_PASTE_WIRE_MAGIC, NV_VISIBILITY_FLAG_INITIAL,
+    NV_VISIBILITY_FLAG_VISIBLE, NV_VISIBILITY_THRESHOLD_SCALE,
 };
 pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport, PendingMemoryPressure};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
 pub use num::oklch;
+#[cfg(not(target_arch = "wasm32"))]
+pub use num::elapsed_ms_u32;
 pub use num::{
-    alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
-    lookup_ignore_ascii_case, starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case,
+    alloc_nonzero_u32, cancel_inflight_map, cancel_local_inflight, clear_rev_deque,
+    clear_rev_mutex, clone_deque_entries, contains_ignore_ascii_case, count_diff_rgba_pixels,
+    count_diff_rgba_pixels_or_max, count_diff_rgba_pixels_or_zero, decode_finite_f32_word,
+    diff_rgba_pixel_count, ends_with_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
+    gated_mod_call, lerp_f32, lock_unpoison,
+    lookup_ignore_ascii_case, mod_status_result, norm_zero_f32, normalize_finite_bounds,
+    now_epoch_ms, now_epoch_secs, percent_decode_lossy, push_bounded, push_unique,
+    sanitize_finite_f32, saturating_u32, set_force_status_mutex, set_forced_http_status,
+    set_offline_flag, set_offline_mutex, shutdown_writer_thread, signal_cancel_flag,
+    starts_with_ignore_ascii_case, strip_prefix_ignore_ascii_case, with_locked_option,
+    with_weak_ffi_ctx, write_hex_rgb, NetFaultState, RevDequeState,
 };
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;
+pub use nativeview_codec::html_entity::write_escaped as write_xml_escaped;
 pub use nativeview_hash::{const_id, xxh64, xxh64_words, Key64, Xxh64Hasher};
 
 pub use external_frame::{
@@ -208,10 +235,12 @@ pub use host::{
     NvHostEventRecordHeader, NvHostInvokeFn, NvHostStatus, METHOD_WINDOW_REQUEST_FRAME,
     METHOD_WINDOW_SET_INSPECTOR,
     encode_host_environment, host_environment_batch, HostEnvironmentRef, NV_CHANNEL_FLAG_RETAIN,
-    NV_DISPLAY_CUTOUT_REPORT_BYTES, NV_EVENT_WINDOW_DISPLAY_CUTOUT,
-    NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
-    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_REDUCED_MOTION,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_DISPLAY_CUTOUT_FLAG_SIMULATED,
+    NV_DISPLAY_CUTOUT_REPORT_BYTES, NV_EVENT_WINDOW_COLOR_SCHEME, NV_EVENT_WINDOW_DISPLAY_CORNERS,
+    NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT,
+    NV_EVENT_WINDOW_HIGH_CONTRAST, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_PRINTING,
+    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_DISPLAY_CUTOUT_FLAG_SIMULATED,
     NV_DISPLAY_CUTOUT_FLAG_WATERFALL, NV_DISPLAY_CUTOUT_HEADER_BYTES, NV_DISPLAY_CUTOUT_MAX_BYTES,
     NV_DISPLAY_CUTOUT_MAX_RECTS, NV_DISPLAY_CUTOUT_RECT_BYTES, NV_HOST_ENVIRONMENT_HEADER_BYTES,
     NV_HOST_ENVIRONMENT_MAX_TABLES, NV_HOST_CAP_NATIVE_DOCKED_SHEET, NV_HOST_CAP_NATIVE_OVERLAY,
@@ -225,17 +254,18 @@ pub use host::{
     NV_HOST_RECORD_FLAG_RETAIN, NV_HOST_RECORD_HEADER_LEN,
     NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS, NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
     NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_HOST_METHOD_VERIFY_SCHEMA, NV_SERVICE_WINDOW,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES,
-    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_CHANNEL,
+    NV_WINDOW_COLOR_SCHEME_BYTES, NV_WINDOW_DISPLAY_CORNERS_BYTES,
+    NV_WINDOW_HIGH_CONTRAST_BYTES, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_PRINTING_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_CHANNEL,
     SERVICE_WINDOW, LatchIntercept,
     WindowStateLatch,
 };
 pub use hot_patch::{
-    attach_place_remap, FilePlaceRemap, HotPatchDecodeError, HotPatchMsg, PlaceHunk, PlaceMove,
-    PlaceRemap,
-    RemappedPlace, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
-    PLACE_REMAP_META_TAG, STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE, STATE_SLOT_PERSIST,
-    STATE_SLOT_SCOPE_META, STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE,
+    attach_place_remap, is_same_file, FilePlaceRemap, HotPatchDecodeError, HotPatchMsg, PlaceHunk,
+    PlaceMove, PlaceRemap, RemappedPlace, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION,
+    HOT_PATCH_WIRE_MAGIC, PLACE_REMAP_META_TAG, STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE,
+    STATE_SLOT_PERSIST, STATE_SLOT_SCOPE_META, STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE,
     STATE_SNAPSHOT_HEADER_BYTES, STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
@@ -247,9 +277,11 @@ pub use runtime::{
     NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
     NvInputDisposition, NV_INPUT_DISPOSITION_CONSUMED,
     NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
-    NvGestureSettings, NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
+    NvGestureSettings, NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan,
+    NvPlaceholderLayout, NvRuntimeApi,
     NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
-    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeLayoutParagraphPlaceholdersFn,
+    NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
     NvRuntimeStatus, NvRuntimeWakeFn, NvSceneFact, NvSceneView, NvScrollOffset, NvSurfaceMeasure,
     NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
     SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NV_SCENE_FACT_MAX,
@@ -263,27 +295,33 @@ pub use runtime::{
     NV_OVERLAY_FLAG_CLOSE_ON_ESCAPE, NV_OVERLAY_FLAG_LIGHT_DISMISS, NV_OVERLAY_FLAG_MASK,
     NV_OVERLAY_FLAG_MODAL, NV_OVERLAY_FLAG_NATIVE, NV_OVERLAY_ITEM_SIZE, NV_OVERLAY_LAYER_MAX,
     NV_OVERLAY_LAYER_MENU, NV_OVERLAY_LAYER_MODAL, NV_OVERLAY_LAYER_POPOVER,
-    NV_OVERLAY_LAYER_HINT, NV_OVERLAY_PLACEMENT_MAX, NvOverlayFlags, NvOverlayLayer,
-    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    NV_OVERLAY_LAYER_HINT, NV_OVERLAY_LAYER_TOAST, NV_OVERLAY_PLACEMENT_MAX, NvOverlayFlags,
+    NvOverlayLayer,
+    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
+    NV_PARAGRAPH_FLAG_MULTI_STYLE,
     NvLeafMeasureInput, NvHostEventCallbackFn, NvHostInvokeCompleteFn, NvRuntimeMeasureLeafFn,
     NvRuntimeMeasureLeafTextFn,
     NV_AVAIL_SPACE_DEFINITE, NV_AVAIL_SPACE_MAX_CONTENT, NV_AVAIL_SPACE_MIN_CONTENT,
     NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS, NV_BOX_BORDERS_ANY_SIDE_MASK,
-    NV_BOX_BORDERS_BORDER_STYLE_MAX, NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
-    NV_BOX_BORDERS_FLAG_LOGICAL_INLINE, NV_BOX_BORDERS_FLAG_RING_COLOR,
-    NV_BOX_BORDERS_FLAG_RING_INSET, NV_BOX_BORDERS_FLAG_RING_INSET_SET,
-    NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR, NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH,
-    NV_BOX_BORDERS_FLAG_RING_WIDTH, NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_MAX_WORDS,
-    NV_BOX_BORDERS_RING_ANY_MASK, NV_BOX_BORDERS_RING_WORDS, NV_BOX_BORDERS_SEMANTIC_WORDS,
-    NV_BOX_BORDERS_SIDES_WORDS, NV_BOX_BORDERS_SIDE_BOTTOM, NV_BOX_BORDERS_SIDE_COLOR_MASK,
-    NV_BOX_BORDERS_SIDE_COLOR_SHIFT, NV_BOX_BORDERS_SIDE_LEFT, NV_BOX_BORDERS_SIDE_RIGHT,
-    NV_BOX_BORDERS_SIDE_STYLE_MASK, NV_BOX_BORDERS_SIDE_STYLE_SHIFT, NV_BOX_BORDERS_SIDE_TOP,
-    NV_BOX_BORDERS_SIDE_WIDTH_MASK, NV_BOX_BORDERS_SIDE_WIDTH_SHIFT,
-    NV_BOX_BORDERS_STYLE_BITS_PER_SIDE, NV_BOX_BORDERS_STYLE_BITS_SHIFT,
-    NV_BOX_BORDERS_STYLE_MASK, NV_MASK_IMAGE_TAG_CONIC, NV_MASK_IMAGE_TAG_IMAGE,
-    NV_MASK_IMAGE_TAG_LINEAR, NV_MASK_IMAGE_TAG_RADIAL, NV_MASK_MODE_ALPHA, NV_MASK_MODE_LUMINANCE,
-    NV_SEMANTIC_COLOR_COUNT, NV_SEMANTIC_SLOT_ALPHA_FLAG, NV_SEMANTIC_SLOT_NONE_RAW,
-    NV_SEMANTIC_SLOT_ROLE_MASK,
+    NV_BOX_BORDERS_BORDER_STYLE_MAX, NV_BOX_BORDERS_DASH_ALIGN_MASK,
+    NV_BOX_BORDERS_DASH_ALIGN_SHIFT, NV_BOX_BORDERS_DASH_CAP_MASK, NV_BOX_BORDERS_DASH_WORDS,
+    NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS, NV_BOX_BORDERS_FLAG_LOGICAL_INLINE,
+    NV_BOX_BORDERS_FLAG_RING_COLOR, NV_BOX_BORDERS_FLAG_RING_INSET,
+    NV_BOX_BORDERS_FLAG_RING_INSET_SET, NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR,
+    NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH, NV_BOX_BORDERS_FLAG_RING_WIDTH,
+    NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_MAX_WORDS, NV_BOX_BORDERS_RING_ANY_MASK,
+    NV_BOX_BORDERS_RING_WORDS, NV_BOX_BORDERS_SEMANTIC_WORDS, NV_BOX_BORDERS_SIDES_WORDS,
+    NV_BOX_BORDERS_SIDE_BOTTOM, NV_BOX_BORDERS_SIDE_COLOR_MASK, NV_BOX_BORDERS_SIDE_COLOR_SHIFT,
+    NV_BOX_BORDERS_SIDE_LEFT, NV_BOX_BORDERS_SIDE_RIGHT, NV_BOX_BORDERS_SIDE_STYLE_MASK,
+    NV_BOX_BORDERS_SIDE_STYLE_SHIFT, NV_BOX_BORDERS_SIDE_TOP, NV_BOX_BORDERS_SIDE_WIDTH_MASK,
+    NV_BOX_BORDERS_SIDE_WIDTH_SHIFT, NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
+    NV_BOX_BORDERS_STYLE_BITS_SHIFT, NV_BOX_BORDERS_STYLE_MASK, NV_DASH_ALIGN_EVEN,
+    NV_DASH_ALIGN_MAX, NV_DASH_ALIGN_RAW, NV_MASK_CUTOUT_FLAG_CLIP_TO_BOX,
+    NV_MASK_CUTOUT_MAX_SHAPES, NV_MASK_IMAGE_TAG_CONIC, NV_MASK_IMAGE_TAG_CUTOUT,
+    NV_MASK_IMAGE_TAG_IMAGE, NV_MASK_IMAGE_TAG_LINEAR, NV_MASK_IMAGE_TAG_RADIAL,
+    NV_MASK_MODE_ALPHA, NV_MASK_MODE_LUMINANCE, NV_SEMANTIC_COLOR_COUNT,
+    NV_SEMANTIC_SLOT_ALPHA_FLAG, NV_SEMANTIC_SLOT_NONE_RAW, NV_SEMANTIC_SLOT_ROLE_MASK,
+    NV_STROKE_CAP_BUTT, NV_STROKE_CAP_MAX, NV_STROKE_CAP_ROUND, NV_STROKE_CAP_SQUARE,
     NV_BLUR_MATERIAL_CHROME, NV_BLUR_MATERIAL_MAX, NV_BLUR_MATERIAL_NONE, NV_BLUR_MATERIAL_REGULAR,
     NV_BLUR_MATERIAL_SYSTEM_MATERIAL, NV_BLUR_MATERIAL_THICK, NV_BLUR_MATERIAL_THIN,
     NV_BLUR_MATERIAL_ULTRA_THIN,
@@ -333,7 +371,8 @@ pub use runtime::{
     NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS,
     NV_RUNTIME_SCHEMA_HASH,
     NV_TEXT_RUN_FLAG_HIDDEN, NV_TEXT_RUN_FLAG_INTERACTIVE, NV_TEXT_RUN_FLAG_NOWRAP,
-    NV_TEXT_RUN_SIZE, NV_TOP_LAYER_STATE_HIDDEN,
+    NV_TEXT_RUN_FLAG_PLACEHOLDER, NV_TEXT_RUN_SIZE, NV_TEXT_WRAP_BALANCE, NV_TEXT_WRAP_NOWRAP,
+    NV_TEXT_WRAP_PRETTY, NV_TEXT_WRAP_WRAP, NV_TOP_LAYER_STATE_HIDDEN,
     NV_TOP_LAYER_STATE_HOISTED, NV_TOP_LAYER_STATE_NONE, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS,
     NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE,
     NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL, NvWmEvent, NvWmOpenDesc, NvWmRect, NvWmStatus, NvWmToggleDebounce,
@@ -370,7 +409,8 @@ pub use sink::{
     direct_call_string_err_status, direct_check_opt_status, direct_check_status,
     direct_opt_bytes_arg, direct_opt_str_arg, direct_static_async_done, direct_str_arg,
     destroy_boxed_handle, direct_wire_arg, drop_boxed_arc, drop_boxed_async_ctx, emit_encoded_event, emit_event,
-    emit_opt_raw_event, finish_direct_batch_replies, get_direct_host_ops, into_async_bytes_done,
+    emit_opt_raw_event, finish_direct_batch_replies, get_direct_host_ops, global_direct_env,
+    into_async_bytes_done,
     into_boxed_async_ctx, into_boxed_sync_ctx, invoke_async_bytes_done, invoke_bytes_sink,
     is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,
     read_validated_wire_slice, register_direct_host_ops,
@@ -412,7 +452,7 @@ pub use sink::{
 };
 pub use style_types::{
     wcag_contrast_ratio, wcag_relative_luminance, ColorRgba, Dimension, EdgeInsets, FlexAlign,
-    FlexDirection, FlexJustify, HexRgb,
+    FlexDirection, FlexJustify, HexCss, HexRgb,
 };
 #[cfg(feature = "wire")]
 pub use value::{
@@ -479,9 +519,48 @@ macro_rules! impl_variant_cases {
     };
 }
 
+/// Implements canonical `status(self) -> NvModStatus` and `From<NvModStatus>` conversions for a
+/// standard 7-variant module error enum (`Validation`, `Unsupported`, `PermissionDenied`,
+/// `Cancelled`, `Io`, `Internal`, `Status(NvModStatus)`).
+#[macro_export]
+macro_rules! impl_standard_mod_error {
+    ($err:ident) => {
+        impl $err {
+            /// Converts this error back into its canonical [`NvModStatus`]($crate::NvModStatus).
+            #[must_use]
+            #[inline]
+            pub const fn status(self) -> $crate::NvModStatus {
+                match self {
+                    Self::Validation => $crate::NvModStatus::InvalidArg,
+                    Self::Unsupported => $crate::NvModStatus::Unsupported,
+                    Self::PermissionDenied => $crate::NvModStatus::PermissionDenied,
+                    Self::Cancelled => $crate::NvModStatus::Cancelled,
+                    Self::Io => $crate::NvModStatus::IoError,
+                    Self::Internal => $crate::NvModStatus::InternalError,
+                    Self::Status(st) => st,
+                }
+            }
+        }
+
+        impl From<$crate::NvModStatus> for $err {
+            #[inline]
+            fn from(status: $crate::NvModStatus) -> Self {
+                match status {
+                    $crate::NvModStatus::InvalidArg => Self::Validation,
+                    $crate::NvModStatus::Unsupported => Self::Unsupported,
+                    $crate::NvModStatus::PermissionDenied => Self::PermissionDenied,
+                    $crate::NvModStatus::Cancelled => Self::Cancelled,
+                    $crate::NvModStatus::IoError => Self::Io,
+                    $crate::NvModStatus::InternalError => Self::Internal,
+                    other => Self::Status(other),
+                }
+            }
+        }
+    };
+}
+
 pub use id::{
-    compute_hybrid_interface_id, hybrid_module_interface_id, ArenaOffset, ByteLen, DurationMs,
-    DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, NodeIndex, PrimarySlot,
-    ShortLen, SurfaceId, TimestampMs, TimestampUs, ZIndex, NV_HYBRID_INTERFACE_ID_BASE,
-    NV_HYBRID_INTERFACE_ID_MASK, ROOT_NODE_ID,
+    hybrid_module_interface_id, ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId,
+    FrameId, InterfaceId, NodeId, NodeIndex, PrimarySlot, ShortLen, SurfaceId, TimestampMs,
+    TimestampUs, ZIndex, NV_HYBRID_INTERFACE_ID_BASE, NV_HYBRID_INTERFACE_ID_MASK, ROOT_NODE_ID,
 };

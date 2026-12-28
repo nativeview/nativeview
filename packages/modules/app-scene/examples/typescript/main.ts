@@ -9,6 +9,7 @@ import {
   SurfaceMaterial,
   SurfaceRole,
   type AppPresence,
+  type AppProgress,
   type AppSceneCapabilities,
   type AppSceneProvider,
   type DisplayInfo,
@@ -40,6 +41,7 @@ class DemoAppSceneProvider implements AppSceneProvider {
   }
   setAppPresence(_p: AppPresence): void {}
   setAppBadge(_label: string | null): void {}
+  setAppProgress(_progress: AppProgress): void {}
   requestAppQuit(): void {}
   openSurface(spec: SurfaceOpenSpec): number {
     const id = this.nextId++;

@@ -278,8 +278,9 @@ impl SkiaCanvasRenderer {
     ) {
         target.clear(to_skia_color(clear_color));
         self.paint_scene_opt_plugins(scene, target, scale_factor, plugins);
+        let mut layer_ctx = crate::LayerPaintCtx::new(target, scale_factor, self, plugins);
         for layer in overlays.layers {
-            layer.paint(target, scale_factor);
+            layer.paint_with_ctx(&mut layer_ctx);
         }
         if let Some(banner) = overlays.hud_banner {
             self.paint_hud_banner(target, scale_factor, banner);

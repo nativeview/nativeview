@@ -5,6 +5,7 @@ import android.app.Activity
 import android.graphics.Insets as AndroidInsets
 import android.graphics.Rect
 import android.view.DisplayCutout
+import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -16,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.Robolectric
+import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -231,5 +233,145 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         assertEquals(listOf(10f, 20f, 100f, 150f), reports.single().surface)
         reader.publish(view, 20, 40, 200, 300, cutout, 2f, publisher)
         assertEquals("the same record is not pushed twice", 1, reports.size)
+    }
+
+    private data class CornersReport(val tl: Float, val tr: Float, val br: Float, val bl: Float, val continuous: Boolean)
+
+    private fun decodeCorners(bytes: ByteArray): CornersReport {
+        assertEquals(NvAbi.WINDOW_DISPLAY_CORNERS_BYTES, bytes.size)
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        return CornersReport(
+            tl = b.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_LEFT),
+            tr = b.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_TOP_RIGHT),
+            br = b.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_RIGHT),
+            bl = b.getFloat(NvAbi.DISPLAY_CORNER_RADII_OFFSET_BOTTOM_LEFT),
+            continuous = b.getInt(NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS) != 0,
+        )
+    }
+
+    @Test
+    fun displayCornersExtractedConvertedMaskedFollowedAndDeduped() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val decor = activity.window.decorView as FrameLayout
+        val winW = decor.width
+        val winH = decor.height
+        assertTrue("activity decor laid out ($winW x $winH)", winW > 0 && winH > 0)
+
+        val surface = View(activity)
+        val corners = ArrayList<CornersReport>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { svc, event, bytes ->
+            if (event == NvAbi.EVENT_WINDOW_DISPLAY_CORNERS) {
+                assertEquals(NvAbi.SERVICE_WINDOW, svc)
+                corners.add(decodeCorners(bytes.copyOf()))
+            }
+        }
+        val insets = WindowInsets.Builder()
+            .setRoundedCorner(RoundedCorner.POSITION_TOP_LEFT, RoundedCorner(RoundedCorner.POSITION_TOP_LEFT, 88, 88, 88))
+            .setRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT, RoundedCorner(RoundedCorner.POSITION_TOP_RIGHT, 84, winW - 84, 84))
+            .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 64, winW - 64, winH - 64))
+            .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, 60, 60, winH - 60))
+            .build()
+        fun frame() = surface.viewTreeObserver.dispatchOnPreDraw()
+
+        decor.addView(surface, FrameLayout.LayoutParams(0, 0))
+        bridge.attach()
+        bridge.applyInsetsApi30(surface, insets, 0)
+        frame()
+        assertEquals("0x0 view has no place yet", 0, corners.size)
+
+        // Full-screen surface inherits all 4 corners divided by density=2f, circular (continuous=false).
+        surface.layout(0, 0, winW, winH)
+        frame()
+        assertEquals(1, corners.size)
+        assertEquals(CornersReport(44f, 42f, 32f, 30f, false), corners.last())
+
+        // Identical frame and identical insets deduplicate cleanly.
+        frame()
+        bridge.applyInsetsApi30(surface, insets, 0)
+        assertEquals("steady-state deduplication", 1, corners.size)
+
+        // Top-half embedded surface keeps only top-left & top-right corners.
+        surface.layout(0, 0, winW, winH / 2)
+        frame()
+        assertEquals(2, corners.size)
+        assertEquals(CornersReport(44f, 42f, 0f, 0f, false), corners.last())
+
+        // Moving downward via translationY detaches from top edge -> all corners masked to 0.
+        surface.translationY = 40f
+        frame()
+        assertEquals(3, corners.size)
+        assertEquals(CornersReport(0f, 0f, 0f, 0f, false), corners.last())
+
+        // Bottom-half surface keeps only bottom-right & bottom-left corners.
+        surface.translationY = 0f
+        surface.layout(0, winH / 2, winW, winH)
+        frame()
+        assertEquals(4, corners.size)
+        assertEquals(CornersReport(0f, 0f, 32f, 30f, false), corners.last())
+
+        // Density update resets dedup and re-scales radii (64/4=16, 60/4=15).
+        bridge.setDensity(4f)
+        bridge.applyInsetsApi30(surface, insets, 0)
+        assertEquals(5, corners.size)
+        assertEquals(CornersReport(0f, 0f, 16f, 15f, false), corners.last())
+
+        bridge.detach()
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun displayCornersFallbackToZeroOnApi30() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val surface = View(activity)
+        activity.setContentView(surface)
+        val decor = activity.window.decorView
+        surface.layout(0, 0, decor.width, decor.height)
+
+        val corners = ArrayList<CornersReport>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { _, event, bytes ->
+            if (event == NvAbi.EVENT_WINDOW_DISPLAY_CORNERS) corners.add(decodeCorners(bytes.copyOf()))
+        }
+        bridge.applyInsetsApi30(surface, WindowInsets.Builder().build(), 0)
+        assertEquals(1, corners.size)
+        assertEquals(CornersReport(0f, 0f, 0f, 0f, false), corners.single())
+
+        // Deduplicates repeated calls on API < 31 too.
+        bridge.applyInsetsApi30(surface, WindowInsets.Builder().build(), 0)
+        assertEquals(1, corners.size)
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun displayCornersFallbackToZeroOnLegacyApi29() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val surface = View(activity)
+        activity.setContentView(surface)
+        val decor = activity.window.decorView
+        surface.layout(0, 0, decor.width, decor.height)
+
+        val corners = ArrayList<CornersReport>()
+        val bridge = NvWindowInsetsBridge(surface, 2f, false) { _, event, bytes ->
+            if (event == NvAbi.EVENT_WINDOW_DISPLAY_CORNERS) corners.add(decodeCorners(bytes.copyOf()))
+        }
+        bridge.applySafeAreaLegacy(WindowInsets.Builder().build())
+        assertEquals(1, corners.size)
+        assertEquals(CornersReport(0f, 0f, 0f, 0f, false), corners.single())
+
+        val raw = floatArrayOf(9f, 9f, 9f, 9f)
+        NvDisplayCornersReader.readRoundedCornersPx(WindowInsets.Builder().build(), raw)
+        assertEquals(listOf(0f, 0f, 0f, 0f), raw.toList())
+    }
+
+    @Test
+    fun cutoutReaderHandlesNullRootViewSafelyWithoutNpe() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val nullRootView = object : View(activity) {
+            override fun getRootView(): View? = null
+        }
+        val pushes = ArrayList<Int>()
+        val publisher = WindowEvents.InsetsPublisher { _, event, _ -> pushes.add(event) }
+        val reader = NvWindowInsetsBridge.CutoutReader()
+        reader.publishInsets(nullRootView, 0, 0, 200, 400, WindowInsets.Builder().build(), 2f, publisher)
+        assertEquals("null rootView must skip publishing without throwing NPE", 0, pushes.size)
     }
 }

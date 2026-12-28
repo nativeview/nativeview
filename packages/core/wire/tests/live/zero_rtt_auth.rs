@@ -78,7 +78,7 @@ async fn ws_upgrade_cookie_auth_accepts_valid_and_rejects_invalid_with_401() {
     let ack_frame = NvWireFrame::decode(&ack_raw, 64 * 1024).unwrap();
     assert_eq!(ack_frame.kind, NvWireKind::HelloAck);
     let ack = NvWireHelloAck::decode(&ack_frame.payload).unwrap();
-    assert!(ack.session_id > 0);
+    assert!(ack.session_id.0 > 0);
 
     let connected = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await
@@ -90,7 +90,7 @@ async fn ws_upgrade_cookie_auth_accepts_valid_and_rejects_invalid_with_401() {
             bearer_token,
             ..
         } => {
-            assert_eq!(session_id, ack.session_id);
+            assert_eq!(session_id, ack.session_id.0);
             assert_eq!(bearer_token, token);
         }
         other => panic!("expected PeerConnected, got {other:?}"),

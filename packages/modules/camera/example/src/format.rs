@@ -33,12 +33,7 @@ pub const SAMPLING_RING: [ImageSampling; 4] = [
 ];
 
 pub const fn sampling_label(mode: ImageSampling) -> &'static str {
-    match mode {
-        ImageSampling::Auto => "Auto",
-        ImageSampling::Nearest => "Nearest",
-        ImageSampling::Linear => "Linear",
-        ImageSampling::High => "High",
-    }
+    mode.label()
 }
 
 pub const PHOTO_FORMAT_RING: [PhotoCaptureFormat; 5] = [

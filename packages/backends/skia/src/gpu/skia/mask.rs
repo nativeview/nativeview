@@ -110,7 +110,7 @@ impl MaskSlotPool {
     pub(crate) fn push(&mut self, src: &MaskImage) -> u32 {
         let idx = self.len;
         if idx < self.slots.len() {
-            self.slots[idx] = src.clone();
+            self.slots[idx].clone_from(src);
         } else {
             self.slots.push(src.clone());
         }
@@ -251,6 +251,25 @@ fn draw_mask_layer_cached(
                 }
             }
         }
+        MaskImageKind::Cutout { shapes, clip_to_box } => {
+            // Layer fallback (only reached for `clip_to_box: true` past the 64-deep inline
+            // `ScopeStack` bitset; normal depths take the zero-saveLayer `CutoutClip` path).
+            paint.set_color_filter(None);
+            if *clip_to_box {
+                paint.set_color(skia_safe::Color::WHITE);
+                paint.set_blend_mode(skia_safe::BlendMode::DstIn);
+                canvas.draw_rect(sk_rect, paint);
+            }
+            paint.set_color(skia_safe::Color::WHITE);
+            paint.set_blend_mode(skia_safe::BlendMode::DstOut);
+            for shape in shapes.iter() {
+                let path = super::shapes::build_box_shape_path(rect, shape, 0.0);
+                if !path.is_empty() {
+                    canvas.draw_path(&path, paint);
+                }
+            }
+            drew = true;
+        }
     }
 
     let _ = drew;
@@ -259,10 +278,7 @@ fn draw_mask_layer_cached(
     paint.set_blend_mode(skia_safe::BlendMode::SrcOver);
 }
 
-fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = s.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
-}
+use nativeview_abi::strip_prefix_ignore_ascii_case;
 
 /// Normalizes a local `file://` URI (case-insensitive scheme) to a filesystem path, stripping a
 /// leading `/` before Windows drive letters (`/[A-Za-z]:/`) to match `D2DBlendMask.cpp`.

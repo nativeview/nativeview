@@ -30,6 +30,11 @@ public final class Rgba {
         return (packed & 0xFF00FF00) | (packed & 0xFF) << 16 | (packed >>> 16) & 0xFF;
     }
 
+    /** Packed {@code RGBA8888} from Android / AWT / Compose {@code ARGB8888} (R/B swap involution). */
+    public static int fromArgb(int argb) {
+        return toArgb(argb);
+    }
+
     /**
      * Composites a possibly translucent packed {@code RGBA8888} foreground over an opaque packed
      * {@code RGBA8888} base surface, always returning an opaque ({@code alpha == 255}) color.

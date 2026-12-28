@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
-use nativeview_backend_skia::SkiaTableSystem;
+use nativeview_backend_skia::CompositorTableSystem;
 use nativeview_camera::{
     AppleCameraRecorder, DirectCameraClient, NativeCamera, RecordingOptions,
 };

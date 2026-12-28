@@ -11,6 +11,7 @@
 
 mod bin_emitter;
 mod client_emitter;
+mod defaults;
 mod direct;
 mod tagged_emitter;
 

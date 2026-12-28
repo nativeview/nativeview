@@ -190,10 +190,27 @@ impl Sources {
             let doc = self.project.document(&found.path)?;
             let (line, col) = doc.position(offset);
             let code = text::code_at(doc, offset);
+            let (build_line, build_col) = match &edit.change {
+                SourceChange::Move { .. } | SourceChange::Unwrap { .. } => {
+                    if doc.text_of(self.build) == Some(doc.text()) {
+                        (line, col)
+                    } else {
+                        doc.place_moves_since(self.build)
+                            .and_then(|moves| moves.iter().find_map(|m| m.map_to_old(line, col)))
+                            .or_else(|| {
+                                matches!(edit.change, SourceChange::Move { .. })
+                                    .then_some((edit.place.line, edit.place.col))
+                                    .filter(|&(l, _)| l > 0)
+                            })
+                            .unwrap_or((0, 0))
+                    }
+                }
+                _ => (0, 0),
+            };
             Some(SourcePlace {
                 file: edit.place.file.clone(),
-                line: 0,
-                col: 0,
+                line: build_line,
+                col: build_col,
                 code,
                 now: Some((line, col)),
                 value: None,
@@ -226,7 +243,15 @@ impl Sources {
             if !is_app_rust_file(path) {
                 continue;
             }
-            let file_label = relative_display_path(path);
+            let file_label = if let Some(root) = &self.app_root {
+                let canon = nativeview_cargo::canonicalize_preserving_missing(path);
+                let Ok(rel) = canon.strip_prefix(root) else {
+                    continue;
+                };
+                rel.to_string_lossy().replace('\\', "/")
+            } else {
+                relative_display_path(path)
+            };
             for comp in scan_components_in_source(doc.text(), false) {
                 let (accepts_children, props) = extract_catalog_props(doc.text(), comp.name_offset);
                 project_entries.push(ComponentCatalogEntry {

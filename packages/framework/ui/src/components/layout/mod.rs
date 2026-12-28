@@ -10,9 +10,13 @@ pub mod dock;
 pub mod foldable;
 pub mod keyboard;
 pub mod navbar;
+pub mod rounded_screen;
 pub mod safe_area;
+pub mod scroll_area;
 pub mod scroll_away;
 pub mod separator;
+#[cfg(feature = "button")]
+pub mod sidebar;
 pub mod split_pane;
 pub mod split_pane_state;
 #[cfg(feature = "button")]
@@ -22,17 +26,16 @@ pub mod toolbar;
 
 use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
 use nativeview_style::TypedStyle;
-use nativeview_tables::{ContainerQuery, RowPatch, StylePatchExt};
 use nativeview_tables::tables::FlexWrap;
-use nativeview_view::{
-    component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View,
-};
+use nativeview_tables::{ContainerQuery, RowPatch, StylePatchExt};
+use nativeview_view::{AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View, component};
 
+use crate::focus::Orientation;
+use crate::theme::use_theme;
 pub use card::{
     Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, CardVariant,
 };
-use crate::focus::Orientation;
-use crate::theme::use_theme;
+pub use rounded_screen::RoundedScreen;
 pub use separator::Separator;
 pub use toolbar::{Toolbar, ToolbarGroup, ToolbarVariant};
 
@@ -299,15 +302,16 @@ pub fn Spacer(
     let min_len_px = min_len_px.into_copy();
     let nv_style = nv_style.into_copy();
 
-    Node::new()
-        .test_id(test_id)
-        .with(with)
-        .style(move || {
-            let mut sb = TypedStyle::new().flex_grow(1.0);
-            if let Some(len) = min_len_px.get() {
-                let clamped = if len.is_finite() && len > 0.0 { len } else { 0.0 };
-                sb = sb.flex_basis_px(clamped).flex_shrink(0.0);
-            }
-            sb.merge_opt(nv_style.get().as_ref())
-        })
+    Node::new().test_id(test_id).with(with).style(move || {
+        let mut sb = TypedStyle::new().flex_grow(1.0);
+        if let Some(len) = min_len_px.get() {
+            let clamped = if len.is_finite() && len > 0.0 {
+                len
+            } else {
+                0.0
+            };
+            sb = sb.flex_basis_px(clamped).flex_shrink(0.0);
+        }
+        sb.merge_opt(nv_style.get().as_ref())
+    })
 }

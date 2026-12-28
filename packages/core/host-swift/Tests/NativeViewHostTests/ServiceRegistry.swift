@@ -62,6 +62,122 @@ final class ServiceRegistryTests: XCTestCase {
         XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
     }
 
+    func testSetDefaultTransportReplacesAndReleasesPreviousOverride() {
+        weak var weakFirst: StubTransport?
+        do {
+            let first = StubTransport()
+            weakFirst = first
+            NvServiceRegistry.shared.setDefaultTransport(first)
+            XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === first)
+            let second = StubTransport()
+            NvServiceRegistry.shared.setDefaultTransport(second)
+            XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === second)
+        }
+        // Replacing the explicit override must release the prior transport immediately (no leak).
+        XCTAssertNil(weakFirst)
+        NvServiceRegistry.shared.setDefaultTransport(nil)
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+    }
+
+    func testDefaultTransportStackNestedAndInterleavedLifecycles() {
+        struct ValueTransport: NvServiceTransport {
+            let tag: String
+            func invokeSync(serviceId _: UInt32, methodId _: UInt32, request _: [UInt8]) throws -> [UInt8] { [] }
+            func invokeAsync(serviceId _: UInt32, methodId _: UInt32, request _: [UInt8]) async throws -> [UInt8] { [] }
+            func events(serviceId _: UInt32) -> AsyncStream<NvRawHostEvent> { AsyncStream { $0.finish() } }
+        }
+
+        let svc: UInt32 = 0x7009
+        let fallbackHub = NvLocalEventHub()
+        NvServiceRegistry.shared.registerEventTransport(fallbackHub, for: svc)
+
+        // Nested: A + B, close B -> A active; close A -> nil (eventTransport falls back).
+        let txA = StubTransport()
+        let txB = StubTransport()
+        let tokA = NvServiceRegistry.shared.pushSessionTransport(txA)
+        let tokB = NvServiceRegistry.shared.pushSessionTransport(txB)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txB)
+        XCTAssertTrue((NvServiceRegistry.shared.eventTransport(for: svc) as AnyObject?) === txB)
+
+        NvServiceRegistry.shared.removeSessionTransport(token: tokB)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txA)
+        XCTAssertTrue((NvServiceRegistry.shared.eventTransport(for: svc) as AnyObject?) === txA)
+
+        NvServiceRegistry.shared.removeSessionTransport(token: tokA)
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+        XCTAssertTrue((NvServiceRegistry.shared.eventTransport(for: svc) as AnyObject?) === fallbackHub)
+
+        // Interleaved: A + B, close A -> B still active; close B -> nil.
+        let tokA2 = NvServiceRegistry.shared.pushSessionTransport(txA)
+        let tokB2 = NvServiceRegistry.shared.pushSessionTransport(txB)
+        NvServiceRegistry.shared.removeSessionTransport(token: tokA2)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === txB)
+        NvServiceRegistry.shared.removeSessionTransport(token: tokB2)
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+
+        // Three-deep stack with middle removal and value-type (struct) transport support.
+        let tok1 = NvServiceRegistry.shared.pushSessionTransport(ValueTransport(tag: "first"))
+        let tok2 = NvServiceRegistry.shared.pushSessionTransport(ValueTransport(tag: "second"))
+        let tok3 = NvServiceRegistry.shared.pushSessionTransport(ValueTransport(tag: "third"))
+        NvServiceRegistry.shared.removeSessionTransport(token: tok2)
+        XCTAssertEqual((NvServiceRegistry.shared.defaultTransport() as? ValueTransport)?.tag, "third")
+        NvServiceRegistry.shared.removeSessionTransport(token: tok3)
+        XCTAssertEqual((NvServiceRegistry.shared.defaultTransport() as? ValueTransport)?.tag, "first")
+
+        // Explicit single-slot override takes precedence without dropping live sessions; clearing
+        // the override reveals the underlying live session again.
+        let explicit = StubTransport()
+        NvServiceRegistry.shared.setDefaultTransport(explicit)
+        XCTAssertTrue((NvServiceRegistry.shared.defaultTransport() as AnyObject?) === explicit)
+        NvServiceRegistry.shared.setDefaultTransport(nil)
+        XCTAssertEqual((NvServiceRegistry.shared.defaultTransport() as? ValueTransport)?.tag, "first")
+
+        NvServiceRegistry.shared.removeSessionTransport(token: tok1)
+        XCTAssertNil(NvServiceRegistry.shared.defaultTransport())
+    }
+
+    func testReEntrantDeinitDoesNotDeadlock() {
+        final class ReEntrantTransport: NvServiceTransport, @unchecked Sendable {
+            let onDeinit: @Sendable () -> Void
+            init(onDeinit: @escaping @Sendable () -> Void) { self.onDeinit = onDeinit }
+            deinit { onDeinit() }
+            func invokeSync(serviceId _: UInt32, methodId _: UInt32, request _: [UInt8]) throws -> [UInt8] { [] }
+            func invokeAsync(serviceId _: UInt32, methodId _: UInt32, request _: [UInt8]) async throws -> [UInt8] { [] }
+            func events(serviceId _: UInt32) -> AsyncStream<NvRawHostEvent> { AsyncStream { $0.finish() } }
+        }
+
+        let deinitCount = NvLockedState<Int>(0)
+        let probe: @Sendable () -> Void = {
+            _ = NvServiceRegistry.shared.defaultTransport()
+            _ = NvServiceRegistry.shared.eventTransport(for: 0x7099)
+            deinitCount.withLock { $0 += 1 }
+        }
+
+        // 1. Replacing explicit override triggers deinit outside the lock.
+        NvServiceRegistry.shared.setDefaultTransport(ReEntrantTransport(onDeinit: probe))
+        NvServiceRegistry.shared.setDefaultTransport(nil)
+        XCTAssertEqual(deinitCount.withLock { $0 }, 1)
+
+        // 2. Removing a session transport triggers deinit outside the lock.
+        let tok = NvServiceRegistry.shared.pushSessionTransport(ReEntrantTransport(onDeinit: probe))
+        NvServiceRegistry.shared.removeSessionTransport(token: tok)
+        XCTAssertEqual(deinitCount.withLock { $0 }, 2)
+
+        // 3. Clearing via clearDefaultTransportIf triggers deinit outside the lock.
+        do {
+            let tx = ReEntrantTransport(onDeinit: probe)
+            _ = NvServiceRegistry.shared.pushSessionTransport(tx)
+            NvServiceRegistry.shared.clearDefaultTransportIf(tx)
+        }
+        XCTAssertEqual(deinitCount.withLock { $0 }, 3)
+
+        // 4. clear() releases both explicit override and session stack outside the lock.
+        NvServiceRegistry.shared.setDefaultTransport(ReEntrantTransport(onDeinit: probe))
+        _ = NvServiceRegistry.shared.pushSessionTransport(ReEntrantTransport(onDeinit: probe))
+        NvServiceRegistry.shared.clear()
+        XCTAssertEqual(deinitCount.withLock { $0 }, 5)
+    }
+
     func testLocalEventHubRetainedReplayAndDirectSink() async {
         let hub = NvLocalEventHub()
         let sink = hub.directEventSink

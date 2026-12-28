@@ -5,7 +5,7 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_tui::TuiBackend;
 use nativeview_engine::StoreBackend;
-use nativeview_select::{SelectOptionItem, SelectOptions, SelectValue};
+use nativeview_select::{SelectIndex, SelectOptionItem, SelectOptions, SelectValue};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{FlexDirection, Layout};
 
@@ -27,7 +27,7 @@ fn bench_select_tui_paint(c: &mut Criterion) {
                     SelectOptionItem::new("de", "Germany"),
                     SelectOptionItem::new("jp", "Japan"),
                 ])),
-                selected_index: i % 3,
+                selected_index: SelectIndex(i % 3),
                 placeholder: "Select...".into(),
                 sizing_labels: String::new(),
                 disabled: i == 3,

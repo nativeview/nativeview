@@ -221,7 +221,7 @@ pub(super) fn emit_kotlin_struct(
         format!("data class {}", s.name),
         s.doc.as_deref(),
     );
-    let all_have_default = s.fields.iter().all(|f| kotlin_type_has_default(&f.ty, spec));
+    let all_have_default = s.fields.iter().all(|f| crate::targets::hybrid_type_has_default(&f.ty, spec));
     let emit_bin = all_have_default && crate::targets::struct_supports_bin_codec(s, spec);
     for (idx, f) in s.fields.iter().enumerate() {
         let fname = kotlin_ident(&f.name);
@@ -229,7 +229,7 @@ pub(super) fn emit_kotlin_struct(
         let comma = if idx + 1 == s.fields.len() { "" } else { "," };
         let fsig = format!("val {fname}: {fty}");
         write_block_doc(out, "    ", f.doc.as_deref());
-        if kotlin_type_has_default(&f.ty, spec) {
+        if crate::targets::hybrid_type_has_default(&f.ty, spec) {
             let def = kotlin_default_value(&f.ty, None, spec);
             writeln!(out, "    {fsig} = {def}{comma}");
         } else {

@@ -7,23 +7,7 @@ use crate::backend::{I18nBackend, NativeI18nBackend};
 use crate::error::I18nError;
 use crate::locale::LocaleId;
 
-/// CLDR plural category.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
-pub enum PluralCategory {
-    /// Zero form (used in languages such as Arabic and Welsh).
-    Zero = 0,
-    /// Singular form (e.g. `1` in English, `0` and `1` in French).
-    One = 1,
-    /// Dual form (e.g. `2` in Arabic, Hebrew, Welsh, and English ordinals `"2nd"`).
-    Two = 2,
-    /// Paucal form (e.g. `2..=4` in Polish/Russian, `3..=10` in Arabic).
-    Few = 3,
-    /// Many form (e.g. Slavic `5..=20`, Arabic `11..=99`, Romance millions).
-    Many = 4,
-    /// General fallback form (mandatory in every ICU `plural` / `selectordinal` block).
-    Other = 5,
-}
+pub use crate::spec::{PluralCategory, PluralKind};
 
 impl PluralCategory {
     /// Returns the canonical CLDR keyword (`"zero"`, `"one"`, `"two"`, `"few"`, `"many"`, `"other"`).
@@ -50,16 +34,6 @@ impl fmt::Display for PluralCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
-}
-
-/// Whether to evaluate cardinal (`"1 item"`, `"2 items"`) or ordinal (`"1st"`, `"2nd"`) rules.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PluralKind {
-    /// Quantity counting rules (`"1 item"`, `"2 items"`).
-    Cardinal = 0,
-    /// Rank / ordering rules (`"1st"`, `"2nd"`, `"3rd"`, `"4th"`).
-    Ordinal = 1,
 }
 
 /// Exact CLDR LDML plural operands (UTS #35 Section 5.1.1).

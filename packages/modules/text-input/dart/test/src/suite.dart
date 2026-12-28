@@ -5,58 +5,49 @@ import 'package:nativeview_host/nativeview_host.dart'
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 final class TextInputCheck {
-  int passed = 0;
-  int failed = 0;
+  int passed = 0, failed = 0;
   final List<String> failures = [];
-
   void eq(Object? actual, Object? expected, String label) {
-    if (actual == expected) {
-      passed++;
-    } else {
-      failed++;
-      failures.add('$label: expected $expected, got $actual');
-    }
+    if (actual == expected) { passed++; } else { failed++; failures.add('$label: expected $expected, got $actual'); }
   }
-
   void ok(bool cond, String label) {
-    if (cond) {
-      passed++;
-    } else {
-      failed++;
-      failures.add('$label: assertion failed');
-    }
+    if (cond) { passed++; } else { failed++; failures.add('$label: assertion failed'); }
   }
 }
 
 void runTextInputSuite(TextInputCheck c) {
   // Generated table metadata & event discriminants / listeners.
   c.eq(TextInputTable.key, constId('nv.text_input'), 'TextInputTable.key');
-  c.eq(TextInputTable.words, 20, 'TextInputTable.words');
+  c.eq(TextInputTable.words, 24, 'TextInputTable.words');
   c.eq(TextInputTable.dense, false, 'TextInputTable.dense');
   c.eq(TextInputTable.eventsWord, 0, 'TextInputTable.eventsWord');
-  c.eq(NvTextInputTables.all.length, 1, 'NvTextInputTables.all.length');
-  c.eq(NvTextInputTables.all.single.name, 'nv.text_input', 'NvTextInputTables.all.single.name');
-
+  c.eq(NvTextInputTables.all.length, 2, 'NvTextInputTables.all.length');
+  c.eq(NvTextInputTables.all.first.name, 'nv.text_input', 'NvTextInputTables.all.first.name');
   c.eq(TextInputTable.eventChange, 0, 'eventChange');
   c.eq(TextInputTable.eventSubmit, 1, 'eventSubmit');
   c.eq(TextInputTable.eventCompositionStart, 2, 'eventCompositionStart');
   c.eq(TextInputTable.eventCompositionUpdate, 3, 'eventCompositionUpdate');
   c.eq(TextInputTable.eventCompositionEnd, 4, 'eventCompositionEnd');
   c.eq(TextInputTable.eventSelectionChange, 5, 'eventSelectionChange');
-
-  c.eq(TextInputTable.listenerChange, 1, 'listenerChange');
-  c.eq(TextInputTable.listenerSubmit, 2, 'listenerSubmit');
-  c.eq(TextInputTable.listenerCompositionStart, 4, 'listenerCompositionStart');
-  c.eq(TextInputTable.listenerCompositionUpdate, 8, 'listenerCompositionUpdate');
-  c.eq(TextInputTable.listenerCompositionEnd, 16, 'listenerCompositionEnd');
+  c.eq(TextInputTable.eventSelectionRect, 6, 'eventSelectionRect');
   c.eq(TextInputTable.listenerSelectionChange, 32, 'listenerSelectionChange');
-  c.eq(NvTextInputEventSet.selectionChange, 32, 'NvTextInputEventSet.selectionChange');
-
-  c.eq(textInputEventBit(TextInputTable.eventChange), TextInputTable.listenerChange, 'bit change');
-  c.eq(textInputEventBit(TextInputTable.eventCompositionEnd), TextInputTable.listenerCompositionEnd, 'bit compEnd');
-  c.eq(textInputEventBit(TextInputTable.eventSelectionChange), TextInputTable.listenerSelectionChange, 'bit selChange');
+  c.eq(TextInputTable.listenerSelectionRect, 64, 'listenerSelectionRect');
+  c.eq(NvTextInputEventSet.selectionRect, 64, 'NvTextInputEventSet.selectionRect');
+  c.eq(textInputEventBit(TextInputTable.eventSelectionRect), TextInputTable.listenerSelectionRect, 'bit selRect');
   c.eq(textInputEventBit(-1), 0, 'bit negative');
-  c.eq(textInputEventBit(6), 0, 'bit out of range');
+  c.eq(textInputEventBit(7), 0, 'bit out of range');
+  const sampleRect = NvTextSelectionRect(x: 12.5, y: 24.0, width: 48.0, height: 18.0, isRange: true, rtl: true, composing: true, queryGen: 4);
+  c.eq(decodeTextInputSelectionRectPayload(sampleRect.toPayload()), sampleRect, 'rect payload roundtrip');
+  final rectTracker = NvControlledSelectionRect();
+  const liveRect = NvTextSelectionRect(x: 4.0, y: 8.0, width: 2.0, height: 16.0);
+  c.eq(rectTracker.shouldEmit(liveRect), true, 'rect first live emit');
+  c.eq(rectTracker.shouldEmit(liveRect), false, 'rect dedup');
+  rectTracker.onUnsubscribed();
+  c.eq(rectTracker.shouldEmit(liveRect), true, 'rect re-emit after unsubscribe');
+  c.eq(rectTracker.shouldRunQuery(1), true, 'rect query gen 1');
+  c.eq(rectTracker.shouldRunQuery(1), false, 'rect query gen 1 dedup');
+  c.eq(rectTracker.shouldRunQuery(0), false, 'rect query gen reset');
+  c.eq(rectTracker.shouldRunQuery(1), true, 'rect query gen re-arm');
 
   // Generated value sets.
   c.eq(NvInputKind.text, 0, 'NvInputKind.text');

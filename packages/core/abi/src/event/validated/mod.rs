@@ -119,6 +119,25 @@ pub enum EventValidationError {
         /// Unexpected payload byte length.
         len: usize,
     },
+    /// Malformed [`super::InteractionEvent::Paste`] event header, file table, or reserved words.
+    InvalidPaste {
+        /// Zero-based event index in the batch.
+        index: usize,
+    },
+    /// Paste payload exceeded [`super::MAX_PASTE_PAYLOAD_BYTES`].
+    PastePayloadTooLarge {
+        /// Zero-based event index in the batch.
+        index: usize,
+        /// Actual payload byte length.
+        len: usize,
+        /// Maximum permitted payload byte length.
+        max: usize,
+    },
+    /// Malformed [`super::LayoutEvent::Visibility`] event flags, ratio, dimensions, or bytes.
+    InvalidVisibility {
+        /// Zero-based event index in the batch.
+        index: usize,
+    },
 }
 
 impl fmt::Display for EventValidationError {
@@ -227,6 +246,8 @@ pub(crate) fn validate_one_event(
     }
     super::pointer::validate_pointer_event(index, &ev, slice)?;
     super::gesture::validate_gesture_event(index, &ev, slice)?;
+    super::paste::validate_paste_event(index, &ev, slice)?;
+    super::visibility::validate_visibility_event(index, &ev, slice)?;
     if has_utf8 && core::str::from_utf8(slice).is_err() {
         return Err(EventValidationError::InvalidUtf8 { index });
     }

@@ -198,6 +198,11 @@ impl TextMeasurer for CosmicTextEngine {
         self.text_layout_styled(text, style, ranges, max_width)
     }
 
+    #[inline]
+    fn font_epoch(&self) -> u64 {
+        CosmicTextEngine::font_epoch(self)
+    }
+
     fn hit_test_offset(
         &self,
         text: &str,
@@ -215,6 +220,24 @@ impl TextMeasurer for CosmicTextEngine {
         max_width: Option<f32>,
     ) -> (f32, f32) {
         self.measure_paragraph_view(view, max_width)
+    }
+
+    fn measure_paragraph_with_baseline(
+        &self,
+        view: &nativeview_abi::NvTextParagraphView,
+        max_width: Option<f32>,
+        _layout_hash: Option<u64>,
+    ) -> (f32, f32, Option<f32>) {
+        self.measure_paragraph_view_with_baseline(view, max_width)
+    }
+
+    fn layout_paragraph_placeholders(
+        &self,
+        view: &nativeview_abi::NvTextParagraphView,
+        max_width: Option<f32>,
+        out: &mut Vec<nativeview_layout::PlaceholderLayout>,
+    ) -> (f32, f32) {
+        self.layout_placeholder_paragraph(view, max_width, out)
     }
 
     fn hit_test_paragraph(

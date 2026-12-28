@@ -157,29 +157,26 @@ pub enum ApiMemberKind {
 }
 
 impl ApiMemberKind {
+    const ANCHOR_PREFIXES: [(Self, &'static str); 5] = [
+        (Self::Field, "field"),
+        (Self::Variant, "variant"),
+        (Self::Method, "method"),
+        (Self::AssocType, "associatedtype"),
+        (Self::AssocConst, "associatedconstant"),
+    ];
+
     /// Anchor prefix matching docs.rs (`"field"`, `"variant"`, `"method"`, ...).
     #[must_use]
     pub const fn anchor_prefix(self) -> &'static str {
-        match self {
-            Self::Field => "field",
-            Self::Variant => "variant",
-            Self::Method => "method",
-            Self::AssocType => "associatedtype",
-            Self::AssocConst => "associatedconstant",
-        }
+        Self::ANCHOR_PREFIXES[self as usize].1
     }
 
     /// Parses a docs.rs member anchor prefix (`"field"`, `"variant"`, `"method"`, ...).
     #[must_use]
     pub fn from_anchor_prefix(prefix: &str) -> Option<Self> {
-        match prefix {
-            "field" => Some(Self::Field),
-            "variant" => Some(Self::Variant),
-            "method" => Some(Self::Method),
-            "associatedtype" => Some(Self::AssocType),
-            "associatedconstant" => Some(Self::AssocConst),
-            _ => None,
-        }
+        Self::ANCHOR_PREFIXES
+            .iter()
+            .find_map(|&(kind, name)| (name == prefix).then_some(kind))
     }
 
     /// Plural section heading on an API item page.

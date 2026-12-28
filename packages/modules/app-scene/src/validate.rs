@@ -229,6 +229,13 @@ pub fn validate_flyout_reanchor_spec(spec: &FlyoutReanchorSpec) -> Result<Surfac
 pub struct AppSceneRules;
 
 impl crate::spec::AppSceneContract for AppSceneRules {
+    fn set_app_progress(
+        progress: crate::AppProgress,
+        mut next: impl FnMut(crate::AppProgress) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        next(progress.clamped())
+    }
+
     fn set_app_badge(
         label: Option<String>,
         mut next: impl FnMut(Option<String>) -> Result<(), nativeview_abi::NvModStatus>,

@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../codec/key64.dart';
+import 'box_shape.dart' show NvBoxShapeResolver, nvBoxShapeRectByteLength, nvDefaultBoxShapeResolver, nvResolveContinuousRRect;
 import 'reader.dart' show SceneReader;
 
 export 'font_settings.dart';
@@ -323,9 +324,11 @@ Uint8List encodeRadialBackgroundFill(double centerX, double centerY, double radi
 }
 
 const double nvContinuousCornerExtension = 1.528665;
-const double _maxClothoidRad = 27.0 * math.pi / 180.0;
+final Uint8List _continuousScratch = Uint8List(nvBoxShapeRectByteLength);
 
-/// Emits a closed clockwise G2 continuous rounded-rectangle contour (matching `nativeview_tables`).
+/// Emits a closed clockwise G2 continuous rounded-rectangle contour via single-sourced
+/// `nv_box_shape_resolve` (using [resolver] or [nvDefaultBoxShapeResolver]; falls back to a
+/// circular quarter-arc only when no native FFI resolver is registered, e.g. Dart web).
 void nvEmitContinuousRRect(
   double x,
   double y,
@@ -336,55 +339,35 @@ void nvEmitContinuousRRect(
   required void Function(double x, double y) lineTo,
   required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
   required void Function() close,
+  NvBoxShapeResolver? resolver,
 }) {
   if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w <= 0.0 || h <= 0.0) return;
-  final maxP = math.min(w * 0.5, h * 0.5);
-  final r = radius.isFinite ? radius.clamp(0.0, maxP).toDouble() : 0.0;
+  final maxR = math.min(w * 0.5, h * 0.5);
+  final r = (radius.isNaN || radius <= 0.0) ? 0.0 : (radius > maxR ? maxR : radius);
   if (r <= 0.0) {
     moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); close();
     return;
   }
-  final s = ((maxP / r - 1.0) / (nvContinuousCornerExtension - 1.0)).clamp(0.0, 1.0).toDouble();
-  final circular = s <= 1e-4;
-  final double p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y;
-  if (circular) {
-    final k = r * 0.5522848;
-    p = r; c1a = r; c1b = r; p1x = r; p1y = 0.0;
-    c2ax = r - k; c2ay = 0.0; c2bx = 0.0; c2by = r - k; p2x = 0.0; p2y = r;
-  } else {
-    final alpha = s * _maxClothoidRad;
-    final sinA = math.sin(alpha), cosA = math.cos(alpha);
-    final u1x = 1.0 - sinA, u1y = 1.0 - cosA;
-    final d = math.tan(alpha * 0.5);
-    final xb = u1x + d * cosA;
-    final xa = xb + 1.5 * d * d / sinA;
-    final delta = math.pi * 0.5 - 2.0 * alpha;
-    final arcK = (4.0 / 3.0) * math.tan(delta * 0.25);
-    p = (1.0 + (nvContinuousCornerExtension - 1.0) * s) * r;
-    c1a = xa * r; c1b = xb * r; p1x = u1x * r; p1y = u1y * r;
-    c2ax = (u1x - arcK * cosA) * r; c2ay = (u1y + arcK * sinA) * r;
-    c2bx = c2ay; c2by = c2ax; p2x = p1y; p2y = p1x;
+  final active = resolver ?? nvDefaultBoxShapeResolver;
+  if (active != null &&
+      nvResolveContinuousRRect(
+        active, x, y, w, h, r,
+        moveTo: moveTo, lineTo: lineTo, cubicTo: cubicTo, close: close, scratch: _continuousScratch,
+      )) {
+    return;
   }
-  void corner(double ox, double oy, double ux, double uy, double vx, double vy) {
-    if (circular) {
-      cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
-              ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
-              ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
-    } else {
-      cubicTo(ox + ux * c1a, oy + uy * c1a, ox + ux * c1b, oy + uy * c1b,
-              ox + ux * p1x + vx * p1y, oy + uy * p1x + vy * p1y);
-      cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
-              ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
-              ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
-      cubicTo(ox + vx * c1b, oy + vy * c1b, ox + vx * c1a, oy + vy * c1a, ox + vx * p, oy + vy * p);
-    }
-  }
+  // No FFI resolver loaded (pure-Dart / Web fallback): emit circular rounded rect without duplicating clothoid math.
+  final k = r * 0.5522848;
   final l = x, t = y, ri = x + w, b = y + h;
-  moveTo(l + p, t);
-  lineTo(ri - p, t); corner(ri, t, -1.0, 0.0, 0.0, 1.0);
-  lineTo(ri, b - p); corner(ri, b, 0.0, -1.0, -1.0, 0.0);
-  lineTo(l + p, b); corner(l, b, 1.0, 0.0, 0.0, -1.0);
-  lineTo(l, t + p); corner(l, t, 0.0, 1.0, 1.0, 0.0);
+  moveTo(l + r, t);
+  lineTo(ri - r, t);
+  cubicTo(ri - r + k, t, ri, t + r - k, ri, t + r);
+  lineTo(ri, b - r);
+  cubicTo(ri, b - r + k, ri - r + k, b, ri - r, b);
+  lineTo(l + r, b);
+  cubicTo(l + r - k, b, l, b - r + k, l, b - r);
+  lineTo(l, t + r);
+  cubicTo(l, t + r - k, l + r - k, t, l + r, t);
   close();
 }
 

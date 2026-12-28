@@ -8,6 +8,7 @@
 #pragma once
 
 #include <nv/companion/api.h>
+#include <nv/companion/desktop_bridge.hpp>
 #include <nv/companion/session.hpp>
 
 #include <atomic>
@@ -76,15 +77,14 @@ struct BridgeConfig {
 
 /// Selects the initial Companion URI from launch options (`launch_url` takes precedence over
 /// `pair_uri`). Returns `std::nullopt` if neither is a valid Companion URI.
-[[nodiscard]] std::optional<std::string> select_initial_uri(
-    std::string_view launch_url, std::string_view pair_uri, bool allow_local_dev = true);
+using nv::companion::select_initial_uri;
 
 /// GTK4 Companion Shell bridge coordinating `NvCompanion`, `GApplication::open` URI routing,
 /// `<Control><Shift>k` + menu bar actions, GLib polling, and the isolated Dev Sheet dialog.
-class Bridge {
+class Bridge : public nv::companion::DesktopBridgeBase {
  public:
-  using OpenDevSheetFn = std::function<NvRuntimeHandle()>;
-  using VoidFn = std::function<void()>;
+  using DesktopBridgeBase::OpenDevSheetFn;
+  using DesktopBridgeBase::VoidFn;
 
   explicit Bridge(BridgeConfig config = {});
   ~Bridge() noexcept;
@@ -99,55 +99,14 @@ class Bridge {
   /// Detaches the Dev Sheet, removes GTK actions/timers, and frees `NvCompanion`.
   void shutdown() noexcept;
 
-  [[nodiscard]] bool initialized() const noexcept { return session_.valid(); }
-  [[nodiscard]] bool allow_local_dev() const noexcept { return allow_local_dev_; }
-  [[nodiscard]] const std::string& data_root() const noexcept { return data_root_; }
-  [[nodiscard]] bool is_guest_active() const noexcept { return session_.is_guest_active(); }
-  [[nodiscard]] bool is_dev_sheet_open() const noexcept { return dev_sheet_open_; }
-  [[nodiscard]] NvCompanion* raw_handle() const noexcept { return session_.raw(); }
-
-  /// Routes a single Companion URI immediately on the owner thread (`nv_companion_open_url`).
-  [[nodiscard]] bool route_uri(std::string_view uri, std::string* out_error = nullptr);
-
   /// Routes every routable URI in `uris` (or enqueues them if called before `initialize`).
   /// Returns the number of URIs routed or enqueued.
   [[nodiscard]] size_t route_or_enqueue_uris(
       std::span<const std::string_view> uris, std::string* out_error = nullptr);
 
-  /// Thread-safely queues a validated Companion URI for owner-thread delivery in `poll()`.
-  [[nodiscard]] bool enqueue_uri(std::string_view uri);
-
-  /// Number of inbound URIs awaiting owner-thread `poll()`.
-  [[nodiscard]] size_t pending_uri_count() const;
-
-  /// Drains queued inbound URIs into `nv_companion_open_url` and calls `nv_companion_poll`.
-  [[nodiscard]] int32_t poll(std::string* out_error = nullptr);
-
-  /// Executes a `CompanionAction` (`DevSheet`, `Reload`, `ReturnHome`).
-  [[nodiscard]] bool handle_action(CompanionAction action, std::string* out_error = nullptr);
-
   /// Dispatches a GTK action name (`kActionDevSheet`, `kActionReload`, `kActionReturnHome`).
   [[nodiscard]] bool handle_action_name(
       std::string_view action_name, std::string* out_error = nullptr);
-
-  /// Attaches or detaches a host-owned Dev Sheet `SurfaceRuntime` handle directly.
-  [[nodiscard]] bool attach_dev_sheet_runtime(
-      NvRuntimeHandle dev_sheet_runtime, std::string* out_error = nullptr);
-  [[nodiscard]] bool detach_dev_sheet_runtime(std::string* out_error = nullptr);
-
-  /// Registers host window callbacks for creating, closing, and focusing the Dev Sheet window.
-  void set_dev_sheet_factory(
-      OpenDevSheetFn open_fn, VoidFn close_fn, VoidFn focus_fn = {});
-
-  /// Registers a thread-safe callback invoked when an inbound URI is enqueued.
-  void set_wake_callback(VoidFn wake_fn);
-
-  /// Opens (or focuses if already open) the host-owned Dev Sheet dialog.
-  [[nodiscard]] bool open_dev_sheet(std::string* out_error = nullptr);
-  /// Closes and detaches the host-owned Dev Sheet dialog.
-  void close_dev_sheet();
-  /// Toggles the Dev Sheet dialog open/closed.
-  [[nodiscard]] bool toggle_dev_sheet(std::string* out_error = nullptr);
 
   /// Notifies the bridge that GTK closed the Dev Sheet dialog externally.
   void notify_dev_sheet_closed() noexcept;
@@ -177,23 +136,6 @@ class Bridge {
 
  private:
   BridgeConfig config_;
-  bool allow_local_dev_ = false;
-  std::string data_root_;
-  Session session_;
-  bool dev_sheet_open_ = false;
-  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-
-  mutable std::mutex pending_mu_;
-  std::vector<std::string> pending_uris_;
-
-  mutable std::mutex wake_mu_;
-  VoidFn wake_fn_;
-
-  static void on_session_wake(void* user_data) noexcept;
-
-  OpenDevSheetFn open_dev_sheet_fn_;
-  VoidFn close_dev_sheet_fn_;
-  VoidFn focus_dev_sheet_fn_;
 
 #if defined(NV_COMPANION_WITH_GTK4) || defined(NV_COMPANION_WITH_GTK4_ACTIONS)
   static void on_action_dev_sheet(GSimpleAction* action, GVariant* param, gpointer user_data);

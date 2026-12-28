@@ -65,10 +65,9 @@ pub(crate) fn pats_cover_new_variant(
     variants: &BTreeSet<&str>,
     unqualified_variants: &BTreeSet<String>,
 ) -> bool {
-    if unguarded_pats
-        .iter()
-        .any(|cover| pat_covers_new_variant(cover, target, enum_names, variants, unqualified_variants))
-    {
+    if unguarded_pats.iter().any(|cover| {
+        pat_covers_new_variant(cover, target, enum_names, variants, unqualified_variants)
+    }) {
         return true;
     }
     let Pat::Tuple(tt) = unwrap_pat_wrappers(target) else {
@@ -107,7 +106,10 @@ pub(crate) fn pats_cover_new_variant(
     let non_enum_indices: Vec<usize> = (0..n).filter(|j| !enum_indices.contains(j)).collect();
     if non_enum_indices.len() == 1 {
         let sib_idx = non_enum_indices[0];
-        let sib_pats: Vec<&Pat> = covering_tuples.iter().map(|ct| &ct.elems[sib_idx]).collect();
+        let sib_pats: Vec<&Pat> = covering_tuples
+            .iter()
+            .map(|ct| &ct.elems[sib_idx])
+            .collect();
         return sibling_pats_exhaust(&sib_pats, &tt.elems[sib_idx], unqualified_variants);
     }
     false
@@ -371,9 +373,10 @@ fn slice_pat_covers_new_variant(
             }
         };
         let pre_ok = c_pre.iter().enumerate().all(|(idx, ce)| {
-            t_pre
-                .get(idx)
-                .map_or_else(|| is_catch_all_pat(ce, unqualified_variants), |te| check_elem(ce, te))
+            t_pre.get(idx).map_or_else(
+                || is_catch_all_pat(ce, unqualified_variants),
+                |te| check_elem(ce, te),
+            )
         });
         let suf_ok = c_suf.iter().rev().enumerate().all(|(ridx, ce)| {
             let te_opt = if t_rest.is_some() {
@@ -381,7 +384,10 @@ fn slice_pat_covers_new_variant(
             } else {
                 t_elems.get(t_elems.len().wrapping_sub(1 + ridx))
             };
-            te_opt.map_or_else(|| is_catch_all_pat(ce, unqualified_variants), |te| check_elem(ce, te))
+            te_opt.map_or_else(
+                || is_catch_all_pat(ce, unqualified_variants),
+                |te| check_elem(ce, te),
+            )
         });
         return pre_ok && suf_ok;
     }

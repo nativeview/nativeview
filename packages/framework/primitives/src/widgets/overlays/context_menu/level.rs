@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{untrack, Callback, LocalSignal};
+use nativeview_reactive::{Callback, LocalSignal, untrack};
 use nativeview_store::ValidatedEvent;
 use nativeview_view::{EventCx, NodeRef};
 
@@ -213,7 +213,9 @@ impl MenuLevelContext {
                 .and_then(|e| e.open_submenu.map(|cb| (e.submenu_id.clone(), cb)))
         };
         if let Some((sub_id, cb)) = target {
-            let _ = self.open_sub.try_set(sub_id.or_else(|| Some(id.to_owned())));
+            let _ = self
+                .open_sub
+                .try_set(sub_id.or_else(|| Some(id.to_owned())));
             let _ = cb.try_call(());
             if let Some(child) = self.active_sub_level.borrow().as_ref() {
                 child.focus_first();
@@ -256,6 +258,13 @@ pub(super) fn handle_menu_keydown(
     if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
         return;
     }
+    let is_rtl = nativeview_interop::traits::try_use_trait::<nativeview_interop::traits::Locale>()
+        .is_some_and(|l| l.is_rtl());
+    let (open_key, close_key) = if is_rtl {
+        ("ArrowLeft", "ArrowRight")
+    } else {
+        ("ArrowRight", "ArrowLeft")
+    };
     match ev.key() {
         key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") => {
             let key = key.to_owned();
@@ -264,26 +273,30 @@ pub(super) fn handle_menu_keydown(
                 let _ = r.handle_key(&key);
             });
         }
-        "ArrowRight" => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
+        k if k == open_key => {
+            let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                level
+                    .roving
+                    .with_untracked(|r| r.active_id().map(str::to_owned))
+            });
             if let Some(id) = target
                 && level.open_submenu_for(&id)
             {
                 cx.stop_propagation();
             }
         }
-        "ArrowLeft" => {
+        k if k == close_key => {
             if let Some(close_sub) = level.parent_close_sub {
                 cx.stop_propagation();
                 let _ = close_sub.try_call(());
             }
         }
         k @ ("Enter" | " " | "Space") if !ev.repeat() && (k == "Enter" || !ev.shift()) => {
-            let target = explicit_item_id
-                .map(str::to_owned)
-                .or_else(|| level.roving.with_untracked(|r| r.active_id().map(str::to_owned)));
+            let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                level
+                    .roving
+                    .with_untracked(|r| r.active_id().map(str::to_owned))
+            });
             if let Some(id) = target {
                 cx.stop_propagation();
                 if explicit_item_id.is_some() {

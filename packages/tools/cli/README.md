@@ -32,6 +32,11 @@ nv doctor              # Verify local Rust, platform SDK, and toolchain setup
 
 ## Subcommands
 
+Use `nv check --target ios,web --format json` to inspect Rust sources and `--fix` to
+apply suggested class spellings. Set `targets` in Cargo's `[package.metadata.nativeview]`
+to keep the target list in the project. Run `nv verify` with an app-owned `nv_verify`
+example as described in the [test driver guide](https://docs.rs/nativeview-test-driver).
+
 | Command | Purpose |
 | :--- | :--- |
 | `nv new app <name>` | Scaffold a cross-platform NativeView Rust application |
@@ -39,6 +44,9 @@ nv doctor              # Verify local Rust, platform SDK, and toolchain setup
 | `nv dev` | Sub-second Tier-1/Tier-2 hot-reload server (`--skia`, `--web`, `--pair`) |
 | `nv pair` | Connect a remote device host over QUIC / WebTransport / WebSocket |
 | `nv build` / `nv run` | Build and run native app bundles, WASM bundles, and desktop binaries |
+| `nv package` | Package installers, archives, store bundles, and `package-artifacts.json` |
+| `nv release` | Manage Ed25519 release keys, checksums/signatures, `NVDELTA1` deltas, and update manifests |
+| `nv deploy` | Publish releases to GitHub Releases, S3/R2, App Store Connect, Google Play, and Microsoft Store |
 | `nv xcframework` | Package `NvRuntime.xcframework` for Apple SwiftPM / Xcode hosts |
 | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
 | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |

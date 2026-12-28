@@ -8,9 +8,11 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
-#include <nv/generated/nv_mask_image.generated.hpp>
+#include <nv/host/filter_stages.hpp>
+#include <nv/host/mask_cutout.hpp>
 #include <nv/host/scene_nodes.hpp>
 
+#include <QBrush>
 #include <QColor>
 #include <QMarginsF>
 #include <QPainter>
@@ -54,6 +56,8 @@ struct BoxVisual {
   std::vector<uint8_t> border_shape_bytes;
   uint8_t mix_blend_mode = NV_BLEND_MODE_NORMAL;
   std::vector<uint8_t> mask_image_bytes;  // `Visual::mask_image` (`nv.res.mask_image`)
+  host::FilterStages filter;              // `Visual::filter` lowered stages
+  host::FilterStages backdrop_filter;     // `Visual::backdrop_filter` lowered stages
   QColor outline_color{Qt::transparent};
   qreal outline_width = 0.0;
   qreal outline_offset = 0.0;
@@ -138,36 +142,32 @@ inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& n
 /// Copies `src` into `dst` without reallocating or copying equal heap-backed fields (`shadows`,
 /// `clip_path_bytes`, `border_shape_bytes`, `background_fill`), reusing existing vector capacity.
 inline void assign_box_visual(BoxVisual& dst, const BoxVisual& src) {
+  auto copy_vec = [](auto& d, const auto& s) { if (d != s) d.assign(s.begin(), s.end()); };
   dst.background = src.background;
   if (dst.background_fill != src.background_fill) dst.background_fill = src.background_fill;
-  dst.border_color = src.border_color;
-  dst.border_width = src.border_width;
-  dst.border_style = src.border_style;
-  dst.resolved_borders = src.resolved_borders;
-  dst.radius = src.radius;
-  dst.corner_curve = src.corner_curve;
-  if (dst.clip_path_bytes != src.clip_path_bytes) {
-    dst.clip_path_bytes.assign(src.clip_path_bytes.begin(), src.clip_path_bytes.end());
-  }
-  if (dst.border_shape_bytes != src.border_shape_bytes) {
-    dst.border_shape_bytes.assign(src.border_shape_bytes.begin(), src.border_shape_bytes.end());
-  }
+  dst.border_color = src.border_color; dst.border_width = src.border_width; dst.border_style = src.border_style;
+  dst.resolved_borders = src.resolved_borders; dst.radius = src.radius; dst.corner_curve = src.corner_curve;
+  copy_vec(dst.clip_path_bytes, src.clip_path_bytes);
+  copy_vec(dst.border_shape_bytes, src.border_shape_bytes);
   dst.mix_blend_mode = src.mix_blend_mode;
-  if (dst.mask_image_bytes != src.mask_image_bytes) {
-    dst.mask_image_bytes.assign(src.mask_image_bytes.begin(), src.mask_image_bytes.end());
-  }
-  dst.outline_color = src.outline_color;
-  dst.outline_width = src.outline_width;
-  dst.outline_offset = src.outline_offset;
-  dst.outline_style = src.outline_style;
-  if (dst.shadows != src.shadows) {
-    dst.shadows.assign(src.shadows.begin(), src.shadows.end());
-  }
+  copy_vec(dst.mask_image_bytes, src.mask_image_bytes);
+  dst.filter = src.filter;
+  dst.backdrop_filter = src.backdrop_filter;
+  dst.outline_color = src.outline_color; dst.outline_width = src.outline_width;
+  dst.outline_offset = src.outline_offset; dst.outline_style = src.outline_style;
+  copy_vec(dst.shadows, src.shadows);
 }
 
 /// Paints the background (rounded) and the inset shadows clipped to `box`; the border is separate
 /// so content can sit between them.
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v);
+/// Shared CSS gradient builders (`Paint.cpp`, reused by `BlendMask.cpp` and directly unit-tested).
+[[nodiscard]] QLinearGradient make_linear_gradient(const QRectF& box, double angle_deg);
+[[nodiscard]] std::optional<QBrush> make_radial_ellipse_brush(
+    const QRectF& box, qreal cx_norm, qreal cy_norm, qreal rx_scale, qreal ry_scale,
+    const QGradientStops& stops, const QColor& fallback_color);
+[[nodiscard]] QConicalGradient make_conic_gradient(const QRectF& box, qreal cx_norm, qreal cy_norm,
+                                                   double start_angle_rad);
 void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
 /// Paints the outward portion of `v`'s outline into `area` (excluding `box` when
@@ -196,8 +196,8 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
   }
   return path;
 }
-/// Even-odd path for a flat `nv.res.box_shape` resource (`clip_path` or `border_shape`) inside
-/// `box` with concentric `inset_px`.
+/// Path for a flat `nv.res.box_shape` resource (`clip_path` or `border_shape`, honoring its
+/// NonZero vs EvenOdd fill rule) inside `box` with concentric `inset_px`.
 [[nodiscard]] QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px = 0.0f);
 /// Composites `CompositionMode_DestinationIn` fading-edge gradients onto `p` over `viewport`.
 void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
@@ -211,6 +211,13 @@ void blend_hsl_onto_qimage(QImage& dst, const QImage& src, QPoint dst_pos, uint8
 void apply_qt_mask_image(QPainter& p, const QRectF& rect, std::span<const uint8_t> mask_bytes);
 /// Applies validated `nv.res.mask_image` onto premultiplied `img` over `logical_rect` (clearing pixels outside `logical_rect`).
 void apply_qt_mask_image_to_image(QImage& img, const QRectF& logical_rect, std::span<const uint8_t> mask_bytes);
+using host::cutout_mask_contains_point;
+using host::is_cutout_mask;
+/// Applies zero-offscreen De Morgan `OddEven` cutout clips directly to `p` (`BlendMask.cpp`).
+void apply_qt_cutout_clip(QPainter& p, const QRectF& box, std::span<const uint8_t> mask_bytes);
+/// Applies lowered `stages` onto premultiplied ARGB `img` at `dpr` (`LayerEffect.cpp`, shared by
+/// Qt Widgets and Qt Quick). Set `clamp_edges` for `backdrop-filter` so edges repeat cleanly.
+void apply_filter_stages(QImage& img, const host::FilterStages& stages, float dpr, bool clamp_edges = false);
 
 /// Core content a node paints between its background and its border (capability plugins paint via
 /// `QtPaintComponent` when `active_paint` is non-empty).
@@ -226,8 +233,14 @@ struct NodePaint {
   bool clip_rounded = false;  // `overflow` clipping with rounded corners
   NodeContent content = NodeContent::None;
   QString text;
+  std::string text_utf8;
   QtTextStyle style;
   QList<QTextLayout::FormatRange> text_formats;
+  uint8_t user_select = NV_USER_SELECT_AUTO;
+  uint32_t selection_area_id = 0u;
+  bool dark_scheme = false;
+  std::vector<host::TextHighlightSpan> highlights;
+  std::optional<host::TextHighlightSpan> live_selection;
   // Repaint cache (a widget repaints its unchanged node often: hover, expose, scrolling).
   mutable TextLayoutCache text_layout;
 
@@ -236,7 +249,8 @@ struct NodePaint {
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_ring() &&
            !visual.has_inset_shadow() && visual.radius <= 0.0 && !visual.has_clip_path() &&
            !visual.has_border_shape() && !visual.has_gradient_background() &&
-           !visual.has_mask_image() && visual.mix_blend_mode == NV_BLEND_MODE_NORMAL;
+           !visual.has_mask_image() && visual.filter.empty() && visual.backdrop_filter.empty() &&
+           visual.mix_blend_mode == NV_BLEND_MODE_NORMAL;
   }
 };
 
@@ -244,6 +258,32 @@ struct NodePaint {
 /// shadows, `BeforeBorders` paint components or core text content, and border.
 /// `PaintLayer::Foreground` components paint separately above children via `paint_node_foreground`.
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components = nullptr);
+
+/// Reuses `nodes[count]` string capacity when appending selectable text nodes (0 steady-state allocs).
+inline void push_selectable_node(std::vector<host::SelectableTextNode>& nodes, size_t& count, uint32_t id,
+                                 const std::string& utf8, uint8_t user_select) {
+  if (count < nodes.size()) {
+    nodes[count].node_id = id;
+    if (nodes[count].text != utf8) nodes[count].text.assign(utf8);
+    nodes[count].user_select = user_select;
+  } else {
+    nodes.push_back(host::SelectableTextNode{id, utf8, user_select});
+  }
+  ++count;
+}
+
+/// Maps Qt arrow/Home/End key codes to canonical selection extension key names.
+[[nodiscard]] inline std::string_view qt_selection_move_key(int key) noexcept {
+  switch (key) {
+    case Qt::Key_Left: return "ArrowLeft";
+    case Qt::Key_Right: return "ArrowRight";
+    case Qt::Key_Up: return "ArrowUp";
+    case Qt::Key_Down: return "ArrowDown";
+    case Qt::Key_Home: return "Home";
+    case Qt::Key_End: return "End";
+    default: return {};
+  }
+}
 
 /// Paints `PaintLayer::Foreground` components for `n` into `box` (above children).
 void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n,

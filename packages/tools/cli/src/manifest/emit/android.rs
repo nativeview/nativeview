@@ -69,28 +69,31 @@ pub(super) fn emit_android_manifest_xml(
     }
 
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
-    match shell {
+    let view_pkg = match shell {
         AndroidShell::Compose => {
             out.push_str("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n");
+            None
         }
         AndroidShell::View => {
             let android_id = manifest
                 .resolved_android_id(info)
                 .unwrap_or_else(|_| sanitize_android_package_id(&manifest.resolved_id(info)));
             let pkg = xml_escape(&android_id);
+            let version_code = manifest.resolved_android_version_code(info)?;
             let ver = xml_escape(&info.package_version);
             out.push_str(&format!(
                 "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
                  \x20   package=\"{pkg}\"\n\
-                 \x20   android:versionCode=\"1\"\n\
+                 \x20   android:versionCode=\"{version_code}\"\n\
                  \x20   android:versionName=\"{ver}\">\n\
                  \x20   <uses-sdk\n\
                  \x20       android:minSdkVersion=\"{}\"\n\
                  \x20       android:targetSdkVersion=\"{}\" />\n",
                 manifest.android.min_sdk, manifest.android.target_sdk,
             ));
+            Some(pkg)
         }
-    }
+    };
     for (perm, max_sdk) in perms {
         let max_sdk = max_sdk.map(|v| format!(" android:maxSdkVersion=\"{v}\"")).unwrap_or_default();
         out.push_str(&format!(
@@ -180,6 +183,16 @@ pub(super) fn emit_android_manifest_xml(
             splash.image_width,
         ));
     }
+    if manifest.app.keyboard_mode != nativeview_abi::KeyboardMode::Auto {
+        out.push_str(&format!(
+            "        <meta-data\n\
+             \x20           android:name=\"{}\"\n\
+             \x20           android:value=\"{}\" />\n",
+            nativeview_abi::keyboard::ANDROID_META_KEYBOARD_MODE,
+            manifest.app.keyboard_mode.name(),
+        ));
+    }
+    let soft_input_mode = manifest.app.keyboard_mode.android_soft_input_mode_attr();
     let launch_mode_attr =
         if !manifest.android.url_schemes.is_empty() || !manifest.android.app_links.is_empty() {
             "\n            android:launchMode=\"singleTask\""
@@ -190,7 +203,7 @@ pub(super) fn emit_android_manifest_xml(
         "        <activity\n\
          \x20           android:name=\"{activity_name}\"\n\
          \x20           android:exported=\"true\"{launch_mode_attr}\n\
-         \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
+         \x20           android:windowSoftInputMode=\"{soft_input_mode}\"\n\
          \x20           android:resizeableActivity=\"{}\"\n\
          \x20           android:supportsPictureInPicture=\"{}\"",
         if resizeable { "true" } else { "false" },
@@ -245,9 +258,18 @@ pub(super) fn emit_android_manifest_xml(
             xml_escape(&link.host),
         ));
     }
+    out.push_str("        </activity>\n");
+    if let Some(pkg) = view_pkg {
+        out.push_str(&format!(
+            "        <provider\n\
+             \x20           android:name=\"io.github.nativeview.share.AttachmentProvider\"\n\
+             \x20           android:authorities=\"{pkg}.nv.share\"\n\
+             \x20           android:exported=\"false\"\n\
+             \x20           android:grantUriPermissions=\"true\" />\n"
+        ));
+    }
     out.push_str(
-        "        </activity>\n\
-         \x20   </application>\n\
+        "    </application>\n\
          </manifest>\n",
     );
     Ok(out)

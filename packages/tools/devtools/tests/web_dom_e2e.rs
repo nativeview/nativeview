@@ -107,7 +107,7 @@ impl WebAppFixture {
         } else {
             let ctx = DevToolsContext {
                 viewport: vp,
-                overlay_flags: 0,
+                overlay_flags: nativeview_engine::devtools::OverlayFlags::EMPTY,
                 selected_node: None,
                 hovered_node: None,
                 layout_of: &|_| None,
@@ -185,7 +185,7 @@ fn devtools_ui_emits_valid_web_dom_and_live_override_mutates_inspected_web_css()
             .nodes
             .iter()
             .find(|n| n.test_id.as_deref() == Some("web-hero-card"))
-            .map(|n| n.node_id)
+            .map(|n| n.node_id.raw())
             .expect("web-hero-card id")
     });
     let ok = dt_app.surface().run_in_runtime(|| {

@@ -91,6 +91,13 @@ impl ColorMapping {
 pub enum ValueKind {
     /// Written by `set` / driven by `animate`.
     Source,
+    /// A directly animated color. The scalar clock runs from zero to one per segment.
+    ColorSource {
+        /// Tint presented at the start of this segment.
+        from: ColorRgba,
+        /// Tint to reach at the end of this segment.
+        to: ColorRgba,
+    },
     /// Spring follower of `source` (`use_spring`).
     Spring {
         /// Followed value.
@@ -123,11 +130,18 @@ pub enum ValueKind {
 }
 
 impl ValueKind {
+    pub(super) fn tint(&self, progress: f32, fallback: ColorRgba) -> ColorRgba {
+        match *self {
+            Self::ColorSource { from, to } => super::interpolate::premultiplied_lerp(from, to, progress.clamp(0.0, 1.0)),
+            _ => fallback,
+        }
+    }
+
     /// The upstream slot of a derived kind.
     #[inline]
     pub const fn source(&self) -> Option<u32> {
         match *self {
-            Self::Source | Self::FrozenColor => None,
+            Self::Source | Self::ColorSource { .. } | Self::FrozenColor => None,
             Self::Spring { source, .. }
             | Self::Scalar { source, .. }
             | Self::Color { source, .. }
@@ -138,13 +152,13 @@ impl ValueKind {
     /// Whether the value owns an animation clock (sources and spring followers).
     #[inline]
     pub const fn is_animated_root(&self) -> bool {
-        matches!(self, Self::Source | Self::Spring { .. })
+        matches!(self, Self::Source | Self::ColorSource { .. } | Self::Spring { .. })
     }
 
     /// Whether the value is a color (`MotionValue<ColorRgba>`).
     #[inline]
     pub const fn is_color(&self) -> bool {
-        matches!(self, Self::Color { .. } | Self::FrozenColor)
+        matches!(self, Self::Color { .. } | Self::ColorSource { .. } | Self::FrozenColor)
     }
 
     /// The kind a value of this kind becomes once its source is gone: frozen at its current
@@ -161,7 +175,7 @@ impl ValueKind {
             Self::Scalar { map, .. } => (map.eval(value), map.velocity(value, velocity), ColorRgba::TRANSPARENT),
             Self::Color { map, .. } => (value, velocity, map.eval(value)),
             Self::Velocity { .. } => (velocity, 0.0, ColorRgba::TRANSPARENT),
-            Self::Source | Self::Spring { .. } | Self::FrozenColor => (value, velocity, ColorRgba::TRANSPARENT),
+            Self::Source | Self::ColorSource { .. } | Self::Spring { .. } | Self::FrozenColor => (value, velocity, ColorRgba::TRANSPARENT),
         }
     }
 }

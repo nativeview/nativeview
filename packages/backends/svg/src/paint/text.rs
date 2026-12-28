@@ -212,7 +212,7 @@ pub(crate) fn paint_plain_text(
 
     for g in &runs.glyphs {
         let Some((outline, scale)) =
-            engine.glyph_outline_scaled(g.font_id, g.glyph_id, g.font_size, weight, &[])
+            engine.glyph_outline_scaled(g.font_id, g.glyph_id.raw(), g.font_size, weight, &[])
         else {
             continue;
         };
@@ -306,7 +306,7 @@ pub(crate) fn paint_paragraph(
         let variations: &[NvFontSetting] = para.run_variations(g.run_idx as usize);
         let Some((outline, scale)) = engine.glyph_outline_scaled(
             g.font_id,
-            g.glyph_id,
+            g.glyph_id.raw(),
             g.font_size,
             g.font_weight,
             variations,

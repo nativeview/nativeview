@@ -79,6 +79,8 @@ object NvSceneCapture {
         if (incremental) {
             for (k in 0 until s.removedCount()) into.remove(s.removedId(k))
             val rebuilt = HashSet<Int>(s.dirtyCount() + s.movedCount())
+            val had3D = HashSet<Int>()
+            val movedOnly = HashSet<Int>()
             val scrollParents = HashSet<Int>()
             fun markScrollParent(i: Int) {
                 val parentId = s.parent(i)
@@ -122,7 +124,9 @@ object NvSceneCapture {
                     rebuildIfChildWatcherParent(i)
                     continue
                 }
-                into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                val prev = into[id]
+                if (NvSceneCapture3D.is3DContext(prev)) had3D.add(id)
+                into.put(node(s, t, i, resources, components, prev, reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
                 rebuildIfChildWatcherParent(i)
@@ -172,23 +176,19 @@ object NvSceneCapture {
                 if (i == root || s.isInline(i)) continue
                 val id = s.nodeId(i)
                 val prev = into[id]
-                into.put(prev?.let { geometry(s, i, it) } ?: node(s, t, i, resources, components, null, reusable, style))
+                if (NvSceneCapture3D.is3DContext(prev)) had3D.add(id)
+                val keepFast = prev != null && prev.transform?.hasStagePerspective != true
+                if (keepFast) {
+                    into.put(geometry(s, i, prev!!))
+                    movedOnly.add(id)
+                } else {
+                    into.put(node(s, t, i, resources, components, prev, reusable, style))
+                }
                 rebuilt.add(id)
                 markScrollParent(i)
             }
-            // If any dirty or moved 3D perspective stage / preserve-3d container changed, refresh its
-            // direct children so inherited perspective and backface culling stay current.
-            for (parentId in rebuilt.toList()) {
-                val built = into[parentId] ?: continue
-                val tf = built.transform
-                if (tf != null && (tf.preserve3d || tf.perspective > 1e-6f)) {
-                    for (cid in built.children) {
-                        val ci = s.resolve(cid)
-                        if (ci > root && !s.isInline(ci) && rebuilt.add(cid)) {
-                            into.put(node(s, t, ci, resources, components, into[cid], reusable, style))
-                        }
-                    }
-                }
+            NvSceneCapture3D.refreshDescendants(s, t, into, rebuilt, had3D, movedOnly) { ci, prevChild ->
+                node(s, t, ci, resources, components, prevChild, reusable, style)
             }
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
@@ -209,8 +209,8 @@ object NvSceneCapture {
                 val p = s.resolve(parentId)
                 if (p <= root) continue
                 val extent = scrollContent(s, p, parent.width, parent.height)
-                if (extent[0] != parent.scrollContentWidth || extent[1] != parent.scrollContentHeight) {
-                    into.put(parent.copy(scrollContentWidth = extent[0], scrollContentHeight = extent[1]))
+                if (extent[0] != parent.scrollContentWidth || extent[1] != parent.scrollContentHeight || extent[2] != parent.scrollRtlShiftDp) {
+                    into.put(parent.copy(scrollContentWidth = extent[0], scrollContentHeight = extent[1], scrollRtlShiftDp = extent[2]))
                 }
             }
         } else {
@@ -247,21 +247,23 @@ object NvSceneCapture {
     }
 
     private fun children(s: SceneReader, t: Tables, i: Int): List<Int> {
-        if (s.paragraphSlot(i) >= 0) return emptyList()
         val count = s.childCount(i)
         if (count == 0) return emptyList()
         val out = ArrayList<Int>(count)
-        for (k in 0 until count) {
-            val id = s.childId(i, k)
-            val c = s.resolve(id)
-            if (c > 0 && !s.isInline(c) && !SceneSemantics.isHoisted(s, c)) out.add(id)
+        fun walk(n: Int, depth: Int) {
+            if (depth >= s.nodeCapacity()) return
+            for (k in 0 until s.childCount(n)) {
+                val id = s.childId(n, k); val c = s.resolve(id)
+                if (c <= 0 || SceneSemantics.isHoisted(s, c)) continue
+                if (s.isInline(c) || SceneSemantics.displayContents(s, c)) walk(c, depth + 1) else out.add(id)
+            }
         }
+        walk(i, 0)
         return out
     }
 
     private fun parentRelative(s: SceneReader, i: Int): FloatArray {
-        val parentId = s.parent(i)
-        val p = if (parentId == 0) -1 else s.resolve(parentId)
+        val p = SceneSemantics.boxParentIndex(s, i)
         val nested = p > SceneSemantics.ROOT_INDEX
         return floatArrayOf(
             SceneSemantics.finite(s.x(i) - (if (nested) s.x(p) else 0f), 0f),
@@ -271,9 +273,11 @@ object NvSceneCapture {
         )
     }
 
-    /** Precomputed `(contentW, contentH)` of scroll container [i] from its live children's rects. */
+    /** Precomputed `(contentW, contentH, rtlShift)` of scroll container [i] from its live children's rects. */
     private fun scrollContent(s: SceneReader, i: Int, width: Float, height: Float): FloatArray {
-        var contentW = width
+        val isRtl = s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL
+        var minX = 0f
+        var maxRight = width
         var contentH = height
         val sx = s.x(i)
         val sy = s.y(i)
@@ -285,10 +289,12 @@ object NvSceneCapture {
             val cy = SceneSemantics.finite(s.y(c) - sy, 0f)
             val cw = maxOf(0f, SceneSemantics.finite(s.width(c), 0f))
             val ch = maxOf(0f, SceneSemantics.finite(s.height(c), 0f))
-            contentW = maxOf(contentW, cx + cw)
+            if (isRtl) minX = minOf(minX, cx)
+            maxRight = maxOf(maxRight, cx + cw)
             contentH = maxOf(contentH, cy + ch)
         }
-        return floatArrayOf(contentW, contentH)
+        val rtlShift = if (isRtl) maxOf(0f, -minX) else 0f
+        return floatArrayOf(maxRight + rtlShift, contentH, rtlShift)
     }
 
     /** [prev] with node [i]'s new geometry (a moved node's content is unchanged). */
@@ -300,7 +306,7 @@ object NvSceneCapture {
         val extent = scrollContent(s, i, g[2], g[3])
         return prev.copy(
             x = g[0], y = g[1], width = g[2], height = g[3],
-            scrollContentWidth = extent[0], scrollContentHeight = extent[1],
+            scrollContentWidth = extent[0], scrollContentHeight = extent[1], scrollRtlShiftDp = extent[2],
         )
     }
 
@@ -329,6 +335,7 @@ object NvSceneCapture {
         var scrollOffset = NvScrollOffset.ZERO
         var scrollContentWidth = g[2]
         var scrollContentHeight = g[3]
+        var scrollRtlShiftDp = 0f
         var fadingEdgeLength = 0f
         var scrollPaging = false
         var scrollSnap: io.github.nativeview.host.ScrollSnap.Config? = null
@@ -364,28 +371,26 @@ object NvSceneCapture {
                     if (rLen > 0) {
                         runs = List(rLen) { k ->
                             val idx = rOff + k
+                            val flags = ps.runFlags(idx)
+                            val isPh = (flags and TEXT_RUN_FLAG_PLACEHOLDER) != 0
                             val fs = ps.runFontSize(idx)
-                            val runFamilyResId = ps.runFontFamily(idx)
-                            val runFvResId = ps.runFontVariations(idx)
-                            val runFfResId = ps.runFontFeatures(idx)
+                            val runFamilyResId = if (isPh) 0 else ps.runFontFamily(idx)
+                            val runFvResId = if (isPh) 0 else ps.runFontVariations(idx)
+                            val runFfResId = if (isPh) 0 else ps.runFontFeatures(idx)
                             NvTextRun(
-                                text = ps.runText(pSlot, idx),
-                                color = ps.runColor(idx),
-                                background = ps.runBackground(idx),
-                                fontSize = if (fs.isFinite() && fs > 0f) fs else SceneSemantics.DEFAULT_FONT_SIZE,
-                                fontWeight = ps.runFontWeight(idx),
-                                italic = ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
-                                letterSpacing = SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
-                                decoration = ps.runTextDecoration(idx),
-                                hidden = (ps.runFlags(idx) and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
-                                fontFamily = decodeTextRes(runFamilyResId, resources),
-                                fontFamilyResId = runFamilyResId,
-                                fontVariations = decodeFontSettings(runFvResId, false, resources),
-                                fontVariationsResId = runFvResId,
-                                fontFeatures = decodeFontSettings(runFfResId, true, resources),
-                                fontFeaturesResId = runFfResId,
-                                baselineShift = SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
-                                decorationStyle = ps.runTextDecorationStyle(idx),
+                                text = if (isPh) "\uFFFC" else ps.runText(pSlot, idx), color = ps.runColor(idx), background = ps.runBackground(idx),
+                                fontSize = if (!isPh && fs.isFinite() && fs > 0f) fs else SceneSemantics.DEFAULT_FONT_SIZE,
+                                fontWeight = ps.runFontWeight(idx), italic = !isPh && ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
+                                letterSpacing = if (isPh) 0f else SceneSemantics.finite(ps.runLetterSpacing(idx), 0f),
+                                decoration = if (isPh) 0 else ps.runTextDecoration(idx), hidden = (flags and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
+                                fontFamily = decodeTextRes(runFamilyResId, resources), fontFamilyResId = runFamilyResId,
+                                fontVariations = decodeFontSettings(runFvResId, false, resources), fontVariationsResId = runFvResId,
+                                fontFeatures = decodeFontSettings(runFfResId, true, resources), fontFeaturesResId = runFfResId,
+                                baselineShift = if (isPh) 0f else SceneSemantics.finite(ps.runBaselineShift(idx), 0f),
+                                decorationStyle = ps.runTextDecorationStyle(idx), placeholder = isPh,
+                                placeholderWidth = if (isPh) SceneSemantics.finite(fs, 0f) else 0f,
+                                placeholderHeight = if (isPh) SceneSemantics.finite(ps.runLineHeight(idx), 0f) else 0f,
+                                placeholderAlign = if (isPh) ps.runLineHeightUnit(idx) else 0,
                             )
                         }
                     }
@@ -405,6 +410,7 @@ object NvSceneCapture {
                 val extent = scrollContent(s, i, g[2], g[3])
                 scrollContentWidth = extent[0]
                 scrollContentHeight = extent[1]
+                scrollRtlShiftDp = extent[2]
                 fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
                 scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING)
                 scrollSnap = io.github.nativeview.host.ScrollSnap.capture(s, t, i)
@@ -444,7 +450,8 @@ object NvSceneCapture {
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = effectiveBox, semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
-            pressable = SceneSemantics.pressable(s, t, i), ownDisabled = SceneSemantics.ownDisabled(s, t, i),
+            pressable = SceneSemantics.pressable(s, t, i), hasPressEvent = SceneSemantics.hasPressEvent(s, t, i),
+            ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),
             text = text, accessibilityText = accessibilityText, textStyle = textStyle, runs = runs,
@@ -452,6 +459,7 @@ object NvSceneCapture {
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
+            scrollRtlShiftDp = scrollRtlShiftDp,
             fadingEdgeLength = fadingEdgeLength,
             scrollPaging = scrollPaging,
             scrollSnap = scrollSnap,
@@ -505,6 +513,8 @@ object NvSceneCapture {
         val filter = if (filterResId == 0) null
             else if (prevBox != null && prevBox.filterResId == filterResId && reusable(filterResId)) prevBox.filter
             else resources.resource(filterResId)?.takeIf { it.kind == NvFilterListView.KIND }?.let { NvFilterListView.decode(it.bytes) }
+        val backdropFilterResId = v.u32(r, NvTables.Visual.BACKDROP_FILTER)
+        val backdropFilter = NvBackdropFilter.decode(backdropFilterResId, prevBox, reusable, resources)
         val boxBordersResId = v.u32(r, NvTables.Visual.BOX_BORDERS)
         val boxBorders = if (boxBordersResId == 0) null
             else if (prevBox != null && prevBox.boxBordersResId == boxBordersResId && reusable(boxBordersResId)) prevBox.boxBorders
@@ -525,7 +535,9 @@ object NvSceneCapture {
             continuousCorners = v.u32(r, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS,
             clipsOverflow = clipsOverflow, clipPath = clipPath, clipPathResId = clipResId,
             borderShape = borderShape, borderShapeResId = borderShapeResId,
-            boxShadows = boxShadows, boxShadowsResId = boxShadowsResId, filter = filter, filterResId = filterResId,
+            boxShadows = boxShadows, boxShadowsResId = boxShadowsResId,
+            filter = filter, filterResId = filterResId,
+            backdropFilter = backdropFilter, backdropFilterResId = backdropFilterResId,
             mixBlendMode = mixBlendMode, maskImage = maskImage, maskImageResId = maskImageResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
@@ -544,94 +556,16 @@ object NvSceneCapture {
         resources: NvResourceLookup,
         prev: NvTextStyle?,
         reusable: (Int) -> Boolean,
-    ): NvTextStyle {
-        st.resolve(s, t, i)
-        val baseDir = if (s.facts().layoutDirectionAt(i) == NvRuntimeAbi.LAYOUT_DIR_RTL) {
-            NvRuntimeAbi.BASE_DIR_RTL
-        } else {
-            NvRuntimeAbi.BASE_DIR_LTR
-        }
-        fun settings(resId: Int, features: Boolean, prevId: Int?, prevValue: FontSettings?): FontSettings? = when {
-            resId == 0 -> null
-            prevId == resId && reusable(resId) -> prevValue
-            else -> decodeFontSettings(resId, features, resources)
-        }
-        val fontFamily = when {
-            st.fontFamily == 0 -> ""
-            prev?.fontFamilyResId == st.fontFamily && reusable(st.fontFamily) -> prev.fontFamily
-            else -> decodeTextRes(st.fontFamily, resources)
-        }
-        return NvTextStyle(
-            color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
-            align = st.align, baseDirection = baseDir, fontFamily = fontFamily, fontFamilyResId = st.fontFamily,
-            userSelect = st.userSelect, letterSpacing = st.letterSpacing,
-            fontVariations = settings(st.fontVariations, false, prev?.fontVariationsResId, prev?.fontVariations),
-            fontVariationsResId = st.fontVariations,
-            fontFeatures = settings(st.fontFeatures, true, prev?.fontFeaturesResId, prev?.fontFeatures),
-            fontFeaturesResId = st.fontFeatures,
-            decoration = st.textDecoration,
-            decorationStyle = st.textDecorationStyle,
-        )
-    }
+    ): NvTextStyle = captureTextStyle(s, t, i, st, resources, prev, reusable)
 
-    /** Resource [resId] of `nv.res.text`, `""` when none or malformed. */
     private fun decodeTextRes(resId: Int, resources: NvResourceLookup): String =
-        if (resId == 0) {
-            ""
-        } else {
-            resources.resource(resId)
-                ?.takeIf { it.kind == TextRes.KIND }
-                ?.let { TextRes.decode(it.bytes) }
-                ?: ""
-        }
+        captureDecodeTextRes(resId, resources)
 
-    /** Resource [resId] of `nv.res.font_variations` / (`features`) `nv.res.font_features`, `null` when none. */
     private fun decodeFontSettings(resId: Int, features: Boolean, resources: NvResourceLookup): FontSettings? =
-        if (resId == 0) {
-            null
-        } else {
-            resources.resource(resId)
-                ?.takeIf { it.kind == (if (features) FontSettings.FEATURES_KIND else FontSettings.VARIATIONS_KIND) }
-                ?.let { FontSettings.decode(it.bytes, features) }
-                ?.takeIf { !it.isEmpty() }
-        }
+        captureDecodeFontSettings(resId, features, resources)
 
-    private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics {
-        val testRow = s.rowOf(t.debugId, i)
-        val testId = if (testRow >= 0) s.text(t.debugId, testRow, NvTables.DebugId.TEST_ID) else ""
-        val hiddenStyle = SceneSemantics.displayNone(s, i) ||
-            SceneSemantics.effectiveVisibilityHidden(s, t, i) ||
-            SceneSemantics.hasHiddenA11yAncestor(s, t, i)
-        val r = s.rowOf(t.accessibility, i)
-        if (r < 0) return NvSemantics(testId = testId, hidden = hiddenStyle, disabled = disabled)
-        val a = t.accessibility!!
-        val hidden = a.bool(r, NvTables.Accessibility.HIDDEN) || hiddenStyle
-        val presentation = SceneSemantics.isEffectivePresentation(s, t, i, r)
-        val rawRole = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
-        val role = if (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) null else rawRole
-        if (hidden || presentation) return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
-        fun optFinite(field: io.github.nativeview.host.FieldSpec): Float? =
-            if (a.isPresent(r, field)) a.f32(r, field).takeIf { it.isFinite() } else null
-        return NvSemantics(
-            role = role, label = s.text(a, r, NvTables.Accessibility.LABEL), hint = s.text(a, r, NvTables.Accessibility.HINT),
-            testId = testId, hidden = false, disabled = disabled,
-            current = if (a.isPresent(r, NvTables.Accessibility.CURRENT)) a.u32(r, NvTables.Accessibility.CURRENT) else null,
-            valueText = s.text(a, r, NvTables.Accessibility.VALUE_TEXT),
-            selected = if (a.isPresent(r, NvTables.Accessibility.SELECTED)) a.u32(r, NvTables.Accessibility.SELECTED) else null,
-            live = if (a.isPresent(r, NvTables.Accessibility.LIVE)) a.u32(r, NvTables.Accessibility.LIVE) else null,
-            expanded = if (a.isPresent(r, NvTables.Accessibility.EXPANDED)) a.u32(r, NvTables.Accessibility.EXPANDED) else null,
-            checked = if (a.isPresent(r, NvTables.Accessibility.CHECKED)) a.u32(r, NvTables.Accessibility.CHECKED) else null,
-            valueMin = optFinite(NvTables.Accessibility.VALUE_MIN),
-            valueMax = optFinite(NvTables.Accessibility.VALUE_MAX),
-            valueNow = optFinite(NvTables.Accessibility.VALUE_NOW),
-            required = a.bool(r, NvTables.Accessibility.REQUIRED),
-        )
-    }
+    private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics =
+        captureSemantics(s, t, i, disabled)
 }
 
-/** Active `nv.res.box_shape` resource [resId] (`Visual::clip_path` or `border_shape`), or `null`. */
-private fun boxShape(resources: NvResourceLookup, resId: Int): NvBoxShape? =
-    resources.resource(resId)
-        ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
-        ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
-        ?.let(::NvBoxShape)
+private fun boxShape(resources: NvResourceLookup, resId: Int): NvBoxShape? = captureBoxShape(resources, resId)

@@ -8,4 +8,5 @@ mod common;
 
 mod document_reader;
 mod pagination_facet_rail;
+mod reading_primitives;
 mod version_timeline;

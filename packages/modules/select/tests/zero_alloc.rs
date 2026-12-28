@@ -8,7 +8,8 @@ use nativeview_layout::{
     Size,
 };
 use nativeview_select::{
-    Select, SelectMeasureHook, SelectOptionItem, SelectOptions, SelectValue, read_select_options,
+    Select, SelectIndex, SelectMeasureHook, SelectOptionItem, SelectOptions, SelectValue,
+    read_select_options,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_test_support::count_allocs;
@@ -32,7 +33,7 @@ fn select_steady_state_reads_options_view_and_measure_hook_are_zero_alloc() {
                 SelectOptionItem::new("de", "Germany").disabled(true),
                 SelectOptionItem::new("jp", "Japan"),
             ])),
-            selected_index: 2,
+            selected_index: SelectIndex(2),
             placeholder: "Country".to_owned(),
             sizing_labels: String::new(),
             disabled: false,
@@ -50,7 +51,7 @@ fn select_steady_state_reads_options_view_and_measure_hook_are_zero_alloc() {
             if let Some(row) = store.try_row::<Select>(black_box(node)) {
                 total += row.placeholder().len() + row.label().len();
                 if let Some(view) = read_select_options(&store, row.options()) {
-                    if let Some(sel) = view.get(row.selected_index() as usize) {
+                    if let Some(sel) = row.selected_index().as_usize().and_then(|i| view.get(i)) {
                         total += sel.value.len() + sel.label.len();
                     }
                     for opt in view.iter() {

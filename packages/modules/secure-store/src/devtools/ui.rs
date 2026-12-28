@@ -272,7 +272,7 @@ fn render_credential_row(
             Err(err) => format!("({err})"),
         }
     } else {
-        mask_secret_preview(cred.exists, cred.byte_len)
+        mask_secret_preview(cred.exists, cred.byte_len.0)
     };
 
     let (op_fg, op_bg) = op_badge_colors(cred.last_op, p);
@@ -461,32 +461,4 @@ fn op_badge_colors(op: SecureStoreOp, p: DtPalette) -> (nativeview_abi::ColorRgb
     }
 }
 
-fn dynamic_chip(
-    test_id: String,
-    label: String,
-    active: impl Fn() -> bool + 'static,
-    pal: impl Fn() -> DtPalette + Copy + 'static,
-    on_press: impl Fn() + 'static,
-) -> AnyView {
-    Node::new()
-        .test_id(test_id)
-        .style(move || {
-            let p = pal();
-            let on = active();
-            TypedStyle::new()
-                .cursor(CursorKind::Pointer)
-                .padding_xy(8.0, 4.0)
-                .border_radius(5.0)
-                .border_width(1.0)
-                .border_color(if on { p.accent } else { p.border })
-                .bg(if on { p.accent } else { p.bg_elevated })
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::Center)
-                .text_color(if on { p.accent_fg } else { p.text })
-                .font_size(11.0)
-                .font_weight(if on { 600 } else { 500 })
-        })
-        .on_press(move |_| on_press())
-        .child(Text(label))
-        .into_any_view()
-}
+use nativeview_view::devtools::kit::dt_chip_reactive as dynamic_chip;

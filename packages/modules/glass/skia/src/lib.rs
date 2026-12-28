@@ -23,8 +23,8 @@ mod shaders;
 mod tests;
 
 use nativeview_backend_skia::{
-    DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase,
-    SkiaTableSystem,
+    CompositorTableSystem, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginCanvas,
+    SkiaPaintPhase, SkiaTableSystem,
 };
 use nativeview_glass::{
     resolve_glass_corner_radius, sanitize_merge_spacing, Glass, GlassVariant,
@@ -312,7 +312,7 @@ impl GlassSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for GlassSkiaSystem {
+impl CompositorTableSystem for GlassSkiaSystem {
     fn slot(&self) -> TableSlot {
         Glass::slot()
     }
@@ -321,16 +321,18 @@ impl SkiaTableSystem for GlassSkiaSystem {
         SkiaPaintPhase::BeforeBackground
     }
 
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Visual::slot().bit() | Layout::slot().bit())
+    }
+}
+
+impl SkiaTableSystem for GlassSkiaSystem {
     fn paints_directly(&self) -> bool {
         true
     }
 
     fn composites_src_over(&self) -> bool {
         true
-    }
-
-    fn watched_slots(&self) -> TableSet {
-        TableSet(Visual::slot().bit() | Layout::slot().bit())
     }
 
     fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
@@ -360,7 +362,7 @@ impl SkiaTableSystem for GlassSkiaSystem {
             return;
         }
 
-        let flags = row.glass_flags();
+        let flags = row.glass_flags().bits();
         let interactive = (flags & GLASS_FLAG_INTERACTIVE) != 0;
         let optics = variant.resolve_optics(row.refraction(), row.specular(), interactive);
         let radius =

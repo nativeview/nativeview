@@ -290,17 +290,21 @@ mod runtime_adapter {
     };
     use crate::HapticsBackend;
 
+    #[repr(transparent)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    struct InterceptorInstanceId(u64);
+
     /// Pass-through [`InputInterceptor`] (X1) for [`SurfaceRuntime`] firing declarative `nv.haptic`
     /// triggers pre-dispatch with **0 heap allocations**.
     pub struct HapticPressInterceptor<B: HapticsBackend + ?Sized = dyn HapticsBackend> {
         backend: Arc<B>,
-        instance_id: u64,
+        instance_id: InterceptorInstanceId,
     }
 
     impl<B: HapticsBackend + ?Sized> Drop for HapticPressInterceptor<B> {
         #[inline]
         fn drop(&mut self) {
-            runtime_dedup::clear_instance(self.instance_id);
+            runtime_dedup::clear_instance(self.instance_id.0);
         }
     }
 
@@ -310,7 +314,7 @@ mod runtime_adapter {
         pub fn new(backend: Arc<B>) -> Self {
             Self {
                 backend,
-                instance_id: runtime_dedup::alloc_instance_id(),
+                instance_id: InterceptorInstanceId(runtime_dedup::alloc_instance_id()),
             }
         }
 
@@ -339,7 +343,7 @@ mod runtime_adapter {
                     .try_row::<Scroll>(ev.node())
                     .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap));
             if reaches_stage3 {
-                runtime_dedup::record_handled(self.instance_id, ev);
+                runtime_dedup::record_handled(self.instance_id.0, ev);
             }
             Disposition::PassThrough
         }

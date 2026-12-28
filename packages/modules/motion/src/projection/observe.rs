@@ -12,7 +12,22 @@ use super::table::{LayoutAnimMode, SharedLayer};
 
 const RECT_EPS: f32 = 0.01;
 /// Deepest ancestor chain walked per node.
-const MAX_DEPTH: usize = 256;
+pub(super) const MAX_DEPTH: usize = 256;
+
+impl Flight {
+    fn carry(&mut self, dx: f32, dy: f32) {
+        if self.shared && self.fade.is_none() {
+            // The other endpoint may live outside this scroller. Keep the live springs
+            // and velocity in viewport space, moving only their landing point.
+            let mut to = self.f.to_rect();
+            to.x += dx;
+            to.y += dy;
+            self.f.retarget_to(to);
+        } else {
+            self.f.shift_by(dx, dy);
+        }
+    }
+}
 
 impl ProjectionEngine {
     /// Observes fresh layout. Must run before the frame is published / painted: newly mounted
@@ -33,7 +48,7 @@ impl ProjectionEngine {
             };
             let (start, len) = (n.anc_start as usize, n.anc_len as usize);
             for k in start..(start + len).min(self.anc.len()) {
-                let a = self.anc[k];
+                let a = self.anc[k].0;
                 if let Some(o) = layout.scroll_offset(a) {
                     scrolled |= self.record_offset(a, o);
                 }
@@ -73,16 +88,34 @@ impl ProjectionEngine {
                 continue;
             };
             let r = LayoutRect { width: r.width.max(0.0), height: r.height.max(0.0), ..r };
+            let is_local_pos = n.spec.mode == LayoutAnimMode::LocalPosition;
+            let parent_rect = (is_local_pos && !n.parent.is_null())
+                .then(|| {
+                    rect(n.parent).filter(|pr| pr.is_finite()).map(|pr| LayoutRect {
+                        width: pr.width.max(0.0),
+                        height: pr.height.max(0.0),
+                        ..pr
+                    })
+                })
+                .flatten();
             if !rect_differs(prev, r) {
+                if parent_rect.is_some()
+                    && let Some(n) = self.node_mut(slot)
+                {
+                    n.parent_layout = parent_rect;
+                }
                 continue;
             }
             moved = true;
             let rest_parent = self.parent_map(slot, false, false);
-            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let Some(n) = self.node_mut(slot) else { continue };
             n.layout = Some(r);
+            if parent_rect.is_some() {
+                n.parent_layout = parent_rect;
+            }
             n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, r), &rest_parent);
             if let Some(f) = n.flight.as_mut() {
-                f.f.shift_by(r.x - prev.x, r.y - prev.y);
+                f.carry(r.x - prev.x, r.y - prev.y);
             }
         }
         if moved {
@@ -103,7 +136,11 @@ impl ProjectionEngine {
             if self.anc.len() - start as usize >= MAX_DEPTH {
                 break;
             }
-            self.anc.push(a);
+            let tf = layout.transform(a).filter(|tf| !tf.is_identity());
+            let m = tf.zip(layout.rect(a)).map_or(IDENTITY, |(tf, rect)| {
+                super::scale_correct::matrix_of(&tf, rect)
+            });
+            self.anc.push((a, [m[0], m[1], m[2], m[3]]));
             if let Some(o) = layout.scroll_offset(a) {
                 self.record_offset(a, o);
             }
@@ -111,17 +148,15 @@ impl ProjectionEngine {
                 if let Some(ps) = self.slot_of(a) {
                     proj_parent = ps;
                     seg_len = Some(self.anc.len() - start as usize);
-                } else if let (Some(tf), Some(r)) = (layout.transform(a), layout.rect(a))
-                    && !tf.is_identity()
-                {
-                    chain = super::scale_correct::then(&chain, &super::scale_correct::matrix_of(&tf, r));
+                } else {
+                    chain = super::scale_correct::then(&chain, &m);
                 }
             }
             cur = layout.parent(a).filter(|&p| p != a);
         }
         let len = self.anc.len() - start as usize;
-        let parent = self.anc.get(start as usize).copied().unwrap_or(NodeId::NULL);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let parent = self.anc.get(start as usize).map(|a| a.0).unwrap_or(NodeId::NULL);
+        let Some(n) = self.node_mut(slot) else { return };
         n.anc_start = start;
         n.anc_len = len as u16;
         n.seg_len = seg_len.unwrap_or(len) as u16;
@@ -170,18 +205,25 @@ impl ProjectionEngine {
             return [0.0; 2];
         };
         let (start, len, seg) = (n.anc_start as usize, n.anc_len as usize, n.seg_len as usize);
-        let (mut all, mut segs) = ([0.0f32; 2], [0.0f32; 2]);
-        for (i, &a) in self.anc[start..start + len].iter().enumerate() {
-            let o = self.offset_of(a);
-            all = [all[0] + o[0], all[1] + o[1]];
-            if i < seg {
-                segs = [segs[0] + o[0], segs[1] + o[1]];
+        // A scroller shifts content *before* its transform. Carry that vector through
+        // every outer linear map. A projecting parent supplies its own map at resolve time.
+        // Promoted boxes escape transforms, so they also need the raw content offset.
+        let (mut raw, mut viewport, mut local) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        for (i, &(a, [xx, yx, xy, yy])) in self.anc[start..start + len].iter().enumerate() {
+            let [dx, dy] = self.offset_of(a);
+            raw[0] += dx;
+            raw[1] += dy;
+            let (x, y) = (viewport[0] + dx, viewport[1] + dy);
+            viewport = [xx * x + xy * y, yx * x + yy * y];
+            if i + 1 == seg {
+                local = if n.proj_parent == NO_SLOT { viewport } else { [x, y] };
             }
         }
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
-        let delta = [all[0] - n.scroll_all[0], all[1] - n.scroll_all[1]];
-        n.scroll_all = all;
-        n.scroll_seg = segs;
+        let Some(n) = self.node_mut(slot) else { return [0.0; 2] };
+        let delta = [viewport[0] - n.viewport_scroll[0], viewport[1] - n.viewport_scroll[1]];
+        n.scroll_all = raw;
+        n.viewport_scroll = viewport;
+        n.scroll_seg = local;
         delta
     }
 
@@ -245,10 +287,12 @@ impl ProjectionEngine {
                 continue;
             }
             moved = true;
-            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let Some(n) = self.node_mut(slot) else { continue };
             if let Some(f) = n.flight.as_mut() {
-                f.f.shift_by(-d[0], -d[1]);
+                f.carry(-d[0], -d[1]);
             }
+            n.rest[4] -= d[0];
+            n.rest[5] -= d[1];
             if let Some(v) = n.view.as_mut() {
                 v.x -= d[0];
                 v.y -= d[1];
@@ -291,26 +335,60 @@ impl ProjectionEngine {
         let Some(id) = self.node(slot).map(|n| n.id) else {
             return;
         };
-        self.nodes[slot as usize].as_mut().expect("tracked").observed = true;
+        let Some(n) = self.node_mut(slot) else { return };
+        n.observed = true;
         let Some(rect) = layout.rect(id).filter(|r| r.is_finite()) else {
             self.release_hidden_owner(slot);
-            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let Some(n) = self.node_mut(slot) else { return };
             n.layout = None;
+            n.parent_layout = None;
             n.view = None;
             self.end_flight(slot);
             return;
         };
         let rect = LayoutRect { width: rect.width.max(0.0), height: rect.height.max(0.0), ..rect };
+        let (is_local_pos, parent_id) = self
+            .node(slot)
+            .map_or((false, NodeId::NULL), |n| (n.spec.mode == LayoutAnimMode::LocalPosition, n.parent));
+        let parent_rect = (is_local_pos && !parent_id.is_null())
+            .then(|| layout.rect(parent_id).filter(|r| r.is_finite()))
+            .flatten()
+            .map(|r| LayoutRect { width: r.width.max(0.0), height: r.height.max(0.0), ..r });
         let rest_parent = self.parent_map(slot, false, false);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.node_mut(slot) else { return };
         n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, rect), &rest_parent);
         let prev = n.layout.replace(rect);
+        let prev_parent = core::mem::replace(&mut n.parent_layout, parent_rect);
         let transfer = core::mem::take(&mut n.transfer);
         self.claim_owner(slot);
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.node_mut(slot) else { return };
         let Some(prev) = prev else {
             return;
         };
+        if is_local_pos
+            && !scroll_only
+            && !transfer
+            && let (Some(pp), Some(cp)) = (prev_parent, parent_rect)
+            && let Some((cdx, cdy)) = parent_reflow_carry(pp, cp)
+        {
+            // Map layout-space parent delta through the ancestor linear 2x2 matrix into viewport space.
+            let vdx = rest_parent[0] * cdx + rest_parent[2] * cdy;
+            let vdy = rest_parent[1] * cdx + rest_parent[3] * cdy;
+            if let Some(f) = n.flight.as_mut() {
+                f.carry(vdx, vdy);
+            }
+            if let Some(v) = n.view.as_mut() {
+                v.x += vdx;
+                v.y += vdy;
+            }
+            // If the node itself resized alongside a parent reflow (e.g. responsive font-scale
+            // breakpoint change), snap cleanly instead of launching a residual resize jitter.
+            let self_resized = (rect.width - prev.width).abs() > RECT_EPS
+                || (rect.height - prev.height).abs() > RECT_EPS;
+            if n.flight.is_none() && self_resized {
+                return;
+            }
+        }
         let moved = rect_differs(prev, rect);
         if !moved && !transfer {
             // An ancestor transform, scroll container, or the node's own radius may still have
@@ -328,7 +406,7 @@ impl ProjectionEngine {
         if scroll_only && !transfer {
             let (dx, dy) = (rect.x - prev.x, rect.y - prev.y);
             if let Some(f) = n.flight.as_mut() {
-                f.f.shift_by(dx, dy);
+                f.carry(dx, dy);
             }
             if let Some(v) = n.view.as_mut() {
                 v.x += dx;
@@ -337,14 +415,17 @@ impl ProjectionEngine {
             return;
         }
         let (mode, shared, flying) = (n.spec.mode, n.spec.is_shared(), n.flight.is_some());
-        let animates = matches!(mode, LayoutAnimMode::Bounds | LayoutAnimMode::Position);
+        let animates = matches!(
+            mode,
+            LayoutAnimMode::Bounds | LayoutAnimMode::Position | LayoutAnimMode::LocalPosition
+        );
         if !(animates || transfer || (shared && flying)) {
             return;
         }
         let Some(to) = self.static_view(slot) else {
             return;
         };
-        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        let Some(n) = self.nodes.get_mut(slot as usize).and_then(Option::as_mut) else { return };
         // A live transfer paints in the top layer only when the element asks for it.
         let promote = transfer && n.spec.shared.layer == SharedLayer::TopLayer;
         if let Some(f) = n.flight.as_mut().filter(|f| f.fade.is_none()) {
@@ -359,7 +440,7 @@ impl ProjectionEngine {
         if self.reduced {
             return;
         }
-        let from = if mode == LayoutAnimMode::Position && !transfer {
+        let from = if matches!(mode, LayoutAnimMode::Position | LayoutAnimMode::LocalPosition) && !transfer {
             let (cx, cy) = (from.x + from.width * 0.5, from.y + from.height * 0.5);
             HeroRect::new(cx - to.width * 0.5, cy - to.height * 0.5, to.width, to.height, from.border_radius)
         } else {
@@ -377,6 +458,27 @@ impl ProjectionEngine {
             fade: None,
             hold: false,
         });
+    }
+}
+
+/// Returns the center-delta `(dx, dy)` when a `LocalPosition` node's parent moved outside an
+/// in-place growth/shrink envelope (left-, center-, or right-anchored), or `None` when the parent
+/// stayed anchored in place so intra-parent sibling glides animate normally.
+#[inline]
+fn parent_reflow_carry(prev: LayoutRect, cur: LayoutRect) -> Option<(f32, f32)> {
+    let dx = cur.x - prev.x;
+    let dy = cur.y - prev.y;
+    let dw = cur.width - prev.width;
+    let dh = cur.height - prev.height;
+    let in_place_x = dx >= 0.0f32.min(-dw) - RECT_EPS && dx <= 0.0f32.max(-dw) + RECT_EPS;
+    let in_place_y = dy >= 0.0f32.min(-dh) - RECT_EPS && dy <= 0.0f32.max(-dh) + RECT_EPS;
+    if in_place_x && in_place_y {
+        None
+    } else {
+        Some((
+            (cur.x + cur.width * 0.5) - (prev.x + prev.width * 0.5),
+            (cur.y + cur.height * 0.5) - (prev.y + prev.height * 0.5),
+        ))
     }
 }
 

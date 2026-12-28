@@ -268,3 +268,211 @@ async fn tracks_of_an_element_that_left_the_dom_are_cancelled_on_the_next_change
     sleep_ms(50).await;
     root.remove();
 }
+
+#[wasm_bindgen_test]
+fn late_binding_replaces_the_committed_axis_on_the_first_frame() {
+    use nativeview_abi::hash::HashMap;
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_motion_web::MotionWebSystem;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::Transform;
+    let document = web_sys::window().unwrap().document().unwrap();
+    let root = document.create_element("div").unwrap();
+    document.body().unwrap().append_child(&root).unwrap();
+    let values = MotionValues::new();
+    install_motion_value_driver(values, Some(root.clone()));
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    let plain = tx.create();
+    tx.set_children(NodeId::ROOT, &[node, plain]);
+    tx.edit::<Transform>(node).translate_x(90.0).translate_y(7.0);
+    tx.commit_into(&mut ChangeSet::default());
+    let el = mount(&root, node, "transform:translate(90px,7px)");
+    let other = mount(&root, plain, "transform:rotate(90deg)");
+    let mut live = HashMap::default();
+    live.insert(node, el.clone());
+    live.insert(plain, other.clone());
+    let web = MotionWebSystem::new();
+    web.after_live_commit(&store, &live);
+    let x = values.create(32.0);
+    values.bind(node, MotionChannel::TranslateX, x);
+    let first = computed(&el, "transform");
+    assert_eq!(first, "matrix(1, 0, 0, 1, 32, 7)");
+    web.after_live_commit(&store, &live);
+    assert_eq!(computed(&el, "transform"), first);
+    values.unbind(node, MotionChannel::TranslateX);
+    assert_eq!(computed(&el, "transform"), "matrix(1, 0, 0, 1, 90, 7)");
+    let external = computed(&other, "transform");
+    values.bind(plain, MotionChannel::Perspective, values.create(500.0));
+    web.after_live_commit(&store, &live);
+    assert_eq!(computed(&other, "transform"), external);
+    assert_eq!(computed(&other, "perspective"), "500px");
+    values.close();
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+fn another_surface_cannot_evict_unbound_transform_rows() {
+    use nativeview_abi::hash::HashMap;
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_motion_web::MotionWebSystem;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::Transform;
+    let document = web_sys::window().unwrap().document().unwrap();
+    let body = document.body().unwrap();
+    let make = |shift, extra| {
+        let root = document.create_element("div").unwrap();
+        body.append_child(&root).unwrap();
+        let values = MotionValues::new();
+        install_motion_value_driver(values, Some(root.clone()));
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        if extra { let _ = tx.create(); }
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Transform>(node).translate_x(shift).translate_y(7.0);
+        tx.commit_into(&mut ChangeSet::default());
+        let el = mount(&root, node, &format!("transform:translate({shift}px,7px)"));
+        let mut live = HashMap::default();
+        live.insert(NodeId::ROOT, root.clone());
+        live.insert(node, el.clone());
+        MotionWebSystem::new().after_live_commit(&store, &live);
+        (root, values, node, el)
+    };
+    let (a, first, id, el) = make(90.0, true);
+    let (b, second, other, _) = make(120.0, false);
+    assert_ne!(id, other);
+    MotionWebSystem::new().after_live_commit(&NodeStore::new(), &HashMap::default());
+    first.bind(id, MotionChannel::TranslateX, first.create(32.0));
+    assert_eq!(computed(&el, "transform"), "matrix(1, 0, 0, 1, 32, 7)");
+    first.close();
+    second.close();
+    a.remove();
+    b.remove();
+}
+
+#[wasm_bindgen_test]
+fn remove_node_and_reset_prune_bound_authored_transforms_for_owning_surface_only() {
+    use nativeview_abi::hash::HashMap;
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_motion_web::MotionWebSystem;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::Transform;
+    let document = web_sys::window().unwrap().document().unwrap();
+    let body = document.body().unwrap();
+    let root_a = document.create_element("div").unwrap();
+    let root_b = document.create_element("div").unwrap();
+    body.append_child(&root_a).unwrap();
+    body.append_child(&root_b).unwrap();
+    let values_a = MotionValues::new();
+    let values_b = MotionValues::new();
+    install_motion_value_driver(values_a, Some(root_a.clone()));
+    install_motion_value_driver(values_b, Some(root_b.clone()));
+    let sys_a = MotionWebSystem::new();
+    let sys_b = MotionWebSystem::new();
+    let mut store_a = NodeStore::new();
+    let mut tx_a = store_a.tx();
+    let node_a = tx_a.create();
+    tx_a.set_children(NodeId::ROOT, &[node_a]);
+    tx_a.edit::<Transform>(node_a).translate_x(40.0).translate_y(8.0);
+    tx_a.commit_into(&mut ChangeSet::default());
+    let mut store_b = NodeStore::new();
+    let mut tx_b = store_b.tx();
+    let node_b = tx_b.create();
+    tx_b.set_children(NodeId::ROOT, &[node_b]);
+    tx_b.edit::<Transform>(node_b).translate_x(60.0).translate_y(12.0);
+    tx_b.commit_into(&mut ChangeSet::default());
+    let el_a = mount(&root_a, node_a, "transform:translate(40px,8px)");
+    let el_b = mount(&root_b, node_b, "transform:translate(60px,12px)");
+    values_a.bind(node_a, MotionChannel::TranslateX, values_a.create(15.0));
+    values_b.bind(node_b, MotionChannel::TranslateX, values_b.create(25.0));
+    let mut live_a = HashMap::default();
+    live_a.insert(NodeId::ROOT, root_a.clone());
+    live_a.insert(node_a, el_a.clone());
+    let mut live_b = HashMap::default();
+    live_b.insert(NodeId::ROOT, root_b.clone());
+    live_b.insert(node_b, el_b.clone());
+    sys_a.after_live_commit(&store_a, &live_a);
+    sys_b.after_live_commit(&store_b, &live_b);
+    assert_eq!(computed(&el_a, "transform"), "matrix(1, 0, 0, 1, 15, 8)");
+    assert_eq!(computed(&el_b, "transform"), "matrix(1, 0, 0, 1, 25, 12)");
+    // Removing node_a from store_a and committing an empty live map prunes surface A only.
+    let mut tx_rm = store_a.tx();
+    tx_rm.set_children(NodeId::ROOT, &[]);
+    tx_rm.remove(node_a);
+    tx_rm.commit_into(&mut ChangeSet::default());
+    sys_a.after_live_commit(&store_a, &HashMap::default());
+    assert!(values_a.with_arena_ref(|a| a.bindings_of(node_a).is_empty()));
+    assert!(!values_b.with_arena_ref(|a| a.bindings_of(node_b).is_empty()));
+    // Resetting surface B clears surface B's bindings cleanly.
+    sys_b.reset();
+    assert!(values_b.with_arena_ref(|a| a.bindings().is_empty()));
+    values_a.close();
+    values_b.close();
+    root_a.remove();
+    root_b.remove();
+}
+
+#[wasm_bindgen_test(async)]
+async fn removing_last_bound_node_and_reset_preserve_on_complete_via_unbound_timer() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Arc;
+    use nativeview_abi::hash::HashMap;
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_motion::value::with_timing;
+    use nativeview_motion::EasingCurve;
+    use nativeview_motion_web::MotionWebSystem;
+    use nativeview_store::{ChangeSet, NodeStore};
+
+    let document = web_sys::window().unwrap().document().unwrap();
+    let body = document.body().unwrap();
+    for via_reset in [false, true] {
+        let root = document.create_element("div").unwrap();
+        body.append_child(&root).unwrap();
+        let values = MotionValues::new();
+        install_motion_value_driver(values, Some(root.clone()));
+        let sys = MotionWebSystem::new();
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.commit_into(&mut ChangeSet::default());
+        let el = mount(&root, node, "");
+        let mv = values.create(0.0);
+        values.bind(node, MotionChannel::Opacity, mv);
+        let mut live = HashMap::default();
+        live.insert(NodeId::ROOT, root.clone());
+        live.insert(node, el.clone());
+        sys.after_live_commit(&store, &live);
+
+        let completed = Arc::new(AtomicU8::new(0));
+        let done = Arc::clone(&completed);
+        mv.animate_with_on_complete(with_timing(1.0, 40, EasingCurve::Linear), move |ok| {
+            done.store(if ok { 2 } else { 1 }, Ordering::SeqCst);
+        });
+
+        if via_reset {
+            sys.reset();
+        } else {
+            let mut tx_rm = store.tx();
+            tx_rm.set_children(NodeId::ROOT, &[]);
+            tx_rm.remove(node);
+            tx_rm.commit_into(&mut ChangeSet::default());
+            sys.after_live_commit(&store, &HashMap::default());
+        }
+        assert!(values.with_arena_ref(|a| a.bindings().is_empty()));
+
+        // Wait past the 40ms finite duration so the handed-off UnboundTimer fires on_complete(true).
+        let wait = js_sys::Promise::new(&mut |resolve, _| {
+            let _ = web_sys::window()
+                .unwrap()
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 120);
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
+        assert_eq!(completed.load(Ordering::SeqCst), 2, "UnboundTimer must fire on_complete(true) (via_reset={via_reset})");
+
+        values.close();
+        root.remove();
+    }
+}

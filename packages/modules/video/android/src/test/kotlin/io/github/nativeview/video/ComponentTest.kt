@@ -88,6 +88,12 @@ class ComponentTest {
             .set(t, 2, VideoPlayer.CONTROLS, if (controls) 1 else 0)
             .set(t, 2, VideoPlayer.POSTER_URI, posterUri)
             .set(t, 2, VideoPlayer.INITIAL_SRC, initialSrc)
+            .set(t, 2, VideoPlayer.POSITION_X, 0.5f)
+            .set(t, 2, VideoPlayer.POSITION_Y, 0.5f)
+            .set(t, 2, VideoPlayer.VIEW_X, 0.0f)
+            .set(t, 2, VideoPlayer.VIEW_Y, 0.0f)
+            .set(t, 2, VideoPlayer.VIEW_W, 1.0f)
+            .set(t, 2, VideoPlayer.VIEW_H, 1.0f)
         return s
     }
 
@@ -127,11 +133,17 @@ class ComponentTest {
         assertEquals(400, container.surfaceView.width)
         assertEquals(400, container.surfaceView.height)
 
-        // Padding is honored strictly for COVER too.
+        // Padding applies to clipContainer; surfaceView sits at (0, 0) inside clipContainer.
         container.setPadding(10, 20, 10, 20)
         container.layout(0, 0, 400, 400)
-        assertEquals(10, container.surfaceView.left)
-        assertEquals(20, container.surfaceView.top)
+        assertEquals(10, container.clipContainer.left)
+        assertEquals(20, container.clipContainer.top)
+        assertEquals(380, container.clipContainer.width)
+        assertEquals(360, container.clipContainer.height)
+        assertEquals(0, container.surfaceView.left)
+        assertEquals(0, container.surfaceView.top)
+        assertEquals(10, container.clipContainer.left + container.surfaceView.left)
+        assertEquals(20, container.clipContainer.top + container.surfaceView.top)
         assertEquals(380, container.surfaceView.width)
         assertEquals(360, container.surfaceView.height)
 

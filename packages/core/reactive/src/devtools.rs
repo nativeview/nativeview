@@ -150,6 +150,35 @@ pub struct ReactiveEffectInfo {
     pub deps: Vec<ReactiveDepRef>,
 }
 
+/// Zero-cost `#[repr(transparent)]` reactive flush duration in microseconds.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FlushDurationUs(pub u32);
+
+impl FlushDurationUs {
+    /// Zero duration (`0 µs`).
+    pub const ZERO: Self = Self(0);
+
+    /// Returns the raw `u32` duration in microseconds.
+    #[inline(always)]
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for FlushDurationUs {
+    #[inline(always)]
+    fn from(v: u32) -> Self {
+        Self(v)
+    }
+}
+
+impl core::fmt::Display for FlushDurationUs {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Single recorded reactive flush in the recomposition timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlushTraceEntry {
@@ -162,7 +191,7 @@ pub struct FlushTraceEntry {
     /// `true` if a reactive cycle exceeded `MAX_FLUSH_PASSES`.
     pub cycle_detected: bool,
     /// Wall-clock flush duration in microseconds (`0` on `wasm32`).
-    pub duration_us: u32,
+    pub duration_us: FlushDurationUs,
     /// Signal/trigger writes that triggered this flush.
     pub triggered_by: Vec<ReactiveDepRef>,
     /// Effect indices that ran during this flush (in execution order).
@@ -259,7 +288,7 @@ impl ReactiveDevToolsState {
             passes,
             effects_run,
             cycle_detected,
-            duration_us,
+            duration_us: FlushDurationUs(duration_us),
             triggered_by,
             ran_effects,
         });

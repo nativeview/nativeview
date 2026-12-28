@@ -320,6 +320,13 @@ pub trait NodeMotionExt: Sized {
         self.layout_mode(LayoutAnimMode::Position)
     }
 
+    /// Animates only intra-parent position shifts while riding rigidly when the parent container
+    /// itself translates or reflows ([`LayoutAnimMode::LocalPosition`]).
+    #[inline]
+    fn layout_position_local(self) -> Self {
+        self.layout_mode(LayoutAnimMode::LocalPosition)
+    }
+
     /// Counter-scales the node while an ancestor's layout animation scales it
     /// ([`LayoutAnimMode::PreserveAspect`]).
     #[inline]

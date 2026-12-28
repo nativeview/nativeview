@@ -279,7 +279,7 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
     );
     h.blur("tip-off-trigger");
 
-    // IME composing or modified Escape (Ctrl/Alt/Meta) must NOT dismiss the open tooltip
+    // IME composing or modified Escape (Ctrl/Alt/Meta/Shift) must NOT dismiss the open tooltip
     // or call `stop_propagation()` in `Tooltip`'s key handler.
     h.focus("copy");
     assert!(h.maybe_find("tip-bubble").is_some());
@@ -289,6 +289,7 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
         nativeview_abi::EventFlags::MOD_CTRL,
         nativeview_abi::EventFlags::MOD_ALT,
         nativeview_abi::EventFlags::MOD_META,
+        nativeview_abi::EventFlags::MOD_SHIFT,
     ];
     for flags in guarded_flags {
         let ts = nativeview_abi::TimestampUs(h.next_ts());
@@ -484,4 +485,117 @@ fn nested_hover_card_group_does_not_shadow_tooltip_group_and_vetoed_open_rolls_b
     );
     let inner = h.find("inner-tip-bubble");
     assert_eq!(h.raw_str(inner, "data-instant"), Some("true"));
+}
+
+#[test]
+fn pending_tooltip_escape_cancels_timer_without_stopping_propagation_or_cooling_idle_group() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    nativeview_primitives::hover_intent::reset_warm_group();
+    let calls = Rc::new(Cell::new(0u32));
+    let calls_cb = Rc::clone(&calls);
+
+    let mut h = UiHarness::new(move || {
+        let on_change_calls = Rc::clone(&calls_cb);
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                TooltipGroup(open_delay_ms: 40u32, hover_grace_ms: 40u32, warm_window_ms: 400u32) {
+                    Tooltip(
+                        test_id: "pend-tip",
+                        content: "Pending hint",
+                        trigger: TooltipTrigger::Wrapper,
+                        on_open_change: move |_: bool| on_change_calls.set(on_change_calls.get() + 1),
+                    ) {
+                        "One"
+                    }
+                    Tooltip(
+                        test_id: "peer-tip",
+                        content: "Peer hint",
+                        trigger: TooltipTrigger::Wrapper,
+                    ) {
+                        "Two"
+                    }
+                }
+            }
+        }
+    });
+
+    let enter = nativeview_abi::InteractionEvent::PointerEnter;
+    let leave = nativeview_abi::InteractionEvent::PointerLeave;
+    let trig_id = h.find("pend-tip-trigger");
+
+    // 1. Shift+Escape on a pending tooltip must NOT cancel the open timer or consume the key.
+    h.pointer_event("pend-tip-trigger", enter, 10.0, 10.0, 0, false);
+    let ts = nativeview_abi::TimestampUs(h.next_ts());
+    let mut batch = nativeview_abi::EventBatchBuf::new();
+    batch.push_key_down(nativeview_abi::KeyEventInput {
+        surface: nativeview_abi::SurfaceId::ROOT,
+        node: trig_id,
+        timestamp: ts,
+        key: "Escape",
+        code: "",
+        flags: nativeview_abi::EventFlags::MOD_SHIFT,
+        key_code: 0,
+    });
+    let _ = h.surface.dispatch_events(batch.as_validated());
+    assert!(h.surface.take_key_outcome().is_unconsumed());
+    let _ = h.surface.take_close_request();
+    h.advance_real_time(80);
+    assert!(
+        h.maybe_find("pend-tip-bubble").is_some(),
+        "Shift+Escape must not cancel a pending open timer"
+    );
+
+    // Close naturally to warm the TooltipGroup (1 open + 1 close = 2 calls).
+    h.pointer_event("pend-tip-trigger", leave, 50.0, 50.0, 0, false);
+    h.advance_real_time(80);
+    assert!(h.maybe_find("pend-tip-bubble").is_none());
+    let calls_before_idle_esc = calls.get();
+
+    // 2. Plain Escape while closed & idle must NOT invoke on_open_change or cool the warm group.
+    h.keydown("pend-tip-trigger", "Escape", false);
+    assert!(h.last_close_request, "idle tooltip does not consume Escape");
+    assert_eq!(calls.get(), calls_before_idle_esc, "idle Escape must not emit spurious close");
+    h.pointer_event("peer-tip-trigger", enter, 10.0, 10.0, 0, false);
+    assert!(
+        h.maybe_find("peer-tip-bubble").is_some(),
+        "warm group must stay warm after idle Escape on sibling"
+    );
+    h.keydown("peer-tip-trigger", "Escape", false);
+    assert!(!h.last_close_request, "visible peer tooltip consumes Escape");
+    assert!(h.maybe_find("peer-tip-bubble").is_none());
+
+    // 3. Plain Escape on a pending tooltip cancels the timer without stopping propagation.
+    h.pointer_event("pend-tip-trigger", enter, 10.0, 10.0, 0, false);
+    let ts2 = nativeview_abi::TimestampUs(h.next_ts());
+    let mut batch2 = nativeview_abi::EventBatchBuf::new();
+    batch2.push_key_down(nativeview_abi::KeyEventInput {
+        surface: nativeview_abi::SurfaceId::ROOT,
+        node: trig_id,
+        timestamp: ts2,
+        key: "Escape",
+        code: "",
+        flags: nativeview_abi::EventFlags::EMPTY,
+        key_code: 0,
+    });
+    let _ = h.surface.dispatch_events(batch2.as_validated());
+    assert!(
+        h.surface.take_key_outcome().is_unconsumed(),
+        "pending Escape must not stop propagation"
+    );
+    assert!(
+        h.surface.take_close_request(),
+        "pending Escape must raise enclosing close request"
+    );
+    h.advance_real_time(80);
+    assert!(
+        h.maybe_find("pend-tip-bubble").is_none(),
+        "plain Escape must cancel the pending open timer"
+    );
+    assert_eq!(
+        calls.get(),
+        calls_before_idle_esc,
+        "cancelling a pending timer must not invoke spurious on_open_change(false)"
+    );
 }

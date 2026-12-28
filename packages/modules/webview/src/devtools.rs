@@ -19,7 +19,7 @@ use nativeview_view::devtools::kit::{
 use nativeview_view::devtools::ViewDevToolsPlugin;
 use nativeview_view::{AnyView, IntoAnyView, Match, Node};
 
-use crate::{MemoryWebView, WebView};
+use crate::{MemoryWebView, WebView, WebViewSessionId};
 
 /// Stable DevTools plugin identifier for embedded WebView inspection.
 pub const WEBVIEW_PLUGIN_ID: &str = "nv.webview";
@@ -30,7 +30,7 @@ const MAX_BRIDGE_MESSAGES: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebViewBridgeMessage {
     /// Owning WebView session id.
-    pub session_id: u32,
+    pub session_id: WebViewSessionId,
     /// Direction label (`"in"` for page -> app, `"out"` for app -> page).
     pub direction: &'static str,
     /// Message payload text.
@@ -82,7 +82,7 @@ impl WebViewDevToolsRecorder {
             let _ = st.messages.remove(0);
         }
         st.messages.push(WebViewBridgeMessage {
-            session_id,
+            session_id: WebViewSessionId(session_id),
             direction,
             body: body.into(),
         });
@@ -130,7 +130,7 @@ impl WebViewDevToolsRecorder {
             let Some(row) = store.try_row::<WebView>(id) else {
                 continue;
             };
-            let session_id = row.session_id();
+            let session_id = row.session_id().0;
             let snap = backend.and_then(|b| (session_id != 0).then(|| b.session_snapshot(session_id)).flatten());
             let (url, is_loading, can_go_back, can_go_forward, progress_bps) = match snap {
                 Some(s) => (
@@ -199,7 +199,7 @@ fn build_snapshot(
             "messages",
             PluginValue::list(msgs.into_iter().map(|m| {
                 PluginValue::map([
-                    ("session_id", PluginValue::Int(i64::from(m.session_id))),
+                    ("session_id", PluginValue::Int(i64::from(m.session_id.0))),
                     ("direction", PluginValue::str(m.direction)),
                     ("body", PluginValue::str(m.body)),
                 ])
@@ -336,7 +336,7 @@ pub fn webview_devtools_plugin(
         let msg_count = st
             .messages
             .iter()
-            .filter(|m| m.session_id == info.session_id)
+            .filter(|m| m.session_id.0 == info.session_id)
             .count();
         drop(st);
 
@@ -450,7 +450,7 @@ mod tests {
             let wv = tx.create();
             tx.append_child(NodeId::ROOT, wv);
             tx.edit::<WebView>(wv)
-                .session_id(sid)
+                .session_id(WebViewSessionId(sid))
                 .scrollable(true)
                 .initial_url("https://example.com");
             let plain = tx.create();

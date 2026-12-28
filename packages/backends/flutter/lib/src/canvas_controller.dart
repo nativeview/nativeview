@@ -2,17 +2,21 @@
 /// forwards input, and exposes the published scene to painting, hit-testing, and semantics.
 library;
 
-import 'dart:async' show Timer;
+import 'dart:async' show Timer, unawaited;
 import 'dart:ffi' as ffi;
 import 'dart:math' as math;
-import 'dart:ui' show Offset, Size;
+import 'dart:ui' show Offset, Rect, Size, TextDirection;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show TextPainter, TextPosition, TextSelection, TextSpan;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
 import 'canvas_focus.dart';
+import 'scene_style.dart' show NvTextStyle, nvDecodeFontSettings, nvResolveTextRes;
+import 'scene_text_keys.dart';
 import 'scene_text_measure.dart';
 import 'scene_tree.dart';
 import 'scroll_paging.dart';
@@ -23,6 +27,7 @@ import 'table_overlay.dart';
 part 'canvas_color_scheme.dart';
 part 'canvas_host_environment.dart';
 part 'canvas_leaf_measurer.dart';
+part 'canvas_selection.dart';
 
 /// Owns a [RuntimeSession] on the UI isolate. Runtime work happens only on scheduled frames:
 /// the runtime's wake callback, viewport changes, input, and scrolling schedule one coalesced
@@ -36,8 +41,10 @@ class NvCanvasController extends ChangeNotifier {
     Iterable<NvTableOverlay<NvOverlayNodeSnapshot>>? overlays,
   }) {
     _leafMeasurerState[this] = <Key64, NvTableOverlay<NvOverlayNodeSnapshot>>{};
+    _tryDispatchers[this] = _tryDispatch;
+    _canvasNotifiers[this] = () { if (!isDisposed) notifyListeners(); };
     session.setWakeListener(scheduleTick);
-    session.setParagraphMeasurer(_paragraphs.measure, hitTest: _paragraphs.hitTest);
+    session.setParagraphMeasurer(_paragraphs.measure, hitTest: _paragraphs.hitTest, layoutPlaceholders: _paragraphs.layoutPlaceholders);
     NvScrollPagingCoordinator.attach(this, _scrollPaging);
     if (overlays != null) syncOverlayLeafMeasurers(overlays);
     _startHostEnvironment(overlays ?? const <NvTableLeaf>[]);
@@ -191,6 +198,7 @@ class NvCanvasController extends ChangeNotifier {
         _setFocusedNode(0);
       }
       _scrollPaging.syncAfterFrame();
+      _reconcileSelectionOnFrame();
     } finally {
       _absorbDepth--;
       if (_absorbDepth == 0) {
@@ -252,26 +260,18 @@ class NvCanvasController extends ChangeNotifier {
 
   double? _touchSlop;
 
-  /// Reports the gesture settings the core pointer stage uses: Flutter's device touch slop
-  /// (`MediaQuery.gestureSettings`); Flutter exposes no OS value for the rest, so they are the
-  /// shared `NvGesturePolicy` defaults. No-op when unchanged.
+  /// Reports the gesture settings the core pointer stage uses (no-op when unchanged).
   void setGestureSettings({required double touchSlop}) {
-    if (touchSlop == _touchSlop) {
-      return;
-    }
+    if (touchSlop == _touchSlop) return;
     session.setGestureSettings(
-      touchSlopDp: touchSlop,
-      mouseDragSlopPx: NvGesturePolicy.mouseDragSlopPx.toDouble(),
-      longPressMs: NvGesturePolicy.longPressMs,
-      doubleTapMs: NvGesturePolicy.doubleTapMs,
-      minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(),
-      maxPointers: NvGesturePolicy.maxActivePointers,
+      touchSlopDp: touchSlop, mouseDragSlopPx: NvGesturePolicy.mouseDragSlopPx.toDouble(),
+      longPressMs: NvGesturePolicy.longPressMs, doubleTapMs: NvGesturePolicy.doubleTapMs,
+      minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(), maxPointers: NvGesturePolicy.maxActivePointers,
     );
     _touchSlop = touchSlop;
   }
 
   bool? _reducedMotion;
-
   /// Forwards live `prefers-reduced-motion` (`MediaQuery.disableAnimations`). No-op when unchanged.
   void setReducedMotion(bool reduced) {
     if (isDisposed || reduced == _reducedMotion) return;
@@ -282,18 +282,21 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Dispatches [events] in order and schedules the follow-up tick.
   void dispatch(List<RuntimeEvent> events) {
-    if (events.isEmpty || isDisposed) return;
+    _tryDispatch(events);
+  }
+
+  bool _tryDispatch(List<RuntimeEvent> events) {
+    if (events.isEmpty || isDisposed) return false;
     try {
       session.dispatchEvents(events);
     } on Exception catch (e, st) {
-      // RuntimeException, or a value the ABI cannot carry (BinCodecException); ArgumentError
-      // (unsupported value type, lone surrogate) is a caller bug and propagates.
       _report(e, st);
-      return;
+      return false;
     }
     final listener = onEvent;
     if (listener != null) events.forEach(listener);
     scheduleTick();
+    return true;
   }
 
   /// Dispatches one raw pointer sample to the core pointer stage and schedules the follow-up tick.
@@ -443,34 +446,47 @@ class NvCanvasController extends ChangeNotifier {
     return _closeKeys.down(key, repeat: repeat, closeTarget: closeTarget, appConsumed: appConsumed);
   }
 
-  /// Sends a key event; returns whether the runtime consumed it.
-  bool _sendKey(RuntimeEvent ev) {
+  /// Sends a key event; returns raw `nvInputDisposition*` bits.
+  int _sendKeyDisposition(RuntimeEvent ev) {
     final int disposition;
     try {
       disposition = session.dispatchEventsEx([ev]).disposition;
     } on Exception catch (e, st) {
       _report(e, st);
-      return false;
+      return nvInputDispositionPassThrough;
     }
     onEvent?.call(ev);
     scheduleTick();
-    return (disposition & nvInputDispositionMask) != nvInputDispositionPassThrough;
+    return disposition & nvInputDispositionMask;
   }
 
-  /// Forwards a general hardware key DOWN or UP to [focusedNodeId] (else [rootNodeId]) via
-  /// `dispatchEventsEx`; returns `true` when the runtime consumed the event.
-  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
-    if (isDisposed) return false;
-    final target = focusedNodeId;
+  bool _sendKey(RuntimeEvent ev) => _sendKeyDisposition(ev) != nvInputDispositionPassThrough;
+
+  /// Returns `true` when [disposition] is `nvInputDispositionConsumedPreventDefault`.
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+
+  /// Forwards a general hardware key DOWN or UP and returns raw `nvInputDisposition*` bits.
+  int forwardKeyDisposition(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) {
+    if (isDisposed) return nvInputDispositionPassThrough;
+    final target = nodeId ?? focusedNodeId;
     final inText = target != 0 && withTree((t) {
       final i = t.s.indexOf(target), r = i < 0 ? -1 : t.s.rowOf(t.interaction, i);
       return r >= 0 && t.interaction!.boolean(r, InteractionTable.capturesTextKeys);
     });
-    return _sendKey(RuntimeEvent.key(
+    return _sendKeyDisposition(RuntimeEvent.key(
       down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp, target != 0 ? target : rootNodeId, key, code,
       modifiers: modifiers, keyCode: keyCode, composing: composing, inTextInput: inText, timestampUs: _nowUs(),
     ));
   }
+
+  /// Forwards a general hardware key DOWN or UP; returns `true` when the runtime consumed it.
+  bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>
+      forwardKeyDisposition(key, code, down: down, modifiers: modifiers, composing: composing, keyCode: keyCode) != nvInputDispositionPassThrough;
+  /// Dispatches `InteractionEvent::Paste` to [nodeId] (or focused node/root) returning raw `nvInputDisposition*`.
+  int forwardPasteDisposition({String? text, String? html, int modifiers = 0, int? nodeId}) => isDisposed
+      ? nvInputDispositionPassThrough
+      : _sendKeyDisposition(RuntimeEvent.paste((nodeId ?? focusedNodeId) != 0 ? (nodeId ?? focusedNodeId) : rootNodeId, text: text, html: html, modifiers: modifiers, timestampUs: _nowUs()));
 
   /// One whole press of [key] (DOWN then UP), for platform actions without key events (system
   /// Back); returns whether it is consumed.
@@ -480,19 +496,9 @@ class NvCanvasController extends ChangeNotifier {
     return consumed;
   }
 
-  /// Advances focus via the runtime's unified `FocusTraversalPolicy` (`nvFocusDirNext` /
-  /// `nvFocusDirPrev`), dispatching `Blur`/`Focus` events and ticking if `SCROLL_INTO_VIEW` moved
-  /// a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces yield Tab
-  /// cleanly to sibling Flutter widgets at the boundary (and clears `_focused` with a `Blur` on
-  /// exit); modals still trap unconditionally. Returns `true` when focus moved or an active modal
-  /// trapped Tab.
-  bool traverseFocus({
-    required bool reverse,
-    int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
-  }) {
-    if (isDisposed) {
-      return false;
-    }
+  /// Advances focus via the runtime's unified `FocusTraversalPolicy` (`nvFocusDirNext` / `nvFocusDirPrev`).
+  bool traverseFocus({required bool reverse, int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView}) {
+    if (isDisposed) return false;
     final dir = reverse ? nvFocusDirPrev : nvFocusDirNext;
     final ({int target, int flags}) outcome;
     try {
@@ -590,31 +596,16 @@ class NvCanvasController extends ChangeNotifier {
   bool tick([double dtSeconds = 0]) {
     if (isDisposed) return false;
     final TickOutcome outcome;
-    try {
-      outcome = session.tickEx(dtSeconds, _clock.elapsedMilliseconds);
-    } on RuntimeException catch (e, st) {
-      _lastTickDemand = nvTickDemandIdle;
-      _cancelDeferredTick();
-      _report(e, st);
-      return false;
-    }
+    try { outcome = session.tickEx(dtSeconds, _clock.elapsedMilliseconds); }
+    on RuntimeException catch (e, st) { _lastTickDemand = nvTickDemandIdle; _cancelDeferredTick(); _report(e, st); return false; }
     applyTickDemand(outcome.demand, outcome.nextTickMs);
-    // A failed drain must not hide the frame that was just published.
     var emitted = const <RuntimeEvent>[];
-    try {
-      emitted = session.drainEmittedEvents();
-    } on Exception catch (e, st) {
-      _report(e, st);
-    }
+    try { emitted = session.drainEmittedEvents(); } on Exception catch (e, st) { _report(e, st); }
     try {
       if (onAppEvent case final listener?) {
-        for (final event in emitted) {
-          if (isDisposed) break;
-          listener(event);
-        }
+        for (final event in emitted) { if (isDisposed) break; listener(event); }
       }
     } finally {
-      // A throwing app-event listener must not hide the published frame from painting.
       if (outcome.changed && !isDisposed) { _absorbFrame(_focusedNode.value); }
       else if (!isDisposed) { _scrollPaging.finishTick(frameChanged: false); }
     }
@@ -622,28 +613,35 @@ class NvCanvasController extends ChangeNotifier {
   }
 
   void _onFrame(Duration timestamp) {
-    _frameCallbackId = null;
-    _tickScheduled = false;
+    _frameCallbackId = null; _tickScheduled = false;
     final last = _lastFrame;
     _lastDelta = last == null ? 0 : ((timestamp - last).inMicroseconds / 1e6).clamp(0.0, maxFrameDelta);
     tick(_lastDelta);
-    // Only continuous NEXT_FRAME chains carry frame-to-frame dt; IDLE / AFTER_MS reset dt to 0.
     _lastFrame = _lastTickDemand == nvTickDemandNextFrame ? timestamp : null;
   }
 
   void _report(Exception e, StackTrace st) {
     lastError = e; FlutterError.reportError(FlutterErrorDetails(exception: e, stack: st, library: 'nativeview_flutter'));
   }
-
   @override
   void dispose() {
-    if (_frameCallbackId case final id?) {
-      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
-      _frameCallbackId = null;
-    }
+    if (_frameCallbackId case final id?) { SchedulerBinding.instance.cancelFrameCallbackWithId(id); _frameCallbackId = null; }
     _tickScheduled = false; _scrollPaging.reset(); _cancelDeferredTick();
-    _leafMeasurerState[this]?.clear();
+    _leafMeasurerState[this]?.clear(); _disposeSelection();
     session.dispose(); _paragraphs.trim(); _closeRequestTarget.dispose(); _interceptsBack.dispose(); _focusedNode.dispose();
     super.dispose();
+  }
+}
+
+final Expando<void Function()> _canvasNotifiers = Expando<void Function()>('NvCanvasController.notify');
+void nvRegisterCanvasNotifier(NvCanvasController c, void Function() notify) => _canvasNotifiers[c] = notify;
+final Expando<bool Function(List<RuntimeEvent>)> _tryDispatchers = Expando<bool Function(List<RuntimeEvent>)>('NvCanvasController.tryDispatch');
+/// Delivery-aware dispatch helper (`true` iff delivered) that never breaks `implements NvCanvasController` fakes.
+extension NvCanvasControllerTryDispatch on NvCanvasController {
+  bool tryDispatch(List<RuntimeEvent> events) {
+    if (_tryDispatchers[this] case final fn?) return fn(events);
+    if (events.isEmpty || isDisposed) return false;
+    dispatch(events);
+    return true;
   }
 }

@@ -6,9 +6,15 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_reactive::{Callback, provide_context, try_use_context};
+use nativeview_reactive::{
+    Callback, ScopeId, provide_context, provide_context_in_scope, try_use_context,
+};
 
-use super::state::{HoverGroupState, HoverIntentKind, WARM_GROUP_WINDOW_MS, WarmGroupSnapshot};
+use super::state::{
+    FOCUS_RETURN_SUPPRESS_MS, HoverGroupState, HoverIntentKind, WARM_GROUP_WINDOW_MS,
+    WarmGroupSnapshot,
+};
+use crate::positioning::Rect;
 
 /// Shared timing configuration for a [`HoverIntentGroup`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -58,6 +64,8 @@ impl HoverIntentGroupConfig {
 struct HoverGroupRuntime {
     state: HoverGroupState,
     active_close: Option<Callback<()>>,
+    /// Most recent active trigger geometry (for warm-group shared-geometry morphing).
+    last_trigger_rect: Option<Rect>,
 }
 
 /// Shared reactive group handle for hover-triggered overlays (tooltips, hover cards).
@@ -136,11 +144,18 @@ impl HoverIntentGroup {
         self.runtime.borrow().state.snapshot_for(member_id)
     }
 
-    /// Claims active ownership for `member_id` and immediately closes any other active peer in
-    /// the same group (dropping the borrow before invoking the peer's close callback).
-    pub fn activate(&self, member_id: u64, on_peer_close: Callback<()>) {
-        let prev_close = {
+    /// Claims active ownership for `member_id`, returns the previous sibling's trigger rect (if
+    /// switching peers within the warm window) for smooth shared-geometry morphing, and immediately
+    /// closes any other active peer in the same group (dropping the borrow before invoking it).
+    pub fn activate_with_rect(
+        &self,
+        member_id: u64,
+        trigger_rect: Option<Rect>,
+        on_peer_close: Callback<()>,
+    ) -> Option<Rect> {
+        let (prev_close, prev_rect) = {
             let mut rt = self.runtime.borrow_mut();
+            let prev_rect = rt.last_trigger_rect;
             let prev_id = rt.state.activate(member_id);
             let prev_cb = if prev_id.is_some() {
                 rt.active_close.take()
@@ -148,10 +163,29 @@ impl HoverIntentGroup {
                 None
             };
             rt.active_close = Some(on_peer_close);
-            prev_cb
+            if trigger_rect.is_some() {
+                rt.last_trigger_rect = trigger_rect;
+            }
+            (prev_cb, prev_rect)
         };
         if let Some(close_cb) = prev_close {
             let _ = close_cb.try_call(());
+        }
+        prev_rect
+    }
+
+    /// Claims active ownership for `member_id` and immediately closes any other active peer in
+    /// the same group (dropping the borrow before invoking the peer's close callback).
+    pub fn activate(&self, member_id: u64, on_peer_close: Callback<()>) {
+        let _ = self.activate_with_rect(member_id, None, on_peer_close);
+    }
+
+    /// Updates the stored active trigger geometry while `member_id` is open.
+    #[inline]
+    pub fn update_active_rect(&self, member_id: u64, rect: Rect) {
+        let mut rt = self.runtime.borrow_mut();
+        if rt.state.active_member() == Some(member_id) {
+            rt.last_trigger_rect = Some(rect);
         }
     }
 
@@ -172,6 +206,7 @@ impl HoverIntentGroup {
         let mut rt = self.runtime.borrow_mut();
         if rt.state.active_member() == Some(member_id) {
             rt.active_close = None;
+            rt.last_trigger_rect = None;
         }
         rt.state.dismiss(member_id);
     }
@@ -192,6 +227,7 @@ impl HoverIntentGroup {
     pub fn reset(&self) {
         let mut rt = self.runtime.borrow_mut();
         rt.active_close = None;
+        rt.last_trigger_rect = None;
         rt.state.reset();
     }
 
@@ -201,8 +237,22 @@ impl HoverIntentGroup {
     }
 }
 
+#[derive(Clone, Default)]
+struct FocusReturnSuppression {
+    until_ms: f64,
+    /// Expected target ID receiving programmatic focus restoration (`None` only for explicit
+    /// manual legacy calls; overlay/focus-trap paths always bind a concrete target ID).
+    target_id: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct SurfaceFocusSuppression {
+    slot: Rc<RefCell<Option<FocusReturnSuppression>>>,
+}
+
 thread_local! {
     static NEXT_MEMBER_ID: Cell<u64> = const { Cell::new(1) };
+    static FALLBACK_SUPPRESSION: RefCell<Option<FocusReturnSuppression>> = const { RefCell::new(None) };
     static DEFAULT_TOOLTIP_GROUP: HoverIntentGroup = HoverIntentGroup::for_kind(
         HoverIntentKind::Tooltip,
         HoverIntentGroupConfig::new(),
@@ -211,6 +261,27 @@ thread_local! {
         HoverIntentKind::HoverCard,
         HoverIntentGroupConfig::new(),
     );
+}
+
+/// Ensures the active reactive surface owns an isolated `ScopeId::ROOT` focus-return suppression
+/// slot so concurrent surfaces on the same thread never interfere.
+#[inline]
+pub fn ensure_surface_focus_suppression() {
+    if try_use_context::<SurfaceFocusSuppression>().is_none() {
+        provide_context_in_scope(ScopeId::ROOT, SurfaceFocusSuppression::default());
+    }
+}
+
+fn with_active_suppression<R>(f: impl FnOnce(&mut Option<FocusReturnSuppression>) -> R) -> R {
+    if let Some(surface) = try_use_context::<SurfaceFocusSuppression>() {
+        let mut guard = surface.slot.borrow_mut();
+        f(&mut guard)
+    } else {
+        FALLBACK_SUPPRESSION.with(|c| {
+            let mut guard = c.borrow_mut();
+            f(&mut guard)
+        })
+    }
 }
 
 #[inline]
@@ -293,9 +364,93 @@ pub fn record_close_ms(now_ms: f64) {
     DEFAULT_TOOLTIP_GROUP.with(|g| g.runtime.borrow_mut().state.record_close_ms(now_ms));
 }
 
+/// Suppresses one focus-return tooltip open until `now_ms + FOCUS_RETURN_SUPPRESS_MS`,
+/// scoped to the active reactive surface (runtime) and `target_id`.
+#[inline]
+pub fn suppress_focus_return_for(now_ms: f64, target_id: Option<String>) {
+    if now_ms.is_finite() {
+        with_active_suppression(|slot| {
+            *slot = Some(FocusReturnSuppression {
+                until_ms: now_ms + FOCUS_RETURN_SUPPRESS_MS,
+                target_id: target_id.filter(|s| !s.is_empty()),
+            });
+        });
+    }
+}
+
+/// Suppresses one focus-return tooltip open until `now_ms + FOCUS_RETURN_SUPPRESS_MS`.
+#[inline]
+pub fn suppress_focus_return_ms(now_ms: f64) {
+    suppress_focus_return_for(now_ms, None);
+}
+
+/// Suppresses one focus-return tooltip open for [`FOCUS_RETURN_SUPPRESS_MS`] using the active
+/// timer clock.
+#[inline]
+pub fn suppress_focus_return() {
+    suppress_focus_return_ms(nativeview_timer::now_ms());
+}
+
+/// Consumes a matching one-shot focus-return suppression on the active surface if any candidate ID
+/// in `candidates` matches the armed target (or if explicitly armed untargeted). Unrelated targets
+/// never consume another trigger's suppression.
+#[inline]
+pub fn consume_focus_return_suppression_any(now_ms: f64, candidates: &[&str]) -> bool {
+    with_active_suppression(|slot| {
+        let Some(ref active) = *slot else {
+            return false;
+        };
+        if !now_ms.is_finite() || now_ms > active.until_ms {
+            *slot = None;
+            return false;
+        }
+        if let Some(ref expected) = active.target_id
+            && !candidates.iter().any(|c| *c == expected.as_str())
+        {
+            return false;
+        }
+        *slot = None;
+        true
+    })
+}
+
+/// Consumes a matching one-shot focus-return suppression if active at `now_ms` (and matching
+/// `target_id` when scoped). Returns `true` if this focus event should be suppressed; unrelated
+/// targets never consume another trigger's scoped suppression, and subsequent user keyboard
+/// navigation (`Tab`) is never blocked once consumed.
+#[inline]
+pub fn consume_focus_return_suppression_at(now_ms: f64, target_id: Option<&str>) -> bool {
+    match target_id {
+        Some(id) => consume_focus_return_suppression_any(now_ms, &[id]),
+        None => consume_focus_return_suppression_any(now_ms, &[]),
+    }
+}
+
+/// Returns `true` when focus arriving at `now_ms` falls inside an active focus-return suppression
+/// window on the active surface (non-consuming diagnostic read).
+#[inline]
+pub fn is_focus_return_suppressed_at(now_ms: f64) -> bool {
+    with_active_suppression(|slot| match *slot {
+        Some(ref active) if now_ms.is_finite() && now_ms <= active.until_ms => true,
+        Some(_) => {
+            *slot = None;
+            false
+        }
+        None => false,
+    })
+}
+
+/// Clears any active focus-return suppression window on the active surface.
+#[inline]
+pub fn clear_focus_return_suppression() {
+    with_active_suppression(|slot| *slot = None);
+    FALLBACK_SUPPRESSION.with(|c| *c.borrow_mut() = None);
+}
+
 /// Resets the thread-local default hover-intent groups (tests that need a cold start).
 #[inline]
 pub fn reset_warm_group() {
+    clear_focus_return_suppression();
     DEFAULT_TOOLTIP_GROUP.with(HoverIntentGroup::reset);
     DEFAULT_HOVER_CARD_GROUP.with(HoverIntentGroup::reset);
 }

@@ -28,25 +28,7 @@ pub enum RelativeTimestampStyle {
     Natural = 1,
 }
 
-/// Unit for relative-time formatting.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RelativeUnit {
-    /// Seconds (`"2 seconds ago"`, `"in 5 seconds"`).
-    Second = 0,
-    /// Minutes (`"1 minute ago"`, `"in 10 minutes"`).
-    Minute = 1,
-    /// Hours (`"2 hours ago"`, `"in 3 hours"`).
-    Hour = 2,
-    /// Days (`"1 day ago"`, `"in 4 days"`).
-    Day = 3,
-    /// Weeks (`"2 weeks ago"`, `"in 1 week"`).
-    Week = 4,
-    /// Months (`"3 months ago"`, `"in 6 months"`).
-    Month = 5,
-    /// Years (`"1 year ago"`, `"in 2 years"`).
-    Year = 6,
-}
+pub use crate::spec::RelativeUnit;
 
 impl RelativeUnit {
     /// Returns the `Intl.RelativeTimeFormat` unit identifier (`"second"`, `"hour"`, `"day"`, ...).

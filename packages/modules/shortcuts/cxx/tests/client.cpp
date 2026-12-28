@@ -121,6 +121,7 @@ int main() {
         1u,  // PRIMARY
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::Physical{nv::hybrid::PhysicalKeyCode::KeyK}},
         nv::hybrid::ShortcutInputPolicy::AllowInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     };
@@ -131,6 +132,7 @@ int main() {
         0u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::LogicalChar{static_cast<uint32_t>('?')}},
         nv::hybrid::ShortcutInputPolicy::BlockInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     };
@@ -166,6 +168,7 @@ int main() {
         0u,
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::Named{nv::hybrid::NamedShortcutKey::Escape}},
         nv::hybrid::ShortcutInputPolicy::AllowInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     };
@@ -197,6 +200,7 @@ int main() {
         16u,  // ALT
         nv::hybrid::KeyTrigger{nv::hybrid::KeyTrigger::LogicalChar{static_cast<uint32_t>('a')}},
         nv::hybrid::ShortcutInputPolicy::BlockInTextInput,
+        nv::hybrid::ShortcutControlPolicy::BlockOnInteractiveControl,
         true,
         false,
     };

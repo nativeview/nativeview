@@ -2,10 +2,11 @@
 
 use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey};
 use super::types::{
-    f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, DeviceTier, DisplayCutout,
+    browser_alignment_changed, f32_changed, BrowserViewportAlignment, CanHover, ColorScheme,
+    ContainerSize, DeviceFormFactor, DeviceTier, DisplayCornerRadii, DisplayCutout,
     HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs,
-    PointerKind, Printing, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
-    VerticalSizeClass, ViewportOrientation,
+    PointerKind, Printing, ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale,
+    UiDensity, VerticalSizeClass, ViewportOrientation,
 };
 
 macro_rules! impl_builtin_trait_key {
@@ -234,6 +235,62 @@ impl TraitKey for DisplayCutout {
         let next = value.sanitized();
         let changed = builtins.display_cutout != next;
         builtins.display_cutout = next;
+        Some(changed)
+    }
+}
+
+impl TraitKey for DisplayCornerRadii {
+    type Value = DisplayCornerRadii;
+
+    #[inline]
+    fn default_value() -> DisplayCornerRadii {
+        DisplayCornerRadii::ZERO
+    }
+
+    const BUILTIN_SLOT: Option<BuiltinTraitSlot> = Some(BuiltinTraitSlot::DisplayCornerRadii);
+
+    #[inline]
+    fn read_builtin(builtins: &BuiltinTraits) -> Option<DisplayCornerRadii> {
+        Some(builtins.display_corners)
+    }
+
+    #[inline]
+    fn write_builtin(builtins: &mut BuiltinTraits, value: &DisplayCornerRadii) -> Option<bool> {
+        let next = value.sanitized();
+        let changed = f32_changed(builtins.display_corners.top_left, next.top_left)
+            || f32_changed(builtins.display_corners.top_right, next.top_right)
+            || f32_changed(builtins.display_corners.bottom_right, next.bottom_right)
+            || f32_changed(builtins.display_corners.bottom_left, next.bottom_left)
+            || builtins.display_corners.continuous != next.continuous;
+        builtins.display_corners = next;
+        Some(changed)
+    }
+}
+
+impl TraitKey for BrowserViewportAlignment {
+    type Value = BrowserViewportAlignment;
+
+    #[inline]
+    fn default_value() -> BrowserViewportAlignment {
+        BrowserViewportAlignment::NONE
+    }
+
+    const BUILTIN_SLOT: Option<BuiltinTraitSlot> =
+        Some(BuiltinTraitSlot::BrowserViewportAlignment);
+
+    #[inline]
+    fn read_builtin(builtins: &BuiltinTraits) -> Option<BrowserViewportAlignment> {
+        Some(builtins.browser_viewport_alignment)
+    }
+
+    #[inline]
+    fn write_builtin(
+        builtins: &mut BuiltinTraits,
+        value: &BrowserViewportAlignment,
+    ) -> Option<bool> {
+        let next = value.sanitized();
+        let changed = browser_alignment_changed(&builtins.browser_viewport_alignment, &next);
+        builtins.browser_viewport_alignment = next;
         Some(changed)
     }
 }

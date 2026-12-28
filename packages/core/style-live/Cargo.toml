@@ -31,7 +31,6 @@ quote = { workspace = true, optional = true }
 syn = { workspace = true, optional = true, features = ["full"] }
 
 [dev-dependencies]
-criterion = { workspace = true }
 nativeview-style-live = { path = ".", features = ["compile", "run"] }
 nativeview-test-support = { workspace = true }
 
@@ -40,6 +39,7 @@ name = "eval"
 harness = false
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [lints]

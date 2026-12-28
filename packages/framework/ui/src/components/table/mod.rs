@@ -7,24 +7,24 @@
 //! every table/row/cell with sparse [`nativeview_accessibility::TableSemantics`] + WAI-ARIA roles for
 //! full AccessKit and Skia/Taffy layout parity.
 
-mod cells;
-mod styles;
+pub mod cells;
+pub mod styles;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_reactive::{
-    create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
+    Callback, LocalSignal, create_effect, provide_context, try_use_context, untrack,
 };
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, Scroll, ScrollAxes};
 use nativeview_tables::{CursorKind, StylePatchExt};
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps,
-    Show, Text, WhenTableModifier,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps, Show, Text,
+    WhenTableModifier, component,
 };
 
-use crate::components::interactive::{active_bg, hover_bg, InteractionProps};
+use crate::components::interactive::{InteractionProps, active_bg, hover_bg};
 use crate::recipes::{
-    merge_slot_and_class, try_use_recipe_theme, TableRecipe, TableRecipeProps, TableSlots,
+    TableRecipe, TableRecipeProps, TableSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::{composite, use_theme};
 
@@ -32,7 +32,7 @@ pub use cells::{TableCell, TableHeaderCell};
 pub use styles::{TableAlign, TableHeaderScope};
 
 use styles::{
-    push_table_semantics_mod, push_tag_mod, table_wrapper_style, TableSemanticsSpec, TableTag,
+    TableSemanticsSpec, TableTag, push_table_semantics_mod, push_tag_mod, table_wrapper_style,
 };
 
 /// Shared reactive layout context provided by [`Table`] to its section, row, and cell descendants.
@@ -197,7 +197,11 @@ pub fn Table(
             Node::new()
                 .test_id(test_id)
                 .data_slot("table")
-                .with(AriaProps::new().role(AriaRole::Table).label(effective_label))
+                .with(
+                    AriaProps::new()
+                        .role(AriaRole::Table)
+                        .label(effective_label),
+                )
                 .with(table_mods)
                 .class(move || {
                     let props = TableRecipeProps {

@@ -75,10 +75,21 @@
 pub mod auth;
 mod cache;
 pub mod config;
+mod controls;
+pub use controls::{ResponseControl, ResponseEdits};
 pub mod cors;
 pub mod csrf;
 pub mod direct;
+mod routes;
+pub use routes::{
+    DispatchOptions, FormPart, HttpRouter, RequestEvent, ResponseBody, attachment,
+    byte_range_response, multipart,
+};
 mod form_dispatch;
+pub mod image_negotiation;
+mod origin;
+pub use origin::OriginPredicate;
+pub mod persist;
 mod prepared;
 pub mod registry;
 pub mod response;
@@ -94,7 +105,17 @@ pub use csrf::{
     build_session_cookie, validate_same_origin_redirect, CsrfPolicy, CsrfVerdict, PolicyRejection,
 };
 pub use direct::DirectTransport;
+pub use image_negotiation::{
+    build_negotiated_image_response, negotiate_image_accept, negotiate_image_accept_str,
+    NegotiatedImageFormat,
+};
 pub use nativeview_rpc::QueryCachePolicy;
+pub use persist::{
+    append_vary_persist, has_persisted_region, persist_reuse_placeholder_html,
+    persisted_region_keys, DATA_NV_ACTIVE_HREF_ATTR, DATA_NV_PERSIST_ATTR,
+    DATA_NV_PERSIST_REUSE_ATTR, MAX_PERSISTED_REGION_KEYS, MAX_PERSISTED_REGION_KEY_LEN,
+    X_NV_PERSIST_HEADER, X_NV_PERSIST_VARY,
+};
 pub use registry::{Cx, ProcMeta, RpcRegistry, RpcRegistryBuilder};
 pub use response::{
     form_outcome_to_response, parse_rpc_http_reply, protocol_error_response, FormOutcome,

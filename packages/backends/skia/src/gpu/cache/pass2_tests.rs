@@ -38,11 +38,13 @@ struct SecondPluginSystem {
     calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for SecondPluginSystem {
+impl crate::CompositorTableSystem for SecondPluginSystem {
     fn slot(&self) -> TableSlot {
         SecondPlugin::slot()
     }
+}
 
+impl SkiaTableSystem for SecondPluginSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(row) = store.try_row::<SecondPlugin>(node) else {
@@ -61,11 +63,13 @@ struct FixedColorParitySystem {
     calls: Arc<AtomicU32>,
 }
 
-impl SkiaTableSystem for FixedColorParitySystem {
+impl crate::CompositorTableSystem for FixedColorParitySystem {
     fn slot(&self) -> TableSlot {
         ParityPlugin::slot()
     }
+}
 
+impl SkiaTableSystem for FixedColorParitySystem {
     fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let (w, h) = (target.width(), target.height());
@@ -332,10 +336,7 @@ fn dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf() {
     let mut sw = match crate::VulkanSwapchain::new_offscreen(cfg) {
         Ok(sw) => sw,
         Err(GpuSurfaceError::DeviceUnavailable(reason)) => {
-            if std::env::var_os("NV_REQUIRE_VULKAN_PARITY").is_some() {
-                panic!("NV_REQUIRE_VULKAN_PARITY=1 set but Vulkan unavailable: {reason}");
-            }
-            eprintln!("SKIP(dropping_vulkan_swapchain_before_external_texture_image_does_not_uaf): {reason}");
+            nativeview_test_support::skip("VULKAN_PARITY", &format!("Vulkan unavailable: {reason}"));
             return;
         }
         Err(other) => panic!("unexpected Vulkan init error: {other}"),

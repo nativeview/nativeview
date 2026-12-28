@@ -30,7 +30,7 @@ use nativeview_tables::tables::{
     Interaction, Overflow, Typography, Visibility, Visual, has_visual_children,
     interactive_watched_slots, resolve_node_rtl,
 };
-use skia_safe::{Color, Paint, PaintCap, PaintStyle, RRect, Rect};
+use skia_safe::{Paint, PaintCap, PaintStyle, RRect, Rect};
 
 pub use nativeview_stepper::StepperPart;
 
@@ -118,15 +118,10 @@ pub fn dispatch_pointer_click(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StepperSkiaSystem;
 
-impl SkiaTableSystem for StepperSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for StepperSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         Stepper::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -142,6 +137,13 @@ impl SkiaTableSystem for StepperSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for StepperSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {

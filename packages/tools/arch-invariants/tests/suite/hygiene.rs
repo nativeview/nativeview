@@ -143,6 +143,15 @@ fn every_native_test_program_is_registered() {
     );
 }
 
+/// Enforces [INV:no-silent-test-skips].
+#[test]
+fn no_silent_rust_test_skips() {
+    assert_no_violations(
+        "Rust tests must use `nativeview_test_support::skip` (or `skip_required_in_ci`), never raw `eprintln!(\"SKIP|skipping|skipped|...\")` ([INV:no-silent-test-skips])",
+        &hygiene::silent_skips::check_no_silent_test_skips(repo_index()),
+    );
+}
+
 /// Enforces [INV:canonical-viewport-meta].
 #[test]
 fn web_pages_declare_the_canonical_viewport_and_color_scheme() {

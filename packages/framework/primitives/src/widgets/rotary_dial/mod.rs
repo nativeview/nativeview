@@ -20,26 +20,26 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_gestures::view::{AngularDragHandle, AngularDragModifier};
 use nativeview_gestures::DEFAULT_ANGULAR_MIN_RADIUS;
-use nativeview_interop::traits::{use_trait, Locale, ReducedMotion};
+use nativeview_gestures::view::{AngularDragHandle, AngularDragModifier};
+use nativeview_interop::traits::{Locale, ReducedMotion, use_trait};
 use nativeview_reactive::{
-    create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
+    Callback, LocalSignal, create_effect, provide_context, try_use_context, untrack,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Interaction, PointerCaptureMode, TouchAction};
 use nativeview_tables::LayoutDirection;
+use nativeview_tables::tables::{AriaRole, Interaction, PointerCaptureMode, TouchAction};
 use nativeview_view::{
-    component, table_effect, use_controlled_signal, AnyModifier, AnyView, AriaProps,
-    ControlledSignal, ModifierList, Node, OptProp, OptTextProp, Prop, View,
+    AnyModifier, AnyView, AriaProps, ControlledSignal, ModifierList, Node, OptProp, OptTextProp,
+    Prop, View, component, table_effect, use_controlled_signal,
 };
 
 pub use nativeview_gestures::{
-    wrap_angle_0_tau, wrap_angle_delta, AngularDragPhase, AngularDragSample,
+    AngularDragPhase, AngularDragSample, wrap_angle_0_tau, wrap_angle_delta,
 };
 pub use state::{
-    parse_rotary_dial_key, RotaryDialKeyAction, RotaryDialMapping, RotaryDialSnapshot,
-    DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD,
+    DEFAULT_DIAL_START_ANGLE_RAD, DEFAULT_DIAL_SWEEP_ANGLE_RAD, RotaryDialKeyAction,
+    RotaryDialMapping, RotaryDialSnapshot, parse_rotary_dial_key,
 };
 
 #[derive(Clone)]
@@ -51,29 +51,13 @@ struct RotaryDialContext {
 /// when called outside a rotary dial subtree.
 #[inline]
 pub fn use_rotary_dial() -> RotaryDialSnapshot {
-    try_use_context::<RotaryDialContext>()
-        .map_or_else(
-            || RotaryDialSnapshot::from_value(RotaryDialMapping::default(), 0.0, false),
-            |c| c.snapshot.get(),
-        )
+    try_use_context::<RotaryDialContext>().map_or_else(
+        || RotaryDialSnapshot::from_value(RotaryDialMapping::default(), 0.0, false),
+        |c| c.snapshot.get(),
+    )
 }
 
-#[inline]
-fn parse_custom_f64(ev: &nativeview_store::ValidatedEvent<'_>) -> Option<f64> {
-    let raw = ev.custom_data();
-    if raw.len() == 8 {
-        let mut bytes = [0u8; 8];
-        bytes.copy_from_slice(raw);
-        let v = f64::from_le_bytes(bytes);
-        if v.is_finite() {
-            return Some(v);
-        }
-    }
-    core::str::from_utf8(raw)
-        .ok()
-        .and_then(|s| s.trim().parse::<f64>().ok())
-        .filter(|v| v.is_finite())
-}
+use crate::widgets::parse_custom_f64;
 
 /// Headless, accessible rotary dial / angular slider root (`data-slot="rotary-dial-root"`).
 #[component]
@@ -146,7 +130,11 @@ pub fn Root(
         inertia: inertia_copy.get(),
         min_radius: min_r_copy.get(),
     };
-    let reduced_now = move || reduced_copy.get().unwrap_or_else(|| use_trait::<ReducedMotion>());
+    let reduced_now = move || {
+        reduced_copy
+            .get()
+            .unwrap_or_else(|| use_trait::<ReducedMotion>())
+    };
     let is_rtl_now = move || match dir_copy.get() {
         Some(LayoutDirection::Rtl) => true,
         Some(LayoutDirection::Ltr) => false,
@@ -197,7 +185,8 @@ pub fn Root(
                     let s = h.set_angle(target_angle);
                     let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, ext_val, s, dis));
                 } else {
-                    let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, ext_val, live, dis));
+                    let _ =
+                        snapshot.try_set(RotaryDialSnapshot::from_sample(map, ext_val, live, dis));
                 }
             }
         } else {
@@ -205,83 +194,90 @@ pub fn Root(
         }
     });
 
-    let apply_programmatic = move |next_raw: f64, h_ref: &Rc<RefCell<Option<AngularDragHandle>>>| {
-        let map = untrack(mapping_now);
-        let dis = untrack(|| disabled_copy.get());
-        let next = map.quantize(next_raw);
-        let angle = map.angle_for_value(next);
-        let sample = h_ref.borrow().as_ref().map(|h| h.set_angle(angle));
-        val_sig.set(next);
-        match sample {
-            Some(s) => {
-                let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, next, s, dis));
-                if let Some(cb) = on_sample {
-                    let _ = cb.try_call(s);
+    let apply_programmatic =
+        move |next_raw: f64, h_ref: &Rc<RefCell<Option<AngularDragHandle>>>| {
+            let map = untrack(mapping_now);
+            let dis = untrack(|| disabled_copy.get());
+            let next = map.quantize(next_raw);
+            let angle = map.angle_for_value(next);
+            let sample = h_ref.borrow().as_ref().map(|h| h.set_angle(angle));
+            val_sig.set(next);
+            match sample {
+                Some(s) => {
+                    let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, next, s, dis));
+                    if let Some(cb) = on_sample {
+                        let _ = cb.try_call(s);
+                    }
+                    if let Some(idx) = s.detent_crossed
+                        && let Some(cb) = on_detent
+                    {
+                        let _ = cb.try_call(idx);
+                    }
                 }
-                if let Some(idx) = s.detent_crossed
-                    && let Some(cb) = on_detent
-                {
-                    let _ = cb.try_call(idx);
+                None => {
+                    let _ = snapshot.try_set(RotaryDialSnapshot::from_value(map, next, dis));
                 }
             }
-            None => {
-                let _ = snapshot.try_set(RotaryDialSnapshot::from_value(map, next, dis));
+            if let Some(cb) = on_commit {
+                let _ = cb.try_call(next);
             }
-        }
-        if let Some(cb) = on_commit {
-            let _ = cb.try_call(next);
-        }
-    };
+        };
 
     // Interactive pointer + VSync frame tick handler.
     let was_interacting = Rc::new(std::cell::Cell::new(false));
-    let angular_mod = AngularDragModifier::new(init_map.angular_config(init_reduced), move |sample| {
-        let map = untrack(mapping_now);
-        let dis = untrack(|| disabled_copy.get());
-        let prev_val = untrack(|| val_sig.get());
-        let next_val = map.value_for_angle(sample.angle_rad);
-        if (next_val - prev_val).abs() > 1e-9 {
-            val_sig.set(next_val);
-        }
-        let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, next_val, sample, dis));
-        if let Some(cb) = on_sample {
-            let _ = cb.try_call(sample);
-        }
-        if let Some(idx) = sample.detent_crossed
-            && let Some(cb) = on_detent
-        {
-            let _ = cb.try_call(idx);
-        }
-        let busy = sample.phase != AngularDragPhase::Idle;
-        if was_interacting.replace(busy) && !busy {
-            if let Some(cb) = on_commit {
-                let _ = cb.try_call(next_val);
+    let angular_mod =
+        AngularDragModifier::new(init_map.angular_config(init_reduced), move |sample| {
+            let map = untrack(mapping_now);
+            let dis = untrack(|| disabled_copy.get());
+            let prev_val = untrack(|| val_sig.get());
+            let next_val = map.value_for_angle(sample.angle_rad);
+            if (next_val - prev_val).abs() > 1e-9 {
+                val_sig.set(next_val);
             }
-        }
-    })
-    .initial_angle_rad(init_map.angle_for_value(init_current))
-    .fallback_size(init_fallback, init_fallback)
-    .jump_reference_rad((untrack(|| jump_copy.get()) && !init_map.unbounded).then(|| init_map.mid_rad()))
-    .disabled(init_disabled)
-    .on_handle(move |h| {
-        *handle_for_mount.borrow_mut() = Some(h);
-    });
+            let _ = snapshot.try_set(RotaryDialSnapshot::from_sample(map, next_val, sample, dis));
+            if let Some(cb) = on_sample {
+                let _ = cb.try_call(sample);
+            }
+            if let Some(idx) = sample.detent_crossed
+                && let Some(cb) = on_detent
+            {
+                let _ = cb.try_call(idx);
+            }
+            let busy = sample.phase != AngularDragPhase::Idle;
+            if was_interacting.replace(busy) && !busy {
+                if let Some(cb) = on_commit {
+                    let _ = cb.try_call(next_val);
+                }
+            }
+        })
+        .initial_angle_rad(init_map.angle_for_value(init_current))
+        .fallback_size(init_fallback, init_fallback)
+        .jump_reference_rad(
+            (untrack(|| jump_copy.get()) && !init_map.unbounded).then(|| init_map.mid_rad()),
+        )
+        .disabled(init_disabled)
+        .on_handle(move |h| {
+            *handle_for_mount.borrow_mut() = Some(h);
+        });
 
     let mut mods = ModifierList::new();
     mods.push(AnyModifier::new(angular_mod));
     let dis_prop = Prop::Derived(Box::new(move || disabled_copy.get()));
-    mods.push(AnyModifier::new(table_effect(dis_prop, move |tx, node, d: &bool| {
-        tx.edit::<Interaction>(node)
-            .focusable(!*d)
-            .disabled(*d)
-            .tab_index(Some(if *d { -1 } else { 0 }))
-            .capture_mode(if *d {
-                PointerCaptureMode::None
-            } else {
-                PointerCaptureMode::OnPrimaryDown
-            })
-            .touch_action(TouchAction::NONE);
-    })));
+    mods.push(AnyModifier::new(table_effect(
+        dis_prop,
+        move |tx, node, d: &bool| {
+            tx.edit::<Interaction>(node)
+                .focusable(!*d)
+                .disabled(*d)
+                .tab_index(Some(if *d { -1 } else { 0 }))
+                .capture_mode(if *d {
+                    PointerCaptureMode::None
+                } else {
+                    PointerCaptureMode::OnPrimaryDown
+                })
+                .touch_action(TouchAction::NONE);
+        },
+    )));
     mods.extend_list(with);
 
     let aria = AriaProps::new()
@@ -298,11 +294,15 @@ pub fn Root(
             (!m.unbounded).then(|| m.bounds_range().1 as f32)
         })
         .value_now(move || Some(snapshot.get().value as f32))
-        .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get())));
+        .value_text(OptTextProp::Derived(Box::new(move || {
+            value_text_copy.get()
+        })));
 
     let mut node = Node::new()
         .debug_id(OptTextProp::Derived(Box::new(move || {
-            id.get().filter(|s| !s.is_empty()).map(|s| Cow::Owned(s.into_owned()))
+            id.get()
+                .filter(|s| !s.is_empty())
+                .map(|s| Cow::Owned(s.into_owned()))
         })))
         .test_id(test_id)
         .data_slot("rotary-dial-root")

@@ -7,10 +7,11 @@ use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 use nativeview_rpc::{
-    classify_http_reply, encode_protocol_error_json, format_etag_xxh64, format_invalidate_sink,
-    CodecError, CodecFormat, Effect, FieldErrors, FormPairs, QueryCachePolicy, RawReply, ReplyKind,
-    RpcStatus, TagSink, CONTENT_TYPE_ERROR_JSON, ERROR_KIND_DOMAIN, ERROR_KIND_FORM_VALIDATION,
-    ERROR_KIND_PROTOCOL, HEADER_ERROR_KIND, HEADER_INVALIDATE,
+    CONTENT_TYPE_ERROR_JSON, CodecError, CodecFormat, ERROR_KIND_DOMAIN,
+    ERROR_KIND_FORM_VALIDATION, ERROR_KIND_PROTOCOL, Effect, FieldErrors, FormPairs,
+    HEADER_ERROR_KIND, HEADER_INVALIDATE, QueryCachePolicy, RawReply, ReplyKind, RpcStatus,
+    TagSink, classify_http_reply, encode_protocol_error_json, format_etag_xxh64,
+    format_invalidate_sink,
 };
 
 use crate::cache::{any_if_none_match_matches, apply_cache_headers, not_modified_response};
@@ -27,6 +28,8 @@ const CONTENT_TYPE_TEXT_PLAIN_UTF8: &str = "text/plain; charset=utf-8";
 pub enum FormOutcome {
     /// Form action succeeded and should redirect via `303 See Other`.
     Redirect {
+        /// HTTP response metadata set by the handler.
+        edits: crate::ResponseEdits,
         /// Validated same-origin target path for the `Location` header.
         location: String,
         /// Cache tags invalidated by the completed action.
@@ -41,6 +44,8 @@ pub enum FormOutcome {
     },
     /// Action handler returned a typed domain error.
     DomainError {
+        /// HTTP response metadata set by the handler.
+        edits: crate::ResponseEdits,
         /// HTTP-native status mapped from `DomainStatus::rpc_status`.
         status: RpcStatus,
         /// Codec-encoded domain error payload.
@@ -60,7 +65,7 @@ pub struct PreflightError {
     pub(crate) allow_get: bool,
     pub(crate) allow_options: bool,
     pub(crate) http_status_override: Option<StatusCode>,
-    pub(crate) cors_origin_idx: Option<usize>,
+    pub(crate) cors: Option<crate::PreparedCors>,
     /// Human-readable error message encoded in the protocol JSON response.
     pub message: Cow<'static, str>,
 }
@@ -74,7 +79,7 @@ impl PreflightError {
             allow_get: false,
             allow_options: false,
             http_status_override: None,
-            cors_origin_idx: None,
+            cors: None,
             message: message.into(),
         }
     }
@@ -91,7 +96,7 @@ impl PreflightError {
             allow_get,
             allow_options,
             http_status_override: None,
-            cors_origin_idx: None,
+            cors: None,
             message: Cow::Borrowed(message),
         }
     }
@@ -104,7 +109,7 @@ impl PreflightError {
             allow_get: false,
             allow_options: false,
             http_status_override: Some(StatusCode::TOO_EARLY),
-            cors_origin_idx: None,
+            cors: None,
             message: Cow::Borrowed(message),
         }
     }
@@ -117,15 +122,9 @@ impl PreflightError {
             allow_get: false,
             allow_options: false,
             http_status_override: Some(StatusCode::NOT_ACCEPTABLE),
-            cors_origin_idx: None,
+            cors: None,
             message: Cow::Borrowed(message),
         }
-    }
-
-    #[inline]
-    pub(crate) fn with_cors_origin(mut self, origin_idx: Option<usize>) -> Self {
-        self.cors_origin_idx = origin_idx;
-        self
     }
 
     /// Converts this preflight rejection into a standard JSON protocol error HTTP response.
@@ -145,8 +144,7 @@ impl PreflightError {
                 sanitizer,
             )
         } else {
-            let mut resp =
-                protocol_error_response_sanitized(self.status, &self.message, sanitizer);
+            let mut resp = protocol_error_response_sanitized(self.status, &self.message, sanitizer);
             if let Some(code) = self.http_status_override {
                 *resp.status_mut() = code;
             }
@@ -209,13 +207,11 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
                 sanitizer,
             )
         }
-        RpcHandlerOutcome::BadInput(err) => {
-            protocol_error_response_sanitized(
-                RpcStatus::InvalidArgument,
-                &err.to_string(),
-                sanitizer,
-            )
-        }
+        RpcHandlerOutcome::BadInput(err) => protocol_error_response_sanitized(
+            RpcStatus::InvalidArgument,
+            &err.to_string(),
+            sanitizer,
+        ),
         RpcHandlerOutcome::EncodeFailure(err) => {
             protocol_error_response_sanitized(RpcStatus::Internal, &err.to_string(), sanitizer)
         }
@@ -226,14 +222,20 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
 /// clamped domain error, or verbatim protocol error).
 pub fn form_outcome_to_response(outcome: FormOutcome) -> Response<Bytes> {
     match outcome {
-        FormOutcome::Redirect { location, .. } => Response::builder()
-            .status(StatusCode::SEE_OTHER)
-            .header(LOCATION, location)
-            .header(CACHE_CONTROL, "no-store")
-            .body(Bytes::new())
-            .unwrap_or_else(|_| {
-                protocol_error_response(RpcStatus::Internal, "failed to build redirect")
-            }),
+        FormOutcome::Redirect {
+            location, edits, ..
+        } => {
+            let mut response = Response::builder()
+                .status(StatusCode::SEE_OTHER)
+                .header(LOCATION, location)
+                .header(CACHE_CONTROL, "no-store")
+                .body(Bytes::new())
+                .unwrap_or_else(|_| {
+                    protocol_error_response(RpcStatus::Internal, "failed to build redirect")
+                });
+            edits.apply(&mut response);
+            response
+        }
         FormOutcome::ValidationFailed { errors, .. } => Response::builder()
             .status(StatusCode::UNPROCESSABLE_ENTITY)
             .header(CONTENT_TYPE, CONTENT_TYPE_TEXT_PLAIN_UTF8)
@@ -243,15 +245,17 @@ pub fn form_outcome_to_response(outcome: FormOutcome) -> Response<Bytes> {
             .unwrap_or_else(|_| {
                 protocol_error_response(RpcStatus::Unprocessable, "validation failed")
             }),
-        FormOutcome::DomainError { status, .. } => {
+        FormOutcome::DomainError { status, edits, .. } => {
             let http_status = clamp_error_http_status(status);
-            Response::builder()
+            let mut response = Response::builder()
                 .status(http_status)
                 .header(CONTENT_TYPE, CONTENT_TYPE_TEXT_PLAIN_UTF8)
                 .header(&HDR_ERROR_KIND, ERROR_KIND_DOMAIN)
                 .header(CACHE_CONTROL, "no-store")
                 .body(Bytes::from_static(status.code_str().as_bytes()))
-                .unwrap_or_else(|_| protocol_error_response(status, status.code_str()))
+                .unwrap_or_else(|_| protocol_error_response(status, status.code_str()));
+            edits.apply(&mut response);
+            response
         }
         FormOutcome::ProtocolError(resp) => *resp,
     }
@@ -295,7 +299,8 @@ fn method_not_allowed_response(
     allow_options: bool,
     sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
-    let mut resp = protocol_error_response_sanitized(RpcStatus::InvalidArgument, message, sanitizer);
+    let mut resp =
+        protocol_error_response_sanitized(RpcStatus::InvalidArgument, message, sanitizer);
     *resp.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
     let allow_val = match (allow_get, allow_options) {
         (true, true) => HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -338,8 +343,8 @@ pub(crate) fn protocol_error_response_sanitized(
         status
     };
     let sanitized = sanitize_error_message(sanitizer, safe_status, message);
-    let http_status =
-        StatusCode::from_u16(safe_status.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let http_status = StatusCode::from_u16(safe_status.http_status())
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let body = Bytes::from(encode_protocol_error_json(safe_status, &sanitized));
     Response::builder()
         .status(http_status)
@@ -431,6 +436,9 @@ pub(crate) fn outcome_to_raw_reply(
 /// rather than failing the call, preventing clients from retrying an already-committed mutation.
 pub fn parse_rpc_http_reply(status: StatusCode, headers: &HeaderMap, body: Bytes) -> RawReply {
     let error_kind = headers.get(&HDR_ERROR_KIND).map(HeaderValue::as_bytes);
-    let invalidate = headers.get_all(&HDR_INVALIDATE).iter().map(HeaderValue::as_bytes);
+    let invalidate = headers
+        .get_all(&HDR_INVALIDATE)
+        .iter()
+        .map(HeaderValue::as_bytes);
     classify_http_reply(status.as_u16(), error_kind, invalidate, body)
 }

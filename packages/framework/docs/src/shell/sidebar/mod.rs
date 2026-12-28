@@ -20,7 +20,6 @@ use self::filter::SidebarFilter;
 use self::rows::SidebarGroupView;
 use self::tree::{filter_nodes, group_by_category};
 use crate::render::{focusable_mod, scroll_y};
-use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
     above_indicator, active_fill, quiet_row, sliding_fill, surface, text, DESKTOP_MIN_PX,
@@ -33,7 +32,7 @@ fn sidebar_scope(state: DocsState) -> (bool, Option<String>, Option<String>) {
     state.with_untracked(|s| {
         let is_api = s
             .config
-            .content_route_for(active.as_str())
+            .unlocalized_content_route(active.as_str())
             .is_some_and(|cr| crate::state::is_api_content_route(&cr));
         let section = s.config.active_section_for(active.as_str());
         (
@@ -46,46 +45,54 @@ fn sidebar_scope(state: DocsState) -> (bool, Option<String>, Option<String>) {
 
 /// Section switcher at the top of the mobile drawer (the navbar tabs are hidden there).
 fn mobile_sections(state: DocsState) -> Option<impl View> {
-    let config = state.config();
-    let sections = config.sections.clone();
+    let sections = state.config().sections;
     (!sections.is_empty()).then(|| {
-        let rows: Vec<AnyView> = sections
-            .into_iter()
-            .map(|sec| {
-                let route = DocsRoute::new(&sec.default_route);
-                let href = route.href(&config.base_path);
-                let is_active = state.is_section_active_signal(&sec.id);
-                AnyView::new(
-                    Node::new()
-                        .test_id(format!("docs-mobile-section-{}", sec.id))
-                        .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-                            is_active.get().then_some(AriaCurrent::Page)
-                        }))
-                        .with(focusable_mod())
-                        .with(link_href_modifier(href))
-                        .style(move || quiet_row(&use_theme()).padding_xy(10.0, 7.0))
-                        .on_press(move |_| navigate_to(state, route.clone()))
-                        .child(nativeview_view::Show::new(
-                            move || is_active.get(),
-                            || {
-                                sliding_fill("docs-mobile-section-active", |t| {
-                                    TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
-                                })
-                            },
-                        ))
-                        .child(Text(sec.label).style(move || {
-                            let theme = use_theme();
-                            let on = is_active.get();
-                            let color = if on { theme.text.primary } else { theme.text.secondary };
-                            above_indicator(text(theme.typography.ui.size, if on { 600 } else { 500 }, color))
-                        })),
-                )
-            })
-            .collect();
-        Node::new()
-            .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_bottom(12.0))
-            .children(rows)
-            .child(Separator::new().nv_style(TypedStyle::new().margin_top(10.0)))
+        Match::new(
+            move || state.locale(),
+            move |_: &String| {
+                let rows: Vec<AnyView> = sections
+                    .iter()
+                    .cloned()
+                    .map(|sec| {
+                        let (route, href) = state.with_untracked(|s| {
+                            let r = s.localized_public_route(&sec.default_route);
+                            let h = s.config.resolve_href(r.as_str());
+                            (r, h)
+                        });
+                        let is_active = state.is_section_active_signal(&sec.id);
+                        AnyView::new(
+                            Node::new()
+                                .test_id(format!("docs-mobile-section-{}", sec.id))
+                                .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+                                    is_active.get().then_some(AriaCurrent::Page)
+                                }))
+                                .with(focusable_mod())
+                                .with(link_href_modifier(href))
+                                .style(move || quiet_row(&use_theme()).padding_xy(10.0, 7.0))
+                                .on_press(move |_| navigate_to(state, route.clone()))
+                                .child(nativeview_view::Show::new(
+                                    move || is_active.get(),
+                                    || {
+                                        sliding_fill("docs-mobile-section-active", |t| {
+                                            TypedStyle::new().bg(active_fill(t)).radius(row_radius(t))
+                                        })
+                                    },
+                                ))
+                                .child(Text(sec.label).style(move || {
+                                    let theme = use_theme();
+                                    let on = is_active.get();
+                                    let color = if on { theme.text.primary } else { theme.text.secondary };
+                                    above_indicator(text(theme.typography.ui.size, if on { 600 } else { 500 }, color))
+                                })),
+                        )
+                    })
+                    .collect();
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_bottom(12.0))
+                    .children(rows)
+                    .child(Separator::new().nv_style(TypedStyle::new().margin_top(10.0)))
+            },
+        )
     })
 }
 
@@ -95,13 +102,23 @@ fn SidebarNav(mobile_overlay: bool) -> impl View {
     let state = use_docs_state();
     LayoutGroup::provide(if mobile_overlay { "docs-sidebar-drawer" } else { "docs-sidebar-desktop" });
     let tree = Match::new(
-        move || (sidebar_scope(state), state.sidebar_filter()),
-        move |((is_api, root_slug, _), query): &((bool, Option<String>, Option<String>), String)| {
+        move || (sidebar_scope(state), state.sidebar_filter(), state.locale()),
+        move |((is_api, root_slug, _), query, active_locale): &(
+            (bool, Option<String>, Option<String>),
+            String,
+            String,
+        )| {
             if *is_api {
                 return AnyView::new(crate::api_view::ApiSidebarView::new());
             }
             let items = state.with_untracked(|s| {
-                s.config.scoped_sidebar_items(&s.site.nav.items, root_slug.as_deref())
+                let locale_items = crate::locale::filter_nav_for_locale(
+                    &s.site.nav.items,
+                    &s.config.locales,
+                    Some(s.config.default_locale_code()),
+                    active_locale,
+                );
+                s.config.scoped_sidebar_items(&locale_items, root_slug.as_deref())
             });
             let groups = group_by_category(filter_nodes(&items, query));
             if groups.is_empty() {

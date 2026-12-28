@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use nativeview_engine::devtools::{
-    DevToolsPluginMeta, PluginActionDesc, PluginParamDesc, PluginValue,
+    DevToolsPluginMeta, PluginActionDesc, PluginValue,
     register_global_devtools_plugin,
 };
 use nativeview_reactive::LocalSignal;
@@ -31,10 +31,7 @@ struct SimulatorLog {
 
 impl SimulatorLog {
     fn push(&mut self, entry: String) {
-        if self.events.len() >= MAX_LOG {
-            let _ = self.events.remove(0);
-        }
-        self.events.push(entry);
+        nativeview_abi::push_bounded(&mut self.events, MAX_LOG, entry);
     }
 
     fn next_id(&mut self, prefix: &str) -> String {
@@ -43,14 +40,7 @@ impl SimulatorLog {
     }
 }
 
-fn param(name: &str, kind: &str, required: bool, description: &str) -> PluginParamDesc {
-    PluginParamDesc {
-        name: name.into(),
-        kind: kind.into(),
-        required,
-        description: description.into(),
-    }
-}
+use nativeview_view::devtools::plugin_param as param;
 
 fn perm_label(perm: NotificationPermission) -> &'static str {
     match perm {

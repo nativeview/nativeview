@@ -5,9 +5,10 @@ import XCTest
 
 final class NativeViewTextInputAppleTests: XCTestCase {
     func testGeneratedTablesEventsAndValueSets() {
-        XCTAssertEqual(NvTextInputTables.all.count, 1)
+        XCTAssertEqual(NvTextInputTables.all.count, 2)
         XCTAssertEqual(NvTextInputTables.all[0].name, "nv.text_input")
-        XCTAssertEqual(NvTextInputTables.TextInput.words, 20)
+        XCTAssertEqual(NvTextInputTables.all[1].name, "nv.text_region")
+        XCTAssertEqual(NvTextInputTables.TextInput.words, 24)
         XCTAssertFalse(NvTextInputTables.TextInput.dense)
         XCTAssertEqual(NvTextInputTables.TextInput.eventsWord, 0)
 
@@ -16,12 +17,29 @@ final class NativeViewTextInputAppleTests: XCTestCase {
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionStart.rawValue, 2)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionUpdate.rawValue, 3)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionEnd.rawValue, 4)
+        XCTAssertEqual(NvTextInputTables.TextInput.Event.selectionChange.rawValue, 5)
+        XCTAssertEqual(NvTextInputTables.TextInput.Event.selectionRect.rawValue, 6)
 
         XCTAssertEqual(NvTextInputTables.TextInput.Event.change.eventBit, NvTextInputTables.TextInput.Listeners.change)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.submit.eventBit, NvTextInputTables.TextInput.Listeners.submit)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionStart.eventBit, NvTextInputTables.TextInput.Listeners.compositionStart)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionUpdate.eventBit, NvTextInputTables.TextInput.Listeners.compositionUpdate)
         XCTAssertEqual(NvTextInputTables.TextInput.Event.compositionEnd.eventBit, NvTextInputTables.TextInput.Listeners.compositionEnd)
+        XCTAssertEqual(NvTextInputTables.TextInput.Event.selectionChange.eventBit, NvTextInputTables.TextInput.Listeners.selectionChange)
+        XCTAssertEqual(NvTextInputTables.TextInput.Event.selectionRect.eventBit, NvTextInputTables.TextInput.Listeners.selectionRect)
+
+        let sampleRect = NvTextSelectionRect(x: 12.5, y: 24.0, width: 48.0, height: 18.0, isRange: true, clipped: false, rtl: true, composing: true, queryGen: 3)
+        XCTAssertEqual(NvTextSelectionRect.decodePayload(sampleRect.encodePayload()), sampleRect)
+        var rectTracker = NvControlledSelectionRect()
+        let liveRect = NvTextSelectionRect(x: 8.0, y: 10.0, width: 2.0, height: 16.0)
+        XCTAssertTrue(rectTracker.shouldEmit(liveRect))
+        XCTAssertFalse(rectTracker.shouldEmit(liveRect))
+        rectTracker.onUnsubscribed()
+        XCTAssertTrue(rectTracker.shouldEmit(liveRect))
+        XCTAssertTrue(rectTracker.shouldRunQuery(1))
+        XCTAssertFalse(rectTracker.shouldRunQuery(1))
+        XCTAssertFalse(rectTracker.shouldRunQuery(0))
+        XCTAssertTrue(rectTracker.shouldRunQuery(1))
 
         XCTAssertEqual(NativeViewTextInputApple.NvInputKind.allCases.count, 10)
         XCTAssertEqual(NativeViewTextInputApple.NvInputMode.allCases.count, 7)

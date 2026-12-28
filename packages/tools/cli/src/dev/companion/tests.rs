@@ -6,20 +6,20 @@ use nativeview_cli::manifest::NvManifest;
 
 use crate::cargo_env::AppContext;
 use crate::dev::control::WatchTrigger;
-use crate::dev::launch::{can_reuse_running_daemon_for_target, DevLaunchContext};
-use crate::dev::session::{now_unix_ms, DevSessionFiles, DevSessionInfo};
+use crate::dev::launch::{DevLaunchContext, can_reuse_running_daemon_for_target};
+use crate::dev::session::{DevSessionFiles, DevSessionInfo, now_unix_ms};
 use crate::dev::shutdown::DevShutdownCoordinator;
 use crate::dev::tty::{BusyResetGuard, DevLogSink};
 use crate::dev::{
-    DevOptions, DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
-    DEFAULT_PAIR_WS_PORT,
+    DEFAULT_DEV_HOST, DEFAULT_DEV_PORT, DEFAULT_DEV_WEB_PORT, DEFAULT_PAIR_UDP_PORT,
+    DEFAULT_PAIR_WS_PORT, DevOptions,
 };
 
 use super::{
-    build_companion_launch_command, can_reuse_running_daemon_for_companion,
-    check_android_am_start_output, launch_companion_for_session, redact_pair_uri_secrets,
-    resolve_active_companion_target, validate_companion_pair_uri, validate_device_selector,
-    CompanionLaunchCommand, CompanionTarget,
+    CompanionLaunchCommand, CompanionTarget, build_companion_launch_command,
+    can_reuse_running_daemon_for_companion, check_android_am_start_output,
+    launch_companion_for_session, redact_pair_uri_secrets, resolve_active_companion_target,
+    validate_companion_pair_uri, validate_device_selector,
 };
 
 const VALID_CERT_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -61,29 +61,83 @@ fn default_companion_opts() -> DevOptions {
 
 #[test]
 fn companion_target_parses_defaults_and_validates_host_os() {
-    assert_eq!(CompanionTarget::parse("macos").unwrap(), CompanionTarget::Macos);
-    assert_eq!(CompanionTarget::parse("mac").unwrap(), CompanionTarget::Macos);
-    assert_eq!(CompanionTarget::parse("ios-sim").unwrap(), CompanionTarget::IosSim);
-    assert_eq!(CompanionTarget::parse("simulator").unwrap(), CompanionTarget::IosSim);
-    assert_eq!(CompanionTarget::parse("android").unwrap(), CompanionTarget::Android);
-    assert_eq!(CompanionTarget::parse("windows").unwrap(), CompanionTarget::Windows);
-    assert_eq!(CompanionTarget::parse("linux").unwrap(), CompanionTarget::Linux);
+    assert_eq!(
+        CompanionTarget::parse("macos").unwrap(),
+        CompanionTarget::Macos
+    );
+    assert_eq!(
+        CompanionTarget::parse("mac").unwrap(),
+        CompanionTarget::Macos
+    );
+    assert_eq!(
+        CompanionTarget::parse("ios-sim").unwrap(),
+        CompanionTarget::IosSim
+    );
+    assert_eq!(
+        CompanionTarget::parse("simulator").unwrap(),
+        CompanionTarget::IosSim
+    );
+    assert_eq!(
+        CompanionTarget::parse("android").unwrap(),
+        CompanionTarget::Android
+    );
+    assert_eq!(
+        CompanionTarget::parse("windows").unwrap(),
+        CompanionTarget::Windows
+    );
+    assert_eq!(
+        CompanionTarget::parse("linux").unwrap(),
+        CompanionTarget::Linux
+    );
     assert!(CompanionTarget::parse("web").is_err());
     assert!(CompanionTarget::parse("bogus").is_err());
 
-    assert_eq!(CompanionTarget::default_for_os("macos").unwrap(), CompanionTarget::Macos);
-    assert_eq!(CompanionTarget::default_for_os("windows").unwrap(), CompanionTarget::Windows);
-    assert_eq!(CompanionTarget::default_for_os("linux").unwrap(), CompanionTarget::Linux);
+    assert_eq!(
+        CompanionTarget::default_for_os("macos").unwrap(),
+        CompanionTarget::Macos
+    );
+    assert_eq!(
+        CompanionTarget::default_for_os("windows").unwrap(),
+        CompanionTarget::Windows
+    );
+    assert_eq!(
+        CompanionTarget::default_for_os("linux").unwrap(),
+        CompanionTarget::Linux
+    );
     assert!(CompanionTarget::default_for_os("freebsd").is_err());
 
     assert!(CompanionTarget::Macos.validate_for_host_os("macos").is_ok());
-    assert!(CompanionTarget::IosSim.validate_for_host_os("macos").is_ok());
-    assert!(CompanionTarget::Macos.validate_for_host_os("linux").is_err());
-    assert!(CompanionTarget::IosSim.validate_for_host_os("windows").is_err());
-    assert!(CompanionTarget::Windows.validate_for_host_os("windows").is_ok());
-    assert!(CompanionTarget::Windows.validate_for_host_os("macos").is_err());
+    assert!(
+        CompanionTarget::IosSim
+            .validate_for_host_os("macos")
+            .is_ok()
+    );
+    assert!(
+        CompanionTarget::Macos
+            .validate_for_host_os("linux")
+            .is_err()
+    );
+    assert!(
+        CompanionTarget::IosSim
+            .validate_for_host_os("windows")
+            .is_err()
+    );
+    assert!(
+        CompanionTarget::Windows
+            .validate_for_host_os("windows")
+            .is_ok()
+    );
+    assert!(
+        CompanionTarget::Windows
+            .validate_for_host_os("macos")
+            .is_err()
+    );
     assert!(CompanionTarget::Linux.validate_for_host_os("linux").is_ok());
-    assert!(CompanionTarget::Linux.validate_for_host_os("macos").is_err());
+    assert!(
+        CompanionTarget::Linux
+            .validate_for_host_os("macos")
+            .is_err()
+    );
 
     for os in ["macos", "windows", "linux"] {
         assert!(CompanionTarget::Android.validate_for_host_os(os).is_ok());
@@ -108,8 +162,12 @@ fn companion_pair_uri_validation_accepts_valid_and_rejects_malicious_inputs() {
     assert_eq!(parsed.token, "secret_tok-123");
     assert!(parsed.cert_sha256.is_some());
 
-    assert!(validate_companion_pair_uri("nv://pair?host=[::1]&quic=8091&wss=8092&token=tok").is_ok());
-    assert!(validate_companion_pair_uri("nv://pair?host=workstation.local&wss=8092&token=tok").is_ok());
+    assert!(
+        validate_companion_pair_uri("nv://pair?host=[::1]&quic=8091&wss=8092&token=tok").is_ok()
+    );
+    assert!(
+        validate_companion_pair_uri("nv://pair?host=workstation.local&wss=8092&token=tok").is_ok()
+    );
 
     let rejected = [
         "",
@@ -155,19 +213,31 @@ fn companion_pair_uri_validation_accepts_valid_and_rejects_malicious_inputs() {
         );
     }
 
-    let too_long = format!("nv://pair?host=127.0.0.1&quic=8091&token={}", "a".repeat(2100));
+    let too_long = format!(
+        "nv://pair?host=127.0.0.1&quic=8091&token={}",
+        "a".repeat(2100)
+    );
     assert!(validate_companion_pair_uri(&too_long).is_err());
 }
 
 #[test]
 fn device_selector_allows_ios_sim_spaces_and_rejects_leading_dash_and_injection() {
-    assert_eq!(validate_device_selector("iPhone 16 Pro").unwrap(), "iPhone 16 Pro");
+    assert_eq!(
+        validate_device_selector("iPhone 16 Pro").unwrap(),
+        "iPhone 16 Pro"
+    );
     assert_eq!(
         validate_device_selector("11111111-2222-3333-4444-555555555555").unwrap(),
         "11111111-2222-3333-4444-555555555555"
     );
-    assert_eq!(validate_device_selector("emulator-5554").unwrap(), "emulator-5554");
-    assert_eq!(validate_device_selector("192.168.1.10:5555").unwrap(), "192.168.1.10:5555");
+    assert_eq!(
+        validate_device_selector("emulator-5554").unwrap(),
+        "emulator-5554"
+    );
+    assert_eq!(
+        validate_device_selector("192.168.1.10:5555").unwrap(),
+        "192.168.1.10:5555"
+    );
 
     for bad in [
         "",
@@ -268,9 +338,16 @@ fn companion_launch_command_specs_cover_all_five_platforms_including_windows_run
     );
 
     // Invalid URI and leading-`-` device selectors must be rejected before producing any command.
-    assert!(build_companion_launch_command(CompanionTarget::Macos, "https://evil.example/foo", None).is_err());
-    assert!(build_companion_launch_command(CompanionTarget::IosSim, &uri, Some("-booted")).is_err());
-    assert!(build_companion_launch_command(CompanionTarget::Android, &uri, Some("--version")).is_err());
+    assert!(
+        build_companion_launch_command(CompanionTarget::Macos, "https://evil.example/foo", None)
+            .is_err()
+    );
+    assert!(
+        build_companion_launch_command(CompanionTarget::IosSim, &uri, Some("-booted")).is_err()
+    );
+    assert!(
+        build_companion_launch_command(CompanionTarget::Android, &uri, Some("--version")).is_err()
+    );
 }
 
 #[test]
@@ -285,7 +362,10 @@ fn android_am_start_check_ignores_starting_line_and_redacts_secrets_in_errors() 
     let err = check_android_am_start_output(err_stdout, "").expect_err("Error: line must fail");
     assert!(err.contains("Error: Activity not started"), "got: {err}");
     assert!(err.contains("token=<redacted>"), "got: {err}");
-    assert!(!err.contains("topsecret999"), "secret token leaked in error: {err}");
+    assert!(
+        !err.contains("topsecret999"),
+        "secret token leaked in error: {err}"
+    );
 
     let exc = check_android_am_start_output(
         ok_stdout,
@@ -293,7 +373,10 @@ fn android_am_start_check_ignores_starting_line_and_redacts_secrets_in_errors() 
     )
     .expect_err("Exception line must fail");
     assert!(exc.contains("Exception occurred"), "got: {exc}");
-    assert!(!exc.contains("mysecret42"), "secret token leaked in exception: {exc}");
+    assert!(
+        !exc.contains("mysecret42"),
+        "secret token leaked in exception: {exc}"
+    );
 
     assert_eq!(
         redact_pair_uri_secrets("nv://pair?host=1.2.3.4&token=abc123&wss=8092"),
@@ -379,7 +462,9 @@ fn companion_daemon_reuse_only_runs_without_conflicting_startup_flags() {
     let mut with_device_and_target = default_companion_opts();
     with_device_and_target.companion_target = Some("ios-sim".to_owned());
     with_device_and_target.device = Some("iPhone 16 Pro".to_owned());
-    assert!(can_reuse_running_daemon_for_companion(&with_device_and_target));
+    assert!(can_reuse_running_daemon_for_companion(
+        &with_device_and_target
+    ));
 
     type Conflict = (&'static str, Box<dyn Fn(&mut DevOptions)>);
     let conflicts: Vec<Conflict> = vec![
@@ -387,7 +472,10 @@ fn companion_daemon_reuse_only_runs_without_conflicting_startup_flags() {
         ("--shell", Box::new(|o| o.shell = Some("macos".to_owned()))),
         ("--web", Box::new(|o| o.web = true)),
         ("--no-web", Box::new(|o| o.no_web = true)),
-        ("--pair-token", Box::new(|o| o.pair_token = Some("tok".to_owned()))),
+        (
+            "--pair-token",
+            Box::new(|o| o.pair_token = Some("tok".to_owned())),
+        ),
         ("--auto-ports", Box::new(|o| o.auto_ports = true)),
         ("--host", Box::new(|o| o.host = "127.0.0.1".to_owned())),
         ("--port", Box::new(|o| o.port = 9001)),
@@ -396,7 +484,10 @@ fn companion_daemon_reuse_only_runs_without_conflicting_startup_flags() {
         ("--pair-ws-port", Box::new(|o| o.pair_ws_port = 9092)),
         ("--watch", Box::new(|o| o.watch.push(PathBuf::from("src")))),
         ("--no-mdns", Box::new(|o| o.no_mdns = true)),
-        ("--target", Box::new(|o| o.target = Some("ios-sim".to_owned()))),
+        (
+            "--target",
+            Box::new(|o| o.target = Some("ios-sim".to_owned())),
+        ),
     ];
     for (flag, mutate) in conflicts {
         let mut opts = default_companion_opts();
@@ -432,5 +523,8 @@ fn busy_reset_guard_clears_flag_on_normal_drop_and_panic_unwind() {
         panic!("simulated shortcut panic");
     });
     assert!(res.is_err());
-    assert!(!busy.load(Ordering::SeqCst), "BusyResetGuard must reset busy on panic unwind");
+    assert!(
+        !busy.load(Ordering::SeqCst),
+        "BusyResetGuard must reset busy on panic unwind"
+    );
 }

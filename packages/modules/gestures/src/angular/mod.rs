@@ -6,10 +6,10 @@ mod config;
 use nativeview_physics::{DecayState, SpringState, VelocityTracker};
 
 pub use config::{
-    AngularBounds, AngularDetents, AngularDragConfig, AngularPivot, DEFAULT_ANGULAR_MIN_RADIUS,
-    DEFAULT_ANGULAR_RUBBER_BAND_RANGE_RAD, DEFAULT_ANGULAR_STOP_VELOCITY_RAD_S,
-    DEFAULT_MAX_ANGULAR_VELOCITY_RAD_S, nearest_equivalent_angle, signed_turns, wrap_angle_0_tau,
-    wrap_angle_delta,
+    AngularBounds, AngularDetentIndex, AngularDetents, AngularDragConfig, AngularPivot,
+    DEFAULT_ANGULAR_MIN_RADIUS, DEFAULT_ANGULAR_RUBBER_BAND_RANGE_RAD,
+    DEFAULT_ANGULAR_STOP_VELOCITY_RAD_S, DEFAULT_MAX_ANGULAR_VELOCITY_RAD_S,
+    nearest_equivalent_angle, signed_turns, wrap_angle_0_tau, wrap_angle_delta,
 };
 use config::{angular_rubber_forward, angular_rubber_inverse};
 
@@ -52,7 +52,7 @@ pub struct AngularDragSample {
     /// Signed visual overscroll outside bounds (radians; `0.0` when in-bounds or unbounded).
     pub overscroll_rad: f32,
     /// Current nearest detent index when detents are configured.
-    pub detent_index: Option<i32>,
+    pub detent_index: Option<AngularDetentIndex>,
     /// `Some(new_index)` on the exact update/step that crossed into a different detent (ideal for
     /// triggering detent ticks or haptics).
     pub detent_crossed: Option<i32>,
@@ -95,7 +95,7 @@ pub struct AngularDrag {
     velocity_rad_s: f32,
     decay: DecayState,
     spring: SpringState,
-    detent_index: Option<i32>,
+    detent_index: Option<AngularDetentIndex>,
 }
 
 impl AngularDrag {
@@ -109,7 +109,7 @@ impl AngularDrag {
     #[inline]
     pub fn with_angle(config: AngularDragConfig, initial_angle_rad: f32) -> Self {
         let angle = config.bounds.clamp(initial_angle_rad);
-        let detent_index = config.detents.map(|d| d.index_for(angle));
+        let detent_index = config.detents.map(|d| AngularDetentIndex(d.index_for(angle)));
         Self {
             config,
             phase: AngularDragPhase::Idle,
@@ -145,7 +145,7 @@ impl AngularDrag {
             self.angle_rad = clamped;
             self.raw_angle_rad = clamped;
             self.overscroll_rad = 0.0;
-            self.detent_index = config.detents.map(|d| d.index_for(clamped));
+            self.detent_index = config.detents.map(|d| AngularDetentIndex(d.index_for(clamped)));
         } else if config.reduced_motion
             && matches!(self.phase, AngularDragPhase::Coasting | AngularDragPhase::Settling)
         {
@@ -616,8 +616,8 @@ impl AngularDrag {
 
     #[inline]
     fn sync_detent(&mut self) -> Option<i32> {
-        let next = self.config.detents.map(|d| d.index_for(self.angle_rad));
-        let crossed = if next != self.detent_index { next } else { None };
+        let next = self.config.detents.map(|d| AngularDetentIndex(d.index_for(self.angle_rad)));
+        let crossed = if next != self.detent_index { next.map(AngularDetentIndex::raw) } else { None };
         self.detent_index = next;
         crossed
     }

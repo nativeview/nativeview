@@ -21,23 +21,31 @@ struct IncrementEvent {
   std::string source;
 };
 
-void collect_labels(UIView *root, NSMutableArray<UILabel *> *out) {
-  if ([root isKindOfClass:[UILabel class]]) {
-    [out addObject:(UILabel *)root];
+NSString *label_text(UIView *view) {
+  if ([view isKindOfClass:[UILabel class]]) {
+    UILabel *lbl = (UILabel *)view;
+    return lbl.attributedText.string ?: lbl.text ?: @"";
+  }
+  if ([view respondsToSelector:@selector(attributedText)]) {
+    NSAttributedString *attr = [view valueForKey:@"attributedText"];
+    if ([attr isKindOfClass:[NSAttributedString class]]) return attr.string ?: @"";
+  }
+  return @"";
+}
+
+void collect_labels(UIView *root, NSMutableArray<UIView *> *out) {
+  if ([root isKindOfClass:[UILabel class]] || [root respondsToSelector:@selector(attributedText)]) {
+    [out addObject:root];
   }
   for (UIView *sub in root.subviews) {
     collect_labels(sub, out);
   }
 }
 
-NSString *label_text(UILabel *lbl) {
-  return lbl.attributedText.string ?: lbl.text ?: @"";
-}
-
-UILabel *_Nullable find_label(UIView *root, NSString *expected) {
-  NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+UIView *_Nullable find_label(UIView *root, NSString *expected) {
+  NSMutableArray<UIView *> *labels = [NSMutableArray array];
   collect_labels(root, labels);
-  for (UILabel *lbl in labels) {
+  for (UIView *lbl in labels) {
     if ([label_text(lbl) isEqualToString:expected]) {
       return lbl;
     }
@@ -231,7 +239,7 @@ void run_probe(UIWindow *window) {
         return;
       }
 
-      UILabel *incLabel = find_label(card, @"+1 Increment");
+      UIView *incLabel = find_label(card, @"+1 Increment");
       UIView *incButton = incLabel.superview;
       if (incLabel == nil || incButton == nil || incButton.tag <= 0) {
         fail("could not find '+1 Increment' button subview with valid node tag", card);

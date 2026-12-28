@@ -9,6 +9,7 @@ import {
   NamedShortcutKey,
   PhysicalKeyCode,
   PlatformKeyStyle,
+  ShortcutControlPolicy,
   ShortcutInputPolicy,
   ShortcutsClient,
   loadShortcutsWasm,
@@ -26,6 +27,7 @@ function makeInput(partial: Partial<ShortcutInput> & { key: string }): ShortcutI
     alt: partial.alt ?? false,
     repeat: partial.repeat ?? false,
     inTextInput: partial.inTextInput ?? false,
+    inInteractiveControl: partial.inInteractiveControl ?? false,
     isComposing: partial.isComposing ?? false,
     keyCode: partial.keyCode ?? 0,
   };
@@ -61,6 +63,7 @@ test('ShortcutsClient.fromWasm + WasmServiceRouter execute live Rust DirectShort
         mods: 1, // PRIMARY
         trigger: { tag: 'Physical', value: PhysicalKeyCode.KeyK },
         inputPolicy: ShortcutInputPolicy.AllowInTextInput,
+        controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false,
       };
@@ -72,6 +75,7 @@ test('ShortcutsClient.fromWasm + WasmServiceRouter execute live Rust DirectShort
         mods: 0,
         trigger: { tag: 'LogicalChar', value: '?'.codePointAt(0)! },
         inputPolicy: ShortcutInputPolicy.BlockInTextInput,
+        controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false,
       };
@@ -105,6 +109,7 @@ test('ShortcutsClient.fromWasm + WasmServiceRouter execute live Rust DirectShort
         mods: 0,
         trigger: { tag: 'Named', value: NamedShortcutKey.Escape },
         inputPolicy: ShortcutInputPolicy.AllowInTextInput,
+        controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
         preventDefault: true,
         allowRepeat: false,
       };
@@ -136,6 +141,7 @@ test('ShortcutsClient.fromWasm + WasmServiceRouter execute live Rust DirectShort
           mods: 16, // ALT
           trigger: { tag: 'LogicalChar', value: 'a'.codePointAt(0)! },
           inputPolicy: ShortcutInputPolicy.BlockInTextInput,
+          controlPolicy: ShortcutControlPolicy.BlockOnInteractiveControl,
           preventDefault: true,
           allowRepeat: false,
         });

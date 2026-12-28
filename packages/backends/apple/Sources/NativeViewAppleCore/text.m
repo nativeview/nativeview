@@ -1,4 +1,5 @@
 #import "nv/apple/text_core.h"
+#import "placeholder_internal.h"
 
 #define NV_DETAIL_USE_CLANG_CNVABI_MODULE 0
 #if defined(__clang__)
@@ -480,6 +481,13 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph(
   if (p->run_count > 0u && p->runs != NULL) {
     for (uint32_t i = 0u; i < p->run_count; ++i) {
       const NvTextRun *r = &p->runs[i];
+      if ((r->run_flags & kNvTextRunFlagPlaceholder) != 0u) {
+        const NSUInteger u0 = out.length;
+        const bool hidden = (r->run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
+        nv_apple_append_placeholder_run(out, basePs, r->font_size, r->line_height, r->line_height_unit, paint ? nv_ui_color(0u) : nil);
+        if (outRanges && written < cap) outRanges[written++] = (NvAppleRunUtf16Range){u0, out.length, r->node_id, hidden};
+        continue;
+      }
       if (r->text_len == 0u || (size_t)r->text_off + r->text_len > p->text.len) continue;
       NSString *piece = [[NSString alloc] initWithBytes:p->text.ptr + r->text_off length:r->text_len encoding:NSUTF8StringEncoding];
       if (piece.length == 0u) continue;
@@ -496,7 +504,8 @@ NSMutableAttributedString *nv_apple_text_ns_paragraph(
       if (f) a[NSFontAttributeName] = (__bridge_transfer id)f;
       a[NSParagraphStyleAttributeName] = ps;
       if (r->letter_spacing != 0.0f && isfinite(r->letter_spacing)) a[NSKernAttributeName] = @(r->letter_spacing);
-      if (r->baseline_shift != 0.0f && isfinite(r->baseline_shift)) a[NSBaselineOffsetAttributeName] = @(r->baseline_shift);
+      // Baseline shift is paint-only so raised superscripts keep the unshifted line box.
+      if (paint && r->baseline_shift != 0.0f && isfinite(r->baseline_shift)) a[NSBaselineOffsetAttributeName] = @(r->baseline_shift);
       const bool hidden = (r->run_flags & NV_TEXT_RUN_FLAG_HIDDEN) != 0u;
       if (paint) {
         a[NSForegroundColorAttributeName] = nv_ui_color(hidden ? 0u : r->color);
@@ -573,28 +582,6 @@ CGSize nv_apple_text_ct_suggest_size(CFAttributedStringRef attr, CGFloat limit, 
   CFRelease(fs); return CGSizeMake(ceil(sz.width), ceil(sz.height));
 }
 
-static CGFloat nv_ct_measure_word_width(NSAttributedString *sub) {
-  if (!sub || sub.length == 0u) return 0.0;
-  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)sub);
-  if (!line) return 0.0;
-  const double adv = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-  const double ws = CTLineGetTrailingWhitespaceWidth(line);
-  CFRelease(line);
-  const double vis = adv - ws;
-  return vis > 0.0 ? ceil(vis) : 0.0;
-}
-
-static CGSize nv_ct_measure_attr(NSAttributedString *attr, NvAppleTextWrap wrap, bool isMin, CGFloat maxW, uint32_t maxLines, BOOL singleRun) {
-  if (!attr.length) return CGSizeZero;
-  const NvAppleTextWrap probe = isMin ? nv_apple_text_wrap_min_content(wrap) : wrap;
-  CGFloat limit = CGFLOAT_MAX;
-  if (probe != NV_APPLE_TEXT_WRAP_NONE) {
-    if (isMin) limit = nv_apple_text_min_content_width(attr, probe, singleRun, ^CGFloat(NSAttributedString *sub) { return nv_ct_measure_word_width(sub); });
-    else if (isfinite(maxW) && maxW > 0.0) limit = maxW;
-  }
-  return nv_apple_text_ct_suggest_size((__bridge CFAttributedStringRef)attr, limit, maxLines);
-}
-
 CGSize nv_apple_text_ct_measure_text(const char *text, size_t len, const NvAppleTextSpec *s, CGFloat maxW) {
   if (!text || len == 0u || !isfinite(s->font_size) || s->font_size <= 0.0) return CGSizeZero;
   @autoreleasepool {
@@ -620,14 +607,10 @@ void nv_apple_text_ct_measure_paragraph(const NvTextParagraphView *p, float maxW
     if (p->run_count > 0u && p->runs) {
       for (uint32_t i = 0u; i < p->run_count; ++i) {
         const NvTextRun *r = &p->runs[i];
+        if ((r->run_flags & kNvTextRunFlagPlaceholder) != 0u) { nv_apple_append_placeholder_run(attr, nil, r->font_size, r->line_height, r->line_height_unit, nil); continue; }
         if (r->text_len == 0u || (size_t)r->text_off + r->text_len > p->text.len) continue;
-        const char *fam = (p->font_families_slab.ptr && r->font_family_len > 0u && (size_t)r->font_family_off + r->font_family_len <= p->font_families_slab.len)
-                              ? (const char *)(p->font_families_slab.ptr + r->font_family_off) : NULL;
-        NvAppleTextSpec s = {fam, fam ? r->font_family_len : 0u, (r->font_size > 0.0f && isfinite(r->font_size)) ? (CGFloat)r->font_size : 16.0,
-                              isfinite(r->letter_spacing) ? (CGFloat)r->letter_spacing : 0.0, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL,
-                              r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, r->text_decoration_style,
-                              isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u,
-                              nv_apple_text_run_font_settings(p, r), isfinite(r->baseline_shift) ? r->baseline_shift : 0.0};
+        const char *fam = (p->font_families_slab.ptr && r->font_family_len > 0u && (size_t)r->font_family_off + r->font_family_len <= p->font_families_slab.len) ? (const char *)(p->font_families_slab.ptr + r->font_family_off) : NULL;
+        NvAppleTextSpec s = {fam, fam ? r->font_family_len : 0u, (r->font_size > 0.0f && isfinite(r->font_size)) ? (CGFloat)r->font_size : 16.0, isfinite(r->letter_spacing) ? (CGFloat)r->letter_spacing : 0.0, r->font_weight, r->font_style != NV_FONT_STYLE_NORMAL, r->line_height_unit, p->base_direction, p->white_space, p->word_break, p->overflow_wrap, r->text_decoration_style, isfinite(r->line_height) ? r->line_height : 0.0f, p->max_lines, p->text_align, 0u, nv_apple_text_run_font_settings(p, r), 0.0};
         CFAttributedStringRef piece = nv_apple_text_create_attributed_string((const char *)(p->text.ptr + r->text_off), r->text_len, &s, NULL, isMin, NULL);
         if (piece) { [attr appendAttributedString:(__bridge NSAttributedString *)piece]; CFRelease(piece); }
       }

@@ -27,42 +27,55 @@ flate2 = { workspace = true }
 httpdate = "1.0.3"
 nativeview-abi = { workspace = true }
 nativeview-ai = { workspace = true }
+nativeview-app-lifecycle = { workspace = true, default-features = false }
 nativeview-app-scene = { workspace = true }
 nativeview-assets = { workspace = true }
+nativeview-audio = { workspace = true, default-features = false }
+nativeview-biometrics = { workspace = true, default-features = false }
 nativeview-camera = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
 nativeview-document-extract = { workspace = true }
+nativeview-drag-out = { workspace = true, default-features = false }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false }
 nativeview-filesystem = { workspace = true }
+nativeview-fonts = { workspace = true, default-features = false }
 nativeview-gestures = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }
 nativeview-graph-layout = { workspace = true }
 nativeview-haptics = { workspace = true }
 nativeview-http = { workspace = true, features = ["https"] }
+nativeview-websocket = { workspace = true, default-features = false }
 nativeview-i18n = { workspace = true }
 nativeview-icons = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-location = { workspace = true, default-features = false }
+nativeview-lottie = { workspace = true, default-features = false }
 nativeview-math = { workspace = true }
 nativeview-mdx = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-media-picker = { workspace = true }
 nativeview-motion = { workspace = true }
+nativeview-network = { workspace = true, default-features = false }
 nativeview-notifications = { workspace = true }
+nativeview-permissions = { workspace = true, default-features = false }
+nativeview-print = { workspace = true, default-features = false }
 nativeview-query = { workspace = true }
 nativeview-resources = { workspace = true }
 nativeview-router = { workspace = true }
 nativeview-runtime = { version = "=0.2.0", path = "../../core/runtime", default-features = false }
 nativeview-secure-store = { workspace = true }
+nativeview-sensors = { workspace = true, default-features = false }
 nativeview-share = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-splash = { workspace = true }
 nativeview-storage = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
+nativeview-svg = { workspace = true, default-features = false }
 nativeview-sync = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -78,6 +91,13 @@ sha2 = { workspace = true }
 wasmi = { workspace = true, optional = true }
 wasmtime = { workspace = true, optional = true }
 wasmparser = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+socket2 = { workspace = true }
+tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 
 [dev-dependencies]
 nativeview-layout = { workspace = true }

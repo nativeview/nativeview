@@ -7,9 +7,13 @@ use nativeview_hash::xxh64;
 
 static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct GpuSceneId(u64);
+
 #[inline]
-fn next_scene_id() -> u64 {
-    NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed)
+fn next_scene_id() -> GpuSceneId {
+    GpuSceneId(NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed))
 }
 
 use crate::atlas::GlyphAtlas;
@@ -45,7 +49,7 @@ pub struct VisibleCounts {
 ///   zero CPU geometry replay and zero vertex buffer re-upload.
 #[derive(Debug)]
 pub struct GpuScene2D {
-    scene_id: u64,
+    scene_id: GpuSceneId,
     circles: Vec<CircleInstance>,
     rects: Vec<RoundedRectInstance>,
     edges: Vec<EdgeInstance>,
@@ -133,7 +137,7 @@ impl GpuScene2D {
     #[inline]
     #[must_use]
     pub fn scene_id(&self) -> u64 {
-        self.scene_id
+        self.scene_id.0
     }
 
     /// Generation counter incremented whenever geometry buffers change.

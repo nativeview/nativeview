@@ -376,3 +376,204 @@ fn default_spring_rolls_with_a_stagger_settle_every_exit() {
     }
     assert_eq!(shown(s), "£35.00");
 }
+
+#[test]
+fn styled_numeric_and_non_numeric_transition_text_attach_zero_layout_observers() {
+    use nativeview_abi::LayoutEvent;
+    use nativeview_tables::tables::Layout;
+
+    // 1. Styled numeric TransitionText derives roll distance from font_size (zero Layout observers).
+    let pence_slot: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+    let cap = Rc::clone(&pence_slot);
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let pence = Signal::new(3250u32);
+        cap.set(Some(pence));
+        Node::new().child(
+            TransitionText::new(move || format!("£{}", pence.get() / 100), linear())
+                .style(TypedStyle::new().font_size(40.0).line_height_ratio(1.2)),
+        )
+    });
+    let row = container(h.store());
+    assert!(
+        h.store().try_row::<Layout>(row).is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout)),
+        "styled numeric TransitionText must not attach a Layout observer"
+    );
+    h.set(pence_slot.get().unwrap(), 4725);
+    let s = h.store();
+    let slot = slots(s)[1];
+    assert_eq!(exit_roll(s, rollers(s, slot)[0]).0, -48.0, "40px * 1.2 ratio roll distance");
+
+    // 2. Reactive typography switching from explicit font_size+line_height to inherited typography:
+    //    (a) simultaneous style switch + number change must NOT collapse to 0px while awaiting
+    //        measurement (uses last known 50px line height),
+    //    (b) delayed measurement updates subsequent rolls to the measured rect height (24px),
+    //    (c) repeated explicit <-> inherited switches dynamically detach/re-attach the observer
+    //        and clear stale rects so re-entering inherited mode never reuses stale geometry.
+    let style_sig: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+    let pence_sig: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+    let cap_style = Rc::clone(&style_sig);
+    let cap_pence = Rc::clone(&pence_sig);
+    let mut h_dyn = Harness::new(MotionPreference::Full, move || {
+        let explicit = Signal::new(true);
+        let pence = Signal::new(1000u32);
+        cap_style.set(Some(explicit));
+        cap_pence.set(Some(pence));
+        Node::new().child(
+            TransitionText::new(move || format!("£{}", pence.get() / 100), linear()).style(move || {
+                if explicit.get() {
+                    TypedStyle::new().font_size(40.0).line_height_px(50.0)
+                } else {
+                    TypedStyle::new()
+                }
+            }),
+        )
+    });
+    let row_dyn = container(h_dyn.store());
+    assert!(
+        h_dyn.store().try_row::<Layout>(row_dyn).is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout)),
+        "explicit reactive typography starts with zero Layout observers"
+    );
+    // Simultaneous explicit -> inherited switch AND number change in one update before layout arrives.
+    h_dyn.surface.in_root_scope(|| {
+        style_sig.get().unwrap().set(false);
+        pence_sig.get().unwrap().set(2000);
+    });
+    h_dyn.reconcile();
+    assert!(
+        h_dyn.store().try_row::<Layout>(row_dyn).is_some_and(|l| l.listeners().contains(LayoutEvent::Layout)),
+        "switching to inherited typography must dynamically attach Layout observer"
+    );
+    {
+        let s_sim = h_dyn.store();
+        let slot_sim = slots(s_sim)[1];
+        assert_eq!(
+            exit_roll(s_sim, rollers(s_sim, slot_sim)[0]).0,
+            -50.0,
+            "simultaneous explicit->inherited + number change must keep non-zero fallback roll"
+        );
+    }
+    h_dyn.frames(20);
+    // Delayed measurement arrives -> subsequent roll uses the exact measured height (24.0).
+    h_dyn.surface.set_node_rect(row_dyn, LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 24.0 });
+    h_dyn.reconcile();
+    h_dyn.set(pence_sig.get().unwrap(), 3500);
+    {
+        let s_dyn = h_dyn.store();
+        let slot_dyn = slots(s_dyn)[1];
+        assert_eq!(exit_roll(s_dyn, rollers(s_dyn, slot_dyn)[0]).0, -24.0, "inherited typography rolls by measured rect height");
+    }
+    h_dyn.frames(20);
+    // Repeated explicit <-> inherited switch: detach clears observer, re-attach picks up new height (30.0).
+    h_dyn.set(style_sig.get().unwrap(), true);
+    assert!(
+        h_dyn.store().try_row::<Layout>(row_dyn).is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout)),
+        "returning to explicit typography must detach Layout observer"
+    );
+    h_dyn.set(style_sig.get().unwrap(), false);
+    assert!(
+        h_dyn.store().try_row::<Layout>(row_dyn).is_some_and(|l| l.listeners().contains(LayoutEvent::Layout)),
+        "re-entering inherited typography must re-attach Layout observer"
+    );
+    h_dyn.surface.set_node_rect(row_dyn, LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 30.0 });
+    h_dyn.reconcile();
+    h_dyn.set(pence_sig.get().unwrap(), 4500);
+    {
+        let s_again = h_dyn.store();
+        let slot_again = slots(s_again)[1];
+        assert_eq!(exit_roll(s_again, rollers(s_again, slot_again)[0]).0, -30.0);
+    }
+
+    // 3. Same-reconcile race: delivering a 24px rect for the committed 20px font and mutating
+    //    font_size -> 48px + value BEFORE calling `reconcile()` must NOT mislabel 24px as 48px.
+    {
+        let fs_sig: Rc<Cell<Option<Signal<f32>>>> = Rc::default();
+        let val_sig: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+        let (cap_fs, cap_val) = (Rc::clone(&fs_sig), Rc::clone(&val_sig));
+        let mut h_fs = Harness::new(MotionPreference::Full, move || {
+            let fs = Signal::new(20.0f32);
+            let val = Signal::new(1000u32);
+            cap_fs.set(Some(fs));
+            cap_val.set(Some(val));
+            Node::new().child(
+                TransitionText::new(move || format!("£{}", val.get() / 100), linear())
+                    .style(move || TypedStyle::new().font_size(fs.get())),
+            )
+        });
+        let row_fs = container(h_fs.store());
+        // First animation attaches observer lazily while DOM has 20px font committed.
+        h_fs.set(val_sig.get().unwrap(), 2000);
+        h_fs.frames(20);
+        // Deliver 20px rect AND jump font_size 20 -> 48 + value 20 -> 30 BEFORE reconciling!
+        h_fs.surface.set_node_rect(row_fs, LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 24.0 });
+        h_fs.surface.in_root_scope(|| {
+            fs_sig.get().unwrap().set(48.0);
+            val_sig.get().unwrap().set(3000);
+        });
+        h_fs.reconcile();
+        {
+            let s_fs = h_fs.store();
+            let slot_fs = slots(s_fs)[1];
+            assert_eq!(
+                exit_roll(s_fs, rollers(s_fs, slot_fs)[0]).0,
+                -60.0,
+                "same-reconcile 20px rect + 20px->48px font jump must use 48*1.25=60px estimate, not mislabeled 24px"
+            );
+        }
+        h_fs.frames(20);
+        // Once fresh layout (58.0) arrives for the now-committed 48px font, next roll uses 58.0.
+        h_fs.surface.set_node_rect(row_fs, LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 58.0 });
+        h_fs.reconcile();
+        h_fs.set(val_sig.get().unwrap(), 4000);
+        let s_fs2 = h_fs.store();
+        let slot_fs2 = slots(s_fs2)[1];
+        assert_eq!(exit_roll(s_fs2, rollers(s_fs2, slot_fs2)[0]).0, -58.0);
+    }
+
+    // 3b. Measured height (24.0) for a font_size-only (20px, est 25.0) style must NOT be
+    //     overwritten by the 25.0 estimate when switching to inherited typography + value change.
+    {
+        let inherited_sig: Rc<Cell<Option<Signal<bool>>>> = Rc::default();
+        let val_sig: Rc<Cell<Option<Signal<u32>>>> = Rc::default();
+        let (cap_inh, cap_val) = (Rc::clone(&inherited_sig), Rc::clone(&val_sig));
+        let mut h_inh = Harness::new(MotionPreference::Full, move || {
+            let inh = Signal::new(false);
+            let val = Signal::new(1000u32);
+            cap_inh.set(Some(inh));
+            cap_val.set(Some(val));
+            Node::new().child(
+                TransitionText::new(move || format!("£{}", val.get() / 100), linear()).style(move || {
+                    if inh.get() { TypedStyle::new() } else { TypedStyle::new().font_size(20.0) }
+                }),
+            )
+        });
+        let row_inh = container(h_inh.store());
+        h_inh.set(val_sig.get().unwrap(), 2000);
+        h_inh.frames(20);
+        // Deliver real measured 24.0 for 20px font (must beat 20 * 1.25 = 25.0 estimate).
+        h_inh.surface.set_node_rect(row_inh, LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 24.0 });
+        h_inh.reconcile();
+        // Switch to inherited + value change in one update before new layout arrives.
+        h_inh.surface.in_root_scope(|| {
+            inherited_sig.get().unwrap().set(true);
+            val_sig.get().unwrap().set(3000);
+        });
+        h_inh.reconcile();
+        let s_inh = h_inh.store();
+        let slot_inh = slots(s_inh)[1];
+        assert_eq!(
+            exit_roll(s_inh, rollers(s_inh, slot_inh)[0]).0,
+            -24.0,
+            "switching 20px (measured 24.0) -> inherited must keep measured 24.0, not clobbered 25.0 estimate"
+        );
+    }
+
+    // 4. Non-numeric TransitionText without style also attaches zero Layout observers.
+    let h_op = Harness::new(MotionPreference::Full, || {
+        Node::new().child(TransitionText::new("Hello", ContentTransition::opacity()))
+    });
+    let row_op = container(h_op.store());
+    assert!(
+        h_op.store().try_row::<Layout>(row_op).is_none_or(|l| !l.listeners().contains(LayoutEvent::Layout)),
+        "non-numeric TransitionText must never attach a Layout observer"
+    );
+}

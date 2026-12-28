@@ -21,8 +21,8 @@ mod view_ext;
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, NvTable, Rgba, Transaction};
 pub use optics::{
-    resolve_glass_corner_radius, sanitize_glass_unit, sanitize_merge_spacing, GlassOptics,
-    GlassVariant, GLASS_DEFAULT_MERGE_SPACING, GLASS_FILL_LIGHT_ANGLE_RAD,
+    resolve_glass_corner_radius, sanitize_glass_unit, sanitize_merge_spacing, GlassFlags,
+    GlassOptics, GlassVariant, GLASS_DEFAULT_MERGE_SPACING, GLASS_FILL_LIGHT_ANGLE_RAD,
     GLASS_FLAG_CONTINUOUS_CORNERS, GLASS_FLAG_INTERACTIVE, GLASS_KEY_LIGHT_ANGLE_RAD,
     GLASS_LENS_BEVEL_HEIGHT, GLASS_LENS_CURVATURE, GLASS_MAX_MERGED_SIBLINGS,
 };
@@ -47,7 +47,7 @@ pub struct Glass {
     pub variant: GlassVariant,
     /// Bitflags (`GLASS_FLAG_INTERACTIVE`, `GLASS_FLAG_CONTINUOUS_CORNERS`).
     #[effect(paint)]
-    pub glass_flags: u8,
+    pub glass_flags: GlassFlags,
     /// Optional tint color blended into the glass body.
     #[effect(paint)]
     pub tint: Option<Rgba>,
@@ -237,7 +237,7 @@ impl GlassSpec {
     pub fn apply_to(self, tx: &mut Transaction<'_>, node: NodeId) {
         tx.edit::<Glass>(node)
             .variant(self.variant)
-            .glass_flags(self.flags)
+            .glass_flags(GlassFlags(self.flags))
             .tint(self.tint)
             .refraction(self.refraction)
             .specular(self.specular)
@@ -276,7 +276,7 @@ mod tests {
 
         let def_row = store.try_row::<Glass>(def).unwrap();
         assert_eq!(def_row.variant(), GlassVariant::Regular);
-        assert_eq!(def_row.glass_flags(), 0);
+        assert_eq!(def_row.glass_flags(), GlassFlags::EMPTY);
         assert_eq!(def_row.tint(), None);
         assert_eq!(def_row.refraction(), -1.0);
         assert_eq!(def_row.specular(), -1.0);
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(pill_row.variant(), GlassVariant::Tinted);
         assert_eq!(
             pill_row.glass_flags(),
-            GLASS_FLAG_INTERACTIVE | GLASS_FLAG_CONTINUOUS_CORNERS
+            GlassFlags(GLASS_FLAG_INTERACTIVE | GLASS_FLAG_CONTINUOUS_CORNERS)
         );
         assert_eq!(pill_row.tint(), Some(Rgba::new(56, 189, 248, 72)));
         assert_eq!(pill_row.refraction(), 0.8);

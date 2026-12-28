@@ -28,6 +28,7 @@ nativeview-compositor = { workspace = true }
 nativeview-resources = { workspace = true }
 cosmic-text = { workspace = true }
 sys-locale = "0.3"
+unicode-bidi = { workspace = true }
 unicode-script = "0.5"
 unicode-segmentation = { workspace = true }
 

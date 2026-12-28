@@ -8,6 +8,8 @@ import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.BaseInputConnection;
+import android.widget.EditText;
 import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 
@@ -31,20 +33,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /**
- * Reusable pure-Android {@link FrameLayout} surface hosting one {@link RuntimeSurface} through
- * native Android Views ({@link NvSceneRenderer}) with zero Jetpack Compose and zero AndroidX
- * dependencies.
- *
- * <p>Safe to construct programmatically with any {@link Context} (an {@code Activity},
- * {@code ContextWrapper} such as React Native's {@code ThemedReactContext}, or an
- * {@code Application} context) for embedding inside standalone Activities ({@code NvMainActivity}),
- * React Native Fabric {@code ViewManager}s, or NitroUI {@code NativeView} wrappers.
- *
- * <p>Supports Model A intrinsic sizing in {@link #onMeasure} via
- * {@code NV_IFACE_LAYOUT::measure_surface}, binary {@code NvBinValue} prop updates via
- * {@link #setPropsBytes}, raw binary outbound event streaming via {@link #setOnEmittedEvent},
- * live {@code nv dev --pair} hot reload via {@link #pair}, and deterministic teardown via
- * {@link #destroy}.
+ * Pure-Android {@link FrameLayout} hosting one {@link RuntimeSurface} via native Android Views
+ * ({@link NvSceneRenderer}) with zero Jetpack Compose or AndroidX dependencies. Safe with any
+ * {@link Context} (standalone Activity, React Native Fabric, or NitroUI {@code NativeView}),
+ * supporting Model A intrinsic sizing, binary {@code NvBinValue} props/events, live {@code --pair}
+ * hot reload, and deterministic teardown via {@link #destroy}.
  */
 public final class NvAndroidViewSurface extends FrameLayout {
     /** Receives each outbound app event drained from {@code NV_IFACE_COMPONENT::drain_emitted_events}. */
@@ -237,6 +230,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (destroyed) return;
         textMeasurer.clearCache();
         renderer.invalidateTextLayouts();
+        renderer.clearShadowMaskCache();
         renderer.prealloc().onMemoryPressure(level);
         renderer.components().notifyMemoryPressure(level);
     }
@@ -302,6 +296,10 @@ public final class NvAndroidViewSurface extends FrameLayout {
     public SurfaceMeasure measureSurface(float minW, float minH, float maxW, float maxH, int flags) {
         return destroyed ? null : backend.measureSurface(minW, minH, maxW, maxH, flags);
     }
+    /** Zero-alloc measure writing {@code [w, h, firstBaseline, lastBaseline]} into {@code outMeasure[0..4)}. */
+    public int measureSurface(float minW, float minH, float maxW, float maxH, int flags, float[] outMeasure) {
+        return destroyed ? NvRuntimeAbi.STATUS_INVALID_ARG : backend.measureSurface(minW, minH, maxW, maxH, flags, outMeasure);
+    }
     public View findNativeViewForNodeId(int nodeId) { return renderer.viewOf(nodeId); }
     /** While {@code hosted}, a component shows the node's view in a window of its own: it is neither parented nor placed here. */
     public void setHostedElsewhere(int nodeId, boolean hosted) { renderer.setHostedElsewhere(nodeId, hosted); }
@@ -321,18 +319,19 @@ public final class NvAndroidViewSurface extends FrameLayout {
     public boolean handleKeyEvent(KeyEvent event) {
         if (destroyed || event == null) return false;
         final int code = event.getKeyCode();
-        if (NvBackCloseRequest.isCloseKey(code)) {
-            return back.onCloseKey(event, renderer.closeTarget(), modifiers(event));
-        }
+        if (NvBackCloseRequest.isCloseKey(code)) return back.onCloseKey(event, renderer.closeTarget(), modifiers(event));
         final int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
-            sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
+            final View focused = findFocus();
+            final boolean composing = focused instanceof EditText && ((EditText) focused).getText() != null && BaseInputConnection.getComposingSpanStart(((EditText) focused).getText()) >= 0;
+            final int flags = modifiers(event) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
+            final int disp = sendKeyDisposition(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), flags);
             if (destroyed) return false;
+            if (action == KeyEvent.ACTION_DOWN && !composing && (disp & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) return true;
+            if (composing) return false;
+            if (action == KeyEvent.ACTION_DOWN && NvControlViews.isPasteKey(code, event.isCtrlPressed(), event.isAltPressed(), event.isMetaPressed()) && dispatchClipboardPaste(flags)) return true;
         }
-        if (action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB
-                && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) {
-            return handleTabFocus(event.isShiftPressed());
-        }
+        if (action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) return handleTabFocus(event.isShiftPressed());
         return false;
     }
 
@@ -459,14 +458,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
             requestLayout();
         }
         renderer.prealloc().onConfigChanged(this, getContext());
+        renderer.reapplySystemBars();
         final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
-                ? newConfig.fontScale
-                : RuntimeSurfaceBackend.readFontScale(getContext());
-        if (Math.abs(nextFontScale - fontScale) > 1e-4f) {
-            onFontScaleChanged(nextFontScale);
-            return;
-        }
-        backend.render();
+                ? newConfig.fontScale : RuntimeSurfaceBackend.readFontScale(getContext());
+        if (Math.abs(nextFontScale - fontScale) > 1e-4f) onFontScaleChanged(nextFontScale);
+        else backend.render();
     }
 
     @Override
@@ -482,6 +478,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         insetsBridge.attach();
         reducedMotionObserver.register();
         renderer.prealloc().onAttach(this, getContext());
+        renderer.reapplySystemBars();
         back.update(renderer.closeTarget(), renderer.hasBackHandler());
         if (getWidth() > 0 && getHeight() > 0) updateViewport(getWidth(), getHeight(), false);
     }
@@ -624,25 +621,29 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    private void sendKey(boolean down, int code, int unicodeChar, int flags) { sendKeyEx(down, code, unicodeChar, flags); }
-
-    private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {
+    /** Dispatches {@code InteractionEvent::Paste} from the Android clipboard; returns {@code true} iff prevented. */
+    public boolean dispatchClipboardPaste(int flags) {
         if (destroyed) return false;
-        final int kind = down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP;
-        final String key = AndroidKeys.key(code, unicodeChar);
-        final String physical = AndroidKeys.code(code);
+        final int focused = renderer.focusedNodeId(findFocus());
+        final int modal = renderer.topmostModal();
+        final int target = focused != 0 ? focused : (modal != 0 ? modal : 1);
+        final String[] clip = new String[2];
+        NvControlViews.readClipboardPaste(getContext(), clip);
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-        keySend.sendEx(backend, kind, renderer.focusedNodeId(findFocus()), NvSceneRenderer.now(),
-                key, physical, flags, code, keyDispositionOut);
-        return (keyDispositionOut[0] & NvRuntimeAbi.INPUT_DISPOSITION_MASK)
-                != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        keySend.sendPasteEx(backend, target, NvSceneRenderer.now(), clip[0], clip[1], flags, keyDispositionOut);
+        return (keyDispositionOut[0] & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
     }
-
+    private int sendKeyDisposition(boolean down, int code, int unicodeChar, int flags) {
+        if (destroyed) return NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        keySend.sendEx(backend, down ? NvAbi.INTERACTION_EVENT_KEY_DOWN : NvAbi.INTERACTION_EVENT_KEY_UP,
+                renderer.focusedNodeId(findFocus()), NvSceneRenderer.now(), AndroidKeys.key(code, unicodeChar), AndroidKeys.code(code), flags, code, keyDispositionOut);
+        return keyDispositionOut[0];
+    }
+    private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {
+        return (sendKeyDisposition(down, code, unicodeChar, flags) & NvRuntimeAbi.INPUT_DISPOSITION_MASK) != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+    }
     private static int modifiers(KeyEvent e) {
-        return (e.isMetaPressed() ? NvAbi.EVENT_FLAG_MOD_META : 0)
-                | (e.isCtrlPressed() ? NvAbi.EVENT_FLAG_MOD_CTRL : 0)
-                | (e.isAltPressed() ? NvAbi.EVENT_FLAG_MOD_ALT : 0)
-                | (e.isShiftPressed() ? NvAbi.EVENT_FLAG_MOD_SHIFT : 0)
-                | (e.getRepeatCount() > 0 ? NvAbi.EVENT_FLAG_MOD_REPEAT : 0);
+        return (e.isMetaPressed() ? NvAbi.EVENT_FLAG_MOD_META : 0) | (e.isCtrlPressed() ? NvAbi.EVENT_FLAG_MOD_CTRL : 0) | (e.isAltPressed() ? NvAbi.EVENT_FLAG_MOD_ALT : 0) | (e.isShiftPressed() ? NvAbi.EVENT_FLAG_MOD_SHIFT : 0) | (e.getRepeatCount() > 0 ? NvAbi.EVENT_FLAG_MOD_REPEAT : 0);
     }
 }

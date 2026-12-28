@@ -169,25 +169,41 @@ static int32_t jni_plural_category(
     return (int32_t)rc;
 }
 
+static JNIEnv *enter_jni_with_locale(
+    NvI18nJniState *st, const uint8_t *locale, size_t locale_len,
+    bool *attached, jclass *cls, JavaVM **vm, jstring *jloc
+) {
+    JNIEnv *env = enter_jni(st, attached, cls, vm);
+    if (!env) return NULL;
+    *jloc = new_jstring_bytes(env, locale, locale_len);
+    if (!*jloc) { leave_jni(*vm, *attached); return NULL; }
+    return env;
+}
+
+static ptrdiff_t finish_locale_string_call(
+    JNIEnv *env, JavaVM *vm, bool attached, jstring jloc, jstring res,
+    uint8_t *out_buf, size_t out_cap
+) {
+    if (jloc) (*env)->DeleteLocalRef(env, jloc);
+    ptrdiff_t rc = clear_if_exception(env) ? -1 : copy_jstring_utf8(env, res, out_buf, out_cap);
+    leave_jni(vm, attached);
+    return rc;
+}
+
 static ptrdiff_t jni_format_number(
     void *ctx, const uint8_t *locale, size_t locale_len, double value, uint8_t style,
     uint8_t rounding, uint8_t use_grouping, int8_t min_frac, int8_t max_frac,
     uint8_t *out_buf, size_t out_cap
 ) {
     NvI18nJniState *st = (NvI18nJniState *)ctx;
-    bool attached = false; jclass cls = NULL; JavaVM *vm = NULL;
-    JNIEnv *env = enter_jni(st, &attached, &cls, &vm);
+    bool attached = false; jclass cls = NULL; JavaVM *vm = NULL; jstring jloc = NULL;
+    JNIEnv *env = enter_jni_with_locale(st, locale, locale_len, &attached, &cls, &vm, &jloc);
     if (!env) return -1;
-    jstring jloc = new_jstring_bytes(env, locale, locale_len);
-    if (!jloc) { leave_jni(vm, attached); return -1; }
     jstring res = (jstring)(*env)->CallStaticObjectMethod(
         env, cls, st->m_format_number, jloc, (jdouble)value, (jint)style, (jint)rounding,
         (jboolean)(use_grouping ? JNI_TRUE : JNI_FALSE), (jint)min_frac, (jint)max_frac
     );
-    (*env)->DeleteLocalRef(env, jloc);
-    ptrdiff_t rc = clear_if_exception(env) ? -1 : copy_jstring_utf8(env, res, out_buf, out_cap);
-    leave_jni(vm, attached);
-    return rc;
+    return finish_locale_string_call(env, vm, attached, jloc, res, out_buf, out_cap);
 }
 
 static ptrdiff_t jni_format_integer(
@@ -252,16 +268,11 @@ static ptrdiff_t jni_format_time(
     uint8_t *out_buf, size_t out_cap
 ) {
     NvI18nJniState *st = (NvI18nJniState *)ctx;
-    bool attached = false; jclass cls = NULL; JavaVM *vm = NULL;
-    JNIEnv *env = enter_jni(st, &attached, &cls, &vm);
+    bool attached = false; jclass cls = NULL; JavaVM *vm = NULL; jstring jloc = NULL;
+    JNIEnv *env = enter_jni_with_locale(st, locale, locale_len, &attached, &cls, &vm, &jloc);
     if (!env) return -1;
-    jstring jloc = new_jstring_bytes(env, locale, locale_len);
-    if (!jloc) { leave_jni(vm, attached); return -1; }
     jstring res = (jstring)(*env)->CallStaticObjectMethod(env, cls, st->m_format_time, jloc, (jint)sec_of_day, (jint)style);
-    (*env)->DeleteLocalRef(env, jloc);
-    ptrdiff_t rc = clear_if_exception(env) ? -1 : copy_jstring_utf8(env, res, out_buf, out_cap);
-    leave_jni(vm, attached);
-    return rc;
+    return finish_locale_string_call(env, vm, attached, jloc, res, out_buf, out_cap);
 }
 
 static ptrdiff_t jni_format_relative_time(
@@ -311,28 +322,25 @@ static ptrdiff_t jni_locale_metadata(
     return rc;
 }
 
-static ptrdiff_t jni_system_time_zone(void *ctx, uint8_t *out_buf, size_t out_cap) {
-    NvI18nJniState *st = (NvI18nJniState *)ctx;
+static ptrdiff_t jni_call_noarg_string(
+    NvI18nJniState *st, jmethodID method, uint8_t *out_buf, size_t out_cap
+) {
     bool attached = false; jclass cls = NULL; JavaVM *vm = NULL;
     JNIEnv *env = enter_jni(st, &attached, &cls, &vm);
     if (!env) return -1;
-    if (!st->m_system_time_zone) { leave_jni(vm, attached); return -1; }
-    jstring res = (jstring)(*env)->CallStaticObjectMethod(env, cls, st->m_system_time_zone);
-    ptrdiff_t rc = clear_if_exception(env) ? -1 : copy_jstring_utf8(env, res, out_buf, out_cap);
-    leave_jni(vm, attached);
-    return rc;
+    if (!method) { leave_jni(vm, attached); return -1; }
+    jstring res = (jstring)(*env)->CallStaticObjectMethod(env, cls, method);
+    return finish_locale_string_call(env, vm, attached, NULL, res, out_buf, out_cap);
+}
+
+static ptrdiff_t jni_system_time_zone(void *ctx, uint8_t *out_buf, size_t out_cap) {
+    NvI18nJniState *st = (NvI18nJniState *)ctx;
+    return jni_call_noarg_string(st, st->m_system_time_zone, out_buf, out_cap);
 }
 
 static ptrdiff_t jni_list_time_zones(void *ctx, uint8_t *out_buf, size_t out_cap) {
     NvI18nJniState *st = (NvI18nJniState *)ctx;
-    bool attached = false; jclass cls = NULL; JavaVM *vm = NULL;
-    JNIEnv *env = enter_jni(st, &attached, &cls, &vm);
-    if (!env) return -1;
-    if (!st->m_list_time_zones) { leave_jni(vm, attached); return -1; }
-    jstring res = (jstring)(*env)->CallStaticObjectMethod(env, cls, st->m_list_time_zones);
-    ptrdiff_t rc = clear_if_exception(env) ? -1 : copy_jstring_utf8(env, res, out_buf, out_cap);
-    leave_jni(vm, attached);
-    return rc;
+    return jni_call_noarg_string(st, st->m_list_time_zones, out_buf, out_cap);
 }
 
 static ptrdiff_t jni_time_zone_offset(

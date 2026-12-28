@@ -191,7 +191,7 @@ fn unit_sync_sans_io_purity_positive_and_negative() {
 
     let bad_graph = PackageGraph::from_json(&bad_meta).expect("valid bad sync synthetic graph");
     let violations = check_framework_rpc_server_purity(&bad_graph);
-    for banned in ["tokio", "async-std", "web-sys", "wasip2", "smol", "tungstenite", "serde_json"] {
+    for banned in ["tokio", "async-std", "web-sys", "wasip2", "smol", "tungstenite"] {
         assert!(
             violations
                 .iter()

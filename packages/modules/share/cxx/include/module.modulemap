@@ -1,6 +1,7 @@
 module SharePolicy [system] {
   header "nv/share/nv_share_policy.generated.h"
   header "nv/share/validation.h"
+  header "nv/share/attachment.h"
   export *
 }
 

@@ -1,9 +1,13 @@
 use crate::schema::api::{GeneratedApi, GeneratedApiKind, write_block_doc};
 use crate::writer::CodeWriter;
 
-use super::bin_emitter::{emit_ts_bin_read, emit_ts_bin_write, ts_type};
+use super::bin_emitter::{emit_ts_bin_read, ts_type};
+use super::defaults::{
+    emit_ts_struct_field_bin_write, emit_ts_struct_field_wire_write,
+    emit_ts_struct_input_and_factory, ts_default_value, ts_type_has_default,
+};
+use super::direct::codec::emit_ts_wire_read;
 use super::direct::emitter::emit_ts_direct_module;
-use super::direct::codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::*;
 
 pub(super) fn emit_ts_enum(
@@ -20,7 +24,10 @@ pub(super) fn emit_ts_enum(
     api.push(
         &e.name,
         GeneratedApiKind::Enum,
-        format!("export type {} = (typeof {})[keyof typeof {}]", e.name, e.name, e.name),
+        format!(
+            "export type {} = (typeof {})[keyof typeof {}]",
+            e.name, e.name, e.name
+        ),
         e.doc.as_deref(),
     );
     for v in &e.variants {
@@ -47,7 +54,11 @@ pub(super) fn emit_ts_enum(
     } else {
         ("0", "0xffff_ffff")
     };
-    writeln!(out, "export function decode{}(r: BinReader): {} {{", e.name, e.name);
+    writeln!(
+        out,
+        "export function decode{}(r: BinReader): {} {{",
+        e.name, e.name
+    );
     writeln!(out, "  const raw = _nv.readIntInRange(r, {lo}, {hi});");
     writeln!(out, "  switch (raw) {{");
     for v in &e.variants {
@@ -72,7 +83,11 @@ pub(super) fn emit_ts_enum(
             "i32" => "readI32",
             _ => "readU32",
         };
-        writeln!(out, "export function decode{}Raw(raw: number): {} {{", e.name, e.name);
+        writeln!(
+            out,
+            "export function decode{}Raw(raw: number): {} {{",
+            e.name, e.name
+        );
         writeln!(out, "  switch (raw) {{");
         for v in &e.variants {
             writeln!(out, "    case {}:", v.value);
@@ -87,7 +102,11 @@ pub(super) fn emit_ts_enum(
         writeln!(out, "  }}");
         writeln!(out, "}}");
         writeln!(out);
-        writeln!(out, "export function decode{}Wire(r: WireReader): {} {{", e.name, e.name);
+        writeln!(
+            out,
+            "export function decode{}Wire(r: WireReader): {} {{",
+            e.name, e.name
+        );
         writeln!(out, "  return decode{}Raw(r.{read_fn}());", e.name);
         writeln!(out, "}}");
         writeln!(out);
@@ -129,9 +148,16 @@ pub(super) fn emit_ts_struct(
     writeln!(out, "}}");
     writeln!(out);
 
+    emit_ts_struct_input_and_factory(out, imports, api, s, spec);
+
+    let bin_v_arg = if s.fields.is_empty() {
+        "_value"
+    } else {
+        "value"
+    };
     writeln!(
         out,
-        "export function encode{}(w: BinWriter, value: {}): void {{",
+        "export function encode{}(w: BinWriter, {bin_v_arg}: {}Input): void {{",
         s.name, s.name
     );
     writeln!(out, "  const _mark = w.beginMap({});", s.fields.len());
@@ -139,13 +165,17 @@ pub(super) fn emit_ts_struct(
         let fname = to_camel_case(&f.name);
         let key_lit = escape_ts_single_quoted(&f.name);
         writeln!(out, "  w.writeMapKey('{key_lit}');");
-        emit_ts_bin_write(out, "  ", "w", &format!("value.{fname}"), &f.ty);
+        emit_ts_struct_field_bin_write(out, "  ", "w", &format!("value.{fname}"), &f.ty, spec);
     }
     writeln!(out, "  w.end(_mark);");
     writeln!(out, "}}");
     writeln!(out);
 
-    writeln!(out, "export function decode{}(r: BinReader): {} {{", s.name, s.name);
+    writeln!(
+        out,
+        "export function decode{}(r: BinReader): {} {{",
+        s.name, s.name
+    );
     for f in &s.fields {
         let fname = to_camel_case(&f.name);
         let ty = ts_type(&f.ty, imports);
@@ -162,7 +192,14 @@ pub(super) fn emit_ts_struct(
         let fname = to_camel_case(&f.name);
         let key_lit = escape_ts_single_quoted(&f.name);
         writeln!(out, "        case '{key_lit}':");
-        emit_ts_bin_read(out, imports, "          ", "r", &format!("_f_{fname}"), &f.ty);
+        emit_ts_bin_read(
+            out,
+            imports,
+            "          ",
+            "r",
+            &format!("_f_{fname}"),
+            &f.ty,
+        );
         writeln!(out, "          break;");
     }
     writeln!(out, "        default:");
@@ -171,7 +208,7 @@ pub(super) fn emit_ts_struct(
     writeln!(out, "    }}");
     writeln!(out, "  }});");
     for f in &s.fields {
-        if !matches!(f.ty, HybridType::Optional(_)) {
+        if !matches!(f.ty, HybridType::Optional(_)) && !ts_type_has_default(&f.ty, spec) {
             let fname = to_camel_case(&f.name);
             let key_lit = escape_ts_single_quoted(&f.name);
             writeln!(
@@ -184,7 +221,12 @@ pub(super) fn emit_ts_struct(
     writeln!(out, "  return {{");
     for f in &s.fields {
         let fname = to_camel_case(&f.name);
-        writeln!(out, "    {fname}: _f_{fname},");
+        if !matches!(f.ty, HybridType::Optional(_)) && ts_type_has_default(&f.ty, spec) {
+            let def = ts_default_value(&f.ty, spec, false);
+            writeln!(out, "    {fname}: _f_{fname} ?? {def},");
+        } else {
+            writeln!(out, "    {fname}: _f_{fname},");
+        }
     }
     writeln!(out, "  }};");
     writeln!(out, "}}");
@@ -193,17 +235,21 @@ pub(super) fn emit_ts_struct(
     if emit_wire {
         imports.ty("WireWriter");
         imports.ty("WireReader");
-        let v_arg = if s.fields.is_empty() { "_value" } else { "value" };
+        let v_arg = if s.fields.is_empty() {
+            "_value"
+        } else {
+            "value"
+        };
         let w_arg = if s.fields.is_empty() { "_w" } else { "w" };
         let r_arg = if s.fields.is_empty() { "_r" } else { "r" };
         writeln!(
             out,
-            "export function encode{}Wire({w_arg}: WireWriter, {v_arg}: {}): void {{",
+            "export function encode{}Wire({w_arg}: WireWriter, {v_arg}: {}Input): void {{",
             s.name, s.name
         );
         for f in &s.fields {
             let fname = to_camel_case(&f.name);
-            emit_ts_wire_write(out, "  ", "w", &format!("value.{fname}"), &f.ty, spec);
+            emit_ts_struct_field_wire_write(out, "  ", "w", &format!("value.{fname}"), &f.ty, spec);
         }
         writeln!(out, "}}");
         writeln!(out);
@@ -216,7 +262,15 @@ pub(super) fn emit_ts_struct(
         for f in &s.fields {
             let fname = to_camel_case(&f.name);
             writeln!(out, "  let _wf_{fname}!: {};", ts_type(&f.ty, imports));
-            emit_ts_wire_read(out, imports, "  ", "r", &format!("_wf_{fname}"), &f.ty, spec);
+            emit_ts_wire_read(
+                out,
+                imports,
+                "  ",
+                "r",
+                &format!("_wf_{fname}"),
+                &f.ty,
+                spec,
+            );
         }
         writeln!(out, "  return {{");
         for f in &s.fields {

@@ -96,6 +96,8 @@ class MemoryAppSceneProvider final : public AppSceneProvider {
 
   void setAppPresence(NvSurfaceToken, AppPresence p) override { presence = p; }
   void setAppBadge(NvSurfaceToken, const std::optional<std::string>& label) override { badge = label; }
+  nv::hybrid::AppProgress progress;
+  void setAppProgress(NvSurfaceToken, const nv::hybrid::AppProgress& p) override { progress = p; }
   void requestAppQuit(NvSurfaceToken) override {}
 
   uint32_t openSurface(NvSurfaceToken, const SurfaceOpenSpec& spec) override {
@@ -311,6 +313,11 @@ void test_in_process_and_default_registry() {
   assert(provider->presence == AppPresence::Accessory);
   assert(client.set_app_badge("5").has_value());
   assert(provider->badge == "5");
+  using Progress = nv::hybrid::AppProgress;
+  assert(client.set_app_progress(Progress::Warning{42}).has_value());
+  assert(provider->progress == Progress(Progress::Warning{42}));
+  assert(client.set_app_progress(Progress::Clear{}).has_value());
+  assert(provider->progress == Progress(Progress::Clear{}));
 
   const uint32_t sid = client.open_surface(make_spec("settings", "Settings")).value();
   assert(sid > 0u);

@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 static char kNvNativeDragOwnerKey;
 #endif
+#import <nv/apple/support.h>
 #import <nv/apple/top_layer.h>
 #import <nv/apple/touch_scrubber.h>
 
@@ -15,6 +16,11 @@ static char kNvNativeDragOwnerKey;
 #include <algorithm>
 #include <utility>
 #include <vector>
+
+namespace {
+constexpr uint32_t kPointerSwallow =
+    NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+}  // namespace
 
 #if !TARGET_OS_OSX
 #import <UIKit/UIGestureRecognizerSubclass.h>
@@ -101,8 +107,7 @@ struct LiveContact {
     touches = keep;
   }
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_DOWN buttons:1u remove:NO];
-  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (!_claimed && !_contacts.empty() && (outcome & kClaim) != 0u) {
+  if (!_claimed && !_contacts.empty() && (outcome & kPointerSwallow) != 0u) {
     _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
   } else if (!_claimed) { self.cancelsTouchesInView = NO; }
 }
@@ -110,18 +115,21 @@ struct LiveContact {
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesMoved:touches withEvent:event]; (void)event;
   const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_MOVE buttons:1u remove:NO];
-  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (!_claimed && !_contacts.empty() && (outcome & kClaim) != 0u) {
+  if (!_claimed && !_contacts.empty() && (outcome & kPointerSwallow) != 0u) {
     _claimed = YES; self.cancelsTouchesInView = YES; self.state = UIGestureRecognizerStateBegan;
   } else if (_claimed) { self.state = UIGestureRecognizerStateChanged; }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
   [super touchesEnded:touches withEvent:event]; (void)event;
-  (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
+  const uint32_t outcome = [self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_UP buttons:0u remove:YES];
+  if (!_claimed && (outcome & kPointerSwallow) != 0u) {
+    _claimed = YES; self.cancelsTouchesInView = YES;
+    if (!_contacts.empty()) self.state = UIGestureRecognizerStateBegan;
+  }
   if (_contacts.empty()) {
     self.state = _claimed ? UIGestureRecognizerStateEnded : UIGestureRecognizerStateFailed;
-    _claimed = NO; self.cancelsTouchesInView = NO;
+    if (!_claimed) self.cancelsTouchesInView = NO;
   }
 }
 
@@ -130,7 +138,7 @@ struct LiveContact {
   (void)[self _forwardTouches:touches kind:NV_INTERACTION_EVENT_POINTER_CANCEL buttons:0u remove:YES];
   if (_contacts.empty()) {
     self.state = _claimed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
-    _claimed = NO; self.cancelsTouchesInView = NO;
+    if (!_claimed) self.cancelsTouchesInView = NO;
   }
 }
 
@@ -228,10 +236,15 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   uint32_t outcome = 0u;
   if (![self _dispatchRawEvents:&outcome changed:&changed]) return 0u;
   if (_tornDown) return outcome;
-  constexpr uint32_t kSwallow =
-      NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
-      (outcome & NV_POINTER_OUTCOME_PRESSED) != 0u && (outcome & kSwallow) == 0u) {
+#if TARGET_OS_OSX
+  const BOOL suppressNodePress =
+      (outcome & NV_POINTER_OUTCOME_PRESSED) != 0u && (outcome & kPointerSwallow) == 0u;
+#else
+  // On UIKit, child UITapGestureRecognizers still run in the same event turn when a PointerDown
+  // set_pointer_capture settles CLAIMED|PRESSED on touchesEnded; suppress _handleNodeTap:.
+  const BOOL suppressNodePress = (outcome & (NV_POINTER_OUTCOME_PRESSED | kPointerSwallow)) != 0u;
+#endif
+  if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u && suppressNodePress) {
     _rawPointerHandledRelease = YES;
     const uint64_t gen = ++_rawReleaseGen;
     __weak NvAppleComponentHost *weakSelf = self;
@@ -239,7 +252,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
       NvAppleComponentHost *h = weakSelf;
       if (h != nil && h->_rawReleaseGen == gen) h->_rawPointerHandledRelease = NO;
     });
-  } else {
+  } else if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) {
     _rawPointerHandledRelease = NO;
   }
   [self _finishRawDispatch:changed outcome:outcome];
@@ -309,8 +322,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   }
   if (phase == NV_TRACKPAD_PHASE_BEGAN) _trackpadActive |= bit;  // latched once the core took it
   _trackpadLastPoint = p;
-  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  return (outcome & kSwallow) != 0u ? YES : NO;
+  return (outcome & kPointerSwallow) != 0u ? YES : NO;
 }
 
 - (BOOL)_dispatchTrackpadKind:(NvInteractionEvent)kind
@@ -410,7 +422,8 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
   }
   if (inRootWindow && t == NSEventTypeLeftMouseDown && root.superview != nil) {
     NSView *hit = [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]];
-    for (NSView *v = hit; v != nil; v = v.superview) {
+    int hops = 0;
+    for (NSView *v = hit; v != nil && hops < 512; v = nv::apple::logical_parent_view(v) ?: v.superview, ++hops) {
       const uint32_t nid = [_reconciler nodeIdForNativeView:v];
       if (nid != 0u && [_reconciler shouldSuppressPopoverAnchorClickForNodeId:nid]) {
         _suppressPopoverClickUp = YES;
@@ -464,8 +477,7 @@ void nv_apple_remove_top_layer_press(UIGestureRecognizer *recognizer) {
                                                  buttons:_mouseButtonsMask
                                                 pressure:pressure
                                              timestampUs:tsUs];
-  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  return (outcome & kSwallow) != 0u ? YES : NO;
+  return (outcome & kPointerSwallow) != 0u ? YES : NO;
 }
 #endif
 

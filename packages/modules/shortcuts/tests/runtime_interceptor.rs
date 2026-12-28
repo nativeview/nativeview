@@ -286,3 +286,97 @@ fn shortcuts_runtime_interceptor_handles_dynamic_store_mutations_and_repeat_supp
         Disposition::PassThrough
     );
 }
+
+#[test]
+fn shortcuts_runtime_interceptor_yields_enter_and_space_to_focused_interactive_controls() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let rules = vec![
+        ShortcutSpec::named(ModFlags::EMPTY, nativeview_shortcuts::NamedShortcutKey::Enter).pack(),
+        ShortcutSpec::logical_char(ModFlags::EMPTY, ' ')
+            .allow_on_interactive_control()
+            .pack(),
+    ];
+    {
+        let mut tx = store.tx();
+        let provider = tx.create();
+        tx.set_children(NodeId::ROOT, &[provider]);
+        tx.edit::<Shortcuts>(provider)
+            .bindings(Some(&ShortcutBindings::new(rules)));
+        tx.commit_into(&mut changes);
+    }
+
+    let key_count = Arc::new(AtomicUsize::new(0));
+    let app = ShortcutApp {
+        store,
+        changes,
+        dirty: true,
+        key_count: Arc::clone(&key_count),
+        key_outcome: nativeview_abi::KeyOutcome::Consumed,
+    };
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        })
+        .app(Box::new(app))
+        .build();
+    let _hook_id = install_shortcuts_runtime(&mut rt, PlatformKeyStyle::Apple)
+        .expect("install shortcuts runtime");
+    let _ = rt.tick(0.0).expect("initial tick");
+
+    // Plain Enter on a focused Button (IN_INTERACTIVE_CONTROL) must NOT be prevented.
+    let mut enter_on_btn = EventBatchBuf::new();
+    enter_on_btn.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(1),
+        key: "Enter",
+        code: "Enter",
+        flags: EventFlags::IN_INTERACTIVE_CONTROL,
+        key_code: 13,
+    });
+    assert_eq!(
+        rt.dispatch_events_with_outcome(enter_on_btn.as_validated())
+            .expect("enter on button")
+            .disposition,
+        Disposition::PassThrough
+    );
+
+    // Plain Enter off an interactive control DOES match and prevents default.
+    let mut enter_page = EventBatchBuf::new();
+    enter_page.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(2),
+        key: "Enter",
+        code: "Enter",
+        flags: EventFlags::EMPTY,
+        key_code: 13,
+    });
+    assert_eq!(
+        rt.dispatch_events_with_outcome(enter_page.as_validated())
+            .expect("enter page")
+            .disposition,
+        Disposition::ConsumedPreventDefault
+    );
+
+    // Space opted-in via allow_on_interactive_control() still fires on a focused button.
+    let mut space_on_btn = EventBatchBuf::new();
+    space_on_btn.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: NodeId::ROOT,
+        timestamp: TimestampUs(3),
+        key: " ",
+        code: "Space",
+        flags: EventFlags::IN_INTERACTIVE_CONTROL,
+        key_code: 32,
+    });
+    assert_eq!(
+        rt.dispatch_events_with_outcome(space_on_btn.as_validated())
+            .expect("space opt-in on button")
+            .disposition,
+        Disposition::ConsumedPreventDefault
+    );
+}

@@ -8,10 +8,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{InteractionEvent, LayoutEvent, SurfaceId, ValidatedEvent, xxh64};
 use nativeview_engine::ext::frame::TickDemand;
-use nativeview_reactive::{
-    ScopeId, catch_boundary_panic, current_scope_id, in_scope, is_scope_alive, is_scope_faulted,
-    on_node_cleanup_in_scope, throw_error,
-};
+use nativeview_reactive::{ScopeId, current_scope_id, on_node_cleanup_in_scope};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode, TouchAction};
 use nativeview_view::{
@@ -132,14 +129,7 @@ struct SurfaceAngularTicks {
 
 struct AngularFrameTicker(Rc<SurfaceAngularTicks>);
 
-fn invoke_in_scope(scope: ScopeId, f: impl FnOnce()) {
-    if !is_scope_alive(scope) || is_scope_faulted(scope) {
-        return;
-    }
-    if let Err(e) = catch_boundary_panic(|| in_scope(scope, f)) {
-        in_scope(scope, || throw_error(e));
-    }
-}
+use super::surface::invoke as invoke_in_scope;
 
 impl ViewFrameTick for AngularFrameTicker {
     fn tick(&mut self, _store: &NodeStore, _surface: SurfaceId, now_ms: u64) -> bool {

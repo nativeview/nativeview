@@ -152,7 +152,10 @@ pub(crate) fn push_border_op(
             return;
         }
         let s0 = rb.sides[0];
-        let uniform = rb.sides[1] == s0 && rb.sides[2] == s0 && rb.sides[3] == s0;
+        let uniform = rb.dash.is_none()
+            && rb.sides[1] == s0
+            && rb.sides[2] == s0
+            && rb.sides[3] == s0;
         if uniform {
             if s0.width > 0.0 && s0.color.a() > 0 && s0.style != BorderStyle::None {
                 let col = ColorRgba::from(s0.color);

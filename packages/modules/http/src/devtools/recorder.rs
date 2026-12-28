@@ -2,9 +2,8 @@
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use nativeview_abi::{DurationMs, TimestampMs};
 use nativeview_codec::truncate_utf8;
 
 use crate::spec::HttpTransactionMetrics;
@@ -25,7 +24,7 @@ pub struct HttpFaultConfig {
     /// When `true`, requests fail immediately with a simulated offline error.
     pub offline: bool,
     /// Artificial delay in milliseconds injected on each request (`0` = disabled).
-    pub latency_ms: u32,
+    pub latency_ms: DurationMs,
     /// When `Some(code)`, short-circuits requests with a synthetic response carrying `code`.
     pub force_status: Option<u16>,
 }
@@ -44,7 +43,7 @@ pub struct HttpTraceEntry {
     /// HTTP status code if a response was received (`None` on transport/offline errors).
     pub status: Option<u16>,
     /// Elapsed request duration in milliseconds.
-    pub duration_ms: u32,
+    pub duration_ms: DurationMs,
     /// Request body length in bytes.
     pub req_bytes: usize,
     /// Response body length in bytes.
@@ -56,7 +55,7 @@ pub struct HttpTraceEntry {
     /// Optional error message if the request failed or timed out.
     pub error: Option<String>,
     /// Unix-epoch timestamp in milliseconds (or `0` on targets without wall clocks).
-    pub timestamp_ms: u64,
+    pub timestamp_ms: TimestampMs,
     /// Optional per-phase timing and transfer metrics populated by the HTTP engine.
     pub metrics: Option<HttpTransactionMetrics>,
 }
@@ -82,7 +81,7 @@ pub struct HttpTraceInput {
     /// HTTP status code if a response was received.
     pub status: Option<u16>,
     /// Elapsed request duration in milliseconds.
-    pub duration_ms: u32,
+    pub duration_ms: DurationMs,
     /// Request body length in bytes.
     pub req_bytes: usize,
     /// Response body length in bytes.
@@ -94,7 +93,7 @@ pub struct HttpTraceInput {
     /// Optional error message.
     pub error: Option<String>,
     /// Timestamp in milliseconds (`0` auto-fills current wall-clock ms).
-    pub timestamp_ms: u64,
+    pub timestamp_ms: TimestampMs,
     /// Optional per-phase timing and transfer metrics populated by the HTTP engine.
     pub metrics: Option<HttpTransactionMetrics>,
 }
@@ -126,6 +125,22 @@ impl core::fmt::Debug for HttpDevToolsRecorder {
             .field("len", &st.entries.len())
             .field("fault", &st.fault)
             .finish()
+    }
+}
+
+impl nativeview_abi::RevDequeState for RecorderState {
+    type Entry = HttpTraceEntry;
+    fn deque_and_rev_mut(&mut self) -> (&mut VecDeque<HttpTraceEntry>, &mut u64) {
+        (&mut self.entries, &mut self.revision)
+    }
+}
+
+impl nativeview_abi::NetFaultState for RecorderState {
+    fn offline_and_rev_mut(&mut self) -> (&mut bool, &mut u64) {
+        (&mut self.fault.offline, &mut self.revision)
+    }
+    fn force_status_and_rev_mut(&mut self) -> (&mut Option<u16>, &mut u64) {
+        (&mut self.fault.force_status, &mut self.revision)
     }
 }
 
@@ -194,8 +209,8 @@ impl HttpDevToolsRecorder {
         if st.entries.len() >= st.capacity {
             st.entries.pop_front();
         }
-        let timestamp_ms = if input.timestamp_ms == 0 {
-            now_epoch_ms()
+        let timestamp_ms = if input.timestamp_ms.0 == 0 {
+            TimestampMs(now_epoch_ms())
         } else {
             input.timestamp_ms
         };
@@ -221,20 +236,12 @@ impl HttpDevToolsRecorder {
     /// Returns a snapshot of all stored entries in chronological order (oldest first).
     #[must_use]
     pub fn entries(&self) -> Vec<HttpTraceEntry> {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entries
-            .iter()
-            .cloned()
-            .collect()
+        nativeview_abi::clone_deque_entries(&nativeview_abi::lock_unpoison(&self.state).entries)
     }
 
     /// Removes all recorded entries from the ring buffer.
     pub fn clear(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.entries.clear();
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::clear_rev_mutex(&self.state);
     }
 
     /// Returns a snapshot of the active [`HttpFaultConfig`].
@@ -251,21 +258,19 @@ impl HttpDevToolsRecorder {
 
     /// Enables or disables offline simulation.
     pub fn set_offline(&self, offline: bool) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.offline = offline;
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::set_offline_mutex(&self.state, offline);
     }
 
     /// Returns the active artificial latency in milliseconds.
     #[must_use]
     pub fn latency_ms(&self) -> u32 {
-        self.fault_config().latency_ms
+        self.fault_config().latency_ms.0
     }
 
     /// Sets artificial response latency in milliseconds (clamped to [`MAX_SIMULATED_LATENCY_MS`]).
     pub fn set_latency_ms(&self, latency_ms: u32) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.latency_ms = latency_ms.min(MAX_SIMULATED_LATENCY_MS);
+        st.fault.latency_ms = DurationMs(latency_ms.min(MAX_SIMULATED_LATENCY_MS));
         st.revision = st.revision.wrapping_add(1);
     }
 
@@ -277,20 +282,8 @@ impl HttpDevToolsRecorder {
 
     /// Sets or clears a forced HTTP response status override (`100..=599`).
     pub fn set_force_status(&self, status: Option<u16>) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.fault.force_status = status.filter(|&c| (100..=599).contains(&c));
-        st.revision = st.revision.wrapping_add(1);
+        nativeview_abi::set_force_status_mutex(&self.state, status);
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn now_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn now_epoch_ms() -> u64 {
-    0
-}
+use nativeview_abi::now_epoch_ms;

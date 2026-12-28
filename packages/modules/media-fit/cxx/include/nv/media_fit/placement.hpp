@@ -8,7 +8,7 @@
 #include <optional>
 #include <utility>
 
-#include "nv/media_fit/nv_media_fit_values.generated.h"
+#include "nv/media_fit/placement_c.h"
 
 namespace nv::media_fit {
 
@@ -125,53 +125,31 @@ struct Framing {
 }
 
 /// Smallest visible extent `compute_placement` draws (mirror of Rust `MIN_VISIBLE`).
-inline constexpr float kMinVisible = 1e-4f;
+inline constexpr float kMinVisible = NV_MEDIA_FIT_MIN_VISIBLE;
 
 /// Frames an `(img_w, img_h)` image into `(dst_x, dst_y, dst_w, dst_h)` (mirror of Rust
-/// `compute_placement`).
+/// `compute_placement`), delegating to the shared C11 `nv_media_fit_compute_placement`.
 [[nodiscard]] inline std::optional<ImagePlacement> compute_placement(
     float dst_x, float dst_y, float dst_w, float dst_h, float img_w, float img_h,
     const Framing& framing) noexcept {
-  for (float v : {dst_x, dst_y, dst_w, dst_h, img_w, img_h}) {
-    if (!std::isfinite(v)) return std::nullopt;
+  const NvMediaFitFraming c_framing{
+      framing.fit,
+      framing.position.x,
+      framing.position.y,
+      framing.view_box.x,
+      framing.view_box.y,
+      framing.view_box.w,
+      framing.view_box.h,
+  };
+  NvMediaFitPlacement out{};
+  if (!nv_media_fit_compute_placement(dst_x, dst_y, dst_w, dst_h, img_w, img_h, c_framing, &out)) {
+    return std::nullopt;
   }
-  if (dst_w <= 0.0f || dst_h <= 0.0f || img_w <= 0.0f || img_h <= 0.0f) return std::nullopt;
-  const auto content = framing.view_box.resolve(img_w, img_h);
-  if (!content) return std::nullopt;
-  const auto [cx, cy, cw, ch] = *content;
-  const auto [fw, fh] = framing.fitted_size(dst_w, dst_h, cw, ch);
-  const ObjectPosition pos = framing.sanitized_position();
-  const float ux = dst_x + (dst_w - fw) * pos.x;
-  const float uy = dst_y + (dst_h - fh) * pos.y;
-  const float sx = fw / cw;
-  const float sy = fh / ch;
-  ImagePlacement p{};
-  p.image_x = ux - cx * sx;
-  p.image_y = uy - cy * sy;
-  p.image_w = img_w * sx;
-  p.image_h = img_h * sy;
-  const float x0 = std::max(std::max(dst_x, ux), p.image_x);
-  const float y0 = std::max(std::max(dst_y, uy), p.image_y);
-  const float x1 = std::min(std::min(dst_x + dst_w, ux + fw), p.image_x + p.image_w);
-  const float y1 = std::min(std::min(dst_y + dst_h, uy + fh), p.image_y + p.image_h);
-  const float vis_w = x1 - x0;
-  const float vis_h = y1 - y0;
-  if (!(vis_w > kMinVisible && vis_h > kMinVisible)) return std::nullopt;
-  // fmax/fmin rather than clamp: NaN from overflowed inputs must not trip clamp's precondition.
-  p.src_x = std::fmin(std::fmax((x0 - p.image_x) / sx, 0.0f), img_w);
-  p.src_y = std::fmin(std::fmax((y0 - p.image_y) / sy, 0.0f), img_h);
-  p.src_w = std::fmin(std::fmax(vis_w / sx, 0.0f), img_w - p.src_x);
-  p.src_h = std::fmin(std::fmax(vis_h / sy, 0.0f), img_h - p.src_y);
-  p.dst_x = x0;
-  p.dst_y = y0;
-  p.dst_w = vis_w;
-  p.dst_h = vis_h;
-  for (float v : {p.src_x, p.src_y, p.src_w, p.src_h, p.dst_x, p.dst_y, p.dst_w, p.dst_h,
-                  p.image_x, p.image_y, p.image_w, p.image_h}) {
-    if (!std::isfinite(v)) return std::nullopt;
-  }
-  if (!(p.src_w > 0.0f && p.src_h > 0.0f)) return std::nullopt;
-  return p;
+  return ImagePlacement{
+      out.src_x, out.src_y, out.src_w, out.src_h,
+      out.dst_x, out.dst_y, out.dst_w, out.dst_h,
+      out.image_x, out.image_y, out.image_w, out.image_h,
+  };
 }
 
 /// `compute_placement` for a downscaled `(dec_w, dec_h)` texture of a `(nat_w, nat_h)` image:

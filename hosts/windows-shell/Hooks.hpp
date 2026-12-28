@@ -8,6 +8,7 @@
 
 #include <nv/accessibility/windows/a11y.h>
 #include <nv/app_scene/windows/host.hpp>
+#include <nv/app_scene/windows/input_pane.h>
 #include <nv/desktop_menu/windows/host.hpp>
 #include <nv/app_scene/windows/shell_core.h>
 
@@ -120,6 +121,31 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
   NvA11yWinHandle* handle_ = nullptr;
 };
 
+class WinInputPaneGuard final : public WinOwnedGuard {
+ public:
+  WinInputPaneGuard(HWND hwnd, std::function<void(WinKeyboardInsetEvent)> on_insets) {
+    auto* state = new std::function<void(WinKeyboardInsetEvent)>(std::move(on_insets));
+    pane_ = nv_as_win_input_pane_create(hwnd, &callback, state, &release_state);
+  }
+  ~WinInputPaneGuard() override {
+    if (pane_ != nullptr) { nv_as_win_input_pane_destroy(pane_); pane_ = nullptr; }
+  }
+  WinInputPaneGuard(const WinInputPaneGuard&) = delete;
+  WinInputPaneGuard& operator=(const WinInputPaneGuard&) = delete;
+  [[nodiscard]] bool valid() const noexcept { return pane_ != nullptr; }
+
+ private:
+  static void callback(void* ctx, NvKeyboardInsets raw) {
+    if (ctx == nullptr) return;
+    auto* fn = static_cast<std::function<void(WinKeyboardInsetEvent)>*>(ctx);
+    if (*fn) (*fn)(WinKeyboardInsetEvent{raw.height, raw.animation_duration_ms, raw.flags});
+  }
+  static void release_state(void* ctx) {
+    delete static_cast<std::function<void(WinKeyboardInsetEvent)>*>(ctx);
+  }
+  NvAsWinInputPane* pane_ = nullptr;
+};
+
 }  // namespace detail
 
 /// Builds the full Win32 shell hooks wiring `app-scene` flyout/tool-window styles, multi-monitor
@@ -140,6 +166,11 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
           -> std::unique_ptr<WinA11yProvider> {
         auto p = std::make_unique<detail::AccessKitWinA11yProvider>(hwnd, focused, std::move(sink));
         return p->valid() ? std::move(p) : nullptr;
+      },
+      .attach_input_pane = [](HWND hwnd, std::function<void(WinKeyboardInsetEvent)> on_insets)
+          -> std::unique_ptr<WinOwnedGuard> {
+        auto g = std::make_unique<detail::WinInputPaneGuard>(hwnd, std::move(on_insets));
+        return g->valid() ? std::move(g) : nullptr;
       },
   };
 }

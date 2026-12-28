@@ -76,6 +76,10 @@ impl RuntimeApp for ReactiveRuntimeApp {
         self.surface.take_key_outcome()
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.surface.take_default_prevented()
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
@@ -94,6 +98,10 @@ impl RuntimeApp for ReactiveRuntimeApp {
     fn poll_async_work(&mut self) -> bool {
         self.clear_internal_wake_pending();
         self.surface.poll_work(self.wake.waker())
+    }
+
+    fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) {
+        self.surface.set_host_text_measurer(measurer);
     }
 
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {

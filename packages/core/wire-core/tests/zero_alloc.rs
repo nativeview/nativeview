@@ -3,9 +3,10 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
+use nativeview_abi::ByteLen;
 use nativeview_wire_core::{
     constant_time_eq, format_cert_hash_hex, parse_cert_hash_hex, NvWireChannel, NvWireError,
-    NvWireFrame, NvWireFrameRef, NvWireHeader, NvWireHelloAck, NvWireKind,
+    NvWireFrame, NvWireFrameRef, NvWireHeader, NvWireHelloAck, NvWireKind, WireSessionId,
     DEFAULT_MAX_WIRE_FRAME_BYTES, NV_WIRE_FLAG_XXH64, NV_WIRE_HEADER_SIZE,
 };
 
@@ -42,7 +43,7 @@ fn wire_header_and_frame_encode_decode_are_zero_alloc_in_steady_state() {
         kind: NvWireKind::CommandDelta,
         flags: NV_WIRE_FLAG_XXH64,
         sequence: 99,
-        payload_len: 128,
+        payload_len: ByteLen(128),
     };
     let frame_checked = NvWireFrame::new(NvWireKind::CommandDelta, 42, vec![0x5Au8; 128]);
     let frame_unchecked =
@@ -100,7 +101,7 @@ fn cert_hash_parse_constant_time_eq_and_handshake_views_are_zero_alloc() {
     let colon_hex =
         "AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB";
     let ack = NvWireHelloAck {
-        session_id: 77,
+        session_id: WireSessionId(77),
         schema_version: 2,
         server_capabilities: 0x0F,
     };

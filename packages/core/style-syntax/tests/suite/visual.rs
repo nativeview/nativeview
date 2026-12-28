@@ -1,7 +1,8 @@
 use nativeview_style_syntax::{
     parse_class_token, parse_classes, AnimationPreset, Axis2D, ColorAlpha, CssColorExpr, ColorSpec, ColorValue, CornerCurveKind,
     CssLength, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue,
-    OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, SemanticColor,
+    OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, ScrollbarsKind,
+    SemanticColor,
     ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
     TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl,
     TextOverflowValue, VisibilityKind, WhiteSpaceKind, WordBreakKind,
@@ -540,5 +541,90 @@ fn transform_3d_utilities_parse_and_reject_invalid() {
     assert_eq!(parse("backface-visible"), UtilityDecl::BackfaceHidden(false));
     for bad in ["perspective-", "perspective-foo", "perspective-[-10px]", "-perspective-500", "rotate-x-abc"] {
         assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+}
+
+#[test]
+fn scrollbar_utilities_parse_suggest_and_reject_invalid() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("scrollbar-none"), UtilityDecl::Scrollbars(ScrollbarsKind::Never));
+    assert_eq!(parse("scrollbar-auto"), UtilityDecl::Scrollbars(ScrollbarsKind::Auto));
+    assert_eq!(parse("scrollbar-always"), UtilityDecl::Scrollbars(ScrollbarsKind::Always));
+    assert_eq!(parse("hover:scrollbar-none"), UtilityDecl::Scrollbars(ScrollbarsKind::Never));
+    assert_eq!(parse("md:scrollbar-always"), UtilityDecl::Scrollbars(ScrollbarsKind::Always));
+
+    for bad in ["scrollbar-", "scrollbar-hidden", "scrollbar-foo", "scrollbar-x-none"] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+    let err = parse_class_token("scrollbar-non", 0).unwrap_err();
+    assert_eq!(err.suggestion.as_deref(), Some("Did you mean 'scrollbar-none'?"));
+}
+
+#[test]
+fn concentric_radius_utilities_parse_suggest_and_reject_invalid() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("rounded-concentric"), UtilityDecl::CornerRadiusConcentric(None));
+    assert_eq!(
+        parse("rounded-concentric-[6px]"),
+        UtilityDecl::CornerRadiusConcentric(Some(CssLength::new(6.0, LengthUnit::Px)))
+    );
+    assert_eq!(
+        parse("rounded-concentric-[0.5rem]"),
+        UtilityDecl::CornerRadiusConcentric(Some(CssLength::new(0.5, LengthUnit::Rem)))
+    );
+    assert_eq!(parse("hover:rounded-concentric"), UtilityDecl::CornerRadiusConcentric(None));
+
+    for bad in [
+        "rounded-concentric-",
+        "rounded-concentric-foo",
+        "rounded-concentric-[-4px]",
+        "rounded-concentric-[abc]",
+        "rounded-concentric-[50%]",
+        "rounded-concentric-[10vw]",
+        "rounded-concentric-[2cqw]",
+        "rounded-tl-concentric",
+    ] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected");
+    }
+    let err = parse_class_token("rounded-concentrc", 0).unwrap_err();
+    assert_eq!(err.suggestion.as_deref(), Some("Did you mean 'rounded-concentric'?"));
+}
+
+#[test]
+fn svg_clip_path_utilities_parse_validate_and_reject_malformed() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+    assert_eq!(parse("clip-none"), UtilityDecl::ClipPathNone);
+    assert_eq!(parse("hover:clip-none"), UtilityDecl::ClipPathNone);
+    assert_eq!(parse("clip-[none]"), UtilityDecl::ClipPathNone);
+    assert_eq!(parse("[clip-path:none]"), UtilityDecl::ClipPathNone);
+    assert_eq!(
+        parse("clip-[path('M0_0_L80_0_L40_60_Z')]"),
+        UtilityDecl::ClipPathSvg("M0 0 L80 0 L40 60 Z".into())
+    );
+    assert_eq!(
+        parse("clip-[path(evenodd,_'M0_0_L80_0_L40_60_Z')]"),
+        UtilityDecl::ClipPathSvg("evenodd,M0 0 L80 0 L40 60 Z".into())
+    );
+    assert_eq!(
+        parse("[clip-path:path(nonzero,_\"M0_0_H60_v20_Q60_50_30_50_T0_30_C0_20_5_10_10_5_S20_0_30_0_A10_10_0_0_1_0_0_Z\")]"),
+        UtilityDecl::ClipPathSvg("nonzero,M0 0 H60 v20 Q60 50 30 50 T0 30 C0 20 5 10 10 5 S20 0 30 0 A10 10 0 0 1 0 0 Z".into())
+    );
+    assert_eq!(parse("clip-[path(M0_0_L10_10_Z)]"), UtilityDecl::ClipPathSvg("M0 0 L10 10 Z".into()));
+    assert_eq!(parse("clip-[path(M0,0_L10,0_L5,10_Z)]"), UtilityDecl::ClipPathSvg("M0,0 L10,0 L5,10 Z".into()));
+    assert_eq!(parse("clip-[Path('M0,0_L10,0_L5,10_Z')]"), UtilityDecl::ClipPathSvg("M0,0 L10,0 L5,10 Z".into()));
+    assert_eq!(parse("[clip-path:PaTh(EvenOdd,'M0,0_L10,0_L5,10_Z')]"), UtilityDecl::ClipPathSvg("evenodd,M0,0 L10,0 L5,10 Z".into()));
+    for bad in [
+        "clip-[circle(50%)]",
+        "clip-[path('')]",
+        "clip-[path('not-a-path')]",
+        "clip-[path('L_10_20')]",
+        "clip-[path('M_0_0')]",
+        "clip-[path('M_0_0_L_20')]",
+        "clip-[path('M_0_0_L_20_20_@bad')]",
+        "clip-[path(bogus,'M0_0_L10_10_Z')]",
+        "clip-[path('M0_0_L10_10_Z)]",
+        "[clip-path:path('L10_10')]",
+    ] {
+        assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected at parse time");
     }
 }

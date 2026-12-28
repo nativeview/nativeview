@@ -36,7 +36,7 @@ fn request(session: &mut Session, sel: TextSelection, selection_gen: u32) {
 
 fn sel_of(ti: &TextInputSkiaSystem) -> (usize, usize) {
     let f = ti.focus_state();
-    (f.selection_anchor, f.caret_byte_index)
+    (f.selection_anchor, f.caret_byte_index.raw())
 }
 
 fn key(session: &mut Session, k: NamedKey, mods: ModifiersState) {

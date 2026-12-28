@@ -61,6 +61,7 @@ mod flat;
 mod painter;
 pub mod parity;
 mod polyline;
+pub mod readback;
 mod types;
 
 pub use desc::{ClipDepthTracker, DRAW_LIST_CODEC_DESC};
@@ -69,6 +70,10 @@ pub use draw_list::{DrawList, DrawListRecorder};
 pub use flat::{CanvasOpRef, DrawListOpsIter, DrawListView};
 pub use painter::{CanvasPaintSize, CanvasPainter, CanvasSink, GuardedPainter};
 pub use polyline::{PolylinePoints, PolylinePointsIter};
+pub use readback::{
+    rasterize_draw_list_rgba, resolve_readback_size, CanvasReadbackBackend, CanvasReadbackError,
+    CanvasReadbackFormat, CanvasReadbackOptions, CanvasReadbackResult, MAX_CANVAS_READBACK_DIM,
+};
 pub use types::{
     paint_sparkline, CanvasOp, ImageResizeMode, MAX_CLIP_DEPTH, MAX_DRAW_OPS, MAX_POLYLINE_POINTS,
 };

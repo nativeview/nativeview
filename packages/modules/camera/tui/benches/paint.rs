@@ -11,7 +11,8 @@ use nativeview_camera::{
 use nativeview_camera_tui::CameraFrameHub;
 use nativeview_engine::StoreBackend;
 use nativeview_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, NvFramePlane, NV_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FramePixelFormat, FrameSourceId, NvFramePlane,
+    NV_VIDEO_FRAME_MAX_PLANES,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
@@ -35,7 +36,7 @@ fn bench_camera_tui_paint(c: &mut Criterion) {
             transfer: Default::default(),
             rotation_deg: 0,
             mirrored: false,
-            source_id: 1,
+            source_id: FrameSourceId(1),
             timestamp_ns: 0,
             frame_seq: 1,
             planes,
@@ -59,7 +60,7 @@ fn bench_camera_tui_paint(c: &mut Criterion) {
             .width(Length::points(32.0 * 8.0))
             .height(Length::points(10.0 * 16.0));
         tx.edit::<CameraPreviewTable>(node)
-            .session_id(1)
+            .session_id(nativeview_camera::CameraSessionId(1))
             .fit(CameraResizeMode::Cover)
             .mirror(CameraMirrorMode::Always)
             .orientation_lock(CameraOrientationLock::Auto);

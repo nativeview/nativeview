@@ -5,12 +5,12 @@ use bytes::Bytes;
 use http::header::{ACCEPT, CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, ORIGIN, VARY};
 use http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode};
 use nativeview_rpc::{
-    decode_get_query_param, if_none_match_matches, GetQueryError, QueryCachePolicy, RpcStatus,
+    GetQueryError, QueryCachePolicy, RpcStatus, decode_get_query_param, if_none_match_matches,
 };
 
 use crate::auth::extract_bearer_token_strict;
 use crate::cors::append_vary_origin;
-use crate::csrf::{single_header_str, CsrfPolicy};
+use crate::csrf::{CsrfPolicy, single_header_str};
 use crate::response::PreflightError;
 
 const HDR_EARLY_DATA: HeaderName = HeaderName::from_static("early-data");
@@ -21,7 +21,6 @@ const HDR_SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site")
 pub(crate) fn strip_cookie_for_auth(
     headers: &mut HeaderMap,
     allow_cookies: bool,
-    cors_origin_idx: Option<usize>,
 ) -> Result<bool, PreflightError> {
     match extract_bearer_token_strict(headers) {
         Ok(Some(_)) => {
@@ -31,8 +30,7 @@ pub(crate) fn strip_cookie_for_auth(
         Err(_) => Err(PreflightError::protocol(
             RpcStatus::PermissionDenied,
             "duplicate or invalid Authorization header",
-        )
-        .with_cors_origin(cors_origin_idx)),
+        )),
         Ok(None) => {
             if !allow_cookies {
                 headers.remove(COOKIE);
@@ -46,52 +44,20 @@ pub(crate) fn strip_cookie_for_auth(
 /// `Sec-Fetch-Site` / `Origin` / `Authorization`, strips `Cookie` when Bearer auth is present
 /// or `CsrfPolicy::bearer_only()` is active, and enforces same-origin `Sec-Fetch-Site` +
 /// `Origin` rules whenever `Cookie` remains without Bearer auth.
-pub(crate) fn check_same_origin_get_headers(
-    headers: &mut HeaderMap,
+pub(crate) async fn check_same_origin_get_headers(
+    parts: &mut http::request::Parts,
     csrf: &CsrfPolicy,
 ) -> Result<(), PreflightError> {
-    let bad_fetch_site = match single_header_str(headers, &HDR_SEC_FETCH_SITE) {
-        Err(_) => {
-            return Err(PreflightError::protocol(
-                RpcStatus::PermissionDenied,
-                "duplicate or invalid Sec-Fetch-Site header",
-            ));
-        }
-        Ok(Some(site)) => {
-            let trimmed = site.trim();
-            !(trimmed.eq_ignore_ascii_case("same-origin") || trimmed.eq_ignore_ascii_case("none"))
-        }
-        Ok(None) => false,
-    };
-    let bad_origin = match single_header_str(headers, ORIGIN) {
-        Err(_) => {
-            return Err(PreflightError::protocol(
-                RpcStatus::PermissionDenied,
-                "duplicate or invalid Origin header",
-            ));
-        }
-        Ok(Some(origin_val)) => {
-            let trimmed = origin_val.trim();
-            trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case("null")
-                || !csrf.is_origin_allowed(trimmed)
-        }
-        Ok(None) => false,
-    };
-    let has_bearer = strip_cookie_for_auth(headers, csrf.allows_cookies(), None)?;
-    if !has_bearer && headers.contains_key(COOKIE) {
-        if bad_fetch_site {
-            return Err(PreflightError::protocol(
-                RpcStatus::PermissionDenied,
-                "rejected by Sec-Fetch-Site policy",
-            ));
-        }
-        if bad_origin {
-            return Err(PreflightError::protocol(
-                RpcStatus::PermissionDenied,
-                "Origin does not match configured canonical origins",
-            ));
-        }
+    let headers = &mut parts.headers;
+    for name in [&HDR_SEC_FETCH_SITE, &ORIGIN] {
+        single_header_str(headers, name)
+            .map_err(|msg| PreflightError::protocol(RpcStatus::PermissionDenied, msg))?;
+    }
+    strip_cookie_for_auth(headers, csrf.allows_cookies())?;
+    if headers.contains_key(COOKIE) {
+        csrf.check_for_request(parts, true)
+            .await
+            .map_err(|rej| PreflightError::protocol(rej.status, rej.reason))?;
     }
     Ok(())
 }
@@ -100,19 +66,17 @@ pub(crate) fn check_same_origin_get_headers(
 pub(crate) fn decode_get_rpc_body(
     query: Option<&str>,
     max_body_bytes: usize,
-    cors_origin_idx: Option<usize>,
 ) -> Result<Bytes, PreflightError> {
     match decode_get_query_param(query.unwrap_or(""), max_body_bytes) {
         Ok(bytes) => Ok(Bytes::from(bytes)),
         Err(GetQueryError::TooLarge { .. }) => Err(PreflightError::protocol(
             RpcStatus::PayloadTooLarge,
             "GET query parameter exceeds configured max_body_bytes",
-        )
-        .with_cors_origin(cors_origin_idx)),
-        Err(err) => Err(
-            PreflightError::protocol(RpcStatus::InvalidArgument, err.to_string())
-                .with_cors_origin(cors_origin_idx),
-        ),
+        )),
+        Err(err) => Err(PreflightError::protocol(
+            RpcStatus::InvalidArgument,
+            err.to_string(),
+        )),
     }
 }
 
@@ -222,16 +186,20 @@ pub(crate) fn apply_cache_headers(
     } else {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
+    apply_vary(headers, policy, cors_enabled);
+    if let Some(tag) = etag
+        && let Ok(val) = HeaderValue::from_str(tag)
+    {
+        headers.insert(ETAG, val);
+    }
+}
+
+pub(crate) fn apply_vary(headers: &mut HeaderMap, policy: QueryCachePolicy, cors_enabled: bool) {
     if let Some(vary) = policy.vary_header() {
         headers.insert(VARY, HeaderValue::from_static(vary));
         if cors_enabled {
             append_vary_origin(headers);
         }
-    }
-    if let Some(tag) = etag
-        && let Ok(val) = HeaderValue::from_str(tag)
-    {
-        headers.insert(ETAG, val);
     }
 }
 

@@ -30,6 +30,10 @@ use crate::DisplayList;
 
 static NEXT_SCENE_ID: AtomicU64 = AtomicU64::new(1);
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(crate) struct SceneId(pub u64);
+
 /// Frame commit inputs passed to [`CompositorScene::sync_commit`].
 #[derive(Debug, Clone, Copy)]
 pub struct SyncCommitParams<'a> {
@@ -75,7 +79,7 @@ pub(crate) type WalkFrame = (NodeId, ChunkIdx, bool, bool, bool, bool, Option<Re
 /// Renderer-agnostic local-space retained compositor scene.
 #[derive(Debug, Clone)]
 pub struct CompositorScene {
-    pub(crate) scene_id: u64,
+    pub(crate) scene_id: SceneId,
     pub(crate) damage_epoch: u64,
     pub(crate) damage_history: DamageHistory,
     pub(crate) initialized: bool,
@@ -122,7 +126,7 @@ impl CompositorScene {
     /// Creates an empty, uninitialized [`CompositorScene`].
     pub fn new() -> Self {
         Self {
-            scene_id: NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed),
+            scene_id: SceneId(NEXT_SCENE_ID.fetch_add(1, Ordering::Relaxed)),
             damage_epoch: 0,
             damage_history: DamageHistory::new(),
             initialized: false,
@@ -159,7 +163,7 @@ impl CompositorScene {
     /// Returns the process-unique identifier for this [`CompositorScene`] instance.
     #[inline]
     pub fn scene_id(&self) -> u64 {
-        self.scene_id
+        self.scene_id.0
     }
 
     /// Returns the monotonic damage commit counter incremented on every scene sync or mutation.
@@ -409,6 +413,7 @@ impl CompositorScene {
                     self.live_chunk_idx(id).is_none_or(|cidx| {
                         let tf = &self.props.transforms[cidx.index()];
                         tf.scroll_idx.is_none()
+                            || store.has::<Responsive>(id)
                             || ((tf.flags & property_tree::TF_SHOW_SCROLLBARS) != 0)
                                 != nativeview_layout::shows_scrollbars(store, id)
                     })
@@ -472,7 +477,8 @@ impl CompositorScene {
             && kind != SceneDirtyKind::LayoutOrTree
         {
             kind = SceneDirtyKind::LayoutOrTree;
-        } else if !plugin_dirty_nodes.is_empty()
+        } else if (!plugin_dirty_nodes.is_empty()
+            || !env.layout_scene.changed_concentric().is_empty())
             && matches!(kind, SceneDirtyKind::None | SceneDirtyKind::CompositeOnly)
         {
             kind = SceneDirtyKind::PaintOnly;

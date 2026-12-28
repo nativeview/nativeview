@@ -184,3 +184,34 @@ async fn keyframe_exit_waits_for_its_css_animation() {
     sleep_ms(220).await;
     assert!(done.load(Ordering::SeqCst), "settled once the CSS animation finished");
 }
+
+#[wasm_bindgen_test]
+async fn returning_keyframes_are_owned_by_the_exit_and_do_not_survive_reexit() {
+    let mut stage = Stage::new("nv-presence-return-test", |tx, n| {
+        let anims = Animations::new([
+            AnimationSpec::new("presence-return", 2000, [KeyframeStep::at(1.0).opacity(0.0)]),
+            AnimationSpec::spin(),
+        ]);
+        tx.edit::<Motion>(n).animations_ephemeral(&anims);
+    });
+    let _ = stage.exit();
+    let el = stage.element();
+    let animations = || {
+        js_sys::Reflect::get(&el, &"getAnimations".into()).unwrap()
+            .unchecked_into::<js_sys::Function>().call0(&el).unwrap().unchecked_into::<js_sys::Array>()
+    };
+    let returned = || animations().iter().filter(|a| {
+        js_sys::Reflect::get(a, &"id".into()).unwrap().as_string().as_deref() == Some("nv-presence-return")
+    }).count();
+    // A perpetual CSS animation on the same element must not join the return.
+    assert_eq!(animations().length(), 2);
+    sleep_ms(90).await;
+    stage.commit(|tx, n| {
+        tx.edit::<Motion>(n).animations_ephemeral(&Animations::new([AnimationSpec::spin()]));
+        update_presence_motion(tx, n, |p| p.exiting = None);
+    });
+    assert_eq!(returned(), 1);
+    stage.commit(keyframe_exit);
+    let _ = stage.exit();
+    assert_eq!(returned(), 0);
+}

@@ -82,6 +82,10 @@ impl FeedNavigationState {
     }
 
     /// Advances the active index forward (`J` / `ArrowDown`), clamping at `len - 1`.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "roving focus cursor paired with prev/first/last; not an Iterator"
+    )]
     pub fn next(&mut self) -> Option<usize> {
         if self.len == 0 {
             self.active_index = None;

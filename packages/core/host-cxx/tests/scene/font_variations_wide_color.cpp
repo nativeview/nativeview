@@ -173,6 +173,11 @@ void test_font_variations() {
   // A list marker: one run in the `::marker` color, the node in the inherited text color.
   plain.color = 0xFFE0A30Du;
   CHECK(paragraph_needs_runs(single, style));
+  plain.color = style.color;
+  // A single inline widget placeholder run must always route through run-based layout/paint.
+  plain.run_flags = kTextRunFlagPlaceholder;
+  CHECK(paragraph_needs_runs(single, style));
+  plain.run_flags = 0u;
 
   // Cap at 32 unique axes.
   std::vector<FontSetting> many;

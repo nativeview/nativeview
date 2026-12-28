@@ -9,7 +9,7 @@ recipe! {
         slots: { root, item, trigger, trigger_label, chevron, content, body_text },
         base: {
             root: "flex flex-col gap-1 w-full",
-            item: "flex flex-col w-full min-w-0 rounded-md bg-surface border hc:border-2 border-border",
+            item: "flex flex-col w-full min-w-0 p-1 rounded-lg bg-surface border hc:border-2 border-border",
             trigger: "flex flex-row min-w-0 min-h-9 gap-2 items-center justify-between px-3 py-2 rounded-md border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-base font-semibold text-start text-foreground",
             chevron: "shrink-0 text-xs font-semibold text-center text-muted-foreground",
@@ -163,3 +163,60 @@ pub type TableSlots = TableRecipeSlots;
 pub type DatePickerSlots = DatePickerRecipeSlots;
 /// Concise alias for [`SeparatorRecipeSlots`] used on [`crate::Separator`] `slots:`.
 pub type SeparatorSlots = SeparatorRecipeSlots;
+
+#[cfg(test)]
+mod tests {
+    use nativeview_style::{SlotRecipe, StyleEnv};
+
+    use super::{AccordionRecipe, AccordionRecipeProps};
+    use crate::theme::{PlatformLook, Polarity, Radius, Skin, Theme};
+
+    #[test]
+    fn accordion_item_and_trigger_radii_are_concentric() {
+        let slots = AccordionRecipe.resolve_slots(&AccordionRecipeProps::default());
+        let env = StyleEnv::default();
+
+        for (label, theme, tol) in [
+            ("precision", Theme::LIGHT, 0.0),
+            (
+                "apple",
+                Theme::LIGHT.with_platform_look(PlatformLook::Apple),
+                0.0,
+            ),
+            (
+                "fluent",
+                Theme::LIGHT.with_platform_look(PlatformLook::Fluent),
+                0.0,
+            ),
+            (
+                "material",
+                Theme::LIGHT.with_platform_look(PlatformLook::Material),
+                0.0,
+            ),
+            (
+                "adwaita",
+                Theme::LIGHT.with_platform_look(PlatformLook::Adwaita),
+                0.0,
+            ),
+            ("soft", Theme::preset(Polarity::Light, Skin::Soft), 0.5),
+            (
+                "terminal",
+                Theme::DARK.with_platform_look(PlatformLook::Terminal),
+                0.0,
+            ),
+        ] {
+            let tv = theme.to_theme_values();
+            let item = slots.item.resolve(&tv, &env);
+            let trigger = slots.trigger.resolve(&tv, &env);
+            let expected = Radius::inner(item.style().border_radius, item.layout().padding.top);
+            assert!(
+                (trigger.style().border_radius - expected).abs() <= tol,
+                "{label}: trigger radius {} != expected concentric {} (outer={}, pad={})",
+                trigger.style().border_radius,
+                expected,
+                item.style().border_radius,
+                item.layout().padding.top,
+            );
+        }
+    }
+}

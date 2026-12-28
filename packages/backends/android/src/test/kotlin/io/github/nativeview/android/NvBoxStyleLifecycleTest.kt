@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.view.View
@@ -29,7 +28,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -73,18 +71,19 @@ class NvBoxStyleLifecycleTest : RendererTestBase() {
         override fun unmount(view: View, nodeId: Int) {}
     }
 
-    private fun shadowAlpha(view: View): Float {
-        val outline = Outline()
-        view.outlineProvider.getOutline(view, outline)
-        return outline.alpha
-    }
-
     @Test
-    fun zIndexBorrowsTheElevationOfAWidgetAndCastsNoShadow() {
+    fun zIndexUsesChildOrderAndZeroesConflictingHardwareZ() {
         val widget = Widget()
         renderer.registerComponent(widget)
         fun widgetFrame(z: Int?): TestScene {
-            val s = frame { visual -> set(visual, 2, Visual.OPACITY, 1f); if (z != null) set(visual, 2, Visual.Z_INDEX, z) }
+            val s = TestScene(frameId = ++frame, epoch = 1)
+                .node(2, 1, 0f, 0f, 100f, 80f)
+                .node(3, 1, 0f, 0f, 100f, 80f)
+                .also { it.dirty = intArrayOf(2, 3) }
+            val visual = s.table(Visual.KEY, Visual.WORDS)
+            s.set(visual, 2, Visual.OPACITY, 1f)
+            if (z != null) s.set(visual, 2, Visual.Z_INDEX, z)
+            s.set(visual, 3, Visual.OPACITY, 1f).set(visual, 3, Visual.Z_INDEX, 1)
             s.set(s.table(widgetKey, 1), 2, word, 1).primary(2, 1)
             return s
         }
@@ -92,18 +91,22 @@ class NvBoxStyleLifecycleTest : RendererTestBase() {
         apply(first)
         layout(root, 100, 80)
         val button = view(first, 2)
-        assertEquals("a widget keeps its own elevation", 3f, button.elevation, 0f)
-        assertEquals("and its shadow", 1f, shadowAlpha(button), 0f)
+        val sibling = view(first, 3)
+        val container = renderer.contentRoot()
+        assertEquals("managed widget elevation is zeroed so Material elevation cannot beat z-index siblings", 0f, button.elevation, 0f)
+        assertEquals(0f, button.z, 0f)
+        assertNull("stateListAnimator cannot inject competing translationZ", button.stateListAnimator)
+        assertEquals(0f, sibling.z, 0f)
+        assertTrue("z_index: 1 sibling stacks above Material Button via child order", container.indexOfChild(sibling) > container.indexOfChild(button))
 
         apply(widgetFrame(5))
-        assertEquals(5f, button.z, 0f)
-        assertEquals("CSS stacking casts no shadow", 0f, shadowAlpha(button), 0f)
-        assertNull("a press must not change the order", button.stateListAnimator)
+        assertEquals("CSS z_index never maps to hardware elevation", 0f, button.z, 0f)
+        assertNull(button.stateListAnimator)
+        assertTrue("z_index: 5 widget moves above z_index: 1 sibling via child order", container.indexOfChild(button) > container.indexOfChild(sibling))
 
         apply(widgetFrame(null))
-        assertEquals(3f, button.elevation, 0f)
-        assertEquals(1f, shadowAlpha(button), 0f)
-        assertSame(widget.animator, button.stateListAnimator)
+        assertEquals(0f, button.z, 0f)
+        assertTrue("clearing z_index returns sibling above widget via child order", container.indexOfChild(sibling) > container.indexOfChild(button))
     }
 
     @Test
@@ -115,7 +118,10 @@ class NvBoxStyleLifecycleTest : RendererTestBase() {
         s.set(s.table(Transform.KEY, Transform.WORDS), 3, Transform.TRANSLATE_Z, 50f)
         apply(s)
         assertEquals(Color.RED, drawn().getPixel(30, 20))
-        assertTrue("touches follow the same order", view(s, 2).z > view(s, 3).z)
+        assertEquals("all managed views stay at Z=0", 0f, view(s, 2).z, 0f)
+        assertEquals("all managed views stay at Z=0", 0f, view(s, 3).z, 0f)
+        val contentRoot = renderer.contentRoot()
+        assertTrue("touches and painting follow child order", contentRoot.indexOfChild(view(s, 2)) > contentRoot.indexOfChild(view(s, 3)))
     }
 
     private fun mask(host: FakeFrameHost, id: Int) {

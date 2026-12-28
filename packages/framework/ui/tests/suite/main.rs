@@ -13,6 +13,7 @@ mod controls;
 mod m4a_review_fixes;
 mod native;
 mod overlays;
+mod scroll_area_and_dynamic_measure;
 #[cfg(feature = "overlays")]
 mod positioning_form_history;
 #[cfg(feature = "overlays")]

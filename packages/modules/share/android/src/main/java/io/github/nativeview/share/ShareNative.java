@@ -1,14 +1,11 @@
 package io.github.nativeview.share;
 
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.IntentSender;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -21,17 +18,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Pure-Java Direct-FFI bridge for {@code packages/modules/share/android/jni/Core.cpp} (linked into
- * {@code libnv_android_shell.so}), enabling zero-Kotlin {@code android-view} APKs to present the
- * native Android ShareSheet ({@link Intent#createChooser}) with real {@link Intent#EXTRA_CHOSEN_COMPONENT}
- * completion and {@code onActivityResult} dismissal reporting.
- */
+/** Pure-Java Direct-FFI bridge for {@code packages/modules/share/android/jni/Core.cpp} (zero-Kotlin {@code android-view} APKs). */
 public final class ShareNative implements NativeShareHost.ActivityResultDelegate {
     private static final int MAX_CANCEL_TOMBSTONES = 256;
     private static final int MAX_RECENT_CHOSEN = 64;
     private static final String ACTION_CHOSEN_PREFIX = "io.github.nativeview.share.JAVA_CHOSEN";
     private static final String EXTRA_NV_REQUEST_CODE = "io.github.nativeview.share.REQUEST_CODE";
+    private static final byte[] SEND_ACTION_BYTES = "android.intent.action.SEND".getBytes(StandardCharsets.UTF_8);
 
     private static final Object STATIC_LOCK = new Object();
     private static ShareNative activeHost;
@@ -52,15 +45,10 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
 
     private final BroadcastReceiver chosenTargetReceiver = new BroadcastReceiver() {
         @Override
-        @SuppressWarnings("deprecation")
         public void onReceive(Context context, Intent intent) {
             if (intent == null || !chosenAction.equals(intent.getAction())) return;
             final int reqCode = intent.getIntExtra(EXTRA_NV_REQUEST_CODE, 0);
-            if (reqCode == 0) return;
-            final ComponentName chosen = Build.VERSION.SDK_INT >= 33
-                    ? intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT, ComponentName.class)
-                    : intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT);
-            onChooserTargetSelected(reqCode, chosen);
+            if (reqCode != 0) onChooserTargetSelected(reqCode, NativeShareHost.extractChosenComponent(intent));
         }
     };
 
@@ -70,14 +58,10 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
         this.mainHandler = this.mainLooper != null ? new Handler(this.mainLooper) : null;
         this.activityRef = activity != null ? new WeakReference<>(activity) : null;
         this.chosenAction = ACTION_CHOSEN_PREFIX + "." + System.identityHashCode(this);
-        registerChosenReceiver();
+        this.receiverRegistered = nativeHost.registerReceiverCompat(chosenTargetReceiver, chosenAction);
         NativeShareHost.registerActiveDelegate(this);
     }
 
-    /**
-     * Registers the pure-Java Share Direct-FFI host for {@code activity} and returns an
-     * {@link AutoCloseable} handle that tears down the registration on Activity destroy.
-     */
     public static AutoCloseable registerForActivity(Activity activity) {
         if (activity == null) return null;
         final ShareNative instance;
@@ -85,25 +69,13 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
             if (refCount == 0) {
                 final ShareNative created = new ShareNative(new NativeShareHost(activity), activity);
                 activeHost = created;
-                final int rc;
-                try {
-                    rc = nativeRegister();
-                } catch (UnsatisfiedLinkError e) {
-                    activeHost = null;
-                    created.dispose();
-                    return null;
-                }
-                if (rc < 0) {
-                    activeHost = null;
-                    created.dispose();
-                    return null;
-                }
+                int rc;
+                try { rc = nativeRegister(); } catch (UnsatisfiedLinkError e) { rc = -1; }
+                if (rc < 0) { activeHost = null; created.dispose(); return null; }
                 instance = created;
             } else {
                 instance = activeHost;
-                if (instance != null) {
-                    instance.onHostActivityAttached(activity);
-                }
+                if (instance != null) instance.onHostActivityAttached(activity);
             }
             refCount += 1;
         }
@@ -114,58 +86,32 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
         ShareNative toDispose = null;
         synchronized (STATIC_LOCK) {
             if (refCount == 0) return;
-            refCount -= 1;
-            if (refCount == 0) {
-                try {
-                    nativeUnregister();
-                } catch (UnsatisfiedLinkError ignored) {
-                }
+            if (--refCount == 0) {
+                try { nativeUnregister(); } catch (UnsatisfiedLinkError ignored) {}
                 toDispose = activeHost;
                 activeHost = null;
             }
         }
-        if (toDispose != null) {
-            toDispose.dispose();
-        } else if (instance != null) {
-            final Activity cur = NativeShareHost.currentHostActivity();
-            instance.onHostActivityAttached(cur);
-        }
+        if (toDispose != null) toDispose.dispose();
+        else if (instance != null) instance.onHostActivityAttached(NativeShareHost.currentHostActivity());
     }
 
     @Override
-    public void onHostActivityAttached(Activity activity) {
-        activityRef = activity != null ? new WeakReference<>(activity) : null;
-    }
+    public void onHostActivityAttached(Activity activity) { activityRef = activity != null ? new WeakReference<>(activity) : null; }
 
     @Override
     public boolean onHostActivityResult(int requestCode, int resultCode, Intent data) {
-        final boolean alreadyChosen;
-        synchronized (lock) {
-            alreadyChosen = recentlyChosenCodes.remove(requestCode);
-        }
-        if (alreadyChosen) {
-            return true;
-        }
         final Long reqId;
         synchronized (lock) {
+            if (recentlyChosenCodes.remove(requestCode)) return true;
             reqId = requestIdByCode.remove(requestCode);
-            if (reqId != null) {
-                codeByRequestId.remove(reqId);
-            }
+            if (reqId != null) codeByRequestId.remove(reqId);
         }
-        if (reqId == null) {
-            return false;
-        }
-        if (disposed) {
-            return true;
-        }
-        final int outcome = resultCode == Activity.RESULT_OK
-                ? NativeShareHost.OUTCOME_COMPLETED
-                : NativeShareHost.OUTCOME_DISMISSED;
-        final byte[] actBytes = outcome == NativeShareHost.OUTCOME_COMPLETED
-                ? "android.intent.action.SEND".getBytes(StandardCharsets.UTF_8)
-                : null;
-        completeNative(reqId, NativeShareHost.STATUS_OK, outcome, actBytes);
+        if (reqId == null) return false;
+        if (disposed) return true;
+        final boolean ok = resultCode == Activity.RESULT_OK;
+        completeNative(reqId, NativeShareHost.STATUS_OK, ok ? NativeShareHost.OUTCOME_COMPLETED : NativeShareHost.OUTCOME_DISMISSED,
+                ok ? SEND_ACTION_BYTES : null);
         return true;
     }
 
@@ -177,117 +123,62 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
             if (reqId != null) {
                 codeByRequestId.remove(reqId);
                 if (recentlyChosenCodes.size() >= MAX_RECENT_CHOSEN) {
-                    final Iterator<Integer> it = recentlyChosenCodes.iterator();
-                    if (it.hasNext()) {
-                        it.next();
-                        it.remove();
-                    }
+                    Iterator<Integer> it = recentlyChosenCodes.iterator();
+                    if (it.hasNext()) { it.next(); it.remove(); }
                 }
                 recentlyChosenCodes.add(requestCode);
             }
         }
         if (reqId == null) return;
-        String activityType = component != null ? component.flattenToShortString() : null;
-        if (activityType == null || activityType.isEmpty() || !ShareValidator.isValidActivityType(activityType)) {
-            activityType = "android.intent.action.SEND";
-        }
-        completeNative(
-                reqId,
-                NativeShareHost.STATUS_OK,
-                NativeShareHost.OUTCOME_COMPLETED,
-                activityType.getBytes(StandardCharsets.UTF_8));
+        String act = component != null ? component.flattenToShortString() : null;
+        byte[] actBytes = (act != null && !act.isEmpty() && ShareValidator.isValidActivityType(act))
+                ? act.getBytes(StandardCharsets.UTF_8) : SEND_ACTION_BYTES;
+        completeNative(reqId, NativeShareHost.STATUS_OK, NativeShareHost.OUTCOME_COMPLETED, actBytes);
     }
 
-    private int startShare(
-            long requestId,
-            String title,
-            String text,
-            String url,
-            List<String> filePaths,
-            String subject) {
-        if (disposed) {
-            return NativeShareHost.STATUS_CANCELLED;
-        }
-        if (!ShareValidator.isValidPayload(title, text, url, filePaths, subject)) {
-            return NativeShareHost.STATUS_INVALID_ARG;
-        }
+    private int startShare(long requestId, String title, String text, String url, List<String> filePaths, String subject, String staged) {
+        if (disposed) return NativeShareHost.STATUS_CANCELLED;
+        if (!ShareValidator.isValidPayload(title, text, url, filePaths, subject)) return NativeShareHost.STATUS_INVALID_ARG;
         final int reqCode = NativeShareHost.allocateRequestCode();
         Long superseded = null;
         synchronized (lock) {
-            if (disposed || cancelled.remove(requestId)) {
-                return NativeShareHost.STATUS_CANCELLED;
-            }
-            final Integer prevCode = codeByRequestId.put(requestId, reqCode);
-            if (prevCode != null) {
-                superseded = requestIdByCode.remove(prevCode);
-            }
+            if (disposed || cancelled.remove(requestId)) return NativeShareHost.STATUS_CANCELLED;
+            Integer prev = codeByRequestId.put(requestId, reqCode);
+            if (prev != null) superseded = requestIdByCode.remove(prev);
             requestIdByCode.put(reqCode, requestId);
         }
-        if (superseded != null) {
-            completeNative(superseded, NativeShareHost.STATUS_CANCELLED, 0, null);
-        }
+        if (superseded != null) completeNative(superseded, NativeShareHost.STATUS_CANCELLED, 0, null);
 
         final Runnable launch = () -> {
             final boolean active;
-            synchronized (lock) {
-                final Integer cur = codeByRequestId.get(requestId);
-                active = !disposed && cur != null && cur == reqCode;
-            }
-            if (!active) return;
-
-            final Activity refAct = activityRef != null ? activityRef.get() : null;
-            final Activity activity = refAct != null ? refAct : NativeShareHost.currentHostActivity();
-            final boolean useResultCode = activity != null && !activity.isFinishing() && !activity.isDestroyed();
-            final IntentSender chosenSender = createChosenIntentSender(reqCode);
-            final int status = nativeHost.launchShare(
-                    activity,
-                    useResultCode ? reqCode : 0,
-                    title,
-                    text,
-                    url,
-                    filePaths,
-                    subject,
-                    chosenSender);
-
+            synchronized (lock) { active = !disposed && Integer.valueOf(reqCode).equals(codeByRequestId.get(requestId)); }
+            if (!active) { nativeHost.discardAttachment(staged); return; }
+            Activity refAct = activityRef != null ? activityRef.get() : null;
+            Activity activity = refAct != null ? refAct : NativeShareHost.currentHostActivity();
+            boolean useResult = activity != null && !activity.isFinishing() && !activity.isDestroyed();
+            IntentSender sender = nativeHost.createChosenIntentSender(chosenAction, EXTRA_NV_REQUEST_CODE, reqCode);
+            int status = nativeHost.launchShare(activity, useResult ? reqCode : 0, title, text, url, filePaths, subject, sender);
             if (status != NativeShareHost.STATUS_OK) {
-                final boolean removed = removeIfMatching(requestId, reqCode);
-                if (removed) {
-                    completeNative(requestId, status, 0, null);
-                }
-                return;
-            }
-            if (!useResultCode) {
-                final boolean removed = removeIfMatching(requestId, reqCode);
-                if (removed) {
-                    completeNative(
-                            requestId,
-                            NativeShareHost.STATUS_OK,
-                            NativeShareHost.OUTCOME_COMPLETED,
-                            "android.intent.action.SEND".getBytes(StandardCharsets.UTF_8));
-                }
+                nativeHost.discardAttachment(staged);
+                if (removeIfMatching(requestId, reqCode)) completeNative(requestId, status, 0, null);
+            } else if (!useResult && removeIfMatching(requestId, reqCode)) {
+                completeNative(requestId, NativeShareHost.STATUS_OK, NativeShareHost.OUTCOME_COMPLETED, SEND_ACTION_BYTES);
             }
         };
-
         if (mainHandler != null && Looper.myLooper() != mainLooper) {
-            mainHandler.post(launch);
-        } else {
-            launch.run();
-        }
+            if (!mainHandler.post(launch)) { removeIfMatching(requestId, reqCode); return NativeShareHost.STATUS_CANCELLED; }
+        } else launch.run();
         return NativeShareHost.STATUS_OK;
     }
 
     private void cancelRequest(long requestId) {
         synchronized (lock) {
-            final Integer code = codeByRequestId.remove(requestId);
-            if (code != null) {
-                requestIdByCode.remove(code);
-            } else {
+            Integer code = codeByRequestId.remove(requestId);
+            if (code != null) requestIdByCode.remove(code);
+            else {
                 if (cancelled.size() >= MAX_CANCEL_TOMBSTONES) {
-                    final Iterator<Long> it = cancelled.iterator();
-                    if (it.hasNext()) {
-                        it.next();
-                        it.remove();
-                    }
+                    Iterator<Long> it = cancelled.iterator();
+                    if (it.hasNext()) { it.next(); it.remove(); }
                 }
                 cancelled.add(requestId);
             }
@@ -296,13 +187,10 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
 
     private boolean removeIfMatching(long requestId, int reqCode) {
         synchronized (lock) {
-            final Integer cur = codeByRequestId.get(requestId);
-            if (cur != null && cur == reqCode) {
-                codeByRequestId.remove(requestId);
-                requestIdByCode.remove(reqCode);
-                return true;
-            }
-            return false;
+            if (!Integer.valueOf(reqCode).equals(codeByRequestId.get(requestId))) return false;
+            codeByRequestId.remove(requestId);
+            requestIdByCode.remove(reqCode);
+            return true;
         }
     }
 
@@ -311,117 +199,55 @@ public final class ShareNative implements NativeShareHost.ActivityResultDelegate
         final List<Long> pending;
         synchronized (lock) {
             pending = new ArrayList<>(requestIdByCode.values());
-            requestIdByCode.clear();
-            codeByRequestId.clear();
-            recentlyChosenCodes.clear();
-            cancelled.clear();
+            requestIdByCode.clear(); codeByRequestId.clear(); recentlyChosenCodes.clear(); cancelled.clear();
         }
         NativeShareHost.unregisterActiveDelegate(this);
-        unregisterChosenReceiver();
-        for (Long reqId : pending) {
-            completeNative(reqId, NativeShareHost.STATUS_CANCELLED, 0, null);
-        }
-    }
-
-    private IntentSender createChosenIntentSender(int requestCode) {
-        try {
-            final Context ctx = nativeHost.appContext();
-            final Intent callback = new Intent(chosenAction)
-                    .setPackage(ctx.getPackageName())
-                    .putExtra(EXTRA_NV_REQUEST_CODE, requestCode);
-            final int flags = PendingIntent.FLAG_UPDATE_CURRENT
-                    | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-            final PendingIntent pi = PendingIntent.getBroadcast(ctx, requestCode, callback, flags);
-            return pi != null ? pi.getIntentSender() : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void registerChosenReceiver() {
-        try {
-            final Context ctx = nativeHost.appContext();
-            final IntentFilter filter = new IntentFilter(chosenAction);
-            if (Build.VERSION.SDK_INT >= 33) {
-                ctx.registerReceiver(chosenTargetReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                ctx.registerReceiver(chosenTargetReceiver, filter);
-            }
-            receiverRegistered = true;
-        } catch (Throwable ignored) {
-            receiverRegistered = false;
-        }
-    }
-
-    private void unregisterChosenReceiver() {
-        if (!receiverRegistered) return;
-        receiverRegistered = false;
-        try {
-            nativeHost.appContext().unregisterReceiver(chosenTargetReceiver);
-        } catch (Throwable ignored) {
-        }
+        if (receiverRegistered) { receiverRegistered = false; nativeHost.unregisterReceiverQuietly(chosenTargetReceiver); }
+        for (Long reqId : pending) completeNative(reqId, NativeShareHost.STATUS_CANCELLED, 0, null);
     }
 
     private static void completeNative(long requestId, int status, int outcome, byte[] activityType) {
-        try {
-            nativeCompleteShare(requestId, status, outcome, activityType);
-        } catch (UnsatisfiedLinkError ignored) {
-        }
+        try { nativeCompleteShare(requestId, status, outcome, activityType); } catch (UnsatisfiedLinkError ignored) {}
     }
 
-    private static String fromUtf8(byte[] bytes) {
-        return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8);
-    }
+    private static String fromUtf8(byte[] bytes) { return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8); }
 
     static int canShareFromNative() {
         final ShareNative host;
-        synchronized (STATIC_LOCK) {
-            host = activeHost;
-        }
+        synchronized (STATIC_LOCK) { host = activeHost; }
         return host != null && host.nativeHost.canShare() ? 1 : 0;
     }
 
-    static int shareFromNative(
-            long requestId,
-            byte[] title,
-            byte[] text,
-            byte[] url,
-            byte[][] filePaths,
-            byte[] subject) {
+    static int shareFromNative(long requestId, byte[] title, byte[] text, byte[] url, byte[][] filePaths,
+                               byte[] subject, byte[] fileName, byte[] mimeType, java.nio.ByteBuffer bytes) {
         final ShareNative host;
-        synchronized (STATIC_LOCK) {
-            host = activeHost;
-        }
+        synchronized (STATIC_LOCK) { host = activeHost; }
         if (host == null) return NativeShareHost.STATUS_UNSUPPORTED;
-        final List<String> files = new ArrayList<>(filePaths != null ? filePaths.length : 0);
-        if (filePaths != null) {
-            for (byte[] fp : filePaths) {
-                files.add(fp != null ? new String(fp, StandardCharsets.UTF_8) : "");
-            }
+        List<String> files = new ArrayList<>(filePaths != null ? filePaths.length : 0);
+        if (filePaths != null) for (byte[] fp : filePaths) files.add(fp != null ? new String(fp, StandardCharsets.UTF_8) : "");
+        String heading = fromUtf8(title), body = fromUtf8(text), link = fromUtf8(url), topic = fromUtf8(subject);
+        String staged = null;
+        if (fileName != null || mimeType != null || bytes != null) {
+            if (host.disposed) return NativeShareHost.STATUS_CANCELLED;
+            try {
+                staged = host.nativeHost.stageAttachment(heading, body, link, files, topic, fromUtf8(fileName), fromUtf8(mimeType), bytes);
+                files.add(staged);
+            } catch (android.content.ActivityNotFoundException ex) { return NativeShareHost.STATUS_UNSUPPORTED; }
+            catch (IllegalArgumentException ex) { return NativeShareHost.STATUS_INVALID_ARG; }
+            catch (java.io.IOException ex) { return NativeShareHost.STATUS_IO_ERROR; }
         }
-        return host.startShare(
-                requestId,
-                fromUtf8(title),
-                fromUtf8(text),
-                fromUtf8(url),
-                files,
-                fromUtf8(subject));
+        int status = host.startShare(requestId, heading, body, link, files, topic, staged);
+        if (status != NativeShareHost.STATUS_OK) host.nativeHost.discardAttachment(staged);
+        return status;
     }
 
     static void cancelFromNative(long requestId) {
         final ShareNative host;
-        synchronized (STATIC_LOCK) {
-            host = activeHost;
-        }
-        if (host != null) {
-            host.cancelRequest(requestId);
-        }
+        synchronized (STATIC_LOCK) { host = activeHost; }
+        if (host != null) host.cancelRequest(requestId);
     }
 
     private static native int nativeRegister();
-
     private static native void nativeUnregister();
-
     private static native void nativeCompleteShare(long requestId, int status, int outcome, byte[] activityType);
 }

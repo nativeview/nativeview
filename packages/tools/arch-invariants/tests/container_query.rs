@@ -122,8 +122,9 @@ fn container_query_layout_adds_zero_allocations() {
 fn scene_consumers_read_style_only_through_the_cascade() {
     /// Files that may read `StyleRules` resources directly.
     const STYLE_RULES_READERS: &[&str] = &[
-        // Definition and its lookup helper.
+        // Definition, lookup helper, and `@container` display-switch predicate.
         "packages/core/tables/src/interaction.rs",
+        "packages/core/tables/src/media.rs",
         "packages/core/tables/src/tables/resources/rules/codec.rs",
         "packages/core/tables/src/lib.rs",
     ];
@@ -137,6 +138,12 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "packages/backends/skia-desktop/src/",
         "hosts/skia-shell/src/",
     ];
+    /// `SemanticStyleOracle` default static fallback definition (moved from `core/tables` to
+    /// `core/engine` in `432366520d`): the only scene-consumer file allowed to call the static
+    /// base-only display helpers directly.
+    const ORACLE_DEFAULT_DISPLAY_READERS: &[&str] = &[
+        "packages/core/engine/src/semantics/mod.rs",
+    ];
     const BASE_DISPLAY_READS: &[&str] = &[
         "is_node_display_none(",
         "is_subtree_display_none(",
@@ -146,7 +153,6 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "node_clips_overflow(",
         "paint_of_box(",
     ];
-    let is_test = |rel: &str| rel.contains("/tests/") || rel.ends_with("tests.rs");
     // A free-function call: not a method (`.name(` / `SemanticStyleOracle::name(`), definition
     // (`fn name(`) or longer ident.
     let calls_free_fn = |src: &str, name: &str| {
@@ -162,8 +168,12 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     /// ratchet (a new read fails; a removed one must lower its count). Each either seeds a cascade
     /// fold, or is a known bypass tracked in `docs/BACKLOG.md`.
     const BASE_STYLE_ROW_READS: &[(&str, usize)] = &[
-        // Seeds every bypass-free fold inside `StyleCascade`.
-        ("packages/core/layout/src/scene/style_cascade.rs", 8),
+        // Seeds every bypass-free fold inside `StyleCascade` (split into `style_cascade/`).
+        ("packages/core/layout/src/scene/style_cascade/mod.rs", 11),
+        ("packages/core/layout/src/scene/style_cascade/borders.rs", 2),
+        ("packages/core/layout/src/scene/style_cascade/effective_box.rs", 1),
+        // `SemanticStyleOracle::visibility` default static fallback (moved in `432366520d`).
+        ("packages/core/engine/src/semantics/mod.rs", 1),
         // Sticky position + insets: base row, then one cascade visit.
         ("packages/core/layout/src/scene/hit/mod.rs", 1),
         // `layout_snapshot_of` / `visual_snapshot_of`: base snapshots callers fold patches onto.
@@ -171,18 +181,26 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         // Background fill: cascade visit first, base row only when no patch set it (`effective_background_fill_res`).
         ("packages/core/layout/src/scene/interaction.rs", 1),
     ];
-    // Matches both `row::<T>` and `try_row::<T>` (every `try_row::<T>` contains `row::<T>` once).
-    const BASE_ROW_READS: &[&str] = &[
-        "row::<Layout>",
-        "row::<NvLayout>",
-        "row::<LayoutTable>",
-        "row::<Visual>",
-    ];
+    // Matches both unqualified and path-qualified `row::<T>` / `try_row::<T>` reads of base
+    // `Layout` / `Visual` tables (e.g. `try_row::<nativeview_tables::tables::Layout>`).
+    let count_base_style_row_reads = |src: &str| -> usize {
+        src.match_indices("row::<")
+            .filter(|&(at, _)| {
+                let tail = &src[at + "row::<".len()..];
+                let Some(end) = tail.find('>') else {
+                    return false;
+                };
+                let ty = tail[..end].trim();
+                let leaf = ty.rsplit("::").next().unwrap_or(ty).trim();
+                matches!(leaf, "Layout" | "NvLayout" | "LayoutTable" | "Visual")
+            })
+            .count()
+    };
     let idx = repo_index();
     let mut offenders = Vec::new();
     for root in ["packages", "hosts"] {
         for rel in idx.rs_files_under(root) {
-            if is_test(&rel) {
+            if idx.is_test_tooling(&rel) {
                 continue;
             }
             let Some(src) = idx.read_text(&rel) else { continue };
@@ -192,7 +210,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                 offenders.push(format!("{rel}: reads StyleRules by hand"));
             }
             if SCENE_CONSUMERS.iter().any(|dir| rel.starts_with(dir)) {
-                let reads: usize = BASE_ROW_READS.iter().map(|r| src.matches(r).count()).sum();
+                let reads = count_base_style_row_reads(&src);
                 let audited = BASE_STYLE_ROW_READS
                     .iter()
                     .find(|(path, _)| *path == rel)
@@ -202,9 +220,11 @@ fn scene_consumers_read_style_only_through_the_cascade() {
                         "{rel}: {reads} base Layout/Visual row reads, audited {audited} (route new reads through the cascade; lower the count when one is removed)"
                     ));
                 }
-                for name in BASE_DISPLAY_READS {
-                    if calls_free_fn(&src, name) {
-                        offenders.push(format!("{rel}: base-only `{name}..)`"));
+                if !ORACLE_DEFAULT_DISPLAY_READERS.contains(&rel.as_str()) {
+                    for name in BASE_DISPLAY_READS {
+                        if calls_free_fn(&src, name) {
+                            offenders.push(format!("{rel}: base-only `{name}..)`"));
+                        }
                     }
                 }
             }

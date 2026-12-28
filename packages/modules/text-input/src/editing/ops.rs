@@ -371,7 +371,7 @@ pub(crate) fn apply_text_change(
     state.focus.ime_preedit = None;
     state.focus.ime_preedit_cursor = None;
     state.focus.uncontrolled_value = Some(new_value.clone());
-    state.focus.caret_byte_index = clamped;
+    state.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(clamped);
     state.focus.selection_anchor = clamped;
     state.bump_focus_gen();
     if let Some(committed) = composition_end {

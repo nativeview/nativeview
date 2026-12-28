@@ -20,20 +20,30 @@ pub const VIDEO_BIND_EVENT: &str = "nvvideoplayer";
 pub const VIDEO_SESSION_ATTR: &str = "data-nv-video-session";
 /// DOM attribute carrying a validated initial media URI for a session-less `<video>` element.
 pub const VIDEO_INITIAL_SRC_ATTR: &str = "data-nv-video-initial-src";
+/// DOM attribute signaling desired Picture-in-Picture state (`"1"` = enter, absent = exit).
+pub const VIDEO_PIP_ATTR: &str = "data-nv-video-pip";
+/// DOM attribute carrying the authoritative Picture-in-Picture request generation (`0` omitted).
+pub const VIDEO_PIP_GEN_ATTR: &str = "data-nv-video-pip-gen";
 
-const BIND_SYNC_WORDS: u32 =
-    (1u32 << VideoPlayer::SESSION_ID.word()) | (1u32 << VideoPlayer::INITIAL_SRC.word());
+const BIND_SYNC_WORDS: u32 = (1u32 << VideoPlayer::SESSION_ID.word())
+    | (1u32 << VideoPlayer::INITIAL_SRC.word())
+    | (1u32 << VideoPlayer::PIP.word())
+    | (1u32 << VideoPlayer::PIP_REQUEST_GEN.word());
 
-const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 3] = [
+const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 5] = [
     ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
     ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
     ["object-fit:fill;", "object-fit:fill;image-rendering:pixelated;"],
+    ["object-fit:none;", "object-fit:none;image-rendering:pixelated;"],
+    ["object-fit:scale-down;", "object-fit:scale-down;image-rendering:pixelated;"],
 ];
 
 const _: () = {
     assert!(VideoResizeMode::Contain as usize == 0);
     assert!(VideoResizeMode::Cover as usize == 1);
     assert!(VideoResizeMode::Fill as usize == 2);
+    assert!(VideoResizeMode::None as usize == 3);
+    assert!(VideoResizeMode::ScaleDown as usize == 4);
 };
 
 #[inline]
@@ -106,10 +116,18 @@ impl WebTableSystem for VideoWebSystem {
         if row.controls() {
             out.push_str(" controls");
         }
+        if row.pip() {
+            write_attr(VIDEO_PIP_ATTR, "1", out);
+        }
+        let pip_gen = row.pip_request_gen();
+        if pip_gen != 0 {
+            let mut gen_buf = [0u8; 10];
+            write_attr(VIDEO_PIP_GEN_ATTR, format_u32_ascii(pip_gen, &mut gen_buf), out);
+        }
         if let Ok(poster) = validate_media_uri(row.poster_uri(), MediaUriSchemePolicy::Web) {
             write_attr("poster", poster, out);
         }
-        let sid = row.session_id();
+        let sid = row.session_id().0;
         if sid == 0 {
             if let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web) {
                 write_attr("src", src, out);
@@ -125,6 +143,7 @@ impl WebTableSystem for VideoWebSystem {
             return;
         };
         out.push_str(video_inline_css(row.fit(), row.sampling()));
+        row.framing().write_css_position_and_view_box(out);
     }
 
     fn commit_node(
@@ -144,12 +163,24 @@ impl WebTableSystem for VideoWebSystem {
         } else {
             ctx.remove_attr(node, "controls");
         }
+        if row.pip() {
+            ctx.set_attr(node, VIDEO_PIP_ATTR, "1");
+        } else {
+            ctx.remove_attr(node, VIDEO_PIP_ATTR);
+        }
+        let pip_gen = row.pip_request_gen();
+        if pip_gen != 0 {
+            let mut gen_buf = [0u8; 10];
+            ctx.set_attr(node, VIDEO_PIP_GEN_ATTR, format_u32_ascii(pip_gen, &mut gen_buf));
+        } else {
+            ctx.remove_attr(node, VIDEO_PIP_GEN_ATTR);
+        }
         if let Ok(poster) = validate_media_uri(row.poster_uri(), MediaUriSchemePolicy::Web) {
             ctx.set_attr(node, "poster", poster);
         } else {
             ctx.remove_attr(node, "poster");
         }
-        let sid = row.session_id();
+        let sid = row.session_id().0;
         if sid == 0 {
             ctx.remove_attr(node, VIDEO_SESSION_ATTR);
             if let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web) {

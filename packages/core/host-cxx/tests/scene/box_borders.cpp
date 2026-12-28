@@ -129,11 +129,82 @@ void test_strict_validation_rejects_malformed() {
   CHECK(std::fabs(kBorderDoubleMinWidth - 1.5f) < 1e-5f);
 }
 
+void test_dash_pattern_decode_resolve_and_perimeter() {
+  const uint32_t meta = NV_STROKE_CAP_ROUND | (NV_DASH_ALIGN_EVEN << NV_BOX_BORDERS_DASH_ALIGN_SHIFT);
+  // Dash-only payload (flags == 0, 1 + 3 words).
+  const auto dash_only = decode_box_borders(to_bytes({0u, fbits(12.0f), fbits(6.0f), meta}));
+  CHECK(dash_only.has_value());
+  CHECK(!dash_only->has_sides() && !dash_only->has_ring() && dash_only->has_dash);
+  CHECK(dash_only->dash.on == 12.0f && dash_only->dash.off == 6.0f);
+  CHECK(dash_only->dash.cap == NV_STROKE_CAP_ROUND && dash_only->dash.align == NV_DASH_ALIGN_EVEN);
+
+  const auto res = resolve_box_borders(2.0f, 0xFF112233u, NV_BORDER_STYLE_DASHED, &*dash_only, false);
+  CHECK(res.has_dash && res.dash == dash_only->dash);
+  CHECK(std::fabs(res.uniform_width() - 2.0f) < 1e-6f);
+
+  // uniform_width respects BorderStyle::None -> 0.0f and returns min across non-uniform sides.
+  const auto res_none = resolve_box_borders(3.0f, 0xFFFFFFFFu, NV_BORDER_STYLE_NONE, nullptr, false);
+  CHECK(res_none.uniform_width() == 0.0f);
+
+  // Dash combined with sides + ring + semantic slots (max 19 words).
+  const uint32_t full_flags =
+      (0x01u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT) |
+      NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS;
+  const auto full = decode_box_borders(to_bytes({
+      full_flags,
+      fbits(2.0f), 0u, 0u, 0u, 0xFF112233u, 0u, 0u, 0u,
+      fbits(3.0f), 0u, 0u, 0u,
+      0x007F0001u, 0x007F007Fu, 0x007F007Fu,
+      fbits(10.0f), fbits(5.0f), NV_STROKE_CAP_SQUARE,
+  }));
+  CHECK(full.has_value() && full->has_dash && full->dash.cap == NV_STROKE_CAP_SQUARE);
+
+  // Strict dash rejection cases: -0.0, NaN, negative, 0+0, upper meta bits, cap > max.
+  CHECK(!decode_box_borders(to_bytes({0u, 0x80000000u, fbits(4.0f), 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(4.0f), 0x80000000u, 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(std::numeric_limits<float>::quiet_NaN()), fbits(4.0f), 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(-1.0f), fbits(4.0f), 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(0.0f), fbits(0.0f), 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(4.0f), fbits(4.0f), 0x8u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(4.0f), fbits(4.0f), 3u})).has_value());
+
+  // resolve_dash_pattern: cap compensation preserves path_on + path_off == v_on + v_off.
+  CHECK(!resolve_dash_pattern(NV_BORDER_STYLE_SOLID, 2.0f, 400.0f, false, {}).has_value());
+  CHECK(!resolve_dash_pattern(NV_BORDER_STYLE_DASHED, 0.0f, 400.0f, false, {}).has_value());
+  const auto def_d = resolve_dash_pattern(NV_BORDER_STYLE_DASHED, 2.0f, 400.0f, false, {});
+  CHECK(def_d.has_value() && std::fabs(def_d->on - 6.0f) < 1e-5f && std::fabs(def_d->off - 4.0f) < 1e-5f &&
+        def_d->cap == NV_STROKE_CAP_BUTT);
+  const auto round_d = resolve_dash_pattern(
+      NV_BORDER_STYLE_DASHED, 3.0f, 500.0f, true,
+      DashPattern{10.0f, 6.0f, NV_STROKE_CAP_ROUND, NV_DASH_ALIGN_RAW});
+  CHECK(round_d.has_value() && std::fabs(round_d->on - 7.0f) < 1e-5f && std::fabs(round_d->off - 9.0f) < 1e-5f);
+  CHECK(std::fabs((round_d->on + round_d->off) - 16.0f) < 1e-5f);
+  const auto short_r = resolve_dash_pattern(
+      NV_BORDER_STYLE_DASHED, 4.0f, 200.0f, true,
+      DashPattern{1.5f, 6.5f, NV_STROKE_CAP_ROUND, NV_DASH_ALIGN_RAW});
+  CHECK(short_r.has_value() && short_r->on == 0.0f && std::fabs(short_r->off - 8.0f) < 1e-5f);
+  const float perim = 317.5f;
+  const auto even_r = resolve_dash_pattern(
+      NV_BORDER_STYLE_DASHED, 2.0f, perim, true,
+      DashPattern{12.0f, 6.0f, NV_STROKE_CAP_ROUND, NV_DASH_ALIGN_EVEN});
+  CHECK(even_r.has_value());
+  const float period = even_r->on + even_r->off;
+  CHECK(std::fabs(std::round(perim / period) * period - perim) < 1e-3f);
+  CHECK(!resolve_dash_pattern(NV_BORDER_STYLE_DASHED, 2.0f, 200.0f, true, DashPattern{8.0f, 0.0f, 0u, 0u}).has_value());
+
+  // rrect_circular_perimeter: sharp, circle, capsule (continuous curve perimeter verified in runtime/box_shape.cpp).
+  CHECK(std::fabs(rrect_circular_perimeter(100.0f, 50.0f, 0.0f) - 300.0f) < 1e-4f);
+  const float circle_p = 2.0f * 3.14159265358979323846f * 50.0f;
+  CHECK(std::fabs(rrect_circular_perimeter(100.0f, 100.0f, 50.0f) - circle_p) < 1e-3f);
+  CHECK(rrect_circular_perimeter(0.0f, 50.0f, 10.0f) == 0.0f);
+}
+
 }  // namespace
 
 int main() {
   test_per_side_and_rtl_logical();
   test_decoupled_ring_and_semantic_skip();
   test_strict_validation_rejects_malformed();
+  test_dash_pattern_decode_resolve_and_perimeter();
   return g_failures ? 1 : 0;
 }

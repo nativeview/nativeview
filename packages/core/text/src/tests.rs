@@ -175,7 +175,7 @@ fn shaped_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_align(
             shaped_runs.glyphs.iter().zip(soft_positions.iter()).enumerate()
         {
             assert_eq!(sk.font_id, sf_id, "font_id mismatch at glyph {idx} for {text:?}");
-            assert_eq!(sk.glyph_id, sg_id, "glyph_id mismatch at glyph {idx} for {text:?}");
+            assert_eq!(sk.glyph_id.raw(), sg_id, "glyph_id mismatch at glyph {idx} for {text:?}");
             assert!(
                 (sk.x - sx).abs() <= 1.0 && (sk.y - sy).abs() <= 1.0,
                 "position mismatch >1px at glyph {idx} for {text:?}: shaped=({},{}) soft=({sx},{sy})",

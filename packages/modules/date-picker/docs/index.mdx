@@ -82,15 +82,13 @@ fn main() {
 }
 ```
 
-```swift title="Swift (SwiftUI standard pack or individual leaf)"
-import NativeViewSwiftUI
-import NativeViewStandardSwift
-// Or import NativeViewDatePickerSwiftUI and call registry.register(NvDatePickerOverlayComponent()).
+```swift title="Swift (iOS/macOS via NativeViewApple)"
+import NativeViewApple
 // NativeViewDatePickerApple also exports NvDatePickerDisplayView and NvDatePickerModel.
 
-let controller = try NvSurfaceController(
-    dylibPath: "/path/to/libmy_app.dylib",
-    components: NvStandardComponents.makeRegistry()
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "DatePickerDemo",
+    dylibPath: "/path/to/libmy_app.dylib"
 )
 ```
 
@@ -306,7 +304,7 @@ fn register_skia(registry: &mut nativeview_backend_skia::SkiaTableRegistry) {
 }
 ```
 
-Apple (`NativeViewDatePickerApple` / `NativeViewDatePickerSwiftUI`), Android Views (`NvDatePickerAndroidComponent`), Jetpack Compose (`NvDatePickerComposeComponent`), Flutter (`NvDatePickerFlutterOverlay`), Windows, GTK4, and Qt hosts register their module components through each host's native component registry.
+Apple (`NativeViewDatePickerApple`), Android Views (`NvDatePickerAndroidComponent`), Jetpack Compose (`NvDatePickerComposeComponent`), Flutter (`NvDatePickerFlutterOverlay`), Windows, GTK4, and Qt hosts register their module components through each host's native component registry.
 
 </LangOnly>
 

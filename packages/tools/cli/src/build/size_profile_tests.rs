@@ -407,6 +407,8 @@ fn minsizerel_dead_strip_cmake_args_and_xcode_size_settings() {
         static_app: false,
         frameworks: &["UIKit".to_owned()],
         link_flags: &[],
+        extra_framework_bundles: &[],
+        privacy_manifest_xml: None,
         app_manifest_path: Path::new("/repo/Cargo.toml"),
         app_package_name: "size-app",
         app_lib_name: "size_app",
@@ -580,12 +582,18 @@ fn apple_release_builds_enable_dead_strip_and_xcode_stripping_without_size_opt()
     assert!(mac_rel.contains(&"-DCMAKE_BUILD_TYPE=Release".to_owned()));
     assert!(mac_rel.contains(&"-DCMAKE_EXE_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
     assert!(mac_rel.contains(&"-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=-Wl,-dead_strip".to_owned()));
+    assert!(mac_rel.contains(&"-DNV_ALLOW_PRIVATE_APIS=OFF".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_C_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_CXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_OBJC_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned()));
+    assert!(mac_rel.contains(&"-DCMAKE_OBJCXX_FLAGS=-DNV_ALLOW_PRIVATE_APIS=0".to_owned()));
 
     let mac_dbg = cmake_configure_args(
         p("/sdk/hosts/macos-shell"), p("/t/b"), HostShell::Macos, BuildProfile::Debug,
         &[], p("/t/debug/libnv_runtime.a"), false, None, true, true,
     );
     assert!(!mac_dbg.iter().any(|a| a.contains("-Wl,-dead_strip")));
+    assert!(!mac_dbg.iter().any(|a| a.contains("NV_ALLOW_PRIVATE_APIS")));
 
     let sim_rel = ios_sim_cmake_configure_args(
         p("/sdk/hosts/ios-shell"), p("/t/b"), BuildProfile::Release,
@@ -605,6 +613,7 @@ fn apple_release_builds_enable_dead_strip_and_xcode_stripping_without_size_opt()
         bundle_id: "io.github.nativeview.rel", version: "0.1.0", build_number: None,
         min_ios: "17.0", team_id: None, info_plist_xml: "", entitlements_xml: None,
         pair_only: false, static_app: true, frameworks: &["UIKit".to_owned()], link_flags: &[],
+        extra_framework_bundles: &[], privacy_manifest_xml: None,
         app_manifest_path: p("/repo/Cargo.toml"), app_package_name: "rel-app",
         app_lib_name: "rel_app", cargo_target_dir: p("/repo/target"),
         framework_bundle_id: "io.github.nativeview.rel.nvapp", app: &app_section,

@@ -31,6 +31,24 @@ pub use presets_gen::{
 };
 pub use reflect::{ShaderReflection, UniformField, UniformFieldKind};
 
+/// Strips a Windows `\\?\` verbatim drive prefix (`\\?\C:\...`) when present, returning `raw`
+/// unchanged for UNC verbatim paths (`\\?\UNC\...`) and non-verbatim paths.
+#[must_use]
+#[inline]
+pub fn strip_windows_verbatim_drive(raw: &str) -> &str {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest;
+        }
+    }
+    raw
+}
+
 /// Bitmask selecting which [`ShaderSource`] backend targets to emit.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

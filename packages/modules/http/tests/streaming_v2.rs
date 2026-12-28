@@ -434,7 +434,7 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
             event: "token".into(),
             data: "hello 🦀\n world 日本語".into(),
             id: "42".into(),
-            retry_ms: Some(150),
+            retry_ms: Some(nativeview_http::SseRetryMs(150)),
         }
     );
 
@@ -443,7 +443,7 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
     assert_eq!(ev2.data, "second");
     // NUL id was ignored so `42` persisted; invalid retry ignored so `150` persisted.
     assert_eq!(ev2.id, "42");
-    assert_eq!(ev2.retry_ms, Some(150));
+    assert_eq!(ev2.retry_ms, Some(nativeview_http::SseRetryMs(150)));
     // Unterminated event must not dispatch on EOF.
     assert!(parser.next_event().is_none());
 
@@ -493,8 +493,8 @@ fn sse_parser_covers_bom_split_utf8_crlf_comments_retry_id_and_reconnect() {
         SseReconnectConfig {
             enabled: true,
             max_reconnects: 1,
-            default_retry_ms: 10,
-            max_retry_ms: 1_000,
+            default_retry_ms: nativeview_http::SseRetryMs(10),
+            max_retry_ms: nativeview_http::SseRetryMs(1_000),
         },
         cancel,
     )

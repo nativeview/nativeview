@@ -75,14 +75,10 @@ pub fn should_prevent_default_widget_key(
     }
 }
 
-/// Pure decision determining whether a close key calls `ev.prevent_default()`: exactly when the
-/// app dispatched the keydown and consumed it ([INV:close-request-single-path]: an unconsumed
-/// close key is the close request), i.e. a handler closed its own popup (a nested `Select` /
-/// `Combobox` / `Tooltip`), so Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an
-/// enclosing `<dialog closedby="any">`, and a TV remote's Back does not ALSO navigate browser
-/// history. A close key is `Escape` / `GoBack`, or one a key hook marked
-/// ([`WebKeyContext::close_request`]). An unconsumed one, an undispatched one (`None`) and an
-/// IME-composing one keep their native default action.
+/// Pure decision for whether a close key calls `ev.prevent_default()` ([INV:close-request-single-path]).
+/// Consumed `Escape`/`GoBack` or interceptor-marked close requests suppress the browser default
+/// (so Chromium's `CloseWatcher` does not dismiss an enclosing `<dialog>` too); unconsumed,
+/// undispatched (`None`), or IME-composing keys keep their native action.
 #[inline]
 pub fn should_prevent_default_close_key(
     key: &str,
@@ -118,62 +114,52 @@ pub fn should_prevent_default_consumed_button_key(
         && (key == "Enter" || (key == " " && !modifiers.shift()))
 }
 
-/// Host facts about one surface-scoped DOM `keydown` that its `ValidatedEvent` (key, code,
-/// modifiers, repeat, composing, `in_text_input`, target node, timestamp) does not carry.
+/// Host facts about one surface-scoped DOM `keydown` beyond `ValidatedEvent`.
 #[derive(Debug, Clone, Default)]
 pub struct WebKeyContext {
     /// Target is a native HTML `<button>` element.
     pub is_native_button: bool,
     /// Target is a multi-line text control (`<textarea>`, contenteditable).
     pub is_multiline_input: bool,
-    /// Arrow axes TV spatial navigation must leave alone (`ArrowOwnership::tv`: custom ARIA
-    /// widgets, native HTML controls like `<input type=radio>`/`<input type=range>`/`<select>`,
-    /// and `data-nv-spatial-nav="off"` subtrees).
+    /// Arrow axes TV spatial navigation must leave alone (`ArrowOwnership::tv`).
     pub owned_arrows: ArrowAxes,
-    /// Custom ARIA widget arrow axes (`ArrowOwnership::widget`) eligible for
-    /// [`should_prevent_default_widget_key`]; excludes native HTML controls so browser-native
-    /// radio / range / select arrow handling is never `preventDefault()`ed.
+    /// Custom ARIA widget arrow axes (`ArrowOwnership::widget`) for [`should_prevent_default_widget_key`].
     pub widget_arrows: ArrowAxes,
-    /// Set by an interceptor that passes on a key its platform uses as a close request (a TV
-    /// remote's vendor Back): the app consuming it then suppresses the browser default, like
-    /// `Escape` ([`should_prevent_default_close_key`]).
+    /// Set by an interceptor for a platform close key (e.g. TV remote Back).
     pub close_request: bool,
-    /// A page handler already `preventDefault()`ed this key before the surface saw it: navigation
-    /// interceptors (TV spatial focus) stand back instead of fighting the page.
+    /// A page handler already `preventDefault()`ed this key before the surface saw it.
     pub page_prevented: bool,
-    /// Set by a pass-through interceptor (e.g. `nativeview-shortcuts-web`) that wants the browser's
-    /// default action suppressed synchronously (`ev.prevent_default()`) while still dispatching
-    /// `KeyDown` to the app.
+    /// Set by a pass-through interceptor (e.g. shortcuts) to call `ev.prevent_default()` synchronously.
     pub prevent_default: bool,
-    /// Mount root of the surface this key is scoped to (shared with the listener: no JS handle
-    /// is cloned per key).
+    /// Mount root of the surface this key is scoped to.
     #[cfg(target_arch = "wasm32")]
     pub surface_root: Option<std::rc::Rc<web_sys::Element>>,
 }
 
-/// One key down as the key hooks see it: the facts the live listener gathers from the DOM, or a
-/// synthetic key down (a gamepad's Back button, tests, benches, recorded input).
+/// One key down as the key hooks see it (live DOM listener or synthetic replay).
 #[derive(Debug, Clone, Default)]
 pub struct WebKeyDown<'a> {
-    /// W3C UI Events `KeyboardEvent.key` string (e.g. `"Enter"`, `"ArrowDown"`, `"a"`).
+    /// W3C `KeyboardEvent.key` string.
     pub key: &'a str,
-    /// W3C UI Events physical `KeyboardEvent.code` string (e.g. `"KeyA"`, `"Escape"`).
+    /// W3C physical `KeyboardEvent.code` string.
     pub code: &'a str,
-    /// Legacy DOM `KeyboardEvent.keyCode` integer (e.g. `229` for IME composition).
+    /// Legacy DOM `KeyboardEvent.keyCode` (`229` during IME composition).
     pub key_code: u32,
     /// Modifier bits (`EventFlags::MOD_*`).
     pub modifiers: EventFlags,
-    /// Whether this event is an auto-repeat from a held key.
+    /// Auto-repeat from a held key.
     pub repeat: bool,
-    /// Whether the keydown occurred during an active IME composition session.
+    /// Active IME composition session.
     pub is_composing: bool,
-    /// Target is a text-editing control (`<input>` text-like, `<textarea>`, contenteditable).
+    /// Target is an editable text control (`<input>`, `<textarea>`, contenteditable).
     pub in_text_input: bool,
-    /// Nearest `data-nv-id` ancestor of the target (the focused node).
+    /// Target is an interactive activation control (`<button>`, `<a href>`, ARIA widget, etc.).
+    pub in_interactive_control: bool,
+    /// Nearest `data-nv-id` ancestor of the target.
     pub target_node: Option<NodeId>,
     /// Monotonic event timestamp in microseconds.
     pub timestamp_us: u64,
-    /// Host-gathered DOM context flags accompanying this keydown.
+    /// Host-gathered DOM context flags.
     pub cx: WebKeyContext,
 }
 
@@ -190,6 +176,7 @@ impl<'a> WebKeyDown<'a> {
             (self.repeat, EventFlags::MOD_REPEAT),
             (self.is_composing, EventFlags::COMPOSING),
             (self.in_text_input, EventFlags::IN_TEXT_INPUT),
+            (self.in_interactive_control, EventFlags::IN_INTERACTIVE_CONTROL),
         ] {
             if on {
                 flags |= flag;
@@ -259,7 +246,10 @@ impl WebKeyHooks {
         let mut batch = std::mem::take(&mut *self.batch.borrow_mut());
         key.write(surface, &mut batch);
         let mut cx = key.cx.clone();
-        let ev = batch.as_validated().get(0).expect("one key down was written");
+        let Some(ev) = batch.as_validated().get(0) else {
+            *self.batch.borrow_mut() = batch;
+            return Self::app_consumed(key, &cx, app());
+        };
         let mut outcome = InterceptorChain::intercept_shared(&self.interceptors, &ev, &mut cx);
         if !outcome.is_consumed() {
             outcome = match app() {
@@ -341,16 +331,37 @@ pub(crate) fn remove_hook<T: ?Sized>(chain: &RefCell<InputChain<T>>, id: InputHo
     removed.is_some()
 }
 
-/// Returns `true` for `<input type>` values that edit text with a caret (excluding non-text
-/// controls such as `checkbox`, `radio`, `range`, buttons, `file`, `color`, `hidden`).
+/// Returns `true` when the focused DOM element is an interactive activation control whose own
+/// `Enter`/`Space` activation must not be stolen by page-wide shortcuts unless opted in.
+#[inline]
+pub fn is_interactive_activation_element(
+    tag: &str,
+    input_type: Option<&str>,
+    role: Option<&str>,
+    has_href: bool,
+) -> bool {
+    const INPUT_TYPES: &[&str] = &["button", "submit", "reset", "image", "checkbox", "radio"];
+    const ROLES: &[&str] = &[
+        "button", "link", "switch", "checkbox", "radio", "tab", "menuitem", "option", "treeitem",
+        "combobox",
+    ];
+    tag.eq_ignore_ascii_case("BUTTON")
+        || tag.eq_ignore_ascii_case("SUMMARY")
+        || tag.eq_ignore_ascii_case("SELECT")
+        || (tag.eq_ignore_ascii_case("A") && has_href)
+        || (tag.eq_ignore_ascii_case("INPUT")
+            && input_type.is_some_and(|t| INPUT_TYPES.iter().any(|k| t.eq_ignore_ascii_case(k))))
+        || role.is_some_and(|r| ROLES.iter().any(|k| r.eq_ignore_ascii_case(k)))
+}
+
+/// Returns `true` for `<input type>` values that edit text with a caret.
 #[inline]
 pub fn is_text_like_input_type(input_type: &str) -> bool {
-    ![
+    const NON_TEXT: &[&str] = &[
         "checkbox", "radio", "range", "button", "submit", "reset", "image", "file", "color",
         "hidden",
-    ]
-    .iter()
-    .any(|t| input_type.eq_ignore_ascii_case(t))
+    ];
+    !NON_TEXT.iter().any(|t| input_type.eq_ignore_ascii_case(t))
 }
 
 /// Parses a `data-nv-id` attribute value; the null node (index `0`) and garbage yield `None`.
@@ -471,6 +482,13 @@ mod wasm {
         let (key, code) = (ke.key(), ke.code());
         let (in_text_input, is_multiline_input) =
             el.as_ref().map_or((false, false), editable_control_kind);
+        let in_interactive_control = el.as_ref().is_some_and(|e| {
+            let input_type = e.dyn_ref::<web_sys::HtmlInputElement>().map(web_sys::HtmlInputElement::type_);
+            let role = e.get_attribute("role");
+            super::is_interactive_activation_element(
+                &e.tag_name(), input_type.as_deref(), role.as_deref(), e.has_attribute("href"),
+            )
+        });
         let ownership = el.as_ref().map_or(ArrowOwnership::default(), arrow_ownership);
         let down = WebKeyDown {
             key: &key,
@@ -486,6 +504,7 @@ mod wasm {
             repeat: ke.repeat(),
             is_composing: ke.is_composing(),
             in_text_input,
+            in_interactive_control,
             target_node: chain.first().map(|&(id, _)| id),
             timestamp_us: now_us().0,
             cx: WebKeyContext {
@@ -509,82 +528,61 @@ mod wasm {
         routed_key_disposition(disposition, ke.default_prevented())
     }
 
-    /// The app's part of a live key down: pre-app control hooks, widget `preventDefault()` rules,
-    /// and the app's `KeyDown`. Returns the app's [`KeyOutcome`] (`None`: not reported).
+    fn dispatch_key_plugins(
+        plugins: &[Arc<dyn WebTableEntry>], ev: &web_sys::Event, target: Option<&web_sys::Element>,
+        chain: &[(NodeId, web_sys::Element)], sinks: &EventSinks, down: &WebKeyDown<'_>, after_app: bool,
+    ) -> bool {
+        if plugins.is_empty() { return false; }
+        let mut ctx = WebKeyBeforeAppCtx { ev, target, chain, sinks: WebRootEventSinks { inner: sinks.clone() }, down };
+        for sys in plugins {
+            let handled = if after_app { sys.handle_key_after_app(&mut ctx) } else { sys.handle_key_before_app(&mut ctx) };
+            if handled {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The app's part of a live key down: pre-app hooks, widget `preventDefault()`, app `KeyDown`,
+    /// and post-app control defaults when not prevented.
     fn app_key_down(
-        ev: &web_sys::Event,
-        el: Option<&web_sys::Element>,
-        root: &web_sys::Element,
-        chain: &[(NodeId, web_sys::Element)],
-        sinks: &EventSinks,
-        controls: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>,
-        down: &WebKeyDown<'_>,
+        ev: &web_sys::Event, el: Option<&web_sys::Element>, root: &web_sys::Element,
+        chain: &[(NodeId, web_sys::Element)], sinks: &EventSinks,
+        controls: &Rc<RefCell<Vec<Arc<dyn WebTableEntry>>>>, down: &WebKeyDown<'_>,
     ) -> Option<KeyOutcome> {
         let flags = down.flags();
         let plugins: Vec<Arc<dyn WebTableEntry>> = controls.borrow().clone();
-        if !plugins.is_empty() {
-            let mut ctx = WebKeyBeforeAppCtx {
-                ev,
-                target: el,
-                chain,
-                sinks: WebRootEventSinks {
-                    inner: sinks.clone(),
-                },
-                down,
-            };
-            for sys in &plugins {
-                if sys.handle_key_before_app(&mut ctx) {
-                    return Some(KeyOutcome::Consumed);
-                }
-            }
-        }
-
-        let key_hit =
-            sinks.find(chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
+        if dispatch_key_plugins(&plugins, ev, el, chain, sinks, down, false) { return Some(KeyOutcome::Consumed); }
+        let key_hit = sinks.find(chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
         let nearest_summary_matches = key_hit.is_some_and(|(_, key_el)| {
-            el.and_then(|target_el| {
-                target_el.closest("a[href],button,input,select,textarea,summary").ok().flatten()
-            })
-            .is_some_and(|nearest| {
-                nearest.tag_name().eq_ignore_ascii_case("SUMMARY")
-                    && root.contains(Some(&nearest))
-                    && key_el.is_same_node(Some(&nearest))
-            })
+            el.and_then(|e| e.closest("a[href],button,input,select,textarea,summary").ok().flatten())
+                .is_some_and(|n| n.tag_name().eq_ignore_ascii_case("SUMMARY") && root.contains(Some(&n)) && key_el.is_same_node(Some(&n)))
         });
         let target_tag = el.map(|e| e.tag_name()).unwrap_or_default();
         let target_role = el.and_then(|e| e.get_attribute("role"));
-        let widget_prevent = should_prevent_default_widget_key(
-            down.key,
-            flags,
-            down.in_text_input,
-            &target_tag,
-            target_role.as_deref(),
-            nearest_summary_matches,
-            down.cx.widget_arrows,
-            key_hit.is_some(),
-        );
-        if widget_prevent {
+        if should_prevent_default_widget_key(down.key, flags, down.in_text_input, &target_tag, target_role.as_deref(), nearest_summary_matches, down.cx.widget_arrows, key_hit.is_some()) {
             ev.prevent_default();
         }
-        let target_id = key_hit.or_else(|| chain.first()).map_or(NodeId::ROOT, |&(id, _)| id);
-        sinks.dispatch_key_down(TimestampUs(down.timestamp_us), target_id, down.key, down.code, flags, down.key_code)
+        // Preserve the deepest DOM target (`chain.first()`) so bubbling ancestor `KeyDown`
+        // listeners (such as `AlertDialog` Tab traps) observe the actual focused descendant via
+        // `cx.target()` even when that descendant has no `KeyDown` listener of its own.
+        let target_id = chain.first().or(key_hit).map_or(NodeId::ROOT, |&(id, _)| id);
+        let outcome = sinks.dispatch_key_down(TimestampUs(down.timestamp_us), target_id, down.key, down.code, flags, down.key_code);
+        if !outcome.is_some_and(KeyOutcome::prevents_default) && dispatch_key_plugins(&plugins, ev, el, chain, sinks, down, true) {
+            return Some(KeyOutcome::Consumed);
+        }
+        outcome
     }
 }
 
 impl crate::WebBackend {
-    /// Reports the app's [`KeyOutcome`] for the key down of the batch just dispatched
-    /// (`ReactiveSurface::take_key_outcome`). Hosts call it right after dispatching the events
-    /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
-    /// listener decides `preventDefault()` (the app's `prevent_default()`, a consumed `Escape`)
-    /// and runs the key default actions from it; the browser itself raises the native close
-    /// request.
+    /// Reports the app's [`KeyOutcome`] for the just-dispatched keydown so the DOM listener
+    /// decides `preventDefault()` and default actions.
     pub fn report_key_outcome(&self, outcome: KeyOutcome) {
         self.event_state.borrow_mut().app_key_outcome = Some(outcome);
     }
 
-    /// Registers a `keydown` interceptor. Interceptors run in registration order after IME
-    /// suppression and surface scoping, before Enter-submit and the app's `KeyDown`; the first
-    /// consuming one stops dispatch.
+    /// Registers a `keydown` interceptor (runs in registration order before the app's `KeyDown`).
     pub fn add_key_interceptor(
         &mut self,
         interceptor: impl InputInterceptor<WebKeyContext> + 'static,
@@ -595,8 +593,7 @@ impl crate::WebBackend {
         id
     }
 
-    /// Registers a `keydown` default action: they run in registration order on a key down the
-    /// app did not consume (HTML CloseWatcher order); the first consuming one stops.
+    /// Registers a `keydown` default action (runs in registration order when unconsumed).
     pub fn add_key_default_action(
         &mut self,
         action: impl DefaultAction<WebKeyContext> + 'static,
@@ -607,31 +604,27 @@ impl crate::WebBackend {
         id
     }
 
-    /// Unregisters an interceptor (also from inside a running one); `false` when unknown.
+    /// Unregisters an interceptor; `false` when unknown.
     pub fn remove_key_interceptor(&mut self, id: InputHookId) -> bool {
         let removed = remove_hook(&self.key_hooks.interceptors, id);
         self.sync_dom_listeners();
         removed
     }
 
-    /// Unregisters a default action (also from inside a running one); `false` when unknown.
+    /// Unregisters a default action; `false` when unknown.
     pub fn remove_key_default_action(&mut self, id: InputHookId) -> bool {
         let removed = remove_hook(&self.key_hooks.default_actions, id);
         self.sync_dom_listeners();
         removed
     }
 
-    /// Runs one key down through the key hooks in the live listener's order (the same code):
-    /// interceptors, then `app` unless one consumed it (its [`KeyOutcome`], `None`: unreported),
-    /// then default actions unless the app consumed it (`prevent_default()` or a consumed close
-    /// key prevents the default). Zero allocations once warm.
+    /// Runs one key down through interceptors, `app`, and default actions (0-alloc once warm).
     pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<KeyOutcome>) -> Disposition {
         nativeview_tables::usage::KEY_EVENTS.mark();
         self.key_hooks.run(self.surface_id.get(), key, app)
     }
 
-    /// A handle that sends synthetic key downs through the hooks and the app (see
-    /// [`WebKeyDispatcher`]); it does not keep this backend's hooks alive.
+    /// Handle sending synthetic key downs through this backend's key hooks and app.
     pub fn key_dispatcher(&self) -> WebKeyDispatcher {
         WebKeyDispatcher { hooks: std::rc::Rc::downgrade(&self.key_hooks), sinks: self.event_sinks() }
     }

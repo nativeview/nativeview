@@ -211,8 +211,13 @@ void set_view_transform(NvPlatformView *view, const nv::host::Transform2D &trans
                                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
   }
-#endif
   if (!CATransform3DEqualToTransform(layer.transform, next)) layer.transform = next;
+#else
+  // On iOS 26+, `UIVisualEffectView` with `UIGlassEffect` tracks its view transform in
+  // `UIView.transform3D` independently of `layer.transform`, so mutating `layer.transform` leaves
+  // `view.transform3D` (and frame/compositing/accessibility) stuck on its initial transform.
+  if (!CATransform3DEqualToTransform(view.transform3D, next)) view.transform3D = next;
+#endif
   const bool sub_changed = !CATransform3DEqualToTransform(layer.sublayerTransform, next_sub);
   if (sub_changed) layer.sublayerTransform = next_sub;
   const BOOL next_double_sided = transform.is_backface_hidden() ? NO : YES;
@@ -239,14 +244,22 @@ void sync_sublayer_transform_on_attach(NvPlatformView *view) {
   if (!CATransform3DEqualToTransform(sub_layer.sublayerTransform, composed)) sub_layer.sublayerTransform = composed;
 }
 
+static CATransform3D effective_layer_transform(CALayer *layer) {
+#if !TARGET_OS_OSX
+  if ([layer.delegate isKindOfClass:[UIView class]]) {
+    return ((UIView *)layer.delegate).transform3D;
+  }
+#endif
+  return layer.transform;
+}
+
 bool view_is_backface_culled(NvPlatformView *view) noexcept {
   if (view == nil) return false;
   CALayer *layer = view.layer;
   if (layer == nil || layer.doubleSided) return false;
-  nv::host::Mat4 cum = from_ca(layer.transform);
+  nv::host::Mat4 cum = from_ca(effective_layer_transform(layer));
   CALayer *cur = layer;
-  for (int depth = 0; depth < 8 && cur.superlayer != nil; ++depth) {
-    CALayer *sup = cur.superlayer;
+  for (CALayer *sup = cur.superlayer; sup != nil; cur = sup, sup = cur.superlayer) {
     if (!CATransform3DIsIdentity(sup.sublayerTransform)) {
       const CGFloat sup_ax = sup.bounds.size.width * sup.anchorPoint.x;
       const CGFloat sup_ay = sup.bounds.size.height * sup.anchorPoint.y;
@@ -258,13 +271,57 @@ bool view_is_backface_culled(NvPlatformView *view) noexcept {
       // A `preserve-3d` layer already folded its parent's `sublayerTransform`, so stop before double-applying.
       if (objc_getAssociatedObject(sup, &kPreserve3dFlagKey) != nil) break;
     }
-    if (!CATransform3DIsIdentity(sup.transform)) {
-      cum = from_ca(sup.transform) * cum;
+    const CATransform3D sup_t = effective_layer_transform(sup);
+    if (!CATransform3DIsIdentity(sup_t)) {
+      cum = from_ca(sup_t) * cum;
     }
-    cur = sup;
   }
   return cum.is_backface(0.0f, 0.0f);
 }
+
+#if TARGET_OS_OSX
+bool untransform_point_for_subview(
+    NSView *_Nullable view, NSPoint point_in_superview, NSPoint *_Nonnull out_in_superview) noexcept {
+  if (view == nil) return false;
+  if (view_is_backface_culled(view)) return false;
+  CALayer *layer = view.layer;
+  NSView *superview = view.superview;
+  CALayer *sup = superview != nil ? superview.layer : nil;
+  const bool has_own = layer != nil && !CATransform3DIsIdentity(layer.transform);
+  // A `preserve-3d` view folds its superview's `sublayerTransform` into its own `sublayerTransform`
+  // for its children, so only non-`preserve-3d` views unproject `sup.sublayerTransform` here.
+  const bool is_preserve_3d = layer != nil && objc_getAssociatedObject(layer, &kPreserve3dFlagKey) != nil;
+  const bool has_sub = sup != nil && !CATransform3DIsIdentity(sup.sublayerTransform) && !is_preserve_3d;
+  if (!has_own && !has_sub) {
+    *out_in_superview = point_in_superview;
+    return true;
+  }
+  const NSRect f = view.frame;
+  const CGPoint a = layer != nil ? layer.anchorPoint : CGPointMake(0.5, 0.5);
+  const float fx = static_cast<float>(f.origin.x), fy = static_cast<float>(f.origin.y);
+  const float ax = static_cast<float>(a.x * f.size.width), ay = static_cast<float>(a.y * f.size.height);
+  nv::host::Mat4 m = nv::host::Mat4::translation(fx, fy, 0.0f);
+  if (has_own) {
+    m = m * nv::host::Mat4::translation(ax, ay, 0.0f) * from_ca(layer.transform) *
+        nv::host::Mat4::translation(-ax, -ay, 0.0f);
+  }
+  if (has_sub) {
+    const NSRect sb = superview.bounds;
+    const float sax = static_cast<float>(sb.origin.x + sup.anchorPoint.x * sb.size.width);
+    const float say = static_cast<float>(sb.origin.y + sup.anchorPoint.y * sb.size.height);
+    const nv::host::Mat4 m_sub = nv::host::Mat4::translation(sax, say, 0.0f) *
+                                 from_ca(sup.sublayerTransform) *
+                                 nv::host::Mat4::translation(-sax, -say, 0.0f);
+    m = m_sub * m;
+  }
+  float ux = 0.0f, uy = 0.0f;
+  if (!m.unproject_2d(static_cast<float>(point_in_superview.x), static_cast<float>(point_in_superview.y), ux, uy)) {
+    return false;
+  }
+  *out_in_superview = NSMakePoint(static_cast<CGFloat>(fx + ux), static_cast<CGFloat>(fy + uy));
+  return true;
+}
+#endif
 
 void mirror_layer_geometry(CALayer *sibling, CALayer *layer) {
   if (sibling == nil || layer == nil) return;
@@ -282,7 +339,8 @@ void mirror_layer_geometry(CALayer *sibling, CALayer *layer) {
   if (!CGRectEqualToRect(sibling.bounds, bounds)) sibling.bounds = bounds;
   if (!CGPointEqualToPoint(sibling.anchorPoint, anchor)) sibling.anchorPoint = anchor;
   if (!CGPointEqualToPoint(sibling.position, position)) sibling.position = position;
-  if (!CATransform3DEqualToTransform(sibling.transform, layer.transform)) sibling.transform = layer.transform;
+  const CATransform3D src_transform = effective_layer_transform(layer);
+  if (!CATransform3DEqualToTransform(sibling.transform, src_transform)) sibling.transform = src_transform;
   if (!CATransform3DEqualToTransform(sibling.sublayerTransform, layer.sublayerTransform)) {
     sibling.sublayerTransform = layer.sublayerTransform;
   }

@@ -21,8 +21,16 @@
 namespace nv::video_windows {
 
 #if defined(_WIN32)
+constexpr UINT kMsgApplyPresentation = WM_APP + 0x41;
+
 [[nodiscard]] abi::MfpCreateMediaPlayerFn get_mfplay_create_player() noexcept;
-[[nodiscard]] DWORD to_mf_aspect_mode(uint32_t fit) noexcept;
+[[nodiscard]] DWORD to_mf_aspect_mode(const nv::media_fit::Framing& framing) noexcept;
+void apply_mf_framing(abi::IMFPMediaPlayer* player, HWND parent_hwnd, HWND video_hwnd,
+                      uint32_t nat_w, uint32_t nat_h,
+                      const nv::media_fit::Framing& framing, bool is_attached) noexcept;
+struct WinVideoSession;
+void dispatch_presentation_update(const std::shared_ptr<WinVideoSession>& s,
+                                  uint64_t expected_gen) noexcept;
 
 struct PlayerMetrics {
   bool has_pos = false;
@@ -56,10 +64,13 @@ struct WinVideoSession {
   bool pending_play = false;
   bool has_pending_seek = false;
   uint64_t pending_seek_ms = 0u;
-  uint32_t fit = NV_VIDEO_RESIZE_MODE_CONTAIN;
+  nv::media_fit::Framing framing{NV_IMAGE_FIT_CONTAIN};
   void* host_hwnd = nullptr;
+  bool is_attached = false;
+  std::atomic<uint64_t> attach_gen{0u};
 #if defined(_WIN32)
   HWND bound_hwnd = nullptr;
+  HWND video_hwnd = nullptr;
   bool creating_player = false;
   abi::IMFPMediaPlayer* player = nullptr;
   abi::IMFPMediaPlayerCallback* callback = nullptr;

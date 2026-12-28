@@ -58,7 +58,7 @@ fn multiline_enter_inserts_line_break_over_the_selection_with_post_edit_selectio
     assert!(press(&mut session, enter(), None, ModifiersState::empty()));
 
     assert_eq!(value(&session, NOTES), "hel\n");
-    assert_eq!(ti.focus_state().caret_byte_index, 4);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 4);
     let app = session.app();
     assert_eq!(app.text_changes, vec![(NOTES, "hel\n".to_owned())]);
     // The Change carries the post-edit selection atomically (no separate SelectionChange).
@@ -70,7 +70,7 @@ fn multiline_enter_inserts_line_break_over_the_selection_with_post_edit_selectio
     // Shift+Enter is a line break too; the caret follows it.
     assert!(press(&mut session, enter(), None, shift));
     assert_eq!(value(&session, NOTES), "hel\n\n");
-    assert_eq!(ti.focus_state().caret_byte_index, 5);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 5);
 }
 
 #[test]

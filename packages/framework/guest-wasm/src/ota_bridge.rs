@@ -256,6 +256,14 @@ impl NvApp for OtaGuestNvApp {
         self.live_mut().map_or(KeyOutcome::Consumed, |g| g.take_key_outcome())
     }
 
+    fn take_default_prevented(&mut self) -> bool {
+        self.live_mut().is_some_and(|g| g.take_default_prevented())
+    }
+
+    fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) {
+        if let Some(g) = self.live_mut() { g.set_host_text_measurer(measurer); }
+    }
+
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
         if let Some(g) = self.live_mut() { g.drain_pointer_capture_requests(sink); }
     }

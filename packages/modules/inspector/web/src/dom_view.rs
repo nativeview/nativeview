@@ -178,7 +178,8 @@ fn parse_px(cs: &web_sys::CssStyleDeclaration, prop: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
-fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool {
+/// Returns `true` when `el`'s parent has a flex or grid computed `display` value.
+pub fn parent_is_flex_or_grid(win: &web_sys::Window, el: &web_sys::Element) -> bool {
     let Some(parent) = el.parent_element() else {
         return false;
     };

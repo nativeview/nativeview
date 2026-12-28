@@ -8,6 +8,7 @@ use std::thread;
 
 use nativeview_resources::external_frame::{
     CpuFrameDesc, ExternalFrameError, ExternalFrameLease, ExternalTextureId, FrameBackingKind,
+    FrameSourceId,
     FrameBackpressureGate, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
     LatestFrameSlot, NvFramePlane, NvMappedPlane, NvVideoFrame, NV_FRAME_FLAG_CPU_MAPPABLE,
     NV_FRAME_FLAG_GPU_BACKED, NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_VERSION,
@@ -109,7 +110,7 @@ fn external_texture_id_and_cpu_frame_mapping_work() {
         color_range: FrameColorRange::Video,
         rotation_deg: 0,
         mirrored: true,
-        source_id: 3,
+        source_id: FrameSourceId(3),
         timestamp_ns: 1_000,
         frame_seq: 9,
         planes: [
@@ -394,7 +395,7 @@ fn odd_dimensions_and_per_plane_chroma_stride_validation() {
                 color_range: FrameColorRange::Video,
                 rotation_deg: 0,
                 mirrored: false,
-                source_id: 1,
+                source_id: FrameSourceId(1),
                 timestamp_ns: 1,
                 frame_seq: 1,
                 planes: [
@@ -429,7 +430,7 @@ fn odd_dimensions_and_per_plane_chroma_stride_validation() {
                 color_range: FrameColorRange::Video,
                 rotation_deg: 0,
                 mirrored: false,
-                source_id: 2,
+                source_id: FrameSourceId(2),
                 timestamp_ns: 2,
                 frame_seq: 2,
                 planes: [
@@ -661,7 +662,7 @@ fn multithreaded_cpu_frame_backing_clone_map_and_drop_stress() {
             color_range: FrameColorRange::Full,
             rotation_deg: 0,
             mirrored: false,
-            source_id: 9,
+            source_id: FrameSourceId(9),
             timestamp_ns: 42,
             frame_seq: 77,
             planes: [

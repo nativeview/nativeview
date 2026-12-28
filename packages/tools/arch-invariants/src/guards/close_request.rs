@@ -22,8 +22,8 @@ use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
 const AUDITED_DIR: &str = "packages/framework/ui/src";
 
-/// Widget-internal key policies that consume a close key themselves.
-pub const WIDGET_KEY_POLICY_FILES: [&str; 4] = [
+/// Widget-internal key policies that consume a close key themselves (never overlays).
+pub const WIDGET_KEY_POLICY_FILES: [&str; 7] = [
     // Collapsible listbox: `Escape` collapses the popup and keeps focus in the input.
     "packages/framework/ui/src/components/selection/combobox_state.rs",
     // Select listbox: `Escape` collapses the popup and keeps focus on the trigger.
@@ -32,6 +32,12 @@ pub const WIDGET_KEY_POLICY_FILES: [&str; 4] = [
     "packages/framework/ui/src/components/feedback/tooltip.rs",
     // Mention suggestions: `Escape` dismisses them and keeps focus in the editor.
     "packages/framework/ui/src/text_editing/mentions.rs",
+    // Inline button-to-input morph (not an overlay): `Escape` collapses back to the button.
+    "packages/framework/ui/src/components/craft/blur_morph.rs",
+    // Inline hold-to-confirm button (not an overlay): `Escape` cancels an active hold gesture.
+    "packages/framework/ui/src/components/inputs/actions/hold_to_confirm.rs",
+    // Schedule drag-to-move/resize state machine (overflow popover closes via Overlay `close`).
+    "packages/framework/ui/src/components/schedule/state.rs",
 ];
 
 /// Reports every close-key string literal outside test code in `rel`.

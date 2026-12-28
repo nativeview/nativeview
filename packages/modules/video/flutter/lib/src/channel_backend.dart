@@ -16,6 +16,14 @@ typedef NvVideoPositionUpdateCallback = void Function(
   int? durationMs,
 );
 
+/// Optional callback invoked when the native plugin reports an authoritative PiP transition.
+typedef NvVideoPipChangedCallback = void Function(
+  int sessionId,
+  bool active,
+  bool rejected,
+  int requestGen,
+);
+
 /// Default Flutter MethodChannel name for the `nv.video_player` native platform bridge.
 const String nvVideoFlutterChannelName = 'io.github.nativeview.video/flutter';
 
@@ -50,10 +58,12 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     MethodChannel? channel,
     VideoCapabilities? initialCapabilities,
     NvVideoPositionUpdateCallback? onPositionUpdate,
+    NvVideoPipChangedCallback? onPipChanged,
   })  : _channel = channel ?? const MethodChannel(nvVideoFlutterChannelName),
         _capabilities = initialCapabilities ?? _unsupportedVideoCapabilities,
-        _onPositionUpdate = onPositionUpdate {
-    if (_onPositionUpdate != null) {
+        _onPositionUpdate = onPositionUpdate,
+        _onPipChanged = onPipChanged {
+    if (_onPositionUpdate != null || _onPipChanged != null) {
       _bindHandler();
     }
   }
@@ -65,6 +75,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   VideoCapabilities _capabilities;
   NvVideoPlatformCallbacks? _callbacks;
   NvVideoPositionUpdateCallback? _onPositionUpdate;
+  NvVideoPipChangedCallback? _onPipChanged;
   bool _disposed = false;
   final Map<int, _ChannelVideoCache> _cache = <int, _ChannelVideoCache>{};
   final NvViewIdRegistry _viewIds = NvViewIdRegistry();
@@ -104,7 +115,19 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     _onPositionUpdate = listener;
     if (listener != null && !_disposed) {
       _bindHandler();
-    } else if (_callbacks == null) {
+    } else if (_callbacks == null && _onPipChanged == null) {
+      _unbindHandler();
+    }
+  }
+
+  /// Optional live callback invoked on inbound `onPipChanged` messages from native hosts.
+  NvVideoPipChangedCallback? get onPipChanged => _onPipChanged;
+
+  set onPipChanged(NvVideoPipChangedCallback? listener) {
+    _onPipChanged = listener;
+    if (listener != null && !_disposed) {
+      _bindHandler();
+    } else if (_callbacks == null && _onPositionUpdate == null) {
       _unbindHandler();
     }
   }
@@ -189,6 +212,12 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
         entry.positionMs = pos;
         if (safeDur != null) entry.durationMs = safeDur;
         _onPositionUpdate?.call(sid, pos, safeDur);
+      case 'onPipChanged':
+        final active = (args['active'] as bool?) ?? false;
+        final rejected = (args['rejected'] as bool?) ?? false;
+        final reqGen = (args['requestGen'] as int?) ?? 0;
+        _callbacks?.onBackendPipChanged(sid, active, rejected, reqGen);
+        _onPipChanged?.call(sid, active, rejected, reqGen);
       case 'onError':
         final code = (args['code'] as int?) ?? ModStatus.ioError.code;
         final msg = (args['message'] as String?) ?? 'Video playback failed';
@@ -219,7 +248,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     _callbacks = callbacks;
     if (callbacks != null && !_disposed) {
       _bindHandler();
-    } else if (_onPositionUpdate == null) {
+    } else if (_onPositionUpdate == null && _onPipChanged == null) {
       _unbindHandler();
     }
   }
@@ -329,12 +358,28 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     required bool controls,
     required String posterUri,
     required int sampling,
+    double positionX = 0.5,
+    double positionY = 0.5,
+    double viewX = 0.0,
+    double viewY = 0.0,
+    double viewW = 1.0,
+    double viewH = 1.0,
+    bool pip = false,
+    int pipRequestGen = 0,
   }) {
     _fireAndForget('setViewPresentation', <String, Object?>{
       'sessionId': sessionId,
       'controls': controls,
       'posterUri': posterUri,
       'sampling': sampling,
+      'positionX': positionX,
+      'positionY': positionY,
+      'viewX': viewX,
+      'viewY': viewY,
+      'viewW': viewW,
+      'viewH': viewH,
+      'pip': pip,
+      'pipRequestGen': pipRequestGen,
     });
   }
 
@@ -373,5 +418,6 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     _viewIds.clear();
     _callbacks = null;
     _onPositionUpdate = null;
+    _onPipChanged = null;
   }
 }

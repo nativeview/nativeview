@@ -4,7 +4,8 @@
 use nativeview_store::{FlatResource, padded_word_len, read_str_words_unchecked};
 
 use super::{
-    ConversationContext, ConversationFlags, ConversationKind, TEXT_INPUT_CONVERSATION_HEADER_WORDS,
+    ConversationContext, ConversationFlags, ConversationKind, UnixTimestampMs,
+    TEXT_INPUT_CONVERSATION_HEADER_WORDS,
 };
 
 /// Borrowed participant yielded by [`ConversationParticipantsIter`].
@@ -26,7 +27,7 @@ pub struct ConversationEntryRef<'a> {
     /// Plain-text entry body.
     pub text: &'a str,
     /// Timestamp in milliseconds since the Unix epoch (`0` = unspecified).
-    pub sent_at_unix_ms: i64,
+    pub sent_at_unix_ms: UnixTimestampMs,
     /// Optional inline reply thread identifier (`None` when wire string is empty).
     pub reply_thread_id: Option<&'a str>,
     words: &'a [u32],
@@ -145,14 +146,18 @@ impl<'a> Iterator for ConversationEntriesIter<'a> {
         }
         let sent_lo = *self.words.get(self.pos)? as u64;
         let sent_hi = *self.words.get(self.pos + 1)? as u64;
-        let sent_at_unix_ms = (sent_lo | (sent_hi << 32)) as i64;
+        let sent_at_unix_ms = UnixTimestampMs((sent_lo | (sent_hi << 32)) as i64);
         let recipient_count = *self.words.get(self.pos + 2)? as usize;
         self.pos += 3;
         // SAFETY: constructed only from validated `ConversationContextView` words.
-        let entry_id = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
-        let sender_id = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
-        let text = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
-        let reply_raw = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        let (entry_id, sender_id, text, reply_raw) = unsafe {
+            (
+                read_str_words_unchecked(self.words, &mut self.pos)?,
+                read_str_words_unchecked(self.words, &mut self.pos)?,
+                read_str_words_unchecked(self.words, &mut self.pos)?,
+                read_str_words_unchecked(self.words, &mut self.pos)?,
+            )
+        };
         let reply_thread_id = if reply_raw.is_empty() { None } else { Some(reply_raw) };
         let recipients_pos = self.pos;
         for _ in 0..recipient_count {

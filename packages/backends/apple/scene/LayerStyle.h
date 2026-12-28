@@ -23,6 +23,8 @@
   bool paintAsSibling;
 #if TARGET_OS_OSX
   __weak CALayer *paintOwner;
+  __weak CALayer *siblingRingLayer;
+  __weak CALayer *siblingOutlineLayer;
 #endif
   CALayer *paintHostLayer;  // gradient on a rectangle, paint group on a border shape
   CAGradientLayer *conicGradientLayer;  // square conic sublayer oriented to container contentsAreFlipped
@@ -37,6 +39,9 @@
 }
 - (void)placePaintBelow:(CALayer *)layer;
 - (void)removePaint;
+#if TARGET_OS_OSX
+- (void)clearPaintOwnerIfUnused;
+#endif
 - (BOOL)needsGradientLayer;
 @end
 
@@ -48,10 +53,15 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
 void sync_box_paint_host(CALayer *layer);
 void clear_layer_masks(CALayer *layer);
 void reset_layer_filters_for_recycle(CALayer *layer);
+void rehide_uikit_ci_originals(CALayer *layer);
+void restore_uikit_ci_originals(CALayer *layer);
+void refresh_uikit_ci_overlay(CALayer *layer, CGSize box);
 void sync_blend_mode_superview(NvPlatformView *view);
 NSDictionary<NSString *, id<CAAction>> *paint_layer_actions();
 void sync_y_down_geometry(CALayer *child, CALayer *parent);
-void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width);
+float cgpath_perimeter(CGPathRef path) noexcept;
+void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width, float perimeter_px = 0.0f,
+                               bool has_dash = false, const nv::host::DashPattern &dash = {});
 void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, CGSize box,
                                       const nv::host::ResolvedBoxBorders &rb);
 void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box);
@@ -60,5 +70,8 @@ void remove_custom_borders_layer(CALayer *layer);
 void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box);
 void sync_focus_ring_layer_host(CALayer *layer);
 void remove_focus_ring_layer(CALayer *layer);
+void apply_outline_layer(CALayer *layer, const NodeStyle &style, CGSize box, bool has_shape);
+void place_sibling_ring_above(CALayer *owner, CALayer *ring);
+void place_sibling_outline_above(CALayer *owner, CALayer *outline);
 
 }  // namespace nv::apple

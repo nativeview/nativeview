@@ -13,15 +13,16 @@ mod registry;
 
 use std::sync::Arc;
 
+use nativeview_compositor::CompositorTableSystem;
 use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, NodeStore, TableSet, TableSlot};
+use nativeview_store::{NodeId, NodeStore};
 
 pub use crate::gpu::plugin::direct::{
     DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode, ExternalTextureBinding,
     ExternalTextureQuery, TextureFilter, TextureRects,
 };
 pub use crate::gpu::plugin::layers::{
-    FramePaintLayers, PaintLayer, RemovedNodeCursor, RemovedNodeLog,
+    FramePaintLayers, LayerPaintCtx, PaintLayer, RemovedNodeCursor, RemovedNodeLog,
 };
 /// Paint phase within a node's local op sequence where a [`SkiaTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as SkiaPaintPhase;
@@ -35,9 +36,9 @@ pub(crate) use self::registry::fill_test_rect;
 pub use self::registry::{SkiaMaskedSystemsIter, SkiaTableRegistry, SkiaTableSystemsIter};
 
 /// Uniform capability plugin trait: plugins draw natively through the Skia API.
-pub trait SkiaTableSystem: Send + Sync + 'static {
-    /// Table slot handled by this plugin (e.g. `Svg::slot()`, `Canvas::slot()`).
-    fn slot(&self) -> TableSlot;
+pub trait SkiaTableSystem: CompositorTableSystem {
+    /// Called on registration and on live changes, including frames without a table delta.
+    fn set_reduce_animations(&self, _reduced: bool) {}
 
     /// Registers the systems of tables that only work together with this one.
     fn register_companions(&self, _registry: &mut SkiaTableRegistry) {}
@@ -55,12 +56,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// must draw only raster or lazy images (no GPU texture-backed images: pictures outlive GPU
     /// contexts).
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
-
-    /// Paint phase for this plugin (`BeforeBackground`, `BeforeBorders`, or `Foreground`).
-    /// Defaults to `Foreground`.
-    fn paint_phase(&self) -> SkiaPaintPhase {
-        SkiaPaintPhase::Foreground
-    }
 
     /// Returns `true` when this plugin supplies live external textures via
     /// [`Self::external_texture`]. Static Skia plugins leave the default `false` so
@@ -118,18 +113,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
         false
     }
 
-    /// Declarative bitset of other table slots whose changes (including attach/detach) must
-    /// invalidate cached pictures for nodes carrying this plugin's table.
-    fn watched_slots(&self) -> TableSet {
-        TableSet::EMPTY
-    }
-
-    /// Returns `true` when changes to a node's child list (`ChangeSet::children`) must invalidate
-    /// cached pictures for nodes carrying this plugin's table.
-    fn invalidates_on_children(&self) -> bool {
-        false
-    }
-
     /// System-level prefilter indicating [`Self::is_time_varying`] may return `true` for some
     /// nodes. Static plugins leave this `false` so warm `PluginPictureCache` hits pay a single
     /// bitmask test with zero vtable calls.
@@ -145,34 +128,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
         false
     }
 
-    /// Table-major commit preparation hook invoked once per commit when this plugin's table has
-    /// dirty (`dirty`) or `detached` owners in `ChangeSet`.
-    fn prepare_batch(&self, _store: &NodeStore, _dirty: &[NodeId], _detached: &[NodeId]) {}
-
-    /// Opt-in flag indicating this plugin holds per-node state cleaned up in [`Self::remove_node`].
-    ///
-    /// Stateless plugins leave the default `false` so bulk unmounts skip them with zero vtable
-    /// calls. Systems overriding [`Self::remove_node`] MUST return `true`.
-    fn may_handle_remove_node(&self) -> bool {
-        false
-    }
-
-    /// Cleans up per-node plugin state when `node` detaches this table or is removed.
-    fn remove_node(&self, _node: NodeId) {}
-
-    /// Clears all per-node plugin state when the owning backend is reset.
-    fn reset(&self) {}
-
     /// Releases cached plugin memory in response to OS memory pressure.
     fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
-
-    /// When `true`, nodes carrying this plugin's table suppress default `TextContent` painting.
-    fn suppresses_text_content(&self) -> bool {
-        false
-    }
-
-    /// Optional focused-node editing handler exposed by editable-control plugins.
-    fn edit_handler(&self) -> Option<&dyn nativeview_layout::EditHandler> {
-        None
-    }
 }

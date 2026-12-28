@@ -1,6 +1,5 @@
 //! One slot of a [`super::SyncDoc`]: hot metadata in a cache line, and the value next to it.
 
-use core::mem::{align_of, offset_of, size_of};
 use std::collections::BTreeMap;
 
 use nativeview_codec::NvCodec;
@@ -225,22 +224,3 @@ impl SyncSlotPayload {
         }
     }
 }
-
-const _: () = {
-    assert!(size_of::<SyncSlotMeta>() == 64);
-    assert!(align_of::<SyncSlotMeta>() == 64);
-    assert!(offset_of!(SyncSlotMeta, state_key) == 0);
-    assert!(offset_of!(SyncSlotMeta, hlc_ms) == 8);
-    assert!(offset_of!(SyncSlotMeta, hlc_peer) == 16);
-    assert!(offset_of!(SyncSlotMeta, op_seq) == 24);
-    assert!(offset_of!(SyncSlotMeta, op_peer) == 32);
-    assert!(offset_of!(SyncSlotMeta, data_version) == 40);
-    assert!(offset_of!(SyncSlotMeta, slot_gen) == 44);
-    assert!(offset_of!(SyncSlotMeta, subscriber_count) == 48);
-    assert!(offset_of!(SyncSlotMeta, room_epoch) == 52);
-    assert!(offset_of!(SyncSlotMeta, hlc_logical) == 56);
-    assert!(offset_of!(SyncSlotMeta, namespace) == 58);
-    assert!(offset_of!(SyncSlotMeta, field_id) == 60);
-    assert!(offset_of!(SyncSlotMeta, kind) == 62);
-    assert!(offset_of!(SyncSlotMeta, flags) == 63);
-};

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import NativeViewHost
 import NativeViewHostAbi
@@ -227,5 +228,76 @@ final class NvBlendMaskPaintTests: XCTestCase {
         let outside = pixel(img, 70, 25)
         XCTAssertTrue(inside.r > 240 && inside.g < 20 && inside.b < 20, "inside parent rect must remain red: \(inside)")
         XCTAssertTrue(outside.r > 240 && outside.g > 240 && outside.b > 240, "overflowing child outside mask border-box must be cleared: \(outside)")
+    }
+
+    @MainActor
+    func testCutoutMaskInverseClipsMultipleHolesAndRespectsClipToBoxFlag() throws {
+        if !NvBoxShape.isAvailable {
+            guard let path = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"], !path.isEmpty,
+                  let lib = dlopen(path, RTLD_NOW | RTLD_LOCAL),
+                  NvBoxShape.bind(libraryHandle: lib)
+            else {
+                throw XCTSkip("NV_RUNTIME_LIB unset: NvBoxShape runtime symbols unavailable")
+            }
+        }
+        func makeInsetRectShape(_ left: Float, _ top: Float, _ right: Float, _ bottom: Float) -> [UInt8] {
+            // TAG_ROUNDED_POLYGON (2) with 4 sharp vertices at fractional/pixel offsets.
+            let verts: [(Float, Float, Float, Float)] = [
+                (0, left, 0, top),
+                (0, right, 0, top),
+                (0, right, 0, bottom),
+                (0, left, 0, bottom),
+            ]
+            var out: [UInt8] = []
+            encodeU32(2, into: &out)
+            encodeU32(UInt32(verts.count), into: &out)
+            for (xp, xpx, yp, ypx) in verts {
+                encodeF32(xp, into: &out); encodeF32(xpx, into: &out)
+                encodeF32(yp, into: &out); encodeF32(ypx, into: &out)
+                encodeF32(0, into: &out); encodeF32(0, into: &out)
+            }
+            return out
+        }
+        func encodeCutoutMask(clipToBox: Bool, shapes: [[UInt8]]) -> [UInt8] {
+            var out: [UInt8] = []
+            encodeU32(nvMaskImageTagCutout | (nvMaskModeAlpha << 8), into: &out)
+            encodeU32(clipToBox ? nvMaskCutoutFlagClipToBox : 0, into: &out)
+            encodeU32(UInt32(shapes.count), into: &out)
+            var endWord = UInt32(3 + shapes.count)
+            for sh in shapes {
+                endWord += UInt32(sh.count / 4)
+                encodeU32(endWord, into: &out)
+            }
+            for sh in shapes { out.append(contentsOf: sh) }
+            return out
+        }
+
+        let hole1 = makeInsetRectShape(10, 10, 30, 30)
+        let hole2 = makeInsetRectShape(50, 50, 70, 70)
+
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let box = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 80, height: 80))
+        s.setChildren(root, [box])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        let cutoutRes: UInt32 = 960
+        MockRuntime.shared.resources[cutoutRes] = encodeCutoutMask(clipToBox: false, shapes: [hole1, hole2])
+        MockRuntime.shared.resourceKinds[cutoutRes] = NvTables.Visual.maskImageResourceKind.value
+        s.visual(box) {
+            SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 0, 0))
+            SceneBuilder.put(&$0, NvTables.Visual.outlineColor, SceneBuilder.rgba(0, 0, 255))
+            SceneBuilder.put(&$0, NvTables.Visual.outlineWidth, Float(4.0))
+            SceneBuilder.put(&$0, NvTables.Visual.outlineOffset, Float(2.0))
+            SceneBuilder.put(&$0, NvTables.Visual.maskImage, cutoutRes)
+        }
+        let img = try render(s, surfaceId: 97)
+        let h1 = pixel(img, 30, 30)  // inside hole1 (10+10..10+30) -> white bg
+        let h2 = pixel(img, 70, 70)  // inside hole2 (10+50..10+70) -> white bg
+        let body = pixel(img, 50, 50) // solid red body between holes
+        let outline = pixel(img, 50, 6) // outer blue outline visible when !clipToBox
+        XCTAssertTrue(h1.r > 240 && h1.g > 240 && h1.b > 240, "hole1 punched through: \(h1)")
+        XCTAssertTrue(h2.r > 240 && h2.g > 240 && h2.b > 240, "hole2 punched through: \(h2)")
+        XCTAssertTrue(body.r > 240 && body.g < 20 && body.b < 20, "body remains red: \(body)")
+        XCTAssertTrue(outline.b > 220 && outline.r < 30, "outline outside box preserved when !clipToBox: \(outline)")
     }
 }

@@ -15,10 +15,10 @@ struct Fixture {
     build: PathBuf,
 }
 
-/// `None` (the test passes vacuously) without cmake on PATH.
+/// `None` (recorded via `nativeview_test_support::skip`) without cmake on PATH.
 fn fixture() -> Option<Fixture> {
     if Command::new("cmake").arg("--version").output().is_err() {
-        eprintln!("cmake not on PATH; skipped");
+        nativeview_test_support::skip("cmake", "cmake not on PATH");
         return None;
     }
     let dir = tmp();

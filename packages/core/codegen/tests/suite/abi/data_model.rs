@@ -15,12 +15,15 @@ use nativeview_codegen::generate_table_files;
 /// `clang` skips, unless `CI` or `NV_REQUIRE_CLANG` is set.
 #[test]
 fn generated_c_headers_compile_on_every_data_model() {
-    if !common::tool_available("clang") || !common::tool_available("clang++") {
-        assert!(
-            std::env::var_os("CI").is_none() && std::env::var_os("NV_REQUIRE_CLANG").is_none(),
-            "clang is required (CI / NV_REQUIRE_CLANG)"
-        );
-        eprintln!("SKIP: clang not found");
+    let has_clang = common::tool_available("clang");
+    let has_clangxx = common::tool_available("clang++");
+    if !has_clang || !has_clangxx {
+        if !has_clang {
+            nativeview_test_support::skip_required_in_ci("clang", "clang not found");
+        }
+        if !has_clangxx {
+            nativeview_test_support::skip_required_in_ci("clang++", "clang++ not found");
+        }
         return;
     }
     let dir = std::env::temp_dir().join(format!("nv_abi_codegen_matrix_{}", std::process::id()));
@@ -139,8 +142,6 @@ fn record_layouts_match_rustc_on_every_data_model() {
     use nativeview_codegen::abi::layout::Model;
     let model = nativeview_codegen::abi::abi_model().expect("ABI model");
     let runtime = nativeview_codegen::abi::runtime_abi_model(&model).expect("runtime ABI model");
-    let required =
-        std::env::var_os("CI").is_some() || std::env::var_os("NV_REQUIRE_CROSS").is_some();
     let rustc = Command::new("rustc")
         .arg("-vV")
         .output()
@@ -192,15 +193,14 @@ fn record_layouts_match_rustc_on_every_data_model() {
     let mut checked = 0;
     for (target, data_model) in targets {
         if !installed.lines().any(|l| l.trim() == target) {
-            assert!(
-                !required,
-                "Rust target {target} is not installed (CI / NV_REQUIRE_CROSS)"
+            nativeview_test_support::skip_required_in_ci(
+                "cross",
+                &format!("Rust target {target} not installed"),
             );
-            eprintln!("SKIP: Rust target {target} not installed");
             continue;
         }
         let mut asserts = String::from(
-            "#![no_std]\n#![allow(unused_imports)]\nuse nativeview_abi::*;\nuse nativeview_abi::runtime::*;\nuse nativeview_abi::table::NvTableView;\n",
+            "#![no_std]\n#![allow(unused_imports)]\nuse nativeview_abi::*;\nuse nativeview_abi::{DisplayCornerRadii as NvDisplayCornerRadii, KeyboardInsets as NvKeyboardInsets, SafeAreaInsets as NvSafeAreaInsets};\nuse nativeview_abi::runtime::*;\nuse nativeview_abi::table::NvTableView;\n",
         );
         for r in model.records.iter().chain(&runtime.records) {
             let rust_align = r.align.at(data_model).max(r.slab_align.unwrap_or(1));
@@ -240,7 +240,7 @@ fn record_layouts_match_rustc_on_every_data_model() {
         );
         checked += 1;
     }
-    assert!(checked > 0 || !required, "no data model was checked");
+    assert!(checked > 0, "at least the host data model must be checked");
 }
 
 /// `CNvAbi` is defined once (host-cxx's module map; host-swift's only refers to it), so Swift
@@ -249,11 +249,7 @@ fn record_layouts_match_rustc_on_every_data_model() {
 #[test]
 fn cnveabi_module_is_defined_once() {
     if !common::tool_available("swiftc") {
-        assert!(
-            std::env::var_os("NV_REQUIRE_SWIFT").is_none(),
-            "swiftc is required (NV_REQUIRE_SWIFT)"
-        );
-        eprintln!("SKIP: swiftc not found");
+        nativeview_test_support::skip("swift", "swiftc not found");
         return;
     }
     let cxx = common::workspace_root().join("packages/core/host-cxx/include");

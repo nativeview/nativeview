@@ -178,7 +178,9 @@ pub(super) fn restore_terminal_global() {
     } else {
         LEAVE_TUI_MODES_NO_ALT
     };
-    write_all_raw_stdout(leave_seq);
+    if !super::LINEAR_ACTIVE.swap(false, Ordering::AcqRel) {
+        write_all_raw_stdout(leave_seq);
+    }
 
     // SAFETY: Unregistering our ctrl handler and restoring previously captured console modes.
     unsafe {
@@ -222,6 +224,10 @@ impl TtyDriver {
     /// scrollback mode (`alt_screen == false`, no `\x1b[?1049h`, SGR mouse reporting disabled),
     /// installing a ctrl handler and one-shot panic hook.
     pub fn enter_with_mode(alt_screen: bool) -> io::Result<Self> {
+        Self::enter_raw(alt_screen, false)
+    }
+
+    pub(super) fn enter_raw(alt_screen: bool, linear: bool) -> io::Result<Self> {
         SIG_EXIT.store(false, Ordering::Relaxed);
         SIG_RESIZE.store(false, Ordering::Relaxed);
 
@@ -259,11 +265,14 @@ impl TtyDriver {
             SetConsoleCtrlHandler(Some(ctrl_handler), 1);
         }
 
+        super::LINEAR_ACTIVE.store(linear, Ordering::Release);
         ALT_SCREEN_ACTIVE.store(alt_screen, Ordering::Release);
         GUARD_ACTIVE.store(true, Ordering::Release);
         install_panic_hook_once();
 
-        let enter_seq = if alt_screen {
+        let enter_seq = if linear {
+            &[][..]
+        } else if alt_screen {
             ENTER_TUI_MODES
         } else {
             ENTER_TUI_MODES_NO_ALT
@@ -543,23 +552,28 @@ impl Drop for TtyDriver {
     }
 }
 
-#[test]
-fn clipboard_can_share_the_driver_and_wake_one_wait_from_another_thread() {
-    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
-    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    fn assert_send<T: Send>() {}
-    assert_send::<TtyDriver>();
+    #[test]
+    fn wake_handle_can_share_the_driver_and_wake_one_wait_from_another_thread() {
+        use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
-    let receiver = TtyWakeHandle::new().expect("create wake event");
-    let sender = receiver.clone();
-    std::thread::spawn(move || sender.wake())
-        .join()
-        .expect("wake thread");
-    // SAFETY: The receiver owns the event through both nonblocking waits.
-    unsafe {
-        let event = receiver.event.as_raw_handle();
-        assert_eq!(WaitForSingleObject(event, 0), WAIT_OBJECT_0);
-        assert_eq!(WaitForSingleObject(event, 0), WAIT_TIMEOUT);
+        fn assert_send<T: Send>() {}
+        assert_send::<TtyDriver>();
+
+        let receiver = TtyWakeHandle::new().expect("create wake event");
+        let sender = receiver.clone();
+        std::thread::spawn(move || sender.wake())
+            .join()
+            .expect("wake thread");
+        // SAFETY: The receiver owns the event through both nonblocking waits.
+        unsafe {
+            let event = receiver.event.as_raw_handle();
+            assert_eq!(WaitForSingleObject(event, 0), WAIT_OBJECT_0);
+            assert_eq!(WaitForSingleObject(event, 0), WAIT_TIMEOUT);
+        }
     }
 }

@@ -9,6 +9,7 @@ use crate::origins;
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
+use nativeview_abi::DurationMs;
 use nativeview_physics::{EasingCurve, SpringSpec};
 use nativeview_store::{NodeId, RowPatch, TempResources, Transaction};
 
@@ -90,9 +91,9 @@ pub struct MotionStyleSpec {
     pub target: Option<TransitionTarget>,
     /// Explicit transition duration in milliseconds (`None` = [`DEFAULT_TRANSITION_DURATION_MS`],
     /// or the spring's settle duration when a spring easing is active).
-    pub duration_ms: Option<u32>,
+    pub duration_ms: Option<DurationMs>,
     /// Explicit transition start delay in milliseconds (`None` = `0`).
-    pub delay_ms: Option<u32>,
+    pub delay_ms: Option<DurationMs>,
     /// Timing curve (`None` = [`EasingCurve::EaseOut`]).
     pub easing: Option<EasingCurve>,
     /// Whether `prefers-reduced-motion` snaps transitions instantly (`None` = `true`).
@@ -173,7 +174,7 @@ impl MotionStyleSpec {
     #[inline]
     pub fn effective_duration_ms(&self) -> u32 {
         if let Some(ms) = self.duration_ms {
-            return ms;
+            return ms.raw();
         }
         if let Some(EasingCurve::Spring(spring)) = self.easing {
             return (spring.settle_duration_s() * 1000.0).round() as u32;
@@ -185,7 +186,7 @@ impl MotionStyleSpec {
     #[inline]
     pub const fn effective_delay_ms(&self) -> u32 {
         match self.delay_ms {
-            Some(ms) => ms,
+            Some(ms) => ms.raw(),
             None => 0,
         }
     }
@@ -373,14 +374,14 @@ macro_rules! impl_motion_builders {
             /// Sets the transition duration in milliseconds (`duration-*`).
             #[inline]
             pub fn duration_ms(mut self, ms: u32) -> Self {
-                self.extension_mut::<MotionStyleSpec>().duration_ms = Some(ms);
+                self.extension_mut::<MotionStyleSpec>().duration_ms = Some(DurationMs(ms));
                 self
             }
 
             /// Sets the transition start delay in milliseconds (`delay-*`).
             #[inline]
             pub fn delay_ms(mut self, ms: u32) -> Self {
-                self.extension_mut::<MotionStyleSpec>().delay_ms = Some(ms);
+                self.extension_mut::<MotionStyleSpec>().delay_ms = Some(DurationMs(ms));
                 self
             }
 

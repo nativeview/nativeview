@@ -259,3 +259,29 @@ fn overflow_clip_border_shape_and_clip_path_combine_on_one_node() {
     assert_eq!(rgb(&pb, 24, 24), BG, "border-shape clips the AABB corner");
     assert_eq!(rgb(&pb, 40, 21), BG, "border-shape clips above the arc");
 }
+
+#[test]
+fn svg_clip_path_nonzero_and_evenodd_stars_render_distinct_centers() {
+    // Two 100x100 magenta cards side-by-side clipped by the same 5-point self-intersecting star:
+    // left uses default NonZero (center filled), right uses EvenOdd (center punched out to BG).
+    let star_d = "M 50 0 L 80 100 L 0 38 L 100 38 L 20 100 Z";
+    let nz = BoxShapeRes(BoxShape::from_svg_path(star_d));
+    let eo = BoxShapeRes(BoxShape::from_svg_path(&format!("evenodd, {star_d}")));
+
+    let pb = render(220.0, 120.0, |tx| {
+        let left = abs_box(tx, 10.0, 10.0, 100.0, 100.0);
+        tx.edit::<Visual>(left).background(c(MAGENTA)).clip_path(Some(&nz));
+
+        let right = abs_box(tx, 110.0, 10.0, 100.0, 100.0);
+        tx.edit::<Visual>(right).background(c(MAGENTA)).clip_path(Some(&eo));
+        vec![left, right]
+    });
+
+    assert_eq!(rgb(&pb, 60, 62), MAGENTA, "NonZero star center must be filled");
+    assert_eq!(rgb(&pb, 60, 28), MAGENTA, "NonZero star top arm must be filled");
+    assert_eq!(rgb(&pb, 15, 15), BG, "outside NonZero star must stay BG");
+
+    assert_eq!(rgb(&pb, 160, 62), BG, "EvenOdd star center must be clipped out to BG");
+    assert_eq!(rgb(&pb, 160, 28), MAGENTA, "EvenOdd star top arm must be filled");
+    assert_eq!(rgb(&pb, 115, 15), BG, "outside EvenOdd star must stay BG");
+}

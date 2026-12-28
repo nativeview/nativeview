@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use super::super::session::{now_unix_ms, DevEvent};
+use super::super::session::{DevEvent, now_unix_ms};
 use super::super::settle::is_native_ws_host_kind;
 use super::super::ws::WsHubEvent;
 use super::{DevCoordinator, PairHostEntry, WatchTrigger, WsHostEntry};
@@ -33,64 +33,87 @@ impl DevCoordinator {
                         connected: true,
                     })
                 }
-                WsHubEvent::Hello { peer_id, client_kind, bundle_hash, reloaded_generation } => {
+                WsHubEvent::Hello {
+                    peer_id,
+                    client_kind,
+                    bundle_hash,
+                    reloaded_generation,
+                } => {
                     if client_kind == "devtools" {
                         st.ws_hosts.remove(&peer_id);
                         st.devtools_peers.insert(peer_id);
                         None
                     } else {
-                    let mut acked_gen = reloaded_generation;
-                    let cycle_info = st.last_cycle.as_ref().map(|c| (c.seq, c.generation, c.web_bundle_hash.clone()));
-                    if let Some((_, cur_gen, ref web_hash)) = cycle_info {
-                        let hash_matches = !bundle_hash.is_empty() && web_hash.as_deref() == Some(bundle_hash.as_str());
-                        if hash_matches && acked_gen < cur_gen {
-                            acked_gen = cur_gen;
-                        }
-                        if !is_native_ws_host_kind(&client_kind) {
-                            let mut satisfied = Vec::new();
-                            for (&g, (cnt, _)) in st.pending_web_reloads.iter_mut() {
-                                if acked_gen >= g {
-                                    *cnt = cnt.saturating_sub(1);
-                                    if *cnt == 0 { satisfied.push(g); }
-                                }
+                        let mut acked_gen = reloaded_generation;
+                        let cycle_info = st
+                            .last_cycle
+                            .as_ref()
+                            .map(|c| (c.seq, c.generation, c.web_bundle_hash.clone()));
+                        if let Some((_, cur_gen, ref web_hash)) = cycle_info {
+                            let hash_matches = !bundle_hash.is_empty()
+                                && web_hash.as_deref() == Some(bundle_hash.as_str());
+                            if hash_matches && acked_gen < cur_gen {
+                                acked_gen = cur_gen;
                             }
-                            for g in satisfied { st.pending_web_reloads.remove(&g); }
-                            if reloaded_generation == 0 && st.pending_web_reloads.is_empty() && (hash_matches || web_hash.is_none()) {
+                            if !is_native_ws_host_kind(&client_kind) {
+                                let mut satisfied = Vec::new();
+                                for (&g, (cnt, _)) in st.pending_web_reloads.iter_mut() {
+                                    if acked_gen >= g {
+                                        *cnt = cnt.saturating_sub(1);
+                                        if *cnt == 0 {
+                                            satisfied.push(g);
+                                        }
+                                    }
+                                }
+                                for g in satisfied {
+                                    st.pending_web_reloads.remove(&g);
+                                }
+                                if reloaded_generation == 0
+                                    && st.pending_web_reloads.is_empty()
+                                    && (hash_matches || web_hash.is_none())
+                                {
+                                    acked_gen = acked_gen.max(cur_gen);
+                                }
+                            } else if reloaded_generation == 0 {
                                 acked_gen = acked_gen.max(cur_gen);
                             }
-                        } else if reloaded_generation == 0 {
-                            acked_gen = acked_gen.max(cur_gen);
                         }
-                    }
-                    let entry = st.ws_hosts.entry(peer_id).or_insert_with(|| WsHostEntry {
-                        client_kind: client_kind.clone(),
-                        bundle_hash: bundle_hash.clone(),
-                        last_acked_gen: acked_gen,
-                        last_ack_ok: true,
-                        last_ack_ms: 0,
-                        last_ack_detail: None,
-                    });
-                    entry.client_kind = client_kind.clone();
-                    entry.bundle_hash = bundle_hash;
-                    if acked_gen >= entry.last_acked_gen {
-                        entry.last_acked_gen = acked_gen;
-                        entry.last_ack_ok = true;
-                        entry.last_ack_detail = None;
-                    }
-                    (acked_gen > 0).then(|| DevEvent::HostAck {
-                        ts_ms: now_unix_ms(),
-                        seq: cycle_info.map_or(0, |(s, _, _)| s),
-                        generation: acked_gen,
-                        host_kind: client_kind,
-                        host_id: format!("ws-{peer_id}"),
-                        ok: true,
-                        applied: true,
-                        applied_ms: 0,
-                        detail: None,
-                    })
+                        let entry = st.ws_hosts.entry(peer_id).or_insert_with(|| WsHostEntry {
+                            client_kind: client_kind.clone(),
+                            bundle_hash: bundle_hash.clone(),
+                            last_acked_gen: acked_gen,
+                            last_ack_ok: true,
+                            last_ack_ms: 0,
+                            last_ack_detail: None,
+                        });
+                        entry.client_kind = client_kind.clone();
+                        entry.bundle_hash = bundle_hash;
+                        if acked_gen >= entry.last_acked_gen {
+                            entry.last_acked_gen = acked_gen;
+                            entry.last_ack_ok = true;
+                            entry.last_ack_detail = None;
+                        }
+                        (acked_gen > 0).then(|| DevEvent::HostAck {
+                            ts_ms: now_unix_ms(),
+                            seq: cycle_info.map_or(0, |(s, _, _)| s),
+                            generation: acked_gen,
+                            host_kind: client_kind,
+                            host_id: format!("ws-{peer_id}"),
+                            ok: true,
+                            applied: true,
+                            applied_ms: 0,
+                            detail: None,
+                        })
                     }
                 }
-                WsHubEvent::ReloadAck { peer_id, generation, ok, applied, applied_ms, detail } => {
+                WsHubEvent::ReloadAck {
+                    peer_id,
+                    generation,
+                    ok,
+                    applied,
+                    applied_ms,
+                    detail,
+                } => {
                     let eff_gen = if generation == 0 {
                         st.last_cycle.as_ref().map_or(0, |c| c.generation)
                     } else {
@@ -119,7 +142,12 @@ impl DevCoordinator {
                         detail: (!detail.is_empty()).then_some(detail),
                     })
                 }
-                WsHubEvent::DebugRequest { peer_id, req_id, payload, is_local } => {
+                WsHubEvent::DebugRequest {
+                    peer_id,
+                    req_id,
+                    payload,
+                    is_local,
+                } => {
                     if st.devtools_peers.contains(&peer_id) {
                         let target = crate::debug::rpc::select_ws_peer(&st, None);
                         self.debug_rpc.answer_devtools_peer(
@@ -131,12 +159,20 @@ impl DevCoordinator {
                             is_local,
                         );
                     } else {
-                        self.debug_rpc.answer_host(self.trigger_tx.clone(), peer_id, req_id, payload, is_local);
+                        self.debug_rpc.answer_host(
+                            self.trigger_tx.clone(),
+                            peer_id,
+                            req_id,
+                            payload,
+                            is_local,
+                        );
                     }
                     None
                 }
                 WsHubEvent::NeedsBuild { refused, why } => {
-                    let _ = self.trigger_tx.send(WatchTrigger::HostNeedsBuild { refused, why });
+                    let _ = self
+                        .trigger_tx
+                        .send(WatchTrigger::HostNeedsBuild { refused, why });
                     None
                 }
                 WsHubEvent::DebugResponse { req_id, payload } => {

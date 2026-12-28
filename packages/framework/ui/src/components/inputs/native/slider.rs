@@ -10,11 +10,9 @@ use std::rc::Rc;
 
 use nativeview_abi::num::saturating_f32;
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_reactive::{
-    Callback, CopyProp, LocalSignal, StoredValue, create_effect, untrack,
-};
-pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderStyle, SliderValue};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, StoredValue, create_effect, untrack};
 use nativeview_slider::policy::{slider_default_length, slider_fluid_stretch_limit};
+pub use nativeview_slider::{Slider as SliderTable, SliderEvent, SliderStyle, SliderValue};
 use nativeview_slider::{decode_slider_value, quantize_slider_ticks, rubber_band_stretch};
 use nativeview_style::TypedStyle;
 use nativeview_tables::LayoutDirection;
@@ -26,17 +24,19 @@ use nativeview_view::{
     TypedEventModifier, View, component, table_value,
 };
 
-use crate::parts::use_is_rtl;
 use crate::components::inputs::form_view::use_form_value;
 use crate::components::inputs::slider_fluid::{apply_fluid_stretch_transform, step_by_ticks};
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::pan::{PanPhase, pan_modifier};
-use crate::components::slider_state::{SliderKeyStep, SliderRange, parse_slider_key};
 use crate::components::tooltip::{
     TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,
     use_tooltip_trigger,
 };
 use crate::focus::Orientation;
+use crate::parts::use_is_rtl;
+use nativeview_primitives::slider::{
+    SliderKeyStep, SliderRange, parse_slider_key, slider_invert_axis,
+};
 
 /// Native OS slider primitive emitting a child-free [`LeafNode`] carrying `nv.slider`.
 ///
@@ -75,6 +75,7 @@ pub fn NativeSlider(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id = TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let value_copy = value.into_copy();
     let min_copy = min.into_copy();
     let max_copy = max.into_copy();
@@ -148,17 +149,23 @@ pub fn NativeSlider(
                 Cow::Owned(range.get().format(current.get()))
             }
         }));
-        use_form_value(Some(field_name.clone()), submitted, false, move |draft| {
-            if let Ok(v) = draft.trim().parse::<f64>() {
-                let q = untrack(|| quantize_input(v));
-                if let Some(cb) = on_change {
-                    let _ = cb.try_call(q);
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            false,
+            disabled_copy,
+            move |draft| {
+                if let Ok(v) = draft.trim().parse::<f64>() {
+                    let q = untrack(|| quantize_input(v));
+                    if let Some(cb) = on_change {
+                        let _ = cb.try_call(q);
+                    }
+                    if let Some(cb) = on_commit {
+                        let _ = cb.try_call(q);
+                    }
                 }
-                if let Some(cb) = on_commit {
-                    let _ = cb.try_call(q);
-                }
-            }
-        });
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -241,7 +248,9 @@ pub fn NativeSlider(
                 .value_min(move || Some(saturating_f32(range.get().min())))
                 .value_max(move || Some(saturating_f32(range.get().max())))
                 .value_now(move || Some(saturating_f32(current.get())))
-                .value_text(OptTextProp::Derived(Box::new(move || value_text_copy.get()))),
+                .value_text(OptTextProp::Derived(Box::new(move || {
+                    value_text_copy.get()
+                }))),
         )
         .with(inter_props);
 
@@ -277,7 +286,11 @@ pub fn NativeSlider(
 
     if tip_ctx.is_some() {
         node = node.on_focus(move |_| {
-            TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
+            TooltipTriggerContext::notify_focus_target(
+                tip_ctx,
+                untrack(|| disabled_copy.get()),
+                tip_target_id.clone(),
+            );
         });
     }
     if tip_ctx.is_some() || (!is_web && has_value_handler) {
@@ -415,9 +428,10 @@ pub fn NativeSlider(
                 let last_drag = StoredValue::new(None::<f64>);
                 let value_and_stretch_from_pan =
                     move |norm_x: Option<f32>, norm_y: Option<f32>| -> Option<(f64, f64)> {
-                        let is_vertical = untrack(|| orientation_copy.get()) == Orientation::Vertical;
+                        let orient = untrack(|| orientation_copy.get());
+                        let is_vertical = orient == Orientation::Vertical;
                         let rtl = untrack(|| is_rtl.get());
-                        let invert_axis = is_vertical || rtl;
+                        let invert_axis = slider_invert_axis(orient, rtl);
                         let norm = if is_vertical { norm_y } else { norm_x }?;
                         let val = untrack(|| {
                             let raw = range.get().value_from_norm(norm, invert_axis);

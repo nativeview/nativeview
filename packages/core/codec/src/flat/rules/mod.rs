@@ -163,6 +163,15 @@ struct ListRules {
     item: Checks,
 }
 
+/// Where a shape's counted word-slices live and their per-slice maximum word count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WordSlicesRules {
+    /// Word holding the slice count.
+    count_at: usize,
+    /// Largest accepted word length of a single sub-slice.
+    max_slice_words: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ShapeRules {
     tag: u32,
@@ -170,9 +179,10 @@ struct ShapeRules {
     start: usize,
     after: usize,
     fixed: Checks,
-    /// The variable part: at most one of the two.
+    /// The variable part: at most one of the three.
     list: Option<ListRules>,
     text: Option<FlatRecordStr>,
+    slices: Option<WordSlicesRules>,
 }
 
 /// Word index of field `name`, a single `U32`.
@@ -212,6 +222,7 @@ impl ShapeRules {
             fixed: Checks::new(shape.fields, false),
             list: None,
             text: None,
+            slices: None,
         };
         match &shape.tail {
             FlatRecordTail::None => {}
@@ -232,6 +243,13 @@ impl ShapeRules {
                     item: Checks::new(l.fields, true),
                 });
             }
+            FlatRecordTail::WordSlices(ws) => {
+                assert!(ws.max_slice_words > 0, "a word slice has a positive max_slice_words");
+                out.slices = Some(WordSlicesRules {
+                    count_at: word_of(shape.fields, ws.count, start),
+                    max_slice_words: ws.max_slice_words as usize,
+                });
+            }
         }
         out
     }
@@ -244,10 +262,37 @@ impl ShapeRules {
         if let Some(list) = &self.list {
             return list.accept(words, self.after);
         }
+        if let Some(slices) = &self.slices {
+            return slices.accept(words, self.after);
+        }
         match &self.text {
             Some(text) => text.accepts(&words[self.after..], le_bytes),
             None => words.len() == self.after,
         }
+    }
+}
+
+impl WordSlicesRules {
+    /// Whether `count` monotonic end-word indices at `after..after+count` partition
+    /// `after+count..words.len()` into non-empty slices each `<= max_slice_words`.
+    #[inline(always)]
+    fn accept(&self, words: &[u32], after: usize) -> bool {
+        let count = words[self.count_at] as usize;
+        let Some(data_start) = after.checked_add(count) else {
+            return false;
+        };
+        if data_start > words.len() {
+            return false;
+        }
+        let mut prev = data_start;
+        for i in 0..count {
+            let end = words[after + i] as usize;
+            if end <= prev || end > words.len() || end - prev > self.max_slice_words {
+                return false;
+            }
+            prev = end;
+        }
+        prev == words.len()
     }
 }
 

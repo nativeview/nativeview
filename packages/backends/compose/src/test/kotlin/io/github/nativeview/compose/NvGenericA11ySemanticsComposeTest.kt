@@ -3,6 +3,7 @@ package io.github.nativeview.compose
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -167,5 +169,74 @@ class NvGenericA11ySemanticsComposeTest {
 
         compose.onNodeWithTag("hidden-child-live")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+    }
+
+    @Test
+    fun listCollectionInfoAndItemIndicesExcludeBoxKindNoneItemsInCompose() {
+        fun frame(frameId: Long, hideMiddle: Boolean): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 320f, 200f)
+                .node(3, 2, 0f, 0f, 320f, 40f)
+                .node(4, 2, 0f, 44f, 320f, 40f)
+                .node(5, 2, 0f, 88f, 320f, 40f)
+            val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            s.set(dbg, 2, NvTables.DebugId.TEST_ID, "list")
+            s.set(dbg, 3, NvTables.DebugId.TEST_ID, "item-a")
+            s.set(dbg, 4, NvTables.DebugId.TEST_ID, "item-b")
+            s.set(dbg, 5, NvTables.DebugId.TEST_ID, "item-c")
+            val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+            s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST)
+            s.set(a11y, 2, NvTables.Accessibility.LABEL, "Steps")
+            s.set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 3, NvTables.Accessibility.LABEL, "Alpha")
+            s.set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 4, NvTables.Accessibility.LABEL, "Beta")
+            s.set(a11y, 5, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.LIST_ITEM)
+            s.set(a11y, 5, NvTables.Accessibility.LABEL, "Gamma")
+            if (hideMiddle) s.boxKind(4, NvRuntimeAbi.BOX_KIND_NONE)
+            return s
+        }
+
+        val host = FakeRuntimeHost(frame(1L, hideMiddle = true))
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 200.dp)) }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("list").assert(
+            SemanticsMatcher("CollectionInfo(rowCount=2)") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount == 2
+            },
+        )
+        compose.onNodeWithTag("item-a").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=0)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 0
+            },
+        )
+        compose.onNodeWithTag("item-c").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=1)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 1
+            },
+        )
+
+        host.scene = frame(2L, hideMiddle = false).also { it.dirty = intArrayOf(2, 3, 4, 5) }
+        compose.runOnIdle { ctrl.render() }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("list").assert(
+            SemanticsMatcher("CollectionInfo(rowCount=3)") {
+                it.config.getOrNull(SemanticsProperties.CollectionInfo)?.rowCount == 3
+            },
+        )
+        compose.onNodeWithTag("item-b").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=1)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 1
+            },
+        )
+        compose.onNodeWithTag("item-c").assert(
+            SemanticsMatcher("CollectionItemInfo(rowIndex=2)") {
+                it.config.getOrNull(SemanticsProperties.CollectionItemInfo)?.rowIndex == 2
+            },
+        )
     }
 }

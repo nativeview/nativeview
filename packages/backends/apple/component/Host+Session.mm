@@ -1,4 +1,5 @@
 #import "HostInternal.h"
+#import <nv/apple/value_bridge.h>
 
 #include <nv/host/bound_table.hpp>
 
@@ -115,6 +116,21 @@
   return YES;
 }
 
+- (void)setPendingInitialProps:(nullable NSDictionary<NSString *, id> *)props {
+  _pendingInitialProps = props.count > 0u ? [props copy] : nil;
+}
+
+- (void)_consumePendingInitialProps {
+  NSDictionary<NSString *, id> *pending = _pendingInitialProps;
+  _pendingInitialProps = nil;
+  if (pending.count == 0u) return;
+  nv::apple::ValueArena arena;
+  const std::vector<NvMapEntry> entries = nv::apple::map_entries_from_dictionary(pending, arena);
+  if (entries.empty()) return;
+  bool changed = false;
+  (void)_session.set_props(entries.data(), static_cast<uint32_t>(entries.size()), &changed);
+}
+
 - (BOOL)attachModule:(NvModuleHandle)module
            surfaceId:(uint32_t)surfaceId
           surfaceKey:(NSString *)surfaceKey
@@ -134,6 +150,7 @@
   _surfaceId = surfaceId;
   _appAttached = YES;
   _pairRequested = NO;
+  [self _consumePendingInitialProps];
   [self renderFrame];
   return YES;
 }
@@ -159,6 +176,7 @@
   _surfaceId = surfaceId;
   _appAttached = YES;
   _pairRequested = NO;
+  [self _consumePendingInitialProps];
   [self renderFrame];
   return YES;
 }
@@ -196,25 +214,43 @@
   return YES;
 }
 
-- (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize {
+- (BOOL)measureSurfaceWithMinWidth:(CGFloat)minWidth
+                         minHeight:(CGFloat)minHeight
+                          maxWidth:(CGFloat)maxWidth
+                         maxHeight:(CGFloat)maxHeight
+                           outSize:(CGSize *)outSize {
   if (outSize == nullptr) return NO;
   if (!_appAttached && !_pairRequested && !_hasReplayedFrame0 && self.nodeCount == 0u) return NO;
-  const auto bound = [](CGFloat v) -> float {
-    return (v > 0.0 && std::isfinite(v) && v < static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5)
+  const auto clampMin = [](CGFloat v) -> float {
+    constexpr CGFloat kMaxSafeFloat = static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5;
+    if (!(v > 0.0) || !std::isfinite(v)) return 0.0f;
+    return v < kMaxSafeFloat ? static_cast<float>(v) : static_cast<float>(kMaxSafeFloat);
+  };
+  const auto clampMax = [](CGFloat v) -> float {
+    return (v >= 0.0 && std::isfinite(v) && v < static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5)
                ? static_cast<float>(v)
                : std::numeric_limits<float>::infinity();
   };
-  const float maxW = bound(maxWidth);
-  const float maxH = bound(maxHeight);
-  const NvSizeConstraints constraints{0.0f, 0.0f, maxW, maxH};
+  const float minW = clampMin(minWidth);
+  const float minH = clampMin(minHeight);
+  const float maxW = std::max(minW, clampMax(maxWidth));
+  const float maxH = std::max(minH, clampMax(maxHeight));
+  const NvSizeConstraints constraints{minW, minH, maxW, maxH};
   const uint32_t flags =
-      NV_MEASURE_FLAG_DRY_RUN | ((std::isinf(maxW) && std::isinf(maxH)) ? NV_MEASURE_FLAG_IDEAL : 0u);
+      NV_MEASURE_FLAG_DRY_RUN |
+      ((minW == 0.0f && minH == 0.0f && std::isinf(maxW) && std::isinf(maxH)) ? NV_MEASURE_FLAG_IDEAL : 0u);
   NvSurfaceMeasure measured{};
   if (_session.measure_surface(constraints, flags, &measured) != NV_RUNTIME_OK) return NO;
   if (!std::isfinite(measured.width) || !std::isfinite(measured.height)) return NO;
   if (measured.width < 0.0f || measured.height < 0.0f) return NO;
   *outSize = CGSizeMake(measured.width, measured.height);
   return YES;
+}
+
+- (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize {
+  const CGFloat effMaxW = maxWidth > 0.0 ? maxWidth : CGFLOAT_MAX;
+  const CGFloat effMaxH = maxHeight > 0.0 ? maxHeight : CGFLOAT_MAX;
+  return [self measureSurfaceWithMinWidth:0.0 minHeight:0.0 maxWidth:effMaxW maxHeight:effMaxH outSize:outSize];
 }
 
 - (void (^)(void))onIntrinsicSizeInvalidated {

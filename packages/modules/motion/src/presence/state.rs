@@ -35,6 +35,7 @@ struct PresenceNode {
 pub(super) struct EntryShared {
     nodes: RefCell<Vec<PresenceNode>>,
     exiting: Cell<bool>,
+    pub(super) delay: u32,
     notify: SharedSignal<u32>,
 }
 
@@ -49,8 +50,13 @@ pub(super) fn bump(notify: &SharedSignal<u32>) {
 }
 
 impl EntryShared {
-    pub(super) fn new(notify: SharedSignal<u32>) -> Rc<Self> {
-        Rc::new(Self { nodes: RefCell::new(Vec::new()), exiting: Cell::new(false), notify })
+    pub(super) fn new(notify: SharedSignal<u32>, delay: u32) -> Rc<Self> {
+        Rc::new(Self { nodes: RefCell::new(Vec::new()), exiting: Cell::new(false), delay, notify })
+    }
+
+    pub(super) fn delayed(&self, mut preset: EnterExitPreset) -> EnterExitPreset {
+        preset.spec.delay_ms.0 = preset.spec.delay_ms.0.saturating_add(self.delay);
+        preset
     }
 
     fn with_node(&self, node: NodeId, f: impl FnOnce(&mut PresenceNode)) {
@@ -67,6 +73,11 @@ impl EntryShared {
             nodes.len() - 1
         });
         f(&mut nodes[idx]);
+    }
+
+    pub(super) fn registered(&self, node: NodeId) -> (bool, bool) {
+        self.nodes.borrow().iter().find(|n| n.node == node)
+            .map_or((false, false), |n| (n.enter_keyframes.is_some(), n.has_exit))
     }
 
     /// Registers `node`'s exit (`keyframes` for a keyframe exit).
@@ -118,7 +129,7 @@ impl EntryShared {
                 continue;
             }
             if let Some(build) = &n.exit_preset {
-                let preset = build();
+                let preset = build().map(|p| self.delayed(p));
                 n.exit_keyframes = preset.as_ref().and_then(EnterExitPreset::animation);
                 let exit = preset.as_ref().and_then(|p| p.as_pose().map(|pose| (pose, p.spec)));
                 update_presence_motion(tx, n.node, |p| p.exit = exit);

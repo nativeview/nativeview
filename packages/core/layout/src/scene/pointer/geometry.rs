@@ -25,11 +25,12 @@ pub struct SceneGeometryWithTransform<'a, L: StoreLayoutEngine, F> {
 
 /// [`PointerGeometry`] over [`LaidOutScene::visual_rect_of_with_overrides`] for scenes with live
 /// publish-time / animated transform and rect overrides.
-pub struct SceneGeometryWithOverrides<'a, L: StoreLayoutEngine, FT, FR> {
+pub struct SceneGeometryWithOverrides<'a, L: StoreLayoutEngine, FT, FR, FP> {
     scene: &'a LaidOutScene<L>,
     store: &'a NodeStore,
     resolve_transform: FT,
     resolve_rect: FR,
+    promoted: FP,
 }
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
@@ -59,21 +60,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// This scene's pointer geometry with live animated / publish-time transform and layout rect
     /// resolution (used by `SurfaceRuntime` and `SkiaBackend` for accurate `TARGET_LOCAL_NORM`).
     #[inline]
-    pub fn pointer_geometry_with_overrides<'a, FT, FR>(
+    pub fn pointer_geometry_with_overrides<'a, FT, FR, FP>(
         &'a self,
         store: &'a NodeStore,
         resolve_transform: FT,
         resolve_rect: FR,
-    ) -> SceneGeometryWithOverrides<'a, L, FT, FR>
+        promoted: FP,
+    ) -> SceneGeometryWithOverrides<'a, L, FT, FR, FP>
     where
         FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        FP: Fn(NodeId) -> Option<LayoutRect>,
     {
         SceneGeometryWithOverrides {
             scene: self,
             store,
             resolve_transform,
             resolve_rect,
+            promoted,
         }
     }
 }
@@ -99,15 +103,17 @@ impl<
         L: StoreLayoutEngine,
         FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
-    > PointerGeometry for SceneGeometryWithOverrides<'_, L, FT, FR>
+        FP: Fn(NodeId) -> Option<LayoutRect>,
+    > PointerGeometry for SceneGeometryWithOverrides<'_, L, FT, FR, FP>
 {
     #[inline]
     fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
-        self.scene.visual_rect_of_with_overrides(
+        self.scene.visual_rect_with_promotions(
             self.store,
             node,
             &self.resolve_transform,
             &self.resolve_rect,
+            &self.promoted,
         )
     }
 }

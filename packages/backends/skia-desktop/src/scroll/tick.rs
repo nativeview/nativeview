@@ -16,13 +16,69 @@ use crate::DesktopApp;
 impl<A: DesktopApp> DesktopSession<A> {
     #[inline]
     pub(crate) fn monotonic_now_ms(&self) -> u64 {
-        self.monotonic_origin.elapsed().as_millis() as u64
+        #[cfg(target_os = "macos")]
+        {
+            crate::surface::vsync::mach_uptime_ns().saturating_sub(self.monotonic_origin_ns) / 1_000_000
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.monotonic_origin.elapsed().as_millis() as u64
+        }
     }
 
     /// Returns a thread-safe [`FrameWaker`] bound to this session's tick-hook wake bridge.
     #[inline]
     pub fn frame_waker(&self) -> FrameWaker {
         self.tick_hooks.waker()
+    }
+
+    /// Pushes deduplicated soft/touch keyboard occlusion (`NV_EVENT_WINDOW_KEYBOARD_INSETS`,
+    /// zero-alloc stack buffer) and scrolls any focused input above an overlaying keyboard.
+    pub fn set_keyboard_insets(&mut self, insets: nativeview_abi::KeyboardInsets) -> bool {
+        let insets = nativeview_abi::KeyboardInsets::new(insets.height, insets.animation_duration_ms.0, insets.flags);
+        if let Some(prev) = self.last_keyboard_insets && prev.settles_into(insets) { return false; }
+        self.last_keyboard_insets = Some(insets);
+        const LEN: usize = match nativeview_abi::single_record_batch_len(nativeview_abi::NV_WINDOW_KEYBOARD_INSETS_BYTES as usize) {
+            Some(n) => n, None => 0,
+        };
+        let mut buf = [0u8; LEN];
+        let app_changed = nativeview_abi::encode_single_push_into(
+            &mut buf, nativeview_abi::NV_SERVICE_WINDOW, nativeview_abi::NV_EVENT_WINDOW_KEYBOARD_INSETS, &insets.to_le_bytes(),
+        ).is_ok_and(|batch| self.app.dispatch_host_batch(batch));
+        // Lay out the app's reaction (e.g. keyboard-aware padding) before revealing against it.
+        if app_changed { let _ = self.render_and_rasterize(); }
+        self.maybe_reveal_focused_above_keyboard() | app_changed
+    }
+
+    /// Reveals the focused node above an active overlaying keyboard, syncing retained compositor
+    /// scroll offsets and dispatching `ScrollEvent::Scroll` to the app.
+    pub(crate) fn maybe_reveal_focused_above_keyboard(&mut self) -> bool {
+        let Some(insets) = self.last_keyboard_insets else { return false; };
+        if !insets.visible() || insets.os_adjusts_resize() || insets.height <= 0.5 { return false; }
+        let Some(focused) = self.focused_node() else { return false; };
+        let vh = self.viewport.height;
+        let mut scrolled = std::mem::take(&mut self.scroll_changed_scratch);
+        scrolled.clear();
+        let moved = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.reveal_focused_above_keyboard(store, focused, vh, insets, Some(&mut scrolled))
+        };
+        if !moved { self.scroll_changed_scratch = scrolled; return false; }
+        self.pixel_buffer_dirty = true;
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            if !scrolled.is_empty() {
+                backend.layout_tree().scene().push_scroll_events(store, self.surface_id, ts, &scrolled, &mut batch);
+            }
+            backend.push_visibility_events(store, self.surface_id, ts, &mut batch);
+        }
+        if !batch.is_empty() { let _ = self.dispatch_app_events(batch.as_validated()); }
+        self.event_batch_scratch = batch;
+        self.scroll_changed_scratch = scrolled;
+        true
     }
 
     /// Registers a [`FrameTickHook`] at [`TickPriority::NORMAL`], returning `(id, slot_waker)`.
@@ -267,25 +323,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                     }
                 }
             }
-            {
-                let scene = backend.layout_tree().scene();
-                scene.push_scroll_events(
-                    store,
-                    self.surface_id,
-                    ts,
-                    scene.last_physics_clamped_changed(),
-                    &mut batch,
-                );
+            let scrolled = {
+                let scene = backend.layout_tree_mut().scene_mut();
+                let s = !scene.last_physics_clamped_changed().is_empty();
+                scene.push_scroll_events(store, self.surface_id, ts, scene.last_physics_clamped_changed(), &mut batch);
                 if !scene.last_physics_snapped_nodes().is_empty() {
-                    scene.push_scroll_snap_events(
-                        store,
-                        self.surface_id,
-                        ts,
-                        scene.last_physics_snapped_nodes(),
-                        false,
-                        &mut batch,
-                    );
+                    scene.push_scroll_snap_events(store, self.surface_id, ts, scene.last_physics_snapped_nodes(), false, &mut batch);
                 }
+                s
+            };
+            if scrolled || scroll_visual || frame_animating || backend_due {
+                backend.push_visibility_events(store, self.surface_id, ts, &mut batch);
             }
             if !backend.last_physics_snapped_nodes().is_empty() {
                 backend.clear_physics_snapped_nodes();

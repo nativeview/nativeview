@@ -2,21 +2,17 @@
 //! `StateRules` cascade application and split `layout_hash` / `paint_hash` computation.
 
 use nativeview_abi::{
-    ArenaOffset, ByteLen, NodeId, NvFontSetting, NvParagraphSpan, NvTextRun,
+    ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvTextRun,
     ParagraphRunCount, ParagraphRunIndex, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_AUTO,
-    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL,
-    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS,
+    NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
-use nativeview_tables::font_settings::{Axes, Features, FontSettingKind, FontSettings};
-use nativeview_tables::interaction::{CursorKind, style_rules_of};
-use nativeview_tables::rules::RuleSummaryMask;
+use nativeview_store::{NodeStore, Rgba, Span};
 use nativeview_engine::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Interaction, PointerCaptureMode, TextContent,
-    TextTransform, Visual, WhiteSpace,
+    Direction, TextContent, TextTransform, Visual, WhiteSpace,
 };
 
 use nativeview_tables::tables::list_marker::is_list_marker;
@@ -25,13 +21,14 @@ use crate::measure::ResolvedTextStyle;
 use crate::text_inherit::resolve_inherited_text;
 use crate::scene::{NoResponsivePatches, ResponsivePatches, StyleCascade};
 use crate::responsive::PassPatches;
-use crate::responsive::text::{
-    ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text,
-};
+use crate::responsive::text::{ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text};
 use crate::MAX_TREE_DEPTH;
 
 use super::hash::compute_paragraph_hashes;
-use super::run::{RunFontSettings, style_text_run};
+use super::run::{
+    apply_root_interaction_state_rules, build_text_run, is_inline_node_interactive,
+    push_run_font_settings,
+};
 use super::{InlineDfsFrame, ParagraphMeta, ParagraphStore};
 
 impl ParagraphStore {
@@ -144,7 +141,7 @@ impl ParagraphStore {
                 if marker || !own_text.is_empty() {
                     let off = self.scratch_text.len() as u32;
                     if marker {
-                        self.write_marker_text(store, pid, &root_style.list);
+                        self.write_marker_text(store, pid, &root_style.list, |n| root_cascade.effective_box(store, n).is_none());
                     } else {
                         root_style
                             .text_transform
@@ -188,6 +185,7 @@ impl ParagraphStore {
 
             let mut any_interactive = false;
             let mut any_bg_or_dec = false;
+            let mut any_placeholder = false;
             let pass_patches = responsive.zip(run_scope).map(|(env, scope)| PassPatches {
                 media: env.media,
                 container_scope: scope,
@@ -211,6 +209,73 @@ impl ParagraphStore {
                     || !store.is_live(nid)
                     || store.is_out_of_flow(nid)
                 {
+                    continue;
+                }
+                // Inline-level embedded widget boxes (`Display::InlineBlock | InlineFlex`, kept
+                // `!INLINE` by `NodeStore`'s `InlineBoxRule`) emit a U+FFFC placeholder run in
+                // document order without flattening their internal box subtree into runs.
+                if !store.is_inline(nid) {
+                    if !frame.display_none {
+                        let mut widget_hidden = store
+                            .try_row::<Visual>(nid)
+                            .map_or(frame.hidden, |v| v.visibility().resolve(frame.hidden));
+                        let mut widget_va = store
+                            .try_row::<nativeview_tables::tables::Typography>(nid)
+                            .filter(|t| t.is_vertical_align_explicit())
+                            .map_or(
+                                nativeview_tables::tables::VerticalAlign::Baseline,
+                                |t| t.vertical_align(),
+                            );
+                        let effective = cascade.fold_box(store, nid, |_, pv| {
+                            if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
+                                widget_hidden = vis.resolve(frame.hidden);
+                            }
+                            if let Some(va) = pv.get_prop(nativeview_tables::tables::Typography::VERTICAL_ALIGN) {
+                                widget_va = va;
+                            }
+                        });
+                        if !effective.is_none() {
+                            let off = self.scratch_text.len() as u32;
+                            self.scratch_text.extend_from_slice("\u{FFFC}".as_bytes());
+                            let len = (self.scratch_text.len() as u32).saturating_sub(off);
+                            let mut run_flags = TextRunFlags::PLACEHOLDER;
+                            if frame.is_interactive || is_inline_node_interactive(store, nid) {
+                                run_flags |= TextRunFlags::INTERACTIVE;
+                                any_interactive = true;
+                            }
+                            if widget_hidden {
+                                run_flags |= TextRunFlags::HIDDEN;
+                            }
+                            self.scratch_runs.push(NvTextRun {
+                                text_off: ArenaOffset(off),
+                                text_len: ByteLen(len),
+                                node_id: nid,
+                                color: 0,
+                                background: 0,
+                                font_size: 0.0,
+                                letter_spacing: 0.0,
+                                line_height: 0.0,
+                                font_family_off: ArenaOffset(0),
+                                font_family_len: ByteLen(0),
+                                font_weight: 400,
+                                line_height_unit: widget_va as u8,
+                                font_style: 0,
+                                text_decoration: 0,
+                                run_flags,
+                                text_decoration_style: 0,
+                                _reserved: 0,
+                                font_variations: 0,
+                                font_var_off: 0,
+                                font_var_len: 0,
+                                font_features: 0,
+                                font_feat_off: 0,
+                                font_feat_len: 0,
+                                baseline_shift: 0.0,
+                                font_family: 0,
+                            });
+                            any_placeholder = true;
+                        }
+                    }
                     continue;
                 }
                 let nidx = nid.index();
@@ -313,6 +378,9 @@ impl ParagraphStore {
             if any_interactive {
                 flags |= NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
             }
+            if any_placeholder {
+                flags |= NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS | NV_PARAGRAPH_FLAG_MULTI_STYLE;
+            }
             if self.scratch_runs.len() > 1 || any_bg_or_dec {
                 flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
             }
@@ -342,6 +410,7 @@ impl ParagraphStore {
             overflow_wrap: root_style.overflow_wrap as u8,
             base_direction,
             flags: para_flags,
+            text_wrap: root_style.text_wrap as u8,
             _reserved: 0,
         };
 
@@ -369,8 +438,8 @@ impl ParagraphStore {
             self.restore_display(su);
             self.meta[su].overflow = overflow;
             let old_meta = self.meta[su];
-            let layout_changed = old_meta.layout_hash != new_layout_hash;
-            let paint_changed = old_meta.paint_hash != new_paint_hash;
+            let layout_changed = old_meta.base_layout_hash != new_layout_hash;
+            let paint_changed = old_meta.base_paint_hash != new_paint_hash;
             self.meta[su].base_style = parent_text;
             self.meta[su].base_rtl = parent_rtl;
             if !layout_changed && !paint_changed {
@@ -431,7 +500,20 @@ impl ParagraphStore {
                     dst.font_family_len = src.font_family_len;
                     dst.baseline_shift = src.baseline_shift;
                 }
-                self.meta[su].paint_hash = new_paint_hash;
+                self.meta[su].base_paint_hash = new_paint_hash;
+                self.meta[su].paint_hash = if (new_span.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0 {
+                    let mut ph = Xxh64Hasher::new(new_paint_hash);
+                    for r in self.runs.get(old_meta.run_span) {
+                        if r.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+                            ph.update_u32(r.node_id.raw());
+                            ph.update_u32(r.font_size.to_bits());
+                            ph.update_u32(r.line_height.to_bits());
+                        }
+                    }
+                    ph.digest()
+                } else {
+                    new_paint_hash
+                };
                 self.bump_content_epoch();
                 return (false, true);
             }
@@ -455,6 +537,8 @@ impl ParagraphStore {
                 run_span: new_run_span,
                 text_span: new_text_span,
                 settings_span: new_var_span,
+                base_layout_hash: new_layout_hash,
+                base_paint_hash: new_paint_hash,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -487,6 +571,8 @@ impl ParagraphStore {
                 run_span: new_run_span,
                 text_span: new_text_span,
                 settings_span: new_var_span,
+                base_layout_hash: new_layout_hash,
+                base_paint_hash: new_paint_hash,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -499,109 +585,4 @@ impl ParagraphStore {
             (true, true)
         }
     }
-}
-
-#[inline]
-fn is_inline_node_interactive(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        !i.listeners().is_empty()
-            || i.cursor() != CursorKind::Auto
-            || i.disabled()
-            || i.focusable()
-            || i.capture_mode() != PointerCaptureMode::None
-            || i.tab_index().is_some()
-    }) || style_rules_of(store, id).is_some_and(|r| r.summary_mask().has_any_state_dep())
-        || store
-            .try_row::<Accessibility>(id)
-            .is_some_and(|a| a.role() == Some(AriaRole::Link))
-}
-
-fn apply_root_interaction_state_rules(
-    store: &NodeStore,
-    id: NodeId,
-    interaction: Option<&InteractionTracker>,
-    style: &mut ResolvedTextStyle,
-) {
-    crate::responsive::visit_node_style_rules(
-        store,
-        id,
-        None,
-        crate::responsive::scope::ContainerScope::default(),
-        None,
-        interaction,
-        RuleSummaryMask::AFFECTS_TYPOGRAPHY,
-        |_, patch| {
-            apply_patch_to_resolved_text_style(store, id, patch, style);
-        },
-    );
-}
-
-/// Appends the axes and features of `style` to the paragraph's flat settings slab (hashing their
-/// content into `hasher`) and returns where they landed.
-#[inline]
-fn push_run_font_settings(
-    store: &NodeStore,
-    style: &ResolvedTextStyle,
-    scratch: &mut Vec<NvFontSetting>,
-    hasher: &mut Xxh64Hasher,
-) -> RunFontSettings {
-    let (var_off, var_len) = push_settings::<Axes>(store, style.font_variations, scratch, hasher);
-    let (feat_off, feat_len) = push_settings::<Features>(store, style.font_features, scratch, hasher);
-    RunFontSettings { var_off, var_len, feat_off, feat_len }
-}
-
-#[inline]
-fn push_settings<K: FontSettingKind>(
-    store: &NodeStore,
-    id: ResourceId,
-    scratch: &mut Vec<NvFontSetting>,
-    hasher: &mut Xxh64Hasher,
-) -> (u16, u16) {
-    hasher.update(&id.raw().to_le_bytes());
-    let Some(view) = (!id.is_none()).then(|| store.resource::<FontSettings<K>>(id)).flatten() else {
-        return (0, 0);
-    };
-    let Ok(start) = u16::try_from(scratch.len()) else {
-        return (0, 0);
-    };
-    let avail = usize::from(u16::MAX - start);
-    let mut len = 0u16;
-    for s in view.iter().take(avail) {
-        let tag = s.tag.to_be_u32();
-        let value = f32::from_bits(K::to_word(s.value));
-        hasher.update_u32(tag);
-        hasher.update_u32(value.to_bits());
-        scratch.push(NvFontSetting { tag, value });
-        len += 1;
-    }
-    (if len == 0 { 0 } else { start }, len)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn build_text_run(
-    store: &NodeStore,
-    text_off: u32,
-    text_len: u32,
-    node_id: NodeId,
-    style: &ResolvedTextStyle,
-    background: Rgba,
-    is_interactive: bool,
-    hidden: bool,
-    fonts: RunFontSettings,
-) -> NvTextRun {
-    let (ff_off, ff_len) = store.resources().text_res_byte_range(style.font_family);
-    let mut run = style_text_run(style, ff_off, ff_len, fonts);
-    run.font_family = style.font_family.raw();
-    run.text_off = ArenaOffset(text_off);
-    run.text_len = ByteLen(text_len);
-    run.node_id = node_id;
-    run.background = background.0;
-    if is_interactive {
-        run.run_flags |= TextRunFlags::INTERACTIVE;
-    }
-    if hidden {
-        run.run_flags |= TextRunFlags::HIDDEN;
-    }
-    run
 }

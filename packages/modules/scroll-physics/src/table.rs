@@ -34,6 +34,34 @@ pub enum ScrollSnapMode {
     FixedExtent = 3,
 }
 
+nativeview_store::word_newtype! {
+    /// Zero-cost `#[repr(transparent)]` per-millisecond momentum deceleration factor in `(0.0, 1.0)`
+    /// (`<= 0.0` inherits the active surface physics engine's default).
+    pub struct ScrollDecelerationPerMs(pub f32);
+}
+
+impl ScrollDecelerationPerMs {
+    /// Returns the raw `f32` per-millisecond deceleration factor.
+    #[must_use]
+    #[inline(always)]
+    pub const fn raw(self) -> f32 {
+        self.0
+    }
+
+    /// Returns the raw `f32` per-millisecond deceleration factor.
+    #[must_use]
+    #[inline(always)]
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+
+    /// Encodes the deceleration factor into its `NvTable` word representation.
+    #[inline(always)]
+    pub const fn to_word(self) -> u32 {
+        self.0.to_bits()
+    }
+}
+
 /// Optional per-container scroll physics overrides (`nv.scroll_physics`, sparse, 0 B when absent).
 ///
 /// Attach via `nv_table:` on any scroll container (`VirtualList`, paging carousel, bottom sheet)
@@ -72,7 +100,7 @@ pub struct ScrollPhysics {
     pub snap_extent: f32,
     /// Per-millisecond momentum deceleration factor in `(0.0, 1.0)` (`<= 0.0` = inherit).
     #[effect(composite)]
-    pub deceleration_per_ms: f32,
+    pub deceleration_per_ms: ScrollDecelerationPerMs,
     /// Critically-damped return/snap spring angular frequency in rad/s (`<= 0.0` = inherit).
     #[effect(composite)]
     pub spring_omega: f32,

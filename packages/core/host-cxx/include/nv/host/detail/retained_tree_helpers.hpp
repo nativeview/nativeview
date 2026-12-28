@@ -82,12 +82,12 @@ inline void store_applied_style(Entry& e, const TextStyle& s, uint8_t dir) {
   e.applied_dir = dir;
 }
 
-/// Calls `f(child)` for every scene child of live node `i` in document order, descending into
-/// `display: contents` children (their children take their place; iterative: deep chains safe).
+/// Calls `f(child)` for every box-generating scene child of live node `i` in document order,
+/// descending into `display: contents` and inline span wrappers (so inline embedded widget boxes
+/// `Display::InlineBlock | InlineFlex` inside a paragraph root surface as box children).
 template <class F>
 inline void for_each_box_child(const SceneReader& scene, uint32_t i, size_t max_depth,
                                std::vector<std::span<const uint32_t>>& flat, F&& f) {
-  if (scene.paragraph_of(i) != nullptr) return;  // inline descendants render in the paragraph
   flat.clear();
   flat.push_back(scene.node_children(i).value_or(std::span<const uint32_t>()));
   while (!flat.empty()) {
@@ -99,22 +99,20 @@ inline void for_each_box_child(const SceneReader& scene, uint32_t i, size_t max_
     const uint32_t child = rest.front();
     rest = rest.subspan(1u);
     const uint32_t c = node_index(child);
-    const NvNodeRow* row = scene.is_inline(c) ? nullptr : scene.row(c);
-    if (row != nullptr && row->generation == node_generation(child) && is_display_contents(scene, c) &&
-        flat.size() <= max_depth) {
-      if (scene.paragraph_of(c) == nullptr) {
-        flat.push_back(scene.node_children(c).value_or(std::span<const uint32_t>()));
-      }
-    } else {
+    const NvNodeRow* row = scene.row(c);
+    const bool valid = row != nullptr && row->generation == node_generation(child);
+    if (valid && (scene.is_inline(c) || is_display_contents(scene, c)) && flat.size() <= max_depth) {
+      flat.push_back(scene.node_children(c).value_or(std::span<const uint32_t>()));
+    } else if (valid && !scene.is_inline(c)) {
       f(child);
     }
   }
 }
 
 /// The node whose native children `relink_` entry `i` changes: `i`, or for a live
-/// `display: contents` node its nearest box-generating ancestor.
+/// `display: contents` or inline wrapper its nearest box-generating ancestor.
 [[nodiscard]] inline uint32_t link_target(const SceneReader& scene, size_t entry_count, uint32_t i) noexcept {
-  if (i >= entry_count || scene.is_inline(i) || !is_display_contents(scene, i)) return i;
+  if (i >= entry_count || (!scene.is_inline(i) && !is_display_contents(scene, i))) return i;
   const NvNodeRow* row = scene.row(i);
   return row != nullptr ? node_index(box_parent(scene, i, *row)) : i;
 }

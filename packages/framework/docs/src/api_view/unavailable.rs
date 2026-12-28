@@ -44,7 +44,7 @@ pub(crate) fn available_language_pills(state: DocsState, languages: &[ApiLanguag
         .iter()
         .copied()
         .map(|lang| {
-            let docs_lang = DocsLanguage::from_api(lang);
+            let docs_lang = lang;
             let label = docs_lang.label();
             AnyView::new(
                 Node::new()
@@ -111,7 +111,7 @@ pub(crate) fn ApiUnavailableCard(
     let config = state.config();
     let pills = available_language_pills(state, &available);
     let back_link = back_route.map(|content_route| {
-        let target = config.docs_route_for_content(&content_route);
+        let target = state.with_untracked(|s| s.localized_route_for_content(&content_route));
         let href = config.resolve_href(target.as_str());
         let label = back_label.unwrap_or_else(|| "← Back to API Reference".to_owned());
         Node::new()

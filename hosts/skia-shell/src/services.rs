@@ -447,6 +447,33 @@ impl DesktopHostBridge for SkiaHostServices {
         Box::new(AccessKitWinitAdapter::new(event_loop, window, proxy))
     }
 
+    fn attach_win32_input_pane(
+        &self,
+        window: &Window,
+        window_id: winit::window::WindowId,
+        proxy: EventLoopProxy<HostWakeEvent>,
+    ) -> Option<Box<dyn Any>> {
+        #[cfg(target_os = "windows")]
+        {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(wh) = window.window_handle()
+                && let RawWindowHandle::Win32(h) = wh.as_raw()
+            {
+                let hwnd = h.hwnd.get() as *mut core::ffi::c_void;
+                // SAFETY: `hwnd` belongs to `window`, and `SurfaceWindow` drops `_input_pane_guard` before `window`.
+                let obs = unsafe {
+                    nativeview_app_scene::WinInputPaneObserver::attach(hwnd, move |insets| {
+                        let _ = proxy.send_event(HostWakeEvent::KeyboardInsets { window_id, insets });
+                    })
+                }?;
+                return Some(Box::new(obs));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (window, window_id, proxy);
+        None
+    }
+
     fn build_alt_layout_engine(&self) -> Result<DynLayoutEngine, DesktopHostError> {
         #[cfg(feature = "yoga")]
         { Ok(Box::new(nativeview_layout_yoga::YogaLayoutEngine::new())) }
@@ -563,6 +590,16 @@ impl DesktopHostBridge for SkiaHostServices {
         SystemEnvBridge::publish_theme_snapshot(self.core.typed_events(), updated);
         true
     }
+    #[cfg(target_os = "windows")]
+    fn set_primary_window(&self, window: Option<&Window>) {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hwnd = window.and_then(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        });
+        self.app_scene.platform().set_owner_hwnd(hwnd.unwrap_or_default());
+    }
+
     fn register_surface_scale(&self, surface_id: SurfaceId, scale_factor: f32) {
         self.cached_env.surface_scales.lock().unwrap_or_else(|e| e.into_inner()).insert(surface_id, scale_to_x100(scale_factor));
     }

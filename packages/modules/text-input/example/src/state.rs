@@ -8,7 +8,7 @@ use nativeview_text_input::{
 
 /// Field presets exercising single-line hints, password masking, multiline editing, and rich spans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FieldPreset {
+pub(crate) enum FieldPreset {
     /// Standard single-line text field with name autofill hint.
     PlainText,
     /// Email field with `InputKind::Email`, `InputMode::Email`, and `AutofillHint::Email`.

@@ -24,8 +24,8 @@ pub fn Breadcrumbs() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language(), state.locale()),
+        move |_: &(DocsRoute, u64, DocsLanguage, String)| {
             let base_path = state.with_untracked(|s| s.config.base_path.clone());
             let mut trail = state.breadcrumbs();
             trail.pop();
@@ -80,12 +80,13 @@ fn pager_card(state: DocsState, config: &DocsSiteConfig, link: Option<NavLink>, 
     let Some(link) = link else {
         return AnyView::new(Node::new().show_on(MediaQuery::min_width(COMPACT_MAX_PX + 1)));
     };
-    let route = config.docs_route_for_content(&link.route);
+    let route = state.with_untracked(|s| s.localized_route_for_content(&link.route));
     let href = config.resolve_href(route.as_str());
+    let strings = state.ui_strings();
     let (tid, caption, aria) = if next {
-        ("docs-next-link", "Next", format!("Next page: {}", link.title))
+        ("docs-next-link", strings.next_page.clone(), format!("{}: {}", strings.next_page, link.title))
     } else {
-        ("docs-prev-link", "Previous", format!("Previous page: {}", link.title))
+        ("docs-prev-link", strings.previous_page.clone(), format!("{}: {}", strings.previous_page, link.title))
     };
     let align = if next { FlexAlign::FlexEnd } else { FlexAlign::FlexStart };
     let arrow = move || icon(if next { icons::ARROW_RIGHT } else { icons::ARROW_LEFT }, 14.0, |t| t.text.tertiary);
@@ -120,24 +121,26 @@ pub fn PageFooter() -> impl View {
     let state = use_docs_state();
 
     Match::new(
-        move || (state.active_route(), state.signals.api_index_rev().get(), state.language()),
-        move |_: &(DocsRoute, u64, DocsLanguage)| {
-            let (prev_next, config, edit_url) = state.with_untracked(|s| {
+        move || (state.active_route(), state.signals.api_index_rev().get(), state.language(), state.locale()),
+        move |_: &(DocsRoute, u64, DocsLanguage, String)| {
+            let (prev_next, config, edit_url, strings) = state.with_untracked(|s| {
                 let edit = s
                     .current_page()
                     .and_then(|page| s.config.edit_url_for(&page.source_path));
-                (s.prev_next(), s.config.clone(), edit)
+                (s.prev_next(), s.config.clone(), edit, s.ui_strings())
             });
 
             let edit_view = edit_url.map(|url| {
+                let edit_label = strings.edit_this_page.clone();
+                let edit_a11y = edit_label.clone();
                 Node::new().style(TypedStyle::new().flex_row()).child(
                     UiLink::new(url)
                         .test_id("docs-edit-link")
-                        .accessibility_label("Edit this page on GitHub")
+                        .accessibility_label(edit_a11y)
                         .nv_style(move || Some(quiet_row(&use_theme()).gap(6.0).padding_xy(6.0, 4.0).margin_left(-6.0)))
                         .children((
                             icon(icons::PENCIL, 13.0, |t| t.text.secondary),
-                            Text("Edit this page on GitHub").style(move || {
+                            Text(edit_label).style(move || {
                                 let theme = use_theme();
                                 text(theme.typography.label.size, 500, theme.text.secondary)
                             }),

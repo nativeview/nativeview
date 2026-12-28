@@ -11,8 +11,8 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     private static final class MutableSeries {
         String name = "";
         ChartModel.ColorSlot colorSlot;
-        boolean areaFill;
-        boolean dashed;
+        boolean areaFill, dashed, smooth, secondaryAxis;
+        int seriesKind;
         final List<ChartModel.DataPoint> points = new ArrayList<>();
         MutableSeries(ChartModel.ColorSlot colorSlot) { this.colorSlot = colorSlot; }
     }
@@ -28,11 +28,12 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     long contentHash;
     ChartModel.Kind kind = ChartModel.Kind.BAR;
     boolean horizontal, showGrid, showAxes, showLegend, hasYMin, hasYMax;
-    ChartModel.AxisScale yScale = ChartModel.AxisScale.LINEAR;
-    ChartModel.AxisFormat yFormat = ChartModel.AxisFormat.AUTO;
+    boolean hasY2Min, hasY2Max, hasPieConfig;
+    ChartModel.AxisScale yScale = ChartModel.AxisScale.LINEAR, y2Scale = ChartModel.AxisScale.LINEAR;
+    ChartModel.AxisFormat yFormat = ChartModel.AxisFormat.AUTO, y2Format = ChartModel.AxisFormat.AUTO;
     ChartModel.TreemapWeighting weighting = ChartModel.TreemapWeighting.SQRT;
-    float yMin, yMax;
-    String xTitle = "", yTitle = "";
+    float yMin, yMax, y2Min, y2Max, innerRadiusRatio, paddingAngle;
+    String xTitle = "", yTitle = "", y2Title = "", centerMetric = "", centerLabel = "";
     final List<String> xLabels = new ArrayList<>();
     final List<String> yLabels = new ArrayList<>();
     final List<MutableSeries> series = new ArrayList<>();
@@ -62,6 +63,8 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
         this.showLegend = (flags & ChartModel.FLAG_SHOW_LEGEND) != 0;
         this.hasYMin = (flags & ChartModel.FLAG_HAS_Y_MIN) != 0;
         this.hasYMax = (flags & ChartModel.FLAG_HAS_Y_MAX) != 0;
+        this.hasY2Min = (flags & ChartModel.FLAG_HAS_Y2_MIN) != 0;
+        this.hasY2Max = (flags & ChartModel.FLAG_HAS_Y2_MAX) != 0;
         this.yScale = s;
         this.yFormat = f;
         this.weighting = w;
@@ -72,16 +75,16 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     @Override
     public void onAxisLabel(int axis, int idx, String label) {
         if (failed) return;
-        if (axis < 0 || axis > ChartModel.AXIS_Y_TITLE || idx < 0 || idx >= ChartModel.MAX_AXIS_LABELS) {
-            failed = true;
-            return;
-        }
+        if (axis < 0 || axis > ChartModel.AXIS_CENTER_LABEL || idx < 0 || idx >= ChartModel.MAX_AXIS_LABELS) { failed = true; return; }
         switch (axis) {
             case ChartModel.AXIS_X: setIndexed(xLabels, idx, label); break;
             case ChartModel.AXIS_Y: setIndexed(yLabels, idx, label); break;
             case ChartModel.AXIS_X_TITLE: xTitle = label; break;
             case ChartModel.AXIS_Y_TITLE: yTitle = label; break;
-            default: failed = true; break;
+            case ChartModel.AXIS_Y2_TITLE: y2Title = label; break;
+            case ChartModel.AXIS_CENTER_METRIC: centerMetric = label; break;
+            case ChartModel.AXIS_CENTER_LABEL: centerLabel = label; break;
+            default: break;
         }
     }
 
@@ -90,7 +93,8 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
         if (failed) return;
         if (seriesIdx < 0 || seriesIdx >= ChartModel.MAX_CHART_SERIES
                 || colorSlot < 0 || colorSlot >= ChartModel.COLOR_SLOT_COUNT
-                || (flags & ~ChartModel.ALL_SERIES_FLAGS) != 0) {
+                || (flags & ~ChartModel.ALL_SERIES_FLAGS) != 0
+                || ((flags >>> 4) & 0x7) > 4) {
             failed = true;
             return;
         }
@@ -99,6 +103,9 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
         s.colorSlot = ChartModel.ColorSlot.fromWire(colorSlot);
         s.areaFill = (flags & ChartModel.SERIES_FLAG_AREA_FILL) != 0;
         s.dashed = (flags & ChartModel.SERIES_FLAG_DASHED) != 0;
+        s.smooth = (flags & ChartModel.SERIES_FLAG_SMOOTH) != 0;
+        s.secondaryAxis = (flags & ChartModel.SERIES_FLAG_SECONDARY_AXIS) != 0;
+        s.seriesKind = (flags >>> 4) & 0x7;
     }
 
     @Override
@@ -114,14 +121,10 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     @Override
     public void onReferenceLine(int axis, float value, int colorSlot, int flags, String label) {
         if (failed) return;
-        if (axis < 0 || axis > ChartModel.AXIS_Y
+        if ((axis != ChartModel.AXIS_X && axis != ChartModel.AXIS_Y && axis != ChartModel.AXIS_Y2)
                 || colorSlot < 0 || colorSlot >= ChartModel.COLOR_SLOT_COUNT
-                || (flags & ~ChartModel.ALL_REF_LINE_FLAGS) != 0) {
-            failed = true;
-            return;
-        }
-        referenceLines.add(new ChartModel.ReferenceLine(
-                axis, value, ChartModel.ColorSlot.fromWire(colorSlot), (flags & ChartModel.REF_LINE_FLAG_DASHED) != 0, label));
+                || (flags & ~ChartModel.ALL_REF_LINE_FLAGS) != 0) { failed = true; return; }
+        referenceLines.add(new ChartModel.ReferenceLine(axis, value, ChartModel.ColorSlot.fromWire(colorSlot), (flags & ChartModel.REF_LINE_FLAG_DASHED) != 0, label));
     }
 
     @Override
@@ -154,14 +157,39 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     @Override
     public void onHeatmapCell(int row, int col, float value, int colorSlot, int flags, String label) {
         if (failed) return;
-        if (row < 0 || row >= ChartModel.MAX_HEATMAP_DIM
-                || col < 0 || col >= ChartModel.MAX_HEATMAP_DIM
-                || colorSlot < 0 || colorSlot >= ChartModel.COLOR_SLOT_COUNT
-                || flags != 0) {
-            failed = true;
-            return;
-        }
+        if (row < 0 || row >= ChartModel.MAX_HEATMAP_DIM || col < 0 || col >= ChartModel.MAX_HEATMAP_DIM
+                || colorSlot < 0 || colorSlot >= ChartModel.COLOR_SLOT_COUNT || flags != 0) { failed = true; return; }
         heatmapCells.add(new ChartModel.HeatmapCell(row, col, value, ChartModel.ColorSlot.fromWire(colorSlot), label));
+    }
+    @Override
+    public void onSecondaryAxis(int y2Scale, int y2Format, float y2Min, float y2Max) {
+        final ChartModel.AxisScale s = enumFromWire(ChartModel.AxisScale.values(), y2Scale);
+        final ChartModel.AxisFormat f = enumFromWire(ChartModel.AxisFormat.values(), y2Format);
+        if (s == null || f == null) { failed = true; return; }
+        this.y2Scale = s;
+        this.y2Format = f;
+        this.y2Min = y2Min;
+        this.y2Max = y2Max;
+    }
+    @Override
+    public void onPieConfig(float innerRadiusRatio, float paddingAngle) {
+        if (innerRadiusRatio < 0f || innerRadiusRatio > 0.95f || paddingAngle < 0f || paddingAngle > 45.0f) { failed = true; return; }
+        this.hasPieConfig = true;
+        this.innerRadiusRatio = innerRadiusRatio;
+        this.paddingAngle = paddingAngle;
+    }
+    @Override
+    public void onPointColor(int seriesIdx, int pointIdx, int colorSlot) {
+        if (seriesIdx < 0 || seriesIdx >= ChartModel.MAX_CHART_SERIES || colorSlot < 0 || colorSlot >= ChartModel.COLOR_SLOT_COUNT) {
+            failed = true; return;
+        }
+        if (seriesIdx < series.size()) {
+            final List<ChartModel.DataPoint> pts = series.get(seriesIdx).points;
+            if (pointIdx >= 0 && pointIdx < pts.size()) {
+                final ChartModel.DataPoint p = pts.get(pointIdx);
+                pts.set(pointIdx, new ChartModel.DataPoint(p.x, p.y, p.label, ChartModel.ColorSlot.fromWire(colorSlot)));
+            }
+        }
     }
 
     private static void setIndexed(List<String> list, int idx, String val) {
@@ -183,7 +211,8 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
     ChartModel.Spec build() {
         final List<ChartModel.Series> outSeries = new ArrayList<>(series.size());
         for (MutableSeries ms : series) {
-            outSeries.add(new ChartModel.Series(ms.name, ms.colorSlot, ms.areaFill, ms.dashed, ms.points));
+            outSeries.add(new ChartModel.Series(
+                    ms.name, ms.colorSlot, ms.areaFill, ms.dashed, ms.smooth, ms.secondaryAxis, ms.seriesKind, ms.points));
         }
         final List<ChartModel.TreemapGroup> outGroups = new ArrayList<>(groups.size());
         for (MutableGroup mg : groups) {
@@ -191,7 +220,10 @@ final class ChartSpecCollector implements NvChartSpec.Sink {
         }
         return new ChartModel.Spec(
                 contentHash, kind, horizontal, showGrid, showAxes, showLegend, hasYMin, hasYMax,
-                yScale, yFormat, weighting, yMin, yMax, xTitle, yTitle,
+                yScale, yFormat, weighting, yMin, yMax,
+                hasY2Min, hasY2Max, y2Scale, y2Format, y2Min, y2Max,
+                hasPieConfig, innerRadiusRatio, paddingAngle,
+                xTitle, yTitle, y2Title, centerMetric, centerLabel,
                 new ArrayList<>(xLabels), new ArrayList<>(yLabels), outSeries,
                 new ArrayList<>(referenceLines), outGroups, new ArrayList<>(heatmapCells));
     }

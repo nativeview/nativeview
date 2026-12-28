@@ -13,6 +13,7 @@
 //!   (`ArrowUp`/`ArrowDown`/`Home`/`End`/`Escape`), submenu hover / `ArrowRight`/`ArrowLeft`,
 //!   `data-destructive`, `HIDDEN` filtering, and tri-state `CheckboxItem` (`aria-checked`).
 
+mod content;
 mod corridor;
 mod extras;
 mod items;
@@ -43,4 +44,5 @@ pub use state::{
     resolve_context_menu_deferred, use_context_menu_dismiss, use_context_menu_item_active,
     use_context_menu_presentation, use_context_menu_preview_config, DeferredState,
 };
-pub use view::{Content, Root, Trigger};
+pub use content::Content;
+pub use view::{Root, Trigger};

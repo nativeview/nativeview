@@ -171,7 +171,7 @@ fn shader_presets_and_uniforms() -> CaseVector {
             .preset(ShaderPreset::MeshGradient)
             .uniforms(Some(&mesh_uniforms))
             .time_s(0.0)
-            .shader_flags(SHADER_FLAG_CLIP_TO_BOUNDS);
+            .shader_flags(nativeview_shader::ShaderFlags(SHADER_FLAG_CLIP_TO_BOUNDS));
         tx.set_children(root, &[child]);
         tx.set_children(NodeId::ROOT, &[root]);
         child

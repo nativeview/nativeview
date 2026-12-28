@@ -55,6 +55,7 @@ fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
             .required(true)
             .label("Country")
             .hint("Choose a country")
+            .key_shortcuts("Meta+K")
             .value_text("50 percent")
             .value_now(Some(50.0))
             .value_min(Some(0.0))
@@ -118,6 +119,7 @@ fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
         ("aria-required", "true"),
         ("aria-label", "Country"),
         ("aria-description", "Choose a country"),
+        ("aria-keyshortcuts", "Meta+K"),
         ("aria-valuetext", "50 percent"),
         ("aria-valuenow", "50"),
         ("aria-valuemin", "0"),
@@ -167,6 +169,46 @@ fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
     let ssr2 = web.renderer().render_ssr(&store, NodeId::ROOT);
     assert!(!ssr2.contains("aria-current="), "clearing current must drop aria-current from SSR: {ssr2}");
     assert!(ssr2.contains("aria-label=\"Country\""));
+}
+
+#[test]
+fn inert_and_until_found_emit_and_clear_in_ssr() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (inert_node, hidden_node) = {
+        let mut tx = store.tx();
+        let inert_node = tx.create();
+        tx.edit::<Interaction>(inert_node).inert(true);
+        let hidden_node = tx.create();
+        tx.edit::<Accessibility>(hidden_node).until_found(true);
+        tx.set_children(NodeId::ROOT, &[inert_node, hidden_node]);
+        tx.commit_into(&mut changes);
+        (inert_node, hidden_node)
+    };
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(ssr.contains(" inert"), "SSR missing inert attribute: {ssr}");
+    assert!(
+        ssr.contains("hidden=\"until-found\""),
+        "SSR missing hidden=\"until-found\": {ssr}"
+    );
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(inert_node).inert(false);
+        tx.edit::<Accessibility>(hidden_node).until_found(false);
+        tx.commit_into(&mut changes);
+    }
+    web.commit(&store, &changes).unwrap();
+    let ssr2 = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(!ssr2.contains(" inert"), "clearing inert must remove it: {ssr2}");
+    assert!(
+        !ssr2.contains("hidden=\"until-found\""),
+        "clearing until_found must remove hidden=\"until-found\": {ssr2}"
+    );
 }
 
 #[test]
@@ -994,4 +1036,87 @@ fn scroll_snap_listener_tracks_zero_to_one_transitions_and_isolates_nested_targe
     assert!(css_of(b_page).contains("scroll-snap-type:both mandatory;"));
     assert!(!css_of(n_page).contains("scroll-snap-type:"));
     assert!(!css_of(plain_h).contains("scroll-snap-type:"));
+}
+
+#[test]
+fn opposite_insets_emit_explicit_auto_size_to_override_dialog_fit_content() {
+    use nativeview_store::Length;
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (bottom_drawer, side_drawer, popover, centered_dialog, relative_box) = {
+        let mut tx = store.tx();
+        let bottom_drawer = tx.create();
+        tx.edit::<Layout>(bottom_drawer)
+            .position(Position::Fixed)
+            .inset_left(Length::points(8.0))
+            .inset_right(Length::points(8.0))
+            .inset_bottom(Length::points(8.0))
+            .width(Length::AUTO)
+            .height(Length::points(340.0));
+
+        let side_drawer = tx.create();
+        tx.edit::<Layout>(side_drawer)
+            .position(Position::Fixed)
+            .inset_top(Length::points(8.0))
+            .inset_bottom(Length::points(8.0))
+            .inset_right(Length::points(8.0))
+            .width(Length::points(300.0))
+            .height(Length::AUTO);
+
+        let popover = tx.create();
+        tx.edit::<Layout>(popover)
+            .position(Position::Fixed)
+            .inset_left(Length::points(100.0))
+            .inset_top(Length::points(120.0));
+
+        let centered_dialog = tx.create();
+        tx.edit::<Layout>(centered_dialog)
+            .position(Position::Fixed)
+            .inset_top(Length::points(16.0))
+            .inset_right(Length::points(16.0))
+            .inset_bottom(Length::points(16.0))
+            .inset_left(Length::points(16.0))
+            .margin_top(Length::AUTO)
+            .margin_right(Length::AUTO)
+            .margin_bottom(Length::AUTO)
+            .margin_left(Length::AUTO);
+
+        let relative_box = tx.create();
+        tx.edit::<Layout>(relative_box)
+            .position(Position::Relative)
+            .inset_top(Length::points(8.0))
+            .inset_right(Length::points(8.0))
+            .inset_bottom(Length::points(8.0))
+            .inset_left(Length::points(8.0));
+
+        tx.set_children(NodeId::ROOT, &[bottom_drawer, side_drawer, popover, centered_dialog, relative_box]);
+        tx.commit_into(&mut changes);
+        (bottom_drawer, side_drawer, popover, centered_dialog, relative_box)
+    };
+
+    let css_of = |id: NodeId| {
+        let mut out = String::new();
+        write_store_node_css(&store, id, true, &mut out);
+        out
+    };
+    let b_css = css_of(bottom_drawer);
+    assert!(b_css.contains("width:auto;"), "left+right floating dialog must emit width:auto; got: {b_css}");
+    assert!(!b_css.contains("height:auto;"), "explicit height must not emit height:auto; got: {b_css}");
+
+    let s_css = css_of(side_drawer);
+    assert!(s_css.contains("height:auto;"), "top+bottom floating dialog must emit height:auto; got: {s_css}");
+    assert!(!s_css.contains("width:auto;"), "explicit width must not emit width:auto; got: {s_css}");
+
+    let p_css = css_of(popover);
+    assert!(!p_css.contains("width:auto;"), "single-inset popover keeps fit-content sizing; got: {p_css}");
+    assert!(!p_css.contains("height:auto;"), "single-inset popover keeps fit-content sizing; got: {p_css}");
+
+    let c_css = css_of(centered_dialog);
+    assert!(!c_css.contains("width:auto;"), "margin:auto centered fixed dialog must not force width:auto; got: {c_css}");
+    assert!(!c_css.contains("height:auto;"), "margin:auto centered fixed dialog must not force height:auto; got: {c_css}");
+
+    let r_css = css_of(relative_box);
+    assert!(!r_css.contains("width:auto;"), "Position::Relative with opposing insets must not emit width:auto; got: {r_css}");
+    assert!(!r_css.contains("height:auto;"), "Position::Relative with opposing insets must not emit height:auto; got: {r_css}");
 }

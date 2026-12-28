@@ -36,7 +36,7 @@ impl CompositorFrameHookList {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CompositorStatsSnapshot {
     /// Monotonic frame identifier.
-    pub frame_id: u64,
+    pub frame_id: FrameId,
     /// Number of live paint operations across active retained chunks.
     pub paint_ops: u32,
     /// Number of disjoint logical damage rectangles (`0..=8`).
@@ -80,7 +80,7 @@ impl CompositorStatsSnapshot {
         };
         let property_tree_nodes = scene.chunks().iter().filter(|c| c.is_live()).count() as u32;
         Self {
-            frame_id: frame_id.0,
+            frame_id,
             paint_ops: scene.live_op_count() as u32,
             damage_rects: damage.len() as u8,
             damage_area_pct,
@@ -94,7 +94,7 @@ impl CompositorStatsSnapshot {
 
     pub(crate) fn to_plugin_value(self) -> PluginValue {
         PluginValue::map([
-            ("frame_id", PluginValue::Int(self.frame_id as i64)),
+            ("frame_id", PluginValue::Int(self.frame_id.raw() as i64)),
             ("paint_ops", PluginValue::Int(i64::from(self.paint_ops))),
             ("damage_rects", PluginValue::Int(i64::from(self.damage_rects))),
             (

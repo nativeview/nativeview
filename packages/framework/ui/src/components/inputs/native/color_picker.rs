@@ -53,6 +53,8 @@ pub fn NativeColorPicker(
     #[prop(default)] with: ModifierList,
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
+    let tip_target_id =
+        crate::components::tooltip::TooltipTriggerContext::resolve_target_id(&id, &test_id);
     let value_copy = value.into_copy();
     let alpha_copy = supports_alpha.into_copy();
     let disabled_copy = disabled.into_copy();
@@ -92,18 +94,24 @@ pub fn NativeColorPicker(
                 Cow::Owned(format_hex_rgb(norm, &mut buf).to_owned())
             }
         }));
-        use_form_value(Some(field_name.clone()), submitted, true, move |draft| {
-            if let Some(parsed) = parse_hex_color(&draft) {
-                let supports = untrack(|| alpha_copy.get());
-                let resolved = ColorRgba::from(normalize_color_alpha(parsed, supports));
-                if let Some(cb) = on_change {
-                    let _ = cb.try_call(resolved);
+        use_form_value(
+            Some(field_name.clone()),
+            submitted,
+            true,
+            disabled_copy,
+            move |draft| {
+                if let Some(parsed) = parse_hex_color(&draft) {
+                    let supports = untrack(|| alpha_copy.get());
+                    let resolved = ColorRgba::from(normalize_color_alpha(parsed, supports));
+                    if let Some(cb) = on_change {
+                        let _ = cb.try_call(resolved);
+                    }
+                    if let Some(cb) = on_commit {
+                        let _ = cb.try_call(resolved);
+                    }
                 }
-                if let Some(cb) = on_commit {
-                    let _ = cb.try_call(resolved);
-                }
-            }
-        });
+            },
+        );
         let form_mods = crate::parts::html_invoker_mod(
             OptTextProp::default(),
             OptTextProp::Static(Some(Cow::Owned(field_name))),
@@ -151,19 +159,20 @@ pub fn NativeColorPicker(
             })
             .when(
                 move || !disabled_copy.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: nativeview_abi::InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
+                move || {
+                    let target = tip_target_id.clone();
+                    TypedEventModifier::<Interaction> {
+                        event: nativeview_abi::InteractionEvent::Focus,
+                        listener: Rc::new(move |_| {
+                            let _ = tip.on_focus_target.try_call(target.clone());
+                        }),
+                    }
                 },
             );
     }
 
     let emit_change = move |next: ColorRgba| {
-        let cur = untrack(|| {
-            normalize_color_alpha(Rgba::from(value_copy.get()), alpha_copy.get())
-        });
+        let cur = untrack(|| normalize_color_alpha(Rgba::from(value_copy.get()), alpha_copy.get()));
         if let Some(cb) = on_change
             && Rgba::from(next) != cur
         {

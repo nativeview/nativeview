@@ -5,7 +5,13 @@ import NativeViewShareAppleCore
 import ShareHybridAbi
 import SharePolicy
 
-private typealias AppleShareCallbackBox = NvCancellableRequestBox<ShareResult>
+private final class AppleShareCallbackBox {
+    let request: NvCancellableRequestBox<ShareResult>
+    var staged: UnsafeMutablePointer<CChar>?
+
+    init(_ request: NvCancellableRequestBox<ShareResult>) { self.request = request }
+    deinit { nv_share_unstage(staged) }
+}
 
 private func appleShareDoneCallback(
     ctx: UnsafeMutableRawPointer?,
@@ -16,22 +22,17 @@ private func appleShareDoneCallback(
 ) {
     guard let ctx else { return }
     let box = Unmanaged<AppleShareCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-    if box.finish() {
-        return
-    }
+    if box.request.finish() { return }
     if status == NV_SHARE_APPLE_OK {
         let outcome = ShareOutcome(rawValue: outcomeRaw) ?? .dismissed
         var activityType: String?
         if let activityPtr, activityLen > 0 {
             let capped = min(activityLen, Int(NV_MAX_SHARE_ACTIVITY_TYPE_BYTES))
-            activityType = String(
-                decoding: UnsafeBufferPointer(start: activityPtr, count: capped),
-                as: UTF8.self
-            )
+            activityType = String(decoding: UnsafeBufferPointer(start: activityPtr, count: capped), as: UTF8.self)
         }
-        box.completion(.success(ShareResult(outcome: outcome, activityType: activityType)))
+        box.request.completion(.success(ShareResult(outcome: outcome, activityType: activityType)))
     } else {
-        box.completion(.failure(.status(status)))
+        box.request.completion(.failure(.status(status)))
     }
 }
 
@@ -58,9 +59,7 @@ public final class AppleShareHost: ShareProvider, Sendable {
         _ = surface
         var can: UInt8 = 0
         let rc = nv_share_apple_can_share(raw, &can)
-        if rc != NV_SHARE_APPLE_OK {
-            throw DirectError.status(rc)
-        }
+        if rc != NV_SHARE_APPLE_OK { throw DirectError.status(rc) }
         return can != 0
     }
 
@@ -71,7 +70,23 @@ public final class AppleShareHost: ShareProvider, Sendable {
         completion: @escaping @Sendable (Result<ShareResult, DirectError>) -> Void
     ) {
         _ = surface
-        guard let box = cancelState.registerOrSuppress(requestId: requestId, completion: completion) else {
+        guard let request = cancelState.registerOrSuppress(requestId: requestId, completion: completion) else { return }
+
+        var paths = payload.filePaths
+        let attachment = payload.attachment
+        var attName: [UInt8] = [], attMime: [UInt8] = []
+        if let file = attachment {
+            attName = Array(file.name.utf8)
+            attMime = Array(file.mimeType.utf8)
+            guard paths.count < Int(NV_MAX_SHARE_FILE_PATHS),
+                  nv_share_valid_attachment(attName, attName.count, attMime, attMime.count) != 0 else {
+                request.deliver(.failure(.status(ModStatus.invalidArg.rawValue)))
+                return
+            }
+            paths.append(file.name)
+        }
+        if paths.count > Int(NV_MAX_SHARE_FILE_PATHS) {
+            request.deliver(.failure(.status(ModStatus.invalidArg.rawValue)))
             return
         }
 
@@ -79,86 +94,76 @@ public final class AppleShareHost: ShareProvider, Sendable {
         let textBytes = payload.text.map { Array($0.utf8) } ?? []
         let urlBytes = payload.url.map { Array($0.utf8) } ?? []
         let subjectBytes = payload.subject.map { Array($0.utf8) } ?? []
+        let hasUrlField: Int32 = payload.url != nil ? 1 : 0
 
-        if payload.filePaths.count > Int(NV_MAX_SHARE_FILE_PATHS) {
-            let ctx = Unmanaged.passRetained(box).toOpaque()
-            appleShareDoneCallback(
-                ctx: ctx,
-                status: ModStatus.invalidArg.rawValue,
-                outcomeRaw: UInt8(NV_SHARE_OUTCOME_DISMISSED),
-                activityPtr: nil,
-                activityLen: 0
-            )
+        func packPaths(_ list: [String]) -> ([UInt8], [Int], [Int]) {
+            var flat: [UInt8] = [], offsets: [Int] = [], lens: [Int] = []
+            offsets.reserveCapacity(list.count); lens.reserveCapacity(list.count)
+            for p in list {
+                let b = Array(p.utf8)
+                offsets.append(flat.count); lens.append(b.count); flat.append(contentsOf: b)
+            }
+            return (flat, offsets, lens)
+        }
+
+        let (vFlat, vOff, vLen) = packPaths(paths)
+        let valid: Int32 = titleBytes.withUnsafeBufferPointer { tb in
+            textBytes.withUnsafeBufferPointer { xb in
+                urlBytes.withUnsafeBufferPointer { ub in
+                    subjectBytes.withUnsafeBufferPointer { sb in
+                        vFlat.withUnsafeBufferPointer { fb in
+                            let ptrs: [UnsafePointer<UInt8>?] = (0..<vOff.count).map { i in
+                                vLen[i] > 0 ? fb.baseAddress?.advanced(by: vOff[i]) : nil
+                            }
+                            return ptrs.withUnsafeBufferPointer { pb in
+                                vLen.withUnsafeBufferPointer { lb in
+                                    nv_share_validate_raw_payload(
+                                        tb.isEmpty ? nil : tb.baseAddress, tb.count,
+                                        xb.isEmpty ? nil : xb.baseAddress, xb.count,
+                                        ub.isEmpty ? nil : ub.baseAddress, ub.count, hasUrlField,
+                                        sb.isEmpty ? nil : sb.baseAddress, sb.count,
+                                        pb.isEmpty ? nil : pb.baseAddress, lb.isEmpty ? nil : lb.baseAddress, lb.count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guard valid != 0 else {
+            request.deliver(.failure(.status(ModStatus.invalidArg.rawValue)))
             return
         }
 
-        var flatFiles: [UInt8] = []
-        var fileOffsets: [Int] = []
-        var fileLens: [Int] = []
-        fileOffsets.reserveCapacity(payload.filePaths.count)
-        fileLens.reserveCapacity(payload.filePaths.count)
-        for path in payload.filePaths {
-            let bytes = Array(path.utf8)
-            fileOffsets.append(flatFiles.count)
-            fileLens.append(bytes.count)
-            flatFiles.append(contentsOf: bytes)
+        let box = AppleShareCallbackBox(request)
+        if let file = attachment {
+            guard let path = nv_share_stage(attName, attName.count, attMime, attMime.count, file.data, file.data.count) else {
+                request.deliver(.failure(.status(NV_SHARE_APPLE_IO_ERROR)))
+                return
+            }
+            box.staged = path
+            paths[paths.count - 1] = String(cString: path)
         }
 
-        let hasUrlField: Int32 = payload.url != nil ? 1 : 0
+        let (flatFiles, fileOffsets, fileLens) = packPaths(paths)
         let ctx = Unmanaged.passRetained(box).toOpaque()
-        titleBytes.withUnsafeBufferPointer { titleBuf in
-            textBytes.withUnsafeBufferPointer { textBuf in
-                urlBytes.withUnsafeBufferPointer { urlBuf in
-                    subjectBytes.withUnsafeBufferPointer { subBuf in
-                        flatFiles.withUnsafeBufferPointer { flatBuf in
-                            var ptrs: [UnsafePointer<UInt8>?] = []
-                            ptrs.reserveCapacity(fileOffsets.count)
-                            for i in 0..<fileOffsets.count {
-                                if fileLens[i] > 0, let base = flatBuf.baseAddress {
-                                    ptrs.append(base.advanced(by: fileOffsets[i]))
-                                } else {
-                                    ptrs.append(nil)
-                                }
+        titleBytes.withUnsafeBufferPointer { tb in
+            textBytes.withUnsafeBufferPointer { xb in
+                urlBytes.withUnsafeBufferPointer { ub in
+                    subjectBytes.withUnsafeBufferPointer { sb in
+                        flatFiles.withUnsafeBufferPointer { fb in
+                            let ptrs: [UnsafePointer<UInt8>?] = (0..<fileOffsets.count).map { i in
+                                fileLens[i] > 0 ? fb.baseAddress?.advanced(by: fileOffsets[i]) : nil
                             }
-                            ptrs.withUnsafeBufferPointer { ptrsBuf in
-                                fileLens.withUnsafeBufferPointer { lensBuf in
-                                    let valid = nv_share_validate_raw_payload(
-                                        titleBuf.isEmpty ? nil : titleBuf.baseAddress,
-                                        titleBuf.count,
-                                        textBuf.isEmpty ? nil : textBuf.baseAddress,
-                                        textBuf.count,
-                                        urlBuf.isEmpty ? nil : urlBuf.baseAddress,
-                                        urlBuf.count,
-                                        hasUrlField,
-                                        subBuf.isEmpty ? nil : subBuf.baseAddress,
-                                        subBuf.count,
-                                        ptrsBuf.isEmpty ? nil : ptrsBuf.baseAddress,
-                                        lensBuf.isEmpty ? nil : lensBuf.baseAddress,
-                                        lensBuf.count
-                                    )
-                                    if valid == 0 {
-                                        appleShareDoneCallback(
-                                            ctx: ctx,
-                                            status: ModStatus.invalidArg.rawValue,
-                                            outcomeRaw: UInt8(NV_SHARE_OUTCOME_DISMISSED),
-                                            activityPtr: nil,
-                                            activityLen: 0
-                                        )
-                                        return
-                                    }
+                            ptrs.withUnsafeBufferPointer { pb in
+                                fileLens.withUnsafeBufferPointer { lb in
                                     var cPayload = NvShareApplePayload(
-                                        title: titleBuf.isEmpty ? nil : titleBuf.baseAddress,
-                                        title_len: titleBuf.count,
-                                        text: textBuf.isEmpty ? nil : textBuf.baseAddress,
-                                        text_len: textBuf.count,
-                                        url: urlBuf.isEmpty ? nil : urlBuf.baseAddress,
-                                        url_len: urlBuf.count,
-                                        subject: subBuf.isEmpty ? nil : subBuf.baseAddress,
-                                        subject_len: subBuf.count,
-                                        file_ptrs: ptrsBuf.isEmpty ? nil : ptrsBuf.baseAddress,
-                                        file_lens: lensBuf.isEmpty ? nil : lensBuf.baseAddress,
-                                        file_count: lensBuf.count
-                                    )
+                                        title: tb.isEmpty ? nil : tb.baseAddress, title_len: tb.count,
+                                        text: xb.isEmpty ? nil : xb.baseAddress, text_len: xb.count,
+                                        url: ub.isEmpty ? nil : ub.baseAddress, url_len: ub.count,
+                                        subject: sb.isEmpty ? nil : sb.baseAddress, subject_len: sb.count,
+                                        file_ptrs: pb.isEmpty ? nil : pb.baseAddress,
+                                        file_lens: lb.isEmpty ? nil : lb.baseAddress, file_count: lb.count)
                                     nv_share_apple_share(raw, &cPayload, appleShareDoneCallback, ctx)
                                 }
                             }
@@ -182,6 +187,4 @@ private let _nvRegisterShareOnce: Void = {
 }()
 
 @inline(__always)
-internal func _nvEnsureShareRegistered() {
-    _ = _nvRegisterShareOnce
-}
+internal func _nvEnsureShareRegistered() { _ = _nvRegisterShareOnce }

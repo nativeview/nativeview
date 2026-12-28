@@ -1,6 +1,6 @@
 //! Compile-time multi-part `recipe!` definitions for overlay, selection, and feedback controls
-//! (`Select`, `Combobox`, `Sheet`, `BottomSheet`, `Popover`, `DropdownMenu`, `ContextMenu`,
-//! `HoverCard`, `Tooltip`, and `Toast`).
+//! (`Select`, `Combobox`, `Popover`, `DropdownMenu`, `ContextMenu`, `HoverCard`, `Tooltip`, and
+//! `Toast`). Sheet recipes live in [`super::sheets`].
 
 use nativeview_style::recipe;
 
@@ -104,7 +104,8 @@ recipe! {
                 when: { skin: Soft, terminal: false },
                 styles: {
                     trigger: "rounded-xl",
-                    popover: "rounded-xl",
+                    popover: "rounded-xl corner-squircle",
+                    option: "rounded-lg",
                 },
             },
         ],
@@ -162,7 +163,9 @@ recipe! {
                     option: "opacity-45 cursor-not-allowed",
                 },
             },
-            skin: crate::Skin {},
+            skin: crate::Skin {
+                Soft => {},
+            },
             terminal: bool {
                 true => {
                     root: "gap-0",
@@ -181,6 +184,14 @@ recipe! {
                     option_label: "text-accent-foreground",
                 },
             },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    input: "rounded-xl",
+                    popover: "rounded-xl corner-squircle",
+                    option: "rounded-lg",
+                },
+            },
         ],
         default_variants: {
             disabled: false,
@@ -194,143 +205,6 @@ recipe! {
 }
 
 recipe! {
-    /// Multi-part slot recipe for [`crate::Sheet`] across all four physical edges.
-    pub struct SheetRecipe {
-        slots: { root, handle, handle_bar, header, title, close, close_label, content },
-        base: {
-            root: "fixed flex bg-popover text-popover-foreground border hc:border-2 border-border shadow-lg",
-            handle: "shrink-0 flex items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            handle_bar: "rounded-full bg-border-strong opacity-65",
-            header: "w-full shrink-0 flex flex-row flex-wrap items-center justify-between gap-1 px-4 py-3",
-            title: "shrink min-w-0 break-words text-sm font-bold text-start text-foreground",
-            close: "shrink-0 min-h-[30px] px-2 py-1 flex flex-row items-center justify-center rounded-md bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            close_label: "text-xs font-semibold text-center text-muted-foreground",
-            content: "flex-1 shrink min-h-0 w-full flex flex-col",
-        },
-        variants: {
-            side: nativeview_tables::tables::Side {
-                Bottom => {
-                    root: "flex-col bottom-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full pt-2 pb-1 flex-row",
-                    handle_bar: "w-9 h-1",
-                },
-                Top => {
-                    root: "flex-col top-0 left-0 right-0 w-full max-h-[92%]",
-                    handle: "w-full pt-2 pb-1 flex-row",
-                    handle_bar: "w-9 h-1",
-                },
-                Left => {
-                    root: "flex-row top-0 bottom-0 left-0 max-w-[88%] h-full",
-                    handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-9",
-                },
-                Right => {
-                    root: "flex-row top-0 bottom-0 right-0 max-w-[88%] h-full",
-                    handle: "h-full px-1.5 flex-col",
-                    handle_bar: "w-1 h-9",
-                },
-            },
-            dragging: bool {
-                true => {
-                    handle: "cursor-grabbing",
-                },
-            },
-            glass: bool {
-                true => {
-                    root: "bg-transparent border-transparent",
-                },
-            },
-            native_chrome: bool {
-                true => {
-                    root: "border-0 border-t border-transparent shadow-none rounded-none",
-                },
-            },
-        },
-        default_variants: {
-            side: Bottom,
-            dragging: false,
-            glass: false,
-            native_chrome: false,
-        },
-    }
-}
-
-recipe! {
-    /// Multi-part slot recipe for [`crate::SheetDock`] (Apple Mail-style docked sheet lip).
-    pub struct SheetDockRecipe {
-        slots: { root, grabber, grabber_bar, content },
-        base: {
-            root: "flex flex-col items-center bg-popover text-popover-foreground border-border select-none",
-            grabber: "w-full shrink-0 flex flex-row items-center justify-center pt-2 pb-1",
-            grabber_bar: "w-9 h-1 rounded-full bg-border-strong opacity-65",
-            content: "w-full grow flex flex-row items-center justify-center gap-2 min-w-0",
-        },
-        variants: {
-            floating: bool {
-                true => {
-                    root: "fixed bottom-0",
-                },
-            },
-            wide: bool {
-                true => {},
-            },
-            clickable: bool {
-                true => {
-                    root: "cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                },
-            },
-            draggable: bool {
-                true => {
-                    root: "cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                },
-            },
-            dragging: bool {
-                true => {
-                    root: "cursor-grabbing",
-                },
-            },
-        },
-        default_variants: {
-            floating: false,
-            wide: false,
-            clickable: false,
-            draggable: false,
-            dragging: false,
-        },
-    }
-}
-
-recipe! {
-    /// Multi-part slot recipe for [`crate::BottomSheet`].
-    pub struct BottomSheetRecipe {
-        slots: { root, handle, handle_bar, title, content },
-        base: {
-            root: "fixed bottom-0 left-0 right-0 w-full flex flex-col p-4 gap-3 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
-            handle: "w-full py-1 flex flex-row items-center justify-center rounded-sm cursor-grab hover:bg-accent active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            handle_bar: "w-[44px] h-1 rounded-full bg-border-strong",
-            title: "min-w-0 break-words text-lg font-bold text-start text-foreground",
-            content: "flex-1 shrink min-h-0 w-full overflow-y-scroll",
-        },
-        variants: {
-            dragging: bool {
-                true => {
-                    handle: "cursor-grabbing",
-                },
-            },
-            glass: bool {
-                true => {
-                    root: "bg-transparent border-transparent",
-                },
-            },
-        },
-        default_variants: {
-            dragging: false,
-            glass: false,
-        },
-    }
-}
-
-recipe! {
     /// Multi-part slot recipe for [`crate::Popover`].
     pub struct PopoverRecipe {
         slots: { root, trigger, trigger_label, content },
@@ -338,7 +212,7 @@ recipe! {
             root: "flex flex-col gap-1",
             trigger: "min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-base font-medium text-center text-foreground",
-            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-visible break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
         },
         variants: {
             open: bool {
@@ -358,7 +232,8 @@ recipe! {
             {
                 when: { skin: Soft, terminal: false },
                 styles: {
-                    content: "rounded-xl",
+                    trigger: "rounded-xl",
+                    content: "rounded-xl corner-squircle",
                 },
             },
         ],
@@ -404,7 +279,9 @@ recipe! {
                     item: "opacity-45 cursor-not-allowed",
                 },
             },
-            skin: crate::Skin {},
+            skin: crate::Skin {
+                Soft => {},
+            },
             terminal: bool {
                 true => {
                     root: "gap-0",
@@ -431,6 +308,14 @@ recipe! {
                 when: { terminal: true, active: true, destructive: false },
                 styles: {
                     item_label: "text-accent-foreground",
+                },
+            },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    trigger: "rounded-xl",
+                    content: "rounded-xl corner-squircle",
+                    item: "rounded-lg",
                 },
             },
         ],
@@ -473,7 +358,9 @@ recipe! {
                     item: "opacity-45 cursor-not-allowed",
                 },
             },
-            skin: crate::Skin {},
+            skin: crate::Skin {
+                Soft => {},
+            },
             terminal: bool {
                 true => {
                     content: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
@@ -494,6 +381,13 @@ recipe! {
                     item_label: "text-accent-foreground",
                 },
             },
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    content: "rounded-xl corner-squircle",
+                    item: "rounded-lg",
+                },
+            },
         ],
         default_variants: {
             active: false,
@@ -512,7 +406,7 @@ recipe! {
         base: {
             root: "flex flex-col gap-1",
             trigger: "min-w-0",
-            content: "flex flex-col min-w-[200px] max-w-[360px] max-h-[85%] overflow-y-auto break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            content: "flex flex-col min-w-[200px] max-w-[360px] max-h-[85%] overflow-visible break-words p-3 gap-2 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
         },
         variants: {
             inline: bool {
@@ -595,6 +489,9 @@ recipe! {
                 Danger => {
                     item: "border-destructive-text",
                 },
+                Loading => {
+                    item: "border-ring",
+                },
             },
             stacked: bool {
                 true => {
@@ -606,11 +503,29 @@ recipe! {
                     viewport: "left-4",
                 },
             },
+            skin: crate::Skin {
+                Soft => {},
+            },
+            terminal: bool {
+                false => {},
+                true => {},
+            },
         },
+        compound_variants: [
+            {
+                when: { skin: Soft, terminal: false },
+                styles: {
+                    item: "rounded-xl corner-squircle",
+                    dismiss: "rounded-sm",
+                },
+            },
+        ],
         default_variants: {
             variant: Info,
             stacked: false,
             compact: false,
+            skin: Precision,
+            terminal: false,
         },
     }
 }
@@ -619,12 +534,6 @@ recipe! {
 pub type SelectSlots = SelectRecipeSlots;
 /// Concise alias for [`ComboboxRecipeSlots`] used on [`crate::Combobox`] `slots:`.
 pub type ComboboxSlots = ComboboxRecipeSlots;
-/// Concise alias for [`SheetRecipeSlots`] used on [`crate::Sheet`] `slots:`.
-pub type SheetSlots = SheetRecipeSlots;
-/// Concise alias for [`SheetDockRecipeSlots`] used on [`crate::SheetDock`] `slots:`.
-pub type SheetDockSlots = SheetDockRecipeSlots;
-/// Concise alias for [`BottomSheetRecipeSlots`] used on [`crate::BottomSheet`] `slots:`.
-pub type BottomSheetSlots = BottomSheetRecipeSlots;
 /// Concise alias for [`PopoverRecipeSlots`] used on [`crate::Popover`] `slots:`.
 pub type PopoverSlots = PopoverRecipeSlots;
 /// Concise alias for [`DropdownMenuRecipeSlots`] used on [`crate::DropdownMenu`] `slots:`.

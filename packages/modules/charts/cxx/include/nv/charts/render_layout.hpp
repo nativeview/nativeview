@@ -21,40 +21,53 @@ struct AxisDomain {
   double hi = 1.0;
 };
 
-[[nodiscard]] inline size_t category_count(const ChartSpecModelView& spec) noexcept {
-  size_t n = spec.x_labels.size();
-  for (const auto& s : spec.series) n = std::max(n, s.points.size());
-  return n;
-}
-
 [[nodiscard]] inline AxisDomain compute_domain(const ChartSpecModelView& spec) noexcept {
   const bool is_log = spec.y_scale == AxisScale::Log10;
+  const bool is_composed = spec.kind == ChartKind::Composed;
   double lo = std::numeric_limits<double>::infinity();
   double hi = -std::numeric_limits<double>::infinity();
-  if (spec.kind == ChartKind::StackedBar) {
+  const bool has_stacked =
+      spec.kind == ChartKind::StackedBar ||
+      (is_composed &&
+       std::any_of(spec.series.begin(), spec.series.end(), [](const ChartSeriesView& s) {
+         return !s.secondary_axis && s.is_stacked_bar_in_composed();
+       }));
+  if (has_stacked) {
     const size_t cats = category_count(spec);
     for (size_t ci = 0u; ci < cats; ++ci) {
-      double pos = 0.0, neg = 0.0;
+      double pos = 0.0, neg = 0.0, min_pos = std::numeric_limits<double>::infinity();
+      bool any_s = false;
       for (const auto& s : spec.series) {
+        if (is_composed && s.secondary_axis) continue;
+        if (is_composed && !s.is_stacked_bar_in_composed()) continue;
         if (ci < s.points.size() && std::isfinite(s.points[ci].y)) {
-          if (s.points[ci].y >= 0.0f) pos += s.points[ci].y;
-          else neg += s.points[ci].y;
+          any_s = true;
+          if (s.points[ci].y > 0.0f) { min_pos = std::min(min_pos, static_cast<double>(s.points[ci].y)); pos += s.points[ci].y; }
+          else if (s.points[ci].y < 0.0f && !is_log) neg += s.points[ci].y;
         }
       }
-      if (is_log) {
-        if (pos > 0.0) { lo = std::min(lo, pos); hi = std::max(hi, pos); }
-      } else {
-        lo = std::min(lo, neg);
-        hi = std::max(hi, pos);
+      if (any_s) {
+        if (is_log) {
+          if (pos > 0.0) {
+            lo = std::min(lo, std::isfinite(min_pos) ? (min_pos * 0.5) : (pos * 0.5));
+            hi = std::max(hi, pos);
+          }
+        } else {
+          lo = std::min(lo, neg);
+          hi = std::max(hi, pos);
+        }
       }
     }
-  } else {
-    for (const auto& s : spec.series) {
-      for (const auto& pt : s.points) {
-        if (std::isfinite(pt.y) && (!is_log || pt.y > 0.0f)) {
-          lo = std::min(lo, static_cast<double>(pt.y));
-          hi = std::max(hi, static_cast<double>(pt.y));
-        }
+  }
+  for (const auto& s : spec.series) {
+    if (is_composed && s.secondary_axis) continue;
+    if (spec.kind == ChartKind::StackedBar || (is_composed && s.is_stacked_bar_in_composed())) {
+      continue;
+    }
+    for (const auto& pt : s.points) {
+      if (std::isfinite(pt.y) && (!is_log || pt.y > 0.0f)) {
+        lo = std::min(lo, static_cast<double>(pt.y));
+        hi = std::max(hi, static_cast<double>(pt.y));
       }
     }
   }

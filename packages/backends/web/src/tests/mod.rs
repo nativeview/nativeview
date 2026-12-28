@@ -27,3 +27,4 @@ mod plugins_and_retag;
 mod retag;
 mod ssr_and_a11y;
 mod live_geometry;
+mod wave2b_shapes_and_masks;

@@ -33,7 +33,7 @@ use nativeview_abi::table::effect;
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Interaction, Overlay, Responsive, Typography};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, Responsive, Typography};
 
 use crate::state::layout_rect_to_abi;
 
@@ -200,6 +200,7 @@ impl SceneDelta {
         }
         self.record_carry_paragraphs(store, cap, carry);
         self.record_box_kinds(store, changes, scene, carry);
+        self.mark_list_sibling_deltas(store, changes);
         self.mark_top_layer_transitions(store, scene);
 
         if !laid_out {
@@ -421,7 +422,26 @@ impl SceneDelta {
             self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
             if boxed {
                 self.mark(idx, true);
+                if store.try_row::<Accessibility>(id).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
+                    && let Some(p) = store.parent(id).filter(|&p| p != id) { self.mark_list_items_dirty(store, p); }
             }
+        }
+    }
+
+    fn mark_list_items_dirty(&mut self, store: &NodeStore, list: NodeId) {
+        let cap = self.stamp.len();
+        if list.index() < cap && store.is_live(list) && !store.is_inline(list) { self.mark(list.index(), true); }
+        for &c in store.children(list) {
+            if c.index() < cap && store.is_live(c) && !store.is_inline(c) && store.try_row::<Accessibility>(c).is_some_and(|a| a.role() == Some(AriaRole::ListItem)) { self.mark(c.index(), true); }
+        }
+    }
+
+    fn mark_list_sibling_deltas(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        let is_li = |c| store.try_row::<Accessibility>(c).is_some_and(|a| a.role() == Some(AriaRole::ListItem));
+        for &p in &changes.children { if store.is_live(p) && (store.try_row::<Accessibility>(p).is_some_and(|a| a.role() == Some(AriaRole::List)) || store.children(p).iter().any(|&c| is_li(c))) { self.mark_list_items_dirty(store, p); } }
+        if let Some(a11y) = changes.table(Accessibility::slot()) {
+            let bit = 1u32 << Accessibility::ROLE.word();
+            for &id in a11y.nodes.iter().zip(&a11y.masks).filter(|&(_, &m)| m & bit != 0).map(|(n, _)| n).chain(&a11y.detached) { if let Some(p) = store.parent(id).filter(|&p| p != id) { self.mark_list_items_dirty(store, p); } }
         }
     }
 
@@ -615,13 +635,7 @@ mod tests;
 /// The `NV_BOX_KIND_*` of an effective box.
 #[inline]
 fn box_kind(b: EffectiveBox) -> u8 {
-    if b.is_none() {
-        NV_BOX_KIND_NONE
-    } else if b.is_contents() {
-        NV_BOX_KIND_CONTENTS
-    } else {
-        NV_BOX_KIND_BOX
-    }
+    if b.is_none() { NV_BOX_KIND_NONE } else if b.is_contents() { NV_BOX_KIND_CONTENTS } else { NV_BOX_KIND_BOX }
 }
 
 /// Bit equality: total and reflexive (a NaN box equals itself; `-0.0` differs from `0.0`), so a

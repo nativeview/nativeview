@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -40,6 +41,8 @@ final class _SelectionFakeController extends ChangeNotifier implements NvCanvasC
   @override
   ValueListenable<int> get closeRequestTarget => _closeTarget;
   @override
+  final ValueNotifier<bool> interceptsBack = ValueNotifier<bool>(false);
+  @override
   ValueListenable<int> get focusedNode => _focused;
   @override
   int get focusedNodeId => _focused.value;
@@ -79,6 +82,19 @@ final class _SelectionFakeController extends ChangeNotifier implements NvCanvasC
   @override
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
   @override
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+  @override
+  int forwardKeyDisposition(String key, String code,
+      {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) {
+    dispatched.add(RuntimeEvent.key(
+      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
+      (nodeId ?? focusedNodeId) != 0 ? (nodeId ?? focusedNodeId) : rootNodeId,
+      key, code, modifiers: modifiers, composing: composing, keyCode: keyCode,
+    ));
+    return nvInputDispositionPassThrough;
+  }
+  @override
   bool forwardKey(String key, String code,
           {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>
       false;
@@ -86,6 +102,7 @@ final class _SelectionFakeController extends ChangeNotifier implements NvCanvasC
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    interceptsBack.dispose();
     _focused.dispose();
     super.dispose();
   }
@@ -549,5 +566,48 @@ void main() {
     c.publish(_selectionScene(frameId: 3, value: 'helloworld', selectionStart: 3, selectionEnd: 3, selectionGen: 1));
     await tester.pump();
     expect(ctrl().selection, const TextSelection.collapsed(offset: 3));
+  });
+
+  testWidgets('uncontrolled typing emits live SelectionRect when listenerSelectionRect is set', (tester) async {
+    final c = _SelectionFakeController(
+      _selectionScene(
+        frameId: 1, value: 'hi',
+        listeners: TextInputTable.listenerChange | TextInputTable.listenerSelectionRect,
+      ),
+    );
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_mount(c));
+    await tester.pump();
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+    c.dispatched.clear();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: 'hi!', selection: TextSelection.collapsed(offset: 3)),
+    );
+    await tester.pump();
+    await tester.pump();
+    final rects = c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventSelectionRect);
+    expect(rects, isNotEmpty, reason: 'typing in uncontrolled input must refresh live SelectionRect');
+  });
+
+  testWidgets('paste shortcut in focused text overlay forwards KeyDown at most once', (tester) async {
+    final c = _SelectionFakeController(_selectionScene(frameId: 1, value: 'hi'));
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_mount(c));
+    await tester.pump();
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+    c.dispatched.clear();
+    final mod = defaultTargetPlatform == TargetPlatform.macOS
+        ? LogicalKeyboardKey.metaLeft
+        : LogicalKeyboardKey.controlLeft;
+    await tester.sendKeyDownEvent(mod);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(mod);
+    await tester.pump();
+    final vDowns = c.dispatched.where((e) =>
+        e.table == 0 && e.event == NvInteractionEvent.keyDown && e.key.toLowerCase() == 'v');
+    expect(vDowns.length, lessThanOrEqualTo(1), reason: 'paste shortcut must never double-dispatch KeyDown');
   });
 }

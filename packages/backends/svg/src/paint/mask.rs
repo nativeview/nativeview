@@ -1,13 +1,76 @@
-//! SVG `<mask>` `<defs>` emission for [`MaskImage`] (`Linear`, `Radial`, `Conic`, `Image`)
-//! supporting both `mask-type:alpha` and `mask-type:luminance`.
+//! SVG `<mask>` `<defs>` emission for [`MaskImage`] (`Linear`, `Radial`, `Conic`, `Image`,
+//! `Cutout`) supporting both `mask-type:alpha` and `mask-type:luminance`.
 
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::{GradientStop, LinearGradient};
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskMode};
 
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{prepare_stops, write_conic_wedges_from, write_gradient_stops};
-use super::writer::{write_num, write_scale};
+use super::writer::{write_box_shape_subpath, write_num, write_scale};
+
+/// Interns a deduplicated luminance `<mask>` punching `shapes` out of `rect`.
+///
+/// When `clip_to_box` is `false`, expands the `<mask>` bounds and white matte generously past
+/// `rect` so outer rings, outlines, and shadows remain visible while still punched through by the
+/// black cutout paths.
+pub(crate) fn intern_cutout_mask_def<'a>(
+    defs: &mut DefRegistry,
+    rect: LayoutRect,
+    clip_to_box: bool,
+    shapes: impl Iterator<Item = &'a BoxShape>,
+) -> Option<DefId> {
+    if !rect.is_finite_non_empty() {
+        return None;
+    }
+    let pad = if clip_to_box {
+        0.0
+    } else {
+        rect.width.max(rect.height).max(256.0)
+    };
+    let mx = rect.x - pad;
+    let my = rect.y - pad;
+    let mw = rect.width + pad * 2.0;
+    let mh = rect.height + pad * 2.0;
+    let id = defs.intern(DefKind::Mask, "<mask", |out| {
+        out.push_str(" maskUnits=\"userSpaceOnUse\" x=\"");
+        write_num(out, mx);
+        out.push_str("\" y=\"");
+        write_num(out, my);
+        out.push_str("\" width=\"");
+        write_num(out, mw);
+        out.push_str("\" height=\"");
+        write_num(out, mh);
+        out.push_str("\" style=\"mask-type:luminance\"><rect x=\"");
+        write_num(out, mx);
+        out.push_str("\" y=\"");
+        write_num(out, my);
+        out.push_str("\" width=\"");
+        write_num(out, mw);
+        out.push_str("\" height=\"");
+        write_num(out, mh);
+        out.push_str("\" fill=\"#fff\"/>");
+        for shape in shapes {
+            let mut first = true;
+            let mark = out.len();
+            out.push_str("<path d=\"");
+            if write_box_shape_subpath(out, rect, shape, 0.0, &mut first) {
+                let rule = match shape.fill_rule() {
+                    nativeview_tables::ShapeFillRule::NonZero => "nonzero",
+                    nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
+                };
+                out.push_str("\" fill=\"#000\" fill-rule=\"");
+                out.push_str(rule);
+                out.push_str("\"/>");
+            } else {
+                out.truncate(mark);
+            }
+        }
+        out.push_str("</mask>");
+    });
+    Some(id)
+}
 
 /// Interns a deduplicated `<mask>` element in `defs` for `mask` anchored to `rect`.
 pub(crate) fn intern_mask_def(
@@ -18,6 +81,9 @@ pub(crate) fn intern_mask_def(
 ) -> Option<DefId> {
     if !rect.is_finite_non_empty() {
         return None;
+    }
+    if let MaskImageKind::Cutout { shapes, clip_to_box } = &mask.kind {
+        return intern_cutout_mask_def(defs, rect, *clip_to_box, shapes.iter());
     }
     let mask_type = match mask.mode {
         MaskMode::Alpha => "alpha",
@@ -95,7 +161,7 @@ pub(crate) fn intern_mask_def(
                 out.push_str("</radialGradient>");
             }))
         }
-        MaskImageKind::Conic { .. } | MaskImageKind::Image { .. } => None,
+        MaskImageKind::Conic { .. } | MaskImageKind::Image { .. } | MaskImageKind::Cutout { .. } => None,
     };
 
     if let MaskImageKind::Image { uri } = &mask.kind
@@ -165,6 +231,7 @@ pub(crate) fn intern_mask_def(
                 write_num(out, rect.height);
                 out.push_str("\" preserveAspectRatio=\"none\"/>");
             }
+            MaskImageKind::Cutout { .. } => {}
         }
         out.push_str("</mask>");
     });
@@ -172,13 +239,5 @@ pub(crate) fn intern_mask_def(
 }
 
 fn write_xml_attr_escaped(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
+    nativeview_abi::write_xml_escaped(out, s);
 }

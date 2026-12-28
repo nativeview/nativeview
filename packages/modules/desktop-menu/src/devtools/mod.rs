@@ -32,13 +32,13 @@ pub const DESKTOP_MENU_DEVTOOLS_PLUGIN_ID: &str = "nv.desktop_menu";
 /// Builds the runtime [`ViewDevToolsPlugin`] for `nativeview-desktop-menu` (`"nv.desktop_menu"`).
 #[must_use]
 pub fn desktop_menu_devtools_plugin(recorder: DesktopMenuDevToolsRecorder) -> ViewDevToolsPlugin {
-    let ui_rec = recorder.clone();
-    let snap_rec = recorder.clone();
-    let act_rec = recorder;
-
-    ViewDevToolsPlugin::new(plugin_meta(), move |ctx| ui::build_view(ctx, ui_rec.clone()))
-        .with_snapshot(move |_ctx| build_snapshot(&snap_rec))
-        .with_action_handler(move |action, args, _ctx| handle_action(&act_rec, action, args))
+    nativeview_view::devtools::dt_build_recorder_plugin(
+        plugin_meta(),
+        recorder,
+        ui::build_view,
+        build_snapshot,
+        handle_action,
+    )
 }
 
 /// Registers the `"nv.desktop_menu"` DevTools plugin globally on the current UI thread.
@@ -164,7 +164,7 @@ fn build_snapshot(recorder: &DesktopMenuDevToolsRecorder) -> PluginValue {
                 (
                     "item_id",
                     match e.item_id {
-                        Some(id) => PluginValue::Int(i64::from(id)),
+                        Some(id) => PluginValue::Int(i64::from(id.0)),
                         None => PluginValue::Null,
                     },
                 ),
@@ -243,9 +243,9 @@ fn handle_action(
             Ok(PluginValue::map([
                 ("triggered", PluginValue::Bool(true)),
                 ("seq", PluginValue::Int(info.seq as i64)),
-                ("item_id", PluginValue::Int(i64::from(info.item_id))),
+                ("item_id", PluginValue::Int(i64::from(info.item_id.0))),
                 ("source", PluginValue::str(menu_source_str(info.source))),
-                ("surface_id", PluginValue::Int(i64::from(info.surface_id))),
+                ("surface_id", PluginValue::Int(i64::from(info.surface_id.0))),
                 ("label", PluginValue::str(info.label)),
             ]))
         }

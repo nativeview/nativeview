@@ -199,6 +199,7 @@ pub(crate) fn codegen_api_to_shard(
                 name: entry.name.clone(),
                 signature: entry.signature.clone(),
                 summary: first_doc_summary(&doc),
+                examples: nativeview_mdx::extract_member_examples(&doc),
                 docs: doc,
             });
         } else {

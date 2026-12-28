@@ -53,12 +53,7 @@ fn apply_override_visual(ov: &NodePublishOverride, style: &mut VisualSnapshot) {
     }
 }
 
-#[inline]
-fn push_unique(out: &mut Vec<NodeId>, id: NodeId) {
-    if !out.contains(&id) {
-        out.push(id);
-    }
-}
+use nativeview_abi::push_unique;
 
 /// [`CompositorFrameHook`] bridging a [`SharedTickHooks`] registry (populated by a loaded
 /// `cdylib`'s `NV_IFACE_TICK_HOOKS` interface) into `SkiaBackend` / `TuiBackend`.

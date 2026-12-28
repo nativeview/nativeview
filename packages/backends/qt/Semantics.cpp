@@ -6,6 +6,7 @@
 #include <nv/generated/nv_scene_facts.generated.hpp>
 
 #include <QAccessibleWidget>
+#include <QHash>
 #include <QKeyEvent>
 #include <QWidget>
 #include <mutex>
@@ -24,7 +25,8 @@ bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept {
          a.modal == b.modal && a.live == b.live && a.invalid == b.invalid && a.busy == b.busy &&
          a.multiselectable == b.multiselectable && a.orientation == b.orientation &&
          a.autocomplete == b.autocomplete && a.controls == b.controls && a.labelled_by == b.labelled_by &&
-         a.described_by == b.described_by && a.active_descendant == b.active_descendant;
+         a.described_by == b.described_by && a.active_descendant == b.active_descendant &&
+         a.pos_in_set == b.pos_in_set && a.set_size == b.set_size;
 }
 
 QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
@@ -210,6 +212,7 @@ QList<QAccessible::Attribute> SemanticsInterfaces::attributeKeys() const {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
   if (s.orientation.has_value()) keys.push_back(QAccessible::Attribute::Orientation);
 #endif
+  if (s.pos_in_set != 0u || s.set_size != 0u) keys.push_back(QAccessible::Attribute::Custom);
   return keys;
 }
 
@@ -221,6 +224,12 @@ QVariant SemanticsInterfaces::attributeValue(QAccessible::Attribute key) const {
     return QVariant::fromValue(*s.orientation == NV_ARIA_ORIENTATION_VERTICAL ? Qt::Vertical : Qt::Horizontal);
   }
 #endif
+  if (key == QAccessible::Attribute::Custom && (s.pos_in_set != 0u || s.set_size != 0u)) {
+    QHash<QString, QString> attrs;
+    if (s.pos_in_set != 0u) attrs.insert(QStringLiteral("posinset"), QString::number(s.pos_in_set));
+    if (s.set_size != 0u) attrs.insert(QStringLiteral("setsize"), QString::number(s.set_size));
+    return QVariant::fromValue(attrs);
+  }
   return QVariant();
 }
 
@@ -229,7 +238,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.role = qt_role(host::aria_role(node));
   const host::AccessibilityData& a = node.a11y;
   s.disabled = node.interaction.disabled;
-  s.hidden = a.hidden || node.display_none || node.visibility_hidden;
+  s.hidden = a.hidden || a.until_found || node.interaction.inert || node.display_none || node.visibility_hidden;
   s.focusable = node.interaction.focusable;
   s.activatable = node.wants(NV_INTERACTION_EVENT_PRESS);
   if (s.hidden) { if (!node.debug_id.id.empty()) s.label = qstr(host::raw_accessible_label(node)); return s; }
@@ -254,6 +263,8 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.multiselectable = a.multiselectable;
   s.orientation = a.orientation;
   s.autocomplete = a.autocomplete;
+  s.pos_in_set = a.pos_in_set;
+  s.set_size = a.set_size;
   if (relations) {
     s.controls.assign(relations->controls);
     s.labelled_by.assign(relations->labelled_by);
@@ -261,6 +272,22 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
     s.active_descendant.assign(relations->active_descendant);
   }
   return s;
+}
+
+void fill_computed_accessible_name(NodeSemantics& sem, const host::SceneReader& scene,
+                                   const host::SceneTables& tables, const host::NodeData& node,
+                                   const std::optional<host::AriaRelations>& relations) {
+  if (sem.hidden || host::is_effective_presentation(node)) return;
+  const std::string_view lby = relations.has_value() ? relations->labelled_by : std::string_view{};
+  if (lby.empty() && (!sem.label.isEmpty() || node.kind == host::NodeKind::Text ||
+                      node.paragraph.has_value() ||
+                      !host::role_supports_name_from_content(host::aria_role(node)))) {
+    return;
+  }
+  thread_local host::AccNameScratch acc_scratch;
+  std::string computed;
+  host::compute_accessible_name_into(scene, tables, node.index, computed, acc_scratch, lby);
+  if (!computed.empty()) sem.label = qstr(computed);
 }
 
 QAccessible::State accessible_state(const NodeSemantics& s) noexcept {

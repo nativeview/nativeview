@@ -565,7 +565,7 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
         allow_x: false,
         allow_y: true,
         is_rtl: false,
-        min_index: 0,
+        min_index: nativeview_tables::tables::ScrollChildIndex(0),
         hint: None,
         monotonic_1d: true,
     };
@@ -593,5 +593,5 @@ fn maintain_thousand_item_list_binary_search_and_hint_avoid_linear_scan() {
     // A computed contents wrapper ahead of the hint can contribute a visible earlier anchor.
     wrapper_is_contents.set(true);
     assert_eq!(find(params), Some(nested));
-    assert_eq!(find(MaintainAnchorParams { min_index: 600, ..params }), Some(items[600]));
+    assert_eq!(find(MaintainAnchorParams { min_index: nativeview_tables::tables::ScrollChildIndex(600), ..params }), Some(items[600]));
 }

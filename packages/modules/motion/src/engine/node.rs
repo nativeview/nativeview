@@ -141,17 +141,18 @@ impl Channel {
     /// The [`TransitionProperty`] whose spec governs this channel.
     #[inline]
     pub const fn property(self) -> TransitionProperty {
-        match self {
-            Self::Background => TransitionProperty::BackgroundColor,
-            Self::BorderColor => TransitionProperty::BorderColor,
-            Self::BorderRadius => TransitionProperty::BorderRadius,
-            Self::Opacity => TransitionProperty::Opacity,
-            Self::TextColor => TransitionProperty::Color,
-            Self::Transform => TransitionProperty::Transform,
-            Self::Corners => TransitionProperty::CornerShape,
-            Self::Filter => TransitionProperty::Filter,
-            Self::BackdropFilter => TransitionProperty::BackdropFilter,
-        }
+        const PROPERTIES: [TransitionProperty; 9] = [
+            TransitionProperty::BackgroundColor,
+            TransitionProperty::BorderColor,
+            TransitionProperty::BorderRadius,
+            TransitionProperty::Opacity,
+            TransitionProperty::Color,
+            TransitionProperty::Transform,
+            TransitionProperty::CornerShape,
+            TransitionProperty::Filter,
+            TransitionProperty::BackdropFilter,
+        ];
+        PROPERTIES[self as usize]
     }
 
     /// The settle group this channel reports into.

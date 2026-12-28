@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_arch_invariants::extension_points::{
-    check_extension_point_consumers, check_repo_extension_points, implemented_traits, pub_traits,
-    scan_extension_points,
+    check_compositor_table_system_subtraits, check_compositor_table_system_subtraits_in,
+    check_extension_point_consumers, check_repo_extension_points, compositor_table_system_methods,
+    implemented_traits, pub_traits, scan_extension_points, COMPOSITOR_TABLE_SYSTEM_FILE,
 };
 use nativeview_arch_invariants::{assert_no_violations, repo_index};
 
@@ -100,5 +101,128 @@ fn consumer_paths_resolve_to_the_declaring_crate() {
         ("impl ::nativeview_engine::ext::input::Hook for B {}", "absolute path"),
     ] {
         assert!(consumers(&[real, ("packages/b/src/lib.rs", genuine)]), "{how} counts");
+    }
+}
+
+/// Enforces [INV:compositor-table-system-subtrait] over the live workspace: every retained
+/// backend `*TableSystem` trait (`SkiaTableSystem`, `TuiTableSystem`, `SvgTableSystem`, ...)
+/// extends `CompositorTableSystem`, re-declares zero supertrait methods, and has no
+/// `impl CompositorTableSystem for dyn ...` forwarding shim.
+#[test]
+fn retained_backend_table_traits_extend_compositor_table_system() {
+    assert_no_violations(
+        "Retained backend table traits extend CompositorTableSystem without duplicating methods ([INV:compositor-table-system-subtrait])",
+        &check_compositor_table_system_subtraits(repo_index()),
+    );
+}
+
+/// Mutation test for [INV:compositor-table-system-subtrait]: missing supertrait, re-declared
+/// supertrait method, and `impl CompositorTableSystem for dyn ...` shims all fail; valid subtraits
+/// and non-retained traits outside `src/table_system/` pass.
+#[test]
+fn compositor_table_system_subtrait_mutations() {
+    let root = repo_index()
+        .parse_rust(COMPOSITOR_TABLE_SYSTEM_FILE)
+        .expect("table_registry.rs parses");
+    let methods = compositor_table_system_methods(&root.ast);
+    assert!(methods.contains("slot") && methods.contains("edit_handler"));
+
+    let check = |rel: &str, src: &str| {
+        check_compositor_table_system_subtraits_in(&methods, rel, &parse(src))
+    };
+
+    const USE: &str = "use nativeview_compositor::CompositorTableSystem;";
+
+    for (src, why) in [
+        (
+            format!("{USE} pub trait SkiaTableSystem: CompositorTableSystem {{ fn paint(&self); }}"),
+            "clean subtrait",
+        ),
+        (
+            "use nativeview_compositor::CompositorTableSystem as Base; pub trait SkiaTableSystem: Base { fn paint(&self); }".to_owned(),
+            "renamed import alias",
+        ),
+        (
+            "use nativeview_compositor as comp; pub trait SkiaTableSystem: comp::CompositorTableSystem { fn paint(&self); }".to_owned(),
+            "module alias",
+        ),
+        (
+            "use nativeview_compositor::*; pub trait SkiaTableSystem: CompositorTableSystem { fn paint(&self); }".to_owned(),
+            "glob import",
+        ),
+    ] {
+        assert!(
+            check("packages/backends/skia/src/table_system/mod.rs", &src).is_empty(),
+            "{why} must pass"
+        );
+    }
+    assert!(
+        check(
+            "packages/backends/web/src/table/mod.rs",
+            "pub trait WebTableSystem { fn slot(&self); }"
+        )
+        .is_empty(),
+        "non-retained web table trait outside src/table_system/ is untouched"
+    );
+    assert!(
+        check(
+            "packages/backends/skia/src/table_system/registry.rs",
+            "use other::CompositorTableSystem; impl CompositorTableSystem for dyn Foo {}"
+        )
+        .is_empty(),
+        "foreign namesake impl for dyn Foo must not false-positive"
+    );
+    for (src, why) in [
+        (
+            "pub trait SkiaTableSystem: Send + Sync { fn paint(&self); }",
+            "missing CompositorTableSystem supertrait",
+        ),
+        (
+            "use other::CompositorTableSystem; pub trait SkiaTableSystem: CompositorTableSystem { fn paint(&self); }",
+            "foreign namesake supertrait",
+        ),
+        (
+            "trait CompositorTableSystem {} pub trait SkiaTableSystem: CompositorTableSystem { fn paint(&self); }",
+            "local namesake supertrait",
+        ),
+    ] {
+        assert_eq!(
+            check("packages/backends/skia/src/table_system/mod.rs", src).len(),
+            1,
+            "{why} must fail"
+        );
+    }
+    assert_eq!(
+        check(
+            "packages/backends/skia/src/table_system/mod.rs",
+            &format!("{USE} pub trait SkiaTableSystem: CompositorTableSystem {{ fn slot(&self); fn reset(&self); fn paint(&self); }}")
+        )
+        .len(),
+        2,
+        "re-declaring supertrait methods fails"
+    );
+    for (src, why) in [
+        (
+            format!("{USE} impl CompositorTableSystem for dyn SkiaTableSystem {{ fn slot(&self) {{}} }}"),
+            "direct forwarding impl for dyn TableSystem",
+        ),
+        (
+            "use nativeview_compositor::CompositorTableSystem as Base; impl Base for dyn SkiaTableSystem { fn slot(&self) {} }".to_owned(),
+            "aliased forwarding impl for dyn TableSystem",
+        ),
+        (
+            format!("{USE} impl CompositorTableSystem for (dyn SkiaTableSystem) {{ fn slot(&self) {{}} }}"),
+            "parenthesized dyn forwarding impl",
+        ),
+        (
+            "impl crate::CompositorTableSystem for dyn SkiaTableSystem { fn slot(&self) {} }".to_owned(),
+            "crate-reexported forwarding impl",
+        ),
+    ] {
+        assert_eq!(
+            check("packages/backends/skia/src/table_system/registry.rs", &src).len(),
+            1,
+            "{why} must fail"
+        );
     }
 }

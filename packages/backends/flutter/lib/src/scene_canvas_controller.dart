@@ -16,7 +16,9 @@ import 'scene_tree.dart';
 class NvSceneCanvasController extends ChangeNotifier implements NvCanvasController {
   NvSceneCanvasController({SceneReader? scene, required NvSceneResources resources})
       : _scene = scene,
-        _resources = resources;
+        _resources = resources {
+    nvRegisterCanvasNotifier(this, () { if (!_disposed) notifyListeners(); });
+  }
 
   SceneReader? _scene;
   final NvSceneResources _resources;
@@ -163,6 +165,18 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) => false;
   @override
   bool forwardCloseKeyPress(String key, {String code = ''}) => false;
+  @override
+  bool isKeyDefaultPrevented(int disposition) =>
+      (disposition & nvInputDispositionMask) == nvInputDispositionConsumedPreventDefault;
+  @override
+  int forwardKeyDisposition(String key, String code,
+          {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0, int? nodeId}) =>
+      forwardKey(key, code, down: down, modifiers: modifiers, composing: composing, keyCode: keyCode)
+          ? nvInputDispositionConsumed
+          : nvInputDispositionPassThrough;
+  @override
+  int forwardPasteDisposition({String? text, String? html, int modifiers = 0, int? nodeId}) =>
+      nvInputDispositionPassThrough;
   @override
   bool forwardKey(String key, String code,
           {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) =>

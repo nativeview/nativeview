@@ -814,3 +814,112 @@ fn the_user_and_a_newer_request_end_a_held_one() {
     scene.commit_frame(&store, &changes);
     assert_eq!(scene.scroll_offset(sc).1, 40.0);
 }
+
+#[test]
+fn responsive_scroll_snap_container_axis_strictness_and_padding_follow_cascade() {
+    use nativeview_layout::ScrollAxis;
+    use nativeview_store::RowPatch;
+    use nativeview_tables::StylePatchExt;
+    use nativeview_tables::container::ContainerQuery;
+    use nativeview_tables::media::MediaQuery;
+    use nativeview_tables::rules::{StyleRule, StyleRules};
+    use nativeview_tables::tables::{
+        ContainerType, Responsive, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStrictness,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (wrapper, sc) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0));
+        let wrapper = tx.create();
+        tx.edit::<Layout>(wrapper)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0))
+            .container_type(ContainerType::InlineSize);
+        // No base `Scroll` row: overflow: scroll via `Visual`, with snap axis, strictness, and
+        // scroll-padding driven purely by `@media` / `@container` rules!
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(sc).overflow_y(Overflow::Scroll);
+        tx.edit::<Responsive>(sc).style_rules(Some(&StyleRules::new(vec![
+            // Wide viewport (>= 500px): Y proximity snap with 20px top scroll-padding.
+            StyleRule::media(
+                MediaQuery::min_width(500),
+                RowPatch::new()
+                    .scroll_snap_axis(ScrollSnapAxis::Y)
+                    .scroll_snap_strictness(ScrollSnapStrictness::Proximity)
+                    .scroll_padding_top(20.0),
+            ),
+            // Narrow container (<= 350px): upgrades to Mandatory snap with 0px top padding.
+            StyleRule::container(
+                ContainerQuery::max_width(350),
+                RowPatch::new()
+                    .scroll_snap_axis(ScrollSnapAxis::Y)
+                    .scroll_snap_strictness(ScrollSnapStrictness::Mandatory)
+                    .scroll_padding_top(0.0),
+            ),
+        ])));
+        let mut items = Vec::new();
+        for _ in 0..4 {
+            let item = tx.create();
+            tx.edit::<Layout>(item)
+                .width(Length::points(400.0))
+                .height(Length::points(200.0))
+                .flex_shrink(0.0);
+            tx.edit::<Responsive>(item).style_rules(Some(&StyleRules::new(vec![
+                StyleRule::media(
+                    MediaQuery::min_width(300),
+                    RowPatch::new().scroll_snap_align(ScrollSnapAlign::Start),
+                ),
+            ])));
+            items.push(item);
+        }
+        tx.set_children(sc, &items);
+        tx.set_children(wrapper, &[sc]);
+        tx.set_children(NodeId::ROOT, &[wrapper]);
+        tx.commit_into(&mut changes);
+        (wrapper, sc)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    // 1. Viewport 400px (< 500) and container 400px (> 350): neither rule matches -> no snap.
+    scene.set_viewport(Viewport { width: 400.0, height: 200.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.resolve_scroll_snap(&store, sc, ScrollAxis::Y, 100.0, 100.0, 0.0), None);
+    assert_eq!(scene.active_scroll_snap_index(&store, sc), None);
+
+    // 2. Viewport 600px (>= 500): @media Y + Proximity + 20px top padding applies even with no base Scroll row.
+    //    At projected = 100px, nearest snap target is 180px (200 - 20), dist = 80px > proximity threshold (60px) -> None;
+    //    at projected = 160px, dist = 20px <= 60px -> snaps to 180px (item 1).
+    scene.set_viewport(Viewport { width: 600.0, height: 200.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &ChangeSet::default());
+    assert_eq!(scene.resolve_scroll_snap(&store, sc, ScrollAxis::Y, 100.0, 100.0, 0.0), None);
+    let prox = scene
+        .resolve_scroll_snap(&store, sc, ScrollAxis::Y, 160.0, 160.0, 0.0)
+        .expect("proximity snap within threshold under @media");
+    assert!((prox.offset - 180.0).abs() < 0.5, "expected 200 - 20 padding = 180, got {}", prox.offset);
+    assert_eq!(prox.item_index.raw(), 1);
+    assert_eq!(scene.active_scroll_snap_index(&store, sc), Some(0));
+
+    // 3. Shrink container to 320px (<= 350): @container upgrades to Mandatory + 0px padding.
+    //    Midpoint projected = 110px (beyond proximity threshold) MUST now snap to 200px (item 1)!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(wrapper).width(Length::points(320.0));
+        tx.edit::<Layout>(sc).width(Length::points(320.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let mand = scene
+        .resolve_scroll_snap(&store, sc, ScrollAxis::Y, 110.0, 110.0, 0.0)
+        .expect("mandatory snap under @container must capture midpoint offset");
+    assert!((mand.offset - 200.0).abs() < 0.5, "expected 200px under 0px padding, got {}", mand.offset);
+    assert_eq!(mand.item_index.raw(), 1);
+}

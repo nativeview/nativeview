@@ -11,8 +11,10 @@ import {
   NV_EVENT_FLAG_COMPOSING, NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES,
   NV_EVENT_FLAG_MOD_ALT, NV_EVENT_FLAG_MOD_CTRL, NV_EVENT_FLAG_MOD_META, NV_EVENT_FLAG_MOD_REPEAT,
   NV_EVENT_FLAG_MOD_SHIFT, NV_EVENT_FLAG_NO_BUBBLE, NV_EVENT_FLAG_POINTER_EXT, NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_SCRUB,
-  NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_POINTER_EXT_SIZE,
-  NV_POINTER_PRIMARY_BIT, NV_POINTER_TYPE_SHIFT, NV_TRACKPAD_PHASE,
+  NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_PASTE_FILE_HEADER_BYTES,
+  NV_PASTE_FLAG_HAS_FILES, NV_PASTE_FLAG_HAS_HTML, NV_PASTE_FLAG_HAS_TEXT, NV_PASTE_FLAG_TRUNCATED,
+  NV_PASTE_HEADER_BYTES, NV_PASTE_MAX_FILES, NV_PASTE_MAX_PAYLOAD_BYTES, NV_PASTE_WIRE_MAGIC, NV_POINTER_EXT_SIZE,
+  NV_POINTER_PRIMARY_BIT, NV_POINTER_TYPE_SHIFT, NV_TRACKPAD_PHASE, NV_VISIBILITY_FLAG_INITIAL, NV_VISIBILITY_FLAG_VISIBLE,
   NV_EVENT_LAYOUT, NV_EVENT_SIZE,
   NV_INTERACTION_EVENT, NV_LAYOUT_EVENT, NV_SCROLL_EVENT, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT,
   NV_TABLE_SCROLL, RAW_EVENT_BYTES_LAYOUT,
@@ -21,10 +23,13 @@ import type { NvInteractionEvent, NvTrackpadPhase } from '../generated/nv_abi.ge
 import { Key64 } from '../codec/key64.ts';
 import { f32FromBits, f64FromBits, isIntIn } from '../scene/table_reader.ts';
 import { UTF8_DECODER, encodeUtf8Into, isValidUtf8, requireWellFormed, utf8ByteLen } from '../codec/utf8.ts';
-import { EventError, canonicalHandle, isTrackpadKind, validateGestureEvent, validatePointerEvent } from './ingress.ts';
+import { EventError, canonicalHandle, isTrackpadKind, validateGestureEvent, validatePasteAndVisibilityEvent, validatePointerEvent } from './ingress.ts';
 
 export { EventError } from './ingress.ts';
 export type { EventErrorKind } from './ingress.ts';
+
+/** One file or image entry carried inside `EventBatchBuilder.pushPaste`. */
+export interface PasteFileInput { name: string; mime: string; bytes: Uint8Array; }
 
 /** The `NvPointerExt` record: pressure `[0, 1]`, tangential pressure `[-1, 1]`, tilt `[-90, 90]` deg, twist `[0, 359]`, contact size (logical px). */
 export interface PointerExt {
@@ -128,6 +133,7 @@ function validateOneEvent(index: number, events: Uint8Array, evView: DataView, a
   }
   validatePointerEvent(index, base, evView, flags, arena, off, len);
   validateGestureEvent(index, base, evView, flags, arena, off, len);
+  validatePasteAndVisibilityEvent(index, base, evView, flags, arena, off, len);
   if (hasUtf8 && !isValidUtf8(arena, off, end)) throw new EventError('invalidUtf8', `event ${index} bytes`);
   if (hasInlineKey) {
     const klen = evView.getUint32(base + EV.payload + 4, true);
@@ -371,6 +377,7 @@ export class EventBatchBuilder {
   private arenaBuf: Uint8Array;
   private arenaView: DataView;
   private arenaLen = 0;
+  private readonly pasteFileLens = new Uint32Array(NV_PASTE_MAX_FILES * 3);
 
   constructor(eventCapacity = 8, byteCapacity = 128) {
     if (!(Number.isSafeInteger(eventCapacity) && eventCapacity >= 0 && Number.isSafeInteger(byteCapacity) && byteCapacity >= 0)) {
@@ -440,18 +447,10 @@ export class EventBatchBuilder {
     this.pushEventText(table, surface, node, timestamp, eventId, flags, payload, text);
   }
 
-  pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
-    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PRESS, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0);
-  }
-  pushContextMenu(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
-    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.CONTEXT_MENU, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0);
-  }
-  pushFocus(surface: number, node: number, timestamp: Key64): void {
-    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.FOCUS, 0, 0, 0, 0, 0, 0, 0);
-  }
-  pushBlur(surface: number, node: number, timestamp: Key64): void {
-    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.BLUR, 0, 0, 0, 0, 0, 0, 0);
-  }
+  pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void { this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PRESS, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0); }
+  pushContextMenu(surface: number, node: number, timestamp: Key64, x: number, y: number): void { this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.CONTEXT_MENU, 0, f32ToBits(x), f32ToBits(y), 0, 0, 0, 0); }
+  pushFocus(surface: number, node: number, timestamp: Key64): void { this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.FOCUS, 0, 0, 0, 0, 0, 0, 0); }
+  pushBlur(surface: number, node: number, timestamp: Key64): void { this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.BLUR, 0, 0, 0, 0, 0, 0, 0); }
 
   pushKey(surface: number, node: number, timestamp: Key64, event: NvInteractionEvent, key: string, code: string, flags: number, keyCode: number): void {
     requireWellFormed(key);
@@ -476,79 +475,87 @@ export class EventBatchBuilder {
     }
   }
 
-  pushKeyDown(surface: number, node: number, timestamp: Key64, key: string, code: string, flags: number, keyCode: number): void {
-    this.pushKey(surface, node, timestamp, NV_INTERACTION_EVENT.KEY_DOWN, key, code, flags, keyCode);
-  }
-  pushKeyUp(surface: number, node: number, timestamp: Key64, key: string, code: string, flags: number, keyCode: number): void {
-    this.pushKey(surface, node, timestamp, NV_INTERACTION_EVENT.KEY_UP, key, code, flags, keyCode);
-  }
-  /** A targeted pointer event; `isPrimary` is W3C `isPrimary` (`payload[3]` bit 24). */
-  pushPointer(
-    surface: number, node: number, timestamp: Key64, event: NvInteractionEvent,
-    x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, isPrimary = false,
-  ): void {
+  pushKeyDown(surface: number, node: number, timestamp: Key64, key: string, code: string, flags: number, keyCode: number): void { this.pushKey(surface, node, timestamp, NV_INTERACTION_EVENT.KEY_DOWN, key, code, flags, keyCode); }
+  pushKeyUp(surface: number, node: number, timestamp: Key64, key: string, code: string, flags: number, keyCode: number): void { this.pushKey(surface, node, timestamp, NV_INTERACTION_EVENT.KEY_UP, key, code, flags, keyCode); }
+  pushPointer(surface: number, node: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, isPrimary = false): void {
     this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, event, (flags & ~POINTER_BUILDER_BITS & ~INTERNAL_FRAMING_MASK) >>> 0, f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, isPrimary), 0, 0);
   }
-  /**
-   * An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` / `try_push_pointer_raw_ext`)
-   * the core resolves against the laid-out scene; `isPrimary` is decided by the core. `ext` adds the
-   * `NvPointerExt` record (values clamped into the ranges ingress accepts).
-   */
-  pushPointerRaw(
-    surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, pointerId: number,
-    flags: number, buttons = 0, pointerType = 0, ext: PointerExt | null = null,
-  ): void {
+  pushPointerRaw(surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, ext: PointerExt | null = null): void {
     const f = (((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) & ~INTERNAL_FRAMING_MASK) >>> 0;
     const len = ext ? NV_POINTER_EXT_SIZE : 0;
     const off = this.reserveEventAndArena(len);
     if (ext) { writePointerExt(this.arenaView, off, ext); this.arenaLen = off + NV_POINTER_EXT_SIZE; }
     this.writeRecord(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0, off, len);
   }
-  /**
-   * An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests at its
-   * focal point: `delta` is the scale multiplier of a `MAGNIFY` (`> 0`, `1` = no change) or the clockwise
-   * radians of a `ROTATE`; only modifier flags are kept. Returns `false` (nothing pushed) for a sample
-   * ingress would reject.
-   */
-  pushTrackpadRaw(
-    surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, delta: number,
-    phase: NvTrackpadPhase, flags = 0,
-  ): boolean {
-    // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
+  pushTrackpadRaw(surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, delta: number, phase: NvTrackpadPhase, flags = 0): boolean {
     const fx = Math.fround(x), fy = Math.fround(y), fd = Math.fround(delta);
     if (!isTrackpadKind(event) || !Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fd)
-      || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !isIntIn(phase, 0, NV_TRACKPAD_PHASE.CANCELLED)) {
-      return false;
-    }
+      || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !isIntIn(phase, 0, NV_TRACKPAD_PHASE.CANCELLED)) return false;
     const f = ((flags & NV_EVENT_FLAG_MOD_MASK) | NV_EVENT_FLAG_RAW_POINTER) >>> 0;
     this.pushWords(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, f32ToBits(x), f32ToBits(y), f32ToBits(delta), phase, 0, 0);
     return true;
   }
-  /** `pushTrackpadRaw` of a pinch sample (`scale`: multiplier, `> 0`). */
-  pushMagnifyRaw(surface: number, timestamp: Key64, x: number, y: number, scale: number, phase: NvTrackpadPhase, flags = 0): boolean {
-    return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.MAGNIFY, x, y, scale, phase, flags);
+  pushMagnifyRaw(surface: number, timestamp: Key64, x: number, y: number, scale: number, phase: NvTrackpadPhase, flags = 0): boolean { return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.MAGNIFY, x, y, scale, phase, flags); }
+  pushRotateRaw(surface: number, timestamp: Key64, x: number, y: number, radians: number, phase: NvTrackpadPhase, flags = 0): boolean { return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.ROTATE, x, y, radians, phase, flags); }
+  pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void { this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, (flags & ~INTERNAL_FRAMING_MASK) >>> 0, f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0); }
+  pushScroll(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void { this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SCROLL, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0); }
+  pushScrollSnap(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void { this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SNAP, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0); }
+  pushScrollPrepare(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void { this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.PREPARE, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0); }
+  pushLayout(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void { this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0); }
+  pushResize(surface: number, node: number, timestamp: Key64, width: number, height: number): void { this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.RESIZE, 0, 0, 0, f32ToBits(width), f32ToBits(height), 0, 0); }
+  pushVisibility(surface: number, node: number, timestamp: Key64, visible: boolean, ratio: number, width: number, height: number, initial = false): void {
+    const vf = (visible ? NV_VISIBILITY_FLAG_VISIBLE : 0) | (initial ? NV_VISIBILITY_FLAG_INITIAL : 0);
+    const rf = Math.fround(ratio), wf = Math.fround(width), hf = Math.fround(height);
+    const r = Number.isFinite(rf) ? Math.min(1, Math.max(0, rf)) : 0;
+    const w = Number.isFinite(wf) && wf > 0 ? wf : 0, h = Number.isFinite(hf) && hf > 0 ? hf : 0;
+    this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.VISIBILITY, 0, vf, f32ToBits(r), f32ToBits(w), f32ToBits(h), 0, 0);
   }
-  /** `pushTrackpadRaw` of a rotation sample (`radians`: clockwise). */
-  pushRotateRaw(surface: number, timestamp: Key64, x: number, y: number, radians: number, phase: NvTrackpadPhase, flags = 0): boolean {
-    return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.ROTATE, x, y, radians, phase, flags);
-  }
-  pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void {
-    this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, (flags & ~INTERNAL_FRAMING_MASK) >>> 0, f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0);
-  }
-  pushScroll(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
-    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SCROLL, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0);
-  }
-  pushScrollSnap(surface: number, node: number, timestamp: Key64, x: number, y: number, contentWidth: number, contentHeight: number): void {
-    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.SNAP, 0, f32ToBits(x), f32ToBits(y), f32ToBits(contentWidth), f32ToBits(contentHeight), 0, 0);
-  }
-  pushScrollPrepare(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
-    this.pushWords(NV_TABLE_SCROLL, surface, node, timestamp, NV_SCROLL_EVENT.PREPARE, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0);
-  }
-  pushLayout(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
-    this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0);
-  }
-  pushResize(surface: number, node: number, timestamp: Key64, width: number, height: number): void {
-    this.pushWords(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.RESIZE, 0, 0, 0, f32ToBits(width), f32ToBits(height), 0, 0);
+  pushPaste(
+    surface: number, node: number, timestamp: Key64, text: string | null = null, html: string | null = null,
+    files: readonly PasteFileInput[] = [], truncated = false, flags = 0,
+  ): void {
+    if (text !== null) requireWellFormed(text);
+    if (html !== null) requireWellFormed(html);
+    const tLen = text ? utf8ByteLen(text) : 0, hLen = html ? utf8ByteLen(html) : 0;
+    let total = NV_PASTE_HEADER_BYTES + tLen + hLen, kept = 0, isTrunc = truncated;
+    if (total > NV_PASTE_MAX_PAYLOAD_BYTES) throw new EventError('overflow', 'paste payload exceeds cap');
+    const flens = this.pasteFileLens;
+    for (let i = 0; i < files.length; i++) {
+      if (kept >= NV_PASTE_MAX_FILES) { isTrunc = true; break; }
+      const fi = files[i]!;
+      requireWellFormed(fi.name); requireWellFormed(fi.mime);
+      const nl = fi.name.length ? utf8ByteLen(fi.name) : 0, ml = fi.mime.length ? utf8ByteLen(fi.mime) : 0, dl = fi.bytes.byteLength;
+      const need = NV_PASTE_FILE_HEADER_BYTES + nl + ml + dl;
+      if (need > NV_PASTE_MAX_PAYLOAD_BYTES - total) { isTrunc = true; break; }
+      total += need;
+      const base = kept * 3;
+      flens[base] = nl; flens[base + 1] = ml; flens[base + 2] = dl;
+      kept++;
+    }
+    const pf = (text !== null ? NV_PASTE_FLAG_HAS_TEXT : 0) | (html !== null ? NV_PASTE_FLAG_HAS_HTML : 0)
+      | (kept > 0 ? NV_PASTE_FLAG_HAS_FILES : 0) | (isTrunc ? NV_PASTE_FLAG_TRUNCATED : 0);
+    const f = ((flags & ~POINTER_BUILDER_BITS) & ~INTERNAL_FRAMING_MASK) >>> 0;
+    if (tLen === 0 && hLen === 0 && kept === 0) {
+      this.pushWords(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PASTE, f, pf, 0, 0, 0, 0, 0);
+      return;
+    }
+    const off = this.reserveEventAndArena(total);
+    let p = off;
+    this.arenaView.setUint32(p, NV_PASTE_WIRE_MAGIC, true); this.arenaView.setUint32(p + 4, tLen, true);
+    this.arenaView.setUint32(p + 8, hLen, true); this.arenaView.setUint32(p + 12, kept, true);
+    p += NV_PASTE_HEADER_BYTES;
+    if (tLen > 0) { encodeUtf8Into(text!, this.arenaBuf, p); p += tLen; }
+    if (hLen > 0) { encodeUtf8Into(html!, this.arenaBuf, p); p += hLen; }
+    for (let i = 0; i < kept; i++) {
+      const fi = files[i]!, nl = flens[i * 3]!, ml = flens[i * 3 + 1]!, dl = flens[i * 3 + 2]!;
+      this.arenaView.setUint32(p, nl, true); this.arenaView.setUint32(p + 4, ml, true); this.arenaView.setUint32(p + 8, dl, true);
+      p += NV_PASTE_FILE_HEADER_BYTES;
+      if (nl > 0) { encodeUtf8Into(fi.name, this.arenaBuf, p); p += nl; }
+      if (ml > 0) { encodeUtf8Into(fi.mime, this.arenaBuf, p); p += ml; }
+      if (dl > 0) { this.arenaBuf.set(fi.bytes, p); p += dl; }
+    }
+    this.arenaLen = off + total;
+    this.writeRecord(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PASTE, f, pf, kept, tLen, hLen, 0, 0, off, total);
   }
   pushCustom(surface: number, node: number, timestamp: Key64, name: string, data: Uint8Array = EMPTY_BYTES, flags = 0): void {
     requireWellFormed(name);

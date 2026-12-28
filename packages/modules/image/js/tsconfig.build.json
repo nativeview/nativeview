@@ -14,6 +14,7 @@
     "framing.ts",
     "element.ts",
     "react.ts",
+    "../ts/nv_image_responsive_policy.generated.ts",
     "../ts/nv_image_tables.generated.ts"
   ]
 }

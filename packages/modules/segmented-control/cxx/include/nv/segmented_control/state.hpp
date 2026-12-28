@@ -133,6 +133,14 @@ template <typename Probe>
       [&](float min_h) { return measure_segmented_control_leaf(input, out_w, out_h, min_h); });
 }
 
+template <typename Self>
+[[nodiscard]] inline bool measure_native_segmented_control_leaf(
+    const Self* self, bool (Self::*probe_fn)(const NvLeafMeasureInput&, float&, float&) const,
+    const NvLeafMeasureInput& input, host::LeafNativeHeight& last, float& out_w, float& out_h) noexcept {
+  return measure_native_segmented_control_leaf(
+      input, last, [&](float& w, float& h) { return (self->*probe_fn)(input, w, h); }, out_w, out_h);
+}
+
 /// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D painters.
 struct SegmentedControlEntry {
   std::vector<SegmentOption> options;

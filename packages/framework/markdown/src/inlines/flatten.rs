@@ -1,17 +1,19 @@
 //! Flattens an inline `nativeview-mdx` AST into paragraph segments (styled runs) and inline
 //! widget boxes (images, rendered math, MDX inline components).
 
+use nativeview_abi::FlexAlign;
 use nativeview_mdx::{Inline, is_safe_url};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Display};
+use nativeview_tables::tables::{AriaRole, Display, VerticalAlign};
 use nativeview_ui::{Image, ImageFit, link_href_modifier, use_theme, with_subtle_nav_states};
 use nativeview_view::{AnyView, AriaProps, IntoProp, Match, Node, use_style_env, use_theme_values};
+use nativeview_web_html::SemanticElement;
 
 use super::runs::{InlineCx, Piece, Run, RunStyle, code_run, mixed_row, text_view};
 use super::{inlines_plain_text, needs_widget_box};
 use crate::components::InlineComponentView;
 use crate::host::{ResolvedMarkdownImage, ResolvedMarkdownLink, resolve_safe_link};
-use crate::html::{data_slot_mod, focusable_mod, html_hard_nav_mod, on_enter};
+use crate::html::{data_slot_mod, focusable_mod, html_hard_nav_mod, html_semantic, on_enter};
 use crate::math::InlineMathView;
 use crate::recipes::{ProseCx, ProseStyles};
 use crate::view::{dispatch_markdown_link, dispatch_markdown_link_context};
@@ -79,6 +81,11 @@ impl Flattener {
             Inline::Strong(c) => self.children(c, RunStyle { strong: true, ..st }),
             Inline::Emphasis(c) => self.children(c, RunStyle { italic: true, ..st }),
             Inline::Strikethrough(c) => self.children(c, RunStyle { strike: true, ..st }),
+            Inline::Underline(c) => self.children(c, RunStyle { underline: true, ..st }),
+            Inline::Highlight(c) => self.children(c, RunStyle { highlight: true, ..st }),
+            Inline::Kbd(c) => self.kbd_inline(c, st),
+            Inline::Subscript(c) => self.children(c, RunStyle { sub: true, sup: false, ..st }),
+            Inline::Superscript(c) => self.children(c, RunStyle { sup: true, sub: false, ..st }),
             Inline::Code(code) => self.code(code, st),
             Inline::HardBreak => {
                 self.runs.push(Run::Text("\n".to_owned(), st));
@@ -96,8 +103,13 @@ impl Flattener {
                 None => self.text_run(url, st),
             },
             Inline::Image {
-                alt, url, title, ..
-            } => match image_view(alt.clone(), url, title, &self.cx) {
+                alt,
+                url,
+                title,
+                width,
+                height,
+                ..
+            } => match image_view(alt.clone(), url, title, width, height, &self.cx) {
                 Some(image) => self.widget(image),
                 None if !alt.is_empty() => self.text_run(alt, st),
                 None => {}
@@ -116,7 +128,11 @@ impl Flattener {
                     .strike(st.strike),
                 );
                 if cfg!(feature = "math") {
-                    self.widget(math);
+                    self.widget(AnyView::new(
+                        Node::new()
+                            .style(TypedStyle::new().display(Display::InlineFlex))
+                            .child(math),
+                    ));
                 } else {
                     self.runs.push(Run::View(math));
                 }
@@ -137,6 +153,33 @@ impl Flattener {
         // paragraph, so it wraps word by word with its neighbours; its overlays are out of flow.
         let run = custom.unwrap_or_else(|| code_run(code, &self.cx.rt, st, self.cx.prefix));
         self.runs.push(Run::View(run));
+    }
+
+    /// Renders sanitized `<kbd>` as an inline-flex keycap box so border, padding, background, and
+    /// radius have parity across native hosts (Skia/AppKit/Compose/etc.) and Web.
+    fn kbd_inline(&mut self, children: Vec<Inline>, st: RunStyle) {
+        let mut inner = self.nested();
+        inner.children(children, RunStyle { kbd: true, ..st });
+        let pieces = inner.finish();
+        if pieces.is_empty() {
+            return;
+        }
+        let theme = &self.cx.rt.theme;
+        let content = mixed_row(pieces, &self.cx, false);
+        let box_style = TypedStyle::new()
+            .display(Display::InlineFlex)
+            .vertical_align(VerticalAlign::Middle)
+            .align_items(FlexAlign::Center)
+            .padding_xy(6.0, 1.0)
+            .radius(4.0)
+            .bg(theme.surface.subtle)
+            .border(1.0, theme.border.default);
+        let node = Node::new()
+            .with(html_semantic(SemanticElement::Kbd))
+            .with(data_slot_mod("md-kbd"))
+            .style(box_style)
+            .child(content);
+        self.widget(AnyView::new(node));
     }
 
     fn link_inline(&mut self, text: Vec<Inline>, url: String, title: Option<String>, st: RunStyle) {
@@ -222,7 +265,10 @@ impl Flattener {
             .with(link_href_modifier(resolved.href))
             .with(html_hard_nav_mod(resolved.is_hard_nav))
             .style(link_style)
-            .on_press(move |_| press())
+            .on_press(move |cx| {
+                cx.stop_propagation();
+                press();
+            })
             .on_context_menu(move |cx| {
                 dispatch_markdown_link_context(
                     &ctx_href,
@@ -236,20 +282,38 @@ impl Flattener {
     }
 }
 
-/// Resolved `image` slot style of `prose` (themed images use the `themed_image` variant).
+/// Resolved `image` slot style of `prose` (themed images use the `themed_image` variant),
+/// optionally constrained by explicit sanitized `<img width=... height=...>` dimensions.
 fn image_style(
     prose: ProseCx,
     pick: fn(&ProseStyles) -> &StyleSpec,
+    width: Option<u32>,
+    height: Option<u32>,
 ) -> impl Fn() -> Option<TypedStyle> + 'static {
     move || {
         let tv = use_theme_values();
         let env = use_style_env();
-        prose.with(|s| Some(pick(s).resolve(&tv, &env)))
+        let mut style = prose.with(|s| pick(s).resolve(&tv, &env));
+        style = style.display(Display::InlineBlock);
+        if let Some(w) = width {
+            style = style.width_px(w as f32).max_width_pct(100.0);
+        }
+        if let Some(h) = height {
+            style = style.height_px(h as f32);
+        }
+        Some(style)
     }
 }
 
 /// Image widget, or `None` when the (host-resolved) URL uses an unsafe scheme.
-fn image_view(alt: String, url: String, title: Option<String>, cx: &InlineCx) -> Option<AnyView> {
+fn image_view(
+    alt: String,
+    url: String,
+    title: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    cx: &InlineCx,
+) -> Option<AnyView> {
     let label = if !alt.is_empty() {
         alt.clone()
     } else {
@@ -285,7 +349,7 @@ fn image_view(alt: String, url: String, title: Option<String>, cx: &InlineCx) ->
                     .fit(ImageFit::Contain)
                     .accessibility_label(label.clone())
                     .with(data_slot_mod("md-image"))
-                    .nv_style(image_style(prose.clone(), |s| &s.themed_image))
+                    .nv_style(image_style(prose.clone(), |s| &s.themed_image, width, height))
             },
         )));
     }
@@ -295,6 +359,6 @@ fn image_view(alt: String, url: String, title: Option<String>, cx: &InlineCx) ->
             .fit(ImageFit::Contain)
             .accessibility_label(label)
             .with(data_slot_mod("md-image"))
-            .nv_style(image_style(prose, |s| &s.slots.image)),
+            .nv_style(image_style(prose, |s| &s.slots.image, width, height)),
     ))
 }

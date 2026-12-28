@@ -4,6 +4,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, EventSet, InteractionEvent, NvTrackpadPhase, RawPointerInput, RawTrackpadInput, SurfaceId,
     TimestampUs, ValidatedEvent, NV_POINTER_TYPE_TOUCH,
 };
+use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest};
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{GestureEngine, PointerResolution, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
@@ -99,6 +100,17 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
         self.scene.resolve_pointer(store, ev, out)
+    }
+
+    /// Forwards an app-issued W3C `setPointerCapture` / `releasePointerCapture` request to the
+    /// scene's pointer-capture table ([`nativeview_layout::LaidOutScene::request_pointer_capture`]).
+    #[inline]
+    pub fn request_pointer_capture(
+        &mut self,
+        store: &NodeStore,
+        req: PointerCaptureRequest,
+    ) -> Result<(), CaptureError> {
+        self.scene.request_pointer_capture(store, req)
     }
 
     /// Resolves raw trackpad sample `ev` through the core trackpad stage

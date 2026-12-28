@@ -38,24 +38,35 @@ public final class NvWindowInsetsBridge {
     private final View target;
     private final WindowEvents.InsetsPublisher publisher;
     private float density;
-    private final boolean osAdjustsResize;
+    private final boolean explicitOsAdjustsResize;
+    private boolean osAdjustsResize;
+    private boolean resizeModeResolved;
     private final int[] locInWindow = new int[2];
+    private final int[] revealRootLoc = new int[2];
+    private final int[] revealAncLoc = new int[2];
     private final Rect visibleFrame = new Rect();
     private final CutoutReader cutoutReader = new CutoutReader();
     private final ViewTreeObserver.OnPreDrawListener followPosition = this::onPreDraw;
+    private final ViewTreeObserver.OnGlobalFocusChangeListener followFocus = this::onFocusChanged;
     private ViewTreeObserver observedTree;
     private boolean imeAnimating;
     private int activeImeDurationMs;
+    private float lastKeyboardHeightDp;
     private ViewTreeObserver.OnGlobalLayoutListener legacyListener;
     private boolean attached;
 
     public NvWindowInsetsBridge(View target, float density, WindowEvents.Sink sink) {
-        this(target, density, detectOsAdjustsResize(windowSoftInputMode(target.getContext())), sink);
+        this(target, density, false, detectEffectiveOsAdjustsResize(target), sink);
     }
 
     public NvWindowInsetsBridge(View target, float density, boolean osAdjustsResize, WindowEvents.Sink sink) {
+        this(target, density, true, osAdjustsResize, sink);
+    }
+
+    private NvWindowInsetsBridge(View target, float density, boolean explicit, boolean osAdjustsResize, WindowEvents.Sink sink) {
         this.target = target;
         this.density = density > 0f && Float.isFinite(density) ? density : 1f;
+        this.explicitOsAdjustsResize = explicit;
         this.osAdjustsResize = osAdjustsResize;
         this.publisher = new WindowEvents.InsetsPublisher(sink);
     }
@@ -65,9 +76,7 @@ public final class NvWindowInsetsBridge {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
         publisher.reset();
-        if (attached) {
-            target.requestApplyInsets();
-        }
+        if (attached) target.requestApplyInsets();
     }
 
     /** Returns {@code true} when the host window uses legacy {@code SOFT_INPUT_ADJUST_RESIZE}. */
@@ -75,6 +84,24 @@ public final class NvWindowInsetsBridge {
     public static boolean detectOsAdjustsResize(int softInputMode) {
         final int adjust = softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST;
         return adjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+    }
+
+    /** Derives whether the surface resizes above the IME (`ImeResizeHost` on API 30+, else `softInputMode`). */
+    public static boolean detectEffectiveOsAdjustsResize(View target) {
+        if (target == null) return false;
+        if (Build.VERSION.SDK_INT < 30) return detectOsAdjustsResize(windowSoftInputMode(target.getContext()));
+        for (android.view.ViewParent p = target.getParent(); p != null; p = p.getParent()) {
+            if (p instanceof NvSystemBars.ImeResizeHost) return ((NvSystemBars.ImeResizeHost) p).resizesForIme();
+        }
+        return false;
+    }
+
+    private boolean effectiveOsAdjustsResize() {
+        if (!explicitOsAdjustsResize && !resizeModeResolved) {
+            osAdjustsResize = detectEffectiveOsAdjustsResize(target);
+            resizeModeResolved = target.isAttachedToWindow();
+        }
+        return osAdjustsResize;
     }
 
     /** Clamps a window-bottom IME inset (px) to the portion overlapping {@code target} in window coordinates. */
@@ -87,40 +114,47 @@ public final class NvWindowInsetsBridge {
     public void attach() {
         if (attached) return;
         attached = true;
-        if (Build.VERSION.SDK_INT >= 30) {
-            attachApi30();
-        } else {
-            attachLegacy();
-        }
+        resizeModeResolved = false;
+        imeAnimating = false;
+        activeImeDurationMs = 0;
+        lastKeyboardHeightDp = 0f;
+        effectiveOsAdjustsResize();
+        if (Build.VERSION.SDK_INT >= 30) attachApi30();
+        else attachLegacy();
         observedTree = target.getViewTreeObserver();
         observedTree.addOnPreDrawListener(followPosition);
+        observedTree.addOnGlobalFocusChangeListener(followFocus);
         target.requestApplyInsets();
     }
 
-    /** Layout, moves and scrolling of an ancestor end in a frame, but in no new insets. */
-    private boolean onPreDraw() {
-        cutoutReader.follow(target, density, publisher);
-        return true;
+    private boolean onPreDraw() { cutoutReader.follow(target, density, publisher); return true; }
+
+    private void onFocusChanged(View oldFocus, View newFocus) {
+        if (newFocus != null && !effectiveOsAdjustsResize() && lastKeyboardHeightDp > 0.5f) {
+            NvKeyboardReveal.revealFocusedField(target, lastKeyboardHeightDp, true, false, density, revealRootLoc, revealAncLoc);
+        }
     }
 
     public void detach() {
         if (!attached) return;
         attached = false;
+        resizeModeResolved = false;
+        imeAnimating = false;
+        activeImeDurationMs = 0;
+        lastKeyboardHeightDp = 0f;
         if (observedTree != null) {
             // The observer a view was attached with may have been merged into its window's.
-            (observedTree.isAlive() ? observedTree : target.getViewTreeObserver()).removeOnPreDrawListener(followPosition);
+            final ViewTreeObserver live = observedTree.isAlive() ? observedTree : target.getViewTreeObserver();
+            live.removeOnPreDrawListener(followPosition);
+            live.removeOnGlobalFocusChangeListener(followFocus);
             observedTree = null;
         }
         cutoutReader.forget();
         target.setOnApplyWindowInsetsListener(null);
-        if (Build.VERSION.SDK_INT >= 30) {
-            target.setWindowInsetsAnimationCallback(null);
-        }
+        if (Build.VERSION.SDK_INT >= 30) target.setWindowInsetsAnimationCallback(null);
         if (legacyListener != null) {
             final ViewTreeObserver vto = target.getViewTreeObserver();
-            if (vto.isAlive()) {
-                vto.removeOnGlobalLayoutListener(legacyListener);
-            }
+            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(legacyListener);
             legacyListener = null;
         }
     }
@@ -132,15 +166,11 @@ public final class NvWindowInsetsBridge {
         });
         target.setWindowInsetsAnimationCallback(
                 new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                    @Override
-                    public void onPrepare(WindowInsetsAnimation animation) {
-                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                            onImeAnimationPrepared();
-                        }
+                    @Override public void onPrepare(WindowInsetsAnimation animation) {
+                        if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) onImeAnimationPrepared();
                     }
 
-                    @Override
-                    public WindowInsetsAnimation.Bounds onStart(
+                    @Override public WindowInsetsAnimation.Bounds onStart(
                             WindowInsetsAnimation animation, WindowInsetsAnimation.Bounds bounds) {
                         if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
                             final long dur = animation.getDurationMillis();
@@ -149,24 +179,18 @@ public final class NvWindowInsetsBridge {
                         return bounds;
                     }
 
-                    @Override
-                    public WindowInsets onProgress(
+                    @Override public WindowInsets onProgress(
                             WindowInsets insets, List<WindowInsetsAnimation> runningAnimations) {
-                        boolean hasIme = false;
                         for (int i = 0; i < runningAnimations.size(); i++) {
                             if ((runningAnimations.get(i).getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                                hasIme = true;
+                                applyImeApi30(target, insets, 0);
                                 break;
                             }
-                        }
-                        if (hasIme) {
-                            applyImeApi30(target, insets, 0);
                         }
                         return insets;
                     }
 
-                    @Override
-                    public void onEnd(WindowInsetsAnimation animation) {
+                    @Override public void onEnd(WindowInsetsAnimation animation) {
                         if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
                             onImeAnimationEnded(target.getRootWindowInsets());
                         }
@@ -175,22 +199,16 @@ public final class NvWindowInsetsBridge {
     }
 
     /** Marks an IME {@link WindowInsetsAnimation} in flight so {@code onApplyWindowInsets} does not jump to final height on frame 0. */
-    public void onImeAnimationPrepared() {
-        imeAnimating = true;
-    }
+    public void onImeAnimationPrepared() { imeAnimating = true; }
 
     /** Delivers an intermediate IME animation frame (60/120Hz {@code onProgress}). */
-    public void onImeAnimationProgress(View v, WindowInsets insets) {
-        applyImeApi30(v, insets, 0);
-    }
+    public void onImeAnimationProgress(View v, WindowInsets insets) { applyImeApi30(v, insets, 0); }
 
     /** Finishes an IME {@link WindowInsetsAnimation} and latches only the settled IME insets. */
     public void onImeAnimationEnded(WindowInsets latest) {
         imeAnimating = false;
         activeImeDurationMs = 0;
-        if (latest != null) {
-            applyImeApi30(target, latest, 0);
-        }
+        if (latest != null) applyImeApi30(target, latest, 0);
     }
 
     /** Package-visible entry point for API 30+ inset delivery (also exercised by Robolectric). */
@@ -198,19 +216,28 @@ public final class NvWindowInsetsBridge {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
         final Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         publisher.safeArea(safe.top / density, safe.right / density, safe.bottom / density, safe.left / density);
-        cutoutReader.publish(v, insets.getDisplayCutout(), density, publisher);
-        if (!imeAnimating) {
-            applyImeApi30(v, insets, durationMs);
-        }
+        cutoutReader.publishInsets(v, insets, density, publisher);
+        if (!imeAnimating) applyImeApi30(v, insets, durationMs);
     }
 
     private void applyImeApi30(View v, WindowInsets insets, int durationMs) {
         if (Build.VERSION.SDK_INT < 30 || insets == null) return;
+        final boolean resizes = effectiveOsAdjustsResize();
         final Insets ime = insets.getInsets(WindowInsets.Type.ime());
         final boolean visible = insets.isVisible(WindowInsets.Type.ime()) && ime.bottom > 0;
-        final float localBottomPx = visible ? localBottomOverlapPx(v, ime.bottom) : 0f;
-        final float heightDp = localBottomPx / density;
-        publisher.keyboard(heightDp, visible && heightDp > 0.5f, durationMs, osAdjustsResize);
+        // When a resize host shrinks `v` above the IME, report the full IME height alongside
+        // `OS_ADJUSTS_RESIZE` rather than zero remaining local overlap.
+        final float reportedPx = !visible ? 0f : (resizes ? (float) ime.bottom : localBottomOverlapPx(v, ime.bottom));
+        final float heightDp = reportedPx / density;
+        final boolean isShowing = visible && heightDp > 0.5f;
+        publisher.keyboard(heightDp, isShowing, durationMs, resizes);
+        maybeRevealFocused(heightDp, isShowing, resizes);
+    }
+
+    private void maybeRevealFocused(float heightDp, boolean isShowing, boolean resizes) {
+        final boolean grew = isShowing && heightDp > lastKeyboardHeightDp + 0.5f;
+        lastKeyboardHeightDp = isShowing ? heightDp : 0f;
+        if (grew && !resizes) NvKeyboardReveal.revealFocusedField(target, heightDp, true, false, density, revealRootLoc, revealAncLoc);
     }
 
     /** Legacy API 24-29 safe-area extraction, merging {@link DisplayCutout} on API 28+. */
@@ -231,19 +258,18 @@ public final class NvWindowInsetsBridge {
             }
         }
         publisher.safeArea(top / density, right / density, bottom / density, left / density);
-        cutoutReader.publish(target, Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null, density, publisher);
+        cutoutReader.publishInsets(target, insets, density, publisher);
+    }
+
+    /** Reads API 31+ hardware display corner radii in px into {@code outTlTrBrBl} (0 on API &lt; 31). */
+    public static void readRoundedCornersPx(WindowInsets insets, float[] outTlTrBrBl) {
+        NvDisplayCornersReader.readRoundedCornersPx(insets, outTlTrBrBl);
     }
 
     /**
      * Copies {@link DisplayCutout} (API 28+: bounding rects and safe insets, API 30+: waterfall
-     * insets, API 31+: the bounds of {@code getCutoutPath}) and the place of a surface in its window
-     * into a {@link WindowEvents.InsetsPublisher}. What kind of cutout a rectangle is, and how much
-     * of it the surface sees, the runtime decides.
-     *
-     * <p>Insets come once, often before the first layout, while the place changes with every layout,
-     * move and scroll: the reader keeps the last cutout and reports it again for each new place.
-     * A surface without a size or a window has no place, so nothing is reported for it; "no cutout"
-     * is reported only when the window has none.
+     * insets, API 31+: the bounds of {@code getCutoutPath}), API 31+ display corners, and the place
+     * of a surface in its window into a {@link WindowEvents.InsetsPublisher}.
      */
     public static final class CutoutReader {
         private final int[] location = new int[2];
@@ -251,6 +277,7 @@ public final class NvWindowInsetsBridge {
         private final int[] reportedPlace = new int[PLACE_FIELDS];
         private final float[] window = new float[WindowEvents.WINDOW_FIELDS];
         private final float[] rects = new float[NvAbi.DISPLAY_CUTOUT_MAX_RECTS * 4];
+        private final NvDisplayCornersReader cornersReader = new NvDisplayCornersReader();
         private final RectF pathBounds = new RectF();
         /** The cutout of the last insets; meaningful once {@link #known}. */
         private DisplayCutout cutout;
@@ -271,8 +298,28 @@ public final class NvWindowInsetsBridge {
             publish(next, density, publisher);
         }
 
+        /** New {@link WindowInsets} arrived for {@code view}: reports cutout and API 31+ display corners. */
+        public void publishInsets(View view, WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher) {
+            placeOf(view);
+            publishInsets(insets, density, publisher);
+        }
+
+        /** Like {@link #publishInsets(View, WindowInsets, float, WindowEvents.InsetsPublisher)} for a surface inside {@code view}. */
+        public void publishInsets(View view, int left, int top, int width, int height, WindowInsets insets,
+                float density, WindowEvents.InsetsPublisher publisher) {
+            placeIn(view, left, top, width, height);
+            publishInsets(insets, density, publisher);
+        }
+
         private void publish(DisplayCutout next, float density, WindowEvents.InsetsPublisher publisher) {
             cutout = next;
+            known = true;
+            report(density, publisher);
+        }
+
+        private void publishInsets(WindowInsets insets, float density, WindowEvents.InsetsPublisher publisher) {
+            cornersReader.updateFromInsets(insets);
+            cutout = Build.VERSION.SDK_INT >= 28 && insets != null ? insets.getDisplayCutout() : null;
             known = true;
             report(density, publisher);
         }
@@ -288,6 +335,7 @@ public final class NvWindowInsetsBridge {
         public void forget() {
             known = false;
             cutout = null;
+            cornersReader.forget();
             Arrays.fill(reportedPlace, 0);
         }
 
@@ -299,6 +347,10 @@ public final class NvWindowInsetsBridge {
 
         private void placeIn(View view, int left, int top, int width, int height) {
             final View root = view.getRootView();
+            if (root == null) {
+                Arrays.fill(place, 0);
+                return;
+            }
             place[0] = root.getWidth();
             place[1] = root.getHeight();
             place[2] = left;
@@ -327,7 +379,6 @@ public final class NvWindowInsetsBridge {
                     final Rect r = bounding.get(i);
                     if (r == null || r.isEmpty()) continue;
                     pathBounds.set(r);
-                    // The path of a single cutout fits tighter than its bounding rect.
                     if (Build.VERSION.SDK_INT >= 31 && bounding.size() == 1) {
                         final Path path = cutout.getCutoutPath();
                         if (path != null && !path.isEmpty()) path.computeBounds(pathBounds, true);
@@ -341,6 +392,7 @@ public final class NvWindowInsetsBridge {
                 }
             }
             publisher.displayCutout(window, flags, count, rects);
+            cornersReader.report(place, density, publisher);
         }
     }
 
@@ -354,11 +406,15 @@ public final class NvWindowInsetsBridge {
             final View rootView = target.getRootView();
             if (rootView == null || rootView.getHeight() <= 0) return;
             target.getWindowVisibleDisplayFrame(visibleFrame);
+            rootView.getLocationOnScreen(locInWindow);
             final int rootHeight = rootView.getHeight();
-            final int windowBottomGapPx = Math.max(0, rootHeight - visibleFrame.bottom);
-            final float localPx = localBottomOverlapPx(target, windowBottomGapPx);
-            final float heightDp = localPx / density;
-            publisher.keyboard(heightDp, heightDp >= LEGACY_IME_THRESHOLD_DP, 0, osAdjustsResize);
+            final int windowBottomGapPx = Math.max(0, locInWindow[1] + rootHeight - visibleFrame.bottom);
+            final boolean resizes = effectiveOsAdjustsResize();
+            final float reportedPx = resizes ? (float) windowBottomGapPx : localBottomOverlapPx(target, windowBottomGapPx);
+            final float heightDp = reportedPx / density;
+            final boolean isShowing = heightDp >= LEGACY_IME_THRESHOLD_DP;
+            publisher.keyboard(heightDp, isShowing, 0, resizes);
+            maybeRevealFocused(heightDp, isShowing, resizes);
         };
         target.getViewTreeObserver().addOnGlobalLayoutListener(legacyListener);
     }
@@ -367,9 +423,7 @@ public final class NvWindowInsetsBridge {
         if (imeBottomPx <= 0) return 0f;
         final View rootView = v.getRootView();
         final int rootHeight = rootView != null ? rootView.getHeight() : 0;
-        if (rootHeight <= 0 || v.getHeight() <= 0) {
-            return imeBottomPx;
-        }
+        if (rootHeight <= 0 || v.getHeight() <= 0) return imeBottomPx;
         v.getLocationInWindow(locInWindow);
         final int viewBottom = locInWindow[1] + v.getHeight();
         return clampLocalBottomOcclusionPx(viewBottom, rootHeight, imeBottomPx);
@@ -380,9 +434,7 @@ public final class NvWindowInsetsBridge {
         if (view == null || view.getWindowToken() == null) return;
         final InputMethodManager imm =
                 (InputMethodManager) view.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
-        }
+        if (imm != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
     }
 
     /**
@@ -400,57 +452,32 @@ public final class NvWindowInsetsBridge {
         private float pendingDeltaPx;
         private float lastDeltaY;
 
-        public InteractiveImeDrag(View view) {
-            this.view = view;
-        }
+        public InteractiveImeDrag(View view) { this.view = view; }
 
         public void begin() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                hideSoftInput(view);
-                return;
-            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { hideSoftInput(view); return; }
             if (requested) return;
             final WindowInsets rootInsets = view.getRootWindowInsets();
             if (rootInsets == null || !rootInsets.isVisible(WindowInsets.Type.ime())) return;
             final WindowInsetsController wic = view.getWindowInsetsController();
-            if (wic == null) {
-                hideSoftInput(view);
-                return;
-            }
+            if (wic == null) { hideSoftInput(view); return; }
             requested = true;
             pendingDeltaPx = 0f;
             lastDeltaY = 0f;
             cancelSignal = new CancellationSignal();
             attachFocusGuard();
             wic.controlWindowInsetsAnimation(
-                    WindowInsets.Type.ime(),
-                    -1L,
-                    null,
-                    cancelSignal,
+                    WindowInsets.Type.ime(), -1L, null, cancelSignal,
                     new WindowInsetsAnimationControlListener() {
-                        @Override
-                        public void onReady(WindowInsetsAnimationController ctrl, int types) {
-                            if (!requested) {
-                                ctrl.finish(true);
-                                return;
-                            }
+                        @Override public void onReady(WindowInsetsAnimationController ctrl, int types) {
+                            if (!requested) { ctrl.finish(true); return; }
                             controller = ctrl;
                             currentBottomPx = ctrl.getCurrentInsets().bottom;
-                            if (pendingDeltaPx > 0f) {
-                                applyDelta(pendingDeltaPx);
-                                pendingDeltaPx = 0f;
-                            }
+                            if (pendingDeltaPx > 0f) { applyDelta(pendingDeltaPx); pendingDeltaPx = 0f; }
                         }
 
-                        @Override
-                        public void onFinished(WindowInsetsAnimationController ctrl) {
-                            cleanup();
-                        }
-
-                        @Override
-                        public void onCancelled(WindowInsetsAnimationController ctrl) {
-                            cleanup();
-                        }
+                        @Override public void onFinished(WindowInsetsAnimationController ctrl) { cleanup(); }
+                        @Override public void onCancelled(WindowInsetsAnimationController ctrl) { cleanup(); }
                     });
         }
 
@@ -459,20 +486,14 @@ public final class NvWindowInsetsBridge {
          * {@link #begin} was not called and counts toward it; below API 30 it hides the keyboard.
          */
         public void onDragMove(float dyPx) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                if (dyPx > 0f) hideSoftInput(view);
-                return;
-            }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { if (dyPx > 0f) hideSoftInput(view); return; }
             if (!requested) {
                 if (dyPx <= 0f) return;
                 begin();
                 if (!requested) return;
             }
             lastDeltaY = dyPx;
-            if (controller == null) {
-                if (dyPx > 0f) pendingDeltaPx += dyPx;
-                return;
-            }
+            if (controller == null) { if (dyPx > 0f) pendingDeltaPx += dyPx; return; }
             applyDelta(dyPx);
         }
 
@@ -493,11 +514,8 @@ public final class NvWindowInsetsBridge {
 
         public void cancel() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
-            if (controller != null && controller.isReady()) {
-                controller.finish(true);
-            } else if (cancelSignal != null && !cancelSignal.isCanceled()) {
-                cancelSignal.cancel();
-            }
+            if (controller != null && controller.isReady()) controller.finish(true);
+            else if (cancelSignal != null && !cancelSignal.isCanceled()) cancelSignal.cancel();
             cleanup();
         }
 
@@ -526,9 +544,7 @@ public final class NvWindowInsetsBridge {
             pendingDeltaPx = 0f;
             if (focusListener != null) {
                 final ViewTreeObserver vto = view.getViewTreeObserver();
-                if (vto.isAlive()) {
-                    vto.removeOnGlobalFocusChangeListener(focusListener);
-                }
+                if (vto.isAlive()) vto.removeOnGlobalFocusChangeListener(focusListener);
                 focusListener = null;
             }
         }

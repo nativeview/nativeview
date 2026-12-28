@@ -145,16 +145,17 @@ values! {
         AlignSelf AnchorPlacement AnchorSizeMatch AnchoredFallbackQuery AnimationPreset AttrMatch
         BackfaceVisibility BlendMode BlurMaterial BorderStyle BoxShadow CalcExpr CalcOp ColorExpr
         ColorRef ColorRgba ColorSchemeHint ContainerAtom ContainerQuery ContainerType Corner
-        CornerCurve CornerKind CornerShapeKind CursorKind Dimension Display EdgeInsets FilterList
+        CornerCurve CornerKind CornerRadiusMode CornerShapeKind CursorKind Dimension Display EdgeInsets FilterList
         FlexAlign FlexDirection FlexJustify FlexWrap FontNumeric FontStyle FontTag GradientStop
         GridAutoFlow GridLine GridSingleTrack GridTrack GridTrackPlacement GridTrackUnit
         HasChildPredicate InteractionState Isolation LayoutDirection Length LengthExpr
         ListStylePosition ListStyleType MaskImage MaskMode MediaContrast MediaOrientation MediaPointer
         MediaQuery Overflow OverflowAnchor OverflowWrap OverscrollBehavior PlatformKind
         PointerCaptureMode PointerEvents Position RepeatCount Rgba SafeAreaEdge ScrollSnapAlign
-        ScrollSnapAxis ScrollSnapStop ScrollSnapStrictness SemanticColor SemanticRadius SemanticShadow
+        ScrollSnapAxis ScrollSnapStop ScrollSnapStrictness Scrollbars SemanticColor SemanticRadius
+        SemanticShadow
         SemanticTextSize StructuralFlags TargetStateMatch TextAlign TextDecoration
-        TextDecorationStyle TextOverflow TextTransform TokenId TouchAction TransformStyle UserSelect
+        TextDecorationStyle TextOverflow TextTransform TextWrap TokenId TouchAction TransformStyle UserSelect
         VerticalAlign Visibility WhiteSpace;
     large: PendingStylePatch RulePredicate TypedStyle;
 }

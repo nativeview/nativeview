@@ -311,7 +311,7 @@ main().catch((err) => {
 #[test]
 fn ts_wasm_ext2_ext3_ext4_ext5_real_runtime() {
     let Some(rustc_wasm) = Rustc::locate_wasm32() else {
-        eprintln!("SKIP: wasm32-unknown-unknown target not installed");
+        nativeview_test_support::skip("wasm32", "wasm32-unknown-unknown target not installed");
         return;
     };
     if !common::require_tool("node") {

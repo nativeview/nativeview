@@ -21,9 +21,10 @@ import org.junit.jupiter.api.Test;
 final class NvTextInputHintsTest {
     @Test
     void generatedTablesEventsAndValuesMatchAbi() {
-        assertEquals(1, NvTextInputTables.all().length);
+        assertEquals(2, NvTextInputTables.all().length);
         assertEquals("nv.text_input", NvTextInputTables.all()[0].name);
-        assertEquals(20, NvTextInputTables.TextInput.WORDS);
+        assertEquals("nv.text_region", NvTextInputTables.all()[1].name);
+        assertEquals(24, NvTextInputTables.TextInput.WORDS);
         assertFalse(NvTextInputTables.TextInput.DENSE);
         assertEquals(0, NvTextInputTables.TextInput.EVENTS_WORD);
 
@@ -33,6 +34,7 @@ final class NvTextInputHintsTest {
         assertEquals(3, NvTextInputTables.TextInput.Event.COMPOSITION_UPDATE);
         assertEquals(4, NvTextInputTables.TextInput.Event.COMPOSITION_END);
         assertEquals(5, NvTextInputTables.TextInput.Event.SELECTION_CHANGE);
+        assertEquals(6, NvTextInputTables.TextInput.Event.SELECTION_RECT);
 
         assertEquals(1, NvTextInputTables.TextInput.Listeners.CHANGE);
         assertEquals(2, NvTextInputTables.TextInput.Listeners.SUBMIT);
@@ -40,6 +42,7 @@ final class NvTextInputHintsTest {
         assertEquals(8, NvTextInputTables.TextInput.Listeners.COMPOSITION_UPDATE);
         assertEquals(16, NvTextInputTables.TextInput.Listeners.COMPOSITION_END);
         assertEquals(32, NvTextInputTables.TextInput.Listeners.SELECTION_CHANGE);
+        assertEquals(64, NvTextInputTables.TextInput.Listeners.SELECTION_RECT);
     }
 
     @Test

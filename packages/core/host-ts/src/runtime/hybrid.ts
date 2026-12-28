@@ -69,6 +69,11 @@ export class DynamicValue {
     return this.data.slice();
   }
 
+  /** Exact encoded `NvBinValue` byte length without allocating or copying. */
+  get byteLength(): number {
+    return this.data.byteLength;
+  }
+
   get tag(): BinTag {
     return this.data[0] as BinTag;
   }
@@ -100,6 +105,11 @@ export class DynamicValue {
   equals(other: DynamicValue): boolean {
     return this.data.length === other.data.length && this.data.every((b, i) => b === other.data[i]);
   }
+}
+
+/** Exact encoded `NvBinValue` byte length of `v` without allocating or copying. */
+export function dynamicValueByteLen(v: DynamicValue): number {
+  return v.byteLength;
 }
 
 /** Base linear-memory exports every hybrid WASM module provides. */

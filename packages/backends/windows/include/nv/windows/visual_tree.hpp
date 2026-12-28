@@ -9,11 +9,15 @@
 
 #include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
+#include <nv/host/detail/host_dispatch.hpp>
 #include <nv/host/filter_stages.hpp>
 #include <nv/generated/nv_mask_image.generated.hpp>
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/stacking.hpp>
+#include <nv/host/sticky.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/text_selection.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
@@ -23,6 +27,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -78,6 +84,7 @@ struct TextPaint {
   uint8_t text_align = NV_TEXT_ALIGN_START;
   uint8_t text_decoration = 0u;
   uint8_t text_decoration_style = NV_TEXT_DECORATION_STYLE_SOLID;
+  uint8_t user_select = NV_USER_SELECT_AUTO;
   std::vector<host::FontSetting> font_variations;
   std::vector<host::FontSetting> font_features;  // OpenType features (`value` = feature value)
 
@@ -105,6 +112,8 @@ struct WinTextRun {
   std::vector<host::FontSetting> font_variations;
   std::vector<host::FontSetting> font_features;
   float baseline_shift = 0.0f;  // DIPs, positive raises (paint only: layout ignores it)
+  float line_height = 0.0f;     // Placeholder outer height when `flags & kTextRunFlagPlaceholder`
+  uint8_t line_height_unit = 0u;
 
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
@@ -148,7 +157,12 @@ struct WinNodeVisual {
   TextPaint text_style;
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
+  std::vector<host::TextHighlightSpan> highlights;
+  std::optional<host::TextHighlightSpan> live_selection;
+  uint32_t selection_area_id = 0u;
+  bool dark_scheme = false;
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
+  uint32_t highlights_res = 0u;
   uint32_t box_borders_res = 0u;
   uint32_t clip_path_res = 0u;
   uint32_t border_shape_res = 0u;
@@ -171,10 +185,22 @@ struct WinNodeVisual {
   bool pointer_events_none = false;
   bool is_top_layer = false;    // open top-layer overlay root (hoisted out of DOM parent)
   std::vector<uint32_t> children;     // packed `NodeId`s, scene order
-  std::vector<uint32_t> paint_order;  // `children` stable-sorted by `z_index`
+  std::vector<uint32_t> paint_order;  // non-promoted children + promoted descendants, CSS 2.1 order
+  Rect promoted_local{};              // relative to `stacking_host_id` when promoted
+  uint32_t stacking_host_id = 0u;     // 0 = normal logical parent; non-zero = promoted host id
+  uint32_t scene_order = 0u;          // index in logical parent's `children`
+  int64_t paint_rank = 0;
+  int32_t layout_order = 0;
+  bool ordered_container = false;
+  bool ordered_container_known = false;
+  uint8_t promoted_parent_visibility = NV_VISIBILITY_INHERIT;
+  uint8_t stacking_barrier_bits = 0u;
   Rect bounds;                        // painted area at the last sync (damage tracking)
   float scroll_x = 0.0f;              // published visual shift of the descendants
   float scroll_y = 0.0f;
+  host::StickyConstraint sticky{};
+  float sticky_dx = 0.0f;
+  float sticky_dy = 0.0f;
   uint64_t touched_pass = 0u;  // damage pass that queued this node's bounds (dedup)
   uint64_t subtree_pass = 0u;  // damage pass that queued every descendant's bounds
   bool has_scroll = false;
@@ -207,6 +233,7 @@ struct WinNodeVisual {
   [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
   [[nodiscard]] bool has_mask_image() const noexcept { return !mask_image_bytes.empty(); }
+  [[nodiscard]] const Rect& effective_local() const noexcept { return stacking_host_id != 0u ? promoted_local : local; }
 };
 
 /// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility,
@@ -264,13 +291,10 @@ class NvWinVisualTree {
     return register_native_view_component(std::move(component));
   }
   bool register_component(WinComponentBundle bundle) {
-    const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
-    return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
+    return register_win_component_bundle(*this, std::move(bundle));
   }
   bool register_component(std::vector<WinComponentBundle> bundles) {
-    bool ok = false;
-    for (auto& b : bundles) ok = register_component(std::move(b)) || ok;
-    return ok;
+    return host::register_component_bundles(*this, std::move(bundles));
   }
   [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
@@ -291,6 +315,42 @@ class NvWinVisualTree {
   /// Destroys every view.
   void clear();
 
+  /// Collects live text nodes in document pre-order (optionally scoped to one `selection_area_id`),
+  /// reusing `out`'s string capacities for zero steady-state allocations.
+  void collect_text_nodes(std::vector<host::SelectableTextNode>& out,
+                          std::optional<uint32_t> scope_area_id = std::nullopt) const {
+    size_t count = 0u;
+    auto walk = [&](auto&& self, const WinNodeVisual* v) -> void {
+      if (v == nullptr || v->display_none) return;
+      if (v->kind == host::NodeKind::Text && !v->text.empty() &&
+          (!scope_area_id.has_value() || v->selection_area_id == *scope_area_id)) {
+        if (count < out.size()) {
+          out[count].node_id = v->id;
+          if (out[count].text != v->text) out[count].text.assign(v->text);
+          out[count].user_select = v->text_style.user_select;
+        } else {
+          out.push_back(host::SelectableTextNode{v->id, v->text, v->text_style.user_select});
+        }
+        ++count;
+      }
+      for (const uint32_t cid : v->children) self(self, find(cid));
+    };
+    if (scope_area_id.has_value() && *scope_area_id != 0u) {
+      if (const WinNodeVisual* scope = find(*scope_area_id)) walk(walk, scope);
+    } else {
+      for (const uint32_t cid : root_children_) walk(walk, find(cid));
+    }
+    out.resize(count);
+  }
+
+  /// Applies a live selection highlight span onto `node_id` and returns whether visuals changed.
+  bool set_live_selection(uint32_t node_id, std::optional<host::TextHighlightSpan> span) noexcept {
+    WinNodeVisual* v = find_mut(node_id);
+    if (v == nullptr || v->live_selection == span) return false;
+    v->live_selection = span;
+    return true;
+  }
+
   [[nodiscard]] const WinNodeVisual* find(uint32_t id) const noexcept;
   [[nodiscard]] size_t size() const noexcept { return tree_.size(); }
   /// `NvSceneView::scene_epoch` of the currently mirrored scene, or `std::nullopt` when empty.
@@ -307,6 +367,12 @@ class NvWinVisualTree {
   /// Parent inside the same portal layer (`nullptr` at root or open top-layer overlay roots).
   [[nodiscard]] const WinNodeVisual* parent_in_layer(const WinNodeVisual* node) const noexcept {
     return (node == nullptr || node->is_top_layer) ? nullptr : find(node->parent);
+  }
+  /// Paint-hierarchy parent inside the same portal layer (honors cross-parent stacking promotion).
+  [[nodiscard]] const WinNodeVisual* paint_parent_in_layer(const WinNodeVisual* node) const noexcept {
+    if (node == nullptr || node->is_top_layer) return nullptr;
+    const uint32_t host = node->stacking_host_id != 0u ? node->stacking_host_id : node->parent;
+    return host == root_id_ ? nullptr : find(host);
   }
   /// Generic native-view window lifecycle & message hooks (`WinNativeChildHook`).
   void set_native_context(WinNativeSyncContext ctx) noexcept { native_ctx_ = ctx; }
@@ -423,7 +489,17 @@ class NvWinVisualTree {
   }
   void invalidate_node_paint(uint32_t node_id) noexcept;
   void apply_scroll_offsets(const host::SceneReader& scene, const host::PendingScrollQueue* pending_scrolls);
-  void resort(std::vector<uint32_t>& paint_order, std::span<const uint32_t> children) const;
+  void update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy);
+  void refresh_sticky(WinNodeVisual& v, uint32_t index);
+  void clear_stacking_state();
+  void begin_stacking_sync(const host::SceneReader& scene);
+  void sync_node_stacking(WinNodeVisual& v, uint32_t index, uint32_t parent_id);
+  void sync_container_ordered(uint32_t node_id, uint32_t index, bool& known, bool& ordered);
+  void set_promoted_host(WinNodeVisual& v, uint32_t next_host);
+  void forget_stacking_node(uint32_t nid, WinNodeVisual* v);
+  void schedule_resort(uint32_t host_id);
+  void reconcile_stacking_promotions(const host::SceneReader& scene);
+  void rebuild_paint_order(uint32_t host_id, const host::SceneReader* scene);
   void settle_damage();
   /// `v`'s bounds are recomputed (old and new areas damaged) by `settle_damage`; once per pass.
   void touch(WinNodeVisual& v);
@@ -458,6 +534,8 @@ class NvWinVisualTree {
   Rect root_rect_;
   std::vector<uint32_t> root_children_;
   std::vector<uint32_t> root_paint_order_;
+  bool root_ordered_ = false;
+  bool root_ordered_known_ = false;
   std::vector<uint32_t> open_top_layers_;  // overlay roots flagged `is_top_layer` by the last handoff
   WinNativeSyncContext native_ctx_{};
   std::vector<uint32_t> scrolled_;       // nodes with a non-zero published offset
@@ -466,8 +544,15 @@ class NvWinVisualTree {
   std::vector<uint32_t> touched_;   // views whose bounds must be recomputed (damage), unique per pass
   uint64_t touch_pass_ = 1u;        // current damage pass (`settle_damage` ends it)
   std::vector<uint32_t> subtree_;   // `touch_descendants` scratch
-  std::vector<uint32_t> resort_;    // parents whose children's z-index changed (0: root)
-  std::vector<uint32_t> backdrops_;  // nodes with a `backdrop_filter` (damage spreads over them)
+  std::unordered_set<uint32_t> pending_resort_;  // containers needing paint_order rebuild (deduplicated)
+  std::unordered_set<uint32_t> promoted_nodes_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
+  std::unordered_set<uint32_t> stacking_candidates_;
+  std::vector<uint32_t> stacking_candidates_scratch_;
+  std::unordered_set<uint32_t> comp_anim_sc_nodes_;
+  bool any_stacking_dirty_in_sync_ = false;
+  std::vector<uint32_t> backdrops_;
+  host::StickyScrollIndex sticky_index_;  // nodes with a `backdrop_filter` (damage spreads over them)
   Rect damage_;
   bool full_damage_ = false;
   uint64_t revision_ = 0u;

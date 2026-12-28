@@ -7,7 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_glass_dart/nativeview_glass_dart.dart';
 
-import 'glass_effect.dart';
+import 'effect.dart';
 
 /// Standalone Flutter Liquid Glass container widget.
 ///
@@ -27,7 +27,7 @@ class NvGlass extends StatefulWidget {
     this.specular = -1.0,
     this.interactive = false,
     this.mergeGroup = 0,
-    this.mergeSpacing = 24.0,
+    this.mergeSpacing = nvGlassDefaultMergeSpacing,
     this.opacity = 1.0,
     this.width,
     this.height,
@@ -54,7 +54,7 @@ class NvGlass extends StatefulWidget {
         specular = -1.0,
         interactive = false,
         mergeGroup = 0,
-        mergeSpacing = 24.0;
+        mergeSpacing = nvGlassDefaultMergeSpacing;
 
   final GlassProps? _explicitProps;
 

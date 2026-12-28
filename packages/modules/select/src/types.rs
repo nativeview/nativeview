@@ -19,6 +19,48 @@ pub const SELECT_OPTION_FLAG_DISABLED: u32 = OPTION_FLAG_DISABLED;
 /// Sentinel `u32` payload indicating no option is selected (`None`).
 pub const SELECT_NONE: u32 = u32::MAX;
 
+nativeview_store::word_newtype! {
+    /// Zero-based selected option index on [`crate::Select`] (`< 0` = unselected / placeholder).
+    pub struct SelectIndex(pub i32);
+}
+
+impl SelectIndex {
+    /// Sentinel value indicating no option is selected (`-1`).
+    pub const NONE: Self = Self(-1);
+
+    /// Returns the raw signed option index (`< 0` = unselected).
+    #[inline(always)]
+    #[must_use]
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    /// Returns the raw signed option index (`< 0` = unselected).
+    #[inline(always)]
+    #[must_use]
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+
+    /// Encodes the signed index into its wire `u32` word representation.
+    #[inline(always)]
+    #[must_use]
+    pub const fn to_word(self) -> u32 {
+        self.0 as u32
+    }
+
+    /// Returns the zero-based option index as `Option<usize>`, or `None` when unselected (`< 0`).
+    #[inline(always)]
+    #[must_use]
+    pub const fn as_usize(self) -> Option<usize> {
+        if self.0 < 0 {
+            None
+        } else {
+            Some(self.0 as usize)
+        }
+    }
+}
+
 /// Events emitted by the [`crate::Select`] table (`nv.select`).
 ///
 /// Inline payload word `payload[0]` carries the zero-based selected option index encoded via

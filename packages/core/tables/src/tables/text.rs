@@ -40,6 +40,21 @@ pub enum TextAlign {
     Justify = 5,
 }
 
+/// Line wrapping algorithm for headings and prose blocks (CSS `text-wrap`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum TextWrap {
+    /// Standard greedy line wrapping (`text-wrap: wrap`).
+    #[default]
+    Wrap = 0,
+    /// Suppress soft line wrapping (`text-wrap: nowrap`).
+    NoWrap = 1,
+    /// Equalize line widths across headings and short multi-line blocks (`text-wrap: balance`).
+    Balance = 2,
+    /// Avoid short orphan words on the final line of a paragraph (`text-wrap: pretty`).
+    Pretty = 3,
+}
+
 /// Whitespace collapsing and line-wrapping policy (CSS `white-space`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -250,6 +265,9 @@ pub struct Typography {
     /// Whitespace collapsing and wrapping policy.
     #[effect(measure)]
     pub white_space: WhiteSpace,
+    /// Line-wrapping algorithm (`Wrap`, `NoWrap`, `Balance`, `Pretty`; CSS `text-wrap`).
+    #[effect(measure)]
+    pub text_wrap: TextWrap,
     /// Intra-word line-breaking policy.
     #[effect(measure)]
     pub word_break: WordBreak,
@@ -313,6 +331,41 @@ pub struct Typography {
 const _: () = {
     assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 14);
 };
+
+/// Resolves explicitly set inherited text [`nativeview_abi::ColorRgba`] for `id` by walking
+/// [`Typography`] rows up the ancestor chain (falling back to opaque black).
+#[inline]
+pub fn resolve_inherited_text_color(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+) -> nativeview_abi::ColorRgba {
+    let mut cur = Some(id);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else {
+            break;
+        };
+        if let Some(row) = store.try_row::<Typography>(n)
+            && row.is_color_explicit()
+        {
+            return nativeview_abi::ColorRgba::from(row.color());
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    nativeview_abi::ColorRgba::from(Rgba::BLACK)
+}
+
+/// Reads the owned [`TextContent`] string of the node matching `test_id` inside `store`.
+pub fn text_of_test_id(
+    store: &nativeview_store::NodeStore,
+    test_id: &str,
+) -> Result<String, String> {
+    let id = crate::TestIdExt::find_by_test_id(store, test_id)
+        .ok_or_else(|| format!("missing test_id '{test_id}'"))?;
+    let row = store
+        .try_row::<TextContent>(id)
+        .ok_or_else(|| format!("missing TextContent for '{test_id}'"))?;
+    Ok(row.text().to_owned())
+}
 
 /// Resolves explicitly set inherited `(font_size, font_weight)` for `id` by walking [`Typography`]
 /// rows up the ancestor chain using `InheritedTable` explicit-field bits (0-alloc).

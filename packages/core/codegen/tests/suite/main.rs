@@ -13,6 +13,7 @@ mod alloc_guard;
 mod direct_alloc_guards;
 mod export;
 mod export_native_compile;
+mod export_native_compile_nitro;
 mod hybrid;
 mod rn_spec;
 mod runtime_signature;

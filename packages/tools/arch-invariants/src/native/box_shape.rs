@@ -49,7 +49,7 @@ pub const KERNEL_SITES: &[Required] = &[
     Required { file: "packages/backends/skia/src/gpu/skia/shapes.rs", tokens: &["emit_box_shape("] },
     Required { file: "packages/backends/svg/src/paint/writer.rs", tokens: &["emit_box_shape("] },
     Required {
-        file: "packages/backends/web/src/css/box_shape.rs",
+        file: "packages/backends/web/src/css/box_shape/path.rs",
         tokens: &["emit_box_shape(", "emit_box_shape_view("],
     },
     Required {

@@ -40,6 +40,9 @@ final class GlassOptics {
   );
 }
 
+/// Default container merge spacing in logical px from single-source [NvGlassPolicy].
+const double nvGlassDefaultMergeSpacing = NvGlassPolicy.glassDefaultMergeSpacingPx + 0.0;
+
 /// Decoded `nv.glass` row paired with resolved optics.
 final class GlassProps {
   const GlassProps({
@@ -50,7 +53,7 @@ final class GlassProps {
     this.specular = -1.0,
     this.cornerRadiusOverride = -1.0,
     this.mergeGroup = 0,
-    this.mergeSpacing = 24.0,
+    this.mergeSpacing = nvGlassDefaultMergeSpacing,
   });
 
   /// Constructs [GlassProps] from ergonomic typed options without a [TableReader].

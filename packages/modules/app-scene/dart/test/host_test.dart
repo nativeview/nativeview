@@ -16,6 +16,12 @@ typedef _SetAppPresenceDart = int Function(
   NvSurfaceToken,
   int,
 );
+typedef _SetAppProgressDart = int Function(
+  ffi.Pointer<ffi.Void>,
+  NvSurfaceToken,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+);
 typedef _SetAppBadgeDart = int Function(
   ffi.Pointer<ffi.Void>,
   NvSurfaceToken,
@@ -33,6 +39,7 @@ typedef _SetSurfaceBoundsDart = int Function(
 final class _FakeAppSceneHost implements AppSceneProvider {
   AppPresence? lastPresence;
   String? lastBadge;
+  AppProgress? lastProgress;
   bool badgeCleared = false;
   final Map<int, ScreenRect> boundsBySurface = <int, ScreenRect>{};
 
@@ -63,6 +70,9 @@ final class _FakeAppSceneHost implements AppSceneProvider {
     lastBadge = label;
     badgeCleared = label == null;
   }
+
+  @override
+  void setAppProgress(NvSurfaceToken surface, AppProgress progress) => lastProgress = progress;
 
   @override
   void requestAppQuit(NvSurfaceToken surface) {}
@@ -128,6 +138,20 @@ void main() {
     final presenceFn = ops.ref.setAppPresence.asFunction<_SetAppPresenceDart>();
     expect(presenceFn(ops.ref.hostCtx, surface, AppPresence.accessory.rawValue), ModStatus.ok.code);
     expect(host.lastPresence, AppPresence.accessory);
+
+    final progressFn = ops.ref.setAppProgress.asFunction<_SetAppProgressDart>();
+    for (final value in const <AppProgress>[
+      AppProgressNormal(15), AppProgressError(100), AppProgressWarning(0),
+      AppProgressIndeterminate(), AppProgressClear(),
+    ]) {
+      HybridArena.using<void>((arena) {
+        final wire = WireWriter();
+        value.encodeWire(wire);
+        final data = arena.bufferSlice(wire.toBytes());
+        expect(progressFn(ops.ref.hostCtx, surface, data.ptr, data.len), ModStatus.ok.code);
+      });
+      expect(host.lastProgress, value);
+    }
 
     // setAppBadge Option<String> Some + None dispatch.
     final badgeFn = ops.ref.setAppBadge.asFunction<_SetAppBadgeDart>();

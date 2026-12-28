@@ -108,17 +108,7 @@ pub fn pixel_divergence_ratio(a: &StageFrame, b: &StageFrame) -> f32 {
     diff as f32 / total as f32
 }
 
-fn text_of(surface: &ReactiveSurface, test_id: &str) -> Result<String, String> {
-    let id = surface
-        .store()
-        .find_by_test_id(test_id)
-        .ok_or_else(|| format!("missing test_id '{test_id}'"))?;
-    let row = surface
-        .store()
-        .try_row::<TextContent>(id)
-        .ok_or_else(|| format!("missing TextContent for '{test_id}'"))?;
-    Ok(row.text().to_owned())
-}
+use nativeview_view::surface_text_of as text_of;
 
 /// Executes a headless CPU-Skia verification pass validating:
 /// 1. Non-vacuous check: `stage-canvas` is blank without `CanvasSkiaSystem`.

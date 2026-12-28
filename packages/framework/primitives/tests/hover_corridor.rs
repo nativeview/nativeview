@@ -418,9 +418,9 @@ fn touch_bypasses_corridor_and_multi_pointer_is_isolated() {
     assert!(c.arm(
         PointerSample {
             pos: Point::new(150.0, 116.0),
-            pointer_id: 1,
+            pointer_id: nativeview_layout::overlay::CorridorPointerId(1),
             pointer_type: NV_POINTER_TYPE_MOUSE,
-            timestamp_us: ms(0),
+            timestamp_us: nativeview_abi::TimestampUs(ms(0)),
         },
         Some(TRIGGER_LEFT),
         Some(SUBMENU_RIGHT),
@@ -430,9 +430,9 @@ fn touch_bypasses_corridor_and_multi_pointer_is_isolated() {
         c.on_pointer_move(
             PointerSample {
                 pos: Point::new(10.0, 10.0),
-                pointer_id: 2,
+                pointer_id: nativeview_layout::overlay::CorridorPointerId(2),
                 pointer_type: NV_POINTER_TYPE_PEN,
-                timestamp_us: ms(10),
+                timestamp_us: nativeview_abi::TimestampUs(ms(10)),
             },
             Some(TRIGGER_LEFT),
             Some(SUBMENU_RIGHT),
@@ -450,9 +450,9 @@ fn touch_bypasses_corridor_and_multi_pointer_is_isolated() {
         c.on_pointer_move(
             PointerSample {
                 pos: Point::new(170.0, 140.0),
-                pointer_id: 3,
+                pointer_id: nativeview_layout::overlay::CorridorPointerId(3),
                 pointer_type: NV_POINTER_TYPE_TOUCH,
-                timestamp_us: ms(20),
+                timestamp_us: nativeview_abi::TimestampUs(ms(20)),
             },
             Some(TRIGGER_LEFT),
             Some(SUBMENU_RIGHT),

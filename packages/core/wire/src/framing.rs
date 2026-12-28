@@ -5,8 +5,8 @@ use bytes::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use nativeview_wire_core::{
-    encode_wire_frame_into_vec, NvWireChannel, NvWireError, NvWireFrame, NvWireHeader, NvWireKind,
-    MAX_WIRE_FRAME_BYTES, NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE,
+    encode_wire_frame_into_vec, ByteLen, NvWireChannel, NvWireError, NvWireFrame, NvWireHeader,
+    NvWireKind, MAX_WIRE_FRAME_BYTES, NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE,
 };
 
 use crate::NvWireTransportError;
@@ -37,7 +37,7 @@ pub fn build_wire_header(
         kind,
         flags,
         sequence,
-        payload_len: len_u32,
+        payload_len: ByteLen(len_u32),
     })
 }
 
@@ -110,7 +110,7 @@ pub async fn read_stream_frame<R: AsyncRead + Unpin>(
     } else {
         0
     };
-    let total_len = NV_WIRE_HEADER_SIZE + header.payload_len as usize + trailer_len;
+    let total_len = NV_WIRE_HEADER_SIZE + header.payload_len.as_usize() + trailer_len;
     let mut full = vec![0u8; total_len];
     full[..NV_WIRE_HEADER_SIZE].copy_from_slice(&header_bytes);
     if total_len > NV_WIRE_HEADER_SIZE {

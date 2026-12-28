@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/widgets.dart';
+import 'package:nativeview_flutter/web.dart' show nvPackFlutterColorRgba;
 import 'package:nativeview_host/nativeview_host.dart' show Key64;
 import 'package:nativeview_lottie_dart/nativeview_lottie_dart.dart';
 
@@ -18,14 +19,6 @@ import 'json_compiler_stub.dart' if (dart.library.ffi) 'json_compiler_ffi.dart';
 /// Function that compiles standard Lottie JSON into canonical `nv.res.lottie` bytes
 /// (for example `LottieClient.parseJson`).
 typedef LottieJsonCompiler = Uint8List Function(String json);
-
-int _packFlutterColorRgba(Color c) {
-  final r = (c.r * 255.0).round().clamp(0, 255);
-  final g = (c.g * 255.0).round().clamp(0, 255);
-  final b = (c.b * 255.0).round().clamp(0, 255);
-  final a = (c.a * 255.0).round().clamp(0, 255);
-  return r | (g << 8) | (b << 16) | (a << 24);
-}
 
 /// Standalone Flutter widget that renders a flat `nv.res.lottie` animation directly onto
 /// Flutter's [Canvas].
@@ -202,10 +195,10 @@ class NvLottieState extends State<NvLottie> with SingleTickerProviderStateMixin 
   bool get _effectiveReducedMotion => widget.reducedMotion ?? _mediaQueryReducedMotion;
 
   int? get _effectivePrimaryColor {
-    if (widget.tint != null) return _packFlutterColorRgba(widget.tint!);
+    if (widget.tint != null) return nvPackFlutterColorRgba(widget.tint!);
     if (widget.inheritTextColor) {
       final tc = _ambientTextColor;
-      return tc != null ? _packFlutterColorRgba(tc) : 0xFF000000;
+      return tc != null ? nvPackFlutterColorRgba(tc) : 0xFF000000;
     }
     return null;
   }
@@ -238,7 +231,7 @@ class NvLottieState extends State<NvLottie> with SingleTickerProviderStateMixin 
       endFrame: safeEnd,
       reducedMotionFrame: safeRm,
       playSeq: widget.playSeq,
-      tint: widget.tint != null ? _packFlutterColorRgba(widget.tint!) : null,
+      tint: widget.tint != null ? nvPackFlutterColorRgba(widget.tint!) : null,
       slotsWords: widget.slots?.words,
       mirrorDirectional: widget.mirrorDirectional,
       inheritTextColor: widget.inheritTextColor,

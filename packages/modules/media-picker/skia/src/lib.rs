@@ -14,7 +14,9 @@
 
 use std::sync::Arc;
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_backend_skia::{
+    CompositorTableSystem, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
 use nativeview_media_picker::MediaPicker;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use skia_safe::{Color, Paint, PaintStyle, PathEffect, RRect, Rect};
@@ -46,11 +48,13 @@ impl MediaPickerSkiaSystem {
     }
 }
 
-impl SkiaTableSystem for MediaPickerSkiaSystem {
+impl CompositorTableSystem for MediaPickerSkiaSystem {
     fn slot(&self) -> TableSlot {
         MediaPicker::slot()
     }
+}
 
+impl SkiaTableSystem for MediaPickerSkiaSystem {
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<MediaPicker>(node) else {
             return false;
@@ -60,7 +64,7 @@ impl SkiaTableSystem for MediaPickerSkiaSystem {
         if w <= 0.0 || h <= 0.0 {
             return false;
         }
-        let picker_id = row.picker_id();
+        let picker_id = row.picker_id().0;
         let radius = row.border_radius_dp().max(0.0).min(w.min(h) * 0.5);
         let interactive = row.interactive();
 

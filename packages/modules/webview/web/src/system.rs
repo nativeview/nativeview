@@ -83,7 +83,7 @@ impl WebTableSystem for WebViewWebSystem {
         write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
         write_attr("referrerpolicy", "no-referrer", out);
         if let Some(row) = store.try_row::<WebView>(node) {
-            let sid = row.session_id();
+            let sid = row.session_id().0;
             if sid == 0 {
                 if let Some(valid) = validate_webview_url(row.initial_url()) {
                     write_attr("src", valid, out);
@@ -114,7 +114,7 @@ impl WebTableSystem for WebViewWebSystem {
             ctx.set_attr(node, "referrerpolicy", "no-referrer");
         }
         if let Some(row) = store.try_row::<WebView>(node) {
-            let sid = row.session_id();
+            let sid = row.session_id().0;
             if sid == 0 {
                 ctx.remove_attr(node, WEBVIEW_SESSION_ATTR);
                 if let Some(valid) = validate_webview_url(row.initial_url()) {

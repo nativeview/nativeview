@@ -82,4 +82,38 @@ class NvHostEnvironmentComposeTest {
         }
         a.close()
     }
+
+    @Test
+    fun forwardsDisplayCornersPushEventsToRuntimeHost() {
+        val host = FakeRuntimeHost(TestScene())
+        NvSurfaceController(host).use { controller ->
+            val publisher = WindowEvents.InsetsPublisher { service, event, payload ->
+                controller.pushHostEvent(service, event, payload.copyOf())
+            }
+            publisher.displayCorners(44f, 44f, 32f, 32f, false)
+            publisher.displayCorners(44f, 44f, 32f, 32f, false) // deduplicated
+
+            // Split-screen top-half and freeform/floating zero transitions each emit once.
+            val raw = floatArrayOf(44f, 42f, 32f, 30f)
+            val masked = FloatArray(4)
+            WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 0f, 0f, 400f, 400f, masked)
+            publisher.displayCorners(masked[0], masked[1], masked[2], masked[3], false)
+            WindowEvents.maskDisplayCornersForSurface(raw, 400f, 800f, 24f, 48f, 352f, 600f, masked)
+            publisher.displayCorners(masked[0], masked[1], masked[2], masked[3], false)
+            publisher.displayCorners(0f, 0f, 0f, 0f, false) // deduplicated against floating zero
+
+            val pushes = host.hostPushEvents.filter {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_DISPLAY_CORNERS
+            }
+            assertEquals(3, pushes.size)
+            assertArrayEquals(WindowEvents.encodeDisplayCorners(44f, 44f, 32f, 32f, false), pushes[0].third)
+            assertArrayEquals(WindowEvents.encodeDisplayCorners(44f, 42f, 0f, 0f, false), pushes[1].third)
+            assertArrayEquals(WindowEvents.encodeDisplayCorners(0f, 0f, 0f, 0f, false), pushes[2].third)
+
+            // Isolated DisplayCornersReader handles null insets cleanly without API 31 class loads.
+            val outPx = floatArrayOf(9f, 9f, 9f, 9f)
+            io.github.nativeview.android.internal.NvDisplayCornersReader.readRoundedCornersPx(null, outPx)
+            assertArrayEquals(floatArrayOf(0f, 0f, 0f, 0f), outPx)
+        }
+    }
 }

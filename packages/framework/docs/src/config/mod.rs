@@ -6,9 +6,53 @@ use std::sync::Arc;
 
 use nativeview_mdx::{CodeHighlighter, NavNode, normalize_route};
 
+use crate::locale::DocsLocaleConfig;
+use crate::registry::DocsComponentRegistry;
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
+use crate::search_provider::AsyncSearchProvider;
 use crate::state::DocsStateHandle;
+
+/// Embedding options controlling which root providers and chrome [`crate::DocsShell`] owns.
+///
+/// Standalone docs apps use [`Self::standalone`] (the default). Host applications embedding docs
+/// inside an existing `ThemeProvider` / `FocusScopeProvider` / `ShortcutProvider` tree use
+/// [`Self::embedded`] so `DocsShell` never overwrites the surrounding app's providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocsShellOptions {
+    /// Wrap the shell in `FocusScopeProvider`, `PresentationPolicyProvider`, and `ShortcutProvider`.
+    pub provide_root_providers: bool,
+    /// Inherit the enclosing host app's `ThemeProvider` instead of mounting a docs-owned one.
+    pub inherit_theme: bool,
+    /// Render the sticky top [`crate::DocsNavbar`] and its hairline separator.
+    pub show_navbar: bool,
+}
+
+impl Default for DocsShellOptions {
+    fn default() -> Self { Self::standalone() }
+}
+
+impl DocsShellOptions {
+    /// Full standalone documentation site shell (default).
+    #[must_use]
+    pub const fn standalone() -> Self {
+        Self { provide_root_providers: true, inherit_theme: false, show_navbar: true }
+    }
+    /// Embeddable shell preset inheriting the host app's root providers and theme.
+    #[must_use]
+    pub const fn embedded() -> Self {
+        Self { provide_root_providers: false, inherit_theme: true, show_navbar: true }
+    }
+    /// Controls whether the top navbar is rendered inside the shell.
+    #[must_use]
+    pub const fn with_navbar(mut self, show: bool) -> Self { self.show_navbar = show; self }
+    /// Controls whether the shell inherits the host's `ThemeProvider`.
+    #[must_use]
+    pub const fn with_inherit_theme(mut self, inherit: bool) -> Self { self.inherit_theme = inherit; self }
+    /// Controls whether the shell mounts standalone root focus/presentation/shortcut providers.
+    #[must_use]
+    pub const fn with_root_providers(mut self, provide: bool) -> Self { self.provide_root_providers = provide; self }
+}
 
 /// Top-level documentation section displayed in the sticky navbar tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,30 +179,36 @@ pub struct DocsSiteConfig {
     /// Optional internal route (e.g. `"/download"`) or external URL for downloading the Native View
     /// Companion Shell (defaults to `<github_repo_url>/releases` when unset).
     pub companion_download_url: Option<String>,
+    /// Additional same-origin URLs whose `/assets/...` image links rewrite to local base-path assets.
+    pub asset_origins: Vec<String>,
+    /// User-registered custom MDX component renderers invoked by [`crate::DocsMarkdownHost`].
+    pub custom_components: Arc<DocsComponentRegistry>,
+    /// Configured human language locales (`en`, `de`, …). Empty for single-locale sites.
+    pub locales: Vec<DocsLocaleConfig>,
+    /// Default human locale code (defaults to the first entry in [`Self::locales`] or `"en"`).
+    pub default_locale: Option<String>,
+    /// Whether the default locale also carries a `/<locale>` URL prefix (default `false`).
+    pub prefix_default_locale: bool,
+    /// Pluggable async entity search providers queried alongside full-text and API search.
+    pub search_providers: Vec<Arc<dyn AsyncSearchProvider>>,
 }
 
 impl fmt::Debug for DocsSiteConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DocsSiteConfig")
-            .field("site_title", &self.site_title)
-            .field("site_tagline", &self.site_tagline)
-            .field("brand_mark", &self.brand_mark)
-            .field("github_repo_url", &self.github_repo_url)
-            .field("edit_base_url", &self.edit_base_url)
-            .field("edit_url_overrides", &self.edit_url_overrides)
-            .field("base_path", &self.base_path)
-            .field("docs_prefix", &self.docs_prefix)
-            .field("default_dark", &self.default_dark)
-            .field("copy_reset_ms", &self.copy_reset_ms)
-            .field("state_handle", &self.state_handle)
-            .field("sections", &self.sections)
-            .field(
-                "code_highlighter",
-                &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"),
-            )
-            .field("native_package", &self.native_package)
-            .field("site_url", &self.site_url)
+            .field("site_title", &self.site_title).field("site_tagline", &self.site_tagline)
+            .field("brand_mark", &self.brand_mark).field("github_repo_url", &self.github_repo_url)
+            .field("edit_base_url", &self.edit_base_url).field("edit_url_overrides", &self.edit_url_overrides)
+            .field("base_path", &self.base_path).field("docs_prefix", &self.docs_prefix)
+            .field("default_dark", &self.default_dark).field("copy_reset_ms", &self.copy_reset_ms)
+            .field("state_handle", &self.state_handle).field("sections", &self.sections)
+            .field("code_highlighter", &self.code_highlighter.as_ref().map(|_| "<CodeHighlighter>"))
+            .field("native_package", &self.native_package).field("site_url", &self.site_url)
             .field("companion_download_url", &self.companion_download_url)
+            .field("asset_origins", &self.asset_origins).field("custom_components", &self.custom_components)
+            .field("locales", &self.locales).field("default_locale", &self.default_locale)
+            .field("prefix_default_locale", &self.prefix_default_locale)
+            .field("search_providers", &self.search_providers.len())
             .finish()
     }
 }
@@ -170,21 +220,20 @@ impl PartialEq for DocsSiteConfig {
             (None, None) => true,
             _ => false,
         };
-        self.site_title == other.site_title
-            && self.site_tagline == other.site_tagline
-            && self.brand_mark == other.brand_mark
-            && self.github_repo_url == other.github_repo_url
-            && self.edit_base_url == other.edit_base_url
-            && self.edit_url_overrides == other.edit_url_overrides
-            && self.base_path == other.base_path
-            && self.docs_prefix == other.docs_prefix
-            && self.default_dark == other.default_dark
-            && self.copy_reset_ms == other.copy_reset_ms
-            && self.state_handle == other.state_handle
-            && self.sections == other.sections
-            && self.native_package == other.native_package
-            && self.site_url == other.site_url
+        self.site_title == other.site_title && self.site_tagline == other.site_tagline
+            && self.brand_mark == other.brand_mark && self.github_repo_url == other.github_repo_url
+            && self.edit_base_url == other.edit_base_url && self.edit_url_overrides == other.edit_url_overrides
+            && self.base_path == other.base_path && self.docs_prefix == other.docs_prefix
+            && self.default_dark == other.default_dark && self.copy_reset_ms == other.copy_reset_ms
+            && self.state_handle == other.state_handle && self.sections == other.sections
+            && self.native_package == other.native_package && self.site_url == other.site_url
             && self.companion_download_url == other.companion_download_url
+            && self.asset_origins == other.asset_origins
+            && Arc::ptr_eq(&self.custom_components, &other.custom_components)
+            && self.locales == other.locales && self.default_locale == other.default_locale
+            && self.prefix_default_locale == other.prefix_default_locale
+            && self.search_providers.len() == other.search_providers.len()
+            && self.search_providers.iter().zip(&other.search_providers).all(|(a, b)| Arc::ptr_eq(a, b))
             && same_hl
     }
 }
@@ -194,22 +243,15 @@ impl Eq for DocsSiteConfig {}
 impl Default for DocsSiteConfig {
     fn default() -> Self {
         Self {
-            site_title: "Documentation".to_string(),
-            site_tagline: "Built with native-view-engine".to_string(),
-            brand_mark: "NV".to_string(),
-            github_repo_url: None,
-            edit_base_url: None,
-            edit_url_overrides: BTreeMap::new(),
-            base_path: String::new(),
-            docs_prefix: String::new(),
-            default_dark: true,
-            copy_reset_ms: DEFAULT_COPY_RESET_MS,
-            state_handle: DocsStateHandle::default(),
-            sections: Vec::new(),
-            code_highlighter: None,
-            native_package: None,
-            site_url: None,
-            companion_download_url: None,
+            site_title: "Documentation".to_string(), site_tagline: "Built with native-view-engine".to_string(),
+            brand_mark: "NV".to_string(), github_repo_url: None, edit_base_url: None,
+            edit_url_overrides: BTreeMap::new(), base_path: String::new(), docs_prefix: String::new(),
+            default_dark: true, copy_reset_ms: DEFAULT_COPY_RESET_MS, state_handle: DocsStateHandle::default(),
+            sections: Vec::new(), code_highlighter: None, native_package: None, site_url: None,
+            companion_download_url: None, asset_origins: Vec::new(),
+            custom_components: Arc::new(DocsComponentRegistry::new()),
+            locales: Vec::new(), default_locale: None, prefix_default_locale: false,
+            search_providers: Vec::new(),
         }
     }
 }
@@ -361,6 +403,22 @@ impl DocsSiteConfig {
     /// Attaches a shared [`CodeHighlighter`] overriding `limn-hl` across [`crate::DocsShell`].
     pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
         self.code_highlighter = Some(highlighter);
+        self
+    }
+
+    /// Registers an additional same-origin URL whose `/assets/...` paths rewrite to local assets.
+    pub fn with_asset_origin(mut self, origin: impl Into<String>) -> Self {
+        let s = origin.into();
+        let trimmed = s.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            self.asset_origins.push(trimmed.to_owned());
+        }
+        self
+    }
+
+    /// Attaches a custom MDX component renderer registry invoked by [`crate::DocsMarkdownHost`].
+    pub fn with_custom_components(mut self, registry: Arc<DocsComponentRegistry>) -> Self {
+        self.custom_components = registry;
         self
     }
 
@@ -517,17 +575,24 @@ impl DocsSiteConfig {
         }
     }
 
-    /// Return the most specific matching top-bar section for `route`.
+    fn unlocalized_public_route(&self, route: &str) -> String {
+        if self.locales.is_empty() { return normalize_route(route); }
+        match self.unlocalized_content_route(route) {
+            Some(unloc) => self.docs_route_for_content(&unloc).0,
+            None => normalize_route(route),
+        }
+    }
+
+    /// Return the most specific matching top-bar section for `route` (stripping any configured
+    /// locale prefix under `docs_prefix` so `/docs/de/modules` matches `/docs/modules`).
     pub fn active_section_for(&self, route: &str) -> Option<&DocsNavSection> {
-        self.sections
-            .iter()
-            .filter(|s| s.matches_route(route))
-            .max_by_key(|s| s.prefix.len())
+        let norm = self.unlocalized_public_route(route);
+        self.sections.iter().filter(|s| s.matches_route(&norm)).max_by_key(|s| s.prefix.len())
     }
 
     /// Returns `true` when `route` defaults to a collapsed desktop sidebar (e.g. a hub index).
     pub fn sidebar_collapsed_by_default(&self, route: &str) -> bool {
-        let norm = normalize_route(route);
+        let norm = self.unlocalized_public_route(route);
         self.active_section_for(&norm)
             .is_some_and(|s| s.collapse_sidebar_on_index && norm == s.default_route)
     }
@@ -541,21 +606,14 @@ impl DocsSiteConfig {
     pub fn scoped_sidebar_items(&self, nav_items: &[NavNode], root_slug: Option<&str>) -> Vec<NavNode> {
         if let Some(target_slug) = root_slug {
             for node in nav_items {
-                if let NavNode::Folder {
-                    slug,
-                    index_route,
-                    children,
-                    ..
-                } = node
+                if let NavNode::Folder { slug, index_route, children, .. } = node
                     && slug == target_slug
                 {
                     let mut scoped = Vec::with_capacity(children.len() + 1);
                     if let Some(route) = index_route {
                         scoped.push(NavNode::Page {
-                            title: "Overview".to_owned(),
-                            route: route.clone(),
-                            badge: None,
-                            icon: None,
+                            title: "Overview".to_owned(), route: route.clone(),
+                            badge: None, icon: None,
                         });
                     }
                     scoped.extend(children.iter().cloned());
@@ -563,11 +621,7 @@ impl DocsSiteConfig {
                 }
             }
         }
-        let claimed: Vec<&str> = self
-            .sections
-            .iter()
-            .filter_map(|s| s.sidebar_root_slug.as_deref())
-            .collect();
+        let claimed: Vec<&str> = self.sections.iter().filter_map(|s| s.sidebar_root_slug.as_deref()).collect();
         nav_items
             .iter()
             .filter(|node| match node {

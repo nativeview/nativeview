@@ -258,3 +258,81 @@ fn an_ordered_field_without_a_range_takes_every_finite_value() {
         assert!(!accepts(&desc, &[1, f(bad)]), "{bad}");
     }
 }
+
+#[test]
+fn word_slices_validate_monotonic_ends_and_bounds() {
+    use crate::flat::record::FlatRecordWordSlices;
+    const SLICES: FlatRecordDesc = FlatRecordDesc {
+        name: "Slices",
+        kind_name: "nv.res.slices",
+        header: Some(FlatRecordHeader { tag_bits: 4, fields: &[] }),
+        shapes: &[FlatRecordShape {
+            name: "Pack",
+            tag: 1,
+            fields: &[FlatRecordField::u32_in("flags", 0, 1), FlatRecordField::u32_in("n", 1, 4)],
+            tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                name: "part",
+                count: "n",
+                max_slice_words: 3,
+            }),
+        }],
+        host_encoder: false,
+    };
+
+    // Header(1) + flags(0) + n(2) + ends[6, 9] + slice0[10] (at word 5..6) + slice1[20, 21, 22] (at word 6..9).
+    assert!(accepts(&SLICES, &[1, 0, 2, 6, 9, 10, 20, 21, 22]));
+    assert!(accepts(&SLICES, &[1, 1, 1, 5, 42]));
+    // Zero-length slice (end == prev) rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 2, 5, 7, 10, 20]));
+    assert!(!accepts(&SLICES, &[1, 0, 2, 6, 6, 10]));
+    // Non-monotonic / backwards end rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 2, 7, 6, 10, 20]));
+    // End inside header/table rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 1, 3, 42]));
+    // End past total length rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 1, 6, 42]));
+    assert!(!accepts(&SLICES, &[1, 0, 1, u32::MAX, 42]));
+    // Trailing word not covered by last end rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 1, 5, 42, 99]));
+    // Slice exceeding max_slice_words (4 > 3) rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 1, 8, 1, 2, 3, 4]));
+    // Truncated end table rejected.
+    assert!(!accepts(&SLICES, &[1, 0, 2, 6]));
+    // Invalid fixed fields rejected.
+    assert!(!accepts(&SLICES, &[1, 2, 1, 5, 42]));
+    assert!(!accepts(&SLICES, &[1, 0, 0]));
+    assert!(!accepts(&SLICES, &[1, 0, 5, 9, 10, 11, 12, 13, 1, 2, 3, 4, 5]));
+
+    // Zero-count allowed when count range starts at 0.
+    const ZERO_OK: FlatRecordDesc = FlatRecordDesc {
+        shapes: &[FlatRecordShape {
+            name: "Pack",
+            tag: 1,
+            fields: &[FlatRecordField::u32_in("n", 0, 2)],
+            tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                name: "part",
+                count: "n",
+                max_slice_words: 2,
+            }),
+        }],
+        ..SLICES
+    };
+    assert!(accepts(&ZERO_OK, &[1, 0]));
+    assert!(!accepts(&ZERO_OK, &[1, 0, 99]));
+
+    // Invalid descriptor (max_slice_words == 0) refused at resolution.
+    const BAD: FlatRecordDesc = FlatRecordDesc {
+        shapes: &[FlatRecordShape {
+            name: "Pack",
+            tag: 1,
+            fields: &[FlatRecordField::u32_in("n", 1, 2)],
+            tail: FlatRecordTail::WordSlices(FlatRecordWordSlices {
+                name: "part",
+                count: "n",
+                max_slice_words: 0,
+            }),
+        }],
+        ..SLICES
+    };
+    assert!(refusal(BAD).contains("positive max_slice_words"));
+}

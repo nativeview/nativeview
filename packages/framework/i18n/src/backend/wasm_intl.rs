@@ -251,7 +251,7 @@ pub fn plural_category(
     let tag = locale.canonical_tag();
     let is_ordinal = matches!(kind, PluralKind::Ordinal);
     let frac_digits = i32::try_from(operands.v.min(20)).unwrap_or(20);
-    PluralCategory::try_from_u8(nv_intl_plural(&tag, is_ordinal, operands.n, frac_digits))
+    PluralCategory::try_from_u32(u32::from(nv_intl_plural(&tag, is_ordinal, operands.n, frac_digits)))
 }
 
 pub fn format_number(locale: &LocaleId, value: f64, opts: NumberFormatOptions) -> Option<String> {
@@ -296,13 +296,13 @@ pub fn format_currency(locale: &LocaleId, amount: f64, currency: &str) -> Option
 
 pub fn format_date(locale: &LocaleId, date: CalendarDate, style: DateStyle) -> Option<String> {
     let tag = locale.canonical_tag();
-    let style_code = style.as_u8();
+    let style_code = style as u8;
     nv_intl_format_date(&tag, date.year, date.month, date.day, style_code)
 }
 
 pub fn format_time(locale: &LocaleId, time: CalendarTime, style: TimeStyle) -> Option<String> {
     let tag = locale.canonical_tag();
-    let style_code = style.as_u8();
+    let style_code = style as u8;
     nv_intl_format_time(&tag, time.hour, time.minute, time.second, style_code)
 }
 

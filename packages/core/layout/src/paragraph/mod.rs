@@ -13,7 +13,8 @@ mod sync;
 
 use nativeview_abi::{
     NodeId, NvFontSetting, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
-    NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
+    TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+    NV_PARAGRAPH_NONE,
 };
 use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
 
@@ -51,6 +52,8 @@ pub(super) struct ParagraphMeta {
     pub(super) run_span: Span<NvTextRun>,
     pub(super) text_span: Span<u8>,
     pub(super) settings_span: Span<NvFontSetting>,
+    pub(super) base_layout_hash: u64,
+    pub(super) base_paint_hash: u64,
     pub(super) layout_hash: u64,
     pub(super) paint_hash: u64,
     pub(super) base_style: ResolvedTextStyle,
@@ -280,6 +283,76 @@ impl ParagraphStore {
         self.meta.get(slot).map(|m| m.paint_hash)
     }
 
+    /// Returns `true` when compiled paragraph root `id` contains inline widget placeholders
+    /// (`NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS`).
+    #[inline]
+    pub fn has_placeholders(&self, id: NodeId) -> bool {
+        self.paragraph_of(id)
+            .is_some_and(|s| (s.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0)
+    }
+
+    /// Updates laid-out placeholder `(outer_width, outer_height)` dimensions in-place on
+    /// published `NvTextRun`s for paragraph root `pid` so backends (Skia/SVG/native hosts) shape
+    /// exact gaps matching laid-out widget boxes. Returns `true` if any dimension changed.
+    pub fn update_placeholder_sizes(&mut self, pid: NodeId, sizes: &[(NodeId, f32, f32)]) -> bool {
+        if sizes.is_empty() {
+            return false;
+        }
+        let Some(slot) = self.paragraph_slot(pid) else {
+            return false;
+        };
+        let meta = self.meta[slot as usize];
+        let mut changed = false;
+        let mut s_idx = 0usize;
+        for run in self.runs.get_mut(meta.run_span) {
+            if !run.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+                continue;
+            }
+            let found = sizes
+                .get(s_idx)
+                .filter(|&&(nid, _, _)| nid == run.node_id)
+                .or_else(|| sizes.iter().find(|&&(nid, _, _)| nid == run.node_id));
+            if let Some(&(_, w, h)) = found {
+                s_idx += 1;
+                if run.font_size.to_bits() != w.to_bits() || run.line_height.to_bits() != h.to_bits() {
+                    run.font_size = w;
+                    run.line_height = h;
+                    changed = true;
+                }
+            }
+        }
+        if meta.display.is_some() {
+            let mut d_idx = 0usize;
+            for run in self.runs.get_mut(meta.display_runs()) {
+                if !run.run_flags.contains(TextRunFlags::PLACEHOLDER) { continue; }
+                let found = sizes.get(d_idx).filter(|&&(nid, _, _)| nid == run.node_id)
+                    .or_else(|| sizes.iter().find(|&&(nid, _, _)| nid == run.node_id));
+                if let Some(&(_, w, h)) = found {
+                    d_idx += 1;
+                    (run.font_size, run.line_height) = (w, h);
+                }
+            }
+        }
+        if changed {
+            let mut lh = nativeview_abi::Xxh64Hasher::new(meta.base_layout_hash);
+            let mut ph = nativeview_abi::Xxh64Hasher::new(meta.base_paint_hash);
+            for run in self.runs.get(meta.run_span) {
+                if run.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+                    for word in [run.node_id.raw(), run.font_size.to_bits(), run.line_height.to_bits()] {
+                        lh.update_u32(word);
+                        ph.update_u32(word);
+                    }
+                }
+            }
+            self.meta[slot as usize].layout_hash = lh.digest();
+            self.meta[slot as usize].paint_hash = ph.digest();
+            self.meta[slot as usize].cut = Default::default();
+            if !self.dirty_paint_paras.contains(&pid) { self.dirty_paint_paras.push(pid); }
+            self.bump_content_epoch();
+        }
+        changed
+    }
+
     /// Returns the slice of [`NvTextRun`] entries belonging to paragraph root `id`.
     #[inline]
     pub fn paragraph_runs_slice(&self, id: NodeId) -> &[NvTextRun] {
@@ -374,6 +447,7 @@ impl ParagraphStore {
             overflow_wrap: span.overflow_wrap,
             base_direction: span.base_direction,
             flags: span.flags,
+            text_wrap: span.text_wrap,
             _reserved: 0,
             text: NvStrSlice {
                 ptr: nativeview_abi::slab_ptr(text_bytes),
@@ -483,14 +557,10 @@ mod tests {
 
     #[test]
     fn epoch_bumps_on_mutations_and_holds_on_noop_sync() {
-        let mut store = NodeStore::new();
-        let mut paras = ParagraphStore::new();
-        let mut changes = ChangeSet::default();
-
+        let (mut store, mut paras, mut changes) = (NodeStore::new(), ParagraphStore::new(), ChangeSet::default());
         let e0 = paras.epoch();
         assert_ne!(e0, 0, "initial paragraph epoch must be non-zero");
 
-        // ensure_capacity growth bumps epoch; same/smaller capacity does not.
         paras.ensure_capacity(8);
         let e1 = paras.epoch();
         assert!(e1 > e0, "ensure_capacity growth must bump epoch");
@@ -498,11 +568,9 @@ mod tests {
         paras.ensure_capacity(4);
         assert_eq!(paras.epoch(), e1, "non-growing ensure_capacity must not bump epoch");
 
-        // Add paragraph -> bumps epoch.
         let (p, box_node) = {
             let mut tx = store.tx();
-            let p = tx.create();
-            let b = tx.create();
+            let (p, b) = (tx.create(), tx.create());
             tx.set_children(NodeId::ROOT, &[p, b]);
             tx.edit::<TextContent>(p).text("hello");
             tx.commit_into(&mut changes);
@@ -512,42 +580,23 @@ mod tests {
         let e2 = paras.epoch();
         assert!(e2 > e1, "adding a paragraph must bump epoch");
 
-        // Steady-state no-op sync (empty changes) -> no bump.
-        let empty = ChangeSet::default();
-        paras.sync_changes(&store, &empty, InheritedText::default(), None, false);
+        paras.sync_changes(&store, &ChangeSet::default(), InheritedText::default(), None, false);
         assert_eq!(paras.epoch(), e2, "empty steady-state sync must not bump epoch");
 
-        // Non-paragraph visual edit -> no bump.
-        {
-            let mut tx = store.tx();
-            tx.edit::<Visual>(box_node).opacity(0.5);
-            tx.commit_into(&mut changes);
-        }
+        { let mut tx = store.tx(); tx.edit::<Visual>(box_node).opacity(0.5); tx.commit_into(&mut changes); }
         paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
         assert_eq!(paras.epoch(), e2, "non-paragraph edit must not bump epoch");
 
-        // Edit paragraph text -> bumps epoch.
-        {
-            let mut tx = store.tx();
-            tx.edit::<TextContent>(p).text("hello world");
-            tx.commit_into(&mut changes);
-        }
+        { let mut tx = store.tx(); tx.edit::<TextContent>(p).text("hello world"); tx.commit_into(&mut changes); }
         paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
         let e3 = paras.epoch();
         assert!(e3 > e2, "editing a paragraph must bump epoch");
 
-        // Remove paragraph -> bumps epoch.
-        {
-            let mut tx = store.tx();
-            tx.set_children(NodeId::ROOT, &[box_node]);
-            tx.remove(p);
-            tx.commit_into(&mut changes);
-        }
+        { let mut tx = store.tx(); tx.set_children(NodeId::ROOT, &[box_node]); tx.remove(p); tx.commit_into(&mut changes); }
         paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
         let e4 = paras.epoch();
         assert!(e4 > e3, "removing a paragraph must bump epoch");
 
-        // Reset -> bumps epoch.
         paras.reset();
         assert!(paras.epoch() > e4, "reset must bump epoch");
     }
@@ -556,14 +605,10 @@ mod tests {
     fn paint_only_edit_patches_runs_in_place_without_touching_text_or_layout_hash() {
         use nativeview_tables::tables::{TextDecoration, Typography};
 
-        let mut store = NodeStore::new();
-        let mut paras = ParagraphStore::new();
-        let mut changes = ChangeSet::default();
-
+        let (mut store, mut paras, mut changes) = (NodeStore::new(), ParagraphStore::new(), ChangeSet::default());
         let (root, span_child) = {
             let mut tx = store.tx();
-            let root = tx.create();
-            let child = tx.create();
+            let (root, child) = (tx.create(), tx.create());
             tx.set_children(NodeId::ROOT, &[root]);
             tx.set_children(root, &[child]);
             tx.edit::<TextContent>(root).text("Hello ");
@@ -575,51 +620,28 @@ mod tests {
         paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
 
         let slot = paras.paragraph_slot(root).expect("compiled paragraph") as usize;
-        let old_layout_hash = paras.layout_hash(root).unwrap();
-        let old_paint_hash = paras.paint_hash(root).unwrap();
-        let old_text_epoch = paras.text.epoch();
-        let old_var_epoch = paras.font_settings.epoch();
-        let old_run_span = paras.meta[slot].run_span;
-        let old_text_span = paras.meta[slot].text_span;
+        let (old_lh, old_ph) = (paras.layout_hash(root).unwrap(), paras.paint_hash(root).unwrap());
+        let (old_te, old_ve) = (paras.text.epoch(), paras.font_settings.epoch());
+        let (old_rs, old_ts) = (paras.meta[slot].run_span, paras.meta[slot].text_span);
         assert_eq!(paras.paragraph_runs_slice(root).len(), 2);
 
-        // Paint-only edit on inline child: color + text_decoration + background.
-        let blue = Rgba::rgb(10, 40, 240);
-        let bg = Rgba::rgb(255, 255, 180);
+        let (blue, bg) = (Rgba::rgb(10, 40, 240), Rgba::rgb(255, 255, 180));
         {
             let mut tx = store.tx();
-            tx.edit::<Typography>(span_child)
-                .color(blue)
-                .text_decoration(TextDecoration::UNDERLINE);
+            tx.edit::<Typography>(span_child).color(blue).text_decoration(TextDecoration::UNDERLINE);
             tx.edit::<Visual>(span_child).background(bg);
             tx.commit_into(&mut changes);
         }
         paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
-
-        assert!(
-            paras.dirty_layout_paragraphs().is_empty(),
-            "paint-only edit must not mark paragraph layout dirty"
-        );
+        assert!(paras.dirty_layout_paragraphs().is_empty());
         assert_eq!(paras.dirty_paint_paragraphs(), &[root]);
-        assert_eq!(paras.layout_hash(root), Some(old_layout_hash));
-        assert_ne!(paras.paint_hash(root), Some(old_paint_hash));
-        assert_eq!(
-            paras.text.epoch(),
-            old_text_epoch,
-            "paint-only edit must not reallocate or rewrite text SpanPool"
-        );
-        assert_eq!(
-            paras.font_settings.epoch(),
-            old_var_epoch,
-            "paint-only edit must not reallocate or rewrite font settings SpanPool"
-        );
-        assert_eq!(paras.meta[slot].run_span, old_run_span);
-        assert_eq!(paras.meta[slot].text_span, old_text_span);
+        assert_eq!(paras.layout_hash(root), Some(old_lh));
+        assert_ne!(paras.paint_hash(root), Some(old_ph));
+        assert_eq!((paras.text.epoch(), paras.font_settings.epoch()), (old_te, old_ve));
+        assert_eq!((paras.meta[slot].run_span, paras.meta[slot].text_span), (old_rs, old_ts));
 
         let runs = paras.paragraph_runs_slice(root);
-        assert_eq!(runs[1].color, blue.0);
-        assert_eq!(runs[1].background, bg.0);
-        assert_eq!(runs[1].text_decoration, TextDecoration::UNDERLINE.bits());
+        assert_eq!((runs[1].color, runs[1].background, runs[1].text_decoration), (blue.0, bg.0, TextDecoration::UNDERLINE.bits()));
         assert_eq!(paras.paragraph_text_str(&store, root), Some("Hello World"));
     }
 }

@@ -11,25 +11,11 @@ use super::DocsState;
 use crate::state::DocsAppState;
 use crate::theme::snapshot_appearance;
 
-/// Follows live OS appearance and Dynamic Type scale changes (`nativeview-system-env` theme events)
-/// as well as external [`DocsStateHandle`] mutations into [`DocsState`]'s fine-grained signals and
-/// the surface's single [`TextScale`] `ReactiveTraitStore`.
-pub fn use_follow_os_appearance(state: DocsState) {
-    let (host, fallback_dark, initial_scale, initial_reduced_motion, shared_sig) = state.with_untracked(|s| {
-        (
-            s.host_services.clone(),
-            s.config.default_dark,
-            s.text_scale,
-            s.reduced_motion,
-            state.shared.with(Clone::clone),
-        )
-    });
-    if let Some(store) = use_trait_store() {
-        let _ = store.set::<TextScale>(initial_scale);
-        let _ = store.set::<ReducedMotion>(initial_reduced_motion);
-    }
-
-    let last_search_src = std::cell::Cell::new(state.with_untracked(DocsAppState::search_index_source));
+/// Synchronizes external [`DocsStateHandle`] mutations (navigation, viewport, search index, and
+/// API index swaps) into [`DocsState`]'s fine-grained signals without owning OS appearance events.
+pub fn use_sync_docs_state_handle(state: DocsState) {
+    let last_search_src =
+        std::cell::Cell::new(state.with_untracked(DocsAppState::search_index_source));
     let last_api_ptr =
         std::cell::Cell::new(state.with_untracked(|s| Arc::as_ptr(&s.api_index) as usize));
     let last_viewport = std::cell::Cell::new(state.with_untracked(|s| s.viewport));
@@ -58,12 +44,33 @@ pub fn use_follow_os_appearance(state: DocsState) {
             }
         });
     });
+}
+
+/// Follows live OS appearance and Dynamic Type scale changes (`nativeview-system-env` theme events)
+/// as well as external [`DocsStateHandle`] mutations into [`DocsState`]'s fine-grained signals and
+/// the surface's single [`TextScale`] `ReactiveTraitStore`.
+pub fn use_follow_os_appearance(state: DocsState) {
+    let (host, fallback_dark, initial_scale, initial_reduced_motion, shared_sig) = state.with_untracked(|s| {
+        (
+            s.host_services.clone(),
+            s.config.default_dark,
+            s.text_scale,
+            s.reduced_motion,
+            state.shared.with(Clone::clone),
+        )
+    });
+    if let Some(store) = use_trait_store() {
+        let _ = store.set::<TextScale>(initial_scale);
+        let _ = store.set::<ReducedMotion>(initial_reduced_motion);
+    }
+
+    use_sync_docs_state_handle(state);
 
     // Host text scale and reduced motion apply only when the host value itself changes, so a
     // value the user picked in the workbench survives unrelated theme events (e.g. dark mode).
     let last_host = std::sync::Mutex::new((initial_scale, initial_reduced_motion));
     let subscription =
-        SystemEnvBridge::subscribe_theme(host.typed_events(), false, move |snapshot| {
+        SystemEnvBridge::subscribe_theme(host.typed_events(), true, move |snapshot| {
             let next = snapshot_appearance(snapshot, fallback_dark);
             let host_now = (snapshot.font_scale(), snapshot.reduced_motion);
             let (scale_changed, motion_changed) = {
@@ -83,6 +90,13 @@ pub fn use_follow_os_appearance(state: DocsState) {
                 });
             }
         });
+    // Sync any retained host theme snapshot replayed during mount before children read `state`.
+    state.sync_signals_from_shared();
+    if let Some(store) = use_trait_store() {
+        let (scale, reduced) = state.with_untracked(|s| (s.text_scale, s.reduced_motion));
+        let _ = store.set::<TextScale>(scale);
+        let _ = store.set::<ReducedMotion>(reduced);
+    }
     on_cleanup(move || {
         host.typed_events().unsubscribe(subscription);
     });

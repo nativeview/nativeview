@@ -137,6 +137,34 @@ impl Imports {
         roots.push(own.to_owned());
         roots
     }
+
+    /// Resolves `path` to `(crate_name, item_name)` pairs using this file's `use` imports.
+    fn resolve(&self, path: &syn::Path, own: &str) -> Vec<(String, String)> {
+        let Some(last) = path.segments.last().map(|s| s.ident.to_string()) else {
+            return Vec::new();
+        };
+        // A single imported name may be a rename: the trait's own name is its path's last.
+        let imported = (path.segments.len() == 1).then(|| self.names.get(&last)).flatten();
+        let name = imported.and_then(|full| full.last().cloned()).unwrap_or(last);
+        self.roots(path, own).into_iter().map(|krate| (krate, name.clone())).collect()
+    }
+
+    /// True if `path` refers to a `crate::` or `super::` re-export (directly or via `use`).
+    fn is_crate_reexport(&self, path: &syn::Path) -> bool {
+        let Some(first) = path.segments.first().map(|s| s.ident.to_string()) else {
+            return false;
+        };
+        if path.leading_colon.is_some() {
+            return false;
+        }
+        if matches!(first.as_str(), "crate" | "super") {
+            return path.segments.len() > 1;
+        }
+        if let Some(full) = self.names.get(&first) {
+            return full.first().is_some_and(|seg| matches!(seg.as_str(), "crate" | "super"));
+        }
+        false
+    }
 }
 
 /// The traits `ast` (a file of crate `own`) implements outside `#[cfg(test)]` code, each
@@ -180,12 +208,8 @@ pub fn implemented_traits(ast: &syn::File, own: &str) -> BTreeSet<ImplementedTra
     }
     let mut out = BTreeSet::new();
     for path in &scan.impls {
-        let Some(last) = path.segments.last().map(|s| s.ident.to_string()) else { continue };
-        // A single imported name may be a rename: the trait's own name is its path's last.
-        let imported = (path.segments.len() == 1).then(|| scan.imports.names.get(&last)).flatten();
-        let name = imported.and_then(|full| full.last().cloned()).unwrap_or(last);
-        for krate in scan.imports.roots(path, scan.own) {
-            out.insert(ImplementedTrait { krate, name: name.clone() });
+        for (krate, name) in scan.imports.resolve(path, scan.own) {
+            out.insert(ImplementedTrait { krate, name });
         }
     }
     out
@@ -301,4 +325,216 @@ pub fn scan_extension_points(idx: &RepoIndex) -> (Vec<ExtensionPoint>, BTreeMap<
 pub fn check_repo_extension_points(idx: &RepoIndex) -> Vec<Violation> {
     let (points, impls) = scan_extension_points(idx);
     check_extension_point_consumers(&points, &impls)
+}
+
+/// Source path defining the shared `CompositorTableSystem` supertrait.
+pub const COMPOSITOR_TABLE_SYSTEM_FILE: &str = "packages/core/compositor/src/table_registry.rs";
+
+/// Extracts every method name declared on `pub trait CompositorTableSystem` from `ast`.
+pub fn compositor_table_system_methods(ast: &syn::File) -> BTreeSet<String> {
+    struct MethodScan {
+        methods: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for MethodScan {
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if !is_cfg_test_attr(&m.attrs) {
+                visit::visit_item_mod(self, m);
+            }
+        }
+
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            if is_cfg_test_attr(&t.attrs) || t.ident != "CompositorTableSystem" {
+                return;
+            }
+            for item in &t.items {
+                if let syn::TraitItem::Fn(f) = item {
+                    self.methods.insert(f.sig.ident.to_string());
+                }
+            }
+        }
+    }
+    let mut scan = MethodScan { methods: BTreeSet::new() };
+    scan.visit_file(ast);
+    scan.methods
+}
+
+const COMPOSITOR_CRATE: &str = "nativeview_compositor";
+const COMPOSITOR_TRAIT: &str = "CompositorTableSystem";
+const OWN_BACKEND_SENTINEL: &str = "<backend>";
+
+fn is_trait_object_type(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::TraitObject(_) => true,
+        syn::Type::Paren(p) => is_trait_object_type(&p.elem),
+        syn::Type::Group(g) => is_trait_object_type(&g.elem),
+        _ => false,
+    }
+}
+
+fn path_names_compositor_table_system(
+    imports: &Imports,
+    path: &syn::Path,
+    allow_crate_reexport: bool,
+) -> bool {
+    let resolved = imports.resolve(path, OWN_BACKEND_SENTINEL);
+    if resolved
+        .iter()
+        .any(|(krate, name)| krate == COMPOSITOR_CRATE && name == COMPOSITOR_TRAIT)
+    {
+        return true;
+    }
+    allow_crate_reexport
+        && imports.is_crate_reexport(path)
+        && resolved
+            .iter()
+            .any(|(krate, name)| krate == OWN_BACKEND_SENTINEL && name == COMPOSITOR_TRAIT)
+}
+
+fn bound_names_compositor_table_system(imports: &Imports, bound: &syn::TypeParamBound) -> bool {
+    matches!(
+        bound,
+        syn::TypeParamBound::Trait(tb)
+            if path_names_compositor_table_system(imports, &tb.path, false)
+    )
+}
+
+/// Enforces `[INV:compositor-table-system-subtrait]` on one backend production AST:
+/// - every `pub trait *TableSystem` under `packages/backends/*/src/table_system/` must declare
+///   `nativeview_compositor::CompositorTableSystem` as a supertrait and declare zero methods
+///   colliding with `compositor_methods`, and
+/// - no `impl CompositorTableSystem for dyn ...` forwarding shim may exist under `packages/backends/`.
+pub fn check_compositor_table_system_subtraits_in(
+    compositor_methods: &BTreeSet<String>,
+    rel: &str,
+    ast: &syn::File,
+) -> Vec<Violation> {
+    struct Scan<'ast> {
+        in_table_system_dir: bool,
+        imports: Imports,
+        traits: Vec<&'ast syn::ItemTrait>,
+        impls: Vec<&'ast syn::ItemImpl>,
+    }
+    impl<'ast> Visit<'ast> for Scan<'ast> {
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if !is_cfg_test_attr(&m.attrs) {
+                visit::visit_item_mod(self, m);
+            }
+        }
+
+        fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+            if !is_cfg_test_attr(&u.attrs) {
+                self.imports.add(&mut Vec::new(), &u.tree);
+            }
+        }
+
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            if self.in_table_system_dir
+                && !is_cfg_test_attr(&t.attrs)
+                && matches!(t.vis, syn::Visibility::Public(_))
+                && t.ident.to_string().ends_with("TableSystem")
+            {
+                self.traits.push(t);
+            }
+        }
+
+        fn visit_item_impl(&mut self, imp: &'ast syn::ItemImpl) {
+            if is_cfg_test_attr(&imp.attrs) {
+                return;
+            }
+            if imp.trait_.is_some() && is_trait_object_type(&imp.self_ty) {
+                self.impls.push(imp);
+            }
+            visit::visit_item_impl(self, imp);
+        }
+    }
+    let mut scan = Scan {
+        in_table_system_dir: rel.contains("/src/table_system/"),
+        imports: Imports::default(),
+        traits: Vec::new(),
+        impls: Vec::new(),
+    };
+    if !is_cfg_test_attr(&ast.attrs) {
+        scan.visit_file(ast);
+    }
+    let mut out = Vec::new();
+    for t in scan.traits {
+        let name = t.ident.to_string();
+        let line = t.ident.span().start().line;
+        if !t
+            .supertraits
+            .iter()
+            .any(|b| bound_names_compositor_table_system(&scan.imports, b))
+        {
+            out.push(Violation::new(
+                rel,
+                line,
+                format!("pub trait {name}"),
+                format!(
+                    "Retained backend table trait `{name}` must extend \
+                     `nativeview_compositor::CompositorTableSystem` \
+                     ([INV:compositor-table-system-subtrait])"
+                ),
+            ));
+        }
+        for item in &t.items {
+            if let syn::TraitItem::Fn(f) = item {
+                let m = f.sig.ident.to_string();
+                if compositor_methods.contains(&m) {
+                    out.push(Violation::new(
+                        rel,
+                        f.sig.ident.span().start().line,
+                        format!("fn {m}"),
+                        format!(
+                            "Retained backend table trait `{name}` re-declares \
+                             `CompositorTableSystem::{m}`; inherit it from the supertrait \
+                             ([INV:compositor-table-system-subtrait])"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    for imp in scan.impls {
+        if let Some((_, path, _)) = &imp.trait_
+            && path_names_compositor_table_system(&scan.imports, path, true)
+        {
+            let line = path.segments.last().map_or(1, |s| s.ident.span().start().line);
+            out.push(Violation::new(
+                rel,
+                line,
+                "impl CompositorTableSystem for dyn ...",
+                "Forwarding `impl CompositorTableSystem for dyn ...` shim is forbidden; make \
+                 the backend table trait a subtrait of `CompositorTableSystem` instead \
+                 ([INV:compositor-table-system-subtrait])",
+            ));
+        }
+    }
+    out
+}
+
+/// `[INV:compositor-table-system-subtrait]` over the live repository.
+pub fn check_compositor_table_system_subtraits(idx: &RepoIndex) -> Vec<Violation> {
+    let parsed_root = idx
+        .parse_rust(COMPOSITOR_TABLE_SYSTEM_FILE)
+        .expect("packages/core/compositor/src/table_registry.rs must parse");
+    let compositor_methods = compositor_table_system_methods(&parsed_root.ast);
+    assert!(
+        compositor_methods.contains("slot") && compositor_methods.len() >= 8,
+        "expected CompositorTableSystem methods in {COMPOSITOR_TABLE_SYSTEM_FILE}: {compositor_methods:?}"
+    );
+    let mut out = Vec::new();
+    for rel in idx.rs_files_under("packages/backends") {
+        if !idx.is_production_source(&rel) {
+            continue;
+        }
+        let Some(parsed) = idx.parse_rust_if_contains(&rel, "TableSystem") else {
+            continue;
+        };
+        out.extend(check_compositor_table_system_subtraits_in(
+            &compositor_methods,
+            &rel,
+            &parsed.ast,
+        ));
+    }
+    out
 }

@@ -10,14 +10,14 @@ use std::rc::Rc;
 use nativeview_abi::{Dimension, InteractionEvent};
 use nativeview_context_menu::{MenuActionAttributes, MenuItemState};
 use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, CopyProp,
-    LocalSignal,
+    Callback, CopyProp, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context,
+    untrack,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
-    component, table_fn, AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp,
-    OptTextProp, Prop, Show, TypedEventModifier, View, WhenModifier,
+    AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    Show, TypedEventModifier, View, WhenModifier, component, table_fn,
 };
 #[cfg(feature = "overlays")]
 use nativeview_view::{use_node_rect, use_node_ref};
@@ -29,7 +29,7 @@ use crate::pressable::{PressActivationKeys, Pressable};
 
 use super::corridor::{attach_item_interactions, follow_focus};
 use super::state::{
-    handle_menu_keydown, ContextMenuContext, MenuEntry, MenuLevelContext, SubmenuContext,
+    ContextMenuContext, MenuEntry, MenuLevelContext, SubmenuContext, handle_menu_keydown,
 };
 use super::view::data_attrs_modifier;
 
@@ -138,8 +138,13 @@ fn build_action_item(
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
         attach_item_interactions(
-            &mut inner, lvl_mod.clone(), id_mod.clone(), None, None,
-            #[cfg(feature = "overlays")] None,
+            &mut inner,
+            lvl_mod.clone(),
+            id_mod.clone(),
+            None,
+            None,
+            #[cfg(feature = "overlays")]
+            None,
         );
         inner
     }));
@@ -162,7 +167,9 @@ fn build_action_item(
     }));
 
     let mut b = Pressable::builder()
-        .disabled(Prop::Derived(Box::new(move || attrs_copy.get().is_disabled())))
+        .disabled(Prop::Derived(Box::new(move || {
+            attrs_copy.get().is_disabled()
+        })))
         .role(AriaRole::MenuItem)
         .activation_keys(PressActivationKeys::None)
         .id(item_id)
@@ -410,7 +417,8 @@ pub fn SubTrigger(
         let (s_open, s_lvl, parent, sub_key) =
             (s.open, s.level.clone(), parent_level.clone(), s.id.clone());
         #[cfg(feature = "overlays")]
-        let (flag, trig_rect, cont_rect) = (Rc::clone(&opened_on_down), s.trigger_rect, s.content_rect);
+        let (flag, trig_rect, cont_rect) =
+            (Rc::clone(&opened_on_down), s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
             #[cfg(feature = "overlays")]
             if flag.replace(false) {
@@ -452,7 +460,9 @@ pub fn SubTrigger(
     let mut mods = ModifierList::new();
     if let Some(lvl) = parent_level.clone() {
         let (id_focus, child) = (item_id.clone(), sub.as_ref().map(|s| s.level.clone()));
-        mods.push(follow_focus(move || lvl.holds_focus(&id_focus, child.as_ref())));
+        mods.push(follow_focus(move || {
+            lvl.holds_focus(&id_focus, child.as_ref())
+        }));
     }
     let enabled_prop = Prop::Derived(Box::new(move || !dis_copy.get()));
     let lvl_mod = parent_level.clone();
@@ -463,8 +473,13 @@ pub fn SubTrigger(
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
         attach_item_interactions(
-            &mut inner, lvl_mod.clone(), id_mod.clone(), sub_mod.clone(), open_sub_cb,
-            #[cfg(feature = "overlays")] Some(Rc::clone(&opened_flag_mod)),
+            &mut inner,
+            lvl_mod.clone(),
+            id_mod.clone(),
+            sub_mod.clone(),
+            open_sub_cb,
+            #[cfg(feature = "overlays")]
+            Some(Rc::clone(&opened_flag_mod)),
         );
         #[cfg(feature = "overlays")]
         if let (Some(p), Some(sid)) = (lvl_mod.clone(), sub_mod.clone()) {
@@ -588,11 +603,17 @@ pub fn SubContent(
             .aria(AriaProps::new().role(AriaRole::Menu))
             .class(move || class_copy.get())
             .style(move || {
-                TypedStyle::new()
-                    .position_absolute()
-                    .inset_left(Dimension::Percent(100.0))
-                    .inset_top_px(0.0)
-                    .merge_opt(nv_copy.get().as_ref())
+                let is_rtl = nativeview_interop::traits::try_use_trait::<
+                    nativeview_interop::traits::Locale,
+                >()
+                .is_some_and(|l| l.is_rtl());
+                let base = TypedStyle::new().position_absolute().inset_top_px(0.0);
+                let positioned = if is_rtl {
+                    base.inset_right(Dimension::Percent(100.0))
+                } else {
+                    base.inset_left(Dimension::Percent(100.0))
+                };
+                positioned.merge_opt(nv_copy.get().as_ref())
             })
             .with(mods);
         #[cfg(feature = "overlays")]

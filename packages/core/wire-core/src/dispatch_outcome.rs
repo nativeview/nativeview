@@ -4,7 +4,7 @@
 //! originating peer so paired native thin clients can route unconsumed close requests through
 //! `LaidOutScene::dispatch_routing_close_request` (`[INV:close-request-single-path]`).
 
-use nativeview_abi::DispatchResult;
+use nativeview_abi::{ByteLen, DispatchResult};
 use nativeview_codec::ByteReader;
 
 use crate::frame::{
@@ -46,7 +46,7 @@ pub fn encode_dispatch_outcome_frame(
         kind: NvWireKind::DispatchOutcome,
         flags: NV_WIRE_FLAG_XXH64,
         sequence,
-        payload_len: DISPATCH_OUTCOME_PAYLOAD_LEN as u32,
+        payload_len: ByteLen(DISPATCH_OUTCOME_PAYLOAD_LEN as u32),
     };
     let mut buf = [0u8; DISPATCH_OUTCOME_WIRE_LEN];
     encode_wire_frame_into_slice(header, &payload, &mut buf)?;

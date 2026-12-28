@@ -197,10 +197,96 @@ void test_quick_nested_hsl_blend_preserves_clip_and_sibling() {
   NV_CHECK(is(260, 60, 237, 146, 146));
 }
 
+class TestQuickNativeBox final : public QtQuickNativeViewComponent {
+ public:
+  explicit TestQuickNativeBox(uint64_t key) : key_(key) {}
+  uint64_t table_key() const noexcept override { return key_; }
+  void mount_batch(QtQuickSyncContext& ctx, const h::SceneReader&, const h::SceneTables&,
+                   std::span<h::MountItem<QQuickItem*>> items, h::ResourceLookup) override {
+    for (auto& it : items) {
+      last_item = new QQuickItem(ctx.root_item);
+      last_item->setVisible(true);
+      *it.handle = last_item;
+    }
+  }
+  void sync_batch(QtQuickSyncContext&, const h::SceneReader&, const h::SceneTables&,
+                  const h::TableReader&, std::span<const h::SyncItem<QQuickItem*>>,
+                  std::span<const uint32_t>) override {}
+  void unmount_batch(QtQuickSyncContext&, std::span<h::UnmountItem<QQuickItem*>> items) override {
+    for (auto& it : items) {
+      if (last_item == it.handle) last_item = nullptr;
+    }
+  }
+  void clear() noexcept override { last_item = nullptr; }
+  QQuickItem* last_item = nullptr;
+
+ private:
+  uint64_t key_;
+};
+
+void test_quick_native_item_follows_ancestor_transforms() {
+  constexpr uint32_t kAncestor = 2u, kNative = 3u;
+  static constexpr uint32_t kCompDefaults[1] = {0u};
+  static constexpr uint8_t kCompEffects[1] = {0x04u};
+  static constexpr char kCompName[] = "nv.test.quick_native_tf";
+  constexpr uint64_t kCompKey = h::Key64::of(kCompName).value;
+  constexpr NvTableDesc kCompDesc{
+      kCompKey, kCompKey, kCompName, static_cast<uint32_t>(sizeof(kCompName) - 1u),
+      1u, 2u, 1u, 120u, 0u, 0u, kCompDefaults, kCompEffects,
+  };
+  constexpr NvFieldSpec kCompFlag{0u, 0u, 1u, NV_FIELD_BOOL, NV_OPT_REQUIRED, 0xFFu, 0xFFu, 0u};
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kAncestor);
+  place(w, kAncestor, 20.0f, 20.0f, 80.0f, 40.0f, h::rgba(240, 240, 240));
+  w.set_f32(kAncestor, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 100.0f);
+  w.set_f32(kAncestor, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 90.0f);
+  w.create(kNative);
+  place(w, kNative, 10.0f, 5.0f, 60.0f, 30.0f, h::rgba(37, 99, 235));
+  w.set(kNative, kCompDesc, kCompFlag, 1u);
+  const uint32_t anc_kids[] = {kNative};
+  w.set_children(kAncestor, anc_kids);
+  const uint32_t root_kids[] = {kAncestor};
+  w.set_children(1u, root_kids);
+
+  QuickHarness q(QSize(320, 240));
+  ProbeItem& item = *q.item;
+  auto comp = std::make_unique<TestQuickNativeBox>(kCompKey);
+  TestQuickNativeBox* comp_ptr = comp.get();
+  NV_CHECK(item.host().register_quick_native_component(std::move(comp)));
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  NV_CHECK(comp_ptr->last_item != nullptr);
+
+  // Ancestor (20..100, 20..60) translated +100 X and rotated 90deg about its center (60, 40) ->
+  // center maps to (160, 40). Native child (10..70, 5..35 inside ancestor) center (30, 15) maps to (160, 40),
+  // and its top-left (0, 0) (ancestor local 10, 5 -> delta (-30, -15) from center) rotates 90deg CW to (+15, -30) -> (175, 10).
+  QQuickItem* native_item = comp_ptr->last_item;
+  NV_CHECK(native_item->isVisible());
+  const QPointF center_in_surface = native_item->mapToItem(&item, QPointF(30.0, 15.0));
+  const QPointF tl_in_surface = native_item->mapToItem(&item, QPointF(0.0, 0.0));
+  NV_CHECK(approx(center_in_surface.x(), 160.0, 0.5) && approx(center_in_surface.y(), 40.0, 0.5));
+  NV_CHECK(approx(tl_in_surface.x(), 175.0, 0.5) && approx(tl_in_surface.y(), 10.0, 0.5));
+
+  // Changing ancestor transform to pure translation updates position cleanly and resets matrix transform.
+  w.set_f32(kAncestor, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 0.0f);
+  w.set_f32(kAncestor, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 50.0f);
+  flush(item.host());
+  const QPointF tl_trans = native_item->mapToItem(&item, QPointF(0.0, 0.0));
+  NV_CHECK(approx(tl_trans.x(), 80.0, 0.5) && approx(tl_trans.y(), 25.0, 0.5));
+
+  // Singular zero scale hides the native item.
+  w.set_f32(kAncestor, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 0.0f);
+  flush(item.host());
+  NV_CHECK(!native_item->isVisible());
+}
+
 }  // namespace
 
 void nv_test_qt_quick_transform() {
   test_quick_paints_and_picks_through_transforms();
   test_quick_hit_outset_priority_and_clipping();
   test_quick_nested_hsl_blend_preserves_clip_and_sibling();
+  test_quick_native_item_follows_ancestor_transforms();
 }

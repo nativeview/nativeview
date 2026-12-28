@@ -285,4 +285,33 @@ impl EditHandler for TextRegionEditor {
         let nodes = std::mem::take(&mut self.controller.lock_state().region.repaint);
         nodes.into_iter().for_each(repaint);
     }
+
+    fn sync_geometry_events(
+        &self,
+        store: &NodeStore,
+        focused: Option<NodeId>,
+        rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scale_factor: f32,
+        text_measurer: &dyn TextMeasurer,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) {
+        let Some(region_node) = focused.filter(|&id| self.handles_node(store, id)) else {
+            return;
+        };
+        let Some(field) = self.caret_node(region_node) else {
+            return;
+        };
+        self.controller.sync_geometry_events(
+            store,
+            Some(field),
+            rect_of,
+            scale_factor,
+            text_measurer,
+            surface_id,
+            timestamp,
+            out,
+        );
+    }
 }

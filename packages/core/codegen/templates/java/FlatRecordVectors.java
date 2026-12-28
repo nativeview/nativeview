@@ -91,6 +91,14 @@ public final class FlatRecordVectors {
 {%- endfor %}
         }
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+        for (int i = 0; i < v.{{ ws.count.camel }}; i++) {
+            final ByteBuffer slice = v.{{ ws.camel }}Bytes(i);
+            final int n = ((java.nio.Buffer) slice).limit() >>> 2;
+            out.u32(n);
+            for (int k = 0; k < n; k++) out.u32(slice.getInt(k * 4));
+        }
+{%- endif %}
         return out.done();
     }
 

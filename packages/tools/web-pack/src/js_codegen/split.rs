@@ -418,9 +418,7 @@ fn rewrite_esm_specifier(source: &str, old_spec: &str, new_spec: &str) -> String
     out
 }
 
-fn asset_filename(rel_path: &str) -> &str {
-    rel_path.rsplit('/').next().unwrap_or(rel_path)
-}
+use crate::html::asset_filename;
 
 #[cfg(test)]
 mod tests {

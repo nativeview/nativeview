@@ -97,7 +97,7 @@ final class NvAppleCoreSmokeTests: XCTestCase {
                 runs.withUnsafeMutableBufferPointer { rbuf in
                     var para = NvTextParagraphView(
                         max_lines: 0, run_count: 3, text_align: 0, white_space: 0, word_break: 0, overflow_wrap: 0,
-                        base_direction: 0, flags: 0, _reserved: 0,
+                        base_direction: 0, flags: 0, text_wrap: 0, _reserved: 0,
                         text: NvStrSlice(ptr: tbuf.baseAddress, len: tbuf.count),
                         font_families_slab: NvStrSlice(ptr: nil, len: 0),
                         runs: rbuf.baseAddress,
@@ -122,7 +122,45 @@ final class NvAppleCoreSmokeTests: XCTestCase {
                     nv_apple_text_ct_measure_paragraph(&para, Float.infinity, &w, &h)
                     XCTAssertGreaterThan(w, 0)
                     XCTAssertGreaterThan(h, 0)
+
+                    // Paint-only superscript: raised baseline_shift must not inflate measured line height.
+                    var unshiftedRuns = Array(rbuf)
+                    unshiftedRuns[2].baseline_shift = 0
+                    unshiftedRuns.withUnsafeMutableBufferPointer { ubuf in
+                        var plainPara = para
+                        plainPara.runs = UnsafePointer(ubuf.baseAddress)
+                        var pw: Float = 0, ph: Float = 0
+                        nv_apple_text_ct_measure_paragraph(&plainPara, Float.infinity, &pw, &ph)
+                        XCTAssertEqual(h, ph, accuracy: 0.01, "raised superscript must keep unshifted line height")
+                    }
                 }
+            }
+        }
+    }
+
+    func testPlaceholderRunReservesExactBoxViaCTRunDelegate() {
+        let bytes = Array("Press \u{FFFC} now".utf8)
+        let fffcLen = "\u{FFFC}".utf8.count
+        var r0 = NvTextRun(); r0.text_off = 0; r0.text_len = 6; r0.node_id = 1; r0.color = 0xFF00_0000; r0.font_size = 16; r0.font_weight = 400
+        var r1 = NvTextRun(); r1.text_off = 6; r1.text_len = UInt32(fffcLen); r1.node_id = 2; r1.font_size = 64; r1.line_height = 24; r1.line_height_unit = 0; r1.run_flags = 1
+        var r2 = NvTextRun(); r2.text_off = UInt32(6 + fffcLen); r2.text_len = 4; r2.node_id = 3; r2.color = 0xFF00_0000; r2.font_size = 16; r2.font_weight = 400
+        var runs = [r0, r1, r2]
+        bytes.withUnsafeBufferPointer { tbuf in
+            runs.withUnsafeMutableBufferPointer { rbuf in
+                var para = NvTextParagraphView(
+                    max_lines: 0, run_count: 3, text_align: 0, white_space: 0, word_break: 0, overflow_wrap: 0,
+                    base_direction: 0, flags: 8, text_wrap: 0, _reserved: 0,
+                    text: NvStrSlice(ptr: tbuf.baseAddress, len: tbuf.count),
+                    font_families_slab: NvStrSlice(ptr: nil, len: 0),
+                    runs: rbuf.baseAddress, font_settings: nil, font_setting_count: 0, _pad: 0
+                )
+                let attr = nv_apple_text_ns_paragraph(&para, false, true, nil, nil)
+                XCTAssertNotNil(attr.attribute(NSAttributedString.Key("nv.text.placeholder"), at: 6, effectiveRange: nil))
+                XCTAssertNotNil(attr.attribute(NSAttributedString.Key(kCTRunDelegateAttributeName as String), at: 6, effectiveRange: nil))
+                var w: Float = 0, h: Float = 0
+                nv_apple_text_ct_measure_paragraph(&para, Float.infinity, &w, &h)
+                XCTAssertGreaterThanOrEqual(w, 64.0, "placeholder must reserve at least its 64pt width")
+                XCTAssertGreaterThanOrEqual(h, 24.0, "placeholder must reserve at least its 24pt height")
             }
         }
     }

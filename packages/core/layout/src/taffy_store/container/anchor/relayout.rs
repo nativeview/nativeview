@@ -441,6 +441,8 @@ impl TaffyStoreLayout {
             resp_pass_gen: self.resp_pass_gen,
             cache_gen: None,
             boxes: &mut self.boxes,
+            placeholder_meta: Some(&mut self.placeholder_meta),
+            placeholder_scratch: Some(&mut self.placeholder_scratch),
             box_edges: self
                 .capture_box_edges
                 .then_some(self.box_edges.as_mut_slice()),
@@ -506,14 +508,19 @@ impl TaffyStoreLayout {
         self.boxes[id.index()].y = 0.0;
         self.boxes[id.index()].w = rect.width;
         self.boxes[id.index()].h = rect.height;
+        let (vw, vh) = self.last_viewport.map_or((0.0, 0.0), |(_, w, h)| (w, h));
+        let root_concentric = self.concentric.root_parent(vw, vh);
         let _ = self.commit_round_boundary(
             store,
             root,
             id,
             (rect.x, rect.y),
             enclosing,
+            root_concentric,
             false,
             interaction,
         );
+        self.sync_placeholder_run_sizes(store);
+        self.reconcile_placeholder_text_overflow(store, interaction, true);
     }
 }

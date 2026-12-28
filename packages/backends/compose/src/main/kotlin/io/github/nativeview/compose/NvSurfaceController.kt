@@ -104,7 +104,7 @@ class NvSurfaceController(
     private val host: NvRuntimeHost,
     val components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
 ) : AutoCloseable {
-    val scene = NvSceneState()
+    val scene = NvSceneState(); internal val sticky = NvStickyState()
 
     /**
      * `true` while a local app renders: a dispatched event's frame is applied before
@@ -156,6 +156,7 @@ class NvSurfaceController(
     private var lastViewport = FloatArray(3)
     private val scratchWriter = BinWriter()
 
+    internal val shadowMaskCache = io.github.nativeview.android.internal.NvShadowMaskCache()
     private val hostBinding = components.bindHost(host) { activeTextMeasurer }
 
     init {
@@ -168,7 +169,7 @@ class NvSurfaceController(
             } else {
                 focusedNodeId
             }
-            NvSceneCapture.capture(reader, resources, scene, components)
+            NvSceneCapture.capture(reader, resources, scene, components); sticky.syncScene(reader)
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
             if (focusedNodeId != 0) {
                 val idx = reader.resolve(focusedNodeId)
@@ -233,13 +234,14 @@ class NvSurfaceController(
         }
     }
 
-    private fun finishSourceOp(op: String, st: Int): Boolean {
+    private fun finishSourceOp(op: String, st: Int, initialProps: ByteArray? = null): Boolean {
         if (st != NvRuntimeAbi.STATUS_OK) { error = "$op failed ($st): ${host.lastError}"; return false }
+        if (initialProps != null && initialProps.isNotEmpty()) host.setProps(initialProps, changedOut)
         resetOverlayFocus(); error = null; host.render(); return true
     }
 
-    /** Attaches the app or pairing session and renders the first frame; `false` (with [error]) on failure. */
-    fun start(source: NvSource): Boolean = finishSourceOp("start", host.start(source))
+    /** Attaches the app or pairing session (applying optional `initialProps` before first render). */
+    fun start(source: NvSource, initialProps: ByteArray? = null): Boolean = finishSourceOp("start", host.start(source), initialProps)
     /** Detaches the active local app and renders an empty frame; `false` (with [error]) on failure. */
     fun detachApp(): Boolean = !closed && finishSourceOp("detachApp", host.detachApp())
     /** Disconnects any active `nv pair` session and renders; `false` (with [error]) on failure. */
@@ -307,19 +309,9 @@ class NvSurfaceController(
     /** Dispatches multiple table events atomically in a single event-ring batch. */
     fun sendTableEventBatch(write: (EventRingWriter, Long) -> Unit): Int = host.send { write(it, now()) }
 
-    /** Dispatches a module-defined table event carrying a validated UTF-8 text payload. */
     fun sendTableEventText(
-        tableKey: Key64,
-        eventId: Int,
-        nodeId: Int,
-        text: String,
-        flags: Int = 0,
-        p0: Int = 0,
-        p1: Int = 0,
-        p2: Int = 0,
-        p3: Int = 0,
-        p4: Int = 0,
-        p5: Int = 0,
+        tableKey: Key64, eventId: Int, nodeId: Int, text: String, flags: Int = 0,
+        p0: Int = 0, p1: Int = 0, p2: Int = 0, p3: Int = 0, p4: Int = 0, p5: Int = 0,
     ): Int = host.send { it.tableEventText(tableKey, eventId, nodeId, now(), flags, p0, p1, p2, p3, p4, p5, text) }
 
     fun focusChanged(nodeId: Int, focused: Boolean) {
@@ -327,20 +319,32 @@ class NvSurfaceController(
         host.send { if (focused) it.focus(nodeId, now()) else it.blur(nodeId, now()) }
     }
 
-    /**
-     * Sends a named `nv.custom` event (e.g. imperative exported commands, `nv.native_component`
-     * events) to the runtime with caller [flags] (e.g. `NvAbi.EVENT_FLAG_NO_BUBBLE`).
-     */
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =
         host.send { it.custom(nodeId, now(), name, payload, flags) }
 
-    /**
-     * Forwards Android key [code] (`KEYCODE_BACK` / `KEYCODE_ESCAPE`) as its plain W3C key event
-     * (`GoBack` / `Escape`, [AndroidKeys]) to the focused node. The runtime closes the
-     * `close_target` overlay itself; hosts never send `close` for it. Returns whether the host
-     * consumes the event: decided on the press's first DOWN from the `close_target` fact and
-     * kept for its repeats and UP ([CloseKeyPress]).
-     */
+    /** Dispatches a hardware key for [nodeId]; returns `true` iff the app called `prevent_default()`. */
+    fun dispatchKeyPreventDefault(
+        nodeId: Int, down: Boolean, key: String, code: String = "", modifiers: Int = 0, keyCode: Int = 0, composing: Boolean = false,
+    ): Boolean {
+        val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
+        val target = if (nodeId != 0) nodeId else focusedNodeId
+        val inText = activeTextInputNodeId != 0 && target == activeTextInputNodeId
+        val flags = modifiers or (if (composing) NvAbi.EVENT_FLAG_COMPOSING else 0) or (if (inText) NvAbi.EVENT_FLAG_IN_TEXT_INPUT else 0)
+        keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+        keySend.sendEx(host, kind, target, now(), key, code, flags, keyCode, keyDispositionOut)
+        return down && !composing &&
+            (keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+    }
+
+    /** Dispatches `InteractionEvent::Paste` for [nodeId]; returns `true` iff the app called `prevent_default()`. */
+    fun dispatchPastePreventDefault(nodeId: Int = 0, text: String? = null, html: String? = null, modifiers: Int = 0): Boolean {
+        val target = if (nodeId != 0) nodeId else if (focusedNodeId != 0) focusedNodeId else if (scene.topmostModal != 0) scene.topmostModal else 1
+        keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+        keySend.sendPasteEx(host, target, now(), text, html, modifiers, keyDispositionOut)
+        return (keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+    }
+
+    /** Forwards close-request key [code] (`KEYCODE_BACK`/`KEYCODE_ESCAPE`) via the single runtime path. */
     fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Boolean {
         val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
         val key = AndroidKeys.key(code, 0)
@@ -356,7 +360,7 @@ class NvSurfaceController(
         }
         val up = closeKeyPress.up(key)
         if (code == KeyEvent.KEYCODE_BACK) forwardingUnhandledBackKey = false
-        if (up and CloseKeyPress.UP_FORWARD == 0) return false // an UP without a recorded DOWN is dropped
+        if (up and CloseKeyPress.UP_FORWARD == 0) return false
         keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
         return up and CloseKeyPress.UP_CONSUMED != 0
     }
@@ -364,14 +368,15 @@ class NvSurfaceController(
     /** Synthesizes one Back press (`GoBack` DOWN + UP) for Compose `BackHandler`, avoiding duplicate dispatch. */
     fun forwardBackGesture(): Boolean {
         if (forwardingUnhandledBackKey) return false
-        val consumed = forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true)
-        forwardCloseKey(KeyEvent.KEYCODE_BACK, down = false)
-        return consumed
+        val c = forwardCloseKey(KeyEvent.KEYCODE_BACK, down = true); forwardCloseKey(KeyEvent.KEYCODE_BACK, down = false); return c
     }
     private val closeKeyPress = CloseKeyPress()
     private val keySend = KeySend()
     private val keyDispositionOut = IntArray(1)
     private var forwardingUnhandledBackKey = false
+    /** Set by focused Compose text inputs while an IME composition span is active. */
+    var activeTextInputComposing: Boolean = false
+    var activeTextInputNodeId: Int = 0
 
     val handlesRawPointer: Boolean get() = host.handlesRawPointer
 
@@ -502,7 +507,7 @@ class NvSurfaceController(
     private val focusTargetOut = IntArray(1)
     private val focusFlagsOut = IntArray(1)
     private val overlayFocus = OverlayFocusRestore()
-    var focusedNodeId: Int = 0
+    var focusedNodeId: Int by mutableIntStateOf(0)
         private set
 
     /** Encodes a `BinWriter` payload and sends a named `nv.custom` event to the runtime. */
@@ -513,10 +518,7 @@ class NvSurfaceController(
     }
 
     /** Native scroll moved by `(dx, dy)` to `(x, y)`: syncs runtime hit testing and tells the app. */
-    fun scrolled(nodeId: Int, dxDp: Float, dyDp: Float, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) {
-        host.scrollBy(nodeId, dxDp, dyDp)
-        host.send { it.scroll(nodeId, now(), xDp, yDp, contentWDp, contentHDp) }
-    }
+    fun scrolled(nodeId: Int, dxDp: Float, dyDp: Float, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) { sticky.onScroll(nodeId, xDp, yDp); host.scrollBy(nodeId, dxDp, dyDp); host.send { it.scroll(nodeId, now(), xDp, yDp, contentWDp, contentHDp) } }
 
     /** Scroll container settled onto a scroll-snap target: emits `ScrollEvent::Snap`. */
     fun scrollSnapped(nodeId: Int, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float, itemIndexPlusOne: Int = 0) {
@@ -617,33 +619,29 @@ class NvSurfaceController(
     fun publishHostChannel(channelId: Int, flags: Int = 0, payload: ByteArray? = null): Int =
         host.publishHostChannel(channelId, flags, payload)
 
-    /** Broadcasts an `NvAbi.MEMORY_PRESSURE_*` signal to the Rust runtime hub and every registered Compose component. */
+    /** Broadcasts an `NvAbi.MEMORY_PRESSURE_*` signal to the runtime, Compose components, and shadow cache. */
     fun notifyMemoryPressure(level: Int): Int {
         if (closed) return NvRuntimeAbi.STATUS_INVALID_ARG
         val status = host.notifyMemoryPressure(level)
         if (level in NvAbi.MEMORY_PRESSURE_MODERATE..NvAbi.MEMORY_PRESSURE_CRITICAL) {
+            shadowMaskCache.clear()
             components.notifyMemoryPressure(level)
         }
         return status
     }
 
     /** Maps an Android `ComponentCallbacks2.TRIM_MEMORY_*` level and forwards it via [notifyMemoryPressure]. */
-    fun onTrimMemory(androidTrimLevel: Int): Int {
-        val mapped = RuntimeSurface.mapTrimMemoryLevel(androidTrimLevel)
-        return if (mapped != 0) notifyMemoryPressure(mapped) else NvRuntimeAbi.STATUS_OK
-    }
+    fun onTrimMemory(androidTrimLevel: Int): Int =
+        RuntimeSurface.mapTrimMemoryLevel(androidTrimLevel).let { if (it != 0) notifyMemoryPressure(it) else NvRuntimeAbi.STATUS_OK }
 
     /** Wake-driven or explicit re-render (e.g. after resuming). */
     fun render(): Boolean = host.render()
 
     override fun close() {
         if (closed) return
-        onEvent = null
-        onAfterFrame = null
-        closed = true
-        hostBinding.close()
-        resetOverlayFocus()
-        host.close()
+        onEvent = null; onAfterFrame = null; closed = true
+        shadowMaskCache.clear()
+        hostBinding.close(); resetOverlayFocus(); host.close()
     }
 
     private fun now(): Long = System.nanoTime() / 1000L

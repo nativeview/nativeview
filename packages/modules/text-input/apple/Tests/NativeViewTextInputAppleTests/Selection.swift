@@ -203,4 +203,15 @@ final class NativeViewTextInputSelectionTests: XCTestCase {
         state.recordHostSelection(nil)
         XCTAssertNil(state.lastSelection)
     }
+
+    func testControlledSelectionRectDeduplicatesLiveAndResetsOnUnsubscribe() {
+        var tracker = NvControlledSelectionRect()
+        let liveA = NvTextSelectionRect(x: 12, y: 16, width: 2, height: 18, queryGen: 0)
+        XCTAssertTrue(tracker.shouldEmit(liveA))
+        XCTAssertFalse(tracker.shouldEmit(liveA))
+        let explicitQ = NvTextSelectionRect(x: 12, y: 16, width: 2, height: 18, queryGen: 3)
+        XCTAssertTrue(tracker.shouldEmit(explicitQ))
+        tracker.onUnsubscribed()
+        XCTAssertTrue(tracker.shouldEmit(liveA))
+    }
 }

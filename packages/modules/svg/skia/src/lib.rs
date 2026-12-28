@@ -247,11 +247,13 @@ impl MemoryTrimParticipant for SvgCache {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgSkiaSystem;
 
-impl SkiaTableSystem for SvgSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for SvgSkiaSystem {
     fn slot(&self) -> TableSlot {
         Svg::slot()
     }
+}
 
+impl SkiaTableSystem for SvgSkiaSystem {
     fn trim_memory(&self, _level: MemoryPressureLevel) {
         // `SvgCache::global()` is auto-registered on `MemoryPressureHub::global()`, so per-window
         // `SkiaTableRegistry::trim_memory` does not double-trim it; private `SvgCache::new(...)`

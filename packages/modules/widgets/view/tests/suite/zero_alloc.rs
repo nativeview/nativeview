@@ -150,7 +150,7 @@ fn view_batch_session_steady_state_render_and_publish_are_zero_alloc() {
         .try_row::<WidgetStyle>(card_id)
         .expect("final WidgetStyle row");
     assert_eq!(
-        style_row.style_flags(),
+        style_row.style_flags().0,
         WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE
             | WIDGET_STYLE_ACCENTABLE
             | WIDGET_STYLE_PRIVACY_SENSITIVE,

@@ -1,4 +1,4 @@
-//! SSR / headless browser realization: no `window`, so all-`false` capabilities and `Unsupported`.
+//! SSR / headless browser realization: no `window`. Progress is a no-op and other operations return `Unsupported`.
 
 use nativeview_abi::NvModStatus;
 use nativeview_app_scene::spec::AppSceneBackend as Browser;
@@ -37,6 +37,10 @@ impl Browser for HeadlessBrowser {
     fn set_app_badge(&self, _label: Option<String>) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
     }
+    fn set_app_progress(&self, _progress: nativeview_app_scene::AppProgress) -> Result<(), NvModStatus> {
+        Ok(())
+    }
+
     fn request_app_quit(&self) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
     }

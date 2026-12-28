@@ -16,6 +16,11 @@
 //!
 //! ## Subcommands
 //!
+//! Use `nv check --target ios,web --format json` to inspect Rust sources and `--fix` to
+//! apply suggested class spellings. Set `targets` in Cargo's `[package.metadata.nativeview]`
+//! to keep the target list in the project. Run `nv verify` with an app-owned `nv_verify`
+//! example as described in the [test driver guide](https://docs.rs/nativeview-test-driver).
+//!
 //! | Command | Purpose |
 //! | :--- | :--- |
 //! | `nv new app <name>` | Scaffold a cross-platform NativeView Rust application |

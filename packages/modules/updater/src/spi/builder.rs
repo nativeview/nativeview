@@ -112,7 +112,7 @@ impl UpdaterBuilder {
     }
 }
 
-/// Returns the canonical NVE `<os>-<arch>` platform key for the compiled target.
+/// Returns the canonical NativeView `<os>-<arch>` platform key for the compiled target.
 #[must_use]
 pub const fn default_target_platform() -> &'static str {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

@@ -71,7 +71,9 @@ fn read_package_version_for_file(file: &Path, expected_name: &str) -> Option<Str
     }
     match pkg.get("version")? {
         toml::Value::String(s) => Some(s.clone()),
-        toml::Value::Table(t) if t.get("workspace").and_then(toml::Value::as_bool) == Some(true) => {
+        toml::Value::Table(t)
+            if t.get("workspace").and_then(toml::Value::as_bool) == Some(true) =>
+        {
             let pkg_dir = cargo_toml.parent()?;
             for anc in pkg_dir.ancestors().skip(1) {
                 let ws_toml = anc.join("Cargo.toml");

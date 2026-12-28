@@ -23,11 +23,13 @@ fn validation_and_can_share_hot_paths_are_zero_alloc() {
         .with_subject("Release 1.0")
         .with_url("https://nativeview.org/releases/1.0")
         .with_file_path("/tmp/notes.txt");
+    let attachment = SharePayload::bytes(vec![0, 0xff], "a.bin", "application/octet-stream");
     let bad_url = SharePayload::url("javascript:alert(1)");
     let empty = SharePayload::empty();
 
     let ((), val_allocs) = count_allocs(|| {
         for _ in 0..1_000 {
+            assert!(black_box(validate_share_payload(black_box(&attachment))).is_ok());
             assert!(black_box(validate_share_payload(black_box(&valid))).is_ok());
             assert!(black_box(validate_share_payload(black_box(&bad_url))).is_err());
             assert!(black_box(validate_share_payload(black_box(&empty))).is_err());

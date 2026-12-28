@@ -5,6 +5,7 @@
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/sticky.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -113,6 +114,7 @@ struct ScrollCullPlanner {
     if (nv::host::is_display_contents(scene, idx)) return true;
     if (scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) return true;
     if (tables.transform.at(idx, row).present()) return true;
+    if (is_sticky_node(tables, idx, row)) return true;
     if (plugins.has_slot(row.primary_slot) || plugins.match_view_bitset(row.table_set) != nullptr) {
       return true;
     }
@@ -167,21 +169,29 @@ struct ScrollCullPlanner {
   }
 
  private:
+  [[nodiscard]] static bool is_sticky_node(const nv::host::SceneTables &tables, uint32_t idx,
+                                           const NvNodeRow &row) noexcept {
+    const auto lr = tables.layout.at(idx, row);
+    return lr.present() && lr.bits(NV_TABLE_LAYOUT_POSITION) == NV_POSITION_STICKY;
+  }
+
   template <class OffsetFn, class RealizedFn>
   bool walk_prepare(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                     const TablePluginRegistry &plugins, uint32_t idx,
                     const ScrollViewportBand *active_band, uint32_t focused_node_id,
-                    OffsetFn &get_scroll_offset, RealizedFn &is_currently_realized) {
+                    OffsetFn &get_scroll_offset, RealizedFn &is_currently_realized,
+                    bool in_sticky = false) {
     if (idx >= cull_mask.size() || !scene.is_live(idx) || scene.is_inline(idx)) return false;
     const NvNodeRow *row = scene.row(idx);
     if (row == nullptr) return false;
     const uint32_t id = nv::host::make_node_id(idx, row->generation);
 
     if (idx != nv::host::kRootIndex && tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
+      const bool sticky_here = is_sticky_node(tables, idx, *row);
       bool keep_scroll = true;
       if (active_band != nullptr && active_band->active &&
           scene.top_layer_state(id) != NV_TOP_LAYER_STATE_HOISTED) {
-        const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+        const bool pinned = in_sticky || sticky_here || is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
         if (!pinned) {
           if (const NvLayoutRect *raw = scene.rect(idx)) {
             const NvLayoutRect r = nv::host::sealed_rect(*raw);
@@ -228,7 +238,8 @@ struct ScrollCullPlanner {
       return true;
     }
 
-    const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+    const bool sticky_here = is_sticky_node(tables, idx, *row);
+    const bool pinned = in_sticky || sticky_here || is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
     bool in_band = true;
     if (!pinned) {
       if (const NvLayoutRect *raw = scene.rect(idx)) {
@@ -241,11 +252,12 @@ struct ScrollCullPlanner {
       }
     }
 
+    const bool child_sticky = in_sticky || sticky_here;
     bool any_child_realized = false;
     if (const auto kids = scene.node_children(idx)) {
       for (const uint32_t child : *kids) {
         if (walk_prepare(scene, tables, plugins, nv::host::node_index(child), active_band,
-                         focused_node_id, get_scroll_offset, is_currently_realized)) {
+                         focused_node_id, get_scroll_offset, is_currently_realized, child_sticky)) {
           any_child_realized = true;
         }
       }
@@ -261,7 +273,8 @@ struct ScrollCullPlanner {
                            const TablePluginRegistry &plugins, uint32_t idx,
                            const ScrollViewportBand *active_band, uint32_t focused_node_id,
                            RealizedFn &is_currently_realized,
-                           std::vector<uint32_t> &out_transitions) {
+                           std::vector<uint32_t> &out_transitions,
+                           bool in_sticky = false) {
     if (idx >= cull_mask.size() || !scene.is_live(idx) || scene.is_inline(idx)) return false;
     const NvNodeRow *row = scene.row(idx);
     if (row == nullptr) return false;
@@ -274,7 +287,8 @@ struct ScrollCullPlanner {
       return true;
     }
     if (tables.kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
-      const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+      const bool sticky_here = is_sticky_node(tables, idx, *row);
+      const bool pinned = in_sticky || sticky_here || is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
       const bool was_realized = is_currently_realized(id);
       bool in_band = true;
       if (!pinned && active_band != nullptr && active_band->active) {
@@ -315,7 +329,8 @@ struct ScrollCullPlanner {
       return true;
     }
 
-    const bool pinned = is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
+    const bool sticky_here = is_sticky_node(tables, idx, *row);
+    const bool pinned = in_sticky || sticky_here || is_pinned_node(scene, tables, plugins, idx, id, *row, focused_node_id);
     const bool was_realized = is_currently_realized(id);
     bool in_band = true;
     if (!pinned && active_band != nullptr && active_band->active) {
@@ -328,11 +343,12 @@ struct ScrollCullPlanner {
       }
     }
 
+    const bool child_sticky = in_sticky || sticky_here;
     bool any_child_realized = false;
     if (const auto kids = scene.node_children(idx)) {
       for (const uint32_t child : *kids) {
         if (walk_update_subtree(scene, tables, plugins, nv::host::node_index(child), active_band,
-                                focused_node_id, is_currently_realized, out_transitions)) {
+                                focused_node_id, is_currently_realized, out_transitions, child_sticky)) {
           any_child_realized = true;
         }
       }
@@ -457,9 +473,13 @@ inline bool can_skip_cull_sync(const ScrollCullPlanner &cull, const nv::host::Sc
     if (idx >= cull.cull_mask.size() || !s.is_live(idx)) return false;
     const uint32_t nid = s.node_id(idx);
     if (tree->find(nid) == nullptr || cull.bands.count(nid) != 0u) return false;
-    if (const NvNodeRow *row = s.row(idx);
-        row != nullptr && tables != nullptr && tables->kind_of(*row, idx) == nv::host::NodeKind::Scroll) {
-      return false;
+    if (const NvNodeRow *row = s.row(idx); row != nullptr && tables != nullptr) {
+      if (tables->kind_of(*row, idx) == nv::host::NodeKind::Scroll) return false;
+      // A culled node gaining `position: sticky` or `nv.transform` must un-cull immediately.
+      if (cull.should_cull(idx) &&
+          (nv::host::is_sticky_node(s, tables->layout, idx) || tables->transform.at(idx, *row).present())) {
+        return false;
+      }
     }
   }
   return true;

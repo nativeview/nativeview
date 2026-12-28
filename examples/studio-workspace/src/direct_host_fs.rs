@@ -8,7 +8,7 @@ use std::sync::Arc;
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_filesystem::{
-    DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend,
+    DirectFilesystemClient, FileFilter, FilePickerOptions,
     FilesystemService, SaveFileOptions, uri_file_name,
 };
 use nativeview_host_services::ServiceSlots;

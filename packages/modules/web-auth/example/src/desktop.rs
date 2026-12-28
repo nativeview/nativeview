@@ -30,16 +30,7 @@ pub const WINDOW_WIDTH: u32 = 760;
 pub const WINDOW_HEIGHT: u32 = 620;
 
 fn pump_direct(app: &mut ReactiveRuntimeApp, direct: &WebDirectState) {
-    let mut completions = Vec::new();
-    let mut events = Vec::new();
-    if direct.drain_into(&mut completions, &mut events) > 0 {
-        for c in completions {
-            let _ = app.dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
-        }
-        for ev in events {
-            let _ = app.dispatch_direct_event(ev.service_id, ev.event_id, ev.flags, &ev.payload);
-        }
-    }
+    direct.pump_into(app);
 }
 
 /// [`DesktopHostBridge`] registering a [`WebAuthAsyncBackend`] into Direct-FFI and unregistering on drop.

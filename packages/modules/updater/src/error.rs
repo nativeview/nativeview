@@ -129,3 +129,17 @@ pub const fn updater_error_to_status(err: &UpdaterError) -> NvModStatus {
         UpdaterError::StateError(_) => NvModStatus::InternalError,
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_opt_json_str(
+    s: &mut nativeview_codec::json::JsonScanner<'_>,
+) -> Result<Option<String>, UpdaterError> {
+    Ok(s.parse_opt_string()?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_opt_json_u64(
+    s: &mut nativeview_codec::json::JsonScanner<'_>,
+) -> Result<Option<u64>, UpdaterError> {
+    Ok(s.parse_opt_u64()?)
+}

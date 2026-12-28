@@ -334,9 +334,9 @@ static CGRect estimate_uikit_menu_rect(CGRect preview_rect, CGRect safe_bounds, 
   const CGFloat menuW = std::clamp(std::max(preview_rect.size.width, minW), minW, maxW);
   const CGFloat menuH = std::clamp(static_cast<CGFloat>(std::max<size_t>(item_count, 1u)) * rowH + 16.0, minH, 320.0);
   CGFloat x = preview_rect.origin.x;
-  CGFloat y = CGRectGetMaxY(preview_rect) + kPreviewMenuGap;
+  CGFloat y = CGRectGetMaxY(preview_rect) + kLiftedMenuGap;
   if (safe_bounds.size.height > 0.0 && y + menuH > CGRectGetMaxY(safe_bounds)) {
-    const CGFloat aboveY = preview_rect.origin.y - kPreviewMenuGap - menuH;
+    const CGFloat aboveY = preview_rect.origin.y - kLiftedMenuGap - menuH;
     if (aboveY >= CGRectGetMinY(safe_bounds)) y = aboveY;
   }
   return clamp_rect_to_bounds(CGRectMake(x, y, menuW, menuH), safe_bounds);

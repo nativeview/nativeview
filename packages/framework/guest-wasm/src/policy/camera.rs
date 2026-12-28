@@ -82,19 +82,7 @@ impl OriginPolicyProxy {
                     post_reply: PostReplyAction::None,
                 }
             }
-            9 => {
-                let Some(sid) = read_u32_head(req) else {
-                    return ProxyAction::Deny(NvModStatus::Codec);
-                };
-                if !self.owns_camera_session(sid) {
-                    return ProxyAction::Deny(NvModStatus::PermissionDenied);
-                }
-                self.remove_camera_session(sid);
-                ProxyAction::Forward {
-                    req: Cow::Borrowed(req),
-                    post_reply: PostReplyAction::None,
-                }
-            }
+            9 => self.close_call(super::SVC_CAMERA, req, |sid| self.owns_camera_session(sid)),
             19 => self.rewrite_camera_photo(req),
             20 => self.rewrite_camera_snapshot(req),
             21 => self.rewrite_camera_recording(req),

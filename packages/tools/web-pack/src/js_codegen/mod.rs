@@ -33,8 +33,10 @@ pub use self::split::{
     pack_js_fallback_from_split_dir, render_js_chunk_loader_js,
 };
 pub use self::toolchain::{
-    ENV_DYLIB, ENV_RUNTIME_DIR, ENV_SYSROOT, ENV_TOOLCHAIN, JsCodegenPaths, ensure_backend_dylib,
-    ensure_cached_sysroot, resolve_toolchain_paths,
+    BUILD_STD_CRATES, BUILD_STD_OPTIMIZE_FOR_SIZE_FEATURE, BuildStdSupport, ENV_DYLIB,
+    ENV_RUNTIME_DIR, ENV_SYSROOT, ENV_TOOLCHAIN, JsCodegenPaths, ensure_backend_dylib,
+    ensure_cached_sysroot, probe_build_std_support, resolve_toolchain_paths,
+    wasm_build_std_cargo_args,
 };
 
 /// Ordered runtime shim fragments concatenated into `shim.js` (single source matching `env.sh`).
@@ -84,6 +86,8 @@ pub struct JsCodegenBuildSpec {
     pub assets_subdir: String,
     /// Enable release minification (`js-minify=on`, `js-comments=off`, oxc shim minification).
     pub release: bool,
+    /// Rebuild `rustc-codegen-js` sysroot `std`/`core`/`alloc` with `--features optimize_for_size`.
+    pub optimize_std: bool,
     /// Emit `.br` (q11) and `.gz` (level 9) precompressed sidecars.
     pub precompress: bool,
     /// Compute `sha384-` Subresource Integrity digests.
@@ -108,7 +112,13 @@ pub fn pack_js_fallback(spec: &JsCodegenBuildSpec) -> Result<JsFallbackAssets, P
         .unwrap_or_else(|| Path::new("."));
     let paths = resolve_toolchain_paths(search_from)?;
     let dylib = ensure_backend_dylib(&paths)?;
-    let sysroot = ensure_cached_sysroot(&paths, &dylib, &spec.target_dir, spec.release)?;
+    let sysroot = ensure_cached_sysroot(
+        &paths,
+        &dylib,
+        &spec.target_dir,
+        spec.release,
+        spec.optimize_std,
+    )?;
     let compiled_path = compile_cdylib_to_js_with_split(
         spec,
         &paths,
@@ -144,7 +154,13 @@ pub fn pack_js_fallback_split(
         .unwrap_or_else(|| Path::new("."));
     let paths = resolve_toolchain_paths(search_from)?;
     let dylib = ensure_backend_dylib(&paths)?;
-    let sysroot = ensure_cached_sysroot(&paths, &dylib, &spec.target_dir, spec.release)?;
+    let sysroot = ensure_cached_sysroot(
+        &paths,
+        &dylib,
+        &spec.target_dir,
+        spec.release,
+        spec.optimize_std,
+    )?;
     let compiled_path =
         compile_cdylib_to_js_with_split(spec, &paths, &dylib, &sysroot, Some(split_prefix))?;
     pack_js_fallback_from_split_dir(

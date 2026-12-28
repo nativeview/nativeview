@@ -89,6 +89,10 @@ final class _SvgLogSink implements NvSvgPictureSink {
   void onPopClip() => events.add('XC');
 
   @override
+  void onSetLayerMorphology(int morphOp, double rx, double ry, double shadowSpread) =>
+      events.add('LM:$morphOp,${_f(rx)},${_f(ry)},${_f(shadowSpread)}');
+
+  @override
   void onPushLayer(double opacity, double blurSigma, double shadowDx, double shadowDy,
       double shadowSigma, int shadowColor) =>
       events.add('PL:${_f(opacity)},${_f(blurSigma)},${_f(shadowDx)},${_f(shadowDy)},${_f(shadowSigma)},$shadowColor');

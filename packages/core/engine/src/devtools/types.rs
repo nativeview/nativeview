@@ -1,5 +1,6 @@
 //! Protocol message and snapshot types for [`super`].
 
+use nativeview_abi::ZIndex;
 use nativeview_store::inspect::{FieldSnapshot, InspectValue, OverrideValue, TableSnapshot};
 use nativeview_store::{GridLine, Length, NodeId, Rgba, WordValue};
 use serde::{Deserialize, Serialize};
@@ -164,7 +165,9 @@ impl WireValue {
                     format!("#{:02x}{:02x}{:02x}{:02x}", c.r(), c.g(), c.b(), c.a())
                 }
             }
-            Self::Length(bits) => nativeview_store::inspect::format_length(Length::from_word(*bits)),
+            Self::Length(bits) => {
+                nativeview_store::inspect::format_length(Length::from_word(*bits))
+            }
             Self::GridLine(bits) => match GridLine::from_word(*bits) {
                 GridLine::Auto => "auto".to_owned(),
                 GridLine::Line(n) => n.to_string(),
@@ -176,14 +179,30 @@ impl WireValue {
             },
             Self::Flags { raw, active, .. } => {
                 if active.is_empty() {
-                    if *raw == 0 { "0".to_owned() } else { format!("0x{raw:x}") }
+                    if *raw == 0 {
+                        "0".to_owned()
+                    } else {
+                        format!("0x{raw:x}")
+                    }
                 } else {
                     active.join("|")
                 }
             }
             Self::Str(s) => format!("{s:?}"),
-            Self::Node(raw) => if *raw == 0 { "null".to_owned() } else { format!("#{raw}") },
-            Self::Resource(raw) => if *raw == 0 { "res:none".to_owned() } else { format!("res:{raw}") },
+            Self::Node(raw) => {
+                if *raw == 0 {
+                    "null".to_owned()
+                } else {
+                    format!("#{raw}")
+                }
+            }
+            Self::Resource(raw) => {
+                if *raw == 0 {
+                    "res:none".to_owned()
+                } else {
+                    format!("res:{raw}")
+                }
+            }
         }
     }
 }
@@ -282,13 +301,15 @@ pub struct BoxEdgesWire {
     pub content_h: f32,
 }
 
+pub use super::OverlayFlags;
+
 /// Summary row for one node in a [`TreeSnapshot`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TreeNodeInfo {
-    /// Raw `NodeId`.
-    pub node_id: u32,
-    /// Raw parent `NodeId` (`0` for root).
-    pub parent_id: u32,
+    /// Generational [`NodeId`].
+    pub node_id: NodeId,
+    /// Parent [`NodeId`] ([`NodeId::NULL`] for root).
+    pub parent_id: NodeId,
     /// Depth from requested root (`0` for root).
     pub depth: u16,
     /// Direct child count in `NodeStore`.
@@ -301,8 +322,11 @@ pub struct TreeNodeInfo {
     pub test_id: Option<String>,
     /// Short truncated preview of `TextContent::text`, if present.
     pub text_preview: Option<String>,
-    /// The element that created the node.
+    /// Element origin place.
     pub place: Option<SourcePlace>,
+    /// Call-site place when this node starts a component boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_used: Option<SourcePlace>,
     /// Laid-out border box in logical coordinates.
     pub rect: Option<LayoutRect>,
     /// `LayoutWarningFlags` raw bitmask.
@@ -325,7 +349,7 @@ pub struct TreeSnapshot {
     /// Total live nodes in `NodeStore`.
     pub total_live_nodes: u32,
     /// Active `InspectorFlags` bitmask.
-    pub overlay_flags: u8,
+    pub overlay_flags: OverlayFlags,
     /// Currently selected/pinned `NodeId`, if any.
     pub selected_node: Option<u32>,
     /// Currently hovered `NodeId`, if any.
@@ -337,10 +361,10 @@ pub struct TreeSnapshot {
 /// Detailed inspection payload returned by [`DevToolsRequest::GetNodeDetail`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeDetailInfo {
-    /// Raw `NodeId`.
-    pub node_id: u32,
-    /// Raw parent `NodeId`.
-    pub parent_id: u32,
+    /// Generational [`NodeId`].
+    pub node_id: NodeId,
+    /// Parent [`NodeId`] ([`NodeId::NULL`] for root).
+    pub parent_id: NodeId,
     /// Direct child raw `NodeId`s.
     pub children: Vec<u32>,
     /// Primary realizing table name.
@@ -349,7 +373,7 @@ pub struct NodeDetailInfo {
     pub test_id: Option<String>,
     /// Components around the node, outermost first.
     pub components: Vec<ComponentUse>,
-    /// The element that created the node.
+    /// Element origin place.
     pub place: Option<SourcePlace>,
     /// Laid-out border box in logical coordinates.
     pub rect: Option<LayoutRect>,
@@ -360,7 +384,7 @@ pub struct NodeDetailInfo {
     /// `StackingReasonFlags` bitmask.
     pub stacking_reasons: u8,
     /// Explicit stacking `z-index`, if set.
-    pub z_index: Option<i32>,
+    pub z_index: Option<ZIndex>,
     /// Cumulative dirty commits.
     pub dirty_commits: u32,
     /// Cumulative paint re-emissions.
@@ -393,8 +417,8 @@ pub struct HitTestResult {
 /// Single diagnostic layout warning entry returned by [`DevToolsRequest::GetWarnings`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WarningEntry {
-    /// Raw `NodeId`.
-    pub node_id: u32,
+    /// Generational [`NodeId`].
+    pub node_id: NodeId,
     /// Primary realizing table name.
     pub primary_table: String,
     /// Owning component name, if tracked.
@@ -563,9 +587,9 @@ pub enum DevToolsResponse {
     PluginList(Vec<DevToolsPluginMeta>),
     /// Structured headless data returned by `GetPluginSnapshot` or `InvokePluginAction`.
     PluginData {
-        /// Responding plugin identifier.
+        /// Plugin identifier that produced the payload.
         plugin_id: String,
-        /// Structured payload.
+        /// Structured payload value.
         value: PluginValue,
     },
     /// `NV02` NativeView UI surface frame returned by a plugin UI request.
@@ -583,9 +607,9 @@ pub enum DevToolsResponse {
         /// Human-readable status summary.
         message: String,
     },
-    /// Structured error response.
+    /// Structured error response (`404`, `400`, `501`).
     Error {
-        /// Numeric status code (`404` = node/table not found, `400` = invalid input, `501` = unsupported).
+        /// Numeric status code (`404` = not found, `400` = invalid input, `501` = unsupported).
         code: u16,
         /// Human-readable error message.
         message: String,

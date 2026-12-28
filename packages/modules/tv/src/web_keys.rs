@@ -22,25 +22,7 @@ pub const IME_PROCESS_KEY_CODE: u32 = 229;
 /// above it comes from a TV remote.
 const TV_ONLY_KEY_CODE_FLOOR: u32 = 0xFF;
 
-/// TV browser / WebView family selecting the tier-3 legacy `keyCode` table.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_codec::ReprEnum)]
-#[repr_enum(fallback = Standard)]
-pub enum WebTvPlatform {
-    /// Desktop browsers, CE-HTML, HbbTV / OIPF `VK_*` codes.
-    #[default]
-    Standard = 0,
-    /// Samsung Tizen (`tizen.tvinputdevice` key codes).
-    Tizen = 1,
-    /// LG webOS / NetCast.
-    WebOs = 2,
-    /// Android TV / Google TV / Fire TV WebViews (raw Android `KEYCODE_*` leaks).
-    AndroidTv = 3,
-    /// Xbox Edge / WebView2 gamepad-as-keyboard codes.
-    Xbox = 4,
-    /// PlayStation WebKit (pad normalized to Enter / Escape / arrows).
-    PlayStation = 5,
-}
+pub use crate::spec::{TextInputContext, WebTvPlatform};
 
 impl WebTvPlatform {
     /// Detects the platform from `navigator.userAgent`; vendor tokens win over `HbbTV`.
@@ -89,20 +71,6 @@ impl WebTvPlatform {
             Self::Xbox => xbox_key_code(key_code),
         }
     }
-}
-
-/// Where keyboard focus sits, deciding which keys belong to text editing.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum TextInputContext {
-    /// Focus is not inside a text-editing control.
-    #[default]
-    None,
-    /// `<input>` text-like controls: caret keys, Enter, and digits stay with the control;
-    /// ArrowUp / ArrowDown escape to spatial navigation.
-    SingleLine,
-    /// `<textarea>` / `[contenteditable]`: every arrow stays with the control.
-    MultiLine,
 }
 
 impl TextInputContext {

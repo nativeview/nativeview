@@ -8,8 +8,8 @@ use std::sync::Arc;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{DirectContext, DirectContextId};
 use skia_safe::{
-    surfaces, BlurStyle, Color, FontMgr, Image, ImageInfo, MaskFilter, Paint, PaintStyle, Path,
-    PathBuilder, PathFillType, RRect, Rect, TextBlob,
+    surfaces, BlurStyle, Color, FontMgr, Image, ImageFilter, ImageInfo, MaskFilter, Paint,
+    PaintStyle, Path, PathBuilder, PathFillType, RRect, Rect, TextBlob,
 };
 #[cfg(test)]
 use skia_safe::Typeface;
@@ -45,6 +45,15 @@ pub(crate) const MAX_SHADOW_TILES: usize = 128;
 pub(crate) const MAX_SHADOW_TILE_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_INSET_SHADOW_PATHS: usize = 256;
 pub(crate) const MAX_INSET_SHADOW_PATH_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_FILTER_CHAINS: usize = 128;
+pub(crate) const MAX_FILTER_CHAIN_BYTES: usize = 256 * 1024;
+
+/// Cache key for compiled Skia `ImageFilter` chains (stage hash + `TileMode` discriminant).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FilterChainKey {
+    pub(crate) stage_hash: u64,
+    pub(crate) tile: u8,
+}
 
 /// Live hit/miss/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,6 +82,10 @@ pub struct RendererCacheStats {
     pub inset_shadow_path_hits: u64,
     /// Cached non-volatile inset shadow `Path` lookup misses.
     pub inset_shadow_path_misses: u64,
+    /// Cached `ImageFilter` chain lookup hits (keyed by lowered stage hash + tile mode).
+    pub image_filter_hits: u64,
+    /// Cached `ImageFilter` chain lookup misses (requiring Skia `ImageFilter` construction).
+    pub image_filter_misses: u64,
     /// Cumulative LRU evictions across all renderer caches.
     pub evictions: u64,
     /// Live entries in the `TextBlob` cache.
@@ -93,6 +106,8 @@ pub struct RendererCacheStats {
     pub shadow_tile_entries: usize,
     /// Live entries in the inset shadow `Path` cache.
     pub inset_shadow_path_entries: usize,
+    /// Live entries in the stage-hash `ImageFilter` cache.
+    pub image_filter_entries: usize,
     /// Estimated heap bytes held by cached typefaces.
     pub typeface_bytes: usize,
     /// Estimated heap bytes held by cached text blobs.
@@ -105,6 +120,8 @@ pub struct RendererCacheStats {
     pub shadow_tile_bytes: usize,
     /// Estimated heap bytes held by cached inset shadow paths.
     pub inset_shadow_path_bytes: usize,
+    /// Estimated heap bytes held by cached `ImageFilter` chains.
+    pub image_filter_bytes: usize,
     /// Total estimated live heap bytes across all renderer caches.
     pub live_bytes: usize,
 }
@@ -115,16 +132,21 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
+    pub(crate) fallback_highlight_layouts: SlabLru<u64, nativeview_layout::TextLayout, IdentityU64BuildHasher>,
+    pub(crate) highlight_rects_scratch: Vec<nativeview_layout::CaretRect>,
     pub(crate) direct_caches: Vec<DirectCacheEntry>,
+    pub(crate) last_removed_cursor: crate::table_system::RemovedNodeCursor,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
     pub(super) mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
     pub(super) inset_shadow_paths: SlabLru<InsetShadowPathKey, Path, FastBuildHasher>,
+    pub(crate) image_filters: SlabLru<FilterChainKey, (nativeview_tables::filter::FilterStages, ImageFilter), FastBuildHasher>,
     pub(crate) shaped_scratch: ShapedRuns,
     pub(crate) para_shaped_scratch: ShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
     pub(crate) mask_scratch: MaskSlotPool,
+    pub(crate) filter_scratch: Vec<Paint>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     active_context_id: Option<DirectContextId>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -141,16 +163,21 @@ impl SkiaRendererCaches {
             base_typefaces: SlabLru::with_initial_capacity_and_hasher(MAX_BASE_TYPEFACES, MAX_COPIED_TYPEFACE_BYTES, 16, FastBuildHasher),
             text_blobs: SlabLru::with_initial_capacity_and_hasher(MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES, 64, IdentityU64BuildHasher),
             paragraph_blobs: SlabLru::with_initial_capacity_and_hasher(MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES, 16, IdentityU64BuildHasher),
+            fallback_highlight_layouts: SlabLru::with_initial_capacity_and_hasher(MAX_PARAGRAPH_BLOBS, 4 * 1024 * 1024, 16, IdentityU64BuildHasher),
+            highlight_rects_scratch: Vec::with_capacity(32),
             direct_caches: Vec::new(),
+            last_removed_cursor: crate::table_system::RemovedNodeCursor::default(),
             external_textures: ExternalTextureCache::new(),
             plugins: PluginPictureCache::new(),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher),
             shadow_tiles: SlabLru::with_initial_capacity_and_hasher(MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher),
             inset_shadow_paths: SlabLru::with_initial_capacity_and_hasher(MAX_INSET_SHADOW_PATHS, MAX_INSET_SHADOW_PATH_BYTES, 16, FastBuildHasher),
+            image_filters: SlabLru::with_initial_capacity_and_hasher(MAX_FILTER_CHAINS, MAX_FILTER_CHAIN_BYTES, 16, FastBuildHasher),
             shaped_scratch: ShapedRuns::default(),
             para_shaped_scratch: ShapedParagraph::default(),
             grad_scratch: GradientScratch::default(),
             mask_scratch: MaskSlotPool::default(),
+            filter_scratch: Vec::with_capacity(8),
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             active_context_id: None,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -172,6 +199,7 @@ impl SkiaRendererCaches {
             self.base_typefaces.clear();
             self.text_blobs.clear();
             self.paragraph_blobs.clear();
+            self.fallback_highlight_layouts.clear();
             self.plugins.clear();
             for c in &mut self.direct_caches {
                 c.run(CacheOp::Clear);
@@ -202,21 +230,25 @@ impl SkiaRendererCaches {
         s.mask_filter_entries = self.mask_filters.len();
         s.shadow_tile_entries = self.shadow_tiles.len();
         s.inset_shadow_path_entries = self.inset_shadow_paths.len();
+        s.image_filter_entries = self.image_filters.len();
         s.evictions = self.base_typefaces.evictions()
             .saturating_add(self.text_blobs.evictions())
             .saturating_add(self.plugins.evictions())
             .saturating_add(self.mask_filters.evictions())
             .saturating_add(self.shadow_tiles.evictions())
-            .saturating_add(self.inset_shadow_paths.evictions());
+            .saturating_add(self.inset_shadow_paths.evictions())
+            .saturating_add(self.image_filters.evictions());
         s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
         s.shadow_tile_bytes = self.shadow_tiles.live_bytes();
         s.inset_shadow_path_bytes = self.inset_shadow_paths.live_bytes();
+        s.image_filter_bytes = self.image_filters.live_bytes();
         s.live_bytes = [
             s.typeface_bytes, s.text_blob_bytes, s.plugin_bytes,
             s.mask_filter_bytes, s.shadow_tile_bytes, s.inset_shadow_path_bytes,
+            s.image_filter_bytes,
         ].into_iter().fold(0usize, usize::saturating_add);
         s
     }
@@ -257,6 +289,7 @@ impl SkiaRendererCaches {
     }
 
     pub(crate) fn forget_removed_nodes(&mut self, log: &crate::table_system::RemovedNodeLog) {
+        self.last_removed_cursor = log.end();
         self.plugins.forget_removed_nodes(log);
         for c in &mut self.direct_caches { c.run(CacheOp::Forget(log)); }
     }
@@ -265,12 +298,16 @@ impl SkiaRendererCaches {
         self.base_typefaces.clear();
         self.text_blobs.clear();
         self.paragraph_blobs.clear();
+        self.fallback_highlight_layouts.clear();
+        self.last_removed_cursor = crate::table_system::RemovedNodeCursor::default();
         for c in &mut self.direct_caches { c.run(CacheOp::Clear); }
         self.external_textures.clear();
         self.plugins.clear();
         self.mask_filters.clear();
         self.shadow_tiles.clear();
         self.inset_shadow_paths.clear();
+        self.image_filters.clear();
+        self.filter_scratch.clear();
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
             self.active_context_id = None;
@@ -325,7 +362,7 @@ impl SkiaRendererCaches {
     /// Returns a cached CTM-respecting Gaussian blur `MaskFilter` for `logical_sigma` (quantized
     /// to `1/64` px so HiDPI fractional sigmas like `0.25`/`0.3` logical px stay accurate without
     /// hitting an artificial `0.5` logical floor).
-    pub(crate) fn get_or_create_blur_filter(&mut self, logical_sigma: f32) -> Option<MaskFilter> {
+    pub(crate) fn get_or_create_gaussian_filter(&mut self, logical_sigma: f32) -> Option<MaskFilter> {
         if !logical_sigma.is_finite() || logical_sigma <= 0.0 {
             return None;
         }

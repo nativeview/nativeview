@@ -11,14 +11,18 @@ pub mod text_exchange;
 
 #[cfg(feature = "editing")]
 pub use bidi::{ShapedLineLayout, VisualGraphemeCluster};
-pub use focus::TextFocusState;
+pub use focus::{CaretByteIndex, TextFocusState};
 #[cfg(feature = "editing")]
 pub use grapheme::{
-    clamp_grapheme_boundary, grapheme_boundaries, grapheme_boundaries_into, grapheme_count, grapheme_prefix, is_grapheme_boundary,
+    clamp_grapheme_boundary, grapheme_boundaries, grapheme_boundaries_into, grapheme_count,
+    grapheme_fraction_in, grapheme_indices, grapheme_prefix, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
     next_word_end, prev_word_start, word_bounds_at,
 };
-pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
+pub use text_exchange::{
+    default_text_exchange, InMemoryTextExchange, PasteClipboardFile, PasteClipboardSnapshot,
+    TextExchange,
+};
 
 #[cfg(test)]
 mod tests {
@@ -51,7 +55,7 @@ mod tests {
         let mut st = TextFocusState::default();
         assert_eq!(st.selection_range(), None);
         st.selection_anchor = 5;
-        st.caret_byte_index = 2;
+        st.caret_byte_index = CaretByteIndex(2);
         assert_eq!(st.selection_range(), Some((2, 5)));
         assert!(st.selection_range().is_some());
     }

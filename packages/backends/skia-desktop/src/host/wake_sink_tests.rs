@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
-use nativeview_backend_skia::{DirectPaintCtx, PluginCanvas, SkiaTableSystem};
+use nativeview_backend_skia::{CompositorTableSystem, DirectPaintCtx, PluginCanvas, SkiaTableSystem};
 use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, NvTable, TableSlot};
@@ -41,11 +41,13 @@ struct SpyDirectSystem {
     state: SharedWakeState,
 }
 
-impl SkiaTableSystem for SpyDirectSystem {
+impl CompositorTableSystem for SpyDirectSystem {
     fn slot(&self) -> TableSlot {
         SpyDirectTable::slot()
     }
+}
 
+impl SkiaTableSystem for SpyDirectSystem {
     fn paints_directly(&self) -> bool {
         true
     }

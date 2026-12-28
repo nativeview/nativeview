@@ -91,7 +91,7 @@ Check whether the platform can present a share sheet, then share a title, messag
 use nativeview_share::{MemoryShare, ShareAsyncBackend, ShareBackend, ShareOutcome, SharePayload};
 
 let share = MemoryShare::new();
-let available = share.can_share()?;
+let available = share.can_share().unwrap_or(false);
 
 let payload = SharePayload::url("https://nativeview.dev/docs")
     .with_title("NativeView Docs")
@@ -128,7 +128,7 @@ All host leaves enforce the same limits before dispatching to the OS:
 
 | Field | Rule / Limit |
 | :--- | :--- |
-| Content requirement | At least one of visible `text`, valid `url`, or non-empty `filePaths`. |
+| Content requirement | At least one of visible `text`, valid `url`, non-empty `filePaths`, or an `attachment`. |
 | `title` / `subject` | Optional, up to `256` UTF-8 bytes. No NUL, ASCII control, or Unicode C1/Bidi control characters. |
 | `text` | Optional, up to `32,768` UTF-8 bytes. Allows `\n`, `\r`, and `\t`; rejects NUL and other control/Bidi characters. |
 | `url` | Optional, up to `8,192` UTF-8 bytes. Only `http://`, `https://`, and `mailto:` schemes with a non-empty host/remainder; rejects `javascript:`, `data:`, `file:`, whitespace, and control/Bidi characters. |

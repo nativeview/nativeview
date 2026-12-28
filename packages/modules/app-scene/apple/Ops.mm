@@ -178,17 +178,8 @@ void AppleAppSceneHost::handle_transient_dismiss(uint32_t surface_id, bool by_es
       (void)impl_->wm.set_scene_state(surface_id, static_cast<uint8_t>(SceneState::Hibernated));
     } else {
       (void)impl_->wm.close_window(surface_id, closed);
-      for (uint32_t cid : closed) {
-        if (const auto cit = impl_->surfaces.find(cid); cit != impl_->surfaces.end()) {
-          if (cit->second.spec.singleton && !cit->second.is_headless) {
-            impl_->singletons.erase(cit->second.spec.surfaceKey);
-          }
-          impl_->surfaces.erase(cit);
-        }
-      }
     }
-    impl_->drain_wm_events_locked();
-    presence_args = impl_->presence_sync_args_locked();
+    presence_args = impl_->record_closed_locked(closed);
   }
   (void)impl_->apply_presence_unlocked(presence_args);
   impl_->emit_lifecycle(
@@ -224,16 +215,7 @@ std::vector<uint32_t> AppleAppSceneHost::on_os_surface_closed(uint32_t surface_i
   {
     std::lock_guard<std::mutex> lock(impl_->mu);
     (void)impl_->wm.close_window(surface_id, closed);
-    for (uint32_t cid : closed) {
-      if (const auto cit = impl_->surfaces.find(cid); cit != impl_->surfaces.end()) {
-        if (cit->second.spec.singleton && !cit->second.is_headless) {
-          impl_->singletons.erase(cit->second.spec.surfaceKey);
-        }
-        impl_->surfaces.erase(cit);
-      }
-    }
-    impl_->drain_wm_events_locked();
-    presence_args = impl_->presence_sync_args_locked();
+    presence_args = impl_->record_closed_locked(closed);
   }
   (void)impl_->apply_presence_unlocked(presence_args);
   for (uint32_t cid : closed) impl_->emit_lifecycle(cid, SurfaceLifecycleKind::Closed);
@@ -599,16 +581,7 @@ void AppleAppSceneHost::respondCloseRequest(NvSurfaceToken, uint32_t surfaceId, 
     if (impl_->wm.respond_close_request(surfaceId, allow, closed) != NV_WM_OK) {
       throw nv::host::DirectError(NV_MOD_INVALID_ARG, "respondCloseRequest failed");
     }
-    for (uint32_t cid : closed) {
-      if (const auto cit = impl_->surfaces.find(cid); cit != impl_->surfaces.end()) {
-        if (cit->second.spec.singleton && !cit->second.is_headless) {
-          impl_->singletons.erase(cit->second.spec.surfaceKey);
-        }
-        impl_->surfaces.erase(cit);
-      }
-    }
-    impl_->drain_wm_events_locked();
-    presence_args = impl_->presence_sync_args_locked();
+    presence_args = impl_->record_closed_locked(closed);
     cb = impl_->delegate.on_close_surfaces;
   }
   (void)impl_->apply_presence_unlocked(presence_args);

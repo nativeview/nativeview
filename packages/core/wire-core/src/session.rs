@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use nativeview_abi::DispatchResult;
+use nativeview_abi::{ByteLen, DispatchResult};
 
 use crate::dispatch_outcome::decode_dispatch_outcome_payload;
 use crate::frame::{
@@ -264,7 +264,7 @@ impl NvWireClientSession {
             kind,
             flags,
             sequence: self.alloc_seq(),
-            payload_len: len_u32,
+            payload_len: ByteLen(len_u32),
         })
     }
 
@@ -544,11 +544,11 @@ impl NvWireClientSession {
                     ));
                 }
                 self.state = NvWireClientState::Connected {
-                    session_id: ack.session_id,
+                    session_id: ack.session_id.0,
                 };
-                self.metrics.session_id = WireSessionId(ack.session_id);
+                self.metrics.session_id = ack.session_id;
                 Ok(NvWireIngestEvent::Connected {
-                    session_id: ack.session_id,
+                    session_id: ack.session_id.0,
                     server_capabilities: ack.server_capabilities,
                 })
             }

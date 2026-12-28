@@ -132,7 +132,11 @@ class MainActivityTest {
                 }
             }
 
-            assertEquals("all 7 chart kinds must render distinct bitmaps", 7, hashes.values.toSet().size)
+            assertEquals(
+                "all ${ShowcaseKind.entries.size} chart kinds must render distinct bitmaps",
+                ShowcaseKind.entries.size,
+                hashes.values.toSet().size,
+            )
         } finally {
             controller.destroy()
         }

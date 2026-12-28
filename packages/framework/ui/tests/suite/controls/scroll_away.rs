@@ -108,6 +108,37 @@ fn reading_on_moves_the_bars_and_never_the_content() {
     assert_eq!((top(&h, "title"), top(&h, "text")), (0.0, before.0));
 }
 
+/// The 70 px that slide out leave an empty strip as long as less than that is scrolled.
+#[test]
+fn the_bars_stay_until_the_room_kept_free_for_them_is_scrolled_away() {
+    let (mut h, probe) = page(ScrollAway::new);
+    for y in [20.0, 40.0, 60.0, 70.0] {
+        h.scroll("scroller", y);
+        settle(&mut h);
+        assert_eq!((is_away(&h, probe), top(&h, "title")), (false, 0.0), "scrolled by {y}");
+    }
+    for y in [85.0, 100.0] {
+        h.scroll("scroller", y);
+    }
+    settle(&mut h);
+    assert!(is_away(&h, probe));
+    h.scroll("scroller", 69.0);
+    settle(&mut h);
+    assert_eq!((is_away(&h, probe), top(&h, "title")), (false, 0.0), "back in the room");
+}
+
+#[test]
+fn bars_that_grow_while_they_are_away_come_back_into_their_larger_room() {
+    let (mut h, probe) = page(ScrollAway::new);
+    read_on(&mut h);
+    h.surface.in_root_scope(|| probe.title_height.set(50.0));
+    settle(&mut h);
+    assert!(is_away(&h, probe), "80 px slide out, 90 are scrolled");
+    h.surface.in_root_scope(|| probe.title_height.set(120.0));
+    settle(&mut h);
+    assert_eq!((is_away(&h, probe), top(&h, "title")), (false, 0.0), "150 px slide out, 90 are scrolled");
+}
+
 #[test]
 fn a_bar_that_grows_or_goes_makes_and_leaves_room() {
     let (mut h, probe) = page(ScrollAway::new);

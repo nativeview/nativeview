@@ -4,8 +4,11 @@
 #include <nv/qt/quick_item.hpp>
 
 #include <nv/host/retained_tree.hpp>
+#include <nv/host/stacking.hpp>
+#include <nv/host/sticky.hpp>
 
 #include <QAccessible>
+#include <QMatrix4x4>
 
 #include <cmath>
 #include <cstdint>
@@ -20,12 +23,18 @@ class QTimer;
 
 namespace nv::qt {
 
+[[nodiscard]] inline QMatrix4x4 mat4_to_qmat4(const host::Mat4& m) noexcept {
+  return QMatrix4x4(m.m[0], m.m[4], m.m[8], m.m[12], m.m[1], m.m[5], m.m[9], m.m[13],
+                    m.m[2], m.m[6], m.m[10], m.m[14], m.m[3], m.m[7], m.m[11], m.m[15]);
+}
+
 class NodeSG;
 
 /// What a record's `NodeSG` shows, rasterized on the GUI thread (`updatePolish`): text shaping,
 /// fonts, and blurs never run on the render thread, which only uploads these images.
 struct QuickRaster {
   QImage painted;       // the node's box (null: nothing, or a `solid` background)
+  QRectF painted_rect;  // logical bounds of `painted` in node-local space (empty -> `QRectF(0, 0, size)`)
   QImage foreground;    // optional `PaintLayer::Foreground` pass above children (null when inactive)
   QImage fade_overlay;  // optional scroll fading-edge overlay above clipped children
   QImage shadow;        // outer box shadows reaching past the box (null: none)
@@ -44,14 +53,26 @@ struct QuickNodeView {
   std::vector<QuickNodeView*> children;  // scene order until a child leaves (swap-removed)
   uint32_t order = 0u;  // scene order among the siblings (paint order ties)
   uint32_t slot = 0u;   // index in `parent->children`
-  int32_t z = 0;
+  int64_t paint_rank = 0;
+  int32_t layout_order = 0;
+  uint32_t stacking_host_id = 0u;
+  uint8_t stacking_barrier_bits = 0u;
+  bool ordered_container = false, ordered_container_known = false;
+  QuickNodeView* paint_host = nullptr;
+  std::vector<QuickNodeView*> paint_order;
 
   QRectF local;  // relative to the parent's box (before its scroll offset)
+  QRectF base_local;
+  QRectF promoted_base_local, promoted_local;
+  [[nodiscard]] const QRectF& effective_local() const noexcept { return stacking_host_id != 0u ? promoted_local : local; }
+  host::StickyConstraint sticky{};
+  QPointF sticky_offset;
   host::Transform2D transform;  // `nv.transform`, composed into the node's `QSGTransformNode`
   bool top_layer = false;
   QPointF top_layer_pos;  // viewport origin when hoisted as an open top-layer overlay
   NodePaint paint;
   qreal opacity = 1.0;
+  bool display_none = false;
   bool visible = true;
   bool clips = false;  // `overflow` != visible, or a scroll container
 
@@ -114,37 +135,67 @@ inline void mark_children_dirty(QuickNodeView& v) noexcept {
   v.pick_order_dirty = true;
 }
 
-/// Paint order of siblings: z-index, then scene order.
+/// Paint order of siblings: CSS 2.1 Appendix E `paint_rank` (Step 8 above static at z=0),
+/// then Flexbox/Grid `order` when the parent is ordered, then scene order.
 [[nodiscard]] inline bool paints_before(const QuickNodeView* a, const QuickNodeView* b) noexcept {
-  return a->z != b->z ? a->z < b->z : a->order < b->order;
+  if (a->paint_rank != b->paint_rank) return a->paint_rank < b->paint_rank;
+  if (a->parent != nullptr && a->parent->ordered_container && a->layout_order != b->layout_order) {
+    return a->layout_order < b->layout_order;
+  }
+  return a->order < b->order;
 }
 
-/// Returns `true` when any non-top-layer child of `v` uses a non-normal `mix-blend-mode`.
+/// Refreshes `v.paint_rank`, `v.layout_order`, and `v.ordered_container`; returns `{parent_dirty, self_dirty}`.
+[[nodiscard]] inline std::pair<bool, bool> sync_quick_stacking(QuickNodeView& v, const host::SceneReader* sr,
+                                                               const host::SceneTables& tables, uint32_t idx) noexcept {
+  const int64_t next_rank = sr != nullptr ? host::classify_stacking_node(*sr, tables, idx).paint_rank() : int64_t{0};
+  const int32_t next_order = sr != nullptr ? host::node_layout_order(*sr, tables, idx) : 0;
+  const bool next_ordered = sr != nullptr && host::is_ordered_layout_container(*sr, tables, idx);
+  const bool p_dirty = v.synced && (v.paint_rank != next_rank || v.layout_order != next_order);
+  const bool s_dirty = v.synced && v.ordered_container != next_ordered;
+  v.paint_rank = next_rank; v.layout_order = next_order; v.ordered_container = next_ordered;
+  return {p_dirty, s_dirty};
+}
+
+/// Returns `true` when any non-top-layer painted child of `v` uses a non-normal `mix-blend-mode`.
 [[nodiscard]] inline bool quick_has_blended_child(const QuickNodeView& v) noexcept {
-  for (const QuickNodeView* c : v.children) {
+  const auto& list = !v.paint_order.empty() ? v.paint_order : v.children;
+  for (const QuickNodeView* c : list) {
     if (c != nullptr && !c->top_layer && c->paint.visual.mix_blend_mode != NV_BLEND_MODE_NORMAL) return true;
   }
   return false;
 }
 
+/// Returns `true` when any non-top-layer painted child of `v` carries `Visual::backdrop_filter`.
+[[nodiscard]] inline bool quick_has_backdrop_filter_child(const QuickNodeView& v) noexcept {
+  const auto& list = !v.paint_order.empty() ? v.paint_order : v.children;
+  for (const QuickNodeView* c : list) {
+    if (c != nullptr && !c->top_layer && !c->paint.visual.backdrop_filter.empty()) return true;
+  }
+  return false;
+}
+
 /// Returns `true` when `v` must composite itself + its subtree into one offscreen `QImage`
-/// (either `v` carries a `mask_image` or a direct child blends against `v`'s backdrop).
+/// (`mask_image`, `filter`, or a direct child using `mix-blend-mode` / `backdrop-filter`).
 [[nodiscard]] inline bool quick_captures_subtree(const QuickNodeView& v) noexcept {
-  return v.paint.visual.has_mask_image() || quick_has_blended_child(v);
+  return v.paint.visual.has_mask_image() || !v.paint.visual.filter.empty() ||
+         quick_has_blended_child(v) || quick_has_backdrop_filter_child(v);
 }
 
 /// Rasterizes `v` and its entire visible non-top-layer child subtree into one premultiplied HiDPI
 /// `QImage`, honoring child `mix-blend-mode` (including W3C HSL modes) and applying `v`'s own
-/// `mask_image` across the full subtree.
+/// `mask_image` across the full subtree. Writes the logical bounding rect into `*out_rect` if given.
 [[nodiscard]] QImage rasterize_quick_subtree_image(const QuickNodeView& v, qreal dpr,
-                                                   const QtPaintRegistry* components = nullptr);
+                                                   const QtPaintRegistry* components = nullptr,
+                                                   QRectF* out_rect = nullptr);
 
 /// Evaluates `v`'s 3D projective hit-test step under `parent_mat`. Returns `false` when the entire
 /// subtree is culled or uninvertible; sets `local`, `child_mat`, and `backface_culled` otherwise.
 inline bool pick_step_3d(const QuickNodeView& v, QPointF p, const host::Mat4& parent_mat, QPointF& local,
                          host::Mat4& child_mat, bool& backface_culled) noexcept {
-  const float w = static_cast<float>(v.local.width()), h = static_cast<float>(v.local.height());
-  const host::Mat4 shifted = parent_mat * host::Mat4::translation(static_cast<float>(v.local.x()), static_cast<float>(v.local.y()));
+  const QRectF& loc = v.effective_local();
+  const float w = static_cast<float>(loc.width()), h = static_cast<float>(loc.height());
+  const host::Mat4 shifted = parent_mat * host::Mat4::translation(static_cast<float>(loc.x()), static_cast<float>(loc.y()));
   const host::Mat4 own_mat = v.transform.has_transform_ops() ? shifted * v.transform.matrix_3d(w, h) : shifted;
   backface_culled = v.transform.is_backface_hidden() && own_mat.is_backface(w * 0.5f, h * 0.5f);
   if (backface_culled && !v.transform.is_preserve_3d()) return false;
@@ -202,6 +253,9 @@ class NvQtQuickItem::Impl final : public QtHost {
   void schedule_frame();
   /// Item-local origin of `v`'s box (ancestors' positions and scroll offsets applied).
   [[nodiscard]] QPointF origin_of(const QuickNodeView& v) const;
+  /// Synchronizes `v->native_item` transform, visibility, and opacity against ancestors (`QuickRaster.cpp`).
+  void sync_native_item_transform(QuickNodeView& v);
+  void sync_subtree_native_items(QuickNodeView& v);
   /// Deepest visible record under an item-local point, in reverse paint order.
   [[nodiscard]] QuickNodeView* pick(QPointF item_pos);
 
@@ -223,6 +277,10 @@ class NvQtQuickItem::Impl final : public QtHost {
   void cancel_scroll_snap(uint32_t node_id = 0u) noexcept;
   bool key(QKeyEvent& event);
   bool key_release(QKeyEvent& event);
+  bool handle_paste_shortcut(const QuickNodeView* focused, uint32_t flags);
+  void handle_selection_pointer(NvInteractionEvent kind, QPointF pos, uint64_t ts_us, bool is_touch,
+                                bool shift_extend = false);
+  bool handle_selection_key(const QKeyEvent& event);
   void ime(QInputMethodEvent& event);
   [[nodiscard]] QVariant ime_query(Qt::InputMethodQuery query) const;
   void set_focus(uint32_t id);
@@ -280,11 +338,18 @@ class NvQtQuickItem::Impl final : public QtHost {
   host::OverlayFocusRestore modal_focus_;
   bool settling_focus_ = false;    // `settle_overlay_focus` re-entrancy guard
   std::unordered_set<QuickNodeView*> scrollers_;
+  host::StickyScrollIndex sticky_index_;
+  std::unordered_set<uint32_t> promoted_nodes_, stacking_candidates_, comp_anim_sc_nodes_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> promoted_by_host_;
+  std::vector<uint32_t> stacking_candidates_scratch_;
+  std::unordered_set<QuickNodeView*> pending_paint_order_;
+  bool any_stacking_dirty_in_sync_ = false;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)
   std::unordered_map<uint32_t, QAccessible::Id> a11y_ids_;
   SceneGraphStats stats_;
   uint64_t frame_id_ = 0u;
+  size_t native_item_count_ = 0u;
   bool scene_changed_ = false;
   bool tearing_down_ = false;
 
@@ -293,13 +358,16 @@ class NvQtQuickItem::Impl final : public QtHost {
   std::vector<std::pair<uint32_t, uint8_t>> touches_;  // active (id, pointer_type) contacts (cancelled on ungrab)
   std::unordered_set<uint32_t> yielded_native_pointers_;
   bool mouse_pressed_ = false;           // a mouse button is down (an ungrab then cancels it)
+  host::CanvasTextSelection selection_;
+  std::vector<QuickNodeView*> sel_views_scratch_;
+  std::vector<host::SelectableTextNode> sel_nodes_scratch_;
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
   QTimer* scroll_settle_timer_ = nullptr;
   uint32_t pending_snap_node_ = 0u;
   uint32_t drag_snap_node_ = 0u;
 
   [[nodiscard]] bool is_node_focusable(const QuickNodeView& v) const noexcept {
-    if (v.disabled) return false;
+    if (!v.visible || v.disabled) return false;
     const uint32_t idx = host::node_index(v.id);
     return v.focusable || (idx < focusable_facts_.size() && focusable_facts_[idx] != 0u);
   }
@@ -330,7 +398,19 @@ class NvQtQuickItem::Impl final : public QtHost {
   }
 
  private:
+  void sync_stacking(QuickNodeView& v, uint32_t idx);
+  void sync_ordered_container(QuickNodeView& v, uint32_t idx);
+  void set_promoted_host(QuickNodeView& v, uint32_t next_host);
+  void forget_stacking_node(uint32_t nid, QuickNodeView* v);
+  void clear_stacking_state();
+  void begin_stacking_sync(const host::SceneReader& scene);
+  void schedule_paint_order(QuickNodeView& v);
+  void reconcile_stacking_promotions(const host::SceneReader& scene);
+  void rebuild_paint_order(QuickNodeView& host_view, const host::SceneReader* scene);
   void move_record(QuickNodeView& v, const host::NodeGeometry& node);
+  void refresh_sticky(QuickNodeView& v, uint32_t index);
+  void refresh_all_sticky(const host::SceneReader& scene);
+  void update_sticky_for_scroller(uint32_t scroller_id, float sx, float sy);
   void update_record(QuickNodeView& v, const host::NodeData& node);
   void rasterize(QuickNodeView& v, qreal dpr);
 };

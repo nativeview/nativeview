@@ -17,9 +17,97 @@ pub const ENV_SYSROOT: &str = "NV_CODEGEN_JS_SYSROOT";
 pub const ENV_RUNTIME_DIR: &str = "NV_CODEGEN_JS_RUNTIME_DIR";
 /// Optional override for the rustup nightly toolchain channel (defaults to `rust-toolchain.toml`).
 pub const ENV_TOOLCHAIN: &str = "NV_CODEGEN_JS_TOOLCHAIN";
+/// Standard library crates rebuilt under Cargo `-Zbuild-std` for size-optimized web builds
+/// (matching `hosts/web-shell/build.sh`).
+pub const BUILD_STD_CRATES: &str = "std,panic_abort";
+/// Cargo `-Zbuild-std-features` / `library/std` feature enabling size-oriented `core`/`alloc`
+/// algorithms (sort, fmt, etc.).
+pub const BUILD_STD_OPTIMIZE_FOR_SIZE_FEATURE: &str = "optimize_for_size";
 
 /// Fixed domain seed for `xxh64` sysroot cache keys (`"NVCGJS01"`).
 const SYSROOT_HASH_SEED: u64 = 0x4E56_4347_4A53_3031;
+
+/// Result of probing whether the active Rust toolchain can run `-Zbuild-std` with
+/// `optimize_for_size` (requires a nightly/dev `rustc` plus the `rust-src` component).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildStdSupport {
+    pub supported: bool,
+    pub reason: Option<String>,
+}
+
+/// Returns the canonical Cargo flags for rebuilding `std` with `optimize_for_size` on `wasm32`.
+#[must_use]
+pub const fn wasm_build_std_cargo_args() -> [&'static str; 2] {
+    [
+        "-Zbuild-std=std,panic_abort",
+        "-Zbuild-std-features=optimize_for_size",
+    ]
+}
+
+/// Probes whether the active `rustc` in `working_dir` supports `-Zbuild-std=std,panic_abort`
+/// with `-Zbuild-std-features=optimize_for_size`.
+pub fn probe_build_std_support(working_dir: &Path) -> BuildStdSupport {
+    let mut vv_cmd = Command::new("rustc");
+    if working_dir.is_dir() {
+        vv_cmd.current_dir(working_dir);
+    }
+    vv_cmd.arg("-vV");
+    let Ok(vv_out) = vv_cmd.output() else {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some("could not execute `rustc -vV`".to_owned()),
+        };
+    };
+    if !vv_out.status.success() {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some(format!("`rustc -vV` exited with {}", vv_out.status)),
+        };
+    }
+    let vv = String::from_utf8_lossy(&vv_out.stdout);
+    let is_nightly = vv
+        .lines()
+        .find_map(|line| line.strip_prefix("release:"))
+        .is_some_and(|rel| rel.contains("nightly") || rel.contains("dev"));
+    if !is_nightly {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some(
+                "active rustc is not a nightly toolchain (required for `-Zbuild-std`)".to_owned(),
+            ),
+        };
+    }
+
+    let mut sys_cmd = Command::new("rustc");
+    if working_dir.is_dir() {
+        sys_cmd.current_dir(working_dir);
+    }
+    sys_cmd.args(["--print", "sysroot"]);
+    let Ok(sys_out) = sys_cmd.output() else {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some("could not execute `rustc --print sysroot`".to_owned()),
+        };
+    };
+    if !sys_out.status.success() {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some(format!("`rustc --print sysroot` exited with {}", sys_out.status)),
+        };
+    }
+    let sysroot = PathBuf::from(String::from_utf8_lossy(&sys_out.stdout).trim());
+    let std_manifest = sysroot.join("lib/rustlib/src/rust/library/std/Cargo.toml");
+    if !std_manifest.is_file() {
+        return BuildStdSupport {
+            supported: false,
+            reason: Some(
+                "rust-src component is not installed (run `rustup component add rust-src`)"
+                    .to_owned(),
+            ),
+        };
+    }
+    BuildStdSupport { supported: true, reason: None }
+}
 
 /// Resolved locations of the `rustc-codegen-js` backend, runtime shim fragments, and sysroot tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,12 +232,13 @@ pub fn ensure_backend_dylib(paths: &JsCodegenPaths) -> Result<PathBuf, PackError
 }
 
 /// Ensures a cached `wasm32-unknown-unknown` sysroot matching `(rustc -vV, dylib, patches,
-/// emit_args)` exists under `<target_dir>/nv-codegen-js/sysroot-<hash16>/`.
+/// emit_args, optimize_std)` exists under `<target_dir>/nv-codegen-js/sysroot-<hash16>/`.
 pub fn ensure_cached_sysroot(
     paths: &JsCodegenPaths,
     dylib: &Path,
     target_dir: &Path,
     release: bool,
+    optimize_std: bool,
 ) -> Result<PathBuf, PackError> {
     if let Some(ref explicit) = paths.sysroot_override {
         let libdir = explicit.join("lib/rustlib/wasm32-unknown-unknown/lib");
@@ -175,7 +264,13 @@ pub fn ensure_cached_sysroot(
 
     let emit_args = emit_affecting_js_args(release);
     let rustc_vv = capture_rustc_version(paths.toolchain_channel.as_deref())?;
-    let key = compute_sysroot_cache_key(&rustc_vv, dylib, &cg_root.join("patches"), emit_args)?;
+    let key = compute_sysroot_cache_key(
+        &rustc_vv,
+        dylib,
+        &cg_root.join("patches"),
+        emit_args,
+        optimize_std,
+    )?;
 
     let cache_root = target_dir.join("nv-codegen-js");
     let sysroot_dir = cache_root.join(format!("sysroot-{key}"));
@@ -200,6 +295,7 @@ pub fn ensure_cached_sysroot(
     cmd.arg(script)
         .env("SKIP_BUILD", "1")
         .env("JS_EXTRA_ARGS", emit_args)
+        .env("JS_OPTIMIZE_FOR_SIZE", if optimize_std { "1" } else { "0" })
         .env("NV_CODEGEN_JS_DYLIB", dylib)
         .env("NV_CODEGEN_JS_SYSROOT_OUT", &sysroot_dir)
         .env("NV_CODEGEN_JS_STDLIB_OUT", &stdlib_dir)
@@ -241,6 +337,7 @@ fn compute_sysroot_cache_key(
     dylib: &Path,
     patches_dir: &Path,
     emit_args: &str,
+    optimize_std: bool,
 ) -> Result<String, PackError> {
     let dylib_bytes = fs::read(dylib).map_err(|e| {
         PackError::Message(format!(
@@ -274,6 +371,8 @@ fn compute_sysroot_cache_key(
 
     key_buf.push(0);
     key_buf.extend_from_slice(emit_args.as_bytes());
+    key_buf.push(0);
+    key_buf.push(u8::from(optimize_std));
 
     let digest = xxh64(&key_buf, SYSROOT_HASH_SEED);
     Ok(format!("{digest:016x}"))
@@ -428,15 +527,33 @@ mod tests {
         fs::create_dir_all(&patches).expect("mkdir patches");
         fs::write(patches.join("0001.patch"), b"diff a b").expect("write patch");
 
-        let k_dbg = compute_sysroot_cache_key("rustc 1.90", &dylib, &patches, "").expect("dbg");
+        let k_dbg =
+            compute_sysroot_cache_key("rustc 1.90", &dylib, &patches, "", false).expect("dbg");
         let k_rel = compute_sysroot_cache_key(
             "rustc 1.90",
             &dylib,
             &patches,
             "js-minify=on js-comments=off js-strip-locations=on",
+            false,
         )
         .expect("rel");
+        let k_rel_opt = compute_sysroot_cache_key(
+            "rustc 1.90",
+            &dylib,
+            &patches,
+            "js-minify=on js-comments=off js-strip-locations=on",
+            true,
+        )
+        .expect("rel_opt");
         assert_ne!(k_dbg, k_rel);
+        assert_ne!(k_rel, k_rel_opt);
         assert_eq!(k_dbg.len(), 16);
+        assert_eq!(
+            wasm_build_std_cargo_args(),
+            [
+                "-Zbuild-std=std,panic_abort",
+                "-Zbuild-std-features=optimize_for_size",
+            ]
+        );
     }
 }

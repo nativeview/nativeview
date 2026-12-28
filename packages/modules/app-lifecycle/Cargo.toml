@@ -1,0 +1,80 @@
+[package]
+name = "nativeview-app-lifecycle"
+version.workspace = true
+readme = "README.md"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Reactive foreground/background visibility, pagehide/pageshow bfcache, unsaved-work unload guards, and OS background task scheduling"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+
+[package.metadata.nativeview]
+spec = "src/spec.rs"
+host_module = "app_lifecycle"
+java_package = "io.github.nativeview.app_lifecycle"
+swift_target = "NativeViewAppLifecycleApple"
+
+[dependencies]
+nativeview-abi.workspace = true
+nativeview-hybrid-macros.workspace = true
+
+[build-dependencies]
+nativeview-codegen.workspace = true
+
+[dev-dependencies]
+nativeview-test-support.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion.workspace = true
+nativeview-workspace-hack.workspace = true
+
+[lints]
+workspace = true
+
+[[bench]]
+name = "lifecycle"
+harness = false
+
+[package.metadata.nativeview.direct_host]
+optional = true
+
+[package.metadata.nativeview.direct_host.linux]
+subdir = "app-lifecycle"
+guard_target = "nv_app_lifecycle_cxx"
+target = "nv::app_lifecycle_linux"
+raw_targets = ["nv_app_lifecycle_linux"]
+include = "<nv/app_lifecycle/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::AppLifecycleHostRegistration, nv::app_lifecycle::make_linux_host> app_lifecycle_;\n"
+set_sink = "    app_lifecycle_.set_event_sink(sink);\n"
+register = "    rc = app_lifecycle_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    app_lifecycle_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.windows]
+subdir = "app-lifecycle"
+guard_target = "nv_app_lifecycle_cxx"
+target = "nv::app_lifecycle_win"
+raw_targets = ["nv_app_lifecycle_win"]
+include = "<nv/app_lifecycle/provider.hpp>"
+members = "  nv::os_modules::ProviderBinding<nv::hybrid::AppLifecycleHostRegistration, nv::app_lifecycle::make_windows_host> app_lifecycle_;\n"
+set_sink = "    app_lifecycle_.set_event_sink(sink);\n"
+register = "    rc = app_lifecycle_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    app_lifecycle_.unregister();\n"
+
+[package.metadata.nativeview.direct_host.apple]
+subdir = "app-lifecycle"
+guard_target = "nv_app_lifecycle_cxx"
+target = "nv::app_lifecycle_apple"
+raw_targets = ["nv_app_lifecycle_apple"]
+include = "<nv/app_lifecycle/apple/host.generated.hpp>"
+members = "  NvDirectEventSink app_lifecycle_sink_{};\n"
+set_sink = "    app_lifecycle_sink_ = sink;\n"
+register = "    rc = nv::app_lifecycle::bind_apple(reg, unreg, wire, app_lifecycle_sink_);\n    if (rc < 0) return rc;\n"
+unregister = "    nv::app_lifecycle::unbind_apple();\n"

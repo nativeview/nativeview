@@ -136,7 +136,7 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Home), None, none)
         .unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 0);
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Delete), None, none)
         .unwrap());
@@ -146,7 +146,7 @@ fn keyboard_editing_supports_utf8_navigation_backspace_delete_select_all_and_sub
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::ArrowRight), None, none)
         .unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, 1);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 1);
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::End), None, none)
         .unwrap());
@@ -211,7 +211,7 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
         .unwrap());
     assert_eq!(ti.focus_state().ime_preedit.as_deref(), None);
     assert_eq!(session.app().title_value, "NV 漢字");
-    assert_eq!(ti.focus_state().caret_byte_index, "NV 漢字".len());
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), "NV 漢字".len());
 
     // Cmd+K while focused forwards binary keydown shortcut instead of typing 'k'.
     assert!(session
@@ -246,13 +246,13 @@ fn uncontrolled_text_input_updates_value_and_caret_locally() {
         .handle_keyboard_input(&Key::Character("hi".into()), Some("hi"), none)
         .unwrap());
     assert_eq!(session.backend().editable_node_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("hi"));
-    assert_eq!(ti.focus_state().caret_byte_index, 2);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 2);
 
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none)
         .unwrap());
     assert_eq!(session.backend().editable_node_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("h"));
-    assert_eq!(ti.focus_state().caret_byte_index, 1);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 1);
 }
 
 #[test]
@@ -476,9 +476,9 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
     ti.set_caret_and_selection(session.store(), end, end);
     assert!(!session.handle_keyboard_input(&Key::Character("z".into()), Some("z"), none).unwrap());
     assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none).unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, end);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), end);
     assert!(session.handle_keyboard_input(&Key::Named(NamedKey::Home), None, none).unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, 0);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), 0);
     assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Delete), None, none).unwrap());
     assert!(!session.handle_keyboard_input(&Key::Character("v".into()), None, cmd).unwrap());
     assert!(!session.handle_ime(&Ime::Preedit("にほん".into(), Some((0, 9)))).unwrap());
@@ -487,7 +487,7 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
 
     // Navigation, SelectAll, and Copy still work, while Cut is ignored.
     assert!(session.handle_keyboard_input(&Key::Named(NamedKey::End), None, none).unwrap());
-    assert_eq!(ti.focus_state().caret_byte_index, end);
+    assert_eq!(ti.focus_state().caret_byte_index.raw(), end);
     assert!(session.handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, ModifiersState::SHIFT).unwrap());
     assert_eq!(session.selected_text().as_deref(), Some("3"));
     assert!(session.handle_keyboard_input(&Key::Character("a".into()), None, cmd).unwrap());

@@ -1,5 +1,6 @@
 //! Layout-table CSS declaration emission for [`RowPatchView`].
 
+use nativeview_abi::num::write_i64;
 use nativeview_abi::EdgeInsets;
 use nativeview_store::{prop_written, Length, Word};
 use nativeview_tables::tables::{
@@ -325,6 +326,11 @@ pub(super) fn emit_layout_decls(
     if prop_written(lm, Layout::FLEX_BASIS) {
         out.push_str("flex-basis:");
         write_compact_length_with_calc(Layout::FLEX_BASIS.get(lw), calc_table, out);
+        out.push(';');
+    }
+    if prop_written(lm, Layout::ORDER) {
+        out.push_str("order:");
+        write_i64(out, i64::from(Layout::ORDER.get(lw)));
         out.push(';');
     }
     if prop_written(lm, Layout::ASPECT_RATIO)

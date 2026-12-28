@@ -2,15 +2,16 @@
 //! strict visual-bounds per-run hit-testing (never clamping trailing whitespace).
 
 use nativeview_abi::{
-    NodeId, NvFontSetting, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
-    NV_LINE_HEIGHT_PERCENT,
+    NodeId, NvFontSetting, NvTextParagraphView, NvTextRun, TextRunFlags,
+    NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS,
 };
 use nativeview_store::{Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, TextDecoration, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, TextDecoration, TextWrap, WhiteSpace, WordBreak,
 };
 
 use crate::measure::{HeuristicTextMeasurer, TextMeasurer, TextStyle};
+pub use super::overflow::heuristic_layout_paragraph_placeholders;
 
 /// Safely extracts the UTF-8 paragraph text slice from `view` (`""` if null/empty/invalid).
 #[inline]
@@ -128,6 +129,13 @@ pub fn paragraph_wraps(white_space: u8) -> bool {
     )
 }
 
+/// Returns `true` when raw `WhiteSpace` and `TextWrap` bytes permit soft line wrapping.
+#[inline]
+pub fn paragraph_wraps_with(white_space: u8, text_wrap: u8) -> bool {
+    paragraph_wraps(white_space)
+        && TextWrap::from_word(u32::from(text_wrap)) != TextWrap::NoWrap
+}
+
 /// Reconstructs a [`TextStyle<&str>`] from a single-run [`NvTextParagraphView`].
 #[inline]
 pub fn single_run_text_style<'a>(
@@ -148,6 +156,7 @@ pub fn single_run_text_style<'a>(
         letter_spacing: run.letter_spacing,
         line_height,
         white_space: WhiteSpace::from_word(u32::from(view.white_space)),
+        text_wrap: TextWrap::from_word(u32::from(view.text_wrap)),
         word_break: WordBreak::from_word(u32::from(view.word_break)),
         overflow_wrap: OverflowWrap::from_word(u32::from(view.overflow_wrap)),
         text_align: TextAlign::from_word(u32::from(view.text_align)),
@@ -178,7 +187,7 @@ pub fn default_measure_paragraph<M: TextMeasurer + ?Sized>(
     if text.is_empty() || runs.is_empty() {
         return (0.0, 0.0);
     }
-    if runs.len() == 1 {
+    if runs.len() == 1 && !runs[0].run_flags.contains(TextRunFlags::PLACEHOLDER) {
         let style = single_run_text_style(view, &runs[0]);
         return measurer.measure(text, &style, max_width);
     }
@@ -186,7 +195,7 @@ pub fn default_measure_paragraph<M: TextMeasurer + ?Sized>(
 }
 
 #[inline]
-fn run_metrics(run: &NvTextRun) -> (f32, f32) {
+pub(super) fn run_metrics(run: &NvTextRun) -> (f32, f32) {
     let fs = sanitize_run_font_size(run.font_size);
     if fs == 0.0 {
         return (0.0, 0.0);
@@ -202,6 +211,39 @@ fn run_metrics(run: &NvTextRun) -> (f32, f32) {
     (char_w, line_h)
 }
 
+/// Deterministic first-line alphabetic baseline from the content-box top for `view` (matching
+/// [`crate::text_metrics::default_measure_metrics`]), or `None` when empty.
+pub fn default_paragraph_first_baseline(view: &NvTextParagraphView, height: f32) -> Option<f32> {
+    let text = paragraph_text_str(view);
+    let runs = paragraph_runs(view);
+    if text.is_empty() || runs.is_empty() || !height.is_finite() || height <= 0.0 {
+        return None;
+    }
+    let mut best_baseline = 0.0f32;
+    let mut best_lh = 0.0f32;
+    for run in runs {
+        let slice = run_text_slice(text, run);
+        if run.run_flags.contains(TextRunFlags::PLACEHOLDER) {
+            let ph = if run.line_height.is_finite() && run.line_height > 0.0 { run.line_height } else { 0.0 };
+            if ph > best_lh {
+                best_lh = ph;
+                best_baseline = ph;
+            }
+            continue;
+        }
+        let fs = sanitize_run_font_size(run.font_size);
+        let lh = run_line_height_points(run).unwrap_or(fs * HeuristicTextMeasurer::LINE_HEIGHT_FACTOR);
+        if lh > best_lh {
+            best_lh = lh;
+            best_baseline = ((lh - fs) * 0.5 + fs * 0.80).clamp(0.0, lh);
+        }
+        if slice.contains('\n') {
+            break;
+        }
+    }
+    (best_lh > 0.0).then_some(best_baseline.min(height))
+}
+
 /// Deterministic cross-platform multi-run paragraph measurement matching [`HeuristicTextMeasurer`].
 pub fn heuristic_measure_paragraph(
     view: &NvTextParagraphView,
@@ -212,12 +254,17 @@ pub fn heuristic_measure_paragraph(
     if text.is_empty() || runs.is_empty() {
         return (0.0, 0.0);
     }
+    if (view.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) != 0
+        || runs.iter().any(|r| r.run_flags.contains(TextRunFlags::PLACEHOLDER))
+    {
+        return super::overflow::heuristic_measure_paragraph_placeholders(view, max_width);
+    }
     if runs.len() == 1 {
         let style = single_run_text_style(view, &runs[0]);
         return HeuristicTextMeasurer.measure(text, &style, max_width);
     }
 
-    let para_wraps = paragraph_wraps(view.white_space);
+    let para_wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
     let max_lines = view.max_lines;
     let effective_mw = if para_wraps { max_width } else { None };
     if let Some(mw) = effective_mw
@@ -311,7 +358,7 @@ pub fn heuristic_measure_paragraph(
 }
 
 #[inline]
-fn line_align_offset(align: TextAlign, box_width: f32, line_w: f32) -> f32 {
+pub(super) fn line_align_offset(align: TextAlign, box_width: f32, line_w: f32) -> f32 {
     if box_width <= 0.0 || line_w >= box_width {
         return 0.0;
     }
@@ -346,7 +393,7 @@ pub fn heuristic_hit_test_paragraph(
         return None;
     }
 
-    let para_wraps = paragraph_wraps(view.white_space);
+    let para_wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
     let wrap_mw = if para_wraps && box_width > 0.0 {
         Some((box_width, (box_width * 1e-5).max(1e-5)))
     } else {
@@ -494,7 +541,7 @@ pub fn heuristic_paragraph_run_bounds(
         return None;
     }
 
-    let para_wraps = paragraph_wraps(view.white_space);
+    let para_wraps = paragraph_wraps_with(view.white_space, view.text_wrap);
     let wrap_mw = if para_wraps && box_width > 0.0 {
         Some((box_width, (box_width * 1e-5).max(1e-5)))
     } else {

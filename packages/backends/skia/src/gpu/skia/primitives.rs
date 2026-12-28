@@ -23,7 +23,7 @@ use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_fro
 /// Returns `(geom_scale, min_axis_scale)` of `canvas`'s current local-to-device 2D affine CTM.
 /// Delegates to [`linear_ctm_scales`] (`sx.sqrt() * sy.sqrt()`) to avoid `sx * sy` overflow.
 #[inline]
-fn ctm_blur_scales(canvas: &Canvas) -> (f32, f32) {
+fn ctm_gaussian_scales(canvas: &Canvas) -> (f32, f32) {
     let m = canvas.local_to_device_as_3x3();
     linear_ctm_scales(&[m.scale_x(), m.skew_y(), m.skew_x(), m.scale_y(), 0.0, 0.0])
 }
@@ -34,14 +34,7 @@ pub fn rect_is_valid(rect: LayoutRect) -> bool {
     rect.is_finite_non_empty()
 }
 
-#[inline]
-pub(crate) fn safe_radius(radius: f32) -> f32 {
-    if radius.is_finite() {
-        radius.max(0.0)
-    } else {
-        0.0
-    }
-}
+pub(crate) use nativeview_abi::finite_non_neg_f32 as safe_radius;
 
 pub(crate) struct FramePaints {
     pub(crate) fill: Paint,
@@ -278,7 +271,7 @@ pub(crate) fn draw_shadow_cached(
     let (ctm_scale, _) = linear_ctm_scales(&ctm);
     if let Some(phys_sigma) = physical_blur_sigma(blur_radius, ctm_scale) {
         let logical_sigma = phys_sigma / ctm_scale;
-        shadow_paint.set_mask_filter(caches.get_or_create_blur_filter(logical_sigma));
+        shadow_paint.set_mask_filter(caches.get_or_create_gaussian_filter(logical_sigma));
     } else {
         shadow_paint.set_mask_filter(None);
     }
@@ -314,7 +307,7 @@ pub(crate) fn draw_inset_shadow_cached(
     if color.a == 0 {
         return;
     }
-    let (ctm_scale, min_axis_scale) = ctm_blur_scales(canvas);
+    let (ctm_scale, min_axis_scale) = ctm_gaussian_scales(canvas);
     if ctm_scale <= 0.0 {
         return;
     }
@@ -371,7 +364,7 @@ pub(crate) fn draw_inset_shadow_cached(
     shadow_paint.set_color(to_skia_color(color));
     if let Some(sigma) = phys_sigma {
         let logical_sigma = sigma / ctm_scale;
-        shadow_paint.set_mask_filter(caches.get_or_create_blur_filter(logical_sigma));
+        shadow_paint.set_mask_filter(caches.get_or_create_gaussian_filter(logical_sigma));
     } else {
         shadow_paint.set_mask_filter(None);
     }

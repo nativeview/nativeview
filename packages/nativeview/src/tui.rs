@@ -15,7 +15,7 @@ use nativeview_svg_tui::SvgTuiCache;
 use nativeview_view::View;
 
 pub use nativeview_backend_tui::ScreenMode;
-pub use nativeview_tui_app::{TuiAppOptions, TuiSnapshot};
+pub use nativeview_tui_app::{ScreenReaderMode, TuiAppOptions, TuiSnapshot};
 
 /// Installs or clears the process-wide wake sink triggered when an async `ImageTuiSystem`
 /// background fetch/decode finishes.

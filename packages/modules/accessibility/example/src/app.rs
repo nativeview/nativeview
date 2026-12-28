@@ -97,22 +97,23 @@ fn data_row_view(row_idx: usize, state: LocalSignal<A11yShowcaseState>) -> AnyVi
     let latency_test_id = format!("a11y-cell-{row_idx}-latency");
 
     let row_meta = table_fn(move |tx, node| {
-        tx.edit::<TableSemantics>(node).row_index(aria_row);
+        tx.edit::<TableSemantics>(node)
+            .row_index(nativeview_accessibility::AriaTableIndex(aria_row));
     });
     let col1_meta = table_fn(move |tx, node| {
         tx.edit::<TableSemantics>(node)
-            .row_index(aria_row)
-            .col_index(1);
+            .row_index(nativeview_accessibility::AriaTableIndex(aria_row))
+            .col_index(nativeview_accessibility::AriaTableIndex(1));
     });
     let col2_meta = table_fn(move |tx, node| {
         tx.edit::<TableSemantics>(node)
-            .row_index(aria_row)
-            .col_index(2);
+            .row_index(nativeview_accessibility::AriaTableIndex(aria_row))
+            .col_index(nativeview_accessibility::AriaTableIndex(2));
     });
     let col3_meta = table_fn(move |tx, node| {
         tx.edit::<TableSemantics>(node)
-            .row_index(aria_row)
-            .col_index(3);
+            .row_index(nativeview_accessibility::AriaTableIndex(aria_row))
+            .col_index(nativeview_accessibility::AriaTableIndex(3));
     });
 
     AnyView::new(view! {
@@ -171,20 +172,25 @@ pub fn AccessibilityShowcaseApp() -> impl View {
         tx.edit::<TableSemantics>(node).row_count(4).col_count(3);
     });
     let header_row_meta = table_fn(|tx, node| {
-        tx.edit::<TableSemantics>(node).row_index(1);
+        tx.edit::<TableSemantics>(node)
+            .row_index(nativeview_accessibility::AriaTableIndex(1));
     });
     let svc_col_meta = table_fn(|tx, node| {
-        tx.edit::<TableSemantics>(node).row_index(1).col_index(1);
+        tx.edit::<TableSemantics>(node)
+            .row_index(nativeview_accessibility::AriaTableIndex(1))
+            .col_index(nativeview_accessibility::AriaTableIndex(1));
     });
     let status_col_meta = table_fn(|tx, node| {
-        tx.edit::<TableSemantics>(node).row_index(1).col_index(2);
+        tx.edit::<TableSemantics>(node)
+            .row_index(nativeview_accessibility::AriaTableIndex(1))
+            .col_index(nativeview_accessibility::AriaTableIndex(2));
     });
     let latency_col_meta = table_effect(
         move || state.get().sort,
         |tx, node, &sort| {
             tx.edit::<TableSemantics>(node)
-                .row_index(1)
-                .col_index(3)
+                .row_index(nativeview_accessibility::AriaTableIndex(1))
+                .col_index(nativeview_accessibility::AriaTableIndex(3))
                 .sort(Some(sort));
         },
     );

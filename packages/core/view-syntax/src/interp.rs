@@ -1,8 +1,8 @@
 //! String literal unescaping and interpolation analyzer distinguishing static literals,
 //! reactive interpolations, and local eager formatting.
 
-use crate::lexer::{Lex, LexTables};
 use crate::SyntaxError;
+use crate::lexer::{Lex, LexTables};
 
 /// Syntactic shape of one `{...}` interpolation expression inside a `view!` string literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,9 +315,8 @@ pub fn analyze_unescaped_template(s: &str) -> Result<StringAnalysis, SyntaxError
                     parts.push(InterpPart::Literal(core::mem::take(&mut lit_buf)));
                 }
                 let start = i + 1;
-                let close = find_matching_interp_close(s, start).ok_or_else(|| {
-                    SyntaxError::new(i, "unclosed `{` in string interpolation")
-                })?;
+                let close = find_matching_interp_close(s, start)
+                    .ok_or_else(|| SyntaxError::new(i, "unclosed `{` in string interpolation"))?;
                 let inner = &s[start..close];
                 let slot = parse_interp_slot(inner, i)?;
                 parts.push(InterpPart::Expr(slot));
@@ -459,7 +458,12 @@ pub fn unescape_rust_string(raw: &str, is_raw: bool) -> Result<String, SyntaxErr
                     .ok_or_else(|| SyntaxError::new(0, "invalid unicode scalar in \\u{...}"))?;
                 out.push(scalar);
             }
-            _ => return Err(SyntaxError::new(0, "unknown escape sequence in string literal")),
+            _ => {
+                return Err(SyntaxError::new(
+                    0,
+                    "unknown escape sequence in string literal",
+                ));
+            }
         }
     }
     Ok(out)

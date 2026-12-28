@@ -135,13 +135,27 @@ async function verifyBuiltEsmOutputs(workRoot, expectedVersion) {
     "rn-kit NV_REACT_NATIVE_KIT_VERSION must match package.json version",
   );
 
-  // 3. @nativeview/nitro-ui: version constant matches package.json.
+  // 3. @nativeview/nitro-ui: version + NitroUI 0.6.1 SDK constants & nitro-links helper.
   const nitroMod = await import(pathToFileURL(path.join(workRoot, "hosts/nitro-ui-kit/dist/index.js")).href);
   assert.equal(
     nitroMod.NV_NITRO_UI_KIT_VERSION,
     expectedVersion,
     "nitro-ui-kit NV_NITRO_UI_KIT_VERSION must match package.json version",
   );
+  assert.equal(
+    nitroMod.NV_NITRO_UI_SDK_VERSION,
+    "0.6.1",
+    "nitro-ui-kit NV_NITRO_UI_SDK_VERSION must target margelo/nitro-ui 0.6.1",
+  );
+  assert.equal(typeof nitroMod.openNitroLink, "function", "nitro-ui-kit must export openNitroLink");
+  const openedUrls = [];
+  const fakeLinks = { openURL: async (url) => { openedUrls.push(url); } };
+  assert.equal(await nitroMod.openNitroLink(fakeLinks, "https://nativeview.org/docs"), true);
+  assert.equal(await nitroMod.openNitroLink(fakeLinks, "   "), false);
+  assert.equal(await nitroMod.openNitroLink(fakeLinks, "not-a-scheme"), false);
+  assert.deepEqual(openedUrls, ["https://nativeview.org/docs"], "openNitroLink must forward valid URLs to Linking.openURL");
+  const failingLinks = { openURL: async () => { throw new Error("unhandled scheme"); } };
+  assert.equal(await nitroMod.openNitroLink(failingLinks, "nv-unhandled://open"), false, "openNitroLink must catch openURL rejections and return false");
 }
 
 async function verifyRnKitNativeManifests(repoRoot) {
@@ -175,6 +189,34 @@ async function verifyRnKitNativeManifests(repoRoot) {
 
 function verifyNitroKitNativeManifests(repoRoot) {
   const nitroDir = path.join(repoRoot, "hosts/nitro-ui-kit");
+
+  const nitroPkg = readJson(path.join(nitroDir, "package.json"));
+  assert.equal(
+    nitroPkg.peerDependencies?.["nitro-ui-renderer"],
+    ">=0.6.1",
+    "nitro-ui-kit peerDependencies.nitro-ui-renderer must be >=0.6.1",
+  );
+  assert.equal(
+    nitroPkg.peerDependencies?.["nitro-links"],
+    ">=0.6.1",
+    "nitro-ui-kit peerDependencies.nitro-links must be >=0.6.1",
+  );
+  assert.ok(
+    typeof nitroPkg.devDependencies?.typescript === "string" && nitroPkg.devDependencies.typescript.length > 0,
+    "nitro-ui-kit package.json must declare typescript in devDependencies for standalone builds",
+  );
+  const examplePkg = readJson(path.join(nitroDir, "example/package.json"));
+  for (const dep of ["nitro-ui-cli", "nitro-ui-core", "nitro-ui-renderer", "nitro-links"]) {
+    assert.equal(
+      examplePkg.dependencies?.[dep],
+      "0.6.1",
+      `nitro-ui-kit example dependency ${dep} must be pinned to 0.6.1`,
+    );
+  }
+  for (const plat of ["ios", "android"]) {
+    const cfg = readJson(path.join(nitroDir, `example/${plat}/nitro-ui.json`));
+    assert.equal(cfg.sdkVersion, "0.6.1", `nitro-ui-kit example/${plat}/nitro-ui.json sdkVersion must be 0.6.1`);
+  }
 
   const nitroJson = readJson(path.join(nitroDir, "nitro.json"));
   assert.equal(nitroJson.environment, "bare", "nitro.json environment must be bare");

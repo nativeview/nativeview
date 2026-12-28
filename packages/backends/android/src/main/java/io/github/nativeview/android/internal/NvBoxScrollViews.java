@@ -8,6 +8,8 @@ import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
+import io.github.nativeview.host.generated.NvMaskImageView;
+
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntUnaryOperator;
@@ -17,13 +19,43 @@ import java.util.function.Predicate;
 final class NvBoxScrollViews {
     private NvBoxScrollViews() {}
 
-    /** Scroller touch: clip-path and border_shape gate the down, then pointer-events routing. */
+    private static final class ScrollMaskState {
+        final NvViewBlendMask.MaskHelper helper = new NvViewBlendMask.MaskHelper();
+        NvMaskImageView image;
+        float density = 1f;
+
+        void set(View v, NvMaskImageView mask, float d) {
+            image = mask;
+            density = Float.isFinite(d) && d > 0f ? d : 1f;
+            helper.set(v, mask, density);
+        }
+
+        void draw(View v, Canvas c, Consumer<Canvas> body) {
+            helper.draw(v, c, v.getScrollX(), v.getScrollY(), body);
+        }
+    }
+
+    private static boolean interceptScrollTouch(
+            NvScrollSettleHelper settle, MotionEvent ev,
+            Predicate<MotionEvent> superIntercept, Runnable onIntercepted) {
+        settle.onInterceptDown(ev);
+        final boolean intercepted = superIntercept.test(ev);
+        if (intercepted && onIntercepted != null) onIntercepted.run();
+        return intercepted;
+    }
+
+    /** Scroller touch: clip-path, cutout mask, and border_shape gate the down, then pointer-events routing. */
     static boolean dispatchScrollerTouch(ViewGroup v, NvBoxViews.ClipShapeHelper clip, NvBoxPainter box,
+            NvMaskImageView mask, float maskDensity,
             boolean pointerEventsNone, MotionEvent ev, Predicate<MotionEvent> superTouch) {
         if (!clip.containsTouch(v, ev)) return false;
-        if (box != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
-                && !box.outline().contains(ev.getX(), ev.getY(), v.getWidth(), v.getHeight())) {
-            return false;
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (!NvMaskPainter.containsPoint(mask, ev.getX(), ev.getY(), v.getWidth(), v.getHeight(), maskDensity)) {
+                return false;
+            }
+            if (box != null && !box.outline().contains(ev.getX(), ev.getY(), v.getWidth(), v.getHeight())) {
+                return false;
+            }
         }
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(v, ev) : superTouch.test(ev);
     }
@@ -36,7 +68,8 @@ final class NvBoxScrollViews {
         private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw);
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
-        private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
+        private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
+        private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
         private final NvBoxContour paddingBox = new NvBoxContour();
@@ -46,10 +79,14 @@ final class NvBoxScrollViews {
         private Runnable onNativeScrollIntercepted;
 
         NvScrollView(Context c) { super(c); }
-        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public void setPointerEventsNone(boolean none) {
+            pointerEventsNone = none;
+            if (!none) NvBoxViews.clearPointerNoneTarget(this);
+        }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
+        @Override public void setMaskImage(NvMaskImageView mask) { maskState.set(this, mask, 1f); }
+        @Override public void setMaskImage(NvMaskImageView mask, float density) { maskState.set(this, mask, density); }
         @Override public void setBoxClip(NvBoxPainter next, boolean clips) {
             if (box != next) invalidate();
             box = next;
@@ -67,13 +104,12 @@ final class NvBoxScrollViews {
             if (t >= 0) { smoothScrollTo(getScrollX(), t); settle.armSettle(); } else super.fling(velocityY);
             if (onFling != null) onFling.accept(velocityY);
         }
-        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            settle.onInterceptDown(ev);
-            final boolean intercepted = super.onInterceptTouchEvent(ev);
-            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
-            return intercepted;
+        @Override protected void onDetachedFromWindow() {
+            NvBoxViews.clearPointerNoneTarget(this);
+            settle.cancel();
+            super.onDetachedFromWindow();
         }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return interceptScrollTouch(settle, ev, superIntercept, onNativeScrollIntercepted); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             final int act = ev.getActionMasked();
@@ -86,9 +122,9 @@ final class NvBoxScrollViews {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
             }
-            return dispatchScrollerTouch(this, clipHelper, box, pointerEventsNone, ev, superTouch);
+            return dispatchScrollerTouch(this, clipHelper, box, maskState.image, maskState.density, pointerEventsNone, ev, superTouch);
         }
-        @Override public void draw(Canvas c) { maskHelper.draw(this, c, getScrollX(), getScrollY(), drawClipped); }
+        @Override public void draw(Canvas c) { maskState.draw(this, c, drawClipped); }
         @Override protected void dispatchDraw(Canvas c) { NvBoxViews.drawBoxClipped(this, c, box, paddingBox, superDispatch); }
     }
 
@@ -100,7 +136,8 @@ final class NvBoxScrollViews {
         private final Consumer<Canvas> drawClipped = c -> clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw);
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
-        private final NvViewBlendMask.MaskHelper maskHelper = new NvViewBlendMask.MaskHelper();
+        private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
+        private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
         private final NvBoxContour paddingBox = new NvBoxContour();
@@ -111,10 +148,14 @@ final class NvBoxScrollViews {
         private float downX, downY;
 
         NvHorizontalScrollView(Context c) { super(c); }
-        @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
+        @Override public void setPointerEventsNone(boolean none) {
+            pointerEventsNone = none;
+            if (!none) NvBoxViews.clearPointerNoneTarget(this);
+        }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
-        @Override public void setMaskImage(io.github.nativeview.host.generated.NvMaskImageView mask) { maskHelper.set(this, mask); }
+        @Override public void setMaskImage(NvMaskImageView mask) { maskState.set(this, mask, 1f); }
+        @Override public void setMaskImage(NvMaskImageView mask, float density) { maskState.set(this, mask, density); }
         @Override public void setBoxClip(NvBoxPainter next, boolean clips) {
             if (box != next) invalidate();
             box = next;
@@ -132,13 +173,12 @@ final class NvBoxScrollViews {
             if (t >= 0) { smoothScrollTo(t, getScrollY()); settle.armSettle(); } else super.fling(velocityX);
             if (onFling != null) onFling.accept(velocityX);
         }
-        @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
-            settle.onInterceptDown(ev);
-            final boolean intercepted = super.onInterceptTouchEvent(ev);
-            if (intercepted && onNativeScrollIntercepted != null) onNativeScrollIntercepted.run();
-            return intercepted;
+        @Override protected void onDetachedFromWindow() {
+            NvBoxViews.clearPointerNoneTarget(this);
+            settle.cancel();
+            super.onDetachedFromWindow();
         }
+        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return interceptScrollTouch(settle, ev, superIntercept, onNativeScrollIntercepted); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             final int act = ev.getActionMasked();
@@ -156,9 +196,9 @@ final class NvBoxScrollViews {
                     getParent().requestDisallowInterceptTouchEvent(false);
                 }
             }
-            return dispatchScrollerTouch(this, clipHelper, box, pointerEventsNone, ev, superTouch);
+            return dispatchScrollerTouch(this, clipHelper, box, maskState.image, maskState.density, pointerEventsNone, ev, superTouch);
         }
-        @Override public void draw(Canvas c) { maskHelper.draw(this, c, getScrollX(), getScrollY(), drawClipped); }
+        @Override public void draw(Canvas c) { maskState.draw(this, c, drawClipped); }
         @Override protected void dispatchDraw(Canvas c) { NvBoxViews.drawBoxClipped(this, c, box, paddingBox, superDispatch); }
     }
 }

@@ -5,12 +5,34 @@ import NativeViewHost
 import NativeViewHostAbi
 import SwiftUI
 
+private protocol NvBlendModeTarget {
+    static var normal: Self { get }
+    static var multiply: Self { get }
+    static var screen: Self { get }
+    static var overlay: Self { get }
+    static var darken: Self { get }
+    static var lighten: Self { get }
+    static var colorDodge: Self { get }
+    static var colorBurn: Self { get }
+    static var hardLight: Self { get }
+    static var softLight: Self { get }
+    static var difference: Self { get }
+    static var exclusion: Self { get }
+    static var hue: Self { get }
+    static var saturation: Self { get }
+    static var color: Self { get }
+    static var luminosity: Self { get }
+    static var plusLighter: Self { get }
+}
+
+extension GraphicsContext.BlendMode: NvBlendModeTarget {}
+extension SwiftUI.BlendMode: NvBlendModeTarget {}
+
 /// Renders `Visual::mix_blend_mode` (`BlendMode`) and `Visual::mask_image` (`nv.res.mask_image`)
 /// on SwiftUI `GraphicsContext` and `View` surfaces with full 17-mode CSS parity and Rec.709
 /// premultiplied luminance-to-alpha masking.
 public enum NvBlendMask {
-    /// Maps all 17 CSS/IR `NvBlendMode` values to `GraphicsContext.BlendMode`.
-    public static func graphicsBlendMode(_ mode: NvBlendMode) -> GraphicsContext.BlendMode {
+    private static func mapBlendMode<M: NvBlendModeTarget>(_ mode: NvBlendMode) -> M {
         switch mode {
         case .normal: .normal
         case .multiply: .multiply
@@ -30,40 +52,46 @@ public enum NvBlendMask {
         case .luminosity: .luminosity
         case .plusLighter: .plusLighter
         }
+    }
+
+    /// Maps all 17 CSS/IR `NvBlendMode` values to `GraphicsContext.BlendMode`.
+    public static func graphicsBlendMode(_ mode: NvBlendMode) -> GraphicsContext.BlendMode {
+        mapBlendMode(mode)
     }
 
     /// Maps all 17 CSS/IR `NvBlendMode` values to SwiftUI `View.blendMode(_:)`.
     public static func swiftUIBlendMode(_ mode: NvBlendMode) -> SwiftUI.BlendMode {
-        switch mode {
-        case .normal: .normal
-        case .multiply: .multiply
-        case .screen: .screen
-        case .overlay: .overlay
-        case .darken: .darken
-        case .lighten: .lighten
-        case .colorDodge: .colorDodge
-        case .colorBurn: .colorBurn
-        case .hardLight: .hardLight
-        case .softLight: .softLight
-        case .difference: .difference
-        case .exclusion: .exclusion
-        case .hue: .hue
-        case .saturation: .saturation
-        case .color: .color
-        case .luminosity: .luminosity
-        case .plusLighter: .plusLighter
-        }
+        mapBlendMode(mode)
     }
 
-    /// A mask ready to paint: SwiftUI gradients own their stops, so nothing keeps the scene's bytes.
+    /// A mask ready to paint: SwiftUI gradients and cutout paths own their values, so nothing keeps the scene's bytes.
     enum Mask {
         case linear(angleDeg: Float, Gradient)
         case radial(cx: Float, cy: Float, rx: Float, ry: Float, Gradient)
         case conic(cx: Float, cy: Float, startAngleRad: Float, Gradient)
         /// `nil` when the image cannot be loaded.
         case image(CGImage?)
+        /// Subtractive shape cutouts (`NV_MASK_IMAGE_TAG_CUTOUT`): zero isolation layer, pure inverse clips.
+        case cutout(paths: [Path], clipToBox: Bool)
 
-        init(_ m: NvMaskImageView) {
+        var isCutout: Bool {
+            if case .cutout = self { return true }
+            return false
+        }
+
+        init(_ m: NvMaskImageView, rect: CGRect) {
+            if m.tag == nvMaskImageTagCutout {
+                var paths: [Path] = []
+                paths.reserveCapacity(Int(m.cutoutCount))
+                for idx in 0..<Int(m.cutoutCount) {
+                    let raw = m.cutoutShapeBytes(idx)
+                    if NvBoxShape.isActive(raw), let p = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) {
+                        paths.append(p)
+                    }
+                }
+                self = .cutout(paths: paths, clipToBox: (m.cutoutFlags & nvMaskCutoutFlagClipToBox) != 0)
+                return
+            }
             let luminance = m.mode == nvMaskModeLuminance
             if m.tag == nvMaskImageTagImage {
                 self = .image(NvBlendMask.loadMaskCGImage(uri: m.uri, luminance: luminance))
@@ -82,14 +110,14 @@ public enum NvBlendMask {
     }
 
     /// `Visual::mask_image` (`nv.res.mask_image`) of node slot `i`.
-    static func resolveMaskImage(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Mask? {
+    static func resolveMaskImage(_ t: NvRuntimeTables, _ i: Int, rect: CGRect, store: NvSceneStore) -> Mask? {
         let resId = t.maskImageResourceId(i)
         guard resId != 0 else { return nil }
         return (store.withFlatResource(resId, kind: NvMaskImageView.resourceKind, in: t.scene) {
-            NvMaskImageView.decode($0).map(Mask.init)
+            NvMaskImageView.decode($0).map { Mask($0, rect: rect) }
         } ?? nil)
             ?? t.flatResource(resId, kind: NvMaskImageView.resourceKind).flatMap {
-                $0.withUnsafeBytes { NvMaskImageView.decode($0).map(Mask.init) }
+                $0.withUnsafeBytes { NvMaskImageView.decode($0).map { Mask($0, rect: rect) } }
             }
     }
 
@@ -216,6 +244,9 @@ public enum NvBlendMask {
         case let .image(image):
             guard let cg = image else { return }
             layer.draw(Image(decorative: cg, scale: 1.0), in: rect)
+
+        case .cutout:
+            break
         }
     }
 

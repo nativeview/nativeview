@@ -12,7 +12,7 @@ use nativeview_sync_web::{
 };
 use nativeview_wire_core::{
     DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION, NV_WIRE_CAP_DATAGRAMS, NvWireFrame,
-    NvWireFrameRef, NvWireHelloAck, NvWireKind,
+    NvWireFrameRef, NvWireHelloAck, NvWireKind, WireSessionId,
 };
 
 fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
@@ -20,7 +20,7 @@ fn build_hello_ack(session_id: u32, caps: u32) -> Vec<u8> {
         NvWireKind::HelloAck,
         1,
         NvWireHelloAck {
-            session_id,
+            session_id: WireSessionId(session_id),
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
             server_capabilities: caps,
         }

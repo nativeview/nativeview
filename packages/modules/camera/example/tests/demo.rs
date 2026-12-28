@@ -94,7 +94,7 @@ fn preview_row(
         .try_row::<CameraPreviewTable>(node)
         .expect("CameraPreviewTable row must exist");
     (
-        row.session_id(),
+        row.session_id().0,
         row.fit(),
         row.mirror(),
         row.orientation_lock(),

@@ -3,6 +3,9 @@ import Foundation
 import NativeViewHost
 import NativeViewHostAbi
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Weak controller reference handed to runtime callbacks (`wake`, `intrinsic_size_invalidated`);
 /// only dereferenced on the main queue.
@@ -51,6 +54,10 @@ public final class NvSurfaceController: ObservableObject {
 
     private var lastPropsValue: DynamicValue?
     private var lastDirectPropsEqual: ((Any) -> Bool)?
+    private var lastDisplayCorners: DisplayCornerRadii?
+    #if os(macOS)
+    internal weak var macWindowProbeView: NSView?
+    #endif
     var inboundBatch = EventBatchBuilder()
     var lastTick: CFTimeInterval = 0
     var pumpScheduled = false
@@ -91,6 +98,7 @@ public final class NvSurfaceController: ObservableObject {
         try installIntrinsicSizeInvalidationCallback()
         memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
         componentsChanged()
+        syncDisplayCorners(surfaceFrame: nil)
         componentsObserverId = components.addObserver {
             if Thread.isMainThread {
                 weakSelf.value?.componentsChanged()
@@ -133,6 +141,31 @@ public final class NvSurfaceController: ObservableObject {
         if NvZoomTransitionSupport.isAvailable { presenter.append(Key64(nvHostCapNativeZoomTransition)) }
         let payload = NvHostEnvironment.encode(toolkit: nvHostToolkitSwiftui, tableKeys: store.components.realizedTableKeys + presenter)
         pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowHostEnvironment, payload: Data(payload))
+    }
+
+    /// Pushes deduplicated hardware display corner radii (`NV_EVENT_WINDOW_DISPLAY_CORNERS`).
+    @discardableResult
+    public func pushDisplayCorners(_ corners: DisplayCornerRadii) -> Bool {
+        let clean = corners.sanitized()
+        if lastDisplayCorners == clean { return false }
+        let payload = Data(NvDisplayCorners.encode(clean))
+        do {
+            try session.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowDisplayCorners, payload: payload)
+            lastDisplayCorners = clean
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// C-ABI `NvDisplayCornerRadii` convenience overload for `pushDisplayCorners(_:)`.
+    @discardableResult
+    public func pushDisplayCorners(_ corners: NvDisplayCornerRadii) -> Bool {
+        pushDisplayCorners(DisplayCornerRadii(
+            topLeft: corners.top_left, topRight: corners.top_right,
+            bottomRight: corners.bottom_right, bottomLeft: corners.bottom_left,
+            continuous: corners.continuous != 0
+        ))
     }
 
     /// Synchronizes host intrinsic leaf measurers from `store.components` onto `session`.

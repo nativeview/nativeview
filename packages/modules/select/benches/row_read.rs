@@ -10,7 +10,7 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_select::{
-        Select, SelectOptionItem, SelectOptions, SelectValue, read_select_options,
+        Select, SelectIndex, SelectOptionItem, SelectOptions, SelectValue, read_select_options,
     };
     use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
@@ -28,7 +28,7 @@ mod native {
             let n = tx.create();
             SelectValue {
                 options: Some(opts.clone()),
-                selected_index: i % 4,
+                selected_index: SelectIndex(i % 4),
                 placeholder: "Choose".to_owned(),
                 sizing_labels: String::new(),
                 disabled: false,
@@ -47,7 +47,8 @@ mod native {
                 for &n in &nodes {
                     if let Some(row) = store.try_row::<Select>(black_box(n))
                         && let Some(view) = read_select_options(&store, row.options())
-                        && let Some(opt) = view.get(row.selected_index() as usize)
+                        && let Some(idx) = row.selected_index().as_usize()
+                        && let Some(opt) = view.get(idx)
                     {
                         sum += opt.label.len();
                     }

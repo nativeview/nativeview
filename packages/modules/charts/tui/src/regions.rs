@@ -6,9 +6,11 @@ use nativeview_backend_tui::{
     truncate_to_display_cols, CellRect,
 };
 use nativeview_charts::axes::{select_x_tick_indices, PlotRect};
-use nativeview_charts::geometry::{compute_heatmap_layout, compute_treemap_for_spec};
+use nativeview_charts::geometry::{
+    PieSliceArc, compute_heatmap_layout, compute_pie_layout, compute_treemap_for_spec,
+};
 use nativeview_charts::{ChartPalette, ChartSelection, ChartSpec};
-use tiny_skia::{FillRule, Pixmap, Transform};
+use tiny_skia::{FillRule, PathBuilder, Pixmap, Transform};
 
 use crate::render::{
     draw_segment, line_stroke, push_stamp, rounded_rect_path, solid_paint, ChartTextStamp,
@@ -22,6 +24,7 @@ pub(crate) fn rasterize_treemap(
     plot: PlotRect,
     plot_rect: CellRect,
     selected: Option<ChartSelection>,
+    hovered: Option<ChartSelection>,
     allow_inner_text: bool,
     mode_2027: bool,
     cols: u16,
@@ -53,11 +56,12 @@ pub(crate) fn rasterize_treemap(
         if tw < 1.0 || th < 1.0 {
             continue;
         }
-        let is_selected = tile.group_idx <= u16::MAX as usize
-            && tile.item_idx <= u16::MAX as usize
-            && selected == Some(ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16));
+        let cur = (tile.group_idx <= u16::MAX as usize && tile.item_idx <= u16::MAX as usize)
+            .then(|| ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16));
+        let is_selected = cur.is_some() && cur == selected;
+        let is_hovered = cur.is_some() && cur == hovered;
         let base_c = rgba_to_color(palette.color(tile.color_slot));
-        let fill_c = apply_opacity(base_c, if is_selected { 0.55 } else { 0.30 });
+        let fill_c = apply_opacity(base_c, if is_selected { 0.55 } else if is_hovered { 0.44 } else { 0.30 });
         if let Some(path) = rounded_rect_path(tx, ty, tw, th, 2.0) {
             let fill = solid_paint(fill_c);
             pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
@@ -74,7 +78,7 @@ pub(crate) fn rasterize_treemap(
                     offset += step;
                 }
             }
-            let border = solid_paint(if is_selected {
+            let border = solid_paint(if is_selected || is_hovered {
                 focus_c
             } else {
                 apply_opacity(base_c, 0.85)
@@ -121,6 +125,7 @@ pub(crate) fn rasterize_heatmap(
     plot: PlotRect,
     margins: &MarginLayout,
     selected: Option<ChartSelection>,
+    hovered: Option<ChartSelection>,
     allow_inner_text: bool,
     mode_2027: bool,
     cols: u16,
@@ -178,15 +183,16 @@ pub(crate) fn rasterize_heatmap(
     }
 
     for cell in &layout.cells {
-        let is_selected = cell.row <= u16::MAX as usize
-            && cell.col <= u16::MAX as usize
-            && selected == Some(ChartSelection::new(cell.row as u16, cell.col as u16));
+        let cur = (cell.row <= u16::MAX as usize && cell.col <= u16::MAX as usize)
+            .then(|| ChartSelection::new(cell.row as u16, cell.col as u16));
+        let is_selected = cur.is_some() && cur == selected;
+        let is_hovered = cur.is_some() && cur == hovered;
         let base_c = rgba_to_color(palette.color(cell.color_slot));
-        let fill_c = apply_opacity(base_c, if is_selected { 0.65 } else { 0.40 });
+        let fill_c = apply_opacity(base_c, if is_selected { 0.65 } else if is_hovered { 0.52 } else { 0.40 });
         if let Some(path) = rounded_rect_path(cell.x, cell.y, cell.w, cell.h, 2.0) {
             let fill = solid_paint(fill_c);
             pixmap.fill_path(&path, &fill, FillRule::Winding, Transform::identity(), None);
-            let border = solid_paint(if is_selected {
+            let border = solid_paint(if is_selected || is_hovered {
                 focus_c
             } else {
                 apply_opacity(base_c, 0.85)
@@ -219,5 +225,91 @@ pub(crate) fn rasterize_heatmap(
                 push_stamp(labels, tx, cy, cols, rows, cell_text_fg, true, short);
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rasterize_pie(
+    spec: &ChartSpec,
+    palette: &ChartPalette,
+    plot: PlotRect,
+    plot_rect: CellRect,
+    selected: Option<ChartSelection>,
+    hovered: Option<ChartSelection>,
+    allow_inner_text: bool,
+    mode_2027: bool,
+    cols: u16,
+    rows: u16,
+    pixmap: &mut Pixmap,
+    labels: &mut Vec<ChartTextStamp>,
+) {
+    let layout = compute_pie_layout(spec, plot);
+    if layout.slices.is_empty() {
+        return;
+    }
+    let bg = rgba_to_color(palette.bg);
+    let focus_c = rgba_to_color(palette.focus);
+    let stroke_sel = line_stroke(2.0, false);
+    let stroke_hov = line_stroke(1.4, false);
+    for slice in &layout.slices {
+        let cur = (slice.slice_idx <= u16::MAX as usize)
+            .then(|| ChartSelection::new(0, slice.slice_idx as u16));
+        let is_selected = cur.is_some() && cur == selected;
+        let is_hovered = cur.is_some() && cur == hovered;
+        let steps = (((slice.end_angle - slice.start_angle).abs() / 0.12).ceil() as usize).clamp(4, 64);
+        let full_donut = layout.slices.len() == 1
+            && layout.inner_radius > 0.5
+            && (slice.end_angle - slice.start_angle).abs() >= core::f32::consts::TAU - 1e-3;
+        let mut pb = PathBuilder::new();
+        let (ox0, oy0) = PieSliceArc::polar_point(layout.cx, layout.cy, layout.outer_radius, slice.start_angle);
+        if full_donut {
+            pb.push_circle(layout.cx, layout.cy, layout.outer_radius);
+            pb.push_circle(layout.cx, layout.cy, layout.inner_radius);
+        } else if layout.inner_radius > 0.5 {
+            pb.move_to(ox0, oy0);
+            for k in 1..=steps {
+                let a = slice.start_angle + (slice.end_angle - slice.start_angle) * (k as f32 / steps as f32);
+                let (x, y) = PieSliceArc::polar_point(layout.cx, layout.cy, layout.outer_radius, a);
+                pb.line_to(x, y);
+            }
+            for k in (0..=steps).rev() {
+                let a = slice.start_angle + (slice.end_angle - slice.start_angle) * (k as f32 / steps as f32);
+                let (x, y) = PieSliceArc::polar_point(layout.cx, layout.cy, layout.inner_radius, a);
+                pb.line_to(x, y);
+            }
+            pb.close();
+        } else {
+            pb.move_to(layout.cx, layout.cy);
+            pb.line_to(ox0, oy0);
+            for k in 1..=steps {
+                let a = slice.start_angle + (slice.end_angle - slice.start_angle) * (k as f32 / steps as f32);
+                let (x, y) = PieSliceArc::polar_point(layout.cx, layout.cy, layout.outer_radius, a);
+                pb.line_to(x, y);
+            }
+            pb.close();
+        }
+        if let Some(path) = pb.finish() {
+            let paint = solid_paint(rgba_to_color(palette.color(slice.color_slot)));
+            let fill_rule = if full_donut { FillRule::EvenOdd } else { FillRule::Winding };
+            pixmap.fill_path(&path, &paint, fill_rule, Transform::identity(), None);
+            if is_selected || is_hovered {
+                let border = solid_paint(focus_c);
+                pixmap.stroke_path(
+                    &path,
+                    &border,
+                    if is_selected { &stroke_sel } else { &stroke_hov },
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+    }
+    if allow_inner_text && !spec.center_metric.is_empty() && layout.inner_radius > 4.0 {
+        let fg = ensure_min_contrast(rgba_to_color(palette.text), bg, 4.5);
+        let short = truncate_to_display_cols(&spec.center_metric, usize::from(plot_rect.width / 2).max(4), mode_2027);
+        let w = str_display_width(&short, mode_2027) as u16;
+        let cx = plot_rect.x + plot_rect.width / 2;
+        let cy = plot_rect.y + plot_rect.height / 2;
+        push_stamp(labels, cx.saturating_sub(w / 2), cy, cols, rows, fg, true, short);
     }
 }

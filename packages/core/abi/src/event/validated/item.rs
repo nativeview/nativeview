@@ -7,8 +7,8 @@ use crate::table::{TableKey, Word};
 
 use super::RawEventRef;
 use crate::event::{
-    EventEnum, InteractionEvent, LayoutEvent, NvEvent, ScrollEvent, NV_TABLE_CUSTOM,
-    NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    EventEnum, InteractionEvent, LayoutEvent, NvEvent, PastePayloadView, ScrollEvent,
+    VisibilityChange, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 
 /// One pre-validated 64-byte event borrowing its companion slice from [`super::ValidatedEvents`].
@@ -56,6 +56,28 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NV_TABLE_SCROLL) }
     /// Decodes a [`LayoutEvent`] when `table == NV_TABLE_LAYOUT`.
     #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NV_TABLE_LAYOUT) }
+    /// Zero-copy [`PastePayloadView`] when this event is [`InteractionEvent::Paste`].
+    #[inline(always)]
+    pub fn paste_payload(&self) -> Option<PastePayloadView<'a>> {
+        (self.interaction() == Some(InteractionEvent::Paste))
+            .then(|| PastePayloadView::from_validated(&self.raw, self.bytes))
+    }
+    /// Decoded [`VisibilityChange`] when this event is [`LayoutEvent::Visibility`].
+    #[inline(always)]
+    pub fn visibility_change(&self) -> Option<VisibilityChange> {
+        (self.layout_event() == Some(LayoutEvent::Visibility))
+            .then(|| VisibilityChange::from_validated(&self.raw))
+    }
+    /// Returns the visibility boolean (`Some(true/false)`) for [`LayoutEvent::Visibility`].
+    #[inline(always)]
+    pub fn is_visible(&self) -> Option<bool> {
+        self.visibility_change().map(|v| v.visible)
+    }
+    /// Returns the intersection ratio (`0.0..=1.0`) for [`LayoutEvent::Visibility`].
+    #[inline(always)]
+    pub fn intersection_ratio(&self) -> Option<f32> {
+        self.visibility_change().map(|v| v.ratio)
+    }
     /// The viewport event hosts report the surface size with (`EventBatchBuf::push_viewport`):
     /// a [`LayoutEvent::Layout`] of [`crate::ROOT_NODE_ID`].
     #[inline]
@@ -135,6 +157,8 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub const fn focus_visible(&self) -> bool { self.raw.flags.focus_visible() }
     /// Returns `true` when focus is inside an editable text input.
     #[inline(always)] pub const fn in_text_input(&self) -> bool { self.raw.flags.in_text_input() }
+    /// Returns `true` when focus is on an interactive activation control.
+    #[inline(always)] pub const fn in_interactive_control(&self) -> bool { self.raw.flags.in_interactive_control() }
 
     /// Returns target-local normalized X coordinate when [`EventFlags::TARGET_LOCAL_NORM`] is set.
     #[inline(always)] pub const fn target_norm_x(&self) -> Option<f32> {

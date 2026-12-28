@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use nativeview_cargo::canonicalize_preserving_missing;
 use nativeview_edit::{Change, Patch, Project, StepOp};
-use nativeview_view_syntax::{parse_call, Lex, LexTables, ViewArg};
+use nativeview_view_syntax::{Lex, LexTables, ViewArg, parse_call};
 
 use crate::add::update_mod_rs;
 
@@ -13,7 +13,7 @@ use super::root_alias::{
     detect_crate_entry_path, detect_existing_root_ui_alias, is_primary_target_rust_file,
     resolve_root_mod_alias_clash, rewrite_sibling_files_for_displaced_root_alias,
 };
-use super::{is_app_rust_file, stage_file_write, RecipeSlotInfo};
+use super::{RecipeSlotInfo, is_app_rust_file, stage_file_write};
 
 /// Scans every tracked app `.rs` file under `app_root` in `project` for an existing
 /// `.with_<slot>_recipe(` or `.extend_<slot>(` override call, returning
@@ -93,7 +93,11 @@ pub(crate) fn apply_ui_root_module_decls(
                 .map_err(|e| format!("cannot read `{}`: {e}", entry.display()))?;
             scratch.insert(entry.clone(), text.as_str());
         }
-        let current = scratch.document(&entry).expect("inserted").text().to_owned();
+        let current = scratch
+            .document(&entry)
+            .expect("inserted")
+            .text()
+            .to_owned();
         if !file_declares_mod(&current, root_seg) {
             let resolution = resolve_root_mod_alias_clash(&current, root_seg, &entry)?;
             let mut edits = resolution.entry_edits;
@@ -243,9 +247,14 @@ pub(crate) fn plan_provider_recipe_wiring(
     let mut rtp_patches = Vec::new();
     for &path in &paths {
         let text = project.document(path).expect("tracked").text();
-        if let Some(patch) =
-            wire_into_provider(text, "RecipeThemeProvider", "theme", slot, ui_crate, recipe_expr)
-        {
+        if let Some(patch) = wire_into_provider(
+            text,
+            "RecipeThemeProvider",
+            "theme",
+            slot,
+            ui_crate,
+            recipe_expr,
+        ) {
             rtp_patches.push((path.clone(), patch));
         }
     }
@@ -314,9 +323,14 @@ fn wire_into_provider(
             && lex.is_ident(i + 3, "builder")
             && lex.is_punct(i + 4, b'(')
         {
-            if let Some(change) =
-                wire_builder_chain(&lex, i + 4, prop_name, provider_name, ui_crate, &method_call)
-            {
+            if let Some(change) = wire_builder_chain(
+                &lex,
+                i + 4,
+                prop_name,
+                provider_name,
+                ui_crate,
+                &method_call,
+            ) {
                 changes.push(change);
             }
             continue;
@@ -407,7 +421,12 @@ fn wire_builder_chain(
         if method == prop_name && close > open + 1 {
             let val_start = lex.tokens[open + 1].start;
             let val_end = lex.tokens[close - 1].end;
-            return Some(append_method_to_expr(lex.src, val_start, val_end, method_call));
+            return Some(append_method_to_expr(
+                lex.src,
+                val_start,
+                val_end,
+                method_call,
+            ));
         }
         if provider_name == "UiProvider" && method == "skin" && close > open + 1 {
             let s = lex.tokens[open + 1].start;

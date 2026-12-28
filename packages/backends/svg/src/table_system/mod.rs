@@ -5,6 +5,7 @@
 //! implement [`SvgTableSystem`] and register onto [`SvgTableRegistry`] (backed by
 //! [`nativeview_compositor::RetainedTableRegistry`]).
 
+mod cache;
 mod painter;
 mod registry;
 
@@ -14,6 +15,7 @@ use nativeview_store::{NodeId, NodeStore};
 /// Paint phase within a node's local op sequence where an [`SvgTableSystem`] draws.
 pub use nativeview_compositor::PluginPaintPhase as SvgPaintPhase;
 
+pub use self::cache::FragmentCache;
 pub use self::painter::SvgPainter;
 pub use self::registry::{SvgMaskedSystemsIter, SvgTableRegistry, SvgTableSystemsIter};
 

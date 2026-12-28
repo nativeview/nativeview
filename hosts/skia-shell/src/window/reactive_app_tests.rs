@@ -211,10 +211,11 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     )
     .expect("DesktopWindowHost::new_runtime_app_with_bridge with ReactiveRuntimeApp");
     assert_eq!(host.window_count(), 0);
-    assert!(host.session().app().has_host_interface());
-    assert!(host.session().app().has_direct_host_interface());
-    assert_ne!(host.session().host_owner_tag(), 0);
-    assert_ne!(host.session().direct_surface_token(), SurfaceToken::NULL);
+    let session = host.session().expect("session");
+    assert!(session.app().has_host_interface());
+    assert!(session.app().has_direct_host_interface());
+    assert_ne!(session.host_owner_tag(), 0);
+    assert_ne!(session.direct_surface_token(), SurfaceToken::NULL);
 }
 
 #[test]

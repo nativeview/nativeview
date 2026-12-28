@@ -12,7 +12,7 @@ use nativeview_ui::{
     external_link_modifier, link_href_modifier, use_platform_key_style, use_safe_area_insets,
     use_theme, ModFlags, PhysicalKeyCode, SafeAreaEdges, ShortcutHint, ShortcutSpec, ThemeMode,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
 use crate::config::DocsNavSection;
 use crate::primitives::LanguageMenu;
@@ -29,8 +29,11 @@ use crate::tokens::{
 /// One section tab (`docs-section-<id>`): quiet text, primary when active, sitting on the shared
 /// [`NAV_TAB_LAYOUT_ID`] highlight that glides between tabs.
 fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
-    let href = state.config().resolve_href(&sec.default_route);
-    let route = DocsRoute::new(&sec.default_route);
+    let (route, href) = state.with_untracked(|s| {
+        let r = s.localized_public_route(&sec.default_route);
+        let h = s.config.resolve_href(r.as_str());
+        (r, h)
+    });
     let is_active = state.is_section_active_signal(&sec.id);
     AnyView::new(
         Node::new()
@@ -71,13 +74,22 @@ fn section_tab(state: DocsState, sec: DocsNavSection) -> AnyView {
 fn SectionTabs(sections: Vec<DocsNavSection>) -> impl View {
     let state = use_docs_state();
     LayoutGroup::provide("docs-navbar-sections");
-    let tabs: Vec<AnyView> = sections.into_iter().map(|sec| section_tab(state, sec)).collect();
-    Node::new()
-        .test_id("docs-section-tabs")
-        .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
-        .aria(AriaProps::new().role(AriaRole::Navigation).label("Documentation sections"))
-        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(2.0))
-        .children(tabs)
+    Match::new(
+        move || state.locale(),
+        move |_: &String| {
+            let tabs: Vec<AnyView> = sections
+                .iter()
+                .cloned()
+                .map(|sec| section_tab(state, sec))
+                .collect();
+            Node::new()
+                .test_id("docs-section-tabs")
+                .show_on(MediaQuery::min_width(DESKTOP_MIN_PX))
+                .aria(AriaProps::new().role(AriaRole::Navigation).label("Documentation sections"))
+                .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(2.0))
+                .children(tabs)
+        },
+    )
 }
 
 /// Compact mobile-only theme toggle (desktop/tablet uses the Workbench Appearance control).
@@ -147,7 +159,7 @@ fn search_trigger(state: DocsState) -> impl View {
             Node::new()
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0))
                 .child(icon(icons::SEARCH, 14.0, |t| t.text.secondary))
-                .child(Text("Search").show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
+                .child(Text(move || state.ui_strings().search_button).show_on(MediaQuery::min_width(DESKTOP_MIN_PX)).style(move || {
                     let theme = use_theme();
                     text(theme.typography.label.size, 400, theme.text.secondary)
                 })),
@@ -301,6 +313,61 @@ pub fn DocsNavbar() -> impl View {
             text(14.0 * theme.text_scale, 600, theme.text.primary).letter_spacing(-0.2)
         }));
 
+    let locale_switcher = (config.locales.len() > 1).then(|| {
+        let locales = config.locales.clone();
+        let pills: Vec<AnyView> = locales
+            .into_iter()
+            .map(|loc| {
+                let code = loc.code.clone();
+                let code_active = code.clone();
+                let code_press = code.clone();
+                let label = code.to_ascii_uppercase();
+                let a11y = format!("Switch language to {}", loc.native_label);
+                AnyView::new(
+                    Node::new()
+                        .test_id(format!("docs-locale-{}", loc.code))
+                        .aria(
+                            AriaProps::new()
+                                .role(AriaRole::Button)
+                                .label(a11y)
+                                .pressed(move || {
+                                    Some(if state.locale().eq_ignore_ascii_case(&code_active) {
+                                        AriaTriState::True
+                                    } else {
+                                        AriaTriState::False
+                                    })
+                                }),
+                        )
+                        .with(focusable_mod())
+                        .style(move || {
+                            let theme = use_theme();
+                            let active = state.locale().eq_ignore_ascii_case(&code);
+                            let bg = if active {
+                                active_fill(&theme)
+                            } else {
+                                surface::sidebar(&theme)
+                            };
+                            control(&theme, bg).height_px(26.0).padding_xy(7.0, 0.0)
+                        })
+                        .on_press(move |_| state.switch_locale(&code_press))
+                        .child(Text(label).style(move || {
+                            let theme = use_theme();
+                            text(theme.typography.caption.size, 600, theme.text.primary)
+                        })),
+                )
+            })
+            .collect();
+        Node::new()
+            .test_id("docs-locale-switcher")
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::Group)
+                    .label(move || state.ui_strings().locale_switcher_label),
+            )
+            .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(3.0))
+            .children(pills)
+    });
+
     let github = config.github_repo_url.clone().map(|repo_url| {
         let ext = external_link_modifier(&repo_url);
         Node::new()
@@ -357,6 +424,7 @@ pub fn DocsNavbar() -> impl View {
         .child(
             Node::new()
                 .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).flex_shrink(0.0))
+                .child(locale_switcher)
                 .child(LanguageMenu::new())
                 .child(search_trigger(state))
                 .child(mobile_theme_toggle(state))

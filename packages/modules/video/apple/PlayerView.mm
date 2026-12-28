@@ -8,6 +8,8 @@
 static_assert(NV_APPLE_VIDEO_FIT_CONTAIN == NV_VIDEO_RESIZE_MODE_CONTAIN, "Video fit mismatch");
 static_assert(NV_APPLE_VIDEO_FIT_COVER == NV_VIDEO_RESIZE_MODE_COVER, "Video fit mismatch");
 static_assert(NV_APPLE_VIDEO_FIT_FILL == NV_VIDEO_RESIZE_MODE_FILL, "Video fit mismatch");
+static_assert(NV_APPLE_VIDEO_FIT_NONE == NV_VIDEO_RESIZE_MODE_NONE, "Video fit mismatch");
+static_assert(NV_APPLE_VIDEO_FIT_SCALE_DOWN == NV_VIDEO_RESIZE_MODE_SCALE_DOWN, "Video fit mismatch");
 
 namespace nv::video::apple {
 
@@ -52,11 +54,22 @@ class VideoTablePlugin final : public nv::apple::NativeViewComponent {
     const uint32_t sessionId = row.bits(NV_TABLE_VIDEO_PLAYER_SESSION_ID);
     const uint32_t rawFit = row.bits(NV_TABLE_VIDEO_PLAYER_FIT);
     const NvAppleVideoResizeMode fit =
-        (rawFit <= NV_APPLE_VIDEO_FIT_FILL)
+        (rawFit <= NV_APPLE_VIDEO_FIT_SCALE_DOWN)
             ? static_cast<NvAppleVideoResizeMode>(rawFit)
             : NV_APPLE_VIDEO_FIT_CONTAIN;
+    const NvAppleVideoFraming framing{
+        fit,
+        row.f32(NV_TABLE_VIDEO_PLAYER_POSITION_X),
+        row.f32(NV_TABLE_VIDEO_PLAYER_POSITION_Y),
+        row.f32(NV_TABLE_VIDEO_PLAYER_VIEW_X),
+        row.f32(NV_TABLE_VIDEO_PLAYER_VIEW_Y),
+        row.f32(NV_TABLE_VIDEO_PLAYER_VIEW_W),
+        row.f32(NV_TABLE_VIDEO_PLAYER_VIEW_H),
+    };
     const BOOL controls = row.boolean(NV_TABLE_VIDEO_PLAYER_CONTROLS) ? YES : NO;
-    [playerView attachSessionId:sessionId fit:fit controls:controls];
+    const BOOL pip = row.boolean(NV_TABLE_VIDEO_PLAYER_PIP) ? YES : NO;
+    const uint32_t pipGen = row.bits(NV_TABLE_VIDEO_PLAYER_PIP_REQUEST_GEN);
+    [playerView attachSessionId:sessionId framing:framing controls:controls pip:pip pipRequestGen:pipGen];
     const uint32_t sampling = row.bits(NV_TABLE_VIDEO_PLAYER_SAMPLING);
     CALayer *layer = playerView.nvPlayerLayer;
     if (layer != nil) {

@@ -48,6 +48,21 @@ let flatRecordVectors: [FlatRecordVectors] = [
 {%- endfor %}
     }
 {%- endif %}
+{%- if let Some(ws) = r.slices %}
+    for i in 0..<Int(v.{{ ws.count.camel }}) {
+        let slice = v.{{ ws.camel }}Bytes(i)
+        let n = slice.count / 4
+        out.append(UInt32(n))
+        for k in 0..<n {
+            let b = k * 4
+            let w = UInt32(slice[b])
+                | (UInt32(slice[b + 1]) << 8)
+                | (UInt32(slice[b + 2]) << 16)
+                | (UInt32(slice[b + 3]) << 24)
+            out.append(w)
+        }
+    }
+{%- endif %}
     return out
 }
 

@@ -220,4 +220,20 @@ pub trait EditHandler: Send + Sync + 'static {
 
     /// Hands out every node besides the focused one that looks different since the last call.
     fn take_repaint(&self, _repaint: &mut dyn FnMut(NodeId)) {}
+
+    /// Emits any pending host-computed geometry events (such as live caret/selection bounding-rect
+    /// updates or explicit query responses) for `focused` and any pending query targets into `out`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_geometry_events(
+        &self,
+        _store: &NodeStore,
+        _focused: Option<NodeId>,
+        _rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        _scale_factor: f32,
+        _text_measurer: &dyn TextMeasurer,
+        _surface_id: SurfaceId,
+        _timestamp: TimestampUs,
+        _out: &mut EventBatchBuf,
+    ) {
+    }
 }

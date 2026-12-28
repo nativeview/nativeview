@@ -81,21 +81,26 @@ When using `UiProvider`, pass your root policy once with the `presentation` prop
 | Category | Primitive (`nativeview_primitives::*`) | Compound parts and behavior |
 | :--- | :--- | :--- |
 | **Core interaction** | `Pressable` (`pressable`) | Unified press and keyboard activation (`PressActivationKeys`), `nv.pressable`, ARIA roles and states |
+| **Core interaction** | `ScrollAffordance` (`scroll_affordance`) | Orthogonal horizontal scroll modifier (`ScrollAffordance::horizontal()`): vertical-wheel-to-horizontal redirect with boundary chaining, primary mouse/pen click-drag past slop, and trailing-click suppression |
+| **Core interaction** | `DragDropCoordinator` (`dnd`) | Cross-container drag-and-drop and sorting (`Root`, `Container`, `Sortable`, `Handle`, `Overlay`, `DropIndicator`) with pointer activation thresholds, touch long-press disambiguation, pluggable collision detectors, hover-hold auto-expand, edge auto-scroll, and keyboard announcements |
+| **Core interaction** | `Glide` (`glide`) | Geometry-agnostic anchor-scoped gliding indicator (`Scope`, `Target`, `Indicator`, `glide_target_mod`, `GlideTrackState`) for selection pills, hover highlights, tab underlines, vertical bars, and 2D grids with cold-appear snap, warm spring glide, and in-place fade-out |
 | **Core interaction** | `SelectionArea` (`selection_area`) | Cross-paragraph drag, double-click word, triple-click paragraph, `Cmd/Ctrl+A`, `Cmd/Ctrl+C`, `Escape`, `SelectionController` |
 | **Overlays and menus** | `Dialog` (`dialog`) | Modal/non-modal dialog (`Root`, `Trigger`, `Content`, `Title`, `Description`, `Close`), `FocusTrap`, `Escape` dismiss |
 | **Overlays and menus** | `Popover` (`popover`) | Anchored top-layer popover (`Root`, `Trigger`, `Content`, `Close`) with collision flipping via `compute_overlay_position` |
-| **Overlays and menus** | `Sheet` (`sheet`) | Edge-anchored sheet (`Root`, `Trigger`, `Backdrop`, `Content`, `Handle`, `Title`, `Description`, `Close`, `Presenter`), RTL-aware `SheetEdge` (`Bottom`, `Top`, `Leading`, `Trailing`), `SheetDetent`, `SheetState` spring/drag/rubber-band/scroll-handoff engine, docked-sheet morphing (`SheetCloseKind`, `SheetDockRect`, `SheetMorphFrame`, `open_from_dock`, `dock`, `morph_frame`), and `SheetPresenter` / `SheetHost` |
+| **Overlays and menus** | `Sheet` (`sheet`) | Edge-anchored and floating inset sheet (`Root`, `Trigger`, `Backdrop`, `Content`, `Handle`, `Title`, `Description`, `Close`, `Presenter`), RTL-aware `SheetEdge` (`Bottom`, `Top`, `Leading`, `Trailing`), `SheetDetent`, `SheetGeometryStyle`, `drawer_spring`, `resolve_sheet_corners`, `SheetState` spring/drag/rubber-band/scroll-handoff engine, docked-sheet morphing (`SheetCloseKind`, `SheetDockRect`, `SheetMorphFrame`, `open_from_dock`, `dock`, `morph_frame`), and `SheetPresenter` / `SheetHost` with display-corner interpolation |
 | **Overlays and menus** | `Menu` (`menu`) | Dropdown/action menu (`Root`, `Trigger`, `Content`, `Item`, `Separator`) with `RovingFocus` and typeahead |
 | **Overlays and menus** | `ContextMenu` (`context_menu`) | `nv.context_menu` + `PresentationPolicy` (`Root`, `Trigger`, `Content`, `Item`, `CheckboxItem`, `Sub`, `SubTrigger`, `SubContent`, `Group`, `Label`, `Separator`, `Preview`, `Accessory`, `Deferred`) |
 | **Overlays and menus** | `Tooltip` (`tooltip`) | Hover/focus tooltip (`Group`, `Root`, `Trigger`, `Content`): 350 ms cold open delay with entrance animation, instant handoff (0 ms delay, no entrance animation, immediate peer dismissal) when moving between siblings in a group, and 100 ms close grace so the pointer can move onto the text |
 | **Overlays and menus** | `HoverCard` (`hover_card`) | Hover/focus preview card (`Group`, `Root`, `Trigger`, `Content`): 220 ms cold open delay with warm-group peer handoff; stays open while the pointer crosses from the trigger to the card; `Escape` or a press outside closes it; opening it leaves an open popover or menu open |
 | **Overlays and menus** | `Toast` (`toast`) | Polite/assertive live-region notification queue (`Provider`, `Viewport`, `Root`, `Title`, `Description`, `Close`) |
+| **Disclosure and navigation** | `Sidebar` (`sidebar`) | Responsive collapsible navigation sidebar (`Root`, `Panel`, `Header`, `Body`, `Footer`, `Group`, `GroupLabel`, `Item`, `Subgroup`, `Trigger`, `Content`, `ActiveIndicator`, `HoverIndicator`) with `Expanded` / `Rail` / `Hidden` modes, collapsed-ancestor fallback anchoring, and RTL tree keyboard navigation |
 | **Disclosure and navigation** | `Tabs` (`tabs`) | Horizontal/vertical `RovingFocus` tablist (`Root`, `List`, `Trigger`, `Content`) with `aria-controls` / `aria-selected` |
 | **Disclosure and navigation** | `Accordion` (`accordion`) | Single or multi-open disclosure sections (`Root`, `Item`, `Trigger`, `Content`) |
 | **Disclosure and navigation** | `Collapsible` (`collapsible`) | Controlled/uncontrolled collapsible panel (`Root`, `Trigger`, `Content`) |
 | **Inputs and selection** | `Checkbox` (`checkbox`) | Tri-state (`Unchecked`, `Checked`, `Indeterminate`) checkable control with `Space` toggle |
 | **Inputs and selection** | `Switch` (`switch`) | Boolean `role="switch"` toggle with `aria-checked` |
-| **Inputs and selection** | `RadioGroup` (`radio_group`) | Arrow-key roving radio group (`Root`, `Item`) |
+| **Inputs and selection** | `ChoiceGroup` (`choice_group`) | Universal headless single-select (`Root`) and multi-select (`MultiRoot`) choice root with `RovingFocus`, RTL-aware arrow/`Home`/`End` navigation, `ChoiceRole` (`RadioGroup`, `TabList`, `ToggleGroup`), `ChoiceActivation` (`Automatic`, `Manual`), and roving `scroll_into_view` |
+| **Inputs and selection** | `RadioGroup` (`radio_group`) | Arrow-key roving radio group (`Root`, `Item`) projected from `choice_group` |
 | **Inputs and selection** | `Slider` (`slider`) | Bounded range slider (`Root`, `Track`, `Range`, `Thumb`) with arrow/Page/Home/End stepping |
 | **Inputs and selection** | `RotaryDial` (`rotary_dial`) | Bounded or unbounded angular dial (`Root`, `use_rotary_dial`, `RotaryDialMapping`) with pointer/angular drag, detent snapping, inertia, and arrow/Page/Home/End keyboard stepping |
 | **Inputs and selection** | `Select` (`select`) | Controlled option picker (`Root`, `Trigger`, `Value`, `Content`, `Item`) with `PresentationPolicy` and typeahead |
@@ -117,11 +122,56 @@ Tooltips and hover cards share one hover-intent implementation, `use_hover_inten
 
 When the pointer leaves the trigger toward the content, a triangle from the exit point to the content's edges keeps the content open; moving away from it closes the content at once, and pausing longer than the close grace closes it too. Moving directly to a sibling trigger inside the same `HoverIntentGroup` dismisses the previous peer immediately and opens the next one without waiting. During that handoff, `intent.is_instant()` returns `true` so entrance animations are skipped. Touch contacts never open or close the content by hover; keyboard focus opens it immediately, and `Escape` closes it and resets the group to cold.
 
-The crate root also re-exports shared utilities for focus management, overlay positioning, close latches, typeahead search, and instance IDs:
+### Composing a horizontal filter strip
+
+Pair `choice_group::Root` with `ScrollAffordance::horizontal()` to compose a horizontally scrollable filter bar from independent primitives. Hide the scrollbar with `scrollbar-none` and add fading edges via `ScrollProps::fading_edge_length` so overflowing items remain visible without scrollbar chrome.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=filter_strip
+```
+
+</LangOnly>
+
+### Reordering items across containers
+
+Wrap your lanes, grids, or tables in `DndProvider` and add a `DragOverlay` for the lifted preview. Place each lane inside a `SortableList` and each card inside a `SortableItem`. Mouse and pen drags wait until pointer travel crosses the activation distance so clicks stay clicks, while touch contacts require a stationary hold before activating so native scrolling wins when you swipe. Press Space or Enter on any focused item to lift it, move across items or lanes with the arrow keys, press Space or Enter to drop, or press Escape to cancel.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=dnd_board
+```
+
+</LangOnly>
+
+### Gliding selection and hover indicators
+
+Wrap any collection of variable-size rows, tabs, or tiles in `glide::Scope` and render one or more `glide::Indicator` layers. Mark targets with `glide::Target` or attach `glide_target_mod` directly onto existing buttons without wrapper nodes. First hover snaps in place and fades in, moving between siblings glides with a spring, leaving fades out in place, and touch contacts are ignored.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=glide_indicators
+```
+
+</LangOnly>
+
+### Keeping roving selection in view
+
+Pair `use_roving_scroll_into_view` with a `RovingFocus` signal to keep the active row visible inside its scroll ancestor without moving keyboard focus. Attach the container and item modifiers to the list and its rows, leaving sibling panes untouched. The primitive respects ancestor scroll padding, right-to-left horizontal scrollports, nested scroll containers, and reduced motion.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=scroll_into_view
+```
+
+</LangOnly>
+
+The crate root also re-exports shared utilities for focus management, scroll-into-view, overlay positioning, close latches, typeahead search, and instance IDs:
 
 | Utility | Exports |
 | :--- | :--- |
 | Focus | `FocusScope`, `FocusScopeProvider`, `FocusTrap`, `RovingFocus` |
+| Scroll into view | `use_scroll_into_view`, `use_scroll_into_view_controller`, `use_roving_scroll_into_view` |
 | Overlay geometry | `compute_overlay_position`, `point_in_safe_polygon` (feature `overlays`) |
 | Interaction helpers | `CloseLatch`, `use_close_latch`, `TypeaheadBuffer`, `use_instance_id` |
 
@@ -148,16 +198,26 @@ Switch `PresentationPolicy` between custom, adaptive, native popup, and native m
 ```rust title="Rust (export a primitives-based screen)" file=../../../examples/nativeview-docs-site/snippets/primitives.rs region=hybrid_view
 ```
 
-```swift title="Swift (SwiftUI surface + standard pack)"
-import NativeViewSwiftUI
+```swift title="Swift (iOS/macOS via NativeViewApple; watchOS via NativeViewWatchOS)"
+import SwiftUI
+#if os(watchOS)
+import NativeViewWatchOS
 import NativeViewStandardSwift
 
-// Standard pack registers all native leaves (nv.select, nv.context_menu, nv.pressable, ...)
-// so PresentationPolicy::ADAPTIVE lowers to AppKit/UIKit/SwiftUI controls automatically:
+// Standard pack registers all watchOS leaves (nv.select, nv.context_menu, nv.pressable, ...):
 let controller = try NvSurfaceController(
     dylibPath: "/path/to/libmy_app.dylib",
     components: NvStandardComponents.makeRegistry()
 )
+#else
+import NativeViewApple
+
+// iOS / macOS surfaces render natively through UIKit / AppKit + Core Animation:
+let surface = NvAppleSurfaceRepresentable(
+    componentName: "PrimitivesScreen",
+    dylibPath: "/path/to/libmy_app.dylib"
+)
+#endif
 ```
 
 ```kotlin title="Kotlin (Jetpack Compose or Android Views)"

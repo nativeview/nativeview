@@ -11,7 +11,6 @@ mod compliance;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{NV_ABI_VERSION, NV_GUEST_ABI_VERSION};
 use nativeview_hash::is_sha256_hex;
@@ -531,9 +530,4 @@ fn normalize_table_schema_hash(raw: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("0x{parsed:016x}")))
 }
 
-fn current_unix_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+use nativeview_abi::now_epoch_secs as current_unix_secs;

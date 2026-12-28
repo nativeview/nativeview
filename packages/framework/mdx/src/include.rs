@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::parser::{dedent_common_indent, parse_code_fence_open, strip_quotes, tokenize_meta};
 use crate::validate::DocsDiagnostic;
@@ -294,21 +294,7 @@ fn resolve_include_path(
     Ok(resolved)
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp);
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
+use nativeview_codec::lexical_normalize_path as normalize_path;
 
 enum RegionMarker<'a> {
     Start(&'a str),

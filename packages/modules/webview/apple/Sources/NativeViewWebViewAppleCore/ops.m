@@ -1,4 +1,49 @@
 #import "internal.h"
+#include "../../../cxx/include/nv/webview/proxy_c.h"
+
+bool nv_wv_is_allowed_guest_url(NSURL * _Nullable url, NSString * _Nullable url_str) {
+  if (url_str != nil && [url_str caseInsensitiveCompare:@"about:blank"] == NSOrderedSame) {
+    return true;
+  }
+  NSString *host = url.host ?: @"";
+  NSData *hostUtf8 = [host dataUsingEncoding:NSUTF8StringEncoding];
+  return hostUtf8 != nil &&
+         nv_webview_is_guest_allowed_hostname((const char *)hostUtf8.bytes, hostUtf8.length);
+}
+
+NSString * _Nullable nv_wv_nsstring(const char * _Nullable utf8, size_t len) {
+  if (len == 0u) return @"";
+  if (utf8 == NULL) return nil;
+  return [[NSString alloc] initWithBytes:utf8 length:len encoding:NSUTF8StringEncoding];
+}
+
+NSString * _Nullable nv_wv_trimmed_safe_url(const char * _Nullable utf8, size_t len) {
+  if (!nv_apple_webview_is_safe_url(utf8, len)) return nil;
+  size_t off = 0u;
+  while (off < len && utf8[off] == ' ') ++off;
+  return [[NSString alloc] initWithBytes:utf8 + off length:len - off encoding:NSUTF8StringEncoding];
+}
+
+NSString *nv_wv_stringify_js_result(id _Nullable result) {
+  if (result == nil) return @"undefined";
+  if (result == [NSNull null]) return @"null";
+  if ([result isKindOfClass:[NSString class]]) return (NSString *)result;
+  if ([result isKindOfClass:[NSNumber class]]) {
+    NSNumber *num = (NSNumber *)result;
+    if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
+      return num.boolValue ? @"true" : @"false";
+    }
+    return num.stringValue;
+  }
+  if ([NSJSONSerialization isValidJSONObject:result]) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+    if (json != nil) {
+      NSString *str = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+      if (str != nil) return str;
+    }
+  }
+  return [result description] ?: @"";
+}
 
 int32_t nv_webview_apple_navigate(
     NvWebViewAppleRegistry *reg, uint32_t surface_id, uint32_t reload_gen,
@@ -13,8 +58,15 @@ int32_t nv_webview_apple_navigate(
   nv_wv_run_main_sync(^{
     NvWebViewAppleSession *s = obj.sessions[@(session_id)];
     if (s != nil && [s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
+      if (s.isGuestRoute && !nv_wv_is_allowed_guest_url(nsUrl, trimmed)) {
+        status = NV_WEBVIEW_APPLE_INVALID_ARG;
+        return;
+      }
       s.lastRequestedUrl = trimmed;
-      [s.webView loadRequest:[NSURLRequest requestWithURL:nsUrl]];
+      s.pendingHtml = nil;
+      s.pendingHtmlBaseUrl = nil;
+      s.pendingUrl = nsUrl;
+      [s flushPendingLoad];
       status = NV_WEBVIEW_APPLE_OK;
     }
   });
@@ -45,8 +97,15 @@ int32_t nv_webview_apple_load_html(
   nv_wv_run_main_sync(^{
     NvWebViewAppleSession *s = obj.sessions[@(session_id)];
     if (s != nil && [s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
+      if (s.isGuestRoute && nsBase != nil && !nv_wv_is_allowed_guest_url(nsBase, trimmedBase)) {
+        status = NV_WEBVIEW_APPLE_INVALID_ARG;
+        return;
+      }
       s.lastRequestedUrl = trimmedBase ?: @"about:blank";
-      [s.webView loadHTMLString:htmlStr baseURL:nsBase];
+      s.pendingUrl = nil;
+      s.pendingHtml = htmlStr;
+      s.pendingHtmlBaseUrl = nsBase;
+      [s flushPendingLoad];
       status = NV_WEBVIEW_APPLE_OK;
     }
   });
@@ -66,7 +125,7 @@ int32_t nv_webview_apple_reload(
   nv_wv_run_main_sync(^{
     NvWebViewAppleSession *s = obj.sessions[@(session_id)];
     if (s != nil && [s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
-      [s.webView reload];
+      if (!s.guestRulesPending) [s.webView reload];
       status = NV_WEBVIEW_APPLE_OK;
     }
   });

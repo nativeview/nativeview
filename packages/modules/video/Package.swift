@@ -35,9 +35,11 @@ let package = Package(
             name: "NativeViewVideoAppleCore",
             path: "apple/Sources/NativeViewVideoAppleCore",
             publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../media-fit/cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("AVFoundation", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
+                .linkedFramework("AVKit", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
                 .linkedFramework("CoreMedia", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
                 .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS, .tvOS, .visionOS])),
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),

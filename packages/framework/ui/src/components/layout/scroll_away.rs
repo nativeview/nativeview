@@ -24,11 +24,15 @@ struct Way {
 }
 
 impl Way {
-    fn to(self, offset: f32) -> Self {
+    fn to(self, offset: f32, floor: f32) -> Self {
+        if !offset.is_finite() {
+            return Self::default();
+        }
+        let top = if floor.is_finite() { floor.max(TURN) } else { TURN };
         let jumped = (offset - self.last).abs() > JUMP;
         let next = Self { last: offset, ..self };
         let onward = (offset > self.last) == self.down && (offset > self.turn) == self.down;
-        if offset <= TURN {
+        if offset <= top {
             Self { turn: offset, down: false, ..next }
         } else if jumped || onward {
             // The way back is measured from here.
@@ -125,6 +129,16 @@ impl ScrollAway {
                     }
                     bars[order] = bar;
                 });
+                let way = untrack(|| self.way.get());
+                let floor = untrack(|| self.sliding());
+                let top = if floor.is_finite() { floor.max(TURN) } else { TURN };
+                if !way.last.is_finite() {
+                    self.way.set(Way::default());
+                    self.away.set_if_changed(false);
+                } else if way.last <= top && (way.down || way.turn != way.last) {
+                    self.way.set(Way { turn: way.last, down: false, ..way });
+                    self.away.set_if_changed(false);
+                }
             }
         };
         on_cleanup(move || set(Bar::default()));
@@ -132,7 +146,7 @@ impl ScrollAway {
             .data_slot("scroll-away-bar")
             .style(move || {
                 let above = self.sum(|at, _| at < order);
-                let top = if self.is_away() { above - self.sum(|_, bar| !bar.stays) } else { above };
+                let top = if self.is_away() { above - self.sliding() } else { above };
                 TypedStyle::new()
                     .flex_col()
                     .width_pct(100.0)
@@ -141,8 +155,16 @@ impl ScrollAway {
                     .at(self.over, RowPatch::new().position(Position::Absolute).inset_top(Dimension::Points(top)))
                     .on_state(InteractionState::FOCUS_WITHIN, RowPatch::new().inset_top(Dimension::Points(above)))
             })
-            .on_resize(move |cx| set(Bar { height: cx.event().height(), stays }))
+            .on_resize(move |cx| {
+                let h = cx.event().height();
+                let height = if h.is_finite() { h.max(0.0) } else { 0.0 };
+                set(Bar { height, stays });
+            })
             .child(content)
+    }
+
+    fn sliding(self) -> f32 {
+        self.sum(|_, bar| !bar.stays)
     }
 
     fn sum(self, counts: impl Fn(usize, &Bar) -> bool) -> f32 {
@@ -176,7 +198,8 @@ impl ScrollAway {
 
     /// Call it from `on_scroll` of what scrolls.
     pub fn scrolled_to(self, offset: f32) {
-        let way = untrack(|| self.way.get()).to(offset);
+        let floor = untrack(|| self.sliding());
+        let way = untrack(|| self.way.get()).to(offset, floor);
         self.way.set(way);
         self.away.set_if_changed(way.down);
     }
@@ -193,7 +216,7 @@ mod tests {
     use super::*;
 
     fn after(offsets: &[f32]) -> bool {
-        offsets.iter().fold(Way::default(), |way, offset| way.to(*offset)).down
+        offsets.iter().fold(Way::default(), |way, offset| way.to(*offset, 0.0)).down
     }
 
     #[test]
@@ -218,5 +241,14 @@ mod tests {
         assert!(!after(&[3000.0]), "opened far down");
         assert!(after(&[3000.0, 3040.0]), "reading on from there");
         assert!(!after(&[60.0, 120.0, -30.0]), "pulled over the top edge");
+    }
+
+    #[test]
+    fn non_finite_offsets_reset_cleanly_and_recover() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let w = Way::default().to(30.0, 0.0).to(60.0, 0.0).to(bad, 0.0);
+            assert_eq!(w, Way::default());
+            assert!(w.to(30.0, 0.0).to(60.0, 0.0).down);
+        }
     }
 }

@@ -455,6 +455,7 @@ fn app_clip_feature_comparison_is_order_insensitive_and_custom_lib_name_flows_to
         lib_name: "custom_clip_lib".into(),
         has_rlib: false,
         host_modules: vec!["linking".into()],
+        module_permissions: Vec::new(),
     };
     let clip = AppleAppClipSection {
         package: Some("demo-clip-pkg".into()),

@@ -523,6 +523,111 @@ void test_live_kitchen_sink_3d_card_flip() {
   [window close];
 }
 
+void test_transformed_native_hit_testing_and_cross_parent_z_index() {
+  NvRecordingMacView *root = [[NvRecordingMacView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  NvAppleComponentHost *host = root.nvHost;
+  CHECK(host != nil);
+  if (host == nil) return;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  window.releasedWhenClosed = NO; window.contentView = root;
+  [window setFrameOrigin:NSMakePoint(-20000, -20000)]; [window orderFrontRegardless];
+  [host updateSurfaceWidth:400.0f height:300.0f scaleFactor:2.0f];
+
+  // 1. Native NSButton inside a transformed ancestor: AppKit `-hitTest:` follows `CALayer.transform`.
+  constexpr uint32_t kStage = 2u, kControlHost = 3u, kTabBar = 4u, kTab0 = 5u, kLabel0 = 6u,
+                     kTab1 = 7u, kPill = 8u, kLabel1 = 9u, kScWrap = 10u, kTrapped = 11u,
+                     kScroll = 12u, kSection = 13u, kStickyHdr = 14u;
+  Nv02Writer w; uint64_t frame = 0u;
+  for (uint32_t id = kRoot; id <= kStickyHdr; ++id) w.create(id);
+  place_abs(w, kStage, 20.0f, 20.0f, 80.0f, 40.0f);
+  CHECK(w.set_f32(kStage, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 100.0f));
+  CHECK(w.set_f32(kStage, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 90.0f));
+  place_abs(w, kControlHost, 10.0f, 5.0f, 60.0f, 30.0f); pressable(w, kControlHost);
+
+  // 2. Cross-parent `z_index`: TabBar (isolated SC) -> [Tab0 -> Label0 (z=1), Tab1 -> [Pill (z=0, tx=-100), Label1 (z=1)]].
+  place_abs(w, kTabBar, 20.0f, 160.0f, 200.0f, 40.0f);
+  CHECK(w.set(kTabBar, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_ISOLATION, NV_ISOLATION_ISOLATE));
+  place_abs(w, kTab0, 0.0f, 0.0f, 100.0f, 40.0f);
+  place_abs(w, kLabel0, 10.0f, 5.0f, 80.0f, 30.0f);
+  CHECK(w.set(kLabel0, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 1u)); pressable(w, kLabel0);
+  place_abs(w, kTab1, 100.0f, 0.0f, 100.0f, 40.0f);
+  place_abs(w, kPill, 0.0f, 0.0f, 100.0f, 40.0f);
+  CHECK(w.set_f32(kPill, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, -100.0f)); pressable(w, kPill);
+  place_abs(w, kLabel1, 10.0f, 5.0f, 80.0f, 30.0f);
+  CHECK(w.set(kLabel1, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 1u)); pressable(w, kLabel1);
+
+  // 3. Real stacking context (`opacity: 0.5`) traps `kTrapped` (`z_index: 5`) inside `kScWrap`.
+  place_abs(w, kScWrap, 240.0f, 160.0f, 80.0f, 40.0f);
+  CHECK(w.set_f32(kScWrap, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_OPACITY, 0.5f));
+  place_abs(w, kTrapped, 10.0f, 5.0f, 60.0f, 30.0f);
+  CHECK(w.set(kTrapped, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 5u));
+
+  // 4. Sticky header with `z_index: 1` promoted into its enclosing scroll container keeps host-relative frame on scroll.
+  place_abs(w, kScroll, 20.0f, 210.0f, 120.0f, 80.0f); w.attach(kScroll, NV_TABLE_SCROLL_DESC);
+  CHECK(w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL));
+  place_abs(w, kSection, 0.0f, 30.0f, 120.0f, 300.0f);
+  CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f))); CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(24.0f)));
+  CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_MARGIN_LEFT, length_points(10.0f))); CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_MARGIN_TOP, length_points(10.0f)));
+  CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_POSITION, NV_POSITION_STICKY));
+  CHECK(w.set(kStickyHdr, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_INSET_TOP, length_points(0.0f)));
+  CHECK(w.set(kStickyHdr, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX, 1u));
+
+  w.set_children(kRoot, std::vector<uint32_t>{kStage, kTabBar, kScWrap, kScroll});
+  w.set_children(kStage, std::vector<uint32_t>{kControlHost});
+  w.set_children(kTabBar, std::vector<uint32_t>{kTab0, kTab1});
+  w.set_children(kTab0, std::vector<uint32_t>{kLabel0});
+  w.set_children(kTab1, std::vector<uint32_t>{kPill, kLabel1});
+  w.set_children(kScWrap, std::vector<uint32_t>{kTrapped});
+  w.set_children(kScroll, std::vector<uint32_t>{kSection});
+  w.set_children(kSection, std::vector<uint32_t>{kStickyHdr});
+  CHECK(submit(host, w, frame));
+
+  NSView *ctrlHost = [root nativeViewForNodeId:kControlHost]; CHECK(ctrlHost != nil);
+  NSButton *nativeBtn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 60, 30)];
+  [ctrlHost addSubview:nativeBtn];
+  // kStage (20..100, 20..60) tx=+100 + rot 90deg -> painted (140..180, 0..80); nativeBtn (145..175, 10..70).
+  CHECK(hit(root, NSMakePoint(160, 40)) == nativeBtn && hit(root, NSMakePoint(160, 15)) == nativeBtn);
+  CHECK(hit(root, NSMakePoint(60, 40)) != nativeBtn);
+  // Sheared S(2, 1) * R(90deg) + tx=120:
+  CHECK(w.set_f32(kStage, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 120.0f));
+  CHECK(w.set_f32(kStage, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 2.0f));
+  CHECK(submit(host, w, frame));
+  CHECK(hit(root, NSMakePoint(205, 40)) == nativeBtn && hit(root, NSMakePoint(60, 40)) != nativeBtn);
+  // Singular scale(0, 1) makes the subtree unhittable.
+  CHECK(w.set_f32(kStage, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 0.0f));
+  CHECK(submit(host, w, frame));
+  CHECK(hit(root, NSMakePoint(180, 40)) != nativeBtn);
+
+  // Cross-parent z_index: Label0 and Label1 are promoted into TabBar above Tab0/Tab1/Pill.
+  NSView *tabBarV = [root nativeViewForNodeId:kTabBar], *tab0V = [root nativeViewForNodeId:kTab0];
+  NSView *tab1V = [root nativeViewForNodeId:kTab1], *label0V = [root nativeViewForNodeId:kLabel0];
+  NSView *pillV = [root nativeViewForNodeId:kPill], *label1V = [root nativeViewForNodeId:kLabel1];
+  NSView *scWrapV = [root nativeViewForNodeId:kScWrap], *trappedV = [root nativeViewForNodeId:kTrapped];
+  CHECK(label0V.superview == tabBarV && label1V.superview == tabBarV && trappedV.superview == scWrapV);
+  const NSUInteger idxTab1 = [tabBarV.subviews indexOfObjectIdenticalTo:tab1V];
+  const NSUInteger idxLabel0 = [tabBarV.subviews indexOfObjectIdenticalTo:label0V];
+  const NSUInteger idxLabel1 = [tabBarV.subviews indexOfObjectIdenticalTo:label1V];
+  CHECK(idxTab1 != NSNotFound && idxLabel0 != NSNotFound && idxLabel1 != NSNotFound && idxLabel0 > idxTab1 && idxLabel1 > idxLabel0);
+  CHECK(hit(root, NSMakePoint(70, 180)) == label0V && hit(root, NSMakePoint(25, 180)) == pillV);
+  // Un-promoting: clearing Label0's z_index returns it to Tab0 and Pill now covers it.
+  CHECK(w.set_none(kLabel0, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_Z_INDEX));
+  CHECK(submit(host, w, frame));
+  CHECK(label0V.superview == tab0V && hit(root, NSMakePoint(70, 180)) == pillV);
+  // Promoted sticky header sits at host-relative (10, 40) in kScroll's documentView and tracks live scroll to y=80 (not 50!).
+  NSView *scrollV = [root nativeViewForNodeId:kScroll], *stickyV = [root nativeViewForNodeId:kStickyHdr];
+  NSScrollView *macScroll = [scrollV isKindOfClass:[NSScrollView class]] ? (NSScrollView *)scrollV : nil;
+  CHECK(macScroll != nil && stickyV.superview == macScroll.documentView);
+  CHECK(std::fabs(stickyV.frame.origin.x - 10.0) < 0.5 && std::fabs(stickyV.frame.origin.y - 40.0) < 0.5);
+  [macScroll.contentView scrollToPoint:NSMakePoint(0.0, 80.0)];
+  [macScroll reflectScrolledClipView:macScroll.contentView];
+  CHECK(std::fabs(stickyV.frame.origin.x - 10.0) < 0.5 && std::fabs(stickyV.frame.origin.y - 80.0) < 0.5);
+  // Incremental `syncFromScene` (`sticky_index.refresh_all`) preserves promoted sticky origin `(10, 80)`.
+  CHECK(w.set(kSection, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, 0xFFFDFDFDu));
+  CHECK(submit(host, w, frame));
+  CHECK(stickyV.superview == macScroll.documentView && std::fabs(stickyV.frame.origin.x - 10.0) < 0.5 && std::fabs(stickyV.frame.origin.y - 80.0) < 0.5);
+  [window close];
+}
+
 }  // namespace
 
 int main() {
@@ -530,6 +635,7 @@ int main() {
     [NSApplication sharedApplication];
     test_contents_wrapper_and_overflow_hit_testing();
     test_hit_outset_priority_and_clipping();
+    test_transformed_native_hit_testing_and_cross_parent_z_index();
     test_live_kitchen_sink_hit_outset();
     test_live_kitchen_sink_3d_card_flip();
   }

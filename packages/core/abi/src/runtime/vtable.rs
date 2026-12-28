@@ -9,7 +9,8 @@ use nativeview_abi_macros::NvAbi;
 use super::{
     NvFrame0Environment, NvFrame0Key, NvGestureSettings, NvModuleHandle,
     NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
-    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn,
+    NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeLayoutParagraphPlaceholdersFn,
+    NvRuntimeMeasureLeafFn, NvRuntimeMeasureParagraphFn,
     NvRuntimeMetrics, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickHookVtable,
     NvTickOutcome,
 };
@@ -432,6 +433,14 @@ pub struct NvRuntimeApi {
     pub frame0_key: unsafe extern "C" fn(
         env: *const NvFrame0Environment,
         out_key: *mut NvFrame0Key,
+    ) -> i32,
+    /// Owner thread; installs (NULL clears) an optional native inline placeholder layout callback
+    /// used alongside `set_paragraph_measurer` so embedded widget boxes match the host text
+    /// engine's native U+FFFC placeholder boxes; `ctx` must outlive it.
+    pub set_paragraph_placeholder_measurer: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        layout_placeholders: Option<NvRuntimeLayoutParagraphPlaceholdersFn>,
+        ctx: *mut c_void,
     ) -> i32,
 }
 

@@ -1,35 +1,91 @@
 //! Runtime [`IconRegistry`] combining zero-alloc static [`IconDef`]s, zero-alloc
 //! [`StaticIconPack`]s, runtime [`OwnedIconPack`]s, and lazy `AssetSourceChain` pack loading.
 
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 use nativeview_abi::MemoryPressureLevel;
 use nativeview_hash::Key64;
-use nativeview_resources::{
-    AssetSourceChain, MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant,
+use nativeview_resources::word_pack::{
+    OwnedPackSourceItem, PackDefItem, PackSourceItem, WordPackRegistry,
 };
+use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 
 use crate::def::{IconDef, ResolvedIcon};
 use crate::pack::{OwnedIconPack, StaticIconPack};
-use crate::{icon_key, split_icon_id};
 
 /// Default bundled asset directory searched for lazy `.nvpack` loads (`asset://icons/<prefix>.nvpack`).
 pub const DEFAULT_ICON_ASSET_DIR: &str = "icons";
 
-#[derive(Default)]
-struct RegistryInner {
-    static_defs: HashMap<Key64, IconDef>,
-    static_packs: HashMap<Key64, StaticIconPack>,
-    owned_packs: HashMap<Key64, OwnedIconPack>,
-    asset_dir: Option<String>,
+impl PackDefItem for IconDef {
+    type Resolved = ResolvedIcon;
+
+    #[inline]
+    fn key(&self) -> Key64 {
+        IconDef::key(*self)
+    }
+
+    #[inline]
+    fn resolve(&self) -> Self::Resolved {
+        IconDef::resolve(*self)
+    }
+}
+
+impl PackSourceItem for StaticIconPack {
+    type Resolved = ResolvedIcon;
+
+    #[inline]
+    fn prefix(&self) -> &str {
+        StaticIconPack::prefix(*self)
+    }
+
+    #[inline]
+    fn get_key(&self, key: Key64) -> Option<Self::Resolved> {
+        StaticIconPack::get_key(*self, key)
+    }
+}
+
+impl PackSourceItem for OwnedIconPack {
+    type Resolved = ResolvedIcon;
+
+    #[inline]
+    fn prefix(&self) -> &str {
+        OwnedIconPack::prefix(self)
+    }
+
+    #[inline]
+    fn get_key(&self, key: Key64) -> Option<Self::Resolved> {
+        OwnedIconPack::get_key(self, key)
+    }
+}
+
+impl OwnedPackSourceItem for OwnedIconPack {
+    fn from_bytes_arc(bytes: Arc<[u8]>) -> Option<Self> {
+        Self::from_bytes(bytes).ok()
+    }
+
+    #[inline]
+    fn byte_len(&self) -> usize {
+        OwnedIconPack::byte_len(self)
+    }
+
+    fn list_names_vec(&self) -> Vec<String> {
+        nativeview_resources::word_pack::collect_pack_names(self.as_pack().iter_names())
+    }
+
+    fn suggest_vec(&self, query: &str, limit: usize) -> Vec<String> {
+        self.as_pack()
+            .suggest(query, limit)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 /// Thread-safe icon resolver supporting static [`IconDef`]s, zero-allocation [`StaticIconPack`]s,
-/// runtime [`OwnedIconPack`]s, and optional lazy loading via [`AssetSourceChain`].
+/// runtime [`OwnedIconPack`]s, and optional lazy loading via `AssetSourceChain`.
 #[derive(Default)]
 pub struct IconRegistry {
-    inner: RwLock<RegistryInner>,
+    inner: WordPackRegistry<IconDef, StaticIconPack, OwnedIconPack>,
 }
 
 impl IconRegistry {
@@ -39,13 +95,10 @@ impl IconRegistry {
     }
 
     /// Creates a registry that lazily loads `<prefix>.nvpack` from `asset://<dir>/<prefix>.nvpack`
-    /// through [`AssetSourceChain::global`] when a prefix is not yet mounted.
+    /// through `AssetSourceChain::global` when a prefix is not yet mounted.
     pub fn with_asset_dir(dir: impl Into<String>) -> Self {
         Self {
-            inner: RwLock::new(RegistryInner {
-                asset_dir: Some(dir.into()),
-                ..RegistryInner::default()
-            }),
+            inner: WordPackRegistry::with_asset_dir(dir),
         }
     }
 
@@ -65,121 +118,47 @@ impl IconRegistry {
 
     /// Registers a compile-time [`IconDef`] (zero runtime cost on lookup).
     pub fn register_def(&self, def: IconDef) {
-        if let Ok(mut g) = self.inner.write() {
-            g.static_defs.insert(def.key(), def);
-        }
+        self.inner.register_def(def);
     }
 
     /// Mounts a zero-allocation word-aligned [`StaticIconPack`] under its prefix.
     pub fn mount_static_pack(&self, pack: StaticIconPack) {
-        if let Ok(mut g) = self.inner.write() {
-            g.static_packs.insert(Key64::of(pack.prefix()), pack);
-        }
+        self.inner.mount_static_pack(pack);
     }
 
     /// Mounts a runtime [`OwnedIconPack`] under its prefix.
     pub fn mount_pack(&self, pack: OwnedIconPack) {
-        let key = Key64::of(pack.prefix());
-        if let Ok(mut g) = self.inner.write() {
-            g.owned_packs.insert(key, pack);
-        }
+        self.inner.mount_pack(pack);
     }
 
     /// Unmounts a dynamically mounted [`OwnedIconPack`] for `prefix`, returning `true` if one was
     /// present.
     pub fn unmount_pack(&self, prefix: &str) -> bool {
-        let key = Key64::of(prefix);
-        self.inner
-            .write()
-            .ok()
-            .is_some_and(|mut g| g.owned_packs.remove(&key).is_some())
+        self.inner.unmount_pack(prefix)
     }
 
     /// Returns all short icon names stored in the mounted [`OwnedIconPack`] for `prefix`.
     /// Returns an empty list if `prefix` is not mounted or was built without a name table.
     pub fn list_pack_names(&self, prefix: &str) -> Vec<String> {
-        let key = Key64::of(prefix);
-        let Ok(g) = self.inner.read() else {
-            return Vec::new();
-        };
-        let Some(pack) = g.owned_packs.get(&key) else {
-            return Vec::new();
-        };
-        pack.as_pack()
-            .iter_names()
-            .map(|(name, _)| name.to_owned())
-            .collect()
+        self.inner.list_pack_names(prefix)
     }
 
     /// Returns up to `limit` closest short icon names to `query` (Levenshtein distance <= 3) from
     /// the mounted [`OwnedIconPack`] for `prefix`.
     pub fn suggest(&self, prefix: &str, query: &str, limit: usize) -> Vec<String> {
-        let key = Key64::of(prefix);
-        let Ok(g) = self.inner.read() else {
-            return Vec::new();
-        };
-        let Some(pack) = g.owned_packs.get(&key) else {
-            return Vec::new();
-        };
-        pack.as_pack()
-            .suggest(query, limit)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.inner.suggest(prefix, query, limit)
     }
 
     /// Resolves `"<prefix>:<name>"` across static defs → static packs → owned packs → lazy asset
     /// pack loading.
     pub fn resolve(&self, full_id: &str) -> Option<ResolvedIcon> {
-        let (prefix, _name) = split_icon_id(full_id)?;
-        let full_key = icon_key(full_id);
-        let prefix_key = Key64::of(prefix);
-
-        let asset_uri = {
-            let g = self.inner.read().ok()?;
-            if let Some(def) = g.static_defs.get(&full_key) {
-                return Some(def.resolve());
-            }
-            if let Some(pack) = g.static_packs.get(&prefix_key) {
-                return pack.get_key(full_key);
-            }
-            if let Some(pack) = g.owned_packs.get(&prefix_key) {
-                return pack.get_key(full_key);
-            }
-            g.asset_dir
-                .as_ref()
-                .map(|dir| format!("asset://{dir}/{prefix}.nvpack"))
-        }?;
-
-        // Lazy load via the process-wide `AssetSourceChain`.
-        let payload = AssetSourceChain::global().load(&asset_uri)?.ok()?;
-        let pack = OwnedIconPack::from_bytes(payload.bytes.as_ref()).ok()?;
-        if pack.prefix() != prefix {
-            return None;
-        }
-        let resolved = pack.get_key(full_key);
-        self.mount_pack(pack);
-        resolved
+        self.inner.resolve(full_id, "nvpack")
     }
 
     /// Trims dynamically mounted [`OwnedIconPack`]s on OS memory pressure (`Background` /
     /// `Critical` drops dynamic packs; static defs and static packs occupy zero heap memory).
     pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
-        let Ok(mut g) = self.inner.write() else {
-            return MemoryTrimOutcome::default();
-        };
-        match level {
-            MemoryPressureLevel::Moderate => MemoryTrimOutcome::default(),
-            MemoryPressureLevel::Background | MemoryPressureLevel::Critical => {
-                let entries_evicted = g.owned_packs.len();
-                let bytes_freed: usize = g.owned_packs.values().map(OwnedIconPack::byte_len).sum();
-                g.owned_packs.clear();
-                MemoryTrimOutcome {
-                    bytes_freed,
-                    entries_evicted,
-                }
-            }
-        }
+        self.inner.trim_memory(level)
     }
 }
 

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../check.h"
+#include "nv/host/box_borders.hpp"
 #include "nv/host/box_shape.hpp"
 #include "nv/host/core_resources.hpp"
 #include "nv/host/nv02_writer.hpp"
@@ -247,12 +248,115 @@ void test_visual_clip_path_reads_box_shape_resource() {
   CHECK(!box_shape_contains_point(bytes, 5.0f, 5.0f, 100.0f, 100.0f));
 }
 
+std::vector<uint8_t> encode_star_path(bool non_zero) {
+  std::vector<uint8_t> b;
+  push_u32(b, non_zero ? NV_BOX_SHAPE_TAG_PATH_NONZERO : 7u);
+  push_u32(b, 6u);
+  const std::array<std::pair<float, float>, 5> pts{{{50.0f, 0.0f}, {80.0f, 100.0f}, {0.0f, 38.0f}, {100.0f, 38.0f}, {20.0f, 100.0f}}};
+  for (size_t i = 0; i < pts.size(); ++i) {
+    push_u32(b, i == 0u ? 0u : 1u);
+    push_coord(b, 0.0f, pts[i].first);
+    push_coord(b, 0.0f, pts[i].second);
+  }
+  push_u32(b, 4u);  // CMD_CLOSE
+  return b;
+}
+
+void test_svg_path_fill_rule_nonzero_vs_evenodd() {
+  const auto nz = encode_star_path(true);
+  const auto eo = encode_star_path(false);
+  CHECK(box_shape_active(nz) && box_shape_is_nonzero(nz));
+  CHECK(box_shape_active(eo) && !box_shape_is_nonzero(eo));
+  CHECK(!box_shape_offsets_exactly(nz) && !box_shape_offsets_exactly(eo));
+
+  PathStats st;
+  CHECK(resolve_box_shape(nz, 0.0f, 0.0f, 100.0f, 100.0f, 0.0f,
+                          [&](uint8_t v, const float* c) { st.feed(v, c); }));
+  CHECK(st.moves == 1u && st.lines == 4u && st.closes == 1u);
+
+  // Center (50, 52) has winding 2: inside NonZero, outside EvenOdd; top arm (50, 20) inside both.
+  CHECK(box_shape_contains_point(nz, 50.0f, 52.0f, 100.0f, 100.0f));
+  CHECK(!box_shape_contains_point(eo, 50.0f, 52.0f, 100.0f, 100.0f));
+  CHECK(box_shape_contains_point(nz, 50.0f, 20.0f, 100.0f, 100.0f));
+  CHECK(box_shape_contains_point(eo, 50.0f, 20.0f, 100.0f, 100.0f));
+  CHECK(!box_shape_contains_point(nz, 5.0f, 5.0f, 100.0f, 100.0f));
+}
+
+void test_continuous_rrect_single_source() {
+  // Single-sourced `emit_continuous_rrect` delegates to `nv_box_shape_resolve` and matches Rust
+  // `squircle.rs` golden coordinates within 1e-4.
+  int moves = 0, lines = 0, cubics = 0, closes = 0;
+  std::vector<std::array<float, 6>> cubic_pts;
+  float move_x = 0.0f, move_y = 0.0f, first_line_x = 0.0f, first_line_y = 0.0f;
+  emit_continuous_rrect(
+      10.0f, 20.0f, 200.0f, 120.0f, 20.0f,
+      [&](float x, float y) { ++moves; move_x = x; move_y = y; },
+      [&](float x, float y) { if (lines == 0) { first_line_x = x; first_line_y = y; } ++lines; },
+      [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
+        ++cubics;
+        cubic_pts.push_back({c1x, c1y, c2x, c2y, x, y});
+      },
+      [&]() { ++closes; });
+  CHECK(moves == 1 && lines == 4 && cubics == 12 && closes == 1);
+  CHECK(std::abs(move_x - 40.57330f) < 1e-4f && std::abs(move_y - 20.0f) < 1e-4f);
+  CHECK(std::abs(first_line_x - 179.42670f) < 1e-4f && std::abs(first_line_y - 20.0f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[0][0] - 190.99283f) < 1e-4f && std::abs(cubic_pts[0][1] - 20.0f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[0][2] - 194.80157f) < 1e-4f && std::abs(cubic_pts[0][4] - 199.07981f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[0][5] - 22.17987f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[1][0] - 202.84305f) < 1e-4f && std::abs(cubic_pts[1][1] - 24.09734f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[1][2] - 205.90266f) < 1e-4f && std::abs(cubic_pts[1][3] - 27.15695f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[1][4] - 207.82013f) < 1e-4f && std::abs(cubic_pts[1][5] - 30.92019f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[2][0] - 210.0f) < 1e-4f && std::abs(cubic_pts[2][1] - 35.19842f) < 1e-4f);
+  CHECK(std::abs(cubic_pts[2][3] - 39.00717f) < 1e-4f && std::abs(cubic_pts[2][5] - 50.57330f) < 1e-4f);
+
+  // Sharp-rect fast path (`radius <= 0`) emits 1 move, 3 lines, 0 cubics, 1 close.
+  int sharp_m = 0, sharp_l = 0, sharp_c = 0, sharp_z = 0;
+  emit_continuous_rrect(
+      10.0f, 20.0f, 200.0f, 120.0f, 0.0f,
+      [&](float, float) { ++sharp_m; },
+      [&](float, float) { ++sharp_l; },
+      [&](float, float, float, float, float, float) { ++sharp_c; },
+      [&]() { ++sharp_z; });
+  CHECK(sharp_m == 1 && sharp_l == 3 && sharp_c == 0 && sharp_z == 1);
+
+  // Pill clamping (`radius >= min(w, h) / 2`) collapses cleanly to 4 circular corner cubics.
+  int pill_cubics = 0;
+  emit_continuous_rrect(
+      0.0f, 0.0f, 200.0f, 120.0f, 60.0f,
+      [](float, float) {}, [](float, float) {},
+      [&](float, float, float, float, float, float) { ++pill_cubics; }, []() {});
+  CHECK(pill_cubics == 4);
+
+  // Huge-radius overflow regression (`FLT_MAX` & `+inf` clamp cleanly to capsule without NaN).
+  for (float huge : {std::numeric_limits<float>::max(), std::numeric_limits<float>::infinity()}) {
+    int huge_cubics = 0;
+    emit_continuous_rrect(
+        0.0f, 0.0f, 200.0f, 120.0f, huge,
+        [](float, float) {}, [](float, float) {},
+        [&](float, float, float, float, float, float) { ++huge_cubics; }, []() {});
+    CHECK(huge_cubics == 4);
+    CHECK(continuous_rrect_contains_point(0.0f, 0.0f, 200.0f, 120.0f, huge, 100.0f, 60.0f));
+    CHECK(!continuous_rrect_contains_point(0.0f, 0.0f, 200.0f, 120.0f, huge, 2.0f, 2.0f));
+  }
+
+  // Single-sourced hit-testing & continuous perimeter via `nv_box_shape_resolve`.
+  CHECK(continuous_rrect_contains_point(10.0f, 20.0f, 200.0f, 120.0f, 20.0f, 110.0f, 80.0f));
+  CHECK(!continuous_rrect_contains_point(10.0f, 20.0f, 200.0f, 120.0f, 20.0f, 11.0f, 21.0f));
+
+  const float cont_p = rrect_perimeter(120.0f, 80.0f, 16.0f, NV_CORNER_CURVE_CONTINUOUS);
+  const float circ_p = rrect_perimeter(120.0f, 80.0f, 16.0f, NV_CORNER_CURVE_CIRCULAR);
+  CHECK(cont_p > circ_p - 5.0f && cont_p < 400.0f);
+  CHECK(rrect_perimeter(0.0f, 50.0f, 10.0f, NV_CORNER_CURVE_CONTINUOUS) == 0.0f);
+}
+
 }  // namespace
 
 int main() {
   test_box_shape_c_api_and_helpers();
+  test_continuous_rrect_single_source();
   test_visual_border_shape_retained_tree_resource_tracking();
   test_visual_clip_path_reads_box_shape_resource();
+  test_svg_path_fill_rule_nonzero_vs_evenodd();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_host_box_shape_test: %d failure(s)\n", g_failures);
     return 1;

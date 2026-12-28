@@ -115,7 +115,7 @@ pub fn dispatch_pointer_click(
     };
     let cur = store
         .try_row::<SegmentedControl>(node)
-        .and_then(|r| (r.selected_index() >= 0).then_some(r.selected_index() as usize));
+        .and_then(|r| r.selected_index().as_usize());
     if cur == Some(idx) {
         return false;
     }
@@ -152,8 +152,7 @@ pub fn dispatch_key_down(
     if count == 0 {
         return false;
     }
-    let raw_sel = row.selected_index();
-    let cur = (raw_sel >= 0 && (raw_sel as usize) < count).then_some(raw_sel as usize);
+    let cur = row.selected_index().as_usize().filter(|&i| i < count);
     let eff_rtl = resolve_node_rtl(store, node).unwrap_or(is_rtl);
     let Some(next) = resolve_segment_nav_key(key, cur, view.disabled_mask(), count, eff_rtl) else {
         return false;
@@ -170,15 +169,10 @@ pub fn dispatch_key_down(
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SegmentedControlSkiaSystem;
 
-impl SkiaTableSystem for SegmentedControlSkiaSystem {
+impl nativeview_backend_skia::CompositorTableSystem for SegmentedControlSkiaSystem {
     #[inline]
     fn slot(&self) -> TableSlot {
         SegmentedControl::slot()
-    }
-
-    #[inline]
-    fn composites_src_over(&self) -> bool {
-        true
     }
 
     #[inline]
@@ -194,6 +188,13 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
     #[inline]
     fn watched_slots(&self) -> TableSet {
         interactive_watched_slots()
+    }
+}
+
+impl SkiaTableSystem for SegmentedControlSkiaSystem {
+    #[inline]
+    fn composites_src_over(&self) -> bool {
+        true
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -316,9 +317,7 @@ impl SkiaTableSystem for SegmentedControlSkiaSystem {
                         .min(seg_w * 0.5)
                 };
 
-                let raw_sel = row.selected_index();
-                let selected_idx =
-                    (raw_sel >= 0 && (raw_sel as usize) < count).then_some(raw_sel as usize);
+                let selected_idx = row.selected_index().as_usize().filter(|&i| i < count);
                 let visual_slot = |idx: usize| -> usize {
                     if is_rtl { count - 1 - idx } else { idx }
                 };

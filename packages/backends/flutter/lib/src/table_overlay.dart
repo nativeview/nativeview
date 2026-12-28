@@ -4,6 +4,9 @@
 /// Flutter overlay widgets aligned to each matching node's live visual rect.
 library;
 
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:flutter/widgets.dart';
@@ -115,16 +118,78 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> implements NvTabl
       buildOverlay(context, controller, snapshot as S);
 }
 
+/// Surface-space geometry of one drawn top-layer occluder (possibly transformed by `nv.transform`).
+final class NvOverlayOccluder {
+  const NvOverlayOccluder({
+    required this.rect,
+    required this.bounds,
+    this.transform,
+    this.clippedPolygon,
+    this.borderRadius = 0.0,
+    this.continuous = false,
+  });
+
+  /// Untransformed surface rect of the top-layer root at its hoisted viewport origin.
+  final Rect rect;
+
+  /// Axis-aligned surface bounding box after applying [transform] (equals [rect] when untransformed).
+  final Rect bounds;
+
+  /// Optional column-major 4×4 surface transform matrix (2D affine or 3D projective), `null` when untransformed.
+  final Float64List? transform;
+
+  /// Near-plane (`w > eps`) Sutherland-Hodgman clipped surface polygon when a 3D top layer crosses `w <= 0`.
+  final List<Offset>? clippedPolygon;
+
+  /// Clamped corner radius of the top-layer box.
+  final double borderRadius;
+  final bool continuous;
+
+  /// Exact surface-space clip path of this occluder.
+  Path toSurfacePath() {
+    if (clippedPolygon case final poly?) return Path()..addPolygon(poly, true);
+    final p = nvBoxPath(rect, borderRadius, continuous);
+    return transform == null ? p : p.transform(transform!);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! NvOverlayOccluder ||
+        rect != other.rect ||
+        bounds != other.bounds ||
+        borderRadius != other.borderRadius ||
+        continuous != other.continuous ||
+        !listEquals(clippedPolygon, other.clippedPolygon)) {
+      return false;
+    }
+    final a = transform, b = other.transform;
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      rect, bounds, borderRadius, continuous,
+      clippedPolygon == null ? null : Object.hashAll(clippedPolygon!),
+      transform == null ? null : Object.hashAll(transform!));
+}
+
 /// One captured overlay entry ready for mounting inside [NvCanvasView]'s overlay stack.
 final class NvCapturedOverlay {
-  const NvCapturedOverlay(this.overlay, this.snapshot, [this.occluders = const <Rect>[]]);
+  const NvCapturedOverlay(this.overlay, this.snapshot, [this.occluders = const <NvOverlayOccluder>[]]);
 
   final NvTableOverlay<NvOverlayNodeSnapshot> overlay;
   final NvOverlayNodeSnapshot snapshot;
 
-  /// Surface rects of top-layer content (popovers, menus, dialogs) the canvas paints above this
-  /// node: the mounted widget is clipped out of them so drawn top layers stay on top of it.
-  final List<Rect> occluders;
+  /// Surface geometry of top-layer content (popovers, menus, dialogs — including transformed ones)
+  /// the canvas paints above this node: the mounted widget is clipped out of them so drawn top
+  /// layers stay on top of it for both painting and hit-testing.
+  final List<NvOverlayOccluder> occluders;
 }
 
 /// Frame snapshot of all active [NvTableOverlay] instances for one [NvCanvasView].
@@ -214,7 +279,7 @@ NvOverlayCapture captureTableOverlays(
   final chromeOwned = <int>{};
   final nativePointer = <int>{};
   var zOrder = 0;
-  final layerRects = <Rect>[];
+  final layerOccluders = <NvOverlayOccluder?>[];
   var layer = -1;
 
   void visit(int index, Offset shift, bool parentHidden, bool parentDisabled, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
@@ -232,7 +297,8 @@ NvOverlayCapture captureTableOverlays(
 
     final ir = s.rowOf(tree.interaction, index);
     final disabled = parentDisabled || (ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled));
-    final localRect = tree.rectOf(index).shift(-shift);
+    final nodeShift = shift - tree.stickyOffset(index);
+    final localRect = tree.rectOf(index).shift(-nodeShift);
     final tr = s.rowOf(tree.transform, index);
     final effTf = tr >= 0
         ? (parentTf == null
@@ -256,8 +322,8 @@ NvOverlayCapture captureTableOverlays(
             visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip, transform: overlayTf, resources: resources);
         if (snap != null) {
           entries.add(NvCapturedOverlay(overlay, snap, [
-            for (var j = layer + 1; j < layerRects.length; j++)
-              if (layerRects[j].overlaps(bounds)) layerRects[j],
+            for (var j = layer + 1; j < layerOccluders.length; j++)
+              if (layerOccluders[j] case final occ? when occ.bounds.overlaps(bounds)) occ,
           ]));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
           if (overlay.ownsBoxChrome) chromeOwned.add(snap.nodeId);
@@ -267,7 +333,7 @@ NvOverlayCapture captureTableOverlays(
     }
 
     final childClip = tree.clipsChildren(index) ? (clip == null ? bounds : clip.intersect(bounds)) : clip;
-    final childShift = shift + tree.scrollShift(index);
+    final childShift = nodeShift + tree.scrollShift(index);
     for (final kid in tree.paintOrder(index)) {
       visit(kid, childShift, hidden, disabled, style, childClip, effTf);
     }
@@ -277,10 +343,12 @@ NvOverlayCapture captureTableOverlays(
   final ov = s.overlays;
   final modal = ov.find(s.facts.topmostModal);
   final first = modal < 0 ? 0 : modal;
-  // Top layers paint in order above the root and above each other.
+  // Top layers paint in order above the root and above each other. Capture each visible top
+  // layer's exact transformed geometry (2D affine or 3D projective) so underlying overlay widgets
+  // clip accurately against rotated, scaled, skewed, or tilted top layers.
   for (var k = first; k < ov.count; k++) {
     final ovIdx = s.indexOf(ov.nodeId(k));
-    layerRects.add(ovIdx < 0 ? Rect.zero : Offset(ov.x(k), ov.y(k)) & tree.rectOf(ovIdx).size);
+    layerOccluders.add(_captureTopLayerOccluder(tree, ovIdx, Offset(ov.x(k), ov.y(k))));
   }
   layer = -1;
   if (modal < 0) visit(root, Offset.zero, false, false, baseStyle, null, null);
@@ -293,6 +361,107 @@ NvOverlayCapture captureTableOverlays(
   return entries.isEmpty && suppressed.isEmpty && chromeOwned.isEmpty && nativePointer.isEmpty
       ? NvOverlayCapture.empty
       : NvOverlayCapture(s.sceneEpoch, entries, suppressed, chromeOwned, nativePointer);
+}
+
+NvOverlayOccluder? _captureTopLayerOccluder(NvSceneTree tree, int ovIdx, Offset origin) {
+  if (ovIdx < 0 || tree.isDisplayNone(ovIdx)) return null;
+  final s = tree.s;
+  final vis = tree.visual;
+  final vr = s.rowOf(vis, ovIdx);
+  var radius = 0.0;
+  var continuous = false;
+  if (vr >= 0) {
+    if (vis!.enumValue(vr, VisualTable.visibility) == NvVisibility.hidden) return null;
+    if (vis.f32(vr, VisualTable.opacity).clamp(0.0, 1.0) <= 0.001) return null;
+    final rawR = vis.f32(vr, VisualTable.borderRadius);
+    if (rawR.isFinite && rawR > 0.0) radius = rawR;
+    continuous = vis.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous;
+  }
+  final size = tree.rectOf(ovIdx).size;
+  if (!(size.width > 0.0) || !(size.height > 0.0)) return null;
+  final baseRect = origin & size;
+  final clampedRadius = radius > 0.0 ? math.min(radius, math.min(size.width, size.height) * 0.5) : 0.0;
+  final tr = s.rowOf(tree.transform, ovIdx);
+  if (tr < 0 || !nvTransformHasOps(tree.transform!, tr)) {
+    return NvOverlayOccluder(rect: baseRect, bounds: baseRect, borderRadius: clampedRadius, continuous: continuous);
+  }
+  final tf = tree.transform!;
+  if (nvTransformHas3D(tf, tr)) {
+    final m4 = nvSurfaceTransformMatrix3D(tf, tr, baseRect);
+    if (nvTransformBackfaceHidden(tf, tr) && nvMat4IsBackface(m4, baseRect.center.dx, baseRect.center.dy)) {
+      return null;
+    }
+    final projected = _project3DOccluder(m4, baseRect);
+    if (projected == null || projected.bounds.isEmpty) return null;
+    return NvOverlayOccluder(
+      rect: baseRect,
+      bounds: projected.bounds,
+      transform: m4,
+      clippedPolygon: projected.clippedPolygon,
+      borderRadius: clampedRadius,
+      continuous: continuous,
+    );
+  }
+  final aff = nvSurfaceTransformMatrix(tf, tr, baseRect);
+  final det = aff.a * aff.d - aff.b * aff.c;
+  if (!det.isFinite || det.abs() < 1e-8) return null;
+  final bounds = nvTransformRectBounds(aff, baseRect);
+  if (bounds.isEmpty) return null;
+  return NvOverlayOccluder(
+    rect: baseRect,
+    bounds: bounds,
+    transform: nvMatrix4FromAffine(aff),
+    borderRadius: clampedRadius,
+    continuous: continuous,
+  );
+}
+
+({Rect bounds, List<Offset>? clippedPolygon})? _project3DOccluder(Float64List m, Rect r) {
+  const double wEps = 1e-4;
+  final corners = <(double, double, double)>[
+    for (final (px, py) in <(double, double)>[
+      (r.left, r.top), (r.right, r.top), (r.right, r.bottom), (r.left, r.bottom),
+    ])
+      (
+        m[0] * px + m[4] * py + m[12],
+        m[1] * px + m[5] * py + m[13],
+        m[3] * px + m[7] * py + m[15],
+      ),
+  ];
+  var anyBehind = false;
+  for (final (x, y, w) in corners) {
+    if (!x.isFinite || !y.isFinite || !w.isFinite) return null;
+    if (w <= wEps) anyBehind = true;
+  }
+  List<(double, double, double)> poly = corners;
+  if (anyBehind) {
+    final clipped = <(double, double, double)>[];
+    for (var i = 0; i < corners.length; i++) {
+      final a = corners[i];
+      final b = corners[(i + 1) % corners.length];
+      final aIn = a.$3 > wEps, bIn = b.$3 > wEps;
+      if (aIn) clipped.add(a);
+      if (aIn != bIn) {
+        final t = (wEps - a.$3) / (b.$3 - a.$3);
+        clipped.add((a.$1 + (b.$1 - a.$1) * t, a.$2 + (b.$2 - a.$2) * t, wEps));
+      }
+    }
+    if (clipped.length < 3) return null;
+    poly = clipped;
+  }
+  var minX = double.infinity, minY = double.infinity;
+  var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
+  final projected = anyBehind ? <Offset>[] : null;
+  for (final (hx, hy, hw) in poly) {
+    final sx = hx / hw, sy = hy / hw;
+    if (!sx.isFinite || !sy.isFinite) return null;
+    if (sx < minX) minX = sx;
+    if (sy < minY) minY = sy;
+    if (sx > maxX) maxX = sx;
+    if (sy > maxY) maxY = sy;
+    projected?.add(Offset(sx, sy));
+  }
+  return (bounds: Rect.fromLTRB(minX, minY, maxX, maxY), clippedPolygon: projected);
 }
 
 /// Shared lifecycle base for host-bound [NvTableOverlay] mount widgets (`initState`, host-swap

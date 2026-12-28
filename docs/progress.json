@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-23",
+  "updated": "2026-12-28",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -361,21 +361,21 @@
         ]
       },
       {
-        "id": "swiftui",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry + shared NvClippedOverlayHost + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents, all 4 native overlays — TextInput, BlurSurface, WebView, VideoPlayer — and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
-        "gaps": [
-          "No benchmark suite and no automated live macOS/iOS UI rendering E2E harness for NvSurfaceRepresentable (package tests cover C-ABI session calls only)."
-        ]
-      },
-      {
         "id": "tui",
         "level": "L1",
         "disposition": "keep-and-harden",
         "summary": "Terminal cell-grid rendering backend (TuiBackend) over LaidOutScene and CompositorScene with Copy double-buffered CellBuffer, CellReplaySink, CellTextMeasurer, TuiTableRegistry/TuiPainter extension point, PixelPresenter (Kitty U=1 placeholders, iTerm2 OSC 1337, feature-gated Sixel, Unicode blocks), ANSI truecolor/256/16 AnsiFlusher, OSC 11 + DEC mode 2031 theme detection, Host::Tui conformance runner, and terminal input/lifecycle support across all 23 TUI module leaves (locked by [INV:tui-leaf-parity]).",
         "gaps": [
           "Full interactive Windows ConPTY verification, live Kitty/WezTerm visual screenshots, and user-facing TUI docs remain in progress (M6)."
+        ]
+      },
+      {
+        "id": "watchos",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Swift 6 C-ABI FFI watchOS SwiftUI Canvas backend (`NativeViewWatchOS`): NvSurfaceRepresentable, NvSurfaceController, NvSceneStore/NvSceneRenderer with pluggable NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry, CoreText measurement, squircle/dash/cutout/shadow parity, and passing SwiftPM tests.",
+        "gaps": [
+          "No automated live watchOS Simulator UI rendering E2E harness beyond SwiftPM package tests."
         ]
       },
       {
@@ -544,6 +544,12 @@
         "summary": "Multiplexed nativeview-wire QUIC/WebTransport/WSS RPC transport, server-push tag invalidation, and horizontal multi-node pub/sub invalidation broker: fail-closed TagAuthorizer, coalescing PushMailbox, 0-alloc TagInvalidationHub, ActiveTagTracker, dedicated lossless RpcLane, zero-alloc NVIB v1 broker codec + InvalidationBroker trait + MemoryInvalidationBroker + zero-dep TcpInvalidationRelay / auto-reconnecting fail-closed TcpInvalidationBroker, wasm32/wasip2 clean, live 1-node & 2-node QUIC/WT/WSS E2E, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
+        "id": "search",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Zero-dependency in-memory full-text search and faceted filtering (`nativeview-search`): weighted field `Index` with diacritic/case folding, prefix/compound matching, typo tolerance, `Matcher` highlight ranges, `excerpt` extraction, and `Facets` counts with unit tests, CountingAlloc guards, and Criterion benches."
+      },
+      {
         "id": "server",
         "level": "L3",
         "disposition": "keep",
@@ -655,7 +661,8 @@
           "android": "cross-verified",
           "apple": "stub",
           "cxx": "stub",
-          "dart": "stub"
+          "dart": "stub",
+          "web": "cross-verified"
         },
         "example_platforms": [
           "android",
@@ -688,6 +695,18 @@
           "cxx (CallbackAiHost) and dart (UnsupportedAiAdapter) have zero OS AI implementation and return UNSUPPORTED/Unavailable by default.",
           "android unconditionally returns UNSUPPORTED for generateText (smart replies only); apple and web drop request.maxTokens and web omits cancel().",
           "No live real-target verification on Apple FoundationModels, Android TextClassifier, or Chrome Prompt API."
+        ]
+      },
+      {
+        "id": "animated-icons",
+        "category": "graphics",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep-and-harden",
+        "summary": "Deterministic NVAP v1 binary animated icon packs (`nativeview-animated-icons` + `nativeview-animated-icons-macros`), compile-time zero-alloc `AnimatedIconDef`/`StaticAnimatedIconPack`, and memory-pressure-aware `AnimatedIconRegistry` over `nativeview-lottie`.",
+        "gaps": [
+          "Live cross-platform visual verification across native hosts remains to be expanded."
         ]
       },
       {
@@ -1373,7 +1392,7 @@
         "id": "lottie",
         "category": "graphics",
         "level": "L1",
-        "direct_spec": false,
+        "direct_spec": true,
         "leaves": {
           "android": "cross-verified",
           "apple": "cross-verified",
@@ -1852,7 +1871,7 @@
         "id": "svg",
         "category": "graphics",
         "level": "L3",
-        "direct_spec": false,
+        "direct_spec": true,
         "leaves": {
           "android": "verified",
           "apple": "verified",
@@ -2004,6 +2023,26 @@
         "summary": "Dense NodeId-keyed spatial focus engine (overrides, group memory, modal traps, wrap, repeat throttle), 6-vendor zero-alloc web key normalizer, gamepad repeater, nativeview-tv-web InputInterceptor/DefaultAction leaf, Android TV NvTvInputBridge Kotlin leaf + disposition-aware Activity Back/Gamepad-B forwarding (Robolectric verified), Apple TV tvOS Siri Remote/Menu/spatial focus tests + AppleTVSimulator SDK compile verification, CountingAlloc + Criterion guards, live Kitchen Sink Chrome CDP E2E (Standard Gamepad + Tizen/webOS UA), and standalone Skia desktop, Web/WASM, and Android TV (`LEANBACK_LAUNCHER`) showcase apps.",
         "gaps": [
           "Physical Tizen/webOS hardware validation remains open."
+        ]
+      },
+      {
+        "id": "updater",
+        "category": "system",
+        "level": "L1",
+        "direct_spec": true,
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "linux": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep-and-harden",
+        "summary": "Standalone Direct-FFI self-update and signed WASM/asset OTA module (`nativeview-updater`, `UPDATER_POLICY`, NativeView/Tauri/Sparkle 2 providers, Ed25519 + Minisign verification, `.nvdelta` zstd patching, atomic A/B crash-rollback slots, and platform leaves).",
+        "gaps": [
+          "Live end-to-end signed bundle swap and OTA relaunch verification on real OS installers remains pending."
         ]
       },
       {
@@ -2439,6 +2478,12 @@
         "gaps": [
           "Manifest and icon asset only (zero source code or tests); native Companion host shells are not yet wired to libnv_companion_runtime."
         ]
+      },
+      {
+        "id": "demos",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Compiled interactive demos crate (`nativeview-demos`) showcasing tactile controls, WESL fragment shaders, fluid sheets, rolling OTP, motion catalog, and flight search shared by docs and example hosts."
       },
       {
         "id": "embed-card",

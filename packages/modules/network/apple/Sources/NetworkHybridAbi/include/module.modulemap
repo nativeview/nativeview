@@ -1,0 +1,1 @@
+extern module NetworkHybridAbi "../../../../cxx/include/module.modulemap"

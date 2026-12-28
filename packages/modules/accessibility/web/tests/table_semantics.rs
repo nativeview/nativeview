@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nativeview_accessibility::{ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics};
+use nativeview_accessibility::{
+    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, AriaTableIndex, TableSemantics,
+};
 use nativeview_accessibility_web::{
     install_accessibility_web, register_accessibility_web_tables, TableSemanticsWebSystem,
 };
@@ -39,8 +41,8 @@ fn table_semantics_attrs_emit_identically_in_visitor_mirror_and_ssr_without_acce
         tx.edit::<TableSemantics>(full)
             .row_count(12)
             .col_count(5)
-            .row_index(3)
-            .col_index(2)
+            .row_index(AriaTableIndex(3))
+            .col_index(AriaTableIndex(2))
             .row_span(2)
             .col_span(4)
             .sort(Some(AriaSortDirection::Descending));
@@ -49,8 +51,8 @@ fn table_semantics_attrs_emit_identically_in_visitor_mirror_and_ssr_without_acce
         tx.edit::<TableSemantics>(defaults)
             .row_count(0)
             .col_count(0)
-            .row_index(0)
-            .col_index(0)
+            .row_index(AriaTableIndex::UNSET)
+            .col_index(AriaTableIndex::UNSET)
             .row_span(1)
             .col_span(0)
             .sort(None);
@@ -126,8 +128,8 @@ fn table_semantics_dirty_word_mutations_clearing_detach_and_remove() {
         tx.edit::<TableSemantics>(cell)
             .row_count(10)
             .col_count(4)
-            .row_index(2)
-            .col_index(3)
+            .row_index(AriaTableIndex(2))
+            .col_index(AriaTableIndex(3))
             .row_span(2)
             .col_span(3)
             .sort(Some(AriaSortDirection::Ascending));
@@ -174,8 +176,8 @@ fn table_semantics_dirty_word_mutations_clearing_detach_and_remove() {
         tx.edit::<TableSemantics>(cell)
             .row_count(0)
             .col_count(0)
-            .row_index(0)
-            .col_index(0)
+            .row_index(AriaTableIndex::UNSET)
+            .col_index(AriaTableIndex::UNSET)
             .row_span(1)
             .col_span(0)
             .sort(None);
@@ -192,7 +194,7 @@ fn table_semantics_dirty_word_mutations_clearing_detach_and_remove() {
     {
         let mut tx = store.tx();
         tx.edit::<TableSemantics>(cell)
-            .row_index(5)
+            .row_index(AriaTableIndex(5))
             .col_span(2)
             .sort(Some(AriaSortDirection::Descending));
         tx.commit_into(&mut changes);
@@ -240,8 +242,8 @@ fn web_backend_without_table_semantics_web_system_degrades_gracefully() {
         tx.set_children(NodeId::ROOT, &[cell]);
         tx.edit::<Accessibility>(cell).role(Some(AriaRole::ColumnHeader));
         tx.edit::<TableSemantics>(cell)
-            .row_index(1)
-            .col_index(2)
+            .row_index(AriaTableIndex(1))
+            .col_index(AriaTableIndex(2))
             .col_span(2)
             .sort(Some(AriaSortDirection::Ascending));
         tx.edit::<TextContent>(cell).text("Name");
@@ -285,8 +287,8 @@ fn table_semantics_web_system_write_ssr_attrs_is_zero_alloc_on_preallocated_buff
         tx.edit::<TableSemantics>(full)
             .row_count(100)
             .col_count(8)
-            .row_index(42)
-            .col_index(3)
+            .row_index(AriaTableIndex(42))
+            .col_index(AriaTableIndex(3))
             .row_span(2)
             .col_span(4)
             .sort(Some(AriaSortDirection::Ascending));
@@ -341,8 +343,8 @@ fn table_semantics_dirty_word_gating_skipped_changeset_and_sync_all_masks() {
         tx.edit::<TableSemantics>(cell)
             .row_count(10)
             .col_count(4)
-            .row_index(2)
-            .col_index(3)
+            .row_index(AriaTableIndex(2))
+            .col_index(AriaTableIndex(3))
             .row_span(2)
             .col_span(3)
             .sort(Some(AriaSortDirection::Ascending));
@@ -430,8 +432,8 @@ fn table_semantics_web_system_warm_dirty_commit_is_zero_alloc() {
         tx.edit::<TableSemantics>(cell)
             .row_count(64)
             .col_count(6)
-            .row_index(1)
-            .col_index(1)
+            .row_index(AriaTableIndex(1))
+            .col_index(AriaTableIndex(1))
             .sort(Some(AriaSortDirection::Descending));
         tx.commit_into(&mut changes);
         cell

@@ -9,43 +9,18 @@ use core::fmt::Write as _;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, Rgba, ValidatedWords};
 
-/// Semantic color slot referenced by chart series, treemap tiles, heatmap cells, and axes.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nativeview_abi::ReprEnum)]
-#[repr_enum(fallback = Series0)]
-pub enum ChartColorSlot {
-    /// Categorical series palette slot 0 (primary sky/blue).
-    #[default]
-    Series0 = 0,
-    /// Categorical series palette slot 1 (emerald).
-    Series1 = 1,
-    /// Categorical series palette slot 2 (amber).
-    Series2 = 2,
-    /// Categorical series palette slot 3 (violet).
-    Series3 = 3,
-    /// Categorical series palette slot 4 (rose).
-    Series4 = 4,
-    /// Categorical series palette slot 5 (slate).
-    Series5 = 5,
-    /// Chart outer canvas background color.
-    Bg = 6,
-    /// Elevated plot or tooltip card surface color.
-    Surface = 7,
-    /// Translucent background gridline color.
-    Grid = 8,
-    /// Axis baseline and tick mark stroke color.
-    Axis = 9,
-    /// Primary chart text and title color.
-    Text = 10,
-    /// Muted tick label and secondary caption color.
-    TextMuted = 11,
-    /// Keyboard focus ring / active selection outline color.
-    Focus = 12,
-    /// Reference / threshold marker line color.
-    Threshold = 13,
-}
+pub use crate::spec::ChartColorSlot;
 
 impl ChartColorSlot {
+    /// Decodes a `u8` slot index, falling back to [`Self::Series0`] when out of range.
+    #[inline]
+    pub const fn from_u8(raw: u8) -> Self {
+        match Self::try_from_u32(raw as u32) {
+            Some(v) => v,
+            None => Self::Series0,
+        }
+    }
+
     /// Returns the categorical series slot for `index` (wrapping modulo 6).
     #[inline]
     pub const fn series(index: usize) -> Self {

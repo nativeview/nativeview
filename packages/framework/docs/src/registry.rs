@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use nativeview_mdx::normalize_route;
+use nativeview_mdx::{ComponentNode, PropValue, normalize_route};
 #[cfg(feature = "compile")]
 use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema};
 use nativeview_view::{AnyView, View};
+
+use crate::state::DocsState;
 
 /// Metadata describing an interactive live playground embedded inside docs pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +240,160 @@ impl CustomPageRegistry {
     /// Sorted list of all registered normalized routes.
     pub fn routes(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
+    }
+}
+
+/// Context passed to a user-registered MDX component renderer inside [`crate::DocsMarkdownHost`].
+pub struct DocsComponentContext<'a> {
+    /// Mounted reactive documentation state.
+    pub state: DocsState,
+    /// Parsed MDX component node (tag name, typed props, and nested children blocks).
+    pub component: &'a ComponentNode,
+    /// Deterministic scope key prefix for nested keys/tab groups.
+    pub scope_key: &'a str,
+}
+
+impl DocsComponentContext<'_> {
+    /// Returns the string value of `name` when present as a string prop.
+    #[must_use]
+    pub fn prop_str(&self, name: &str) -> Option<&str> {
+        self.component.prop_str(name)
+    }
+
+    /// Returns the boolean value of `name` when present as a boolean prop.
+    #[must_use]
+    pub fn prop_bool(&self, name: &str) -> Option<bool> {
+        match self.component.prop(name) {
+            Some(PropValue::Bool(b)) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// Returns the integer value of `name` when present as an integer prop.
+    #[must_use]
+    pub fn prop_int(&self, name: &str) -> Option<i64> {
+        match self.component.prop(name) {
+            Some(PropValue::Int(i)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// Renders `self.component.children` through the standard docs Markdown block renderer.
+    #[must_use]
+    pub fn render_children(&self) -> AnyView {
+        if self.component.children.is_empty() {
+            return AnyView::empty();
+        }
+        AnyView::new(crate::render::BlocksView::new(
+            self.component.children.clone(),
+            format!("{}-{}", self.scope_key, self.component.name),
+        ))
+    }
+}
+
+/// Extensible trait for rendering arbitrary user-registered MDX components inside `nativeview-docs`.
+pub trait DocsComponentRenderer: Send + Sync {
+    /// Renders `ctx.component` into a `nativeview-view` [`AnyView`].
+    fn render(&self, ctx: &DocsComponentContext<'_>) -> AnyView;
+}
+
+impl<F> DocsComponentRenderer for F
+where
+    F: Fn(&DocsComponentContext<'_>) -> AnyView + Send + Sync,
+{
+    fn render(&self, ctx: &DocsComponentContext<'_>) -> AnyView {
+        self(ctx)
+    }
+}
+
+/// Registry mapping custom MDX component tag names (e.g. `"PricingTable"`, `"StatusBadge"`) to
+/// typed [`DocsComponentRenderer`] implementations invoked by [`crate::DocsMarkdownHost`].
+#[derive(Default, Clone)]
+pub struct DocsComponentRegistry {
+    entries: BTreeMap<String, Arc<dyn DocsComponentRenderer>>,
+}
+
+impl fmt::Debug for DocsComponentRegistry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DocsComponentRegistry")
+            .field("names", &self.entries.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl DocsComponentRegistry {
+    /// Creates an empty MDX component registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a [`DocsComponentRenderer`] under `name`.
+    pub fn register<R: DocsComponentRenderer + 'static>(
+        &mut self,
+        name: impl Into<String>,
+        renderer: R,
+    ) -> &mut Self {
+        self.entries.insert(name.into(), Arc::new(renderer));
+        self
+    }
+
+    /// Registers a closure rendering any [`View`] under `name`.
+    pub fn register_fn<V, F>(&mut self, name: impl Into<String>, render: F) -> &mut Self
+    where
+        V: View + 'static,
+        F: Fn(&DocsComponentContext<'_>) -> V + Send + Sync + 'static,
+    {
+        self.entries.insert(
+            name.into(),
+            Arc::new(move |ctx: &DocsComponentContext<'_>| AnyView::new(render(ctx))),
+        );
+        self
+    }
+
+    /// Looks up a registered component renderer by tag name.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Arc<dyn DocsComponentRenderer>> {
+        self.entries.get(name)
+    }
+
+    /// Returns `true` if a renderer is registered for `name`.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// Sorted list of all registered MDX component tag names.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        self.entries.keys().map(String::as_str).collect()
+    }
+
+    /// Number of registered custom MDX components.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when no custom MDX components are registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Registers permissive validation schemas for every component in this registry on `target`
+    /// so `compile_site_with_validation` accepts custom tags alongside built-in docs components.
+    #[cfg(feature = "compile")]
+    pub fn extend_component_registry(&self, target: &mut ComponentRegistry) {
+        for name in self.entries.keys() {
+            if target.get(name).is_none() {
+                target.register(
+                    ComponentSchema::new(name.clone())
+                        .allow_children(true)
+                        .allow_unknown_props(true),
+                );
+            }
+        }
     }
 }
 

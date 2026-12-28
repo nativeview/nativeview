@@ -24,15 +24,7 @@ pub(crate) fn sanitize_coord(v: f32) -> f32 {
     }
 }
 
-/// Sanitizes a corner radius (`>= 0.0`, finite).
-#[inline]
-pub(crate) fn safe_radius(radius: f32) -> f32 {
-    if radius.is_finite() {
-        radius.max(0.0)
-    } else {
-        0.0
-    }
-}
+pub(crate) use nativeview_abi::finite_non_neg_f32 as safe_radius;
 
 /// Writes `v` rounded to at most 3 fractional digits without trailing zeros or `-0`.
 #[inline]
@@ -151,11 +143,7 @@ pub(crate) fn write_scale(out: &mut String, v: f32) {
     }
 }
 
-/// Writes `#rrggbb` for `color`.
-#[inline]
-pub(crate) fn write_hex_rgb(out: &mut String, color: ColorRgba) {
-    let _ = write!(out, "{}", color.hex_rgb());
-}
+pub(crate) use nativeview_abi::write_hex_rgb;
 
 /// Writes ` fill="#rrggbb"` and optional ` fill-opacity="..."` when `color.a < 255`.
 #[inline]
@@ -378,4 +366,50 @@ pub(crate) fn write_transform_attr(out: &mut String, m: [f32; 6]) {
         write_num(out, ty);
         out.push_str(")\"");
     }
+}
+
+/// Assembles the standalone `<svg ...><style>...</style><defs>...</defs><rect .../>...</svg>`
+/// envelope from staged `defs` and `body` buffers into `out`.
+pub(crate) fn write_vector_document_envelope(
+    width: f32,
+    height: f32,
+    clear_color: Option<ColorRgba>,
+    xml_declaration: bool,
+    defs: &str,
+    body: &str,
+    out: &mut String,
+) {
+    let w = if width.is_finite() && width > 0.0 { width } else { 1.0 };
+    let h = if height.is_finite() && height > 0.0 { height } else { 1.0 };
+    if xml_declaration {
+        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
+    }
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"");
+    write_num(out, w);
+    out.push_str("\" height=\"");
+    write_num(out, h);
+    out.push_str("\" viewBox=\"0 0 ");
+    write_num(out, w);
+    out.push(' ');
+    write_num(out, h);
+    // Surface matrices already contain their pivot. Scope CSS to the graphical leaves.
+    out.push_str(r#"" class="nv-export"><style>:where(svg.nv-export :is(path,rect,circle,ellipse,line,polygon,polyline,image,use,text):not([transform],[transform-origin])){transform-box:fill-box;transform-origin:center}</style>"#);
+    if !defs.is_empty() {
+        out.push_str("<defs>");
+        out.push_str(defs);
+        out.push_str("</defs>");
+    }
+    if let Some(bg) = clear_color
+        && bg.a > 0
+    {
+        out.push_str("<rect width=\"");
+        write_num(out, w);
+        out.push_str("\" height=\"");
+        write_num(out, h);
+        out.push('"');
+        write_fill_attrs(out, bg);
+        out.push_str("/>");
+    }
+    out.push_str(body);
+    out.push_str("</svg>");
 }

@@ -50,13 +50,24 @@ impl WebCardSession {
     }
 
     fn pump_dom_events(&mut self) -> PendingEvents {
+        const MAX_PASSES: usize = 3;
         let mut batch = EventBatchBuf::new();
-        self.backend.drain_events(&mut batch);
-        if !batch.is_empty() && self.app.dispatch_events(batch.as_validated()) {
-            self.commit_and_take_events()
-        } else {
-            self.take_emitted_events()
+        for _ in 0..MAX_PASSES {
+            batch.clear();
+            self.backend.drain_events(&mut batch);
+            if batch.is_empty() {
+                self.backend.refresh_visibility(self.app.surface().store());
+                self.backend.drain_events(&mut batch);
+                if batch.is_empty() {
+                    break;
+                }
+            }
+            if self.app.dispatch_events(batch.as_validated()) {
+                self.frame_id = self.frame_id.next();
+                let _ = self.app.commit_to(self.frame_id, &mut self.backend);
+            }
         }
+        self.take_emitted_events()
     }
 
     fn apply_viewport_if_changed(&mut self, next: Viewport) -> Option<PendingEvents> {
@@ -68,7 +79,13 @@ impl WebCardSession {
         }
         self.last_viewport = next;
         self.backend.set_viewport(SurfaceId::ROOT, next);
-        Some(self.commit_and_take_events())
+        if let Some(window) = web_sys::window() {
+            self.backend.sync_browser_media_env(&window);
+        }
+        let (cb, mut events) = self.commit_and_take_events();
+        let (_, vis_events) = self.pump_dom_events();
+        events.extend(vis_events);
+        Some((cb, events))
     }
 }
 
@@ -163,6 +180,9 @@ pub fn mount_nv_component(
     let mut backend = WebBackend::mount_into(mount_root);
     backend.table_registry_mut().register(SvgWebSystem);
     backend.set_viewport(SurfaceId::ROOT, viewport);
+    if let Some(window) = web_sys::window() {
+        backend.sync_browser_media_env(&window);
+    }
 
     let mut app = create_embed_card_app(SurfaceId::ROOT);
     let _ = app.set_props_binary(initial_props_bin);

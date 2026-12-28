@@ -7,6 +7,7 @@ pub(crate) mod assets_stage;
 pub(crate) mod companion;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
+pub(crate) mod hygiene;
 pub(crate) mod options;
 pub(crate) mod package;
 pub(crate) mod pipeline;
@@ -14,11 +15,14 @@ pub(crate) mod plan_format;
 pub(crate) mod probe;
 pub(crate) mod signing;
 pub(crate) mod static_leaf;
+pub(crate) mod summary;
 pub(crate) mod svg_raster;
 pub(crate) mod target;
 pub(crate) mod wasm_guest;
 pub(crate) mod web_bundle;
 
+#[cfg(test)]
+mod app_build_mobile_tests;
 #[cfg(test)]
 mod app_build_tests;
 #[cfg(test)]

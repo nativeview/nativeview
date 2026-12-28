@@ -15,48 +15,121 @@
 //!   cross-fade, and WAI-ARIA `role="status"`/`aria-live="polite"` vs `role="alert"`/`"assertive"`.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_interop::traits::{use_trait, ContainerSize, HostToolkit, ReducedMotion};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_interop::traits::{ContainerSize, HostToolkit, ReducedMotion, use_trait};
 use nativeview_primitives::toast as prim_toast;
 use nativeview_primitives::toast::island::{
-    resolve_island_geometry, IslandToastAnchor, IslandToastGeometry, IslandToastPhase,
-    IslandToastPhysics, SWIPE_DISMISS_DISTANCE_PT, SWIPE_DISMISS_VELOCITY_PT_S,
+    IslandToastAnchor, IslandToastGeometry, IslandToastPhase, IslandToastPhysics,
+    SWIPE_DISMISS_DISTANCE_PT, SWIPE_DISMISS_VELOCITY_PT_S, resolve_island_geometry,
 };
-use nativeview_reactive::{
-    create_effect, on_cleanup, untrack, LocalSignal, StoredValue, Task,
-};
+use nativeview_reactive::{LocalSignal, StoredValue, Task, create_effect, on_cleanup, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, CursorKind, Overflow, Position, Visual};
+use nativeview_tables::tables::{CursorKind, Interaction, Overflow, Position, Visual};
 use nativeview_view::{
-    component, table_effect, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    View,
+    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TypedEventModifier, View,
+    component, table_effect,
 };
 
-use crate::components::toast::{use_toast, ToastItem, ToastSurface, ToastVariant};
 use crate::components::layout::safe_area::{use_display_cutout, use_window_safe_area_insets};
 use crate::components::pan::{PanEvent, PanNodeExt, PanPhase};
-use crate::theme::{use_theme, Layer, Theme};
+use crate::components::toast::{ToastAction, ToastController, ToastItem, ToastSurface, ToastVariant, use_toast};
+use crate::theme::{Layer, Theme, use_theme};
+
+#[inline]
+fn is_obsidian_anchor(anchor: IslandToastAnchor, glass: bool) -> bool {
+    !glass
+        && matches!(
+            anchor,
+            IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch
+        )
+}
+
+fn island_action_button(
+    display_item: LocalSignal<Option<ToastItem>>,
+    ctrl: ToastController,
+    tid: String,
+    primary: bool,
+    fg_fn: impl Fn() -> ColorRgba + Copy + 'static,
+    get_action: impl Fn(&ToastItem) -> Option<&ToastAction> + Copy + 'static,
+) -> impl View {
+    Show::new(
+        move || display_item.with(|d| d.as_ref().is_some_and(|it| get_action(it).is_some())),
+        move || {
+            let tid = tid.clone();
+            let stop_press = ModifierList::new().with(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::Press,
+                listener: Rc::new(|cx| cx.stop_propagation()),
+            });
+            prim_toast::Action::builder()
+                .dismiss_on_press(false)
+                .test_id(tid)
+                .with(stop_press)
+                .nv_style(OptProp::Derived(Box::new(move || {
+                    let theme = use_theme();
+                    let px = if primary { 10.0 } else { 8.0 };
+                    Some(
+                        TypedStyle::new()
+                            .padding_xy(px, 5.0)
+                            .border_radius(999.0)
+                            .flex_shrink(0.0)
+                            .cursor(CursorKind::Pointer)
+                            .bg(if primary {
+                                theme.status.accent.solid
+                            } else {
+                                theme.state.hover
+                            }),
+                    )
+                })))
+                .on_action(move |()| {
+                    let act = display_item.with_untracked(|d| {
+                        d.as_ref().and_then(|it| {
+                            get_action(it)
+                                .map(|a| (it.id, it.revision, a.on_action, a.dismiss_on_press))
+                        })
+                    });
+                    if let Some((id, rev, cb, dismiss_on_press)) = act {
+                        let _ = cb.try_call(());
+                        if dismiss_on_press {
+                            let _ = ctrl.dismiss_if_revision(id, rev);
+                        }
+                    }
+                })
+                .children(AnyView::new(
+                    Text(move || {
+                        display_item
+                            .with(|d| d.as_ref().and_then(|it| get_action(it).map(|a| a.label.clone())))
+                            .unwrap_or_default()
+                    })
+                    .style(move || {
+                        TypedStyle::new()
+                            .font_size(11.5)
+                            .font_weight(600)
+                            .text_color(fg_fn())
+                    }),
+                ))
+                .build()
+        },
+    )
+}
 
 /// Resolves target `(width, height)` for an Island Toast item before cutout anchoring.
 #[inline]
 fn target_toast_size(item: &ToastItem) -> (f32, f32) {
     let has_desc = item.description.as_ref().is_some_and(|d| !d.is_empty());
-    let has_action = item.meta.action.is_some();
-    let width = if has_desc && has_action {
-        360.0
-    } else if has_desc || has_action {
-        344.0
-    } else {
-        let approx = 108.0 + (item.title.chars().count() as f32) * 7.2;
-        approx.clamp(228.0, 340.0)
+    let has_action = item.meta.action.is_some() || item.meta.cancel.is_some();
+    let has_both = item.meta.action.is_some() && item.meta.cancel.is_some();
+    let width = match (has_both, has_desc, has_action) {
+        (true, _, _) => 388.0,
+        (_, true, true) => 360.0,
+        (_, true, false) | (_, false, true) => 344.0,
+        _ => (108.0 + (item.title.chars().count() as f32) * 7.2).clamp(228.0, 340.0),
     };
-    let height = if has_desc && has_action {
-        82.0
-    } else if has_desc {
-        74.0
-    } else {
-        52.0
+    let height = match (has_desc, has_action) {
+        (true, true) => 82.0,
+        (true, false) => 74.0,
+        _ => 52.0,
     };
     (width, height)
 }
@@ -64,7 +137,7 @@ fn target_toast_size(item: &ToastItem) -> (f32, f32) {
 #[inline]
 fn severity_dot_color(variant: ToastVariant, theme: crate::theme::Theme) -> ColorRgba {
     match variant {
-        ToastVariant::Info => theme.status.info.text,
+        ToastVariant::Info | ToastVariant::Loading => theme.status.info.text,
         ToastVariant::Success => theme.status.success.text,
         ToastVariant::Warning => theme.status.warning.text,
         ToastVariant::Danger => theme.status.danger.text,
@@ -82,11 +155,13 @@ pub fn IslandToastViewport(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
 ) -> impl View {
     let ctrl = use_toast();
-    let surface_copy = surface.into_copy();
-    let tap_dismiss_copy = tap_to_dismiss.into_copy();
-    let vp_override_copy = viewport_width.into_copy();
-    let class_copy = class.into_copy();
-    let nv_style_copy = nv_style.into_copy();
+    let (surface_copy, tap_dismiss_copy, vp_override_copy, class_copy, nv_style_copy) = (
+        surface.into_copy(),
+        tap_to_dismiss.into_copy(),
+        viewport_width.into_copy(),
+        class.into_copy(),
+        nv_style.into_copy(),
+    );
 
     let base_id = untrack(|| test_id.get())
         .map(Cow::into_owned)
@@ -98,9 +173,11 @@ pub fn IslandToastViewport(
     let anim_task = StoredValue::new(Option::<Task>::None);
 
     let resolve_geom = move |item: Option<&ToastItem>| -> IslandToastGeometry {
-        let cutout = use_display_cutout();
-        let safe = use_window_safe_area_insets();
-        let container_w = use_trait::<ContainerSize>().width;
+        let (cutout, safe, container_w) = (
+            use_display_cutout(),
+            use_window_safe_area_insets(),
+            use_trait::<ContainerSize>().width,
+        );
         let vw = vp_override_copy
             .get()
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -110,6 +187,7 @@ pub fn IslandToastViewport(
     };
 
     on_cleanup(move || {
+        ctrl.clear_drag_pauses();
         if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
             t.cancel();
         }
@@ -158,7 +236,12 @@ pub fn IslandToastViewport(
             p.set_reduced_motion(reduced);
             if let Some(ref item) = active {
                 let id_changed = p.active_id() != Some(item.id);
-                if id_changed || matches!(p.phase(), IslandToastPhase::Hidden | IslandToastPhase::Collapsing) {
+                if id_changed
+                    || matches!(
+                        p.phase(),
+                        IslandToastPhase::Hidden | IslandToastPhase::Collapsing
+                    )
+                {
                     p.present(item.id, geom, is_live);
                 } else {
                     p.sync_geometry(geom);
@@ -183,20 +266,22 @@ pub fn IslandToastViewport(
     }));
 
     Show::new(is_mounted, move || {
-        let vp_id = base_id.clone();
-        let shell_tid = format!("{base_id}-shell");
-        let title_tid = format!("{base_id}-title");
-        let desc_tid = format!("{base_id}-description");
-        let action_tid = format!("{base_id}-action");
-        let dismiss_tid = format!("{base_id}-dismiss");
+        let (vp_id, shell_tid, title_tid, desc_tid, action_tid, cancel_tid, dismiss_tid) = (
+            base_id.clone(),
+            format!("{base_id}-shell"),
+            format!("{base_id}-title"),
+            format!("{base_id}-description"),
+            format!("{base_id}-action"),
+            format!("{base_id}-cancel"),
+            format!("{base_id}-dismiss"),
+        );
 
         let effective_glass = move || {
             let item_surface = display_item
                 .with(|d| d.as_ref().map(|it| it.meta.surface))
                 .unwrap_or(ToastSurface::Auto);
-            let override_surface = surface_copy.get();
             let chosen = match item_surface {
-                ToastSurface::Auto => override_surface,
+                ToastSurface::Auto => surface_copy.get(),
                 explicit => explicit,
             };
             let anchor = physics.with(|p| p.frame().anchor);
@@ -219,24 +304,8 @@ pub fn IslandToastViewport(
             },
         );
 
-        let aria_live_mod = table_effect(
-            Prop::Derived(Box::new(move || {
-                display_item
-                    .with(|d| d.as_ref().map(|it| it.priority))
-                    .unwrap_or(prim_toast::ToastPriority::Polite)
-            })),
-            |tx, node, &prio: &prim_toast::ToastPriority| {
-                let (role, live) = match prio {
-                    prim_toast::ToastPriority::Polite => (AriaRole::Status, AriaLive::Polite),
-                    prim_toast::ToastPriority::Assertive => (AriaRole::Alert, AriaLive::Assertive),
-                };
-                tx.edit::<Accessibility>(node).role(Some(role)).live(Some(live));
-            },
-        );
-
         let mut shell_mods = ModifierList::new();
         shell_mods.push(visual_mod);
-        shell_mods.push(aria_live_mod);
         #[cfg(feature = "glass")]
         shell_mods.push(nativeview_glass::glass_modifier(move || {
             effective_glass().then(|| {
@@ -251,8 +320,7 @@ pub fn IslandToastViewport(
             let frame = physics.with(IslandToastPhysics::frame);
             let theme = use_theme();
             let glass = effective_glass();
-            let is_obsidian =
-                !glass && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
+            let is_obsidian = is_obsidian_anchor(frame.anchor, glass);
             let (bg, border) = if glass {
                 (
                     theme.surface.overlay.with_alpha(222),
@@ -276,11 +344,7 @@ pub fn IslandToastViewport(
                 .overflow(Overflow::Hidden)
                 .flex_col()
                 .justify_content(FlexJustify::Center)
-                .padding_top(if frame.content_top_inset > 0.0 {
-                    frame.content_top_inset
-                } else {
-                    8.0
-                })
+                .padding_top(if frame.content_top_inset > 0.0 { frame.content_top_inset } else { 8.0 })
                 .padding_left(14.0)
                 .padding_right(12.0)
                 .padding_bottom(if frame.content_top_inset > 0.0 { 10.0 } else { 8.0 })
@@ -289,90 +353,104 @@ pub fn IslandToastViewport(
                 .merge_opt(nv_style_copy.get().as_ref())
         };
 
+        let drag_target = StoredValue::new(Option::<(u64, u64)>::None);
+        let release_drag_pause = move || -> Option<(u64, u64)> {
+            let started = drag_target.try_write(Option::take).ok().flatten();
+            if let Some((id, rev)) = started {
+                ctrl.end_drag_pause(id, rev);
+            }
+            started
+        };
+        on_cleanup(move || {
+            let _ = release_drag_pause();
+        });
         let on_pan = move |ev: PanEvent| {
             let now_ms = nativeview_timer::now_ms().max(0.0) as u64;
+            let cur_target =
+                display_item.with_untracked(|d| d.as_ref().map(|it| (it.id, it.revision)));
+            let abort_drag = || {
+                let _ = release_drag_pause();
+                physics.with_mut(IslandToastPhysics::cancel_drag);
+                ensure_anim_loop();
+            };
             match ev.phase {
                 PanPhase::Start => {
-                    ctrl.set_paused(true);
+                    let _ = release_drag_pause();
+                    drag_target.set(cur_target);
+                    if let Some((id, rev)) = cur_target { ctrl.begin_drag_pause(id, rev); }
                     physics.with_mut(|p| p.begin_drag(ev.y, now_ms));
                 }
                 PanPhase::Move => {
+                    if drag_target.get() != cur_target {
+                        abort_drag();
+                        return;
+                    }
                     physics.with_mut(|p| p.update_drag(ev.total_dy, ev.y, now_ms));
                 }
                 PanPhase::End => {
-                    ctrl.set_paused(false);
+                    let started = release_drag_pause();
+                    if started.is_none() || started != cur_target {
+                        physics.with_mut(IslandToastPhysics::cancel_drag);
+                        ensure_anim_loop();
+                        return;
+                    }
                     let dismissed = physics.with_mut(|p| {
                         let by_pan = ev.total_dy <= -SWIPE_DISMISS_DISTANCE_PT
                             || ev.vy <= -SWIPE_DISMISS_VELOCITY_PT_S;
-                        if by_pan {
-                            p.dismiss(ev.vy, true);
-                            true
-                        } else {
-                            p.end_drag()
-                        }
+                        if by_pan { p.dismiss(ev.vy, true); true } else { p.end_drag() }
                     });
-                    if dismissed {
-                        if let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {
-                            let _ = ctrl.dismiss(id);
-                        }
+                    if dismissed && let Some((id, rev)) = started {
+                        let _ = ctrl.dismiss_if_revision(id, rev);
                     }
                     ensure_anim_loop();
                 }
-                PanPhase::Cancel => {
-                    ctrl.set_paused(false);
-                    physics.with_mut(|p| {
-                        let _ = p.end_drag();
-                    });
-                    ensure_anim_loop();
-                }
+                PanPhase::Cancel => abort_drag(),
             }
         };
 
         let content_opacity_mod = table_effect(
-            Prop::Derived(Box::new(move || physics.with(|p| p.frame().content_opacity))),
+            Prop::Derived(Box::new(move || {
+                physics.with(|p| p.frame().content_opacity)
+            })),
             |tx, node, &op| {
                 tx.set(node, Visual::OPACITY, op);
             },
         );
 
-        let text_fg = move || {
-            let frame = physics.with(IslandToastPhysics::frame);
-            let is_obsidian = !effective_glass()
-                && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
-            if is_obsidian {
-                Theme::DARK.text.primary
+        let fg_color = move |muted: bool| {
+            let anchor = physics.with(|p| p.frame().anchor);
+            let theme = if is_obsidian_anchor(anchor, effective_glass()) {
+                Theme::DARK
             } else {
-                use_theme().text.primary
-            }
+                use_theme()
+            };
+            if muted { theme.text.secondary } else { theme.text.primary }
         };
-        let muted_fg = move || {
-            let frame = physics.with(IslandToastPhysics::frame);
-            let is_obsidian = !effective_glass()
-                && matches!(frame.anchor, IslandToastAnchor::DynamicIsland | IslandToastAnchor::TopNotch);
-            if is_obsidian {
-                Theme::DARK.text.secondary
-            } else {
-                use_theme().text.secondary
-            }
-        };
+        let text_fg = move || fg_color(false);
+        let muted_fg = move || fg_color(true);
 
-        let dot = Node::new()
-            .data_slot("island-toast-dot")
-            .style(move || {
-                let variant = display_item
-                    .with(|d| d.as_ref().map(|it| it.meta.variant))
-                    .unwrap_or(ToastVariant::Info);
-                TypedStyle::new()
-                    .width_px(9.0)
-                    .min_height_px(9.0)
-                    .border_radius(4.5)
-                    .flex_shrink(0.0)
-                    .bg(severity_dot_color(variant, use_theme()))
-            });
+        let dot = Node::new().data_slot("island-toast-dot").style(move || {
+            let variant = display_item
+                .with(|d| d.as_ref().map(|it| it.meta.variant))
+                .unwrap_or(ToastVariant::Info);
+            TypedStyle::new()
+                .width_px(9.0)
+                .min_height_px(9.0)
+                .border_radius(4.5)
+                .flex_shrink(0.0)
+                .bg(severity_dot_color(variant, use_theme()))
+        });
 
         let text_col = Node::new()
             .data_slot("island-toast-body")
-            .style(TypedStyle::new().flex_col().flex_grow(1.0).flex_shrink(1.0).min_width_px(0.0).gap(2.0))
+            .style(
+                TypedStyle::new()
+                    .flex_col()
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .min_width_px(0.0)
+                    .gap(2.0),
+            )
             .child(
                 Text(move || {
                     display_item
@@ -389,7 +467,13 @@ pub fn IslandToastViewport(
                 }),
             )
             .child(Show::new(
-                move || display_item.with(|d| d.as_ref().and_then(|it| it.description.as_ref()).is_some_and(|s| !s.is_empty())),
+                move || {
+                    display_item.with(|d| {
+                        d.as_ref()
+                            .and_then(|it| it.description.as_ref())
+                            .is_some_and(|s| !s.is_empty())
+                    })
+                },
                 move || {
                     Text(move || {
                         display_item
@@ -398,11 +482,7 @@ pub fn IslandToastViewport(
                     })
                     .test_id(desc_tid.clone())
                     .data_slot("island-toast-description")
-                    .style(move || {
-                        TypedStyle::new()
-                            .font_size(11.5)
-                            .text_color(muted_fg())
-                    })
+                    .style(move || TypedStyle::new().font_size(11.5).text_color(muted_fg()))
                 },
             ));
 
@@ -413,96 +493,81 @@ pub fn IslandToastViewport(
                     .data_slot("island-toast-queue-badge")
                     .style(move || {
                         TypedStyle::new()
-                            .padding_left(6.0)
-                            .padding_right(6.0)
-                            .padding_top(2.0)
-                            .padding_bottom(2.0)
+                            .padding_xy(6.0, 2.0)
                             .border_radius(999.0)
                             .flex_shrink(0.0)
                             .bg(use_theme().state.active)
                     })
                     .child(
-                        Text(move || format!("+{}", queue_extra.get()))
-                            .style(move || TypedStyle::new().font_size(10.5).font_weight(600).text_color(text_fg())),
-                    )
-            },
-        );
-
-        let action_btn = Show::new(
-            move || display_item.with(|d| d.as_ref().is_some_and(|it| it.meta.action.is_some())),
-            move || {
-                let tid = action_tid.clone();
-                Node::new()
-                    .test_id(tid)
-                    .data_slot("island-toast-action")
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .padding_left(10.0)
-                            .padding_right(10.0)
-                            .padding_top(5.0)
-                            .padding_bottom(5.0)
-                            .border_radius(999.0)
-                            .flex_shrink(0.0)
-                            .cursor(CursorKind::Pointer)
-                            .bg(theme.status.accent.solid)
-                    })
-                    .on_press(move |cx| {
-                        cx.stop_propagation();
-                        let act = display_item.with_untracked(|d| {
-                            d.as_ref().and_then(|it| {
-                                it.meta.action.as_ref().map(|a| (it.id, a.on_action, a.dismiss_on_press))
-                            })
-                        });
-                        if let Some((id, cb, dismiss_on_press)) = act {
-                            let _ = cb.try_call(());
-                            if dismiss_on_press {
-                                let _ = ctrl.dismiss(id);
-                            }
-                        }
-                    })
-                    .child(
-                        Text(move || {
-                            display_item
-                                .with(|d| {
-                                    d.as_ref()
-                                        .and_then(|it| it.meta.action.as_ref().map(|a| a.label.clone()))
-                                })
-                                .unwrap_or_default()
-                        })
-                        .style(move || {
+                        Text(move || format!("+{}", queue_extra.get())).style(move || {
                             TypedStyle::new()
-                                .font_size(11.5)
+                                .font_size(10.5)
                                 .font_weight(600)
-                                .text_color(use_theme().status.accent.on_solid)
+                                .text_color(text_fg())
                         }),
                     )
             },
         );
 
-        let dismiss_btn = Node::new()
+        let stop_press = || {
+            ModifierList::new().with(TypedEventModifier::<Interaction> {
+                event: InteractionEvent::Press,
+                listener: Rc::new(|cx| cx.stop_propagation()),
+            })
+        };
+
+        let action_btn = island_action_button(
+            display_item,
+            ctrl,
+            action_tid,
+            true,
+            move || use_theme().status.accent.on_solid,
+            |it| it.meta.action.as_ref(),
+        );
+
+        let cancel_btn = island_action_button(
+            display_item,
+            ctrl,
+            cancel_tid,
+            false,
+            text_fg,
+            |it| it.meta.cancel.as_ref(),
+        );
+
+        let dismiss_btn = prim_toast::Close::builder()
+            .toast_id(0)
             .test_id(dismiss_tid)
-            .data_slot("island-toast-dismiss")
-            .style(move || {
+            .accessibility_label("Dismiss notification")
+            .with(stop_press())
+            .nv_style(OptProp::Derived(Box::new(move || {
                 let theme = use_theme();
                 let dim = theme.scaled_control_px(22.0);
-                TypedStyle::new()
-                    .min_width_px(dim)
-                    .min_height_px(dim)
-                    .border_radius(theme.radius.full)
-                    .flex_shrink(0.0)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::Center)
-                    .cursor(CursorKind::Pointer)
-                    .bg(theme.state.hover)
-            })
-            .on_press(move |cx| {
-                cx.stop_propagation();
-                if let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id)) {
-                    let _ = ctrl.dismiss(id);
+                Some(
+                    TypedStyle::new()
+                        .min_width_px(dim)
+                        .min_height_px(dim)
+                        .border_radius(theme.radius.full)
+                        .flex_shrink(0.0)
+                        .align_items(FlexAlign::Center)
+                        .justify_content(FlexJustify::Center)
+                        .cursor(CursorKind::Pointer)
+                        .bg(theme.state.hover),
+                )
+            })))
+            .on_dismiss(move |_| {
+                if let Some((id, rev)) =
+                    display_item.with_untracked(|d| d.as_ref().map(|it| (it.id, it.revision)))
+                {
+                    let _ = ctrl.dismiss_if_revision(id, rev);
                 }
             })
-            .child(Text("×").style(move || TypedStyle::new().font_size(13.0).font_weight(700).text_color(text_fg())));
+            .children(AnyView::new(Text("×").style(move || {
+                TypedStyle::new()
+                    .font_size(13.0)
+                    .font_weight(700)
+                    .text_color(text_fg())
+            })))
+            .build();
 
         let inner_row = Node::new()
             .data_slot("island-toast-row")
@@ -519,16 +584,15 @@ pub fn IslandToastViewport(
             .child(text_col)
             .child(queue_badge)
             .child(action_btn)
+            .child(cancel_btn)
             .child(dismiss_btn);
 
-        let active_priority = untrack(|| {
-            display_item
-                .with(|d| d.as_ref().map(|it| it.priority))
-                .unwrap_or(prim_toast::ToastPriority::Polite)
-        });
-
         let live_root = prim_toast::Root::builder()
-            .priority(active_priority)
+            .priority(Prop::Derived(Box::new(move || {
+                display_item
+                    .with(|d| d.as_ref().map(|it| it.priority))
+                    .unwrap_or(prim_toast::ToastPriority::Polite)
+            })))
             .test_id(shell_tid)
             .class(Prop::Derived(Box::new(move || class_copy.get())))
             .nv_style(OptProp::Derived(Box::new(move || Some(shell_style()))))
@@ -539,9 +603,10 @@ pub fn IslandToastViewport(
                     .on_pan(on_pan)
                     .on_press(move |_| {
                         if untrack(|| tap_dismiss_copy.get())
-                            && let Some(id) = display_item.with_untracked(|d| d.as_ref().map(|it| it.id))
+                            && let Some((id, rev)) = display_item
+                                .with_untracked(|d| d.as_ref().map(|it| (it.id, it.revision)))
                         {
-                            let _ = ctrl.dismiss(id);
+                            let _ = ctrl.dismiss_if_revision(id, rev);
                         }
                     })
                     .child(inner_row),
@@ -552,7 +617,7 @@ pub fn IslandToastViewport(
             .open(true)
             .test_id(vp_id)
             .accessibility_label("Notifications")
-            .on_pause_change(move |paused| ctrl.set_paused(paused))
+            .on_pause_change(move |paused| ctrl.set_viewport_paused(paused))
             .nv_style(OptProp::Static(Some(
                 TypedStyle::new()
                     .position(Position::Fixed)
