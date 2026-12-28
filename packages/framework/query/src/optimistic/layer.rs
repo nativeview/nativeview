@@ -68,6 +68,15 @@ impl OptimisticLayer {
         }
     }
 
+    pub(crate) fn from_typed_fn(mutation_id: MutationId, apply: PatchFn) -> Self {
+        Self {
+            mutation_id,
+            settle_on_fetch_gen: None,
+            can_seed: false,
+            apply,
+        }
+    }
+
     pub(crate) fn seed(mutation_id: MutationId, value: SharedAny) -> Self {
         Self {
             mutation_id,
@@ -139,8 +148,13 @@ pub(crate) fn prepare_recompute_job_collecting(
 /// Executes every optimistic layer closure in submission order outside the cache lock, starting
 /// from `job.committed` (`Option<SharedAny>`).
 pub(crate) fn fold_recompute_job(job: &RecomputeJob) -> Option<SharedAny> {
-    let mut cur = job.committed.as_ref().map(Shared::clone);
-    for layer in &job.layers {
+    fold_layers(job.committed.as_ref().map(Shared::clone), &job.layers)
+}
+
+/// Folds `layers` in submission order onto `initial` strictly outside the cache lock.
+pub(crate) fn fold_layers(initial: Option<SharedAny>, layers: &[PatchFn]) -> Option<SharedAny> {
+    let mut cur = initial;
+    for layer in layers {
         let cur_ref = cur.as_deref().map(|a| a as &dyn Any);
         if let Some(next) = (layer)(cur_ref) {
             cur = Some(next);

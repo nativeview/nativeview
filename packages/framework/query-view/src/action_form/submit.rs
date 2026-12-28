@@ -344,23 +344,23 @@ fn submit_snapshot_inner<P>(
                     ..
                 })) => {
                     let start_entity_epoch = entities.clear_epoch();
-                    let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
                     let eh = entities.apply_optimistic(|tx| apply_entity(&typed_args, tx));
-                    if qh.touched_count() > 0 || eh.touched_count() > 0 {
+                    let entity_touched = eh.touched_count() > 0;
+                    let entity_guard = EntityOptimisticDropGuard {
+                        entities: entities.clone(),
+                        start_clear_epoch: start_entity_epoch,
+                        handle: entity_touched.then_some(eh),
+                    };
+                    let qh = client.apply_optimistic(|tx| apply_query(&typed_args, tx));
+                    let query_touched = qh.touched_count() > 0;
+                    let query_guard = OptimisticDropGuard {
+                        client: client.clone(),
+                        handle: Some(qh),
+                    };
+                    if entity_touched || query_touched {
                         let _ = bridge.flush_dirty_slots();
                     }
-                    (
-                        Some(OptimisticDropGuard {
-                            client: client.clone(),
-                            handle: Some(qh),
-                        }),
-                        Some(EntityOptimisticDropGuard {
-                            entities: entities.clone(),
-                            start_clear_epoch: start_entity_epoch,
-                            handle: (eh.touched_count() > 0).then_some(eh),
-                        }),
-                        Some(on_settled),
-                    )
+                    (Some(query_guard), Some(entity_guard), Some(on_settled))
                 }
             };
 

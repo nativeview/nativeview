@@ -3,6 +3,7 @@
 //! patch_each_committed}`, and cross-tab `RemoteClearCallback` ordering & lock safety.
 
 mod races_and_drops;
+mod snapshot_optimistic;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

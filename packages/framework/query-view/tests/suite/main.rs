@@ -14,6 +14,7 @@ mod form_and_lifecycle;
 mod hardening;
 mod infinite;
 mod optimistic;
+mod optimistic_order;
 mod outbox_and_realtime;
 mod remote_clear;
 mod suspense;

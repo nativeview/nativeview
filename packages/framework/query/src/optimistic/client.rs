@@ -1,19 +1,19 @@
 //! [`QueryClient`] optimistic apply, rollback, atomic settlement, and [`OptimisticAction`]
 //! execution helpers.
 
-use nativeview_rpc::{CallReply, MaybeSend, MaybeSync, RpcCodec, RpcError, Tag64, Transport};
+use nativeview_rpc::{CallReply, MaybeSend, MaybeSync, ProcId, RpcCodec, RpcError, Tag64, Transport};
 
 use crate::engine::{query_key_hash, run_side_effects, QueryClient};
 use crate::slab::{DeferredDrops, QuerySlotId, FLAG_SUBSCRIBED_ALL};
 use crate::state::WakeCallback;
-use crate::types::{MutationId, QueryHandle};
+use crate::types::{MutationId, QueryHandle, Shared};
 
 use super::action::OptimisticAction;
 use super::layer::{
     apply_layer_to_slot, mark_mutation_settling, prepare_recompute_job_collecting,
     remove_mutation_layers,
 };
-use super::tx::{OptimisticHandle, OptimisticTx, PendingPatchOp};
+use super::tx::{OptimisticHandle, OptimisticTx, PendingPatchOp, VisibleSlotSnapshot};
 
 #[inline]
 fn slot_accepts_typed_patch(meta: &crate::slab::QueryMeta, payload: &crate::slab::QueryPayload) -> bool {
@@ -23,6 +23,93 @@ fn slot_accepts_typed_patch(meta: &crate::slab::QueryMeta, payload: &crate::slab
 }
 
 impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C> {
+    fn resolve_snapshot_ops<'a>(
+        &self,
+        ops: Vec<PendingPatchOp<'a, C>>,
+    ) -> Vec<PendingPatchOp<'a, C>> {
+        let mut proc_ids: Vec<ProcId> = Vec::new();
+        for op in &ops {
+            if let PendingPatchOp::AllOfProcWithSnapshot { proc_id, .. } = op
+                && !proc_ids.contains(proc_id)
+            {
+                proc_ids.push(*proc_id);
+            }
+        }
+
+        // Phase 0: brief cache lock to clone visible snapshots / lazy raw bytes for every
+        // target procedure; zero user callbacks and zero value drops occur under `CacheLock`.
+        let proc_snapshots: Vec<(ProcId, Vec<VisibleSlotSnapshot>)> =
+            self.inner.state.with(|s| {
+                let mut grouped: Vec<(ProcId, Vec<VisibleSlotSnapshot>)> = proc_ids
+                    .iter()
+                    .copied()
+                    .map(|id| (id, Vec::new()))
+                    .collect();
+                for idx in 0..s.metas.len() {
+                    let meta = s.metas[idx];
+                    if meta.is_free() {
+                        continue;
+                    }
+                    let Some((_, out)) = grouped.iter_mut().find(|(id, _)| *id == meta.proc_id)
+                    else {
+                        continue;
+                    };
+                    let payload = &s.payloads[idx];
+                    if !slot_accepts_typed_patch(&meta, payload) {
+                        continue;
+                    }
+                    if let Some(vis) = payload.visible_data() {
+                        out.push(VisibleSlotSnapshot::Ready(Shared::clone(vis)));
+                    } else if meta.has_data()
+                        && let Some(raw) = payload.raw_response.as_ref()
+                    {
+                        let layers = payload
+                            .optimistic_layers
+                            .iter()
+                            .map(|l| Shared::clone(&l.apply))
+                            .collect();
+                        out.push(VisibleSlotSnapshot::LazyRaw {
+                            raw: raw.clone(),
+                            layers,
+                        });
+                    } else if payload.optimistic_layers.iter().any(|l| l.can_seed) {
+                        let layers = payload
+                            .optimistic_layers
+                            .iter()
+                            .map(|l| Shared::clone(&l.apply))
+                            .collect();
+                        out.push(VisibleSlotSnapshot::SeededLayers { layers });
+                    }
+                }
+                grouped
+            });
+
+        // Strictly outside `CacheLock`: decode lazy entries, run each `collect` closure once to
+        // build its immutable `Shared<Ctx>`, and drop temporary snapshots + unused closures.
+        let mut resolved = Vec::with_capacity(ops.len());
+        for op in ops {
+            match op {
+                PendingPatchOp::AllOfProcWithSnapshot { proc_id, resolve } => {
+                    let snaps = proc_snapshots
+                        .iter()
+                        .find(|(id, _)| *id == proc_id)
+                        .map_or(&[][..], |(_, v)| v.as_slice());
+                    if !snaps.is_empty()
+                        && let Some(make_layer) = resolve(&self.inner.codec, snaps)
+                    {
+                        resolved.push(PendingPatchOp::AllOfProc {
+                            proc_id,
+                            make_layer,
+                        });
+                    }
+                }
+                other => resolved.push(other),
+            }
+        }
+        drop(proc_snapshots);
+        resolved
+    }
+
     /// Applies an [`OptimisticTx`] built outside the cache lock and returns an [`OptimisticHandle`]
     /// for settling or rolling back.
     pub fn apply_optimistic<F>(&self, build: F) -> OptimisticHandle
@@ -32,6 +119,21 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let mut tx = OptimisticTx::new(&self.inner.codec);
         build(&mut tx);
         if tx.ops.is_empty() {
+            return OptimisticHandle {
+                mutation_id: MutationId(0),
+                touched: Vec::new(),
+            };
+        }
+        let ops = if tx
+            .ops
+            .iter()
+            .any(|op| matches!(op, PendingPatchOp::AllOfProcWithSnapshot { .. }))
+        {
+            self.resolve_snapshot_ops(tx.ops)
+        } else {
+            tx.ops
+        };
+        if ops.is_empty() {
             return OptimisticHandle {
                 mutation_id: MutationId(0),
                 touched: Vec::new(),
@@ -49,9 +151,9 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             let mut drops = DeferredDrops::default();
             let mut interest_changed = false;
 
-            // Borrow `&tx.ops` so `tx` (and every `make_layer` closure / captured payload) drops
-            // strictly outside `CacheLock`.
-            for op in &tx.ops {
+            // Borrow `&ops` so every `make_layer` closure / captured payload drops strictly
+            // outside `CacheLock`.
+            for op in &ops {
                 match op {
                     PendingPatchOp::ExactKey {
                         proc_id,
@@ -159,6 +261,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             }
                         }
                     }
+                    PendingPatchOp::AllOfProcWithSnapshot { .. } => {}
                 }
             }
 
@@ -197,7 +300,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             )
         });
 
-        drop(tx);
+        drop(ops);
         drop(drops);
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         run_side_effects(recompute_wake.or(wake), waiters);
