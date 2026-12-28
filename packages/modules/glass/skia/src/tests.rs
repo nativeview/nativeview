@@ -3,7 +3,7 @@ use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, Sk
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_glass::{Glass, GlassSpec};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{register_core_tables, Layout, Position, Visual};
+use nativeview_tables::tables::{register_core_tables, CornerCurve, Layout, Position, Visual};
 use nativeview_test_support::{install_counting_allocator, measure_allocs};
 
 use crate::GlassSkiaSystem;
@@ -263,5 +263,62 @@ fn shared_backdrop_pyramid_builds_once_for_many_glass_surfaces_per_frame() {
     assert_eq!(
         stats.allocs, 0,
         "warm multi-glass frame with shared pyramid must incur 0 Rust heap allocations (got {stats:?})"
+    );
+}
+
+#[test]
+fn continuous_full_pill_glass_matches_circular_end_caps_without_boxy_corner_bleed() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(200.0))
+        .height(Length::points(120.0));
+
+    let bg = tx.create();
+    tx.edit::<Layout>(bg)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(200.0))
+        .height(Length::points(120.0));
+    tx.edit::<Visual>(bg).background(Rgba::rgb(220, 40, 140));
+
+    let pill = tx.create();
+    tx.edit::<Layout>(pill)
+        .position(Position::Absolute)
+        .inset_left(Length::points(30.0))
+        .inset_top(Length::points(30.0))
+        .width(Length::points(140.0))
+        .height(Length::points(60.0));
+    tx.edit::<Visual>(pill)
+        .border_radius(30.0)
+        .corner_curve(CornerCurve::Continuous);
+    GlassSpec::regular()
+        .continuous_corners(true)
+        .apply_to(&mut tx, pill);
+
+    tx.set_children(NodeId::ROOT, &[bg, pill]);
+    let mut cs = ChangeSet::default();
+    tx.commit_into(&mut cs);
+
+    let (buf, _, _) = render_frames(&store, &cs, 200, 120, 1);
+    let px = |x: u32, y: u32| -> [u8; 4] {
+        let (r, g, b) = buf.get_rgb(x, y).unwrap();
+        [r, g, b, 255]
+    };
+
+    // Pixel (37, 37) sits outside the r=30 circular end-cap of the (30, 30, 140, 60) pill
+    // (sample center (37.5, 37.5) is offset (22.5, 22.5) from arc center (60, 60): L2 = 31.82 > 30,
+    // whereas the old p=3.6 superellipse gave L3.6 = 27.28 < 30 and bled glass outside the border).
+    assert_eq!(
+        px(37, 37),
+        [220, 40, 140, 255],
+        "continuous full pill must not bleed glass outside its circular end-cap at (37, 37)"
+    );
+    assert_ne!(
+        px(100, 60),
+        [220, 40, 140, 255],
+        "continuous full pill must still paint glass over its interior at (100, 60)"
     );
 }

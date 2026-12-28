@@ -48,8 +48,13 @@ float sdBox(float2 p, float2 b, float r, float cont) {
     float cr = clamp(r, 0.0, min(b.x, b.y));
     float2 q = abs(p) - (b - float2(cr));
     float2 o = max(q, float2(0.0));
-    float outside = cont > 0.5
-        ? pow(pow(o.x, 3.6) + pow(o.y, 3.6) + 1e-6, 1.0 / 3.6)
+    // Apple G2 continuous squircles (`emit_continuous_rrect`) collapse smoothly to true
+    // circular end-caps when `cr -> min(b.x, b.y)` (full pills and circles) and remain
+    // close to circular at the 45-degree diagonal instead of bulging outward like `p = 3.6`.
+    float shoulder = clamp((min(b.x, b.y) - cr) / max(0.528665 * cr, 1.0), 0.0, 1.0);
+    float exponent = mix(2.0, 2.2, cont * shoulder);
+    float outside = exponent > 2.01
+        ? pow(pow(o.x, exponent) + pow(o.y, exponent) + 1e-6, 1.0 / exponent)
         : length(o);
     return outside + min(max(q.x, q.y), 0.0) - cr;
 }
@@ -159,8 +164,13 @@ float sdBox(float2 p, float2 b, float r, float cont) {
     float cr = clamp(r, 0.0, min(b.x, b.y));
     float2 q = abs(p) - (b - float2(cr));
     float2 o = max(q, float2(0.0));
-    float outside = cont > 0.5
-        ? pow(pow(o.x, 3.6) + pow(o.y, 3.6) + 1e-6, 1.0 / 3.6)
+    // Apple G2 continuous squircles (`emit_continuous_rrect`) collapse smoothly to true
+    // circular end-caps when `cr -> min(b.x, b.y)` (full pills and circles) and remain
+    // close to circular at the 45-degree diagonal instead of bulging outward like `p = 3.6`.
+    float shoulder = clamp((min(b.x, b.y) - cr) / max(0.528665 * cr, 1.0), 0.0, 1.0);
+    float exponent = mix(2.0, 2.2, cont * shoulder);
+    float outside = exponent > 2.01
+        ? pow(pow(o.x, exponent) + pow(o.y, exponent) + 1e-6, 1.0 / exponent)
         : length(o);
     return outside + min(max(q.x, q.y), 0.0) - cr;
 }
