@@ -381,6 +381,7 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
     let mut dirty_scratch = Vec::with_capacity(32);
 
     for step in 0..2_000u64 {
+        let prev_live = client.live_slot_count();
         let op = next_u64() % 9;
         match op {
             0 => {
@@ -480,11 +481,32 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
         }
 
         // Strict per-step invariants verified against reference model:
+        // Unsubscribed slots carrying active unsettled optimistic layers are pinned against GC.
         assert_eq!(client.active_slot_count(), ref_subs.len());
-        assert!(
-            client.live_slot_count() <= 16.max(ref_subs.len()),
-            "live slots exceeded max_entries"
-        );
+        let mut pinned: std::collections::HashSet<QueryHandle> =
+            ref_subs.keys().copied().collect();
+        for opt in &pending_opts {
+            for &h in opt.touched_handles() {
+                pinned.insert(h);
+            }
+        }
+        let live_now = client.live_slot_count();
+        match op {
+            8 => assert!(
+                live_now <= 16.max(pinned.len()),
+                "after gc_sweep live slots ({live_now}) exceeded max(16, pinned={}) at step {step}",
+                pinned.len()
+            ),
+            0 | 7 => assert!(
+                live_now <= 16.max(pinned.len() + 1),
+                "after insert live slots ({live_now}) exceeded max(16, pinned+1={}) at step {step}",
+                pinned.len() + 1
+            ),
+            _ => assert!(
+                live_now <= prev_live,
+                "non-insert op {op} grew live slots {prev_live} -> {live_now} at step {step}"
+            ),
+        }
         for &h in ref_subs.keys() {
             let snap = client.read::<GetItem>(h);
             assert!(

@@ -13,8 +13,8 @@ use crate::types::SystemClock;
 use crate::types::{Clock, MutationId, Shared};
 
 use super::table::{
-    fold_entity_recompute_job, EntityDirtyBatch, EntityRecomputeJob, TableChangeCallback,
-    TableSubId,
+    dedup_latest_recompute_jobs, fold_entity_recompute_job, upsert_recompute_job,
+    EntityDirtyBatch, EntityRecomputeJob, TableChangeCallback, TableSubId,
 };
 use super::tx::{EntityOptimisticHandle, EntityOptimisticTx};
 use super::types::{
@@ -36,6 +36,7 @@ pub(super) struct EntityStoreState {
 pub(super) struct EntityStoreInner {
     pub(super) clock: Shared<dyn Clock>,
     pub(super) clear_epoch: AtomicU64,
+    pub(super) retry_epoch: AtomicU64,
     pub(super) state: CacheLock<EntityStoreState>,
 }
 
@@ -94,6 +95,7 @@ impl EntityStore {
             inner: Shared::new(EntityStoreInner {
                 clock,
                 clear_epoch: AtomicU64::new(0),
+                retry_epoch: AtomicU64::new(0),
                 state: CacheLock::new(EntityStoreState {
                     cache: EntityCache::new_deferred(),
                     outbox,
@@ -110,6 +112,11 @@ impl EntityStore {
     #[inline]
     pub fn clear_epoch(&self) -> u64 {
         self.inner.clear_epoch.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(crate) fn retry_epoch(&self) -> u64 {
+        self.inner.retry_epoch.load(Ordering::Acquire)
     }
 
     /// Reads the current monotonic timestamp in milliseconds from this store's [`Clock`].
@@ -301,33 +308,50 @@ impl EntityStore {
     /// Upserts a typed [`Entity`] into `E::TABLE`, rebasing any active typed overlays strictly
     /// outside the store lock and waking observers once.
     pub fn upsert<E: Entity>(&self, item: E) {
+        self.upsert_batch(core::iter::once(item));
+    }
+
+    fn run_cache_write(
+        &self,
+        f: impl FnOnce(&mut EntityStoreState, &mut BTreeSet<RecordKey>, &mut Vec<EntityRecomputeJob>) -> bool,
+    ) {
         let (jobs, notifs, wake) = self.inner.state.with(|s| {
             let mut changed = BTreeSet::new();
             let mut jobs = Vec::new();
-            s.cache.upsert_typed_inner(item, 0, &mut changed, &mut jobs);
+            let should_wake = f(s, &mut changed, &mut jobs);
+            s.cache.apply_recompute_jobs_inline(jobs);
             s.cache.notify_changed(&changed);
-            let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
-            (jobs, s.cache.take_deferred_notifications(), wake)
+            let wake = (should_wake && s.cache.has_dirty())
+                .then(|| s.wake_cb.clone())
+                .flatten();
+            (
+                s.cache.take_deferred_jobs(),
+                s.cache.take_deferred_notifications(),
+                wake,
+            )
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), None);
+        self.flush_deferred(jobs, notifs, wake, None);
     }
 
     /// Upserts a batch of typed [`Entity`] items into `E::TABLE`, rebasing overlays outside the
     /// lock and issuing one coalesced notification/wake.
     pub fn upsert_batch<E: Entity>(&self, items: impl IntoIterator<Item = E>) {
-        let (jobs, notifs, wake) = self.inner.state.with(|s| {
-            let mut changed = BTreeSet::new();
-            let mut jobs = Vec::new();
+        self.run_cache_write(|s, changed, jobs| {
             for item in items {
-                s.cache.upsert_typed_inner(item, 0, &mut changed, &mut jobs);
+                s.cache.upsert_typed_inner(item, 0, changed, jobs);
             }
-            s.cache.notify_changed(&changed);
-            let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
-            (jobs, s.cache.take_deferred_notifications(), wake)
+            true
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), None);
+    }
+
+    /// Upserts a typed [`EntityRecord`] storing both relational fields and its typed companion so
+    /// the record supports sparse [`RealtimeRowPatch::Patch`] updates, 3-way conflict merges, and
+    /// zero-allocation `get_record`/`patch_record` reads.
+    pub fn upsert_record<R: EntityRecord>(&self, record: R, version: u64) {
+        self.run_cache_write(|s, changed, jobs| {
+            s.cache.upsert_record_inner(record, version, changed, jobs);
+            true
+        });
     }
 
     /// Deletes `(E::TABLE, id)` from server truth and wakes observers.
@@ -337,31 +361,36 @@ impl EntityStore {
 
     /// Deletes `(table, id)` from server truth and wakes observers.
     pub fn delete_raw(&self, table: &str, id: &str) {
-        let (jobs, notifs, wake) = self.inner.state.with(|s| {
+        self.run_cache_write(|s, changed, jobs| {
             let resolved = s.outbox.resolve_id_str(id).to_owned();
-            let mut changed = BTreeSet::new();
-            let mut jobs = Vec::new();
-            s.cache
-                .delete_record_inner(table, &resolved, &mut changed, &mut jobs);
-            s.cache.notify_changed(&changed);
-            let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
-            (jobs, s.cache.take_deferred_notifications(), wake)
+            s.cache.delete_record_inner(table, &resolved, changed, jobs);
+            true
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), None);
+    }
+
+    fn apply_cache_update<T>(&self, f: impl FnOnce(&mut EntityCache) -> (T, bool)) -> T {
+        let (applied, jobs, notifs, wake) = self.inner.state.with(|s| {
+            let (applied, should_wake) = f(&mut s.cache);
+            let wake = (should_wake && s.cache.has_dirty())
+                .then(|| s.wake_cb.clone())
+                .flatten();
+            (
+                applied,
+                s.cache.take_deferred_jobs(),
+                s.cache.take_deferred_notifications(),
+                wake,
+            )
+        });
+        self.flush_deferred(jobs, notifs, wake, None);
+        applied
     }
 
     /// Applies an incoming realtime server row event without disturbing active overlays.
     pub fn apply_realtime_patch(&self, event: RealtimeRowPatch) -> bool {
-        let (applied, notifs, wake) = self.inner.state.with(|s| {
-            let applied = s.cache.apply_realtime_patch(event);
-            let wake = (applied && s.cache.has_dirty())
-                .then(|| s.wake_cb.clone())
-                .flatten();
-            (applied, s.cache.take_deferred_notifications(), wake)
-        });
-        dispatch_side_effects(notifs, wake, None);
-        applied
+        self.apply_cache_update(|cache| {
+            let applied = cache.apply_realtime_patch(event);
+            (applied, applied)
+        })
     }
 
     /// Applies multiple relational table snapshots atomically at `stamp`.
@@ -370,15 +399,10 @@ impl EntityStore {
         batches: Vec<TableSnapshotBatch>,
         stamp: SnapshotStamp,
     ) -> usize {
-        let (applied, notifs, wake) = self.inner.state.with(|s| {
-            let applied = s.cache.apply_multi_table_snapshot(batches, stamp);
-            let wake = (applied > 0 && s.cache.has_dirty())
-                .then(|| s.wake_cb.clone())
-                .flatten();
-            (applied, s.cache.take_deferred_notifications(), wake)
-        });
-        dispatch_side_effects(notifs, wake, None);
-        applied
+        self.apply_cache_update(|cache| {
+            let applied = cache.apply_multi_table_snapshot(batches, stamp);
+            (applied, applied > 0)
+        })
     }
 
     /// Applies a single relational table snapshot at `stamp`.
@@ -389,17 +413,10 @@ impl EntityStore {
         stamp: SnapshotStamp,
         replace_table: bool,
     ) -> bool {
-        let (applied, notifs, wake) = self.inner.state.with(|s| {
-            let applied = s
-                .cache
-                .apply_table_snapshot(table, rows, stamp, replace_table);
-            let wake = (applied && s.cache.has_dirty())
-                .then(|| s.wake_cb.clone())
-                .flatten();
-            (applied, s.cache.take_deferred_notifications(), wake)
-        });
-        dispatch_side_effects(notifs, wake, None);
-        applied
+        self.apply_cache_update(|cache| {
+            let applied = cache.apply_table_snapshot(table, rows, stamp, replace_table);
+            (applied, applied)
+        })
     }
 
     /// Runs unreferenced row and tombstone GC on the underlying cache.
@@ -428,23 +445,36 @@ impl EntityStore {
         let (touched, jobs, notifs, wake) = self.inner.state.with(|s| {
             let mut touched = Vec::new();
             let mut changed = BTreeSet::new();
-            let mut jobs = Vec::new();
             for op in tx.ops {
                 let (table, raw_id, stored) = op.into_stored(mutation_id);
                 let id = s.outbox.resolve_id(&raw_id).clone();
                 let key = RecordKey::new(table.clone(), id.clone());
                 s.cache
-                    .push_stored_overlay_inner(table, id, stored, &mut changed, &mut jobs);
+                    .push_stored_overlay_only(table, id, stored, &mut changed);
                 if !touched.contains(&key) {
                     touched.push(key);
                 }
             }
+            let mut jobs = Vec::with_capacity(touched.len());
+            for key in &touched {
+                if let Some(tbl) = s.cache.tables.get_mut(&key.table)
+                    && let Some(cell) = tbl.records.get_mut(&key.id)
+                    && let Some(job) = cell.prepare_recompute_job(&key.table, &key.id)
+                {
+                    upsert_recompute_job(&mut jobs, job);
+                }
+            }
+            s.cache.apply_recompute_jobs_inline(jobs);
             s.cache.notify_changed(&changed);
             let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
-            (touched, jobs, s.cache.take_deferred_notifications(), wake)
+            (
+                touched,
+                s.cache.take_deferred_jobs(),
+                s.cache.take_deferred_notifications(),
+                wake,
+            )
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), None);
+        self.flush_deferred(jobs, notifs, wake, None);
         EntityOptimisticHandle {
             mutation_id,
             touched,
@@ -457,20 +487,9 @@ impl EntityStore {
         if handle.mutation_id.0 == 0 {
             return;
         }
-        let (jobs, notifs, wake) = self.inner.state.with(|s| {
-            let mut changed = BTreeSet::new();
-            let mut jobs = Vec::new();
-            let removed = s
-                .cache
-                .remove_overlay_inner(handle.mutation_id, &mut changed, &mut jobs);
-            s.cache.notify_changed(&changed);
-            let wake = (removed && s.cache.has_dirty())
-                .then(|| s.wake_cb.clone())
-                .flatten();
-            (jobs, s.cache.take_deferred_notifications(), wake)
+        self.run_cache_write(|s, changed, jobs| {
+            s.cache.remove_overlay_inner(handle.mutation_id, changed, jobs)
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), None);
     }
 
     /// Settles `handle` by retiring its optimistic overlays (revealing server truth and rebasing
@@ -493,17 +512,17 @@ impl EntityStore {
                 .rewrite_temp_id_in_queue_only(table, tmp_id, server_id);
             s.cache
                 .rewrite_temp_id_inner(table, tmp_id, server_id, &mut changed, &mut jobs);
+            s.cache.apply_recompute_jobs_inline(jobs);
             s.cache.mark_outbox_dirty();
             s.cache.notify_changed(&changed);
             (
-                jobs,
+                s.cache.take_deferred_jobs(),
                 s.cache.take_deferred_notifications(),
                 s.wake_cb.clone(),
                 s.outbox_wake_cb.clone(),
             )
         });
-        let recompute_wake = self.recompute_jobs_outside_lock(jobs);
-        dispatch_side_effects(notifs, recompute_wake.or(wake), outbox_wake);
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
     }
 
     /// Atomically settles `handle`'s optimistic overlays, promotes `tmp_id` -> `confirmed.entity_id()`
@@ -539,54 +558,47 @@ impl EntityStore {
             }
             s.cache
                 .upsert_typed_inner(confirmed, 0, &mut changed, &mut jobs);
-            // Retain only the latest recompute job per record matching current `optimistic_rev`.
-            let mut latest_jobs: Vec<EntityRecomputeJob> = Vec::with_capacity(jobs.len());
-            for job in jobs.into_iter().rev() {
-                if !latest_jobs.iter().any(|j| j.key == job.key)
-                    && s.cache
-                        .tables
-                        .get(&job.key.table)
-                        .and_then(|t| t.records.get(&job.key.id))
-                        .is_some_and(|c| c.optimistic_rev == job.rev)
-                {
-                    latest_jobs.push(job);
-                }
-            }
-            latest_jobs.reverse();
+            s.cache.apply_recompute_jobs_inline(jobs);
             s.cache.notify_changed(&changed);
             let wake = s.cache.has_dirty().then(|| s.wake_cb.clone()).flatten();
             let outbox_wake = promoted.then(|| s.outbox_wake_cb.clone()).flatten();
             (
-                latest_jobs,
+                s.cache.take_deferred_jobs(),
                 s.cache.take_deferred_notifications(),
                 wake,
                 outbox_wake,
             )
         });
+        self.flush_deferred(jobs, notifs, wake, outbox_wake);
+    }
+
+    pub(super) fn flush_deferred(
+        &self,
+        jobs: Vec<EntityRecomputeJob>,
+        notifs: PendingNotifications,
+        wake: Option<WakeCallback>,
+        outbox_wake: Option<WakeCallback>,
+    ) {
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         dispatch_side_effects(notifs, recompute_wake.or(wake), outbox_wake);
     }
 
-    fn recompute_jobs_outside_lock(
+    pub(super) fn recompute_jobs_outside_lock(
         &self,
-        mut jobs: Vec<EntityRecomputeJob>,
+        jobs: Vec<EntityRecomputeJob>,
     ) -> Option<WakeCallback> {
+        let mut jobs = dedup_latest_recompute_jobs(jobs);
         let mut wake_out = None;
         while !jobs.is_empty() {
             let computed: Vec<_> = jobs
                 .iter()
-                .map(|job| {
-                    (
-                        job.key.clone(),
-                        job.rev,
-                        fold_entity_recompute_job(job),
-                    )
-                })
+                .map(|job| (job.key.clone(), job.rev, fold_entity_recompute_job(job)))
                 .collect();
             jobs.clear();
 
             let wake = self.inner.state.with(|s| {
                 let mut wake_cb = None;
+                let mut retried_keys = BTreeSet::new();
                 for (key, rev, result) in computed {
                     if let Some(tbl) = s.cache.tables.get_mut(&key.table)
                         && let Some(cell) = tbl.records.get_mut(&key.id)
@@ -595,10 +607,11 @@ impl EntityStore {
                             cell.materialized_typed = result;
                             s.cache.mark_record_dirty(&key.table, &key.id);
                             wake_cb = s.wake_cb.clone();
-                        } else if let Some(retry) =
-                            cell.prepare_recompute_job(&key.table, &key.id)
+                        } else if retried_keys.insert(key.clone())
+                            && let Some(retry) =
+                                cell.prepare_recompute_job(&key.table, &key.id)
                         {
-                            jobs.push(retry);
+                            upsert_recompute_job(&mut jobs, retry);
                         }
                     }
                 }

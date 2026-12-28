@@ -1,16 +1,13 @@
-//! Server snapshot ingestion, realtime row patch application, typed reads/writes, tombstone GC
-//! with durable deletion watermarks, and authoritative baseline queries for [`super::EntityCache`].
+//! Server snapshot ingestion, realtime row patch application, tombstone GC with durable deletion
+//! watermarks, and authoritative baseline queries for [`super::EntityCache`].
 
-use core::any::TypeId;
 use std::collections::BTreeSet;
 
-use crate::types::{downcast_shared, Shared, SharedAny};
-
-use super::table::{EntityRecomputeJob, RecordCell, ServerRecord, TypedValue};
+use super::table::{upsert_recompute_job, EntityRecomputeJob, ServerRecord};
 use super::types::{
     apply_field_patch, EntityRow, RealtimeRowPatch, SnapshotStamp, TableSnapshotBatch,
 };
-use super::value::{Entity, EntityId, EntityRecord, EntityValue, RecordKey};
+use super::value::{EntityId, EntityValue, RecordKey};
 use super::EntityCache;
 
 impl EntityCache {
@@ -69,6 +66,7 @@ impl EntityCache {
     ) -> usize {
         let mut applied = 0usize;
         let mut changed = BTreeSet::new();
+        let mut jobs = Vec::new();
         for batch in batches {
             if self.apply_table_snapshot_inner(
                 batch.table,
@@ -76,10 +74,12 @@ impl EntityCache {
                 stamp,
                 batch.replace_table,
                 &mut changed,
+                &mut jobs,
             ) {
                 applied += 1;
             }
         }
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         applied
     }
@@ -93,13 +93,16 @@ impl EntityCache {
         replace_table: bool,
     ) -> bool {
         let mut changed = BTreeSet::new();
+        let mut jobs = Vec::new();
         let ok = self.apply_table_snapshot_inner(
             table.into(),
             rows,
             stamp,
             replace_table,
             &mut changed,
+            &mut jobs,
         );
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         ok
     }
@@ -111,6 +114,7 @@ impl EntityCache {
         stamp: SnapshotStamp,
         replace_table: bool,
         changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
     ) -> bool {
         let watermark = self.table_watermark(&table);
         if stamp.sequence > 0 && stamp.sequence <= watermark {
@@ -146,7 +150,9 @@ impl EntityCache {
                     let id = row.id.clone();
                     let cell = tbl.records.entry(id.clone()).or_default();
                     cell.server = Some(ServerRecord::from_row(row));
-                    cell.materialized_typed = None;
+                    if let Some(job) = cell.prepare_recompute_job(&table, &id) {
+                        upsert_recompute_job(jobs, job);
+                    }
                     dirty_ids.push(id);
                     changed.insert(key);
                 }
@@ -165,12 +171,14 @@ impl EntityCache {
                             row.deleted = true;
                             row.version = next_ver;
                         }
-                        cell.materialized_typed = None;
+                        if let Some(job) = cell.prepare_recompute_job(&table, id) {
+                            upsert_recompute_job(jobs, job);
+                        }
                         let key = RecordKey::new(table.clone(), id.clone());
                         self.deletion_watermarks
                             .entry(key.clone())
-                            .and_modify(|w| *w = (*w).max(srv.version))
-                            .or_insert(srv.version);
+                            .and_modify(|w| *w = (*w).max(next_ver))
+                            .or_insert(next_ver);
                         dirty_ids.push(id.clone());
                         changed.insert(key);
                     }
@@ -225,11 +233,15 @@ impl EntityCache {
                     fields,
                     sequence,
                 )));
-                cell.materialized_typed = None;
+                let mut jobs = Vec::new();
+                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
+                    upsert_recompute_job(&mut jobs, job);
+                }
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
                 self.mark_record_dirty(&table, &id);
+                self.apply_recompute_jobs_inline(jobs);
                 self.notify_one(&key);
                 true
             }
@@ -267,11 +279,15 @@ impl EntityCache {
                 apply_field_patch(&mut row.fields, &patch);
                 row.version = row.version.max(sequence);
                 srv.version = row.version;
-                cell.materialized_typed = None;
+                let mut jobs = Vec::new();
+                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
+                    upsert_recompute_job(&mut jobs, job);
+                }
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
                 self.mark_record_dirty(&table, &id);
+                self.apply_recompute_jobs_inline(jobs);
                 self.notify_one(&key);
                 true
             }
@@ -307,11 +323,15 @@ impl EntityCache {
                     id.clone(),
                     sequence,
                 )));
-                cell.materialized_typed = None;
+                let mut jobs = Vec::new();
+                if let Some(job) = cell.prepare_recompute_job(&table, &id) {
+                    upsert_recompute_job(&mut jobs, job);
+                }
                 if sequence > self.snapshot_stamp.sequence {
                     self.snapshot_stamp.sequence = sequence;
                 }
                 self.mark_record_dirty(&table, &id);
+                self.apply_recompute_jobs_inline(jobs);
                 self.notify_one(&key);
                 true
             }
@@ -370,7 +390,10 @@ impl EntityCache {
         stamp: Option<SnapshotStamp>,
     ) -> bool {
         let mut changed = BTreeSet::new();
-        let accepted = self.commit_server_row_inner(table.into(), row, stamp, &mut changed);
+        let mut jobs = Vec::new();
+        let accepted =
+            self.commit_server_row_inner(table.into(), row, stamp, &mut changed, &mut jobs);
+        self.apply_recompute_jobs_inline(jobs);
         self.notify_changed(&changed);
         accepted
     }
@@ -381,6 +404,7 @@ impl EntityCache {
         row: EntityRow,
         stamp: Option<SnapshotStamp>,
         changed: &mut BTreeSet<RecordKey>,
+        jobs: &mut Vec<EntityRecomputeJob>,
     ) -> bool {
         let id = row.id.clone();
         let key = RecordKey::new(table.clone(), id.clone());
@@ -409,7 +433,9 @@ impl EntityCache {
         }
         let cell = tbl.records.entry(id.clone()).or_default();
         cell.server = Some(ServerRecord::from_row(row));
-        cell.materialized_typed = None;
+        if let Some(job) = cell.prepare_recompute_job(&table, &id) {
+            upsert_recompute_job(jobs, job);
+        }
         if let Some(st) = stamp
             && st.sequence > self.snapshot_stamp.sequence
         {
@@ -441,181 +467,5 @@ impl EntityCache {
     #[inline]
     pub fn server_field(&self, table: &str, id: &EntityId, field: &str) -> Option<&EntityValue> {
         self.server_row(table, id)?.fields.get(field)
-    }
-
-    /// Upserts a typed [`Entity`] into `E::TABLE`, rebasing any active typed overlays cleanly.
-    pub fn upsert_typed<E: Entity>(&mut self, item: E) {
-        let mut changed = BTreeSet::new();
-        let mut jobs = Vec::new();
-        self.upsert_typed_inner(item, 0, &mut changed, &mut jobs);
-        self.apply_recompute_jobs_inline(jobs);
-        self.notify_changed(&changed);
-    }
-
-    /// Upserts a batch of typed [`Entity`] items into `E::TABLE`, notifying each affected record
-    /// and table subscriber at most once at batch end.
-    pub fn upsert_typed_batch<E: Entity>(&mut self, items: impl IntoIterator<Item = E>) {
-        let mut changed = BTreeSet::new();
-        let mut jobs = Vec::new();
-        for item in items {
-            self.upsert_typed_inner(item, 0, &mut changed, &mut jobs);
-        }
-        self.apply_recompute_jobs_inline(jobs);
-        self.notify_changed(&changed);
-    }
-
-    pub(crate) fn upsert_typed_inner<E: Entity>(
-        &mut self,
-        item: E,
-        version: u64,
-        changed: &mut BTreeSet<RecordKey>,
-        jobs: &mut Vec<EntityRecomputeJob>,
-    ) {
-        let table = E::TABLE;
-        let id = item.entity_id();
-        let key = RecordKey::new(table.to_owned(), id.clone());
-        let tbl = self.tables.entry(table.to_owned()).or_default();
-        let cell = tbl.records.entry(id.clone()).or_default();
-        let next_ver = if version > 0 {
-            version
-        } else {
-            cell.server_version()
-        };
-        cell.server = Some(ServerRecord::from_typed(TypedValue::new(item), next_ver));
-        if let Some(job) = cell.prepare_recompute_job(table, &id) {
-            jobs.push(job);
-        }
-        self.mark_record_dirty(table, &id);
-        changed.insert(key);
-    }
-
-    /// Deletes (tombstones) the server record at `(table, id)`, preserving any active overlays
-    /// and marking the record and table dirty.
-    pub fn delete_record(&mut self, table: &str, id: &str) {
-        let mut changed = BTreeSet::new();
-        let mut jobs = Vec::new();
-        self.delete_record_inner(table, id, &mut changed, &mut jobs);
-        self.apply_recompute_jobs_inline(jobs);
-        self.notify_changed(&changed);
-    }
-
-    pub(crate) fn delete_record_inner(
-        &mut self,
-        table: &str,
-        id: &str,
-        changed: &mut BTreeSet<RecordKey>,
-        jobs: &mut Vec<EntityRecomputeJob>,
-    ) {
-        let entity_id = EntityId::new(id);
-        let key = RecordKey::new(table.to_owned(), entity_id.clone());
-        let Some(tbl) = self.tables.get_mut(table) else {
-            return;
-        };
-        let Some(cell) = tbl.records.get_mut(&entity_id) else {
-            return;
-        };
-        if let Some(srv) = cell.server.as_mut() {
-            srv.deleted = true;
-            if let Some(row) = srv.as_entity_row_mut() {
-                row.fields.clear();
-                row.deleted = true;
-            }
-        }
-        if cell.overlays.is_empty() {
-            cell.materialized_typed = None;
-            tbl.records.remove(&entity_id);
-        } else if let Some(job) = cell.prepare_recompute_job(table, &entity_id) {
-            jobs.push(job);
-        }
-        self.mark_record_dirty(table, &entity_id);
-        changed.insert(key);
-    }
-
-    /// Zero-allocation warm read of a typed [`Entity`] stored in `E::TABLE`.
-    #[inline]
-    pub fn get_typed<E: Entity>(&self, id: &str) -> Option<Shared<E>> {
-        self.tables
-            .get(E::TABLE)?
-            .records
-            .get(id)?
-            .get_typed_fast::<E>()
-    }
-
-    /// Reads a typed [`EntityRecord`] as a [`Shared<R>`], caching the decoded value inside its
-    /// [`RecordCell`] so every subsequent warm read allocates zero heap memory.
-    pub fn get_record_shared<R: EntityRecord>(&mut self, id: &str) -> Option<Shared<R>> {
-        let tbl = self.tables.get_mut(R::TABLE)?;
-        let cell = tbl.records.get_mut(id)?;
-        if let Some(hit) = cell.get_typed_fast::<R>() {
-            return Some(hit);
-        }
-        let eid = EntityId::new(id);
-        let row = cell.effective_row(&eid)?;
-        let decoded = R::from_fields(&row.id, &row.fields)?;
-        let shared = Shared::new(decoded);
-        let cloned = Shared::clone(&shared);
-        let any: SharedAny = cloned;
-        cell.materialized_typed = Some((TypeId::of::<R>(), any));
-        Some(shared)
-    }
-
-    /// Returns all live typed [`Entity`] items in `E::TABLE` in deterministic [`EntityId`] order,
-    /// caching the result keyed by `(table_version, TypeId::of::<E>())` so warm list reads perform
-    /// zero heap allocations.
-    pub fn table_typed<E: Entity>(&mut self) -> Shared<Vec<Shared<E>>> {
-        let Some(tbl) = self.tables.get_mut(E::TABLE) else {
-            return Shared::new(Vec::new());
-        };
-        if let Some((ver, tid, ref any)) = tbl.cached_typed_list
-            && ver == tbl.table_version
-            && tid == TypeId::of::<E>()
-            && let Some(hit) = downcast_shared::<Vec<Shared<E>>>(any)
-        {
-            return hit;
-        }
-        let items: Vec<Shared<E>> = tbl
-            .records
-            .values()
-            .filter_map(RecordCell::get_typed_fast::<E>)
-            .collect();
-        let shared = Shared::new(items);
-        let cloned = Shared::clone(&shared);
-        let any: SharedAny = cloned;
-        tbl.cached_typed_list = Some((tbl.table_version, TypeId::of::<E>(), any));
-        shared
-    }
-
-    /// Returns all live relational [`EntityRecord`] items in `R::TABLE` as a version-cached
-    /// `Shared<Vec<Shared<R>>>` (zero heap allocations on warm reads).
-    pub fn table_records_shared<R: EntityRecord>(&mut self) -> Shared<Vec<Shared<R>>> {
-        let Some(tbl) = self.tables.get_mut(R::TABLE) else {
-            return Shared::new(Vec::new());
-        };
-        if let Some((ver, tid, ref any)) = tbl.cached_typed_list
-            && ver == tbl.table_version
-            && tid == TypeId::of::<R>()
-            && let Some(hit) = downcast_shared::<Vec<Shared<R>>>(any)
-        {
-            return hit;
-        }
-        let mut items = Vec::with_capacity(tbl.records.len());
-        for (id, cell) in &mut tbl.records {
-            if let Some(hit) = cell.get_typed_fast::<R>() {
-                items.push(hit);
-            } else if let Some(row) = cell.effective_row(id)
-                && let Some(decoded) = R::from_fields(&row.id, &row.fields)
-            {
-                let shared = Shared::new(decoded);
-                let cloned = Shared::clone(&shared);
-                let any: SharedAny = cloned;
-                cell.materialized_typed = Some((TypeId::of::<R>(), any));
-                items.push(shared);
-            }
-        }
-        let shared = Shared::new(items);
-        let cloned = Shared::clone(&shared);
-        let any: SharedAny = cloned;
-        tbl.cached_typed_list = Some((tbl.table_version, TypeId::of::<R>(), any));
-        shared
     }
 }

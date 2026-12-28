@@ -8,8 +8,8 @@ use nativeview_rpc::{MaybeSend, MaybeSync};
 use crate::types::{into_shared_any, MutationId, Shared};
 
 use super::table::{TypedOverlayKind, TypedPatchFn, TypedValue};
-use super::types::{OptimisticOverlay, OverlayKind};
-use super::value::{Entity, EntityId, FieldMap, FieldPatch, RecordKey};
+use super::types::{EntityRow, OptimisticOverlay, OverlayKind};
+use super::value::{Entity, EntityId, EntityRecord, FieldMap, FieldPatch, RecordKey};
 
 /// Opaque handle returned by [`super::EntityStore::apply_optimistic`], tracking every `(table, id)`
 /// cell touched by the transaction so rollback and settlement execute in O(touched records).
@@ -153,20 +153,60 @@ impl<'a> EntityOptimisticTx<'a> {
         id: impl Into<EntityId>,
         f: impl Fn(&mut E) + MaybeSend + MaybeSync + 'static,
     ) -> &mut Self {
-        let apply: TypedPatchFn = Shared::new(move |any: &dyn Any| {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "type-erased entity optimistic patch layer"
-            )]
-            let cur = any.downcast_ref::<E>()?;
-            let mut next = cur.clone();
-            f(&mut next);
-            Some(into_shared_any(next))
-        });
+        let apply: TypedPatchFn = Shared::new(
+            move |typed: Option<&dyn Any>, _row: Option<&EntityRow>| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "type-erased entity optimistic patch layer"
+                )]
+                let cur = typed?.downcast_ref::<E>()?;
+                let mut next = cur.clone();
+                f(&mut next);
+                Some(into_shared_any(next))
+            },
+        );
         self.ops.push(PendingEntityOp::TypedPatch {
             table: E::TABLE.to_owned(),
             id: id.into(),
             type_id: TypeId::of::<E>(),
+            apply,
+        });
+        self
+    }
+
+    /// Optimistically patches the relational [`EntityRecord`] at `(R::TABLE, id)` via `f`.
+    ///
+    /// Works seamlessly over typed entities, [`super::EntityStore::upsert_record`] rows, and
+    /// relational [`super::EntityRow`] snapshots or [`super::RealtimeRowPatch`] rows: when the
+    /// baseline is field-backed, [`EntityRecord::from_fields`] decodes it strictly outside the
+    /// store lock before running `f`, and subsequent server patches rebase cleanly.
+    pub fn patch_record<R: EntityRecord + Clone>(
+        &mut self,
+        id: impl Into<EntityId>,
+        f: impl Fn(&mut R) + MaybeSend + MaybeSync + 'static,
+    ) -> &mut Self {
+        let apply: TypedPatchFn = Shared::new(
+            move |typed: Option<&dyn Any>, row: Option<&EntityRow>| {
+                let mut next = if let Some(cur) = typed.and_then(|any| {
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "type-erased entity record optimistic patch layer"
+                    )]
+                    any.downcast_ref::<R>()
+                }) {
+                    cur.clone()
+                } else {
+                    let row = row?;
+                    R::from_fields(&row.id, &row.fields)?
+                };
+                f(&mut next);
+                Some(into_shared_any(next))
+            },
+        );
+        self.ops.push(PendingEntityOp::TypedPatch {
+            table: R::TABLE.to_owned(),
+            id: id.into(),
+            type_id: TypeId::of::<R>(),
             apply,
         });
         self

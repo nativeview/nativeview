@@ -29,6 +29,12 @@ impl OptimisticHandle {
     pub fn touched_count(&self) -> usize {
         self.touched.len()
     }
+
+    /// Returns the slice of [`QueryHandle`]s touched by this optimistic transaction.
+    #[inline]
+    pub fn touched_handles(&self) -> &[QueryHandle] {
+        &self.touched
+    }
 }
 
 pub(crate) enum PendingPatchOp {

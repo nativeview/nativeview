@@ -101,6 +101,12 @@ pub(crate) fn prepare_recompute_job(
         payload.effective_optimistic = None;
         return None;
     }
+    if payload.committed.is_none() && payload.raw_response.is_some() {
+        // Defer folding until lazy `read()` decodes the hydrated `raw_response` so `upsert_query`
+        // never executes with a bogus `None` over hydrated data.
+        payload.effective_optimistic = None;
+        return None;
+    }
     if payload.committed.is_none()
         && !payload.optimistic_layers.iter().any(|layer| layer.can_seed)
     {

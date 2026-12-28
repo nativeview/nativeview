@@ -25,9 +25,60 @@ enum RunMode {
 struct SseControl {
     mode: RunMode,
     started: bool,
+    state_seq: u64,
     active_cancel: Option<Arc<AtomicBool>>,
     last_event_id: Option<String>,
     on_state: Option<RealtimeStateCallback>,
+}
+
+struct StateEmitSlot {
+    latest_seq: u64,
+    pending: Option<(RealtimeConnectionState, RealtimeStateCallback)>,
+    emitting: bool,
+}
+
+struct EmitGuard<'a>(&'a Mutex<StateEmitSlot>);
+
+impl Drop for EmitGuard<'_> {
+    fn drop(&mut self) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.emitting = false;
+    }
+}
+
+/// Delivers state transitions in strict monotonic `state_seq` order without ever holding any lock
+/// across user callbacks (preventing both out-of-order `Paused` overwrites and re-entrant deadlocks).
+fn emit_state_ordered(
+    slot: &Mutex<StateEmitSlot>,
+    seq: u64,
+    state: RealtimeConnectionState,
+    cb: RealtimeStateCallback,
+) {
+    let mut cur = {
+        let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if seq <= g.latest_seq {
+            return;
+        }
+        g.latest_seq = seq;
+        if g.emitting {
+            g.pending = Some((state, cb));
+            return;
+        }
+        g.emitting = true;
+        (state, cb)
+    };
+    let guard = EmitGuard(slot);
+    loop {
+        (cur.1)(cur.0);
+        let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(next) = g.pending.take() {
+            cur = next;
+        } else {
+            g.emitting = false;
+            core::mem::forget(guard);
+            return;
+        }
+    }
 }
 
 /// Native Server-Sent Events [`RealtimeSource`] backed by [`ReconnectingSseStream`].
@@ -43,6 +94,7 @@ pub struct HttpSseRealtimeSource {
     reconnect: SseReconnectConfig,
     max_event_bytes: usize,
     control: Arc<(Mutex<SseControl>, Condvar)>,
+    state_emit: Arc<Mutex<StateEmitSlot>>,
 }
 
 impl HttpSseRealtimeSource {
@@ -63,12 +115,18 @@ impl HttpSseRealtimeSource {
                 Mutex::new(SseControl {
                     mode: RunMode::Running,
                     started: false,
+                    state_seq: 0,
                     active_cancel: None,
                     last_event_id: None,
                     on_state: None,
                 }),
                 Condvar::new(),
             )),
+            state_emit: Arc::new(Mutex::new(StateEmitSlot {
+                latest_seq: 0,
+                pending: None,
+                emitting: false,
+            })),
         }
     }
 
@@ -181,6 +239,7 @@ impl RealtimeSource for HttpSseRealtimeSource {
         let reconnect = self.reconnect.clone();
         let max_event_bytes = self.max_event_bytes;
         let control = Arc::clone(&self.control);
+        let state_emit = Arc::clone(&self.state_emit);
 
         let _ = std::thread::Builder::new()
             .name("nv-query-sse".to_owned())
@@ -192,6 +251,7 @@ impl RealtimeSource for HttpSseRealtimeSource {
                     reconnect,
                     max_event_bytes,
                     control,
+                    state_emit,
                     on_event,
                     on_state,
                     on_error,
@@ -200,50 +260,67 @@ impl RealtimeSource for HttpSseRealtimeSource {
     }
 
     fn pause(&self) {
-        let (state_cb, cancel) = {
+        let emit = {
             let mut ctrl = self.control.0.lock().unwrap_or_else(|e| e.into_inner());
             if ctrl.mode != RunMode::Running {
                 return;
             }
             ctrl.mode = RunMode::Paused;
-            let cancel = ctrl.active_cancel.clone();
+            if let Some(ref flag) = ctrl.active_cancel {
+                flag.store(true, Ordering::Release);
+            }
+            ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
+            let seq = ctrl.state_seq;
             let cb = ctrl.on_state.clone();
             self.control.1.notify_all();
-            (cb, cancel)
+            cb.map(|cb| (seq, cb))
         };
-        if let Some(flag) = cancel {
-            flag.store(true, Ordering::Release);
-        }
-        if let Some(cb) = state_cb {
-            cb(RealtimeConnectionState::Paused);
+        if let Some((seq, cb)) = emit {
+            emit_state_ordered(&self.state_emit, seq, RealtimeConnectionState::Paused, cb);
         }
     }
 
     fn resume(&self) {
-        let mut ctrl = self.control.0.lock().unwrap_or_else(|e| e.into_inner());
-        if ctrl.mode == RunMode::Paused {
+        let emit = {
+            let mut ctrl = self.control.0.lock().unwrap_or_else(|e| e.into_inner());
+            if ctrl.mode != RunMode::Paused {
+                return;
+            }
             ctrl.mode = RunMode::Running;
+            ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
+            let seq = ctrl.state_seq;
+            let cb = ctrl.on_state.clone();
             self.control.1.notify_all();
+            cb.map(|cb| (seq, cb))
+        };
+        if let Some((seq, cb)) = emit {
+            emit_state_ordered(
+                &self.state_emit,
+                seq,
+                RealtimeConnectionState::Connecting,
+                cb,
+            );
         }
     }
 
     fn close(&self) {
-        let (state_cb, cancel) = {
+        let emit = {
             let mut ctrl = self.control.0.lock().unwrap_or_else(|e| e.into_inner());
             if ctrl.mode == RunMode::Closed {
                 return;
             }
             ctrl.mode = RunMode::Closed;
-            let cancel = ctrl.active_cancel.take();
+            if let Some(flag) = ctrl.active_cancel.take() {
+                flag.store(true, Ordering::Release);
+            }
+            ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
+            let seq = ctrl.state_seq;
             let cb = ctrl.on_state.take();
             self.control.1.notify_all();
-            (cb, cancel)
+            cb.map(|cb| (seq, cb))
         };
-        if let Some(flag) = cancel {
-            flag.store(true, Ordering::Release);
-        }
-        if let Some(cb) = state_cb {
-            cb(RealtimeConnectionState::Closed);
+        if let Some((seq, cb)) = emit {
+            emit_state_ordered(&self.state_emit, seq, RealtimeConnectionState::Closed, cb);
         }
     }
 }
@@ -256,6 +333,7 @@ fn run_sse_worker(
     reconnect: SseReconnectConfig,
     max_event_bytes: usize,
     control: Arc<(Mutex<SseControl>, Condvar)>,
+    state_emit: Arc<Mutex<StateEmitSlot>>,
     on_event: RealtimeEventCallback,
     on_state: RealtimeStateCallback,
     on_error: RealtimeErrorCallback,
@@ -275,6 +353,7 @@ fn run_sse_worker(
         };
 
         let ctrl_for_state = Arc::clone(&control);
+        let emit_for_state = Arc::clone(&state_emit);
         let cancel_for_state = Arc::clone(&cancel);
         let state_cb = Arc::clone(&on_state);
         let ctrl_for_err = Arc::clone(&control);
@@ -286,32 +365,26 @@ fn run_sse_worker(
             .with_max_event_bytes(max_event_bytes)
             .with_headers(headers.clone())
             .on_state_change(move |st| {
-                let mode = ctrl_for_state
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .mode;
-                if cancel_for_state.load(Ordering::Acquire) && mode != RunMode::Closed {
-                    return;
-                }
-                if mode == RunMode::Paused && st == SseConnectionState::Closed {
-                    return;
-                }
-                if mode == RunMode::Closed && st != SseConnectionState::Closed {
-                    return;
-                }
-                state_cb(map_sse_state(st));
+                let emit = {
+                    let mut ctrl = ctrl_for_state
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if cancel_for_state.load(Ordering::Acquire) || ctrl.mode != RunMode::Running {
+                        return;
+                    }
+                    let mapped = map_sse_state(st);
+                    ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
+                    (ctrl.state_seq, mapped)
+                };
+                emit_state_ordered(&emit_for_state, emit.0, emit.1, Arc::clone(&state_cb));
             })
             .on_error(move |err| {
-                if cancel_for_err.load(Ordering::Acquire) {
-                    return;
-                }
-                let mode = ctrl_for_err
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .mode;
-                if mode != RunMode::Running {
+                let running = {
+                    let ctrl = ctrl_for_err.0.lock().unwrap_or_else(|e| e.into_inner());
+                    !cancel_for_err.load(Ordering::Acquire) && ctrl.mode == RunMode::Running
+                };
+                if !running {
                     return;
                 }
                 err_cb(map_sse_error(err));
@@ -330,22 +403,18 @@ fn run_sse_worker(
             loop {
                 match stream.next_sse_event() {
                     Ok(Some(ev)) => {
-                        let id_opt = if ev.id.is_empty() {
-                            None
-                        } else {
+                        let id_opt = {
                             let mut ctrl = control.0.lock().unwrap_or_else(|e| e.into_inner());
-                            ctrl.last_event_id = Some(ev.id.clone());
-                            Some(ev.id)
+                            if cancel.load(Ordering::Acquire) || ctrl.mode != RunMode::Running {
+                                break;
+                            }
+                            if ev.id.is_empty() {
+                                None
+                            } else {
+                                ctrl.last_event_id = Some(ev.id.clone());
+                                Some(ev.id)
+                            }
                         };
-                        let still_running = control
-                            .0
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .mode
-                            == RunMode::Running;
-                        if !still_running {
-                            break;
-                        }
                         on_event(RealtimeRawEvent {
                             event: ev.event,
                             data: ev.data,
@@ -356,7 +425,9 @@ fn run_sse_worker(
                         let latest = stream.last_event_id();
                         if !latest.is_empty() {
                             let mut ctrl = control.0.lock().unwrap_or_else(|e| e.into_inner());
-                            ctrl.last_event_id = Some(latest.to_owned());
+                            if !cancel.load(Ordering::Acquire) && ctrl.mode != RunMode::Closed {
+                                ctrl.last_event_id = Some(latest.to_owned());
+                            }
                         }
                         break;
                     }
@@ -364,21 +435,36 @@ fn run_sse_worker(
             }
         }
 
-        let was_cancelled = cancel.load(Ordering::Acquire);
-        let next_mode = {
+        let (next_mode, closed_seq) = {
             let mut ctrl = control.0.lock().unwrap_or_else(|e| e.into_inner());
-            ctrl.active_cancel = None;
+            let was_cancelled = cancel.load(Ordering::Acquire);
+            if ctrl
+                .active_cancel
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &cancel))
+            {
+                ctrl.active_cancel = None;
+            }
             if ctrl.mode == RunMode::Running && !was_cancelled {
                 ctrl.mode = RunMode::Closed;
+                ctrl.state_seq = ctrl.state_seq.wrapping_add(1).max(1);
+                (RunMode::Closed, Some(ctrl.state_seq))
+            } else {
+                (ctrl.mode, None)
             }
-            ctrl.mode
         };
+        if let Some(seq) = closed_seq {
+            emit_state_ordered(
+                &state_emit,
+                seq,
+                RealtimeConnectionState::Closed,
+                Arc::clone(&on_state),
+            );
+            return;
+        }
         match next_mode {
             RunMode::Paused | RunMode::Running => continue,
-            RunMode::Closed => {
-                on_state(RealtimeConnectionState::Closed);
-                return;
-            }
+            RunMode::Closed => return,
         }
     }
 }
