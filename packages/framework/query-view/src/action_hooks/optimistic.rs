@@ -13,10 +13,12 @@ where
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     /// Fire-and-forget optimistic trigger driven by `P: OptimisticAction`: computes
-    /// `P::action_key(&args)`, applies `P::apply_optimistic` AND `P::apply_entity_optimistic`
-    /// synchronously on the current frame, flushes dirty UI slots immediately, guards BOTH stores
-    /// against cancellation/unmount, and invokes `P::on_settled` BEFORE retiring entity overlays
-    /// on success (zero flicker).
+    /// `P::action_key(&args)`, applies `P::apply_entity_optimistic` FIRST and then
+    /// `P::apply_optimistic` synchronously on the current frame (matching
+    /// [`nativeview_query::QueryClient::execute_optimistic_action_with_entities`]), flushes dirty
+    /// UI slots immediately, guards BOTH stores with symmetrical rollback against error or
+    /// cancellation/unmount, and invokes `P::on_settled` BEFORE retiring entity overlays on
+    /// success (zero flicker).
     pub fn run_default(&self, args: P::Args) {
         let key = P::action_key(&args);
         let bridge = self.bridge.with(Clone::clone);
@@ -25,21 +27,22 @@ where
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
 
-        let query_opt = client.apply_optimistic(|tx| P::apply_optimistic(&args, tx));
         let entity_opt = entities.apply_optimistic(|tx| P::apply_entity_optimistic(&args, tx));
-        if query_opt.touched_count() > 0 || entity_opt.touched_count() > 0 {
-            let _ = bridge.flush_dirty_slots();
-        }
-
+        let entity_touched = entity_opt.touched_count() > 0;
+        let mut entity_guard = EntityOptimisticDropGuard {
+            entities: entities.clone(),
+            start_clear_epoch: start_entity_epoch,
+            handle: entity_touched.then_some(entity_opt),
+        };
+        let query_opt = client.apply_optimistic(|tx| P::apply_optimistic(&args, tx));
+        let query_touched = query_opt.touched_count() > 0;
         let mut query_guard = OptimisticDropGuard {
             client: client.clone(),
             handle: Some(query_opt),
         };
-        let mut entity_guard = EntityOptimisticDropGuard {
-            entities: entities.clone(),
-            start_clear_epoch: start_entity_epoch,
-            handle: (entity_opt.touched_count() > 0).then_some(entity_opt),
-        };
+        if entity_touched || query_touched {
+            let _ = bridge.flush_dirty_slots();
+        }
 
         let _ = bridge.spawn_in_provider(async move {
             let Some(query_handle) = query_guard.handle.take() else {
@@ -64,9 +67,11 @@ where
         });
     }
 
-    /// Awaits an [`OptimisticAction`] procedure, applying BOTH query-cache and [`EntityStore`]
-    /// optimistic patches synchronously before sending the RPC, guarding both against future drop,
-    /// and calling `P::on_settled` BEFORE retiring entity overlays on success.
+    /// Awaits an [`OptimisticAction`] procedure, applying [`nativeview_query::EntityStore`]
+    /// optimistic patches FIRST and query-cache patches SECOND synchronously before sending the
+    /// RPC (matching [`nativeview_query::QueryClient::execute_optimistic_action_with_entities`]),
+    /// guarding both with symmetrical rollback against error or future drop, and calling
+    /// `P::on_settled` BEFORE retiring entity overlays on success.
     pub async fn call_default(
         &self,
         args: P::Args,
@@ -81,18 +86,24 @@ where
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
 
-        let query_opt = client.apply_optimistic(|tx| P::apply_optimistic(&args, tx));
         let entity_opt = entities.apply_optimistic(|tx| P::apply_entity_optimistic(&args, tx));
-        if query_opt.touched_count() > 0 || entity_opt.touched_count() > 0 {
-            let _ = bridge.flush_dirty_slots();
-        }
-
+        let entity_touched = entity_opt.touched_count() > 0;
         let mut entity_guard = EntityOptimisticDropGuard {
             entities: entities.clone(),
             start_clear_epoch: start_entity_epoch,
-            handle: (entity_opt.touched_count() > 0).then_some(entity_opt),
+            handle: entity_touched.then_some(entity_opt),
         };
+        let query_opt = client.apply_optimistic(|tx| P::apply_optimistic(&args, tx));
+        let query_touched = query_opt.touched_count() > 0;
+        let mut query_guard = OptimisticDropGuard {
+            client: client.clone(),
+            handle: Some(query_opt),
+        };
+        if entity_touched || query_touched {
+            let _ = bridge.flush_dirty_slots();
+        }
 
+        let query_opt = query_guard.handle.take().expect("query optimistic handle");
         match client.execute_action_with_handle::<P>(&args, query_opt).await {
             Ok((reply, _refetch)) => {
                 let entity_handle = entity_guard.handle.take();

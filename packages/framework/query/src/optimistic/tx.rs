@@ -5,9 +5,9 @@ use nativeview_rpc::{
     Tag64, TagSink,
 };
 
-use crate::types::{into_shared_any, MutationId, QueryHandle, Shared};
+use crate::types::{downcast_shared, into_shared_any, MutationId, QueryHandle, Shared, SharedAny};
 
-use super::layer::OptimisticLayer;
+use super::layer::{fold_layers, OptimisticLayer, PatchFn};
 
 /// Opaque handle returned by an optimistic update transaction, tracking all touched query slots
 /// so the caller (or `execute_action`) can settle or roll back in O(touched slots).
@@ -37,27 +37,47 @@ impl OptimisticHandle {
     }
 }
 
-pub(crate) enum PendingPatchOp {
+pub(crate) enum VisibleSlotSnapshot {
+    Ready(SharedAny),
+    LazyRaw {
+        raw: bytes::Bytes,
+        layers: Vec<PatchFn>,
+    },
+    SeededLayers {
+        layers: Vec<PatchFn>,
+    },
+}
+
+pub(crate) type LayerFactory = Box<dyn Fn(MutationId) -> OptimisticLayer>;
+
+pub(crate) type SnapshotResolver<'a, C> =
+    Box<dyn FnOnce(&C, &[VisibleSlotSnapshot]) -> Option<LayerFactory> + 'a>;
+
+pub(crate) enum PendingPatchOp<'a, C> {
     ExactKey {
         proc_id: ProcId,
         encoded_args: bytes::Bytes,
-        make_layer: Box<dyn Fn(MutationId) -> OptimisticLayer>,
+        make_layer: LayerFactory,
     },
     UpsertKey {
         proc_id: ProcId,
         proc_name: &'static str,
         encoded_args: bytes::Bytes,
         tags: TagSink,
-        make_layer: Box<dyn Fn(MutationId) -> OptimisticLayer>,
+        make_layer: LayerFactory,
     },
     ByTag {
         proc_id: ProcId,
         tag: Tag64,
-        make_layer: Box<dyn Fn(MutationId) -> OptimisticLayer>,
+        make_layer: LayerFactory,
     },
     AllOfProc {
         proc_id: ProcId,
-        make_layer: Box<dyn Fn(MutationId) -> OptimisticLayer>,
+        make_layer: LayerFactory,
+    },
+    AllOfProcWithSnapshot {
+        proc_id: ProcId,
+        resolve: SnapshotResolver<'a, C>,
     },
 }
 
@@ -66,7 +86,7 @@ pub(crate) enum PendingPatchOp {
 /// Built outside the cache lock so user closures never run while the cache is borrowed/locked.
 pub struct OptimisticTx<'a, C> {
     codec: &'a C,
-    pub(crate) ops: Vec<PendingPatchOp>,
+    pub(crate) ops: Vec<PendingPatchOp<'a, C>>,
 }
 
 impl<'a, C> OptimisticTx<'a, C> {
@@ -188,6 +208,78 @@ impl<'a, C> OptimisticTx<'a, C> {
             proc_id: P::ID,
             make_layer: Box::new(move |id| {
                 OptimisticLayer::typed::<P::Output, _>(id, transform.clone())
+            }),
+        });
+        self
+    }
+
+    /// Schedules an optimistic patch on every currently cached query of procedure `P` using an
+    /// immutable context computed once from a snapshot of all currently visible responses of `P`.
+    ///
+    /// `collect` executes strictly outside the cache lock before any layers are attached (and is
+    /// skipped when `P` has no cached slots with data), receiving every currently visible cached
+    /// response of `P` regardless of slot order (including lazily decoded SSR-hydrated entries).
+    /// The returned `Ctx` is wrapped in [`Shared`] and captured immutably by value in a pure
+    /// rebaseable layer so rollbacks, concurrent mutations, and committed-baseline patches never
+    /// share mutable state or depend on slot ordering.
+    pub fn update_each_with_snapshot<P, Ctx, Collect, Transform>(
+        &mut self,
+        collect: Collect,
+        transform: Transform,
+    ) -> &mut Self
+    where
+        P: Procedure<Effect = Query>,
+        C: RpcCodec<P::Output>,
+        Ctx: MaybeSend + MaybeSync + 'static,
+        Collect: FnOnce(&[Shared<P::Output>]) -> Ctx + 'static,
+        Transform: Fn(&P::Output, &Ctx) -> P::Output + MaybeSend + MaybeSync + 'static,
+    {
+        self.ops.push(PendingPatchOp::AllOfProcWithSnapshot {
+            proc_id: P::ID,
+            resolve: Box::new(move |codec: &C, snapshots: &[VisibleSlotSnapshot]| {
+                let mut typed = Vec::with_capacity(snapshots.len());
+                for snap in snapshots {
+                    match snap {
+                        VisibleSlotSnapshot::Ready(any) => {
+                            if let Some(v) = downcast_shared::<P::Output>(any) {
+                                typed.push(v);
+                            }
+                        }
+                        VisibleSlotSnapshot::LazyRaw { raw, layers } => {
+                            if let Ok(decoded) = RpcCodec::<P::Output>::decode_bounded(codec, raw)
+                            {
+                                if layers.is_empty() {
+                                    typed.push(Shared::new(decoded));
+                                } else if let Some(folded) =
+                                    fold_layers(Some(into_shared_any(decoded)), layers)
+                                    && let Some(v) = downcast_shared::<P::Output>(&folded)
+                                {
+                                    typed.push(v);
+                                }
+                            }
+                        }
+                        VisibleSlotSnapshot::SeededLayers { layers } => {
+                            if let Some(folded) = fold_layers(None, layers)
+                                && let Some(v) = downcast_shared::<P::Output>(&folded)
+                            {
+                                typed.push(v);
+                            }
+                        }
+                    }
+                }
+                if typed.is_empty() {
+                    return None;
+                }
+                let ctx = Shared::new(collect(&typed));
+                drop(typed);
+                let shared_apply =
+                    OptimisticLayer::typed::<P::Output, _>(MutationId(0), move |prev| {
+                        transform(prev, &ctx)
+                    })
+                    .apply;
+                Some(Box::new(move |id| {
+                    OptimisticLayer::from_typed_fn(id, Shared::clone(&shared_apply))
+                }))
             }),
         });
         self
