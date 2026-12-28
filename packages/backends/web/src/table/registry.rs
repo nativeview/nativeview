@@ -587,4 +587,20 @@ impl WebTableRegistry {
         }
         ("div", None)
     }
+
+    /// `true` when `node` renders as a CSS replaced element (`canvas`/`img`/`video`/`iframe`),
+    /// whose `auto` size under opposing insets uses intrinsic dimensions instead of stretching.
+    #[inline]
+    pub(crate) fn is_replaced_box_with_active(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        active: u128,
+    ) -> bool {
+        let tag_mask = active & self.tag_providers;
+        tag_mask != 0
+            && self
+                .find_map_in_mask(tag_mask, |sys| sys.tag_name(store, node))
+                .is_some_and(|tag| matches!(tag, "canvas" | "img" | "video" | "iframe"))
+    }
 }

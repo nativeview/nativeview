@@ -329,7 +329,7 @@ pub fn write_store_node_css(store: &NodeStore, id: NodeId, include_compositor: b
 /// Same as [`write_store_node_css`], applying `id_scope` to CSS Anchor Positioning names.
 pub fn write_store_node_css_scoped(store: &NodeStore, id: NodeId, include_compositor: bool, id_scope: Option<&str>, out: &mut String) {
     let composed_hpad = layout_ext::node_needs_composed_hpad(store, id);
-    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, |_| {}, &mut resolved_style::GeometrySpans::default(), out);
+    write_store_node_css_scoped_opts(store, id, include_compositor, id_scope, composed_hpad, false, |_| {}, &mut resolved_style::GeometrySpans::default(), out);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -339,6 +339,7 @@ pub(crate) fn write_store_node_css_scoped_opts(
     include_compositor: bool,
     id_scope: Option<&str>,
     composed_hpad: bool,
+    replaced_box: bool,
     write_plugin_decls: impl FnOnce(&mut String),
     geometry: &mut resolved_style::GeometrySpans,
     out: &mut String,
@@ -458,7 +459,11 @@ pub(crate) fn write_store_node_css_scoped_opts(
             write_i64(out, i64::from(l.order()));
             out.push(';');
         }
-        let (stretch_x, stretch_y) = crate::table::css_lock::inset_stretched_axes(l);
+        let (stretch_x, stretch_y) = if replaced_box {
+            (false, false)
+        } else {
+            crate::table::css_lock::inset_stretched_axes(l)
+        };
         let size_start = out.len();
         for (prop, len, force_auto) in [
             ("width:", l.width(), stretch_x),

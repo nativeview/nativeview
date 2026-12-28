@@ -174,12 +174,14 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     let mut decls = String::new();
     let mut geometry = GeometrySpans::default();
     let struct_mask = active & systems.structural_css_mask();
+    let replaced_box = systems.is_replaced_box_with_active(store, id, active);
     write_store_node_css_scoped_opts(
         store,
         id,
         include_compositor,
         id_scope,
         composed_hpad,
+        replaced_box,
         |decls| {
             if struct_mask != 0 {
                 systems.for_each_in_mask(struct_mask, |sys| {
