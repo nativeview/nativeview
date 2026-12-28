@@ -30,8 +30,18 @@ export default () => {
   const isReducedMotion = () =>
     !!win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
+  const noop = () => {};
+  let activeVt = null;
+
+  const settle = (vt, cleanup) => {
+    vt.ready?.catch?.(noop);
+    vt.updateCallbackDone?.catch?.(noop);
+    vt.finished?.then?.(cleanup, cleanup);
+  };
+
   const applyTransition = (vt, dir) => {
     if (!vt) return;
+    activeVt = vt;
     const root = doc.documentElement;
     if (isReducedMotion()) {
       root.dataset.nvVtReduced = "1";
@@ -39,13 +49,15 @@ export default () => {
       try {
         vt.types?.add?.("reduced-motion");
       } catch {}
-      try {
-        vt.skipTransition?.();
-      } catch {}
-      vt.finished?.finally?.(() => {
+      settle(vt, () => {
+        if (activeVt !== vt) return;
+        activeVt = null;
         delete root.dataset.nvVtReduced;
         delete root.dataset.nvVtDir;
       });
+      try {
+        vt.skipTransition?.();
+      } catch {}
       return;
     }
     delete root.dataset.nvVtReduced;
@@ -53,7 +65,9 @@ export default () => {
     try {
       vt.types?.add?.(dir);
     } catch {}
-    vt.finished?.finally?.(() => {
+    settle(vt, () => {
+      if (activeVt !== vt) return;
+      activeVt = null;
       delete root.dataset.nvVtDir;
     });
   };

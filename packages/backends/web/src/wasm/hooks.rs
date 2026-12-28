@@ -386,21 +386,38 @@ export function nv_install_view_transition_listeners() {
     if (t === "replace" || t === "reload") return t;
     return null;
   };
+  const noop = () => {};
+  let activeVt = null;
+  const settle = (vt, cleanup) => {
+    vt.ready?.catch?.(noop);
+    vt.updateCallbackDone?.catch?.(noop);
+    vt.finished?.then?.(cleanup, cleanup);
+  };
   const apply = (vt, dir) => {
     if (!vt) return;
+    activeVt = vt;
     const root = doc.documentElement;
     if (win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
       root.dataset.nvVtReduced = "1";
       delete root.dataset.nvVtDir;
       try { vt.types?.add?.("reduced-motion"); } catch {}
       try { vt.skipTransition?.(); } catch {}
-      vt.finished?.finally?.(() => { delete root.dataset.nvVtReduced; delete root.dataset.nvVtDir; });
+      settle(vt, () => {
+        if (activeVt !== vt) return;
+        activeVt = null;
+        delete root.dataset.nvVtReduced;
+        delete root.dataset.nvVtDir;
+      });
       return;
     }
     delete root.dataset.nvVtReduced;
     root.dataset.nvVtDir = dir;
     try { vt.types?.add?.(dir); } catch {}
-    vt.finished?.finally?.(() => { delete root.dataset.nvVtDir; });
+    settle(vt, () => {
+      if (activeVt !== vt) return;
+      activeVt = null;
+      delete root.dataset.nvVtDir;
+    });
   };
   win.addEventListener("pageswap", (ev) => {
     const dir = resolveDir(ev.activation) ?? "forward";

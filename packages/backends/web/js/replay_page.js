@@ -38,11 +38,6 @@ export default (mountId, escapeKey) => {
   const enqueue = (ev) =>
     !drained && queue.length < 64 && ((ev.t = Date.now()), queue.push(ev));
 
-  const swapMatchingNodes = (nextDoc, removeFrom, appendTo, selector) => {
-    removeFrom.querySelectorAll(selector).forEach((el) => el.remove());
-    appendTo.append(...nextDoc.querySelectorAll(selector));
-  };
-
   const clearNav = () => {
     pendingNav = null;
     delete navRegistry[mountId];
@@ -89,17 +84,18 @@ export default (mountId, escapeKey) => {
           if (!nextMount) return fallbackHardNav();
 
           const applySwap = () => {
-            swapMatchingNodes(
-              nextDoc,
-              doc.head,
-              doc.head,
+            const swap = (sel, from, to = from) => {
+              from.querySelectorAll(sel).forEach((el) => el.remove());
+              to.append(...nextDoc.querySelectorAll(sel));
+            };
+            swap(
               "style[data-nv-ssr],style[data-nv-ssr-chunk],style[data-nv-docs-appearance],style[data-nv-ssr-variant]",
+              doc.head,
             );
-            swapMatchingNodes(
-              nextDoc,
+            swap(
+              'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
               doc,
               doc.body,
-              'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
             );
             mountEl.replaceChildren(...nextMount.childNodes);
             const { lang } = nextDoc.documentElement;
@@ -114,10 +110,11 @@ export default (mountId, escapeKey) => {
             rootDs.nvVtDir = dir;
             const vt = doc.startViewTransition(applySwap);
             vt.types?.add(dir);
-            const done = () => {
-              delete rootDs.nvVtDir;
-            };
-            vt.finished.then(done, done);
+            const noop = () => {};
+            const done = () => delete rootDs.nvVtDir;
+            vt.ready?.catch(noop);
+            vt.updateCallbackDone?.catch(noop);
+            vt.finished?.then(done, done);
           } else {
             applySwap();
           }
