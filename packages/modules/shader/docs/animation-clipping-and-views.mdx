@@ -107,6 +107,28 @@ pub fn HeroCard() -> impl View {
 
 </LangOnly>
 
+## Animating uniforms with motion values
+
+Bind a `MotionValue` from `nativeview-motion` directly to any shader uniform on the same node. Springs, gestures, and continuous loops then update the uniform on every frame without rebuilding your view tree. If a parameter is unbound or its type does not match the uniform, the renderer falls back to the initial value set on `ShaderView` or the preset default.
+
+<LangOnly lang="rust">
+
+```rust file=../../../../examples/nativeview-docs-site/snippets/shader_motion.rs region=motion_param_shader
+```
+
+</LangOnly>
+
+| Method | Motion value inputs | Matching WESL uniform type |
+| :--- | :--- | :--- |
+| `motion_param(name, value)` | `MotionValue<f32>` | `f32` |
+| `motion_param_vec2(name, x, y)` | Two `MotionValue<f32>` tracks | `vec2<f32>` |
+| `motion_param_vec3(name, x, y, z)` | Three `MotionValue<f32>` tracks | `vec3<f32>` |
+| `motion_param_vec4(name, x, y, z, w)` | Four `MotionValue<f32>` tracks | `vec4<f32>` |
+| `motion_param_color(name, value)` | `MotionValue<ColorRgba>` | `vec4<f32>` |
+| `motion_param_i32(name, value)` | `MotionValue<f32>` (rounded to integer) | `i32` |
+
+When composing reusable modifier lists, use the standalone helpers such as `motion_param_modifier` from `nativeview-motion`. For an interactive showcase where all six hardware controls drive shader uniforms this way, open `/demos/tactile-controls` in the docs site.
+
 ## Wiring Host Renderers (Skia vs Web)
 
 <LangOnly lang="rust">

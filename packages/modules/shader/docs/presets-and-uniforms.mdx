@@ -97,6 +97,8 @@ fn main() {
   The infallible builders (`with_float`, `with_color`, `ShaderView::uniform_float`, etc.) trigger a `debug_assert!` when a name fails `is_valid_uniform_name` or exceeds `MAX_SHADER_UNIFORMS` (`32`). Use `try_with_*`, `ShaderView::try_uniform`, or `ShaderUniforms::set` whenever uniform names are dynamic.
 </Callout>
 
+To animate uniforms on every frame from springs or gestures without rebuilding your view tree, see [Animating uniforms with motion values](/modules/shader/animation-clipping-and-views#animating-uniforms-with-motion-values).
+
 ## Reading Uniforms with `ShaderUniformsView`
 
 When `ShaderUniforms` is interned into a `NodeStore`, `store.resource::<ShaderUniforms>(row.uniforms())` returns a `ShaderUniformsView<'_>` that borrows the stored uniforms.

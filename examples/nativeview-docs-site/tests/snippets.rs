@@ -13,6 +13,8 @@ mod primitives;
 mod rounded_drawer;
 #[path = "../snippets/sentry_interop.rs"]
 mod sentry_interop;
+#[path = "../snippets/shader_motion.rs"]
+mod shader_motion;
 #[path = "../snippets/styling.rs"]
 mod styling;
 #[path = "../snippets/ui_components.rs"]
@@ -244,4 +246,42 @@ fn charts_snippets_compile_and_execute() {
         .expect("mount charts snippets");
     use nativeview_tables::TestIdExt;
     assert!(surface.store().find_by_test_id("revenue-chart").is_some());
+}
+
+#[test]
+fn shader_motion_snippets_compile_and_mount() {
+    use nativeview_motion::MotionValues;
+    use nativeview_motion::value::provide_motion_values;
+    use nativeview_shader::Shader;
+
+    let values = MotionValues::new();
+    let values_for_surface = values.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_motion_values(values_for_surface.clone());
+        view! {
+            shader_motion::FocusGlowCard()
+        }
+    });
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        },
+    );
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("mount shader_motion snippets");
+
+    let shader_nodes = surface
+        .store()
+        .live_nodes()
+        .filter(|&node| surface.store().has::<Shader>(node))
+        .count();
+    assert_eq!(shader_nodes, 1, "FocusGlowCard mounts one Shader node");
+
+    let bound_params = values.with_arena_ref(|arena| arena.param_bindings().len());
+    assert_eq!(bound_params, 2, "FocusGlowCard binds uProgress and uAccent");
 }
