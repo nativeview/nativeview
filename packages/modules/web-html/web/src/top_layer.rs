@@ -178,9 +178,20 @@ pub(crate) fn prune_disconnected_overlays() {
     close_watch::execute_history_action(history_action);
 }
 
+/// The mode `el` is open in, if it is.
+pub(crate) fn tracked(el: &web_sys::Element) -> Option<OpenMode> {
+    TOP_LAYER.with(|cell| cell.borrow().open.iter().find(|o| &o.el == el).map(|o| o.mode))
+}
+
 /// Records `el` open in `mode` (`None`: closed or removed), keeping show order, stamping
 /// `data-nv-overlay-order`, mirroring the light-dismiss marker, and syncing listeners & scroll-lock.
+///
+/// Every node a page drops passes here, hundreds in one commit where a list gets shorter. One that is not open leaves the
+/// top layer as it is, so there is nothing to bring into line.
 pub(crate) fn track(el: &web_sys::Element, mode: Option<OpenMode>, anchor_id: &str) {
+    if mode.is_none() && tracked(el).is_none() {
+        return;
+    }
     let marker = |m: Option<OpenMode>| m.is_some_and(|m| m.emulated);
     let (
         was_marked,
@@ -236,9 +247,8 @@ pub(crate) fn track(el: &web_sys::Element, mode: Option<OpenMode>, anchor_id: &s
                 }
                 clear_order = true;
             }
-            (None, None) => {
-                clear_order = el.has_attribute(OVERLAY_ORDER_ATTR);
-            }
+            // It went with the disconnected ones above.
+            (None, None) => {}
         }
         // Keep open `OverlayLayer::Toast` entries above the topmost modal and portal each toast
         // into the topmost open modal `<dialog>` in the SAME `[data-nv-root]` surface.

@@ -148,7 +148,7 @@ mod live {
     use super::{PLAIN_POPOVER_ATTR, PlainOverlayState};
     use crate::close_watch::{TopLayerKind, close_owner};
     use crate::overlay::{app_sync, find_scoped_in_surface, nv_sync_popover_state};
-    use crate::top_layer::{OpenMode, TOP_LAYER, track};
+    use crate::top_layer::{OpenMode, track, tracked};
 
     thread_local! {
         static PLAIN_POPOVERS: nativeview_backend_web::document_host::ConnectedElementSet =
@@ -175,8 +175,7 @@ mod live {
         if !caps.has(nativeview_backend_web::WebCap::Popover) || !el.is_connected() {
             return;
         }
-        let tracked_native = TOP_LAYER.with(|c| c.borrow().open.iter().any(|o| &o.el == el && !o.mode.plain));
-        if tracked_native && !is_plain_popover(el) {
+        if tracked(el).is_some_and(|mode| !mode.plain) && !is_plain_popover(el) {
             return;
         }
         if el.set_attribute("popover", "manual").is_ok() {
@@ -231,9 +230,7 @@ mod live {
     /// Forgets a plain overlay element that unmounts or stops being an overlay; a `<dialog>` /
     /// `[popover]` the semantics system tracks is left to it.
     pub(super) fn untrack_plain_overlay(el: &web_sys::Element) {
-        let plain = is_plain_popover(el)
-            || TOP_LAYER.with(|cell| cell.borrow().open.iter().any(|o| &o.el == el && o.mode.plain));
-        if plain {
+        if is_plain_popover(el) || tracked(el).is_some_and(|mode| mode.plain) {
             app_sync(|| {
                 demote_plain_popover(el);
                 track(el, None, "");
