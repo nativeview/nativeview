@@ -8,7 +8,7 @@
 //! under AGSL's limit without altering semantics.
 
 use naga::{
-    BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module,
+    Arena, BinaryOperator, Block, Expression, Function, Handle, Literal, LocalVariable, Module,
     ScalarKind, Statement, TypeInner, UnaryOperator,
 };
 
@@ -102,10 +102,10 @@ fn extract_leading_guard(
     };
     let leading_emits = &body[..first_idx];
     let (var_h, load_h, mut norm_op, limit) = if let Some(v) = load_local_var(func, left) {
-        let lim = eval_const_int_func(module, func, right, 0)?;
+        let lim = eval_const_int(module, &func.expressions, right, 0)?;
         (v, left, op, lim)
     } else if let Some(v) = load_local_var(func, right) {
-        let lim = eval_const_int_func(module, func, left, 0)?;
+        let lim = eval_const_int(module, &func.expressions, left, 0)?;
         (v, right, swap_cmp(op)?, lim)
     } else {
         return None;
@@ -178,16 +178,17 @@ fn extract_linear_step(
     match op {
         BinaryOperator::Add => {
             if load_local_var(func, left) == Some(var_h) {
-                Some((left, eval_const_int_func(module, func, right, 0)?))
+                Some((left, eval_const_int(module, &func.expressions, right, 0)?))
             } else if load_local_var(func, right) == Some(var_h) {
-                Some((right, eval_const_int_func(module, func, left, 0)?))
+                Some((right, eval_const_int(module, &func.expressions, left, 0)?))
             } else {
                 None
             }
         }
-        BinaryOperator::Subtract if load_local_var(func, left) == Some(var_h) => {
-            Some((left, eval_const_int_func(module, func, right, 0)?.checked_neg()?))
-        }
+        BinaryOperator::Subtract if load_local_var(func, left) == Some(var_h) => Some((
+            left,
+            eval_const_int(module, &func.expressions, right, 0)?.checked_neg()?,
+        )),
         _ => None,
     }
 }
@@ -215,7 +216,7 @@ fn infer_loop_var_init(
                 if expr_references_local_ptr(func, *pointer, var_h) {
                     if matches!(func.expressions[*pointer], Expression::LocalVariable(v) if v == var_h)
                     {
-                        return eval_const_int_func(module, func, *value, 0);
+                        return eval_const_int(module, &func.expressions, *value, 0);
                     }
                     return None;
                 }
@@ -233,7 +234,7 @@ fn infer_loop_var_init(
         return None;
     }
     match func.local_variables[var_h].init {
-        Some(init_h) => eval_const_int_func(module, func, init_h, 0),
+        Some(init_h) => eval_const_int(module, &func.expressions, init_h, 0),
         None => Some(0),
     }
 }
@@ -362,54 +363,26 @@ fn negate_cmp(op: BinaryOperator) -> Option<BinaryOperator> {
     })
 }
 
-fn eval_const_int_func(
+fn eval_const_int(
     module: &Module,
-    func: &Function,
+    exprs: &Arena<Expression>,
     handle: Handle<Expression>,
     depth: u8,
 ) -> Option<i64> {
     if depth > 16 {
         return None;
     }
-    match func.expressions[handle] {
+    match exprs[handle] {
         Expression::Literal(lit) => literal_as_i64(lit),
         Expression::ZeroValue(_) => Some(0),
         Expression::Constant(c) => {
-            eval_const_int_global(module, module.constants[c].init, depth + 1)
+            eval_const_int(module, &module.global_expressions, module.constants[c].init, depth + 1)
         }
         Expression::Unary {
             op: UnaryOperator::Negate,
             expr,
         } => {
-            let v = eval_const_int_func(module, func, expr, depth + 1)?;
-            if v == i64::from(i32::MIN) || v > i64::from(i32::MAX) {
-                return None;
-            }
-            v.checked_neg()
-        }
-        _ => None,
-    }
-}
-
-fn eval_const_int_global(
-    module: &Module,
-    handle: Handle<Expression>,
-    depth: u8,
-) -> Option<i64> {
-    if depth > 16 {
-        return None;
-    }
-    match module.global_expressions[handle] {
-        Expression::Literal(lit) => literal_as_i64(lit),
-        Expression::ZeroValue(_) => Some(0),
-        Expression::Constant(c) => {
-            eval_const_int_global(module, module.constants[c].init, depth + 1)
-        }
-        Expression::Unary {
-            op: UnaryOperator::Negate,
-            expr,
-        } => {
-            let v = eval_const_int_global(module, expr, depth + 1)?;
+            let v = eval_const_int(module, exprs, expr, depth + 1)?;
             if v == i64::from(i32::MIN) || v > i64::from(i32::MAX) {
                 return None;
             }
