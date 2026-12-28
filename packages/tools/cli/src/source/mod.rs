@@ -165,6 +165,19 @@ impl Sources {
         doc.patch_since(self.build)
     }
 
+    /// Line-level [`nativeview_edit::PlaceMove`] segments since the running build (when `path`'s
+    /// tracked text matches `text`), or `None` otherwise.
+    pub(crate) fn place_moves_since_build(
+        &self,
+        path: &Path,
+        text: &str,
+    ) -> Option<Vec<nativeview_edit::PlaceMove>> {
+        let doc = self.project.document(path)?;
+        (doc.text() == text)
+            .then(|| doc.place_moves_since(self.build))
+            .flatten()
+    }
+
     /// The watched file of `place`.
     pub(super) fn file_of(&self, place: &SourcePlace) -> Result<PathBuf, String> {
         let path = self

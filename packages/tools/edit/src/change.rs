@@ -17,7 +17,10 @@ pub struct Change {
 impl Change {
     /// Creates a byte replacement of `range` with `with`.
     pub fn new(range: Range<usize>, with: impl Into<String>) -> Self {
-        Self { range, with: with.into() }
+        Self {
+            range,
+            with: with.into(),
+        }
     }
 
     /// Whether `self` and `other` overlap or share a boundary byte offset.
@@ -48,7 +51,10 @@ impl Patch {
     /// Builds a patch from non-overlapping `changes`, sorting them in ascending text order.
     pub fn new(mut changes: Vec<Change>) -> Self {
         changes.sort_by_key(|c| (c.range.start, c.range.end));
-        debug_assert!(changes.is_sorted_by(|a, b| a.range.end <= b.range.start), "{changes:?}");
+        debug_assert!(
+            changes.is_sorted_by(|a, b| a.range.end <= b.range.start),
+            "{changes:?}"
+        );
         Self(changes)
     }
 
@@ -80,6 +86,28 @@ impl Patch {
         self.0.is_empty()
     }
 
+    /// Maps an untouched byte range `start..end` through `self`. Returns `None` if any change in
+    /// `self` overlaps the interior of `start..end` (replacing bytes inside it or inserting
+    /// strictly between `start` and `end`).
+    pub(crate) fn map_span(&self, start: usize, end: usize) -> Option<(usize, usize)> {
+        if start > end {
+            return None;
+        }
+        let mut delta: isize = 0;
+        for c in &self.0 {
+            if c.range.end <= start {
+                delta += c.with.len() as isize - c.range.len() as isize;
+            } else if c.range.start >= end {
+                break;
+            } else {
+                return None;
+            }
+        }
+        let ns = usize::try_from(start as isize + delta).ok()?;
+        let ne = usize::try_from(end as isize + delta).ok()?;
+        Some((ns, ne))
+    }
+
     /// `text` with the changes.
     pub fn apply(&self, text: &str) -> String {
         let mut out = String::with_capacity(text.len());
@@ -98,8 +126,13 @@ impl Patch {
         let mut moved = 0;
         let back = self.0.iter().map(|change| {
             let start = change.range.start.wrapping_add(moved);
-            moved = moved.wrapping_add(change.with.len()).wrapping_sub(change.range.len());
-            Change::new(start..start + change.with.len(), &text[change.range.clone()])
+            moved = moved
+                .wrapping_add(change.with.len())
+                .wrapping_sub(change.range.len());
+            Change::new(
+                start..start + change.with.len(),
+                &text[change.range.clone()],
+            )
         });
         Self(back.collect())
     }
@@ -120,7 +153,9 @@ impl Patch {
         for c1 in &self.0 {
             let t1_start = c1.range.start.wrapping_add(delta);
             let t1_end = t1_start + c1.with.len();
-            delta = delta.wrapping_add(c1.with.len()).wrapping_sub(c1.range.len());
+            delta = delta
+                .wrapping_add(c1.with.len())
+                .wrapping_sub(c1.range.len());
             p1.push((c1.range.clone(), t1_start..t1_end, c1.with.as_str()));
         }
         let p2 = &next.0;
@@ -249,7 +284,12 @@ impl Patch {
             let old_end = advance_pos(old_start, removed_adj);
             let new_end = advance_pos(new_start, added_adj);
 
-            hunks.push(Hunk { old_start, old_end, new_start, new_end });
+            hunks.push(Hunk {
+                old_start,
+                old_end,
+                new_start,
+                new_end,
+            });
             old_pos = old_end;
             new_pos = new_end;
             prev_old_end = change.range.end;
@@ -269,7 +309,9 @@ impl Patch {
             if offset < change.range.end {
                 return None;
             }
-            moved = moved.wrapping_add(change.with.len()).wrapping_sub(change.range.len());
+            moved = moved
+                .wrapping_add(change.with.len())
+                .wrapping_sub(change.range.len());
         }
         Some(offset.wrapping_add(moved))
     }
@@ -294,7 +336,9 @@ impl Patch {
         let (a, b) = (lines(old), lines(new));
         let mut changes = Vec::new();
         let mut hunk = |from: Range<usize>, to: Range<usize>| {
-            let line_at = |lines: &[Range<usize>], text: &str, i: usize| lines.get(i).map_or(text.len(), |l| l.start);
+            let line_at = |lines: &[Range<usize>], text: &str, i: usize| {
+                lines.get(i).map_or(text.len(), |l| l.start)
+            };
             if from.len() == to.len() {
                 for (i, j) in from.zip(to) {
                     changes.extend(within_line(old, a[i].clone(), &new[b[j].clone()]));
@@ -339,7 +383,12 @@ fn texts<'a>(text: &'a str, lines: &[Range<usize>]) -> Vec<&'a str> {
 fn same_lines(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
     let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let (rest_a, rest_b) = (&a[start..], &b[start..]);
-    let end = rest_a.iter().rev().zip(rest_b.iter().rev()).take_while(|(x, y)| x == y).count();
+    let end = rest_a
+        .iter()
+        .rev()
+        .zip(rest_b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
     let (mid_a, mid_b) = (&rest_a[..rest_a.len() - end], &rest_b[..rest_b.len() - end]);
 
     let mut pairs: Vec<(usize, usize)> = (0..start).map(|i| (i, i)).collect();
@@ -349,7 +398,11 @@ fn same_lines(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
         let (mut i, mut j) = (0, 0);
         for (x, y) in anchors.into_iter().chain([(mid_a.len(), mid_b.len())]) {
             let between = same_lines(&mid_a[i..x], &mid_b[j..y]);
-            pairs.extend(between.into_iter().map(|(p, q)| (start + i + p, start + j + q)));
+            pairs.extend(
+                between
+                    .into_iter()
+                    .map(|(p, q)| (start + i + p, start + j + q)),
+            );
             if x < mid_a.len() {
                 pairs.push((start + x, start + y));
             }
@@ -378,7 +431,10 @@ fn unique_in_order(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
     let mut once: Vec<(usize, usize)> = seen
         .iter()
         .filter(|(line, _)| line.contains(|c: char| c.is_alphanumeric()))
-        .filter_map(|(_, s)| Some((*s.in_a.first()?, *s.in_b.first()?)).filter(|_| s.in_a.len() == 1 && s.in_b.len() == 1))
+        .filter_map(|(_, s)| {
+            Some((*s.in_a.first()?, *s.in_b.first()?))
+                .filter(|_| s.in_a.len() == 1 && s.in_b.len() == 1)
+        })
         .collect();
     once.sort_unstable();
 
@@ -394,8 +450,9 @@ fn unique_in_order(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
             ends[n] = k;
         }
     }
-    let mut run: Vec<(usize, usize)> =
-        std::iter::successors(ends.last().copied(), |&k| before[k]).map(|k| once[k]).collect();
+    let mut run: Vec<(usize, usize)> = std::iter::successors(ends.last().copied(), |&k| before[k])
+        .map(|k| once[k])
+        .collect();
     run.reverse();
     run
 }
@@ -409,19 +466,35 @@ fn within_line(old: &str, at: Range<usize>, new: &str) -> Option<Change> {
     }
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let splits_word = |text: &str, i: usize| {
-        text[..i].chars().next_back().is_some_and(word) && text[i..].chars().next().is_some_and(word)
+        text[..i].chars().next_back().is_some_and(word)
+            && text[i..].chars().next().is_some_and(word)
     };
-    let mut start = line.char_indices().zip(new.chars()).find(|((_, x), y)| x != y).map_or(line.len().min(new.len()), |((i, _), _)| i);
+    let mut start = line
+        .char_indices()
+        .zip(new.chars())
+        .find(|((_, x), y)| x != y)
+        .map_or(line.len().min(new.len()), |((i, _), _)| i);
     while splits_word(line, start) || splits_word(new, start) {
         start -= line[..start].chars().next_back().map_or(0, char::len_utf8);
     }
     let (rest, new_rest) = (&line[start..], &new[start..]);
-    let mut end: usize =
-        rest.chars().rev().zip(new_rest.chars().rev()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let mut end: usize = rest
+        .chars()
+        .rev()
+        .zip(new_rest.chars().rev())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum();
     while splits_word(rest, rest.len() - end) || splits_word(new_rest, new_rest.len() - end) {
-        end -= rest[rest.len() - end..].chars().next().map_or(0, char::len_utf8);
+        end -= rest[rest.len() - end..]
+            .chars()
+            .next()
+            .map_or(0, char::len_utf8);
     }
-    Some(Change::new(at.start + start..at.end - end, &new_rest[..new_rest.len() - end]))
+    Some(Change::new(
+        at.start + start..at.end - end,
+        &new_rest[..new_rest.len() - end],
+    ))
 }
 
 /// Joins changes that start where the last one ends, which can happen when classes next to each other
@@ -462,6 +535,64 @@ pub(crate) fn display_col_of(prefix: &str) -> u32 {
         col += rustc_char_width(ch);
     }
     col
+}
+
+/// Precomputed line-start byte offsets for O(log L + line_len) rustc display `(line, col)` lookup.
+pub(crate) struct LineIndex {
+    line_starts: Vec<usize>,
+    bom_len: usize,
+}
+
+impl LineIndex {
+    /// Scans `text` once to record every 1-based line start (skipping a leading UTF-8 BOM on line
+    /// 1, matching `core::panic::Location`).
+    pub(crate) fn new(text: &str) -> Self {
+        let bom_len = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        let mut line_starts = vec![bom_len];
+        for (i, b) in text.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(i + 1);
+            }
+        }
+        Self {
+            line_starts,
+            bom_len,
+        }
+    }
+
+    /// 1-based `(line, rustc display-width column)` of byte `offset` in `text`.
+    #[inline]
+    pub(crate) fn position(&self, text: &str, offset: usize) -> (u32, u32) {
+        let clamped = offset.min(text.len());
+        let line_idx = self
+            .line_starts
+            .partition_point(|&s| s <= clamped)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_idx];
+        let col = if clamped <= line_start {
+            1
+        } else {
+            display_col_of(&text[line_start..clamped])
+        };
+        ((line_idx + 1) as u32, col)
+    }
+
+    /// 1-based rustc display-width column of byte `offset` on known 1-based `line` in `text`.
+    #[inline]
+    pub(crate) fn col_on_line(&self, text: &str, line: u32, offset: usize) -> u32 {
+        let line_idx = (line as usize).saturating_sub(1);
+        let line_start = self
+            .line_starts
+            .get(line_idx)
+            .copied()
+            .unwrap_or(self.bom_len);
+        let clamped = offset.min(text.len());
+        if clamped <= line_start {
+            1
+        } else {
+            display_col_of(&text[line_start..clamped])
+        }
+    }
 }
 
 /// 1-based `(line, rustc display-width column)` of byte `offset` inside `text` (ignoring a

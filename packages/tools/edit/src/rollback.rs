@@ -3,8 +3,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+use nativeview_view_syntax::ByteSpan;
+
 use crate::change::Patch;
 use crate::project::{DiskOp, HistoryStep, Project, RollbackOutcome, StepId, StepOp};
+use crate::structure::{ElementId, MovedRange};
 
 impl Project {
     /// Rolls back a single recorded [`StepId`] without adding it to the redo stack.
@@ -41,15 +44,25 @@ impl Project {
                     StepOp::Edited { path, patch } => {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
                         let expected = doc.text().to_owned();
-                        doc.apply(&patch);
+                        let path_moves = step.moves.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        let path_restored =
+                            step.restored.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        doc.apply_with_moves_and_restore(&patch, path_moves, path_restored);
                         let text = doc.text().to_owned();
                         applied_patches.insert(path.clone(), patch);
-                        disk_ops.push(DiskOp::Replace { path, expected, text });
+                        disk_ops.push(DiskOp::Replace {
+                            path,
+                            expected,
+                            text,
+                        });
                     }
                     StepOp::Created { path, text } => {
                         self.files.remove(&path);
                         deleted_paths.insert(path.clone());
-                        disk_ops.push(DiskOp::Delete { path, expected: text });
+                        disk_ops.push(DiskOp::Delete {
+                            path,
+                            expected: text,
+                        });
                     }
                 }
             }
@@ -108,7 +121,11 @@ impl Project {
 
         // 1. Collect current texts for every path mentioned by `target` or `after`.
         let mut texts: HashMap<PathBuf, Option<String>> = HashMap::new();
-        for op in target.ops.iter().chain(after.iter().flat_map(|s| s.ops.iter())) {
+        for op in target
+            .ops
+            .iter()
+            .chain(after.iter().flat_map(|s| s.ops.iter()))
+        {
             texts
                 .entry(op.path().to_path_buf())
                 .or_insert_with(|| self.files.get(op.path()).map(|d| d.text().to_owned()));
@@ -130,7 +147,10 @@ impl Project {
                         }
                         let fwd_k = inv_k.inverse(cur);
                         let prev = inv_k.apply(cur);
-                        step_fwds.push(StepOp::Edited { path: path.clone(), patch: fwd_k });
+                        step_fwds.push(StepOp::Edited {
+                            path: path.clone(),
+                            patch: fwd_k,
+                        });
                         texts.insert(path.clone(), Some(prev));
                     }
                     StepOp::Created { path, text } => {
@@ -140,7 +160,10 @@ impl Project {
                         if cur != text {
                             return RollbackOutcome::Conflicted(vec![path.clone()]);
                         }
-                        step_fwds.push(StepOp::Created { path: path.clone(), text: text.clone() });
+                        step_fwds.push(StepOp::Created {
+                            path: path.clone(),
+                            text: text.clone(),
+                        });
                         texts.insert(path.clone(), None);
                     }
                 }
@@ -177,10 +200,21 @@ impl Project {
             }
         }
 
-        // 4. Commute `(cur_inv, cur_created)` forward past each step in `fwd_steps`.
+        // 4. Commute `(cur_inv, cur_created)` forward past each step in `fwd_steps`, rebasing
+        //    `moves` and `restored` along the exact commutative square:
+        //    `inv_t: before_old -> before_new`, `fwd_k: before_old -> after_old`,
+        //    `next_inv_t: after_old -> after_new`, `new_fwd_k: before_new -> after_new`.
+        let mut target_moves_at_cur = target.moves.clone();
+        let mut target_restored_at_cur = target.restored.clone();
         let mut new_fwd_steps: Vec<Vec<StepOp>> = Vec::with_capacity(fwd_steps.len());
-        for step_fwds in fwd_steps {
+        let mut rebased_after_meta: Vec<(
+            HashMap<PathBuf, Vec<MovedRange>>,
+            HashMap<PathBuf, Vec<(ByteSpan, ElementId)>>,
+        )> = Vec::with_capacity(fwd_steps.len());
+        for (k, step_fwds) in fwd_steps.into_iter().enumerate() {
             let mut rebased_fwds = Vec::with_capacity(step_fwds.len());
+            let mut step_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+            let mut step_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
             for op in step_fwds {
                 match op {
                     StepOp::Created { path, text } => {
@@ -193,21 +227,51 @@ impl Project {
                         if cur_created.contains_key(&path) {
                             return RollbackOutcome::Conflicted(vec![path]);
                         }
-                        if let Some(inv_t) = cur_inv.get(&path) {
+                        if let Some(inv_t) = cur_inv.get(&path).cloned() {
                             let (Some(next_inv_t), Some(new_fwd_k)) =
-                                (inv_t.after(&fwd_k), fwd_k.after(inv_t))
+                                (inv_t.after(&fwd_k), fwd_k.after(&inv_t))
                             else {
                                 return RollbackOutcome::Conflicted(vec![path]);
                             };
+                            if let Some(ms) = after[k].moves.get(&path) {
+                                let mapped = rebase_moves(ms, &next_inv_t, &inv_t);
+                                if !mapped.is_empty() {
+                                    step_moves.insert(path.clone(), mapped);
+                                }
+                            }
+                            if let Some(rs) = after[k].restored.get(&path) {
+                                let mapped = rebase_restored(rs, &inv_t);
+                                if !mapped.is_empty() {
+                                    step_restored.insert(path.clone(), mapped);
+                                }
+                            }
+                            if let Some(tm) = target_moves_at_cur.get(&path).cloned() {
+                                target_moves_at_cur
+                                    .insert(path.clone(), rebase_moves(&tm, &fwd_k, &new_fwd_k));
+                            }
+                            if let Some(tr) = target_restored_at_cur.get(&path).cloned() {
+                                target_restored_at_cur
+                                    .insert(path.clone(), rebase_restored(&tr, &new_fwd_k));
+                            }
                             cur_inv.insert(path.clone(), next_inv_t);
-                            rebased_fwds.push(StepOp::Edited { path, patch: new_fwd_k });
+                            rebased_fwds.push(StepOp::Edited {
+                                path,
+                                patch: new_fwd_k,
+                            });
                         } else {
+                            if let Some(ms) = after[k].moves.get(&path) {
+                                step_moves.insert(path.clone(), ms.clone());
+                            }
+                            if let Some(rs) = after[k].restored.get(&path) {
+                                step_restored.insert(path.clone(), rs.clone());
+                            }
                             rebased_fwds.push(StepOp::Edited { path, patch: fwd_k });
                         }
                     }
                 }
             }
             new_fwd_steps.push(rebased_fwds);
+            rebased_after_meta.push((step_moves, step_restored));
         }
 
         // 5. Verify rebased inverse patches fit the current tracked documents.
@@ -217,7 +281,11 @@ impl Project {
             }
         }
         for (path, created_text) in &cur_created {
-            if !self.files.get(path).is_some_and(|d| d.text() == created_text.as_str()) {
+            if !self
+                .files
+                .get(path)
+                .is_some_and(|d| d.text() == created_text.as_str())
+            {
                 return RollbackOutcome::Conflicted(vec![path.clone()]);
             }
         }
@@ -225,7 +293,11 @@ impl Project {
         // 6. Recompute updated undo inverse ops for every step in `after` from `t0_texts`.
         let mut new_after_steps: Vec<HistoryStep> = Vec::with_capacity(after.len());
         let mut walk_texts = t0_texts;
-        for (k, rebased_fwds) in new_fwd_steps.into_iter().enumerate() {
+        for (k, (rebased_fwds, (rebased_moves, rebased_restored))) in new_fwd_steps
+            .into_iter()
+            .zip(rebased_after_meta)
+            .enumerate()
+        {
             let mut new_undo_ops = Vec::with_capacity(rebased_fwds.len());
             for op in rebased_fwds {
                 match op {
@@ -248,23 +320,47 @@ impl Project {
                     }
                 }
             }
-            new_after_steps.push(HistoryStep { id: after[k].id, ops: new_undo_ops });
+            new_after_steps.push(HistoryStep {
+                id: after[k].id,
+                ops: new_undo_ops,
+                moves: rebased_moves,
+                restored: rebased_restored,
+            });
         }
 
         // 7. Apply `(cur_inv, cur_created)` to `self.files` in deterministic order and commit
         //    the updated undo/redo stacks.
         let mut disk_ops = Vec::with_capacity(cur_inv.len() + cur_created.len());
-        let ordered_paths: Vec<PathBuf> = target.ops.iter().map(|op| op.path().to_path_buf()).collect();
+        let ordered_paths: Vec<PathBuf> = target
+            .ops
+            .iter()
+            .map(|op| op.path().to_path_buf())
+            .collect();
         for path in ordered_paths {
             if let Some(patch) = cur_inv.get(&path) {
                 let doc = self.files.get_mut(&path).expect("verified existing doc");
                 let expected = doc.text().to_owned();
-                doc.apply(patch);
+                let path_moves = target_moves_at_cur
+                    .get(&path)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let path_restored = target_restored_at_cur
+                    .get(&path)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                doc.apply_with_moves_and_restore(patch, path_moves, path_restored);
                 let text = doc.text().to_owned();
-                disk_ops.push(DiskOp::Replace { path, expected, text });
+                disk_ops.push(DiskOp::Replace {
+                    path,
+                    expected,
+                    text,
+                });
             } else if let Some(expected) = cur_created.get(&path) {
                 self.files.remove(&path);
-                disk_ops.push(DiskOp::Delete { path, expected: expected.clone() });
+                disk_ops.push(DiskOp::Delete {
+                    path,
+                    expected: expected.clone(),
+                });
             }
         }
 
@@ -286,14 +382,15 @@ fn compose_disk_ops(first: Vec<DiskOp>, second: Vec<DiskOp>) -> Vec<DiskOp> {
         let path = op.path().to_path_buf();
         if let Some(prev) = map.remove(&path) {
             let merged = match (prev, op) {
-                (
-                    DiskOp::Replace { path, expected, .. },
-                    DiskOp::Replace { text, .. },
-                ) => {
+                (DiskOp::Replace { path, expected, .. }, DiskOp::Replace { text, .. }) => {
                     if expected == text {
                         None
                     } else {
-                        Some(DiskOp::Replace { path, expected, text })
+                        Some(DiskOp::Replace {
+                            path,
+                            expected,
+                            text,
+                        })
                     }
                 }
                 (DiskOp::Replace { path, expected, .. }, DiskOp::Delete { .. }) => {
@@ -307,7 +404,11 @@ fn compose_disk_ops(first: Vec<DiskOp>, second: Vec<DiskOp>) -> Vec<DiskOp> {
                     if expected == text {
                         None
                     } else {
-                        Some(DiskOp::Replace { path, expected, text })
+                        Some(DiskOp::Replace {
+                            path,
+                            expected,
+                            text,
+                        })
                     }
                 }
                 (_, next) => Some(next),
@@ -348,6 +449,8 @@ pub(crate) fn rebase_steps(
             continue;
         }
         let mut rebased_ops = Vec::with_capacity(step.ops.len());
+        let mut rebased_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+        let mut rebased_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
         let mut next_pending_updates: Vec<(PathBuf, Patch)> = Vec::new();
         let mut conflict = false;
 
@@ -355,14 +458,37 @@ pub(crate) fn rebase_steps(
             match op {
                 StepOp::Edited { path, patch } => {
                     if let Some(other) = pending.get(path) {
-                        if let (Some(after), Some(before)) = (patch.after(other), other.after(patch)) {
-                            rebased_ops.push(StepOp::Edited { path: path.clone(), patch: after });
+                        if let (Some(after), Some(before)) =
+                            (patch.after(other), other.after(patch))
+                        {
+                            if let Some(ms) = step.moves.get(path) {
+                                let mapped = rebase_moves(ms, other, &before);
+                                if !mapped.is_empty() {
+                                    rebased_moves.insert(path.clone(), mapped);
+                                }
+                            }
+                            if let Some(rs) = step.restored.get(path) {
+                                let mapped = rebase_restored(rs, &before);
+                                if !mapped.is_empty() {
+                                    rebased_restored.insert(path.clone(), mapped);
+                                }
+                            }
+                            rebased_ops.push(StepOp::Edited {
+                                path: path.clone(),
+                                patch: after,
+                            });
                             next_pending_updates.push((path.clone(), before));
                         } else {
                             conflict = true;
                             break;
                         }
                     } else {
+                        if let Some(ms) = step.moves.get(path) {
+                            rebased_moves.insert(path.clone(), ms.clone());
+                        }
+                        if let Some(rs) = step.restored.get(path) {
+                            rebased_restored.insert(path.clone(), rs.clone());
+                        }
                         rebased_ops.push(op.clone());
                     }
                 }
@@ -385,10 +511,44 @@ pub(crate) fn rebase_steps(
             for (path, before) in next_pending_updates {
                 pending.insert(path, before);
             }
-            kept.push(HistoryStep { id: step.id, ops: rebased_ops });
+            kept.push(HistoryStep {
+                id: step.id,
+                ops: rebased_ops,
+                moves: rebased_moves,
+                restored: rebased_restored,
+            });
         }
     }
 
     kept.reverse();
     *steps = kept;
+}
+
+fn rebase_moves(moves: &[MovedRange], old_shift: &Patch, new_shift: &Patch) -> Vec<MovedRange> {
+    moves
+        .iter()
+        .filter_map(|m| {
+            let (old_start, old_end) = old_shift.map_span(m.old_start, m.old_end)?;
+            let (new_start, new_end) = new_shift.map_span(m.new_start, m.new_end)?;
+            Some(MovedRange {
+                old_start,
+                old_end,
+                new_start,
+                new_end,
+            })
+        })
+        .collect()
+}
+
+fn rebase_restored(
+    restored: &[(ByteSpan, ElementId)],
+    target_shift: &Patch,
+) -> Vec<(ByteSpan, ElementId)> {
+    restored
+        .iter()
+        .filter_map(|&(span, eid)| {
+            let (start, end) = target_shift.map_span(span.start, span.end)?;
+            Some((ByteSpan::new(start, end), eid))
+        })
+        .collect()
 }

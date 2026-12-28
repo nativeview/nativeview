@@ -534,7 +534,7 @@ fn view_macro_if_and_match_siblings_have_distinct_spanned_callsites() {
 
     let (lead_new, ib_new, mb_new): (Kept, Kept, Kept) = Default::default();
     let (lead_new_c, ib_new_c, mb_new_c) = (Rc::clone(&lead_new), Rc::clone(&ib_new), Rc::clone(&mb_new));
-    let new_if_line = line!() + 24;
+    let new_if_line = line!() + 25;
     let remap = PlaceRemap {
         files: vec![FilePlaceRemap {
             file: file!().to_owned(),
@@ -548,6 +548,7 @@ fn view_macro_if_and_match_siblings_have_distinct_spanned_callsites() {
                 old_end_line: old_if_line,
                 old_end_col: 1,
             }],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };

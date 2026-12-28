@@ -27,8 +27,8 @@ pub const STATE_SLOT_STORAGE_BYTES: u32 = 1 << 3;
 pub const STATE_SLOT_SCOPE_META: u32 = 1 << 4;
 
 /// Deterministic `type_tag` for the non-live `NVSS` v2 metadata header carrying an encoded
-/// [`PlaceRemap`] inside a hot-reload state snapshot.
-pub const PLACE_REMAP_META_TAG: u64 = xxh64(b"nv.state.place_remap", 0);
+/// [`PlaceRemap`] inside a hot-reload state snapshot (v2 includes line-level [`PlaceMove`]s).
+pub const PLACE_REMAP_META_TAG: u64 = xxh64(b"nv.state.place_remap.v2", 0);
 
 const SLOT_REMAP_META_FLAGS: u32 = STATE_SLOT_SCOPE_META | STATE_SLOT_STORAGE_BYTES;
 
@@ -85,35 +85,121 @@ impl NvDecode for PlaceHunk {
     }
 }
 
-/// Ordered, non-overlapping edit hunks for one source file between two builds.
+/// One line-level moved source segment pairing a column range on `new_line` in the new build back
+/// to `old_line` in the old build (1-based rustc display-width columns matching
+/// [`core::panic::Location::column`]).
+///
+/// Checked before [`PlaceHunk`] entries so structural moves (swaps, wraps, unwraps) whose
+/// surrounding diff looks like a replacement hunk still preserve reactive signal and scope keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_codec::NvCodec)]
+pub struct PlaceMove {
+    /// 1-based line in the new build.
+    pub new_line: u32,
+    /// Inclusive 1-based start column on `new_line`.
+    pub new_col_from: u32,
+    /// Inclusive 1-based end column on `new_line`.
+    pub new_col_to: u32,
+    /// 1-based line in the old build.
+    pub old_line: u32,
+    /// Signed column shift (`new_col - old_col`), so `old_col = new_col - col_delta`.
+    pub col_delta: i32,
+}
+
+/// Ordered, non-overlapping edit hunks and line-level moved segments for one source file between
+/// two builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePlaceRemap {
     /// Workspace-relative file path (using `/`), matching `core::panic::Location::file()`.
     pub file: String,
     /// Edit hunks sorted ascending by `(new_start_line, new_start_col)`.
     pub hunks: Vec<PlaceHunk>,
+    /// Line-level moved segments checked before `hunks` (wins over overlapping replacement hunks).
+    pub moves: Vec<PlaceMove>,
     /// When `true`, the file was modified while the base build was running so the compiled text
     /// of the running build is unknown. Callsite-keyed signals in this file reset cleanly to their
     /// defaults (`RemappedPlace::Replaced`) rather than risking swapping values across signals.
     pub ambiguous: bool,
 }
 
+impl FilePlaceRemap {
+    /// Maps a new-build `(new_line, new_col)` in this file back to the old build's coordinates.
+    pub fn map_to_old(&self, new_line: u32, new_col: u32) -> RemappedPlace {
+        if self.ambiguous {
+            return RemappedPlace::Replaced;
+        }
+        // Check explicit line-level moved segments before hunks so structural moves win over
+        // surrounding replacement hunks.
+        for m in &self.moves {
+            if m.new_line == new_line && new_col >= m.new_col_from && new_col <= m.new_col_to {
+                let old_col = i64::from(new_col) - i64::from(m.col_delta);
+                if let Ok(old_col) = u32::try_from(old_col)
+                    && old_col >= 1
+                {
+                    return if (m.old_line, old_col) == (new_line, new_col) {
+                        RemappedPlace::Unchanged
+                    } else {
+                        RemappedPlace::Moved(m.old_line, old_col)
+                    };
+                }
+                return RemappedPlace::Replaced;
+            }
+        }
+        if self.hunks.is_empty() {
+            return RemappedPlace::Unchanged;
+        }
+        let pos = (new_line, new_col);
+        let idx = self
+            .hunks
+            .partition_point(|h| (h.new_start_line, h.new_start_col) <= pos);
+        if idx == 0 {
+            return RemappedPlace::Unchanged;
+        }
+        let h = &self.hunks[idx - 1];
+        if pos < (h.new_end_line, h.new_end_col) {
+            return RemappedPlace::Replaced;
+        }
+        let (old_line, old_col) = if new_line == h.new_end_line {
+            (
+                h.old_end_line,
+                h.old_end_col.saturating_add(new_col - h.new_end_col),
+            )
+        } else {
+            (
+                h.old_end_line.saturating_add(new_line - h.new_end_line),
+                new_col,
+            )
+        };
+        if (old_line, old_col) == pos {
+            RemappedPlace::Unchanged
+        } else {
+            RemappedPlace::Moved(old_line, old_col)
+        }
+    }
+}
+
 impl NvEncode for FilePlaceRemap {
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.file.encode(w)?;
         self.hunks.encode(w)?;
+        self.moves.encode(w)?;
         self.ambiguous.encode(w)
     }
 }
 
 impl NvDecode for FilePlaceRemap {
-    const MIN_ENCODED_BYTES: usize = 9;
+    const MIN_ENCODED_BYTES: usize = 13;
 
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let file = String::decode(r)?;
         let hunks = Vec::<PlaceHunk>::decode(r)?;
+        let moves = Vec::<PlaceMove>::decode(r)?;
         let ambiguous = bool::decode(r)?;
-        Ok(Self { file, hunks, ambiguous })
+        Ok(Self {
+            file,
+            hunks,
+            moves,
+            ambiguous,
+        })
     }
 }
 
@@ -132,7 +218,7 @@ pub enum RemappedPlace {
 /// callsite-keyed signals whose lines or columns shifted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlaceRemap {
-    /// Per-file edit hunks for every file that changed between the old and new builds.
+    /// Per-file edit hunks and moves for every file that changed between the old and new builds.
     pub files: Vec<FilePlaceRemap>,
 }
 
@@ -152,10 +238,12 @@ impl NvDecode for PlaceRemap {
 }
 
 impl PlaceRemap {
-    /// Returns `true` when no files have recorded edit hunks.
+    /// Returns `true` when no file has recorded edit hunks, moved segments, or ambiguity flags.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files
+            .iter()
+            .all(|f| !f.ambiguous && f.hunks.is_empty() && f.moves.is_empty())
     }
 
     /// Maps a new-build `(file, new_line, new_col)` back to the old build's coordinates.
@@ -163,33 +251,7 @@ impl PlaceRemap {
         let Some(entry) = self.files.iter().find(|f| is_same_file(&f.file, file)) else {
             return RemappedPlace::Unchanged;
         };
-        if entry.ambiguous {
-            return RemappedPlace::Replaced;
-        }
-        if entry.hunks.is_empty() {
-            return RemappedPlace::Unchanged;
-        }
-        let pos = (new_line, new_col);
-        let idx = entry
-            .hunks
-            .partition_point(|h| (h.new_start_line, h.new_start_col) <= pos);
-        if idx == 0 {
-            return RemappedPlace::Unchanged;
-        }
-        let h = &entry.hunks[idx - 1];
-        if pos < (h.new_end_line, h.new_end_col) {
-            return RemappedPlace::Replaced;
-        }
-        let (old_line, old_col) = if new_line == h.new_end_line {
-            (h.old_end_line, h.old_end_col.saturating_add(new_col - h.new_end_col))
-        } else {
-            (h.old_end_line.saturating_add(new_line - h.new_end_line), new_col)
-        };
-        if (old_line, old_col) == pos {
-            RemappedPlace::Unchanged
-        } else {
-            RemappedPlace::Moved(old_line, old_col)
-        }
+        entry.map_to_old(new_line, new_col)
     }
 }
 
@@ -215,7 +277,9 @@ pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>
 
     let headers_bytes = slot_count.checked_mul(STATE_SLOT_HEADER_BYTES)?;
     let words_bytes = words_len.checked_mul(4)?;
-    let expected_payload = headers_bytes.checked_add(words_bytes)?.checked_add(bytes_len)?;
+    let expected_payload = headers_bytes
+        .checked_add(words_bytes)?
+        .checked_add(bytes_len)?;
     if snapshot.len() != STATE_SNAPSHOT_HEADER_BYTES.checked_add(expected_payload)? {
         return None;
     }
@@ -257,8 +321,8 @@ pub fn attach_place_remap(snapshot: &[u8], place_remap: &[u8]) -> Option<Vec<u8>
 }
 
 /// The compiler names files with platform path separators; tools always use `/`.
-fn is_same_file(remapped: &str, compiled: &str) -> bool {
+#[must_use]
+pub fn is_same_file(remapped: &str, compiled: &str) -> bool {
     let slash = |b: u8| if b == b'\\' { b'/' } else { b };
-    remapped.len() == compiled.len()
-        && remapped.bytes().map(slash).eq(compiled.bytes().map(slash))
+    remapped.len() == compiled.len() && remapped.bytes().map(slash).eq(compiled.bytes().map(slash))
 }

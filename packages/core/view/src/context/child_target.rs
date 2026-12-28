@@ -11,16 +11,17 @@ enum ChildTargetMode<'a> {
     /// Static container fast path: collects direct child `NodeId`s on stack with zero
     /// `ChildGroup` overhead unless a dynamic control-flow child lazily promotes it.
     Direct {
+        parent: NodeId,
         buf: &'a mut SmallVec<[NodeId; 8]>,
         promoted: &'a mut Option<RegionId>,
     },
-    /// Dynamic child insertion directly into an existing [`RegionId`].
+    /// Dynamic child insertion directly into an existing [`RegionId`]; resolves its owning
+    /// `NodeId` parent dynamically via `ChildGroupTree` so reparenting never leaves stale parents.
     Region(RegionId),
 }
 
 /// Destination where a [`crate::View`] mounts its emitted [`NodeId`]s or dynamic [`RegionId`]s.
 pub struct ChildTarget<'a> {
-    parent: NodeId,
     mode: ChildTargetMode<'a>,
     first_node: Option<&'a mut Option<NodeId>>,
     token_palette: Option<TokenPaletteId>,
@@ -35,8 +36,11 @@ impl<'a> ChildTarget<'a> {
         promoted: &'a mut Option<RegionId>,
     ) -> Self {
         Self {
-            parent,
-            mode: ChildTargetMode::Direct { buf, promoted },
+            mode: ChildTargetMode::Direct {
+                parent,
+                buf,
+                promoted,
+            },
             first_node: None,
             token_palette: None,
         }
@@ -46,23 +50,32 @@ impl<'a> ChildTarget<'a> {
     /// to each emitted root node (propagating an enclosing [`crate::ScopedTheme`] through dynamic
     /// control-flow boundaries such as `Show`, `For`, `Match`, `LazyView`, and `ErrorBoundary`).
     #[inline]
-    pub fn region(
-        parent: NodeId,
-        region_id: RegionId,
-        token_palette: Option<TokenPaletteId>,
-    ) -> Self {
+    pub fn region(region_id: RegionId, token_palette: Option<TokenPaletteId>) -> Self {
         Self {
-            parent,
             mode: ChildTargetMode::Region(region_id),
             first_node: None,
             token_palette,
         }
     }
 
-    /// Returns the owning container `NodeId` in `NodeStore`.
+    /// Resolves the current owning container `NodeId` in `NodeStore` dynamically (`NodeId::NULL`
+    /// if targeting a detached region).
     #[inline]
-    pub fn parent(&self) -> NodeId {
-        self.parent
+    pub fn parent(&self, cx: &MountCx<'_>) -> NodeId {
+        match &self.mode {
+            ChildTargetMode::Direct { parent, .. } => *parent,
+            ChildTargetMode::Region(rid) => cx.regions.root_parent(*rid).unwrap_or(NodeId::NULL),
+        }
+    }
+
+    /// Resolves the active container `NodeId` in `NodeStore` (`None` if inside an inactive switch
+    /// branch or detached).
+    #[inline]
+    pub fn active_parent(&self, cx: &MountCx<'_>) -> Option<NodeId> {
+        match &self.mode {
+            ChildTargetMode::Direct { parent, .. } => Some(*parent),
+            ChildTargetMode::Region(rid) => cx.regions.active_parent(*rid),
+        }
     }
 
     /// Returns the enclosing [`crate::ScopedTheme`]'s [`TokenPaletteId`] pending attachment to
@@ -90,7 +103,7 @@ impl<'a> ChildTarget<'a> {
             cx.tx.bind_node_token_palette(node, pid);
         }
         match &mut self.mode {
-            ChildTargetMode::Direct { buf, promoted } => {
+            ChildTargetMode::Direct { buf, promoted, .. } => {
                 if let Some(rid) = **promoted {
                     cx.regions.push_node(rid, node);
                 } else {
@@ -108,11 +121,15 @@ impl<'a> ChildTarget<'a> {
     pub fn ensure_region(&mut self, cx: &mut MountCx<'_>) -> RegionId {
         match &mut self.mode {
             ChildTargetMode::Region(rid) => *rid,
-            ChildTargetMode::Direct { buf, promoted } => {
+            ChildTargetMode::Direct {
+                parent,
+                buf,
+                promoted,
+            } => {
                 if let Some(rid) = **promoted {
                     return rid;
                 }
-                let rid = cx.regions.create_root_group(self.parent);
+                let rid = cx.regions.create_root_group(*parent);
                 for node in buf.drain(..) {
                     cx.regions.push_node(rid, node);
                 }
@@ -125,7 +142,7 @@ impl<'a> ChildTarget<'a> {
     /// Allocates and appends a nested [`crate::region::Region::Group`] under this target.
     pub fn push_group(&mut self, cx: &mut MountCx<'_>) -> RegionId {
         let owner = self.ensure_region(cx);
-        cx.regions.create_child_group(self.parent, owner)
+        cx.regions.create_child_group(owner)
     }
 
     /// Allocates and appends a nested [`crate::region::Region::Switch`] (`[branch0, branch1]`) under this target.
@@ -135,8 +152,7 @@ impl<'a> ChildTarget<'a> {
         initial_active: u8,
     ) -> (RegionId, [RegionId; 2]) {
         let owner = self.ensure_region(cx);
-        cx.regions
-            .create_child_switch(self.parent, owner, initial_active)
+        cx.regions.create_child_switch(owner, initial_active)
     }
 
     /// Runs `f` with a sub-target targeting `sub_region` while propagating both the capture of
@@ -147,7 +163,6 @@ impl<'a> ChildTarget<'a> {
         f: impl FnOnce(&mut ChildTarget<'_>) -> R,
     ) -> R {
         let mut sub = ChildTarget {
-            parent: self.parent,
             mode: ChildTargetMode::Region(sub_region),
             first_node: self.first_node.as_deref_mut(),
             token_palette: self.token_palette,
@@ -164,14 +179,20 @@ impl<'a> ChildTarget<'a> {
     ) -> R {
         let first_node = self.first_node.as_deref_mut();
         let mut sub = match &mut self.mode {
-            ChildTargetMode::Direct { buf, promoted } => ChildTarget {
-                parent: self.parent,
-                mode: ChildTargetMode::Direct { buf, promoted },
+            ChildTargetMode::Direct {
+                parent,
+                buf,
+                promoted,
+            } => ChildTarget {
+                mode: ChildTargetMode::Direct {
+                    parent: *parent,
+                    buf,
+                    promoted,
+                },
                 first_node,
                 token_palette: Some(palette_id),
             },
             ChildTargetMode::Region(rid) => ChildTarget {
-                parent: self.parent,
                 mode: ChildTargetMode::Region(*rid),
                 first_node,
                 token_palette: Some(palette_id),
@@ -188,14 +209,20 @@ impl<'a> ChildTarget<'a> {
         f: impl FnOnce(&mut ChildTarget<'_>) -> R,
     ) -> R {
         let mut sub = match &mut self.mode {
-            ChildTargetMode::Direct { buf, promoted } => ChildTarget {
-                parent: self.parent,
-                mode: ChildTargetMode::Direct { buf, promoted },
+            ChildTargetMode::Direct {
+                parent,
+                buf,
+                promoted,
+            } => ChildTarget {
+                mode: ChildTargetMode::Direct {
+                    parent: *parent,
+                    buf,
+                    promoted,
+                },
                 first_node: Some(slot),
                 token_palette: self.token_palette,
             },
             ChildTargetMode::Region(rid) => ChildTarget {
-                parent: self.parent,
                 mode: ChildTargetMode::Region(*rid),
                 first_node: Some(slot),
                 token_palette: self.token_palette,

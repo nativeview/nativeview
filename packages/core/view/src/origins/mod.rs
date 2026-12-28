@@ -53,6 +53,8 @@ where
     let _ = f;
 }
 #[cfg(feature = "origins")]
+pub use edits::{template_at, template_revision};
+#[cfg(feature = "origins")]
 pub(crate) use edits::{edited_now, edited_style_now, edits_so_far, follow_edits, follow_later, receive_edits, ShownOps};
 #[cfg(feature = "origins")]
 pub use recorded::*;

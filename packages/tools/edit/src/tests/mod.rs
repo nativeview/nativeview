@@ -6,6 +6,7 @@ mod project;
 mod random;
 mod read;
 mod signatures;
+mod structure;
 mod variant_edge_cases;
 mod variant_hardening;
 mod variants;

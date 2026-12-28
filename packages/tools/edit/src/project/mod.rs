@@ -1,105 +1,21 @@
 //! Multi-file project state with atomic cross-file edits and a single unified undo/redo stack.
 
+mod types;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use nativeview_view_syntax::ByteSpan;
 
 use crate::change::Patch;
 use crate::document::Document;
 use crate::edit::{Edit, EditError};
 use crate::rollback::rebase_steps;
+use crate::structure::{ElementId, MovedRange};
 
-/// Monotonic identifier assigned to each recorded history step in a [`Project`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct StepId(pub u64);
-
-/// Outcome of rolling back one or more specific [`StepId`]s via [`Project::rollback_step`] or
-/// [`Project::rollback_steps`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RollbackOutcome {
-    /// Rolled back the targeted step(s); apply the returned [`DiskOp`]s to sync files on disk.
-    Reverted(Vec<DiskOp>),
-    /// Every targeted step was already undone or dropped before rollback ran (no files changed).
-    AlreadyUndone,
-    /// Rolling back would conflict with newer overlapping edits on these paths; left the project
-    /// and newer edits untouched.
-    Conflicted(Vec<PathBuf>),
-}
-
-/// One recorded entry on the undo or redo stack.
-#[derive(Debug, Clone)]
-pub(crate) struct HistoryStep {
-    pub(crate) id: StepId,
-    pub(crate) ops: Vec<StepOp>,
-}
-
-/// One file operation recorded in a unified history step.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StepOp {
-    /// An existing file changed by `patch`.
-    Edited {
-        /// Path of the edited file.
-        path: PathBuf,
-        /// Byte changes applied to the file.
-        patch: Patch,
-    },
-    /// A new file created with `text`.
-    Created {
-        /// Path of the created file.
-        path: PathBuf,
-        /// Content written when the file was created.
-        text: String,
-    },
-}
-
-impl StepOp {
-    /// The file path this operation targets.
-    pub fn path(&self) -> &Path {
-        match self {
-            Self::Edited { path, .. } | Self::Created { path, .. } => path,
-        }
-    }
-}
-
-/// Disk operation produced when a [`Project`] step is applied, undone, or redone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DiskOp {
-    /// Create a brand-new file at `path` with `text` (must fail without overwriting if `path`
-    /// already exists on disk).
-    Create {
-        /// Target file path.
-        path: PathBuf,
-        /// Full content to write.
-        text: String,
-    },
-    /// Replace an existing file at `path` with `text`, verifying its current on-disk bytes match
-    /// `expected` so concurrent editor saves are never silently clobbered.
-    Replace {
-        /// Target file path.
-        path: PathBuf,
-        /// Expected pre-commit file text.
-        expected: String,
-        /// Full replacement content to write.
-        text: String,
-    },
-    /// Delete `path` (when undoing a [`StepOp::Created`]), verifying its current on-disk bytes
-    /// match `expected` before unlinking.
-    Delete {
-        /// Target file path.
-        path: PathBuf,
-        /// Expected on-disk text before deleting.
-        expected: String,
-    },
-}
-
-impl DiskOp {
-    /// The file path this disk operation targets.
-    pub fn path(&self) -> &Path {
-        match self {
-            Self::Create { path, .. } | Self::Replace { path, .. } | Self::Delete { path, .. } => path,
-        }
-    }
-}
+pub(crate) use types::HistoryStep;
+pub use types::{DiskOp, RollbackOutcome, StepId, StepOp};
 
 /// Tracked Rust source files of a project with atomic multi-file steps and one unified undo/redo
 /// stack.
@@ -176,15 +92,22 @@ impl Project {
     /// tracked.
     pub fn built_from(&mut self, path: impl Into<PathBuf>, id: u64, text: &str) {
         let path = path.into();
-        let doc = self.files.entry(path).or_insert_with(|| Document::new(text));
+        let doc = self
+            .files
+            .entry(path)
+            .or_insert_with(|| Document::new(text));
         doc.built_from(id, text);
     }
 
     /// Drops tracked files for which `keep` returns `false`, invalidating any history steps that
     /// touch removed files.
     pub fn retain_files(&mut self, mut keep: impl FnMut(&Path) -> bool) {
-        let removed: Vec<PathBuf> =
-            self.files.keys().filter(|path| !keep(path)).cloned().collect();
+        let removed: Vec<PathBuf> = self
+            .files
+            .keys()
+            .filter(|path| !keep(path))
+            .cloned()
+            .collect();
         for path in removed {
             self.external_delete(&path);
         }
@@ -209,12 +132,18 @@ impl Project {
         required: &[String],
         edit: &Edit,
     ) -> Result<Option<Patch>, EditError> {
-        let doc = self.files.get(path).ok_or_else(|| EditError::MissingFile(path.to_path_buf()))?;
+        let doc = self
+            .files
+            .get(path)
+            .ok_or_else(|| EditError::MissingFile(path.to_path_buf()))?;
         let patch = doc.patch(offset, required, edit)?;
         if patch.is_empty() {
             return Ok(None);
         }
-        self.apply_step(vec![StepOp::Edited { path: path.to_path_buf(), patch: patch.clone() }])?;
+        self.apply_step(vec![StepOp::Edited {
+            path: path.to_path_buf(),
+            patch: patch.clone(),
+        }])?;
         Ok(Some(patch))
     }
 
@@ -230,11 +159,30 @@ impl Project {
     /// # Errors
     /// Fails atomically (leaving every document and history unchanged) if any edited file is
     /// missing, any created file already exists, or any patch does not fit its target file.
-    pub fn apply_step(&mut self, ops: Vec<StepOp>) -> Result<(Option<StepId>, Vec<DiskOp>), EditError> {
+    pub fn apply_step(
+        &mut self,
+        ops: Vec<StepOp>,
+    ) -> Result<(Option<StepId>, Vec<DiskOp>), EditError> {
+        self.apply_step_with_moves(ops, HashMap::new())
+    }
+
+    /// Atomically validates and applies a multi-file step carrying explicit Studio [`MovedRange`]s
+    /// per path so `ElementId`s survive structural moves, undo, and redo with zero guessing.
+    pub fn apply_step_with_moves(
+        &mut self,
+        ops: Vec<StepOp>,
+        moves_by_path: HashMap<PathBuf, Vec<MovedRange>>,
+    ) -> Result<(Option<StepId>, Vec<DiskOp>), EditError> {
         // Stage and normalize per path in insertion order before mutating `self`.
         enum Staged {
-            Edited { before: String, current: String, patch: Patch },
-            Created { text: String },
+            Edited {
+                before: String,
+                current: String,
+                patch: Patch,
+            },
+            Created {
+                text: String,
+            },
         }
         let mut order: Vec<PathBuf> = Vec::new();
         let mut staged: HashMap<PathBuf, Staged> = HashMap::new();
@@ -259,7 +207,11 @@ impl Project {
                                     *text = patch.apply(text);
                                 }
                             }
-                            Staged::Edited { before, current, patch: prev } => {
+                            Staged::Edited {
+                                before,
+                                current,
+                                patch: prev,
+                            } => {
                                 if !patch.fits(current) {
                                     return Err(EditError::InvalidPatch(path));
                                 }
@@ -284,13 +236,22 @@ impl Project {
                         let before = doc.text().to_owned();
                         let current = patch.apply(&before);
                         order.push(path.clone());
-                        staged.insert(path, Staged::Edited { before, current, patch });
+                        staged.insert(
+                            path,
+                            Staged::Edited {
+                                before,
+                                current,
+                                patch,
+                            },
+                        );
                     }
                 }
             }
         }
 
         let mut undo_step = Vec::new();
+        let mut undo_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+        let mut undo_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
         let mut disk_ops = Vec::new();
 
         // Filter out edited paths whose composed patch became empty (e.g. edit + reverse edit).
@@ -298,19 +259,45 @@ impl Project {
             let entry = staged.remove(&path).expect("staged path present");
             match entry {
                 Staged::Created { text } => {
-                    self.files.insert(path.clone(), Document::new(text.as_str()));
-                    undo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
+                    self.files
+                        .insert(path.clone(), Document::new(text.as_str()));
+                    undo_step.push(StepOp::Created {
+                        path: path.clone(),
+                        text: text.clone(),
+                    });
                     disk_ops.push(DiskOp::Create { path, text });
                 }
-                Staged::Edited { before, current, patch } => {
+                Staged::Edited {
+                    before,
+                    current,
+                    patch,
+                } => {
                     if patch.is_empty() {
                         continue;
                     }
                     let inv = patch.inverse(&before);
+                    let path_moves = moves_by_path.get(&path).map(Vec::as_slice).unwrap_or(&[]);
                     let doc = self.files.get_mut(&path).expect("validated existing doc");
-                    doc.apply(&patch);
-                    undo_step.push(StepOp::Edited { path: path.clone(), patch: inv });
-                    disk_ops.push(DiskOp::Replace { path, expected: before, text: current });
+                    let affected = doc.affected_identities(&patch);
+                    if !affected.is_empty() {
+                        undo_restored.insert(path.clone(), affected);
+                    }
+                    doc.apply_with_moves(&patch, path_moves);
+                    if !path_moves.is_empty() {
+                        undo_moves.insert(
+                            path.clone(),
+                            path_moves.iter().map(|m| m.inverse()).collect(),
+                        );
+                    }
+                    undo_step.push(StepOp::Edited {
+                        path: path.clone(),
+                        patch: inv,
+                    });
+                    disk_ops.push(DiskOp::Replace {
+                        path,
+                        expected: before,
+                        text: current,
+                    });
                 }
             }
         }
@@ -318,7 +305,12 @@ impl Project {
         let step_id = if !undo_step.is_empty() {
             self.next_step_id += 1;
             let id = StepId(self.next_step_id);
-            self.undo.push(HistoryStep { id, ops: undo_step });
+            self.undo.push(HistoryStep {
+                id,
+                ops: undo_step,
+                moves: undo_moves,
+                restored: undo_restored,
+            });
             self.redo.clear();
             Some(id)
         } else {
@@ -371,11 +363,14 @@ impl Project {
     pub fn undo(&mut self) -> Option<Vec<DiskOp>> {
         while let Some(step) = self.undo.pop() {
             if !self.can_apply_undo_step(&step.ops) {
-                let blocked: HashSet<PathBuf> = step.ops.iter().map(|op| op.path().to_path_buf()).collect();
+                let blocked: HashSet<PathBuf> =
+                    step.ops.iter().map(|op| op.path().to_path_buf()).collect();
                 rebase_steps(&mut self.undo, &HashMap::new(), &blocked);
                 continue;
             }
             let mut redo_step = Vec::with_capacity(step.ops.len());
+            let mut redo_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+            let mut redo_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
             let mut disk_ops = Vec::with_capacity(step.ops.len());
             for op in step.ops {
                 match op {
@@ -383,19 +378,50 @@ impl Project {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
                         let expected = doc.text().to_owned();
                         let fwd = patch.inverse(&expected);
-                        doc.apply(&patch);
+                        let affected = doc.affected_identities(&patch);
+                        if !affected.is_empty() {
+                            redo_restored.insert(path.clone(), affected);
+                        }
+                        let path_moves = step.moves.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        let path_restored =
+                            step.restored.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        doc.apply_with_moves_and_restore(&patch, path_moves, path_restored);
+                        if !path_moves.is_empty() {
+                            redo_moves.insert(
+                                path.clone(),
+                                path_moves.iter().map(|m| m.inverse()).collect(),
+                            );
+                        }
                         let text = doc.text().to_owned();
-                        redo_step.push(StepOp::Edited { path: path.clone(), patch: fwd });
-                        disk_ops.push(DiskOp::Replace { path, expected, text });
+                        redo_step.push(StepOp::Edited {
+                            path: path.clone(),
+                            patch: fwd,
+                        });
+                        disk_ops.push(DiskOp::Replace {
+                            path,
+                            expected,
+                            text,
+                        });
                     }
                     StepOp::Created { path, text } => {
                         self.files.remove(&path);
-                        redo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
-                        disk_ops.push(DiskOp::Delete { path, expected: text });
+                        redo_step.push(StepOp::Created {
+                            path: path.clone(),
+                            text: text.clone(),
+                        });
+                        disk_ops.push(DiskOp::Delete {
+                            path,
+                            expected: text,
+                        });
                     }
                 }
             }
-            self.redo.push(HistoryStep { id: step.id, ops: redo_step });
+            self.redo.push(HistoryStep {
+                id: step.id,
+                ops: redo_step,
+                moves: redo_moves,
+                restored: redo_restored,
+            });
             return Some(disk_ops);
         }
         None
@@ -405,11 +431,14 @@ impl Project {
     pub fn redo(&mut self) -> Option<Vec<DiskOp>> {
         while let Some(step) = self.redo.pop() {
             if !self.can_apply_redo_step(&step.ops) {
-                let blocked: HashSet<PathBuf> = step.ops.iter().map(|op| op.path().to_path_buf()).collect();
+                let blocked: HashSet<PathBuf> =
+                    step.ops.iter().map(|op| op.path().to_path_buf()).collect();
                 rebase_steps(&mut self.redo, &HashMap::new(), &blocked);
                 continue;
             }
             let mut undo_step = Vec::with_capacity(step.ops.len());
+            let mut undo_moves: HashMap<PathBuf, Vec<MovedRange>> = HashMap::new();
+            let mut undo_restored: HashMap<PathBuf, Vec<(ByteSpan, ElementId)>> = HashMap::new();
             let mut disk_ops = Vec::with_capacity(step.ops.len());
             for op in step.ops {
                 match op {
@@ -417,19 +446,48 @@ impl Project {
                         let doc = self.files.get_mut(&path).expect("verified existing doc");
                         let expected = doc.text().to_owned();
                         let inv = patch.inverse(&expected);
-                        doc.apply(&patch);
+                        let affected = doc.affected_identities(&patch);
+                        if !affected.is_empty() {
+                            undo_restored.insert(path.clone(), affected);
+                        }
+                        let path_moves = step.moves.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        let path_restored =
+                            step.restored.get(&path).map(Vec::as_slice).unwrap_or(&[]);
+                        doc.apply_with_moves_and_restore(&patch, path_moves, path_restored);
+                        if !path_moves.is_empty() {
+                            undo_moves.insert(
+                                path.clone(),
+                                path_moves.iter().map(|m| m.inverse()).collect(),
+                            );
+                        }
                         let text = doc.text().to_owned();
-                        undo_step.push(StepOp::Edited { path: path.clone(), patch: inv });
-                        disk_ops.push(DiskOp::Replace { path, expected, text });
+                        undo_step.push(StepOp::Edited {
+                            path: path.clone(),
+                            patch: inv,
+                        });
+                        disk_ops.push(DiskOp::Replace {
+                            path,
+                            expected,
+                            text,
+                        });
                     }
                     StepOp::Created { path, text } => {
-                        self.files.insert(path.clone(), Document::new(text.as_str()));
-                        undo_step.push(StepOp::Created { path: path.clone(), text: text.clone() });
+                        self.files
+                            .insert(path.clone(), Document::new(text.as_str()));
+                        undo_step.push(StepOp::Created {
+                            path: path.clone(),
+                            text: text.clone(),
+                        });
                         disk_ops.push(DiskOp::Create { path, text });
                     }
                 }
             }
-            self.undo.push(HistoryStep { id: step.id, ops: undo_step });
+            self.undo.push(HistoryStep {
+                id: step.id,
+                ops: undo_step,
+                moves: undo_moves,
+                restored: undo_restored,
+            });
             return Some(disk_ops);
         }
         None
@@ -447,12 +505,20 @@ impl Project {
 
     /// Whether there is a step to undo, or with `again` one to redo.
     pub fn can_step(&self, again: bool) -> bool {
-        if again { self.can_redo() } else { self.can_undo() }
+        if again {
+            self.can_redo()
+        } else {
+            self.can_undo()
+        }
     }
 
     /// Number of steps currently on the undo stack (or redo stack when `again` is true).
     pub fn step_count(&self, again: bool) -> usize {
-        if again { self.redo.len() } else { self.undo.len() }
+        if again {
+            self.redo.len()
+        } else {
+            self.undo.len()
+        }
     }
 
     /// Identifier of the top undo step (or top redo step when `again` is true).
@@ -464,7 +530,9 @@ impl Project {
     /// Paths touched by the top undo step (or top redo step when `again` is true).
     pub fn next_step_paths(&self, again: bool) -> Option<Vec<PathBuf>> {
         let stack = if again { &self.redo } else { &self.undo };
-        stack.last().map(|step| step.ops.iter().map(|op| op.path().to_path_buf()).collect())
+        stack
+            .last()
+            .map(|step| step.ops.iter().map(|op| op.path().to_path_buf()).collect())
     }
 
     /// Returns `true` when `id` is currently present on the undo stack.
@@ -490,14 +558,21 @@ impl Project {
 
     pub(crate) fn can_apply_undo_step(&self, step: &[StepOp]) -> bool {
         step.iter().all(|op| match op {
-            StepOp::Edited { path, patch } => self.files.get(path).is_some_and(|d| patch.fits(d.text())),
-            StepOp::Created { path, text } => self.files.get(path).is_some_and(|d| d.text() == text.as_str()),
+            StepOp::Edited { path, patch } => {
+                self.files.get(path).is_some_and(|d| patch.fits(d.text()))
+            }
+            StepOp::Created { path, text } => self
+                .files
+                .get(path)
+                .is_some_and(|d| d.text() == text.as_str()),
         })
     }
 
     fn can_apply_redo_step(&self, step: &[StepOp]) -> bool {
         step.iter().all(|op| match op {
-            StepOp::Edited { path, patch } => self.files.get(path).is_some_and(|d| patch.fits(d.text())),
+            StepOp::Edited { path, patch } => {
+                self.files.get(path).is_some_and(|d| patch.fits(d.text()))
+            }
             StepOp::Created { path, .. } => !self.files.contains_key(path),
         })
     }

@@ -450,7 +450,6 @@ fn mount_oneshot_async(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
 ) {
-    let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
     let Some((lazy_scope, place)) = open_lazy_place(place) else {
@@ -508,7 +507,7 @@ fn mount_oneshot_async(
                     };
                     branch_scope = Some(cs);
                     in_scope(cs, || {
-                        let mut sub = ChildTarget::region(parent, group, palette);
+                        let mut sub = ChildTarget::region(group, palette);
                         fb().mount(cx, &mut sub);
                     });
                     return;
@@ -527,7 +526,7 @@ fn mount_oneshot_async(
                     }
                 };
                 in_scope(cs, || {
-                    let mut sub = ChildTarget::region(parent, group, palette);
+                    let mut sub = ChildTarget::region(group, palette);
                     match resolved {
                         Ok(Some(view)) => view.mount(cx, &mut sub),
                         Ok(None) => {}
@@ -550,7 +549,6 @@ fn mount_cached_async(
     cx: &mut MountCx<'_>,
     target: &mut ChildTarget<'_>,
 ) {
-    let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
     let Some((lazy_scope, place)) = open_lazy_place(place) else {
@@ -566,7 +564,7 @@ fn mount_cached_async(
             return;
         };
         in_scope(content_scope, || {
-            let mut sub = ChildTarget::region(parent, group, palette);
+            let mut sub = ChildTarget::region(group, palette);
             match immediate {
                 Ok(children) => children.call().mount(cx, &mut sub),
                 Err(msg) => mount_error_outcome(msg, error_fallback.as_deref(), cx, &mut sub),
@@ -602,7 +600,7 @@ fn mount_cached_async(
                     if let Some(cs) = place.create_scope() {
                         branch_scope = Some(cs);
                         in_scope(cs, || {
-                            let mut sub = ChildTarget::region(parent, group, palette);
+                            let mut sub = ChildTarget::region(group, palette);
                             match res {
                                 Ok(children) => children.call().mount(cx, &mut sub),
                                 Err(msg) => {
@@ -623,7 +621,7 @@ fn mount_cached_async(
                 {
                     branch_scope = Some(cs);
                     in_scope(cs, || {
-                        let mut sub = ChildTarget::region(parent, group, palette);
+                        let mut sub = ChildTarget::region(group, palette);
                         fb().mount(cx, &mut sub);
                     });
                 }

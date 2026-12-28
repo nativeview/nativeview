@@ -232,7 +232,7 @@ fn reactive_web_app_apply_initial_viewport_and_canonical_snapshot() {
 
     impl View for RootLayoutSpy {
         fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-            let root = target.parent();
+            let root = target.parent(cx);
             let cb = self.on_width;
             TypedEventModifier::<Layout> {
                 event: LayoutEvent::Layout,
@@ -450,7 +450,7 @@ fn root_viewport_layout_and_child_node_layout_do_not_fight_or_duplicate() {
 
     impl View for RootLayoutCounter {
         fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-            let root = target.parent();
+            let root = target.parent(cx);
             let count = self.count;
             let last_w = self.last_w;
             TypedEventModifier::<Layout> {

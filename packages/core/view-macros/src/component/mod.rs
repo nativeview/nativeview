@@ -299,7 +299,7 @@ fn generate_component(func: ItemFn, records: bool) -> syn::Result<TokenStream> {
             ) {
                 let Self { #(#field_idents,)* __nv_place, #origin_pat #struct_phantom_pat } = self;
                 if #view::DEVTOOLS_ENABLED {
-                    let __nv_parent = __nv_target.parent();
+                    let __nv_parent = __nv_target.parent(__nv_cx);
                     __nv_cx.in_component_scope_at(stringify!(#struct_name), __nv_parent, __nv_place, move |__nv_cx| {
                         #note_origin
                         let __nv_view = Self::__nv_render(#(#field_idents),*);

@@ -103,7 +103,6 @@ pub(crate) fn mount_show_erased(
     view_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
     fb_fn: Option<Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>>,
 ) {
-    let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
@@ -131,7 +130,7 @@ pub(crate) fn mount_show_erased(
                 };
                 branch_scope = Some(child_scope);
                 in_scope(child_scope, || {
-                    let mut sub = ChildTarget::region(parent, group, palette);
+                    let mut sub = ChildTarget::region(group, palette);
                     if next {
                         view_fn(cx, &mut sub);
                     } else if let Some(ref fb) = fb_fn {
@@ -209,7 +208,6 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
         match self.value {
             Prop::Static(val) => (self.render)(&val).mount(cx, target),
             reactive_val => {
-                let parent = target.parent();
                 let palette = target.token_palette();
                 let group = target.push_group(cx);
                 let parent_scope = current_scope_id();
@@ -240,7 +238,7 @@ impl<T: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&T) -> V + 'static
                             };
                             branch_scope = Some(child_scope);
                             in_scope(child_scope, || {
-                                let mut sub = ChildTarget::region(parent, group, palette);
+                                let mut sub = ChildTarget::region(group, palette);
                                 (render)(&next_val).mount(cx, &mut sub);
                             });
                         });
@@ -293,7 +291,6 @@ pub(crate) fn mount_match_switch_erased(
     place: &'static Location<'static>,
     mut eval: Box<dyn FnMut() -> BranchUpdate<AnyView>>,
 ) {
-    let parent = target.parent();
     let palette = target.token_palette();
     let group = target.push_group(cx);
     let parent_scope = current_scope_id();
@@ -316,7 +313,7 @@ pub(crate) fn mount_match_switch_erased(
                 };
                 branch_scope = Some(child_scope);
                 in_scope(child_scope, || {
-                    let mut sub = ChildTarget::region(parent, group, palette);
+                    let mut sub = ChildTarget::region(group, palette);
                     next_view.mount(cx, &mut sub);
                 });
             });
@@ -431,7 +428,6 @@ fn mount_suspense_erased(
     fallback_fn: Box<dyn Fn(&mut MountCx<'_>, &mut ChildTarget<'_>)>,
     on_suspend_fn: Option<OnSuspendFn>,
 ) {
-    let parent = target.parent();
     let palette = target.token_palette();
     let parent_scope = current_scope_id();
     let Some(boundary_scope) = create_child_scope_at(parent_scope, place) else {
@@ -468,7 +464,7 @@ fn mount_suspense_erased(
                             fallback_scope = Some(fb_scope);
                             in_scope(fb_scope, || {
                                 let mut sub =
-                                    ChildTarget::region(parent, fallback_branch, palette);
+                                    ChildTarget::region(fallback_branch, palette);
                                 fallback_fn(cx, &mut sub);
                             });
                         }

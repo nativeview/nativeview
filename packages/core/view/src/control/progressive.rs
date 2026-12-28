@@ -12,7 +12,7 @@ use std::rc::Rc;
 use nativeview_reactive::{
     create_child_scope, current_scope_id, in_scope, on_cleanup, try_use_context, ScopeId, Signal,
 };
-use nativeview_store::{NodeId, TokenPaletteId};
+use nativeview_store::TokenPaletteId;
 use nativeview_style::TypedStyle;
 
 use crate::context::{ChildTarget, MountCx};
@@ -232,7 +232,6 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
             budget.initial_count.max(ensure_floor).min(total)
         };
 
-        let parent = target.parent();
         let palette = target.token_palette();
         let items_group = target.push_group(cx);
         let owner_scope = current_scope_id();
@@ -241,7 +240,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
         let mut iter = self.items.into_iter().enumerate();
         let mut mounted_now = 0usize;
         {
-            let mut sub = ChildTarget::region(parent, items_group, palette);
+            let mut sub = ChildTarget::region(items_group, palette);
             for (idx, item) in iter.by_ref().take(initial) {
                 (render)(item, idx).mount(cx, &mut sub);
                 mounted_now = idx + 1;
@@ -265,7 +264,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
                     (total - mounted_now) as f32 * item_h,
                 );
                 in_scope(spacer_scope, || {
-                    let mut sub = ChildTarget::region(parent, spacer_group, palette);
+                    let mut sub = ChildTarget::region(spacer_group, palette);
                     let by = WrittenBy::now();
                     Node::added(by)
                         .style(move || {
@@ -280,7 +279,7 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
             });
 
         let job = register_frame_job(ProgressiveJob {
-            slot: RegionSlot { parent, group: items_group, palette },
+            slot: RegionSlot { group: items_group, palette },
             remaining: RefCell::new(remaining.into_iter()),
             render,
             total,
@@ -298,17 +297,16 @@ impl<I: 'static, V: View + 'static, F: Fn(I, usize) -> V + 'static> View
     }
 }
 
-/// Where a job mounts: a region of `parent`.
+/// Where a job mounts: a region in the surface's [`crate::region::ChildGroupTree`].
 #[derive(Clone, Copy)]
 struct RegionSlot {
-    parent: NodeId,
     group: RegionId,
     palette: Option<TokenPaletteId>,
 }
 
 impl RegionSlot {
     fn target(&self) -> ChildTarget<'static> {
-        ChildTarget::region(self.parent, self.group, self.palette)
+        ChildTarget::region(self.group, self.palette)
     }
 }
 
@@ -432,7 +430,6 @@ where
             return;
         }
 
-        let parent = target.parent();
         let palette = target.token_palette();
         let group = target.push_group(cx);
         let owner_scope = current_scope_id();
@@ -440,13 +437,13 @@ where
         let fallback_scope = self.fallback.and_then(|fallback| {
             let scope = create_child_scope(owner_scope)?;
             in_scope(scope, || {
-                let mut sub = ChildTarget::region(parent, group, palette);
+                let mut sub = ChildTarget::region(group, palette);
                 fallback().mount(cx, &mut sub);
             });
             Some(scope)
         });
         let job = register_frame_job(DeferredJob {
-            slot: RegionSlot { parent, group, palette },
+            slot: RegionSlot { group, palette },
             fallback_scope: Cell::new(fallback_scope),
             render: Cell::new(Some(self.render)),
             budget_us: budget.frame_budget_us,

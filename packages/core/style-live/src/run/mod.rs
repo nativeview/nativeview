@@ -78,6 +78,17 @@ impl Code {
             Self::Style(program) => program.check(),
             Self::Value(program) => program.calculate(true).map(drop),
             Self::Text(_) => Ok(()),
+            Self::Template(tpl) => {
+                tpl.check_structure()
+                    .map_err(|err| RunError(err.to_string()))?;
+                for style in &tpl.styles {
+                    style.check()?;
+                }
+                for (_, expr) in &tpl.props {
+                    expr.calculate(true)?;
+                }
+                Ok(())
+            }
         }
     }
 }

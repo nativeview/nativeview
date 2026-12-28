@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use nativeview_abi::{xxh64, FilePlaceRemap, PlaceHunk, PlaceRemap};
+use nativeview_abi::{FilePlaceRemap, PlaceHunk, PlaceMove, PlaceRemap, xxh64};
 use nativeview_cargo::{canonicalize_preserving_missing, source_path};
 use nativeview_codec::NvEncode;
-use nativeview_edit::{live_edits, Patch};
+use nativeview_edit::{ElementMap, Patch, compute_place_moves, live_edits};
 use nativeview_engine::HotPatchMsg;
 use nativeview_style_live::Edit;
 
@@ -167,19 +167,25 @@ impl Live {
         excluded_dirs: &[PathBuf],
         changed: &[PathBuf],
     ) -> WatchSnapshot {
-        let mut snap = WatchSnapshot { taken: Some(SystemTime::now()), ..WatchSnapshot::default() };
+        let mut snap = WatchSnapshot {
+            taken: Some(SystemTime::now()),
+            ..WatchSnapshot::default()
+        };
         for root in roots {
             visit_rs_files(root, excluded_dirs, &mut |path| {
                 if let Ok(src) = std::fs::read_to_string(&path) {
                     let key = canonicalize_preserving_missing(&path);
-                    snap.seen.insert(key.clone(), Some(xxh64(src.as_bytes(), 0)));
+                    snap.seen
+                        .insert(key.clone(), Some(xxh64(src.as_bytes(), 0)));
                     snap.rs_files.insert(key, src);
                 }
             });
         }
         let mut hash = |path: PathBuf| {
             let key = canonicalize_preserving_missing(&path);
-            snap.seen.entry(key).or_insert_with_key(|key| std::fs::read(key).ok().map(|bytes| xxh64(&bytes, 0)));
+            snap.seen
+                .entry(key)
+                .or_insert_with_key(|key| std::fs::read(key).ok().map(|bytes| xxh64(&bytes, 0)));
         };
         for asset in asset_paths {
             visit_asset_files(asset, excluded_dirs, &mut hash);
@@ -202,6 +208,7 @@ impl Live {
                 files.push(FilePlaceRemap {
                     file: self.compiled_name(path),
                     hunks: Vec::new(),
+                    moves: Vec::new(),
                     ambiguous: true,
                 });
                 continue;
@@ -216,10 +223,15 @@ impl Live {
                 .patch_since_build(path, new_text)
                 .unwrap_or_else(|| Patch::between(old_text, new_text));
             let hunks = hunks_of(&patch, old_text);
-            if !hunks.is_empty() {
+            let moves = sources
+                .place_moves_since_build(path, new_text)
+                .map(moves_to_abi)
+                .unwrap_or_else(|| moves_between(old_text, new_text, &patch));
+            if !hunks.is_empty() || !moves.is_empty() {
                 files.push(FilePlaceRemap {
                     file: self.compiled_name(path),
                     hunks,
+                    moves,
                     ambiguous: false,
                 });
             }
@@ -231,7 +243,11 @@ impl Live {
     /// back to each retained web build snapshot. When broadcasting a Tier-2 `DylibReload`, each
     /// web tab receives the remap matching its own `ClientHello.bundle_hash` (or fails safe with
     /// an empty remap when its hash is unknown).
-    pub(crate) fn compute_web_place_remaps(&self, next: &WatchSnapshot) -> HashMap<String, Vec<u8>> {
+    pub(crate) fn compute_web_place_remaps(
+        &self,
+        next: &WatchSnapshot,
+    ) -> HashMap<String, Vec<u8>> {
+        let sources = self.sources.lock();
         let mut out = HashMap::with_capacity(self.web_bases.len());
         for base in &self.web_bases {
             let mut files = Vec::new();
@@ -240,6 +256,7 @@ impl Live {
                     files.push(FilePlaceRemap {
                         file: self.compiled_name(path),
                         hunks: Vec::new(),
+                        moves: Vec::new(),
                         ambiguous: true,
                     });
                     continue;
@@ -250,12 +267,28 @@ impl Live {
                 if old_text == new_text {
                     continue;
                 }
-                let patch = Patch::between(old_text, new_text);
+                let matches_sources_build = sources.built(path) == Some(old_text.as_str());
+                let patch = if matches_sources_build {
+                    sources
+                        .patch_since_build(path, new_text)
+                        .unwrap_or_else(|| Patch::between(old_text, new_text))
+                } else {
+                    Patch::between(old_text, new_text)
+                };
                 let hunks = hunks_of(&patch, old_text);
-                if !hunks.is_empty() {
+                let moves = if matches_sources_build {
+                    sources
+                        .place_moves_since_build(path, new_text)
+                        .map(moves_to_abi)
+                        .unwrap_or_else(|| moves_between(old_text, new_text, &patch))
+                } else {
+                    moves_between(old_text, new_text, &patch)
+                };
+                if !hunks.is_empty() || !moves.is_empty() {
                     files.push(FilePlaceRemap {
                         file: self.compiled_name(path),
                         hunks,
+                        moves,
                         ambiguous: false,
                     });
                 }
@@ -304,7 +337,11 @@ impl Live {
     /// `path` as `core::panic::Location` names it in the app: relative to the workspace, or in full
     /// for a crate outside of it.
     fn compiled_name(&self, path: &Path) -> String {
-        match self.workspace_root.as_deref().and_then(|root| path.strip_prefix(root).ok()) {
+        match self
+            .workspace_root
+            .as_deref()
+            .and_then(|root| path.strip_prefix(root).ok())
+        {
             Some(inside) => inside.to_string_lossy().replace('\\', "/"),
             None if self.workspace_root.is_some() => path.to_string_lossy().replace('\\', "/"),
             None => source_path(path, None),
@@ -440,7 +477,10 @@ impl Live {
             self.sources.lock().saved(&key, &text);
             read.push((key, text));
         }
-        let edits = read.iter().map(|(key, text)| self.edits_of(key, text)).collect::<Result<Vec<_>, _>>()?;
+        let edits = read
+            .iter()
+            .map(|(key, text)| self.edits_of(key, text))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut changed = Vec::new();
         for ((key, text), edits) in read.into_iter().zip(edits) {
             let h = Some(xxh64(text.as_bytes(), 0));
@@ -449,7 +489,10 @@ impl Live {
             let log = log_line(&edits);
             let before = match edits.is_empty() {
                 true => self.saved.remove(&key).unwrap_or_default(),
-                false => self.saved.insert(key.clone(), edits.clone()).unwrap_or_default(),
+                false => self
+                    .saved
+                    .insert(key.clone(), edits.clone())
+                    .unwrap_or_default(),
             };
             if before != edits {
                 changed.push((key, log));
@@ -473,20 +516,39 @@ impl Live {
 
     fn edits_of(&self, path: &Path, text: &str) -> Result<Edits, String> {
         if self.unsure.contains(path) {
-            return Err(format!("{} was saved while the app was built", path.display()));
+            return Err(format!(
+                "{} was saved while the app was built",
+                path.display()
+            ));
         }
         let sources = self.sources.lock();
-        let built = sources.built(path).ok_or_else(|| format!("new uncached Rust file: {}", path.display()))?;
+        let built = sources
+            .built(path)
+            .ok_or_else(|| format!("new uncached Rust file: {}", path.display()))?;
         let file = self.compiled_name(path);
-        let edits = live_edits(built, text).map_err(|e| e.to_string())?.into_iter();
-        Ok(edits.map(|e| Edit { file: file.clone(), line: e.line, column: e.column, code: e.code }).collect())
+        let edits = live_edits(built, text)
+            .map_err(|e| e.to_string())?
+            .into_iter();
+        Ok(edits
+            .map(|e| Edit {
+                file: file.clone(),
+                line: e.line,
+                column: e.column,
+                code: e.code,
+            })
+            .collect())
     }
 
     /// Everything the hosts show besides their build.
     pub(crate) fn message(&self, generation: u64) -> Result<HotPatchMsg, String> {
         let shown = self.preview.as_ref();
-        let saved = self.saved.iter().filter(|(path, _)| shown.is_none_or(|(preview, _)| preview != *path));
-        let edits = saved.map(|(_, edits)| edits).chain(shown.map(|(_, edits)| edits));
+        let saved = self
+            .saved
+            .iter()
+            .filter(|(path, _)| shown.is_none_or(|(preview, _)| preview != *path));
+        let edits = saved
+            .map(|(_, edits)| edits)
+            .chain(shown.map(|(_, edits)| edits));
         let edits: Edits = edits.flatten().cloned().collect();
         let edits = edits.encode_to_vec().map_err(|e| e.to_string())?;
         Ok(HotPatchMsg::SourceEdits { generation, edits })
@@ -510,6 +572,26 @@ fn hunks_of(patch: &Patch, old_text: &str) -> Vec<PlaceHunk> {
         .collect()
 }
 
+fn moves_to_abi(moves: Vec<nativeview_edit::PlaceMove>) -> Vec<PlaceMove> {
+    moves
+        .into_iter()
+        .map(|m| PlaceMove {
+            new_line: m.new_line,
+            new_col_from: m.new_col_from,
+            new_col_to: m.new_col_to,
+            old_line: m.old_line,
+            col_delta: m.col_delta,
+        })
+        .collect()
+}
+
+fn moves_between(old_text: &str, new_text: &str, patch: &Patch) -> Vec<PlaceMove> {
+    let old_map = ElementMap::new(old_text);
+    let new_map = old_map.update(new_text, patch, &[]);
+    let pairs = new_map.matched_span_pairs(&old_map);
+    moves_to_abi(compute_place_moves(old_text, new_text, &pairs))
+}
+
 fn encode_remap_files(mut files: Vec<FilePlaceRemap>) -> Vec<u8> {
     if files.is_empty() {
         return Vec::new();
@@ -520,10 +602,18 @@ fn encode_remap_files(mut files: Vec<FilePlaceRemap>) -> Vec<u8> {
 
 fn unsure_paths(snap: &WatchSnapshot) -> HashSet<PathBuf> {
     let saved_since = |path: &Path| {
-        let saved = std::fs::metadata(path).and_then(|file| file.modified()).ok();
-        saved.zip(snap.taken).is_some_and(|(saved, taken)| saved >= taken)
+        let saved = std::fs::metadata(path)
+            .and_then(|file| file.modified())
+            .ok();
+        saved
+            .zip(snap.taken)
+            .is_some_and(|(saved, taken)| saved >= taken)
     };
-    snap.rs_files.keys().filter(|path| saved_since(path)).cloned().collect()
+    snap.rs_files
+        .keys()
+        .filter(|path| saved_since(path))
+        .cloned()
+        .collect()
 }
 
 fn log_line(edits: &[Edit]) -> String {

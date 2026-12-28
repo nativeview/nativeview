@@ -259,17 +259,12 @@ impl<'a> MountCx<'a> {
         }
     }
 
-    /// Records the owning component frame for a newly created `node` (no-op without `devtools`).
+    /// Records the owning component frame for a newly created `node`.
+    #[cfg(feature = "devtools")]
     #[inline]
-    pub(crate) fn bind_component_node(
-        &mut self,
-        _node: NodeId,
-        _scope: ScopeId,
-        _parent_node: NodeId,
-    ) {
-        #[cfg(feature = "devtools")]
+    pub(crate) fn bind_component_node(&mut self, node: NodeId, scope: ScopeId, parent_node: NodeId) {
         if let Some(trace) = self.component_trace.as_deref_mut() {
-            trace.bind_node(_node, _scope, _parent_node);
+            trace.bind_node(node, scope, parent_node);
         }
     }
 
@@ -289,6 +284,12 @@ impl<'a> MountCx<'a> {
         // `dispose_scope_with_payload`; `self` is exclusively borrowed by this method.
         let mut carrier = unsafe { PayloadCarrier::from_mut(self) };
         dispose_scope_with_payload(scope, &mut carrier);
+    }
+
+    /// Returns a shared reference to the surface's [`ChildGroupTree`].
+    #[inline]
+    pub fn regions(&self) -> &ChildGroupTree {
+        self.regions
     }
 
     /// Returns the surface's [`ChildGroupTree`] so control-flow views outside this crate can

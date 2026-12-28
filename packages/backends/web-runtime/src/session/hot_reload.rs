@@ -7,7 +7,7 @@ use crate::session::WebAppSession;
 
 /// Builds a surface- and mount-scoped `sessionStorage` key for preserving reactive state across
 /// a Tier-2 web reload.
-pub fn reload_state_storage_key(ws_url: &str, surface_id: SurfaceId, mount_id: &str) -> String {
+pub fn reload_state_slot_key(ws_url: &str, surface_id: SurfaceId, mount_id: &str) -> String {
     format!("nv:dev:reload_state:{ws_url}:{}:{mount_id}", surface_id.raw())
 }
 
@@ -295,10 +295,10 @@ mod tests {
     use nativeview_abi::{FilePlaceRemap, PlaceHunk, PlaceRemap};
 
     #[test]
-    fn reload_state_storage_key_scopes_ws_surface_and_mount_id() {
-        let k1 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-root");
-        let k2 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::from_raw_or_null(2), "nv-root");
-        let k3 = reload_state_storage_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-side");
+    fn reload_state_slot_key_scopes_ws_surface_and_mount_id() {
+        let k1 = reload_state_slot_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-root");
+        let k2 = reload_state_slot_key("ws://127.0.0.1:8089", SurfaceId::from_raw_or_null(2), "nv-root");
+        let k3 = reload_state_slot_key("ws://127.0.0.1:8089", SurfaceId::ROOT, "nv-side");
         assert_ne!(k1, k2);
         assert_ne!(k1, k3);
         assert_ne!(k2, k3);
@@ -326,6 +326,7 @@ mod tests {
                     old_end_line: 1,
                     old_end_col: 1,
                 }],
+                moves: Vec::new(),
                 ambiguous: false,
             }],
         }

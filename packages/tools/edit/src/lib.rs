@@ -49,6 +49,7 @@ mod project;
 mod read;
 mod rollback;
 mod signature;
+mod structure;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,10 @@ pub use edit::{made_by_position, Edit, EditError, Input};
 pub use live::{live_edits, LiveEdit, NeedsBuild};
 pub use project::{DiskOp, Project, RollbackOutcome, StepId, StepOp};
 pub use read::{read, Asked, Code, Value};
+pub use structure::{
+    compute_place_moves, ElementId, ElementMap, MovedRange, ParsedSite, PlaceMove, TreeNode,
+    TreeNodeId, ViewForest, ViewNodeKind,
+};
 pub use signature::{component, is_literal, params, Param};
 pub use variant::{
     component_has_recipe, enclosing_component, shared_styles, ComponentAxisSummary,

@@ -165,7 +165,6 @@ struct Entry<K> {
 
 struct Core<K: 'static> {
     mode: PresenceMode,
-    parent: NodeId,
     token_palette: Option<nativeview_store::TokenPaletteId>,
     region: RegionId,
     scope: ScopeId,
@@ -247,12 +246,11 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
         let Some(scope) = create_child_scope(self.scope) else {
             return;
         };
-        let region = cx.regions_mut().create_detached_group(self.parent, self.region);
+        let region = cx.regions_mut().create_detached_group(self.region);
         let shared = EntryShared::new(self.notify.clone());
         provide_context_in_scope(scope, EntryCx(Rc::clone(&shared)));
-        let parent = self.parent;
         let palette = self.token_palette;
-        in_scope(scope, || render(i, key).mount(cx, &mut ChildTarget::region(parent, region, palette)));
+        in_scope(scope, || render(i, key).mount(cx, &mut ChildTarget::region(region, palette)));
         self.entries.push(Entry { key: key.clone(), scope, region, shared, rects: Vec::new(), roots: Vec::new(), anchor: None });
         let i = self.entries.len() - 1;
         self.observe_roots(cx, i);
@@ -367,7 +365,7 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
 
 impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = target.parent();
+        let parent = target.parent(cx);
         let token_palette = target.token_palette();
         let region = target.push_group(cx);
         let scope = current_scope_id();
@@ -383,7 +381,6 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
         });
         let core = Rc::new(RefCell::new(Core {
             mode: self.mode,
-            parent,
             token_palette,
             region,
             scope,

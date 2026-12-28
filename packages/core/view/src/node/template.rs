@@ -7,12 +7,12 @@ use nativeview_store::NodeId;
 use nativeview_style::StyleSpec;
 use smallvec::SmallVec;
 
-use crate::context::{with_mount_cx, ChildTarget, MountCx};
+use crate::context::{ChildTarget, MountCx, with_mount_cx};
 use crate::prop::Prop;
 use crate::region::RegionId;
 
-use super::class::mount_class_only;
 use super::Node;
+use super::class::mount_class_only;
 
 /// Sentinel style index indicating no `ConstPackedStyle` on a [`StaticOp`].
 pub const NO_STYLE: u16 = u16::MAX;
@@ -69,7 +69,11 @@ fn mount_bare_node(
 
     let scope = current_scope_id();
     cx.set_node_scope(node, scope);
-    cx.bind_component_node(node, scope, target.parent());
+    #[cfg(feature = "devtools")]
+    {
+        let parent = target.parent(cx);
+        cx.bind_component_node(node, scope, parent);
+    }
     on_node_cleanup_in_scope(scope, scope, move |payload, _| {
         let _ = with_mount_cx(payload, |cx| {
             cx.destroy_node(node);
@@ -113,7 +117,9 @@ fn innermost<R>(
     mount: impl FnOnce(&mut ChildTarget<'_>) -> R,
 ) -> R {
     match stack.last_mut() {
-        Some((parent, children, promoted)) => mount(&mut ChildTarget::direct(*parent, children, promoted)),
+        Some((parent, children, promoted)) => {
+            mount(&mut ChildTarget::direct(*parent, children, promoted))
+        }
         None => mount(target),
     }
 }
@@ -142,7 +148,9 @@ pub fn mount_template(
             StaticOp::Place(idx) => place = Some(tpl.places[idx as usize]),
             StaticOp::OpenNode(style_idx) => {
                 let style = resolve_style(tpl.styles, style_idx);
-                let id = innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, None));
+                let id = innermost(&mut stack, target, |target| {
+                    mount_bare_node(cx, target, style, None)
+                });
                 stack.push((id, SmallVec::new(), None));
             }
             StaticOp::CloseNode => {
@@ -156,15 +164,21 @@ pub fn mount_template(
             }
             StaticOp::Leaf(style_idx) => {
                 let style = resolve_style(tpl.styles, style_idx);
-                innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, None));
+                innermost(&mut stack, target, |target| {
+                    mount_bare_node(cx, target, style, None)
+                });
             }
             StaticOp::Text(text_idx, style_idx) => {
                 let text = Some(tpl.texts[text_idx as usize]);
                 let style = resolve_style(tpl.styles, style_idx);
-                innermost(&mut stack, target, |target| mount_bare_node(cx, target, style, text));
+                innermost(&mut stack, target, |target| {
+                    mount_bare_node(cx, target, style, text)
+                });
             }
             StaticOp::Slot(slot_idx) => {
-                innermost(&mut stack, target, |target| (slots[slot_idx as usize])(cx, target));
+                innermost(&mut stack, target, |target| {
+                    (slots[slot_idx as usize])(cx, target)
+                });
             }
         }
     }

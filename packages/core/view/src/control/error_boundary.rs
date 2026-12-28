@@ -64,7 +64,6 @@ impl ErrorBoundary {
 
 impl View for ErrorBoundary {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = target.parent();
         let palette = target.token_palette();
         let group = target.push_group(cx);
         let parent_scope = current_scope_id();
@@ -108,7 +107,7 @@ impl View for ErrorBoundary {
                     *child_scope = Some(fb_scope);
                     *showing_fallback = true;
                     in_scope(fb_scope, || {
-                        let mut sub = ChildTarget::region(parent, group, palette);
+                        let mut sub = ChildTarget::region(group, palette);
                         (fallback_fn)(report, reset_handle.clone()).mount(cx, &mut sub);
                     });
                 }
@@ -145,7 +144,7 @@ impl View for ErrorBoundary {
                         child_scope = Some(cs);
                         let mount_outcome = catch_boundary_panic(|| {
                             in_scope(cs, || {
-                                let mut sub = ChildTarget::region(parent, group, palette);
+                                let mut sub = ChildTarget::region(group, palette);
                                 (children_fn)().mount(cx, &mut sub);
                             });
                         });

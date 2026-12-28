@@ -11,7 +11,7 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
     is_scope_faulted, try_use_context, untrack, with_scope_snapshot, ErrorContext, ScopeId,
 };
-use nativeview_store::{NodeId, TokenPaletteId};
+use nativeview_store::TokenPaletteId;
 use rustc_hash::FxHashMap;
 
 use super::retain::{KeepAlive, RetainPolicy, RetainSet, RetainSlot};
@@ -126,7 +126,6 @@ struct KeyedCore {
     new_to_old: Vec<usize>,
     next_children: Vec<RegionChild>,
     pressure: Option<MemoryPressureLevel>,
-    parent: NodeId,
     token_palette: Option<TokenPaletteId>,
     list_region: RegionId,
     parent_scope: ScopeId,
@@ -149,7 +148,6 @@ trait CommitOps {
         pos: usize,
         scope: ScopeId,
         region: RegionId,
-        parent: NodeId,
         palette: Option<TokenPaletteId>,
         snapshot: Option<Vec<u8>>,
     ) -> Result<bool, Box<dyn core::any::Any + Send>>;
@@ -176,7 +174,6 @@ impl KeyedCore {
                 new_to_old: Vec::new(),
                 next_children: Vec::new(),
                 pressure: None,
-                parent: target.parent(),
                 token_palette: target.token_palette(),
                 list_region,
                 parent_scope,
@@ -269,13 +266,12 @@ impl KeyedCore {
         }
         let snapshot = ops.take_snapshot(pos);
         let scope = create_child_scope(self.parent_scope)?;
-        let region = cx.regions.create_detached_group(self.parent, self.list_region);
+        let region = cx.regions.create_detached_group(self.list_region);
         match ops.prepare_and_mount(
             cx,
             pos,
             scope,
             region,
-            self.parent,
             self.token_palette,
             snapshot,
         ) {
@@ -396,7 +392,6 @@ where
         pos: usize,
         scope: ScopeId,
         region: RegionId,
-        parent: NodeId,
         palette: Option<TokenPaletteId>,
         snapshot: Option<Vec<u8>>,
     ) -> Result<bool, Box<dyn core::any::Any + Send>> {
@@ -406,7 +401,7 @@ where
         let hooks = self.hooks;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             let mount = || {
-                let mut sub = ChildTarget::region(parent, region, palette);
+                let mut sub = ChildTarget::region(region, palette);
                 hooks.render(&key, &extra).mount(cx, &mut sub);
             };
             match snapshot {

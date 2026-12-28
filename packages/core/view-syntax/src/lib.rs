@@ -60,6 +60,7 @@ mod interp;
 mod lexer;
 mod parser;
 mod scanner;
+mod template_classify;
 
 use core::fmt;
 
@@ -68,13 +69,21 @@ pub use ast::{
     MatchNode, ParsedViewCall, TextLitNode, ViewArg, ViewBlock, ViewNode,
 };
 pub use interp::{
-    analyze_string_literal, analyze_unescaped_template, expr_has_reactive_read_call,
-    is_rust_keyword, unescape_rust_string, InterpClassification, InterpPart, InterpSlot,
-    InterpSlotKind, InterpolatedString, StringAnalysis,
+    InterpClassification, InterpPart, InterpSlot, InterpSlotKind, InterpolatedString,
+    StringAnalysis, analyze_string_literal, analyze_unescaped_template,
+    expr_has_reactive_read_call, is_rust_keyword, unescape_rust_string,
 };
 pub use lexer::{ByteSpan, Lex, LexError, LexTables, LineCol, Tok, Token};
 pub use parser::{parse_arg, parse_call, parse_view_body};
-pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_view_sites, scan_lex_views, ViewSite};
+pub use scanner::{
+    ViewSite, is_macro_rules_at, scan_file_views, scan_lex_view_sites, scan_lex_views,
+};
+#[doc(hidden)]
+pub use template_classify::xxh64_oneshot;
+pub use template_classify::{
+    NodeClass, PlanOp, TemplatePlan, TemplatePlanError, classify_node, extract_static_class_arg,
+    walk_template_block,
+};
 
 /// Parse or lex error returned by [`parse_view_body`], [`scan_file_views`], or
 /// [`analyze_string_literal`].
@@ -99,7 +108,11 @@ impl SyntaxError {
 
 impl fmt::Display for SyntaxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "view! syntax error at byte {}: {}", self.offset, self.message)
+        write!(
+            f,
+            "view! syntax error at byte {}: {}",
+            self.offset, self.message
+        )
     }
 }
 

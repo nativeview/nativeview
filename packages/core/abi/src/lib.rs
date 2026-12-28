@@ -231,7 +231,8 @@ pub use host::{
     WindowStateLatch,
 };
 pub use hot_patch::{
-    attach_place_remap, FilePlaceRemap, HotPatchDecodeError, HotPatchMsg, PlaceHunk, PlaceRemap,
+    attach_place_remap, FilePlaceRemap, HotPatchDecodeError, HotPatchMsg, PlaceHunk, PlaceMove,
+    PlaceRemap,
     RemappedPlace, HOT_PATCH_PROTOCOL_DESC, HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
     PLACE_REMAP_META_TAG, STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE, STATE_SLOT_PERSIST,
     STATE_SLOT_SCOPE_META, STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE,

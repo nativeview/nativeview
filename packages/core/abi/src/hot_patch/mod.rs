@@ -15,10 +15,10 @@ mod place_remap;
 mod tests;
 
 pub use place_remap::{
-    attach_place_remap, FilePlaceRemap, PlaceHunk, PlaceRemap, RemappedPlace, PLACE_REMAP_META_TAG,
-    STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE, STATE_SLOT_PERSIST, STATE_SLOT_SCOPE_META,
-    STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE, STATE_SNAPSHOT_HEADER_BYTES,
-    STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
+    attach_place_remap, is_same_file, FilePlaceRemap, PlaceHunk, PlaceMove, PlaceRemap,
+    RemappedPlace, PLACE_REMAP_META_TAG, STATE_SLOT_HEADER_BYTES, STATE_SLOT_LIVE,
+    STATE_SLOT_PERSIST, STATE_SLOT_SCOPE_META, STATE_SLOT_STORAGE_BYTES, STATE_SLOT_VOLATILE,
+    STATE_SNAPSHOT_HEADER_BYTES, STATE_SNAPSHOT_MAGIC, STATE_SNAPSHOT_VERSION,
 };
 
 /// Error returned when decoding a binary `NV_HOT_PATCH` [`HotPatchMsg`] frame.

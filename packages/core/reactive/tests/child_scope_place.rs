@@ -268,6 +268,7 @@ fn place_remap_remaps_shifted_child_scopes_and_child_places_across_generations()
                     old_end_col: 1,
                 },
             ],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };
@@ -409,6 +410,7 @@ fn with_scope_snapshot_works_inside_moved_and_replaced_scopes_after_frame_zero()
                     old_end_col: 1,
                 },
             ],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };
@@ -461,5 +463,108 @@ fn with_scope_snapshot_works_inside_moved_and_replaced_scopes_after_frame_zero()
             602,
             "with_scope_snapshot inside Replaced scope after Frame 0 must adopt live key"
         );
+    });
+}
+
+#[test]
+fn place_move_preserves_child_place_and_signals_over_overlapping_replaced_hunk() {
+    use nativeview_abi::PlaceMove;
+
+    #[inline(never)]
+    fn build1_branch(parent: ScopeId) -> (ChildPlace, u32, u32, Signal<i32>, u32, u32, Signal<i32>, u32, u32) {
+        let loc_p = core::panic::Location::caller();
+        let place = ChildPlace::reserve_at(parent, loc_p);
+        let branch = place.create_scope().unwrap();
+        let (s1, l1, c1, s2, l2, c2) = in_scope(branch, || {
+            let l1 = line!(); let c1 = column!(); let s1 = Signal::new(0i32);
+            let l2 = line!(); let c2 = column!(); let s2 = Signal::new(0i32);
+            (s1, l1, c1, s2, l2, c2)
+        });
+        (place, loc_p.line(), loc_p.column(), s1, l1, c1, s2, l2, c2)
+    }
+
+    // Build 2: moved to a different line range with DIFFERENT first-line vs body-line col_delta,
+    // plus an overlapping `PlaceHunk` that would otherwise classify the whole region as `Replaced`.
+    #[inline(never)]
+    fn build2_branch(parent: ScopeId) -> (ChildPlace, u32, u32, Signal<i32>, u32, u32, Signal<i32>, u32, u32) {
+        let loc_p = core::panic::Location::caller();
+        let place = ChildPlace::reserve_at(parent, loc_p);
+        let branch = place.create_scope().unwrap();
+        let (s1, l1, c1, s2, l2, c2) = in_scope(branch, || {
+            // Extra indentation on line 1, different indent on line 2 (simulating first-line vs raw/body line).
+                let l1 = line!(); let c1 = column!(); let s1 = Signal::new(0i32);
+        let l2 = line!(); let c2 = column!(); let s2 = Signal::new(0i32);
+            (s1, l1, c1, s2, l2, c2)
+        });
+        (place, loc_p.line(), loc_p.column(), s1, l1, c1, s2, l2, c2)
+    }
+
+    let this_file = file!().replace('\\', "/");
+    let rt1 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    let (snap1, old_p_line, old_p_col, old_l1, old_c1, old_l2, old_c2) = rt1.run(|| {
+        let (_, pl, pc, s1, l1, c1, s2, l2, c2) = build1_branch(ScopeId::ROOT);
+        s1.set(777);
+        s2.set(888);
+        (rt1.dump_all_state(), pl, pc, l1, c1, l2, c2)
+    });
+
+    let probe = ReactiveRuntime::new();
+    let (new_p_line, new_p_col, new_l1, new_c1, new_l2, new_c2) = probe.run(|| {
+        let (_, pl, pc, _, l1, c1, _, l2, c2) = build2_branch(ScopeId::ROOT);
+        (pl, pc, l1, c1, l2, c2)
+    });
+    assert_ne!(new_c1 as i32 - old_c1 as i32, new_c2 as i32 - old_c2 as i32);
+
+    // Wide replacement hunk covering the entire new block — `moves` MUST win over it!
+    let min_new = new_p_line.min(new_l1).min(new_l2);
+    let max_new = new_p_line.max(new_l1).max(new_l2) + 1;
+    let remap = PlaceRemap {
+        files: vec![FilePlaceRemap {
+            file: this_file,
+            hunks: vec![PlaceHunk {
+                new_start_line: min_new,
+                new_start_col: 1,
+                new_end_line: max_new,
+                new_end_col: 1,
+                old_start_line: old_p_line,
+                old_start_col: 1,
+                old_end_line: old_l2 + 1,
+                old_end_col: 1,
+            }],
+            moves: vec![
+                PlaceMove {
+                    new_line: new_p_line,
+                    new_col_from: 1,
+                    new_col_to: 200,
+                    old_line: old_p_line,
+                    col_delta: new_p_col as i32 - old_p_col as i32,
+                },
+                PlaceMove {
+                    new_line: new_l1,
+                    new_col_from: 1,
+                    new_col_to: 200,
+                    old_line: old_l1,
+                    col_delta: new_c1 as i32 - old_c1 as i32,
+                },
+                PlaceMove {
+                    new_line: new_l2,
+                    new_col_from: 1,
+                    new_col_to: 200,
+                    old_line: old_l2,
+                    col_delta: new_c2 as i32 - old_c2 as i32,
+                },
+            ],
+            ambiguous: false,
+        }],
+    };
+    let remapped =
+        attach_place_remap(&snap1, &remap.encode_to_vec().unwrap()).expect("attach PlaceMove remap");
+
+    let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt2.load_state_snapshot(&remapped).unwrap();
+    rt2.run(|| {
+        let (_, _, _, s1, _, _, s2, _, _) = build2_branch(ScopeId::ROOT);
+        assert_eq!(s1.get(), 777, "Signal::new inside ChildPlace must survive via PlaceMove over Replaced hunk");
+        assert_eq!(s2.get(), 888, "second line with distinct col_delta must survive via PlaceMove");
     });
 }

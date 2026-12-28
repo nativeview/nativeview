@@ -126,7 +126,6 @@ where
     F: Fn(&K) -> V + 'static,
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = target.parent();
         let palette = target.token_palette();
         let container = target.push_group(cx);
         let owner = current_scope_id();
@@ -153,7 +152,7 @@ where
                             Some(slot) => Some(slot),
                             None => {
                                 let snapshot = hidden.take_snapshot(&next);
-                                mount_slot(cx, parent, palette, container, owner, &next, hide_mode, snapshot, &render)
+                                mount_slot(cx, palette, container, owner, &next, hide_mode, snapshot, &render)
                             }
                         };
                         shown = slot.map(|slot| (next, slot));
@@ -173,7 +172,6 @@ where
 #[allow(clippy::too_many_arguments)]
 fn mount_slot<K, V, F>(
     cx: &mut MountCx<'_>,
-    parent: NodeId,
     palette: Option<nativeview_store::TokenPaletteId>,
     container: RegionId,
     owner: ScopeId,
@@ -189,7 +187,7 @@ where
 {
     let wrapper_scope = create_child_scope(owner)?;
     let content_scope = create_child_scope(wrapper_scope)?;
-    let region = cx.regions_mut().create_detached_group(parent, container);
+    let region = cx.regions_mut().create_detached_group(container);
     let active = LocalSignal::new_in_scope(wrapper_scope, true);
     let content = ScopedMount {
         scope: content_scope,
@@ -211,7 +209,7 @@ where
             .with(SwitchVisibilityModifier { active, hide_mode })
             .aria(AriaProps::new().hidden(move || !active.get()))
             .child_any(AnyView::passed_on(content));
-        wrapper.mount(cx, &mut ChildTarget::region(parent, region, palette));
+        wrapper.mount(cx, &mut ChildTarget::region(region, palette));
     });
     Some(SwitchSlot {
         wrapper_scope,

@@ -13,7 +13,6 @@ use nativeview_reactive::{
     current_scope_id, in_scope, provide_context_in_scope, untrack, with_scope_snapshot,
     LocalSignal, ScopeId,
 };
-use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
     Display, HeroTransitionMode, SharedTransitionRole, Visibility,
@@ -225,7 +224,6 @@ impl<R: Routable> View for RetainedStackSlots<R> {
         let outlet_scope = self.outlet_scope;
         let source = self.source;
         let mut st = StackSlots {
-            parent: target.parent(),
             token_palette: target.token_palette(),
             container: target.push_group(cx),
             outlet_scope,
@@ -288,7 +286,6 @@ impl<R: Routable> View for RetainedStackSlots<R> {
 }
 
 struct StackSlots<R: Routable> {
-    parent: NodeId,
     token_palette: Option<nativeview_store::TokenPaletteId>,
     container: RegionId,
     outlet_scope: ScopeId,
@@ -425,10 +422,9 @@ impl<R: Routable> StackSlots<R> {
         let view = entry.views[0];
         let wrapper_scope = create_keyed_child_scope(self.outlet_scope, view.get())?;
         let route_scope = create_child_scope(wrapper_scope)?;
-        let parent = self.parent;
         let region = cx
             .regions_mut()
-            .create_detached_group(parent, self.container);
+            .create_detached_group(self.container);
         let mode = LocalSignal::new_in_scope(wrapper_scope, initial_mode);
         let zoom_slot = ZoomSlotContext::new_in_scope(wrapper_scope);
         zoom_slot.provide_in_scope(route_scope);
@@ -462,7 +458,7 @@ impl<R: Routable> StackSlots<R> {
                     screens: self.screens.clone(),
                 });
             let wrapper = wrapper.child(Node::new().style(move || underlay_scrim(slide.scrim(view))));
-            wrapper.mount(cx, &mut ChildTarget::region(parent, region, self.token_palette));
+            wrapper.mount(cx, &mut ChildTarget::region(region, self.token_palette));
         });
 
         Some(MountedSlot {

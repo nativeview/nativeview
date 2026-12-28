@@ -165,6 +165,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                     old_end_col: 1,
                 },
             ],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };
@@ -228,6 +229,7 @@ fn line_and_column_shifted_signals_preserve_state_across_rebuilds_without_collis
                 old_end_line: new_counter_line,
                 old_end_col: 1,
             }],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };
@@ -269,6 +271,7 @@ fn three_way_hot_reload_merge_also_respects_place_remap() {
                 old_end_line: old_line,
                 old_end_col: 1,
             }],
+            moves: Vec::new(),
             ambiguous: false,
         }],
     };
@@ -420,6 +423,7 @@ fn ambiguous_unsure_file_resets_callsite_signals_instead_of_swapping_values() {
         files: vec![FilePlaceRemap {
             file: this_file,
             hunks: Vec::new(),
+            moves: Vec::new(),
             ambiguous: true,
         }],
     };

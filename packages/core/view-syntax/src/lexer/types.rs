@@ -33,6 +33,18 @@ impl ByteSpan {
         Self { start, end }
     }
 
+    /// Byte length of this span (`end.saturating_sub(start)`).
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
+
+    /// Returns `true` when this span covers zero bytes (`start >= end`).
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.start >= self.end
+    }
+
     /// Slices the original UTF-8 source string covered by this span.
     #[inline]
     pub fn slice(self, src: &str) -> &str {
