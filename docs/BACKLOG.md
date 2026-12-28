@@ -251,6 +251,8 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
   - Add optional `workspace-dir` and `sdk-ref` inputs (alongside the existing root `vendor/nativeview` submodule mode) so repositories whose Cargo workspace lives in a subdirectory and pins NativeView via `Cargo.lock` git revisions can invoke the reusable workflow directly.
 - [ ] **Apple `NativeStorage` — Declarative iCloud Backup Exclusion**:
   - Surface `AppleFileStorageHost(excludeFromBackup:)` (`NSURLIsExcludedFromBackupKey`) and a non-backed-up option for default Apple storage hosts via `nativeview.toml` / Rust `NativeStorage` configuration so offline caches and sensitive local state opt out of iCloud backups declaratively.
+- [ ] **Apple & Android Runtime Hosts — Automatic `ColorScheme` Trait Propagation (`use_system_appearance()`)**:
+  - Push initial OS dark/light appearance and live trait changes (`UIUserInterfaceStyle`, Android `UI_MODE_NIGHT_MASK`) from Apple/Android `cdylib` hosts (or bridge `DirectSystemEnvClient` in `ReactiveRuntimeApp`) into `TraitEnv<ColorScheme>` so `use_system_appearance()` and `ThemeProvider` match `skia-desktop` and `web-runtime` without per-app `DirectSystemEnvClient` wiring.
 
 ---
 
