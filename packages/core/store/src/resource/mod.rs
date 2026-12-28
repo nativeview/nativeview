@@ -372,4 +372,65 @@ impl ResourceStore {
     pub fn live(&self) -> usize {
         self.entries.iter().filter(|e| (e.flags & RES_OCCUPIED) != 0 && e.refs > 0).count()
     }
+
+    /// Allocated capacity of `entries` (slots), used for capacity-exact `SessionBudget` checks.
+    #[inline]
+    pub(crate) fn entries_cap(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    /// Resets all resources while retaining bounded backing slab allocations (`entries`, `words`,
+    /// `children`) and shrinking post-spike non-slab bookkeeping/scratch containers back within
+    /// steady-state bounds.
+    pub(crate) fn clear_keep_capacity(
+        &mut self,
+        max_keep_entries: usize,
+        max_keep_words: usize,
+        max_keep_children: usize,
+    ) {
+        const MAX_KEEP_SCRATCH: usize = 4_096;
+        if self.entries.capacity() > max_keep_entries {
+            self.entries = vec![Entry::default()];
+        } else {
+            self.entries.truncate(1);
+            if let Some(slot0) = self.entries.get_mut(0) {
+                *slot0 = Entry::default();
+            } else {
+                self.entries.push(Entry::default());
+            }
+        }
+        self.words.clear_keep_capacity(max_keep_words);
+        self.children.clear_keep_capacity(max_keep_children);
+        if self.dedup.capacity() > MAX_KEEP_SCRATCH {
+            self.dedup = FxHashMap::default();
+        } else {
+            self.dedup.clear();
+        }
+        if self.shared_bytes.capacity() > MAX_KEEP_SCRATCH {
+            self.shared_bytes = FxHashMap::default();
+        } else {
+            self.shared_bytes.clear();
+        }
+        if self.free.capacity() > MAX_KEEP_SCRATCH {
+            self.free = VecDeque::new();
+        } else {
+            self.free.clear();
+        }
+        fn clear_vec_bounded<T>(v: &mut Vec<T>, max_keep: usize) {
+            v.clear();
+            if v.capacity() > max_keep {
+                v.shrink_to_fit();
+            }
+        }
+        clear_vec_bounded(&mut self.pending_free, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.defined, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.released, MAX_KEEP_SCRATCH);
+        self.redefined_live = false;
+        clear_vec_bounded(&mut self.scratch, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.child_scratch, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.old_children_scratch, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.work_stack, MAX_KEEP_SCRATCH);
+        clear_vec_bounded(&mut self.visit_marks, MAX_KEEP_SCRATCH);
+        self.visit_epoch = 0;
+    }
 }

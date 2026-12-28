@@ -302,6 +302,7 @@ public final class EventsJniTest {
                 }), NvRuntimeAbi.STATUS_OK, "replace measurer 2");
                 c.eq(intrinsicInvalidations.get(), invBeforeMeasurer + 2, "replacing measurer fires 1 invalidation (not 2)");
                 c.eq(sf.setTextMeasurer(null), NvRuntimeAbi.STATUS_OK, "clear measurer");
+                c.eq(intrinsicInvalidations.get(), invBeforeMeasurer + 3, "clearing measurer fires 1 invalidation (not 2)");
                 drainQueue(ownerQueue);
 
                 // 1. setProps + drainEmittedEvents round-trip
@@ -446,7 +447,7 @@ public final class EventsJniTest {
                 final BinWriter hotPatch = new BinWriter();
                 final byte[] hotPatchMagic = "NV_HOT_PATCH\0\0\0\0".getBytes(StandardCharsets.US_ASCII);
                 hotPatch.raw(hotPatchMagic, 0, hotPatchMagic.length);
-                hotPatch.u8(2); // HOT_PATCH_VERSION v2
+                hotPatch.u8(4); // HOT_PATCH_VERSION v4
                 hotPatch.u8(3); // DevStatus variant
                 hotPatch.u32(2);
                 hotPatch.raw("ok".getBytes(StandardCharsets.US_ASCII), 0, 2);

@@ -8,6 +8,7 @@ use nativeview_abi::table::{MAX_TABLE_SLOTS, TableDesc, Word};
 use crate::column::Column;
 use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
 mod inline_rules;
+mod reset;
 mod tables;
 mod visibility;
 pub(crate) use inline_rules::{InlineBoxRule, InlineRules};
@@ -65,7 +66,7 @@ pub struct NodeStore {
 }
 
 /// Source of [`NodeStore::instance_id`]; starts at 1 so 0 means "no store".
-static NEXT_STORE_INSTANCE: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_STORE_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 impl Default for NodeStore {
     fn default() -> Self {
@@ -120,19 +121,11 @@ impl NodeStore {
 
     /// Process-unique, never-reused identity of this store and its resource namespace (never 0).
     /// Unlike its address it changes when a store is replaced in place (`*store =
-    /// NodeStore::new()`), so consumers caching per-store state detect every switch.
+    /// NodeStore::new()` or [`Self::reset_replica`]), so consumers caching per-store state detect
+    /// every switch.
     #[inline]
     pub fn instance_id(&self) -> u64 {
         self.instance
-    }
-
-    /// Creates an empty replica store (no root): every node, including the root, arrives through
-    /// `wire::WireDecoder::apply`.
-    pub fn replica() -> Self {
-        let mut s = Self::new();
-        s.nodes.truncate(1);
-        s.created.clear();
-        s
     }
 
     /// Fallibly pre-sizes core arenas ahead of a bulk `NV02` apply (O(1) allocs independent of `N`),

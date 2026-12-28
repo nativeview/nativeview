@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 5A — Yoga Kitchen-Sink Parity, JNI 0-Alloc `NodeStore::reset_replica`, Codegen Suite & Query Polling/Waker
+
+- **Yoga clipped-container parity (`packages/modules/layout-yoga`)**: fixed both kitchen-sink parity failures via guarded `clipped_container_needs_scroll_overflow` (definite main-axis + non-`FitContent` cross-axis across both `Column`/`ColumnReverse` and `Row`/`RowReverse`) and CSS Flexbox §4.5 `min-height: auto` preservation for text-bearing children inside clipped columns (`49/49` `nativeview-layout-yoga` + `2/2` kitchen-sink `parity_yoga` tests).
+- **JNI steady-state 0-alloc text measurement (`packages/core/store`, `packages/core/runtime`, `packages/core/host-cxx`, `packages/core/host-java/jni`)**: added bounded in-place `NodeStore::reset_replica` (retaining hot slab addresses while capping `ResourceStore::entries` at `16_384` + `SessionBudget` accounting and shrinking post-spike scratch containers), eliminating per-frame `DirectByteBuffer` reallocation across keyframes (`android_scene_jni_test` `322/322` with **0 JVM bytes** allocated across 256 calls, `android_events_jni_test` `266/266` with single-invalidation `clear_paragraph_measurer`, `android_zero_cost_jni_test` `101/101`), and verified `nativeview-codegen --test suite` (`179/179`).
+- **Query polling & off-frame `QueryBridge` queuing (`packages/framework/query`, `packages/framework/query-view`)**: added `QueryOptions::poll_interval_ms` reactive interval refetching across `UseQuery` and `UseInfiniteQuery` (overlap-guarded, zero-alloc when `None`, WASM-safe) and off-frame `SurfaceWaker` queuing for `QueryBridge::{reset_session, reset_session_local, attach_realtime, detach_realtime}` (`348/348` tests across `store`/`query`/`query-view`, `clippy -D warnings` clean).
+
+---
+
 ## Wave 4A — Multi-Split Bundle Isolation, `EmittedScrollGuard` & `VirtualGrid2D` RTL, Callsite Child Scopes & Shared Chrome CDP
 
 - **Multi-split bundle isolation (`packages/tools/web-pack`, `packages/backends/web-runtime`)**: isolated every WASM and JS split bundle inside `document.__nvHost._bundles` via shared `HOST_SPLIT_PREAMBLE_JS` / `HOST_SPLIT_DISPATCHER_JS`, per-bundle `nvSelfBundleId(host)` scoping, `new Map` chunk/SRI registries (hardened for `"__proto__"` chunk IDs), `readyTargets` parity across unscoped calls, `sharedTask` rejection handling, boot-failure bundle cleanup, and `js_string_literal` escaping — verified with live Node.js WASM+WASM, JS+JS, and mixed WASM+JS multi-bundle suites.

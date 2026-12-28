@@ -6,10 +6,12 @@ use nativeview_query::{
     BoundaryHookRecord, QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared,
 };
 use nativeview_reactive::{
-    create_effect, on_cleanup, untrack, ScopeId, StoredValue, SuspendGuard, Trigger,
+    create_effect, current_scope_id, on_cleanup, untrack, ScopeId, StoredValue, SuspendGuard, Task,
+    Trigger,
 };
 use nativeview_rpc::{encode_args, CborCodec, CodecError, Procedure, Query, RpcCodec, RpcError};
 
+use super::poll::{cancel_poll_task, normalized_poll_interval, reconcile_poll_task, PollTaskKey};
 use crate::bridge::{consume_bridge, QueryBridge};
 use crate::suspense::BoundaryQuerySet;
 
@@ -38,6 +40,7 @@ impl ReaderSuspenseEntry {
 
 pub(super) struct QueryHookState<T, E> {
     pub(super) bridge: QueryBridge,
+    pub(super) owner_scope: ScopeId,
     pub(super) bound: Option<BoundSlot>,
     pub(super) bind_error: Option<Shared<RpcError<E>>>,
     pub(super) rebind_trigger: Trigger,
@@ -49,6 +52,7 @@ pub(super) struct QueryHookState<T, E> {
     pub(super) external_wait_seq: Option<u32>,
     pub(super) previous_data: Option<Shared<T>>,
     pub(super) readers: Vec<ReaderSuspenseEntry>,
+    pub(super) poll_task: Option<(PollTaskKey, Task)>,
 }
 
 impl<T, E> QueryHookState<T, E> {
@@ -148,41 +152,48 @@ pub(super) fn unbind_slot(bridge: &QueryBridge, old: BoundSlot, was_enabled: boo
 }
 
 pub(super) fn set_enabled_inner<T, E>(state: StoredValue<QueryHookState<T, E>>, enabled: bool) {
-    let (bridge, handle_to_inc, handle_to_dec, old_guards, rebind_trig) = state.with_mut(|st| {
-        let cur_clear = st.bridge.client().clear_epoch();
-        if st.last_clear_epoch != cur_clear {
-            st.last_clear_epoch = cur_clear;
-            st.previous_data = None;
-        }
-        if st.enabled == enabled {
-            return (st.bridge.clone(), None, None, Vec::new(), None);
-        }
-        st.enabled = enabled;
-        st.options.enabled = enabled;
-        st.fetched_for_key = false;
-        st.external_wait_seq = None;
-        if enabled {
-            let inc = st.bound.as_ref().map(|b| b.handle);
-            (
-                st.bridge.clone(),
-                inc,
-                None,
-                Vec::new(),
-                Some(st.rebind_trigger),
-            )
-        } else {
-            let dec = st.bound.as_ref().map(|b| b.handle);
-            let guards = st.release_all_suspend_guards();
-            (
-                st.bridge.clone(),
-                None,
-                dec,
-                guards,
-                Some(st.rebind_trigger),
-            )
-        }
-    });
+    let (bridge, handle_to_inc, handle_to_dec, old_guards, old_poll, rebind_trig) =
+        state.with_mut(|st| {
+            let cur_clear = st.bridge.client().clear_epoch();
+            if st.last_clear_epoch != cur_clear {
+                st.last_clear_epoch = cur_clear;
+                st.previous_data = None;
+            }
+            if st.enabled == enabled {
+                return (st.bridge.clone(), None, None, Vec::new(), None, None);
+            }
+            st.enabled = enabled;
+            st.options.enabled = enabled;
+            st.fetched_for_key = false;
+            st.external_wait_seq = None;
+            if enabled {
+                let inc = st.bound.as_ref().map(|b| b.handle);
+                (
+                    st.bridge.clone(),
+                    inc,
+                    None,
+                    Vec::new(),
+                    None,
+                    Some(st.rebind_trigger),
+                )
+            } else {
+                let dec = st.bound.as_ref().map(|b| b.handle);
+                let guards = st.release_all_suspend_guards();
+                let poll = st.poll_task.take().map(|(_, t)| t);
+                (
+                    st.bridge.clone(),
+                    None,
+                    dec,
+                    guards,
+                    poll,
+                    Some(st.rebind_trigger),
+                )
+            }
+        });
     drop(old_guards);
+    if let Some(task) = old_poll {
+        task.cancel();
+    }
     if let Some(handle) = handle_to_inc {
         bridge.client().adjust_slot_enabled(handle, false, true);
         bridge.inc_slot_enabled(handle.slot);
@@ -212,6 +223,7 @@ pub(super) fn rebind_option_ref_inner<P>(
         ContinueRebind,
         Noop,
         ToggleEnabled(bool),
+        UpdatePoll(Option<Task>, Option<Trigger>),
     }
     let same_key = state.with_mut(|st| {
         if st.last_clear_epoch != cur_clear {
@@ -230,9 +242,15 @@ pub(super) fn rebind_option_ref_inner<P>(
             st.previous_data = None;
         }
         let prev_enabled = st.enabled;
+        let prev_poll = normalized_poll_interval(st.options);
         st.options = options;
         if prev_enabled != options.enabled {
             SameKeyAction::ToggleEnabled(options.enabled)
+        } else if prev_poll != normalized_poll_interval(options) {
+            SameKeyAction::UpdatePoll(
+                st.poll_task.take().map(|(_, t)| t),
+                st.enabled.then_some(st.rebind_trigger),
+            )
         } else {
             SameKeyAction::Noop
         }
@@ -243,23 +261,44 @@ pub(super) fn rebind_option_ref_inner<P>(
             set_enabled_inner(state, next);
             return;
         }
+        SameKeyAction::UpdatePoll(old_poll, trig) => {
+            if let Some(task) = old_poll {
+                task.cancel();
+            }
+            if let Some(trig) = trig {
+                trig.notify();
+            }
+            return;
+        }
         SameKeyAction::ContinueRebind => {}
     }
 
-    let (old_bound, was_enabled, old_data, old_guards, rebind_trig) = state.with_mut(|st| {
-        let clear_fresh = st.last_clear_epoch == cur_clear;
-        let prev = if options.keep_previous_data && clear_fresh {
-            st.bound
-                .as_ref()
-                .and_then(|b| st.bridge.client().read::<P>(b.handle).data)
-                .or_else(|| st.previous_data.as_ref().map(Shared::clone))
-        } else {
-            None
-        };
-        let guards = st.clear_readers_for_rebind();
-        (st.bound.take(), st.enabled, prev, guards, st.rebind_trigger)
-    });
+    let (old_bound, was_enabled, old_data, old_guards, old_poll, rebind_trig) =
+        state.with_mut(|st| {
+            let clear_fresh = st.last_clear_epoch == cur_clear;
+            let prev = if options.keep_previous_data && clear_fresh {
+                st.bound
+                    .as_ref()
+                    .and_then(|b| st.bridge.client().read::<P>(b.handle).data)
+                    .or_else(|| st.previous_data.as_ref().map(Shared::clone))
+            } else {
+                None
+            };
+            let guards = st.clear_readers_for_rebind();
+            let poll = st.poll_task.take().map(|(_, t)| t);
+            (
+                st.bound.take(),
+                st.enabled,
+                prev,
+                guards,
+                poll,
+                st.rebind_trigger,
+            )
+        });
     drop(old_guards);
+    if let Some(task) = old_poll {
+        task.cancel();
+    }
 
     let (bound, inv_ver, bind_error) = match (args, encoded_res) {
         (Some(a), Some(Ok(_))) => match bind_slot::<P>(&bridge, a, options, options.enabled) {
@@ -326,6 +365,7 @@ where
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     let bridge = consume_bridge();
+    let owner_scope = current_scope_id();
     let initial_clear_epoch = bridge.client().clear_epoch();
     let (bound, last_invalidation_ver, bind_error) = match args {
         Some(a) => match bind_slot::<P>(&bridge, a, options, options.enabled) {
@@ -338,6 +378,7 @@ where
 
     let state = StoredValue::new(QueryHookState {
         bridge,
+        owner_scope,
         bound,
         bind_error,
         rebind_trigger,
@@ -349,14 +390,25 @@ where
         external_wait_seq: None,
         previous_data: None,
         readers: Vec::new(),
+        poll_task: None,
     });
 
     on_cleanup(move || {
-        if let Ok((bridge, old_bound, was_enabled, guards)) = state.try_write(|st| {
+        if let Ok((bridge, old_bound, was_enabled, guards, old_poll)) = state.try_write(|st| {
             let guards = st.drain_all_readers();
-            (st.bridge.clone(), st.bound.take(), st.enabled, guards)
+            let poll = st.poll_task.take().map(|(_, t)| t);
+            (
+                st.bridge.clone(),
+                st.bound.take(),
+                st.enabled,
+                guards,
+                poll,
+            )
         }) {
             drop(guards);
+            if let Some(task) = old_poll {
+                task.cancel();
+            }
             if let Some(old) = old_bound {
                 unbind_slot(&bridge, old, was_enabled);
             }
@@ -418,6 +470,7 @@ where
                         st.previous_data = None;
                     });
                 }
+                cancel_poll_task(state);
             });
             return;
         };
@@ -439,6 +492,7 @@ where
                 external_wait_seq = None;
             }
             if !enabled {
+                cancel_poll_task(state);
                 return;
             }
             let snap = bridge.client().read::<P>(handle);
@@ -484,6 +538,7 @@ where
                     st.last_invalidation_ver = snap.invalidation_version;
                 });
             }
+            reconcile_poll_task::<P>(state);
         });
     });
 }

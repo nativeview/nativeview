@@ -95,6 +95,7 @@ pub(super) fn map_options(opts: &SpecQueryOptions, defaults: CoreQueryOptions) -
         refetch_on_reconnect: opts.refetch_on_reconnect,
         keep_previous_data: defaults.keep_previous_data,
         enabled: opts.enabled.unwrap_or(true),
+        poll_interval_ms: defaults.poll_interval_ms,
     }
 }
 

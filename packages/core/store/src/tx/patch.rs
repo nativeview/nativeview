@@ -14,6 +14,7 @@ use super::{writer_at, TxCore};
 
 const VISUAL_TABLE_KEY: TableKey = Key64::of("nv.visual");
 const TYPOGRAPHY_TABLE_KEY: TableKey = Key64::of("nv.typography");
+type BlockedMasksFn<'a> = &'a mut dyn FnMut(TableKey, &mut [u32; MAX_TABLE_WORDS]);
 const UNINIT_WORD: u8 = u8::MAX;
 const NONE_WORD: u8 = u8::MAX - 1;
 
@@ -187,7 +188,7 @@ impl TxCore<'_> {
         id: NodeId,
         patch: RowPatchView<'_>,
         fallback_palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
-        mut blocked_masks: Option<&mut dyn FnMut(TableKey, &mut [u32; MAX_TABLE_WORDS])>,
+        mut blocked_masks: Option<BlockedMasksFn<'_>>,
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
 
@@ -443,7 +444,7 @@ impl TxCore<'_> {
         id: NodeId,
         prev: RowPatchView<'_>,
         next: Option<RowPatchView<'_>>,
-        mut blocked_masks: Option<&mut dyn FnMut(TableKey, &mut [u32; MAX_TABLE_WORDS])>,
+        mut blocked_masks: Option<BlockedMasksFn<'_>>,
         mut can_detach: Option<&mut dyn FnMut(TableKey) -> bool>,
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");

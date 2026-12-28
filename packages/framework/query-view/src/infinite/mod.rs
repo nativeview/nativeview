@@ -21,8 +21,8 @@ use nativeview_rpc::{CborCodec, Procedure, Query, RpcCodec, RpcError};
 use nativeview_view::IntoProp;
 
 use self::state::{
-    release_retained_slots, run_edge_fetch, run_refetch_window, sync_clear_if_needed,
-    ExtractPageFn, InfiniteHookState, MakeArgsFn, RetainedSlot,
+    reconcile_infinite_poll_task, release_retained_slots, run_edge_fetch, run_refetch_window,
+    sync_clear_if_needed, ExtractPageFn, InfiniteHookState, MakeArgsFn, RetainedSlot,
 };
 use crate::bridge::consume_bridge;
 
@@ -429,6 +429,7 @@ where
         next_task: None,
         prev_task: None,
         refetch_task: None,
+        poll_task: None,
     });
 
     on_cleanup(move || {
@@ -535,10 +536,12 @@ where
                     if reload_after_clear {
                         run_edge_fetch(state, PageDirection::Next);
                     }
+                    reconcile_infinite_poll_task(state);
                     return;
                 }
                 if reload_after_clear {
                     run_edge_fetch(state, PageDirection::Next);
+                    reconcile_infinite_poll_task(state);
                     return;
                 }
                 if changed_data {
@@ -565,6 +568,7 @@ where
                         p.cancel();
                     }
                 }
+                reconcile_infinite_poll_task(state);
             });
         });
     }

@@ -158,9 +158,9 @@ class RuntimeSession {
         api_->set_paragraph_placeholder_measurer(handle_, layout_placeholders, ctx));
   }
 
-  /// Restores the built-in heuristic paragraph measurer (and clears any placeholder callback).
+  /// Restores the built-in heuristic paragraph measurer (and clears any placeholder callback
+  /// inside `rt_set_paragraph_measurer`, triggering a single invalidation).
   [[nodiscard]] NvRuntimeStatus clear_paragraph_measurer() noexcept {
-    (void)set_paragraph_placeholder_measurer(nullptr, nullptr);
     return set_paragraph_measurer(nullptr, nullptr, nullptr);
   }
 

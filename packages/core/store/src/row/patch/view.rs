@@ -386,7 +386,7 @@ fn apply_ops_iter_with_palette<T: NvTable>(
         if effective_clear != 0 {
             let effective_set = op.set_bits() & effective_clear;
             out[0] = WordMask(effective_clear).apply(out[0], effective_set);
-            if let Some(wm) = written_masks.as_deref_mut()
+            if let Some(wm) = written_masks
                 && !wm.is_empty()
             {
                 wm[0] |= effective_clear;

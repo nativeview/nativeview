@@ -129,6 +129,14 @@ impl DirtyList {
     pub(crate) fn clear(&mut self) {
         self.len = 0;
     }
+
+    #[inline]
+    pub(crate) fn clear_bounded(&mut self, max_keep: usize) {
+        self.len = 0;
+        if self.buf.capacity() > max_keep {
+            self.buf = Vec::new();
+        }
+    }
 }
 
 /// Mutable access to one row of one table for one node, tracking dirty words and node effects.

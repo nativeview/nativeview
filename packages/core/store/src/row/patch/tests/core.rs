@@ -505,8 +505,8 @@ fn const_patch_buf_builds_validated_words_at_compile_time() {
     const HAS_SEM: bool = RowPatch::words_have_semantic_colors(&WORDS);
     const VIEW: RowPatchView<'static> = RowPatchView::from_validated_words(&WORDS);
 
-    assert!(VALID);
-    assert!(HAS_SEM);
+    const { assert!(VALID) };
+    const { assert!(HAS_SEM) };
     assert_eq!(VIEW.table_count(), 1);
     assert_eq!(VIEW.get_prop(PatchBox::WIDTH), Some(Length::points(48.0)));
     assert_eq!(VIEW.get_prop(PatchBox::ALIGN), Some(PatchAlign::Center));

@@ -102,6 +102,9 @@ pub struct QueryOptions {
     pub keep_previous_data: bool,
     /// When `false`, the query stays idle and does not automatically fetch until enabled (default: `true`).
     pub enabled: bool,
+    /// Optional periodic background refetch interval in milliseconds (`None` or `Some(0)` disables
+    /// polling). Honored by reactive client hooks while mounted and enabled.
+    pub poll_interval_ms: Option<u64>,
 }
 
 impl Default for QueryOptions {
@@ -116,6 +119,7 @@ impl Default for QueryOptions {
             refetch_on_reconnect: true,
             keep_previous_data: false,
             enabled: true,
+            poll_interval_ms: None,
         }
     }
 }
@@ -177,6 +181,17 @@ impl QueryOptions {
     #[inline]
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Sets an opt-in periodic refetch interval in milliseconds (`None` or `Some(0)` disables
+    /// polling).
+    #[inline]
+    pub const fn poll_interval_ms(mut self, ms: Option<u64>) -> Self {
+        self.poll_interval_ms = match ms {
+            Some(0) | None => None,
+            Some(v) => Some(v),
+        };
         self
     }
 

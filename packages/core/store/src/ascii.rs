@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn stack_str_truncates_at_char_boundaries() {
         let mut s = StackStr::<5>::new();
-        write!(s, "ab{}", 'é').unwrap();
+        write!(s, "abé").unwrap();
         assert_eq!(s.as_str(), "abé");
         write!(s, "é").unwrap();
         assert_eq!(s.as_str(), "abé");

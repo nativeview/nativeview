@@ -47,6 +47,18 @@ pub(super) struct BridgeSlots {
     pub(super) outbox_flusher_task: Option<Task>,
     pub(super) on_unauthorized: Option<UiUnauthorizedCallback>,
     pub(super) on_remote_clear: Option<UiRemoteClearCallback>,
+    pub(super) pending_off_frame_cancels: Vec<Task>,
+    pub(super) pending_off_frame_triggers: Vec<Trigger>,
+    pub(super) pending_arm_coalesce: bool,
+}
+
+/// Sleeps for `rem` milliseconds using `sleep`, chunking values above `u32::MAX` cleanly.
+pub(crate) async fn sleep_u64_ms(sleep: &SleepHandle, mut rem: u64) {
+    while rem > 0 {
+        let step = rem.min(u64::from(u32::MAX)) as u32;
+        sleep.sleep_ms(step).await;
+        rem -= u64::from(step);
+    }
 }
 
 struct SlotTaskGuard {
@@ -149,6 +161,9 @@ impl QueryBridge {
                 outbox_flusher_task: None,
                 on_unauthorized,
                 on_remote_clear,
+                pending_off_frame_cancels: Vec::new(),
+                pending_off_frame_triggers: Vec::new(),
+                pending_arm_coalesce: false,
             })),
         }
     }
@@ -423,7 +438,7 @@ impl QueryBridge {
     pub fn flush_dirty_slots(&self) -> usize {
         let mut did_remote_clear = false;
         let mut min_known_remote = 0u64;
-        let (mut to_notify, cleared_tasks, did_clear, arm_coalesce_rt) = loop {
+        let (mut to_notify, cleared_tasks, off_frame_cancels, did_clear, arm_coalesce_rt) = loop {
             while self.drain_pending_remote_clear(min_known_remote) {
                 did_remote_clear = true;
                 min_known_remote = 0;
@@ -461,9 +476,15 @@ impl QueryBridge {
             } else {
                 (Vec::new(), false)
             };
+            let off_frame_cancels = if slots.pending_off_frame_cancels.is_empty() {
+                Vec::new()
+            } else {
+                core::mem::take(&mut slots.pending_off_frame_cancels)
+            };
             let rt_dirty = self.realtime_dirty.load(Ordering::Acquire)
                 && self.realtime_dirty.swap(false, Ordering::AcqRel);
-            let arm_coalesce_rt = if rt_dirty
+            let want_arm_coalesce = core::mem::replace(&mut slots.pending_arm_coalesce, false);
+            let arm_coalesce_rt = if (rt_dirty || want_arm_coalesce)
                 && slots.coalesce_task.is_none()
                 && let Some(ref rt) = slots.realtime
                 && rt.coalesce_ms() > 0
@@ -478,9 +499,15 @@ impl QueryBridge {
                 dirty_buf,
                 to_notify_buf,
                 entities,
+                pending_off_frame_triggers,
                 ..
             } = &mut *slots;
             to_notify_buf.clear();
+            for trig in pending_off_frame_triggers.drain(..) {
+                if !did_clear || trig != self.clear_trigger {
+                    push_unique_trigger(to_notify_buf, trig);
+                }
+            }
             for &(slot, ver) in dirty_buf.iter() {
                 triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
@@ -494,11 +521,15 @@ impl QueryBridge {
             break (
                 core::mem::take(to_notify_buf),
                 cleared_tasks,
+                off_frame_cancels,
                 did_clear,
                 arm_coalesce_rt,
             );
         };
 
+        for task in off_frame_cancels {
+            task.cancel();
+        }
         for entry in cleared_tasks {
             entry.task.cancel();
         }

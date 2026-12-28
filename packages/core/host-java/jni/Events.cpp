@@ -105,9 +105,8 @@ constexpr const char* kParagraphViewAttachSig =
 
 /// Binds `para`'s flat POD slices (`text`, `runs`, `font_families_slab`, `font_settings`) onto
 /// `m.view_obj` via cached zero-copy `DirectByteBuffer`s (zero C++ heap allocations, zero JVM
-/// arrays/strings). When `para.text` sits inside `para.font_families_slab` (the common
-/// `NodeStore::text_slab` path), `text` aliases `families_buf` at a byte offset with zero extra
-/// `NewDirectByteBuffer` calls across distinct text nodes.
+/// arrays/strings). When `para.text` sits inside `para.font_families_slab`, `text` aliases
+/// `families_buf` at a byte offset without a second `NewDirectByteBuffer`.
 bool attach_paragraph_view(JNIEnv* env, nv::android::JavaMeasurer& m, const NvTextParagraphView& para) {
   const uint32_t run_count = (para.runs != nullptr) ? para.run_count : 0u;
   const uint32_t setting_count = (para.font_settings != nullptr) ? para.font_setting_count : 0u;
@@ -485,19 +484,18 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasu
   jobject prev_view = std::exchange(s->measurer.view_obj, view_global);
   jmethodID prev_attach = std::exchange(s->measurer.view_attach, view_attach);
   jmethodID prev_detach = std::exchange(s->measurer.view_detach, view_detach);
+  const bool has_ph = ph_mid != nullptr;
+  if (prev_target == nullptr && has_ph) (void)s->session.set_paragraph_placeholder_measurer(&on_layout_placeholders, s);
   const NvRuntimeStatus st = s->session.set_paragraph_measurer(&on_measure, &on_hit_test, s);
   if (st != NV_RUNTIME_OK) {
-    s->measurer.target = prev_target;
-    s->measurer.measure_view_method = prev_measure;
-    s->measurer.hit_test_view_method = prev_hit;
-    s->measurer.layout_placeholders_view_method = prev_ph;
-    s->measurer.view_obj = prev_view;
-    s->measurer.view_attach = prev_attach;
-    s->measurer.view_detach = prev_detach;
-    env->DeleteGlobalRef(global);
-    env->DeleteGlobalRef(view_global);
+    if (prev_target == nullptr && has_ph) (void)s->session.set_paragraph_placeholder_measurer(nullptr, nullptr);
+    s->measurer.target = prev_target; s->measurer.measure_view_method = prev_measure;
+    s->measurer.hit_test_view_method = prev_hit; s->measurer.layout_placeholders_view_method = prev_ph;
+    s->measurer.view_obj = prev_view; s->measurer.view_attach = prev_attach; s->measurer.view_detach = prev_detach;
+    env->DeleteGlobalRef(global); env->DeleteGlobalRef(view_global);
   } else {
-    (void)s->session.set_paragraph_placeholder_measurer(ph_mid != nullptr ? &on_layout_placeholders : nullptr, s);
+    if (prev_target != nullptr && has_ph != (prev_ph != nullptr))
+      (void)s->session.set_paragraph_placeholder_measurer(has_ph ? &on_layout_placeholders : nullptr, s);
     s->measurer.release_buffers(env);
     if (prev_target != nullptr) env->DeleteGlobalRef(prev_target);
     if (prev_view != nullptr) env->DeleteGlobalRef(prev_view);

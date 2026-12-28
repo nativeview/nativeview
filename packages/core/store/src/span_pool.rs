@@ -240,6 +240,27 @@ impl<T: Copy + Default> SpanPool<T> {
         Ok(())
     }
 
+    /// Clears all spans and free lists while retaining the backing slab allocation (up to
+    /// `max_keep_elems` elements) and bounding per-class free-list capacities so repeated replica
+    /// resets keep stable slab addresses without retaining post-spike bookkeeping heap.
+    pub(crate) fn clear_keep_capacity(&mut self, max_keep_elems: usize) {
+        const MAX_KEEP_FREE_LIST: usize = 1_024;
+        if self.data.capacity() > max_keep_elems {
+            self.data = Vec::new();
+        } else {
+            self.data.clear();
+        }
+        for f in &mut self.free {
+            f.clear();
+            if f.capacity() > MAX_KEEP_FREE_LIST {
+                f.shrink_to_fit();
+            }
+        }
+        self.live = 0;
+        self.live_cap = 0;
+        self.bump_epoch();
+    }
+
     fn alloc(&mut self, len: u32) -> u32 {
         assert!(len <= MAX_SPAN_LEN, "SpanPool: span length {len} exceeds MAX_SPAN_LEN");
         let class = class_of(len) as usize;
@@ -453,6 +474,13 @@ impl StrArena {
     #[inline]
     pub(crate) fn free(&mut self, span: StrSpan) {
         self.0.free(span);
+    }
+
+    /// Clears all strings while keeping the backing UTF-8 slab allocation up to `max_keep_bytes`
+    /// and monotonically bumping `epoch`.
+    #[inline]
+    pub(crate) fn clear_keep_capacity(&mut self, max_keep_bytes: usize) {
+        self.0.clear_keep_capacity(max_keep_bytes);
     }
 }
 

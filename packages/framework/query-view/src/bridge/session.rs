@@ -9,7 +9,7 @@ use nativeview_query::{
     RealtimeBridge, RealtimeBridgeConfig, RealtimeDecoder, RealtimeSource, Shared,
     UnauthorizedEvent,
 };
-use nativeview_reactive::{notify_triggers, Task};
+use nativeview_reactive::{notify_triggers, Task, Trigger};
 
 use crate::entities::bridge::push_unique_trigger;
 
@@ -76,6 +76,78 @@ impl Drop for CoalesceTaskGuard {
 }
 
 impl QueryBridge {
+    /// Returns `true` iff this thread is currently entered inside the owning `ReactiveRuntime`
+    /// and the provider has not been disposed.
+    #[inline]
+    pub(super) fn is_in_owner_runtime(&self) -> bool {
+        self.clear_trigger.is_alive()
+    }
+
+    pub(super) fn cancel_or_queue_task(&self, task: Task) {
+        if self.is_in_owner_runtime() {
+            task.cancel();
+        } else {
+            let wake = {
+                let mut slots = self.slots.borrow_mut();
+                if slots.alive {
+                    slots.pending_off_frame_cancels.push(task);
+                    true
+                } else {
+                    false
+                }
+            };
+            if wake {
+                self.surface_waker.wake();
+            }
+        }
+    }
+
+    pub(super) fn cancel_or_queue_tasks(&self, tasks: impl IntoIterator<Item = Task>) {
+        if self.is_in_owner_runtime() {
+            for task in tasks {
+                task.cancel();
+            }
+        } else {
+            let wake = {
+                let mut slots = self.slots.borrow_mut();
+                if slots.alive {
+                    let prev_len = slots.pending_off_frame_cancels.len();
+                    slots.pending_off_frame_cancels.extend(tasks);
+                    slots.pending_off_frame_cancels.len() > prev_len
+                } else {
+                    false
+                }
+            };
+            if wake {
+                self.surface_waker.wake();
+            }
+        }
+    }
+
+    pub(super) fn notify_or_queue_triggers(&self, triggers: &[Trigger]) {
+        if triggers.is_empty() {
+            return;
+        }
+        if self.is_in_owner_runtime() {
+            notify_triggers(triggers);
+        } else {
+            let wake = {
+                let mut slots = self.slots.borrow_mut();
+                if slots.alive {
+                    for &trig in triggers {
+                        push_unique_trigger(&mut slots.pending_off_frame_triggers, trig);
+                    }
+                    true
+                } else {
+                    false
+                }
+            };
+            if wake {
+                self.surface_waker.wake();
+            }
+        }
+    }
+
     pub(super) fn set_outbox_flusher_task(&self, task: Task) {
         let prev = self.slots.borrow_mut().outbox_flusher_task.replace(task);
         if let Some(old) = prev {
@@ -94,10 +166,13 @@ impl QueryBridge {
             old_flusher,
             old_unauth_cb,
             old_remote_clear_cb,
+            pending_cancels,
         ) = {
             let mut slots = self.slots.borrow_mut();
             slots.alive = false;
             slots.enabled_counts.clear();
+            slots.pending_off_frame_triggers.clear();
+            slots.pending_arm_coalesce = false;
             (
                 slots.triggers.drain_all(),
                 slots.entities.drain_all_triggers(),
@@ -108,6 +183,7 @@ impl QueryBridge {
                 slots.outbox_flusher_task.take(),
                 slots.on_unauthorized.take(),
                 slots.on_remote_clear.take(),
+                core::mem::take(&mut slots.pending_off_frame_cancels),
             )
         };
         self.realtime_dirty.store(false, Ordering::Release);
@@ -116,6 +192,9 @@ impl QueryBridge {
         let _ = drain_unauth_events(&self.pending_unauth);
         drop(old_unauth_cb);
         drop(old_remote_clear_cb);
+        for task in pending_cancels {
+            task.cancel();
+        }
         if let Some(task) = old_coalesce {
             task.cancel();
         }
@@ -194,7 +273,7 @@ impl QueryBridge {
         if rt.coalesce_ms() > 0 && rt.has_pending_coalesced() {
             self.arm_coalesce_timer(&rt);
         }
-        self.realtime_trigger.notify();
+        self.notify_or_queue_triggers(&[self.realtime_trigger]);
         rt
     }
 
@@ -207,6 +286,7 @@ impl QueryBridge {
     fn detach_realtime_inner(&self, notify: bool) {
         let (old_rt, old_tok, old_coalesce, alive) = {
             let mut slots = self.slots.borrow_mut();
+            slots.pending_arm_coalesce = false;
             (
                 slots.realtime.take(),
                 slots.realtime_wake_token.take(),
@@ -216,7 +296,7 @@ impl QueryBridge {
         };
         self.realtime_dirty.store(false, Ordering::Release);
         if let Some(task) = old_coalesce {
-            task.cancel();
+            self.cancel_or_queue_task(task);
         }
         if let Some(rt) = old_rt {
             if let Some(tok) = old_tok {
@@ -225,13 +305,28 @@ impl QueryBridge {
             rt.close();
         }
         if notify && alive {
-            self.realtime_trigger.notify();
+            self.notify_or_queue_triggers(&[self.realtime_trigger]);
         }
     }
 
     pub(super) fn arm_coalesce_timer(&self, rt: &RealtimeBridge) {
         let delay_ms = rt.coalesce_ms();
         if delay_ms == 0 {
+            return;
+        }
+        if !self.is_in_owner_runtime() {
+            let wake = {
+                let mut slots = self.slots.borrow_mut();
+                if slots.alive {
+                    slots.pending_arm_coalesce = true;
+                    true
+                } else {
+                    false
+                }
+            };
+            if wake {
+                self.surface_waker.wake();
+            }
             return;
         }
         let seq = {
@@ -292,6 +387,7 @@ impl QueryBridge {
             if !slots.alive {
                 return;
             }
+            slots.pending_arm_coalesce = false;
             let rt = slots.realtime.take();
             let rt_tok = slots.realtime_wake_token.take();
             let coalesce = slots.coalesce_task.take().map(|(_, t)| t);
@@ -310,7 +406,7 @@ impl QueryBridge {
         self.clear_pending_remote_epoch_if(self.pending_remote_clear_epoch.load(Ordering::Acquire));
         let _ = drain_unauth_events(&self.pending_unauth);
         if let Some(task) = old_coalesce {
-            task.cancel();
+            self.cancel_or_queue_task(task);
         }
         if let Some(rt) = old_rt {
             if let Some(tok) = old_rt_tok {
@@ -318,9 +414,7 @@ impl QueryBridge {
             }
             rt.close();
         }
-        for entry in active_tasks {
-            entry.task.cancel();
-        }
+        self.cancel_or_queue_tasks(active_tasks.into_iter().map(|e| e.task));
 
         if broadcast {
             self.client.clear();
@@ -351,7 +445,7 @@ impl QueryBridge {
         };
 
         if alive {
-            notify_triggers(&triggers_to_notify);
+            self.notify_or_queue_triggers(&triggers_to_notify);
         }
     }
 

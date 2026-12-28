@@ -275,11 +275,6 @@ impl ResourceStore {
     }
 
     #[cfg(test)]
-    pub(crate) fn entries_cap(&self) -> usize {
-        self.entries.capacity()
-    }
-
-    #[cfg(test)]
     pub(crate) fn free_len(&self) -> usize {
         self.free.len()
     }

@@ -70,6 +70,7 @@ where
     pub(super) next_task: Option<Task>,
     pub(super) prev_task: Option<Task>,
     pub(super) refetch_task: Option<Task>,
+    pub(super) poll_task: Option<(u64, u64, Task)>,
 }
 
 impl<P, Item, C> InfiniteHookState<P, Item, C>
@@ -77,7 +78,7 @@ where
     P: Procedure<Effect = Query> + 'static,
     C: Clone + PartialEq + 'static,
 {
-    pub(super) fn take_all_tasks(&mut self) -> Vec<Task> {
+    pub(super) fn take_fetch_tasks(&mut self) -> Vec<Task> {
         let mut out = Vec::new();
         if let Some(t) = self.next_task.take() {
             out.push(t);
@@ -92,6 +93,14 @@ where
             if let Some(t) = slot.refresh_task.take() {
                 out.push(t);
             }
+        }
+        out
+    }
+
+    pub(super) fn take_all_tasks(&mut self) -> Vec<Task> {
+        let mut out = self.take_fetch_tasks();
+        if let Some((_, _, t)) = self.poll_task.take() {
+            out.push(t);
         }
         out
     }
@@ -301,7 +310,7 @@ where
         }
         let target_pages = st.store.page_count().max(1);
         let (ticket, first_cursor) = st.store.begin_fetch(PageDirection::Refetch)?;
-        let superseded = st.take_all_tasks();
+        let superseded = st.take_fetch_tasks();
         let query_opts = st.store.options().query_options.enabled(st.enabled);
         Some((
             st.bridge.clone(),
@@ -485,5 +494,90 @@ fn reconcile_retained_external_writes<P, Item, C>(
                 let _ = store.replace_page_in_place(&slot.cursor, (extract)(data.as_ref()));
             }
         }
+    }
+}
+
+pub(super) fn reconcile_infinite_poll_task<P, Item, C>(
+    state: StoredValue<InfiniteHookState<P, Item, C>>,
+) where
+    P: Procedure<Effect = Query> + 'static,
+    Item: 'static,
+    C: Clone + PartialEq + 'static,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    let desired = state
+        .try_with(|st| {
+            if !st.enabled || st.bridge.client().mode() != QueryMode::Client {
+                return None;
+            }
+            let interval_ms = st.store.options().query_options.poll_interval_ms.filter(|&ms| ms > 0)?;
+            let clear_epoch = st.bridge.client().clear_epoch();
+            Some((interval_ms, clear_epoch, st.bridge.clone(), st.owner_scope))
+        })
+        .ok()
+        .flatten();
+
+    let Some((interval_ms, clear_epoch, bridge, owner_scope)) = desired else {
+        let old = state
+            .try_write(|st| st.poll_task.take().map(|(_, _, t)| t))
+            .ok()
+            .flatten();
+        if let Some(task) = old {
+            task.cancel();
+        }
+        return;
+    };
+
+    let already_running = state
+        .try_with(|st| {
+            st.poll_task
+                .as_ref()
+                .is_some_and(|(ms, ep, t)| *ms == interval_ms && *ep == clear_epoch && t.is_alive())
+        })
+        .unwrap_or(false);
+    if already_running {
+        return;
+    }
+
+    let sleep = bridge.sleep_handle();
+    let task = spawn_in_scope(owner_scope, async move {
+        loop {
+            crate::bridge::sleep_u64_ms(&sleep, interval_ms).await;
+            let action = state
+                .try_with(|st| {
+                    if !st.enabled || st.bridge.client().mode() != QueryMode::Client {
+                        return None;
+                    }
+                    if st.bridge.client().clear_epoch() != clear_epoch {
+                        return None;
+                    }
+                    if st.store.is_fetching() {
+                        return Some(None);
+                    }
+                    Some(Some(st.store.page_count() > 0))
+                })
+                .ok()
+                .flatten();
+            match action {
+                None => break,
+                Some(None) => {}
+                Some(Some(true)) => run_refetch_window(state),
+                Some(Some(false)) => run_edge_fetch(state, PageDirection::Next),
+            }
+        }
+    });
+
+    let prev = state
+        .try_write(|st| match task {
+            Some(t) => st
+                .poll_task
+                .replace((interval_ms, clear_epoch, t))
+                .map(|(_, _, old)| old),
+            None => st.poll_task.take().map(|(_, _, old)| old),
+        })
+        .ok()
+        .flatten();
+    if let Some(old) = prev {
+        old.cancel();
     }
 }

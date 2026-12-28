@@ -45,7 +45,7 @@ fn emit_op_header(out: &mut Vec<u8>, sub_op: u8, count: u32) -> usize {
     op_start
 }
 
-fn finish_op(out: &mut Vec<u8>, op_start: usize, ops: &mut u32) {
+fn finish_op(out: &mut [u8], op_start: usize, ops: &mut u32) {
     let words = ((out.len() - op_start) / 4 - 2) as u32;
     out[op_start + 4..op_start + 8].copy_from_slice(&words.to_le_bytes());
     *ops += 1;

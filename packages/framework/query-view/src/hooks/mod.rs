@@ -3,6 +3,7 @@
 //! `UseQuery::suspend`, `UseQuery::suspend_result`) with dependent queries (`enabled` /
 //! `Option<Args>`), `QueryClient::clear` synchronization, and RAII [`SuspendGuard`]s.
 
+mod poll;
 mod state;
 
 use core::marker::PhantomData;

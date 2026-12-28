@@ -178,14 +178,22 @@ impl WireDecoder {
             && tx.store().resources.slots() <= 1
             && tx.store().table_slots().next().is_none();
         if self.budget.begin_frame(frame, bytes.len(), fresh_store) {
-            // Account for any pre-reserved `NodeStore::nodes` capacity (e.g. caller invoked
-            // `reserve_for_frame0` before `apply`) so pre-sizing can never bypass `SessionBudget`.
-            let pre_reserved = tx
+            // Account for any pre-reserved `NodeStore::nodes` and retained `ResourceStore::entries`
+            // capacity (from `reserve_for_frame0` or `reset_replica`) against `SessionBudget`.
+            let pre_nodes = tx
                 .store()
                 .nodes_cap()
                 .saturating_sub(2)
                 .checked_mul(size_of::<crate::store::NodeRow>())
                 .ok_or(WireError::Budget)?;
+            let pre_entries = tx
+                .store()
+                .resources
+                .entries_cap()
+                .saturating_sub(1)
+                .checked_mul(crate::resource::ResourceStore::ENTRY_BYTES)
+                .ok_or(WireError::Budget)?;
+            let pre_reserved = pre_nodes.checked_add(pre_entries).ok_or(WireError::Budget)?;
             if pre_reserved > 0 {
                 self.budget.charge(pre_reserved)?;
             }

@@ -20,8 +20,8 @@ use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
 use crate::sizing::{
-    apply_indefinite_pct_height, preserve_scroll_child_intrinsic_size,
-    static_node_forms_containing_block,
+    apply_indefinite_pct_height, clipped_container_needs_scroll_overflow,
+    preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
 };
 
 impl YogaLayoutEngine {
@@ -102,6 +102,19 @@ impl YogaLayoutEngine {
         let (cleared, deferred_host) = apply_indefinite_pct_height(
             store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, &mut props, &mut ext,
         );
+        if clipped_container_needs_scroll_overflow(
+            store,
+            &self.top_layer,
+            self.active_root,
+            id,
+            layout.as_ref(),
+            visual.as_ref(),
+            scroll.as_ref(),
+            &props,
+            &ext,
+        ) {
+            ext.overflow = 2;
+        }
         entry.pct_height_indefinite = cleared;
         if !allow_deferred && size_override.is_none() {
             match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {

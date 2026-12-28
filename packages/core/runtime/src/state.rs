@@ -296,9 +296,7 @@ impl RuntimeInner {
         let had_live_nodes =
             replica_store.stats().live_nodes > 0 || state.metrics.live_nodes > 0;
         if (is_keyframe || frame_num == 1) && state.has_replica_state {
-            if had_live_nodes {
-                state.intrinsic_size_dirty = true;
-            }
+            if had_live_nodes { state.intrinsic_size_dirty = true; }
             Self::reset_replica_and_state(replica_store, state);
             state.merged_changes.copy_from(&state.empty_changes);
             *has_changes = false;
@@ -308,17 +306,13 @@ impl RuntimeInner {
         let apply_res = {
             let mut tx = replica_store.tx();
             let res = state.wire_decoder.apply(&mut tx, bytes);
-            if res.is_ok() {
-                tx.commit_into(&mut state.wire_changes);
-            }
+            if res.is_ok() { tx.commit_into(&mut state.wire_changes); }
             res
         };
         if let Err(err) = apply_res {
             // Discard mid-frame partial mutations immediately so `replica_store` and
             // `LaidOutScene` stay synchronized across `submit_nv02`, `AppFrame::Wire`, and pair.
-            if had_live_nodes {
-                state.intrinsic_size_dirty = true;
-            }
+            if had_live_nodes { state.intrinsic_size_dirty = true; }
             Self::reset_replica_and_state(replica_store, state);
             state.merged_changes.copy_from(&state.empty_changes);
             *has_changes = false;
@@ -344,7 +338,7 @@ impl RuntimeInner {
         state.metrics.live_nodes = 0;
         state.wire_decoder = WireDecoder::default();
         state.has_replica_state = false;
-        *replica_store = NodeStore::replica();
+        replica_store.reset_replica();
         replica_store.set_realization_order(state.realization_order.clone());
     }
 

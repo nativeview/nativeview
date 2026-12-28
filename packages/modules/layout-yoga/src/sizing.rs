@@ -7,7 +7,8 @@ use nativeview_layout::MAX_TREE_DEPTH;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
     Accessibility, AlignItems, AlignSelf, AriaRole, Display, FlexDirection, FlexWrap, Layout,
-    Overflow, Position, Scroll, ScrollAxes, TextContent, Transform, Visual,
+    LayoutRef, Overflow, Position, Scroll, ScrollAxes, ScrollRef, TextContent, Transform, Visual,
+    VisualRef,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -82,15 +83,16 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
         ScrollAxes::Both => true,
         ScrollAxes::None => false,
     });
+    let p_vis = store.try_row::<Visual>(parent);
     let scroll_main = has_scroll_table
-        || store.try_row::<Visual>(parent).is_some_and(|p_vis| {
-            if is_col {
-                matches!(p_vis.overflow_y(), Overflow::Scroll | Overflow::Auto)
-            } else {
-                matches!(p_vis.overflow_x(), Overflow::Scroll | Overflow::Auto)
-            }
+        || p_vis.as_ref().is_some_and(|v| {
+            let axis_ov = if is_col { v.overflow_y() } else { v.overflow_x() };
+            matches!(axis_ov, Overflow::Scroll | Overflow::Auto)
         });
-    if !scroll_main {
+    let clipped_col_main = !scroll_main
+        && is_col
+        && p_vis.as_ref().is_some_and(|v| matches!(v.overflow_y(), Overflow::Hidden | Overflow::Clip));
+    if !scroll_main && !clipped_col_main {
         return false;
     }
     let child_overflow_visible = store.try_row::<Scroll>(id).is_none()
@@ -104,7 +106,23 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
     if !child_overflow_visible {
         return false;
     }
-    let Some(l) = store.try_row::<Layout>(id) else {
+    let l = store.try_row::<Layout>(id);
+    if clipped_col_main {
+        if l.as_ref().is_some_and(|l| l.flex_grow() > 0.0) {
+            return false;
+        }
+        // Preserve CSS Flexbox §4.5 automatic `min-height: auto` for visible children carrying
+        // intrinsic text/paragraph content while letting empty fixed-height flex items shrink.
+        let has_text_intrinsic = store.is_inline_context_root(id)
+            || store
+                .children(id)
+                .iter()
+                .any(|&c| store.is_live(c) && store.is_inline_context_root(c));
+        if !has_text_intrinsic {
+            return false;
+        }
+    }
+    let Some(l) = l else {
         return true;
     };
     if l.aspect_ratio().is_some_and(|ar| ar.is_finite() && ar > 0.0) {
@@ -116,6 +134,77 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
         (l.width(), l.min_width())
     };
     main_size.is_auto() && l.flex_basis().is_auto() && min_main.is_auto()
+}
+
+/// Yoga only exempts `YGOverflowScroll` (never `YGOverflowHidden`) from constraining an
+/// auto-sized child's main-axis flex basis to `FitContent(parent_main_size)` in
+/// `computeFlexBasisForChild`, yet `YGOverflowScroll` also self-clamps a `FitContent` node to
+/// its parent's available space (`CalculateLayout.cpp:2022-2072`).
+///
+/// Promote a clipped container (`Hidden | Clip` along its main axis, without a `Scroll` table)
+/// to `YGOverflowScroll` ONLY when both axes avoid Yoga's `FitContent` self-clamping (checked
+/// after `apply_indefinite_pct_height` so indefinite `%` heights are already cleared).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn clipped_container_needs_scroll_overflow(
+    store: &NodeStore,
+    top_layer: &nativeview_layout::TopLayerIndex,
+    active_root: NodeId,
+    id: NodeId,
+    layout: Option<&LayoutRef<'_>>,
+    visual: Option<&VisualRef<'_>>,
+    scroll: Option<&ScrollRef<'_>>,
+    props: &NvYogaLayoutProps,
+    ext: &NvYogaLayoutExt,
+) -> bool {
+    if scroll.is_some() || ext.overflow >= 2 {
+        return false;
+    }
+    let Some(vis) = visual else {
+        return false;
+    };
+    let is_col = layout.is_none_or(|l| {
+        matches!(l.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
+    });
+    if is_col {
+        if !matches!(vis.overflow_y(), Overflow::Hidden | Overflow::Clip) || props.height_tag == 0 {
+            return false;
+        }
+        if props.width_tag != 0 || id == active_root {
+            return true;
+        }
+        if matches!(ext.position_mode, 1 | 2) || props.max_width_tag != 0 {
+            return false;
+        }
+        let Some(p) = layout_parent_of(store, top_layer, active_root, id) else {
+            return false;
+        };
+        let p_layout = store.try_row::<Layout>(p);
+        let p_is_col = p_layout.as_ref().is_none_or(|l| {
+            matches!(l.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
+        });
+        if !p_is_col {
+            return false;
+        }
+        let p_align = p_layout.as_ref().map_or(AlignItems::Stretch, |l| l.align_items());
+        let self_align = layout.map_or(AlignSelf::Auto, |l| l.align_self());
+        matches!(self_align, AlignSelf::Stretch)
+            || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch)
+    } else {
+        if !matches!(vis.overflow_x(), Overflow::Hidden | Overflow::Clip) || props.width_tag == 0 {
+            return false;
+        }
+        if props.height_tag != 0 || id == active_root {
+            return true;
+        }
+        if matches!(ext.position_mode, 1 | 2) || props.max_height_tag != 0 {
+            return false;
+        }
+        match parent_height_definiteness(store, top_layer, active_root, id) {
+            HeightDefiniteness::Indefinite => true,
+            HeightDefiniteness::Definite => is_stretched_row_item(store, top_layer, active_root, id),
+            HeightDefiniteness::DeferredStretched(_) => false,
+        }
+    }
 }
 
 /// Returns the nearest non-`display: contents` layout parent of `id` (or `active_root` if hoisted).
