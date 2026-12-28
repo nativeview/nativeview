@@ -187,6 +187,21 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         "data-nv-next-left",
         "data-nv-next-right",
         "data-nv-numeric",
+        "data-nv-persist",
+        "data-nv-persist-reuse",
+        "data-nv-active-href",
+        "data-nv-active-class",
+        "data-nv-bleed-table",
+        "data-nv-bleed-scroll",
+        "data-nv-bleed-toolbar",
+        "data-nv-bleed-expand",
+        "data-nv-bleed-title",
+        "data-nv-sticky-first-col",
+        "data-nv-fn-ref",
+        "data-nv-fn-item",
+        "data-nv-fn-list",
+        "data-nv-fn-backref",
+        "data-nv-fn-jump-label",
     ];
     if starts_with_ignore_ascii_case(name, "data-nv-")
         && !ALLOWED_NV_ATTRS.iter().any(|a| name.eq_ignore_ascii_case(a))
