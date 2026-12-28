@@ -562,3 +562,66 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         );
     }
 }
+
+#[test]
+fn agsl_loop_bound_falls_back_on_hoisted_loads_and_i32_min_negation() {
+    let wgsl = r#"
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var acc: f32 = 0.0;
+    // 1. Hoisted guard load: `snap` is baked before the loop and stays 0 forever.
+    var i: i32 = 0;
+    let snap_guard = i;
+    loop {
+        if (snap_guard >= 10) { break; }
+        acc = acc + 0.01;
+        if (acc > 0.5) { break; }
+        continuing {
+            i = i + 1;
+        }
+    }
+    // 2. Hoisted step load: `snap_step` stays 0 so `j` stays 1 forever.
+    var j: i32 = 0;
+    let snap_step = j;
+    loop {
+        if (j >= 10) { break; }
+        acc = acc + 0.01;
+        if (acc > 1.0) { break; }
+        continuing {
+            j = snap_step + 1;
+        }
+    }
+    // 3. `-i32::MIN` wraps in 32-bit two's complement; must not emit `< 0;`.
+    let min_i32: i32 = -2147483647 - 1;
+    for (var k: i32 = 0; k > -min_i32; k = k - 1) {
+        acc = acc + 0.001;
+        if (acc > 1.5) { break; }
+    }
+    return vec4<f32>(acc, pos.x * 0.0, 0.0, 1.0);
+}
+"#;
+    let compiled = compile_wgsl(
+        wgsl,
+        &CompileOptions::new().with_targets(TargetMask::SKSL | TargetMask::GLSL_ES300),
+    )
+    .expect("compile hoisted load and i32::MIN negation loops");
+    for lang in [ShaderLanguage::Sksl, ShaderLanguage::GlslEs300] {
+        let code = compiled.source.for_language(lang).expect("target code");
+        assert!(
+            !code.contains("< 0;"),
+            "{} must never emit `< 0;` on negated i32::MIN:\n{code}",
+            lang.as_str()
+        );
+        assert!(
+            !code.contains("< 10;"),
+            "{} must not underestimate loops with hoisted loads:\n{code}",
+            lang.as_str()
+        );
+        assert_eq!(
+            code.matches("< 4096;").count(),
+            3,
+            "{} must fall back to 4096 for all 3 unsound loops:\n{code}",
+            lang.as_str()
+        );
+    }
+}

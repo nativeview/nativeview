@@ -32,12 +32,12 @@ pub(crate) fn infer_static_loop_bound(
     let Some(is_u32) = local_int_signedness(module, func, var_h) else {
         return MAX_LOOP_BOUND;
     };
-    let Some(step) = extract_continuing_step(module, func, continuing, var_h) else {
-        return MAX_LOOP_BOUND;
-    };
     if block_mutates_or_aliases_local(func, body, var_h, std::ptr::null()) {
         return MAX_LOOP_BOUND;
     }
+    let Some(step) = extract_continuing_step(module, func, body, continuing, var_h) else {
+        return MAX_LOOP_BOUND;
+    };
     let Some(init) = infer_loop_var_init(module, func, prev_stmts, continuing, var_h, in_outer_loop)
     else {
         return MAX_LOOP_BOUND;
@@ -63,14 +63,19 @@ fn extract_leading_guard(
     func: &Function,
     body: &Block,
 ) -> Option<(Handle<LocalVariable>, BinaryOperator, i64)> {
-    let first = body
-        .iter()
-        .find(|s| !matches!(s, Statement::Emit(_)))?;
+    let mut first_idx = None;
+    for (idx, s) in body.iter().enumerate() {
+        if !matches!(s, Statement::Emit(_)) {
+            first_idx = Some(idx);
+            break;
+        }
+    }
+    let first_idx = first_idx?;
     let Statement::If {
         condition,
         accept,
         reject,
-    } = first
+    } = &body[first_idx]
     else {
         return None;
     };
@@ -95,15 +100,21 @@ fn extract_leading_guard(
     let Expression::Binary { op, left, right } = func.expressions[cond_h] else {
         return None;
     };
-    let (var_h, mut norm_op, limit) = if let Some(v) = load_local_var(func, left) {
+    let leading_emits = &body[..first_idx];
+    let (var_h, load_h, mut norm_op, limit) = if let Some(v) = load_local_var(func, left) {
         let lim = eval_const_int_func(module, func, right, 0)?;
-        (v, op, lim)
+        (v, left, op, lim)
     } else if let Some(v) = load_local_var(func, right) {
         let lim = eval_const_int_func(module, func, left, 0)?;
-        (v, swap_cmp(op)?, lim)
+        (v, right, swap_cmp(op)?, lim)
     } else {
         return None;
     };
+    // Require the induction-variable `Load` to be emitted inside this loop iteration before the
+    // guard `If`; a `Load` hoisted outside the loop would read a stale snapshot every iteration.
+    if !emitted_in_stmts(leading_emits, load_h) {
+        return None;
+    }
     if !continue_when_true {
         norm_op = negate_cmp(norm_op)?;
     }
@@ -120,11 +131,12 @@ fn extract_leading_guard(
 fn extract_continuing_step(
     module: &Module,
     func: &Function,
+    body: &Block,
     continuing: &Block,
     var_h: Handle<LocalVariable>,
 ) -> Option<i64> {
     let mut step: Option<i64> = None;
-    for stmt in continuing.iter() {
+    for (idx, stmt) in continuing.iter().enumerate() {
         match stmt {
             Statement::Emit(_) => {}
             Statement::Store { pointer, value } => {
@@ -136,7 +148,16 @@ fn extract_continuing_step(
                     if step.is_some() {
                         return None;
                     }
-                    step = Some(extract_linear_step(module, func, *value, var_h)?);
+                    let (load_h, delta) = extract_linear_step(module, func, *value, var_h)?;
+                    // Require the step `Load` to be emitted inside this loop iteration (either in
+                    // `continuing` before this `Store` or unconditionally in `body`, which is
+                    // already proven not to mutate `var_h`), never hoisted before the loop.
+                    if !emitted_in_stmts(&continuing[..idx], load_h)
+                        && !emitted_in_stmts(body, load_h)
+                    {
+                        return None;
+                    }
+                    step = Some(delta);
                 }
             }
             _ => return None,
@@ -150,25 +171,32 @@ fn extract_linear_step(
     func: &Function,
     value: Handle<Expression>,
     var_h: Handle<LocalVariable>,
-) -> Option<i64> {
+) -> Option<(Handle<Expression>, i64)> {
     let Expression::Binary { op, left, right } = func.expressions[value] else {
         return None;
     };
     match op {
         BinaryOperator::Add => {
             if load_local_var(func, left) == Some(var_h) {
-                eval_const_int_func(module, func, right, 0)
+                Some((left, eval_const_int_func(module, func, right, 0)?))
             } else if load_local_var(func, right) == Some(var_h) {
-                eval_const_int_func(module, func, left, 0)
+                Some((right, eval_const_int_func(module, func, left, 0)?))
             } else {
                 None
             }
         }
         BinaryOperator::Subtract if load_local_var(func, left) == Some(var_h) => {
-            eval_const_int_func(module, func, right, 0)?.checked_neg()
+            Some((left, eval_const_int_func(module, func, right, 0)?.checked_neg()?))
         }
         _ => None,
     }
+}
+
+fn emitted_in_stmts(stmts: &[Statement], target: Handle<Expression>) -> bool {
+    stmts.iter().any(|s| match s {
+        Statement::Emit(range) => range.clone().any(|h| h == target),
+        _ => false,
+    })
 }
 
 fn infer_loop_var_init(
@@ -225,6 +253,9 @@ fn compute_exact_trips(
     } else {
         (i128::from(i32::MIN), i128::from(i32::MAX))
     };
+    if init < min_v || init > max_v || limit < min_v || limit > max_v {
+        return None;
+    }
 
     let trips = if step > 0 {
         let t = match op {
@@ -349,7 +380,13 @@ fn eval_const_int_func(
         Expression::Unary {
             op: UnaryOperator::Negate,
             expr,
-        } => eval_const_int_func(module, func, expr, depth + 1)?.checked_neg(),
+        } => {
+            let v = eval_const_int_func(module, func, expr, depth + 1)?;
+            if v == i64::from(i32::MIN) || v > i64::from(i32::MAX) {
+                return None;
+            }
+            v.checked_neg()
+        }
         _ => None,
     }
 }
@@ -371,7 +408,13 @@ fn eval_const_int_global(
         Expression::Unary {
             op: UnaryOperator::Negate,
             expr,
-        } => eval_const_int_global(module, expr, depth + 1)?.checked_neg(),
+        } => {
+            let v = eval_const_int_global(module, expr, depth + 1)?;
+            if v == i64::from(i32::MIN) || v > i64::from(i32::MAX) {
+                return None;
+            }
+            v.checked_neg()
+        }
         _ => None,
     }
 }
@@ -452,7 +495,12 @@ fn block_mutates_or_aliases_local(
                     return true;
                 }
             }
-            _ => {}
+            Statement::Emit(_)
+            | Statement::Break
+            | Statement::Continue
+            | Statement::Return { .. }
+            | Statement::Kill => {}
+            _ => return true,
         }
     }
     false
