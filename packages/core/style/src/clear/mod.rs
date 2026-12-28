@@ -8,7 +8,7 @@ use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
     AlignItems, AlignSelf, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
     CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout,
-    JustifyContent, Layout, Overflow, Position, Transform, Typography, Visual,
+    JustifyContent, Layout, Overflow, Position, Scroll, Transform, Typography, Visual,
 };
 
 use crate::mask::{
@@ -62,27 +62,32 @@ impl TypedStyle {
             self.clear_extensions_diff(next, tx, node, overrides);
         }
         let ex = self.extra.as_deref();
-        if let Some(e) = ex {
-            if e.scrollbars.is_some()
-                || e.overscroll_behavior_x.is_some()
-                || e.overscroll_behavior_y.is_some()
-                || e.overflow_anchor.is_some()
-                || e.fading_edge_length.is_some()
-                || e.scroll_snap_axis.is_some()
-                || e.scroll_snap_strictness.is_some()
-                || e.scroll_padding_top.is_some()
-                || e.scroll_padding_right.is_some()
-                || e.scroll_padding_bottom.is_some()
-                || e.scroll_padding_left.is_some()
-            {
-                self.clear_scroll_diff(next, tx, node, ov_extra);
-            }
-            if e.transform.is_some()
-                && next.is_none_or(|n| n.transform_value().is_none())
-                && overrides.is_none_or(|o| !o.has_transform())
-            {
-                tx.detach::<Transform>(node);
-            }
+        if self.overflow_axes != 0
+            || ex.is_some_and(|e| {
+                e.scrollbars.is_some()
+                    || e.overscroll_behavior_x.is_some()
+                    || e.overscroll_behavior_y.is_some()
+                    || e.overflow_anchor.is_some()
+                    || e.fading_edge_length.is_some()
+                    || e.scroll_snap_axis.is_some()
+                    || e.scroll_snap_strictness.is_some()
+                    || e.scroll_padding_top.is_some()
+                    || e.scroll_padding_right.is_some()
+                    || e.scroll_padding_bottom.is_some()
+                    || e.scroll_padding_left.is_some()
+                    || e.style_rules
+                        .as_ref()
+                        .is_some_and(|r| r.iter().any(|rule| rule.patch.patch.has_table::<Scroll>()))
+            })
+        {
+            self.clear_scroll_diff(next, tx, node, ov_extra);
+        }
+        if let Some(e) = ex
+            && e.transform.is_some()
+            && next.is_none_or(|n| n.transform_value().is_none())
+            && overrides.is_none_or(|o| !o.has_transform())
+        {
+            tx.detach::<Transform>(node);
         }
         if self.cursor.is_some()
             || self.pointer_events.is_some()

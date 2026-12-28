@@ -73,13 +73,14 @@ pub fn write_mask_decls(mask: &MaskImageView<'_>, is_patch: bool, out: &mut Stri
     out.push_str(";-webkit-mask-image:");
     write_mask_value(mask, out);
     out.push(';');
-    if matches!(mask, MaskImageView::Image { .. }) {
+    if is_patch {
+        out.push_str(
+            "mask-size:100% 100%;-webkit-mask-size:100% 100%;mask-position:0 0;-webkit-mask-position:0 0;mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat;mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;-webkit-mask-clip:border-box;",
+        );
+    } else if matches!(mask, MaskImageView::Image { .. }) {
         out.push_str(
             "mask-size:100% 100%;-webkit-mask-size:100% 100%;mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat;",
         );
-    }
-    if is_patch {
-        out.push_str("mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;");
     }
     match mask.mode() {
         MaskMode::Luminance => out.push_str("mask-mode:luminance;"),
@@ -98,7 +99,7 @@ pub fn write_mask_res_decls(
     if rid.is_none() {
         if is_patch {
             out.push_str(
-                "mask-image:none;-webkit-mask-image:none;mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;",
+                "mask-image:none;-webkit-mask-image:none;mask-size:100% 100%;-webkit-mask-size:100% 100%;mask-position:0 0;-webkit-mask-position:0 0;mask-composite:add;-webkit-mask-composite:source-over;mask-clip:border-box;-webkit-mask-clip:border-box;",
             );
         }
         return;

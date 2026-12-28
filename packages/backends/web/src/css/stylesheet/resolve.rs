@@ -138,26 +138,27 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         if scroll.virtual_total_height().is_some() || scroll.virtual_total_width().is_some() {
             out.classes.push_str(" nv-sv");
         }
-        let may_fade = (scroll.fading_edge_length().is_finite()
-            && scroll.fading_edge_length() > 0.0)
-            || store.has::<Responsive>(id);
-        if may_fade {
-            if has_sy {
-                out.classes.push_str(" nv-fey");
-            }
-            if has_sx {
-                out.classes.push_str(" nv-fex");
-            }
-        }
     }
     if let Some(vis) = store.try_row::<nativeview_tables::tables::Visual>(id) {
         use nativeview_tables::tables::Overflow::{Auto, Scroll};
-        if !has_sy && matches!(vis.overflow_y(), Auto | Scroll) {
+        let vis_sy = matches!(vis.overflow_y(), Auto | Scroll);
+        let vis_sx = matches!(vis.overflow_x(), Auto | Scroll);
+        if !has_sy && vis_sy {
             out.classes.push_str(" nv-sy");
         }
-        if !has_sx && matches!(vis.overflow_x(), Auto | Scroll) {
+        if !has_sx && vis_sx {
             out.classes.push_str(" nv-sx");
         }
+    }
+    let fade_plan = crate::css::paint::fading_edge::node_fading_edge_plan(store, id);
+    if fade_plan.fey {
+        out.classes.push_str(" nv-fey");
+    }
+    if fade_plan.fex {
+        out.classes.push_str(" nv-fex");
+    }
+    if fade_plan.always_scrollbars {
+        out.classes.push_str(" nv-sba");
     }
     let mut has_hit_outset = store
         .try_row::<nativeview_tables::tables::Interaction>(id)

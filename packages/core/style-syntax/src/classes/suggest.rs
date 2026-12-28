@@ -352,6 +352,10 @@ pub const KNOWN_UTILITIES: &[&str] = &[
     "scroll-p-4",
     "scroll-px-4",
     "scroll-py-4",
+    "fading-edge-none",
+    "fading-edge-0",
+    "fading-edge-4",
+    "fading-edge-6",
     // Interaction & transform & motion
     "cursor-pointer",
     "cursor-default",

@@ -471,6 +471,7 @@ impl WebBackend {
                 }
             }
             strip_shape_chrome(&el);
+            self.sync_fading_edge_node(store, node, &el);
             self.live_elements.insert(node, el);
             if nativeview_tables::usage::maintain_scroll_used()
                 && store

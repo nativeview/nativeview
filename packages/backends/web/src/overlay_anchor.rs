@@ -53,6 +53,15 @@ pub(crate) enum FallbackStyleAction {
     RewriteAndReapplyFallback,
 }
 
+/// Converts viewport `(tx, ty)` into `offsetParent` scrolled padding-box coords (LTR & RTL).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn offset_parent_local_pos(
+    tx: f32, ty: f32, op_l: f32, op_t: f32, cl: f32, ct: f32, sl: f32, st: f32,
+) -> (f32, f32) {
+    (tx - (op_l + cl - sl), ty - (op_t + ct - st))
+}
+
 /// Decides how `element.rs` should sync `CoreAttr::Style` given `state` and whether author `style`
 /// changed since the shadow's last write.
 #[cfg(any(target_arch = "wasm32", test))]

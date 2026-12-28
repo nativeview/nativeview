@@ -36,7 +36,10 @@ pub use box_shape::{
     native_border_supports_condition, needs_wasm_box_shape_overlay, needs_wasm_clip_path_overlay,
     write_css_border_shape, write_css_clip_shape, write_path_data, write_path_data_view,
 };
-pub use paint::{write_compositor_css, write_interaction_css, write_transform_css};
+pub use paint::{
+    compute_fading_edge_alphas, pointer_near_scrollbar_edge, write_compositor_css,
+    write_interaction_css, write_transform_css,
+};
 pub use text::{
     write_font_settings, write_font_style_css, write_text_decoration_css,
     write_text_decoration_style_css, write_text_wrap_css, write_user_select_css, FontSettingCss,
@@ -80,8 +83,10 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "@property --nv-pil{syntax:\"<number>\";inherits:false;initial-value:0}",
     "@property --nv-pxl{syntax:\"<length>\";inherits:false;initial-value:0px}",
     "@property --nv-pxr{syntax:\"<length>\";inherits:false;initial-value:0px}",
-    "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
-    "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
+    "@keyframes nv-ft{from{--nv-ft:1}to{--nv-ft:0}}",
+    "@keyframes nv-fb{from{--nv-fb:0}to{--nv-fb:1}}",
+    "@keyframes nv-fl{from{--nv-fl:1}to{--nv-fl:0}}",
+    "@keyframes nv-fr{from{--nv-fr:0}to{--nv-fr:1}}",
     "@layer nv-base{",
     // Switch-frame transition suppression (e.g. theme skin/polarity flip): `!important` in the
     // lowest cascade layer wins over every transition across all 40 layers without interrupting
@@ -109,15 +114,19 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // isolate their layout/style invalidations from the rest of the document.
     ":where(.nv-sv){contain:layout style}",
     // Scroll-driven fading-edge alpha channels (`1` = opaque when not scrollable or at edge).
+    // Pixel-bounded `animation-range` ramps linearly over `0..var(--nv-fe)` on long feeds and
+    // proportionally on short overflows, matching native Skia/UIKit/Android fading physics.
     "@supports (animation-timeline:scroll()){",
-    ":where(.nv-fey){animation-name:nv-fy;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self y)}",
-    ":where(.nv-fex){animation-name:nv-fx;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self x)}",
-    ":where(.nv-fey.nv-fex){animation-name:nv-fy,nv-fx;animation-timeline:scroll(self y),scroll(self x)}",
+    ":where(.nv-fey){animation-name:nv-ft,nv-fb;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self y),scroll(self y);animation-range:0px var(--nv-fe,0px),calc(100% - var(--nv-fe,0px)) 100%}",
+    ":where(.nv-fex){animation-name:nv-fl,nv-fr;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self inline),scroll(self inline);animation-range:0px var(--nv-fe,0px),calc(100% - var(--nv-fe,0px)) 100%}",
+    ":where(.nv-fey.nv-fex){animation-name:nv-ft,nv-fb,nv-fl,nv-fr;animation-timeline:scroll(self y),scroll(self y),scroll(self inline),scroll(self inline);animation-range:0px var(--nv-fe,0px),calc(100% - var(--nv-fe,0px)) 100%,0px var(--nv-fe,0px),calc(100% - var(--nv-fe,0px)) 100%}",
     "}",
     // On overlay-scrollbar hosts (`offsetWidth - clientWidth == 0`), standardize visible native
-    // fading-edge scrollbars to `scrollbar-width: thin` so the mask exemption matches the exact
-    // thin strip without guessing platform-specific default widths.
+    // fading-edge scrollbars to `scrollbar-width: thin`. Idle `Scrollbars::Auto` containers keep
+    // `--nv-sb-inline/block: 0px` (zero unfaded notch); `Scrollbars::Always` (`.nv-sba`) reserves
+    // the 12px thin overlay strip persistently while active `Auto` containers reserve it on scroll/hover.
     ":where(:root[data-nv-overlay-scrollbars=\"true\"] .nv-fey,:root[data-nv-overlay-scrollbars=\"true\"] .nv-fex){scrollbar-width:thin}",
+    ":where(:root[data-nv-overlay-scrollbars=\"true\"] .nv-sba){--nv-sb-inline:12px;--nv-sb-block:12px}",
     // The surface root fills its host: a flex host container (the web shell's `#app`) grows it
     // to the full viewport, like native surfaces, instead of ending where the content does.
     ":where(.nv-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",
@@ -583,13 +592,14 @@ pub(crate) fn write_store_node_css_scoped_opts(
 /// - `classic_gutter_px > 0`: classic scrollbars occupy `border-box \ padding-box` (exempted with
 ///   exact browser geometry by the mask), so the inside-padding strip is `"0px"`.
 /// - `classic_gutter_px <= 0`: browsers expose no DOM metric for overlay scrollbar thickness;
-///   paired with `scrollbar-width: thin`, `"8px"` provides a conservative thin-track fallback
-///   (hosts may override `--nv-sb-inline`/`--nv-sb-block` with `data-nv-sb-custom`, and
-///   `ScrollArea::ThinOverlay` avoids masking thumbs structurally via sibling tracks).
+///   paired with `scrollbar-width: thin`, `"12px"` clears hover-expanded macOS/WebKit thin overlay
+///   thumbs without leaving a wide unfaded band (hosts may override `--nv-sb-inline`/`--nv-sb-block`
+///   with `data-nv-sb-custom`, and `ScrollArea::ThinOverlay` avoids masking thumbs structurally
+///   via sibling tracks).
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) const fn overlay_scrollbar_exemption_css(classic_gutter_px: i32) -> &'static str {
-    if classic_gutter_px > 0 { "0px" } else { "8px" }
+    if classic_gutter_px > 0 { "0px" } else { "12px" }
 }
 
 #[cfg(test)]
@@ -600,6 +610,6 @@ mod overlay_scrollbar_exemption_tests {
     fn overlay_scrollbar_exemption_distinguishes_classic_vs_standardized_thin_overlay() {
         assert_eq!(overlay_scrollbar_exemption_css(15), "0px");
         assert_eq!(overlay_scrollbar_exemption_css(1), "0px");
-        assert_eq!(overlay_scrollbar_exemption_css(0), "8px");
+        assert_eq!(overlay_scrollbar_exemption_css(0), "12px");
     }
 }

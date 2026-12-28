@@ -188,11 +188,12 @@ pub(super) fn render_entry_at_size(
         }
     }
 
-    // 2. Fast Path 2 pixel-exact `data:image/svg+xml` cutout mask.
+    // 2. Fast Path 2 pixel-exact `data:image/svg+xml` cutout mask (composed with active fading edge).
     if let Some(ref cutout) = entry.cutout {
         render_cutout_at_size(
             &entry.el,
             cutout,
+            entry.scroll_fade,
             w,
             h,
             path_scratch,

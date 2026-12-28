@@ -330,9 +330,10 @@ pub fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>) {
 
 /// Outer rounded wrapper style for [`super::Table`].
 ///
-/// Omits `overflow-x: auto` when `sticky_header` is enabled so `position: sticky` on `<thead>`
-/// and `<th>` sticks against the enclosing scrollport instead of trapping inside an unconstrained
-/// scroll container.
+/// Keeps the rounded border, background fill, and corner clipping unmasked while horizontal
+/// scrolling (and any fading scroll edge) lives on the inner `table-scroll` viewport. Uses
+/// `overflow: visible` when `sticky_header` is enabled so `position: sticky` on `<thead>` and
+/// `<th>` sticks against the enclosing scrollport.
 pub fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedStyle {
     let mut style = TypedStyle::new()
         .width_pct(100.0)
@@ -340,6 +341,15 @@ pub fn table_wrapper_style(theme: &Theme, sticky_header: bool) -> TypedStyle {
         .radius(theme.radius.lg)
         .border(1.0, theme.border.default)
         .bg(theme.surface.base);
+    if !sticky_header {
+        style = style.overflow(Overflow::Hidden);
+    }
+    style
+}
+
+/// Inner horizontal scrolling viewport style for [`super::Table`].
+pub fn table_scroll_style(sticky_header: bool) -> TypedStyle {
+    let mut style = TypedStyle::new().width_pct(100.0).min_width_px(0.0);
     if !sticky_header {
         style = style.overflow_x(Overflow::Auto);
     }

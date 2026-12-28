@@ -109,6 +109,9 @@ pub const OVERRIDE_MIX_BLEND_MODE: u64 = 1 << 45;
 pub const OVERRIDE_MASK_IMAGE: u64 = 1 << 46;
 /// Standalone modifier override bit for `Scroll::scrollbars`.
 pub const OVERRIDE_SCROLLBARS: u64 = 1 << 47;
+/// Standalone modifier ownership bit set whenever [`ScrollProps`] attaches a `Scroll` row,
+/// preventing reactive style diffs from detaching or zeroing a `ScrollProps`-owned container.
+pub const OVERRIDE_SCROLL_OWNED: u64 = 1 << 48;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -147,7 +150,8 @@ pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_SCROLLBARS
     | OVERRIDE_SCROLL_SNAP_AXIS
     | OVERRIDE_SCROLL_SNAP_STRICTNESS
     | OVERRIDE_SCROLL_PADDING
-    | OVERRIDE_SCROLL_AXES;
+    | OVERRIDE_SCROLL_AXES
+    | OVERRIDE_SCROLL_OWNED;
 /// Combined extra override bits affecting the `Interaction` table.
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
     | OVERRIDE_CAPTURE_MODE

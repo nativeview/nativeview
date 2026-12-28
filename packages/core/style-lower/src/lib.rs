@@ -438,4 +438,53 @@ mod tests {
         assert!(hover.contains("when_with"), "missing hover rule in `{hover}`");
         assert!(hover.contains("rounded_concentric_min"), "missing min in `{hover}`");
     }
+
+    #[test]
+    fn fading_edge_utilities_lower_base_responsive_state_and_arbitrary() {
+        let base_static = compile_tw_str("overflow-x-auto fading-edge-none", Span::call_site())
+            .expect("compile fading-edge-none")
+            .to_string();
+        assert!(
+            base_static.contains("StyleSpec :: Packed")
+                && base_static.contains("fading_edge_length (0"),
+            "expected Packed static fading-edge-none, got `{base_static}`"
+        );
+
+        let base_px = compile_tw_str("fading-edge-[24px]", Span::call_site())
+            .expect("compile fading-edge-[24px]")
+            .to_string();
+        assert!(
+            base_px.contains("StyleSpec :: Packed")
+                && base_px.contains("fading_edge_length (24"),
+            "expected Packed fading-edge-[24px], got `{base_px}`"
+        );
+
+        let themed_scale = compile_tw_str("fading-edge-6", Span::call_site())
+            .expect("compile fading-edge-6")
+            .to_string();
+        assert!(
+            themed_scale.contains("StyleSpec :: themed")
+                && themed_scale.contains("fading_edge_length")
+                && themed_scale.contains("SpaceStep (6"),
+            "expected themed SpaceStep(6.0) for fading-edge-6, got `{themed_scale}`"
+        );
+
+        let themed_rem_var = class_statements("fading-edge-[1.5rem] fading-edge-(--fade)")
+            .expect("lower rem and custom var")
+            .to_string();
+        assert!(
+            themed_rem_var.contains("Rem (1.5") && themed_rem_var.contains("\"--fade\""),
+            "expected Rem(1.5) and --fade lookup, got `{themed_rem_var}`"
+        );
+
+        let conditional = class_statements(
+            "overflow-x-auto md:fading-edge-6 hover:fading-edge-none",
+        )
+        .expect("lower conditional fading-edge")
+        .to_string();
+        assert!(
+            conditional.contains("when_with") && conditional.contains("fading_edge_length"),
+            "expected conditional fading_edge_length rules, got `{conditional}`"
+        );
+    }
 }

@@ -1,7 +1,9 @@
 //! `ShapeEntry` state and shape-tracking helpers for [`super::BoxShapeOverlayManager`].
 
 use nativeview_store::{NodeId, NodeStore, ResourceId};
-use nativeview_tables::tables::{BorderStyle, BoxShadow, CornerShapeKind, DashPattern, Visual, VisualRef};
+use nativeview_tables::tables::{
+    BorderStyle, BoxShadow, CornerShapeKind, DashPattern, ScrollAxes, Visual, VisualRef,
+};
 use nativeview_tables::{BoxShape, BoxShapeView, CornerSpec};
 use wasm_bindgen::JsCast;
 
@@ -51,6 +53,7 @@ pub(super) struct ShapeEntry {
     pub(super) last_pad: (f32, f32, f32, f32),
     pub(super) last_shape_path: String,
     pub(super) last_clip_path: String,
+    pub(super) scroll_fade: Option<(ScrollAxes, f32, bool)>,
     pub(super) cached_cutout: CachedCutoutMask,
 }
 

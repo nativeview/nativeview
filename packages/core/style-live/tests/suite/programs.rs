@@ -265,3 +265,19 @@ fn clip_path_svg_live_eval_accepts_valid_and_rejects_malformed() {
         assert!(program.check().is_err(), "{bad} must fail check()");
     }
 }
+
+#[test]
+fn fading_edge_classes_and_conditional_rules_live_eval() {
+    let program = class_program("overflow-x-auto fading-edge-6 md:fading-edge-[24px] hover:fading-edge-none")
+        .expect("compile fading-edge class program");
+    program.check().expect("check fading-edge class program");
+    let style = apply(&program).expect("eval fading-edge class program");
+    assert_eq!(
+        style.extra.as_deref().and_then(|e| e.fading_edge_length),
+        Some(24.0)
+    );
+    assert_eq!(
+        apply(&class_program("fading-edge-none").unwrap()).unwrap(),
+        TypedStyle::new().fading_edge_length(0.0)
+    );
+}

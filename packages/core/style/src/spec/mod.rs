@@ -159,6 +159,25 @@ impl StyleSpec {
         }
     }
 
+    /// Splits `self` into `(outer_chrome, inner_viewport)` for scroll containers that keep outer
+    /// chrome (background, border, radius, shadow, outer sizing, margins) unmasked while fading
+    /// and scrolling content inside an inner flex viewport. Moves padding, gaps, alignment
+    /// (`justify-content`, `align-items`), and `flex-wrap` to `inner_viewport`, and copies
+    /// explicit `LayoutDirection` to both so inner directional layout / gliding indicators match.
+    pub fn split_scroll_chrome_and_viewport(self) -> (Self, Self) {
+        if matches!(self, Self::Empty) {
+            return (Self::Empty, Self::Empty);
+        }
+        let s1 = self.clone();
+        let outer = Self::Dynamic(Arc::new(move |theme, env| {
+            s1.resolve(theme, env).split_scroll_chrome_and_viewport().0
+        }));
+        let inner = Self::Dynamic(Arc::new(move |theme, env| {
+            self.resolve(theme, env).split_scroll_chrome_and_viewport().1
+        }));
+        (outer, inner)
+    }
+
     /// Resolves this spec into a concrete [`TypedStyle`] for `(theme, env)`.
     pub fn resolve(&self, theme: &ThemeValues, env: &StyleEnv) -> TypedStyle {
         match self {
@@ -520,4 +539,81 @@ pub trait SlotRecipeResolved: SlotRecipe + Default {
 
     /// Merges consumer per-slot `overrides` onto `specs` in-place.
     fn merge_slot_overrides(specs: &mut Self::Slots, overrides: &Self::Slots);
+}
+
+impl TypedStyle {
+    /// Splits `self` into `(outer_chrome, inner_viewport)` for scroll containers with an unmasked
+    /// outer frame and masked inner flex viewport: moves padding (physical & logical), gaps
+    /// (`gap`, `row_gap`, `column_gap`), `justify_content`, `align_items`, and `flex_wrap` to
+    /// `inner_viewport`, and mirrors `direction` onto both.
+    #[must_use]
+    pub fn split_scroll_chrome_and_viewport(&self) -> (Self, Self) {
+        use crate::mask::{
+            E_CALC_EXPRS, E_COL_GAP, E_COL_GAP_CALC, E_DIRECTION, E_PAD_INLINE_ANY,
+            E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_ROW_GAP, E_ROW_GAP_CALC,
+            L_ALIGN_ITEMS, L_GAP, L_JUSTIFY, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT,
+            L_PAD_TOP,
+        };
+        const MOVE_LM: u32 = L_PAD_ALL | L_GAP | L_JUSTIFY | L_ALIGN_ITEMS;
+        const MOVE_EM: u32 =
+            E_PAD_INLINE_ANY | E_PAD_PHYS_X | E_ROW_GAP | E_COL_GAP | E_ROW_GAP_CALC | E_COL_GAP_CALC;
+
+        let mut outer = self.clone();
+        let mut inner = Self::new();
+        let lm = self.layout_mask.bits();
+        if (lm & MOVE_LM) != 0 {
+            if lm & L_PAD_TOP != 0 { inner.layout.padding.top = self.layout.padding.top; }
+            if lm & L_PAD_RIGHT != 0 { inner.layout.padding.right = self.layout.padding.right; }
+            if lm & L_PAD_BOTTOM != 0 { inner.layout.padding.bottom = self.layout.padding.bottom; }
+            if lm & L_PAD_LEFT != 0 { inner.layout.padding.left = self.layout.padding.left; }
+            if lm & L_GAP != 0 { inner.layout.gap = self.layout.gap; }
+            if lm & L_JUSTIFY != 0 { inner.layout.justify_content = self.layout.justify_content; }
+            if lm & L_ALIGN_ITEMS != 0 { inner.layout.align_items = self.layout.align_items; }
+            inner.layout_mask |= lm & MOVE_LM;
+            outer.layout_mask &= !MOVE_LM;
+            outer.layout.padding = nativeview_abi::EdgeInsets::all(0.0);
+            outer.layout.gap = 0.0;
+        }
+        if let Some(wrap) = outer.flex_wrap.take() {
+            inner.flex_wrap = Some(wrap);
+        }
+        let em = self.layout_ext_mask.bits();
+        let copy_dir = (em & E_DIRECTION) != 0;
+        if ((em & MOVE_EM) != 0 || copy_dir)
+            && let Some(ext) = self.layout_ext()
+        {
+            if copy_dir && let Some(dir) = ext.direction {
+                inner = inner.direction(dir);
+            }
+            if (em & MOVE_EM) != 0 {
+                let iext = inner.ext_mut();
+                if em & E_PAD_INLINE_START != 0 { iext.padding_inline.start = ext.padding_inline.start; }
+                if em & E_PAD_INLINE_END != 0 { iext.padding_inline.end = ext.padding_inline.end; }
+                if em & E_PAD_PHYS_X != 0 { iext.padding_phys_x = ext.padding_phys_x; }
+                if let Some(g) = ext.grid.as_deref() {
+                    if em & (E_ROW_GAP | E_ROW_GAP_CALC) != 0 { iext.grid_mut().row_gap = g.row_gap; }
+                    if em & (E_COL_GAP | E_COL_GAP_CALC) != 0 { iext.grid_mut().column_gap = g.column_gap; }
+                }
+                inner.layout_ext_mask |= em & MOVE_EM;
+                outer.layout_ext_mask &= !MOVE_EM;
+                if let Some(oext) = outer.extra.as_mut().and_then(|e| Arc::make_mut(e).layout_ext.as_mut()) {
+                    let o = Arc::make_mut(oext);
+                    o.padding_inline = Default::default();
+                    o.padding_phys_x = (0.0, 0.0);
+                    if let Some(og) = o.grid.as_mut() {
+                        og.row_gap = None;
+                        og.column_gap = None;
+                    }
+                }
+            }
+        }
+        if ((lm & MOVE_LM) != 0 || (em & MOVE_EM) != 0)
+            && (em & E_CALC_EXPRS) != 0
+            && let Some(calcs) = self.extra.as_deref().and_then(|e| e.calc_exprs.as_ref())
+        {
+            inner.extra_mut().calc_exprs = Some(calcs.clone());
+            inner.layout_ext_mask |= E_CALC_EXPRS;
+        }
+        (outer, inner)
+    }
 }

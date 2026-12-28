@@ -1,6 +1,11 @@
 //! `wasm32` 120 Hz compositor-only CSSOM fast lane (`apply_compositor_properties_live`),
-//! exact controlled scroll sync (`sync_requested_scroll`), and thin browser DOM adapter for
-//! cross-browser `maintainVisibleContentPosition` scroll anchor compensation.
+//! exact controlled scroll sync (`sync_requested_scroll`), fading-edge runtime manager
+//! ([`FadingEdgeManager`]), and thin browser DOM adapter for cross-browser
+//! `maintainVisibleContentPosition` scroll anchor compensation.
+
+mod fading_edge;
+
+pub(crate) use fading_edge::{FadingEdgeManager, ScrollbarProbeCache};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::table::effect;
@@ -15,7 +20,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
     Display, Isolation, OverflowAnchor, Position, Scroll, Transform, Visual, is_translucent_opacity,
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 
 use super::dom::check_visibility;
 use super::hooks::MaintainScrollHook;
@@ -353,6 +358,7 @@ impl MaintainScrollHook for MaintainScrollState {
 impl WebBackend {
     #[inline]
     pub(crate) fn clear_scroll_seq(&mut self, id: NodeId) {
+        self.fading_edges.remove(id);
         if !nativeview_tables::usage::scroll_used() {
             return;
         }
@@ -391,66 +397,24 @@ impl WebBackend {
         (false, after.0, after.1)
     }
 
-    /// Per-document probe populating `:root` `--nv-sb-inline` / `--nv-sb-block` and
-    /// `data-nv-overlay-scrollbars` once per `(Document, viewport, scale, coarse_pointer)` state,
-    /// reusing the cached `MediaQueryList` handle (zero repeated `match_media` calls, zero
-    /// per-frame layout reads; respects explicit host-set `data-nv-sb-custom`).
-    fn ensure_overlay_scrollbar_css_vars(&mut self, el: &web_sys::Element) {
-        let Some(doc) = self.doc.clone().or_else(|| el.owner_document()) else { return; };
-        let (vw, vh, scale) = (self.viewport.width, self.viewport.height, self.viewport.scale_factor);
-        let mut cached_mql: Option<web_sys::MediaQueryList> = None;
-        if let Some((ref prev_doc, pw, ph, pscale, pcoarse, ref prev_mql)) = self.scrollbar_vars_init
-            && prev_doc == &doc
-        {
-            let coarse = prev_mql.as_ref().is_some_and(|mql| mql.matches());
-            if (pw - vw).abs() <= 0.5 && (ph - vh).abs() <= 0.5 && (pscale - scale).abs() <= 1e-3 && pcoarse == coarse {
-                return;
-            }
-            cached_mql = prev_mql.clone();
-        }
-        let mql = cached_mql.or_else(|| {
-            doc.default_view().and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
-        });
-        let coarse = mql.as_ref().is_some_and(|q| q.matches());
-        let Some(root_el) = doc.document_element() else { return; };
-        let Some(body) = doc.body() else { return; };
-        let Ok(probe) = doc.create_element("div") else { return; };
-        let _ = probe.set_attribute(
-            "style",
-            "position:fixed;top:-999px;left:-999px;width:100px;height:100px;overflow:scroll;scrollbar-width:thin;visibility:hidden;pointer-events:none",
-        );
-        if body.append_child(&probe).is_err() { return; }
-        let classic_px = probe
-            .dyn_ref::<web_sys::HtmlElement>()
-            .map_or(0, |h| h.offset_width().saturating_sub(probe.client_width()));
-        let _ = body.remove_child(&probe);
-        if classic_px <= 0 {
-            let _ = root_el.set_attribute("data-nv-overlay-scrollbars", "true");
-        } else {
-            let _ = root_el.remove_attribute("data-nv-overlay-scrollbars");
-        }
-        if root_el.get_attribute("data-nv-sb-custom").is_none()
-            && let Some(style) = crate::events::wasm_helpers::inline_style(&root_el)
-        {
-            let val = crate::css::overlay_scrollbar_exemption_css(classic_px);
-            let _ = style.set_property("--nv-sb-inline", val);
-            let _ = style.set_property("--nv-sb-block", val);
-        }
-        self.scrollbar_vars_init = Some((doc, vw, vh, scale, coarse, mql));
-    }
-
     /// Reconciles declarative `Scroll::requested_scroll_{x,y,seq}` to live DOM scroll offsets
-    /// without clobbering user scroll or echoing feedback loops.
+    /// without clobbering user scroll or echoing feedback loops, and keeps fading-edge fallback
+    /// / dynamic overlay-scrollbar exemption state in sync.
     pub(crate) fn sync_requested_scroll(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, defer_to_step6: bool) {
+        self.sync_fading_edge_node(store, id, el);
         if !nativeview_tables::usage::scroll_used() {
             return;
         }
-        let Some(sc) = store.try_row::<Scroll>(id) else { self.clear_scroll_seq(id); return; };
-        if sc.fading_edge_length() > 0.0
-            && sc.scrollbars() != nativeview_tables::tables::Scrollbars::Never
-        {
-            self.ensure_overlay_scrollbar_css_vars(el);
-        }
+        let Some(sc) = store.try_row::<Scroll>(id) else {
+            let idx = id.index();
+            if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
+                self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
+            }
+            self.held_scrolls.release(id);
+            self.programmatic_scroll_guard.borrow_mut().remove(id);
+            self.programmatic_snap_guard.borrow_mut().remove(id);
+            return;
+        };
         let seq = sc.requested_scroll_seq();
         let idx = id.index();
         if seq == 0 {

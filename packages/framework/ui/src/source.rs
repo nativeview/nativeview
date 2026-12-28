@@ -293,11 +293,11 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
         recipe_name: Some("TabsRecipe"),
         item_filter: None,
         non_copyable_reason: None,
-        files: &[SourceFile {
-            rel_path: "tabs.rs",
-            origin_path: "components/layout/tabs.rs",
-            content: include_str!("components/layout/tabs.rs"),
-        }],
+        files: &[
+            SourceFile { rel_path: "tabs/mod.rs", origin_path: "components/layout/tabs/mod.rs", content: include_str!("components/layout/tabs/mod.rs") },
+            SourceFile { rel_path: "tabs/trigger.rs", origin_path: "components/layout/tabs/trigger.rs", content: include_str!("components/layout/tabs/trigger.rs") },
+            SourceFile { rel_path: "tabs/panel.rs", origin_path: "components/layout/tabs/panel.rs", content: include_str!("components/layout/tabs/panel.rs") },
+        ],
     },
     ComponentSource {
         name: "navbar",

@@ -383,7 +383,9 @@ Use `Skeleton` and `Spinner` for loading states that pause under reduced motion.
 
 ## Scroll areas and resizable split panes
 
-Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over a transparent track outside fading edge masks. Thumbs expand on pointer hover or drag, fade while idle, flip to the left edge in right-to-left layouts, and contain horizontal overscroll to avoid browser back-swipe gestures. Pair it with `SplitPane` to build master-detail layouts that measure container size dynamically and snap dividers cleanly to 25%, 50%, or 75% on release.
+Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over a transparent track outside fading edge masks. Thumbs expand on pointer hover or drag, fade while idle, flip to the left edge in right-to-left layouts, and contain horizontal overscroll to avoid browser back-swipe gestures. Set `scrollable` on `TabList` for a single-line overflowing tab bar with fading edges. Enable the same prop on `Breadcrumb`, or pass `fading_edge_length` to wide tables. Pair `ScrollArea` with `SplitPane` to build master-detail layouts that measure container size dynamically and snap dividers cleanly to 25%, 50%, or 75% on release.
+
+<LiveDemo id="fading-scroll-edges" hydrate="interaction" height={420} />
 
 <LangOnly lang="rust">
 

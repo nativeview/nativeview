@@ -13,6 +13,7 @@ use crate::classes::utility::{
     SizeProperty, SizeValue, SpacingEdge, SpacingValue, UtilityDecl, ZIndexValue,
 };
 use crate::classes::variant::is_valid_scope_name;
+use crate::css::LengthUnit;
 use crate::css::value::{parse_css_length, strip_call_ci};
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -181,6 +182,42 @@ pub(crate) fn try_parse_layout(
     {
         let val = parse_spacing_value(rest, false, false, raw, span)?;
         return Ok(Some(UtilityDecl::ScrollPadding { edge, value: val }));
+    }
+
+    // 10b. Fading Edge (`fading-edge-none`, `fading-edge-6`, `fading-edge-[24px]`, `fading-edge-(--fade)`)
+    if let Some(rest) = unsigned.strip_prefix("fading-edge-") {
+        if negative {
+            return Err(StyleSyntaxError::new(
+                span,
+                format!("fading-edge length cannot be negative (`{raw}`)"),
+            ));
+        }
+        let val = if rest == "none" {
+            SpacingValue::Scale(0.0)
+        } else {
+            let parsed = parse_spacing_value(rest, false, false, raw, span)?;
+            match parsed {
+                SpacingValue::SafeArea | SpacingValue::Keyboard | SpacingValue::Calc(_) => {
+                    return Err(StyleSyntaxError::new(
+                        span,
+                        format!("invalid fading-edge length `{rest}` in `{raw}` (expected pixel, scale, rem, or custom var)"),
+                    ));
+                }
+                SpacingValue::Length(len)
+                    if !matches!(
+                        len.unit,
+                        LengthUnit::Px | LengthUnit::Unitless | LengthUnit::Rem | LengthUnit::Em | LengthUnit::Ch
+                    ) =>
+                {
+                    return Err(StyleSyntaxError::new(
+                        span,
+                        format!("invalid fading-edge unit in `{raw}` (expected `px`, `rem`, `em`, or `ch`)"),
+                    ));
+                }
+                other => other,
+            }
+        };
+        return Ok(Some(UtilityDecl::FadingEdge(val)));
     }
 
     // 11. Padding & Margin (`p-*`, `px-*`, ..., `m-*`, `-mt-*`, `p-safe`, `pb-kb`)

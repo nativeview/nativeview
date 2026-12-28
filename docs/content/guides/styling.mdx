@@ -906,6 +906,19 @@ pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
 
 Use `scrollbar-none` to hide scrollbar chrome while keeping scrolling active. Switch back to platform defaults with `scrollbar-auto`, or reserve space permanently with `scrollbar-always`. You can also configure the same policy in Rust with `TypedStyle::scrollbar_none` or `TypedStyle::scrollbars`. Across Web, Skia, Apple, Android, Windows, GTK, Qt, and Flutter, `Scrollbars::Never` hides scrollbars without disabling scroll input. Explicit `ScrollProps` scrollbar settings override class and style values.
 
+### Fading scroll edges
+
+Use `fading-edge-*` utilities to fade overflowing content at the edges of a scroll container. Scale tokens like `fading-edge-6` and arbitrary lengths like `fading-edge-[24px]` set the fade length in logical pixels. Reset the fade with `fading-edge-none`, or read a theme token with `fading-edge-(--fade)`. Responsive and state prefixes such as `md:fading-edge-6` and `hover:fading-edge-none` work on any scrollable container.
+
+Each edge fades only while more content lies beyond it in that direction, stays crisp at the scroll bounds, and flips automatically in right-to-left layouts. Pair fading edges with `scroll-px-5` or `scroll-py-5` so focused or snapped items clear the fade band.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/styling.rs region=fading_edges
+```
+
+</LangOnly>
+
 ## Custom Shapes
 
 `rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).

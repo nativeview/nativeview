@@ -32,7 +32,8 @@ pub use cells::{TableCell, TableHeaderCell};
 pub use styles::{TableAlign, TableHeaderScope};
 
 use styles::{
-    TableSemanticsSpec, TableTag, push_table_semantics_mod, push_tag_mod, table_wrapper_style,
+    TableSemanticsSpec, TableTag, push_table_semantics_mod, push_tag_mod, table_scroll_style,
+    table_wrapper_style,
 };
 
 /// Shared reactive layout context provided by [`Table`] to its section, row, and cell descendants.
@@ -87,6 +88,10 @@ pub fn Table(
     #[prop(default)] dense: Prop<bool>,
     #[prop(default)] striped: Prop<bool>,
     #[prop(default)] sticky_header: Prop<bool>,
+    /// Soft fading scroll-edge width (in logical px) on the inner horizontal scroll viewport.
+    /// No-op when `sticky_header` is `true` because sticky headers disable the horizontal scroll
+    /// container so `<thead>`/`<th>` can stick against the enclosing scrollport.
+    #[prop(default = 0.0)] fading_edge_length: Prop<f32>,
     #[prop(default)] row_count: OptProp<u32>,
     #[prop(default)] col_count: OptProp<u32>,
     #[prop(default)] aria_label: OptTextProp,
@@ -102,6 +107,7 @@ pub fn Table(
     let dense = dense.into_copy();
     let striped = striped.into_copy();
     let sticky_header = sticky_header.into_copy();
+    let fade_copy = fading_edge_length.into_copy();
     let row_count = row_count.into_copy();
     let col_count = col_count.into_copy();
     let class_copy = class.into_copy();
@@ -171,6 +177,8 @@ pub fn Table(
         },
     );
 
+    // Outer `table-wrapper` keeps rounded borders and background unmasked; inner `table-scroll`
+    // owns horizontal scrolling and any fading-edge mask (disabled when `sticky_header` is true).
     Node::new()
         .test_id(wrapper_test_id)
         .data_slot("table-wrapper")
@@ -187,38 +195,50 @@ pub fn Table(
             let theme = use_theme();
             table_wrapper_style(&theme, sticky_header.get())
         })
-        // `overflow-x: auto` alone scrolls on Web and Skia; retained native views (UIKit, AppKit,
-        // Android, GTK, …) realize a scroll view only for a `Scroll` row.
-        .with(WhenTableModifier::<Scroll, _, _>::new(
-            move || !sticky_header.get(),
-            || ScrollProps::new().axes(ScrollAxes::Horizontal),
-        ))
         .child(
             Node::new()
-                .test_id(test_id)
-                .data_slot("table")
-                .with(
-                    AriaProps::new()
-                        .role(AriaRole::Table)
-                        .label(effective_label),
-                )
-                .with(table_mods)
-                .class(move || {
-                    let props = TableRecipeProps {
-                        dense: dense.get(),
-                        ..TableRecipeProps::default()
-                    };
-                    merge_slot_and_class(
-                        resolve_table_recipe(&props).table,
-                        slot_table.clone(),
-                        class_copy.get(),
-                    )
-                })
-                .style(move || {
-                    let base = TypedStyle::new().width_pct(100.0);
-                    nv_style.with(|extra| base.merge_opt(extra.as_ref()))
-                })
-                .child((caption_view, children)),
+                .data_slot("table-scroll")
+                .style(move || table_scroll_style(sticky_header.get()))
+                // `overflow-x: auto` alone scrolls on Web and Skia; retained native views (UIKit,
+                // AppKit, Android, GTK, …) realize a scroll view only for a `Scroll` row.
+                .with(WhenTableModifier::<Scroll, _, _>::new(
+                    move || !sticky_header.get(),
+                    move || {
+                        ScrollProps::new()
+                            .axes(ScrollAxes::Horizontal)
+                            .fading_edge_length(Prop::Derived(Box::new(move || {
+                                let v = fade_copy.get();
+                                if v.is_finite() { v.max(0.0) } else { 0.0 }
+                            })))
+                    },
+                ))
+                .child(
+                    Node::new()
+                        .test_id(test_id)
+                        .data_slot("table")
+                        .with(
+                            AriaProps::new()
+                                .role(AriaRole::Table)
+                                .label(effective_label),
+                        )
+                        .with(table_mods)
+                        .class(move || {
+                            let props = TableRecipeProps {
+                                dense: dense.get(),
+                                ..TableRecipeProps::default()
+                            };
+                            merge_slot_and_class(
+                                resolve_table_recipe(&props).table,
+                                slot_table.clone(),
+                                class_copy.get(),
+                            )
+                        })
+                        .style(move || {
+                            let base = TypedStyle::new().width_pct(100.0);
+                            nv_style.with(|extra| base.merge_opt(extra.as_ref()))
+                        })
+                        .child((caption_view, children)),
+                ),
         )
 }
 

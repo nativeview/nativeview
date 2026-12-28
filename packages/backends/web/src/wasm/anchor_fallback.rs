@@ -389,17 +389,22 @@ fn reposition_entries(
     for &(id, entry, ref anchor_el, ref html_el, scroll_pos) in &active {
         let ar = anchor_el.get_bounding_client_rect();
         let or = entry.el.get_bounding_client_rect();
-        let (op_x, op_y) = if !entry.is_fixed
-            && let Some(op) = html_el.offset_parent()
-        {
-            let opr = op.get_bounding_client_rect();
-            (
-                opr.left() as f32 + op.client_left() as f32,
-                opr.top() as f32 + op.client_top() as f32,
-            )
-        } else {
-            (0.0, 0.0)
-        };
+        let (op_rect_left, op_rect_top, op_client_left, op_client_top, op_scroll_left, op_scroll_top) =
+            if !entry.is_fixed
+                && let Some(op) = html_el.offset_parent()
+            {
+                let opr = op.get_bounding_client_rect();
+                (
+                    opr.left() as f32,
+                    opr.top() as f32,
+                    op.client_left() as f32,
+                    op.client_top() as f32,
+                    op.scroll_left() as f32,
+                    op.scroll_top() as f32,
+                )
+            } else {
+                (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            };
         let anchor_w = (ar.width() as f32).max(0.0);
         let anchor_h = (ar.height() as f32).max(0.0);
         let eff_w = if entry.size_match.matches_width() {
@@ -442,10 +447,20 @@ fn reposition_entries(
         };
         let min_w = (entry.opts.auto_size && anchor_w > 0.0)
             .then(|| max_w.map_or(anchor_w, |mw| anchor_w.min(mw)));
+        let (left, top) = crate::overlay_anchor::offset_parent_local_pos(
+            x,
+            y,
+            op_rect_left,
+            op_rect_top,
+            op_client_left,
+            op_client_top,
+            op_scroll_left,
+            op_scroll_top,
+        );
         let cache = FallbackInlineCache {
             is_fixed: entry.is_fixed,
-            left: x - op_x,
-            top: y - op_y,
+            left,
+            top,
             width: entry.size_match.matches_width().then_some(eff_w),
             height: entry.size_match.matches_height().then_some(eff_h),
             min_width: min_w,

@@ -4,8 +4,9 @@
 use nativeview_store::{NodeId, Transaction};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
-    AnchorFlags, AnchorPlacement, AnchorSizeMatch, Interaction, OverflowAnchor, OverscrollBehavior,
-    PointerCaptureMode, Responsive, Scroll, Scrollbars, TouchAction,
+    AnchorFlags, AnchorPlacement, AnchorSizeMatch, Interaction, Overflow, OverflowAnchor,
+    OverscrollBehavior, PointerCaptureMode, Responsive, Scroll, ScrollAxes, Scrollbars,
+    TouchAction,
 };
 
 use crate::mask::{S_BG, S_BORDER_COLOR, S_OUTLINE_COLOR, S_TEXT_COLOR};
@@ -13,6 +14,7 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_CAPTURE_MODE, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_HIT_OUTSET, OVERRIDE_IS_GROUP, OVERRIDE_IS_PEER, OVERRIDE_OVERFLOW_ANCHOR,
     OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_SCROLLBARS,
+    OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SCROLL_OWNED,
     OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
     OVERRIDE_SELECTOR_META, OVERRIDE_STYLE_RULES, OVERRIDE_TOUCH_ACTION,
 };
@@ -82,44 +84,76 @@ impl TypedStyle {
         node: NodeId,
         ov_extra: u64,
     ) {
-        if !nativeview_tables::usage::scroll_used() {
+        if !nativeview_tables::usage::scroll_used() || !tx.store().has::<Scroll>(node) {
             return;
         }
-        let Some(ref extra) = self.extra else {
-            return;
-        };
-        if !tx.store().has::<Scroll>(node) {
-            return;
-        }
+        let next_scrollable_overflow = next.is_some_and(|n| {
+            n.overflow.is_some_and(|(ox, oy)| {
+                matches!(ox, Overflow::Auto | Overflow::Scroll)
+                    || matches!(oy, Overflow::Auto | Overflow::Scroll)
+            })
+        });
         let next_ex = next.and_then(|n| n.extra.as_deref());
+        let next_has_scroll_extras = next_ex.is_some_and(|n| {
+            n.scrollbars.is_some()
+                || n.overscroll_behavior_x.is_some()
+                || n.overscroll_behavior_y.is_some()
+                || n.overflow_anchor.is_some()
+                || n.fading_edge_length.is_some()
+                || n.scroll_snap_axis.is_some()
+                || n.scroll_snap_strictness.is_some()
+                || n.scroll_padding_top.is_some()
+                || n.scroll_padding_right.is_some()
+                || n.scroll_padding_bottom.is_some()
+                || n.scroll_padding_left.is_some()
+                || n.style_rules
+                    .as_ref()
+                    .is_some_and(|r| r.iter().any(|rule| rule.patch.patch.has_table::<Scroll>()))
+        });
+        let self_scrollable_overflow = self.overflow.is_some_and(|(ox, oy)| {
+            matches!(ox, Overflow::Auto | Overflow::Scroll)
+                || matches!(oy, Overflow::Auto | Overflow::Scroll)
+        });
+        if (ov_extra & OVERRIDE_SCROLL_EXTRA_BITS == 0)
+            && !next_scrollable_overflow
+            && !next_has_scroll_extras
+        {
+            tx.detach::<Scroll>(node);
+            return;
+        }
+        let extra = self.extra.as_deref();
+        let drop_axes = (ov_extra & (OVERRIDE_SCROLL_AXES | OVERRIDE_SCROLL_OWNED) == 0)
+            && self_scrollable_overflow
+            && !next_scrollable_overflow;
         let drop_sb = (ov_extra & OVERRIDE_SCROLLBARS == 0)
-            && extra.scrollbars.is_some()
+            && extra.is_some_and(|e| e.scrollbars.is_some())
             && next_ex.is_none_or(|n| n.scrollbars.is_none());
         let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
-            && extra.overscroll_behavior_x.is_some()
+            && extra.is_some_and(|e| e.overscroll_behavior_x.is_some())
             && next_ex.is_none_or(|n| n.overscroll_behavior_x.is_none());
         let drop_oy = (ov_extra & OVERRIDE_OVERSCROLL_Y == 0)
-            && extra.overscroll_behavior_y.is_some()
+            && extra.is_some_and(|e| e.overscroll_behavior_y.is_some())
             && next_ex.is_none_or(|n| n.overscroll_behavior_y.is_none());
         let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
-            && extra.overflow_anchor.is_some()
+            && extra.is_some_and(|e| e.overflow_anchor.is_some())
             && next_ex.is_none_or(|n| n.overflow_anchor.is_none());
         let drop_fe = (ov_extra & OVERRIDE_FADING_EDGE_LENGTH == 0)
-            && extra.fading_edge_length.is_some()
+            && extra.is_some_and(|e| e.fading_edge_length.is_some())
             && next_ex.is_none_or(|n| n.fading_edge_length.is_none());
         let drop_sa = (ov_extra & OVERRIDE_SCROLL_SNAP_AXIS == 0)
-            && extra.scroll_snap_axis.is_some()
+            && extra.is_some_and(|e| e.scroll_snap_axis.is_some())
             && next_ex.is_none_or(|n| n.scroll_snap_axis.is_none());
         let drop_ss = (ov_extra & OVERRIDE_SCROLL_SNAP_STRICTNESS == 0)
-            && extra.scroll_snap_strictness.is_some()
+            && extra.is_some_and(|e| e.scroll_snap_strictness.is_some())
             && next_ex.is_none_or(|n| n.scroll_snap_strictness.is_none());
         let allow_sp = ov_extra & OVERRIDE_SCROLL_PADDING == 0;
-        let drop_spt = allow_sp && extra.scroll_padding_top.is_some() && next_ex.is_none_or(|n| n.scroll_padding_top.is_none());
-        let drop_spr = allow_sp && extra.scroll_padding_right.is_some() && next_ex.is_none_or(|n| n.scroll_padding_right.is_none());
-        let drop_spb = allow_sp && extra.scroll_padding_bottom.is_some() && next_ex.is_none_or(|n| n.scroll_padding_bottom.is_none());
-        let drop_spl = allow_sp && extra.scroll_padding_left.is_some() && next_ex.is_none_or(|n| n.scroll_padding_left.is_none());
-        if drop_sb || drop_ox || drop_oy || drop_oa || drop_fe || drop_sa || drop_ss || drop_spt || drop_spr || drop_spb || drop_spl {
+        let drop_spt = allow_sp && extra.is_some_and(|e| e.scroll_padding_top.is_some()) && next_ex.is_none_or(|n| n.scroll_padding_top.is_none());
+        let drop_spr = allow_sp && extra.is_some_and(|e| e.scroll_padding_right.is_some()) && next_ex.is_none_or(|n| n.scroll_padding_right.is_none());
+        let drop_spb = allow_sp && extra.is_some_and(|e| e.scroll_padding_bottom.is_some()) && next_ex.is_none_or(|n| n.scroll_padding_bottom.is_none());
+        let drop_spl = allow_sp && extra.is_some_and(|e| e.scroll_padding_left.is_some()) && next_ex.is_none_or(|n| n.scroll_padding_left.is_none());
+        if drop_axes || drop_sb || drop_ox || drop_oy || drop_oa || drop_fe || drop_sa || drop_ss || drop_spt || drop_spr || drop_spb || drop_spl {
             let mut sc = tx.edit_unmarked::<Scroll>(node);
+            if drop_axes { sc = sc.axes(ScrollAxes::None); }
             if drop_sb { sc = sc.scrollbars(Scrollbars::Auto); }
             if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
             if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }

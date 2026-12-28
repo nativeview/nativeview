@@ -5,12 +5,15 @@
 use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
+use nativeview_primitives::ScrollAffordance;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaCurrent, AriaRole, AriaTriState};
+use nativeview_tables::tables::{
+    AriaCurrent, AriaRole, AriaTriState, OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
+};
 use nativeview_view::{
-    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View,
-    component,
+    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps, Text,
+    TextProp, View, WhenModifier, WhenTableModifier, component,
 };
 
 use crate::parts::{
@@ -83,6 +86,8 @@ pub fn Breadcrumb(
     items: Prop<Vec<BreadcrumbItem>>,
     #[prop(default = "/")] separator: TextProp,
     #[prop(default)] max_items: OptProp<usize>,
+    #[prop(default = false)] scrollable: Prop<bool>,
+    #[prop(default)] fading_edge_length: OptProp<f32>,
     #[prop(optional, strip_option, into)] on_select: Option<Callback<usize>>,
     #[prop(default = "Breadcrumb")] accessibility_label: TextProp,
     #[prop(default)] test_id: OptTextProp,
@@ -94,6 +99,8 @@ pub fn Breadcrumb(
     let items_copy = items.into_copy();
     let sep_copy = separator.into_copy();
     let max_copy = max_items.into_copy();
+    let scrollable_copy = scrollable.into_copy();
+    let fade_copy = fading_edge_length.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
@@ -113,11 +120,19 @@ pub fn Breadcrumb(
     } = slots;
 
     let resolve_slots = move || {
-        let props = BreadcrumbRecipeProps::default();
+        let props = BreadcrumbRecipeProps {
+            scrollable: scrollable_copy.get(),
+        };
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_breadcrumb(&props)),
             None => BreadcrumbRecipe.resolve_slots(&props),
         }
+    };
+    let resolved_fade = move || {
+        let raw = fade_copy
+            .get()
+            .unwrap_or(if scrollable_copy.get() { 20.0 } else { 0.0 });
+        if raw.is_finite() { raw.max(0.0) } else { 0.0 }
     };
 
     let entries = Prop::Derived(Box::new(move || {
@@ -344,6 +359,22 @@ pub fn Breadcrumb(
         .data_slot("breadcrumb-list")
         .aria(AriaProps::new().role(AriaRole::List))
         .class(move || resolve_slots().list.merge(slot_list.clone()))
+        .with(WhenTableModifier::<Scroll, _, _>::new(
+            move || scrollable_copy.get(),
+            move || {
+                ScrollProps::new()
+                    .axes(ScrollAxes::Horizontal)
+                    .scrollbars(Scrollbars::Never)
+                    .overscroll_behavior_x(OverscrollBehavior::Contain)
+                    .fading_edge_length(Prop::Derived(Box::new(resolved_fade)))
+                    .scroll_padding_right(Prop::Derived(Box::new(resolved_fade)))
+                    .scroll_padding_left(Prop::Derived(Box::new(resolved_fade)))
+            },
+        ))
+        .with(WhenModifier::new(
+            move || scrollable_copy.get(),
+            ScrollAffordance::horizontal,
+        ))
         .child(rendered_items);
     focus_ctrl.attach_effect();
 

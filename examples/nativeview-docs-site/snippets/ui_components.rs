@@ -2,7 +2,7 @@
 
 use nativeview_motion::content::{ContentTransition, TransitionText};
 use nativeview_reactive::{LocalSignal, Signal};
-use nativeview_style::TypedStyle;
+use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::media::MediaQuery;
 use nativeview_ui::components::passage_links::{LinkSide, PassageLinks, use_passage_links};
 use nativeview_ui::prelude::*;
@@ -646,3 +646,68 @@ pub fn WorkspaceSplitScroll() -> impl View {
         .primary(AnyView::new(list)).secondary(AnyView::new(Text("Detail view"))).build()
 }
 // endregion: scroll_area
+
+// region: fading_scroll_edges
+#[component]
+pub fn ActivityFeedCard() -> impl View {
+    use nativeview_tables::tables::ScrollAxes;
+    let tabs = ["Overview", "Deployments", "Analytics", "Domains", "Integrations", "Webhooks", "Billing", "Audit log"];
+    let events = [
+        ("Production release v2.14.0", "2m ago"),
+        ("Rotated webhook signing key", "18m ago"),
+        ("Verified custom domain docs.acme.dev", "1h ago"),
+        ("Updated rate limit to 1,200 req/min", "3h ago"),
+        ("Invited Maya Lin to Engineering", "5h ago"),
+        ("Enabled regional edge cache in fra1", "Yesterday"),
+        ("Exported monthly invoice PDF", "2d ago"),
+        ("Archived preview branch feat/auth", "3d ago"),
+    ];
+    let mut feed = Node::new().class(tw!("flex-col gap-2 py-1"));
+    for (title, time) in events {
+        feed = feed.child(
+            Node::new()
+                .class(tw!("flex-row items-center justify-between gap-3 rounded-md border border-border/70 bg-surface/80 px-3 py-2"))
+                .child(Text(title).class(tw!("text-sm font-medium text-foreground")))
+                .child(Text(time).class(tw!("shrink-0 text-xs text-muted-foreground"))),
+        );
+    }
+    let triggers: Vec<AnyView> = tabs
+        .into_iter()
+        .map(|label| {
+            AnyView::new(
+                TabTrigger::builder()
+                    .value(label.to_ascii_lowercase())
+                    .children(AnyView::new(Text(label)))
+                    .build(),
+            )
+        })
+        .collect();
+    Node::new()
+        .class(tw!("flex-col gap-3 rounded-xl border border-border p-4"))
+        .child(
+            TabsRoot::builder()
+                .default_value("overview")
+                .has_panels(false)
+                .children(AnyView::new(
+                    TabList::builder()
+                        .variant(TabListVariant::Plain)
+                        .scrollable(true)
+                        .fading_edge_length(24.0)
+                        .class(tw!("bg-transparent border-transparent"))
+                        .children(AnyView::new(triggers))
+                        .build(),
+                ))
+                .build(),
+        )
+        .child(
+            ScrollArea::builder()
+                .axes(ScrollAxes::Vertical)
+                .scrollbars(ScrollAreaScrollbar::ThinOverlay)
+                .fading_edge_length(24.0)
+                .scroll_padding(24.0)
+                .class(tw!("w-full h-[210px]"))
+                .children(AnyView::new(feed))
+                .build(),
+        )
+}
+// endregion: fading_scroll_edges

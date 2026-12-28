@@ -6,6 +6,7 @@ mod border_shape_merge;
 mod calc_and_grid_tw;
 mod concentric_dash_cutout;
 mod const_packed;
+mod fading_edge;
 mod filters;
 mod motion_spec;
 mod multi_extension;

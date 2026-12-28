@@ -293,8 +293,8 @@ pub struct WebBackend {
     pub(crate) last_requested_scroll_seq: Vec<(NodeId, u32)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) scrollbar_vars_init: Option<(web_sys::Document, f32, f32, f32, bool, Option<web_sys::MediaQueryList>)>,
+    #[cfg(target_arch = "wasm32")] pub(crate) scrollbar_vars_init: Option<wasm::scroll_dom::ScrollbarProbeCache>,
+    #[cfg(target_arch = "wasm32")] pub(crate) fading_edges: wasm::scroll_dom::FadingEdgeManager,
     #[cfg(target_arch = "wasm32")] pub(crate) held_scrolls: wasm::held_scroll::HeldScrolls,
     #[cfg(target_arch = "wasm32")]
     pub(crate) maintain_scroll: Option<Box<dyn wasm::hooks::MaintainScrollHook>>,
@@ -384,6 +384,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")] last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")] pending_scroll_sync: Vec::new(),
             #[cfg(target_arch = "wasm32")] scrollbar_vars_init: None,
+            #[cfg(target_arch = "wasm32")] fading_edges: wasm::scroll_dom::FadingEdgeManager::default(),
             #[cfg(target_arch = "wasm32")] held_scrolls: wasm::held_scroll::HeldScrolls::default(),
             #[cfg(target_arch = "wasm32")] maintain_scroll: None,
             #[cfg(target_arch = "wasm32")] pending_autofocus: Vec::new(),

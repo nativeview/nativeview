@@ -322,6 +322,9 @@ pub enum UtilityDecl {
         /// Spacing magnitude.
         value: SpacingValue,
     },
+    /// Scroll container fading-edge mask length (`fading-edge-none`, `fading-edge-6`,
+    /// `fading-edge-[24px]`, `fading-edge-(--fade)`).
+    FadingEdge(SpacingValue),
     /// Pointer cursor (`cursor-*`).
     Cursor(CursorValue),
     /// Pointer hit-testing (`pointer-events-auto` = `true`, `pointer-events-none` = `false`).

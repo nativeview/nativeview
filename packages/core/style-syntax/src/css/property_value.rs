@@ -370,10 +370,8 @@ fn is_valid_custom_ident_value(t: &str) -> bool {
     if bytes[0].is_ascii_digit() {
         return false;
     }
-    if bytes[0] == b'-' {
-        if bytes.len() == 1 || bytes[1].is_ascii_digit() || bytes[1] == b'-' {
-            return false;
-        }
+    if bytes[0] == b'-' && (bytes.len() == 1 || bytes[1].is_ascii_digit() || bytes[1] == b'-') {
+        return false;
     }
     bytes
         .iter()

@@ -99,6 +99,7 @@ All examples in this file are verified mechanically by `packages/core/style-synt
 | Backdrop filter | `backdrop-blur-md` `backdrop-brightness-110` `backdrop-saturate-150` `backdrop-grayscale` `backdrop-opacity-50` `backdrop-filter-none` |
 | Overflow & overscroll | `overflow-auto` `overflow-hidden` `overflow-clip` `overflow-visible` `overflow-scroll` `overflow-x-auto` `overflow-y-hidden` `overscroll-auto` `overscroll-contain` `overscroll-none` `overscroll-x-contain` `overscroll-y-none` `scrollbar-auto` `scrollbar-always` `scrollbar-none` |
 | Scroll snap | `snap-none` `snap-x` `snap-y` `snap-both` `snap-mandatory` `snap-proximity` `snap-start` `snap-center` `snap-end` `snap-align-none` `snap-normal` `snap-always` `scroll-p-4` `scroll-px-6` `scroll-py-4` `scroll-pt-2` `scroll-pr-2` `scroll-pb-2` `scroll-pl-2` |
+| Fading scroll edges | `fading-edge-none` `fading-edge-0` `fading-edge-4` `fading-edge-6` `fading-edge-[24px]` `fading-edge-[1.5rem]` `fading-edge-(--fade)` |
 | Cursor | `cursor-auto` `cursor-default` `cursor-pointer` `cursor-text` `cursor-grab` `cursor-grabbing` `cursor-not-allowed` `cursor-col-resize` `cursor-row-resize` `cursor-wait` `cursor-move` `cursor-crosshair` |
 | Pointer & touch policy | `pointer-events-none` `pointer-events-auto` `touch-auto` `touch-none` `touch-pan-x` `touch-pan-y` `touch-manipulation` `touch-pinch-zoom` |
 | Conic gradients & stops | `bg-conic` `bg-conic-90` `-bg-conic-45` `bg-conic-[from_45deg,#ef4444_0%,#3b82f6_100%]` `from-red-500` `via-emerald-500` `to-blue-500` `from-10%` `via-50%` `to-90%` |

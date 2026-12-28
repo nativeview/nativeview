@@ -13,6 +13,8 @@ mod primitives;
 mod rounded_drawer;
 #[path = "../snippets/sentry_interop.rs"]
 mod sentry_interop;
+#[path = "../snippets/styling.rs"]
+mod styling;
 #[path = "../snippets/ui_components.rs"]
 mod ui_components;
 
@@ -42,6 +44,9 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::VerifyEmailCode()
                         ui_components::Translation()
                         ui_components::AccountSafetyPanel()
+                        ui_components::WorkspaceSplitScroll()
+                        ui_components::ActivityFeedCard()
+                        styling::TopicStrip()
                     }
                 }
             }

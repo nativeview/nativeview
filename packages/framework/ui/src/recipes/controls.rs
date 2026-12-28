@@ -524,6 +524,13 @@ recipe! {
                     trigger_label: "text-muted-foreground",
                 },
             },
+            scrollable: bool {
+                true => {
+                    list: "flex-nowrap",
+                    trigger: "shrink-0 whitespace-nowrap",
+                    trigger_label: "shrink-0 whitespace-nowrap",
+                },
+            },
         },
         compound_variants: [
             {
@@ -533,6 +540,12 @@ recipe! {
                     trigger_label: "font-semibold text-foreground",
                 },
             },
+            {
+                when: { floating_pill: true, scrollable: true },
+                styles: {
+                    list: "max-w-full",
+                },
+            },
         ],
         default_variants: {
             selected: false,
@@ -540,6 +553,7 @@ recipe! {
             vertical: false,
             glass: false,
             floating_pill: false,
+            scrollable: false,
         },
     }
 }

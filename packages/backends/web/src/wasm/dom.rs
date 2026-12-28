@@ -92,6 +92,7 @@ impl WebBackend {
         if let Some(c) = self.concentric.as_deref_mut() { c.clear(); }
         if let Some(v) = self.view_transitions.as_deref_mut() { v.clear(); }
         if let Some(m) = self.maintain_scroll.as_deref_mut() { m.clear(); }
+        self.fading_edges.clear();
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
@@ -133,7 +134,7 @@ impl WebBackend {
     pub(crate) fn clear_live_dom(&mut self) {
         if let Some(ref root) = self.mount_root { root.set_inner_html(""); }
         self.live_elements.clear(); self.renderer.dom_shadow.clear(); self.own_text.clear();
-        self.last_requested_scroll_seq.clear(); self.pending_scroll_sync.clear(); self.held_scrolls.clear();
+        self.last_requested_scroll_seq.clear(); self.pending_scroll_sync.clear(); self.held_scrolls.clear(); self.fading_edges.clear();
         if let Some(ms) = self.maintain_scroll.as_deref_mut() { ms.clear(); }
         self.clear_focus_state();
         self.last_input_modality = nativeview_tables::FocusModality::Pointer;
@@ -575,6 +576,7 @@ impl WebBackend {
             );
             self.held_scrolls.follow_commit(&self.programmatic_scroll_guard, &sinks);
         }
+        self.fading_edges.post_commit_refresh(store, changes);
         // If descendant `@container anchored(fallback: ...)` rules changed, re-evaluate enclosing
         // anchored elements so JS fallback activates/deactivates when `Side*`/tactic rules appear.
         if let Some(anchors) = self.anchor_fallback.as_deref_mut() {

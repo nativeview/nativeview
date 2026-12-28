@@ -221,7 +221,16 @@ fn emit_row_patch_decls(
         node,
         out,
     );
-    super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
+    let scroll_wrote_mask = super::paint::write_patch_scroll_css(
+        t.scw,
+        t.scm,
+        t.has_sc,
+        t.has_v.then_some((t.vw, t.vm)),
+        store,
+        node.node_id,
+        t.mask_image_id,
+        out,
+    );
 
     if t.has_t
         || t.text_sem.is_some()
@@ -397,7 +406,13 @@ fn emit_row_patch_decls(
         if nativeview_tables::usage::mask_image_used()
             && let Some(id) = t.mask_image_id
         {
-            crate::css::values::write_mask_res_decls(store, id, true, out);
+            super::paint::write_patch_mask_css(
+                store,
+                node.node_id,
+                id,
+                scroll_wrote_mask,
+                out,
+            );
         }
     }
 

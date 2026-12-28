@@ -11,6 +11,7 @@ pub mod crdt_simulator;
 #[cfg(feature = "devtools")]
 pub mod devtools_sandbox;
 pub mod docked_sheet;
+pub mod fading_scroll_edges;
 pub mod headless_forms;
 pub mod modules;
 pub mod motion_stage;
@@ -34,6 +35,7 @@ use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 #[cfg(feature = "devtools")]
 use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
 use docked_sheet::{DockedSheetDemo, docked_sheet_source};
+use fading_scroll_edges::{FadingScrollEdgesDemo, fading_scroll_edges_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
 use native_controls::NATIVE_CONTROLS_SOURCE;
 use rounded_drawer::{RoundedDrawerDemo, rounded_drawer_source};
@@ -85,6 +87,7 @@ pub(crate) const PG_SYS_MODULE_AI: u8 = 6;
 pub(crate) const PG_SYS_DOCKED_SHEET: u8 = 7;
 pub(crate) const PG_SYS_SIDEBAR_GLIDE: u8 = 8;
 pub(crate) const PG_SYS_ROUNDED_DRAWER: u8 = 9;
+pub(crate) const PG_SYS_FADING_SCROLL_EDGES: u8 = 10;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -105,6 +108,7 @@ define_split_view!(
         PG_SYS_DOCKED_SHEET => AnyView::new(DockedSheetDemo::new()),
         PG_SYS_SIDEBAR_GLIDE => AnyView::new(SidebarGlideDemo::new()),
         PG_SYS_ROUNDED_DRAWER => AnyView::new(RoundedDrawerDemo::new()),
+        PG_SYS_FADING_SCROLL_EDGES => AnyView::new(FadingScrollEdgesDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -148,6 +152,19 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             )
             .with_default_height(380),
         || pg_systems_split(PG_SYS_ROUNDED_DRAWER),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new(
+            "fading-scroll-edges",
+            "Fading scroll edges",
+            fading_scroll_edges_source(),
+        )
+        .with_description(
+            "A scrollable tab bar and vertical activity list fading directly into solid, gradient, and patterned surfaces in LTR and RTL layouts.",
+        )
+        .with_default_height(420),
+        || pg_systems_split(PG_SYS_FADING_SCROLL_EDGES),
     );
 
     reg.register_split(

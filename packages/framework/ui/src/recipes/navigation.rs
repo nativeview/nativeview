@@ -204,8 +204,20 @@ recipe! {
             separator: "shrink-0 text-sm text-muted-foreground select-none",
             ellipsis: "shrink-0 flex flex-row items-center justify-center min-w-7 min-h-7 px-1.5 rounded-sm border border-transparent bg-transparent text-sm font-medium text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
         },
-        variants: {},
-        default_variants: {},
+        variants: {
+            scrollable: bool {
+                true => {
+                    root: "w-full",
+                    list: "flex-nowrap w-full py-1 px-1",
+                    item: "shrink-0 whitespace-nowrap",
+                    link: "shrink-0 whitespace-nowrap",
+                    current: "shrink-0 whitespace-nowrap",
+                },
+            },
+        },
+        default_variants: {
+            scrollable: false,
+        },
     }
 }
 

@@ -72,20 +72,12 @@ pub fn HoverPreview() -> impl View {
 
 // region: filter_strip
 use nativeview_style::tw;
-use nativeview_tables::tables::{OverscrollBehavior, ScrollAxes};
 use nativeview_ui::primitives::Orientation;
-use nativeview_view::{ModifierList, ScrollProps};
+use nativeview_view::ModifierList;
 
 #[component]
 pub fn HorizontalFilterStrip(active: Signal<String>) -> impl View {
     let mut mods = ModifierList::new();
-    mods.push(
-        ScrollProps::new()
-            .axes(ScrollAxes::Horizontal)
-            .overscroll_behavior_x(OverscrollBehavior::Contain)
-            .fading_edge_length(20.0)
-            .scroll_padding(20.0),
-    );
     mods.push(ScrollAffordance::horizontal());
 
     let pills: Vec<AnyView> = ["All", "Design", "Engineering", "Product", "Research"]
@@ -109,7 +101,9 @@ pub fn HorizontalFilterStrip(active: Signal<String>) -> impl View {
         .activation(ChoiceActivation::Automatic)
         .value(active)
         .on_value_change(Callback::new(move |next| active.set(next)))
-        .class(tw!("flex-row gap-2 overflow-x-auto scrollbar-none overscroll-x-contain"))
+        .class(tw!(
+            "flex-row gap-2 overflow-x-auto scrollbar-none overscroll-x-contain fading-edge-5 scroll-px-5"
+        ))
         .with(mods)
         .children(AnyView::new(pills))
         .build()

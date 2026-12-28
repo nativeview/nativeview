@@ -59,6 +59,8 @@ pub enum WebCap {
     /// whose text is under 16px unless the viewport sets `maximum-scale=1`, which there does not
     /// block pinch zoom.
     TouchCallout,
+    /// Scroll-driven animations (`animation-timeline: scroll()`).
+    ScrollTimeline,
 }
 
 /// Global object a [`WebCapProbe::Has`] probe looks a property up on.
@@ -93,7 +95,7 @@ pub enum WebCapProbe {
 
 impl WebCap {
     /// Every capability, in bit order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::AnchorPositioning,
         Self::AnchoredContainerQueries,
         Self::CornerShape,
@@ -117,6 +119,7 @@ impl WebCap {
         Self::InputSwitch,
         Self::Touch,
         Self::TouchCallout,
+        Self::ScrollTimeline,
     ];
 
     /// The single probe definition of `self`.
@@ -147,6 +150,7 @@ impl WebCap {
             Self::InputSwitch => Has(T::HtmlInputElement, "switch"),
             Self::Touch => WebCapProbe::TouchPoints,
             Self::TouchCallout => Css("(-webkit-touch-callout:none)"),
+            Self::ScrollTimeline => Css("(animation-timeline:scroll())"),
         }
     }
 
@@ -184,6 +188,7 @@ impl WebCap {
             Self::InputSwitch => "input-switch",
             Self::Touch => "touch",
             Self::TouchCallout => "touch-callout",
+            Self::ScrollTimeline => "scroll-timeline",
         }
     }
 

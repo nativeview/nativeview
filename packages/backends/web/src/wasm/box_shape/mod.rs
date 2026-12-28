@@ -17,8 +17,8 @@ use std::rc::Rc;
 use nativeview_abi::hash::HashMap;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_tables::tables::{
-    BorderStyle, BoxShadow, CornerRadiusMode, DashPattern, Layout, MaskImageRes, Position, Visual,
-    is_node_rtl,
+    BorderStyle, BoxShadow, CornerRadiusMode, DashPattern, Layout, MaskImageRes, Position, Scroll,
+    ScrollAxes, Scrollbars, Visual, is_node_rtl,
 };
 use nativeview_tables::BoxShape;
 use wasm_bindgen::closure::Closure;
@@ -150,7 +150,8 @@ impl BoxShapeCore {
                 path_el: None, path_el_2: None, pad_path_el: None,
                 shadow_dom: ShadowChromeDom::default(), last_w: 0.0, last_h: 0.0,
                 last_pad: (0.0, 0.0, 0.0, 0.0), last_shape_path: String::new(),
-                last_clip_path: String::new(), cached_cutout: CachedCutoutMask::default(),
+                last_clip_path: String::new(), scroll_fade: None,
+                cached_cutout: CachedCutoutMask::default(),
             }
         });
         let mut changed = false;
@@ -243,6 +244,12 @@ impl BoxShapeCore {
                     }
                 }
             }
+            if nativeview_tables::usage::scroll_used()
+                && let Some(tc) = changes.table(Scroll::slot())
+            {
+                for &id in &tc.nodes { if self.is_tracked(id) { candidates.push(id); } }
+                for &id in &tc.detached { if self.is_tracked(id) { candidates.push(id); } }
+            }
             for &id in retagged { if self.is_tracked(id) || has_overlay_row(store, id) { candidates.push(id); } }
         }
         if candidates.is_empty() { return; }
@@ -303,6 +310,15 @@ impl BoxShapeCore {
             _ => (scalar_bw, vis.border_style()),
         };
         let explicit_clip = active_box_shape(store, clip_res).is_some();
+        let scroll_fade = if needs_cutout && nativeview_tables::usage::scroll_used() {
+            store.try_row::<Scroll>(id).and_then(|sc| {
+                let len = sc.fading_edge_length();
+                (sc.axes() != ScrollAxes::None && len.is_finite() && len > 0.0)
+                    .then_some((sc.axes(), len, sc.scrollbars() != Scrollbars::Never))
+            })
+        } else {
+            None
+        };
         let inset_shadows = if border_needs_clip {
             collect_inset_shadows(store, vis.box_shadows())
         } else {
@@ -340,6 +356,7 @@ impl BoxShapeCore {
                 || entry.border_needs_clip != border_needs_clip
                 || entry.explicit_clip != explicit_clip
                 || entry.is_static_pos != is_static_pos
+                || entry.scroll_fade != scroll_fade
                 || entry.inset_shadows != inset_shadows;
             entry.border = if border_needs_clip {
                 track_shape(border_res, border_view, entry.border.take(), &mut changed)
@@ -360,6 +377,7 @@ impl BoxShapeCore {
             entry.border_needs_clip = border_needs_clip;
             entry.explicit_clip = explicit_clip;
             entry.is_static_pos = is_static_pos;
+            entry.scroll_fade = scroll_fade;
             entry.inset_shadows = inset_shadows;
             let (mut dirty_style, mut cleared_inline) = sync_host_inline_state(entry);
             if entry.cutout.is_none() && entry.cached_cutout.is_active() {
@@ -395,7 +413,7 @@ impl BoxShapeCore {
                 pad_path_el: None, shadow_dom: ShadowChromeDom::default(),
                 last_w: 0.0, last_h: 0.0, last_pad: (0.0, 0.0, 0.0, 0.0),
                 last_shape_path: String::new(), last_clip_path: String::new(),
-                cached_cutout: CachedCutoutMask::default(),
+                scroll_fade, cached_cutout: CachedCutoutMask::default(),
             };
             if sync_host_inline_state(&mut entry).0 {
                 dom_shadow.invalidate_attr(id, "style");

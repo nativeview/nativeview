@@ -531,10 +531,24 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
             .position(),
         Position::Static
     );
+    let scroll_node = |h: &UiHarness| h.surface.store().children(h.find("wrap"))[0];
     assert_eq!(
         h.surface
             .store()
             .try_row::<Visual>(h.find("wrap"))
+            .unwrap()
+            .overflow_x(),
+        Overflow::Hidden,
+        "outer table-wrapper keeps rounded border/bg unmasked and clips corners"
+    );
+    assert!(
+        !h.surface.store().has::<Scroll>(h.find("wrap")),
+        "outer table-wrapper chrome must remain unmasked (no Scroll row)"
+    );
+    assert_eq!(
+        h.surface
+            .store()
+            .try_row::<Visual>(scroll_node(&h))
             .unwrap()
             .overflow_x(),
         Overflow::Auto
@@ -542,13 +556,13 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
     let wrapper_scroll_axes = |h: &UiHarness| {
         h.surface
             .store()
-            .try_row::<Scroll>(h.find("wrap"))
+            .try_row::<Scroll>(scroll_node(h))
             .map(|r| r.axes())
     };
     assert_eq!(
         wrapper_scroll_axes(&h),
         Some(ScrollAxes::Horizontal),
-        "non-sticky wrapper must be a native horizontal scroll container (Scroll row)"
+        "non-sticky inner table-scroll must be a native horizontal scroll container (Scroll row)"
     );
 
     h.press("toggle-all");
@@ -606,12 +620,20 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
             .unwrap()
             .overflow_x(),
         Overflow::Visible,
-        "sticky_header=true must clear overflow-x:auto on wrapper"
+        "sticky_header=true must clear overflow:hidden on outer wrapper"
+    );
+    assert_eq!(
+        h.surface
+            .store()
+            .try_row::<Visual>(scroll_node(&h))
+            .map_or(Overflow::Visible, |v| v.overflow_x()),
+        Overflow::Visible,
+        "sticky_header=true must clear overflow-x:auto on inner scroll viewport"
     );
     assert_eq!(
         wrapper_scroll_axes(&h),
         None,
-        "sticky_header=true must detach the wrapper Scroll row"
+        "sticky_header=true must detach the inner table-scroll Scroll row"
     );
 
     h.press("toggle-all");
@@ -623,6 +645,14 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
         h.surface
             .store()
             .try_row::<Visual>(h.find("wrap"))
+            .unwrap()
+            .overflow_x(),
+        Overflow::Hidden
+    );
+    assert_eq!(
+        h.surface
+            .store()
+            .try_row::<Visual>(scroll_node(&h))
             .unwrap()
             .overflow_x(),
         Overflow::Auto

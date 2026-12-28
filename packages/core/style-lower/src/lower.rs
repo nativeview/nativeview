@@ -499,6 +499,10 @@ pub(crate) fn lower_utility(
                 SpacingEdge::End => quote! { #target.scroll_padding_right(#px) },
             }
         }
+        UtilityDecl::FadingEdge(value) => {
+            let px = lower_spacing_px(value, themed);
+            quote! { #target.fading_edge_length(#px) }
+        }
         UtilityDecl::Cursor(c) => {
             let ck = cursor_tokens(*c);
             quote! { #target.cursor(#ck) }

@@ -16,8 +16,8 @@ use crate::mask::overrides::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_BORDERS,
     OVERRIDE_BOX_SHADOWS, OVERRIDE_CLIP_PATH, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLLBARS,
-    OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING, OVERRIDE_SCROLL_SNAP_AXIS,
-    OVERRIDE_SCROLL_SNAP_STRICTNESS,
+    OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_OWNED, OVERRIDE_SCROLL_PADDING,
+    OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS,
 };
 use crate::payload::{scalars, TxTableSink};
 use crate::{AnchorStyle, TypedStyle};
@@ -312,22 +312,28 @@ impl TypedStyle {
                     || e.scroll_padding_bottom.is_some()
                     || e.scroll_padding_left.is_some()
             });
+            let has_conditional_scroll_rule = overrides
+                .is_none_or(|o| o.extra & (OVERRIDE_SCROLL_AXES | OVERRIDE_SCROLL_OWNED) == 0)
+                && ex.is_some_and(|e| {
+                    e.style_rules.as_ref().is_some_and(|rules| {
+                        rules.iter().any(|r| r.patch.patch.has_table::<Scroll>())
+                    })
+                });
             let has_overflow_axes_sync = self.overflow.is_some()
-                && overrides.is_none_or(|o| o.extra & OVERRIDE_SCROLL_AXES == 0)
+                && overrides.is_none_or(|o| o.extra & (OVERRIDE_SCROLL_AXES | OVERRIDE_SCROLL_OWNED) == 0)
                 && tx.store().has::<Scroll>(node);
-            if has_scroll_extras || has_overflow_axes_sync {
-                self.apply_scroll_extras(tx, node, overrides);
+            if has_scroll_extras || has_conditional_scroll_rule || has_overflow_axes_sync {
+                self.apply_scroll_extras(tx, node, overrides, has_conditional_scroll_rule);
             }
         }
-        if let Some(e) = ex {
-            if let Some(tf) = e.transform
-                && overrides.is_none_or(|o| !o.has_transform())
-            {
-                let mut sink = TxTableSink::<nativeview_tables::tables::Transform>::new(
-                    tx.edit_row_writer::<nativeview_tables::tables::Transform>(node),
-                );
-                scalars::lower_transform_scalars(tf, &mut sink);
-            }
+        if let Some(e) = ex
+            && let Some(tf) = e.transform
+            && overrides.is_none_or(|o| !o.has_transform())
+        {
+            let mut sink = TxTableSink::<nativeview_tables::tables::Transform>::new(
+                tx.edit_row_writer::<nativeview_tables::tables::Transform>(node),
+            );
+            scalars::lower_transform_scalars(tf, &mut sink);
         }
         if scalars::has_interaction_scalar_writes(self, overrides) {
             self.apply_interaction_scalars(tx, node, overrides);
@@ -368,6 +374,7 @@ impl TypedStyle {
         tx: &mut Transaction<'_>,
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
+        materialize_for_rules: bool,
     ) {
         let extra = self.extra.as_deref();
         let ov_extra = overrides.map_or(0, |o| o.extra);
@@ -394,7 +401,7 @@ impl TypedStyle {
             || write_spr.is_some()
             || write_spb.is_some()
             || write_spl.is_some();
-        let allow_axes = ov_extra & OVERRIDE_SCROLL_AXES == 0;
+        let allow_axes = ov_extra & (OVERRIDE_SCROLL_AXES | OVERRIDE_SCROLL_OWNED) == 0;
         let has_scroll = tx.store().has::<Scroll>(node);
         let derived_axes = (allow_axes && (!has_scroll || self.overflow.is_some()))
             .then(|| {
@@ -410,7 +417,14 @@ impl TypedStyle {
                 })
             })
             .flatten();
-        if !has_any_extra && !(has_scroll && derived_axes.is_some()) {
+        if allow_axes && has_scroll && self.overflow.is_some() && derived_axes.is_none() {
+            if !has_any_extra && (ov_extra & crate::OVERRIDE_SCROLL_EXTRA_BITS == 0) {
+                tx.detach::<Scroll>(node);
+                return;
+            }
+            tx.edit_unmarked::<Scroll>(node).axes(ScrollAxes::None);
+        }
+        if !has_any_extra && !materialize_for_rules && !(has_scroll && derived_axes.is_some()) {
             return;
         }
         if has_scroll || derived_axes.is_some() {

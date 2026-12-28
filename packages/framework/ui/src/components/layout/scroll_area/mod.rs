@@ -20,7 +20,7 @@ use nativeview_interop::traits::CanHover;
 use nativeview_primitives::ScrollAffordance;
 use nativeview_reactive::{LocalSignal, StoredValue, create_effect, untrack};
 use nativeview_store::Length;
-use nativeview_style::TypedStyle;
+use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{
     Interaction, Layout, OverscrollBehavior, PointerCaptureMode, PointerEvents, Position, Scroll,
@@ -57,6 +57,7 @@ pub fn ScrollArea(
     #[prop(default)] direction: OptProp<LayoutDirection>,
     #[prop(optional, strip_option)] viewport_ref: Option<NodeRef>,
     #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     children: AnyView,
@@ -73,7 +74,11 @@ pub fn ScrollArea(
         bounce.into_copy(),
         horizontal_affordance.into_copy(),
     );
-    let (dir_copy, nv_style_copy) = (direction.into_copy(), nv_style.into_copy());
+    let (dir_copy, class_copy, nv_style_copy) = (
+        direction.into_copy(),
+        class.into_copy(),
+        nv_style.into_copy(),
+    );
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-scroll-area", tid_str.as_deref());
     let (viewport_id, v_track_id, v_thumb_id, h_track_id, h_thumb_id) = (
@@ -395,13 +400,8 @@ pub fn ScrollArea(
             seek: seek_axis,
             idle_job,
         })
-        .style(move || {
-            TypedStyle::new()
-                .position(Position::Relative)
-                .min_width_px(0.0)
-                .min_height_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
-        })
+        .class(move || tw!("relative min-w-0 min-h-0").merge(class_copy.get()))
+        .style_opt(nv_style_copy)
         .child(viewport)
         .child(v_track)
         .child(h_track)

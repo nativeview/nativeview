@@ -124,7 +124,7 @@ When the pointer leaves the trigger toward the content, a triangle from the exit
 
 ### Composing a horizontal filter strip
 
-Pair `choice_group::Root` with `ScrollAffordance::horizontal()` to compose a horizontally scrollable filter bar from independent primitives. Hide the scrollbar with `scrollbar-none` and add fading edges via `ScrollProps::fading_edge_length` so overflowing items remain visible without scrollbar chrome.
+Pair `choice_group::Root` with `ScrollAffordance::horizontal()` to compose a horizontally scrollable filter bar from independent primitives. Hide scrollbars with `scrollbar-none` and add fading edges with `fading-edge-5` so overflowing items stay visible without scrollbar chrome. Add `scroll-px-5` so focused items scroll clear of the fade band.
 
 <LangOnly lang="rust">
 

@@ -63,6 +63,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "ui-components",
         "docked-sheet",
         "rounded-drawer",
+        "fading-scroll-edges",
         "native-controls",
         "virtual-list-100k",
         "router-sandbox",
@@ -1257,4 +1258,67 @@ fn module_playgrounds_register_ssr_and_respond_to_interaction() {
     assert_eq!(motion.text_of("pg-mod-motion-flip-status"), "Expanded: FLIP");
     motion.press("pg-mod-motion-reduced");
     assert!(motion.text_of("pg-mod-motion-readout").contains("Reduced motion"));
+}
+
+#[test]
+fn playground_fading_scroll_edges_switches_backdrop_direction_and_fade() {
+    use nativeview_tables::tables::{Accessibility, AriaTriState, Direction, Layout, Scroll, Visual};
+
+    let mut h = InteractiveHarness::mount("/docs/guides/ui-components");
+    let aria_pressed = |h: &InteractiveHarness, tid: &str| {
+        let id = h.find(tid);
+        h.surface
+            .store()
+            .try_row::<Accessibility>(id)
+            .and_then(|a| a.pressed())
+    };
+
+    assert_eq!(aria_pressed(&h, "pg-fading-backdrop-gradient"), Some(AriaTriState::True));
+    assert_eq!(aria_pressed(&h, "pg-fading-backdrop-solid"), Some(AriaTriState::False));
+    assert_eq!(aria_pressed(&h, "pg-fading-dir-ltr"), Some(AriaTriState::True));
+    assert_eq!(aria_pressed(&h, "pg-fading-dir-rtl"), Some(AriaTriState::False));
+    assert_eq!(aria_pressed(&h, "pg-fading-len-28"), Some(AriaTriState::True));
+
+    let tablist = h.find("pg-fading-tablist");
+    assert_eq!(
+        h.surface.store().try_row::<Scroll>(tablist).unwrap().fading_edge_length(),
+        28.0
+    );
+
+    // Switch backdrop to Solid and Pattern; verify aria-pressed & background_fill toggle cleanly.
+    h.press("pg-fading-backdrop-solid");
+    assert_eq!(aria_pressed(&h, "pg-fading-backdrop-solid"), Some(AriaTriState::True));
+    assert_eq!(aria_pressed(&h, "pg-fading-backdrop-gradient"), Some(AriaTriState::False));
+    let stage = h.find("pg-fading-stage");
+    assert!(
+        h.surface.store().try_row::<Visual>(stage).unwrap().background_fill().is_none(),
+        "Solid backdrop must clear gradient background_fill"
+    );
+
+    h.press("pg-fading-backdrop-pattern");
+    assert_eq!(aria_pressed(&h, "pg-fading-backdrop-pattern"), Some(AriaTriState::True));
+
+    // Switch direction to RTL and verify stage Layout::direction flips to Rtl.
+    h.press("pg-fading-dir-rtl");
+    assert_eq!(aria_pressed(&h, "pg-fading-dir-rtl"), Some(AriaTriState::True));
+    assert_eq!(aria_pressed(&h, "pg-fading-dir-ltr"), Some(AriaTriState::False));
+    assert_eq!(
+        h.surface.store().try_row::<Layout>(stage).unwrap().direction(),
+        Direction::Rtl
+    );
+
+    // Switch fade length to Off (0px) and 16px, verifying TabList Scroll::fading_edge_length tracks.
+    h.press("pg-fading-len-0");
+    assert_eq!(aria_pressed(&h, "pg-fading-len-0"), Some(AriaTriState::True));
+    assert_eq!(
+        h.surface.store().try_row::<Scroll>(tablist).unwrap().fading_edge_length(),
+        0.0
+    );
+
+    h.press("pg-fading-len-16");
+    assert_eq!(aria_pressed(&h, "pg-fading-len-16"), Some(AriaTriState::True));
+    assert_eq!(
+        h.surface.store().try_row::<Scroll>(tablist).unwrap().fading_edge_length(),
+        16.0
+    );
 }

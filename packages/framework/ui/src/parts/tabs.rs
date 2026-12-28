@@ -53,6 +53,7 @@ pub struct TabsContext {
     slots: TabsSlots,
     glass_list: LocalSignal<bool>,
     floating_pill_list: LocalSignal<bool>,
+    scrollable: LocalSignal<bool>,
     gliding: LocalSignal<bool>,
     gliding_fill: LocalSignal<bool>,
     hover_glide: LocalSignal<bool>,
@@ -81,6 +82,7 @@ impl TabsContext {
             slots,
             glass_list: LocalSignal::new(false),
             floating_pill_list: LocalSignal::new(false),
+            scrollable: LocalSignal::new(false),
             gliding: LocalSignal::new(false),
             gliding_fill: LocalSignal::new(false),
             hover_glide: LocalSignal::new(false),
@@ -98,6 +100,18 @@ impl TabsContext {
     #[inline]
     pub fn set_on_reselect(&self, cb: Option<Callback<String>>) {
         self.on_reselect.set(cb);
+    }
+
+    /// Records whether the enclosing [`crate::TabList`] scrolls its overflowing tabs.
+    #[inline]
+    pub fn set_scrollable(&self, enabled: bool) {
+        self.scrollable.set_if_changed(enabled);
+    }
+
+    /// Returns `true` when the enclosing [`crate::TabList`] scrolls its overflowing tabs.
+    #[inline]
+    pub fn is_scrollable(&self) -> bool {
+        self.scrollable.get()
     }
 
     /// Records whether the enclosing [`crate::TabList`] renders a gliding active indicator.
@@ -280,12 +294,15 @@ impl TabsContext {
     }
 
     /// Moves active tab selection according to WAI-ARIA arrow/`Home`/`End` navigation (RTL-aware),
-    /// projected from [`nativeview_primitives::choice_group::choice_nav_index`].
+    /// projected from [`nativeview_primitives::choice_group::choice_nav_index`]. Respects local
+    /// explicit `Layout::direction` on the tablist/ancestors before falling back to ambient `Locale`.
     pub fn navigate_key(&self, store: &NodeStore, current_node: NodeId, key: &str) -> bool {
         let items = self.collect_live_tabs(store, current_node);
         let cur = untrack(|| self.active.get());
         let cur_idx = items.iter().position(|e| !e.disabled && e.id == cur);
-        let is_rtl = untrack(|| try_use_trait::<Locale>().is_some_and(|l| l.is_rtl()));
+        let is_rtl = local_layout_direction(store, current_node).unwrap_or_else(|| {
+            untrack(|| try_use_trait::<Locale>().is_some_and(|l| l.is_rtl()))
+        });
         if let Some(next_idx) = choice_nav_index(
             items.len(),
             cur_idx,
@@ -315,6 +332,29 @@ impl TabsContext {
     pub fn panel_id(&self, value: &str) -> String {
         format!("{}-panel-{value}", self.id_prefix)
     }
+}
+
+/// Returns `Some(true)` for explicit `Direction::Rtl`, `Some(false)` for explicit `Direction::Ltr`,
+/// or `None` when every ancestor inherits direction from the ambient locale.
+fn local_layout_direction(store: &NodeStore, start: NodeId) -> Option<bool> {
+    use nativeview_tables::tables::{Direction, Layout};
+    let mut cur = Some(start);
+    let mut depth = 0u16;
+    while let Some(id) = cur {
+        if depth > 256 || !store.is_live(id) {
+            break;
+        }
+        if let Some(l) = store.try_row::<Layout>(id) {
+            match l.direction() {
+                Direction::Rtl => return Some(true),
+                Direction::Ltr => return Some(false),
+                Direction::Inherit => {}
+            }
+        }
+        cur = store.parent(id);
+        depth += 1;
+    }
+    None
 }
 
 /// Polarity-adaptive hairline border, top inset specular highlight, and outer elevation drop

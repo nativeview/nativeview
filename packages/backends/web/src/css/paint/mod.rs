@@ -2,14 +2,16 @@
 
 mod compositor;
 mod concentric;
+pub(crate) mod fading_edge;
 mod scroll;
 
 pub(crate) use compositor::{blend_mode_css, write_hit_outset_vars, HIT_OUTSET_CLASS};
 pub use compositor::{write_compositor_css, write_interaction_css, write_transform_css};
+pub use fading_edge::{compute_fading_edge_alphas, pointer_near_scrollbar_edge};
 pub(crate) use concentric::{
     concentric_needs_shape_chrome, push_concentric_supports_rule, write_concentric_radius_decl,
 };
-pub(super) use scroll::write_patch_scroll_css;
+pub(super) use scroll::{write_patch_mask_css, write_patch_scroll_css};
 
 use compositor::write_visual_compositor_decls;
 
@@ -487,7 +489,13 @@ pub(super) fn write_visual_and_typography_css(
                 write_filter_res_decl(store, FilterProperty::Backdrop, v.backdrop_filter(), false, out);
             }
         }
-        if nativeview_tables::usage::mask_image_used() && !v.mask_image().is_none() {
+        let scroll_has_fade = nativeview_tables::usage::scroll_used()
+            && store.try_row::<Scroll>(id).is_some_and(|sc| {
+                sc.axes() != nativeview_tables::tables::ScrollAxes::None
+                    && sc.fading_edge_length().is_finite()
+                    && sc.fading_edge_length() > 0.0
+            });
+        if nativeview_tables::usage::mask_image_used() && !v.mask_image().is_none() && !scroll_has_fade {
             crate::css::values::write_mask_res_decls(store, v.mask_image(), false, out);
         }
         if include_compositor {
@@ -514,7 +522,11 @@ pub(super) fn write_visual_and_typography_css(
     if nativeview_tables::usage::scroll_used()
         && let Some(sc) = store.try_row::<Scroll>(id)
     {
-        scroll::write_scroll_node_css(sc, out);
+        let visual_mask = nativeview_tables::usage::mask_image_used()
+            .then(|| store.try_row::<Visual>(id).map(|v| v.mask_image()))
+            .flatten()
+            .filter(|rid| !rid.is_none());
+        scroll::write_scroll_node_css(store, sc, visual_mask, out);
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {

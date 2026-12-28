@@ -411,6 +411,9 @@ impl WebBackend {
         if style_rewritten && let Some(conc) = self.concentric.as_deref() && conc.is_tracked(id) {
             conc.reapply_cached_inline(id, el);
         }
+        if style_rewritten {
+            self.fading_edges.reapply_cached_inline(id, el);
+        }
         if autofocus_added {
             self.pending_autofocus.push(id);
         }

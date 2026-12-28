@@ -243,6 +243,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::ScrollSnapAxis(_)
         | UtilityDecl::ScrollSnapStrictness(_)
         | UtilityDecl::ScrollPadding { .. }
+        | UtilityDecl::FadingEdge(_)
         | UtilityDecl::Transition(_)
         | UtilityDecl::DurationMs(_)
         | UtilityDecl::DelayMs(_)

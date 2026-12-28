@@ -12,7 +12,7 @@ use nativeview_reactive::{
 use nativeview_store::{NodeId, NvTable, Transaction};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
-    OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_PADDING,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_OWNED, OVERRIDE_SCROLL_PADDING,
     OVERRIDE_SCROLL_SNAP_AXIS, OVERRIDE_SCROLL_SNAP_STRICTNESS, OVERRIDE_SCROLLBARS,
 };
 use nativeview_tables::tables::{
@@ -288,7 +288,7 @@ impl ScrollProps {
 
 impl Modifier for ScrollProps {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let mut extra = 0u64;
+        let mut extra = OVERRIDE_SCROLL_OWNED;
         if self.axes.is_some() {
             extra |= OVERRIDE_SCROLL_AXES;
         }

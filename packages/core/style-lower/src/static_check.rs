@@ -131,9 +131,9 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
                 && matches!(value, SpacingValue::Calc(_)))
                 && spacing_is_static(value)
         }
-        UtilityDecl::Gap { value, .. } | UtilityDecl::ScrollPadding { value, .. } => {
-            spacing_is_static(value)
-        }
+        UtilityDecl::Gap { value, .. }
+        | UtilityDecl::ScrollPadding { value, .. }
+        | UtilityDecl::FadingEdge(value) => spacing_is_static(value),
         UtilityDecl::Size { value, .. }
         | UtilityDecl::Translate { value, .. }
         | UtilityDecl::TranslateZ { value, .. } => size_is_static(value),

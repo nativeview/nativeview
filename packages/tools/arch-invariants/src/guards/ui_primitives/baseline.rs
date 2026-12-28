@@ -14,7 +14,7 @@ pub const UI_BYPASSES_PRIMITIVES_ALLOWLIST: &[(&str, &str)] = &[
     ("packages/framework/ui/src/components/inputs/radio.rs", "radio_group"),
     ("packages/framework/ui/src/components/layout/collapsible.rs", "collapsible"),
     ("packages/framework/ui/src/components/layout/disclosure.rs", "accordion"),
-    ("packages/framework/ui/src/components/layout/tabs.rs", "tabs"),
+    ("packages/framework/ui/src/components/layout/tabs/mod.rs", "tabs"),
     ("packages/framework/ui/src/components/overlays/dialog.rs", "dialog"),
     ("packages/framework/ui/src/components/overlays/hover_card.rs", "hover_card"),
     ("packages/framework/ui/src/components/overlays/mod.rs", "popover"),

@@ -418,3 +418,61 @@ fn parses_s5_viewport_intrinsic_calc_and_dynamic_grid_utilities() {
     assert!(parse_classes("-top-min").is_err());
     assert!(parse_classes("-top-max").is_err());
 }
+
+#[test]
+fn parses_fading_edge_utilities_and_rejects_invalid_forms() {
+    let list = parse_classes(
+        "fading-edge-none fading-edge-0 fading-edge-px fading-edge-4 fading-edge-6 \
+         fading-edge-2.5 fading-edge-[24px] fading-edge-[1.5rem] \
+         fading-edge-(--fade) fading-edge-[--fade] fading-edge-[var(--fade)]",
+    )
+    .expect("valid fading-edge utilities");
+    let u: Vec<&UtilityDecl> = list.classes.iter().map(|c| &c.utility).collect();
+    assert_eq!(u[0], &UtilityDecl::FadingEdge(SpacingValue::Scale(0.0)));
+    assert_eq!(u[1], &UtilityDecl::FadingEdge(SpacingValue::Scale(0.0)));
+    assert_eq!(u[2], &UtilityDecl::FadingEdge(SpacingValue::OnePx { negative: false }));
+    assert_eq!(u[3], &UtilityDecl::FadingEdge(SpacingValue::Scale(4.0)));
+    assert_eq!(u[4], &UtilityDecl::FadingEdge(SpacingValue::Scale(6.0)));
+    assert_eq!(u[5], &UtilityDecl::FadingEdge(SpacingValue::Scale(2.5)));
+    assert_eq!(
+        u[6],
+        &UtilityDecl::FadingEdge(SpacingValue::Length(CssLength::new(24.0, LengthUnit::Px)))
+    );
+    assert_eq!(
+        u[7],
+        &UtilityDecl::FadingEdge(SpacingValue::Length(CssLength::new(1.5, LengthUnit::Rem)))
+    );
+    assert_eq!(
+        u[8],
+        &UtilityDecl::FadingEdge(SpacingValue::CustomVar {
+            name: "--fade".to_owned(),
+            negative: false,
+        })
+    );
+    assert_eq!(u[9], u[8]);
+    assert_eq!(u[10], u[8]);
+
+    let neg = parse_classes("-fading-edge-4").expect_err("negative fading-edge must fail");
+    assert!(
+        neg.message.contains("cannot be negative"),
+        "expected negative-length error, got: {}",
+        neg.message
+    );
+    for bad in [
+        "-fading-edge-none",
+        "-fading-edge-[16px]",
+        "fading-edge-[-8px]",
+        "fading-edge-auto",
+        "fading-edge-safe",
+        "fading-edge-kb",
+        "fading-edge-[calc(10px+4px)]",
+        "fading-edge-[50%]",
+        "fading-edge-[10vw]",
+        "fading-edge-foo",
+    ] {
+        assert!(
+            parse_classes(bad).is_err(),
+            "expected `{bad}` to be rejected"
+        );
+    }
+}
