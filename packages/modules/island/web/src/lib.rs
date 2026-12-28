@@ -396,6 +396,13 @@ mod tests {
             "loader.rs must adopt standalone entry in place without remounting"
         );
         assert!(
+            loader_src.contains("claimStandaloneRegion(el, id)")
+                && loader_src.contains("claimStandaloneRegion(el, prevId)")
+                && loader_src.contains("!isModuleIsland(el, s)")
+                && loader_src.contains("fn remove_region(el: &web_sys::Element) {\n    vocabulary();"),
+            "loader.rs must initialize vocabulary on remove, guard module islands, and claim standalone owner === 0 region watchers before stamping a new id"
+        );
+        assert!(
             loader_src.contains("trigger === 4")
                 && loader_src.contains("deviceTier")
                 && loader_src.contains("nvTier")

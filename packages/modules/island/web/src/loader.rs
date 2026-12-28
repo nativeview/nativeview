@@ -19,8 +19,8 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
 const A = {};
-export function nv_island_vocabulary(island, hydrate, hydrated, state, event) {
-  Object.assign(A, { island, hydrate, hydrated, state, event });
+export function nv_island_vocabulary(island, hydrate, hydrated, state, event, src) {
+  Object.assign(A, { island, hydrate, hydrated, state, event, src });
 }
 const host = () => (document.__nvHost ??= {});
 const islands = () => (host().islands ??= {});
@@ -254,11 +254,39 @@ export function nv_island_reset_owner(owner) {
     }
   }
 }
+function isModuleIsland(el, s) {
+  return !!(
+    s.src ||
+    el.hasAttribute(A.src) ||
+    el.hasAttribute('data-nv-chunk') ||
+    el.hasAttribute('data-nv-js-src') ||
+    el.querySelector(':scope > [data-nv-root]')
+  );
+}
+function claimStandaloneRegion(el, id) {
+  const all = islands();
+  const s = all[id];
+  if (s && s.owner === 0 && s.el === el && !s.ctrl && !isModuleIsland(el, s)) {
+    s.cancel?.();
+    s.cancel = null;
+    delete all[id];
+    el.removeAttribute(A.state);
+    return { hydrated: s.state === 'mounted' || el.getAttribute(A.hydrated) === 'true' };
+  }
+  return null;
+}
 export function nv_region_sync(owner, el, id, trigger, triggerName) {
+  const prevId = el.getAttribute(A.island);
+  if (prevId && prevId !== id) claimStandaloneRegion(el, prevId);
   stamp(el, id, triggerName);
+  const adopted = claimStandaloneRegion(el, id);
   const prev = regions.get(el);
   if (prev && prev.id === id && (prev.done || prev.trigger === trigger)) return;
   prev?.cancel?.();
+  if (adopted?.hydrated) {
+    regions.set(el, { owner, id, trigger, done: true, cancel: null });
+    return;
+  }
   el.removeAttribute(A.hydrated);
   const r = { owner, id, trigger, done: false, cancel: null };
   regions.set(el, r);
@@ -274,14 +302,25 @@ export function nv_region_sync(owner, el, id, trigger, triggerName) {
 }
 export function nv_region_remove(el) {
   const r = regions.get(el);
-  if (!r) return;
-  r.cancel?.();
-  regions.delete(el);
-  for (const a of [A.island, A.hydrate, A.hydrated]) el.removeAttribute(a);
+  const id = r?.id || el.getAttribute(A.island);
+  const standalone = id ? claimStandaloneRegion(el, id) : null;
+  if (!r && !standalone) return;
+  if (r) {
+    r.cancel?.();
+    regions.delete(el);
+  }
+  for (const a of [A.island, A.hydrate, A.hydrated, A.state]) el.removeAttribute(a);
 }
 "#)]
 extern "C" {
-    fn nv_island_vocabulary(island: &str, hydrate: &str, hydrated: &str, state: &str, event: &str);
+    fn nv_island_vocabulary(
+        island: &str,
+        hydrate: &str,
+        hydrated: &str,
+        state: &str,
+        event: &str,
+        src: &str,
+    );
     #[allow(clippy::too_many_arguments)]
     fn nv_island_sync(
         owner: u32,
@@ -305,7 +344,14 @@ extern "C" {
 fn vocabulary() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        nv_island_vocabulary(attr::ISLAND, attr::HYDRATE, attr::HYDRATED, attr::STATE, attr::HYDRATED_EVENT);
+        nv_island_vocabulary(
+            attr::ISLAND,
+            attr::HYDRATE,
+            attr::HYDRATED,
+            attr::STATE,
+            attr::HYDRATED_EVENT,
+            attr::SRC,
+        );
     });
 }
 
@@ -337,6 +383,7 @@ pub(crate) fn sync_island(owner: u32, el: &web_sys::Element, row: IslandSync<'_>
 }
 
 pub(crate) fn unmount_island(el: &web_sys::Element) {
+    vocabulary();
     nv_island_unmount_el(el);
 }
 
@@ -346,10 +393,12 @@ pub(crate) fn sync_region(owner: u32, el: &web_sys::Element, id: &str, trigger: 
 }
 
 pub(crate) fn remove_region(el: &web_sys::Element) {
+    vocabulary();
     nv_region_remove(el);
 }
 
 /// Tears down every island and region of `owner` (a renderer reset).
 pub(crate) fn reset_owner(owner: u32) {
+    vocabulary();
     nv_island_reset_owner(owner);
 }
