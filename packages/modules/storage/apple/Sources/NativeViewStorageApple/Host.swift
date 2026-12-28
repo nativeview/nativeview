@@ -200,6 +200,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
     }
 
     public let rootDirectory: URL
+    public let excludeFromBackup: Bool
     private let state = NvLockedState(MutableState())
 
     /// Test-only hook invoked immediately before each atomic file write/remove inside `commitBatch`.
@@ -208,8 +209,21 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         set { state.withLockUnchecked { $0.onBeforeBatchMutation = newValue } }
     }
 
-    public init(rootDirectory: URL) {
+    public init(rootDirectory: URL, excludeFromBackup: Bool = false) {
         self.rootDirectory = rootDirectory.standardizedFileURL
+        self.excludeFromBackup = excludeFromBackup
+    }
+
+    private func ensureNamespaceDirectory(_ nsDir: URL) throws {
+        try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+        if excludeFromBackup {
+            for dir in [rootDirectory, nsDir] {
+                var target = dir
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try target.setResourceValues(values)
+            }
+        }
     }
 
     public func get(namespace: String, key: [UInt8]) throws -> [UInt8]? {
@@ -236,7 +250,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
         let recordData = Self.encodeRecord(key: key, value: value)
         try state.withLock { _ in
             do {
-                try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+                try ensureNamespaceDirectory(nsDir)
                 let targetURL: URL
                 switch try findSlot(nsDir: nsDir, hashHex: hashHex, key: key) {
                 case let .found(_, url, _):
@@ -326,7 +340,7 @@ public final class AppleFileStorageHost: StorageStore, Sendable {
                 for hashHex in touchedHashes {
                     chainSnapshots[hashHex] = try snapshotChain(nsDir: nsDir, hashHex: hashHex)
                 }
-                try FileManager.default.createDirectory(at: nsDir, withIntermediateDirectories: true)
+                try ensureNamespaceDirectory(nsDir)
             } catch let err as DirectError {
                 throw err
             } catch {

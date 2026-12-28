@@ -345,4 +345,27 @@ final class AppleStorageHostTests: XCTestCase {
             XCTAssertEqual(err as? DirectError, .status(ModStatus.codec.rawValue))
         }
     }
+
+    func testFileHostExcludeFromBackupFlagMarksRootAndNamespaceDirectories() throws {
+        let excludedDir = makeTempDir()
+        let excludedHost = AppleFileStorageHost(rootDirectory: excludedDir, excludeFromBackup: true)
+        try excludedHost.put(namespace: "offline_cache", key: "k1", value: "v1")
+        let rootValues = try excludedDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(rootValues.isExcludedFromBackup, true)
+
+        let batchDir = makeTempDir()
+        let batchHost = AppleFileStorageHost(rootDirectory: batchDir, excludeFromBackup: true)
+        try batchHost.commitBatch(namespace: "batch_cache", ops: [
+            .put(key: Array("k2".utf8), value: Array("v2".utf8)),
+        ])
+        let batchRootValues = try batchDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(batchRootValues.isExcludedFromBackup, true)
+
+        let defaultDir = makeTempDir()
+        let defaultHost = AppleFileStorageHost(rootDirectory: defaultDir)
+        XCTAssertFalse(defaultHost.excludeFromBackup)
+        try defaultHost.put(namespace: "default_ns", key: "k3", value: "v3")
+        let defaultValues = try defaultDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertNotEqual(defaultValues.isExcludedFromBackup, true)
+    }
 }
